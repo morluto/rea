@@ -125,6 +125,49 @@ export const arInlineName = (bytes: Buffer): Buffer | null => {
   return name.includes(0) ? null : name;
 };
 
+const FIRST_MEMBER_DATA_OFFSET = AR_MAGIC.length + AR_HEADER_BYTES;
+
+const isDebianMarker = (
+  prefix: Uint8Array,
+  { name, size }: ArHeader,
+): boolean => {
+  if (name.kind === "short") return name.value === "debian-binary";
+  if (
+    name.kind !== "bsd-inline" ||
+    name.length > size ||
+    name.length > prefix.length - FIRST_MEMBER_DATA_OFFSET
+  )
+    return false;
+  const value = arInlineName(
+    Buffer.from(
+      prefix.buffer,
+      prefix.byteOffset + FIRST_MEMBER_DATA_OFFSET,
+      name.length,
+    ),
+  );
+  return value !== null && value.equals(Buffer.from("debian-binary"));
+};
+
+export const recognizeArPrefix = (
+  prefix: Uint8Array,
+):
+  | { readonly format: "ar" | "deb"; readonly hasMemberHeader: boolean }
+  | undefined => {
+  const kind = arArchiveKind(prefix);
+  if (kind === undefined) return undefined;
+  const parsed = readArHeader(
+    prefix.subarray(AR_MAGIC.length, FIRST_MEMBER_DATA_OFFSET),
+    kind,
+  );
+  return {
+    format:
+      kind === "regular" && parsed.ok && isDebianMarker(prefix, parsed.value)
+        ? "deb"
+        : "ar",
+    hasMemberHeader: parsed.ok,
+  };
+};
+
 export type ArMemberName = Result<
   string,
   "missing-table" | "reference" | "encoding"
@@ -137,17 +180,31 @@ export interface ArMember {
   readonly dataSize: number;
 }
 
+export interface ArReadRange {
+  readonly offset: number;
+  readonly availableBytes: number;
+  readonly requiredBytes: number;
+}
+
+export const arReadRange = (
+  fileSize: number,
+  offset: number,
+  requiredBytes: number,
+): ArReadRange => ({
+  offset,
+  availableBytes: fileSize - offset,
+  requiredBytes,
+});
+
 export type ArMemberFailure =
-  | { readonly kind: "truncated-header" }
+  | {
+      readonly kind: "truncated-header" | "inline-name-bounds";
+      readonly range: ArReadRange;
+    }
   | { readonly kind: "header"; readonly reason: "header" | "size" | "name" }
   | {
       readonly kind: "inline-name";
       readonly reason: "thin" | "length";
-    }
-  | {
-      readonly kind: "inline-name-bounds";
-      readonly length: number;
-      readonly available: number;
     }
   | { readonly kind: "name-limit"; readonly required: number };
 
@@ -170,7 +227,10 @@ export const readArMember = async (
   },
 ): Promise<Result<ArMember, ArMemberFailure>> => {
   if (offset + AR_HEADER_BYTES > fileSize)
-    return err({ kind: "truncated-header" });
+    return err({
+      kind: "truncated-header",
+      range: arReadRange(fileSize, offset, AR_HEADER_BYTES),
+    });
   const parsed = readArHeader(
     await read(offset, AR_HEADER_BYTES),
     options.archiveKind,
@@ -199,8 +259,7 @@ export const readArMember = async (
     if (name.length > options.maxNameBytes || name.length > available)
       return err({
         kind: "inline-name-bounds",
-        length: name.length,
-        available,
+        range: arReadRange(fileSize, dataOffset, name.length),
       });
     const raw = arInlineName(await read(dataOffset, name.length));
     return member(decodedArName(raw), name.length);

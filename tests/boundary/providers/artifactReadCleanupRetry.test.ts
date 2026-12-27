@@ -2,14 +2,18 @@ import type { FileHandle } from "node:fs/promises";
 import { writeFile } from "node:fs/promises";
 
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseGate, type PhaseGate } from "../../support/lifecycleHarness.js";
 
 const cleanupState = vi.hoisted(() => ({
   failFirstClose: false,
   abortController: undefined as AbortController | undefined,
   firstHandle: undefined as FileHandle | undefined,
   firstHandleCloseAttempts: 0,
+  openAttempts: 0,
+  retryGate: undefined as PhaseGate | undefined,
 }));
 
 const openedFirstHandle = (): FileHandle => {
@@ -23,6 +27,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   return {
     ...fs,
     open: async (...args: Parameters<typeof fs.open>) => {
+      cleanupState.openAttempts += 1;
       const handle = await fs.open(...args);
       const close = handle.close.bind(handle);
       // Establish the owner at admission and count its first close as well as
@@ -43,6 +48,8 @@ vi.mock("node:fs/promises", async (importOriginal) => {
           cleanupState.failFirstClose = false;
           throw new Error("injected descriptor close failure");
         }
+        if (handle === cleanupState.firstHandle && cleanupState.retryGate)
+          await cleanupState.retryGate.hold();
         return close();
       };
       return handle;
@@ -57,7 +64,7 @@ import { createGoBinaryFixture } from "../../fixtures/go/image.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
 
 it.each(["go", "pe"] as const)(
-  "%s provider retains a failed descriptor close and retries that owner before the next read",
+  "%s provider honors cancellation while retrying a retained descriptor close",
   async (kind) => {
     const root = await createTestTempDirectory("rea-read-cleanup-");
     const path = join(root, kind === "go" ? "program.elf" : "program.exe");
@@ -71,6 +78,7 @@ it.each(["go", "pe"] as const)(
     cleanupState.abortController = controller;
     cleanupState.firstHandle = undefined;
     cleanupState.firstHandleCloseAttempts = 0;
+    cleanupState.openAttempts = 0;
     try {
       const input = {
         path,
@@ -96,8 +104,33 @@ it.each(["go", "pe"] as const)(
       const retainedHandle = openedFirstHandle();
       expect(retainedHandle.fd).toBeGreaterThanOrEqual(0);
 
+      const gate = phaseGate();
+      cleanupState.retryGate = gate;
+      const waiting = new AbortController();
+      const inspection = provider.inspect(input, { signal: waiting.signal });
+      try {
+        await gate.reached(inspection, "retained descriptor close retry");
+        waiting.abort();
+        const outcome = await Promise.race([
+          inspection,
+          nextTurn("waiting for descriptor cleanup" as const),
+        ]);
+        if (typeof outcome === "string") throw new Error(outcome);
+        if (outcome.ok) throw new Error("Expected cancellation during cleanup");
+        expect(projectAnalysisError(outcome.error)).toMatchObject({
+          code: "cancelled",
+        });
+        expect(cleanupState.openAttempts).toBe(1);
+        expect(retainedHandle.fd).toBeGreaterThanOrEqual(0);
+      } finally {
+        waiting.abort();
+        gate.release();
+        await inspection;
+      }
+
       const retry = await provider.inspect(input);
       expect(retry.ok).toBe(true);
+      expect(cleanupState.openAttempts).toBe(2);
       expect(cleanupState.firstHandleCloseAttempts).toBe(2);
       expect(retainedHandle.fd).toBe(-1);
     } finally {
@@ -106,6 +139,8 @@ it.each(["go", "pe"] as const)(
       cleanupState.abortController = undefined;
       cleanupState.firstHandle = undefined;
       cleanupState.firstHandleCloseAttempts = 0;
+      cleanupState.openAttempts = 0;
+      cleanupState.retryGate = undefined;
     }
   },
 );

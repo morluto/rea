@@ -103,11 +103,13 @@ describe("REA_GHIDRA_ANALYZER_OPTIONS", () => {
     ],
   ])("rejects %s", (_label, setting) => {
     expect(parseSetting(setting)).toMatchObject({
-      ok: false,
-      error: {
-        settings: [
-          expect.objectContaining({ setting: "REA_GHIDRA_ANALYZER_OPTIONS" }),
-        ],
+      ok: true,
+      value: {
+        ghidraConfigurationFailure: {
+          settings: [
+            expect.objectContaining({ setting: "REA_GHIDRA_ANALYZER_OPTIONS" }),
+          ],
+        },
       },
     });
   });
@@ -118,11 +120,13 @@ describe("REA_GHIDRA_ANALYZER_OPTIONS", () => {
         REA_GHIDRA_PROJECT_PATH: "/tmp/selected.gpr",
       }),
     ).toMatchObject({
-      ok: false,
-      error: {
-        settings: [
-          expect.objectContaining({ setting: "REA_GHIDRA_ANALYZER_OPTIONS" }),
-        ],
+      ok: true,
+      value: {
+        ghidraConfigurationFailure: {
+          settings: [
+            expect.objectContaining({ setting: "REA_GHIDRA_ANALYZER_OPTIONS" }),
+          ],
+        },
       },
     });
   });

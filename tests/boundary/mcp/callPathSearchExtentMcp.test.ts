@@ -18,6 +18,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const observe = (
   address: string,
@@ -161,15 +162,11 @@ it("publishes explored extent without the terminal goal's callees", async () => 
     throw new Error("Offline call paths must not launch a provider");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "call-path-search-extent", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "call-path-search-extent",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const start = observe("0x1000", ["0x4000"]);
     const goal = observe("0x4000", ["0x5000", "0x1000"]);
     for (const evidence of [start, goal])
@@ -224,15 +221,11 @@ it("preserves unresolved outgoing call caveats and bounds search completeness at
     throw new Error("Offline call paths must not launch a provider");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "unresolved-call-path", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "unresolved-call-path",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const unresolved = {
       address: "0x1008",
       reason: "Computed target could not be resolved.",
@@ -308,15 +301,11 @@ it("records an explicit max_paths preference and keeps omission distinct", async
     throw new Error("Offline call paths must not launch a provider");
   });
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "call-path-max-paths", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "call-path-max-paths",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const start = observe("0x1000", ["0x4000"]);
     expect(session.recordEvidence(start).ok).toBe(true);
     const recorded: {

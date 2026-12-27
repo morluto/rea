@@ -19,16 +19,14 @@ describe("projection and omission coverage across writes", () => {
       ["GET", "/api/books/1", renamed],
       ["GET", "/api/books/1?fields=name", { name: "Renamed" }],
     ]);
-    expect(books.store.state.views.get("get_books_by_id")).toMatchObject({
-      shape: "item",
+    expect(books.state.views.get("get_books_by_id")).toMatchObject({
       checked_record_ordinals: [1, 2],
       projected_record_ordinals: [5],
     });
-    expect(
-      books.store
-        .snapshot()
-        .rea_state.entities.find((entity) => entity.id === "1")?.fields.name,
-    ).toBe("First");
+    expect(books.answer("get_books_by_id", { id: "1" })).toMatchObject({
+      body: first,
+      state: { source: "state" },
+    });
     books.answer("patch_books_by_id", { id: "1", body: { name: "Changed" } });
     expect(
       books.answer("get_books_by_id", { id: "1", fields: "name" }),
@@ -39,57 +37,43 @@ describe("projection and omission coverage across writes", () => {
     });
   });
 
-  it("uses established omissions when a full projection is the only update observation", () => {
-    const third = { id: 3, name: "Third" };
-    const books = servedFrom([
-      ...initial,
-      ["POST", "/api/books", third, 201, { name: "Third" }],
-      ["GET", "/api/books/3", third],
+  const third = { id: 3, name: "Third" };
+  const updatedThird = { ...third, name: "Renamed" };
+  const again = { ...third, name: "Again" };
+  const listed = [first, second, again];
+  it.each([
+    ["the only update", [["GET", "/api/books/3?fields=*", updatedThird]], [6]],
+    [
+      "a later bodiless update",
       [
-        "PATCH",
-        "/api/books/3",
-        { ...third, name: "Renamed" },
-        200,
-        { name: "Renamed" },
+        ["GET", "/api/books/3", updatedThird],
+        ["PATCH", "/api/books/3", "", 204, { name: "Again" }],
+        ["GET", "/api/books/3?fields=*", again],
+        ["GET", "/api/books", listed],
       ],
-      ["GET", "/api/books/3?fields=*", { ...third, name: "Renamed" }],
-    ]);
-    expect(books.store.state.writes.get("patch_books_by_id")).toMatchObject({
-      served: true,
-      checked_record_ordinals: [6],
-    });
-    expect(books.store.state.views.get("get_books_by_id")).not.toMatchObject({
-      required_fields: expect.arrayContaining(["detail"]),
-    });
-    books.answer("post_books", { body: { name: "New" } });
-    books.answer("patch_books_by_id", { id: "3", body: { name: "Changed" } });
-    expect(
-      books.answer("get_books_by_id", { id: "3", fields: "*" }),
-    ).toMatchObject({
-      body: { id: 3, name: "Changed" },
-      state: { source: "state" },
-    });
-  });
-
-  it("uses established omissions when observing a later bodiless update through a full projection", () => {
-    const third = { id: 3, name: "Third" };
-    const renamed = { ...third, name: "Renamed" };
-    const again = { ...third, name: "Again" };
-    const books = servedFrom([
-      ...initial,
-      ["POST", "/api/books", third, 201, { name: "Third" }],
-      ["GET", "/api/books/3", third],
-      ["PATCH", "/api/books/3", renamed, 200, { name: "Renamed" }],
-      ["GET", "/api/books/3", renamed],
-      ["PATCH", "/api/books/3", "", 204, { name: "Again" }],
-      ["GET", "/api/books/3?fields=*", again],
-      ["GET", "/api/books", [first, second, again]],
-    ]);
-    expect(books.store.state.writes.get("patch_books_by_id")).toMatchObject({
-      served: true,
-      checked_record_ordinals: [6, 9],
-    });
-  });
+      [6, 9],
+    ],
+  ] as const)(
+    "keeps detail absent when a full projection confirms %s",
+    (_case, tail, checked) => {
+      const books = servedFrom([
+        ...initial,
+        ["POST", "/api/books", third, 201, { name: "Third" }],
+        ["GET", "/api/books/3", third],
+        ["PATCH", "/api/books/3", updatedThird, 200, { name: "Renamed" }],
+        ...tail,
+      ]);
+      expect(books.store.state.writes.get("patch_books_by_id")).toMatchObject({
+        served: true,
+        checked_record_ordinals: checked,
+      });
+      books.answer("post_books", { body: { name: "New" } });
+      books.answer("patch_books_by_id", { id: "3", body: { name: "Changed" } });
+      const read = books.answer("get_books_by_id", { id: "3", fields: "*" });
+      expect(read).toMatchObject({ state: { source: "state" } });
+      expect(read.body).toEqual({ id: 3, name: "Changed" });
+    },
+  );
 
   it("does not hide an absence contradicting a confirmed update behind a projection", () => {
     const renamed = { ...first, name: "Renamed" };

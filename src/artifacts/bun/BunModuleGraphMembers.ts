@@ -46,6 +46,11 @@ const LOADERS = [
   "json5",
   "md",
   "xml",
+  "binary",
+  "empty",
+  "copy",
+  "local-css",
+  "global-css",
 ] as const;
 
 const MODULE_FORMATS = ["none", "esm", "cjs"] as const;

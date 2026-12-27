@@ -214,7 +214,7 @@ await test("code and section copy work while translations are still loading", as
         <button data-copy="help">Hilfe kopieren</button>
         <code id="help">rea --help</code>
         <p id="copy-status" role="status"></p>
-        <section id="start"><h2>Set<span hidden>Draft</span><span aria-hidden="TRUE">★</span>up<br><img alt="Guide"><button class="anchor-btn">#</button></h2></section>
+        <section id="start"><h2 hidden>Old</h2><h2 aria-hidden="true">Decoration</h2><h2>Set<span hidden>Draft</span><span aria-hidden="TRUE">★</span>up<br><img alt="Guide"><button class="anchor-btn">#</button></h2></section>
         <section id="more"><h2>Hilfe</h2></section>
         <script type="application/json" id="section-markdown">{"start":"## Setup","more":"## Hilfe"}</script>
         <script type="application/json" id="website-messages">{"Copy section as Markdown":"Abschnitt kopieren","Copied":"Kopiert","Selected":"Ausgewählt","Copy manually":"Manuell kopieren","Code selected. Use your keyboard to copy it.":"Code ausgewählt."}</script>
@@ -249,6 +249,10 @@ await test("code and section copy work while translations are still loading", as
   const command = page.locator('[data-copy="command"]');
   await command.press("Enter");
   const section = page.locator("#start .section-copy");
+  assert.equal(
+    await page.locator("#start h2:last-of-type + .section-copy").count(),
+    1,
+  );
   assert.deepEqual(
     {
       copied: await page.evaluate(() => window.copied),
@@ -769,12 +773,63 @@ await test("printed setup commands wrap instead of clipping the download URL", a
   assert.equal(await overflows(), false);
 });
 
-await test("code blocks wider than their column take keyboard focus", async (t) => {
+await test("wide showcase figures fit the printable column and still scroll on screen", async (t) => {
   const browser = await chromium.launch({
     executablePath: process.env.REA_BROWSER_EXECUTABLE,
   });
   t.after(() => browser.close());
-  const page = await browser.newPage({ viewport: { width: 640, height: 900 } });
+  const page = await browser.newPage({ viewport: { width: 640, height: 960 } });
+  const origin = "https://rea.tools";
+  const showcases = [
+    ["dx-ball", "dx-ball-sound-pan-investigation.svg"],
+    ["th04", "th04-bullet-ring.svg"],
+    ["ctf", "ctf-mask-equation.svg"],
+  ];
+  const files = new Map([["/assets/styles.css", "assets/styles.css"]]);
+  for (const [showcase, image] of showcases) {
+    const pagePath = `showcase/${showcase}/`;
+    const imagePath = `assets/figures/${image}`;
+    files.set(`/${pagePath}`, `${pagePath}index.html`);
+    files.set(`/${imagePath}`, imagePath);
+  }
+  await page.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    const file = url.origin === origin && files.get(url.pathname);
+    return file
+      ? route.fulfill({
+          path: fileURLToPath(new URL(`public/${file}`, import.meta.url)),
+        })
+      : route.abort();
+  });
+  for (const [showcase] of showcases) {
+    await t.test(showcase, async () => {
+      await page.emulateMedia({ media: "screen" });
+      await page.goto(`${origin}/showcase/${showcase}/`);
+      const figure = page.locator(".figure-viewport");
+      const image = figure.locator("img");
+      await image.scrollIntoViewIfNeeded();
+      await image.evaluate((node) => node.decode());
+      const overflows = () =>
+        figure.evaluate((node) => node.scrollWidth > node.clientWidth);
+      assert.ok(await overflows(), "the wide figure scrolls on screen");
+
+      await page.emulateMedia({ media: "print" });
+      assert.ok(await image.isVisible());
+      assert.equal(
+        await overflows(),
+        false,
+        "the whole figure fits when printed",
+      );
+    });
+  }
+});
+
+await test("code blocks wider than their column show keyboard focus", async (t) => {
+  const browser = await chromium.launch({
+    executablePath: process.env.REA_BROWSER_EXECUTABLE,
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
   const origin = "https://rea.tools";
   const files = new Map([
     ["/get-started/", "get-started/index.html"],
@@ -808,5 +863,31 @@ await test("code blocks wider than their column take keyboard focus", async (t) 
   assert.deepEqual(
     indexes.filter((index) => index < 0),
     [],
+  );
+
+  await page.locator("#install-node > summary").click();
+  const windows = page.locator("#node-windows-help");
+  await windows.locator("summary").click();
+  const command = windows.locator('pre[tabindex="0"]');
+  await command.waitFor();
+  await windows
+    .getByRole("button", {
+      name: "Copy Node.js installation command for Windows",
+    })
+    .focus();
+  await page.keyboard.press("Tab");
+  const focus = await command.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      overflowing: element.scrollWidth > element.clientWidth,
+      visible: element.matches(":focus-visible"),
+      width: parseFloat(style.outlineWidth),
+      offset: parseFloat(style.outlineOffset),
+    };
+  });
+  assert.ok(focus.overflowing && focus.visible);
+  assert.ok(
+    focus.width > 0 && focus.offset <= -focus.width,
+    "the outline is drawn inside the code block so its wrapper cannot clip it",
   );
 });

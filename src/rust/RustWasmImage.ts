@@ -94,7 +94,14 @@ export const readRustWasmSectionsFromReader = async (
       throw truncatedInput(
         WASM_FORMAT,
         "WebAssembly section extends past the end of the file",
-        { offset: cursor, field: "section" },
+        {
+          offset: cursor,
+          field: "section",
+          extent: {
+            availableBytes: source.size - cursor,
+            requiredBytes: end - cursor,
+          },
+        },
       );
     if (sections === maxSections)
       throw decodeLimit(
@@ -176,7 +183,11 @@ const isDependencyName = async (
       throw truncatedInput(
         WASM_FORMAT,
         "WebAssembly custom section name read ended early",
-        { offset: offset + at, field: "custom section name" },
+        {
+          offset: offset + at,
+          field: "custom section name",
+          extent: { availableBytes: bytes.length, requiredBytes: length },
+        },
       );
     if (decoder === undefined) {
       if (!isStrictUtf8(bytes)) throw invalidNameUtf8(offset);
@@ -210,12 +221,17 @@ const readU32 = (
   const read = readLeb128(bytes, offset, end, ULEB32);
   if ("value" in read) return { value: Number(read.value), end: read.next };
   const site = { offset: baseOffset + offset, field: label };
-  if (read.failure === "truncated" && boundary === "file")
+  if (read.failure === "truncated" && boundary === "file") {
+    const availableBytes = read.at - offset;
     throw truncatedInput(
       WASM_FORMAT,
       `WebAssembly ${label} extends past the end of the file`,
-      site,
+      {
+        ...site,
+        extent: { availableBytes, requiredBytes: availableBytes + 1 },
+      },
     );
+  }
   throw malformedInput(
     WASM_FORMAT,
     read.failure === "truncated"

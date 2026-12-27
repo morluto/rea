@@ -47,46 +47,45 @@ const expectReadRefusal = (
 ) => {
   if (!("normalized_result" in evidence)) throw evidence;
   const state = desktopApplicationStateSchema.parse(evidence.normalized_result);
-  expect(state.paths).toEqual([
-    expect.objectContaining({
+  expect(state.paths).toMatchObject([
+    {
       home_path: ".config/dconf/user",
       versions: [
-        expect.objectContaining({
+        {
           format: "dconf",
           view: null,
           view_error: error,
           view_failure: failure,
-        }),
+        },
       ],
-    }),
+    },
   ]);
 };
 
-it("carries an unavailable descriptor into state Evidence with no empty view", async () => {
-  const folder = await dconfCapture();
-  const evidence = await inspectDesktopApplicationState(folder, {
+it.each([
+  {
+    kind: "descriptor-unavailable",
+    code: "ENOENT",
+    exitCode: null,
+    command: null,
+    stderr: null,
+    error: "descriptor path unavailable",
+  },
+  {
+    kind: "exited",
+    code: null,
+    exitCode: 17,
+    command: "/tools/dconf",
+    stderr: "bad profile",
+    error: "dconf dump failed",
+  },
+] as const)("retains $kind diagnostics without an empty view", async (dump) => {
+  const evidence = await inspectDesktopApplicationState(await dconfCapture(), {
     ...readers,
-    dconf: async () => ({
-      ok: false,
-      error: "descriptor path unavailable",
-      kind: "descriptor-unavailable",
-      code: "ENOENT",
-      exitCode: null,
-      command: null,
-      stderr: null,
-    }),
+    dconf: async () => ({ ok: false, ...dump }),
   });
-  expectReadRefusal(
-    evidence,
-    {
-      kind: "descriptor-unavailable",
-      code: "ENOENT",
-      exit_code: null,
-      command: null,
-      stderr: null,
-    },
-    "descriptor path unavailable",
-  );
+  const { error, exitCode, ...details } = dump;
+  expectReadRefusal(evidence, { ...details, exit_code: exitCode }, error);
 });
 
 it.skipIf(process.platform !== "linux")(

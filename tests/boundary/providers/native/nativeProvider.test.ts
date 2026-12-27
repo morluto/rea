@@ -3,12 +3,14 @@ import { primaryAnalysisError } from "../../../../src/domain/analysisErrorBase.j
 import { createHash } from "node:crypto";
 import { DarwinProcessOwnershipInspectionError } from "../../../../src/process/DarwinProcessRunTokenReader.js";
 import { EventEmitter } from "node:events";
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { build } from "plist";
+import { closedAfterTest } from "../../../support/closedAfterTest.js";
+import { expectResultError } from "../../../support/expectResultValue.js";
 import { withVerifierCleanup } from "../../../../scripts/lib/verifier-cleanup.mjs";
 
 import { awaitAcknowledgement } from "../../../fixtures/lifecycleAcknowledgement.js";
@@ -65,7 +67,7 @@ const writeFixturePlist = async (path: string): Promise<void> => {
 };
 
 const inspectionFixture = async (high = false) => {
-  directory = await createTestTempDirectory("rea-native-macho-");
+  const directory = await createTestTempDirectory("rea-native-macho-");
   const path = join(directory, "fixture");
   const segment = Buffer.alloc(152);
   segment.writeUInt32LE(0x19, 0);
@@ -127,14 +129,35 @@ const cleanupOwner = (runId: string): ProviderProcessSupervisor => {
   });
 };
 
-beforeAll(() => prepareProcessOwnershipInspection());
+const nativeClient = (
+  runner: NativeCommandRunner,
+  target: Parameters<NativeMacOSProvider["createClient"]>[0] = machoTarget(
+    "/fixture",
+  ),
+) =>
+  closedAfterTest(
+    new NativeMacOSProvider({}, runner, "darwin").createClient(target),
+  );
 
-let directory: string | undefined;
-afterEach(async () => {
-  if (directory !== undefined)
-    await rm(directory, { recursive: true, force: true });
-  directory = undefined;
-});
+const nodeRunner = (launcher?: NativeCommandLauncher) =>
+  new XcrunCommandRunner(
+    {},
+    async () => ok(nativeResolvedToolFixture(process.execPath, "a".repeat(64))),
+    launcher,
+  );
+
+const nodeTool = async (directory: string, source: string) => {
+  const executable = join(directory, "native-tool");
+  const contents = `#!${process.execPath}\n${source}\n`;
+  await writeFile(executable, contents, { mode: 0o700 });
+  await chmod(executable, 0o700);
+  return nativeResolvedToolFixture(
+    executable,
+    createHash("sha256").update(contents).digest("hex"),
+  );
+};
+
+beforeAll(() => prepareProcessOwnershipInspection());
 
 describe("native macOS provider discovery", () => {
   it.each([
@@ -262,7 +285,9 @@ describe("native macOS provider discovery", () => {
 
 describe("native command output collection", () => {
   it("retries discovery and resamples the executable after its tool path is replaced", async () => {
-    directory = await createTestTempDirectory("rea-native-tool-identity-");
+    const directory = await createTestTempDirectory(
+      "rea-native-tool-identity-",
+    );
     const executable = join(directory, "fixture-tool");
     const source = (value: string): string =>
       `#!/bin/sh\nprintf '%s\\n' '${value}'\n`;
@@ -306,11 +331,7 @@ describe("native command output collection", () => {
   });
 
   it("retains the complete native command output", async () => {
-    const runner = new XcrunCommandRunner({}, () =>
-      Promise.resolve(
-        ok(nativeResolvedToolFixture(process.execPath, "a".repeat(64))),
-      ),
-    );
+    const runner = nodeRunner();
     const output = "x".repeat(4096);
     const captured = await runner.run(
       "file",
@@ -322,23 +343,18 @@ describe("native command output collection", () => {
   });
 
   it("retains both output streams and exit status when a command fails", async () => {
-    const runner = new XcrunCommandRunner({}, () =>
-      Promise.resolve(
-        ok(nativeResolvedToolFixture(process.execPath, "a".repeat(64))),
+    const runner = nodeRunner();
+    const error = expectResultError(
+      await runner.run(
+        "file",
+        [
+          "-e",
+          'process.stdout.write("partial stdout"); process.stderr.write("partial stderr"); process.exitCode = 7',
+        ],
+        {},
       ),
     );
-    const result = await runner.run(
-      "file",
-      [
-        "-e",
-        'process.stdout.write("partial stdout"); process.stderr.write("partial stderr"); process.exitCode = 7',
-      ],
-      {},
-    );
-
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toMatchObject({
+    expect(error).toMatchObject({
       reason: "nonzero-exit",
       exitCode: 7,
       capture: {
@@ -354,11 +370,7 @@ describe("native command output collection", () => {
   });
 
   it("retains accepted nonzero output as a complete command capture", async () => {
-    const runner = new XcrunCommandRunner({}, () =>
-      Promise.resolve(
-        ok(nativeResolvedToolFixture(process.execPath, "a".repeat(64))),
-      ),
-    );
+    const runner = nodeRunner();
     const result = await runner.run(
       "file",
       [
@@ -382,22 +394,17 @@ describe("native command output collection", () => {
 
 describe("native command failure capture and limits", () => {
   it("projects captured diagnostics from a failed native provider command", async () => {
-    const runner = new XcrunCommandRunner({}, () =>
-      Promise.resolve(
-        ok(nativeResolvedToolFixture(process.execPath, "a".repeat(64))),
-      ),
+    const runner = nodeRunner();
+    const error = expectResultError(
+      await nativeClient(runner).execute("demangle_swift", {
+        symbols: ["fixture-symbol"],
+      }),
     );
-    const result = await new NativeMacOSProvider({}, runner, "darwin")
-      .createClient(machoTarget("/private/fixture"))
-      .execute("demangle_swift", { symbols: ["fixture-symbol"] });
-
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error._tag).toBe("ProviderAdapterError");
-    expect(result.error.capturedOutput?.stderr).toContain("Cannot find module");
-    expect(result.error.capturedOutput?.stderr_bytes).toBeGreaterThan(0);
-    expect(result.error.capturedOutput?.exit_code).not.toBe(0);
-    expect(projectAnalysisError(result.error).details).toMatchObject({
+    expect(error._tag).toBe("ProviderAdapterError");
+    expect(error.capturedOutput?.stderr).toContain("Cannot find module");
+    expect(error.capturedOutput?.stderr_bytes).toBeGreaterThan(0);
+    expect(error.capturedOutput?.exit_code).not.toBe(0);
+    expect(projectAnalysisError(error).details).toMatchObject({
       captured_output: {
         stderr: expect.stringContaining("Cannot find module"),
         stderr_bytes: expect.any(Number),
@@ -408,7 +415,7 @@ describe("native command failure capture and limits", () => {
         stderr_bytes: expect.any(Number),
       },
     });
-    expect(projectAnalysisError(result.error).details).not.toHaveProperty(
+    expect(projectAnalysisError(error).details).not.toHaveProperty(
       "diagnostics.detail",
     );
   });
@@ -417,28 +424,20 @@ describe("native command failure capture and limits", () => {
     const inspection = new DarwinProcessOwnershipInspectionError(
       "Direct Darwin helper compilation requires absolute REA_DARWIN_SWIFTC_PATH and SDKROOT paths.",
     );
-    const runner = new XcrunCommandRunner(
-      {},
-      () =>
-        Promise.resolve(
-          ok(nativeResolvedToolFixture(process.execPath, "a".repeat(64))),
-        ),
-      () => Promise.reject(inspection),
+    const runner = nodeRunner(() => Promise.reject(inspection));
+    const error = expectResultError(
+      await nativeClient(runner).execute("demangle_swift", {
+        symbols: ["fixture-symbol"],
+      }),
     );
-    const result = await new NativeMacOSProvider({}, runner, "darwin")
-      .createClient(machoTarget("/private/fixture"))
-      .execute("demangle_swift", { symbols: ["fixture-symbol"] });
-
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(projectAnalysisError(result.error).details).toMatchObject({
+    expect(projectAnalysisError(error).details).toMatchObject({
       diagnostics: {
         phase: "process-preparation",
         reason: "io",
         detail: inspection.message,
       },
     });
-    expect(result.error.capturedOutput).toBeUndefined();
+    expect(error.capturedOutput).toBeUndefined();
   });
 
   it("retains output written before cancellation and reaps the stalled command", async () => {
@@ -478,14 +477,7 @@ describe("native command failure capture and limits", () => {
       });
       return launched;
     };
-    const runner = new XcrunCommandRunner(
-      {},
-      () =>
-        Promise.resolve(
-          ok(nativeResolvedToolFixture(process.execPath, "a".repeat(64))),
-        ),
-      launcher,
-    );
+    const runner = nodeRunner(launcher);
     const controller = new AbortController();
     const pending = runner.run(
       "file",
@@ -536,7 +528,9 @@ describe("native owned cancellation boundary", () => {
   it.skipIf(process.platform === "win32")(
     "projects an owned Node command cancellation with its exact reason and captured output",
     async () => {
-      directory = await createTestTempDirectory("rea-native-cancel-boundary-");
+      const directory = await createTestTempDirectory(
+        "rea-native-cancel-boundary-",
+      );
       const ready = join(directory, "ready");
       const nodeSource = [
         'process.stdout.write("native output before cancellation", () => {',
@@ -545,14 +539,7 @@ describe("native owned cancellation boundary", () => {
         "}); });",
         "setInterval(() => {}, 1000);",
       ].join("\n");
-      const executable = join(directory, "native-tool");
-      await writeFile(executable, `#!${process.execPath}\n${nodeSource}\n`, {
-        mode: 0o700,
-      });
-      await chmod(executable, 0o700);
-      const executableSha256 = createHash("sha256")
-        .update(await readFile(executable))
-        .digest("hex");
+      const tool = await nodeTool(directory, nodeSource);
       let ownedProcess: ProviderProcessHandle | undefined;
       const launcher: NativeCommandLauncher = async (options) => {
         const launched = await spawnOwnedProviderProcess({
@@ -562,14 +549,8 @@ describe("native owned cancellation boundary", () => {
         ownedProcess = launched.process;
         return launched;
       };
-      const runner = new XcrunCommandRunner(
-        {},
-        async () => ok(nativeResolvedToolFixture(executable, executableSha256)),
-        launcher,
-      );
-      const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-        await architectureTargetFixture(),
-      );
+      const runner = new XcrunCommandRunner({}, async () => ok(tool), launcher);
+      const client = nativeClient(runner, await architectureTargetFixture());
       const controller = new AbortController();
       const cancellationReason = {
         source: "test caller",
@@ -581,42 +562,21 @@ describe("native owned cancellation boundary", () => {
           {},
           { signal: controller.signal },
         );
-        const deadline = Date.now() + 5_000;
-        let readyObserved = false;
-        while (Date.now() < deadline) {
-          try {
-            readyObserved = (await readFile(ready, "utf8")) === "ready";
-          } catch (cause: unknown) {
-            if (!(
-              cause instanceof Error &&
-              "code" in cause &&
-              cause.code === "ENOENT"
-            ))
-              throw cause;
-          }
-          if (readyObserved) break;
-          await new Promise<void>((resolve) => setTimeout(resolve, 10));
-        }
-        expect(
-          readyObserved,
-          "the owned Node process reached its output barrier",
-        ).toBe(true);
+        await expect.poll(() => readFile(ready, "utf8")).toBe("ready");
         controller.abort(cancellationReason);
 
-        const result = await pending;
-        if (result.ok) throw new Error("Expected owned command cancellation");
-        expect(result.error._tag).toBe("AnalysisCancelledError");
-        expect(result.error.cause).toBe(cancellationReason);
-        expect(result.error.capturedOutput).toMatchObject({
+        const error = expectResultError(await pending);
+        expect(error._tag).toBe("AnalysisCancelledError");
+        expect(error.cause).toBe(cancellationReason);
+        expect(error.capturedOutput).toMatchObject({
           stdout: "native output before cancellation",
           stderr: "native diagnostic before cancellation",
           truncated: false,
         });
-        expect(result.error.cleanupIncomplete).toBe(false);
+        expect(error.cleanupIncomplete).toBe(false);
         await expect(client.close()).resolves.toMatchObject({ ok: true });
       } finally {
         if (ownedProcess !== undefined) await stopTestChild(ownedProcess);
-        await client.close();
       }
     },
   );
@@ -626,19 +586,14 @@ describe("native cancellation cleanup provenance", () => {
   it.skipIf(process.platform === "win32")(
     "resolves only the owners that succeed when cleanup retries cover multiple native commands",
     async () => {
-      directory = await createTestTempDirectory("rea-native-mixed-cleanup-");
-      const executable = join(directory, "native-tool");
+      const directory = await createTestTempDirectory(
+        "rea-native-mixed-cleanup-",
+      );
       const nodeSource =
         'require("node:fs").writeFileSync(require("node:path").join(' +
         JSON.stringify(directory) +
         ', process.env.REA_PROCESS_RUN_ID), "ready"); setInterval(() => {}, 1000);\n';
-      await writeFile(executable, "#!" + process.execPath + "\n" + nodeSource, {
-        mode: 0o700,
-      });
-      await chmod(executable, 0o700);
-      const executableSha256 = createHash("sha256")
-        .update(await readFile(executable))
-        .digest("hex");
+      const tool = await nodeTool(directory, nodeSource);
       const owners: Array<{
         readonly runId: string;
         attempts: number;
@@ -676,14 +631,8 @@ describe("native cancellation cleanup provenance", () => {
           },
         };
       };
-      const runner = new XcrunCommandRunner(
-        {},
-        async () => ok(nativeResolvedToolFixture(executable, executableSha256)),
-        launcher,
-      );
-      const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-        await architectureTargetFixture(),
-      );
+      const runner = new XcrunCommandRunner({}, async () => ok(tool), launcher);
+      const client = nativeClient(runner, await architectureTargetFixture());
       const controllers = [new AbortController(), new AbortController()];
       const cancellationReason = { source: "mixed native owner retry" };
       try {
@@ -694,37 +643,15 @@ describe("native cancellation cleanup provenance", () => {
             { signal: controller.signal },
           ),
         );
-        const deadline = Date.now() + 5_000;
-        let ready = false;
-        while (Date.now() < deadline && !ready) {
-          if (owners.length === 2) {
-            const markers = await Promise.all(
-              owners.map(async ({ runId }) => {
-                try {
-                  return (
-                    (await readFile(join(directory!, runId), "utf8")) ===
-                    "ready"
-                  );
-                } catch (cause: unknown) {
-                  if (!(
-                    cause instanceof Error &&
-                    "code" in cause &&
-                    cause.code === "ENOENT"
-                  ))
-                    throw cause;
-                  return false;
-                }
-              }),
-            );
-            ready = markers.every(Boolean);
-          }
-          if (!ready)
-            await new Promise<void>((resolve) => setTimeout(resolve, 10));
-        }
-        expect(
-          ready,
-          "both owned processes reached their filesystem barriers",
-        ).toBe(true);
+        await expect
+          .poll(() =>
+            Promise.all(
+              owners.map(({ runId }) =>
+                readFile(join(directory, runId), "utf8"),
+              ),
+            ),
+          )
+          .toEqual(["ready", "ready"]);
         for (const controller of controllers)
           controller.abort(cancellationReason);
         const results = await Promise.all(pending);
@@ -775,18 +702,14 @@ describe("native returned cleanup ownership", () => {
   it.skipIf(process.platform === "win32")(
     "resolves a returned command error when its exact retained owner later stops",
     async () => {
-      directory = await createTestTempDirectory("rea-native-cleanup-retry-");
-      const ready = join(directory, "ready");
-      const executable = join(directory, "native-tool");
-      await writeFile(
-        executable,
-        `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(ready)}, "ready"); setInterval(() => {}, 1000);\n`,
-        { mode: 0o700 },
+      const directory = await createTestTempDirectory(
+        "rea-native-cleanup-retry-",
       );
-      await chmod(executable, 0o700);
-      const executableSha256 = createHash("sha256")
-        .update(await readFile(executable))
-        .digest("hex");
+      const ready = join(directory, "ready");
+      const tool = await nodeTool(
+        directory,
+        `require("node:fs").writeFileSync(${JSON.stringify(ready)}, "ready"); setInterval(() => {}, 1000);\n`,
+      );
       let cleanupCalls = 0;
       let verifiedCleanup = false;
       let ownedProcess: ProviderProcessHandle | undefined;
@@ -811,14 +734,8 @@ describe("native returned cleanup ownership", () => {
           },
         };
       };
-      const runner = new XcrunCommandRunner(
-        {},
-        async () => ok(nativeResolvedToolFixture(executable, executableSha256)),
-        launcher,
-      );
-      const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-        await architectureTargetFixture(),
-      );
+      const runner = new XcrunCommandRunner({}, async () => ok(tool), launcher);
+      const client = nativeClient(runner, await architectureTargetFixture());
       const controller = new AbortController();
       const cancellationReason = { source: "native cleanup retry regression" };
       try {
@@ -827,33 +744,13 @@ describe("native returned cleanup ownership", () => {
           {},
           { signal: controller.signal },
         );
-        const deadline = Date.now() + 5_000;
-        let readyObserved = false;
-        while (Date.now() < deadline) {
-          try {
-            readyObserved = (await readFile(ready, "utf8")) === "ready";
-          } catch (cause: unknown) {
-            if (!(
-              cause instanceof Error &&
-              "code" in cause &&
-              cause.code === "ENOENT"
-            ))
-              throw cause;
-          }
-          if (readyObserved) break;
-          await new Promise<void>((resolve) => setTimeout(resolve, 10));
-        }
-        expect(
-          readyObserved,
-          "owned Node process reached filesystem barrier",
-        ).toBe(true);
+        await expect.poll(() => readFile(ready, "utf8")).toBe("ready");
         controller.abort(cancellationReason);
-        const original = await pending;
-        if (original.ok) throw new Error("Expected command cancellation");
-        expect(original.error.cause).toBe(cancellationReason);
-        expect(original.error.cleanupIncomplete).toBe(true);
+        const original = expectResultError(await pending);
+        expect(original.cause).toBe(cancellationReason);
+        expect(original.cleanupIncomplete).toBe(true);
         expect(
-          original.error.cleanupResources.some((resource) =>
+          original.cleanupResources.some((resource) =>
             resource.startsWith("process-group:"),
           ),
         ).toBe(true);
@@ -864,7 +761,7 @@ describe("native returned cleanup ownership", () => {
         if (closed.ok) throw new Error("Expected cleanup to remain incomplete");
         expect(closed.error.cleanupIncomplete).toBe(true);
         expect(closed.error.cleanupResources).toEqual(
-          original.error.cleanupResources,
+          original.cleanupResources,
         );
 
         await runner.retryCleanup?.();
@@ -875,14 +772,13 @@ describe("native returned cleanup ownership", () => {
             (ownedProcess.exitCode !== null ||
               ownedProcess.signalCode !== null),
         ).toBe(true);
-        expect(original.error.cleanupIncomplete).toBe(false);
-        expect(original.error.cleanupResources).toEqual([]);
+        expect(original.cleanupIncomplete).toBe(false);
+        expect(original.cleanupResources).toEqual([]);
         expect(closed.error.cleanupIncomplete).toBe(false);
         expect(closed.error.cleanupResources).toEqual([]);
         await expect(client.close()).resolves.toMatchObject({ ok: true });
       } finally {
         if (ownedProcess !== undefined) await stopTestChild(ownedProcess);
-        await client.close();
       }
     },
   );
@@ -944,9 +840,7 @@ describe("native late cancellation with cleanup", () => {
         ),
       launcher,
     );
-    const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-      await architectureTargetFixture(),
-    );
+    const client = nativeClient(runner, await architectureTargetFixture());
     try {
       const pending = client.execute(
         "list_architectures",
@@ -958,11 +852,9 @@ describe("native late cancellation with cleanup", () => {
       controller.abort(cancellationReason);
       nativeCleanupStart.release();
 
-      const result = await pending;
-      if (result.ok)
-        throw new Error("Expected the process failure to remain primary");
-      expect(result.error._tag).toBe("ProviderAdapterError");
-      expect(result.error.cause).toMatchObject({
+      const error = expectResultError(await pending);
+      expect(error._tag).toBe("ProviderAdapterError");
+      expect(error.cause).toMatchObject({
         reason: "nonzero-exit",
         capture: {
           stdout: "partial native output",
@@ -971,11 +863,11 @@ describe("native late cancellation with cleanup", () => {
         },
         cleanupFailure: "controlled cleanup remains incomplete",
       });
-      expect(result.error.cause).toMatchObject({
+      expect(error.cause).toMatchObject({
         cancellation: { reason: cancellationReason },
       });
-      expect(result.error.cause).toHaveProperty("cleanupOwner");
-      expect(result.error.cleanup).toMatchObject({
+      expect(error.cause).toHaveProperty("cleanupOwner");
+      expect(error.cleanup).toMatchObject({
         reason: "controlled cleanup remains incomplete",
       });
       expect(cleanupCalls).toBe(1);
@@ -993,26 +885,21 @@ describe("native late cancellation with cleanup", () => {
 
 describe("native command failure capture and limits", () => {
   it("bounds both failure streams at a UTF-8 boundary while keeping their totals", async () => {
-    const runner = new XcrunCommandRunner({}, () =>
-      Promise.resolve(
-        ok(nativeResolvedToolFixture(process.execPath, "a".repeat(64))),
-      ),
-    );
+    const runner = nodeRunner();
     const stdout = `${"x".repeat(NATIVE_FAILURE_DIAGNOSTIC_BYTES - 1)}é${"y".repeat(1024)}`;
     const stderr = "z".repeat(NATIVE_FAILURE_DIAGNOSTIC_BYTES + 1024);
-    const result = await runner.run(
-      "file",
-      [
-        "-e",
-        `const stdout = "x".repeat(${String(NATIVE_FAILURE_DIAGNOSTIC_BYTES - 1)}) + "\u00e9" + "y".repeat(1024); const stderr = "z".repeat(${String(NATIVE_FAILURE_DIAGNOSTIC_BYTES + 1024)}); process.stdout.write(stdout, () => process.stderr.write(stderr, () => process.exit(3)));`,
-      ],
-      {},
+    const error = expectResultError(
+      await runner.run(
+        "file",
+        [
+          "-e",
+          `const stdout = "x".repeat(${String(NATIVE_FAILURE_DIAGNOSTIC_BYTES - 1)}) + "\u00e9" + "y".repeat(1024); const stderr = "z".repeat(${String(NATIVE_FAILURE_DIAGNOSTIC_BYTES + 1024)}); process.stdout.write(stdout, () => process.stderr.write(stderr, () => process.exit(3)));`,
+        ],
+        {},
+      ),
     );
-
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.reason).toBe("nonzero-exit");
-    expect(result.error.capture).toMatchObject({
+    expect(error.reason).toBe("nonzero-exit");
+    expect(error.capture).toMatchObject({
       stdout: "x".repeat(NATIVE_FAILURE_DIAGNOSTIC_BYTES - 1),
       stderr: "z".repeat(NATIVE_FAILURE_DIAGNOSTIC_BYTES),
       stdoutBytes: Buffer.byteLength(stdout),
@@ -1023,34 +910,26 @@ describe("native command failure capture and limits", () => {
   });
 
   it("rejects output beyond the complete native-command budget", async () => {
-    const runner = new XcrunCommandRunner({}, () =>
-      Promise.resolve(
-        ok(nativeResolvedToolFixture(process.execPath, "a".repeat(64))),
-      ),
-    );
+    const runner = nodeRunner();
     const megabytesOverBudget =
       Math.ceil(NATIVE_COMMAND_OUTPUT_BUDGET_BYTES / (1024 * 1024)) + 1;
-    const result = await runner.run(
-      "file",
-      [
-        "-e",
-        `async function main() { const chunk = "x".repeat(1024 * 1024); for (let i = 0; i < ${String(megabytesOverBudget)}; i += 1) await new Promise((resolve) => process.stdout.write(chunk, resolve)); } void main()`,
-      ],
-      {},
+    const error = expectResultError(
+      await runner.run(
+        "file",
+        [
+          "-e",
+          `async function main() { const chunk = "x".repeat(1024 * 1024); for (let i = 0; i < ${String(megabytesOverBudget)}; i += 1) await new Promise((resolve) => process.stdout.write(chunk, resolve)); } void main()`,
+        ],
+        {},
+      ),
     );
-
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.reason).toBe("output-limit");
-    expect(result.error.capture?.truncated).toBe(true);
+    expect(error.reason).toBe("output-limit");
+    expect(error.capture?.truncated).toBe(true);
     expect(
-      (result.error.capture?.stdoutBytes ?? 0) +
-        (result.error.capture?.stderrBytes ?? 0),
+      (error.capture?.stdoutBytes ?? 0) + (error.capture?.stderrBytes ?? 0),
     ).toBeLessThanOrEqual(NATIVE_COMMAND_OUTPUT_BUDGET_BYTES);
-    expect(result.error.capture?.stdout.length).toBe(
-      NATIVE_FAILURE_DIAGNOSTIC_BYTES,
-    );
-    expect(result.error.capture?.stdoutBytes).toBeGreaterThan(
+    expect(error.capture?.stdout.length).toBe(NATIVE_FAILURE_DIAGNOSTIC_BYTES);
+    expect(error.capture?.stdoutBytes).toBeGreaterThan(
       NATIVE_FAILURE_DIAGNOSTIC_BYTES,
     );
   });
@@ -1085,18 +964,15 @@ describe("native command cleanup lifecycle", () => {
       );
     });
 
-    const initial = await runner.run("file", [], {});
-    if (initial.ok) throw new Error("Expected resolver failure");
-    expect(initial.error.cleanupMarker?.cleanupIncomplete).toBe(true);
-    const blocked = await runner.run("file", [], {});
-    if (blocked.ok)
-      throw new Error("Expected unresolved cleanup to block launch");
-    expect(blocked.error.cleanupFailures).toHaveLength(1);
-    expect(blocked.error.cleanupFailures[0]?.reason).toBe(
+    const initial = expectResultError(await runner.run("file", [], {}));
+    expect(initial.cleanupMarker?.cleanupIncomplete).toBe(true);
+    const blocked = expectResultError(await runner.run("file", [], {}));
+    expect(blocked.cleanupFailures).toHaveLength(1);
+    expect(blocked.cleanupFailures[0]?.reason).toBe(
       "native command ownership remains unresolved",
     );
     expect(await runner.retryCleanup()).toHaveLength(1);
-    expect(initial.error.cleanupMarker?.cleanupIncomplete).toBe(true);
+    expect(initial.cleanupMarker?.cleanupIncomplete).toBe(true);
     expect(resolveCalls).toBe(1);
   });
 
@@ -1126,9 +1002,7 @@ describe("native command cleanup lifecycle", () => {
           : [];
       },
     };
-    const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-      await architectureTargetFixture(),
-    );
+    const client = nativeClient(runner, await architectureTargetFixture());
 
     const execution = client.execute("list_architectures", {});
     const commandResult = err(
@@ -1220,30 +1094,18 @@ describe("native command failure projection", () => {
         ),
       retryCleanup: async () => failures,
     };
-    const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-      await architectureTargetFixture(),
+    const client = nativeClient(runner, await architectureTargetFixture());
+    const error = expectResultError(
+      await client.execute("list_architectures", {}),
     );
-    try {
-      const result = await client.execute("list_architectures", {});
-      if (result.ok) throw new Error("Expected native command failure");
-      expect(result.error.cleanupIncomplete).toBe(true);
-      releaseOwnedCleanup(marker);
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(result.error.cleanupResources).toEqual([
-        "run:known",
-        "run:unknown",
-      ]);
+    expect(error.cleanupIncomplete).toBe(true);
+    releaseOwnedCleanup(marker);
+    expect(error.cleanupIncomplete).toBe(true);
+    expect(error.cleanupResources).toEqual(["run:known", "run:unknown"]);
 
-      const closed = await client.close();
-      if (closed.ok) throw new Error("Expected unknown owner cleanup facts");
-      expect(closed.error.cleanupIncomplete).toBe(true);
-      expect(closed.error.cleanupResources).toEqual([
-        "run:known",
-        "run:unknown",
-      ]);
-    } finally {
-      await client.close();
-    }
+    const closed = expectResultError(await client.close());
+    expect(closed.cleanupIncomplete).toBe(true);
+    expect(closed.cleanupResources).toEqual(["run:known", "run:unknown"]);
   });
 
   it("projects native cancellation output and incomplete cleanup to callers", async () => {
@@ -1272,14 +1134,14 @@ describe("native command failure projection", () => {
         );
       },
     };
-    const result = await new NativeMacOSProvider({}, runner, "darwin")
-      .createClient(await architectureTargetFixture())
-      .execute("list_architectures", {});
-
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error.cause).toBe(cancellationReason);
-    expect(result.error.capturedOutput).toMatchObject({
+    const error = expectResultError(
+      await nativeClient(runner, await architectureTargetFixture()).execute(
+        "list_architectures",
+        {},
+      ),
+    );
+    expect(error.cause).toBe(cancellationReason);
+    expect(error.capturedOutput).toMatchObject({
       stdout: "partial output",
       stderr: "partial diagnostic",
       stdout_bytes: 14,
@@ -1287,11 +1149,11 @@ describe("native command failure projection", () => {
       signal: "SIGKILL",
       truncated: false,
     });
-    expect(result.error.cleanup).toEqual({
+    expect(error.cleanup).toEqual({
       reason: "process group cleanup was not confirmed",
       resources: ["process-group:1234"],
     });
-    expect(projectAnalysisError(result.error).details).toMatchObject({
+    expect(projectAnalysisError(error).details).toMatchObject({
       captured_output: {
         stdout_bytes: 14,
         stderr_bytes: 19,
@@ -1313,14 +1175,14 @@ describe("native command failure projection", () => {
           return err(new NativeCommandFailure(tool, reason));
         },
       };
-      const result = await new NativeMacOSProvider({}, runner, "darwin")
-        .createClient(await architectureTargetFixture())
-        .execute("list_architectures", {});
-
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(result.error._tag).toBe(tag);
-      expect(projectAnalysisError(result.error).code).toBe(code);
+      const error = expectResultError(
+        await nativeClient(runner, await architectureTargetFixture()).execute(
+          "list_architectures",
+          {},
+        ),
+      );
+      expect(error._tag).toBe(tag);
+      expect(projectAnalysisError(error).code).toBe(code);
     },
   );
 });
@@ -1329,9 +1191,7 @@ describe("native macOS provider inspection", () => {
   it("normalizes comprehensive Mach-O inspection with exact bounded provenance", async () => {
     const target = await inspectionFixture();
     const runner = new FixtureRunner({ lipo: await fixture("lipo-thin.txt") });
-    const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-      target,
-    );
+    const client = nativeClient(runner, target);
     const execution = await client.execute("inspect_macho", {});
     if (!execution.ok) throw execution.error;
     expect(execution.value.provider.id).toBe("native-macos");
@@ -1362,9 +1222,7 @@ describe("native macOS provider inspection", () => {
     const runner = new FixtureRunner({
       lipo: await fixture("lipo-thin.txt"),
     });
-    const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-      await inspectionFixture(true),
-    );
+    const client = nativeClient(runner, await inspectionFixture(true));
 
     const execution = await client.execute("inspect_macho", {});
 
@@ -1394,11 +1252,10 @@ describe("native macOS provider inspection", () => {
   });
 
   it("keeps Mach-O inspection available when optional vtool is unavailable", async () => {
-    const client = new NativeMacOSProvider(
-      {},
+    const client = nativeClient(
       new VtoolFailingRunner("unavailable"),
-      "darwin",
-    ).createClient(await inspectionFixture());
+      await inspectionFixture(),
+    );
 
     const execution = await client.execute("inspect_macho", {});
 
@@ -1415,11 +1272,7 @@ describe("native macOS provider inspection", () => {
   });
 
   it("propagates optional vtool failures other than unavailability", async () => {
-    const client = new NativeMacOSProvider(
-      {},
-      new VtoolFailingRunner("io"),
-      "darwin",
-    ).createClient(machoTarget("/private/fixture"));
+    const client = nativeClient(new VtoolFailingRunner("io"));
 
     const execution = await client.execute("inspect_macho", {});
 
@@ -1430,17 +1283,16 @@ describe("native macOS provider inspection", () => {
   });
 
   it("supports architectures, signatures, plists, and ordered demangling", async () => {
-    directory = await createTestTempDirectory("rea-native-");
+    const directory = await createTestTempDirectory("rea-native-");
     const app = join(directory, "Fixture.app");
     const executable = join(app, "Contents/MacOS/Fixture");
     await mkdir(join(app, "Contents/MacOS"), { recursive: true });
     await writeFile(executable, fat([0x01000007, 0x0100000c]));
     await writeFixturePlist(join(app, "Contents/Info.plist"));
-    const client = new NativeMacOSProvider(
-      {},
+    const client = nativeClient(
       new FixtureRunner(),
-      "darwin",
-    ).createClient(await nativeMachoTargetForFile(executable, app));
+      await nativeMachoTargetForFile(executable, app),
+    );
 
     const architectures = await client.execute("list_architectures", {});
     expect(architectures.ok && architectures.value.result).toMatchObject({
@@ -1473,17 +1325,16 @@ describe("native macOS provider inspection", () => {
 
 describe("native macOS provider raw results", () => {
   it("records command provenance once, in the normalized result", async () => {
-    directory = await createTestTempDirectory("rea-native-");
+    const directory = await createTestTempDirectory("rea-native-");
     const app = join(directory, "Fixture.app");
     const executable = join(app, "Contents/MacOS/Fixture");
     await mkdir(join(app, "Contents/MacOS"), { recursive: true });
     await writeFile(executable, inspectionImage());
     await writeFixturePlist(join(app, "Contents/Info.plist"));
-    const client = new NativeMacOSProvider(
-      {},
+    const client = nativeClient(
       new FixtureRunner({ lipo: await fixture("lipo-thin.txt") }),
-      "darwin",
-    ).createClient(await nativeMachoTargetForFile(executable, app));
+      await nativeMachoTargetForFile(executable, app),
+    );
     const requests: readonly (readonly [
       Parameters<typeof client.execute>[0],
       Parameters<typeof client.execute>[1],
@@ -1517,17 +1368,13 @@ describe("native macOS provider raw results", () => {
 
 describe("native plist defaults for iOS-style bundles", () => {
   it("defaults to the Info.plist the bundle program was resolved from", async () => {
-    directory = await createTestTempDirectory("rea-native-flat-");
+    const directory = await createTestTempDirectory("rea-native-flat-");
     const app = join(directory, "Flat.app");
     const executable = join(app, "Flat");
     await mkdir(app, { recursive: true });
     await writeFile(executable, "fixture");
     await writeFixturePlist(join(app, "Info.plist"));
-    const client = new NativeMacOSProvider(
-      {},
-      new FixtureRunner(),
-      "darwin",
-    ).createClient({
+    const client = nativeClient(new FixtureRunner(), {
       ...(await nativeMachoTargetForFile(executable, app)),
       bundleInfoPlist: join(app, "Info.plist"),
     });
@@ -1540,7 +1387,9 @@ describe("native plist defaults for iOS-style bundles", () => {
 });
 
 it("rejects malformed selected plist bytes that plutil also rejects instead of inventing facts", async () => {
-  directory = await createTestTempDirectory("rea-native-malformed-plist-");
+  const directory = await createTestTempDirectory(
+    "rea-native-malformed-plist-",
+  );
   const app = join(directory, "Malformed.app");
   const path = join(app, "Contents/Info.plist");
   await mkdir(join(app, "Contents"), { recursive: true });
@@ -1561,7 +1410,8 @@ it("rejects malformed selected plist bytes that plutil also rejects instead of i
       });
     },
   };
-  const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
+  const client = nativeClient(
+    runner,
     machoTarget(join(app, "Contents/MacOS/Fixture"), app),
   );
   for (const [parameters, tag] of [
@@ -1604,16 +1454,17 @@ class EntitlementsRunner extends FixtureRunner {
 
 describe("native signature entitlements", () => {
   it("retains own entitlement dictionary keys through signature Evidence", async () => {
-    directory = await createTestTempDirectory("rea-signature-entitlements-");
+    const directory = await createTestTempDirectory(
+      "rea-signature-entitlements-",
+    );
     const executable = join(directory, "fixture");
     await writeFile(executable, "fixture");
-    const client = new NativeMacOSProvider(
-      {},
+    const client = nativeClient(
       new EntitlementsRunner(
         '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.app-sandbox</key><true/><key>__proto__</key><dict><key>com.apple.security.get-task-allow</key><true/></dict></dict></plist>',
       ),
-      "darwin",
-    ).createClient(await nativeMachoTargetForFile(executable));
+      await nativeMachoTargetForFile(executable),
+    );
 
     const signature = await client.execute("inspect_signature", {});
 
@@ -1636,16 +1487,15 @@ describe("native signature entitlements", () => {
 
 describe("native signature repeated entitlement keys", () => {
   it("keeps the last value and reports the repeated key as a limitation", async () => {
-    directory = await createTestTempDirectory("rea-signature-repeated-");
+    const directory = await createTestTempDirectory("rea-signature-repeated-");
     const executable = join(directory, "fixture");
     await writeFile(executable, "fixture");
-    const client = new NativeMacOSProvider(
-      {},
+    const client = nativeClient(
       new EntitlementsRunner(
         '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/><key>com.apple.security.get-task-allow</key><false/></dict></plist>',
       ),
-      "darwin",
-    ).createClient(await nativeMachoTargetForFile(executable));
+      await nativeMachoTargetForFile(executable),
+    );
 
     const signature = await client.execute("inspect_signature", {});
 
@@ -1677,19 +1527,18 @@ class VerboseCodeSignFailureRunner extends FixtureRunner {
 
 describe("native signature failure diagnostics", () => {
   it("bounds accepted nonzero codesign output once it becomes a failure", async () => {
-    directory = await createTestTempDirectory("rea-signature-failure-");
+    const directory = await createTestTempDirectory("rea-signature-failure-");
     const executable = join(directory, "fixture");
     await writeFile(executable, "fixture");
-    const client = new NativeMacOSProvider(
-      {},
+    const client = nativeClient(
       new VerboseCodeSignFailureRunner(),
-      "darwin",
-    ).createClient(await nativeMachoTargetForFile(executable));
+      await nativeMachoTargetForFile(executable),
+    );
 
-    const signature = await client.execute("inspect_signature", {});
-
-    if (signature.ok) throw new Error("A failed codesign run must fail");
-    expect(signature.error.capturedOutput).toMatchObject({
+    const signature = expectResultError(
+      await client.execute("inspect_signature", {}),
+    );
+    expect(signature.capturedOutput).toMatchObject({
       stderr: "e".repeat(NATIVE_FAILURE_DIAGNOSTIC_BYTES),
       stderr_bytes: NATIVE_FAILURE_DIAGNOSTIC_BYTES * 2,
       truncated: true,
@@ -1699,14 +1548,10 @@ describe("native signature failure diagnostics", () => {
 
 describe("native dispatch metadata error results", () => {
   it("preserves tagged cancellation and integrity failures", async () => {
-    directory = await createTestTempDirectory("rea-dispatch-errors-");
+    const directory = await createTestTempDirectory("rea-dispatch-errors-");
     const targetPath = join(directory, "fixture.macho");
     await writeFile(targetPath, "bound target bytes");
-    const client = new NativeMacOSProvider(
-      {},
-      new FixtureRunner(),
-      "darwin",
-    ).createClient(machoTarget(targetPath));
+    const client = nativeClient(new FixtureRunner(), machoTarget(targetPath));
     const controller = new AbortController();
     const cancelled = client.execute(
       "inspect_native_dispatch_metadata",
@@ -1719,11 +1564,10 @@ describe("native dispatch metadata error results", () => {
       "AnalysisCancelledError",
     );
 
-    const mismatchedClient = new NativeMacOSProvider(
-      {},
-      new FixtureRunner(),
-      "darwin",
-    ).createClient({ ...machoTarget(targetPath), sha256: "f".repeat(64) });
+    const mismatchedClient = nativeClient(new FixtureRunner(), {
+      ...machoTarget(targetPath),
+      sha256: "f".repeat(64),
+    });
     const integrityResult = await mismatchedClient.execute(
       "inspect_native_dispatch_metadata",
       {},
@@ -1736,11 +1580,10 @@ describe("native dispatch metadata error results", () => {
 
 describe("native macOS provider failures and parsing", () => {
   it("classifies unavailable, malformed, command failure, and cancellation", async () => {
-    const unavailable = new NativeMacOSProvider(
-      {},
+    const unavailable = nativeClient(
       new FailingRunner("unavailable"),
-      "darwin",
-    ).createClient(await architectureTargetFixture());
+      await architectureTargetFixture(),
+    );
     const unavailableResult = await unavailable.execute(
       "list_architectures",
       {},
@@ -1753,11 +1596,10 @@ describe("native macOS provider failures and parsing", () => {
       "lipo is unavailable through xcrun.",
     );
 
-    const malformed = new NativeMacOSProvider(
-      {},
+    const malformed = nativeClient(
       new FixtureRunner({ lipo: "malformed" }),
-      "darwin",
-    ).createClient(await architectureTargetFixture());
+      await architectureTargetFixture(),
+    );
     const malformedResult = await malformed.execute("list_architectures", {});
     expect(!malformedResult.ok && malformedResult.error._tag).toBe(
       "AnalysisOutputError",
@@ -1767,11 +1609,10 @@ describe("native macOS provider failures and parsing", () => {
       ["io", "ProviderAdapterError"],
       ["cancelled", "AnalysisCancelledError"],
     ] as const) {
-      const client = new NativeMacOSProvider(
-        {},
+      const client = nativeClient(
         new FailingRunner(reason),
-        "darwin",
-      ).createClient(await architectureTargetFixture());
+        await architectureTargetFixture(),
+      );
       const result = await client.execute("list_architectures", {});
       expect(!result.ok && result.error._tag).toBe(tag);
     }
@@ -1800,12 +1641,11 @@ describe("native macOS provider failures and parsing", () => {
     "refuses to list architectures of a $format target without running lipo",
     async (target) => {
       const runner = new CountingRunner();
-      const result = await new NativeMacOSProvider({}, runner, "darwin")
-        .createClient(target)
-        .execute("list_architectures", {});
-      if (result.ok) throw new Error("Expected a non-Mach-O refusal");
-      expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
-      expect(projectAnalysisError(result.error)).toMatchObject({
+      const error = expectResultError(
+        await nativeClient(runner, target).execute("list_architectures", {}),
+      );
+      expect(error._tag).toBe("AnalysisCapabilityUnavailableError");
+      expect(projectAnalysisError(error)).toMatchObject({
         code: "capability_unavailable",
         details: { reason: "Active artifact is not Mach-O." },
       });
@@ -1914,9 +1754,10 @@ describe("native signature inspection target scope", () => {
             }
           : await nativeElfTarget();
       const runner = new CountingRunner();
-      const result = await new NativeMacOSProvider({}, runner, "darwin")
-        .createClient(target)
-        .execute("inspect_signature", {});
+      const result = await nativeClient(runner, target).execute(
+        "inspect_signature",
+        {},
+      );
       if (result.ok) throw new Error("Expected a non-Mach-O refusal");
       expect(result.error._tag).toBe("AnalysisCapabilityUnavailableError");
       expect(projectAnalysisError(result.error)).toMatchObject({
@@ -1928,7 +1769,7 @@ describe("native signature inspection target scope", () => {
 });
 
 const nativeElfTarget = async () => {
-  directory = await createTestTempDirectory("rea-native-elf-target-");
+  const directory = await createTestTempDirectory("rea-native-elf-target-");
   const path = join(directory, "fixture.elf");
   const header = Buffer.alloc(64);
   header.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
@@ -1996,63 +1837,16 @@ it("does not reopen a resolved preparation cleanup marker or invent absent compi
     cause: inspection,
   });
   const runner: NativeCommandRunner = { run: async () => err(failure) };
-  const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-    machoTarget("/fixture"),
-  );
-  try {
-    const result = await client.execute("demangle_swift", {
+  const client = nativeClient(runner);
+  const error = expectResultError(
+    await client.execute("demangle_swift", {
       symbols: ["fixture"],
-    });
-    if (result.ok) throw new Error("Expected preparation failure");
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.capturedOutput).toEqual(capturedOutput);
-    expect(result.error.capturedOutput).not.toHaveProperty("stdout_bytes");
-    expect(result.error.capturedOutput).not.toHaveProperty("exit_code");
-  } finally {
-    await client.close();
-  }
-});
-
-it("retains an owned preparation cleanup marker when the command deadline expires", async () => {
-  const marker = new ProviderCleanupError(
-    "process-ownership",
-    ["owned helper root"],
-    { reason: "controlled cleanup failure" },
+    }),
   );
-  const reason = new Error("command deadline");
-  const inspection = new DarwinProcessOwnershipInspectionError(
-    "cancelled preparation",
-    { cancellation: { reason }, cleanupFailure: marker },
-  );
-  const owned = new OwnedCommandFailure(
-    "timeout",
-    "command preparation timed out",
-    null,
-    null,
-    { cause: inspection, preparationFailure: inspection },
-  );
-  const failure = new NativeCommandFailure("swift-demangle", "timeout", null, {
-    cause: owned,
-  });
-  const runner: NativeCommandRunner = { run: async () => err(failure) };
-  const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-    machoTarget("/fixture"),
-  );
-  try {
-    const result = await client.execute("demangle_swift", {
-      symbols: ["fixture"],
-    });
-    if (result.ok) throw new Error("Expected preparation timeout");
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(primaryAnalysisError(result.error)).toMatchObject({
-      _tag: "AnalysisTimeoutError",
-      cause: failure,
-    });
-    releaseOwnedCleanup(marker);
-    expect(result.error.cleanupIncomplete).toBe(false);
-  } finally {
-    await client.close();
-  }
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(error.capturedOutput).toEqual(capturedOutput);
+  expect(error.capturedOutput).not.toHaveProperty("stdout_bytes");
+  expect(error.capturedOutput).not.toHaveProperty("exit_code");
 });
 
 it("reports the selected command deadline when preparation times out", async () => {
@@ -2077,36 +1871,31 @@ it("reports the selected command deadline when preparation times out", async () 
     cause: owned,
   });
   const runner: NativeCommandRunner = { run: async () => err(failure) };
-  const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-    machoTarget("/fixture"),
-  );
-  try {
-    const result = await client.execute("demangle_swift", {
+  const client = nativeClient(runner);
+  const error = expectResultError(
+    await client.execute("demangle_swift", {
       symbols: ["fixture"],
       native_command_timeout_ms: 1_500,
-    });
-    if (result.ok) throw new Error("Expected preparation timeout");
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(primaryAnalysisError(result.error)).toMatchObject({
-      _tag: "AnalysisTimeoutError",
-      cause: failure,
-    });
-    const projected = projectAnalysisError(primaryAnalysisError(result.error));
-    expect(projected.details).toMatchObject({
-      operation: "demangle_swift",
-      timeout_ms: 1_500,
-    });
-    expect(projected.remediation.action).toMatch(
-      new RegExp(
-        `^Increase native_command_timeout_ms above 1500 .*The ${String(NATIVE_COMMAND_OUTPUT_BUDGET_BYTES)}-byte command output allowance`,
-        "u",
-      ),
-    );
-    releaseOwnedCleanup(marker);
-    expect(result.error.cleanupIncomplete).toBe(false);
-  } finally {
-    await client.close();
-  }
+    }),
+  );
+  expect(error.cleanupIncomplete).toBe(true);
+  expect(primaryAnalysisError(error)).toMatchObject({
+    _tag: "AnalysisTimeoutError",
+    cause: failure,
+  });
+  const projected = projectAnalysisError(primaryAnalysisError(error));
+  expect(projected.details).toMatchObject({
+    operation: "demangle_swift",
+    timeout_ms: 1_500,
+  });
+  expect(projected.remediation.action).toMatch(
+    new RegExp(
+      `^Increase native_command_timeout_ms above 1500 .*The ${String(NATIVE_COMMAND_OUTPUT_BUDGET_BYTES)}-byte command output allowance`,
+      "u",
+    ),
+  );
+  releaseOwnedCleanup(marker);
+  expect(error.cleanupIncomplete).toBe(false);
 });
 
 it("projects an ownership-helper compile timeout independently from the command deadline", async () => {
@@ -2129,31 +1918,26 @@ it("projects an ownership-helper compile timeout independently from the command 
     cause: inspection,
   });
   const runner: NativeCommandRunner = { run: async () => err(failure) };
-  const client = new NativeMacOSProvider({}, runner, "darwin").createClient(
-    machoTarget("/fixture"),
-  );
-  try {
-    const result = await client.execute("demangle_swift", {
+  const client = nativeClient(runner);
+  const error = expectResultError(
+    await client.execute("demangle_swift", {
       symbols: ["fixture"],
       native_command_timeout_ms: 60_000,
-    });
-    if (result.ok) throw new Error("Expected ownership-helper timeout");
-    expect(result.error).toMatchObject({ _tag: "AnalysisTimeoutError" });
-    expect(result.error.diagnostics).toMatchObject({
-      compiler_outcome: { outcome: "timed_out", timeout_ms: 1 },
-    });
+    }),
+  );
+  expect(error).toMatchObject({ _tag: "AnalysisTimeoutError" });
+  expect(error.diagnostics).toMatchObject({
+    compiler_outcome: { outcome: "timed_out", timeout_ms: 1 },
+  });
 
-    const projected = projectAnalysisError(result.error);
-    expect(projected).toMatchObject({
-      code: "provider_timeout",
-      category: "timeout",
-      retryable: true,
-    });
-    expect(projected.details).toMatchObject({ timeout_ms: 1 });
-    expect(projected.remediation.action).toMatch(
-      /^The effective REA_SWIFTC_COMPILE_TIMEOUT_MS value is 1 ms/u,
-    );
-  } finally {
-    await client.close();
-  }
+  const projected = projectAnalysisError(error);
+  expect(projected).toMatchObject({
+    code: "provider_timeout",
+    category: "timeout",
+    retryable: true,
+  });
+  expect(projected.details).toMatchObject({ timeout_ms: 1 });
+  expect(projected.remediation.action).toMatch(
+    /^The effective REA_SWIFTC_COMPILE_TIMEOUT_MS value is 1 ms/u,
+  );
 });

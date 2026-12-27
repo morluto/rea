@@ -75,10 +75,15 @@ cliTest(
         resource: "capacity",
         reason: parsed.error.failure.detail,
         reported_limits: { max_signing_block_pairs: 4096 },
-        refusal: {
-          kind: "fixed_ceiling",
-          operation: "inspect_apk_signature",
-          allowance_kind: "count",
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_signing_block_pairs",
+          effective_value: 4096,
+          unit: "count",
+          minimum: 1,
+          maximum: 65_536,
+          default_value: 4096,
+          applies_at: "next_call",
         },
       },
     };
@@ -88,7 +93,25 @@ cliTest(
     expect(reply.exitCode, reply.stderr).toBe(1);
     const error = analysisErrorProjectionSchema.parse(reply.json);
     expect(error).toMatchObject(expected);
-    expect(error.remediation.action).toContain("4096");
+    expect(error.details?.limit).not.toHaveProperty("required_value");
+    expect(error.remediation.action).toContain("max_signing_block_pairs");
+    const raisedCli = await cli.run({
+      arguments: [
+        "inspect-apk-signature",
+        paths.get(4097)!,
+        "--max-signing-block-pairs",
+        "4097",
+        "--detail",
+        "complete",
+        "--json",
+      ],
+    });
+    expect(raisedCli.exitCode, raisedCli.stderr).toBe(0);
+    const raisedCliEvidence = parseEvidence(raisedCli.json);
+    expect(raisedCliEvidence.parameters).toEqual({
+      path: paths.get(4097),
+      max_signing_block_pairs: 4097,
+    });
     const malformedExpected = {
       code: "unsupported_target",
       details: {
@@ -110,6 +133,16 @@ cliTest(
       path: paths.get(4097),
     });
     expect(parseMcpToolError(rejected).error).toMatchObject(expected);
+    const raisedMcp = await call("inspect_apk_signature", {
+      path: paths.get(4097),
+      max_signing_block_pairs: 4097,
+      detail: "complete",
+    });
+    expect(raisedMcp.isError, JSON.stringify(raisedMcp.content)).not.toBe(true);
+    expect(parseEvidence(raisedMcp.structuredContent).parameters).toEqual({
+      path: paths.get(4097),
+      max_signing_block_pairs: 4097,
+    });
     const malformed = await call("inspect_apk_signature", {
       path: malformedPath,
     });
@@ -124,7 +157,31 @@ cliTest(
       expect(report.artifact.path).toBe(path);
       expect(report.artifact.sha256).toBe(digests.get(count));
       expect(report.posture.strongest_scheme).toBe("none");
+      const completeReply = await call("inspect_apk_signature", {
+        path,
+        detail: "complete",
+      });
+      expect(
+        completeReply.isError,
+        JSON.stringify(completeReply.content),
+      ).not.toBe(true);
+      expect(parseEvidence(completeReply.structuredContent).parameters).toEqual(
+        { path },
+      );
     }
+    const defaultCli = await cli.run({
+      arguments: [
+        "inspect-apk-signature",
+        paths.get(1)!,
+        "--detail",
+        "complete",
+        "--json",
+      ],
+    });
+    expect(defaultCli.exitCode, defaultCli.stderr).toBe(0);
+    expect(parseEvidence(defaultCli.json).parameters).toEqual({
+      path: paths.get(1),
+    });
   },
 );
 
@@ -177,14 +234,58 @@ cliTest(
           operation: "inspect_apk_signature",
           resource: "capacity",
           reason: `APK Signature Scheme ${scheme} holds more ${boundary} than the 32 limit.`,
+          limit: {
+            control_kind: "parameter",
+            parameter: key,
+            effective_value: 32,
+            unit: "count",
+            minimum: 1,
+            maximum: 512,
+            default_value: 32,
+            applies_at: "next_call",
+          },
         },
       });
       expect(error.details?.reported_limits).toEqual({ [key]: 32 });
-      expect(error.remediation.action).toBe(
-        `The APK Signature Scheme ${scheme} allowance of 32 ${boundary} (this release has no runtime override) is a fixed count. Waiting for an active analysis to finish does not raise it. Repeating the unchanged request fails the same way.`,
-      );
+      expect(error.details?.limit).not.toHaveProperty("required_value");
+      expect(error.remediation.action).toContain(key);
       const rejected = await call("inspect_apk_signature", { path });
-      expect(parseMcpToolError(rejected).error).toEqual(error);
+      const mcpError = parseMcpToolError(rejected).error;
+      expect(mcpError).toMatchObject({
+        code: "resource_constraint",
+        retryable: false,
+        message: error.message,
+        details: {
+          operation: "inspect_apk_signature",
+          resource: "capacity",
+          reason: error.details?.reason,
+          reported_limits: { [key]: 32 },
+          limit: {
+            control_kind: "parameter",
+            parameter: key,
+            effective_value: 32,
+            unit: "count",
+            minimum: 1,
+            maximum: 512,
+            default_value: 32,
+            applies_at: "next_call",
+          },
+        },
+      });
+      expect(mcpError.details?.limit).not.toHaveProperty("required_value");
+      expect(mcpError.details?.limit).not.toHaveProperty("cli_flag");
+      expect(mcpError.remediation.action).toContain(key);
+      expect(mcpError.remediation.action).toContain("inspect_apk_signature");
+      const raised = await call("inspect_apk_signature", {
+        path,
+        [key]: 33,
+        detail: "complete",
+      });
+      expect(raised.isError, JSON.stringify(raised.content)).not.toBe(true);
+      expect(parseEvidence(raised.structuredContent).parameters).toEqual({
+        path,
+        [key]: 33,
+      });
     }
   },
 );

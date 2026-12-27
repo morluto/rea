@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { nativeExportsSchema } from "../../../src/domain/native/nativeExports.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { peExportImage } from "../../fixtures/binaryDiagnostics/nativeExports.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { readNativeExports } from "../../support/cli/nativeExports.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 cliTest(
   "reports the last PE ordinal when an unused EAT slot follows it",
@@ -59,8 +61,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         ordinal: 0x1_0000_0000,
       },
     ];
-    const mcp =
-      surface === "stdio MCP" ? await connectLocalToolsMcp() : undefined;
+    const mcp = surface === "stdio MCP" ? await sharedMcp() : undefined;
 
     for (const fixture of cases) {
       const path = join(root, `${fixture.name}.dll`);
@@ -107,7 +108,7 @@ cliTest.for([32, 64] as const)(
     const lastNameOffset = bytes.indexOf(tailName) - 0x400;
     const nameEnd = lastNameOffset + tailName.length;
     const virtualSizeField = 152 + (bits === 32 ? 224 : 240) + 8;
-    const mcp = await connectLocalToolsMcp();
+    const mcp = await sharedMcp();
     const contract = toolContract("inspect_native_exports");
 
     for (const [size, expectedNames] of [

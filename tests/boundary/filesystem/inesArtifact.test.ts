@@ -15,6 +15,8 @@ import { join } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { classifyArtifactBytesAtPath } from "../../fixtures/artifactClassification.js";
@@ -31,7 +33,6 @@ import {
   extractArtifact,
   materializeArtifactInventoryInScope as materializeInScope,
 } from "../../../src/artifacts/extraction/ArtifactExtraction.js";
-import { abortIfNeeded } from "../../../src/resources/StreamDigest.js";
 
 const AGED_FIXTURE_TIME = new Date("2000-01-01T00:00:00Z");
 
@@ -288,29 +289,25 @@ it("inventories and reconstructs all bytes without trainer or CHR ROM", async ()
   );
   expect(await inventoryArtifact(path)).toEqual(inventory);
 
-  const scope = new ArtifactResourceScope();
+  const scope = closedAfterTest(new ArtifactResourceScope());
   const outputRoot = join(root, "extracted");
-  try {
-    const extraction = await extractArtifact({
-      inputPath: path,
-      inputFormat: "ines",
-      outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: scope,
-    });
-    expect(extraction.artifacts).toHaveLength(children.length);
-    const reconstructed = Buffer.concat(
-      await Promise.all(
-        ordered.map(({ logical_path }) =>
-          readFile(join(outputRoot, logical_path)),
-        ),
+  const extraction = await extractArtifact({
+    inputPath: path,
+    inputFormat: "ines",
+    outputRoot,
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope: scope,
+  });
+  expect(extraction.artifacts).toHaveLength(children.length);
+  const reconstructed = Buffer.concat(
+    await Promise.all(
+      ordered.map(({ logical_path }) =>
+        readFile(join(outputRoot, logical_path)),
       ),
-    );
-    expect(reconstructed.equals(bytes)).toBe(true);
-  } finally {
-    await scope.close();
-  }
+    ),
+  );
+  expect(reconstructed.equals(bytes)).toBe(true);
 });
 
 it("routes, inventories and extracts NES 2.0 regions with miscellaneous ROM bytes", async () => {
@@ -360,28 +357,24 @@ it("routes, inventories and extracts NES 2.0 regions with miscellaneous ROM byte
     length: 14,
   });
 
-  const scope = new ArtifactResourceScope();
+  const scope = closedAfterTest(new ArtifactResourceScope());
   const outputRoot = join(root, "extracted");
-  try {
-    await extractArtifact({
-      inputPath: path,
-      inputFormat: "ines",
-      outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: scope,
-    });
-    const reconstructed = Buffer.concat(
-      await Promise.all(
-        (inventory.ines?.reconstruction.region_order ?? []).map((region) =>
-          readFile(join(outputRoot, region)),
-        ),
+  await extractArtifact({
+    inputPath: path,
+    inputFormat: "ines",
+    outputRoot,
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope: scope,
+  });
+  const reconstructed = Buffer.concat(
+    await Promise.all(
+      (inventory.ines?.reconstruction.region_order ?? []).map((region) =>
+        readFile(join(outputRoot, region)),
       ),
-    );
-    expect(reconstructed.equals(bytes)).toBe(true);
-  } finally {
-    await scope.close();
-  }
+    ),
+  );
+  expect(reconstructed.equals(bytes)).toBe(true);
 });
 
 it("extracts an exponent-sized PRG-ROM area beside a counted CHR-ROM area", async () => {
@@ -435,32 +428,26 @@ it("extracts an exponent-sized PRG-ROM area beside a counted CHR-ROM area", asyn
     length: 8_192,
   });
 
-  const scope = new ArtifactResourceScope();
+  const scope = closedAfterTest(new ArtifactResourceScope());
   const outputRoot = join(root, "extracted");
-  try {
-    await extractArtifact({
-      inputPath: path,
-      inputFormat: "ines",
-      outputRoot,
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope: scope,
-    });
-    const [extractedPrg, extractedChr, extractedHeader] = await Promise.all([
-      readFile(join(outputRoot, "prg.bin")),
-      readFile(join(outputRoot, "chr/000.bin")),
-      readFile(join(outputRoot, "header.bin")),
-    ]);
-    expect(extractedPrg.equals(prg)).toBe(true);
-    expect(extractedChr.equals(chr)).toBe(true);
-    expect(
-      Buffer.concat([extractedHeader, extractedPrg, extractedChr]).equals(
-        bytes,
-      ),
-    ).toBe(true);
-  } finally {
-    await scope.close();
-  }
+  await extractArtifact({
+    inputPath: path,
+    inputFormat: "ines",
+    outputRoot,
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope: scope,
+  });
+  const [extractedPrg, extractedChr, extractedHeader] = await Promise.all([
+    readFile(join(outputRoot, "prg.bin")),
+    readFile(join(outputRoot, "chr/000.bin")),
+    readFile(join(outputRoot, "header.bin")),
+  ]);
+  expect(extractedPrg.equals(prg)).toBe(true);
+  expect(extractedChr.equals(chr)).toBe(true);
+  expect(
+    Buffer.concat([extractedHeader, extractedPrg, extractedChr]).equals(bytes),
+  ).toBe(true);
 });
 
 it.each([
@@ -506,38 +493,32 @@ it("rejects forged region ranges, cancellation and a changed retained source", a
   const root = await createTestTempDirectory("rea-ines-reader-");
   const path = join(root, "source.nes");
   await writeFile(path, inesFixture());
-  const handle = await open(path, "r");
-  const reader = new InesArtifactReader(path, {
-    handle,
-    initial: await lstat(path),
+  const handle = closedAfterTest(await open(path, "r"));
+  const reader = closedAfterTest(
+    new InesArtifactReader(path, {
+      handle,
+      initial: await lstat(path),
+    }),
+  );
+  const iterator = reader.entries()[Symbol.asyncIterator]();
+  const first = await iterator.next();
+  if (first.done) throw new Error("No header region");
+  await expect(
+    reader.open({ ...first.value, byteOffset: 16 }),
+  ).rejects.toMatchObject({ reason: "integrity" });
+  await expect(
+    reader.open(first.value, AbortSignal.abort()),
+  ).rejects.toMatchObject({ reason: "cancelled" });
+  await writeFile(path, Buffer.concat([inesFixture(), Buffer.from("changed")]));
+  await expect(reader.open(first.value)).rejects.toMatchObject({
+    reason: "integrity",
   });
-  try {
-    const iterator = reader.entries()[Symbol.asyncIterator]();
-    const first = await iterator.next();
-    if (first.done) throw new Error("No header region");
-    await expect(
-      reader.open({ ...first.value, byteOffset: 16 }),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    await expect(
-      reader.open(first.value, AbortSignal.abort()),
-    ).rejects.toMatchObject({ reason: "cancelled" });
-    await writeFile(
-      path,
-      Buffer.concat([inesFixture(), Buffer.from("changed")]),
-    );
-    await expect(reader.open(first.value)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-    await iterator.return?.();
-    await reader.close();
-    expect((await handle.stat()).size).toBeGreaterThan(0);
-    await expect(reader.open(first.value)).rejects.toMatchObject({
-      reason: "unavailable",
-    });
-  } finally {
-    await reader.close();
-    await handle.close();
-  }
+  await iterator.return?.();
+  await reader.close();
+  expect((await handle.stat()).size).toBeGreaterThan(0);
+  await expect(reader.open(first.value)).rejects.toMatchObject({
+    reason: "unavailable",
+  });
 });
 
 it.each(["before", "during"])(
@@ -546,52 +527,49 @@ it.each(["before", "during"])(
     const root = await createTestTempDirectory("rea-ines-removed-source-");
     const path = join(root, "source.nes");
     await writeFile(path, inesFixture());
-    const handle = await open(path, "r");
-    const reader = new InesArtifactReader(path, {
-      handle,
-      initial: await handle.stat(),
-    });
-    try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      const entry = entries[0];
-      if (entry === undefined) throw new Error("No header region");
-      if (when === "before") {
+    const handle = closedAfterTest(await open(path, "r"));
+    const reader = closedAfterTest(
+      new InesArtifactReader(path, {
+        handle,
+        initial: await handle.stat(),
+      }),
+    );
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    const entry = entries[0];
+    if (entry === undefined) throw new Error("No header region");
+    if (when === "before") {
+      await unlink(path);
+      await expect(reader.open(entry)).rejects.toMatchObject({
+        reason: "integrity",
+        cause: { code: "ENOENT" },
+      });
+    } else {
+      const acquired = phaseGate();
+      const native = handle.read.bind(handle);
+      const read = vi
+        .spyOn(handle, "read")
+        .mockImplementationOnce(async (...args) => {
+          const result = await native(...args);
+          await acquired.hold();
+          return result;
+        });
+      const consumed = reader.open(entry).then(buffer);
+      const outcome = settledCause(consumed);
+      try {
+        await acquired.reached(consumed, "physical region read");
         await unlink(path);
-        await expect(reader.open(entry)).rejects.toMatchObject({
+        acquired.release();
+        expect(await outcome).toMatchObject({
           reason: "integrity",
+          integrityCheck: "container-identity",
           cause: { code: "ENOENT" },
         });
-      } else {
-        const acquired = phaseGate();
-        const native = handle.read.bind(handle);
-        const read = vi
-          .spyOn(handle, "read")
-          .mockImplementationOnce(async (...args) => {
-            const result = await native(...args);
-            await acquired.hold();
-            return result;
-          });
-        const consumed = reader.open(entry).then(buffer);
-        const outcome = settledCause(consumed);
-        try {
-          await acquired.reached(consumed, "physical region read");
-          await unlink(path);
-          acquired.release();
-          expect(await outcome).toMatchObject({
-            reason: "integrity",
-            integrityCheck: "container-identity",
-            cause: { code: "ENOENT" },
-          });
-        } finally {
-          acquired.release();
-          await outcome;
-          read.mockRestore();
-        }
+      } finally {
+        acquired.release();
+        await outcome;
+        read.mockRestore();
       }
-    } finally {
-      await reader.close();
-      await handle.close();
     }
   },
 );

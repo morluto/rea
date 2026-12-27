@@ -18,7 +18,7 @@ export const readCudaTarget = (
     directory.elf_os_abi === 0x41 &&
     directory.bits === 64 &&
     directory.little &&
-    (flags & 0x00ff00ff) === 2;
+    (flags & 0x00ff0000) === 0;
   const architecture = legacy
     ? flags & 0xff
     : newer

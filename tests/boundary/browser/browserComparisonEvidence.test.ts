@@ -8,7 +8,11 @@ import { EvidenceLedger } from "../../../src/application/investigation/EvidenceL
 import { scenarioCaptureFixture } from "../../fixtures/browserScenarioCapture.js";
 import { passiveNetworkCapture } from "../../fixtures/passiveNetworkCapture.js";
 import { browserCaptureComparisonInputSchema } from "../../../src/domain/browserCaptureComparison.js";
-import { compareWebScreenshotsInputSchema } from "../../../src/domain/webScreenshot.js";
+import {
+  compareWebScreenshotsInputSchema,
+  createWebScreenshotArtifact,
+} from "../../../src/domain/webScreenshot.js";
+import { animatedPngFixture } from "../../fixtures/pngChunk.js";
 import { BROWSER_TOOL_CONTRACTS } from "../../../src/contracts/browserToolContracts.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -115,3 +119,32 @@ it("commits complete screenshot comparison inputs and reports derived provenance
     normalized_result: { status: "identical", compared_pixels: 1 },
   });
 });
+
+it.each([
+  ["before", true],
+  ["after", false],
+] as const)(
+  "withholds screenshot evidence for an animated PNG in %s despite matching default pixels",
+  async (path, animateDefaultImage) => {
+    const { fallback, animated } = animatedPngFixture(animateDefaultImage);
+    const still = createWebScreenshotArtifact(fallback);
+    const input = compareWebScreenshotsInputSchema.parse({
+      before: still,
+      after: still,
+      [path]: createWebScreenshotArtifact(animated),
+    });
+    const result = await compareWebScreenshotEvidence(input);
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        operation: "compare_web_screenshots",
+        path,
+        failure: {
+          kind: "unsupported",
+          format: "png",
+          detail: expect.stringContaining("Animated PNG"),
+        },
+      },
+    });
+  },
+);

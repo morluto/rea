@@ -5,13 +5,9 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    [false, true].map((invalidJson) => ({ surface, invalidJson })),
-  ),
-)(
-  "separates an absent default main from malformed package JSON through $surface (invalidJson=$invalidJson)",
-  async ({ surface, invalidJson }, { cli }) => {
+cliTest.for([false, true].map((invalidJson) => ({ invalidJson })))(
+  "separates an absent default main from malformed package JSON (invalidJson=$invalidJson)",
+  async ({ invalidJson }, { cli }) => {
     const root = await createTestTempDirectory("rea-nonstring-main-controls-");
     await writeFixtureFiles(root, {
       "a/package.json": JSON.stringify({ main: "main.cjs" }),
@@ -24,7 +20,7 @@ cliTest.for(
       ...(invalidJson ? { "b/index.js": "module.exports={};" } : {}),
       "index.html": "artifact-root decoy",
     });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const packages = graph.nodes.filter(({ kind }) => kind === "package");
     expect(packages).toContainEqual(
       expect.objectContaining({

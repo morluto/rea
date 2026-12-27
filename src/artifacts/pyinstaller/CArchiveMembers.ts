@@ -135,6 +135,11 @@ export const projectPyzContainer = (
     encrypted: false,
     limitations: [
       opaque ? archive.limitation : `PyInstaller PYZ sha256 ${archive.sha256}.`,
+      ...(opaque || archive.gaps.firstOffset === null
+        ? []
+        : [
+            `The PYZ table of contents does not account for ${String(archive.gaps.bytes)} byte(s) in ${String(archive.gaps.ranges)} range(s) before it, first at offset ${String(archive.gaps.firstOffset)} in the decoded PYZ; modules it does not list may exist there.`,
+          ]),
       ...(encrypted ? ["PYZ entries are encrypted and were not decoded."] : []),
     ],
     adapterKey: `carchive:${String(entry.index)}:${entry.name}`,

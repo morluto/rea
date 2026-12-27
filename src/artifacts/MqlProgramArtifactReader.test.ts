@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
@@ -67,13 +69,16 @@ it("keeps resource-slot alignment and an all-NUL suffix complete", async () => {
   expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
 });
 
-it("finds nonzero gap bytes beyond the first scan chunk", async () => {
-  const { bytes, tailOffset } = withResourceTail(
-    Buffer.concat([Buffer.alloc(64 * 1024 + 3), Buffer.from("HIDDEN")]),
-  );
+it("checks a short final gap read without counting stale bytes from the previous chunk", async () => {
+  const chunk = 64 * 1024;
+  const tail = Buffer.alloc(2 * chunk + 4);
+  tail[chunk + 3] = 0x41;
+  tail[chunk * 2 - 1] = 0x42;
+  tail[chunk * 2] = 0x43;
+  const { bytes, tailOffset } = withResourceTail(tail);
   const result = await inspectProgram(bytes);
   expect(result.coverage[0]?.limitations).toEqual([
-    `6 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + 64 * 1024 + 3)}, were not exposed as entries.`,
+    `3 non-NUL byte(s) outside the MQL resource slots, the first at offset ${String(tailOffset + chunk + 3)}, were not exposed as entries.`,
   ]);
 });
 
@@ -317,23 +322,18 @@ it("inventories an EX5 program and extracts its stored ranges unchanged", async 
   });
 
   const directory = await createTestTempDirectory("rea-ex5-extract-");
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: "mql-program",
-      outputRoot: join(directory, "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    const stored = (path: string) =>
-      readFile(join(extracted.output_root, path));
-    expect((await stored("body.stored")).equals(body)).toBe(true);
-    expect((await stored("resources/0000.stored")).equals(payload)).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: path,
+    inputFormat: "mql-program",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  const stored = (path: string) => readFile(join(extracted.output_root, path));
+  expect((await stored("body.stored")).equals(body)).toBe(true);
+  expect((await stored("resources/0000.stored")).equals(payload)).toBe(true);
 });
 
 it("inventories an EX4 library with its container and program type", async () => {
@@ -401,17 +401,16 @@ it("charges every resource record that shares one payload against expanded_bytes
   } finally {
     await admitted.close();
   }
-  const refused = new MqlProgramArtifactReader(path, undefined, 64);
-  try {
-    await expect(collectEntries(refused)).rejects.toMatchObject({
-      reason: "limit",
-      readerLimit: {
-        parameter: "artifact_limits.expanded_bytes",
-        effective_value: 64,
-        required_value: 65,
-      },
-    });
-  } finally {
-    await refused.close();
-  }
+  const refused = closedAfterTest(
+    new MqlProgramArtifactReader(path, undefined, 64),
+  );
+  await expect(collectEntries(refused)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "capacity",
+    readerLimit: {
+      parameter: "artifact_limits.expanded_bytes",
+      effective_value: 64,
+      required_value: 65,
+    },
+  });
 });

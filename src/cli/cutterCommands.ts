@@ -6,7 +6,7 @@ import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { analyzeWithService } from "./contractCommandRunners.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import type { CliInstance } from "./types.js";
 
 export const registerCutterCommands = (
@@ -32,7 +32,7 @@ export const registerCutterCommands = (
         "cutter",
         operation,
         signal,
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromResult);
     },
   );
   registerContractCommand(

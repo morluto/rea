@@ -1,7 +1,7 @@
 import type { FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
-import { abortIfNeeded, ArtifactReaderFailure } from "../resources/index.js";
+import { abortIfNeeded, assertArtifactReadLength } from "../resources/index.js";
 import { isSafeByteRange } from "../kernel/isSafeByteRange.js";
 
 interface ArtifactRangeCarrier {
@@ -45,12 +45,7 @@ export const readArtifactRange = async (
     abortIfNeeded(carrier.signal),
   );
   abortIfNeeded(carrier.signal);
-  if (bytes.length !== length)
-    throw new ArtifactReaderFailure(
-      "integrity",
-      "Artifact carrier ended before its measured extent",
-      { integrityCheck: "read-coverage" },
-    );
+  assertArtifactReadLength("Artifact carrier", offset, length, bytes.length);
   return bytes;
 };
 

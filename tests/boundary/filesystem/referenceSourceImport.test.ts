@@ -6,7 +6,6 @@ import {
   mkdir,
   open,
   realpath,
-  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -679,7 +678,6 @@ const registerReferenceRelocationTests = (): void => {
       } finally {
         for (const path of denied)
           await chmod(path, kind === "file" ? 0o600 : 0o700);
-        await rm(parent, { recursive: true, force: true });
       }
     },
   );
@@ -738,19 +736,15 @@ describe("reference source import behavior", () => {
 
   it("imports BMP and supplementary filenames in Unicode code point order", async () => {
     const root = await createTestTempDirectory("reference-unicode-");
-    try {
-      const paths = ["\uE000.ts", "\u{10000}.ts"];
-      await Promise.all(
-        paths.map((path) =>
-          writeFile(join(root, path), "export const value = 1;\n"),
-        ),
-      );
-      const result = await importTree(root);
-      if (!result.ok) throw result.error;
-      expect(result.value.entries.map(({ path }) => path)).toEqual(paths);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    const paths = ["\uE000.ts", "\u{10000}.ts"];
+    await Promise.all(
+      paths.map((path) =>
+        writeFile(join(root, path), "export const value = 1;\n"),
+      ),
+    );
+    const result = await importTree(root);
+    if (!result.ok) throw result.error;
+    expect(result.value.entries.map(({ path }) => path)).toEqual(paths);
   });
 
   registerReferenceRelocationTests();
@@ -769,23 +763,19 @@ describe("reference source import behavior", () => {
 
   it("records bounded local Git state without invoking Git", async () => {
     const parent = await createTestTempDirectory("rea-reference-git-");
-    try {
-      const root = await fixture(parent, "repo");
-      await init({ fs, dir: root, defaultBranch: "main" });
-      for (const filepath of ["package.json", "src/main.ts", "src/dep.ts"])
-        await add({ fs, dir: root, filepath });
-      const oid = await commit({
-        fs,
-        dir: root,
-        author: { name: "REA Test", email: "rea@example.invalid" },
-        message: "fixture",
-      });
-      const result = await importTree(root);
-      if (!result.ok) throw result.error;
-      expect(result.value.vcs).toEqual({ kind: "git", head: oid, dirty: null });
-    } finally {
-      await rm(parent, { recursive: true, force: true });
-    }
+    const root = await fixture(parent, "repo");
+    await init({ fs, dir: root, defaultBranch: "main" });
+    for (const filepath of ["package.json", "src/main.ts", "src/dep.ts"])
+      await add({ fs, dir: root, filepath });
+    const oid = await commit({
+      fs,
+      dir: root,
+      author: { name: "REA Test", email: "rea@example.invalid" },
+      message: "fixture",
+    });
+    const result = await importTree(root);
+    if (!result.ok) throw result.error;
+    expect(result.value.vcs).toEqual({ kind: "git", head: oid, dirty: null });
   });
 });
 

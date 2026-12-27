@@ -71,6 +71,7 @@ import { BinarySessionRecords } from "./BinarySessionRecords.js";
 import {
   binarySessionStatus,
   currentRouteCapability,
+  type BinarySessionCleanup,
   type BinarySessionStatusOptions,
 } from "./BinarySessionStatus.js";
 import { SessionRuntimeAvailability } from "./SessionRuntimeAvailability.js";
@@ -907,12 +908,20 @@ export class BinarySession
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
-      const snapshot = this.exportAnalysisSnapshot("immutable");
+      const { signal } = options;
+      if (isAborted(signal)) return err(cancelledBy("close_binary", signal));
+      const snapshot = await this.prepareAnalysisSnapshot(
+        "close_binary",
+        signal,
+      );
       if (!snapshot.ok) return snapshot;
       const written = await this.writeAnalysisSnapshot(
         snapshot.value,
         path,
         overwrite,
+        signal === undefined
+          ? undefined
+          : { signal, operation: "close_binary" },
       );
       if (!written.ok) return written;
       const receipt: SavedAnalysisSnapshot = {
@@ -986,7 +995,12 @@ export class BinarySession
       const statistics = this.investigationStatistics();
       let saved: ResetInvestigationReceipt["saved_bundle"];
       if (options.savePath !== undefined) {
-        const bundle = this.immutableEvidenceBundle();
+        const snapshot = await this.snapshotEvidenceBundle(
+          "reset_investigation",
+          options.signal,
+        );
+        if (!snapshot.ok) return snapshot;
+        const bundle = snapshot.value;
         const written = await writeEvidenceBundle(
           bundle,
           options.savePath,
@@ -1033,7 +1047,7 @@ export class BinarySession
       retry !== undefined &&
       closed.error.cleanupIncomplete &&
       this.#retainsCloseCleanup() &&
-      (this.#pendingCleanup?.run.client.unsavedCloseReport?.() ?? null) === null
+      this.#unsavedCloseReport(false) === null
     ) {
       closed.error.bindCleanupRetry(retry);
       this.#lastCloseCleanupFailure = closed.error;
@@ -1048,23 +1062,40 @@ export class BinarySession
   #lane(): SessionLane {
     if (this.#activeBundleResources !== undefined)
       return { kind: "bundle_resources" };
-    if (this.#active === undefined)
-      return { kind: "none", cleanupRetry: this.#statusCleanupRetry() };
+    if (this.#active === undefined) {
+      const cleanup = this.#statusCleanup();
+      return {
+        kind: "none",
+        cleanupRetry: cleanup?.kind === "retained" ? cleanup.retry : undefined,
+      };
+    }
     return {
       kind: "analysis",
       bindingId: this.#active.route.binding?.identity.id,
     };
   }
 
-  #statusCleanupRetry(): AnalysisCleanupRetry | undefined {
-    if (
-      this.#active !== undefined ||
-      this.#activeBundleResources !== undefined ||
-      this.#externalMutationCleanupFailure?.cleanupIncomplete === true ||
-      !this.#retainsCloseCleanup()
-    )
-      return undefined;
-    return this.#lastCloseCleanupFailure?.cleanupRetry;
+  #statusCleanup(): BinarySessionCleanup | undefined {
+    const external =
+      this.#externalMutationCleanupFailure?.cleanupIncomplete === true;
+    const providers = this.#active?.client.pendingCommandStops?.() ?? [];
+    if (providers.length > 0) {
+      return {
+        kind: "active_commands",
+        providers,
+        canOfferClose: !external && this.#unsavedCloseReport(true) === null,
+      };
+    }
+    if (!external && !this.#retainsCloseCleanup()) return undefined;
+    return {
+      kind: "retained",
+      retry:
+        !external &&
+        this.#active === undefined &&
+        this.#activeBundleResources === undefined
+          ? this.#lastCloseCleanupFailure?.cleanupRetry
+          : undefined,
+    };
   }
 
   #retainsCloseCleanup(): boolean {
@@ -1076,13 +1107,18 @@ export class BinarySession
     );
   }
 
+  #unsavedCloseReport(active: boolean): EngineCloseReport | null {
+    return (
+      this.#pendingCleanup?.run.client.unsavedCloseReport?.() ??
+      (active ? (this.#active?.client.unsavedCloseReport?.() ?? null) : null)
+    );
+  }
+
   #refuseUnreportedRelease(
     operation: string,
     { active }: { readonly active: boolean },
   ): AnalysisError | undefined {
-    const report =
-      this.#pendingCleanup?.run.client.unsavedCloseReport?.() ??
-      (active ? (this.#active?.client.unsavedCloseReport?.() ?? null) : null);
+    const report = this.#unsavedCloseReport(active);
     if (report === null) return undefined;
     return new AnalysisCapabilityUnavailableError(
       this.#pendingCleanup?.run.route.identity.id ??
@@ -1300,7 +1336,6 @@ export class BinarySession
       this.#pendingBundleResourceCleanup[0] ??
       this.#pendingCleanup?.run;
     const client = run?.client;
-    const cleanupRetry = this.#statusCleanupRetry();
     return binarySessionStatus({
       ...options,
       investigation: this.investigationStatistics(),
@@ -1319,10 +1354,7 @@ export class BinarySession
       runtimeLineageSnapshots: client?.runtimeLineageSnapshots?.() ?? [],
       requestActivitySnapshots: client?.requestActivitySnapshots?.() ?? [],
       providerOperationHealth: client?.operationHealthSnapshot?.() ?? null,
-      ...(cleanupRetry === undefined ? {} : { cleanupRetry }),
-      cleanupPending:
-        this.#externalMutationCleanupFailure?.cleanupIncomplete === true ||
-        this.#retainsCloseCleanup(),
+      cleanup: this.#statusCleanup(),
     });
   }
 
@@ -1332,10 +1364,10 @@ export class BinarySession
       : structuredClone(this.#active.target);
   }
 
-  override exportAnalysisSnapshot(ownership?: "immutable") {
+  protected override snapshotExportBinding() {
     if (this.#activeBundleResources !== undefined)
       return err(new ResourceSnapshotMismatchError("export"));
-    return super.exportAnalysisSnapshot(ownership);
+    return super.snapshotExportBinding();
   }
 
   override importAnalysisSnapshot(snapshot: AnalysisSnapshot) {
@@ -1390,11 +1422,15 @@ export class BinarySession
     return call.finally(() => this.#calls.delete(call));
   }
 
-  executeIfProviderReady(
+  withReadyProviderResult<Value>(
     name: Parameters<AnalysisOperationPort["execute"]>[0],
     arguments_: Readonly<Record<string, JsonValue>>,
+    project: (
+      execution: AnalysisExecution,
+      signal: AbortSignal,
+    ) => Promise<Value>,
     options?: Pick<ExecutionOptions, "signal" | "selectorOrigin" | "workScope">,
-  ): Promise<Result<AnalysisExecution, AnalysisError> | undefined> {
+  ): Promise<Result<Value, AnalysisError> | undefined> {
     const active = this.#active;
     if (
       this.#shutdownStarted ||
@@ -1411,10 +1447,16 @@ export class BinarySession
         ? controller.signal
         : AbortSignal.any([controller.signal, options.signal]);
     const generation = this.#transitionGeneration;
-    const call = active.client.executeIfReady(name, arguments_, {
-      ...options,
-      signal,
-    });
+    const execute = active.client.executeIfReady.bind(active.client);
+    const call = (async (): Promise<
+      Result<Value, AnalysisError> | undefined
+    > => {
+      const result = await execute(name, arguments_, { ...options, signal });
+      if (!result?.ok) return result;
+      if (isAborted(signal)) return err(cancelledBy(name, signal));
+      const projected = await project(result.value, signal);
+      return isAborted(signal) ? err(cancelledBy(name, signal)) : ok(projected);
+    })();
     this.#calls.set(call, generation);
     return call.finally(() => {
       this.#calls.delete(call);

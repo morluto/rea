@@ -5,7 +5,7 @@ import {
   gpuCount,
   nextGpuContainerOffset,
   rejectGpu,
-  rejectGpuTruncatedHeader,
+  rejectTruncatedGpuRange,
   type GpuSource,
 } from "./GpuSource.js";
 import { gpuObject, recordDeclaredGpuDecodedSize } from "./GpuObject.js";
@@ -26,7 +26,7 @@ export async function* readCudaFatbinary(
     if (!matchesMagic(headerBytes, CUDA_FATBINARY_MAGIC))
       rejectGpu("Unexpected bytes between CUDA fatbinary records");
     if (headerBytes.length < CUDA_FATBINARY_HEADER_BYTES)
-      rejectGpuTruncatedHeader("CUDA fatbinary header is truncated", {
+      rejectTruncatedGpuRange("CUDA fatbinary header is truncated", {
         format: CUDA_FATBIN_FORMAT,
         offset: base,
         availableBytes: headerBytes.length,
@@ -37,8 +37,21 @@ export async function* readCudaFatbinary(
       rejectGpu("Unsupported CUDA fatbinary header");
     const start = base + header.u16(6),
       length = gpuCount(header.word(8, 64));
-    if (start > source.size || length > source.size - start)
-      rejectGpu("CUDA fatbinary extent is truncated");
+    if (start > source.size)
+      rejectTruncatedGpuRange("CUDA fatbinary header is truncated", {
+        format: CUDA_FATBIN_FORMAT,
+        offset: base,
+        availableBytes: source.size - base,
+        requiredBytes: header.u16(6),
+      });
+    if (length > source.size - start)
+      rejectTruncatedGpuRange("CUDA fatbinary extent is truncated", {
+        format: CUDA_FATBIN_FORMAT,
+        offset: start,
+        field: "payload",
+        availableBytes: source.size - start,
+        requiredBytes: length,
+      });
     const end = start + length;
     for (let position = start; position < end;) {
       assertArtifactReadActive(signal);

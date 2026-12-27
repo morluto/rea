@@ -4,8 +4,6 @@ import { createRequire } from "node:module";
 import { dirname } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { requireCompleteReleaseHistory } from "./release-notes.mjs";
-import { readMergedReleasePullRequest } from "./release-pull-request.mjs";
 
 const execute = promisify(execFile);
 const require = createRequire(import.meta.url);
@@ -82,6 +80,7 @@ export async function releaseProposalSearchDepth(run, sourceSha) {
   if (!/^[a-f0-9]{40}$/u.test(sourceSha ?? "")) {
     throw new Error("Expected an exact release proposal source SHA");
   }
+  const { requireCompleteReleaseHistory } = await import("./release-notes.mjs");
   await requireCompleteReleaseHistory(run);
   const text = (await run("git", ["rev-list", "--count", sourceSha])).trim();
   const count = Number(text);
@@ -93,6 +92,8 @@ export async function releaseProposalSearchDepth(run, sourceSha) {
 
 export async function createReleaseProposal(run, context, loadManifest) {
   if (context.eventName === "push" && context.targetBranch === "main") {
+    const { readMergedReleasePullRequest } =
+      await import("./release-pull-request.mjs");
     const release = await readMergedReleasePullRequest(run, {
       repository: context.repository,
       source: context.sourceSha,

@@ -72,7 +72,7 @@ import {
   nextGpuContainerOffset,
   readGpuNativeDirectory,
   rejectGpu,
-  rejectGpuTruncatedHeader,
+  rejectTruncatedGpuRange,
   type GpuSource,
 } from "./GpuSource.js";
 import {
@@ -343,7 +343,7 @@ export class GpuInventory {
     }
     const cut = cutContainerMagic(prefix, source.size);
     if (cut !== undefined)
-      rejectGpuTruncatedHeader(`${cut.label} header is truncated`, {
+      rejectTruncatedGpuRange(`${cut.label} header is truncated`, {
         format: cut.format,
         offset: 0,
         availableBytes: prefix.length,

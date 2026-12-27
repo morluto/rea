@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   appliesOrder,
   directionOf,
-  namesDirection,
   orderRole,
 } from "./environmentStateOrderParameters.js";
 
@@ -48,12 +47,12 @@ describe("bracketed sort directions", () => {
       const direction = `${prefix}[${suffix}]`;
       expect(orderRole(field, "id")).toBe("sort");
       expect(orderRole(direction, value)).toBe("direction");
-      expect(namesDirection(direction)).toBe(true);
+      expect(orderRole(direction, "title")).toBeUndefined();
     },
   );
 
   it("leaves unrelated bracketed names and other sort fields alone", () => {
-    expect(namesDirection("filter[dir]")).toBe(false);
+    expect(appliesOrder("filter[dir]")).toBe(false);
     expect(orderRole("filter[dir]", "desc")).toBeUndefined();
     expect(orderRole("sort[0][field]", "desc")).toBe("sort");
     expect(orderRole("sort[1][field]", "title")).toBe("sort");
@@ -70,13 +69,14 @@ describe("directions", () => {
     "reverse",
     "_order",
   ])("reads %s as naming only a direction", (name) => {
-    expect(namesDirection(name)).toBe(true);
+    expect(orderRole(name, "descending")).toBe("direction");
+    expect(orderRole(name, "false")).toBeUndefined();
   });
 
   it.each(["order", "sort", "_sort", "sortKey", "orderBy"])(
     "reads %s as naming a sort field",
     (name) => {
-      expect(namesDirection(name)).toBe(false);
+      expect(orderRole(name, "title")).toBe("sort");
     },
   );
 

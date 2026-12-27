@@ -4,6 +4,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { peResourceFixture } from "../domain/pe/peResources.fixture.js";
 import { findEmbeddedRsrcContainers } from "./LabviewPeContainer.js";
@@ -750,20 +752,16 @@ describe("LabviewArtifactProvider", () => {
     const root = await createTestTempDirectory("rea-labview-embedded-fail-");
     const path = join(root, "fixture.exe");
     await writeFile(path, fixture.bytes);
-    const provider = new LabviewArtifactProvider();
-    try {
-      const result = await provider.inspect({ path });
-      if (result.ok) throw new Error("expected a parse refusal");
-      expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
-      if (!(result.error instanceof AnalysisTargetFailureError))
-        throw result.error;
-      expect(result.error.failure).toMatchObject({
-        kind: "malformed",
-        offset: origin + fieldAt,
-      });
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new LabviewArtifactProvider());
+    const result = await provider.inspect({ path });
+    if (result.ok) throw new Error("expected a parse refusal");
+    expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
+    if (!(result.error instanceof AnalysisTargetFailureError))
+      throw result.error;
+    expect(result.error.failure).toMatchObject({
+      kind: "malformed",
+      offset: origin + fieldAt,
+    });
   });
 
   const blockInfoOf = (container: Buffer): number => {

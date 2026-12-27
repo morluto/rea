@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   groupUnknownHistories,
   parseEvidenceBundle,
+  parseImmutableEvidenceBundle,
   referencedEvidenceIds,
   type EvidenceBundle,
 } from "./evidenceBundle.js";
@@ -13,6 +14,7 @@ import { compareUtf16Strings, uniqueSorted } from "./canonicalOrdering.js";
 import { comparisonStatusSchema } from "./comparisonStatus.js";
 import { localPathStringSchema } from "./localPath.js";
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const classificationSchema = z.enum([
@@ -90,6 +92,40 @@ export const compareBundles = (
   const right = parseEvidenceBundle(rightInput);
   const leftDigest = digestCanonicalValue(left);
   const rightDigest = digestCanonicalValue(right);
+  return compareParsedBundles(
+    left,
+    right,
+    leftDigest,
+    rightDigest,
+    recordPairs,
+  );
+};
+
+export function* compareImmutableBundleSteps(
+  leftInput: EvidenceBundle,
+  rightInput: EvidenceBundle,
+  recordPairs: readonly BundleRecordPair[] = [],
+): Generator<void, BundleComparisonResult> {
+  const left = parseImmutableEvidenceBundle(leftInput);
+  const right = parseImmutableEvidenceBundle(rightInput);
+  const leftDigest = yield* canonicalJsonDigestSteps(left);
+  const rightDigest = yield* canonicalJsonDigestSteps(right);
+  return compareParsedBundles(
+    left,
+    right,
+    leftDigest,
+    rightDigest,
+    recordPairs,
+  );
+}
+
+const compareParsedBundles = (
+  left: EvidenceBundle,
+  right: EvidenceBundle,
+  leftDigest: string,
+  rightDigest: string,
+  recordPairs: readonly BundleRecordPair[],
+): BundleComparisonResult => {
   const recordResult = compareRecords(left, right, recordPairs);
   const unknownResult = compareUnknowns(left, right);
   const changes = [...recordResult.changes, ...unknownResult.changes].sort(

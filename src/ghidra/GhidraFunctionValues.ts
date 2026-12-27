@@ -1,6 +1,10 @@
 import { GHIDRA_FUNCTION_OPERATIONS } from "./GhidraFunctionOperations.js";
 import { nativeAddressObservationSchema } from "../domain/native/nativeAddress.js";
 import { addressDistance } from "../domain/native/addressCoordinate.js";
+import {
+  referenceRangeSize,
+  validateReferenceRange,
+} from "../domain/native/procedureReferences.js";
 import { procedureInfoSchema } from "../domain/native/procedureInfo.js";
 import { nativeSymbolMetadataSchema } from "../domain/native/nativeSymbol.js";
 import { unavailableNativeFactSchema } from "../domain/native/nativeFactAvailability.js";
@@ -108,8 +112,10 @@ const inputSchemas = {
     .object({
       ...directProcedure,
       direction: z.enum(["incoming", "outgoing"]).default("outgoing"),
+      size: referenceRangeSize,
     })
-    .strict(),
+    .strict()
+    .superRefine(validateReferenceRange),
   xrefs: z.object({ document, address: ghidraInputAddressSchema }).strict(),
 } satisfies Readonly<Record<GhidraFunctionOperation, z.ZodType>>;
 
@@ -131,6 +137,7 @@ export const parseGhidraFunctionInput = (
     : err(
         analysisInputErrorFromIssues(operation, parsed.error.issues, value, {
           cause: parsed.error,
+          schema: inputSchemas[operation],
         }),
       );
 };
@@ -173,8 +180,31 @@ const procedureReferences = z
         reason: z.string(),
       }),
     ),
+    range: z
+      .strictObject({
+        start: nativeAddressObservationSchema,
+        end: nativeAddressObservationSchema,
+      })
+      .exactOptional(),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (value.range === undefined) return;
+    const { start, end } = value.range;
+    const inRange = (address: string) =>
+      addressDistance(start, address) !== null &&
+      addressDistance(address, end) !== null;
+    if (
+      value.direction !== "incoming" ||
+      !inRange(value.procedure.address) ||
+      !value.references.every(({ target_address }) => inRange(target_address))
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["range"],
+        message: "References do not match the selected range",
+      });
+  });
 const procedureInfo = procedureInfoSchema
   .safeExtend({
     name: z.string().min(1),

@@ -46,10 +46,8 @@ export const PROCESS_COMPARISON_EVIDENCE = compareProcessCaptureEvidence(
 
 export const INVESTIGATION_EXAMPLES = {
   compare_process_captures: {
-    input: {
-      left: PROCESS_CAPTURE_REFERENCE,
-      right: PROCESS_CAPTURE_RECONSTRUCTION,
-    },
+    left: PROCESS_CAPTURE_REFERENCE,
+    right: PROCESS_CAPTURE_RECONSTRUCTION,
   },
   find_changed_behavior: {
     comparisons: [

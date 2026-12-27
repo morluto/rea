@@ -120,9 +120,9 @@ version 1 or 3, augmentation, code and data alignment,
 return-address register, pointer encoding, LSDA encoding, personality address
 when the augmentation carries one, signal-frame and B-key flags, and the byte
 length of the CFA program. CFA instructions are counted and not evaluated.
-A CIE whose augmentation has a letter other than `z`, `L`, `P`, `R`, `S`, or
-`B` is not decoded: the encodings of later letters cannot be trusted, so its
-FDEs are not decoded either. A limitation counts those FDEs and coverage is
+A CIE whose augmentation has a letter other than `z`, `L`, `P`, `R`, `S`,
+`B`, or `G` is not decoded: the encodings of later letters cannot be trusted,
+so its FDEs are not decoded either. A limitation counts those FDEs and coverage is
 `partial`.
 
 Use `cie_index` as a key when joining a range to its CIE. Array positions

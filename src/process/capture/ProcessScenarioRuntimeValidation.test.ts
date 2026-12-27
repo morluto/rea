@@ -111,58 +111,61 @@ it("reports an invalid selected PATHEXT ahead of the inherited value", async () 
   });
 });
 
-it("reports a working-directory file as invalid input", async () => {
-  const root = await createTestTempDirectory("rea-process-invalid-cwd-");
-  const selectedFile = join(root, "selected-file");
-  await writeFile(selectedFile, "not a directory");
-  const failure = await runtimePathFailure({
-    executable: process.execPath,
-    working_directory: selectedFile,
-  });
-  expect(failure.issues[0]?.message).toContain("not a directory");
+const runtimePathOutcome = async (scenario: unknown): Promise<unknown> => {
+  try {
+    return await resolveProcessScenarioRuntimePaths(
+      processScenarioSchema.parse(scenario),
+      process.env,
+      process.platform,
+    );
+  } catch (cause: unknown) {
+    return cause;
+  }
+};
+
+const expectInvalidPath = async (
+  scenario: unknown,
+  field: "working_directory" | "executable",
+  selected: string,
+  diagnostic: string,
+) => {
+  const failure = await runtimePathOutcome(scenario);
+  if (!(failure instanceof AnalysisInputError))
+    throw new Error("Expected invalid scenario input", { cause: failure });
+  expect(failure.issues[0]?.message).toContain(diagnostic);
   expect(projectAnalysisError(failure)).toMatchObject({
     code: "invalid_request",
     details: {
       operation: "capture_process_scenario",
       issues: [
         {
-          path: ["working_directory"],
+          path: [field],
           reason: "invalid_value",
-          message: expect.stringContaining(selectedFile),
+          message: expect.stringContaining(selected),
         },
       ],
     },
   });
-});
+};
 
-it.skipIf(process.platform === "win32")(
-  "preserves the caller-selected working-directory symlink when pointing to a regular file",
-  async () => {
-    const root = await createTestTempDirectory("rea-process-cwd-symlink-");
-    const targetFile = join(root, "target-file");
-    const aliasFile = join(root, "alias-file");
-    await writeFile(targetFile, "not a directory");
-    await symlink(targetFile, aliasFile);
-    const failure = await runtimePathFailure({
-      executable: process.execPath,
-      working_directory: aliasFile,
-    });
-    expect(failure.issues[0]?.message).toContain("not a directory");
-    expect(projectAnalysisError(failure)).toMatchObject({
-      code: "invalid_request",
-      details: {
-        operation: "capture_process_scenario",
-        issues: [
-          {
-            path: ["working_directory"],
-            reason: "invalid_value",
-            message: expect.stringContaining(aliasFile),
-          },
-        ],
-      },
-    });
-  },
-);
+it("reports the selected file or its alias as an invalid working directory", async () => {
+  const root = await createTestTempDirectory("rea-process-invalid-cwd-");
+  const file = join(root, "selected-file");
+  await writeFile(file, "not a directory");
+  const check = (selected: string) =>
+    expectInvalidPath(
+      { executable: process.execPath, working_directory: selected },
+      "working_directory",
+      selected,
+      "not a directory",
+    );
+  await check(file);
+  if (process.platform !== "win32") {
+    const alias = join(root, "alias-file");
+    await symlink(file, alias);
+    await check(alias);
+  }
+});
 
 it("reports an executable directory as invalid input", async () => {
   const root = await createTestTempDirectory(
@@ -170,22 +173,12 @@ it("reports an executable directory as invalid input", async () => {
   );
   const directory = join(root, "tool-directory");
   await mkdir(directory);
-  const directoryFailure = await runtimePathFailure({
-    executable: directory,
-    working_directory: root,
-  });
-  expect(directoryFailure.issues[0]?.message).toContain("not a regular file");
-  expect(projectAnalysisError(directoryFailure)).toMatchObject({
-    code: "invalid_request",
-    details: {
-      issues: [
-        {
-          path: ["executable"],
-          message: expect.stringContaining(directory),
-        },
-      ],
-    },
-  });
+  await expectInvalidPath(
+    { executable: directory, working_directory: root },
+    "executable",
+    directory,
+    "not a regular file",
+  );
 });
 
 it.skipIf(process.platform === "win32")(
@@ -195,22 +188,12 @@ it.skipIf(process.platform === "win32")(
     const selected = join(root, "not-executable");
     await writeFile(selected, "not executable");
     await chmod(selected, 0o644);
-    const failure = await runtimePathFailure({
-      executable: selected,
-      working_directory: root,
-    });
-    expect(failure.issues[0]?.message).toContain("EACCES");
-    expect(projectAnalysisError(failure)).toMatchObject({
-      code: "invalid_request",
-      details: {
-        issues: [
-          {
-            path: ["executable"],
-            message: expect.stringContaining(selected),
-          },
-        ],
-      },
-    });
+    await expectInvalidPath(
+      { executable: selected, working_directory: root },
+      "executable",
+      selected,
+      "EACCES",
+    );
   },
 );
 
@@ -226,58 +209,28 @@ const deniedFixture = async () => {
   return { root, denied, tool };
 };
 
-const runtimePathOutcome = async (scenario: unknown): Promise<unknown> => {
-  try {
-    return await resolveProcessScenarioRuntimePaths(
-      processScenarioSchema.parse(scenario),
-      process.env,
-      process.platform,
-    );
-  } catch (cause: unknown) {
-    return cause;
-  }
-};
-
-it.skipIf(SKIP_PERMISSIONS)(
-  "reports a search-denied working directory as host access denial",
-  async () => {
-    const { denied } = await deniedFixture();
-    const selected = join(denied, "cwd");
+it.skipIf(SKIP_PERMISSIONS).each(["working_directory", "executable"] as const)(
+  "reports search-denied %s as host access denial",
+  async (field) => {
+    const { root, denied, tool } = await deniedFixture();
+    const cwd = join(denied, "cwd");
     const failure = await withoutSearchPermission(denied, () =>
-      runtimePathOutcome({
-        executable: process.execPath,
-        working_directory: selected,
-      }),
+      runtimePathOutcome(
+        field === "working_directory"
+          ? { executable: process.execPath, working_directory: cwd }
+          : { executable: "denied/tool", working_directory: root },
+      ),
     );
-    expect(failure).toBeInstanceOf(AnalysisAccessDeniedError);
-    if (!(failure instanceof AnalysisAccessDeniedError)) return;
+    if (!(failure instanceof AnalysisAccessDeniedError))
+      throw new Error("Expected host access denial", { cause: failure });
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "access_denied",
       details: {
         operation: "capture_process_scenario",
-        path: selected,
+        path: field === "working_directory" ? cwd : tool,
         system_code: "EACCES",
         boundary: "filesystem-read",
       },
-    });
-  },
-);
-
-it.skipIf(SKIP_PERMISSIONS)(
-  "reports a search-denied explicit executable as host access denial",
-  async () => {
-    const { root, denied, tool } = await deniedFixture();
-    const failure = await withoutSearchPermission(denied, () =>
-      runtimePathOutcome({
-        executable: "denied/tool",
-        working_directory: root,
-      }),
-    );
-    expect(failure).toBeInstanceOf(AnalysisAccessDeniedError);
-    if (!(failure instanceof AnalysisAccessDeniedError)) return;
-    expect(projectAnalysisError(failure)).toMatchObject({
-      code: "access_denied",
-      details: { path: tool, system_code: "EACCES" },
     });
   },
 );
@@ -301,47 +254,19 @@ it.skipIf(SKIP_PERMISSIONS)(
         process.platform,
       );
       expect(resolved.executable).toBe(tool);
-      const failure = await runtimePathOutcome({
-        executable: "tool",
-        working_directory: root,
-        environment: { PATH: denied },
-      });
-      expect(failure).toBeInstanceOf(AnalysisInputError);
-      if (!(failure instanceof AnalysisInputError)) return;
-      expect(failure.issues[0]?.message).toContain("EACCES");
-      expect(projectAnalysisError(failure)).toMatchObject({
-        code: "invalid_request",
-        details: {
-          issues: [
-            {
-              path: ["executable"],
-              message: expect.stringContaining(join(denied, "tool")),
-            },
-          ],
+      await expectInvalidPath(
+        {
+          executable: "tool",
+          working_directory: root,
+          environment: { PATH: denied },
         },
-      });
+        "executable",
+        join(denied, "tool"),
+        "EACCES",
+      );
     });
   },
 );
-
-const runtimePathFailure = async (
-  scenario: unknown,
-): Promise<AnalysisInputError> => {
-  let failure: unknown;
-  try {
-    await resolveProcessScenarioRuntimePaths(
-      processScenarioSchema.parse(scenario),
-      process.env,
-      process.platform,
-    );
-  } catch (cause: unknown) {
-    failure = cause;
-  }
-  expect(failure).toBeInstanceOf(AnalysisInputError);
-  if (!(failure instanceof AnalysisInputError))
-    throw new Error("Selected runtime path should be invalid input");
-  return failure;
-};
 
 it.skipIf(process.platform === "win32").each(["absolute", "relative", "PATH"])(
   "preserves native symlink/.. traversal for a %s executable",

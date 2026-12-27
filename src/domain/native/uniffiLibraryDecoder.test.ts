@@ -587,7 +587,7 @@ it("matches long underscore-heavy names in time linear in their length", () => {
   const started = performance.now();
   const decoded = decodeUniffiLibrary(exports, read, "amd64", 64 << 20);
   expect(decoded.namespaces[0]?.unclassified_symbols).toHaveLength(1_000);
-  expect(performance.now() - started).toBeLessThan(10_000);
+  expect(performance.now() - started).toBeLessThan(4_000);
 });
 
 it("reads constants from a 32-bit x86 library", () => {
