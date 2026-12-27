@@ -715,9 +715,11 @@ cliTest.for([2, 3])(
   },
 );
 
-cliTest.skipIf(process.platform !== "darwin")(
-  "reports the saved snapshot path when a batch is cancelled after publication",
-  async ({ cli }) => {
+cliTest
+  .skipIf(process.platform !== "darwin")
+  .for(["staging", "publication"] as const)(
+  "reports only published snapshots when a batch is cancelled during %s",
+  async (phase, { cli }) => {
     const root = await realpath(
       await createTestTempDirectory("rea-batch-snapshot-cancel-"),
     );
@@ -749,7 +751,7 @@ cliTest.skipIf(process.platform !== "darwin")(
         REA_TEST_EVIDENCE_PUBLICATION: JSON.stringify({
           prefix: join(root, ".rea-write-"),
           marker,
-          phase: "publication",
+          phase,
           signal: "SIGTERM",
           delivery: "event",
         }),
@@ -759,7 +761,7 @@ cliTest.skipIf(process.platform !== "darwin")(
       143,
     );
     expect(JSON.parse(await readFile(marker, "utf8"))).toMatchObject({
-      phase: "publication",
+      phase,
       signal: "SIGTERM",
     });
     const responses = lines(result.stdout);
@@ -767,11 +769,20 @@ cliTest.skipIf(process.platform !== "darwin")(
       { id: "batch-open", status: "ok" },
       { id: "dispatch", status: "ok" },
     ]);
-    expect(JSON.parse(await readFile(snapshot, "utf8"))).toMatchObject({
-      evidence_bundle: {
-        records: expect.arrayContaining([responses[1].result]),
-      },
-    });
+    if (phase === "publication") {
+      expect(JSON.parse(await readFile(snapshot, "utf8"))).toMatchObject({
+        evidence_bundle: {
+          records: expect.arrayContaining([responses[1].result]),
+        },
+      });
+    } else {
+      await expect(readFile(snapshot)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect(await readdir(root)).not.toContainEqual(
+        expect.stringMatching(/^\.rea-write-/u),
+      );
+    }
     expect(lines(result.stderr)).toMatchObject([
       {
         id: null,
@@ -779,12 +790,22 @@ cliTest.skipIf(process.platform !== "darwin")(
         status: "error",
         error: {
           category: "cancelled",
-          details: {
-            diagnostics: { batch_failed: false, published_path: snapshot },
-          },
         },
       },
     ]);
+    const [failure] = lines(result.stderr);
+    expect(failure.error.details.diagnostics).toMatchObject({
+      batch_failed: false,
+    });
+    if (phase === "publication") {
+      expect(failure.error.details.diagnostics).toMatchObject({
+        published_path: snapshot,
+      });
+    } else {
+      expect(failure.error).not.toHaveProperty(
+        "details.diagnostics.published_path",
+      );
+    }
   },
 );
 

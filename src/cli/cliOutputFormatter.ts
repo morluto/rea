@@ -158,6 +158,7 @@ const formatYaml = (value: unknown): string => {
   };
   const document = new Document(value, quoteBlankLines, {
     aliasDuplicateObjects: false,
+    compat: "yaml-1.1",
   });
   const root = document.contents;
   const first = isMap(root) ? root.items[0]?.key : root;

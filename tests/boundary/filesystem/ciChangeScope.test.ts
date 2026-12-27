@@ -654,6 +654,38 @@ const fixtureLifecycleLanes = {
 };
 
 it.each([
+  "scripts/rea.mjs",
+  "scripts/lib/cli-compiled-runtime.mjs",
+  "scripts/lib/cli-process-environment.mjs",
+  "scripts/lib/runtime-admission.mjs",
+  "scripts/lib/runtime-admission.d.mts",
+])("routes hosted source-launcher consumers for %s", async (path) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    code: true,
+    runtime: true,
+    package: true,
+    readiness: true,
+    agentenv: true,
+    android_cli_mcp: true,
+    apple: true,
+    appleSuites: expect.arrayContaining(["formats"]),
+    apk_signature: true,
+    binary_layout: true,
+    browser: true,
+    evm: true,
+    ghidra_bridge: true,
+    go_binary: true,
+    javascript_recovery: true,
+    packet_capture: true,
+    recorded_crash: false,
+    signal_recording: true,
+    web_network: true,
+    web_runtime: true,
+    web_source_map: true,
+  });
+});
+
+it.each([
   ["scripts/fixtures/apple/macos-bundle.mjs", { apple: true }],
   ["scripts/lib/verifier-artifact-scope.mjs", { apple: true }],
   [
@@ -1891,6 +1923,7 @@ it.each([
     browser: shared,
     web_source_map: shared,
     agentenv: shared,
+    go_binary: false,
   });
 });
 
@@ -2539,6 +2572,7 @@ it.each([
   ],
   ...scopeCases(
     { javascript_recovery: true },
+    "scripts/lib/verifier-source-loader.mjs",
     "src/application/javascript/JavaScriptApplicationService.ts",
     "src/application/javascript/JavaScriptArtifactAnalysis.ts",
     "src/application/javascript/JavaScriptArtifactReconstruction.ts",
@@ -3047,15 +3081,10 @@ it.each([
     "scripts/verify-reconstruction-readiness.mjs",
     "tests/conformance/readiness/report/reconstructionReadiness.ts",
   ),
-  ...scopeCases(
-    { code: true, readiness: true, runtime: true, package: true },
-    "scripts/rea.mjs",
-    "scripts/lib/cli-compiled-runtime.mjs",
-    "scripts/lib/cli-process-environment.mjs",
-    "scripts/lib/runtime-admission.mjs",
-    "scripts/lib/runtime-admission.d.mts",
+  [
     "scripts/lib/verifier-cleanup.mjs",
-  ),
+    { code: true, readiness: true, runtime: true, package: true },
+  ],
   [
     "scripts/lib/owned-mcp-stdio.mjs",
     {

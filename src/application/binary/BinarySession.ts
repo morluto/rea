@@ -908,12 +908,17 @@ export class BinarySession
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
+      const { signal } = options;
+      if (isAborted(signal)) return err(cancelledBy("close_binary", signal));
       const snapshot = this.exportAnalysisSnapshot("immutable");
       if (!snapshot.ok) return snapshot;
       const written = await this.writeAnalysisSnapshot(
         snapshot.value,
         path,
         overwrite,
+        signal === undefined
+          ? undefined
+          : { signal, operation: "close_binary" },
       );
       if (!written.ok) return written;
       const receipt: SavedAnalysisSnapshot = {

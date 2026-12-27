@@ -975,18 +975,24 @@ const jsonValueEdits = (text: string, node: Node, value: unknown): Edit[] => {
 
 // jsonc-parser applies edits backwards and rebuilds the string after each
 // replacement. Emit untouched spans once, retaining its stable insertion order.
-const applyJsonValueEdits = (text: string, edits: Edit[]): string => {
-  if (edits.length < 2) return applyEdits(text, edits);
+const applyJsonValueEdits = (
+  text: string,
+  edits: Edit[],
+  within?: Node,
+): string => {
+  if (within === undefined && edits.length < 2) return applyEdits(text, edits);
   edits.sort((a, b) => a.offset - b.offset || a.length - b.length);
   const parts: string[] = [];
-  let cursor = 0;
+  let cursor = within?.offset ?? 0;
+  const end =
+    within === undefined ? text.length : within.offset + within.length;
   for (const { offset, length, content } of edits) {
-    if (offset < cursor || offset + length > text.length)
+    if (offset < cursor || offset + length > end)
       throw new Error("Overlapping edit");
     parts.push(text.slice(cursor, offset), content);
     cursor = offset + length;
   }
-  parts.push(text.slice(cursor));
+  parts.push(text.slice(cursor, end));
   return parts.join("");
 };
 
@@ -1035,13 +1041,38 @@ const appendJsonMembers = (
   );
 };
 
+const jsonMemberEditOptions = (
+  format: ClientConfigurationFormat,
+  path: readonly string[],
+  options: ClientConfigurationEditOptions,
+) => ({
+  removeShadowedMembers:
+    options.removeShadowedMembersAt?.some(
+      (allowed) =>
+        allowed.length === path.length &&
+        allowed.every((key, index) => key === path[index]),
+    ) ?? false,
+  migrationSource:
+    format === "opencode" &&
+    path.length === 3 &&
+    path[0] === clientConfigurationServersKey(format) &&
+    path[1] === "servers" &&
+    path[2] === PRODUCT_IDENTITY.mcpServerKey
+      ? [path[0], path[2]]
+      : undefined,
+});
+
 const editJsonMember = (
   text: string,
   path: readonly string[],
   value: unknown,
-  removeShadowedMembers: boolean,
+  {
+    removeShadowedMembers,
+    migrationSource,
+  }: ReturnType<typeof jsonMemberEditOptions>,
 ): Result<string, ClientConfigurationShadowedMember> => {
-  let object = parseTree(text, [], { allowTrailingComma: true });
+  const root = parseTree(text, [], { allowTrailingComma: true });
+  let object = root;
   for (const [index, key] of path.entries()) {
     if (object?.type !== "object")
       throw new TypeError("JSON edit parent is not an object");
@@ -1049,11 +1080,23 @@ const editJsonMember = (
     const member = property?.children?.[1];
     if (property === undefined || member === undefined) {
       if (value === undefined) return ok(text);
-      const content = `${JSON.stringify(key)}: ${JSON.stringify(
-        path
-          .slice(index + 1)
-          .reduceRight<unknown>((nested, name) => ({ [name]: nested }), value),
-      )}`;
+      const source =
+        migrationSource === undefined
+          ? undefined
+          : effectiveJsonObject(root, migrationSource);
+      const nested = path
+        .slice(index + 1)
+        .reduceRight(
+          (child, name) => `{${JSON.stringify(name)}:${child}}`,
+          source === undefined
+            ? JSON.stringify(value)
+            : applyJsonValueEdits(
+                text,
+                jsonValueEdits(text, source, value),
+                source,
+              ),
+        );
+      const content = `${JSON.stringify(key)}: ${nested}`;
       return ok(appendJsonMembers(text, object, content));
     }
     if (index < path.length - 1) {
@@ -1177,11 +1220,7 @@ const editClientDocument = (
       text,
       path,
       valueAt(document, path),
-      options.removeShadowedMembersAt?.some(
-        (allowed) =>
-          allowed.length === path.length &&
-          allowed.every((key, index) => key === path[index]),
-      ) ?? false,
+      jsonMemberEditOptions(format, path, options),
     );
     if (!edited.ok) return edited;
     text = edited.value;

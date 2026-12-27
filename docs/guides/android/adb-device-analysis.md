@@ -305,11 +305,12 @@ changes between calls.
 - Failed package acquisition rollback retains its directory identity and retries
   cleanup before later work and during shutdown. Cleanup refuses a replacement
   directory. Terminal shutdown stops admission and drains active operations.
-- The provider holds no long-lived processes; every invocation is one
-  bounded adb run in its own process group. Cancellation or a deadline asks
-  adb to stop with SIGTERM, then cleanup stops what remains of that run,
-  including descendants it left behind. The adb server belongs to the host:
-  REA may start it with `adb start-server` and never stops it.
+- Each adb invocation runs under a deadline. On Linux and macOS, REA starts
+  adb in its own process group. On cancellation or timeout, REA sends
+  `SIGTERM` and cleans up any remaining processes it owns from the run. On
+  Windows, REA runs adb in a Job Object and terminates the job on
+  cancellation or timeout. The adb server belongs to the host. REA may
+  start it with `adb start-server` and leaves it running.
 
 ## Related capability and follow-up lanes
 

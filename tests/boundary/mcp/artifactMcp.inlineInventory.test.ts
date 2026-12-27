@@ -726,9 +726,18 @@ const assertCancelledOccurrencePages = async (
       },
     },
   });
+  const plain = request(false, false);
+  const nodes = {
+    ...plain,
+    arguments: {
+      ...plain.arguments,
+      view: { kind: "inventory", collection: "nodes", limit: 1 },
+    },
+  };
   const recordIds = () =>
     session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
   for (const phase of [
+    "node admission",
     "plain admission",
     "filtered scan",
     "unordered filter",
@@ -736,7 +745,9 @@ const assertCancelledOccurrencePages = async (
     "rank",
   ] as const) {
     const unfilteredAdmission =
-      phase === "plain admission" || phase === "unfiltered admission";
+      phase === "node admission" ||
+      phase === "plain admission" ||
+      phase === "unfiltered admission";
     const originalRecords = recordIds();
     const controller = new AbortController();
     const reachedCancellation = createDeferred<void>();
@@ -784,10 +795,12 @@ const assertCancelledOccurrencePages = async (
     try {
       const outcome = await client
         .callTool(
-          request(
-            !unfilteredAdmission,
-            phase !== "plain admission" && phase !== "unordered filter",
-          ),
+          phase === "node admission"
+            ? nodes
+            : request(
+                !unfilteredAdmission,
+                phase !== "plain admission" && phase !== "unordered filter",
+              ),
           { signal: controller.signal },
         )
         .then(
@@ -839,7 +852,7 @@ const assertCancelledOccurrencePages = async (
       resolve.mockRestore();
     }
     if (phase === "plain admission") {
-      const plainControl = await client.callTool(request(false, false));
+      const plainControl = await client.callTool(plain);
       expect(
         parseEvidence(plainControl.structuredContent).normalized_result,
       ).toMatchObject({
@@ -949,6 +962,16 @@ mcpTest(
       firstOccurrence,
     });
     const readView = await createInventoryViewReader(client, parent);
+    const nodes = await readView({
+      kind: "inventory",
+      collection: "nodes",
+      limit: 1,
+    });
+    expect(nodes.result).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      items: graph.nodes.slice(0, 1),
+      coverage: { examined: 1, total: graph.nodes.length, next_offset: 1 },
+    });
     const summary = await readView({ kind: "summary" });
     expect(summary.result).toMatchObject({
       kind: "summary",
