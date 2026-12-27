@@ -464,6 +464,24 @@ const launchdJob = (
   ];
 };
 
+const passesSymlink = (
+  path: string,
+  symlinks: ReadonlySet<string>,
+): boolean => {
+  if (symlinks.size === 0) return false;
+  const walked: string[] = [];
+  for (const component of path.split("/")) {
+    if (component === "" || component === ".") continue;
+    if (component === "..") {
+      if (walked.pop() === undefined) return false;
+      continue;
+    }
+    walked.push(component);
+    if (symlinks.has(walked.join("/"))) return true;
+  }
+  return false;
+};
+
 type LaunchdJob = z.infer<typeof launchdJobSchema>;
 
 const programTarget = (
@@ -489,19 +507,22 @@ const programTarget = (
   const inside = posix.normalize(relative);
   const outside =
     posix.isAbsolute(inside) || inside === ".." || inside.startsWith("../");
-  const path = posix.normalize(inBundle(owner, inside)).normalize("NFC");
+  const literal = inBundle(owner, relative).normalize("NFC");
+  const path = posix.normalize(literal);
+  const linked =
+    !posix.isAbsolute(relative) && passesSymlink(literal, symlinks);
   return {
     key: "BundleProgram",
-    resolution: outside
-      ? "outside-inventory"
-      : findWithinRoot(path, symlinks) !== null
-        ? "symlink"
+    resolution: linked
+      ? "symlink"
+      : outside
+        ? "outside-inventory"
         : files.has(path)
           ? "inventoried"
           : inventoryComplete
             ? "missing"
             : "unknown",
-    path: outside ? relative : path,
+    path: linked ? literal : outside ? relative : path,
   };
 };
 

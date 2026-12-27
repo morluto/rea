@@ -435,6 +435,21 @@ describe("Apple background relationships", () => {
     ).toHaveLength(5);
   });
 
+  it.each([
+    ["XML", "<plist><data>AAAA</data></plist>"],
+    ["binary", binaryPlist(Buffer.from("abc") as never)],
+  ])("marks a %s plist whose root is data as malformed", async (_, bytes) => {
+    const result = await projectHost({ [AGENT_PLIST]: bytes });
+    expect(edges(result, "launchd-job")[0]).toMatchObject({
+      status: "malformed",
+      label: null,
+    });
+    expect(result.coverage.status).toBe("partial");
+    expect(result.limitations).toContainEqual(
+      expect.stringContaining("not a dictionary"),
+    );
+  });
+
   it("keeps the raw value of a key with the wrong type", async () => {
     const result = await projectHost({
       [AGENT_PLIST]: xmlPlist({ ...AGENT, Label: 7 }),
@@ -756,6 +771,30 @@ describe("Apple background relationships", () => {
         key: "BundleProgram",
         resolution: "symlink",
         path: "Contents/Resources/agentd",
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "does not step back out of a symlink in a program path",
+    async () => {
+      const program = "Contents/Resources/link/../agentd";
+      const application = await writeHostApplication(
+        await createTestTempDirectory("rea-apple-edges-"),
+        {
+          [AGENT_PLIST]: xmlPlist({ Label: "a", BundleProgram: program }),
+          "Contents/Resources/agentd": "",
+        },
+      );
+      await symlink(
+        "/usr/libexec",
+        join(application, "Contents/Resources/link"),
+      );
+      const [job] = edges(await project(application), "launchd-job");
+      expect(job!.program_target).toEqual({
+        key: "BundleProgram",
+        resolution: "symlink",
+        path: program,
       });
     },
   );

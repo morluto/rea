@@ -8,6 +8,7 @@ import {
   projectedScalarLimitations,
   projectPlistValue,
 } from "../../domain/apple/plistValue.js";
+import { isPlistDictionary } from "../../domain/apple/plistUid.js";
 import { estimateBinaryPlistExpansion } from "../../domain/apple/propertyListDecodeBudget.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
@@ -27,10 +28,12 @@ export interface DecodedPropertyList {
   readonly repeatedKeys: string | null;
 }
 
+const notADictionary = () =>
+  malformedInput("plist", "Property list is not a dictionary");
+
 export const projectPropertyList = (source: unknown): DecodedPropertyList => {
   const projected = projectPlistValue(source);
-  if (!isRecord(source) || !isRecord(projected.value))
-    throw malformedInput("plist", "Property list is not a dictionary");
+  if (!isRecord(source) || !isRecord(projected.value)) throw notADictionary();
   return {
     source,
     values: projected.value as Record<string, JsonValue>,
@@ -52,6 +55,7 @@ export const decodeApplePropertyList = (bytes: Buffer): DecodedPropertyList => {
         MAX_PLIST_DEPTH,
         DECODE_BYTES,
       );
+  if (!isPlistDictionary(decoded.value)) throw notADictionary();
   const projected = projectPropertyList(decoded.value);
   const repeated = plistDuplicateKeyLimitations(decoded.duplicateKeys);
   const numbers = createPlistNumberProjection(decoded.numberLiterals);
