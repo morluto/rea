@@ -358,7 +358,7 @@ const createDirectBuildFixture = async ({
     `import { mkdir, writeFile } from "node:fs/promises";
 await mkdir("dist/contracts/catalog", { recursive: true });
 await writeFile("dist/main.js", "export const ok = true;\\n");
-await writeFile("dist/contracts/catalog/catalogIdentity.js", "export const DEFAULT_CATALOG_IDENTITY = { counts: { mcp_tools: 3 } };\\n");
+await writeFile("dist/contracts/catalog/defaultCatalogIdentity.js", "export const loadDefaultCatalogIdentity = async () => ({ counts: { mcp_tools: 3 } });\\n");
 await writeFile("dist/identity.js", ${JSON.stringify(`export const PRODUCT_IDENTITY = ${JSON.stringify({ packageSpecifier: `${packageJson.name}@latest`, registrationPackageSpecifier: `${packageJson.name}@${packageJson.version}` })};\n`)});
 `,
   );

@@ -39,8 +39,8 @@ async function fixture(eol = "\n") {
   );
   const identity = async (count: number, digest: string) =>
     writeFile(
-      join(root, "dist/contracts/catalog/catalogIdentity.js"),
-      `export const DEFAULT_CATALOG_IDENTITY = ${JSON.stringify({ counts: { mcp_tools: count }, digests: { combined_sha256: digest } })};\n`,
+      join(root, "dist/contracts/catalog/defaultCatalogIdentity.js"),
+      `export const loadDefaultCatalogIdentity = async () => (${JSON.stringify({ counts: { mcp_tools: count }, digests: { combined_sha256: digest } })});\n`,
     );
   await identity(139, "a".repeat(64));
   const generate = (...args: string[]) =>
