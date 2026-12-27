@@ -132,6 +132,8 @@
 
 - Report the fixed 4 GiB input ceiling for Electron fuse inspection when the file exceeds it. Give the exact retry size for files within the ceiling. [#25591](https://github.com/morluto/rea/pull/25591). Thanks @2SinceJuly.
 
+- Return promptly when an offline Electron fuse inspection is cancelled while waiting for an earlier file to close. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Report when ELF, DWARF, native toolchain and package readers can retry with an exact file size. Inputs above a reader’s maximum get a fixed limit, including Windows minidumps. [#11456](https://github.com/morluto/rea/issues/11456).
 
 - Stop reading devicetree structure and deriving references when MCP cancels `inspect_devicetree`. [#1065](https://github.com/morluto/rea/issues/1065).
