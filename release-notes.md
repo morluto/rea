@@ -5834,6 +5834,7 @@
 * **cli:** check batch refusals without starting the CLI ([#25938](https://github.com/morluto/rea/issues/25938)) ([0f9e93f](https://github.com/morluto/rea/commit/0f9e93fef516be0f7daa3a8a61f2372c8797a565))
 * **cli:** check both root help flags defer artifact commands ([#23463](https://github.com/morluto/rea/issues/23463)) ([d67fc86](https://github.com/morluto/rea/commit/d67fc8614471c05dfcd7c92de81e6903d2391798))
 * **cli:** check decimal schemas without repeating bound arithmetic ([#24787](https://github.com/morluto/rea/issues/24787)) ([50ad986](https://github.com/morluto/rea/commit/50ad9869b5ed92fb662a1fff98cbe2a5783fba43))
+* **cli:** check dispatcher arguments without starting the launcher ([#25969](https://github.com/morluto/rea/issues/25969)) ([dfda5e8](https://github.com/morluto/rea/commit/dfda5e8a465ea3c4302ae5774b3bb835908a4545))
 * **cli:** check relative path resolution for every contract command ([#24084](https://github.com/morluto/rea/issues/24084)) ([0c90bf9](https://github.com/morluto/rea/commit/0c90bf96c5a188a9115cdee2f9a8dfb74a94668f))
 * **cli:** check selector rules on the selector function ([#25602](https://github.com/morluto/rea/issues/25602)) ([f486d23](https://github.com/morluto/rea/commit/f486d236bffc6cd59f619c47614cb27c91615d1c))
 * **cli:** check source graph rules on the importer ([#25508](https://github.com/morluto/rea/issues/25508)) ([0076b26](https://github.com/morluto/rea/commit/0076b2656303b74c20537e0f3d55e92272bbc5c5))
