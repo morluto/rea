@@ -3008,6 +3008,40 @@ it.each([
   },
 );
 
+it.each([
+  {
+    source: `import * as ns from "express"; import custom from "./plugin.js"; const app = ns.default(); ns.default.json = custom; ns.default.json(); app.get("/fake", h);`,
+    sourcePath: "server.mjs",
+  },
+  {
+    source: `import * as ns from "express"; import custom from "./plugin.js"; const app = ns.default(); ns.default = custom; ns.default.json(); app.get("/fake", h);`,
+    sourcePath: "server.mjs",
+  },
+])(
+  "does not treat namespace default helper calls as safe escapes after replacing the helper or its default holder: %s",
+  ({ source, sourcePath }) => {
+    const facts = analyze(source, undefined, sourcePath);
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([]);
+  },
+);
+
+it("still emits routes after sibling namespace writes that do not touch the default helper slot", () => {
+  const facts = analyze(
+    `import * as ns from "express"; const app = ns.default(); ns.other = custom; ns.default.json(); app.get("/ok-sibling", h);`,
+    undefined,
+    "server.mjs",
+  );
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/ok-sibling"]);
+});
+
 it("does not run cross-binding slot queries for prototype writes made only after all routes", () => {
   const count = 12;
   const imports = Array.from(

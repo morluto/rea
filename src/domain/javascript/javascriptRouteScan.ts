@@ -931,6 +931,38 @@ const computeUnmodifiedExpressHelperCall = (
       if (isPropertyPathPrefix(entry.path, [method])) return false;
     }
   }
+  const slotKeys = [method];
+  let slotRoot = object;
+  while (t.isSequenceExpression(slotRoot) && slotRoot.expressions.length > 0)
+    slotRoot = unwrapJavaScriptExpression(slotRoot.expressions.at(-1)!).node;
+  while (
+    t.isMemberExpression(slotRoot) ||
+    t.isOptionalMemberExpression(slotRoot)
+  ) {
+    const key = semanticStaticPropertyKey(slotRoot.property, slotRoot.computed);
+    if (key === null) return false;
+    slotKeys.unshift(key);
+    let objectNode = unwrapJavaScriptExpression(slotRoot.object).node;
+    while (
+      t.isSequenceExpression(objectNode) &&
+      objectNode.expressions.length > 0
+    )
+      objectNode = unwrapJavaScriptExpression(
+        objectNode.expressions.at(-1)!,
+      ).node;
+    slotRoot = objectNode;
+  }
+  if (t.isIdentifier(slotRoot)) {
+    const slotRootBinding = index.bindingForReferenceAt(slotRoot);
+    if (slotRootBinding !== undefined)
+      for (const write of semanticBindingMemberWritesMayPrecede(
+        state,
+        slotRootBinding,
+        entryNode,
+      )) {
+        if (isPropertyPathPrefix(write.path, slotKeys)) return false;
+      }
+  }
   if (!t.isIdentifier(object)) return true;
   for (const effect of index.effectsForReferenceAt(entryNode, object).effects) {
     if (effect.timing === "after" || effect.kind === "escape") continue;
