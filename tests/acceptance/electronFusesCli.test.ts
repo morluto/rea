@@ -384,7 +384,10 @@ cliTest(
       code: "resource_constraint",
       retryable: false,
       details: {
-        reported_limits: { maximum_input_bytes: single.bytes.length - 1 },
+        reported_limits: {
+          maximum_input_bytes: single.bytes.length - 1,
+          observed_file_bytes: single.bytes.length,
+        },
         limit: {
           control_kind: "parameter",
           parameter: "max_file_bytes",

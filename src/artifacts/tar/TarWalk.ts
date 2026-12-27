@@ -9,6 +9,7 @@ import {
   isTarDirectoryHeader,
   parsePaxRecords,
   parseTarHeaderBlock,
+  sparsePaxDialect,
   TAR_BLOCK_BYTES,
   TAR_TYPEFLAGS,
   tarHeaderDialect,
@@ -193,7 +194,7 @@ const applyPaxInPlace = (
 ): number => {
   let sparseDelta = 0;
   for (const [key, value] of records) {
-    if (key.startsWith("GNU.sparse."))
+    if (sparsePaxDialect(key) !== undefined)
       sparseDelta += Number(value !== "") - Number(target.has(key));
     if (value === "") target.delete(key);
     else target.set(key, value);
@@ -209,7 +210,7 @@ const hasSparsePax = (
   let remaining = globalSparseKeywords;
   if (records !== undefined)
     for (const [key, value] of records) {
-      if (!key.startsWith("GNU.sparse.")) continue;
+      if (sparsePaxDialect(key) === undefined) continue;
       if (value !== "") return true;
       if (base.has(key)) remaining--;
     }

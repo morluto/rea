@@ -146,6 +146,36 @@ const parseModelView = (
 };
 
 cliTest(
+  "reports Git LFS pointer recovery on both model adapters",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-model-lfs-");
+    const path = join(root, "weights.safetensors");
+    const oid = `sha256:${"b".repeat(64)}`;
+    await writeFile(
+      path,
+      `version https://git-lfs.github.com/spec/v1\noid ${oid}\nsize 4294967296\n`,
+    );
+    const expected = {
+      code: "unsupported_target",
+      details: {
+        operation: "inspect_model_artifact",
+        failure_kind: "unsupported",
+        reason: `Git LFS pointer for ${oid} (4294967296 bytes). Materialize the model file and retry.`,
+      },
+    };
+    const result = await cli.run({
+      arguments: ["inspect-model-artifact", path, "--hash", "full", "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(1);
+    expect(result.json).toMatchObject(expected);
+    const call = await modelMcp.session.call();
+    expect(
+      parseMcpToolError(await call("inspect_model_artifact", { path })).error,
+    ).toMatchObject(expected);
+  },
+);
+
+cliTest(
   "reports a file that is not a model as unrecognized on both adapters",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-model-unrecognized-");

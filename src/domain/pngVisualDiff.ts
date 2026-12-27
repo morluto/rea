@@ -238,7 +238,12 @@ const parsePng = (
       if (sawTransparency || compressed.length > 0)
         throw invalid("Invalid PNG transparency order");
       sawTransparency = true;
-      if (header.colorType === 2 && data.length === 6) {
+      if (header.colorType === 0 && data.length === 2) {
+        const gray =
+          new BinaryReader(data, false, "png").u16(0) &
+          ((1 << header.bitDepth) - 1);
+        transparentColor = [gray, gray, gray];
+      } else if (header.colorType === 2 && data.length === 6) {
         const sampleMask = (1 << header.bitDepth) - 1;
         const transparency = new BinaryReader(data, false, "png");
         transparentColor = [
@@ -247,11 +252,10 @@ const parsePng = (
           transparency.u16(4),
         ].map((value) => value & sampleMask);
       } else if (
-        (header.colorType === 0 && data.length === 2) ||
-        (header.colorType === 3 &&
-          sawPalette &&
-          data.length > 0 &&
-          data.length <= paletteEntries)
+        header.colorType === 3 &&
+        sawPalette &&
+        data.length > 0 &&
+        data.length <= paletteEntries
       ) {
         unsupportedReason ??=
           "PNG transparency for this color type is not supported.";
@@ -300,7 +304,7 @@ const parsePng = (
     );
   if (
     header.bitDepth !== 8 ||
-    (header.colorType !== 2 && header.colorType !== 6) ||
+    header.colorType === 3 ||
     header.interlaceMethod !== 0
   )
     throw unsupportedTarget(
@@ -310,7 +314,8 @@ const parsePng = (
       "PNG encoding is not supported for pixel comparison.",
     );
   const pixels = BigInt(header.width) * BigInt(header.height);
-  const channels = header.colorType === 6 ? 4 : 3;
+  const colorSamples = (header.colorType & 2) === 0 ? 1 : 3;
+  const channels = colorSamples + ((header.colorType & 4) === 0 ? 0 : 1);
   const expectedRawBytes =
     (BigInt(header.width) * BigInt(channels) + 1n) * BigInt(header.height);
   return {
@@ -380,7 +385,7 @@ const admitPngPair = (
           0n,
         );
     const separateRgba =
-      current.channels === 3 || retained === undefined ? current.rgbaBytes : 0n;
+      current.channels !== 4 || retained === undefined ? current.rgbaBytes : 0n;
     return (
       inputBytes +
       (retained?.rgbaBytes ?? 0n) +
@@ -411,7 +416,7 @@ const admitPngPair = (
       : inputBytes +
         before.rgbaBytes +
         after.expectedRawBytes +
-        (after.channels === 3 ? after.rgbaBytes : 0n) +
+        (after.channels !== 4 ? after.rgbaBytes : 0n) +
         outputBytes,
   ].reduce((maximum, value) => (value > maximum ? value : maximum), 0n);
   if (estimateBytes > BigInt(PNG_COMPARISON_WORKING_MEMORY_BYTES))
@@ -592,6 +597,25 @@ const expandRgba = (
 ): Buffer => {
   if (channels === 4) return decoded;
   const rgba = Buffer.alloc((decoded.length / channels) * 4);
+  if (channels < 3) {
+    for (
+      let source = 0, target = 0;
+      source < decoded.length;
+      source += channels, target += 4
+    ) {
+      const gray = decoded[source]!;
+      rgba[target] = gray;
+      rgba[target + 1] = gray;
+      rgba[target + 2] = gray;
+      rgba[target + 3] =
+        channels === 2
+          ? decoded[source + 1]!
+          : gray === transparentColor?.[0]
+            ? 0
+            : 255;
+    }
+    return rgba;
+  }
   for (
     let source = 0, target = 0;
     source < decoded.length;
@@ -630,6 +654,6 @@ const dimensions = ({ width, height }: DecodedPng) => ({ width, height });
 
 const limitations = (): string[] => [
   "Pixel comparison does not perform OCR, semantic layout analysis, or perceptual color correction.",
-  "Only non-interlaced 8-bit RGB and RGBA PNG screenshots are accepted.",
-  "PNG tRNS transparency is accepted only as a six-byte RGB color key; tRNS on RGBA or with another length is rejected.",
+  "Only non-interlaced 8-bit grayscale and RGB PNG screenshots, with or without alpha, are accepted.",
+  "PNG tRNS transparency is accepted only as a two-byte grayscale or six-byte RGB color key. On grayscale with alpha or RGBA, or with another length, tRNS is rejected.",
 ];

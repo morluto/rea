@@ -18,10 +18,10 @@ import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
 import {
   createNonApplicationZipInventory,
   inventoryApplicationPackage,
+  projectAppleApplication,
   requireSuccessfulProjection,
 } from "../../support/applicationSessionFixture.js";
 
-import { projectAppleApplicationEvidence } from "../../../src/application/InventoryProjectionEvidence.js";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { appleApplicationProjectionResultSchema } from "../../../src/domain/apple/appleApplication.js";
 
@@ -56,7 +56,7 @@ async function createCompleteAppleProjection() {
 
   const inventory = await inventoryApplicationPackage(path);
   const fragments = fragmentInventoryEvidence(inventory, 3);
-  const result = projectAppleApplicationEvidence({
+  const result = await projectAppleApplication({
     inventory_evidence: fragments,
   });
 
@@ -92,7 +92,7 @@ describe("Apple application projection", () => {
     expect(inventory.normalized_result).toMatchObject({
       coverage: { scope: "container-entries", status: "complete" },
     });
-    const result = projectAppleApplicationEvidence({
+    const result = await projectAppleApplication({
       inventory_evidence: [inventory],
     });
     const projection = appleApplicationProjectionResultSchema.parse(
@@ -136,10 +136,10 @@ describe("Apple application projection", () => {
     await writeFile(path, await writer.close());
 
     const inventory = await inventoryApplicationPackage(path);
-    const first = projectAppleApplicationEvidence({
+    const first = await projectAppleApplication({
       inventory_evidence: [inventory],
     });
-    const second = projectAppleApplicationEvidence({
+    const second = await projectAppleApplication({
       inventory_evidence: [inventory],
     });
     const left = appleApplicationProjectionResultSchema.parse(
@@ -183,7 +183,7 @@ describe("Apple application projection", () => {
       await createNonApplicationZipInventory("rea-apple-empty-");
     const projection = appleApplicationProjectionResultSchema.parse(
       requireSuccessfulProjection(
-        projectAppleApplicationEvidence({ inventory_evidence: [inventory] }),
+        await projectAppleApplication({ inventory_evidence: [inventory] }),
       ).normalized_result,
     );
     expect(projection).toMatchObject({
@@ -204,7 +204,7 @@ describe("Apple application projection", () => {
     await writeFile(path, await writer.close());
     const inventory = await inventoryApplicationPackage(path);
     expect(
-      projectAppleApplicationEvidence({ inventory_evidence: [inventory] }),
+      await projectAppleApplication({ inventory_evidence: [inventory] }),
     ).toMatchObject({
       ok: false,
       error: { _tag: "AnalysisInputError" },
@@ -236,7 +236,7 @@ async function projectArchive(
   const inventory = await inventoryApplicationPackage(path);
   return appleApplicationProjectionResultSchema.parse(
     requireSuccessfulProjection(
-      projectAppleApplicationEvidence({ inventory_evidence: [inventory] }),
+      await projectAppleApplication({ inventory_evidence: [inventory] }),
     ).normalized_result,
   );
 }
@@ -319,7 +319,7 @@ describe("macOS application projection", () => {
     const inventory = await inventoryApplicationPackage(path);
     const projection = appleApplicationProjectionResultSchema.parse(
       requireSuccessfulProjection(
-        projectAppleApplicationEvidence({ inventory_evidence: [inventory] }),
+        await projectAppleApplication({ inventory_evidence: [inventory] }),
       ).normalized_result,
     );
     expect(
@@ -365,7 +365,7 @@ describe("macOS application projection", () => {
     );
 
     const inventory = await inventoryApplicationPackage(app);
-    const result = projectAppleApplicationEvidence({
+    const result = await projectAppleApplication({
       inventory_evidence: [inventory],
     });
     const projection = appleApplicationProjectionResultSchema.parse(
@@ -438,7 +438,7 @@ describe("Apple application projection completeness", () => {
     await writeFile(path, await writer.close());
 
     const inventory = await inventoryApplicationPackage(path);
-    const result = projectAppleApplicationEvidence({
+    const result = await projectAppleApplication({
       inventory_evidence: [inventory],
     });
     if (!result.ok) throw result.error;

@@ -1,4 +1,5 @@
 import type { JsonValue } from "../jsonValue.js";
+import type { DesktopTaskCheckInput } from "./appTask.js";
 import type { AddedContext } from "./appTaskDraftAdded.js";
 import { changeNoise } from "./appTaskDraftNoise.js";
 import { draftValues, oneEnd, type DraftValue } from "./appTaskDraftValues.js";
@@ -21,6 +22,24 @@ const readableEntry = (view: JsonValue | null, pointer: string) => {
       entry.format === "xml")
     ? entry
     : undefined;
+};
+
+export const checkEntryFormat = (
+  view: JsonValue | null,
+  check: DesktopTaskCheckInput,
+): DesktopTaskCheckInput => {
+  if (!("pointer" in check)) return check;
+  const entry = readableEntry(view, check.pointer);
+  if (
+    entry === undefined ||
+    (check.kind !== "value_absent" && entry.format !== "json")
+  )
+    return check;
+  const pointer = check.pointer.replace(
+    /^\/entries\/\[[^/]+\](?=\/view(?:\/|$))/u,
+    (selector) => `${selector}[format=${String(entry.format)}]`,
+  );
+  return { ...check, pointer };
 };
 
 const checkRoot = (

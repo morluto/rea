@@ -6,6 +6,7 @@ import type { z } from "zod";
 import { readPngHeaderDimensions } from "./pngHeader.js";
 import {
   animatedPngFixture,
+  grayscale16Png,
   pngChunk,
   pngFromIdat,
 } from "../../tests/fixtures/pngChunk.js";
@@ -104,6 +105,63 @@ describe("PNG visual diff", () => {
     ).toMatchObject({ status: "dimension_mismatch", compared_pixels: 0 });
   });
 
+  it("unfilters grayscale scanlines before applying a transparency key", () => {
+    const gray = createWebScreenshotArtifact(
+      pngFromIdat(
+        2,
+        2,
+        0,
+        deflateSync(Buffer.from([1, 8, 2, 2, 2, 255])),
+        Buffer.from([0, 10]),
+      ),
+    );
+    const rgba = artifact(
+      2,
+      2,
+      [8, 8, 8, 255, 10, 10, 10, 0, 10, 10, 10, 0, 9, 9, 9, 255],
+    );
+    for (const [before, after] of [
+      [gray, rgba],
+      [rgba, gray],
+    ] as const)
+      expect(compareFixture({ before, after })).toMatchObject({
+        status: "identical",
+        compared_pixels: 4,
+        maximum_channel_delta: 0,
+      });
+  });
+
+  it("preserves grayscale alpha and locates an alpha-only change", () => {
+    const after = createWebScreenshotArtifact(
+      pngFromIdat(2, 1, 4, deflateSync(Buffer.from([1, 40, 255, 5, 254]))),
+    );
+    const before = artifact(2, 1, [40, 40, 40, 255, 45, 45, 45, 255]);
+    expect(
+      compareFixture({ before, after, include_diff_image: true }),
+    ).toMatchObject({
+      status: "different",
+      changed_pixels: 1,
+      changed_bounds: { x: 1, y: 0, width: 1, height: 1 },
+      maximum_channel_delta: 2,
+      mean_absolute_channel_delta: 0.25,
+    });
+  });
+
+  it.each([
+    [0, 1],
+    [0, 3],
+    [4, 2],
+  ])("rejects color type %i with a %i-byte tRNS", (colorType, length) => {
+    const image = transparencyArtifact(
+      colorType,
+      Buffer.alloc(length),
+      [10, 20],
+    );
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Unsupported PNG transparency",
+    );
+  });
+
   it("preserves RGB transparent-color samples when comparing RGBA pixels", () => {
     const transparent = Buffer.alloc(6);
     transparent.writeUInt16BE(10, 0);
@@ -189,6 +247,19 @@ describe("PNG visual diff", () => {
 });
 
 describe("isOneColourPng", () => {
+  it("checks both intensity and alpha in grayscale frames", () => {
+    const frame = (colorType: number, samples: number[]) =>
+      pngFromIdat(
+        2,
+        1,
+        colorType,
+        deflateSync(Buffer.from([0, ...samples])),
+      ).toString("base64");
+    expect(isOneColourPng(frame(0, [30, 30]))).toBe(true);
+    expect(isOneColourPng(frame(0, [30, 31]))).toBe(false);
+    expect(isOneColourPng(frame(4, [30, 255, 30, 254]))).toBe(false);
+  });
+
   it("does not classify an animation by its single-colour default image", () => {
     const { fallback, animated } = animatedPngFixture(false);
     expect(isOneColourPng(fallback.toString("base64"))).toBe(true);
@@ -218,6 +289,15 @@ describe("isOneColourPng", () => {
 });
 
 describe("PNG comparison memory budget", () => {
+  it("reserves the second grayscale expansion before inflating either image", () => {
+    const image = createWebScreenshotArtifact(
+      pngFromIdat(6000, 4900, 0, Buffer.from([0])),
+    );
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      AnalysisResourceConstraintError,
+    );
+  });
+
   it("admits compacted scanlines while still validating the inflated length", () => {
     const image = createWebScreenshotArtifact(headerOnlyPng(4480, 4000));
     expect(() => compareFixture({ before: image, after: image })).toThrow(
@@ -399,12 +479,7 @@ describe("PNG chunk integrity", () => {
       }),
     ).toThrow("Invalid PNG end chunk");
 
-    const grayscaleBytes = pngFromIdat(
-      1,
-      1,
-      0,
-      deflateSync(Buffer.from([0, 30])),
-    );
+    const grayscaleBytes = grayscale16Png();
     expect(readPngHeaderDimensions(grayscaleBytes)).toEqual({
       width: 1,
       height: 1,

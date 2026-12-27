@@ -59,7 +59,10 @@ import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
 import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
-import { projectPythonWheelView } from "./pythonWheelView.js";
+import {
+  projectPythonWheelView,
+  projectPythonWheelViewSteps,
+} from "./pythonWheelView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
 import {
   projectBamlDocumentView,
@@ -243,11 +246,19 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (view.kind === "summary" && parent.operation === "inspect_python_wheel") {
+    const result = yield* projectPythonWheelViewSteps(parent, view);
+    return () => result;
+  }
   if (
     parent.operation === "compare_bundles" &&
     (view.kind === "bundle-comparison" || view.kind === "summary")
   ) {
     const result = yield* projectBundleComparisonViewSteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_nuget_nupkg") {
+    const result = yield* projectNugetNupkgView.steps(parent, view);
     return () => result;
   }
   if (

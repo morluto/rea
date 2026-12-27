@@ -221,6 +221,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/acceptance/targetFailureConformance.test.ts",
   ],
   [
+    "src/artifacts/KubernetesAuditLogArtifactReader.ts",
+    "tests/acceptance/kubernetesAuditLogCli.test.ts",
+  ],
+  [
     "src/domain/firmware/devicetreeParser.ts",
     "tests/acceptance/devicetreeCli.test.ts",
   ],
@@ -235,6 +239,10 @@ const EXPLICIT_TEST_OWNERS = [
   [
     "src/domain/managed/managedMemberPointers.ts",
     "src/dotnet/ManagedMemberPointers.test.ts",
+  ],
+  [
+    "src/artifacts/ArArtifactReader.ts",
+    "tests/acceptance/arArchiveExtraction.test.ts",
   ],
   ...[
     "tests/acceptance/tarArchiveCli.test.ts",
