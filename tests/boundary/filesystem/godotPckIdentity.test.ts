@@ -208,6 +208,11 @@ it("reports an encrypted directory as unknown and refuses to extract it", async 
         resourceScope,
       }),
     ),
-  ).rejects.toThrow(/\bencrypted\b/iu);
+  ).rejects.toMatchObject({
+    operation: "extract_artifact",
+    path: source,
+    failure: { kind: "unsupported", format: "godot-pck" },
+    message: expect.stringMatching(/\bencrypted\b/iu),
+  });
   expect(await readdir(root)).toEqual(["game.pck"]);
 });
