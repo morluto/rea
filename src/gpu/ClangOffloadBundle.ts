@@ -140,9 +140,7 @@ export const readClangBundleDirectory = async (
         "HIP bundle directory exceeds its retained byte budget",
         "hip-bundle-directory-bytes",
         "bytes",
-        remainingEntries === 0
-          ? minimumDirectoryBytes
-          : { lowerBound: minimumDirectoryBytes },
+        { lowerBound: minimumDirectoryBytes },
       );
     let name: string;
     try {

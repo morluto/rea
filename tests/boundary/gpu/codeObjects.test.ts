@@ -2197,7 +2197,7 @@ it("checks Clang bundle ID bounds before the retained directory allowance", asyn
   }
 });
 
-it("only reports an exact Clang directory size at the last entry", async () => {
+it("keeps Clang directory sizes as report lower bounds even at the last entry", async () => {
   const id = "x".repeat(2048);
   const bytes = hipFixture(Buffer.alloc(0), id, [
     { id, bytes: Buffer.alloc(0) },
@@ -2224,10 +2224,26 @@ it("only reports an exact Clang directory size at the last entry", async () => {
     max_report_bytes: bytes.length - 1,
   });
   if (final.ok) throw new Error("Expected the final ID to exceed the budget");
-  expect(projectAnalysisError(final.error).details).toMatchObject({
-    reported_limits: { required: bytes.length },
-    limit: { parameter: "max_report_bytes", required_value: bytes.length },
+  const atDirectorySize = await inspect(bytes, {
+    analysis: "inventory",
+    max_report_bytes: bytes.length,
   });
+  if (atDirectorySize.ok)
+    throw new Error("Expected retained facts to exceed directory bytes");
+  expect(projectAnalysisError(atDirectorySize.error).code).toBe(
+    "resource_constraint",
+  );
+  const last = projectAnalysisError(final.error).details;
+  expect(last).toMatchObject({
+    reported_limits: {
+      boundary: "hip-bundle-directory-bytes",
+      lower_bound: bytes.length,
+    },
+    limit: { parameter: "max_report_bytes", effective_value: bytes.length - 1 },
+  });
+  expect(last?.reported_limits).not.toHaveProperty("required");
+  expect(last?.limit).not.toHaveProperty("required_value");
+  expect(last?.refusal).not.toHaveProperty("required_value");
   const recovered = await inspectSuccessfully(bytes, { analysis: "inventory" });
   expect(recovered.value.objects).toHaveLength(3);
 });
@@ -2255,9 +2271,7 @@ it.each([256, 257])(
       reported_limits: {
         boundary: "hip-bundle-directory-bytes",
         maximum: 16_777_216,
-        ...(count === 256
-          ? { required: directoryEnd }
-          : { lower_bound: directoryEnd - idBytes }),
+        lower_bound: count === 256 ? directoryEnd : directoryEnd - idBytes,
       },
       refusal: { kind: "fixed_ceiling", limit: 16_777_216, unit: "bytes" },
     });

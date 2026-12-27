@@ -326,9 +326,10 @@ parameter maximum, `details.refusal.kind` is `fixed_ceiling` and the response
 omits `details.limit`. A 65,537-byte ID exceeds the 65,536-byte maximum even
 when the caller selected a smaller budget.
 
-If a Clang directory exceeds `max_report_bytes` before the last entry,
+If a Clang directory exceeds `max_report_bytes`,
 `details.reported_limits.lower_bound` includes the remaining entry headers.
-Unread IDs may require more bytes, so the refusal omits `required_value`.
+Unread IDs can add bytes. Even at the last entry, the retained report
+also needs space for object facts, so the refusal omits `required_value`.
 A lower bound above the parameter maximum also produces a `fixed_ceiling`.
 
 Per-object payload, metadata, visit and nesting limits retain sibling observations
