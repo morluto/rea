@@ -1,4 +1,4 @@
-import { appendFile, open, stat } from "node:fs/promises";
+import { appendFile, open, stat, truncate } from "node:fs/promises";
 import { deflateSync } from "node:zlib";
 import { expect, it, onTestFinished, vi } from "vitest";
 
@@ -26,6 +26,7 @@ import {
   type RawInventory,
 } from "../../domain/native/rawInventory.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import { ByteEntropyService } from "./ByteEntropyService.js";
 import { RawInventoryService } from "./RawInventoryService.js";
 
 const file = (bytes: Buffer) =>
@@ -267,6 +268,79 @@ it.each([
 it("does not report bare MZ filler as PE", async () => {
   const report = await inspect(Buffer.alloc(8192, "MZ"));
   expect(report.candidates).toEqual([]);
+});
+
+it("judges every MZ start that points at one PE header", async () => {
+  const image = rawPeImage();
+  image.writeUInt32LE(64, 60);
+  image.copy(image, 64, 128, 0x200);
+  const outer = Buffer.alloc(512);
+  outer.write("MZ");
+  outer.writeUInt32LE(512 + 64, 60);
+  const report = await inspect(Buffer.concat([outer, image]));
+  expect(report.candidates).toContainEqual({
+    format: "pe",
+    offset: 512,
+    length: image.length,
+    extent: "declared",
+  });
+});
+
+it("suggests an entropy window that inspect_byte_entropy admits", async () => {
+  const path = await file(Buffer.alloc(0));
+  await truncate(path, 129 * 1024 * 1024);
+  const filler = rawFiller(65_536);
+  const service = closedAfterTest(
+    new RawInventoryService(createRootFormatClassifier, {
+      stat,
+      open: async (...args) => {
+        const handle = await open(...args);
+        vi.spyOn(handle, "read").mockImplementation((async (
+          target: Buffer,
+          at: number,
+          length: number,
+        ) => {
+          target.fill(filler, at, at + length);
+          return { bytesRead: length, buffer: target };
+        }) as unknown as typeof handle.read);
+        return handle;
+      },
+    }),
+  );
+  const result = await service.inspect({ path });
+  if (!result.ok) throw result.error;
+  const { next_probes } = rawInventorySchema.parse(
+    result.value.normalized_result,
+  );
+  const probe = next_probes.find(
+    ({ operation }) => operation === "inspect_byte_entropy",
+  );
+  expect(probe?.range).toEqual({ offset: 0, length: 128 * 1024 * 1024 });
+  expect(
+    (
+      await closedAfterTest(new ByteEntropyService()).inspect({
+        path,
+        ...probe?.range,
+      })
+    ).ok,
+  ).toBe(true);
+});
+
+it("names the root checks behind an unrecognised verdict", async () => {
+  const unknown = await inspect(rawFiller(4096));
+  expect(unknown.limitations).toContainEqual(
+    expect.stringContaining("UEFI firmware volumes"),
+  );
+  expect(unknown.next_probes).toContainEqual(
+    expect.objectContaining({
+      operation: "inspect_artifact",
+      range: null,
+      requires_copy: false,
+    }),
+  );
+  expect((await inspect(rawElfImage())).limitations).not.toContainEqual(
+    expect.stringContaining("UEFI firmware volumes"),
+  );
 });
 
 it("continues past the candidate cap without loss or duplicates", async () => {

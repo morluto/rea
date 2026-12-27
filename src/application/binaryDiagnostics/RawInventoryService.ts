@@ -5,8 +5,10 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { RAW_INVENTORY_PROVIDER } from "../../domain/investigationProviders.js";
 import {
+  BYTE_ENTROPY_BLOCK_SIZE,
   countByteValues,
   entropyFromCounts,
+  MAX_BYTE_ENTROPY_BLOCKS,
   wholeFileByteCounts,
 } from "../../domain/native/byteEntropy.js";
 import { computePeImageOverlay } from "../../domain/native/peOverlay.js";
@@ -40,6 +42,8 @@ const OPERATION = "inspect_raw_inventory";
 const LEADING_BYTES = 16;
 const ENTROPY_READ_BYTES = 262_144;
 const HIGH_ENTROPY = 7.2;
+const ENTROPY_PROBE_BYTES =
+  MAX_BYTE_ENTROPY_BLOCKS * BYTE_ENTROPY_BLOCK_SIZE.default_value;
 
 export type RootFormatClassifierFactory = (fileSize: number) => {
   readonly write: (bytes: Uint8Array) => void;
@@ -125,6 +129,14 @@ const nextProbes = ({
       requires_copy: false,
       rationale: `The whole file is recognised as ${identity.format}.`,
     });
+  if (identity.verdict === "unrecognised")
+    probes.push({
+      operation: "inspect_artifact",
+      range: null,
+      requires_copy: false,
+      rationale:
+        "It runs the root checks named in limitations and may recognise the file; skip it if it already rejected this file.",
+    });
   for (const format of ["pe", "elf", "mach-o"] as const) {
     const embedded = candidates.find(
       (candidate) => candidate.format === format && candidate.offset > 0,
@@ -145,10 +157,15 @@ const nextProbes = ({
     const high = largest.entropy >= HIGH_ENTROPY;
     probes.push({
       operation: high ? "inspect_byte_entropy" : "inspect_file_strings",
-      range: { offset: largest.offset, length: largest.length },
+      range: {
+        offset: largest.offset,
+        length: high
+          ? Math.min(largest.length, ENTROPY_PROBE_BYTES)
+          : largest.length,
+      },
       requires_copy: false,
       rationale: high
-        ? "The largest unexplained range has high entropy."
+        ? "The largest unexplained range has high entropy; one call at the default block size covers at most 128 MiB of it."
         : "The largest unexplained range may hold readable strings.",
     });
   }
@@ -164,6 +181,7 @@ const nextProbes = ({
 
 const inventoryLimitations = (
   window: FileWindow,
+  { verdict }: RawInventoryIdentity,
   {
     nextOffset,
     minimumZeroRun,
@@ -174,6 +192,11 @@ const inventoryLimitations = (
   "PE images whose header is more than 65,536 bytes after MZ are not searched.",
   "A candidate's length is given only when its header declares one; a signature with an unknown extent stays inside an unexplained range.",
   "Entropy covers each whole unexplained range and does not separate compression from encryption.",
+  ...(verdict === "unrecognised"
+    ? [
+        "The unrecognised verdict did not check for UEFI firmware volumes, ESP flash partition layouts, embedded Godot PCK or appended ZIP archives, JVM classes larger than the recognition prefix, or formats selected by file name (DMG, PKG, ASAR, and truncated iNES, Qualcomm MBN or RIFF XMA2); inspect_artifact does.",
+      ]
+    : []),
   ...(nextOffset === null
     ? []
     : [
@@ -273,7 +296,7 @@ const beginInventory = (
           nextOffset,
           windowEnd: window.offset + window.length,
         }),
-        limitations: inventoryLimitations(window, scanned!),
+        limitations: inventoryLimitations(window, identity, scanned!),
       };
     },
   };
