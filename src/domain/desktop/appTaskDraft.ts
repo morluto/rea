@@ -9,6 +9,7 @@ import {
   generatedValue,
   isLikeDefault,
   jsonCounts,
+  jsonRemovals,
   ownNamesUnreadOtherwise,
   positionalNotes,
   recordGuards,
@@ -285,8 +286,6 @@ const valueSuggestions = (
     format === "keyfile" ? keyEntryPointer(entry) : entry;
   const leaves = (entries: readonly string[]) =>
     format === "keyfile" ? entries : innermost(entries);
-  const wholes = (entries: readonly string[]) =>
-    format === "keyfile" ? entries : outermostBy(entries, (pointer) => pointer);
   const edits: Suggestion[] = [];
   const ends = versions(baseline, final);
   const added = new Set(change.added);
@@ -307,7 +306,16 @@ const valueSuggestions = (
       edits.push({ kind: "value_equals", file, pointer: at, value });
   }
   const listed = ownNamesUnreadOtherwise(edits);
-  for (const entry of wholes(change.removed)) {
+  const removals =
+    format === "keyfile"
+      ? { checks: [], remaining: change.removed }
+      : jsonRemovals(
+          file,
+          ends,
+          outermostBy(change.removed, (entry) => entry),
+        );
+  listed.push(...removals.checks);
+  for (const entry of removals.remaining) {
     const at = pointer(entry);
     if (at !== "") listed.push({ kind: "value_absent", file, pointer: at });
   }

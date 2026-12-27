@@ -2147,6 +2147,16 @@ it.each([
     "tests/module/example.test.ts",
     { code: true, runtime: false, browser: false, package: false },
   ],
+  ...scopeCases(
+    { code: true, runtime: true, sqlite: true },
+    "src/domain/sqliteFormat.ts",
+    "src/filesystem/OwnedRegularFile.ts",
+    "src/filesystem/readFileHandleRange.ts",
+  ),
+  [
+    "src/domain/zipPackageFormat.ts",
+    { code: true, runtime: true, sqlite: false },
+  ],
   [
     "tests/fixtures/sqlite/database.ts",
     { code: true, sqlite: true, runtime: false },
@@ -2205,6 +2215,7 @@ it.each([
   ],
   ...scopeCases(
     { code: true, go_binary: true },
+    "src/domain/binaryContainer.ts",
     "src/domain/native/elfImage.ts",
     "src/domain/native/peImage.ts",
     "src/domain/apple/machoImage.ts",

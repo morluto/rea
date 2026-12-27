@@ -635,6 +635,7 @@ it("selects ZIP64 consumer tests after a shared tail reader change", () => {
     "tests/acceptance/artifactZipOptionalZip64.test.ts",
     "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
     "tests/boundary/filesystem/zip64LeadingBytes.test.ts",
+    "tests/boundary/filesystem/zipArchiveContents.test.ts",
     "tests/boundary/providers/desktopEmptyZip.test.ts",
     "tests/boundary/providers/desktopZipComments.test.ts",
     "tests/boundary/providers/desktopZipPython.test.ts",
