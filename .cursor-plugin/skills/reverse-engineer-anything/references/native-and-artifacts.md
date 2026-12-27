@@ -248,10 +248,11 @@ absence. Compare provider addresses minus `image_base` with the RVAs. See
 
 ## C++ classes and MFC file formats
 
-Use `inspect_cpp_classes` for an explicit local PE image when the question is
+Use `inspect_cpp_classes` for an explicit local PE image or ELF library when the question is
 which C++ classes a program has, how they inherit, or which class owns a virtual
 function. The CLI equivalent is `inspect-cpp-classes PATH`. Filter by `name`, or
-pass `function_address` with the provider address minus `image_base`. An inherited
+pass `function_address` with the provider address minus `image_base` (for ELF, minus
+the load base that the provider added). An inherited
 function is in the vftables of derived classes too: the owner is normally the
 matching class that is a base of the others. The last slot can be a function
 pointer that only follows the table.

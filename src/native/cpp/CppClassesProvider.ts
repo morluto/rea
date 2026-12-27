@@ -2,7 +2,7 @@ import {
   maxFileBytesReadBudget,
   PE_FILE_CEILING_BYTES,
 } from "../../domain/artifactReadBudget.js";
-import { projectPeBinaryFailure } from "./PeBinaryFailure.js";
+import { projectPeBinaryFailure } from "../pe/PeBinaryFailure.js";
 import {
   closeArtifactScope,
   withStableArtifactHandle,
@@ -11,7 +11,10 @@ import {
 } from "../../resources/index.js";
 import type { CppClassesPort } from "../../ports/binaryDiagnostics/CppClassesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import { BinaryFormatFailure } from "../../domain/binaryContainer.js";
+import {
+  BinaryFormatFailure,
+  hasElfMagic,
+} from "../../domain/binaryContainer.js";
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import {
@@ -24,13 +27,14 @@ import { readPeImageFromReader } from "../../domain/native/peImage.js";
 import { err, ok } from "../../domain/result.js";
 import { CPP_CLASSES_PROVIDER } from "../../domain/investigationProviders.js";
 import { CPP_RECORD_LIMIT } from "./CppRecordBudget.js";
-import { parseMfcClassesFromHandle } from "./MfcClassesParser.js";
-import { peCodeStubMachine } from "./PeCodeStub.js";
-import { PeSectionBytes } from "./PeSectionBytes.js";
-import { parseRttiClassesFromHandle } from "./RttiClassesParser.js";
+import { parseItaniumClassesFromHandle } from "./ItaniumClassesParser.js";
+import { parseMfcClassesFromHandle } from "../pe/MfcClassesParser.js";
+import { peCodeStubMachine } from "../pe/PeCodeStub.js";
+import { PeSectionBytes } from "../pe/PeSectionBytes.js";
+import { parseRttiClassesFromHandle } from "../pe/RttiClassesParser.js";
 
 const OPERATION = "inspect_cpp_classes";
-const PE_HEADER_PREFIX_BYTES = 4096;
+const HEADER_PREFIX_BYTES = 4096;
 
 const parseCppClasses = async (
   source: PrefixedByteSource,
@@ -38,6 +42,25 @@ const parseCppClasses = async (
   input: InspectCppClassesInput,
   signal: AbortSignal | undefined,
 ): Promise<CppClasses> => {
+  if (hasElfMagic(source.prefix)) {
+    if (input.kind !== "rtti")
+      throw new BinaryFormatFailure(
+        "unsupported",
+        `MFC records exist only in Windows PE images and this file is ELF; use kind rtti instead of ${input.kind}`,
+      );
+    return parseItaniumClassesFromHandle(
+      source,
+      artifact,
+      OPERATION,
+      input,
+      signal,
+    );
+  }
+  if (!isMzImage(source.prefix))
+    throw new BinaryFormatFailure(
+      "unrecognized",
+      "C++ classes are read from Windows PE and ELF files, and this file is neither",
+    );
   const pe = await readPeImageFromReader(source);
   if (!peCodeStubMachine(pe.pe_machine))
     throw new BinaryFormatFailure(
@@ -56,6 +79,9 @@ const parseCppClasses = async (
         signal,
       );
 };
+
+const isMzImage = (prefix: Buffer): boolean =>
+  prefix[0] === 0x4d && prefix[1] === 0x5a;
 
 export class CppClassesProvider implements CppClassesPort {
   readonly identity = CPP_CLASSES_PROVIDER;
@@ -80,7 +106,7 @@ export class CppClassesProvider implements CppClassesPort {
               input.max_file_bytes,
               MAX_INSPECT_CPP_FILE_BYTES,
             ),
-            retainBytes: (size) => Math.min(size, PE_HEADER_PREFIX_BYTES),
+            retainBytes: (size) => Math.min(size, HEADER_PREFIX_BYTES),
             signal: options?.signal,
             resourceScope: this.#resources,
             onIdentity: (identity) => {
@@ -112,7 +138,7 @@ export class CppClassesProvider implements CppClassesPort {
           operation: OPERATION,
           providerId: CPP_CLASSES_PROVIDER.id,
           fileCeiling: {
-            name: "The PE whole-file ceiling (32-bit file offsets)",
+            name: "The C++ classes whole-file ceiling (4 GiB)",
             bytes: PE_FILE_CEILING_BYTES,
           },
           limits: [CPP_RECORD_LIMIT],
