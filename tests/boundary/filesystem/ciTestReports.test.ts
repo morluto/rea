@@ -1520,7 +1520,7 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
       skip();
     });
     it("failure <&>", () => {
-      console.log("界".repeat(70000));
+      console.log("界abc".repeat(70_000));
       console.error("captured stderr");
       throw new Error("fixture failure");
     });
@@ -1549,6 +1549,7 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
       '$1"',
     );
   const reference = await xml("reference.xml");
+  expect(reference.length).toBeGreaterThan(256 * 1024);
   for (const diagnostic of [
     "plain pass",
     "nested &gt; child",
@@ -1570,7 +1571,7 @@ it("preserves Vitest JUnit diagnostics across buffered writes", async () => {
     "<skipped/>",
     "fixture failure",
     "captured stderr",
-    "界".repeat(70000),
+    "界abc".repeat(70_000),
     "unhandled fixture rejection",
   ])
     expect(reference).toContain(diagnostic);
@@ -2577,6 +2578,7 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
     "--coverage.thresholds.branches=100",
   ]);
   const info = await readFile(join(root, "coverage/lcov.info"), "utf8");
+  expect(info.length).toBeGreaterThan(256 * 1024);
   expect(info).toContain("SF:logic.js");
   expect(info).toContain("SF:" + join("nested", "unused.js"));
   expect(info).toContain(unusedName);

@@ -1,18 +1,14 @@
 import { dirname } from "node:path";
 import { create } from "@vitest/istanbul-lib-report";
 
-const BATCH_CHARACTERS = 64 * 1024;
-const HTML_BATCH_CHARACTERS = 256 * 1024;
+const BATCH_CHARACTERS = 256 * 1024;
 
-function bufferedWriter(writer, open, batchCharacters = BATCH_CHARACTERS) {
+function bufferedWriter(writer, open) {
   const buffered = Object.create(writer);
   const directories = new Map();
   buffered.writerForDir = (dir) => {
     if (!directories.has(dir))
-      directories.set(
-        dir,
-        bufferedWriter(writer.writerForDir(dir), open, HTML_BATCH_CHARACTERS),
-      );
+      directories.set(dir, bufferedWriter(writer.writerForDir(dir), open));
     return directories.get(dir);
   };
   buffered.writeFile = (name) => {
@@ -29,7 +25,7 @@ function bufferedWriter(writer, open, batchCharacters = BATCH_CHARACTERS) {
       colorize: (...args) => output.colorize(...args),
       write(chunk) {
         pending += chunk;
-        if (pending.length >= batchCharacters) flush();
+        if (pending.length >= BATCH_CHARACTERS) flush();
       },
       close() {
         flush();
