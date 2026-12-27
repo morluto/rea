@@ -734,6 +734,25 @@ it.for(["manifests/./Actual.nuspec", "/manifests/extra/../Actual.nuspec"])(
   },
 );
 
+it.for(["/", "/.", "/child/.."])(
+  "keeps a directory suffix %s from selecting a nested nuspec file",
+  async (suffix) => {
+    const path = "manifests/Actual.nuspec";
+    const target = path + suffix;
+    const report = await parseFixtureReport(
+      await packageWithRelatedNuspec(manifestRels(target), path),
+    );
+    expect(report.nuspec).toMatchObject({
+      path: "Demo.Package.nuspec",
+      source: "root-nuspec",
+    });
+    expect(report.identity?.id).toBe("Demo.Package");
+    expect(report.limitations).toContain(
+      `OPC manifest relationship Target "${target}" is missing from the package; identity was not decoded from that path.`,
+    );
+  },
+);
+
 it("does not follow a manifest relationship Target that resolves above the package root", async () => {
   const bytes = await nugetNupkgFixture({
     includeRels: false,
