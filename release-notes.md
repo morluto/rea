@@ -5858,6 +5858,7 @@
 * **cli:** share nested Markdown fixture rendering ([#18863](https://github.com/morluto/rea/issues/18863)) ([576d68c](https://github.com/morluto/rea/commit/576d68cbd0871e924a1cdefb83cbd3c0e5a6a53a))
 * **cli:** share offline npm setup ([#18664](https://github.com/morluto/rea/issues/18664)) ([64c9301](https://github.com/morluto/rea/commit/64c93011a789c89ac43b223148511a5d2bf62905))
 * **cli:** share project uninstall fixtures ([#18649](https://github.com/morluto/rea/issues/18649)) ([6cf2606](https://github.com/morluto/rea/commit/6cf260690d61314272690efccb6cfd41f604a936))
+* **cli:** start fewer sessions for batch and setup checks ([#25958](https://github.com/morluto/rea/issues/25958)) ([e9679dd](https://github.com/morluto/rea/commit/e9679dd01fe9bd6b548b43400740a4c6f4cdd2c8))
 * **cli:** stop comparing memory-dependent Evidence IDs ([#24614](https://github.com/morluto/rea/issues/24614)) ([f381978](https://github.com/morluto/rea/commit/f381978503973afc3831aed9bf8dd8f218e18db5))
 * **cli:** stop repeating configuration refusals ([#25646](https://github.com/morluto/rea/issues/25646)) ([98ce711](https://github.com/morluto/rea/commit/98ce711806c61185deda190f056779fe6fe17e19))
 * **cli:** use one helper for complete-detail arguments ([#25136](https://github.com/morluto/rea/issues/25136)) ([d3fbbd7](https://github.com/morluto/rea/commit/d3fbbd7384045f3986883ad2b6a981eed07f68c8))
