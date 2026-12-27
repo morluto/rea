@@ -1019,7 +1019,7 @@ jobs:
         uses: ./.github/actions/windows-cross-compiler
       - if: steps.windows-native-cache.outputs.cache-hit != 'true'
         run: npm run build:windows-native
-      - run: npm run verify:windows-native:artifact
+      - run: node --run verify:windows-native:artifact
       - if: steps.windows-native-cache.outputs.cache-hit != 'true'
         run: node scripts/build-windows-native.mjs --inspection-fixture
       - name: Build Windows process boundary fixture
@@ -1111,7 +1111,7 @@ jobs:
         with:
           name: windows-native-controls
           path: native/windows/build/
-      - run: npm run verify:windows-native:artifact
+      - run: node --run verify:windows-native:artifact
       - name: Verify NativeAOT diagnostic applicability on this host
         run: npm run test:focused -- tests/evaluation/package/nativeAotDiagnostics.test.ts
       - run: node --run verify:package
@@ -1287,7 +1287,7 @@ jobs:
           name: windows-native-controls
           path: native/windows/build/
       - if: matrix.suite != 'typecheck'
-        run: npm run verify:windows-native:artifact
+        run: node --run verify:windows-native:artifact
       - if: matrix.suite != 'typecheck'
         run: npm run build:cached
       - name: Record named Windows host capabilities

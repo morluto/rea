@@ -105,33 +105,31 @@ export class PrivacyManifestProvider implements PrivacyManifestPort {
     input: InspectPrivacyManifestsInput,
     options?: ExecutionOptions,
   ) {
+    const signal = options?.signal;
     let selected: SelectedFile | undefined;
     try {
       return ok(
-        await this.#resources.run(() =>
-          this.readInventory(
-            input.path,
-            {
-              acquisitionLimits: {
-                maximumEntries: input.max_entries,
-                maximumBytes: input.max_total_bytes,
-                whenExceeded: "fail",
+        await this.#resources.run(
+          () =>
+            this.readInventory(
+              input.path,
+              {
+                acquisitionLimits: {
+                  maximumEntries: input.max_entries,
+                  maximumBytes: input.max_total_bytes,
+                  whenExceeded: "fail",
+                },
+                integrity: "record-and-continue",
+                resourceScope: this.#resources,
+                signal,
+                selectedPath: input.path,
               },
-              integrity: "record-and-continue",
-              resourceScope: this.#resources,
-              signal: options?.signal,
-              selectedPath: input.path,
-            },
-            (inventory, access) => {
-              selected = selectedFile(inventory);
-              return inspectInventory(
-                input,
-                inventory,
-                access,
-                options?.signal,
-              );
-            },
-          ),
+              (inventory, access) => {
+                selected = selectedFile(inventory);
+                return inspectInventory(input, inventory, access, signal);
+              },
+            ),
+          signal,
         ),
       );
     } catch (cause: unknown) {

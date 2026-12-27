@@ -18,7 +18,6 @@ import {
   ModelReportBudget,
 } from "../../../src/model/ModelFormat.js";
 import * as expansion from "../../../src/domain/artifactExpansionBudget.js";
-import * as modelFormat from "../../../src/model/ModelFormat.js";
 import {
   zstandardWindowFrameFixture,
   zstandardZipFixture,
@@ -42,6 +41,7 @@ const inspect = async (
   bytes: Buffer,
   options: {
     readonly hash?: "header" | "full";
+    readonly max_report_bytes?: number;
     readonly max_pickle_opcodes?: number;
     readonly max_pickle_memo_entries?: number;
   } = {},
@@ -270,7 +270,7 @@ it("bounds constructor expansion when many OrderedDicts reuse a memoized pair li
     code: "resource_constraint",
     details: {
       resource: "memory",
-      reported_limits: { maximum_representation_bytes: 32 * 1024 * 1024 },
+      reported_limits: { max_report_bytes: 32 * 1024 * 1024 },
     },
   });
 });
@@ -1936,28 +1936,16 @@ it.each([false, true])(
   },
 );
 
-it("keeps the PyTorch ZIP metadata read ceiling separate from expansion", async () => {
-  const limit = vi
-    .spyOn(modelFormat, "MODEL_REPORT_BYTES", "get")
-    .mockReturnValue(4);
-  onTestFinished(() => {
-    limit.mockRestore();
-  });
-  const error = await refusal(pytorchZipFixture());
+it("bounds the PyTorch ZIP directory read with max_report_bytes", async () => {
+  const error = await refusal(pytorchZipFixture(), { max_report_bytes: 4 });
   expect(error).toMatchObject({
     code: "resource_constraint",
-    retryable: false,
+    message: expect.stringContaining("The PyTorch ZIP directory"),
     details: {
-      reported_limits: { max_metadata_read_bytes: 4 },
-      refusal: {
-        kind: "fixed_ceiling",
-        allowance: "The PyTorch ZIP metadata read allowance",
-        unit: "bytes",
-        limit: 4,
-      },
+      reported_limits: { max_report_bytes: 4 },
+      limit: { parameter: "max_report_bytes", effective_value: 4 },
     },
   });
-  expect(error.details).not.toHaveProperty("limit");
 });
 
 it("keeps the ZIP decoder window refusal for PyTorch records", async () => {
