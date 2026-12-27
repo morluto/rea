@@ -126,6 +126,52 @@ fileInspectionTest(
   },
 );
 
+it("exports matching Delphi MAP pages with their continuation offsets", async () => {
+  const path = await createTestTempFile(
+    "rea-delphi-delimited-",
+    "program.map",
+    mapText,
+  );
+  for (const [format, offset, next, symbol] of [
+    ["csv", 0, 1, "UnitA.Fóo"],
+    ["tsv", 1, null, "UnitA.Alias"],
+  ] as const) {
+    const result = await cli.run({
+      arguments: [
+        "inspect-delphi-map",
+        path,
+        "--address",
+        "A:000FE",
+        "--limit",
+        "1",
+        "--offset",
+        String(offset),
+        "--format",
+        format,
+        "--filter-output",
+        "normalized_result.rows",
+        "--columns",
+        "symbol",
+      ],
+      cwd: process.cwd(),
+      environment,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const prefix = "# rea-delimited-v1 ";
+    const [header, ...rows] = result.stdout.trimEnd().split(/\r?\n/u);
+    expect(header?.startsWith(prefix)).toBe(true);
+    expect(JSON.parse(header!.slice(prefix.length)).pagination).toEqual({
+      offset,
+      limit: 1,
+      next_offset: next,
+      observed_matches: 2,
+      status: "complete",
+      table_present: true,
+    });
+    expect(rows).toEqual(["symbol", symbol]);
+  }
+});
+
 fileInspectionTest(
   "keeps the first conflicting MAP entry declaration and its physical line",
   async ({ client }) => {

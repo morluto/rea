@@ -269,7 +269,7 @@ const collectAssetCatalogs = async (input: {
   await withBundleReader(
     "inspect_asset_catalog",
     input.resources,
-    input.bundlePath,
+    { bundlePath: input.bundlePath },
     async (reader) => {
       for await (const entry of declaredArtifactEntries(reader, input.signal, {
         onCoverage: traversal.record,
