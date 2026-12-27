@@ -388,6 +388,8 @@ const projectInterruptibleResolvedView = async (
 ): Promise<Result<Evidence, AnalysisError>> => {
   const view = input.view;
   const javascriptApplicationView =
+    (view.kind === "summary" &&
+      parent.operation === "analyze_javascript_application") ||
     view.kind === "javascript" ||
     view.kind === "javascript-facts" ||
     view.kind === "javascript-fact-groups" ||

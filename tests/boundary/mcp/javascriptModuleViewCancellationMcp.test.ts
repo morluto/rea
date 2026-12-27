@@ -8,6 +8,7 @@ import { connectRetainedFacts } from "../../fixtures/applicationMcpHarness.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import * as mapLists from "../../../src/domain/appendToMapList.js";
 import * as mapSets from "../../../src/domain/addToMapSet.js";
+import { javaScriptStaticCoverageSchema } from "../../../src/domain/javascript/javascriptStaticCoverage.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
   createJavaScriptApplicationEdge,
@@ -15,8 +16,16 @@ import {
   createJavaScriptApplicationNode,
 } from "../../../src/domain/javascript/javascriptApplicationGraph.js";
 
-it.each(["cold modules", "warm importers", "many paths"] as const)(
-  "stops scanning %s when MCP cancels the module view",
+const modes = [
+  "cold modules",
+  "warm importers",
+  "many paths",
+  "cold summary",
+  "many summary observations",
+] as const;
+
+it.each(modes)(
+  "stops scanning %s when MCP cancels the JavaScript view",
   async (mode) => {
     const base = analysisViewJavaScriptAnalysis();
     const [target] = base.graph.nodes;
@@ -24,7 +33,11 @@ it.each(["cold modules", "warm importers", "many paths"] as const)(
     if (target === undefined || observation === undefined)
       throw new Error("Missing target module");
     const scanSize = 520;
-    const manyPaths = mode === "many paths";
+    const summary =
+      mode === "cold summary" || mode === "many summary observations";
+    const manyPaths =
+      mode === "many paths" || mode === "many summary observations";
+    const unmeasured = "fixture-unmeasured-source";
     const pathsOf = (index: number) =>
       manyPaths
         ? Array.from(
@@ -45,7 +58,16 @@ it.each(["cold modules", "warm importers", "many paths"] as const)(
           },
           observations: pathsOf(index).map((path) => ({
             label: path,
-            properties: { path },
+            properties: {
+              path,
+              ...(summary
+                ? {
+                    file_kind: "javascript",
+                    analysis_coverage: unmeasured,
+                    ...(index === 0 ? { semantic_role: "export-binding" } : {}),
+                  }
+                : {}),
+            },
             evidence: {
               ...observation.evidence,
               artifact: {
@@ -102,13 +124,30 @@ it.each(["cold modules", "warm importers", "many paths"] as const)(
     });
     if (mode !== "cold modules") {
       const warm = await client.callTool(
-        request(manyPaths ? { kind: "summary" } : page),
+        request(
+          summary
+            ? {
+                kind: "javascript-facts",
+                where: {
+                  paths: [manyPaths ? "src/shared-0.js" : "src/importer-0.js"],
+                },
+                property_keys: [],
+                limit: 1,
+              }
+            : manyPaths
+              ? { kind: "summary" }
+              : page,
+        ),
       );
       if (warm.isError) throw new Error(JSON.stringify(warm.content));
     }
     const importerQuery = mode === "warm importers";
-    const selected = importerQuery ? query : page;
-    const expectedTotal = importers.length + (importerQuery ? 0 : 1);
+    const selected = summary
+      ? { kind: "summary" }
+      : importerQuery
+        ? query
+        : page;
+    const expectedTotal = importers.length + (summary || importerQuery ? 0 : 1);
     const before = session.investigationStatistics().evidence_records;
     const controller = new AbortController();
     let visits = 0;
@@ -136,12 +175,21 @@ it.each(["cold modules", "warm importers", "many paths"] as const)(
       .spyOn(Set.prototype, "add")
       .mockImplementation(function (this: Set<unknown>, value) {
         if (
-          manyPaths &&
+          mode === "many paths" &&
           typeof value === "string" &&
           value.startsWith("src/shared-")
         )
           markVisit();
         return addPath.call(this, value);
+      });
+    const parseCoverage = javaScriptStaticCoverageSchema.safeParse.bind(
+      javaScriptStaticCoverageSchema,
+    );
+    const staticCoverage = vi
+      .spyOn(javaScriptStaticCoverageSchema, "safeParse")
+      .mockImplementation((value, context) => {
+        if (summary && value === unmeasured) markVisit();
+        return parseCoverage(value, context);
       });
     const observed = observeToolCall("inspect_analysis_view", { kind: "none" });
     try {
@@ -157,7 +205,9 @@ it.each(["cold modules", "warm importers", "many paths"] as const)(
         "cancelled module view",
       );
       expect.soft(visits).toBeGreaterThan(0);
-      expect.soft(visits).toBeLessThan(manyPaths ? scanSize : expectedTotal);
+      expect
+        .soft(visits)
+        .toBeLessThan(manyPaths || summary ? scanSize : expectedTotal);
       expect.soft(observed.replies).toHaveLength(0);
       expect
         .soft(session.investigationStatistics().evidence_records)
@@ -168,6 +218,7 @@ it.each(["cold modules", "warm importers", "many paths"] as const)(
       nodeIndex.mockRestore();
       importerIndex.mockRestore();
       pathIndex.mockRestore();
+      staticCoverage.mockRestore();
     }
     const reply = await client.callTool(request(selected));
     if (reply.isError) throw new Error(JSON.stringify(reply.content));
@@ -178,13 +229,26 @@ it.each(["cold modules", "warm importers", "many paths"] as const)(
     const entry = { node_id: first?.node_id };
     expect(result).toMatchObject({
       parent_evidence_id: parent.evidence_id,
-      ...(importerQuery ? { rows: [entry] } : { items: [entry] }),
+      ...(summary
+        ? {
+            summary: {
+              coverage: {
+                static_sources: {
+                  sources: scanSize,
+                  unmeasured_sources: scanSize,
+                },
+              },
+            },
+          }
+        : importerQuery
+          ? { rows: [entry] }
+          : { items: [entry] }),
       coverage: {
         total: expectedTotal,
-        next_offset: 1,
+        next_offset: summary ? null : 1,
       },
     });
-    if (manyPaths) {
+    if (mode === "many paths") {
       const [importer] = importers;
       const path = importer?.observations.at(-1)?.properties.path;
       if (importer === undefined || typeof path !== "string")

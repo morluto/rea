@@ -1201,6 +1201,14 @@ it("traces an exact template import alongside an unrelated changed test", async 
 
 it.for([
   [
+    "src/domain/il2cpp/il2cppMetadata.ts",
+    ["tests/boundary/cli/artifactInputLimits.test.ts"],
+  ],
+  [
+    "src/il2cpp/Il2cppMetadataProvider.ts",
+    ["tests/boundary/cli/artifactInputLimits.test.ts"],
+  ],
+  [
     "src/domain/zipPackageFormat.ts",
     [
       "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
@@ -1218,6 +1226,10 @@ it.for([
   [
     "src/domain/firmware/devicetreeParser.ts",
     ["tests/acceptance/devicetreeCli.test.ts"],
+  ],
+  [
+    "src/native/debugMap/DelphiMapParser.ts",
+    ["tests/acceptance/delphiMapCliMcp.test.ts"],
   ],
 ] as const)(
   "keeps explicit runtime consumers selected when %s changes",
@@ -3270,6 +3282,28 @@ it.each([
   },
 );
 
+it.each([
+  ["src/cli/artifactCommands.ts", true],
+  ["src/contracts/artifactToolContracts.ts", true],
+  ["src/artifacts/JvmMemberReader.ts", true],
+  [".github/workflows/real-jvm-class-identity.yml", true],
+  ["src/cli/artifactComparisonCommand.ts", false],
+] as const)(
+  "checks the JVM class identity workflow trigger for %s",
+  async (file, selected) => {
+    const workflow = z
+      .object({
+        on: z.object({
+          pull_request: z.object({ paths: z.array(z.string()) }),
+        }),
+      })
+      .parse(await workflowFile("real-jvm-class-identity.yml"));
+    expect(
+      workflow.on.pull_request.paths.some((path) => matchesGlob(file, path)),
+    ).toBe(selected);
+  },
+);
+
 it("selects native MCP registration for Windows build and production entry point changes", async () => {
   const workflow = stepRuns.parse(
     await workflowFile("real-client-registration.yml"),
@@ -3279,6 +3313,10 @@ it("selects native MCP registration for Windows build and production entry point
     .parse(workflow.on);
   for (const [path, expected] of [
     [".github/actions/windows-cross-compiler/action.yml", true],
+    ["scripts/build-windows-native.mjs", true],
+    ["scripts/verify-windows-native-artifact.mjs", true],
+    ["native/windows/src/process.cc", true],
+    ["native/windows/README.md", false],
     ["src/cli.ts", true],
     ["src/cliOneShot.ts", true],
     ["src/main.ts", true],

@@ -3,6 +3,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, expect, it } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
+import { delphiMapSchema } from "../../src/domain/native/delphiMap.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
@@ -89,6 +90,10 @@ fileInspectionTest(
       artifact: { sha256: createHash("sha256").update(mapText).digest("hex") },
       compiler: null,
       executable_association: "unverified",
+      program_entry_point: {
+        first_declaration: { address: "0001:0020", map_line: 22 },
+        declarations: 1,
+      },
       page: { status: "complete", observed_matches: 2, next_offset: 1 },
       rows: [
         {
@@ -100,6 +105,9 @@ fileInspectionTest(
         },
       ],
     });
+    const { program_entry_point: _added, ...legacyReport } =
+      evidence.normalized_result;
+    expect(delphiMapSchema.parse(legacyReport)).toEqual(legacyReport);
     const second = schema.parse(
       await callStructured(client, operation, { ...args, offset: 1 }),
     );
@@ -115,6 +123,37 @@ fileInspectionTest(
         (row) => row.kind === "public" && row.symbol,
       ),
     ).toEqual(["UnitA.Fóo", "UnitA.Alias", "UnitB.Fóo"]);
+  },
+);
+
+fileInspectionTest(
+  "keeps the first conflicting MAP entry declaration and its physical line",
+  async ({ client }) => {
+    const text = [
+      "Program entry point at 000A:000F",
+      "program entry point at a:f",
+      "",
+      "Program entry point at 000a:0010",
+      "Program entry point at 000b:0100",
+    ].join("\n");
+    const path = await createTestTempFile(
+      "rea-delphi-entry-",
+      "program.map",
+      text,
+    );
+    const result = await runCli(path);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const reply = await callStructured(client, operation, { path });
+    expectCliMcpEvidenceParity(result.json, reply, path);
+    expect(schema.parse(reply).normalized_result).toMatchObject({
+      executable_association: "unverified",
+      program_entry_point: {
+        first_declaration: { address: "000A:000F", map_line: 1 },
+        declarations: 4,
+        conflicting_declaration: { address: "000a:0010", map_line: 4 },
+      },
+      page: { table_present: false },
+    });
   },
 );
 
@@ -152,6 +191,7 @@ fileInspectionTest(
     expect(schema.parse(first).normalized_result).toMatchObject({
       artifact: { sha256: createHash("sha256").update(text).digest("hex") },
       executable_association: "unverified",
+      program_entry_point: null,
       tables: {
         segments: {
           first_header_line: 1,
