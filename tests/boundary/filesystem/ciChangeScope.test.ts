@@ -2458,8 +2458,10 @@ it.each([
     { ghidra_bridge: true },
     "tests/conformance/ghidra/fixture-toolchain.mjs",
     "tests/conformance/ghidra/arm-fixture.mjs",
+    "scripts/lib/verifier-command-interruption.mjs",
   ),
   ["tests/conformance/ghidra/ppc-fixture.mjs", { ghidra_bridge: false }],
+  ["scripts/lib/package-command-owner.mts", { ghidra_bridge: false }],
   [
     "scripts/verify-real-ghidra-xtensa.mjs",
     { code: true, ghidra_bridge: true, runtime: false, package: false },

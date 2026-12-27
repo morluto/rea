@@ -43,6 +43,8 @@ const RIZIN_SHARED_INPUTS = [
   "src/process/ownedDebuggerSession.ts",
   "src/process/ProviderProcess.ts",
 ];
+const GHIDRA_VERIFIER_INTERRUPTION =
+  "scripts/lib/verifier-command-interruption.mjs";
 const GHIDRA_FIXTURE_TOOLCHAIN =
   "tests/conformance/ghidra/fixture-toolchain.mjs";
 const GHIDRA_ARM_INPUTS = [
@@ -1120,6 +1122,7 @@ const PATH_SCOPES = {
     "scripts/verify-ghidra-bridge-sources.mjs",
     "scripts/verify-real-ghidra-xtensa.mjs",
     GHIDRA_FIXTURE_TOOLCHAIN,
+    GHIDRA_VERIFIER_INTERRUPTION,
     "scripts/verify-ghidra-prototype-conflicts.mjs",
     "tests/conformance/ghidra/ReaInstructionContextProbe.java",
     "tests/conformance/ghidra/ReaComputedCallCoverageProbe.java",
@@ -1315,6 +1318,7 @@ export const CI_LANES = {
       ...GHIDRA_PROJECT_COVERAGE_INPUTS,
       ...GHIDRA_ARM_INPUTS,
       GHIDRA_FIXTURE_TOOLCHAIN,
+      GHIDRA_VERIFIER_INTERRUPTION,
       CANONICAL_OUTPUT_SCHEMA,
     ],
   }),
