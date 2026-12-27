@@ -43,7 +43,9 @@ export const decodeApplePropertyList = (bytes: Buffer): DecodedPropertyList => {
   const decoded = hasBinaryPlistSignature(bytes)
     ? decodeBinaryPropertyList(
         bytes,
-        estimateBinaryPlistExpansion(bytes, DECODE_BYTES),
+        estimateBinaryPlistExpansion(bytes, DECODE_BYTES, {
+          uidProjection: true,
+        }),
       )
     : parseXmlPropertyList(
         decodeXmlPlistText(bytes),

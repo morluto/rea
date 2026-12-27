@@ -7,7 +7,10 @@ import {
   type AppleApplicationProjectionResult,
 } from "../../domain/apple/appleApplication.js";
 import { appleDeclarationRequests } from "../../domain/apple/appleRelationships.js";
-import type { AppleDeclarations } from "../../domain/apple/appleDeclarations.js";
+import {
+  APPLE_DECLARATION_BUDGET,
+  type AppleDeclarations,
+} from "../../domain/apple/appleDeclarations.js";
 import { APPLE_APPLICATION_PROVIDER } from "../../domain/investigationProviders.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
@@ -40,10 +43,13 @@ export const projectAppleApplicationEvidence = async (
   const { source, input } = resolved.value;
   const projected = projectAppleInventory(source);
   if (!projected.ok) return projected;
-  const { artifact_path: path } = input;
+  const { artifact_path: path, max_declaration_bytes: maximumBytes } = input;
   let result = projected.value;
   if (path !== undefined) {
-    const declarations = await readDeclarations(result, path, options);
+    const declarations = await readDeclarations(result, path, {
+      ...options,
+      maximumBytes: maximumBytes ?? APPLE_DECLARATION_BUDGET.default_value,
+    });
     if (!declarations.ok) return declarations;
     result = withAppleRelationships(result, source, declarations.value);
   }
@@ -56,7 +62,12 @@ export const projectAppleApplicationEvidence = async (
       },
       source,
       result,
-      path === undefined ? {} : { artifact_path: path },
+      {
+        ...(path === undefined ? {} : { artifact_path: path }),
+        ...(maximumBytes === undefined
+          ? {}
+          : { max_declaration_bytes: maximumBytes }),
+      },
     ),
   );
 };
@@ -67,7 +78,9 @@ const readDeclarations = async (
   {
     signal,
     resources,
+    maximumBytes,
   }: {
+    readonly maximumBytes: number;
     readonly signal?: AbortSignal | undefined;
     readonly resources: ArtifactResourceScope;
   },
@@ -93,14 +106,17 @@ const readDeclarations = async (
     return ok(
       await resources.run(
         () =>
-          readAppleDeclarations(appleDeclarationRequests(graph), (selections) =>
-            readSelectedArtifactMembers(
-              OPERATION,
-              resources,
-              { path, format },
-              selections,
-              signal,
-            ),
+          readAppleDeclarations(
+            appleDeclarationRequests(graph),
+            maximumBytes,
+            (selections) =>
+              readSelectedArtifactMembers(
+                OPERATION,
+                resources,
+                { path, format },
+                selections,
+                signal,
+              ),
           ),
         signal,
       ),

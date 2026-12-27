@@ -1,5 +1,13 @@
 import type { AppleApplicationProjectionResult } from "./appleApplication.js";
 import type { JsonValue } from "../jsonValue.js";
+import type { ParameterBudget } from "../parameterBudget.js";
+
+export const APPLE_DECLARATION_BUDGET = {
+  minimum: 1,
+  maximum: 1024 * 1024 * 1024,
+  default_value: 256 * 1024 * 1024,
+  unit: "bytes",
+} as const satisfies ParameterBudget;
 
 export const APPLE_HELPER_SECTIONS = {
   info: "__TEXT,__info_plist",

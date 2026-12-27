@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+import { buildBinary } from "plist";
+
 import { machoSectionCarrier } from "../../src/artifacts/apple/MachoSectionCarrier.fixture.js";
 import { minimalMachoImage } from "./nativeHeaders.js";
 import { CPU_ARM64, CPU_X86_64, universalMacho } from "./universalMacho.js";
@@ -28,6 +30,9 @@ const xmlValue = (value: PlistValue): string => {
 
 export const xmlPlist = (value: PlistValue): string =>
   `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">${xmlValue(value)}</plist>\n`;
+
+export const binaryPlist = (value: PlistValue): Buffer =>
+  Buffer.from(buildBinary(value as Parameters<typeof buildBinary>[0]));
 
 export interface HelperSections {
   readonly info?: PlistValue | Buffer;

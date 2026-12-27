@@ -230,7 +230,9 @@ rea project-apple-application-graph projection-input.json --json
 `artifact_path` is the `.app` directory, IPA or ZIP that was inventoried. MCP
 needs an absolute path; the CLI also accepts a relative one. For a DMG, mount it and inspect the `.app` directory inside. REA
 reads only the property lists and helper files it needs and checks each one
-against the inventoried SHA-256. Nothing is launched or registered.
+against the inventoried SHA-256. Nothing is launched or registered. One file is
+read up to `max_declaration_bytes` (default 256 MiB, at most 1 GiB); a larger
+one is reported as unknown.
 
 `relationships` then lists what the bundle declares. It is `null` when
 `artifact_path` was not given, and an empty array when the application declares

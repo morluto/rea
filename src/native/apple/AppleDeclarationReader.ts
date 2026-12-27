@@ -1,14 +1,11 @@
-import type {
-  AppleDeclarationRequest,
-  AppleDeclarationRequests,
-  AppleDeclarations,
+import {
+  APPLE_DECLARATION_BUDGET,
+  type AppleDeclarationRequest,
+  type AppleDeclarationRequests,
+  type AppleDeclarations,
 } from "../../domain/apple/appleDeclarations.js";
 import { readHelperPropertyLists } from "./HelperPropertyLists.js";
 import { readApplePropertyList } from "./ApplePropertyList.js";
-
-const MIB = 1024 * 1024;
-const PLIST_BYTES = 16 * MIB;
-const HELPER_BYTES = 256 * MIB;
 
 interface Selection extends AppleDeclarationRequest {
   readonly maximumBytes: number;
@@ -56,16 +53,17 @@ const declarationReads = <T>(
 
 export const readAppleDeclarations = async (
   requests: AppleDeclarationRequests,
+  maximumBytes: number,
   readMembers: AppleMemberReader,
 ): Promise<AppleDeclarations> => {
   const plists = declarationReads(
     requests.plists,
-    PLIST_BYTES,
+    maximumBytes,
     readApplePropertyList,
   );
   const helpers = declarationReads(
     requests.helpers,
-    HELPER_BYTES,
+    maximumBytes,
     readHelperPropertyLists,
   );
   const outcomes = await readMembers([
@@ -86,7 +84,7 @@ const unreadReason = (
     case "changed":
       return "The file in artifact_path does not match the inventoried SHA-256.";
     case "oversized":
-      return `The file is larger than the ${String(maximumBytes)}-byte read allowance.`;
+      return `The file is larger than max_declaration_bytes (${String(maximumBytes)}). Raise it on the next call, up to ${String(APPLE_DECLARATION_BUDGET.maximum)}.`;
     case "unreadable":
       return outcome.reason;
     default:

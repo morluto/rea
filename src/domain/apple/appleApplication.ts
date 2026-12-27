@@ -52,21 +52,43 @@ import {
   appleRelationshipSchema,
   appleRelationships,
 } from "./appleRelationships.js";
-import type { AppleDeclarations } from "./appleDeclarations.js";
+import {
+  APPLE_DECLARATION_BUDGET,
+  type AppleDeclarations,
+} from "./appleDeclarations.js";
+import { requirePresence } from "../schemaConstraints.js";
 
 const RELATIONSHIPS_NOT_READ =
   "Property lists were not read, so relationships is null. Pass artifact_path, the path of the inventoried application, to list its declared launchd jobs, Mach and XPC services, privileged helpers, login items and system extensions.";
 
 const APPLE_ROOT_FORMATS = ["ipa", "directory", "zip", "dmg"] as const;
 
-export const appleApplicationProjectionInputSchema =
+export const appleApplicationProjectionInputSchema = requirePresence(
   applicationInventoryProjectionInputSchema.extend({
     artifact_path: absoluteLocalPathStringSchema
       .describe(
         "Absolute path of the inventoried .app directory, IPA or ZIP; reads its property lists and helpers to fill relationships",
       )
       .exactOptional(),
-  });
+    max_declaration_bytes: z
+      .number()
+      .int()
+      .min(APPLE_DECLARATION_BUDGET.minimum)
+      .max(APPLE_DECLARATION_BUDGET.maximum)
+      .describe(
+        "Maximum bytes read from one property list or helper (default 256 MiB); a larger file stays unknown. Needs artifact_path",
+      )
+      .exactOptional(),
+  }),
+  [
+    {
+      when: "max_declaration_bytes",
+      requires: "artifact_path",
+      message:
+        "max_declaration_bytes bounds the files read from artifact_path.",
+    },
+  ],
+);
 
 export const appleApplicationProjectionResultSchema = z.strictObject({
   projection_id: prefixedDigestSchema("aap"),

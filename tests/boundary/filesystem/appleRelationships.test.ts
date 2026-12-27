@@ -27,6 +27,7 @@ import {
   MENU,
   WORKER,
   appleHelper,
+  binaryPlist,
   hostApplicationFiles,
   universalAppleHelper,
   writeHostApplication,
@@ -49,6 +50,7 @@ type Relationship = NonNullable<
 const project = async (
   inventoried: string,
   artifactPath: string | undefined = inventoried,
+  limits: { readonly max_declaration_bytes?: number } = {},
 ) =>
   appleApplicationProjectionResultSchema.parse(
     requireSuccessfulProjection(
@@ -57,6 +59,7 @@ const project = async (
           await inventoryApplicationPackage(inventoried, "inspect_artifact"),
         ],
         artifact_path: artifactPath,
+        ...limits,
       }),
     ).normalized_result,
   );
@@ -443,6 +446,70 @@ describe("Apple background relationships", () => {
       bundle_program: AGENT.BundleProgram,
       malformed_values: [{ path: AGENT_PLIST, key_path: ["Label"], value: 7 }],
     });
+    expect(result.coverage.status).toBe("partial");
+  });
+
+  it("reads the same relationships from binary property lists", async () => {
+    const info = {
+      CFBundleIdentifier: "com.example.host",
+      SMPrivilegedExecutables: {
+        "com.example.host.helper": HELPER_REQUIREMENT,
+      },
+    };
+    const worker = {
+      CFBundleIdentifier: "com.example.host.worker",
+      XPCService: {
+        ServiceType: "Application",
+        EnvironmentVariables: { MODE: "a" },
+      },
+    };
+    const values = (encode: (value: typeof info) => string | Buffer) =>
+      projectHost({
+        "Contents/Info.plist": encode(info),
+        [AGENT_PLIST]: encode(AGENT as never),
+        [`${WORKER}/Contents/Info.plist`]: encode(worker as never),
+        [HELPER]: appleHelper({
+          info: Buffer.from(encode(HELPER_SECTIONS.info as never)),
+          launchd: Buffer.from(encode(HELPER_SECTIONS.launchd as never)),
+        }),
+      });
+    const withoutDigests = (result: AppleApplicationProjectionResult) =>
+      JSON.stringify(result.relationships).replaceAll(
+        /"sha256":"[0-9a-f]+"/gu,
+        "",
+      );
+    const binary = await values(binaryPlist);
+    expect(binary.coverage.status).toBe("complete-within-inventory");
+    expect(withoutDigests(binary)).toBe(withoutDigests(await values(xmlPlist)));
+    expect(edges(binary, "xpc-service")).toMatchObject([
+      { status: "declared", environment_variable_names: ["MODE"] },
+    ]);
+  });
+
+  it("names the parameter that stopped a read", async () => {
+    const application = await writeHostApplication(
+      await createTestTempDirectory("rea-apple-edges-"),
+      {
+        [HELPER]: Buffer.concat([
+          appleHelper(HELPER_SECTIONS),
+          Buffer.alloc(4096),
+        ]),
+      },
+    );
+    const result = await project(application, application, {
+      max_declaration_bytes: 4096,
+    });
+    expect(edges(result, "privileged-helper")).toMatchObject([
+      {
+        status: "unknown",
+        problems: [
+          `${HELPER}: The file is larger than max_declaration_bytes (4096). Raise it on the next call, up to 1073741824.`,
+        ],
+      },
+    ]);
+    expect(edges(result, "launchd-job")).toMatchObject([
+      { status: "declared" },
+    ]);
     expect(result.coverage.status).toBe("partial");
   });
 

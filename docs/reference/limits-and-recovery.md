@@ -255,6 +255,8 @@ source bytes decoded for recorded module names.
 
 `inspect_provisioning_profile` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). An IPA executable over `max_executable_bytes` leaves the profile in the result and names the budget as the reason the entitlements were not compared.
 
+`project_apple_application_graph` reads each property list and helper of `artifact_path` up to `max_declaration_bytes` (default 256 MiB, at most 1 GiB). A larger file does not stop the projection: its relationship stays `unknown` and names the parameter to raise.
+
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
 
 `inspect_python_pyc` reports `details.limit` for each of its per-call budgets (`max_file_bytes`, `max_objects`, `max_depth` and `max_string_bytes`). When a pyc limit is the product of two budgets (`max_objects` and `max_depth`), the refusal lists them in `details.related_parameters` instead.
