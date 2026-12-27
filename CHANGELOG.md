@@ -1726,6 +1726,8 @@
 
 - Leave the current page’s disclosures closed when a fragment link opens a new tab. [#21461](https://github.com/morluto/rea/pull/21461). Thanks @2SinceJuly.
 
+- Report reserved cluster flags in EROFS compressed file indexes while keeping other files readable. [#25642](https://github.com/morluto/rea/pull/25642). Thanks @XiaoBinGan.
+
 - Report unknown coverage for nonzero reserved bytes in an EROFS superblock while keeping the file list and contents. [#24867](https://github.com/morluto/rea/pull/24867). Thanks @XiaoBinGan.
 
 - Report incomplete EROFS directory listings when an entry has a nonzero reserved byte. Files in unaffected directories remain readable. [#25429](https://github.com/morluto/rea/pull/25429). Thanks @XiaoBinGan.
