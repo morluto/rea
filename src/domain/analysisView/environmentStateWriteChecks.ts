@@ -1,5 +1,5 @@
 import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
-import { ServedOrder } from "./environmentStateWriteOrder.js";
+import { ServedOrder } from "../environment/environmentStateWriteOrder.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
 import {
@@ -335,6 +335,7 @@ export const withBodies = <T>(
 export interface CheckOutcome {
   readonly pass: boolean;
   readonly positional?: ReadonlySet<string>;
+  readonly unordered?: true;
   readonly targets: readonly string[];
   readonly unheld: readonly string[];
   readonly differing?: readonly string[];
@@ -343,11 +344,12 @@ export interface CheckOutcome {
 
 export const showsPlacement = (
   view: StateView,
-  outcome: Pick<CheckOutcome, "positional">,
+  outcome: Pick<CheckOutcome, "positional" | "unordered">,
   inserted: ReadonlyMap<string, string>,
   tool: string,
 ): boolean =>
   view.shape === "list" &&
+  outcome.unordered !== true &&
   (outcome.positional === undefined ||
     [...inserted].some(
       ([target, create]) => create === tool && outcome.positional!.has(target),
@@ -635,6 +637,7 @@ const checkAllList = (
   const held = new Set(members.map((entity) => entity.id));
   return {
     ...listCheck(view, check, members, members.length),
+    ...(members.length > 1 ? {} : { unordered: true }),
     targets: [
       collectionTarget(view.type, collection),
       ...members.map((entity) =>

@@ -1,3 +1,4 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
@@ -97,6 +98,7 @@ await withVerifierCleanup(async () => {
     await writeFile(join(lab, "system-settings.json"), "{}\n");
     await writeFile(join(lab, "system-defaults.json"), "{}\n");
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH ?? "",
       USERPROFILE: account,
       GEMINI_CLI_HOME: profile,

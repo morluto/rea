@@ -1,5 +1,5 @@
 const cliText =
-  /\(CLI\b[^)\n]*|\bon the CLI\b|\bor (?:use|pass) (?:--[a-z]|rea [a-z][a-z-]*)|\bcli(?:Flag|Total|PerFile)?:\s*"--[a-z]|(?:message|userMessage):\s*["`]--[a-z]|`rea [a-z][a-z-]*/gu;
+  /\(CLI\b[^)\n]*|\bon the CLI\b|\bor (?:use|pass) (?:(?:\\?["'`])?--[a-z]|rea [a-z][a-z-]*)|\bcli(?:Flag|Total|PerFile)?:\s*["'`]--[a-z]|(?:message|userMessage):\s*["'`]--[a-z]|`rea [a-z][a-z-]*/gu;
 
 /**
  * Host commands with no MCP operation. Telling an operator to run one is an
@@ -62,6 +62,12 @@ const namesCliText = (text) => {
 
 /** @param {string} content */
 export const cliTextOutsideCliCount = (content) => {
+  if (
+    !content.includes("CLI") &&
+    !content.includes("--") &&
+    !content.includes("rea ")
+  )
+    return 0;
   let count = 0;
   for (const [text] of content.matchAll(cliText))
     if (namesCliText(text)) count += 1;

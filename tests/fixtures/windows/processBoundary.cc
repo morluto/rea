@@ -1,4 +1,3 @@
-// Independent Windows observations for the real native conformance lane.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winioctl.h>
@@ -35,10 +34,6 @@ int wmain(int count, wchar_t** args) {
     return 0;
   }
   if ((count == 2 || count == 3) && std::wstring(args[1]) == L"affinity") {
-    // Without a process id this observes itself, which is what an owned child
-    // reports. With one it observes that process, so a caller's own affinity is
-    // read from the process that spawns the child rather than from a separate
-    // probe Windows may place in another processor group.
     HANDLE opened = nullptr;
     if (count == 3) {
       opened = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE,
@@ -53,10 +48,6 @@ int wmain(int count, wchar_t** args) {
     const bool single = read && GetProcessGroupAffinity(target, &groupCount, groups) && groupCount == 1;
     if (opened) CloseHandle(opened);
     if (!read) return 8;
-    // A mask can set bits above JavaScript's safe-integer range, so masks cross
-    // as fixed-width hexadecimal strings and are compared without rounding. The
-    // group's own active set distinguishes an unconstrained process from one
-    // deliberately pinned to fewer processors.
     auto mask = [](DWORD_PTR value, char* text) {
       std::snprintf(text, 19, "0x%08lX%08lX", static_cast<unsigned long>(value >> 32),
                     static_cast<unsigned long>(value & 0xFFFFFFFFu));
@@ -88,7 +79,6 @@ int wmain(int count, wchar_t** args) {
     return observed ? 0 : 11;
   }
   if (count == 4 && std::wstring(args[1]) == L"reparse-directory") {
-    // Only the conformance lane's disposable, nonempty source directory is used.
     const auto substitute = L"\\??\\" + std::wstring(args[3]);
     const auto substituteBytes = static_cast<WORD>(substitute.size() * sizeof(wchar_t));
     struct MountPoint {
@@ -116,9 +106,6 @@ int wmain(int count, wchar_t** args) {
     return 0;
   }
   if (count == 3 && std::wstring(args[1]) == L"volume-root-append-lease") {
-    // A real directory append right participates in Windows' write-share
-    // check. The lease performs no mutation; it stays open while the native
-    // admission probe requests the same volume root for directory listing.
     HANDLE root = CreateFileW(args[2], FILE_ADD_SUBDIRECTORY,
       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
       OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);

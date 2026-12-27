@@ -1,8 +1,6 @@
 import { createRequire } from "node:module";
-import { mkdtemp, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { stat } from "node:fs/promises";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
 import { TerminalRenderer } from "./TerminalRenderer.js";
@@ -29,11 +27,21 @@ const boundedNormalize =
       : { state: "over_budget", reason: "retention" };
   };
 
+afterEach(() => vi.restoreAllMocks());
+
+const rendererForTest = (
+  options: ConstructorParameters<typeof TerminalRenderer>[0],
+) => {
+  const renderer = new TerminalRenderer(options);
+  onTestFinished(() => renderer.dispose());
+  return renderer;
+};
+
 const renderFrames = async (
   data: string,
   normalize: (value: string) => string = (value) => value,
 ) => {
-  const renderer = new TerminalRenderer({
+  const renderer = rendererForTest({
     columns: 20,
     rows: 4,
     scrollback: 10,
@@ -41,10 +49,7 @@ const renderFrames = async (
     normalize: boundedNormalize(normalize),
   });
   renderer.write(data, 0);
-  const frames = await renderer.frames();
-  const retention = renderer.retention();
-  await renderer.dispose();
-  return { frames, retention };
+  return { frames: await renderer.frames(), retention: renderer.retention() };
 };
 
 it("omits trailing blank cells from visible lines without losing rows", async () => {
@@ -53,12 +58,7 @@ it("omits trailing blank cells from visible lines without losing rows", async ()
   );
   const [frame] = frames;
   expect(frame?.lines).toEqual(["left  right", "", "  indented", ""]);
-  expect(frame?.lines.map((line) => line.padEnd(frame.columns, " "))).toEqual([
-    "left  right         ",
-    " ".repeat(20),
-    "  indented          ",
-    " ".repeat(20),
-  ]);
+  expect(frame?.columns).toBe(20);
   expect(retention.retained_bytes).toBe(
     Buffer.byteLength(frame?.serialized_state ?? "") +
       Buffer.byteLength("left  right  indented"),
@@ -66,31 +66,27 @@ it("omits trailing blank cells from visible lines without losing rows", async ()
 });
 
 it("applies rendered retention cumulatively across sparse frames", async () => {
-  const renderer = new TerminalRenderer({
+  const renderer = rendererForTest({
     columns: 10,
     rows: 1,
     scrollback: 0,
     maxBytes: 5,
     normalize: boundedNormalize((value) => value),
   });
-  try {
-    renderer.write("a", 0);
-    renderer.write("b", 1);
-    const frames = await renderer.frames();
+  renderer.write("a", 0);
+  renderer.write("b", 1);
+  const frames = await renderer.frames();
 
-    expect(frames.map(({ lines }) => lines)).toEqual([["a"]]);
-    expect(renderer.retention()).toEqual({
-      budget_bytes: 5,
-      observed_bytes: 2,
-      retained_bytes: 2,
-      observed_frames: 2,
-      retained_frames: 1,
-      unknown_size_frames: 1,
-    });
-    expect(renderer.truncated()).toBe(true);
-  } finally {
-    await renderer.dispose();
-  }
+  expect(frames.map(({ lines }) => lines)).toEqual([["a"]]);
+  expect(renderer.retention()).toEqual({
+    budget_bytes: 5,
+    observed_bytes: 2,
+    retained_bytes: 2,
+    observed_frames: 2,
+    retained_frames: 1,
+    unknown_size_frames: 1,
+  });
+  expect(renderer.truncated()).toBe(true);
 });
 
 it("trims only after normalization sees the full-width row", async () => {
@@ -121,7 +117,7 @@ it.each([
 );
 
 it("omits rendered frames with unknown expanded size and keeps later bounded states", async () => {
-  const renderer = new TerminalRenderer({
+  const renderer = rendererForTest({
     columns: 10,
     rows: 1,
     scrollback: 0,
@@ -140,23 +136,19 @@ it("omits rendered frames with unknown expanded size and keeps later bounded sta
       -1,
     ),
   });
-  try {
-    renderer.write("a", 0);
-    renderer.write("\u001b[2J\rz", 1);
-    const frames = await renderer.frames();
+  renderer.write("a", 0);
+  renderer.write("\u001b[2J\rz", 1);
+  const frames = await renderer.frames();
 
-    expect(frames).toHaveLength(1);
-    expect(frames[0]?.lines[0]).toBe("z");
-    expect(renderer.retention()).toMatchObject({
-      observed_frames: 2,
-      retained_frames: 1,
-      unknown_size_frames: 1,
-      normalization_over_budget_frames: 1,
-    });
-    expect(renderer.truncated()).toBe(true);
-  } finally {
-    await renderer.dispose();
-  }
+  expect(frames).toHaveLength(1);
+  expect(frames[0]?.lines[0]).toBe("z");
+  expect(renderer.retention()).toMatchObject({
+    observed_frames: 2,
+    retained_frames: 1,
+    unknown_size_frames: 1,
+    normalization_over_budget_frames: 1,
+  });
+  expect(renderer.truncated()).toBe(true);
 });
 
 it.each(["write", "resize"] as const)(
@@ -175,8 +167,8 @@ it.each(["write", "resize"] as const)(
       }),
     });
     const scope = new ProcessCaptureResourceScope();
-    const temporaryRoot = await mkdtemp(
-      join(tmpdir(), "rea-terminal-cleanup-"),
+    const temporaryRoot = await createTestTempDirectory(
+      "rea-terminal-cleanup-",
     );
     try {
       if (operation === "write") renderer.write("output", 0);
@@ -203,13 +195,7 @@ it.each(["write", "resize"] as const)(
       );
       await expect(renderer.frames()).rejects.toBe(failure);
     } finally {
-      try {
-        await scope.close();
-      } finally {
-        terminalDispose.mockRestore();
-        addonDispose.mockRestore();
-        await rm(temporaryRoot, { recursive: true, force: true });
-      }
+      await scope.close();
     }
   },
 );
@@ -246,18 +232,14 @@ it("retains disposal failures for a later cleanup retry", async () => {
     );
     expect(terminalDispose).toHaveBeenCalledTimes(2);
   } finally {
-    try {
-      await scope.close();
-    } finally {
-      terminalDispose.mockRestore();
-    }
+    await scope.close();
   }
 });
 
 it.each([1024, 2048])(
   "keeps unchanged representation retention distinct from normalization at budget %s",
   async (maxBytes) => {
-    const renderer = new TerminalRenderer({
+    const renderer = rendererForTest({
       columns: 600,
       rows: 1,
       scrollback: 0,
@@ -271,19 +253,13 @@ it.each([1024, 2048])(
         -1,
       ),
     });
-    try {
-      renderer.write("a".repeat(600), 0);
-      const frames = await renderer.frames();
-      expect(frames).toHaveLength(maxBytes === 1024 ? 0 : 1);
-      expect(renderer.retention().normalization_over_budget_frames ?? 0).toBe(
-        0,
-      );
-      expect(renderer.retention().unknown_size_frames ?? 0).toBe(
-        maxBytes === 1024 ? 1 : 0,
-      );
-    } finally {
-      await renderer.dispose();
-    }
+    renderer.write("a".repeat(600), 0);
+    const frames = await renderer.frames();
+    expect(frames).toHaveLength(maxBytes === 1024 ? 0 : 1);
+    expect(renderer.retention().normalization_over_budget_frames ?? 0).toBe(0);
+    expect(renderer.retention().unknown_size_frames ?? 0).toBe(
+      maxBytes === 1024 ? 1 : 0,
+    );
   },
 );
 
@@ -302,7 +278,7 @@ it("renders retained chunks once after late PID knowledge, preserving event time
     },
   });
   const write = vi.spyOn(Terminal.prototype, "write");
-  const renderer = new TerminalRenderer({
+  const renderer = rendererForTest({
     columns: 30,
     rows: 2,
     scrollback: 0,
@@ -313,29 +289,21 @@ it("renders retained chunks once after late PID knowledge, preserving event time
       () => identifiers,
     ),
   });
-  try {
-    renderer.write("child=200", 17);
-    renderer.resize(40, 3, 18);
-    expect(write).not.toHaveBeenCalled();
-    identifiers = [100, 200];
-    const frames = await renderer.frames();
-    expect(write).toHaveBeenCalledTimes(1);
-    expect(
-      frames.map(({ at_ms, columns, rows }) => ({ at_ms, columns, rows })),
-    ).toEqual([
-      { at_ms: 17, columns: 30, rows: 2 },
-      { at_ms: 18, columns: 40, rows: 3 },
-    ]);
-    for (const frame of frames) {
-      expect(frame.lines[0]).toBe("child=selected");
-      expect(frame.serialized_state).toContain("child=selected");
-    }
-  } finally {
-    try {
-      await renderer.dispose();
-    } finally {
-      write.mockRestore();
-    }
+  renderer.write("child=200", 17);
+  renderer.resize(40, 3, 18);
+  expect(write).not.toHaveBeenCalled();
+  identifiers = [100, 200];
+  const frames = await renderer.frames();
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(
+    frames.map(({ at_ms, columns, rows }) => ({ at_ms, columns, rows })),
+  ).toEqual([
+    { at_ms: 17, columns: 30, rows: 2 },
+    { at_ms: 18, columns: 40, rows: 3 },
+  ]);
+  for (const frame of frames) {
+    expect(frame.lines[0]).toBe("child=selected");
+    expect(frame.serialized_state).toContain("child=selected");
   }
 });
 
@@ -344,33 +312,29 @@ it("renders a bounded sequence of retained chunks and resizes", async () => {
     executable: "unused",
     normalization: { paths: false, ports: false, pids: true, patterns: [] },
   });
-  const renderer = new TerminalRenderer({
+  const renderer = rendererForTest({
     columns: 20,
     rows: 4,
     scrollback: 10,
     maxBytes: 1_048_576,
     normalize: createBoundedProcessTextNormalizer(scenario, "/tmp", 100),
   });
-  try {
-    for (let index = 0; index < 100; index += 1) {
-      renderer.write(`root=100 row=${index}\r\n`, index * 10);
-      if (index === 24 || index === 74)
-        renderer.resize(index === 24 ? 30 : 20, 4, index * 10 + 1);
-    }
-    const frames = await renderer.frames();
-    expect(frames).toHaveLength(102);
-    expect(
-      frames
-        .filter(({ at_ms }) => at_ms % 10 === 1)
-        .map(({ at_ms, columns }) => ({ at_ms, columns })),
-    ).toEqual([
-      { at_ms: 241, columns: 30 },
-      { at_ms: 741, columns: 20 },
-    ]);
-    expect(frames.at(-1)?.serialized_state).toContain("root=<pid> row=99");
-    expect(renderer.retention().retained_frames).toBe(102);
-    expect(renderer.truncated()).toBe(false);
-  } finally {
-    await renderer.dispose();
+  for (let index = 0; index < 100; index += 1) {
+    renderer.write(`root=100 row=${index}\r\n`, index * 10);
+    if (index === 24 || index === 74)
+      renderer.resize(index === 24 ? 30 : 20, 4, index * 10 + 1);
   }
+  const frames = await renderer.frames();
+  expect(frames).toHaveLength(102);
+  expect(
+    frames
+      .filter(({ at_ms }) => at_ms % 10 === 1)
+      .map(({ at_ms, columns }) => ({ at_ms, columns })),
+  ).toEqual([
+    { at_ms: 241, columns: 30 },
+    { at_ms: 741, columns: 20 },
+  ]);
+  expect(frames.at(-1)?.serialized_state).toContain("root=<pid> row=99");
+  expect(renderer.retention().retained_frames).toBe(102);
+  expect(renderer.truncated()).toBe(false);
 });

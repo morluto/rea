@@ -7,6 +7,7 @@ import {
   createRizinCoverageHarness,
   createInjectedProcess,
   incompleteStop,
+  rizinCommandLoop,
 } from "./RizinDebugSessionCoverage.fixtures.js";
 
 const { cleanup, makeProvider, start, startInjected } =
@@ -293,19 +294,8 @@ it.skipIf(process.platform === "win32")(
   "preserves truncated output when cleanup cannot be confirmed",
   async () => {
     const provider = await makeProvider(
-      `process.stdout.write("\\0");
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  input += chunk;
-  for (;;) {
-    const end = input.indexOf("\\n");
-    if (end < 0) break;
-    const line = input.slice(0, end); input = input.slice(end + 1);
-    if (line === "many") process.stdout.write(Array.from({ length: 4100 }, (_, i) => "frame" + i + "\\0").join(""));
-    else if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");
-  }
-});`,
+      rizinCommandLoop(`if (line === "many") process.stdout.write(Array.from({ length: 4100 }, (_, i) => "frame" + i + "\\0").join(""));
+else if (line.startsWith("!echo ")) process.stdout.write(line.slice(6) + "\\0");`),
     );
     const { manager, sessionId } = await start(
       provider,

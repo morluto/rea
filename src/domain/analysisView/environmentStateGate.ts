@@ -1,5 +1,5 @@
 import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
-import { identifierWords } from "./environmentStateWords.js";
+import { identifierWords } from "../environment/environmentStateWords.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import {
@@ -370,8 +370,8 @@ const listQuery = (
       line.entities,
     )!;
     for (const [name, count] of counts.get(line.ordinal) ?? []) {
-      if (identifierWords(counterPath(name).at(-1)!).includes("number"))
-        continue;
+      const words = identifierWords(counterPath(name).at(-1)!);
+      if (words.includes("number") && !words.includes("total")) continue;
       if (count === total) totals.add(name);
       else contradicted.add(name);
     }

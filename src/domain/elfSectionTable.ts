@@ -1,4 +1,5 @@
 import {
+  elfDeclarationFailureMessage,
   readElfTableDeclarations,
   type ElfDeclarationRead,
   type ElfTableDeclarations,
@@ -19,7 +20,8 @@ export function* visitElfSectionHeaders(
   ) => string | undefined,
 ): Generator<ElfDeclarationRead, Result<ElfTableDeclarations, string>, Buffer> {
   const declarations = yield* readElfTableDeclarations(prefix, fileSize);
-  if (!declarations.ok) return declarations;
+  if (!declarations.ok)
+    return err(elfDeclarationFailureMessage(declarations.error));
   const { header, sections } = declarations.value;
   const little = header.byteOrder === "little";
   const perRead = Math.max(1, Math.floor((64 * 1024) / sections.width));

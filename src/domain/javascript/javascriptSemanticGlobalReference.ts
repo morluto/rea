@@ -3,7 +3,7 @@ import { unwrapPureJavaScriptSequenceExpression } from "./javascriptAstValues.js
 import { electronMemberPath } from "./javascriptElectronMemberWrites.js";
 import { isUnshadowedGlobal } from "./javascriptSemanticMutationInitializers.js";
 import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
-import { isImportMetaUrl } from "./javascriptStaticAnalysisHelpers.js";
+import { isImportMetaProperty } from "./javascriptStaticAnalysisHelpers.js";
 import {
   ambientPathMayHaveChanged,
   opaqueCodeMayChangeGlobalRead,
@@ -62,12 +62,18 @@ export const isIntrinsicGlobalReference = (
     observedAt,
   );
 
+export const isUnmodifiedImportMetaProperty = (
+  node: t.Node | undefined,
+  state: JavaScriptSemanticAnalysisState,
+  property: "url" | "dirname" | "filename",
+): boolean =>
+  isImportMetaProperty(node, property) &&
+  !ambientPathMayHaveChanged(state, ["import-meta", property]);
+
 export const isUnmodifiedImportMetaUrl = (
   node: t.Node | undefined,
   state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  isImportMetaUrl(node) &&
-  !ambientPathMayHaveChanged(state, ["import-meta", "url"]);
+): boolean => isUnmodifiedImportMetaProperty(node, state, "url");
 
 export const unwrapPureSemanticSequenceExpression = (
   node: t.Node,

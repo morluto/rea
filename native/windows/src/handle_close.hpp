@@ -5,12 +5,6 @@
 
 namespace rea {
 
-// A failed CloseHandle and a later liveness probe are not one atomic fact.
-// Another thread can reuse the numeric value before GetHandleInformation
-// runs, so an Open result does not prove the probed object is still ours.
-// After a failed close, drop the value only when the probe says it is gone.
-// Otherwise keep it and do not call CloseHandle again.
-
 enum class HandleLiveness { Open, NotInTable, Unavailable };
 
 enum class HandleCloseDisposition {

@@ -464,10 +464,6 @@ function originalOffset(
     );
   const reason = validateFatSlice(selected, size, layout.value.tableEnd);
   if (reason !== null) return err(reason);
-  if (selected.reserved !== null && selected.reserved !== 0)
-    return err(
-      `FAT64 architecture ${selected.index} has a nonzero reserved field`,
-    );
   const embedded = headers.get(selected.index);
   if (selected.size < 12 || embedded === undefined)
     return err(

@@ -239,6 +239,10 @@ const refuseInvalidLaunch = (
   );
 };
 
+export const isConfiguredKunaCommand = (
+  command: string | undefined,
+): command is string => command !== undefined && command.length > 0;
+
 export const readKunaConfiguration = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -246,9 +250,12 @@ export const readKunaConfiguration = (
   // Host support comes first: no setting makes this host usable, so an
   // unset command must not read as a repair the person could make.
   if (platform !== "darwin" && platform !== "linux")
-    return failure("unsupported_host", KUNA_UNSUPPORTED_HOST_REMEDIATION);
+    return failure(
+      "unsupported_host",
+      `The Kuna provider runs only on Linux and macOS hosts; this host is ${platform}. REA has not verified that it can own and stop Kuna's process tree on this host.`,
+    );
   const command = environment.REA_KUNA_COMMAND;
-  if (command === undefined || command.length === 0)
+  if (!isConfiguredKunaCommand(command))
     return failure("not_configured", "REA_KUNA_COMMAND is not set.");
   if (!isAbsolute(command))
     return failure(

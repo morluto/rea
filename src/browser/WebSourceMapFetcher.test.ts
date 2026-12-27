@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
 
@@ -1426,5 +1427,141 @@ it("cancels a stalled source-map request when the fetch host stops abort propaga
   } finally {
     fetching.release(response);
     await pending;
+  }
+});
+
+it("decodes inline data: source maps locally without fetching", async () => {
+  const mapText = JSON.stringify({
+    version: 3,
+    file: "c.js",
+    sources: ["src/c.ts"],
+    names: [],
+    mappings: "AAAA",
+    sourcesContent: ["// original src/c.ts"],
+  });
+  const inline = `data:application/json;base64,${Buffer.from(mapText).toString("base64")}`;
+  const percent = `data:application/json,${encodeURIComponent(mapText)}`;
+  let fetches = 0;
+  const result = await fetchWebSourceMaps(
+    [
+      {
+        ...request,
+        declaredUrl: inline,
+        fetchUrl: inline,
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+      {
+        ...request,
+        scriptKey: `scr_${"2".repeat(64)}`,
+        declaredUrl: percent,
+        fetchUrl: percent,
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+      {
+        ...request,
+        scriptKey: `scr_${"3".repeat(64)}`,
+        declaredUrl: "data:application/json;base64,%%%",
+        fetchUrl: "data:application/json;base64,%%%",
+        scriptUrl: "https://app.example.test/js/c.js",
+      },
+    ],
+    approvedInput,
+    undefined,
+    {
+      fetch: async () => {
+        fetches += 1;
+        throw new Error("inline maps must not be fetched");
+      },
+    },
+  );
+  if (!result.ok) throw result.error;
+  expect(fetches).toBe(0);
+  expect(result.value).toMatchObject({ requested: 3, processed: 3 });
+  for (const item of result.value.items.slice(0, 2))
+    expect(item).toMatchObject({
+      status: "included",
+      declared_url: "data:",
+      effective_url: null,
+      original_sources: [{ source: "https://app.example.test/js/src/c.ts" }],
+      mappings: [
+        {
+          generated_line: 1,
+          generated_column: 0,
+          source: "https://app.example.test/js/src/c.ts",
+          original_line: 1,
+          original_column: 0,
+        },
+      ],
+    });
+  expect(result.value.items[2]).toMatchObject({
+    status: "fetch_failed",
+    declared_url: "data:",
+    effective_url: null,
+  });
+});
+
+it("keeps inline deadline and byte-limit failures local to their maps", async () => {
+  const mapText = JSON.stringify({
+    version: 3,
+    sources: ["src/c.ts"],
+    names: [],
+    mappings: "AAAA",
+  });
+  const inline = `data:application/json;base64,${Buffer.from(mapText).toString("base64")}`;
+  const inlineRequest = {
+    ...request,
+    declaredUrl: inline,
+    fetchUrl: inline,
+    scriptUrl: "https://app.example.test/js/c.js",
+  };
+  const limited = await fetchWebSourceMaps(
+    [inlineRequest],
+    { ...approvedInput, source_map_limits: { fetch_bytes: 1 } },
+    undefined,
+    {
+      fetch: async () => {
+        throw new Error("inline maps must not be fetched");
+      },
+    },
+  );
+  if (!limited.ok) throw limited.error;
+  expect(limited.value.items[0]).toMatchObject({
+    status: "fetch_failed",
+    effective_url: null,
+    limitation: expect.stringContaining("exceeded its retained budget"),
+  });
+
+  const startedAt = performance.now();
+  let calls = 0;
+  const now = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => (++calls > 4 ? startedAt + 10_000 : startedAt));
+  try {
+    const expired = await fetchWebSourceMaps(
+      [inlineRequest],
+      { ...approvedInput, source_map_fetch_timeout_ms: 100 },
+      undefined,
+      {
+        fetch: async () => {
+          throw new Error("inline maps must not be fetched");
+        },
+      },
+    );
+    if (!expired.ok) throw expired.error;
+    expect(expired.value.items[0]).toMatchObject({
+      status: "fetch_failed",
+      declared_url: "data:",
+      effective_url: null,
+      response_identity: {
+        sha256: createHash("sha256").update(mapText).digest("hex"),
+        bytes: Buffer.byteLength(mapText),
+        representation: "inline-data-url-bytes",
+      },
+      limitation: expect.stringContaining(
+        "100 ms source_map_fetch_timeout_ms deadline",
+      ),
+    });
+  } finally {
+    now.mockRestore();
   }
 });

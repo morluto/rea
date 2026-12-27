@@ -29,7 +29,10 @@ import {
 } from "./KunaRelease.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { absoluteCallerSelection } from "../filesystem/callerPath.js";
-import { kunaCacheLocationSettings } from "./KunaConfiguration.js";
+import {
+  kunaCacheLocationSettings,
+  isConfiguredKunaCommand,
+} from "./KunaConfiguration.js";
 
 export const KUNA_REGISTRATION_SETTINGS = [
   "REA_KUNA_COMMAND",
@@ -69,9 +72,7 @@ export const inspectKunaProvider = async (
     readonly signal?: AbortSignal;
   },
 ): Promise<DoctorProviderInspection> => {
-  const configured =
-    environment.REA_KUNA_COMMAND !== undefined &&
-    environment.REA_KUNA_COMMAND.length > 0;
+  const configured = isConfiguredKunaCommand(environment.REA_KUNA_COMMAND);
   const admission = admitKunaCommand(environment, platform);
   if (!admission.ok)
     return {

@@ -1,6 +1,6 @@
 import { createFakeJdk } from "../tests/fixtures/android/jadxJavaHome.js";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join, posix } from "node:path";
 
 import { expect, it as test, vi } from "vitest";
 import { withVerifierCleanup } from "../scripts/lib/verifier-cleanup.mjs";
@@ -388,6 +388,8 @@ test("joins display finalization before preserving a late cancellation", async (
 
 test("cancels Mastra Code's Git lookup and waits for the command to settle", async () => {
   const home = await createTestTempDirectory("rea-doctor-mastra-cancellation-");
+  const windowsGit = join(home, "git.exe");
+  if (process.platform === "win32") await writeFile(windowsGit, "");
   const controller = new AbortController();
   const reason = new Error("cancel client registration discovery");
   let enter!: () => void;
@@ -416,7 +418,7 @@ test("cancels Mastra Code's Git lookup and waits for the command to settle", asy
       return { stdout: Buffer.from(`${home}\n`), stderr: Buffer.alloc(0) };
     });
   const host = createSystemDoctorHost(
-    { HOME: home, USERPROFILE: home },
+    { HOME: home, USERPROFILE: home, PATH: home, PATHEXT: ".exe" },
     controller.signal,
   );
   let settled = false;
@@ -431,6 +433,9 @@ test("cancels Mastra Code's Git lookup and waits for the command to settle", asy
   await withVerifierCleanup(async () => {
     await awaitAcknowledgement(entered, pending, "Mastra Code Git query");
     controller.abort(reason);
+    expect(git.mock.calls[0]?.[0]).toBe(
+      process.platform === "win32" ? windowsGit : "git",
+    );
     expect(git.mock.calls[0]?.[2]?.signal?.reason).toBe(reason);
     await awaitAcknowledgement(stopping, pending, "Mastra Code Git shutdown");
     expect(settled).toBe(false);
@@ -587,6 +592,89 @@ it("carries a validated REA_KUNA_COMMAND into the provider registration environm
   });
 });
 
+test.each([
+  { idaTimeout: undefined, binaryNinjaTimeout: 600_000, expected: 600_000 },
+  { idaTimeout: 900_000, binaryNinjaTimeout: 600_000, expected: 900_000 },
+  {
+    idaTimeout: 900_000,
+    savedIda: true,
+    binaryNinjaTimeout: 600_000,
+    expected: 900_000,
+  },
+  { idaTimeout: 300_000, binaryNinjaTimeout: 600_000, expected: 600_000 },
+  { idaTimeout: 300_000, binaryNinjaTimeout: 0, expected: 300_000 },
+  { idaTimeout: 0, binaryNinjaTimeout: 600_000, expected: 600_000 },
+  { idaTimeout: 0, binaryNinjaTimeout: 0, expected: undefined },
+])(
+  "uses the largest valid auto provider request budget: %j",
+  async ({ idaTimeout, savedIda, binaryNinjaTimeout, expected }) => {
+    const root = await createTestTempDirectory("rea-auto-provider-budget-");
+    const binaryNinja = join(root, "binary-ninja.json");
+    const ida = join(root, "ida.json");
+    await writeFile(
+      binaryNinja,
+      JSON.stringify({
+        url: "http://127.0.0.1:9/mcp",
+        timeoutMs: binaryNinjaTimeout,
+      }),
+    );
+    await writeFile(
+      ida,
+      JSON.stringify({
+        command: "fixture",
+        protocol: "native",
+        timeoutMs: idaTimeout,
+      }),
+    );
+    if (savedIda) {
+      const directory = join(root, "rea");
+      await mkdir(directory);
+      await writeFile(
+        join(directory, "rea.json"),
+        JSON.stringify({ REA_IDA_MCP_CONFIG: ida }),
+      );
+    }
+    const environment = {
+      XDG_CONFIG_HOME: root,
+      REA_BINARY_NINJA_MCP_CONFIG: binaryNinja,
+      ...(idaTimeout === undefined || savedIda
+        ? {}
+        : { REA_IDA_MCP_CONFIG: ida }),
+    };
+    const host = createSystemDoctorHost(environment);
+    try {
+      expect(
+        await host.resolveProviderRequestBudget?.("auto", environment),
+      ).toEqual(ok(expected));
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
+test("carries a validated REA_BINARY_NINJA_MCP_CONFIG into the provider registration environment without connecting", async () => {
+  expect(DOCTOR_PROVIDER_IDS).toContain("binary-ninja");
+  const root = await createTestTempDirectory("rea-binary-ninja-registration-");
+  const registration = join(root, "binary-ninja-mcp.json");
+  await writeFile(
+    registration,
+    JSON.stringify({ url: "http://127.0.0.1:9/mcp" }),
+  );
+
+  const inspections = await createSystemDoctorHost({
+    REA_BINARY_NINJA_MCP_CONFIG: registration,
+  }).providerInspections?.([]);
+
+  expect(inspections?.find(({ id }) => id === "binary-ninja")).toMatchObject({
+    configured: true,
+    available: true,
+    checks: [{ name: "registration", ok: true, classification: "healthy" }],
+  });
+  expect(providerRegistrationEnvironment(inspections ?? [])).toMatchObject({
+    REA_BINARY_NINJA_MCP_CONFIG: registration,
+  });
+});
+
 it("does not save inherited cache defaults into a Kuna registration", async () => {
   const root = await createTestTempDirectory("rea-kuna-inherited-");
   const home = join(root, "home");
@@ -657,6 +745,52 @@ test("probes the selected client's registration environment instead of the termi
     await host.close?.();
   }
 });
+
+test.each(["literal", "expression"] as const)(
+  "uses the selected client's Binary Ninja registration setting: %s",
+  async (mode) => {
+    const home = await createTestTempDirectory("rea-bn-selected-doctor-");
+    const registration = join(home, "binary-ninja.json");
+    await writeFile(
+      registration,
+      JSON.stringify({ url: "http://127.0.0.1:9/mcp" }),
+    );
+    await mkdir(join(home, ".qwen"), { recursive: true });
+    await writeFile(
+      join(home, ".qwen/settings.json"),
+      JSON.stringify({
+        mcpServers: {
+          rea: {
+            command: "node",
+            args: ["rea"],
+            env: {
+              REA_BINARY_NINJA_MCP_CONFIG:
+                mode === "literal"
+                  ? registration
+                  : "${REA_BINARY_NINJA_MCP_CONFIG}",
+            },
+          },
+        },
+      }),
+    );
+    const host = createSystemDoctorHost({
+      HOME: home,
+      REA_BINARY_NINJA_MCP_CONFIG:
+        mode === "literal" ? join(home, "missing.json") : registration,
+    });
+    try {
+      const inspections = await host.providerInspections?.(["qwen_code"]);
+      expect(
+        inspections?.find(({ id }) => id === "binary-ninja"),
+      ).toMatchObject({
+        configured: mode === "literal" ? true : null,
+        available: mode === "literal" ? true : null,
+      });
+    } finally {
+      await host.close?.();
+    }
+  },
+);
 
 test.each(["native", "legacy user alias"] as const)(
   "reports %s project provider settings without admitting them for probes",
@@ -1137,11 +1271,12 @@ test.each([
   "keeps Hopper selection exact when $kind",
   async ({ homeUnknown, available, classification, timeout }) => {
     const home = await createTestTempDirectory("rea-dsh-hopper-home-");
-    const explicit = join(home, "explicit-hopper");
-    const literalHome = join(home, "client-home");
-    const fallbackHome = join(home, "fallback-home");
+    const macRoot = posix.join("/fixture", basename(home));
+    const explicit = posix.join(macRoot, "explicit-hopper");
+    const literalHome = posix.join(macRoot, "client-home");
+    const fallbackHome = posix.join(macRoot, "fallback-home");
     const userLauncher = (account: string) =>
-      join(
+      posix.join(
         account,
         "Applications",
         "Hopper Disassembler.app",
@@ -1160,7 +1295,7 @@ test.each([
       join(home, ".dsh", "cordis.patch.yml"),
       [
         ...dshRegistrationHeader,
-        `          XDG_CONFIG_HOME: ${JSON.stringify(join(home, "config"))}`,
+        `          XDG_CONFIG_HOME: ${JSON.stringify(posix.join(macRoot, "config"))}`,
         ...(homeUnknown
           ? [
               "          HOME: !!js caller.home",

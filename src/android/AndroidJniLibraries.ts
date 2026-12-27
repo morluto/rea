@@ -12,6 +12,7 @@ import type {
   AndroidJniLibraryCheckpoint,
 } from "../domain/android/androidJniBindings.js";
 import { compileAndroidJniLibrarySelection } from "../domain/android/androidJniBindings.js";
+import { apkNativeLibraryAbiDirectory } from "../domain/android/apkNativeLibraryPath.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import type { JsonValue } from "../domain/jsonValue.js";
@@ -73,6 +74,7 @@ export const readAndroidJniLibraries = async (input: {
   readonly snapshot: string;
   readonly apkSha256: string;
   readonly selection: AndroidJniSelection;
+  readonly jnaSymbols?: ReadonlySet<string>;
   readonly resources: ArtifactResourceScope;
   readonly signal: AbortSignal;
   readonly interruption: (reason: unknown) => AnalysisError;
@@ -86,14 +88,10 @@ export const readAndroidJniLibraries = async (input: {
         input.environment ?? process.env,
         input.settings,
       );
-      const reader = new ZipArtifactReader(
-        input.snapshot,
-        "apk",
-        ANDROID_JNI_LIBRARY_LIMITS.factsBytes,
-        undefined,
-        undefined,
-        memberCount.value,
-      );
+      const reader = new ZipArtifactReader(input.snapshot, "apk", {
+        maximumMetadataReadBytes: ANDROID_JNI_LIBRARY_LIMITS.factsBytes,
+        memberCount: memberCount.value,
+      });
       const owner = {
         kind: "reader" as const,
         resource: input.snapshot,
@@ -123,9 +121,8 @@ export const readAndroidJniLibraries = async (input: {
             );
             break;
           }
-          const match = /^lib\/([^/]+)\/([^/]+\.so)$/u.exec(entry.path);
-          if (match === null || entry.kind === "directory") continue;
-          const abi = match[1]!;
+          const abi = apkNativeLibraryAbiDirectory(entry.path);
+          if (abi === null || entry.kind === "directory") continue;
           if (!selectLibrary({ abi, path: entry.path })) continue;
           if (libraries.length >= ANDROID_JNI_LIBRARY_LIMITS.libraries) {
             inventory.status = "partial";
@@ -221,6 +218,9 @@ export const readAndroidJniLibraries = async (input: {
               };
               const parsed = await inspectAndroidJniLibrary(bytes, {
                 signal: input.signal,
+                ...(input.jnaSymbols === undefined
+                  ? {}
+                  : { jnaSymbols: input.jnaSymbols }),
                 pause: () => yieldArtifactRead(input.signal),
               });
               throwIfJadxInterrupted(input.signal);

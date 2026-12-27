@@ -10,6 +10,7 @@ import { z } from "zod";
 import { withEvidenceSubjectDeclaration } from "./evidenceSubject.js";
 
 import { digestCanonicalValue } from "./canonicalDigest.js";
+import type { JsonKeyEncoder } from "./jsonSerialization.js";
 import { canonicalJsonDigestSteps } from "./canonicalJsonDigestSteps.js";
 import {
   jsonValueByteLength,
@@ -41,12 +42,15 @@ import {
   detachedJsonValueSchema,
   jsonObjectSchema,
   jsonValueSchema,
+  ownedJsonObjectSchema,
+  ownedJsonValueSchema,
   jsonValueValidationIssue,
   jsonValueValidationSteps,
   type JsonValue,
 } from "./jsonValue.js";
 import {
   freezeJsonSnapshot,
+  freezeOwnedJsonSnapshotSteps,
   freezeOwnedJsonTreeSnapshot,
   canBorrowParsedJsonSnapshot,
   immutableJsonSnapshotMember,
@@ -262,6 +266,12 @@ export const evidenceSchema = evidenceBaseSchema.superRefine(
   validateAnalysisProfileProvider,
 );
 
+export const ownedEvidenceSchema = evidenceSchema.safeExtend({
+  parameters: ownedJsonObjectSchema,
+  raw_result: ownedJsonValueSchema.nullable(),
+  normalized_result: ownedJsonValueSchema,
+});
+
 export const detachedEvidenceSchema = evidenceBaseSchema
   .safeExtend({
     parameters: detachedJsonObjectSchema,
@@ -270,9 +280,11 @@ export const detachedEvidenceSchema = evidenceBaseSchema
   })
   .superRefine(validateAnalysisProfileProvider);
 
-const evidenceIdIssue = (record: EvidenceSchemaValue) => {
-  const { evidence_id: evidenceId, ...withoutId } = record;
-  if (computeEvidenceId(withoutId) === evidenceId) return undefined;
+const evidenceIdIssue = (record: EvidenceSchemaValue, keys?: JsonKeyEncoder) =>
+  evidenceIdMismatch(record.evidence_id, computeEvidenceId(record, keys));
+
+const evidenceIdMismatch = (observed: string, expected: string) => {
+  if (observed === expected) return undefined;
   return {
     code: "custom" as const,
     path: ["evidence_id"],
@@ -502,8 +514,11 @@ export const evidenceSemanticContent = (
   evidence_links: evidence.evidence_links,
 });
 
-const computeEvidenceId = (evidence: EvidenceWithoutId): string =>
-  `ev_${digestCanonicalValue(evidenceSemanticContent(evidence), "Evidence")}`;
+const computeEvidenceId = (
+  evidence: EvidenceWithoutId,
+  keys?: JsonKeyEncoder,
+): string =>
+  `ev_${digestCanonicalValue(evidenceSemanticContent(evidence), "Evidence", keys)}`;
 
 export const parseEvidence = (input: unknown): Evidence => {
   const immutable =
@@ -584,14 +599,28 @@ export const immutableEvidence = (input: unknown): Evidence => {
   );
 };
 
+export function* parseOwnedImmutableEvidenceSteps(
+  input: unknown,
+): Generator<void, Evidence> {
+  admitEvidenceRecordFormat(input);
+  const record = ownedEvidenceSchema.parse(input);
+  const digest = yield* canonicalJsonDigestSteps(
+    evidenceSemanticContent(record),
+  );
+  const issue = evidenceIdMismatch(record.evidence_id, `ev_${digest}`);
+  if (issue !== undefined) throw new z.ZodError([issue]);
+  return rememberSealedEvidence(yield* freezeOwnedJsonSnapshotSteps(record));
+}
+
 export const authenticateParsedEvidence = (
   record: Evidence,
   seal: boolean,
+  keys?: JsonKeyEncoder,
 ): Evidence => {
   const immutable = immutableEvidenceSnapshots.get(record);
   if (immutable !== undefined) return immutable;
   admitEvidenceRecordFormat(record);
-  const issue = evidenceIdIssue(record);
+  const issue = evidenceIdIssue(record, keys);
   if (issue !== undefined) throw new z.ZodError([issue]);
   if (!seal) return record;
   return rememberImmutableEvidence(freezeOwnedJsonTreeSnapshot(record));
@@ -677,11 +706,13 @@ const rememberReboundEvidence = (
 export const isImmutableEvidence = (evidence: Evidence): boolean =>
   immutableEvidenceSnapshots.has(evidence);
 
-const rememberImmutableEvidence = (evidence: Evidence): Evidence => {
-  freezeJsonSnapshot(evidence);
+const rememberSealedEvidence = (evidence: Evidence): Evidence => {
   immutableEvidenceSnapshots.set(evidence, evidence);
   return evidence;
 };
+
+const rememberImmutableEvidence = (evidence: Evidence): Evidence =>
+  rememberSealedEvidence(freezeJsonSnapshot(evidence));
 
 export interface EvidenceCreationOptions {
   readonly immutable?: boolean;

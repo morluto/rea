@@ -1,5 +1,4 @@
 import { inspectElfArtifact } from "./elfArtifactInspection.js";
-import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import {
   closeArtifactScope,
   yieldArtifactRead,
@@ -7,7 +6,7 @@ import {
 } from "../../resources/index.js";
 import type { ElfNotesPort } from "../../ports/binaryDiagnostics/ElfNotesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   projectZstandardFrameAllowance,
@@ -71,25 +70,13 @@ const elfNotesFailure = (
               input,
               ELF_NOTES_READ_BUDGETS,
             ),
-      fileSize: (failure) =>
-        parseLimitConstraint(
-          OPERATION,
-          "file-size",
-          decodeLimit(
-            "elf-notes",
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: elfReadBudgetLimit(
-              ELF_NOTES_READ_BUDGETS,
-              "max_file_bytes",
-              input.max_file_bytes,
-            ),
-          },
+      fileSize: artifactFileSizeConstraintFor(OPERATION, "elf-notes", () =>
+        elfReadBudgetLimit(
+          ELF_NOTES_READ_BUDGETS,
+          "max_file_bytes",
+          input.max_file_bytes,
         ),
+      ),
     },
     observed,
     completed,

@@ -70,10 +70,10 @@ export const compareDimensions = (
     compareCfg(left, right, context),
   ].map((result) => {
     const limitations = [
-      ...facetLimitations(left, result.dimension).map(
+      ...functionFacetLimitations(left, result.dimension).map(
         (reason) => `Left: ${reason}`,
       ),
-      ...facetLimitations(right, result.dimension).map(
+      ...functionFacetLimitations(right, result.dimension).map(
         (reason) => `Right: ${reason}`,
       ),
     ];
@@ -94,7 +94,7 @@ export const compareDimensions = (
   });
 };
 
-const facetLimitations = (
+export const functionFacetLimitations = (
   snapshot: FunctionSnapshot,
   dimension: DimensionName,
 ): string[] => {
@@ -167,7 +167,12 @@ const compareText = (
   const identical = left === right;
   const changes = identical
     ? []
-    : diffLines(left, right, { timeout: 100, maxEditLength: 10_000 });
+    : diffLines(left, right, {
+        maxEditLength: 10_000,
+        ...(left.includes("\n") || right.includes("\n")
+          ? { timeout: 100 }
+          : {}),
+      });
   if (changes === undefined)
     return unresolvedText(
       "Bounded line diff exceeded its time or edit-distance limit.",

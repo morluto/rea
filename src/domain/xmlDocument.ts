@@ -82,21 +82,32 @@ export const xmlFirstChildTrimmedText = (
 export const xmlTrimmedAttribute = (
   element: Element,
   name: string,
-): string | null => element.getAttribute(name)?.trim() || null;
+  { trim = true }: { readonly trim?: boolean } = {},
+): string | null => {
+  const value = element.getAttribute(name);
+  if (value === null) return null;
+  return trim ? value.trim() || null : value;
+};
 
-export const xmlDirectText = (node: Node): string => {
+const directTextOrNull = (node: Node): string | null => {
   const parts: string[] = [];
   for (let child = node.firstChild; child !== null; child = child.nextSibling) {
     if (child.nodeType === 3 || child.nodeType === 4)
       parts.push(child.nodeValue ?? "");
   }
-  return parts.join("");
+  return parts.length === 0 ? null : parts.join("");
 };
+
+export const xmlDirectText = (node: Node): string =>
+  directTextOrNull(node) ?? "";
 
 export const xmlTrimmedDirectText = (
   element: Element | undefined,
-): string | null =>
-  element === undefined ? null : xmlDirectText(element).trim() || null;
+  { trim = true }: { readonly trim?: boolean } = {},
+): string | null => {
+  const text = element === undefined ? null : directTextOrNull(element);
+  return trim ? text?.trim() || null : text;
+};
 
 const XML_FORMAT = "xml";
 
@@ -212,7 +223,7 @@ type DoctypePolicy = "allow" | "reject" | "external";
 const checkXmlSyntax = (
   source: string,
   doctype: DoctypePolicy,
-  listen?: (syntax: SaxesParser<{ xmlns: true }>) => void,
+  listen?: (syntax: SaxesParser<{ xmlns: true }>, depth: () => number) => void,
   nameSupported?: (name: string) => boolean,
 ): void => {
   const syntax = new SaxesParser({
@@ -256,7 +267,7 @@ const checkXmlSyntax = (
     }
     remove(name);
   }) as typeof syntax.off;
-  listen?.(syntax);
+  listen?.(syntax, () => depth);
   const checkName = (name: string) => {
     if (nameSupported !== undefined && !nameSupported(name))
       throw notWellFormed();
@@ -388,13 +399,14 @@ interface XmlNodeLimitFailure {
   readonly required: number;
 }
 
-export const parseXmlDocumentWithinNodeLimit = (
+interface XmlNodePolicy {
+  readonly maximumNodes: number;
+  readonly observeElement?: (depth: number, local: string, uri: string) => void;
+}
+export const checkXmlDocumentWithinNodeLimit = (
   source: string,
-  policy: {
-    readonly maximumNodes: number;
-    readonly lineEndings: XmlLineEndings;
-  },
-): Result<Document, XmlParseFailure | XmlNodeLimitFailure> => {
+  policy: XmlNodePolicy,
+): Result<void, XmlParseFailure | XmlNodeLimitFailure> => {
   let nodes = 0;
   let doctypeSeen = false;
   let failure: XmlParseFailure | undefined;
@@ -403,13 +415,16 @@ export const parseXmlDocumentWithinNodeLimit = (
     if (nodes > policy.maximumNodes) throw new StopXmlNodeCount();
   };
   try {
-    checkXmlSyntax(source, "allow", (syntax) => {
+    checkXmlSyntax(source, "allow", (syntax, depth) => {
       syntax.on("error", (cause) => {
         throw notWellFormed(cause);
       });
       syntax.on("doctype", () => {
         doctypeSeen = true;
       });
+      const observe = policy.observeElement;
+      if (observe !== undefined)
+        syntax.on("opentag", (tag) => observe(depth(), tag.local, tag.uri));
       syntax.on("opentagstart", count);
       syntax.on("attribute", count);
       syntax.on("text", count);
@@ -428,9 +443,15 @@ export const parseXmlDocumentWithinNodeLimit = (
     failure = cause;
   }
   if (doctypeSeen) return err(unsupportedDoctype("doctype"));
-  return failure === undefined
-    ? buildXmlDocument(source, policy.lineEndings)
-    : err(failure);
+  return failure === undefined ? ok(undefined) : err(failure);
+};
+
+export const parseXmlDocumentWithinNodeLimit = (
+  source: string,
+  policy: XmlNodePolicy & { readonly lineEndings: XmlLineEndings },
+): Result<Document, XmlParseFailure | XmlNodeLimitFailure> => {
+  const syntax = checkXmlDocumentWithinNodeLimit(source, policy);
+  return syntax.ok ? buildXmlDocument(source, policy.lineEndings) : syntax;
 };
 
 export const parseXmlDocument = (

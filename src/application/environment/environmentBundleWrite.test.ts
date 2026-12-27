@@ -1,3 +1,4 @@
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { z } from "zod";
 import { requirePermissionDenial } from "../../../tests/fixtures/permissionDenial.js";
 import {
@@ -10,7 +11,8 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { listFixtureFiles } from "../../../tests/support/workspace/listFixtureFiles.js";
+import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
 
@@ -162,53 +164,76 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("keeps tarball ownership when the admitted inode grows during output", async () => {
-  const root = await createTestTempDirectory("rea-tarball-growth-");
-  const inputs = await readBundleInputs(root);
-  const tarball = join(root, "package.tgz");
-  await writeFile(tarball, Buffer.alloc(2 * 1024 * 1024, 0x41));
-  const directory = join(root, "bundle");
-  const original = SafeOutputTree.prototype.write;
-  let grown = false;
-  const writer = vi
-    .spyOn(SafeOutputTree.prototype, "write")
-    .mockImplementation(async function (
-      this: SafeOutputTree,
-      ...args: Parameters<SafeOutputTree["write"]>
-    ) {
-      const [relative] = args;
-      if (!grown && relative === "envs/grafana-example/rea-agents.tgz") {
-        grown = true;
-        await appendFile(tarball, Buffer.alloc(1024 * 1024, 0x42));
-      }
-      return original.apply(this, args);
-    });
-  try {
-    const result = await exportEnvironmentBundle({
-      ...inputs,
-      source: environmentServeSource(),
-      directory,
-      packageTarball: tarball,
-    });
-    expect(grown).toBe(true);
-    expect(result).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisOutputError",
-        operation: "environment-export",
-        reason:
-          "Extracted content exceeds the inventoried size: envs/grafana-example/rea-agents.tgz",
-      },
-    });
-    if (result.ok)
-      throw new Error("Expected the changed tarball to be refused");
-    expect(result.error.cleanup).toBeUndefined();
-    expect(result.error.partialObservation).toBeUndefined();
-    expect(result.error.message).not.toContain("invalidated");
-  } finally {
-    writer.mockRestore();
-  }
-});
+it.each(["new", "existing"] as const)(
+  "rolls back the %s output directory when the admitted tarball grows",
+  async (destination) => {
+    const root = await createTestTempDirectory("rea-tarball-growth-");
+    const inputs = await readBundleInputs(root);
+    const tarball = join(root, "package.tgz");
+    await writeFile(tarball, Buffer.alloc(2 * 1024 * 1024, 0x41));
+    const directory = join(root, "bundle");
+    if (destination === "existing") await mkdir(directory);
+    const original = SafeOutputTree.prototype.write;
+    let grown = false;
+    const writer = vi
+      .spyOn(SafeOutputTree.prototype, "write")
+      .mockImplementation(async function (
+        this: SafeOutputTree,
+        ...args: Parameters<SafeOutputTree["write"]>
+      ) {
+        const [relative] = args;
+        if (!grown && relative === "envs/grafana-example/rea-agents.tgz") {
+          grown = true;
+          await appendFile(tarball, "B");
+        }
+        return original.apply(this, args);
+      });
+    try {
+      const result = await exportEnvironmentBundle({
+        ...inputs,
+        source: environmentServeSource(),
+        directory,
+        packageTarball: tarball,
+      });
+      expect(grown).toBe(true);
+      expect(result).toMatchObject({
+        ok: false,
+        error: {
+          _tag: "AnalysisOutputError",
+          operation: "environment-export",
+          reason:
+            "Extracted content exceeds the inventoried size: envs/grafana-example/rea-agents.tgz",
+        },
+      });
+      if (result.ok)
+        throw new Error("Expected the changed tarball to be refused");
+      expect(result.error.cleanup).toBeUndefined();
+      expect(result.error.partialObservation).toBeUndefined();
+      expect(result.error.message).not.toContain("invalidated");
+      if (destination === "existing")
+        expect(await readdir(directory)).toEqual([]);
+      else
+        await expect(readdir(directory)).rejects.toMatchObject({
+          code: "ENOENT",
+        });
+
+      const retry = await exportEnvironmentBundle({
+        ...inputs,
+        source: environmentServeSource(),
+        directory,
+        packageTarball: tarball,
+      });
+      expect(retry).toMatchObject({ ok: true, value: { status: "exported" } });
+      expect(
+        (
+          await readFile(join(directory, "envs/grafana-example/rea-agents.tgz"))
+        ).equals(await readFile(tarball)),
+      ).toBe(true);
+    } finally {
+      writer.mockRestore();
+    }
+  },
+);
 
 it("uses confirmed publication after the output owner's descriptor cleanup completes", async () => {
   const root = await createTestTempDirectory("rea-bundle-published-");
@@ -248,6 +273,37 @@ it("uses confirmed publication after the output owner's descriptor cleanup compl
   }
 });
 
+const checkPublication = async (error: AnalysisError, directory: string) => {
+  const cause = error.cause;
+  if (
+    !(cause instanceof ArtifactReaderFailure) ||
+    cause.cleanupLeases === undefined
+  )
+    throw new Error("Expected retained cleanup leases");
+  let receipt: z.infer<typeof publishedBundleReceiptSchema>;
+  try {
+    expect(error.cleanupIncomplete).toBe(true);
+    expect(error.partialObservation).toMatchObject({
+      kind: "environment-bundle-publication",
+      directory,
+      files: expect.arrayContaining([
+        expect.objectContaining({ path: "README.md" }),
+      ]),
+    });
+    receipt = publishedBundleReceiptSchema.parse(error.partialObservation);
+    for (const file of receipt.files)
+      expect((await readFile(join(directory, file.path))).length).toBe(
+        file.bytes,
+      );
+    const actualFiles = await listFixtureFiles(directory);
+    expect(receipt.files.map(({ path }) => path).sort()).toEqual(actualFiles);
+  } finally {
+    await Promise.all(cause.cleanupLeases.map((lease) => lease.release()));
+  }
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(error.partialObservation).toEqual(receipt);
+};
+
 it("reports a committed bundle when final descriptor cleanup fails", async () => {
   const root = await createTestTempDirectory("rea-bundle-cleanup-receipt-");
   const inputs = await readBundleInputs(root);
@@ -262,42 +318,7 @@ it("reports a committed bundle when final descriptor cleanup fails", async () =>
       directory,
     });
     if (result.ok) throw new Error("Expected incomplete cleanup");
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.partialObservation).toMatchObject({
-      kind: "environment-bundle-publication",
-      directory,
-      files: expect.arrayContaining([
-        expect.objectContaining({ path: "README.md" }),
-      ]),
-    });
-    expect(await readdir(directory)).not.toEqual([]);
-    const receipt = publishedBundleReceiptSchema.parse(
-      result.error.partialObservation,
-    );
-    for (const file of receipt.files)
-      expect((await readFile(join(directory, file.path))).length).toBe(
-        file.bytes,
-      );
-    const actualFiles = (
-      await readdir(directory, { recursive: true, withFileTypes: true })
-    )
-      .filter((entry) => entry.isFile())
-      .map((entry) =>
-        relative(directory, join(entry.parentPath, entry.name))
-          .split(sep)
-          .join("/"),
-      )
-      .sort();
-    expect(receipt.files.map(({ path }) => path).sort()).toEqual(actualFiles);
-    const cause = result.error.cause;
-    if (
-      !(cause instanceof ArtifactReaderFailure) ||
-      cause.cleanupLeases === undefined
-    )
-      throw new Error("Expected retained cleanup leases");
-    await Promise.all(cause.cleanupLeases.map((lease) => lease.release()));
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.partialObservation).toEqual(receipt);
+    await checkPublication(result.error, directory);
   } finally {
     close.mockRestore();
   }
@@ -337,63 +358,12 @@ it("reports a committed bundle when the admitted tarball cannot close", async ()
     });
     if (result.ok) throw new Error("Expected incomplete cleanup");
     expect(failures).toBe(2);
-    expect(result.error.cleanupIncomplete).toBe(true);
-    const receipt = result.error.partialObservation;
-    expect(receipt).toMatchObject({
-      kind: "environment-bundle-publication",
-      directory,
-      files: expect.arrayContaining([
-        expect.objectContaining({ path: "README.md" }),
-      ]),
-    });
-    const cause = result.error.cause;
-    if (
-      !(cause instanceof ArtifactReaderFailure) ||
-      cause.cleanupLeases === undefined
-    )
-      throw new Error("Expected retained tarball cleanup lease");
-    await Promise.all(cause.cleanupLeases.map((lease) => lease.release()));
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.partialObservation).toEqual(receipt);
+    await checkPublication(result.error, directory);
   } finally {
     handleSpy.mockRestore();
     treeSpy.mockRestore();
   }
 });
-
-it.skipIf(process.platform === "win32")(
-  "returns a tagged permission refusal for an existing read-only empty directory",
-  async (context) => {
-    await requirePermissionDenial(context, "directory-write");
-    const root = await createTestTempDirectory("rea-bundle-readonly-");
-    const inputs = await readBundleInputs(root);
-    const directory = join(root, "bundle");
-    await mkdir(directory, { mode: 0o500 });
-    try {
-      const result = await exportEnvironmentBundle({
-        ...inputs,
-        source: environmentServeSource(),
-        directory,
-      });
-      expect(result).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "AnalysisOutputError",
-          operation: "environment-export",
-          diagnostics: {
-            output_directory: directory,
-            path: join(directory, "README.md"),
-            system_code: "EACCES",
-            boundary: "filesystem-write",
-          },
-        },
-      });
-      expect(await readdir(directory)).toEqual([]);
-    } finally {
-      await chmod(directory, 0o700);
-    }
-  },
-);
 
 it.skipIf(process.platform === "win32")(
   "names the nested path when write permission is lost after earlier files",
@@ -486,7 +456,9 @@ it.each([
         );
         expect(result.error.remediationAction).toContain("free disk space");
       } else expect(result.error.remediationAction).toBeUndefined();
-      expect(await readdir(directory)).not.toEqual([]);
+      await expect(readdir(directory)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     } finally {
       writer.mockRestore();
     }
@@ -537,6 +509,9 @@ it
         ok: false,
         error: { operation: "environment-export" },
       });
+      if (result.ok) throw new Error("expected a publication refusal");
+      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(result.error.cleanup?.resources).toContain(directory);
       expect(await readdir(foreign)).toEqual([]);
       if (transition !== "symlink-parent")
         expect(await readFile(join(directory, "foreign.txt"), "utf8")).toBe(

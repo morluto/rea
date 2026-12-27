@@ -1,6 +1,10 @@
 import { expect, it } from "vitest";
-import { readArHeader, arInlineName, ArNameTable } from "./arFormat.js";
-import { hasDebPackageHeader } from "./deb/debPackage.js";
+import {
+  readArHeader,
+  arInlineName,
+  ArNameTable,
+  recognizeArPrefix,
+} from "./arFormat.js";
 
 const header = (name: string) =>
   Buffer.from(
@@ -56,16 +60,46 @@ it("keeps unsigned ar fields separate from signed modification times", () => {
   expect(readArHeader(bytes)).toEqual({ ok: false, error: "size" });
 });
 
+it.each([0xa0, 0x0d, 0x09])(
+  "rejects non-space padding byte %i in ar member sizes",
+  (byte) => {
+    const bytes = header("x.o/");
+    bytes[49] = byte;
+    expect(readArHeader(bytes)).toEqual({ ok: false, error: "size" });
+  },
+);
+
+it("keeps invalid optional numeric fields unknown and accepts space-padded values", () => {
+  const bytes = header("x.o/");
+  bytes.write(" -1", 16);
+  bytes.write("42", 28);
+  bytes[30] = 0xa0;
+  bytes.write(" 7", 34);
+  bytes.write("100644", 40);
+  bytes[46] = 0x0d;
+  bytes.write(" 000004", 48);
+  expect(readArHeader(bytes)).toMatchObject({
+    ok: true,
+    value: { mtime: -1, uid: null, gid: 7, mode: null, size: 4 },
+  });
+});
+
 it("shares precise Debian recognition for plain and BSD names", () => {
   const prefix = (name: string, data = "2.0\n") =>
     Buffer.concat([Buffer.from("!<arch>\n"), header(name), Buffer.from(data)]);
-  expect(hasDebPackageHeader(prefix("debian-binary/"))).toBe(true);
-  expect(hasDebPackageHeader(prefix(" debian-binary/"))).toBe(false);
+  const deb = { format: "deb", hasMemberHeader: true };
+  const ar = { format: "ar", hasMemberHeader: true };
+  expect(recognizeArPrefix(prefix("debian-binary/"))).toEqual(deb);
+  expect(recognizeArPrefix(prefix(" debian-binary/"))).toEqual(ar);
   const bsd = prefix("#1/13", "debian-binary\0");
   bsd.write("13        ", 8 + 48, "ascii");
-  expect(hasDebPackageHeader(bsd)).toBe(true);
+  expect(recognizeArPrefix(bsd)).toEqual(deb);
+  expect(recognizeArPrefix(bsd.subarray(0, 68))).toEqual(ar);
   bsd[8 + 58] = 0;
-  expect(hasDebPackageHeader(bsd)).toBe(false);
+  expect(recognizeArPrefix(bsd)).toEqual({
+    format: "ar",
+    hasMemberHeader: false,
+  });
 });
 
 it("preserves GNU whitespace and rejects missing delimiters and interior BSD NULs", () => {

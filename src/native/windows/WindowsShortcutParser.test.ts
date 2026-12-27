@@ -214,6 +214,30 @@ it("derives Tracker version-1 MAC and timestamp facts", async () => {
   expect(report.coverage.status).toBe("complete");
 });
 
+it("does not present a random UUID node as a MAC address", async () => {
+  const uuid = (firstNodeByte: number) =>
+    uuidV1Bytes(
+      TRACKER_UUID_TIMESTAMP,
+      1,
+      Buffer.from([firstNodeByte, 0x22, 0x33, 0x44, 0x55, 0x66]),
+    );
+  const report = await parse(
+    windowsShortcutBytes({
+      extraData: [{ kind: "tracker", droid: [uuid(0x9a), uuid(0x9b)] }],
+    }),
+  );
+  const tracker = report.extra_data.blocks.find(
+    (block) => block.decoded.kind === "tracker",
+  );
+  if (tracker?.decoded.kind !== "tracker")
+    throw new Error("Expected a TrackerDataBlock");
+  const [unicast, random] = tracker.decoded.droid_uuid_v1;
+  expect(unicast?.mac).toBe("9a:22:33:44:55:66");
+  expect(random).toEqual({ ...unicast, mac: null });
+  expect(tracker.decoded.droid[1]).toMatch(/9b2233445566/iu);
+  expect(windowsShortcutSchema.safeParse(report).success).toBe(true);
+});
+
 it("does not derive Tracker facts from non-RFC 4122 variant GUIDs", async () => {
   const ncsVariant = uuidV1Bytes(TRACKER_UUID_TIMESTAMP, 2, TRACKER_MAC);
   ncsVariant[8] = 0x00;
@@ -520,6 +544,67 @@ it("rejects a HeaderSize other than 0x4C", async () => {
       offset: 0,
       field: "HeaderSize",
     },
+  });
+});
+
+it.each([20, 40, 75])(
+  "reports a ShellLinkHeader cut short at %i bytes as truncated",
+  async (length) => {
+    const bytes = windowsShortcutBytes({ extraData: [] }).subarray(0, length);
+    await expect(parse(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "windows-shortcut",
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 76 },
+      },
+    });
+  },
+);
+
+it.each(Array.from({ length: 19 }, (_, index) => index + 1))(
+  "reports a file cut to %i bytes inside the HeaderSize and CLSID signature as truncated",
+  async (length) => {
+    const bytes = windowsShortcutBytes({ extraData: [] }).subarray(0, length);
+    await expect(parse(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "windows-shortcut",
+        detail: `ShellLinkHeader needs 76 bytes; the file holds ${String(length)}`,
+        offset: 0,
+        field: "header",
+        extent: { availableBytes: length, requiredBytes: 76 },
+      },
+    });
+  },
+);
+
+it("keeps a short file that leaves the HeaderSize and CLSID signature malformed", async () => {
+  const wrongClsid = windowsShortcutBytes({ extraData: [] }).subarray(0, 20);
+  wrongClsid.writeUInt8(wrongClsid.readUInt8(19) ^ 0xff, 19);
+  for (const bytes of [wrongClsid, Buffer.from([0x4c, 0, 0, 1])])
+    await expect(parse(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "malformed",
+        format: "windows-shortcut",
+        detail: `File is ${String(bytes.length)} bytes, below the 76-byte ShellLinkHeader`,
+      },
+    });
+});
+
+it("keeps a short file whose HeaderSize or CLSID is wrong malformed", async () => {
+  await expect(
+    parse(
+      windowsShortcutBytes({ headerSize: 0x50, extraData: [] }).subarray(0, 40),
+    ),
+  ).rejects.toMatchObject({
+    failure: { kind: "malformed", format: "windows-shortcut" },
+  });
+  await expect(
+    parse(wrongClsidShortcut().subarray(0, 40)),
+  ).rejects.toMatchObject({
+    failure: { kind: "malformed", format: "windows-shortcut" },
   });
 });
 

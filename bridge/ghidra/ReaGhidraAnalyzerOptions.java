@@ -164,7 +164,6 @@ public final class ReaGhidraAnalyzerOptions extends HeadlessScript {
                         ", which REA cannot set");
             }
         } catch (ArithmeticException outOfRange) {
-            // Falls through to the type mismatch below.
         }
         throw rejected("sets " + entry.label() + ", an option of type " + type.name() + ", to " +
             shown(value) + ", which does not fit that type");

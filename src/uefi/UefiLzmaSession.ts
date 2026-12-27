@@ -5,7 +5,10 @@ import type { Readable, Writable } from "node:stream";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
-import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisTimeoutError,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 import type { UefiOperation } from "../domain/uefi/uefiFirmwareAnalysis.js";
@@ -67,7 +70,7 @@ const throwIfWorkerAborted = (
   signal: AbortSignal,
   snapshot: ProviderProcessSnapshot | null = null,
 ): void => {
-  if (signal.aborted) {
+  if (isAborted(signal)) {
     throw workerAbortFailure(signal, snapshot);
   }
 };
@@ -416,7 +419,7 @@ export class UefiLzmaSession {
       } catch (cause: unknown) {
         throwCommandPreparationFailure(
           cause,
-          signal.aborted
+          isAborted(signal)
             ? signal.reason instanceof AnalysisTimeoutError
               ? "timeout"
               : "cancelled"

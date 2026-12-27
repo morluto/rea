@@ -3,7 +3,7 @@ import { Dir } from "node:fs";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it as test, vi } from "vitest";
+import { expect, it as test, onTestFinished, vi } from "vitest";
 
 import { commitExecutionProfile } from "../../../../src/application/binary/BinarySessionExecution.js";
 import { DEFAULT_KUNA_FUNCTION_TIMEOUT_MS } from "../../../../src/domain/analysisResourceLimits.js";
@@ -32,6 +32,7 @@ import { AnalysisCleanupLease } from "../../../../src/resources/AnalysisCleanupL
 import { classifyProviderFailure } from "../../../../src/providers/classifyProviderFailure.js";
 import type { RetainedResourceScope } from "../../../../src/ports/AnalysisProvider.js";
 import { awaitAcknowledgement } from "../../../fixtures/lifecycleAcknowledgement.js";
+import { phaseArrival } from "../../../support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { fakeKunaCalls, writeFakeKuna } from "./fakeKuna.js";
 import { inspectKunaInstallationOwned } from "./kunaResourceScope.js";
@@ -99,6 +100,55 @@ const installed = async (
   });
   if (!result.ok) throw new Error(result.error.reason);
   return { kuna, installation: result.value };
+};
+
+const specTree = async (prefix: string) => {
+  const root = await createTestTempDirectory(prefix);
+  const specs = join(root, "specs");
+  await mkdir(specs);
+  await writeFile(join(specs, "x.sla"), "version-a");
+  return { root, specs };
+};
+
+const specSession = async ({ health = true } = {}) => {
+  const { specs } = await specTree("rea-kuna-spec-tree-");
+  const { open, kuna, provider } = await session(
+    "rea-kuna-spec-session-",
+    {},
+    { KUNA_SPECS: specs },
+  );
+  const client = open();
+  if (health) expect((await client.execute("health", {})).ok).toBe(true);
+  return { client, open, kuna, provider, specs };
+};
+
+const holdSpecHash = () => {
+  const started = phaseArrival();
+  let release: () => void = () => undefined;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const original = StableFileHash.hashStableFile;
+  const hash = vi
+    .spyOn(StableFileHash, "hashStableFile")
+    .mockImplementation(async (path, options) => {
+      if (!String(path).endsWith(".sla")) return original(path, options);
+      started.arrive();
+      const { signal } = options;
+      await new Promise<void>((resolve) => {
+        void released.then(resolve);
+        if (signal?.aborted === true) resolve();
+        signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+      return original(path, options);
+    });
+  return {
+    started,
+    release: () => {
+      release();
+      hash.mockRestore();
+    },
+  };
 };
 
 it("keeps an unchanged specification tree in the profile and export key", async () => {
@@ -276,16 +326,7 @@ it("refuses a launch when the tree differs from the committed profile", async ()
 });
 
 it("serves an adopted project without hashing the specification tree", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-cached-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
-  const { open } = await session(
-    "rea-kuna-spec-cached-session-",
-    {},
-    { KUNA_SPECS: specs },
-  );
-  const client = open();
+  const { client, specs } = await specSession({ health: false });
   expect(
     (await client.execute("procedure_assembly", { procedure: "main" })).ok,
   ).toBe(true);
@@ -346,17 +387,7 @@ it("uses one unknown fence for the profile and the export key", async () => {
 });
 
 it("returns a typed cancellation when the spec scan is aborted", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-cancel-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
-  const { open } = await session(
-    "rea-kuna-spec-cancel-session-",
-    {},
-    { KUNA_SPECS: specs },
-  );
-  const client = open();
-  expect((await client.execute("health", {})).ok).toBe(true);
+  const { client } = await specSession();
   const controller = new AbortController();
   const original = StableFileHash.hashStableFile;
   const hash = vi
@@ -380,17 +411,7 @@ it("returns a typed cancellation when the spec scan is aborted", async () => {
 });
 
 it("does not cancel the export when the standalone decompile scan is aborted", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-independent-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
-  const { open, kuna } = await session(
-    "rea-kuna-spec-independent-session-",
-    {},
-    { KUNA_SPECS: specs },
-  );
-  const client = open();
-  expect((await client.execute("health", {})).ok).toBe(true);
+  const { client, kuna } = await specSession();
   let releaseScan: () => void = () => undefined;
   const scanHeld = new Promise<void>((resolve) => {
     releaseScan = resolve;
@@ -449,17 +470,7 @@ it("does not cancel the export when the standalone decompile scan is aborted", a
 });
 
 it("reports a spec close that fails after its wait is cancelled", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-cancel-close-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
-  const { open } = await session(
-    "rea-kuna-spec-cancel-close-session-",
-    {},
-    { KUNA_SPECS: specs },
-  );
-  const client = open();
-  expect((await client.execute("health", {})).ok).toBe(true);
+  const { client } = await specSession();
   let releaseClose: () => void = () => undefined;
   const closeUnblocked = new Promise<void>((resolve) => {
     releaseClose = resolve;
@@ -525,17 +536,7 @@ it("reports a spec close that fails after its wait is cancelled", async () => {
 });
 
 it("charges spec scan time against the child deadline", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-budget-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
-  const { open, kuna } = await session(
-    "rea-kuna-spec-budget-session-",
-    {},
-    { KUNA_SPECS: specs },
-  );
-  const client = open();
-  expect((await client.execute("health", {})).ok).toBe(true);
+  const { client, kuna } = await specSession();
   const budgetMs = 2_000;
   const scanMs = 300;
   const original = StableFileHash.hashStableFile;
@@ -574,41 +575,12 @@ it("charges spec scan time against the child deadline", async () => {
 });
 
 it("returns a typed timeout when the spec scan exceeds the operation deadline", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-timeout-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
-  const { open, kuna } = await session(
-    "rea-kuna-spec-timeout-session-",
-    {},
-    { KUNA_SPECS: specs },
-  );
-  const client = open();
+  const { client, kuna } = await specSession({ health: false });
   expect(
     (await client.execute("procedure_assembly", { procedure: "main" })).ok,
   ).toBe(true);
   const callsBefore = (await fakeKunaCalls(kuna)).length;
-  const original = StableFileHash.hashStableFile;
-  let releaseHash: () => void = () => undefined;
-  const hashRelease = new Promise<void>((resolve) => {
-    releaseHash = resolve;
-  });
-  const hash = vi
-    .spyOn(StableFileHash, "hashStableFile")
-    .mockImplementation(async (path, options) => {
-      if (String(path).endsWith(".sla")) {
-        await new Promise<void>((resolve) => {
-          const finish = () => resolve();
-          if (options.signal?.aborted === true) {
-            finish();
-            return;
-          }
-          options.signal?.addEventListener("abort", finish, { once: true });
-          void hashRelease.then(finish);
-        });
-      }
-      return original(path, options);
-    });
+  const { release: releaseHash } = holdSpecHash();
   try {
     const refused = await runWithAnalysisOperationSnapshot(
       { revision: 1, overrides: { "kuna.project_timeout_ms": 1 } },
@@ -628,41 +600,13 @@ it("returns a typed timeout when the spec scan exceeds the operation deadline", 
     expect((await fakeKunaCalls(kuna)).length).toBe(callsBefore);
   } finally {
     releaseHash();
-    hash.mockRestore();
   }
 });
 
 it("bounds an installation spec read with the function timeout", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-install-timeout-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { root, specs } = await specTree("rea-kuna-spec-install-timeout-");
   const kuna = await writeFakeKuna(root);
-  const original = StableFileHash.hashStableFile;
-  let markStarted: () => void = () => undefined;
-  const scanStarted = new Promise<void>((resolve) => {
-    markStarted = resolve;
-  });
-  let releaseHash: () => void = () => undefined;
-  const hashRelease = new Promise<void>((resolve) => {
-    releaseHash = resolve;
-  });
-  const hash = vi
-    .spyOn(StableFileHash, "hashStableFile")
-    .mockImplementation(async (path, options) => {
-      if (!String(path).endsWith(".sla")) return original(path, options);
-      markStarted();
-      await new Promise<void>((resolve) => {
-        const finish = () => resolve();
-        if (options.signal?.aborted === true) {
-          finish();
-          return;
-        }
-        options.signal?.addEventListener("abort", finish, { once: true });
-        void hashRelease.then(finish);
-      });
-      return original(path, options);
-    });
+  const { started: scanStarted, release: releaseHash } = holdSpecHash();
   const run = runWithAnalysisOperationSnapshot(
     { revision: 1, overrides: { "kuna.function_timeout_ms": 200 } },
     () =>
@@ -673,7 +617,7 @@ it("bounds an installation spec read with the function timeout", async () => {
       }),
   );
   try {
-    await awaitAcknowledgement(scanStarted, run, "installation spec scan");
+    await scanStarted.reached(run, "installation spec scan");
     await expect(run).rejects.toMatchObject({
       _tag: "AnalysisTimeoutError",
       timeoutMs: 200,
@@ -686,41 +630,12 @@ it("bounds an installation spec read with the function timeout", async () => {
   } finally {
     releaseHash();
     await Promise.allSettled([run]);
-    hash.mockRestore();
   }
 });
 
 it("scans again after a clean installation spec timeout", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-timeout-retry-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
-  const { open } = await session(
-    "rea-kuna-spec-timeout-retry-session-",
-    {},
-    { KUNA_SPECS: specs },
-  );
-  const client = open();
-  const original = StableFileHash.hashStableFile;
-  let releaseHash: () => void = () => undefined;
-  const hashRelease = new Promise<void>((resolve) => {
-    releaseHash = resolve;
-  });
-  const hash = vi
-    .spyOn(StableFileHash, "hashStableFile")
-    .mockImplementation(async (path, options) => {
-      if (!String(path).endsWith(".sla")) return original(path, options);
-      await new Promise<void>((resolve) => {
-        const finish = () => resolve();
-        if (options.signal?.aborted === true) {
-          finish();
-          return;
-        }
-        options.signal?.addEventListener("abort", finish, { once: true });
-        void hashRelease.then(finish);
-      });
-      return original(path, options);
-    });
+  const { client } = await specSession({ health: false });
+  const { release: releaseHash } = holdSpecHash();
   try {
     const refused = await runWithAnalysisOperationSnapshot(
       { revision: 1, overrides: { "kuna.function_timeout_ms": 200 } },
@@ -735,23 +650,12 @@ it("scans again after a clean installation spec timeout", async () => {
     });
   } finally {
     releaseHash();
-    hash.mockRestore();
   }
   expect((await client.execute("health", {})).ok).toBe(true);
 });
 
 it("keeps a spec-file close failure on the timeout that stopped the read", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-timeout-close-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
-  const { open, kuna } = await session(
-    "rea-kuna-spec-timeout-close-session-",
-    {},
-    { KUNA_SPECS: specs },
-  );
-  const client = open();
-  expect((await client.execute("health", {})).ok).toBe(true);
+  const { client, kuna } = await specSession();
   const callsBefore = (await fakeKunaCalls(kuna)).length;
   let scanSignal: AbortSignal | undefined;
   let releaseClose: () => void = () => undefined;
@@ -805,10 +709,7 @@ it("keeps a spec-file close failure on the timeout that stopped the read", async
 });
 
 it("keeps a shared export's spec-close lease after the starting client closes", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-shared-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "version-a");
+  const { specs } = await specTree("rea-kuna-spec-shared-");
   const { open, provider } = await session(
     "rea-kuna-spec-shared-session-",
     {},
@@ -898,456 +799,185 @@ it("stops a spec directory at the entry allowance", async () => {
   expect(identified[0]).not.toHaveProperty("sha256");
 });
 
-it("retains a specification directory whose close failed", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-close-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "spec");
-  const retained: AnalysisCleanupLease[] = [];
+const failNextClose = (
+  prototype: { close(): Promise<void> },
+  duringClose?: () => void | Promise<void>,
+): void => {
   const close = vi
-    .spyOn(OwnedDirectoryHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedDirectoryHandle) {
+    .spyOn(prototype, "close")
+    .mockImplementationOnce(async function (this: { close(): Promise<void> }) {
       close.mockRestore();
+      await duringClose?.();
       await this.close();
-      throw new Error("spec directory close failed");
+      throw new Error("spec close failed");
     });
-  let thrown: unknown;
-  try {
-    await identifyKunaExternalSpecs(
-      [{ variable: "KUNA_SPECS", path: specs }],
-      specRead({
-        platform: "linux",
-        retainFailedClose: (owner, resource) => {
+  onTestFinished(() => close.mockRestore());
+};
+
+const identifyFailure = async (
+  options: {
+    readonly signal?: AbortSignal;
+    readonly deadlineMs?: number;
+    readonly retainFailedClose?: KunaSpecIdentityOptions["retainFailedClose"];
+  } = {},
+) => {
+  const { specs } = await specTree("rea-kuna-spec-close-");
+  const { signal, deadlineMs } = options;
+  const retained: AnalysisCleanupLease[] = [];
+  const deadline = {
+    setting: "REA_KUNA_TIMEOUT_MS" as const,
+    ms: deadlineMs ?? DEFAULT_KUNA_FUNCTION_TIMEOUT_MS,
+    source: "runtime" as const,
+  };
+  const failure: unknown = await identifyKunaExternalSpecs(
+    [{ variable: "KUNA_SPECS", path: specs }],
+    {
+      operation: "kuna:spec-identity",
+      deadline,
+      budget: Deadline.after(deadline.ms),
+      platform: "linux",
+      ...(signal === undefined ? {} : { signal }),
+      retainFailedClose:
+        options.retainFailedClose ??
+        ((owner, resource) => {
           const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
           retained.push(lease);
           return lease;
-        },
-      }),
-    );
-  } catch (cause: unknown) {
-    thrown = cause;
-  } finally {
-    close.mockRestore();
-  }
-  expect(thrown).toMatchObject({
+        }),
+    },
+  ).then(
+    () => undefined,
+    (cause: unknown) => cause,
+  );
+  const [lease] = retained;
+  return { specs, failure, lease };
+};
+
+it("retains a specification directory whose close failed", async () => {
+  failNextClose(OwnedDirectoryHandle.prototype);
+  const { specs, failure, lease } = await identifyFailure();
+  expect(failure).toMatchObject({
     reason: "unavailable",
     cleanup: { resources: [specs] },
-    cleanupLeases: [retained[0]],
+    cleanupLeases: [lease],
   });
   const classified = classifyProviderFailure(
-    thrown,
+    failure,
     kunaSessionDialect("procedure_assembly"),
   );
   expect(classified.cleanupIncomplete).toBe(true);
-  await retained[0]?.release();
+  await lease?.release();
   expect(classified.cleanupIncomplete).toBe(false);
 });
 
 it("keeps a launch's spec-directory close failure on the command scope", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-launch-dir-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "spec");
-  const { open, kuna } = await session(
-    "rea-kuna-spec-launch-dir-session-",
-    {},
-    { KUNA_SPECS: specs },
-  );
-  const client = open();
-  expect((await client.execute("health", {})).ok).toBe(true);
+  const { client, kuna, specs } = await specSession();
   const callsBefore = (await fakeKunaCalls(kuna)).length;
-  const close = vi
-    .spyOn(OwnedDirectoryHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedDirectoryHandle) {
-      close.mockRestore();
-      await this.close();
-      throw new Error("spec directory close failed");
-    });
-  let failure: { readonly cleanupIncomplete: boolean } | undefined;
-  try {
-    const refused = await client.execute("list_strings", {});
-    expect(refused.ok).toBe(false);
-    if (refused.ok) throw new Error("launch hid the directory close");
-    failure = refused.error;
-    expect(refused.error.cleanupIncomplete).toBe(true);
-    expect(refused.error.cleanupResources).toContain(specs);
-    expect((await fakeKunaCalls(kuna)).length).toBe(callsBefore);
-  } finally {
-    close.mockRestore();
-  }
+  failNextClose(OwnedDirectoryHandle.prototype);
+  const refused = await client.execute("list_strings", {});
+  if (refused.ok) throw new Error("launch hid the directory close");
+  expect(refused.error.cleanupIncomplete).toBe(true);
+  expect(refused.error.cleanupResources).toContain(specs);
+  expect((await fakeKunaCalls(kuna)).length).toBe(callsBefore);
   expect((await client.close()).ok).toBe(true);
-  expect(failure?.cleanupIncomplete).toBe(false);
+  expect(refused.error.cleanupIncomplete).toBe(false);
 });
 
-const failNextDirectoryClose = (duringClose?: () => void) => {
-  const close = vi
-    .spyOn(OwnedDirectoryHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedDirectoryHandle) {
-      close.mockRestore();
-      duringClose?.();
-      await this.close();
-      throw new Error("spec directory close failed");
-    });
-  return close;
+const LISTING_FAILURE = Object.assign(new Error("spec directory read failed"), {
+  code: "EIO",
+});
+const CANCELLED = { _tag: "AnalysisCancelledError" };
+const TIMED_OUT = {
+  _tag: "AnalysisTimeoutError",
+  limit: { setting: "kuna.function_timeout_ms", effective_value: 50 },
+};
+const READ_FAILED = {
+  name: "ArtifactReaderFailure",
+  reason: "unavailable",
+  cause: LISTING_FAILURE,
 };
 
-it("keeps a cancelled directory listing's cancellation beside its failed close", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-dir-cancel-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "spec");
-  const caller = new AbortController();
-  const originalRead = Dir.prototype.read as (this: Dir) => Promise<unknown>;
-  const read = vi.spyOn(Dir.prototype, "read").mockImplementationOnce(function (
-    this: Dir,
-  ) {
-    caller.abort();
-    return originalRead.call(this);
-  } as unknown as typeof Dir.prototype.read);
-  const close = failNextDirectoryClose();
-  const retained: AnalysisCleanupLease[] = [];
-  let thrown: unknown;
-  try {
-    await identifyKunaExternalSpecs(
-      [{ variable: "KUNA_SPECS", path: specs }],
-      specRead({
-        platform: "linux",
-        signal: caller.signal,
-        retainFailedClose: (owner, resource) => {
-          const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-          retained.push(lease);
-          return lease;
-        },
-      }),
-    );
-  } catch (cause: unknown) {
-    thrown = cause;
-  } finally {
-    read.mockRestore();
-    close.mockRestore();
-  }
-  expect(thrown).toMatchObject({
-    _tag: "AnalysisCancelledError",
-    cleanupIncomplete: true,
-    cleanupResources: [specs],
-  });
-  await retained[0]?.release();
-  expect(thrown).toMatchObject({ cleanupIncomplete: false });
-});
-
-it("reports a deadline-stopped directory listing as a timeout beside its failed close", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-dir-timeout-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "spec");
-  const originalRead = Dir.prototype.read as (this: Dir) => Promise<unknown>;
-  const read = vi
-    .spyOn(Dir.prototype, "read")
-    .mockImplementationOnce(async function (this: Dir) {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      return originalRead.call(this);
-    } as unknown as typeof Dir.prototype.read);
-  const close = failNextDirectoryClose();
-  const retained: AnalysisCleanupLease[] = [];
-  const deadline = {
-    setting: "REA_KUNA_TIMEOUT_MS" as const,
-    ms: 50,
-    source: "runtime" as const,
-  };
-  let thrown: unknown;
-  try {
-    await identifyKunaExternalSpecs([{ variable: "KUNA_SPECS", path: specs }], {
-      operation: "kuna:spec-identity",
-      deadline,
-      budget: Deadline.after(deadline.ms),
-      platform: "linux",
-      retainFailedClose: (owner, resource) => {
-        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-        retained.push(lease);
-        return lease;
-      },
-    });
-  } catch (cause: unknown) {
-    thrown = cause;
-  } finally {
-    read.mockRestore();
-    close.mockRestore();
-  }
-  expect(thrown).toMatchObject({
-    _tag: "AnalysisTimeoutError",
-    cleanupIncomplete: true,
-    cleanupResources: [specs],
-    limit: { setting: "kuna.function_timeout_ms", effective_value: 50 },
-  });
-  await retained[0]?.release();
-  expect(thrown).toMatchObject({ cleanupIncomplete: false });
-});
-
-it("keeps a cancellation that arrives while a finished listing closes", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-dir-close-cancel-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "spec");
-  const caller = new AbortController();
-  const close = failNextDirectoryClose(() => caller.abort());
-  const retained: AnalysisCleanupLease[] = [];
-  let thrown: unknown;
-  try {
-    await identifyKunaExternalSpecs(
-      [{ variable: "KUNA_SPECS", path: specs }],
-      specRead({
-        platform: "linux",
-        signal: caller.signal,
-        retainFailedClose: (owner, resource) => {
-          const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-          retained.push(lease);
-          return lease;
-        },
-      }),
-    );
-  } catch (cause: unknown) {
-    thrown = cause;
-  } finally {
-    close.mockRestore();
-  }
-  expect(thrown).toMatchObject({
-    _tag: "AnalysisCancelledError",
-    cleanupIncomplete: true,
-    cleanupResources: [specs],
-  });
-  await retained[0]?.release();
-  expect(thrown).toMatchObject({ cleanupIncomplete: false });
-});
-
-it("keeps the deadline that stopped a listing when the caller cancels during its close", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-dir-late-cancel-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "spec");
-  const caller = new AbortController();
-  const originalRead = Dir.prototype.read as (this: Dir) => Promise<unknown>;
-  const read = vi
-    .spyOn(Dir.prototype, "read")
-    .mockImplementationOnce(async function (this: Dir) {
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      return originalRead.call(this);
-    } as unknown as typeof Dir.prototype.read);
-  // The caller's later cancellation must not replace that timeout.
-  const close = failNextDirectoryClose(() => caller.abort());
-  const deadline = {
-    setting: "REA_KUNA_TIMEOUT_MS" as const,
-    ms: 50,
-    source: "runtime" as const,
-  };
-  let thrown: unknown;
-  try {
-    await identifyKunaExternalSpecs([{ variable: "KUNA_SPECS", path: specs }], {
-      operation: "kuna:spec-identity",
-      deadline,
-      budget: Deadline.after(deadline.ms),
-      platform: "linux",
+it.each([
+  ["a cancelled listing", "cancel", undefined, CANCELLED],
+  ["a listing stopped by its deadline", "expire", undefined, TIMED_OUT],
+  [
+    "a finished listing cancelled during its close",
+    undefined,
+    "cancel",
+    CANCELLED,
+  ],
+  ["a deadline followed by a cancellation", "expire", "cancel", TIMED_OUT],
+  ["a read failure followed by a cancellation", "fail", "cancel", READ_FAILED],
+  ["a read failure followed by the deadline", "fail", "expire", READ_FAILED],
+] as const)(
+  "keeps the first outcome beside a failed close: %s",
+  async (_name, duringRead, duringClose, expected) => {
+    const caller = new AbortController();
+    const disturb = async (event: "cancel" | "expire" | "fail" | undefined) => {
+      if (event === "cancel") caller.abort();
+      if (event === "expire")
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      if (event === "fail") throw LISTING_FAILURE;
+    };
+    const originalRead = Dir.prototype.read as (this: Dir) => Promise<unknown>;
+    const read = vi
+      .spyOn(Dir.prototype, "read")
+      .mockImplementationOnce(async function (this: Dir) {
+        await disturb(duringRead);
+        return originalRead.call(this);
+      } as unknown as typeof Dir.prototype.read);
+    onTestFinished(() => read.mockRestore());
+    failNextClose(OwnedDirectoryHandle.prototype, () => disturb(duringClose));
+    const { specs, failure, lease } = await identifyFailure({
       signal: caller.signal,
-      retainFailedClose: (owner, resource) =>
-        AnalysisCleanupLease.forCloseOwner(owner, resource),
+      ...(duringRead === "expire" || duringClose === "expire"
+        ? { deadlineMs: 50 }
+        : {}),
     });
-  } catch (cause: unknown) {
-    thrown = cause;
-  } finally {
-    read.mockRestore();
-    close.mockRestore();
-  }
-  expect(thrown).toMatchObject({
-    _tag: "AnalysisTimeoutError",
-    cleanupIncomplete: true,
-    limit: { setting: "kuna.function_timeout_ms", effective_value: 50 },
-  });
-});
-
-it("keeps a listing read failure when cancellation arrives during its close", async () => {
-  const root = await createTestTempDirectory(
-    "rea-kuna-spec-dir-read-fail-cancel-",
-  );
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "spec");
-  const caller = new AbortController();
-  const listingFailed = Object.assign(new Error("spec directory read failed"), {
-    code: "EIO",
-  });
-  const read = vi
-    .spyOn(Dir.prototype, "read")
-    .mockImplementationOnce(async () => {
-      throw listingFailed;
+    expect(failure).toMatchObject(expected);
+    if (duringRead === "fail") {
+      expect(failure).toMatchObject({
+        cleanup: { resources: [specs] },
+        cleanupLeases: [lease],
+      });
+      await lease?.release();
+      return;
+    }
+    expect(failure).toMatchObject({
+      cleanupIncomplete: true,
+      cleanupResources: [specs],
     });
-  // The caller cancels while the failed close settles; that must not replace
-  // the physical listing failure.
-  const close = failNextDirectoryClose(() => caller.abort());
-  const retained: AnalysisCleanupLease[] = [];
-  let thrown: unknown;
-  try {
-    await identifyKunaExternalSpecs(
-      [{ variable: "KUNA_SPECS", path: specs }],
-      specRead({
-        platform: "linux",
-        signal: caller.signal,
-        retainFailedClose: (owner, resource) => {
-          const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-          retained.push(lease);
-          return lease;
-        },
-      }),
-    );
-  } catch (cause: unknown) {
-    thrown = cause;
-  } finally {
-    read.mockRestore();
-    close.mockRestore();
-  }
-  expect(thrown).toMatchObject({
-    name: "ArtifactReaderFailure",
-    reason: "unavailable",
-    cause: listingFailed,
-    cleanup: { resources: [specs] },
-    cleanupLeases: [retained[0]],
-  });
-  expect(thrown).not.toHaveProperty("_tag", "AnalysisCancelledError");
-  await retained[0]?.release();
-});
-
-it("keeps a listing read failure when the deadline arrives during its close", async () => {
-  const root = await createTestTempDirectory(
-    "rea-kuna-spec-dir-read-fail-timeout-",
-  );
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "spec");
-  const listingFailed = Object.assign(new Error("spec directory read failed"), {
-    code: "EIO",
-  });
-  const read = vi
-    .spyOn(Dir.prototype, "read")
-    .mockImplementationOnce(async () => {
-      throw listingFailed;
-    });
-  const close = vi
-    .spyOn(OwnedDirectoryHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedDirectoryHandle) {
-      close.mockRestore();
-      await new Promise((resolve) => setTimeout(resolve, 150));
-      await this.close();
-      throw new Error("spec directory close failed");
-    });
-  const retained: AnalysisCleanupLease[] = [];
-  const deadline = {
-    setting: "REA_KUNA_TIMEOUT_MS" as const,
-    ms: 50,
-    source: "runtime" as const,
-  };
-  let thrown: unknown;
-  try {
-    await identifyKunaExternalSpecs([{ variable: "KUNA_SPECS", path: specs }], {
-      operation: "kuna:spec-identity",
-      deadline,
-      budget: Deadline.after(deadline.ms),
-      platform: "linux",
-      retainFailedClose: (owner, resource) => {
-        const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-        retained.push(lease);
-        return lease;
-      },
-    });
-  } catch (cause: unknown) {
-    thrown = cause;
-  } finally {
-    read.mockRestore();
-    close.mockRestore();
-  }
-  expect(thrown).toMatchObject({
-    name: "ArtifactReaderFailure",
-    reason: "unavailable",
-    cause: listingFailed,
-    cleanup: { resources: [specs] },
-    cleanupLeases: [retained[0]],
-  });
-  expect(thrown).not.toHaveProperty("_tag", "AnalysisTimeoutError");
-  await retained[0]?.release();
-});
+    await lease?.release();
+    expect(failure).toMatchObject({ cleanupIncomplete: false });
+  },
+);
 
 it("binds a specification file close to the lease the hook returned", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-file-close-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "spec");
-  const retained: AnalysisCleanupLease[] = [];
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedFileHandle) {
-      close.mockRestore();
-      await this.close();
-      throw new Error("spec file close failed");
-    });
-  let thrown: unknown;
-  try {
-    await identifyKunaExternalSpecs(
-      [{ variable: "KUNA_SPECS", path: specs }],
-      specRead({
-        platform: "linux",
-        retainFailedClose: (owner, resource) => {
-          const lease = AnalysisCleanupLease.forCloseOwner(owner, resource);
-          retained.push(lease);
-          return lease;
-        },
-      }),
-    );
-  } catch (cause: unknown) {
-    thrown = cause;
-  } finally {
-    close.mockRestore();
-  }
-  expect(thrown).toMatchObject({ retainedClose: retained[0] });
-  if (!(thrown instanceof RegularFileCleanupFailure))
+  failNextClose(OwnedFileHandle.prototype);
+  const { failure, lease } = await identifyFailure();
+  expect(failure).toMatchObject({ retainedClose: lease });
+  if (!(failure instanceof RegularFileCleanupFailure))
     throw new Error("file close did not fail");
-  const classified = kunaFileCleanupError(thrown, "procedure_assembly");
+  const classified = kunaFileCleanupError(failure, "procedure_assembly");
   expect(classified).toMatchObject({
     _tag: "ProviderAdapterError",
     cleanupIncomplete: true,
   });
-  await retained[0]?.release();
+  await lease?.release();
   expect(classified.cleanupIncomplete).toBe(false);
 });
 
 it("clears an installation file-close failure when its owner lease is released", async () => {
-  const root = await createTestTempDirectory("rea-kuna-spec-install-close-");
-  const specs = join(root, "specs");
-  await mkdir(specs);
-  await writeFile(join(specs, "x.sla"), "spec");
   const parent: RetainedResourceScope = {
     retain: () => undefined,
     run: (operation) => operation(),
   };
   const resources = createKunaResourceScope(parent);
-  const close = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedFileHandle) {
-      close.mockRestore();
-      await this.close();
-      throw new Error("spec file close failed");
-    });
-  let thrown: unknown;
-  try {
-    await identifyKunaExternalSpecs(
-      [{ variable: "KUNA_SPECS", path: specs }],
-      specRead({
-        platform: "linux",
-        retainFailedClose: (owner, resource) =>
-          resources.owner.retainClose?.(owner, resource) ?? idleLease(),
-      }),
-    );
-  } catch (cause: unknown) {
-    thrown = cause;
-  } finally {
-    close.mockRestore();
-  }
+  failNextClose(OwnedFileHandle.prototype);
+  const { failure: thrown } = await identifyFailure({
+    retainFailedClose: (owner, resource) =>
+      resources.owner.retainClose?.(owner, resource) ?? idleLease(),
+  });
   const classified = classifyProviderFailure(
     thrown,
     kunaInstallationDialect(

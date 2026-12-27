@@ -12,6 +12,7 @@ import { analyzeParsedJavaScriptStaticSource } from "../../fixtures/javascriptSt
 import { parseJavaScriptSource } from "../../../src/domain/javascript/javascriptSourceParser.js";
 import { ok, err } from "../../../src/domain/result.js";
 import { discoverJavaScriptPreloadPaths } from "../../../src/application/javascript/JavaScriptPreloadDiscovery.js";
+import { JavaScriptJsonDocuments } from "../../../src/application/javascript/JavaScriptJsonDocuments.js";
 const acquire = vi.fn();
 const file = (
   path: string,
@@ -177,16 +178,89 @@ it("skips discovery when package scope cannot change a .js loader", async () => 
   );
   expect(acquire).not.toHaveBeenCalled();
 });
+it("stops indexing package manifests before acquiring the worker", async () => {
+  const application = fixture();
+  const controller = new AbortController();
+  const reason = new Error("cancel during package manifest indexing");
+  const inspected = new Set<string>();
+  let elapsed = 0;
+  const now = performance.now.bind(performance);
+  const clock = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => now() + elapsed);
+  const manifests = Array.from({ length: 1_024 }, (_, index) => {
+    const manifest = file(`package-${String(index)}/package.json`, "{}");
+    return {
+      ...manifest,
+      get path() {
+        if (inspected.size === 0) {
+          setImmediate(() => controller.abort(reason));
+          elapsed = 16;
+        }
+        inspected.add(manifest.path);
+        return manifest.path;
+      },
+    };
+  });
+  try {
+    await expect(
+      discoverJavaScriptPreloadPaths(
+        { ...application, files: [...manifests, ...application.files] },
+        limits,
+        new ArtifactResourceScope(),
+        acquire,
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ cause: reason });
+    expect(inspected.size).toBe(1);
+    expect(acquire).not.toHaveBeenCalled();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("checks queued cancellation on a matching package before acquiring the worker", async () => {
+  const controller = new AbortController();
+  const reason = new Error("cancel after the module package matches");
+  const read = JavaScriptJsonDocuments.prototype.read;
+  const observed = vi
+    .spyOn(JavaScriptJsonDocuments.prototype, "read")
+    .mockImplementationOnce(function (this: JavaScriptJsonDocuments, file) {
+      setImmediate(() => controller.abort(reason));
+      return read.call(this, file);
+    });
+  try {
+    await expect(
+      discoverJavaScriptPreloadPaths(
+        fixture(),
+        limits,
+        new ArtifactResourceScope(),
+        acquire,
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ cause: reason });
+    expect(observed).toHaveBeenCalledTimes(1);
+    expect(acquire).not.toHaveBeenCalled();
+  } finally {
+    observed.mockRestore();
+  }
+});
+
 it("retains a failed close and the original cancellation until scope cleanup retries", async () => {
   const controller = new AbortController();
   const reason = new Error("caller cancelled");
-  controller.abort(reason);
   const failure = new AnalysisCancelledError("analyze_javascript_application", {
     cause: reason,
   });
-  const failingAnalyze = vi.fn(async () =>
-    err({ error: failure, javascript: null, module: null, projection: null }),
-  );
+  const failingAnalyze = vi.fn(async () => {
+    controller.abort(reason);
+    return err({
+      error: failure,
+      javascript: null,
+      module: null,
+      projection: null,
+    });
+  });
   close.mockRejectedValueOnce(new Error("close denied"));
   acquire.mockResolvedValue({ analyze: failingAnalyze, close });
   const scope = new ArtifactResourceScope();

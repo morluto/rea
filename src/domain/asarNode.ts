@@ -3,7 +3,8 @@ import { isRecord } from "../kernel/isRecord.js";
 import { isExactJsonNumber } from "./exactJsonNumber.js";
 import { quotedExcerpt } from "./excerpt.js";
 
-export const asarDeclaredSizeSchema = z.number().nonnegative().safe();
+export const isAsarDeclaredSize = (value: number): boolean =>
+  Number.isSafeInteger(value) && value >= 0;
 
 export class RoundedAsarSize {
   readonly excerpt: string;
@@ -19,8 +20,7 @@ export const retainRoundedAsarSize = (
   source: string,
 ): void => {
   if (
-    Number.isSafeInteger(value) &&
-    value >= 0 &&
+    isAsarDeclaredSize(value) &&
     !isExactJsonNumber(value === 0 ? 0 : value, source)
   )
     owner.size = new RoundedAsarSize(source);
@@ -29,7 +29,7 @@ export const retainRoundedAsarSize = (
 export const asarNodeSchema = z.looseObject({
   files: z.custom<Record<string, unknown>>(isRecord).optional(),
   link: z.string().optional(),
-  size: asarDeclaredSizeSchema.optional(),
+  size: z.number().nonnegative().safe().optional(),
   offset: z.string().optional(),
   unpacked: z.boolean().optional(),
   executable: z.boolean().optional(),

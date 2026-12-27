@@ -1,5 +1,6 @@
 import { functionStructuralCandidate } from "./functionStructuralCandidate.js";
 import { z } from "zod";
+import type { AnalysisErrorOwnPresentation } from "../analysisErrorBase.js";
 import type { Evidence } from "../evidence.js";
 import { EvidenceIntegrityError } from "../evidenceErrors.js";
 import { readEvidencePayload } from "../evidenceValidation.js";
@@ -18,7 +19,10 @@ import {
   listProceduresFact,
   type NativeOperationFactContract,
 } from "./nativeOperationFacts.js";
-import { nativeAddressInputSchema } from "./nativeAddress.js";
+import {
+  nativeAddressCoordinateInputSchema,
+  nativeAddressInputSchema,
+} from "./nativeAddress.js";
 import { nativeByteReadSchema } from "./nativeByteRead.js";
 import { procedureInfoSchema } from "./procedureInfo.js";
 import type { NativeFunctionMatchMember } from "./functionMatching.js";
@@ -179,34 +183,88 @@ const addNames = async (
     addSymbol(symbol, observation.evidence_id, symbols);
   }
 };
+class ReadByteCoordinateUnverifiedError extends EvidenceIntegrityError {
+  constructor(
+    readonly selection: {
+      readonly reason:
+        | "address_space_unverified"
+        | "requested_address_unverified";
+      readonly side: "left" | "right";
+      readonly evidence_id: string;
+      readonly requested_address: string;
+      readonly reported_address: string;
+    },
+  ) {
+    super(
+      selection.reason === "address_space_unverified"
+        ? "REA cannot verify the address space of the selected read_bytes Evidence."
+        : "REA cannot verify the requested address of the selected read_bytes Evidence.",
+    );
+  }
+
+  override ownPresentation(): AnalysisErrorOwnPresentation {
+    return {
+      code: "evidence_integrity_mismatch",
+      category: "integrity_mismatch",
+      message: this.message,
+      retry: "change_first",
+      remediation:
+        "Verify the address-space mapping and intended offset for this target and provider. Replace this observation with a read whose requested and reported coordinates agree, or omit it if you can compare without its bytes.",
+      details: this.selection,
+    };
+  }
+}
+
 const addBytes = async (
   observation: Evidence,
   bytes: FunctionByteCoverage,
+  side: "left" | "right",
 ): Promise<void> => {
   const parsed = sourcePayload(
     nativeByteReadSchema,
     observation.normalized_result,
   );
-  const requestAddress =
-    typeof observation.parameters.address === "string"
-      ? sourcePayload(nativeAddressInputSchema, observation.parameters.address)
-      : undefined;
-  const read = {
-    ...parsed,
-    address:
-      requestAddress !== undefined || parsed.returned_bytes > 0
-        ? sourcePayload(nativeAddressInputSchema, parsed.address)
-        : parsed.address,
-  };
-  if (
-    (requestAddress !== undefined && requestAddress !== read.address) ||
-    (typeof observation.parameters.length === "number" &&
-      observation.parameters.length !== read.requested_bytes)
-  )
+  const { address, length } = observation.parameters;
+  if (typeof length === "number" && length !== parsed.requested_bytes)
     throw new EvidenceIntegrityError(
       "Read-byte coordinates contradict the selected request",
     );
-  await bytes.add(read, observation.evidence_id);
+  if (typeof address !== "string" && parsed.returned_bytes === 0) return;
+  const reported = sourcePayload(
+    nativeAddressCoordinateInputSchema,
+    parsed.address,
+  );
+  if (typeof address === "string") {
+    const selection = {
+      side,
+      evidence_id: observation.evidence_id,
+      requested_address: address,
+      reported_address: parsed.address,
+    };
+    const requestedCoordinate =
+      nativeAddressCoordinateInputSchema.safeParse(address);
+    if (!requestedCoordinate.success)
+      throw new ReadByteCoordinateUnverifiedError({
+        ...selection,
+        reason: "requested_address_unverified",
+      });
+    const requested = requestedCoordinate.data;
+    if (
+      requested.offset !== reported.offset ||
+      (requested.space !== null &&
+        reported.space !== null &&
+        requested.space !== reported.space)
+    )
+      throw new EvidenceIntegrityError(
+        "Read-byte coordinates contradict the selected request",
+      );
+    if (requested.space !== reported.space)
+      throw new ReadByteCoordinateUnverifiedError({
+        ...selection,
+        reason: "address_space_unverified",
+      });
+  }
+  await bytes.add(reported, parsed, observation.evidence_id);
 };
 const reportedSymbol = (
   row: AddressedValue,
@@ -315,6 +373,7 @@ const rowBytes = (row: unknown): number =>
 export const readFunctionInventory = async (
   inventory: Evidence,
   observations: readonly Evidence[],
+  side: "left" | "right",
   checkpoint: NativeMatchingCheckpoint,
 ): Promise<MatchingFunction[]> => {
   const source = inventory.normalized_result;
@@ -334,7 +393,7 @@ export const readFunctionInventory = async (
         await addNames(observation, facts.symbols, checkpoint);
         break;
       case "read_bytes":
-        await addBytes(observation, facts.bytes);
+        await addBytes(observation, facts.bytes, side);
         break;
       case "procedure_info":
       case "analyze_function":

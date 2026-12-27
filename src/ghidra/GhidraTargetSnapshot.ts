@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
-import { mkdir, open, rm, stat } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { open, rm, stat } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
 import {
   withArtifactRegularFile,
   withArtifactFileHandle,
@@ -32,6 +32,7 @@ import {
   companionCleanupFailure,
   companionDwarfPath,
   selectCompanionDwarfRange,
+  writeCompanionDwarf,
 } from "./GhidraCompanionDsym.js";
 
 export interface GhidraTargetSnapshot {
@@ -221,28 +222,13 @@ const stageCompanionDsym = async (
         if (slice !== undefined && range === null) return null;
         const expected = range?.size ?? Number(initial.size);
         if (expected === 0) return null;
-        await mkdir(dirname(stagedDwarf), { recursive: true });
-        return await withArtifactFileHandle(
-          stagedDwarf,
-          await open(stagedDwarf, "wx", 0o600),
+        return writeCompanionDwarf({
+          source,
+          destination: stagedDwarf,
           resources,
           signal,
-          async (destination) => {
-            await destination.chmod(0o600);
-            const hash = createHash("sha256");
-            const start = range?.offset ?? 0;
-            const input = readArtifactFileChunks(source, {
-              start,
-              end: start + Math.max(expected, 1) - 1,
-              signal,
-            });
-            for await (const chunk of input) {
-              assertArtifactReadActive(signal);
-              await destination.writeFile(chunk);
-              hash.update(chunk);
-              assertArtifactReadActive(signal);
-            }
-            const coverage = input.readCoverage();
+          read: { offset: range?.offset ?? 0, size: expected },
+          finish: async (sha256, coverage) => {
             if (
               coverage.kind !== "complete" ||
               coverage.bytes !== BigInt(expected) ||
@@ -252,9 +238,9 @@ const stageCompanionDsym = async (
               )
             )
               throw new RegularFileChangedError(sourceDwarf);
-            return hash.digest("hex");
+            return sha256;
           },
-        );
+        });
       },
       "follow",
     );

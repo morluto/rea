@@ -25,81 +25,6 @@ import {
 } from "./ProcessCaptureLifecycle.js";
 import { createProcessTerminalFinalizer } from "./ProcessTerminalObservation.js";
 
-const createTerminalCleanupFixture = () => {
-  const scenario = processScenarioSchema.parse({
-    executable: "unused",
-    terminal: { columns: 80, rows: 4 },
-    normalization: { paths: false, ports: false },
-  });
-  const frames: TerminalFrame[] = [];
-  const samples: ProcessSample[] = [];
-  const journal = createProcessCaptureJournal();
-  const observations = createProcessCaptureObservationBuffer({
-    frames,
-    samples,
-    interactions: [],
-    eventJournal: journal.entries,
-    before: undefined,
-  });
-  const identifiers = createProcessIdentifierLookup(samples, () => 100);
-  const normalize = createBoundedProcessTextNormalizer(
-    scenario,
-    "/tmp",
-    identifiers,
-  );
-  const renderer = new TerminalRenderer({
-    ...scenario.terminal,
-    maxBytes: scenario.limits.output_bytes,
-    normalize,
-    recordEvent: journal.recordEvent,
-  });
-  const rendererState = { released: false };
-  onTestFinished(async () => {
-    if (!rendererState.released) await renderer.dispose();
-  });
-  const events: string[] = [];
-  let onData: ((data: string) => void) | undefined;
-  const terminal = {
-    pid: 100,
-    onData: (callback: (data: string) => void) => {
-      onData = callback;
-      return {
-        dispose: () => {
-          events.push("input sealed");
-        },
-      };
-    },
-  };
-  const retention = captureTerminalFrames({
-    terminal,
-    scenario,
-    frames,
-    started: 0,
-    onOutput: () => undefined,
-    renderer,
-    normalizeText: normalize,
-    identifiers,
-    recordEvent: journal.recordEvent,
-  });
-  const owner = createProcessTerminalFinalizer(
-    renderer,
-    retention,
-    observations,
-  );
-  return {
-    scenario,
-    frames,
-    samples,
-    journal,
-    observations,
-    renderer,
-    rendererState,
-    events,
-    owner,
-    emitOutput: (data: string) => onData?.(data),
-  };
-};
-
 it("retains completed terminal facts and the typed capacity failure through finalization", async () => {
   const failure = new AnalysisResourceConstraintError(
     "capture_process",
@@ -190,93 +115,153 @@ it("retains completed terminal facts and the typed capacity failure through fina
   });
 });
 
-it.each(["cancelled", "failed"] as const)(
-  "stops pending interactions and the target before sealing %s terminal facts",
-  async (outcome) => {
-    const {
-      scenario,
-      frames,
-      samples,
-      journal,
-      observations,
-      renderer,
-      rendererState,
-      events,
-      owner,
-      emitOutput,
-    } = createTerminalCleanupFixture();
-    let pendingInteraction: (() => void) | undefined;
-    const timer = scheduleProcessDelay(
-      100,
-      () => {
-        events.push("unexpected interaction");
-        renderer.resize(40, 4, 2);
-      },
-      (callback) => {
-        pendingInteraction = callback;
-        return {
-          cancel: () => {
-            events.push("timer cancelled");
-          },
-        };
-      },
-    );
-    emitOutput("root 100\r\n");
-    const cleanup = await new ProcessCaptureResourceScope().release({
-      timers: new Set([timer]),
-      terminal: { pid: 100 },
-      renderer: owner,
-      runId: "fixture-run",
-      temporaryRoot: "/fixture/temporary-root",
-      host: {
-        platform: "linux",
-        cleanupProcessGroup: async () => {
-          events.push("target stopped");
-          pendingInteraction?.();
-          emitOutput("child 200\r\n");
-          samples.push({
-            at_ms: 1,
-            pid: 200,
-            parent_pid: 100,
-            process_group_id: 100,
-            session_id: null,
-            command: "child",
-          });
-          journal.recordEvent("process_samples", 0);
-          return { cleaned: true, signaled: true };
+const captureThroughCleanup = async () => {
+  const scenario = processScenarioSchema.parse({
+    executable: "unused",
+    terminal: { columns: 80, rows: 4 },
+    normalization: { paths: false, ports: false },
+  });
+  const frames: TerminalFrame[] = [];
+  const samples: ProcessSample[] = [];
+  const journal = createProcessCaptureJournal();
+  const observations = createProcessCaptureObservationBuffer({
+    frames,
+    samples,
+    interactions: [],
+    eventJournal: journal.entries,
+    before: undefined,
+  });
+  const identifiers = createProcessIdentifierLookup(samples, () => 100);
+  const normalize = createBoundedProcessTextNormalizer(
+    scenario,
+    "/tmp",
+    identifiers,
+  );
+  const renderer = new TerminalRenderer({
+    ...scenario.terminal,
+    maxBytes: scenario.limits.output_bytes,
+    normalize,
+    recordEvent: journal.recordEvent,
+  });
+  let released = false;
+  onTestFinished(async () => {
+    if (!released) await renderer.dispose();
+  });
+  const events: string[] = [];
+  let onData: ((data: string) => void) | undefined;
+  const terminal = {
+    pid: 100,
+    onData: (callback: (data: string) => void) => {
+      onData = callback;
+      return {
+        dispose: () => {
+          events.push("input sealed");
         },
-        removeTemporaryRoot: async () => {
-          events.push("temporary root removed");
+      };
+    },
+  };
+  const retention = captureTerminalFrames({
+    terminal,
+    scenario,
+    frames,
+    started: 0,
+    onOutput: () => undefined,
+    renderer,
+    normalizeText: normalize,
+    identifiers,
+    recordEvent: journal.recordEvent,
+  });
+  const owner = createProcessTerminalFinalizer(
+    renderer,
+    retention,
+    observations,
+  );
+  const emitOutput = (data: string) => onData?.(data);
+  let pendingInteraction: (() => void) | undefined;
+  const timer = scheduleProcessDelay(
+    100,
+    () => {
+      events.push("unexpected interaction");
+      renderer.resize(40, 4, 2);
+    },
+    (callback) => {
+      pendingInteraction = callback;
+      return {
+        cancel: () => {
+          events.push("timer cancelled");
         },
+      };
+    },
+  );
+  emitOutput("root 100\r\n");
+  const cleanup = await new ProcessCaptureResourceScope().release({
+    timers: new Set([timer]),
+    terminal: { pid: 100 },
+    renderer: owner,
+    runId: "fixture-run",
+    temporaryRoot: "/fixture/temporary-root",
+    host: {
+      platform: "linux",
+      cleanupProcessGroup: async () => {
+        events.push("target stopped");
+        pendingInteraction?.();
+        emitOutput("child 200\r\n");
+        samples.push({
+          at_ms: 1,
+          pid: 200,
+          parent_pid: 100,
+          process_group_id: 100,
+          session_id: null,
+          command: "child",
+        });
+        journal.recordEvent("process_samples", 0);
+        return { cleaned: true, signaled: true };
       },
-    });
-    rendererState.released =
-      cleanup.report.terminal_renderer.state === "cleaned";
-    expect(events).toEqual([
-      "timer cancelled",
-      "target stopped",
-      "input sealed",
-      "temporary root removed",
-    ]);
-    const completed = await owner.complete();
-    if (!completed.ok) throw completed.error;
-    emitOutput("late callback after sealing");
-    expect(await owner.complete()).toBe(completed);
-    expect(completed.value.retention.raw_terminal).toMatchObject({
-      observed_frames: 2,
-      retained_frames: 2,
-      observed_bytes: 21,
-      retained_bytes: 21,
-    });
-    expect(frames.map(({ data }) => data).join("")).toBe(
-      "root <pid>\r\nchild <pid>\r\n",
-    );
-    expect(frames.map(({ raw_data, data }) => raw_data ?? data).join("")).toBe(
-      "root 100\r\nchild 200\r\n",
-    );
-    expect(completed.value.renderedFrames.at(-1)?.lines).toEqual(
-      expect.arrayContaining(["root <pid>", "child <pid>"]),
-    );
+      removeTemporaryRoot: async () => {
+        events.push("temporary root removed");
+      },
+    },
+  });
+  released = cleanup.report.terminal_renderer.state === "cleaned";
+  return { cleanup, events, owner, emitOutput, frames, observations, scenario };
+};
+
+it("seals terminal facts once and retains them on cancellation and failure", async () => {
+  const { cleanup, events, owner, emitOutput, frames, observations, scenario } =
+    await captureThroughCleanup();
+  expect(events).toEqual([
+    "timer cancelled",
+    "target stopped",
+    "input sealed",
+    "temporary root removed",
+  ]);
+  const completed = await owner.complete();
+  if (!completed.ok) throw completed.error;
+  emitOutput("late callback after sealing");
+  expect(await owner.complete()).toBe(completed);
+  expect(completed.value.retention.raw_terminal).toMatchObject({
+    observed_frames: 2,
+    retained_frames: 2,
+    observed_bytes: 21,
+    retained_bytes: 21,
+  });
+  expect(frames.map(({ data }) => data).join("")).toBe(
+    "root <pid>\r\nchild <pid>\r\n",
+  );
+  expect(frames.map(({ raw_data, data }) => raw_data ?? data).join("")).toBe(
+    "root 100\r\nchild 200\r\n",
+  );
+  expect(completed.value.renderedFrames.at(-1)?.lines).toEqual(
+    expect.arrayContaining(["root <pid>", "child <pid>"]),
+  );
+  const expected = structuredClone({
+    frames: { state: "available", value: frames },
+    rendered_frames: {
+      state: "available",
+      value: completed.value.renderedFrames,
+    },
+  });
+  for (const outcome of ["cancelled", "failed"]) {
     const reason = new Error("original capture failure");
     const primary =
       outcome === "cancelled" ? processCaptureCancelled(reason) : reason;
@@ -296,15 +281,9 @@ it.each(["cancelled", "failed"] as const)(
       code: outcome === "cancelled" ? "cancelled" : "process_capture_failed",
       details: {
         partial_observation: {
-          observations: {
-            frames: { state: "available", value: frames },
-            rendered_frames: {
-              state: "available",
-              value: completed.value.renderedFrames,
-            },
-          },
+          observations: expected,
         },
       },
     });
-  },
-);
+  }
+});

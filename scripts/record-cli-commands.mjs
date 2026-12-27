@@ -9,16 +9,21 @@ const [
   { CLI_COMMAND_REGISTRATIONS, CLI_REGISTRATION_ORDER },
   { createCliShell },
   { createDirectAnalysis },
-  { cliCommands },
+  { cliCommand, cliCommands },
+  { cliOptionValueFlags },
+  { llmsIndexCommand },
 ] = await Promise.all([
   read("cli/cliCommandRegistrations.js"),
   read("cli/cliShell.js"),
   read("composition/directAnalysis.js"),
   read("cli/commandRegistry.js"),
+  read("cli/argvParser.js"),
+  read("cli/commandManifests.js"),
 ]);
 
 const home = await mkdtemp(join(tmpdir(), "rea-cli-commands-"));
 const recorded = {};
+let cli;
 try {
   const registrations = await Promise.all(
     CLI_REGISTRATION_ORDER.map(async (id) => {
@@ -39,7 +44,7 @@ try {
       };
     }),
   );
-  createCliShell({
+  cli = createCliShell({
     selectedEnvironment: {
       PATH: process.env.PATH,
       HOME: home,
@@ -59,8 +64,16 @@ if (Object.keys(recorded).length === 0)
 const sorted = Object.fromEntries(
   Object.entries(recorded).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
 );
+const valueFlags = Object.fromEntries(
+  Object.keys(sorted)
+    .map((name) => [
+      name,
+      cliOptionValueFlags(cliCommand(cli, name).definition),
+    ])
+    .filter(([, flags]) => flags.length > 0),
+);
 await writeFile(
   join(compiled, "recordedCliCommandRegistrations.js"),
-  `/** Recorded from the compiled CLI registration table by scripts/record-cli-commands.mjs; do not edit. */\nexport const RECORDED_CLI_COMMAND_REGISTRATIONS = Object.freeze(${JSON.stringify(sorted)});\n`,
+  `/** Recorded from the compiled CLI registration table by scripts/record-cli-commands.mjs; do not edit. */\nexport const RECORDED_CLI_COMMAND_REGISTRATIONS = Object.freeze(${JSON.stringify(sorted)});\nexport const RECORDED_CLI_OPTION_VALUE_FLAGS = Object.freeze(${JSON.stringify(valueFlags)});\nexport function recordedCliRootCommands() { return ${JSON.stringify(cliCommands(cli).map(llmsIndexCommand))}; }\n`,
   "utf8",
 );

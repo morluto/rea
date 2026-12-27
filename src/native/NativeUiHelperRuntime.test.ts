@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { beforeEach, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import {
   ExecFileOutputCancelledError,
   execFileOutput,
@@ -128,25 +130,21 @@ it("runs the packaged UI helper without allocating a compile root", async () => 
 });
 
 it("cancels a queued invocation without starting or poisoning preparation", async () => {
-  const runtime = createNativeUiHelperRuntime({});
+  const runtime = closedAfterTest(createNativeUiHelperRuntime({}));
   const controller = new AbortController();
   const reason = new Error("caller cancelled");
-  try {
-    const queued = runtime.invoke({ pid: 1 }, controller.signal);
-    controller.abort(reason);
-    await expect(queued).rejects.toBeInstanceOf(ExecFileOutputCancelledError);
-    await expect(queued).rejects.toHaveProperty("cause", reason);
-    expect(findPackagedDarwinHelper).not.toHaveBeenCalled();
-    expect(execFileOutput).not.toHaveBeenCalled();
-    expect(runtime.resources()).toEqual([]);
+  const queued = runtime.invoke({ pid: 1 }, controller.signal);
+  controller.abort(reason);
+  await expect(queued).rejects.toBeInstanceOf(ExecFileOutputCancelledError);
+  await expect(queued).rejects.toHaveProperty("cause", reason);
+  expect(findPackagedDarwinHelper).not.toHaveBeenCalled();
+  expect(execFileOutput).not.toHaveBeenCalled();
+  expect(runtime.resources()).toEqual([]);
 
-    vi.mocked(execFileOutput)
-      .mockResolvedValueOnce(emptyCapture)
-      .mockResolvedValueOnce(helperCapture);
-    await expect(runtime.invoke({ pid: 1 })).resolves.toEqual({ ok: true });
-  } finally {
-    await runtime.close();
-  }
+  vi.mocked(execFileOutput)
+    .mockResolvedValueOnce(emptyCapture)
+    .mockResolvedValueOnce(helperCapture);
+  await expect(runtime.invoke({ pid: 1 })).resolves.toEqual({ ok: true });
 });
 
 it.each([
@@ -173,21 +171,15 @@ it.each([
     });
     vi.mocked(findPackagedDarwinHelper).mockImplementationOnce((path) => path);
     vi.mocked(execFileOutput).mockRejectedValueOnce(failure);
-    const runtime = createNativeUiHelperRuntime({});
-    try {
-      const invocation = runtime.invoke({ pid: 1 });
-      await expect(invocation).rejects.toBeInstanceOf(
-        PackagedDarwinHelperError,
-      );
-      await expect(invocation).rejects.toMatchObject({
-        path: installedHelper,
-        cause: failure,
-        remediation: expect.stringContaining(recovery),
-      });
-      expect(execFileOutput).toHaveBeenCalledTimes(1);
-    } finally {
-      await runtime.close();
-    }
+    const runtime = closedAfterTest(createNativeUiHelperRuntime({}));
+    const invocation = runtime.invoke({ pid: 1 });
+    await expect(invocation).rejects.toBeInstanceOf(PackagedDarwinHelperError);
+    await expect(invocation).rejects.toMatchObject({
+      path: installedHelper,
+      cause: failure,
+      remediation: expect.stringContaining(recovery),
+    });
+    expect(execFileOutput).toHaveBeenCalledTimes(1);
   },
 );
 
@@ -198,12 +190,8 @@ it.each([
   Object.assign(failure, { stdout: "", stderr: "" });
   vi.mocked(findPackagedDarwinHelper).mockImplementationOnce((path) => path);
   vi.mocked(execFileOutput).mockRejectedValueOnce(failure);
-  const runtime = createNativeUiHelperRuntime({});
-  try {
-    await expect(runtime.invoke({ pid: 1 })).rejects.toBe(failure);
-  } finally {
-    await runtime.close();
-  }
+  const runtime = closedAfterTest(createNativeUiHelperRuntime({}));
+  await expect(runtime.invoke({ pid: 1 })).rejects.toBe(failure);
 });
 
 it.each([

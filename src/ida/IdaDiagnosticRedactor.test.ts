@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  createIdaDiagnosticRedactor,
-  IDA_DIAGNOSTIC_SOURCE_BYTES,
-} from "./IdaDiagnosticRedactor.js";
+import { DIAGNOSTIC_SOURCE_BYTES } from "../providers/TransportDiagnostic.js";
+import { createIdaDiagnosticRedactor } from "./IdaDiagnosticRedactor.js";
 
 describe("IDA diagnostic credential redaction", () => {
   it("redacts known URL-encoded credentials while preserving unrelated URL spelling", () => {
@@ -431,16 +429,16 @@ describe("IDA Basic authentication charset and invalid data", () => {
 it.each(["text", "json"] as const)(
   "bounds UTF-8 diagnostic source before %s processing and replacement expansion",
   (format) => {
-    const atBudget = "£".repeat(IDA_DIAGNOSTIC_SOURCE_BYTES / 2);
+    const atBudget = "£".repeat(DIAGNOSTIC_SOURCE_BYTES / 2);
     const omitted = "[IDA diagnostic omitted: exceeds 65536 UTF-8 bytes]";
     const configured = redactorFor("Custom Q");
     for (const redactor of [createIdaDiagnosticRedactor(), configured]) {
       expect(redactor[format](atBudget)).toBe(atBudget);
       expect(redactor[format](atBudget + "£")).toBe(omitted);
     }
-    expect(
-      configured[format]("Q".repeat(IDA_DIAGNOSTIC_SOURCE_BYTES + 1)),
-    ).toBe(omitted);
+    expect(configured[format]("Q".repeat(DIAGNOSTIC_SOURCE_BYTES + 1))).toBe(
+      omitted,
+    );
   },
 );
 
@@ -501,7 +499,7 @@ describe("overlapping IDA credential source spans", () => {
 
   it("merges dense same-credential overlaps without retaining a per-match collection", () => {
     const redactor = redactorFor("Custom AA");
-    const result = redactor.text("A".repeat(IDA_DIAGNOSTIC_SOURCE_BYTES));
+    const result = redactor.text("A".repeat(DIAGNOSTIC_SOURCE_BYTES));
     expect(result.length).toBe(marker.length);
     expect(result).toBe(marker);
   });
@@ -570,7 +568,7 @@ describe("unclassified diagnostic blocks and message ownership", () => {
         timeoutMs: 1000,
         headers,
       });
-      const first = "£".repeat(IDA_DIAGNOSTIC_SOURCE_BYTES / 4);
+      const first = "£".repeat(DIAGNOSTIC_SOURCE_BYTES / 4);
       expect(redactor.blocks([first, first])).toBe(
         "[IDA diagnostic omitted: exceeds 65536 UTF-8 bytes]",
       );
@@ -590,10 +588,10 @@ describe("unclassified diagnostic blocks and message ownership", () => {
   it("sanitizes the omission notice as diagnostic text", () => {
     const redactor = redactorFor("Custom omitted");
     expect(
-      redactor.blocks(["Q".repeat(IDA_DIAGNOSTIC_SOURCE_BYTES + 1)]),
+      redactor.blocks(["Q".repeat(DIAGNOSTIC_SOURCE_BYTES + 1)]),
     ).toContain("[redacted transport credential]");
     expect(
-      redactor.text("Q".repeat(IDA_DIAGNOSTIC_SOURCE_BYTES + 1)),
+      redactor.text("Q".repeat(DIAGNOSTIC_SOURCE_BYTES + 1)),
     ).not.toContain("omitted");
   });
 });

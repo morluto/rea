@@ -1,4 +1,5 @@
 import { err, ok, type Result } from "../domain/result.js";
+import { cliCommandFor } from "../contracts/cliCommandNames.js";
 
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { jsonValueType, type JsonShape } from "../domain/jsonShape.js";
@@ -28,6 +29,8 @@ interface JsonLinesMetadataRecord {
 }
 
 const COLLECTION_KEYS = ["rows", "items", "records", "occurrences"] as const;
+const ARTIFACT_COMPARISON = cliCommandFor("compare_artifacts");
+const ARTIFACT_COMPARISON_COLLECTION_KEYS = [...COLLECTION_KEYS, "changes"];
 
 const RECORD_BOUNDARIES =
   "JSON Lines needs a top-level array, or exactly one rows, items, records, or occurrences array directly in the result, under page, or under normalized_result.";
@@ -53,10 +56,16 @@ export interface JsonLinesPlan extends Collection {
   readonly filter: string | undefined;
 }
 
-const atPath = (value: unknown, path: readonly string[]): unknown => {
+const atPath = (
+  value: unknown,
+  path: readonly string[],
+  scope: "boundary" | "selection" = "boundary",
+): unknown => {
   for (const key of path) {
-    if (!isRecord(value) || !Object.hasOwn(value, key)) return undefined;
-    value = value[key];
+    if (!isRecord(value) && !(scope === "selection" && Array.isArray(value)))
+      return undefined;
+    if (!Object.hasOwn(value, key)) return undefined;
+    value = Reflect.get(value, key);
   }
   return value;
 };
@@ -68,7 +77,7 @@ interface BoundaryExamination {
 
 const examineBoundaries = (
   value: unknown,
-  fullOutput: boolean,
+  { command, fullOutput }: Pick<JsonLinesOptions, "command" | "fullOutput">,
 ): BoundaryExamination => {
   const prefix = fullOutput ? ["data"] : [];
   const data = atPath(value, prefix);
@@ -80,7 +89,13 @@ const examineBoundaries = (
     if (Array.isArray(object) && boundary.at(-1) !== "page")
       found.push({ records: object, path });
     if (!isRecord(object)) continue;
-    for (const key of COLLECTION_KEYS) {
+    const keys =
+      command === ARTIFACT_COMPARISON &&
+      boundary.length === 1 &&
+      boundary[0] === "normalized_result"
+        ? ARTIFACT_COMPARISON_COLLECTION_KEYS
+        : COLLECTION_KEYS;
+    for (const key of keys) {
       if (!Object.hasOwn(object, key)) continue;
       const records = object[key];
       if (Array.isArray(records)) found.push({ records, path: [...path, key] });
@@ -223,21 +238,24 @@ const selectCollection = (
   const [collection] = found;
   if (collection === undefined) {
     const [selection] = selections;
+    const path =
+      selections.length === 1 && selection !== undefined
+        ? [...prefix, ...selection]
+        : undefined;
     const observed =
       rejected.length > 0
         ? rejected
         : [
-            selections.length === 1 && selection !== undefined
-              ? observe(
-                  [...prefix, ...selection],
-                  atPath(atPath(source, prefix), selection),
-                )
-              : observe(prefix, atPath(selected, prefix)),
+            path === undefined
+              ? observe(prefix, atPath(selected, prefix))
+              : observe(path, atPath(source, path, "selection")),
           ];
     return refuse(
       "is not a JSON Lines record collection",
       observed,
-      RECORD_BOUNDARIES,
+      options.command === ARTIFACT_COMPARISON
+        ? `${RECORD_BOUNDARIES} Artifact comparisons also support normalized_result.changes.`
+        : RECORD_BOUNDARIES,
     );
   }
   for (const [index, record] of collection.records.entries()) {
@@ -255,8 +273,7 @@ export const prepareJsonLines = (
   selected: unknown,
   options: JsonLinesOptions,
 ): Result<JsonLinesPlan, AnalysisInputError> => {
-  const fullOutput = options.fullOutput === true;
-  const examination = examineBoundaries(selected, fullOutput);
+  const examination = examineBoundaries(selected, options);
   const source = Object.hasOwn(options, "source") ? options.source : selected;
   const chosen = selectCollection(selected, source, options, examination);
   if (!chosen.ok) return chosen;
@@ -270,7 +287,7 @@ export const prepareJsonLines = (
     options.filter !== undefined,
   );
   if (options.filter !== undefined && sourceMatches) {
-    for (const peer of examineBoundaries(source, fullOutput).found) {
+    for (const peer of examineBoundaries(source, options).found) {
       if (peer.path.join(".") !== collection.path.join("."))
         context = withoutRecords(context, selected, peer.path, true);
     }

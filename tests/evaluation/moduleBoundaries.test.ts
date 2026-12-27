@@ -37,6 +37,7 @@ describe("binary production construction ownership", () => {
     "hopper/HopperProvider.js",
     "ghidra/GhidraProvider.js",
     "ida/IdaProvider.js",
+    "jvm/VineflowerProvider.js",
     "artifacts/ArtifactProvider.js",
     "dotnet/ManagedStaticProvider.js",
     "native/NativeMacOSProvider.js",

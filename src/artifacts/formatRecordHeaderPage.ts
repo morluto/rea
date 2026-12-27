@@ -1,4 +1,3 @@
-import type { AnalysisPartialObservation } from "../domain/analysisErrorBase.js";
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
@@ -19,9 +18,7 @@ export interface FormatRecordHeaderPageRequest {
 
 export const readFormatRecordHeaderPage = async (
   request: FormatRecordHeaderPageRequest,
-  observe?: (
-    items: readonly FormatRecordHeader[],
-  ) => AnalysisPartialObservation | undefined,
+  observeCompleted?: (items: readonly FormatRecordHeader[]) => void,
 ): Promise<readonly FormatRecordHeader[]> => {
   if (request.format !== "systemd-journal")
     throw new ArtifactReaderFailure(
@@ -61,12 +58,13 @@ export const readFormatRecordHeaderPage = async (
       outcome = { kind: "failed", cause };
     }
     const closed = await resources.release(owner);
-    if (closed.kind === "failed")
+    if (closed.kind === "failed") {
+      if (outcome.kind === "completed") observeCompleted?.(outcome.value);
       throw resources.cleanupFailure(
         outcome.kind === "completed" ? { kind: "completed" } : outcome,
         [closed],
-        outcome.kind === "completed" ? observe?.(outcome.value) : undefined,
       );
+    }
     if (outcome.kind === "failed") throw outcome.cause;
     return outcome.value;
   });

@@ -151,6 +151,9 @@ REA dekt native binaries, JavaScript- en Electron-apps, websites,
 netwerkactiviteit. Zie [ondersteunde doelen en vereisten](../reference/supported-targets.md)
 en de [handleidingen](https://rea.tools/nl/guides/).
 
+Je agent kan ook in een programma kijken terwijl het draait, bijvoorbeeld om het
+geheugen te lezen, met Frida of, op Linux, met GDB of Rizin.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Kies voor native decompilatie een analysetool die het formaat van je doel en je

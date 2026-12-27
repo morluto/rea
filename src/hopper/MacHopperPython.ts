@@ -554,7 +554,14 @@ const readPythonPath = async (
   } catch (cause: unknown) {
     const failure = execFileOutputFailure(cause);
     if (failure === undefined) throw cause;
-    if (failure.code === 1 && /does not exist/u.test(failure.stderr))
+    if (
+      failure.code === 1 &&
+      [
+        `(${bundle.identifier}, PythonPath) does not exist`,
+        `Could not find key 'PythonPath' in domain '${bundle.identifier}'`,
+        `Domain '${bundle.identifier}' not found`,
+      ].some((message) => failure.stderr.includes(message))
+    )
       return { state: "unset" };
     return {
       state: "unknown",

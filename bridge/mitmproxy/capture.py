@@ -67,8 +67,6 @@ def authority_start(text, base_scheme=None):
     if name == "file" or (name is None and base_scheme == "file"):
         return None
     if name is not None and name in SPECIAL_SCHEMES:
-        # A same-scheme Location without two slash-equivalent separators is
-        # relative to the recorded request, so its @ belongs to the path.
         following = text[scheme.end():scheme.end() + 2]
         if name == base_scheme and (len(following) < 2 or any(char not in "/\\" for char in following)):
             return None

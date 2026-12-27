@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { sha256 as digest } from "../../../tests/support/sha256.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -78,40 +78,20 @@ it("retains both reader and capture-file cleanup until both owners release", asy
 });
 
 it.each([
-  {
-    label: "completed bytes after failed close",
-    abort: false,
-    denyClose: true,
-    capacity: false,
-  },
-  {
-    label: "cancellation after confirmed close",
-    abort: true,
-    denyClose: false,
-    capacity: false,
-  },
-  {
-    label: "cancellation beside failed close",
-    abort: true,
-    denyClose: true,
-    capacity: false,
-  },
-  {
-    label: "capacity refusal beside later cancellation",
-    abort: true,
-    denyClose: false,
-    capacity: true,
-  },
+  { abort: false, denyClose: true, capacity: false },
+  { abort: true, denyClose: false, capacity: false },
+  { abort: true, denyClose: true, capacity: false },
+  { abort: true, denyClose: false, capacity: true },
 ])(
-  "retains the owned read outcome and descriptor through $label",
+  "retains the read outcome and descriptor with %j",
   async ({ abort, denyClose, capacity }) => {
     const folder = await createTestTempDirectory("retained-origin-");
     await mkdir(join(folder, "content"));
     const bytes = Buffer.from("kept");
-    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const sha256 = digest(bytes);
     const path = join(folder, "content", sha256);
     await writeFile(path, bytes);
-    const content = new RetainedContent(folder, capacity ? 0 : 1024);
+    const content = new RetainedContent(folder, capacity ? 0 : bytes.length);
     const resources = new ArtifactResourceScope();
     const controller = new AbortController();
     const reason = { code: "EACCES", source: "caller" };
@@ -138,7 +118,6 @@ it.each([
         (cause: unknown) => ({ returned: false as const, cause }),
       );
       if (abort && !capacity) {
-        expect(result.returned).toBe(false);
         if (result.returned) throw new Error("Expected owned cancellation");
         expect(result.cause).toBeInstanceOf(ArtifactReaderFailure);
         if (!(result.cause instanceof ArtifactReaderFailure))
@@ -147,7 +126,6 @@ it.each([
         expect(result.cause.cause).toBe(reason);
         expect(result.cause.cancellation?.reason).toBe(reason);
       } else {
-        expect(result.returned).toBe(true);
         if (!result.returned) throw result.cause;
         expect(result.value).toEqual(
           capacity
