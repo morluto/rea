@@ -261,7 +261,14 @@ it("rejects more than one dylinker command in the same slice", async () => {
     const image = machoImage({ commands });
     await expect(
       readMachoCommandNames(readerOf(image), image.length, 128, 3),
-    ).rejects.toThrow("more than one dynamic linker command");
+    ).rejects.toMatchObject({
+      failure: {
+        kind: "malformed",
+        offset: 32 + commands[0]!.length,
+        field: "dylinker command",
+      },
+      message: expect.stringContaining("more than one dynamic linker command"),
+    });
   }
   const one = machoImage({
     commands: [dylinker(LC.ID_DYLINKER, "/usr/lib/dyld")],
