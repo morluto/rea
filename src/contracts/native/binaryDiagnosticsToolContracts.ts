@@ -422,7 +422,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_coff_object", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect one local unlinked COFF object file (.obj, as produced by MSVC or clang-cl for i386, x64, ARM, ARM64 and ARM64EC): the file header, then one view of its sections (names, sizes, flags, alignment, COMDAT selection), symbols (storage class, section, auxiliary records) or relocations (with the machine's relocation name). Pages with offset and limit; names come from the string table within max_text_bytes. Section contents, line numbers, debug records and linker directives are not decoded and are listed in limitations. /bigobj (ANON_OBJECT_HEADER_BIGOBJ), import objects and linked images are unsupported; overlapping, truncated or out-of-range tables fail without partial success.",
+      "Inspect one unlinked COFF object (.obj; i386, x64, ARM, ARM64, ARM64EC): the header and a paged view of sections, symbols or relocations. Section contents, line numbers, debug records and linker directives are not decoded. /bigobj, import objects and linked images are unsupported; inconsistent tables fail without partial success.",
     inputSchema: inspectCoffObjectInputSchema,
     outputSchema: evidenceResultOf(coffObjectSchema),
     examples: [

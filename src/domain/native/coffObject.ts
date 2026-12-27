@@ -56,17 +56,15 @@ export const inspectCoffObjectInputSchema = z.strictObject({
     .max(MAX_INSPECT_COFF_OBJECT_READ_BYTES)
     .default(DEFAULT_STATIC_READ_BYTES)
     .describe(
-      "Maximum bytes this reader reads: headers, the symbol table and the relocations it decodes (default 64 MiB). A file may be larger; its one hashing pass is not counted",
+      "Maximum bytes read (default 64 MiB); the hashing pass is not counted",
     ),
   max_text_bytes: parameterBudgetSchema(COFF_NAME_TEXT_BUDGET).describe(
-    "Maximum section and symbol name bytes decoded for one returned page (default 16 MiB)",
+    "Maximum name bytes per page (default 16 MiB)",
   ),
   view: z
     .enum(["sections", "symbols", "relocations"])
     .default("sections")
-    .describe(
-      "List the sections, the symbols or the relocations of every section; counts always cover all three",
-    ),
+    .describe("Which list to page"),
   offset: z
     .number()
     .int()
