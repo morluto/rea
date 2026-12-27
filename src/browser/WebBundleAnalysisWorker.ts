@@ -24,7 +24,7 @@ import { Utf8NdjsonLineBuffer } from "../process/Utf8NdjsonLineBuffer.js";
 import { createHash, randomUUID } from "node:crypto";
 import { open, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { javaScriptWorkerLaunch } from "../process/JavaScriptWorkerLaunch.js";
 import { getHeapStatistics } from "node:v8";
 import {
   ArtifactReaderFailure,
@@ -714,29 +714,14 @@ export class WebBundleAnalysisWorker {
 
   async #start(deadline: ProviderStartupDeadline): Promise<void> {
     if (this.#ready && this.#runtime.supervisor !== undefined) return;
-    const environment: NodeJS.ProcessEnv = {
-      ...process.env,
-      UV_THREADPOOL_SIZE: "1",
-    };
-    delete environment.NODE_OPTIONS;
-    const memoryLimitBytes = javaScriptWorkerMemoryLimitBytes(this.heapMb);
     await this.#runtime.start(
-      {
-        command: process.execPath,
-        arguments: [
-          `--max-old-space-size=${String(this.heapMb)}`,
-          "--max-semi-space-size=8",
-          "--v8-pool-size=1",
-          "--expose-gc",
-          "--stack_size=2048",
-          fileURLToPath(import.meta.resolve("#web-bundle-analysis-worker")),
-        ],
+      javaScriptWorkerLaunch({
+        entry: import.meta.resolve("#web-bundle-analysis-worker"),
+        heapMb: this.heapMb,
+        memoryLimitBytes: javaScriptWorkerMemoryLimitBytes(this.heapMb),
         runId: `rea-web-bundle-analysis-${randomUUID()}`,
-        hostEnvironment: environment,
-        stdin: "pipe",
         signal: deadline.signal,
-        ...(memoryLimitBytes === null ? {} : { memoryLimitBytes }),
-      },
+      }),
       async () => {
         this.#runtime.onStdout(this.#stdout);
         const ready = await this.#next(deadline);
