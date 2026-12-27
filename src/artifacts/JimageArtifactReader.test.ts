@@ -15,6 +15,8 @@ import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { DEFAULT_JIMAGE_READER_LIMITS } from "../domain/artifactReaderLimits.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import type { ArtifactReaderTraversal } from "../resources/index.js";
+import { bufferByteSource } from "../domain/byteSource.js";
+import { readJimageHeader, readJimageIndex } from "./JimageStructures.js";
 import { JimageArtifactReader } from "./JimageArtifactReader.js";
 
 const withReader = async <T>(
@@ -69,6 +71,25 @@ const contents = {
 const complete = { status: "complete", limitations: [] };
 
 describe("JimageArtifactReader", () => {
+  it("distinguishes a truncated index from a short read inside the measured image", async () => {
+    const bytes = buildJimage(members);
+    const source = bufferByteSource(bytes);
+    const header = await readJimageHeader(source);
+    const short = bufferByteSource(bytes.subarray(0, header.indexBytes - 1), 0);
+    await expect(readJimageHeader(short)).rejects.toMatchObject({
+      parseFailure: { kind: "truncated", field: "index" },
+    });
+    await expect(
+      readJimageIndex({ ...short, size: source.size }, header, {
+        limits: DEFAULT_JIMAGE_READER_LIMITS,
+        signal: undefined,
+      }),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  });
+
   it.each([true, false])(
     "lists module resources and counts lookup records (little endian: %s)",
     async (little) => {
