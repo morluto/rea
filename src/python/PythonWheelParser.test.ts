@@ -267,10 +267,17 @@ it("hashes nothing when max_verified_bytes is 0 and still reports directory size
 });
 
 it("inventories a wheel without RECORD and verifies nothing", async () => {
-  const report = await parse(await pythonWheelFixture({ record: null }));
+  const report = await parse(
+    await pythonWheelFixture({
+      record: null,
+      members: { ".//orphan/data.txt": "data" },
+    }),
+  );
   expect(report.record).toBeNull();
   expect(report.metadata?.name).toBe("demo-pkg");
-  expect(report.record_states).toMatchObject({ verified: 0, not_verified: 6 });
+  expect(report.top_level).toEqual(["demo_pkg"]);
+  expect(stateOf(report, "/orphan/data.txt")).toBe("not-verified");
+  expect(report.record_states).toMatchObject({ verified: 0, not_verified: 7 });
   expect(report.limitations).toEqual(
     expect.arrayContaining([
       WHEEL_LIMITATIONS.missingMember(`${DIST_INFO}/RECORD`),
