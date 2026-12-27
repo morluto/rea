@@ -25,6 +25,8 @@ import { err, ok, type Result } from "../../domain/result.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 
+const YAML_VISITS_PER_CHECKPOINT = 256;
+
 const aliasExpansionConstraint = (cause: unknown, maxAliasExpansions: number) =>
   parseLimitConstraint(
     API_CONTRACT_OPERATION,
@@ -44,35 +46,43 @@ const aliasExpansionConstraint = (cause: unknown, maxAliasExpansions: number) =>
     },
   );
 
-function* yamlNodes(root: unknown): Generator<Node> {
-  const pending = [root];
+function* yamlEntries(root: unknown, reverse = false): Generator<unknown> {
+  const pending: { items: readonly unknown[]; visited: number }[] = [
+    { items: [root], visited: 0 },
+  ];
   while (pending.length > 0) {
-    const current = pending.pop();
-    if (isPair(current)) {
-      pending.push(current.key, current.value);
-    } else if (isNode(current)) {
-      yield current;
-      if (isCollection(current))
-        for (const item of current.items) pending.push(item);
+    const frame = pending[pending.length - 1]!;
+    if (frame.visited === frame.items.length) {
+      pending.pop();
+      continue;
     }
+    const index = frame.visited++;
+    const current =
+      frame.items[reverse ? frame.items.length - index - 1 : index];
+    yield current;
+    if (isPair(current))
+      pending.push({ items: [current.key, current.value], visited: 0 });
+    else if (isCollection(current))
+      pending.push({ items: current.items, visited: 0 });
   }
 }
 
-const yamlAnchors = (root: unknown): Map<string, readonly Node[]> => {
+function* yamlAnchors(
+  root: unknown,
+  checkpoint: () => boolean,
+): Generator<void, Map<string, readonly Node[]>> {
   const anchors = new Map<string, Node[]>();
-  for (const node of yamlNodes(root)) {
+  for (const node of yamlEntries(root)) {
+    if (checkpoint()) yield;
+    if (!isNode(node)) continue;
     const anchor = (node as { readonly anchor?: string }).anchor;
     if (anchor === undefined) continue;
     const bindings = anchors.get(anchor);
     if (bindings === undefined) anchors.set(anchor, [node]);
     else bindings.push(node);
   }
-  for (const bindings of anchors.values())
-    bindings.sort(
-      (left, right) => (left.range?.[0] ?? 0) - (right.range?.[0] ?? 0),
-    );
   return anchors;
-};
+}
 
 const resolveAlias = (
   alias: Alias,
@@ -139,12 +149,12 @@ const duplicateKeyDiagnostic = (
     ],
   );
 
-export const decodeOpenApiYaml = (
+export function* decodeOpenApiYamlSteps(
   bytes: Uint8Array,
   path: string,
   maxAliasExpansions: number,
   aliasedCollections?: WeakSet<object>,
-): Result<unknown, AnalysisError> => {
+): Generator<void, Result<unknown, AnalysisError>> {
   const required = nativeJsonParseRequiredBytes(bytes.length);
   const available = getHeapStatistics().total_available_size;
   if (required > available)
@@ -212,12 +222,16 @@ export const decodeOpenApiYaml = (
       ),
     );
   }
-  const anchors = yamlAnchors(document.contents);
-  for (const node of yamlNodes(document.contents)) {
+  let visited = 0;
+  const checkpoint = () => ++visited % YAML_VISITS_PER_CHECKPOINT === 0;
+  const anchors = yield* yamlAnchors(document.contents, checkpoint);
+  for (const node of yamlEntries(document.contents, true)) {
+    if (checkpoint()) yield;
     if (isAlias(node)) indexYamlAlias(node, resolveAlias(node, anchors));
     if (!isMap<unknown, unknown>(node)) continue;
     const projected = new Set<string>();
     for (const pair of node.items) {
+      if (checkpoint()) yield;
       const key = pair.key as Node;
       if (isCollection(key))
         return err(
@@ -292,6 +306,7 @@ export const decodeOpenApiYaml = (
       projected.add(member);
     }
   }
+  yield;
   let value: unknown;
   try {
     value = document.toJS({
@@ -320,4 +335,4 @@ export const decodeOpenApiYaml = (
   if (document.contents === null)
     return err(invalidDocument(path, "OpenAPI YAML is empty"));
   return ok(value);
-};
+}
