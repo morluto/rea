@@ -354,7 +354,7 @@ const modulePathsUnmodified = (
       targetPaths.some((targetPath) =>
         isPropertyPathPrefix(effect.path, targetPath),
       ) &&
-      !(effect.kind === "escape" && effect.receiverEscape === true) &&
+      !isProvenExpressReceiverEscape(effect, index) &&
       semanticEffectMayPrecede(state, site, effect.node),
   );
 };
@@ -612,6 +612,19 @@ const createExpressHelperContext = (
   }
   return { cache: new Map(), moduleBindings, effectBuckets };
 };
+const expressHelperContexts = new WeakMap<
+  JavaScriptBindingIndex,
+  ExpressHelperContext
+>();
+const expressHelperContextFor = (
+  index: JavaScriptBindingIndex,
+): ExpressHelperContext => {
+  const existing = expressHelperContexts.get(index);
+  if (existing !== undefined) return existing;
+  const created = createExpressHelperContext(index);
+  expressHelperContexts.set(index, created);
+  return created;
+};
 const isUnmodifiedExpressHelperCall = (
   entryNode: t.Node,
   index: JavaScriptBindingIndex,
@@ -622,6 +635,23 @@ const isUnmodifiedExpressHelperCall = (
   const verdict = computeUnmodifiedExpressHelperCall(entryNode, index, helpers);
   helpers.cache.set(entryNode, verdict);
   return verdict;
+};
+const isProvenExpressReceiverEscape = (
+  effect: JavaScriptSemanticRequiredModuleEffect,
+  index: JavaScriptBindingIndex,
+): boolean => {
+  if (effect.kind !== "escape" || effect.receiverEscape !== true) return false;
+  const entry = effect.node;
+  if (
+    entry === undefined ||
+    (!t.isCallExpression(entry) && !t.isOptionalCallExpression(entry))
+  )
+    return false;
+  const callee = unwrapJavaScriptExpression(entry.callee).node;
+  return (
+    expressFactoryKind(callee, index) !== undefined ||
+    isUnmodifiedExpressHelperCall(entry, index, expressHelperContextFor(index))
+  );
 };
 const computeUnmodifiedExpressHelperCall = (
   entryNode: t.Node,
@@ -745,6 +775,36 @@ const bindingPrototypeSlotsUnmodified = (
   }
   return true;
 };
+const moduleBindingsPrototypeSlotsUnmodified = (
+  moduleBindings: ExpressHelperContext["moduleBindings"],
+  slotPaths: readonly (readonly string[])[],
+  site: t.Node,
+  creationNode: t.Node,
+  index: JavaScriptBindingIndex,
+): boolean => {
+  const state = index.bindings;
+  for (const { binding, objectKind } of moduleBindings) {
+    for (const write of semanticBindingMemberWritesMayPrecede(
+      state,
+      binding,
+      site,
+    )) {
+      if (objectKind === "namespace" && write.path.length < 2) continue;
+      if (
+        prototypeSlotEffectAffects(
+          "member-write",
+          write.path,
+          write.node,
+          slotPaths,
+          creationNode,
+          index,
+        )
+      )
+        return false;
+    }
+  }
+  return true;
+};
 const expressPrototypeMethodUnmodified = (
   receiver: ExpressRouteReceiverSource,
   method: string,
@@ -759,7 +819,7 @@ const expressPrototypeMethodUnmodified = (
     state.requiredModuleEffects.get(receiver.origin.specifier) ?? []
   ).some(
     (effect) =>
-      !(effect.kind === "escape" && effect.receiverEscape === true) &&
+      !isProvenExpressReceiverEscape(effect, index) &&
       semanticEffectMayPrecede(state, site, effect.node) &&
       prototypeSlotEffectAffects(
         effect.kind,
@@ -771,6 +831,16 @@ const expressPrototypeMethodUnmodified = (
       ),
   );
   if (moduleModified) return false;
+  if (
+    !moduleBindingsPrototypeSlotsUnmodified(
+      helpers.moduleBindings,
+      slotPaths,
+      site,
+      receiver.creationNode,
+      index,
+    )
+  )
+    return false;
   let current: t.Node = receiver.factoryNode;
   const seen = new Set<string>();
   for (let depth = 0; depth < EXPRESS_PROVENANCE_MAX_DEPTH; depth++) {
@@ -1400,7 +1470,7 @@ export class JavaScriptRouteScan {
   *#finishExpressRouteCallsSteps(
     index: JavaScriptBindingIndex,
   ): Generator<void> {
-    const helpers = createExpressHelperContext(index);
+    const helpers = expressHelperContextFor(index);
     for (const call of this.#expressCalls) {
       if (this.#result.capacity !== null) return;
       yield;
@@ -1495,7 +1565,19 @@ export class JavaScriptRouteScan {
           initializer,
           "router-call",
         )) {
-          this.#propertyValues.add(selected);
+          pending.push(selected);
+          yield* traverseJavaScriptValueAstSteps(
+            selected,
+            this.index.bindings.erasedSyntaxNodes,
+            {
+              skip: (node) =>
+                this.#result.capacity !== null ||
+                (node !== selected && isRouteValueBoundary(node, false)),
+              enter: (child) => {
+                this.#propertyValues.add(child);
+              },
+            },
+          );
         }
       }
     }

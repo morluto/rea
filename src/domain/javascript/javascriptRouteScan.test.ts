@@ -2475,3 +2475,87 @@ it("does not claim path pieces for unproven verb receivers", () => {
     .map(({ path }) => path);
   expect(stringPaths.length).toBeGreaterThan(0);
 });
+
+it.each([
+  `import e from "express"; import other from "express"; other.application.get = fake; const app = e(); app.get("/fake", h);`,
+  `import e from "express"; import other from "express"; other.Router.prototype.get = fake; const r = e.Router(); r.get("/fake", h);`,
+  `import * as ns from "express"; import other from "express"; other.Router.prototype.get = fake; const r = ns.Router(); r.get("/fake", h);`,
+])(
+  "does not emit Express routes when another import of the same module rewrites the prototype slot: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each([
+  [
+    `import e from "express"; import other from "express"; other.application.post = fake; const app = e(); app.get("/x", h);`,
+    "/x",
+  ],
+  [
+    `import e from "express"; import other from "express"; const app = e(); app.get("/x", h); other.application.get = fake;`,
+    "/x",
+  ],
+  [
+    `import e from "express"; import other from "express"; other.application.get = fake; const r = e.Router(); r.get("/r", h);`,
+    "/r",
+  ],
+])(
+  "still emits Express routes for unrelated or later prototype writes via sibling imports: %s",
+  (source, expected) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([expected]);
+  },
+);
+
+it("does not surface stale string literals nested in overwritten compound path initializers", () => {
+  const facts = analyze(
+    `import express from "express"; const app = express(); let path = flag ? "/api/ghost" : "/api/old"; path = readPath(); app.get(path, h); app.get("/api/known", h);`,
+    undefined,
+    "server.mjs",
+  );
+  const paths = facts.candidates.map(({ path }) => path);
+  expect(paths).not.toContain("/api/ghost");
+  expect(paths).not.toContain("/api/old");
+  expect(paths).toContain("/api/known");
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/api/known"]);
+});
+
+it.each([
+  `const e = require("express"); e.plugin = function () { this.Router = fake; }; e.plugin(); const r = require("express").Router(); r.get("/fake", h);`,
+  `const e = require("express"); e.plugin = function () { this.application.get = fake; }; e.plugin(); const app = e(); app.get("/fake", h);`,
+  `const e = require("express"); e.plugin = function () { this.application.get = fake; }; e.plugin(); const app = require("express")(); app.get("/fake", h);`,
+])(
+  "does not exempt receiver escapes from unproven module method calls before factories: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.cjs");
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each([
+  `const e = require("express"); e.json(); const r = require("express").Router(); r.get("/x", h);`,
+  `const e = require("express"); e.Router(); const r = require("express").Router(); r.get("/x", h);`,
+  `const e = require("express"); e.json(); const app = require("express")(); app.get("/x", h);`,
+])(
+  "still exempts receiver escapes from proven Express helper and factory calls: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.cjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(["/x"]);
+  },
+);
