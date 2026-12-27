@@ -2605,6 +2605,8 @@
 
 - Evaluate large OpenCode policy files during setup and doctor, and show which file denies access to REA. [#19788](https://github.com/morluto/rea/pull/19788). Thanks @ShuaixinHuang01.
 
+- Preserve JSONC comments and the exact spelling of untouched numeric values when setup migrates an existing OpenCode REA registration to its V2 location. [#25481](https://github.com/morluto/rea/pull/25481). Thanks @ShuaixinHuang.
+
 - Read the setup client list once and retry cleanup if an OpenCode configuration file fails to close. [#740](https://github.com/morluto/rea/issues/740).
 
 - Reduce read calls when inspecting Unix ar archives with closely spaced member headers.
