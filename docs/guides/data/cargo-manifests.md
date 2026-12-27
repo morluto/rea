@@ -53,9 +53,11 @@ keeps the name and reports `invalid-dependency-declaration` for the refused
 form.
 
 [Cargo](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-dependencies-table)
-allows a member to inherit a dependency with `workspace = true, optional = true`,
-but not to set `optional = true` in `[workspace.dependencies]` itself. REA keeps
-the declaration and reports `invalid-dependency-declaration` at its source pointer.
+allows a member to inherit a regular or build dependency with
+`workspace = true, optional = true`. Cargo rejects `optional = true` in
+`[workspace.dependencies]` and on development dependencies, including
+target-specific and inherited ones. REA keeps the declaration and reports
+`invalid-dependency-declaration` at its source pointer, leaving coverage partial.
 
 For a direct dependency, `rev`, `tag` and `branch` require a `git` source.
 Only one may be set. For example, `tool = { version = "1", rev = "abc" }`
