@@ -617,6 +617,26 @@ describe("declared-extent edge cases", () => {
     },
   );
 
+  it("keeps the GLB chunk and contained image when BIN exceeds alignment padding", async () => {
+    const bin = Buffer.concat([GLB_IMAGE, Buffer.alloc(4)]);
+    const json = JSON.stringify({
+      asset: { version: "2.0" },
+      buffers: [{ byteLength: GLB_IMAGE.length }],
+      bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
+      images: [{ bufferView: 0, mimeType: "image/png" }],
+    });
+    const result = await read("glb", glbWithJson(json, bin));
+    expect(result.metadata).toMatchObject({ extent_check: "consistent" });
+    expect(result.contents.get("chunks/1.bin")?.equals(bin)).toBe(true);
+    expect(result.contents.get("images/0.png")?.equals(GLB_IMAGE)).toBe(true);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringContaining("4 bytes beyond buffers[0]")],
+      },
+    ]);
+  });
+
   it("omits GLB images with competing sources while preserving unambiguous siblings", async () => {
     const embedded = { bufferView: 0, mimeType: "image/png" };
     const json = JSON.stringify({
