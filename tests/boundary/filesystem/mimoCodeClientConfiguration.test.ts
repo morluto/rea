@@ -1400,3 +1400,45 @@ it("uninstalls past a project import a native project row suppresses", async () 
   };
   expect(after.mcp).not.toHaveProperty("rea");
 });
+
+it("uninstall checks the home import independently of a disabled project import", async () => {
+  const home = await createTestTempDirectory("rea-mimo-uninstall-home-");
+  const root = join(home, ".config", "mimocode");
+  const project = join(home, "project");
+  await mkdir(root, { recursive: true });
+  await mkdir(project, { recursive: true });
+  const target = join(root, "mimocode.jsonc");
+  await writeFile(
+    target,
+    JSON.stringify({
+      mcp: { rea: { type: "local", command, enabled: true } },
+    }),
+  );
+  const homeImport = join(home, ".claude.json");
+  await writeFile(
+    homeImport,
+    JSON.stringify({
+      mcpServers: { rea: { command: "mine", args: ["serve"] } },
+    }),
+  );
+  await writeFile(
+    join(project, ".claude.json"),
+    JSON.stringify({
+      mcpServers: {
+        rea: { command: "mine", args: ["serve"], disabled: true },
+      },
+    }),
+  );
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const exposed = await uninstallMimo(home);
+    expect(exposed?.status).toBe("failed");
+    expect(exposed?.detail).toContain(homeImport);
+  } finally {
+    cwd.mockRestore();
+  }
+  const retained = parseJsonc(await readFile(target, "utf8")) as {
+    mcp: Record<string, unknown>;
+  };
+  expect(retained.mcp).toHaveProperty("rea");
+});

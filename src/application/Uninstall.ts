@@ -67,6 +67,7 @@ import {
   clientRegistrationOwnership,
   parseClientRegistrationActivation,
 } from "./ClientRegistration.js";
+import { readMimoCodeClaudeImport } from "./MimoCodeClaudeImport.js";
 
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { readSkillFile, skillDestinationSelection } from "./SetupSkill.js";
@@ -803,14 +804,22 @@ export const systemUninstallHost = (
             );
             if (!imported.ok)
               return item(client.name, "failed", imported.error.detail);
-            if (
-              imported.value !== undefined &&
-              enabledRegistration(imported.value.entry)
-            )
+            const homeImported = await readMimoCodeClaudeImport(
+              client.claudeImportPaths ?? [],
+              resources,
+            );
+            if (!homeImported.ok)
+              return item(client.name, "failed", homeImported.error.detail);
+            const exposed = [imported.value, homeImported.value].find(
+              (candidate) =>
+                candidate !== undefined &&
+                enabledRegistration(candidate.entry),
+            );
+            if (exposed !== undefined)
               return item(
                 client.name,
                 "failed",
-                `Removing REA's native MiMo Code registration would expose the "${PRODUCT_IDENTITY.mcpServerKey}" registration MiMo Code imports from Claude Code settings in ${imported.value.path}, which REA does not edit, so it would stay in effect; no change was made. Remove that registration from ${imported.value.path}, then rerun uninstall.`,
+                `Removing REA's native MiMo Code registration would expose the "${PRODUCT_IDENTITY.mcpServerKey}" registration MiMo Code imports from Claude Code settings in ${exposed.path}, which REA does not edit, so it would stay in effect; no change was made. Remove that registration from ${exposed.path}, then rerun uninstall.`,
               );
           }
           if (altersEffectiveRegistration)
