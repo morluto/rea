@@ -1169,7 +1169,7 @@ jobs:
         env:
           REA_ARTIFACT_NODE_COMPILE_CACHE: ${{ runner.temp }}/rea-artifact-node-cache
         run: |
-          npm run build:cached
+          node --run build:cached
           node scripts/verify/apple/keyed-archive.mjs
           node scripts/verify/apple/asset-catalog.mjs
           node scripts/verify/apple/macos-bundle.mjs
@@ -1289,7 +1289,7 @@ jobs:
       - if: matrix.suite != 'typecheck'
         run: node --run verify:windows-native:artifact
       - if: matrix.suite != 'typecheck'
-        run: npm run build:cached
+        run: node --run build:cached
       - name: Record named Windows host capabilities
         if: matrix.suite == 'capabilities'
         run: node scripts/windows-capabilities.mjs | Out-File -Encoding utf8NoBOM windows-capabilities.json
