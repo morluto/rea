@@ -192,35 +192,6 @@ describe("x64 PE exception directory", () => {
     });
   });
 
-  it("does not read the DOS header for an entry without an unwind RVA", async () => {
-    const value = await report({
-      entries: [
-        { begin: 0, end: 0, unwind: 0 },
-        { begin: 0x1000, end: 0x1010, unwind: 1 },
-        { ...primary, begin: 0x1010 },
-      ],
-      blobs: [{ rva: primary.unwind, bytes: unwindInfo(0, 0) }],
-    });
-    expect(value.coverage).toMatchObject({
-      status: "partial",
-      primary_entries: 1,
-      chained_entries: 0,
-      unknown_entries: 2,
-    });
-    const unread = {
-      kind: "unknown",
-      unwind_version: null,
-      unwind_flags: null,
-      unwind_code_count: null,
-      parent: null,
-    };
-    expect(value.entries).toMatchObject([
-      { ...unread, issues: ["empty_range", "unwind_unmapped"] },
-      { ...unread, issues: ["unwind_unmapped"] },
-      { kind: "primary", unwind_version: 1, issues: [] },
-    ]);
-  });
-
   it("pages one kind while counting every entry", async () => {
     const value = await report(CHAINED_IMAGE, { kind: "chained", limit: 2 });
     expect(value.entries.map(({ index }) => index)).toEqual([1, 2]);
@@ -431,6 +402,35 @@ describe("x64 PE exception directory service failures", () => {
 });
 
 describe("x64 PE exception directory refusals and absence", () => {
+  it("does not read the DOS header for an entry without an unwind RVA", async () => {
+    const value = await report({
+      entries: [
+        { begin: 0, end: 0, unwind: 0 },
+        { begin: 0x1000, end: 0x1010, unwind: 1 },
+        { ...primary, begin: 0x1010 },
+      ],
+      blobs: [{ rva: primary.unwind, bytes: unwindInfo(0, 0) }],
+    });
+    expect(value.coverage).toMatchObject({
+      status: "partial",
+      primary_entries: 1,
+      chained_entries: 0,
+      unknown_entries: 2,
+    });
+    const unread = {
+      kind: "unknown",
+      unwind_version: null,
+      unwind_flags: null,
+      unwind_code_count: null,
+      parent: null,
+    };
+    expect(value.entries).toMatchObject([
+      { ...unread, issues: ["empty_range", "unwind_unmapped"] },
+      { ...unread, issues: ["unwind_unmapped"] },
+      { kind: "primary", unwind_version: 1, issues: [] },
+    ]);
+  });
+
   it("finds a chain parent listed after its fragment in an unsorted table", async () => {
     const value = await report({
       entries: [
