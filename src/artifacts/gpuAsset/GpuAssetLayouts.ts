@@ -418,6 +418,7 @@ export const glbLayout = async (
   }
   const images = boundedList(arrayOf(json["images"]), MAX_GLB_IMAGES);
   if (images.omitted > 0) regionsExamined = "unknown";
+  let conflictingImages = 0;
   let unresolvedImages = 0;
   let externalImages = 0;
   const buffers = arrayOf(json["buffers"]);
@@ -454,6 +455,10 @@ export const glbLayout = async (
       if (typeof imageRecord["uri"] === "string") {
         if (!isDataUri(imageRecord["uri"])) externalImages++;
       } else unresolvedImages++;
+      return;
+    }
+    if (Object.hasOwn(imageRecord, "uri")) {
+      conflictingImages++;
       return;
     }
     const viewIndex = indexOf(imageRecord["bufferView"]);
@@ -497,6 +502,12 @@ export const glbLayout = async (
       length,
     });
   });
+  if (conflictingImages > 0) {
+    regionsExamined = "unknown";
+    limitations.push(
+      `${String(conflictingImages)} GLB image(s) declare both uri and bufferView. Their sources are ambiguous and were not listed.`,
+    );
+  }
   if (unresolvedImages > 0) {
     regionsExamined = "unknown";
     limitations.push(
