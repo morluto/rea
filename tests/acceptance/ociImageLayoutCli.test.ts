@@ -48,7 +48,12 @@ cliTest(
   "matches OCI image layout evidence before and after a layer change across CLI and stdio MCP",
   async ({ cli }) => {
     const path = await createTestTempDirectory("rea-oci-cli-");
-    const { layerDigest } = await writeOciImageLayoutFixture(path);
+    const { layerDigest } = await writeOciImageLayoutFixture(path, {
+      config: {
+        author: "image owner",
+        history: [{ author: "layer builder", created_by: "add files" }],
+      },
+    });
     const { call } = await sharedMcp();
     const result = await cli.run({
       arguments: ["inspect-oci-image-layout", path, "--json"],
@@ -67,6 +72,8 @@ cliTest(
       architecture: "amd64",
       os: "linux",
       user: "nobody",
+      author: "image owner",
+      history: [{ author: "layer builder", created_by: "add files" }],
     });
     expect(evidence.normalized_result.images[0]?.env).toEqual(
       expect.arrayContaining([
