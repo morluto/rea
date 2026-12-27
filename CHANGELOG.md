@@ -522,6 +522,8 @@
 
 - Stop OpenAPI and GraphQL decoding when a request is cancelled after the file read. Keep the verified file details available. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Report fixed file-size limits for Cargo manifests and API contracts that exceed the accepted range. Smaller files still report the measured retry size. [#25501](https://github.com/morluto/rea/pull/25501). Thanks @2SinceJuly.
+
 - Name the format field and its accepted alternatives when an API contract cannot be parsed as JSON. CLI failures include the flag that sets it. [#24060](https://github.com/morluto/rea/pull/24060). Thanks @arfin-parween.
 
 - Include the byte offset and the requested and returned byte counts when an artifact reader supplies too few or too many bytes.

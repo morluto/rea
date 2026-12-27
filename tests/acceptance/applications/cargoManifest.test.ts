@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -375,6 +375,10 @@ cliTest(
     const fileFailure = parseMcpToolError(
       await call("inspect_cargo_manifest", { path, max_file_bytes: 16 }),
     );
+    expect(fileFailure.error.details?.reported_limits).toMatchObject({
+      max_file_bytes: 16,
+      observed_file_bytes: fileBytes,
+    });
     expect(fileFailure.error.details?.limit).toEqual({
       control_kind: "parameter",
       parameter: "max_file_bytes",
@@ -431,6 +435,22 @@ cliTest(
     expect(defaulted.isError, JSON.stringify(defaulted.content)).not.toBe(true);
     expect(parseEvidence(defaulted.structuredContent).parameters).toEqual({
       path,
+    });
+
+    const maximum = CARGO_MANIFEST_BUDGETS.max_file_bytes.maximum;
+    await truncate(path, maximum + 1);
+    const oversized = parseMcpToolError(
+      await call("inspect_cargo_manifest", { path, max_file_bytes: 16 }),
+    );
+    expect(oversized.error.details).not.toHaveProperty("limit");
+    expect(oversized.error.details).toMatchObject({
+      resource: "file-size",
+      reported_limits: {
+        max_file_bytes: 16,
+        maximum_file_bytes: maximum,
+        observed_file_bytes: maximum + 1,
+      },
+      refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
     });
   },
 );
