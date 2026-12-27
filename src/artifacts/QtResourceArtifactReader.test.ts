@@ -620,6 +620,51 @@ describe("Qt resources inside a program", () => {
     expect(largest).toBeLessThanOrEqual(100_000);
   });
 
+  it.each(["zlib", "zstd"] as const)(
+    "lists the names when %s data is cut inside its header",
+    async (compression) => {
+      const tables = buildQtTables([
+        { path: "a", data: "contents", compression },
+      ]);
+      const image = embedQtTables(carrier, tables, {
+        order: "tree-first",
+        alignment: 1,
+      });
+      const data = image.indexOf(tables.data);
+      for (const kept of [4, 6, 9]) {
+        const [collection] = await locateEmbeddedQtResources(
+          bufferByteSource(image.subarray(0, data + kept)),
+          LIMITS,
+        );
+        expect(collection).toMatchObject({ dataOffset: null });
+        expect(collection!.nodes).toHaveLength(2);
+      }
+    },
+  );
+
+  it.each([
+    { version: 1, compression: "zlib" },
+    { version: 1, compression: "none" },
+    { version: 2, compression: "zlib" },
+    { version: 3, compression: "zstd" },
+    { version: 3, compression: "none" },
+  ] as const)(
+    "reads one $compression file of version $version before zero padding",
+    async ({ version, compression }) => {
+      const tables = buildQtTables(
+        [{ path: "a", data: "hello", compression, language: 0 }],
+        { version },
+      );
+      const image = embedQtTables(carrier, tables, {
+        order: "data-first",
+        alignment: 1,
+      });
+      expect(
+        await inventory(Buffer.concat([image, Buffer.alloc(32)]), true),
+      ).toMatchObject({ read: { a: "hello" } });
+    },
+  );
+
   it("reads packed tables at any offset", async () => {
     for (const padding of [0, 1, 2, 3])
       expect(
