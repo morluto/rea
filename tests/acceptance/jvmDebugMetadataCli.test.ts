@@ -256,6 +256,41 @@ for (const { boundary, startPc, length, scope, presence, state } of [
   );
 }
 
+cliTest.for([
+  { localCount: 1, coverage: "complete", local: "present", type: "malformed" },
+  { localCount: 2, coverage: "partial", local: "malformed", type: "present" },
+])(
+  "checks type matches with $coverage local variable coverage through CLI and MCP",
+  async ({ localCount, coverage, local, type }, { cli }) => {
+    const bytes = jvmDebugClass({
+      localCount,
+      locals: [{ slot: 0, descriptor: "L" }],
+      typedLocals: [{ slot: 1, descriptor: "L" }],
+    });
+    const path = await createTestTempFile(
+      "rea-jvm-debug-table-",
+      "Example.class",
+      bytes,
+    );
+    const report = await inspectBoth(cli, path);
+    expect(report.methods[0]).toMatchObject({
+      state: "malformed",
+      local_variable_table: {
+        declared_count: localCount,
+        coverage,
+        presence: local,
+        next_row_offset: null,
+        rows: [{ slot: 0 }],
+      },
+      local_variable_type_table: {
+        presence: type,
+        coverage: "complete",
+        rows: [{ slot: 1 }],
+      },
+    });
+  },
+);
+
 cliTest(
   "reads compiler-emitted JVM debug metadata from loose classes through CLI and stdio MCP",
   async ({ cli }) => {

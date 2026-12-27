@@ -101,6 +101,7 @@ it("distinguishes local scope alignment and the two-slot boundary", () => {
     line_number_table: { presence: "present", rows: [{ start_pc: 1 }] },
     local_variable_table: {
       presence: "malformed",
+      coverage: "complete",
       rows: [
         { scope: "misaligned" },
         { scope: "aligned", descriptor: "J", slot: 1 },
@@ -226,9 +227,23 @@ it("keeps the complete rows of a truncated table and the next framed sibling", (
     line_number_table: {
       presence: "malformed",
       declared_count: 5,
+      coverage: "partial",
+      next_row_offset: null,
       rows: [{ line_number: 1 }],
     },
     local_variable_table: { presence: "present", rows: [{ slot: 0 }] },
+  });
+});
+
+it("distinguishes a missing row count from a complete empty table", () => {
+  expect(inspect(jvmDebugClass({ lineCount: null })).methods[0]).toMatchObject({
+    line_number_table: {
+      presence: "malformed",
+      coverage: "partial",
+      next_row_offset: null,
+      rows: [],
+    },
+    local_variable_table: { presence: "present", coverage: "complete" },
   });
 });
 

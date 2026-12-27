@@ -143,6 +143,7 @@ const readTable = <Row>(
 ): DebugTable<Row> => {
   let found = false;
   let malformed = false;
+  let countsReadable = true;
   let declared = 0;
   let available = 0;
   let pageFull = false;
@@ -154,6 +155,7 @@ const readTable = <Row>(
     const reader = new BinaryReader(bufferView(attribute.info), false, name);
     if (attribute.info.length < 2) {
       malformed = true;
+      countsReadable = false;
       continue;
     }
     const count = reader.u16(0);
@@ -189,7 +191,10 @@ const readTable = <Row>(
       rows.length > 0 && coveredThrough < available ? coveredThrough : null,
     report_budget_exhausted: reportBudgetExhausted,
     coverage: knownCoverage(
-      code.complete && options.rowOffset === 0 && rows.length === available,
+      code.complete &&
+        countsReadable &&
+        options.rowOffset === 0 &&
+        rows.length === declared,
     ),
     rows,
   };
