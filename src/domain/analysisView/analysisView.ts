@@ -73,7 +73,10 @@ import {
 } from "./bamlDocumentView.js";
 import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
 import { projectProtobufDescriptorsView } from "./protobufDescriptorsView.js";
-import { projectManagedFeatureInventoryView } from "./managedFeatureInventoryView.js";
+import {
+  projectManagedFeatureInventoryView,
+  projectManagedFeatureInventoryViewSteps,
+} from "./managedFeatureInventoryView.js";
 import {
   projectOciImageLayoutView,
   projectOciImageLayoutViewSteps,
@@ -283,6 +286,13 @@ export function* prepareReportArrayProjector(
     (view.kind === "summary" && parent.operation === "inspect_il2cpp_metadata")
   )
     return yield* prepareIl2cppMetadataProjector(parent, view);
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inventory_managed_features"
+  ) {
+    const result = yield* projectManagedFeatureInventoryViewSteps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_baml") {
     const result = yield* projectBamlDocumentViewSteps(parent, view);
     return () => result;
