@@ -1280,7 +1280,8 @@ shape; a final variadic argument continues to accept multiple values.
 backing up client settings or starting registration. Its `--agent` and
 `--command`/`-c` options accept spaced and equals forms. Values must be nonempty.
 If another flag follows a spaced option, registration stops and reports the
-missing value.
+missing value. Keep each option next to its value, even when using global
+flags. For example, use `rea mcp add --agent amp --no-timings --json`.
 
 For the registration schema, run `rea mcp add --schema --format json`.
 Registration reports and schemas are complete documents. Use `--format json`,
