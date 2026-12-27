@@ -58,15 +58,31 @@ async function fixture(eol = "\n") {
       join(catalog, "recordedCatalogDigests.js"),
       `export const RECORDED_DEFAULT_CATALOG_IDENTITY = ${JSON.stringify({ counts: { mcp_tools: count }, digests: { combined_sha256: digest } })};\n`,
     );
+  const liveCount = (count: number) =>
+    writeFile(
+      join(catalog, "../toolContracts.js"),
+      `export const TOOL_CONTRACTS = Array(${count});\n`,
+    );
   await identity(139, "a".repeat(64));
+  await liveCount(139);
   const generate = (...args: string[]) =>
     exec(
       process.execPath,
       [join(root, "scripts/generate-skill-metadata.mjs"), ...args],
       { cwd: root },
     );
-  return { sourceRoot, outputRoot, catalog, identity, generate };
+  return { sourceRoot, outputRoot, catalog, identity, liveCount, generate };
 }
+
+it("rejects a matching skill and recording when the live tool count differs", async () => {
+  const f = await fixture();
+  await rm(join(f.catalog, "../toolContracts.js"));
+  await f.generate();
+  await f.liveCount(140);
+  await expect(f.generate("--check")).rejects.toMatchObject({
+    stderr: expect.stringContaining("recorded and live tool counts differ"),
+  });
+});
 
 it("uses the live tool count when no default identity was recorded", async () => {
   const f = await fixture();
@@ -102,6 +118,7 @@ it.each(["\n", "\r\n"])(
     await f.generate();
     expect(await readFile(join(f.outputRoot, "SKILL.md"), "utf8")).toBe(first);
     await f.identity(140, "b".repeat(64));
+    await f.liveCount(140);
     await expect(f.generate("--check")).rejects.toMatchObject({
       stderr: expect.stringContaining("missing or stale"),
     });

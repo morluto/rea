@@ -8,7 +8,10 @@ import {
   readNormalizedText,
   regularFilePaths,
 } from "./lib/generated-file.mjs";
-import { pinPackagedSkill } from "./lib/packaged-skill.mjs";
+import {
+  pinPackagedSkill,
+  verifySkillToolCount,
+} from "./lib/packaged-skill.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 const { addSkillManifestToolCount } = await importVerifierSource(
@@ -31,10 +34,8 @@ const { PRODUCT_IDENTITY } = await import(
 );
 const latestSpecifier = PRODUCT_IDENTITY.packageSpecifier;
 const pinnedSpecifier = PRODUCT_IDENTITY.registrationPackageSpecifier;
-const generated = addSkillManifestToolCount(
-  current,
-  (await loadDefaultCatalogIdentity()).counts.mcp_tools,
-);
+const toolCount = (await loadDefaultCatalogIdentity()).counts.mcp_tools;
+const generated = addSkillManifestToolCount(current, toolCount);
 if (!generated.ok) throw generated.error;
 const source = pinPackagedSkill(
   generated.value,
@@ -66,3 +67,4 @@ if (
   throw new Error(
     "Generated skill file inventory drifted; run npm run docs:generate",
   );
+if (check) await verifySkillToolCount(toolCount);
