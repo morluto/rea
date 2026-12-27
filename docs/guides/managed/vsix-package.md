@@ -223,6 +223,11 @@ directory entry point over budget leaves the inventory available with a
 limitation. REA preserves untranslated titles and leaves a directory entry
 point unresolved without guessing an index file.
 
+When the same key appears twice in one JSON object, REA uses its last
+value. For each inspected `package.json`, `limitations` identifies the
+first repeated key by the zero-based UTF-16 offset of its opening quote in
+the decoded text. This includes nested objects and directory entry points.
+
 Missing, malformed, path-traversal, or duplicate-name members succeed with
 the ZIP inventory and explicit limitations. A vsixmanifest DOCTYPE is
 unsupported. This workflow does not install extensions, verify signatures, or
