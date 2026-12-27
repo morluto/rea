@@ -1654,6 +1654,11 @@ and creates no backup. A change to an existing file preserves its original
 bytes, including any BOM, in `rea.json.rea.backup` and writes UTF-8 JSON
 without a BOM.
 
+You can repeat `--set` to save several settings in one command. If two
+assignments give the same setting different values, REA rejects the entire
+edit and leaves the file and its backup untouched. Keep one value per
+setting and retry. Repeating an identical assignment is allowed.
+
 If a manual merge leaves two declarations of the same setting, reads still
 use the last value. A `--set` or `--unset` that would rewrite the file stops
 before changing the file or its backup. Keep one declaration for each
