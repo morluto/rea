@@ -68,6 +68,9 @@ import { GoBinaryProvider } from "../../../src/go/GoBinaryProvider.js";
 import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.js";
 import { createGoBinaryFixture } from "../../fixtures/go/image.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
+import { WabtArtifactProvider } from "../../../src/wasm/WabtArtifactProvider.js";
+import { representativeComponent } from "../../../src/wasm/WasmComponentBinary.fixture.js";
+import { WasmComponentProvider } from "../../../src/wasm/WasmComponentProvider.js";
 
 const bindInspection = <Input, Report>(
   provider: {
@@ -121,9 +124,43 @@ it.each([
         inspectPythonPycInputSchema.parse({ path }),
       ),
   },
+  {
+    name: "Wasm component",
+    filename: "component.wasm",
+    bytes: representativeComponent,
+    create: (path: string) =>
+      bindInspection(new WasmComponentProvider(), { path }),
+  },
+  {
+    name: "WABT component routing",
+    filename: "component.wasm",
+    bytes: representativeComponent,
+    create: (path: string) =>
+      bindInspection(new WabtArtifactProvider({}), {
+        path,
+        candidate_paths: [],
+        glue_paths: [],
+      }),
+    cancellationDetails: { execution_failure: "cancelled" },
+    retryExpectation: {
+      ok: false,
+      error: {
+        failure: { kind: "unsupported" },
+        related: { operations: ["inspect_wasm_component"] },
+      },
+    },
+  },
 ])(
   "$name provider honors cancellation while retrying a retained descriptor close",
-  async ({ filename, bytes, create }) => {
+  async ({
+    filename,
+    bytes,
+    create,
+    cancellationDetails = {
+      diagnostics: { primary_error: { code: "cancelled" } },
+    },
+    retryExpectation = { ok: true },
+  }) => {
     const root = await createTestTempDirectory("rea-read-cleanup-");
     const path = join(root, filename);
     await writeFile(path, bytes());
@@ -141,14 +178,9 @@ it.each([
       if (first.ok) throw new Error("Injected close failure was not returned");
       expect(projectAnalysisError(first.error)).toMatchObject({
         code: "cleanup_incomplete",
-        details: { diagnostics: { primary_error: { code: "cancelled" } } },
+        details: cancellationDetails,
       });
-      expect(first.error.cause).toBeInstanceOf(AggregateError);
-      if (!(first.error.cause instanceof AggregateError))
-        throw first.error.cause;
-      expect(first.error.cause.errors[1]).toMatchObject({
-        cleanupResources: [path],
-      });
+      expect(first.error.cleanupResources).toEqual([path]);
       expect(cleanupState.firstHandleCloseAttempts).toBe(1);
       const retainedHandle = openedFirstHandle();
       expect(retainedHandle.fd).toBeGreaterThanOrEqual(0);
@@ -178,7 +210,7 @@ it.each([
       }
 
       const retry = await provider.inspect();
-      expect(retry.ok).toBe(true);
+      expect(retry).toMatchObject(retryExpectation);
       expect(cleanupState.openAttempts).toBe(2);
       expect(cleanupState.firstHandleCloseAttempts).toBe(2);
       expect(retainedHandle.fd).toBe(-1);

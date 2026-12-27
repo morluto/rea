@@ -1031,6 +1031,9 @@
 - Report bytes that a PyInstaller PYZ table of contents does not account for as unknown inventory coverage, because an unlisted module may be stored there. [#24019](https://github.com/morluto/rea/pull/24019). Thanks @Plastic-time.
 
 - Suggest static WebAssembly inspection for regular `.wasm` files in a directory. [#22056](https://github.com/morluto/rea/issues/22056).
+- Inspect WebAssembly components offline with `inspect_wasm_component` or `rea inspect-wasm-component`. See typed imports, exports, and canonical lift/lower relationships, with large reports available through retained Evidence. Cancel automatic or retained summaries during validation. Oversized inputs report the measured file size. [#2350](https://github.com/morluto/rea/issues/2350). Thanks @all-black-493.
+
+- Stop cancelled WebAssembly inspections from waiting for an earlier descriptor cleanup. The provider retains the descriptor until it closes. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Report the measured size of oversized WebAssembly inputs and omit parameter retries when the file exceeds the runtime maximum. [#25544](https://github.com/morluto/rea/pull/25544). Thanks @2SinceJuly.
 

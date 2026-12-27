@@ -304,6 +304,8 @@ const BINARY_TARGET_CLASSIFICATIONS = {
     "invalid_input",
     "change_first",
   ),
+  wasm_component_requires_static_inspection:
+    unavailableBinaryTarget("unsupported_target"),
   bundle_type_unsupported: unavailableBinaryTarget("unsupported_target"),
   bundle_info_plist_decode_budget_exceeded:
     unavailableBinaryTarget("unavailable"),

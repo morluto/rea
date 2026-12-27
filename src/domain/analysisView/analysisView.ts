@@ -70,6 +70,7 @@ import {
   projectVsixPackageView,
   projectVsixPackageViewSteps,
 } from "./vsixPackageView.js";
+import { projectWasmComponentView } from "./wasmComponentView.js";
 import {
   projectBamlDocumentView,
   projectBamlDocumentViewSteps,
@@ -264,6 +265,13 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_wasm_component"
+  ) {
+    const result = yield* projectWasmComponentView.steps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_pe_imports") {
     const result = yield* projectPeImportsViewSteps(parent, view);
     return () => result;
@@ -497,6 +505,7 @@ const retainedViewProjectors: {
   ...eachOf(NATIVE_INVENTORY_OPERATIONS, projectNativeInventoryView),
   inspect_desktop_application: projectDesktopApplicationView,
   inspect_wasm_artifact: projectWasmArtifactView,
+  inspect_wasm_component: projectWasmComponentView,
   inspect_macho: projectMachoView,
   decode_interface_builder: projectInterfaceBuilderView,
   inspect_evm_interface: projectEvmInterfaceView,

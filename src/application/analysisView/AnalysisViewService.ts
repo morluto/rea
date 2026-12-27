@@ -429,6 +429,7 @@ const projectInterruptibleResolvedView = async (
       parent.operation === "inspect_evtx_archive" ||
       parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "inspect_python_wheel" ||
+      parent.operation === "inspect_wasm_component" ||
       parent.operation === "inspect_nettrace" ||
       parent.operation === "compare_source_to_bundle" ||
       parent.operation === "inventory_managed_features" ||

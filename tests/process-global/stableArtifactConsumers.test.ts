@@ -133,6 +133,7 @@ import { VsixPackageService } from "../../src/application/vsix/VsixPackageServic
 import { vsixPackageFixture } from "../../src/vsix/VsixPackage.fixture.js";
 import { inspectVsixPackageInputSchema } from "../../src/domain/vsix/vsixPackage.js";
 import { PeResourcesProvider } from "../../src/native/pe/PeResourcesProvider.js";
+import { WasmComponentProvider } from "../../src/wasm/WasmComponentProvider.js";
 import { Il2cppMetadataProvider } from "../../src/il2cpp/Il2cppMetadataProvider.js";
 import { ElfNotesProvider } from "../../src/native/elf/ElfNotesProvider.js";
 import { DwarfUnitsProvider } from "../../src/native/dwarf/DwarfUnitsProvider.js";
@@ -247,6 +248,7 @@ const staticProviders = [
   ["Go", () => new GoBinaryProvider()],
   ["PE", () => new PeResourcesProvider()],
   ["IL2CPP metadata", () => new Il2cppMetadataProvider()],
+  ["WASM component", () => new WasmComponentProvider()],
 ] as const;
 
 it("preserves opaque VS Code vsix decoder failures and the completed file identity", async () => {
