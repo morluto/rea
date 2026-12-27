@@ -44,20 +44,22 @@ export const generatedValue = (
   view: JsonValue,
   format: string | null,
 ) => {
-  const containsGenerated = (value: JsonValue): boolean =>
-    Array.isArray(value)
-      ? value.some((item) =>
-          typeof item === "string"
-            ? generated.values.has(item)
-            : containsGenerated(item),
-        )
-      : isRecord(value) &&
-        (generated.fields.has(value) ||
-          Object.values(value).some(containsGenerated));
+  const generatedIn = (value: JsonValue): "reference" | "id" | undefined => {
+    if (value === null || typeof value !== "object") return undefined;
+    const list = Array.isArray(value);
+    let hasId = generated.fields.has(value);
+    for (const item of list ? value : Object.values(value)) {
+      if (list && typeof item === "string" && generated.values.has(item))
+        return "reference";
+      const nested = generatedIn(item);
+      if (nested === "reference") return nested;
+      if (nested === "id") hasId = true;
+    }
+    return hasId ? "id" : undefined;
+  };
   return (pointer: string, value: JsonValue | undefined) => {
     if (value === undefined || generated.values.size === 0) return undefined;
-    if (typeof value !== "string")
-      return containsGenerated(value) ? "container" : undefined;
+    if (typeof value !== "string") return generatedIn(value);
     if (!generated.values.has(value)) return undefined;
     const at = pointer.lastIndexOf("/");
     const owner = resolveView(view, pointer.slice(0, at), format);

@@ -591,7 +591,7 @@ const namedDraftWithin = (
     values,
     valuesCut: cut,
     guards,
-    notes: generatedReferenceNotes(file, generatedReferences),
+    notes: generatedReferenceNotes(file, innermost(generatedReferences)),
     facts: factsOf(checks, texts, {
       listed,
       noise,

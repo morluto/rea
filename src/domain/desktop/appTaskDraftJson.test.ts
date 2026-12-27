@@ -422,16 +422,29 @@ it.each(["json", "zip"] as const)(
     const file = format === "zip" ? "Documents/state.zip" : FILE;
     const wrap = (view: JsonValue) =>
       format === "zip" ? jsonStateArchive(view) : view;
-    const seed = wrap({ nodes: null, links: null, group: null, choices: null });
+    const seed = wrap({
+      nodes: null,
+      links: null,
+      group: null,
+      parents: null,
+      choices: null,
+    });
+    const metadata = Object.fromEntries(
+      Array.from({ length: 110 }, (_, index) => [
+        `meta${String(index)}`,
+        "2026-01-01T16:00",
+      ]),
+    );
     const state = (uid: string, selected: string) =>
       wrap({
-        metadata: Array.from({ length: 110 }, () => "2026-01-01T16:00"),
+        ...metadata,
         nodes: [{ name: "Note", uid }],
         links: [uid],
         group: { children: [uid] },
+        parents: [{ name: "Parent", uid: "ID_329023692", children: [uid] }],
         choices: [{ selected }],
       });
-    const { suggested } = draftFile(
+    const { suggested, notes } = draftFile(
       file,
       format,
       seed,
@@ -442,8 +455,50 @@ it.each(["json", "zip"] as const)(
     expect(accepts(state(SPQR[0], GUNS[0]))).toBe(true);
     expect(accepts(state(SPQR[0], SPQR[0]))).toBe(false);
     expect(accepts(seed)).toBe(false);
+    const root = format === "zip" ? "/entries/[name=state.json]/view" : "";
+    expect(notes).toContainEqual(
+      expect.objectContaining({
+        code: "generated_reference",
+        pointers: [`${root}/links`, `${root}/group`, `${root}/parents`],
+      }),
+    );
   },
 );
+
+it("warns when the added reference list itself is the last listed JSON addition", () => {
+  const { notes } = drafted(
+    { nodes: [] },
+    {
+      metadata: Array.from({ length: 98 }, () => "2026-01-01T16:00"),
+      links: [GUNS[0]],
+      nodes: [{ name: "Note", uid: GUNS[0] }],
+    },
+  );
+  expect(notes).toContainEqual(
+    expect.objectContaining({
+      code: "generated_reference",
+      pointers: ["/links"],
+    }),
+  );
+});
+
+it("lists the visible archive reference once without also listing its changed container", () => {
+  const { notes } = draftFile(
+    "Documents/state.zip",
+    "zip",
+    jsonStateArchive({ nodes: null, links: null }),
+    jsonStateArchive({
+      nodes: [{ name: "Note", uid: GUNS[0] }],
+      links: [GUNS[0]],
+    }),
+  );
+  expect(notes).toContainEqual(
+    expect.objectContaining({
+      code: "generated_reference",
+      pointers: ["/entries/[name=state.json]/view/links/0"],
+    }),
+  );
+});
 
 describe("draftTaskFiles generated record ids in archives", () => {
   it("omits a generated record id in JSON inside an archive while keeping its account reference", () => {

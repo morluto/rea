@@ -294,9 +294,9 @@ const valueSuggestions = (
   for (const entry of leaves([...change.added, ...change.changed])) {
     const at = pointer(entry);
     const value = resolvePointer(final.view, at, format);
-    if (added.has(entry) && hasChildren(value)) continue;
     const identity = options.generated(at, value);
     if (identity === "reference") generatedReferences.push(at);
+    if (added.has(entry) && hasChildren(value)) continue;
     if (
       at !== "" &&
       value !== undefined &&
