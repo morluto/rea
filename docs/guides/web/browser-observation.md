@@ -341,7 +341,9 @@ also counts the combined inflate result while the chunks are still live,
 one possible extra chunk before zlib checks `maxOutputLength`, and any
 separate RGBA buffers.
 Grayscale, grayscale with alpha, RGB and indexed images expand into separate
-RGBA frames. Indexed scanlines stay packed until expansion.
+RGBA frames. Indexed scanlines stay packed until expansion. The decoder
+reserves four bytes per palette entry (at most 1,024 bytes) to look up
+each pixel's color and alpha together.
 The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.

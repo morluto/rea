@@ -422,9 +422,14 @@ const admitPngPair = (
         );
     const separateRgba =
       current.channels !== 4 || retained === undefined ? current.rgbaBytes : 0n;
+    const paletteBytes =
+      current.indexed === undefined
+        ? 0n
+        : BigInt(current.indexed.palette.length / 3) * 4n;
     return (
       inputBytes +
       (retained?.rgbaBytes ?? 0n) +
+      paletteBytes +
       compressedBytes +
       inflateBufferAllowance(current.expectedRawBytes) +
       separateRgba
@@ -651,24 +656,33 @@ const expandPalette = (
   { field, width, rowBytes, rgbaBytes }: ParsedPng,
   { bitDepth, palette, alpha }: IndexedPng,
 ): Buffer => {
-  const rgba = Buffer.alloc(Number(rgbaBytes));
+  const colors = new Uint32Array(palette.length / 3);
+  const channels = new Uint8Array(colors.buffer);
+  for (let index = 0; index < colors.length; index += 1) {
+    channels[index * 4] = palette[index * 3]!;
+    channels[index * 4 + 1] = palette[index * 3 + 1]!;
+    channels[index * 4 + 2] = palette[index * 3 + 2]!;
+    channels[index * 4 + 3] = alpha?.[index] ?? 255;
+  }
+  const pixels = new Uint32Array(Number(rgbaBytes) / 4);
   const mask = (1 << bitDepth) - 1;
   let target = 0;
   for (let row = 0; row < samples.length; row += rowBytes) {
     for (let x = 0; x < width; x += 1) {
       const bit = x * bitDepth;
-      const packed = samples[row + Math.floor(bit / 8)]!;
-      const index = (packed >> (8 - bitDepth - (bit % 8))) & mask;
-      const offset = index * 3;
-      if (offset >= palette.length)
+      const index =
+        bitDepth === 8
+          ? samples[row + x]!
+          : (samples[row + Math.floor(bit / 8)]! >>
+              (8 - bitDepth - (bit % 8))) &
+            mask;
+      const color = colors[index];
+      if (color === undefined)
         throw new InvalidPngError(field, "Invalid PNG palette index");
-      rgba[target++] = palette[offset]!;
-      rgba[target++] = palette[offset + 1]!;
-      rgba[target++] = palette[offset + 2]!;
-      rgba[target++] = alpha?.[index] ?? 255;
+      pixels[target++] = color;
     }
   }
-  return rgba;
+  return Buffer.from(pixels.buffer);
 };
 
 const expandRgba = (

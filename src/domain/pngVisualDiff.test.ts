@@ -140,6 +140,35 @@ describe("PNG visual diff", () => {
     },
   );
 
+  it("preserves zero and full RGBA words at both ends of an 8-bit palette", () => {
+    const palette = Buffer.alloc(256 * 3);
+    palette.set([255, 255, 255], 0);
+    palette.set([21, 130, 249], 254 * 3);
+    const alpha = Buffer.alloc(256, 255);
+    alpha[254] = 171;
+    alpha[255] = 0;
+    const before = createWebScreenshotArtifact(
+      pngFromIdat(
+        3,
+        1,
+        3,
+        deflateSync(Buffer.of(0, 255, 254, 0)),
+        alpha,
+        8,
+        palette,
+      ),
+    );
+    const after = artifact(
+      3,
+      1,
+      [0, 0, 0, 0, 21, 130, 249, 171, 255, 255, 255, 255],
+    );
+    expect(compareFixture({ before, after })).toMatchObject({
+      status: "identical",
+      maximum_channel_delta: 0,
+    });
+  });
+
   it("rejects palette indexes outside the supplied entries", () => {
     const image = createWebScreenshotArtifact(
       pngFromIdat(
@@ -362,6 +391,33 @@ describe("isOneColourPng", () => {
 });
 
 describe("PNG comparison memory budget", () => {
+  it("charges one RGBA lookup table in the peak indexed decode", () => {
+    const data = deflateSync(Buffer.alloc(512 * 513));
+    const estimate = (palette?: Buffer) => {
+      const type = palette === undefined ? 0 : 3;
+      const image = createWebScreenshotArtifact(
+        pngFromIdat(512, 512, type, data, undefined, 8, palette),
+      );
+      try {
+        compareFixture({
+          before: image,
+          after: image,
+          max_working_memory_bytes: 1024 * 1024,
+        });
+      } catch (cause: unknown) {
+        if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
+        return (
+          Number(cause.reportedLimits?.estimated_working_memory_bytes) -
+          2 * image.bytes
+        );
+      }
+      throw new Error("expected PNG working-memory rejection");
+    };
+    const grayscale = estimate();
+    expect(estimate(Buffer.alloc(6))).toBe(grayscale + 8);
+    expect(estimate(Buffer.alloc(768))).toBe(grayscale + 1024);
+  });
+
   it("reserves the expanded palette frames before inflating packed scanlines", () => {
     const image = createWebScreenshotArtifact(
       pngFromIdat(6000, 5500, 3, Buffer.of(0), undefined, 1, Buffer.alloc(3)),
