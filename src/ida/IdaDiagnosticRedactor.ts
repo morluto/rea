@@ -7,46 +7,26 @@ import {
   IDA_REDACTION_MARKER,
   joinIdaDiagnosticParts,
   writeIdaDiagnostic,
-  type IdaDiagnosticMatch,
 } from "./IdaDiagnosticWriter.js";
 import { idaExplicitSensitiveValues } from "./IdaRegistrationIdentity.js";
-import { explicitValueSpans } from "../domain/explicitSensitiveValues.js";
+import {
+  explicitValueSpans,
+  type ExplicitValueSpan,
+} from "../domain/explicitSensitiveValues.js";
 import type { IdaConfiguration } from "./IdaConfiguration.js";
-import { AnalysisProtocolError } from "../domain/analysisErrorCore.js";
+import {
+  diagnosticMarker,
+  DIAGNOSTIC_SOURCE_BYTES,
+} from "../providers/TransportDiagnostic.js";
 
-export const IDA_DIAGNOSTIC_SOURCE_BYTES = 64 * 1024;
-const omittedDiagnostic = "[IDA diagnostic omitted: exceeds 65536 UTF-8 bytes]";
+const omittedDiagnostic = `[IDA diagnostic omitted: exceeds ${DIAGNOSTIC_SOURCE_BYTES} UTF-8 bytes]`;
 
 const boundedDiagnostic =
   (redact: (message: string) => string) =>
   (message: string): string =>
-    Buffer.byteLength(message, "utf8") > IDA_DIAGNOSTIC_SOURCE_BYTES
+    Buffer.byteLength(message, "utf8") > DIAGNOSTIC_SOURCE_BYTES
       ? redact(omittedDiagnostic)
       : redact(message);
-
-const redactionMarker = (secrets: readonly string[]): string => {
-  if (
-    secrets.every(
-      (secret) =>
-        !secret.includes("[") &&
-        !secret.includes("]") &&
-        !IDA_REDACTION_MARKER.includes(secret),
-    )
-  )
-    return IDA_REDACTION_MARKER;
-  const characters = new Set<string>();
-  for (const secret of secrets)
-    for (const character of secret) characters.add(character);
-  const graphic = /[\p{L}\p{N}\p{P}\p{S}]/u;
-  for (let point = 0x241f; point <= 0x10ffff; point++) {
-    if (point >= 0xd800 && point <= 0xdfff) continue;
-    const character = String.fromCodePoint(point);
-    if (graphic.test(character) && !characters.has(character)) return character;
-  }
-  throw new AnalysisProtocolError(
-    "Configured IDA credentials leave no available diagnostic redaction character.",
-  );
-};
 
 export const createIdaDiagnosticRedactor = (
   config?: IdaConfiguration,
@@ -65,9 +45,8 @@ export const createIdaDiagnosticRedactor = (
   const secrets = [...values, ...idaExplicitSensitiveValues(config)].filter(
     (value) => value.length > 0,
   );
-  const replacement =
-    secrets.length === 0 ? IDA_REDACTION_MARKER : redactionMarker(secrets);
-  const matches = (value: string): Iterable<IdaDiagnosticMatch> =>
+  const replacement = diagnosticMarker(secrets, IDA_REDACTION_MARKER);
+  const matches = (value: string): Iterable<ExplicitValueSpan> =>
     explicitValueSpans(value, secrets);
   const text = boundedDiagnostic((message) =>
     writeIdaDiagnostic(message, matches(message), replacement),
@@ -79,7 +58,7 @@ export const createIdaDiagnosticRedactor = (
   );
   const url = boundedDiagnostic((message) => {
     let decoded = "";
-    const spans: IdaDiagnosticMatch[] = [];
+    const spans: ExplicitValueSpan[] = [];
     const query = message.indexOf("?");
     const fragment = message.indexOf("#", query + 1);
     for (let index = 0; index < message.length;) {
@@ -151,7 +130,7 @@ export const createIdaDiagnosticRedactor = (
         const value = messages[index]!;
         bytes += Buffer.byteLength(value, "utf8") + (index === 0 ? 0 : 1);
         sourceUnits += value.length + (index === 0 ? 0 : 1);
-        if (bytes > IDA_DIAGNOSTIC_SOURCE_BYTES) return text(omittedDiagnostic);
+        if (bytes > DIAGNOSTIC_SOURCE_BYTES) return text(omittedDiagnostic);
       }
       function* parts(): Generator<string> {
         for (let index = 0; index < messages.length; index++) {

@@ -13,10 +13,8 @@ import {
 } from "../providers/McpToolResult.js";
 import { StructuredContentMcpClient } from "../providers/StructuredContentMcpClient.js";
 import { mcpRequestHeaderEntries } from "../providers/McpRequestHeaders.js";
-import {
-  createIdaDiagnosticRedactor,
-  IDA_DIAGNOSTIC_SOURCE_BYTES,
-} from "./IdaDiagnosticRedactor.js";
+import { DIAGNOSTIC_SOURCE_BYTES } from "../providers/TransportDiagnostic.js";
+import { createIdaDiagnosticRedactor } from "./IdaDiagnosticRedactor.js";
 import { IdaDiagnosticResourceError } from "./IdaDiagnosticWriter.js";
 import { MIMEType } from "node:util";
 import {
@@ -377,7 +375,7 @@ const readBoundedResponseText = async (
       if (signal != null && isAborted(signal)) throw signal.reason;
       if (done) return Buffer.concat(chunks, total).toString("utf8");
       total += value.byteLength;
-      if (total > IDA_DIAGNOSTIC_SOURCE_BYTES) {
+      if (total > DIAGNOSTIC_SOURCE_BYTES) {
         cancel();
         return undefined;
       }
@@ -442,7 +440,7 @@ const diagnosticFetch =
         safeBody =
           sourceBody === undefined
             ? redactor.text(
-                `IDA MCP response body omitted: exceeds ${IDA_DIAGNOSTIC_SOURCE_BYTES} UTF-8 bytes.`,
+                `IDA MCP response body omitted: exceeds ${DIAGNOSTIC_SOURCE_BYTES} UTF-8 bytes.`,
               )
             : httpErrorBody(response, sourceBody, redactor);
         const body = safeBody;

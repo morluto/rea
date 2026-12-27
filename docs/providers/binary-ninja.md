@@ -44,6 +44,8 @@ Select the provider once through `REA_ANALYSIS_PROVIDER`, the CLI's `--provider 
 
 Use a regular UTF-8 JSON file no larger than 64 KiB. One optional byte order mark at the start counts toward this limit. Registration reads follow REA's provider inspection cancellation and retained-resource contracts. One inspection shares its registration with profile resolution; the resulting client factory binds those settings to that exact target and profile. A later inspection rereads the file, so repairing a registration or rotating its credentials does not require restarting REA. Header values stay outside the serialized profile commitment.
 
+When a server echoes a configured transport credential in an error, REA masks both plain text and JSON-escaped values. With credentials configured, REA omits diagnostic text larger than 64 KiB before displaying an excerpt. Successful analysis results keep their original content.
+
 To use it from an agent, add the registration path to REA's own MCP entry, keeping the token in the separate file:
 
 ```json

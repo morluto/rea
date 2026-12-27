@@ -1,4 +1,10 @@
-import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
+import { explicitValueSpans } from "../domain/explicitSensitiveValues.js";
+import {
+  DIAGNOSTIC_SOURCE_BYTES,
+  diagnosticMarker,
+  jsonDiagnosticSpans,
+  redactedDiagnosticParts,
+} from "../providers/TransportDiagnostic.js";
 import { transportCredentialValues } from "../providers/TransportCredentialValues.js";
 import { ellipsisExcerpt } from "../domain/excerpt.js";
 import {
@@ -74,11 +80,29 @@ export const createBinaryNinjaRedactor = (
   headers: Headers,
 ): ((text: string) => string) => {
   const values = transportCredentialValues(headers.entries());
-  return (text) =>
-    ellipsisExcerpt(
-      redactExplicitText(text, values, { replacement: "[redacted]" }),
+  const replacement = diagnosticMarker(values, "[redacted]");
+  const matches = (value: string) => explicitValueSpans(value, values);
+  return (text) => {
+    if (values.length === 0)
+      return ellipsisExcerpt(text, MAX_DIAGNOSTIC_CHARACTERS);
+    const source =
+      Buffer.byteLength(text, "utf8") > DIAGNOSTIC_SOURCE_BYTES
+        ? `[Binary Ninja diagnostic omitted: exceeds ${DIAGNOSTIC_SOURCE_BYTES} UTF-8 bytes]`
+        : text;
+    const spans = jsonDiagnosticSpans(
+      source,
+      matches,
+      "unclassified",
+      () =>
+        new AnalysisProtocolError(
+          "Binary Ninja diagnostic is too large to decode.",
+        ),
+    );
+    return ellipsisExcerpt(
+      [...redactedDiagnosticParts(source, spans, replacement)].join(""),
       MAX_DIAGNOSTIC_CHARACTERS,
     );
+  };
 };
 
 export const decodeBinaryNinjaToolResult = (

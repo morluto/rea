@@ -18,7 +18,10 @@ afterEach(async () => {
 
 const startServer = async (
   onRequest?: (method: string) => void | Promise<void>,
-  toolError = "No matching function was found",
+  {
+    toolError = "No matching function was found",
+    rejectedJson,
+  }: { toolError?: string; rejectedJson?: string } = {},
 ) => {
   const seen: {
     authorization: string | undefined;
@@ -38,6 +41,11 @@ const startServer = async (
       return;
     }
     if (authorization !== `Bearer ${TOKEN}`) {
+      if (rejectedJson !== undefined) {
+        response.writeHead(403, { "Content-Type": "application/json" });
+        response.end(rejectedJson);
+        return;
+      }
       response.writeHead(401, { "Content-Type": "text/plain" });
       response.end(`rejected authorization ${String(authorization)}`);
       return;
@@ -188,23 +196,54 @@ describe("Binary Ninja MCP connection", () => {
     const connection = createBinaryNinjaMcpConnection(
       config(url, "wrong-secret-456 "),
     );
-    const failure = await connection.connect().catch((cause: unknown) => cause);
-    expect(failure).toBeInstanceOf(Error);
-    const serialized = JSON.stringify({
-      message: (failure as Error).message,
-      diagnostics: (failure as { diagnostics?: unknown }).diagnostics,
-      cause: ((failure as Error).cause as Error | undefined)?.message,
+    try {
+      const failure = await connection
+        .connect()
+        .catch((cause: unknown) => cause);
+      expect(failure).toBeInstanceOf(Error);
+      const serialized = JSON.stringify({
+        message: (failure as Error).message,
+        diagnostics: (failure as { diagnostics?: unknown }).diagnostics,
+        cause: ((failure as Error).cause as Error | undefined)?.message,
+      });
+      expect(serialized).not.toContain("wrong-secret-456");
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("redacts escaped Basic credentials in HTTP errors without removing the reason", async () => {
+    const password = 'fixture"part';
+    const payload = Buffer.from(`reader:${password}`).toString("base64");
+    const { url } = await startServer(undefined, {
+      rejectedJson: String.raw`{"reason":"denied fixture\"part","detail":"\u0066ixture\"part"}`,
     });
-    expect(serialized).not.toContain("wrong-secret-456");
+    const connection = createBinaryNinjaMcpConnection({
+      ...config(url),
+      headers: { Authorization: `Basic ${payload}` },
+    });
+    try {
+      const failure = await connection
+        .connect()
+        .catch((cause: unknown) => cause);
+      const safe = expect.stringContaining(
+        '{"reason":"denied [redacted]","detail":"[redacted]"}',
+      );
+      expect(failure).toMatchObject({
+        diagnostics: { reason: safe },
+        cause: { message: safe },
+      });
+    } finally {
+      await connection.close();
+    }
   });
 });
 
 describe("Binary Ninja tool results", () => {
   it("redacts normalized credentials in decoded errors and preserves ordinary text", async () => {
-    const { url } = await startServer(
-      undefined,
-      `rejected Bearer ${TOKEN}; application/json`,
-    );
+    const { url } = await startServer(undefined, {
+      toolError: `rejected Bearer ${TOKEN}; application/json`,
+    });
     const registration = config(url, TOKEN + " ");
     const connection = createBinaryNinjaMcpConnection({
       ...registration,
@@ -260,6 +299,17 @@ describe("Binary Ninja tool results", () => {
       "Binary Ninja bn_function_info failed with [redacted]: [redacted] and [redacted] and [redacted] / application/json",
     );
     expect(JSON.stringify(failure)).not.toContain("fixture-");
+  });
+
+  it("limits diagnostic input in UTF-8 bytes and redacts the omission marker", () => {
+    const redact = createBinaryNinjaRedactor(
+      new Headers({ Authorization: "Bearer omitted" }),
+    );
+    const atLimit = "£".repeat(32 * 1024);
+    expect(redact(atLimit)).toContain("£");
+    expect(redact(atLimit + "x")).toBe(
+      "[Binary Ninja diagnostic [redacted]: exceeds 65536 UTF-8 bytes]",
+    );
   });
 
   it("redacts both a header value and a bare bearer token", () => {
