@@ -97,6 +97,7 @@ const BROWSER_OBSERVATION_INPUTS = [
   "src/cli/browserCommands.ts",
   "src/cli/browserContractCommands.ts",
   "src/composition/browserObservation.ts",
+  "src/contracts/browserToolContracts.ts",
 ];
 
 const HAR_PROJECTION_INPUTS =
@@ -748,7 +749,6 @@ const PATH_SCOPES = {
     "src/server/createServer.ts",
     "src/cli/webModuleCommands.ts",
     "src/application/BrowserEvidence.ts",
-    "src/contracts/browserToolContracts.ts",
     "src/cli/browserAdvancedCommands.ts",
     "src/cli/environmentCommands.ts",
     "src/cli.ts",
