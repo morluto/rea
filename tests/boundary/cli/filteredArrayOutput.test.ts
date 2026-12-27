@@ -88,8 +88,14 @@ it.each([
     const result = { count };
     const complete = await runFilteredCli(result, "toon");
     const selected = await runFilteredCli(result, "toon", "count");
+    const repeated = await runFilteredCli(
+      result,
+      "toon",
+      "count, count,.count",
+    );
     expect(decodeToon(complete)).toEqual({ count: expected });
     expect(decodeToon(selected)).toBe(expected);
+    expect(repeated).toBe(selected);
   },
 );
 
