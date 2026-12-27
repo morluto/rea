@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Stop validating and counting the files in a retained desktop directory when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+- Read the ARM64 PE exception directory in `inspect_pe_unwind_ranges`, with the packed or `.xdata` unwind fields of each entry. Packed entries have no unwind record, so `unwind_rva` can now be `null`, as can `end_rva` when an entry cannot be decoded. [#25011](https://github.com/morluto/rea/issues/25011).
 
 - Report the saved snapshot path when a batch is cancelled after publication.
 

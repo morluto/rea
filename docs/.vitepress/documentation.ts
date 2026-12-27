@@ -162,7 +162,7 @@ export const documentationSections = [
         "/pe-load-config",
       ),
       guideAtRoute(
-        "PE x64 exception-directory function ranges",
+        "PE exception-directory function ranges",
         "/pe-unwind-ranges",
         "guides/native/",
       ),
