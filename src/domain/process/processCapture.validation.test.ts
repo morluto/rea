@@ -1232,6 +1232,14 @@ it("requires an explicit journal and validates complete journals", () => {
       ),
       "unique",
     ],
+    [
+      eventJournal.map((entry) =>
+        entry.collection === "lifecycle"
+          ? { ...entry, index: 1 - entry.index }
+          : entry,
+      ),
+      "follow collection order",
+    ],
     [eventJournal.slice(0, 3), "every captured observation"],
     [
       eventJournal.map((entry, index) =>
