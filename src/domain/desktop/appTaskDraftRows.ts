@@ -1,3 +1,4 @@
+import { canonicalJson } from "../comparisonSemantics.js";
 import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
@@ -6,6 +7,7 @@ import type { DesktopStatePath } from "./desktopState.js";
 import {
   sqliteColumnLayout,
   sqliteComparisonKey,
+  sqliteKeyIndexes,
   sqliteRowKey,
 } from "./stateChanges.js";
 import { isRecord } from "../../kernel/isRecord.js";
@@ -94,7 +96,10 @@ const indexRows = (
     string,
     { where: Record<string, JsonValue>; count: number }
   >();
-  let fullRows = comparisonKey.length === 0;
+  let uniform =
+    comparisonKey.length === 0 &&
+    new Set(table.columns).size === table.columns.length;
+  let countedColumns: readonly string[] | undefined;
   const keyOf = sqliteRowKey(table.columns, comparisonKey);
   for (const row of table.rows) {
     const key = keyOf(row);
@@ -103,24 +108,47 @@ const indexRows = (
       continue;
     }
     const where = rowWhere(table, row, () => true, order);
-    const width = Object.keys(where).length;
-    fullRows &&=
-      width === table.columns.length &&
-      row.length === width &&
-      row.every(
-        (value) =>
-          value === null ||
-          typeof value === "string" ||
-          typeof value === "boolean" ||
-          Number.isFinite(value),
-      );
-    if (width === 0) continue;
-    const id = JSON.stringify(where);
+    const columns = Object.keys(where);
+    uniform &&=
+      row.length === table.columns.length &&
+      table.columns.every((_, index) => Object.hasOwn(row, index)) &&
+      (countedColumns === undefined ||
+        (columns.length === countedColumns.length &&
+          countedColumns.every((column, index) => column === columns[index])));
+    countedColumns ??= columns;
+    if (columns.length === 0) continue;
+    const id = canonicalJson(where, "SQLite task row");
     conditions.set(id, { where, count: (conditions.get(id)?.count ?? 0) + 1 });
   }
-  const conditionColumns =
-    order?.map((index) => table.columns[index]!) ?? table.columns;
-  return { keyed, conditions, conditionColumns, fullRows, table };
+  return {
+    keyed,
+    conditions,
+    countedColumns: uniform ? (countedColumns ?? table.columns) : undefined,
+    table,
+  };
+};
+
+const projectedRowCounts = (
+  table: TableView,
+  columns: readonly string[],
+  countedColumns: readonly string[],
+) => {
+  if (
+    columns.length === 0 ||
+    sqliteColumnLayout(countedColumns, columns).compatible
+  )
+    return undefined;
+  const indexes = sqliteKeyIndexes(table.columns, columns);
+  if (indexes.includes(-1)) return undefined;
+  const counts = new Map<string, number>();
+  for (const row of table.rows) {
+    const where = Object.fromEntries(
+      columns.map((column, index) => [column, row[indexes[index]!]!]),
+    );
+    const id = canonicalJson(where, "SQLite task row");
+    counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  return counts;
 };
 
 const appendCountChange = (
@@ -148,20 +176,22 @@ const appendRowCounts = (
   newRows: ReturnType<typeof indexRows>,
 ) => {
   const conditions = new Map([...newRows.conditions, ...oldRows.conditions]);
-  const exact =
-    oldRows.fullRows &&
-    newRows.fullRows &&
-    oldRows.conditionColumns.length === newRows.conditionColumns.length &&
-    oldRows.conditionColumns.every(
-      (column, index) => column === newRows.conditionColumns[index],
-    );
+  const oldColumns = oldRows.countedColumns;
+  const newColumns = newRows.countedColumns;
+  const exact = oldColumns !== undefined && newColumns !== undefined;
+  const beforeProjection = exact
+    ? projectedRowCounts(oldRows.table, newColumns, oldColumns)
+    : undefined;
+  const afterProjection = exact
+    ? projectedRowCounts(newRows.table, oldColumns, newColumns)
+    : undefined;
   for (const [id, { where }] of conditions) {
     if (suggestions.length >= limit) return;
     const previous = exact
-      ? (oldRows.conditions.get(id)?.count ?? 0)
+      ? (oldRows.conditions.get(id)?.count ?? beforeProjection?.get(id) ?? 0)
       : countTaskRows(oldRows.table.columns, oldRows.table.rows, where);
     const count = exact
-      ? (newRows.conditions.get(id)?.count ?? 0)
+      ? (newRows.conditions.get(id)?.count ?? afterProjection?.get(id) ?? 0)
       : countTaskRows(newRows.table.columns, newRows.table.rows, where);
     appendCountChange(
       suggestions,
