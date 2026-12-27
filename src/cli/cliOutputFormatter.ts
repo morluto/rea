@@ -397,7 +397,7 @@ const markdownHeading = (path: readonly string[]): string =>
 
 const markdownEdgeWhitespace = /\s/u;
 
-const encodeMarkdownTableCell = (value: string): string =>
+export const encodeMarkdownTableCell = (value: string): string =>
   encodeMarkdownEdges(escapeTableCell(value));
 
 const MAX_TABLE_EXPANSION = 4;

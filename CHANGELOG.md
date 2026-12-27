@@ -75,6 +75,8 @@
 - Report a Windows event log without records as complete. REA called it `partial` because Windows writes `-1` as the record identifiers of an empty chunk. [#25283](https://github.com/morluto/rea/pull/25283). Thanks @Plastic-time.
 - Reject NRO segments that overlap only part of the header or claim it as data. Keep homebrew text that starts at offset zero and includes the complete header. Thanks @XiaoBinGan.
 
+- Keep angle brackets, backticks and other literal punctuation in the argument and option examples shown by rendered CLI Markdown manifests. [#25514](https://github.com/morluto/rea/pull/25514). Thanks @ShuaixinHuang.
+
 - Validate shared command examples only when requested and reuse the result for later tool listings. [#15080](https://github.com/morluto/rea/issues/15080).
 
 - Keep the regions of an Intel HEX or S-record image when other content follows its termination record. Coverage is `unknown` and a limitation names the first such line. Previously REA refused the file. [#25285](https://github.com/morluto/rea/pull/25285). Thanks @Plastic-time.
