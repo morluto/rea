@@ -10,6 +10,11 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { z } from "zod";
+import {
+  contributionSummary,
+  releaseInventorySchema,
+  verifyReleaseNotes,
+} from "../../../scripts/lib/release-notes.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createTestWorkspace,
@@ -43,6 +48,7 @@ interface ReleaseNotesSeed {
   readonly notes: string;
   readonly record: string;
   readonly bullet: string;
+  readonly verify: (notes: string, body?: string) => unknown;
 }
 
 let seed: ReleaseNotesSeed | undefined;
@@ -305,13 +311,22 @@ async function prepareReleaseNotes(
     "- Added the capability (#101; fixes #51, #52). Thanks @alice, @bob, @reporter, @second-reporter.";
   const notes = `## [6.4.0]\n\n### Highlights\n\n${bullet}\n\n### Changes\n\n### Fixes\n\n${record}`;
   await writeFile(join(directory, "CHANGELOG.md"), notes);
-  return { directory, base, target, notes, record, bullet };
+  const inventory = releaseInventorySchema.parse(
+    JSON.parse(await readFile(manifest, "utf8")),
+  );
+  const verify = (text: string, body?: string) =>
+    verifyReleaseNotes(inventory, text, body);
+  return { directory, base, target, notes, record, bullet, verify };
 }
 
-async function fixture() {
-  const initial = seed;
-  if (initial === undefined)
+const seededNotes = () => {
+  if (seed === undefined)
     throw new Error("Release notes seed was not initialized");
+  return seed;
+};
+
+async function fixture() {
+  const initial = seededNotes();
   const directory = await createTestTempDirectory("rea-release-notes-");
   await cp(initial.directory, directory, {
     recursive: true,
@@ -363,6 +378,18 @@ it("inventories side branches and paginated credits, then checks and renders syn
     unresolvedAuthors: [{ name: "Unknown", user: null }],
   });
   expect(JSON.parse(report.stdout)).not.toHaveProperty("notes");
+  await writeFile(
+    body,
+    releaseBody(f.notes.replace("Added the capability", "Stale capability")),
+  );
+  await expect(f.check("--pr-body", body)).rejects.toMatchObject({
+    stderr: expect.stringContaining("PR body differs"),
+  });
+  const otherNotes = join(f.directory, "other-notes.md");
+  await writeFile(otherNotes, f.notes.replace(", @bob", ""));
+  await expect(f.check("--notes", otherNotes)).rejects.toMatchObject({
+    stderr: expect.stringContaining("Missing Thanks @bob"),
+  });
   const output = join(f.directory, "rendered.md");
   await f.invoke(["render", "--manifest", f.manifest, "--output", output]);
   expect(await readFile(output, "utf8")).toBe(f.notes.trim() + "\n");
@@ -415,131 +442,94 @@ it("inventories side branches and paginated credits, then checks and renders syn
   ).rejects.toMatchObject({ stderr: expect.stringContaining("EEXIST") });
 });
 
-it("checks direct contributor credit for mixed-case commit references", async () => {
-  if (!seed) throw new Error("Release notes seed was not initialized");
-  const { directory, base } = seed;
-  const target = await git(directory, ["rev-parse", "HEAD^1"]);
-  const root = await createTestTempDirectory("rea-direct-credit-");
-  const manifest = join(root, "inventory.json");
-  const notes = join(root, "notes.md");
+it("checks direct contributor credit for mixed-case commit references", () => {
+  const target = "3f1c9a7e5b2d8046c1e7f3a9b5d204681ce7f3a9";
+  const base = "b1".repeat(20);
   const subject = "fix: direct improvement";
-  await writeFile(
-    manifest,
-    JSON.stringify({
-      schemaVersion: 1,
-      repository: "fixture/rea",
-      version: "6.4.0",
-      base,
-      target,
-      pullRequests: [],
-      commits: [
-        {
-          sha: target,
-          subject,
-          body: subject + "\n",
-          parents: [base],
-          authors: [author("dana")],
-          pullRequests: [],
-        },
-      ],
-    }),
-  );
-  const { stdout: record } = await exec(
-    process.execPath,
-    [cli, "record", "--manifest", manifest, "--summary"],
-    { cwd: directory },
-  );
-  const check = async (bullet: string) => {
-    await writeFile(
-      notes,
-      `## [6.4.0]\n\n### Highlights\n\n- ${bullet}\n\n### Changes\n\n### Fixes\n\n${record}`,
+  const inventory = releaseInventorySchema.parse({
+    schemaVersion: 1,
+    repository: "fixture/rea",
+    version: "6.4.0",
+    base,
+    target,
+    pullRequests: [],
+    commits: [
+      {
+        sha: target,
+        subject,
+        body: `${subject}\n`,
+        parents: [base],
+        authors: [author("dana")],
+        pullRequests: [],
+      },
+    ],
+  });
+  const check = (bullet: string) => () =>
+    verifyReleaseNotes(
+      inventory,
+      `## [6.4.0]\n\n### Highlights\n\n- ${bullet}\n\n### Changes\n\n### Fixes\n\n${contributionSummary(inventory)}`,
     );
-    return exec(
-      process.execPath,
-      [cli, "check", "--manifest", manifest, "--notes", notes],
-      { cwd: directory },
-    );
-  };
   const url = "https://github.com/fixture/rea/commit/";
   const link = url + target.toUpperCase();
   for (const reference of [
     `[fix](${link})`,
     url + target.slice(0, 12).toUpperCase(),
     url.replace("github.com", "GitHub.com") + target,
-  ]) {
-    await expect(check(reference)).rejects.toMatchObject({
-      stderr: expect.stringContaining(
-        `Missing Thanks @dana for commit ${target}`,
-      ),
-    });
-  }
-  await check(`[fix](${link}). Thanks @dana.`);
-  await check(link.replace("fixture/rea", "other/rea"));
-  await check(url + "ABCDEF9g");
-  await expect(check(url + "ABCDEF9")).rejects.toMatchObject({
-    stderr: expect.stringContaining("Unknown or ambiguous release commit"),
-  });
+  ])
+    expect(check(reference)).toThrow(
+      `Missing Thanks @dana for commit ${target}`,
+    );
+  check(`[fix](${link}). Thanks @dana.`)();
+  check(link.replace("fixture/rea", "other/rea"))();
+  check(url + "ABCDEF9g")();
+  expect(check(url + "ABCDEF9")).toThrow("Unknown or ambiguous release commit");
 });
 
-it("rejects lost grouped credits, fabricated references, bots, and stale PR bodies", async () => {
-  const f = await fixture();
+it("rejects lost grouped credits, fabricated references, bots, and stale PR bodies", () => {
+  const { bullet, notes, record, verify } = seededNotes();
   const directLink =
     /\[[a-f0-9]{7}\]\(https:\/\/github\.com\/fixture\/rea\/commit\/[a-f0-9]+\)/u.exec(
-      f.record,
+      record,
     )?.[0];
   if (!directLink)
     throw new Error("Fixture is missing its direct contribution");
   for (const [replacement, error] of [
-    [f.bullet.replace(", @bob", ""), "Missing Thanks @bob"],
+    [bullet.replace(", @bob", ""), "Missing Thanks @bob"],
     [
-      f.bullet.replace(", @bob", "") + "\n- Thanks @bob for other work.",
+      bullet.replace(", @bob", "") + "\n- Thanks @bob for other work.",
       "Missing Thanks @bob",
     ],
-    [f.bullet + " (#999)", "Unknown release reference #999"],
-    [f.bullet + "a".repeat(65_536), "inline PR body limit"],
-    [f.bullet + "汉".repeat(43_000), "GitHub's body budget"],
+    [bullet + " (#999)", "Unknown release reference #999"],
+    [bullet + "a".repeat(65_536), "inline PR body limit"],
+    [bullet + "汉".repeat(43_000), "GitHub's body budget"],
     [
-      f.bullet + `\n- Fixed direct behavior (${directLink}).`,
+      bullet + `\n- Fixed direct behavior (${directLink}).`,
       "Missing Thanks @dana",
     ],
     [
-      f.bullet + " Thanks @automation[bot].",
+      bullet + " Thanks @automation[bot].",
       "Unverified human credit @automation[bot]",
     ],
-    [f.bullet + " Thanks @Copilot.", "Unverified human credit @copilot"],
-  ]) {
-    await writeFile(
-      join(f.directory, "CHANGELOG.md"),
-      f.notes.replace(f.bullet, replacement!),
-    );
-    await expect(f.check()).rejects.toMatchObject({
-      stderr: expect.stringContaining(error!),
-    });
-  }
-  await writeFile(
-    join(f.directory, "CHANGELOG.md"),
-    f.notes.replace(
-      f.bullet,
-      f.bullet + "\n- See [#101](https://github.com/other/repo/pull/101).",
+    [bullet + " Thanks @Copilot.", "Unverified human credit @copilot"],
+  ] as const)
+    expect(() => verify(notes.replace(bullet, replacement))).toThrow(error);
+  verify(
+    notes.replace(
+      bullet,
+      bullet + "\n- See [#101](https://github.com/other/repo/pull/101).",
     ),
   );
-  await f.check();
-  await writeFile(join(f.directory, "CHANGELOG.md"), f.notes);
-  const body = join(f.directory, "body.md");
-  await writeFile(
-    body,
-    releaseBody(f.notes.replace("Added the capability", "Stale capability")),
-  );
-  await expect(f.check("--pr-body", body)).rejects.toMatchObject({
-    stderr: expect.stringContaining("PR body differs"),
-  });
-  await writeFile(
-    join(f.directory, "CHANGELOG.md"),
-    f.notes.replace("### Complete contribution record", "### Missing record"),
-  );
-  await expect(f.check()).rejects.toMatchObject({
-    stderr: expect.stringContaining("Contribution record differs"),
-  });
+  expect(() =>
+    verify(
+      notes,
+      releaseBody(notes.replace("Added the capability", "Stale capability")),
+    ),
+  ).toThrow("PR body differs");
+  expect(() =>
+    verify(
+      notes.replace("### Complete contribution record", "### Missing record"),
+    ),
+  ).toThrow("Contribution record differs");
 });
 
 it("binds publication to complete recorded history and the reviewed base", async () => {
@@ -660,34 +650,23 @@ it.each([
   },
 );
 
-it("requires release notes that Release Please can extract from the PR body", async () => {
-  const f = await fixture();
-  const body = join(f.directory, "body.md");
+it("requires release notes that Release Please can extract from the PR body", () => {
+  const { notes, verify } = seededNotes();
   const readiness = "## Author readiness\nHuman owner: @alice\n";
-  for (const validBody of [
-    readiness + releaseBody(f.notes),
-    releaseBody(f.notes) + readiness,
+  const details = (version: string) =>
     releaseBody(
-      `<details><summary>rea-agents: 6.4.0</summary>\n\n${f.notes}\n</details>`,
-    ),
-  ]) {
-    await writeFile(body, validBody);
-    await f.check("--pr-body", body);
-  }
-  for (const invalidBody of [
-    releaseBody(readiness + f.notes),
-    f.notes,
-    releaseBody(
-      `<details><summary>rea-agents: 6.5.0</summary>\n\n${f.notes}\n</details>`,
-    ),
-  ]) {
-    await writeFile(body, invalidBody);
-    await expect(f.check("--pr-body", body)).rejects.toMatchObject({
-      stderr: expect.stringContaining(
-        "Release Please cannot extract 6.4.0 notes",
-      ),
-    });
-  }
+      `<details><summary>rea-agents: ${version}</summary>\n\n${notes}\n</details>`,
+    );
+  for (const body of [
+    readiness + releaseBody(notes),
+    releaseBody(notes) + readiness,
+    details("6.4.0"),
+  ])
+    verify(notes, body);
+  for (const body of [releaseBody(readiness + notes), notes, details("6.5.0")])
+    expect(() => verify(notes, body)).toThrow(
+      "Release Please cannot extract 6.4.0 notes",
+    );
 });
 
 it("checks the live merged PR and exact Git snapshot before either publication route", async () => {
@@ -921,59 +900,41 @@ it.each([
       ">   ~~~",
     ],
   },
-])(
-  "keeps release credit examples inside a $container fence",
-  async ({ example }) => {
-    const f = await fixture();
-    const block = example.join("\n");
-    const notes = f.notes.replace(
-      "### Changes\n",
-      `### Changes\n\n${block}\n\n`,
-    );
-    const changelog = `${notes.trimEnd()}\n\n## [6.3.0]\n\n- Historical issue #999.\n`;
-    const body = join(f.directory, "release-body.md");
-    await writeFile(join(f.directory, "CHANGELOG.md"), changelog);
-    await writeFile(body, releaseBody(notes));
-    await f.check("--pr-body", body);
-
-    await writeFile(
-      join(f.directory, "CHANGELOG.md"),
-      changelog.replace(block, `${block}\n\n- Real issue #999.`),
-    );
-    await expect(f.check()).rejects.toMatchObject({
-      stderr: expect.stringContaining("Unknown release reference #999"),
-    });
-  },
-);
-
-it("verifies complete bullets without counting inline code as credit or references", async () => {
-  const f = await fixture();
-  const changelog = join(f.directory, "CHANGELOG.md");
-  const example = "`literal #999\n  and @unverified`";
-  const bullet = f.bullet
-    .replace(
-      "#101",
-      "[the implementation](https://github.com/fixture/rea/pull/101)",
-    )
-    .replace("Thanks", `Example ${example}.\n  Thanks`);
-  const notes = f.notes.replace(f.bullet, bullet);
-  await writeFile(changelog, notes);
-  await f.check();
-
-  await writeFile(changelog, notes.replace(", @bob", ", `@bob`"));
-  await expect(f.check()).rejects.toMatchObject({
-    stderr: expect.stringContaining("Missing Thanks @bob for PR #101"),
-  });
+])("keeps release credit examples inside a $container fence", ({ example }) => {
+  const { notes: original, verify } = seededNotes();
+  const block = example.join("\n");
+  const notes = original.replace(
+    "### Changes\n",
+    `### Changes\n\n${block}\n\n`,
+  );
+  const changelog = `${notes.trimEnd()}\n\n## [6.3.0]\n\n- Historical issue #999.\n`;
+  verify(changelog, releaseBody(notes));
+  expect(() =>
+    verify(changelog.replace(block, `${block}\n\n- Real issue #999.`)),
+  ).toThrow("Unknown release reference #999");
 });
 
-it("requires editorial headings in release prose outside code fences", async () => {
-  const f = await fixture();
-  const notes = f.notes.replace(
-    "### Changes\n",
-    "~~~markdown\n### Changes\n~~~\n",
+it("verifies complete bullets without counting inline code as credit or references", () => {
+  const { bullet, notes: original, verify } = seededNotes();
+  const example = "`literal #999\n  and @unverified`";
+  const notes = original.replace(
+    bullet,
+    bullet
+      .replace(
+        "#101",
+        "[the implementation](https://github.com/fixture/rea/pull/101)",
+      )
+      .replace("Thanks", `Example ${example}.\n  Thanks`),
   );
-  await writeFile(join(f.directory, "CHANGELOG.md"), notes);
-  await expect(f.check()).rejects.toMatchObject({
-    stderr: expect.stringContaining("Missing Changes section"),
-  });
+  verify(notes);
+  expect(() => verify(notes.replace(", @bob", ", `@bob`"))).toThrow(
+    "Missing Thanks @bob for PR #101",
+  );
+});
+
+it("requires editorial headings in release prose outside code fences", () => {
+  const { notes, verify } = seededNotes();
+  expect(() =>
+    verify(notes.replace("### Changes\n", "~~~markdown\n### Changes\n~~~\n")),
+  ).toThrow("Missing Changes section");
 });

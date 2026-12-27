@@ -20,12 +20,28 @@ it("keeps members unknown after a write through a local setter", () => {
   ).toMatchObject({ status: "unknown" });
 });
 
-it("keeps sibling literals when the written key is an ordinary property", () => {
+it.each([
+  [
+    "the written key is an ordinary property",
+    "{ value: 1, update: 0 }",
+    "state.update = 2",
+  ],
+  [
+    "an accessor is deleted rather than assigned",
+    "{ value: 1, set update(next) {} }",
+    "delete state.update",
+  ],
+  [
+    "a later data property replaces the setter",
+    "{ value: 1, set update(next) {}, update: 0 }",
+    "state.update = 2",
+  ],
+])("keeps sibling literals when %s", (_name, state, change) => {
   expect(
     returned(`
       export function observe() {
-        const state = { value: 1, update: 0 };
-        state.update = 2;
+        const state = ${state};
+        ${change};
         return state;
       }
     `),
@@ -61,46 +77,6 @@ it("keeps nested members unknown after a write through a nested setter", () => {
       expect.objectContaining({
         name: "nested",
         value: expect.objectContaining({ status: "unknown" }),
-      }),
-    ]),
-  });
-});
-
-it("keeps sibling literals when an accessor is deleted rather than assigned", () => {
-  expect(
-    returned(`
-      export function observe() {
-        const state = { value: 1, set update(next) {} };
-        delete state.update;
-        return state;
-      }
-    `),
-  ).toMatchObject({
-    status: "object",
-    properties: expect.arrayContaining([
-      expect.objectContaining({
-        name: "value",
-        value: { status: "literal", value: 1 },
-      }),
-    ]),
-  });
-});
-
-it("keeps sibling literals when a later data property replaces the setter", () => {
-  expect(
-    returned(`
-      export function observe() {
-        const state = { value: 1, set update(next) {}, update: 0 };
-        state.update = 2;
-        return state;
-      }
-    `),
-  ).toMatchObject({
-    status: "object",
-    properties: expect.arrayContaining([
-      expect.objectContaining({
-        name: "value",
-        value: { status: "literal", value: 1 },
       }),
     ]),
   });

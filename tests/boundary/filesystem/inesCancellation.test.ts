@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { open, writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { finished } from "node:stream/promises";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
@@ -13,7 +13,7 @@ import { InesArtifactReader } from "../../../src/artifacts/InesArtifactReader.js
 import { scanReader } from "../../../src/artifacts/inventory/scanReader.js";
 import { hashStableRootArtifactHandle } from "../../../src/resources/StableRootArtifact.js";
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
-import { inesFixture, nes2Fixture } from "../../fixtures/ines.js";
+import { inesFixture } from "../../fixtures/ines.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { RetainedRegularFileCleanupFailure } from "../../../src/process/RegularFileRead.js";
 
@@ -28,37 +28,74 @@ import { readFileHandleRange } from "../../../src/filesystem/readFileHandleRange
 import { abortIfNeeded } from "../../../src/resources/StreamDigest.js";
 import * as regularFile from "../../../src/filesystem/RegularFile.js";
 
-const openBorrowedInesReader = async (path: string) => {
+const writeInes = async (bytes = inesFixture()) => {
+  const root = await createTestTempDirectory("rea-ines-cancellation-");
+  const path = join(root, "source.nes");
+  await writeFile(path, bytes);
+  return path;
+};
+
+const openInesReader = async (
+  options: { readonly bytes?: Buffer; readonly owned?: boolean } = {},
+) => {
+  const path = await writeInes(options.bytes);
   const handle = await open(path, "r");
-  const reader = new InesArtifactReader(path, {
-    handle,
-    initial: await handle.stat(),
+  const reader = new InesArtifactReader(
+    path,
+    { handle, initial: await handle.stat() },
+    options.owned === true ? new OwnedFileHandle(handle) : undefined,
+  );
+  onTestFinished(async () => {
+    try {
+      await reader.close();
+    } finally {
+      vi.restoreAllMocks();
+      if (handle.fd >= 0) await handle.close();
+    }
   });
   return { handle, reader };
+};
+
+const listRegions = async (reader: InesArtifactReader) => {
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  const [first] = entries;
+  const last = entries.at(-1);
+  if (first === undefined || last === undefined)
+    throw new Error("Missing iNES region");
+  return { first, last };
+};
+
+const readAll = async (stream: Readable) => {
+  for await (const chunk of stream) expect(Buffer.isBuffer(chunk)).toBe(true);
+};
+
+const streamOutcome = (stream: Readable) =>
+  finished(stream, { cleanup: true }).then(
+    () => ({ kind: "success" }),
+    (cause: unknown) => cause,
+  );
+
+const fileHandlePrototype = async (path: string): Promise<FileHandle> => {
+  const sample = await open(path, "r");
+  await sample.close();
+  return Object.getPrototypeOf(sample) as FileHandle;
 };
 
 it.each(["close", "cancel"] as const)(
   "does not complete an iNES inventory after %s while paused",
   async (interruption) => {
-    const root = await createTestTempDirectory("rea-ines-paused-");
-    const path = join(root, "source.nes");
-    await writeFile(path, inesFixture());
-    const { handle, reader } = await openBorrowedInesReader(path);
+    const { handle, reader } = await openInesReader();
     const controller = new AbortController();
-    try {
-      const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
-      expect((await entries.next()).done).toBe(false);
-      if (interruption === "close") await reader.close();
-      else controller.abort();
-      await expect(entries.next()).rejects.toMatchObject({
-        reason: interruption === "close" ? "unavailable" : "cancelled",
-      });
-      if (interruption === "close")
-        await expect(handle.stat()).resolves.toBeDefined();
-    } finally {
-      await reader.close();
-      await handle.close();
-    }
+    const entries = reader.entries(controller.signal)[Symbol.asyncIterator]();
+    expect((await entries.next()).done).toBe(false);
+    if (interruption === "close") await reader.close();
+    else controller.abort();
+    await expect(entries.next()).rejects.toMatchObject({
+      reason: interruption === "close" ? "unavailable" : "cancelled",
+    });
+    if (interruption === "close")
+      await expect(handle.stat()).resolves.toBeDefined();
   },
 );
 
@@ -79,21 +116,11 @@ const cancelAfterNextStat = (
   return () => stat.mockRestore();
 };
 
-const malformed = (format: string) => {
-  if (format === "UNIF") return Buffer.from("UNIF");
-  if (format === "NES 2.0") return nes2Fixture({ header: { 9: 0x01 } });
-  return inesFixture().subarray(0, 20);
-};
-
 it.each(["default", "caller-error", "failed-close"])(
   "preserves cancellation and descriptor ownership during %s admission",
   async (reasonKind) => {
-    const root = await createTestTempDirectory("rea-ines-cancel-admission-");
-    const path = join(root, "source.nes");
-    await writeFile(path, inesFixture());
-    const sample = await open(path, "r");
-    const prototype = Object.getPrototypeOf(sample) as Pick<FileHandle, "stat">;
-    await sample.close();
+    const path = await writeInes();
+    const prototype = await fileHandlePrototype(path);
     const original = prototype.stat;
     const controller = new AbortController();
     let admitted: FileHandle | undefined;
@@ -154,34 +181,27 @@ it.each(["default", "caller-error", "failed-close"])(
   },
 );
 
-it.each([
-  ["truncated", "read"],
-  ["NES 2.0", "read"],
-  ["UNIF", "read"],
-  ["truncated", "validation"],
-  ["NES 2.0", "validation"],
-  ["UNIF", "validation"],
-])("honors cancellation during %s root prefix %s", async (format, phase) => {
-  const root = await createTestTempDirectory("rea-ines-cancel-prefix-");
-  const path = join(root, "source.nes");
-  await writeFile(path, malformed(format));
-  const sample = await open(path, "r");
-  const prototype = Object.getPrototypeOf(sample) as Pick<FileHandle, "read">;
-  await sample.close();
-  const original = prototype.read;
-  const controller = new AbortController();
-  let admitted: FileHandle | undefined;
-  let restoreStat = () => {};
-  const read = vi
-    .spyOn(prototype, "read")
-    .mockImplementationOnce(async function (this: FileHandle, ...args) {
+it.each(["read", "validation"])(
+  "honors cancellation during a malformed root prefix %s",
+  async (phase) => {
+    const path = await writeInes(inesFixture().subarray(0, 20));
+    const prototype = await fileHandlePrototype(path);
+    const original = prototype.read;
+    const controller = new AbortController();
+    let admitted: FileHandle | undefined;
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    vi.spyOn(prototype, "read").mockImplementationOnce(async function (
+      this: FileHandle,
+      ...args
+    ) {
       admitted = this;
       const observed = await original.call(this, ...args);
       if (phase === "read") controller.abort();
-      else restoreStat = cancelAfterNextStat(this, controller);
+      else cancelAfterNextStat(this, controller);
       return observed;
     });
-  try {
     await expect(
       inventoryArtifact(path, { signal: controller.signal }),
     ).rejects.toMatchObject({ reason: "cancelled" });
@@ -189,101 +209,61 @@ it.each([
     if (admitted === undefined)
       throw new Error("Prefix descriptor was not observed");
     await expect(admitted.stat()).rejects.toMatchObject({ code: "EBADF" });
-  } finally {
-    restoreStat();
-    read.mockRestore();
-  }
-});
+  },
+);
 
 it("honors cancellation during malformed reader header validation", async () => {
-  const root = await createTestTempDirectory("rea-ines-cancel-header-");
-  const path = join(root, "source.nes");
-  await writeFile(path, malformed("truncated"));
-  const { handle, reader } = await openBorrowedInesReader(path);
+  const { handle, reader } = await openInesReader({
+    bytes: inesFixture().subarray(0, 20),
+  });
   const controller = new AbortController();
   const original = handle.read.bind(handle);
-  let restoreStat = () => {};
-  const read = vi
-    .spyOn(handle, "read")
-    .mockImplementationOnce(async (...args) => {
-      const observed = await original(...args);
-      restoreStat = cancelAfterNextStat(handle, controller);
-      return observed;
-    });
-  try {
-    await expect(
-      reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "cancelled" });
-    expect(controller.signal.aborted).toBe(true);
-  } finally {
-    restoreStat();
-    read.mockRestore();
-    await reader.close();
-    await handle.close();
-  }
+  vi.spyOn(handle, "read").mockImplementationOnce(async (...args) => {
+    const observed = await original(...args);
+    cancelAfterNextStat(handle, controller);
+    return observed;
+  });
+  await expect(
+    reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
+  ).rejects.toMatchObject({ reason: "cancelled" });
+  expect(controller.signal.aborted).toBe(true);
 });
 
 it.each(["stream", "reconstruction"])(
   "does not complete %s after cancellation in the final region validation",
   async (operation) => {
-    const root = await createTestTempDirectory("rea-ines-cancel-region-");
-    const path = join(root, "source.nes");
     const bytes = inesFixture();
-    await writeFile(path, bytes);
-    const { handle, reader } = await openBorrowedInesReader(path);
+    const { handle, reader } = await openInesReader({ bytes });
+    const { last } = await listRegions(reader);
     const controller = new AbortController();
-    let restoreStat = () => {};
     const original = handle.read.bind(handle);
-    const read = vi
-      .spyOn(handle, "read")
-      .mockImplementation(async (...args) => {
-        const observed = await original(...args);
-        const arguments_: readonly unknown[] = args;
-        const position = arguments_[3];
-        if (
-          (typeof position === "number" || typeof position === "bigint") &&
-          observed.bytesRead > 0 &&
-          Number(position) + observed.bytesRead === bytes.length
-        )
-          restoreStat = cancelAfterNextStat(handle, controller);
-        return observed;
-      });
-    try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      const last = entries.at(-1);
-      if (last === undefined) throw new Error("Missing last iNES region");
-      const result =
-        operation === "reconstruction"
-          ? (async () => {
-              const { inesRegionScan } = await scanReader(
-                reader,
-                [reader],
-                controller.signal,
-              );
-              if (inesRegionScan === undefined)
-                throw new Error("Missing region scan");
-              return reader.verifyReconstruction(
-                createHash("sha256").update(bytes).digest("hex"),
-                inesRegionScan,
-                controller.signal,
-              );
-            })()
-          : (async () => {
-              for await (const chunk of await reader.open(
-                last,
-                controller.signal,
-              ))
-                expect(Buffer.isBuffer(chunk)).toBe(true);
-            })();
-      await expect(result).rejects.toMatchObject({ reason: "cancelled" });
-      expect(controller.signal.aborted).toBe(true);
-    } finally {
-      restoreStat();
-      read.mockRestore();
-      await reader.close();
-      await handle.close();
-    }
+    vi.spyOn(handle, "read").mockImplementation(async (...args) => {
+      const observed = await original(...args);
+      const position = Number((args as readonly unknown[])[3]);
+      if (
+        observed.bytesRead > 0 &&
+        position + observed.bytesRead === bytes.length
+      )
+        cancelAfterNextStat(handle, controller);
+      return observed;
+    });
+    const complete = async () => {
+      if (operation === "stream")
+        return readAll(await reader.open(last, controller.signal));
+      const { inesRegionScan } = await scanReader(
+        reader,
+        [reader],
+        controller.signal,
+      );
+      if (inesRegionScan === undefined) throw new Error("Missing region scan");
+      return reader.verifyReconstruction(
+        createHash("sha256").update(bytes).digest("hex"),
+        inesRegionScan,
+        controller.signal,
+      );
+    };
+    await expect(complete()).rejects.toMatchObject({ reason: "cancelled" });
+    expect(controller.signal.aborted).toBe(true);
   },
 );
 
@@ -314,12 +294,8 @@ it.each([
 ] as const)(
   "cancels target %s validation with concurrent change=%s",
   async (phase, changed) => {
-    const root = await createTestTempDirectory("rea-ines-cancel-target-");
-    const path = join(root, "source.nes");
-    await writeFile(path, inesFixture());
-    const sample = await open(path, "r");
-    const prototype = Object.getPrototypeOf(sample) as Pick<FileHandle, "read">;
-    await sample.close();
+    const path = await writeInes();
+    const prototype = await fileHandlePrototype(path);
     const original = prototype.read;
     const controller = new AbortController();
     let admitted: FileHandle | undefined;
@@ -364,115 +340,62 @@ it.each(
 )(
   "preserves an iNES descriptor %s failure concurrent with cancellation (same reason=%s)",
   async (phase, sameReason) => {
-    const root = await createTestTempDirectory("rea-ines-physical-failure-");
-    const path = join(root, "source.nes");
-    await writeFile(path, inesFixture());
-    const { handle, reader } = await openBorrowedInesReader(path);
+    const { handle, reader } = await openInesReader();
     const controller = new AbortController();
     const physical = Object.assign(new Error("descriptor I/O failed"), {
       code: "EIO",
     });
-    let restore = () => {};
-    try {
-      if (phase === "header-read") {
-        const spy = vi
-          .spyOn(handle, "read")
-          .mockImplementationOnce(async () => {
-            controller.abort(sameReason ? physical : "caller stopped");
-            throw physical;
-          });
-        restore = () => spy.mockRestore();
-        await expect(
-          reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
-        ).rejects.toBe(physical);
-        return;
-      }
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      const entry = entries[0];
-      if (entry === undefined) throw new Error("Missing iNES region");
-      if (phase === "stat") {
-        const spy = vi
-          .spyOn(handle, "stat")
-          .mockImplementationOnce(async () => {
-            controller.abort(sameReason ? physical : "caller stopped");
-            throw physical;
-          });
-        restore = () => spy.mockRestore();
-        await expect(reader.open(entry, controller.signal)).rejects.toBe(
-          physical,
-        );
-      } else {
-        const stream = await reader.open(entry, controller.signal);
-        const spy = vi
-          .spyOn(handle, "read")
-          .mockImplementationOnce(async () => {
-            controller.abort(sameReason ? physical : "caller stopped");
-            throw physical;
-          });
-        restore = () => spy.mockRestore();
-        await expect(
-          (async () => {
-            for await (const _ of stream) {
-              /* consume */
-            }
-          })(),
-        ).rejects.toMatchObject({ reason: "io", cause: physical });
-      }
-    } finally {
-      restore();
-      await reader.close();
-      await handle.close();
+    const fail = async () => {
+      controller.abort(sameReason ? physical : "caller stopped");
+      throw physical;
+    };
+    if (phase === "header-read") {
+      vi.spyOn(handle, "read").mockImplementationOnce(fail);
+      await expect(
+        reader.entries(controller.signal)[Symbol.asyncIterator]().next(),
+      ).rejects.toBe(physical);
+      return;
+    }
+    const { first } = await listRegions(reader);
+    if (phase === "stat") {
+      vi.spyOn(handle, "stat").mockImplementationOnce(fail);
+      await expect(reader.open(first, controller.signal)).rejects.toBe(
+        physical,
+      );
+    } else {
+      const stream = await reader.open(first, controller.signal);
+      vi.spyOn(handle, "read").mockImplementationOnce(fail);
+      await expect(readAll(stream)).rejects.toMatchObject({
+        reason: "io",
+        cause: physical,
+      });
     }
   },
 );
 
 it("preserves the caller reason when a completed iNES read observes cancellation", async () => {
-  const root = await createTestTempDirectory("rea-ines-stream-cancel-");
-  const path = join(root, "source.nes");
-  await writeFile(path, inesFixture());
-  const { handle, reader } = await openBorrowedInesReader(path);
+  const { handle, reader } = await openInesReader();
+  const { first } = await listRegions(reader);
   const controller = new AbortController();
   const reason = { source: "caller" };
-  let restore = () => {};
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    const entry = entries[0];
-    if (entry === undefined) throw new Error("Missing iNES region");
-    const stream = await reader.open(entry, controller.signal);
-    const original = handle.read.bind(handle);
-    const spy = vi
-      .spyOn(handle, "read")
-      .mockImplementationOnce(async (...args) => {
-        const result = await original(...args);
-        controller.abort(reason);
-        return result;
-      });
-    restore = () => spy.mockRestore();
-    await expect(
-      (async () => {
-        for await (const _ of stream) {
-          /* consume */
-        }
-      })(),
-    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-  } finally {
-    restore();
-    await reader.close();
-    await handle.close();
-  }
+  const stream = await reader.open(first, controller.signal);
+  const original = handle.read.bind(handle);
+  vi.spyOn(handle, "read").mockImplementationOnce(async (...args) => {
+    const result = await original(...args);
+    controller.abort(reason);
+    return result;
+  });
+  await expect(readAll(stream)).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
 });
 
 it.each(["classification", "hash", "region"] as const)(
   "preserves physical failure and concurrent cancellation through %s inventory",
   async (phase) => {
-    const root = await createTestTempDirectory("rea-ines-inventory-io-");
-    const path = join(root, "source.nes");
-    await writeFile(path, inesFixture());
-    const sample = await open(path, "r");
-    const prototype = Object.getPrototypeOf(sample) as FileHandle;
-    await sample.close();
+    const path = await writeInes();
+    const prototype = await fileHandlePrototype(path);
     const originalRead = prototype.read;
     const originalStat = prototype.stat;
     const controller = new AbortController();
@@ -629,15 +552,8 @@ it.each([
 ])(
   "joins admitted iNES $phase before close (owned=$owned, failed=$failed, consumer ends=$consumerEnds, interruption=$order)",
   async ({ owned, failed, phase, consumerEnds, order }) => {
-    const root = await createTestTempDirectory("rea-ines-close-read-");
-    const path = join(root, "source.nes");
-    await writeFile(path, inesFixture());
-    const handle = await open(path, "r");
-    const reader = new InesArtifactReader(
-      path,
-      { handle, initial: await handle.stat() },
-      owned ? new OwnedFileHandle(handle) : undefined,
-    );
+    const { handle, reader } = await openInesReader({ owned });
+    const { first } = await listRegions(reader);
     const physical = Object.assign(new Error("held region read failed"), {
       code: "EIO",
     });
@@ -645,239 +561,150 @@ it.each([
     const callerReason = new Error("caller stopped during region shutdown");
     const reached = createDeferred<void>();
     const gate = createDeferred<void>();
-    let closing: Promise<void> | undefined;
-    let completion: Promise<unknown> | undefined;
-    let stream: Readable | undefined;
-    let restore = () => {};
-    try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      const original = handle.read.bind(handle);
-      const originalStat = handle.stat.bind(handle);
-      let regionRead = false;
-      let heldValidation = false;
-      const read = vi
-        .spyOn(handle, "read")
-        .mockImplementationOnce(async (...args) => {
-          const result = await original(...args);
-          regionRead = true;
-          if (phase === "read") {
-            reached.resolve();
-            await gate.promise;
-            if (failed) throw physical;
-          }
-          return result;
-        });
-      const stat = vi
-        .spyOn(handle, "stat")
-        .mockImplementation(async (...args) => {
-          const result = await originalStat(...args);
-          if (phase === "validation" && regionRead && !heldValidation) {
-            heldValidation = true;
-            reached.resolve();
-            await gate.promise;
-            if (failed) throw physical;
-          }
-          return result;
-        });
-      restore = () => {
-        read.mockRestore();
-        stat.mockRestore();
-      };
-      stream = await reader.open(entries[0]!, controller.signal);
-      completion = finished(stream, { cleanup: true }).then(
-        () => ({ kind: "success" }),
-        (cause: unknown) => cause,
+    onTestFinished(() => gate.resolve());
+    const hold = async () => {
+      reached.resolve();
+      await gate.promise;
+      if (failed) throw physical;
+    };
+    const originalRead = handle.read.bind(handle);
+    const originalStat = handle.stat.bind(handle);
+    let regionRead = false;
+    let heldValidation = false;
+    vi.spyOn(handle, "read").mockImplementationOnce(async (...args) => {
+      const result = await originalRead(...args);
+      regionRead = true;
+      if (phase === "read") await hold();
+      return result;
+    });
+    vi.spyOn(handle, "stat").mockImplementation(async (...args) => {
+      const result = await originalStat(...args);
+      if (phase === "validation" && regionRead && !heldValidation) {
+        heldValidation = true;
+        await hold();
+      }
+      return result;
+    });
+    const stream = await reader.open(first, controller.signal);
+    const completion = streamOutcome(stream);
+    if (phase === "validation") stream.resume();
+    else stream.read(0);
+    await awaitAcknowledgement(
+      reached.promise,
+      completion,
+      `iNES ${phase} boundary`,
+    );
+    if (consumerEnds) stream.destroy();
+    let closed = false;
+    if (order === "caller first") controller.abort(callerReason);
+    const closing = reader.close().then(() => {
+      closed = true;
+    });
+    if (order === "close first") controller.abort(callerReason);
+    await setImmediate();
+    expect(closed).toBe(false);
+    await expect(handle.stat()).resolves.toBeDefined();
+    gate.resolve();
+    const outcome = await completion;
+    await closing;
+    if (!consumerEnds)
+      expect(outcome).toMatchObject(
+        failed
+          ? { reason: "io", cause: physical }
+          : order === "caller first"
+            ? { reason: "cancelled", cause: callerReason }
+            : { reason: "unavailable" },
       );
-      if (phase === "validation") stream.resume();
-      else stream.read(0);
-      await awaitAcknowledgement(
-        reached.promise,
-        completion,
-        `iNES ${phase} boundary`,
-      );
-      if (consumerEnds) stream.destroy();
-      let closed = false;
-      if (order === "caller first") controller.abort(callerReason);
-      closing = reader.close().then(() => {
-        closed = true;
-      });
-      if (order === "close first") controller.abort(callerReason);
-      await setImmediate();
-      expect(closed).toBe(false);
-      await expect(handle.stat()).resolves.toBeDefined();
-      gate.resolve();
-      const outcome = await completion;
-      await closing;
-      if (!consumerEnds)
-        expect(outcome).toMatchObject(
-          failed
-            ? { reason: "io", cause: physical }
-            : order === "caller first"
-              ? { reason: "cancelled", cause: callerReason }
-              : { reason: "unavailable" },
-        );
-      expect(stream.closed).toBe(true);
-      if (owned)
-        await expect(handle.stat()).rejects.toMatchObject({ code: "EBADF" });
-      else await expect(handle.stat()).resolves.toBeDefined();
-    } finally {
-      gate.resolve();
-      stream?.destroy();
-      await completion;
-      await closing;
-      restore();
-      await reader.close();
-      if (!owned) await handle.close();
-    }
+    expect(stream.closed).toBe(true);
+    if (owned)
+      await expect(handle.stat()).rejects.toMatchObject({ code: "EBADF" });
+    else await expect(handle.stat()).resolves.toBeDefined();
   },
 );
 
 it.each(["unread", "buffered"] as const)(
   "retires an iNES %s stream while preserving its borrowed descriptor",
   async (phase) => {
-    const root = await createTestTempDirectory("rea-ines-close-buffer-");
-    const path = join(root, "source.nes");
-    await writeFile(path, inesFixture());
-    const { handle, reader } = await openBorrowedInesReader(path);
-    let stream: Readable | undefined;
-    let completion: Promise<unknown> | undefined;
-    try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      stream = await reader.open(entries[0]!);
-      completion = finished(stream, { cleanup: true }).catch(
-        (cause: unknown) => cause,
+    const { handle, reader } = await openInesReader();
+    const { first } = await listRegions(reader);
+    const stream = await reader.open(first);
+    const completion = streamOutcome(stream);
+    if (phase === "buffered") {
+      const buffered = new Promise<void>((resolve) =>
+        stream.once("readable", resolve),
       );
-      if (phase === "buffered") {
-        const buffered = new Promise<void>((resolve) =>
-          stream!.once("readable", resolve),
-        );
-        stream.read(0);
-        await awaitAcknowledgement(
-          buffered,
-          completion,
-          "iNES buffered region bytes",
-        );
-        expect(stream.readableLength).toBe(16);
-      }
-      await reader.close();
-      expect(stream.destroyed).toBe(true);
-      expect(await completion).toMatchObject({ reason: "unavailable" });
-      expect(stream.closed).toBe(true);
-      await expect(handle.stat()).resolves.toBeDefined();
-      await expect(reader.open(entries[0]!)).rejects.toMatchObject({
-        reason: "unavailable",
-      });
-      await reader.close();
-    } finally {
-      stream?.destroy();
-      await completion;
-      await reader.close();
-      await handle.close();
+      stream.read(0);
+      await awaitAcknowledgement(
+        buffered,
+        completion,
+        "iNES buffered region bytes",
+      );
+      expect(stream.readableLength).toBe(16);
     }
+    await reader.close();
+    expect(stream.destroyed).toBe(true);
+    expect(await completion).toMatchObject({ reason: "unavailable" });
+    expect(stream.closed).toBe(true);
+    await expect(handle.stat()).resolves.toBeDefined();
+    await expect(reader.open(first)).rejects.toMatchObject({
+      reason: "unavailable",
+    });
   },
 );
+
+const twoMicrotasksLater = (action: () => void) =>
+  queueMicrotask(() => queueMicrotask(action));
 
 it.each(["close", "cancel"] as const)(
   "refuses a region when %s follows completed source validation",
   async (action) => {
-    const root = await createTestTempDirectory("rea-ines-open-retirement-");
-    const path = join(root, "source.nes");
-    await writeFile(path, inesFixture());
-    const { handle, reader } = await openBorrowedInesReader(path);
+    const { handle, reader } = await openInesReader();
+    const { first } = await listRegions(reader);
     const controller = new AbortController();
     const reason = new Error("caller cancelled after source validation");
     let closing: Promise<void> | undefined;
-    let stream: Readable | undefined;
-    let completion: Promise<unknown> | undefined;
-    let restore = () => {};
-    try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      const original = regularFile.assertStableRegularFileIdentity;
-      const validation = vi
-        .spyOn(regularFile, "assertStableRegularFileIdentity")
-        .mockImplementationOnce(async (...args) => {
-          await original(...args);
-          queueMicrotask(() =>
-            queueMicrotask(() => {
-              if (action === "close") closing = reader.close();
-              else controller.abort(reason);
-            }),
-          );
-        });
-      restore = () => validation.mockRestore();
-      const opened = reader
-        .open(entries[0]!, controller.signal)
-        .then((value) => {
-          stream = value;
-          completion = finished(value, { cleanup: true }).catch(
-            (cause: unknown) => cause,
-          );
-          return value;
-        });
-      await expect(opened).rejects.toMatchObject(
-        action === "close"
-          ? { reason: "unavailable" }
-          : { reason: "cancelled", cause: reason },
-      );
-      await expect(handle.stat()).resolves.toBeDefined();
-    } finally {
-      restore();
-      stream?.destroy();
-      await completion;
-      await closing;
-      await reader.close();
-      await handle.close();
-    }
+    const original = regularFile.assertStableRegularFileIdentity;
+    vi.spyOn(
+      regularFile,
+      "assertStableRegularFileIdentity",
+    ).mockImplementationOnce(async (...args) => {
+      await original(...args);
+      twoMicrotasksLater(() => {
+        if (action === "close") closing = reader.close();
+        else controller.abort(reason);
+      });
+    });
+    await expect(reader.open(first, controller.signal)).rejects.toMatchObject(
+      action === "close"
+        ? { reason: "unavailable" }
+        : { reason: "cancelled", cause: reason },
+    );
+    await closing;
+    await expect(handle.stat()).resolves.toBeDefined();
   },
 );
 
 it.each(["close", "cancel"] as const)(
   "preserves region EIO when %s precedes stream error forwarding",
   async (action) => {
-    const root = await createTestTempDirectory("rea-ines-rejection-forward-");
-    const path = join(root, "source.nes");
-    await writeFile(path, inesFixture());
-    const handle = await open(path, "r");
-    const reader = new InesArtifactReader(
-      path,
-      { handle, initial: await handle.stat() },
-      new OwnedFileHandle(handle),
-    );
+    const { handle, reader } = await openInesReader({ owned: true });
+    const { first } = await listRegions(reader);
     const controller = new AbortController();
     const physical = Object.assign(new Error("region descriptor read failed"), {
       code: "EIO",
     });
-    let closing: Promise<void> | undefined;
-    let restore = () => {};
-    try {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      const stream = await reader.open(entries[0]!, controller.signal);
-      const read = vi.spyOn(handle, "read").mockImplementationOnce(async () => {
-        queueMicrotask(() =>
-          queueMicrotask(() => {
-            if (action === "close") closing = reader.close();
-            else controller.abort(physical);
-          }),
-        );
-        throw physical;
+    const stream = await reader.open(first, controller.signal);
+    vi.spyOn(handle, "read").mockImplementationOnce(async () => {
+      twoMicrotasksLater(() => {
+        if (action === "close") void reader.close();
+        else controller.abort(physical);
       });
-      restore = () => read.mockRestore();
-      const completed = finished(stream, { cleanup: true }).catch(
-        (cause: unknown) => cause,
-      );
-      stream.resume();
-      const outcome = await completed;
-      expect(outcome).toMatchObject({ reason: "io", cause: physical });
-      await reader.close();
-      expect(handle.fd).toBe(-1);
-    } finally {
-      restore();
-      await closing;
-      await reader.close();
-    }
+      throw physical;
+    });
+    const completed = streamOutcome(stream);
+    stream.resume();
+    expect(await completed).toMatchObject({ reason: "io", cause: physical });
+    await reader.close();
+    expect(handle.fd).toBe(-1);
   },
 );

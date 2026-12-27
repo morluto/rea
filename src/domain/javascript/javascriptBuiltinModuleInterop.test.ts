@@ -27,6 +27,11 @@ const NAMESPACE_HELPERS = [
   ["Rolldown 1.4 __toESM", ROLLDOWN_1_4_MODULE_INTEROP, "__toESM"],
 ] as const;
 
+const NAMESPACE_WRAPPERS = [
+  ["TypeScript 5.9 __importStar", TYPESCRIPT_5_9_IMPORT_STAR, "__importStar"],
+  ["Rolldown 1.4 __toESM", ROLLDOWN_1_4_MODULE_INTEROP, "__toESM"],
+] as const;
+
 const STAR = `${TYPESCRIPT_5_9_IMPORT_STAR}
   const ns = __importStar(require("child_process"));`;
 const DEFAULT = `${TYPESCRIPT_IMPORT_DEFAULT}
@@ -573,7 +578,7 @@ describe("Unproven builtin module interop", () => {
     },
   );
 
-  it.each(NAMESPACE_HELPERS)(
+  it.each(NAMESPACE_WRAPPERS)(
     "keeps settlement when %s copies an own then method",
     (_name, helper, wrap) => {
       const count = (before: string, after = "") =>
@@ -1014,7 +1019,7 @@ describe("Unproven builtin module interop", () => {
 
   it.each([
     ["__importDefault", TYPESCRIPT_IMPORT_DEFAULT, "__importDefault"],
-    ...NAMESPACE_HELPERS,
+    ...NAMESPACE_WRAPPERS,
   ] as const)(
     "checks methods inherited by a %s wrapper",
     (_name, helper, wrap) => {
@@ -1099,7 +1104,7 @@ describe("Unproven builtin module interop", () => {
 
   it.each([
     ["__importDefault", TYPESCRIPT_IMPORT_DEFAULT, "__importDefault"],
-    ...NAMESPACE_HELPERS,
+    ...NAMESPACE_WRAPPERS,
   ] as const)(
     "checks methods called on a %s wrapper",
     (_name, helper, wrap) => {
@@ -1135,7 +1140,7 @@ describe("Unproven builtin module interop", () => {
     },
   );
 
-  it.each(NAMESPACE_HELPERS)(
+  it.each(NAMESPACE_WRAPPERS)(
     "checks wrapper escapes before publishing a %s member",
     (_name, helper, wrap) => {
       const origins = (read: string, before: string, after = "") =>

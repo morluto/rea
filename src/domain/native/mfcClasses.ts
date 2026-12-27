@@ -1,32 +1,10 @@
 import { z } from "zod";
 
-import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { knownCoverageStatusSchema } from "../coverage.js";
-import { absoluteLocalPathStringSchema } from "../localPath.js";
-import {
-  parameterBudgetLimit,
-  parameterBudgetSchema,
-  type ParameterBudget,
-} from "../parameterBudget.js";
 
 const uint = z.number().int().min(0).max(0xffffffff);
 const hexSchema = z.string().regex(/^0x[0-9a-f]+$/u);
-
-export const MAX_INSPECT_MFC_FILE_BYTES = 536870912;
-export const MAX_INSPECT_MFC_PAGE = 1024;
-
-export const MFC_RECORD_BUDGET = {
-  minimum: 1,
-  maximum: 4_194_304,
-  default_value: 262_144,
-  unit: "count",
-} as const satisfies ParameterBudget;
-
-export const mfcRecordLimit = (
-  effectiveValue: number,
-): AnalysisParameterLimit =>
-  parameterBudgetLimit("max_records", MFC_RECORD_BUDGET, effectiveValue);
 
 export const MFC_CLASS_LIMITATIONS = {
   overlap:
@@ -42,55 +20,14 @@ export const MFC_CLASS_LIMITATIONS = {
     "At least one class has a base that could not be resolved to another record or an import.",
 } as const;
 
-export const inspectMfcClassesInputSchema = z.strictObject({
-  path: absoluteLocalPathStringSchema.describe(
-    "Absolute filesystem path to an x86, x64 or ARM64 PE image",
-  ),
-  max_file_bytes: z
-    .number()
-    .int()
-    .min(64)
-    .max(MAX_INSPECT_MFC_FILE_BYTES)
-    .default(67108864)
-    .describe(
-      "Maximum bytes this reader reads from the artifact: headers, code and data sections and the import table (default 64 MiB). The one hashing pass is not counted",
-    ),
-  max_records: parameterBudgetSchema(MFC_RECORD_BUDGET).describe(
-    "Maximum possible class records plus vftables to examine; more fails without partial success",
-  ),
-  kind: z
-    .enum(["all", "serializable"])
-    .default("all")
-    .describe(
-      "Return every class, or only classes with a schema number (DECLARE_SERIAL); counts always cover every class",
-    ),
-  offset: z
-    .number()
-    .int()
-    .min(0)
-    .max(0xffffffff)
-    .default(0)
-    .describe("Zero-based index into the selected classes"),
-  limit: z
-    .number()
-    .int()
-    .min(0)
-    .max(MAX_INSPECT_MFC_PAGE)
-    .default(32)
-    .describe("Maximum classes to return in this page; 0 returns counts only"),
-});
-export type InspectMfcClassesInput = z.infer<
-  typeof inspectMfcClassesInputSchema
->;
-
-const importSchema = z.strictObject({
+export const peImportTargetSchema = z.strictObject({
   kind: z.literal("import"),
   iat_rva: hexSchema,
   module: z.string().min(1).nullable(),
   name: z.string().min(1).nullable(),
   ordinal: z.number().int().min(0).max(0xffff).nullable(),
 });
-export type MfcImportTarget = z.infer<typeof importSchema>;
+export type PeImportTarget = z.infer<typeof peImportTargetSchema>;
 
 const baseSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("root") }),
@@ -99,14 +36,14 @@ const baseSchema = z.discriminatedUnion("kind", [
     record_rva: hexSchema,
     name: z.string().min(1),
   }),
-  importSchema,
+  peImportTargetSchema,
   z.strictObject({ kind: z.literal("unknown"), rva: hexSchema }),
 ]);
 export type MfcBaseClass = z.infer<typeof baseSchema>;
 
 const serializeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("code"), rva: hexSchema }),
-  importSchema,
+  peImportTargetSchema,
   z.strictObject({ kind: z.literal("unknown") }),
 ]);
 export type MfcSerializeTarget = z.infer<typeof serializeSchema>;
@@ -141,6 +78,7 @@ export const mfcClassSchema = z.strictObject({
 export type MfcClass = z.infer<typeof mfcClassSchema>;
 
 export const mfcClassesSchema = z.strictObject({
+  source: z.literal("mfc"),
   artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
   machine: uint,
@@ -156,7 +94,7 @@ export const mfcClassesSchema = z.strictObject({
     ambiguous_vftables: uint,
   }),
   page: z.strictObject({
-    kind: z.enum(["all", "serializable"]),
+    kind: z.enum(["mfc", "mfc-serializable"]),
     offset: uint,
     limit: uint,
     returned: uint,

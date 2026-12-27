@@ -100,7 +100,7 @@ const assertRetentionPolicy = (expression: string): void => {
 
 const repository = process.cwd();
 const actionPath = join(repository, ".github/actions/npm-cache/action.yml");
-const readAction = async () =>
+const readAction = async (path = actionPath) =>
   z
     .object({
       inputs: z
@@ -123,7 +123,7 @@ const readAction = async () =>
         ),
       }),
     })
-    .parse(parse(await readFile(actionPath, "utf8")));
+    .parse(parse(await readFile(path, "utf8")));
 
 const readWorkflows = async () => {
   const directory = join(repository, ".github/workflows");
@@ -1009,6 +1009,50 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(String(windowsNativeKey?.run)).toContain("ImageOS");
   expect(String(windowsNativeKey?.run)).toContain("ImageVersion");
   expect(String(windowsNativeKey?.run)).toContain("date -u +%Y-%m-%d");
+});
+
+it("stages only the current build plan once for a cross-run cache miss", async () => {
+  const action = await readAction(
+    join(repository, ".github/actions/portable-build-cache/action.yml"),
+  );
+  const caches = action.runs.steps.filter((step) =>
+    step.uses?.startsWith("actions/cache"),
+  );
+  expect(caches.map((step) => step.with?.path)).toEqual([
+    ".cache/ci-build-cache/",
+    ".cache/ci-build-cache/",
+  ]);
+  const needsSnapshot = z
+    .string()
+    .parse(action.outputs["needs-snapshot"]?.value);
+  const build = workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs
+    ?.build;
+  const stages = build?.steps?.filter((step) =>
+    String(step.run).includes("portable-build-cache.mjs snapshot"),
+  );
+  expect(stages).toHaveLength(2);
+  expect(stages?.[1]?.run).toBe(stages?.[0]?.run);
+  for (const [save, hit, artifact, expected] of [
+    ["true", "", "", true],
+    ["true", "false", "", true],
+    ["true", "true", "", false],
+    ["false", "", "", false],
+    ["true", "", "rea-build-cache", false],
+  ] as const) {
+    const needed = evaluatePolicy(needsSnapshot, {
+      inputs: { save, build_cache_artifact: artifact },
+      steps: { shared: { outputs: { "cache-hit": hit } } },
+    });
+    for (const outcome of ["skipped", "success"]) {
+      const steps = {
+        "portable-cache": { outputs: { "needs-snapshot": String(needed) } },
+        "stage-portable": { outcome },
+      };
+      expect(evaluatePolicy(String(stages?.[1]?.if), { steps })).toBe(
+        expected && outcome === "skipped",
+      );
+    }
+  }
 });
 
 it("shares the portable build cache for confirmed Windows tests", () => {
