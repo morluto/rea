@@ -350,6 +350,33 @@ License-File: body-only
   },
 );
 
+it("unfolds License-File paths without collapsing spaces in the ZIP name", async () => {
+  const root = `${DIST_INFO}/licenses/`;
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/METADATA`]: [
+        "Metadata-Version: 2.4",
+        "Name: demo-pkg",
+        "Version: 1.2.3",
+        "License-File: vendor/Third",
+        " Party.txt",
+        "license-file: two",
+        "  spaces.txt",
+        "License-File: one",
+        "  space.txt",
+        "License-File: one  space.txt",
+      ].join("\r\n"),
+      [`${root}vendor/Third Party.txt`]: "present",
+      [`${root}two  spaces.txt`]: "present",
+      [`${root}one space.txt`]: "different path",
+    },
+  });
+  const report = await parse(bytes);
+  expect(
+    report.limitations.filter((line) => line.includes("License-File")),
+  ).toEqual([WHEEL_LIMITATIONS.missingLicenses(root, ["one  space.txt"])]);
+});
+
 it("decodes no metadata when more than one .dist-info directory is present", async () => {
   const report = await parse(
     await pythonWheelFixture({

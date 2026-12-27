@@ -22,7 +22,7 @@ export const parsePythonWheelHeaders = (
     if (line === "") break;
     if (line.startsWith(" ") || line.startsWith("\t")) {
       if (currentLines === undefined) unparsedLines += 1;
-      else currentLines.push(line.trim());
+      else currentLines.push(line);
       continue;
     }
     const colon = line.indexOf(":");
@@ -33,12 +33,18 @@ export const parsePythonWheelHeaders = (
       unparsedLines += 1;
       continue;
     }
-    currentLines = [line.slice(colon + 1).trim()];
+    currentLines = [line.slice(colon + 1)];
     folded.push({ name: name.toLowerCase(), lines: currentLines });
   }
   const fields = folded.map(({ name, lines }) => ({
     name,
-    value: lines.join("\n").trim(),
+    value:
+      name === "license-file"
+        ? lines.join("").trim()
+        : lines
+            .map((line) => line.trim())
+            .join("\n")
+            .trim(),
   }));
   return { fields: keyedBy(fields, ({ name }) => name), unparsedLines };
 };
