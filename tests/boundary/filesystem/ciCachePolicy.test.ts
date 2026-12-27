@@ -15,6 +15,8 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
+import { planChanges } from "../../../scripts/ci/change-plan.mjs";
+import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   packageScriptNames,
@@ -1135,35 +1137,33 @@ it("publishes verified Windows artifacts only for selected consumers", () => {
   }
 });
 
-it("publishes each hosted npm download cache from one writer", async () => {
-  const writers: { file: string; job: string; save: string }[] = [];
+const npmCacheWriters = () => {
+  const writers = new Map<string, string>();
   for (const { file, workflow } of workflows)
     for (const [job, definition] of Object.entries(workflow.jobs ?? {}))
       for (const step of definition.steps ?? []) {
         if (step.uses !== "./.github/actions/npm-cache") continue;
-        const save = z
-          .record(z.string(), z.unknown())
-          .parse(step.with ?? {}).save;
+        const save = step.with?.save;
         if (save === undefined) continue;
-        writers.push({ file, job, save: z.string().parse(save) });
+        expect(file, job).toBe("ci.yml");
+        expect(writers.has(job), job).toBe(false);
+        writers.set(job, z.string().parse(save));
       }
-  expect(writers).toEqual([
-    { file: "ci.yml", job: "static", save: "true" },
-    { file: "ci.yml", job: "build", save: expect.any(String) },
-    {
-      file: "ci.yml",
-      job: "package-e2e",
-      save: "${{ matrix.platform == 'darwin' }}",
-    },
-    {
-      file: "ci.yml",
-      job: "windows-curated",
-      save: "${{ matrix.suite == 'capabilities' }}",
-    },
+  return writers;
+};
+
+it("publishes each hosted npm download cache from one writer", () => {
+  const writers = npmCacheWriters();
+  expect([...writers.keys()].sort()).toEqual([
+    "build",
+    "package-e2e",
+    "static",
+    "windows-curated",
   ]);
-  const ci = workflows.find(({ file }) => file === "ci.yml");
-  expect(ci?.workflow.jobs?.static?.["runs-on"]).toBe("ubuntu-24.04-arm");
-  const buildWriter = writers.find(({ job }) => job === "build");
+  const jobs = workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs;
+  if (!jobs) throw new Error("Missing CI jobs");
+  expect(jobs.static?.["runs-on"]).toBe("ubuntu-24.04-arm");
+  expect(stepConditionValue(writers.get("static"), {})).toBe(true);
   for (const [os, arch, saves] of [
     ["Linux", "X64", true],
     ["Linux", "ARM64", false],
@@ -1171,11 +1171,52 @@ it("publishes each hosted npm download cache from one writer", async () => {
     ["Windows", "X64", false],
   ] as const) {
     expect(
-      stepConditionValue(buildWriter?.save, { runner: { os, arch } }),
+      stepConditionValue(writers.get("build"), { runner: { os, arch } }),
     ).toBe(saves);
   }
-  expect(ci?.workflow.jobs?.static?.permissions).toBeUndefined();
-  expect(ci?.workflow.jobs?.build?.permissions).toEqual({
+  const { matrix } = planChanges(
+    {
+      event: "schedule",
+      full: true,
+      skipFull: false,
+      base: undefined,
+      head: undefined,
+    },
+    gitRepository(repository),
+  );
+  const packages = matrix.include.filter((row) =>
+    z
+      .boolean()
+      .parse(stepConditionValue(writers.get("package-e2e"), { matrix: row })),
+  );
+  expect(
+    packages
+      .map(({ platform, architecture }) => `${platform}-${architecture}`)
+      .sort(),
+  ).toEqual(["darwin-arm64", "darwin-x64"]);
+
+  const strategy = z
+    .object({ matrix: z.object({ suite: z.string() }) })
+    .parse(jobs["windows-curated"]?.strategy);
+  for (const packageScope of ["false", "true"]) {
+    const suites = z.array(z.string()).parse(
+      evaluatePolicy(strategy.matrix.suite, {
+        fromJSON: JSON.parse,
+        needs: { changes: { outputs: { package: packageScope } } },
+      }),
+    );
+    expect(
+      suites.filter((suite) =>
+        z.boolean().parse(
+          stepConditionValue(writers.get("windows-curated"), {
+            matrix: { suite },
+          }),
+        ),
+      ),
+    ).toEqual(["capabilities"]);
+  }
+  expect(jobs.static?.permissions).toBeUndefined();
+  expect(jobs.build?.permissions).toEqual({
     contents: "read",
     actions: "read",
   });
