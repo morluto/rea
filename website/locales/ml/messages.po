@@ -18552,22 +18552,22 @@ msgstr ""
 #, python-brace-format
 msgctxt "runtime"
 msgid "Copy link to section: {heading}"
-msgstr ""
+msgstr "വിഭാഗത്തിലേക്കുള്ള ലിങ്ക് പകർത്തുക: {heading}"
 
 #: website/public/assets/page.js:117
 msgctxt "runtime"
 msgid "Link copied"
-msgstr ""
+msgstr "ലിങ്ക് പകർത്തി"
 
 #: website/public/assets/page.js:121 website/public/assets/page.js:125
 msgctxt "runtime"
 msgid "Link added to address bar"
-msgstr ""
+msgstr "അഡ്രസ് ബാറിൽ ലിങ്ക് ചേർത്തു"
 
 #: website/public/assets/page.js:144 website/public/assets/page.js:149
 msgctxt "runtime"
 msgid "On this page"
-msgstr ""
+msgstr "ഈ പേജിൽ"
 
 #: website/public/assets/guide-search.js:20
 msgctxt "runtime"

@@ -14,6 +14,20 @@
   --button-text: #ffffff;
   --selection: #c8e6f7;
   --article-text: #3a4550;
+  --terminal-bg: #14191e;
+  --terminal-border: #262f38;
+  --terminal-divider: #2a333c;
+  --terminal-ink: #edf2f6;
+  --terminal-muted: #bdc8d4;
+  --terminal-dot: #81909e;
+  --terminal-action: #d6dee7;
+  --terminal-action-hover-bg: #2a333c;
+  --terminal-action-hover: #ffffff;
+  --terminal-accent: #7fd3ff;
+  --flow-arrow: #8191a2;
+  --guide-tag-ink: #414b55;
+  --announcement-border: rgb(20 25 30 / 50%);
+  --announcement-ink: #36404a;
   --font-latin: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial;
   --font-code: "SFMono-Regular", Consolas, "Liberation Mono";
   --font-sans: var(--font-latin), sans-serif;
@@ -140,7 +154,7 @@ section[id] {
   top: -5rem;
   padding: 0.6rem 1rem;
   background: var(--ink);
-  color: white;
+  color: var(--button-text);
   z-index: 10;
 }
 .skip-link:focus {
@@ -1373,10 +1387,10 @@ pre code {
 .agent-terminal {
   margin-block: 1.5rem;
   overflow: hidden;
-  border: 1px solid #262f38;
+  border: 1px solid var(--terminal-border);
   border-radius: 5px;
-  background: #14191e;
-  color: #edf2f6;
+  background: var(--terminal-bg);
+  color: var(--terminal-ink);
 }
 .terminal-header {
   display: flex;
@@ -1384,8 +1398,8 @@ pre code {
   justify-content: space-between;
   gap: 1rem;
   padding: 0.65rem 1rem;
-  border-bottom: 1px solid #2a333c;
-  color: #bdc8d4;
+  border-bottom: 1px solid var(--terminal-divider);
+  color: var(--terminal-muted);
   font-size: 0.8rem;
 }
 .terminal-title {
@@ -1401,26 +1415,26 @@ pre code {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #81909e;
+  background: var(--terminal-dot);
 }
 .agent-terminal .copy-button {
-  color: #d6dee7;
+  color: var(--terminal-action);
 }
 .agent-terminal .copy-button:hover {
-  background: #2a333c;
-  color: white;
+  background: var(--terminal-action-hover-bg);
+  color: var(--terminal-action-hover);
 }
 .agent-terminal .terminal-prompt {
   margin: 0;
   overflow-wrap: anywhere;
   padding: 1.4rem;
-  color: #edf2f6;
+  color: var(--terminal-ink);
   font-family: var(--font-mono);
   font-size: 0.9rem;
   line-height: 1.9;
 }
 .prompt-symbol {
-  color: #7fd3ff;
+  color: var(--terminal-accent);
   margin-inline-end: 0.65rem;
 }
 .terminal-cursor {
@@ -1429,7 +1443,7 @@ pre code {
   height: 1em;
   margin-inline-start: 0.4em;
   vertical-align: -0.12em;
-  background: #7fd3ff;
+  background: var(--terminal-accent);
   animation: terminal-blink 1s step-end infinite;
 }
 @keyframes terminal-blink {
@@ -1468,7 +1482,7 @@ pre code {
   position: absolute;
   inset-inline-end: -1.4rem;
   top: 2.1rem;
-  color: #8191a2;
+  color: var(--flow-arrow);
 }
 .flow-label {
   display: block;
@@ -1479,7 +1493,7 @@ pre code {
 .flow-node {
   display: block;
   padding: 0.8rem;
-  background: white;
+  background: var(--page);
   border: 1px solid var(--line);
   border-radius: 4px;
   color: var(--accent);
@@ -1551,7 +1565,7 @@ pre code {
   content: "→";
   position: absolute;
   inset-inline-end: -1.3rem;
-  color: #8191a2;
+  color: var(--flow-arrow);
 }
 .workflow-figure figcaption {
   margin-top: 1rem;
@@ -1616,7 +1630,7 @@ pre code {
   padding: 0.2rem 0.55rem;
   background: var(--soft);
   border-radius: 3px;
-  color: #414b55;
+  color: var(--guide-tag-ink);
 }
 .example-files {
   display: flex;
@@ -1899,9 +1913,9 @@ main:has(.home-art) {
   justify-content: center;
   column-gap: 1.4ch;
   padding: 0.55rem 1.25rem;
-  border: 1px solid rgb(20 25 30 / 50%);
+  border: 1px solid var(--announcement-border);
   border-radius: 6px;
-  color: #36404a;
+  color: var(--announcement-ink);
   text-decoration: none;
   transition: border-color 150ms ease;
 }
@@ -2333,13 +2347,13 @@ html[dir="rtl"] .showcase-progress {
 }
 .expert-thought::before {
   bottom: -18px;
-  right: 38px;
+  inset-inline-end: 38px;
   width: 12px;
   height: 12px;
 }
 .expert-thought::after {
   bottom: -30px;
-  right: 47px;
+  inset-inline-end: 47px;
   width: 6px;
   height: 6px;
 }
@@ -2395,13 +2409,14 @@ html[dir="rtl"] .showcase-progress {
   display: block;
   width: 120px;
   height: 90px;
-  margin: 2rem 0 0 auto;
+  margin-block: 2rem 0;
+  margin-inline: auto 0;
 }
 .expert-caption {
   margin: 0.5rem 0 0;
   color: var(--muted);
   font-size: 0.75rem;
-  text-align: right;
+  text-align: end;
 }
 .manual-work-summary {
   margin: 1rem 0 0;
@@ -2654,7 +2669,7 @@ html[dir="rtl"] .showcase-progress {
 .dino-buttons .button {
   background: var(--ink);
   border-color: var(--ink);
-  color: white;
+  color: var(--button-text);
 }
 .dino-controls {
   display: grid;
@@ -2675,14 +2690,14 @@ html[dir="rtl"] .showcase-progress {
   grid-column: 1 / -1;
   width: 100%;
   margin: 0;
-  min-height: 30px;
+  min-height: 44px;
   accent-color: var(--accent);
 }
 .dino-auto-label {
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  min-height: 36px;
+  min-height: 44px;
   font-size: 0.8rem;
   color: var(--muted);
 }
@@ -2770,20 +2785,12 @@ html[dir="rtl"] .showcase-progress {
     align-items: end;
   }
   .expert-thought::before {
-    right: -18px;
+    inset-inline-end: -18px;
     bottom: 42px;
   }
   .expert-thought::after {
-    right: -30px;
+    inset-inline-end: -30px;
     bottom: 36px;
-  }
-  html[dir="rtl"] .expert-thought::before {
-    right: auto;
-    left: -18px;
-  }
-  html[dir="rtl"] .expert-thought::after {
-    right: auto;
-    left: -30px;
   }
   .expert-illustration {
     width: 88px;
@@ -2995,6 +3002,14 @@ html[dir="rtl"] .showcase-progress {
   --button-text: #06121a;
   --selection: #134563;
   --article-text: #c9d2da;
+  --terminal-bg: var(--soft);
+  --terminal-border: var(--line);
+  --terminal-divider: var(--line);
+  --terminal-action-hover-bg: var(--tint);
+  --flow-arrow: var(--muted);
+  --guide-tag-ink: var(--article-text);
+  --announcement-border: rgb(255 255 255 / 70%);
+  --announcement-ink: rgb(236 240 244 / 88%);
 }
 :where(:root[data-theme="dark"]) .dino-stage {
   --dino-ground: var(--line-strong);
@@ -3008,11 +3023,6 @@ html[dir="rtl"] .showcase-progress {
 }
 :where(:root[data-theme="dark"]) .reconstruction-flywheel [stroke="#5b6570"] {
   stroke: var(--muted);
-}
-:where(:root[data-theme="dark"]) .skip-link,
-:where(:root[data-theme="dark"]) .button,
-:where(:root[data-theme="dark"]) .dino-buttons .button {
-  color: var(--button-text);
 }
 :where(:root[data-theme="dark"]) .code-key,
 :where(:root[data-theme="dark"]) .notion-channel,
@@ -3030,21 +3040,8 @@ html[dir="rtl"] .showcase-progress {
   background: var(--tint);
   color: var(--accent);
 }
-:where(:root[data-theme="dark"]) .guide-route span {
-  color: var(--article-text);
-}
 :where(:root[data-theme="dark"]) .prompt {
   border-inline-start-color: var(--line-strong);
-}
-:where(:root[data-theme="dark"]) .agent-terminal {
-  border-color: var(--line);
-  background: var(--soft);
-}
-:where(:root[data-theme="dark"]) .terminal-header {
-  border-bottom-color: var(--line);
-}
-:where(:root[data-theme="dark"]) .agent-terminal .copy-button:hover {
-  background: var(--tint);
 }
 :where(:root[data-theme="dark"]) .workflow-figure {
   background: var(--soft);
@@ -3052,10 +3049,6 @@ html[dir="rtl"] .showcase-progress {
 :where(:root[data-theme="dark"]) .flow-node {
   background: var(--tint);
   border-color: var(--line-strong);
-}
-:where(:root[data-theme="dark"]) .flow-steps li:not(:last-child)::after,
-:where(:root[data-theme="dark"]) .notion-mini-flow li:not(:last-child)::after {
-  color: var(--muted);
 }
 :where(:root[data-theme="dark"]) .percent-controls .percent-key {
   border-color: var(--line-strong);
@@ -3320,6 +3313,21 @@ html[dir="rtl"] .scroll-progress {
 @media (hover: none) {
   .anchor-btn {
     opacity: 0.65;
+  }
+}
+@media (pointer: coarse) {
+  .copy-button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0.5rem 0.75rem;
+  }
+  .anchor-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .footer-column a,
+  .footer-legal a {
+    min-height: 44px;
   }
 }
 
