@@ -8,7 +8,7 @@ const MAX_TARGET_BYTES = 20 * 1024 * 1024;
 const platformCandidates = (): readonly string[] => {
   switch (process.platform) {
     case "win32":
-      return ["C:\\Windows\\explorer.exe"];
+      return ["C:\\Windows\\System32\\cmd.exe"];
     case "darwin":
       return ["/bin/bash"];
     default:
