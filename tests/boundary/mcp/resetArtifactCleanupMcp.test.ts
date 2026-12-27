@@ -3,7 +3,7 @@ import type { Client } from "@modelcontextprotocol/client";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { phaseGate } from "../../support/lifecycleHarness.js";
+import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
 import { z } from "zod";
 
 import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
@@ -11,6 +11,7 @@ import {
   createEvidenceBundle,
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { silentLogger } from "../../../src/logger.js";
 import { ProcessCaptureError } from "../../../src/process/capture/ProcessCaptureError.js";
@@ -20,6 +21,8 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+
+const closeStagedOutput = OwnedStagedOutput.prototype.close;
 
 const currentBundle = async (client: Client) =>
   parseMcpEvidenceBundle(await call(client, "get_evidence_bundle"));
@@ -73,7 +76,6 @@ const fixture = async () => {
 it("retries retained export staging during close without clearing the investigation", async () => {
   const { root, client, before, createClient } = await fixture();
   const exportPath = join(root, "published.json");
-  const originalClose = OwnedStagedOutput.prototype.close;
   let stagingDirectory: string | undefined;
   let canRelease = false;
   const cleanup = vi
@@ -84,7 +86,7 @@ it("retries retained export staging during close without clearing the investigat
         if (!canRelease)
           throw new Error("Controlled export staging cleanup refusal");
       }
-      await originalClose.call(this);
+      await closeStagedOutput.call(this);
     });
   try {
     const exported = await client.callTool({
@@ -123,6 +125,103 @@ it("retries retained export staging during close without clearing the investigat
   }
 });
 
+it("keeps reset cancellation primary when retained export cleanup fails", async () => {
+  const { root, client, session, before, createClient } = await fixture();
+  const exportedPath = join(root, "published.json");
+  const checkpointPath = join(root, "caller-checkpoint.json");
+  const checkpoint = "caller-owned checkpoint";
+  await writeFile(checkpointPath, checkpoint);
+  const retry = phaseGate();
+  const controller = new AbortController();
+  const reason = new Error("cancel while retrying export staging cleanup");
+  let retained: OwnedStagedOutput | undefined;
+  let allowed = false;
+  let attempts = 0;
+  const close = vi
+    .spyOn(OwnedStagedOutput.prototype, "close")
+    .mockImplementation(async function (this: OwnedStagedOutput) {
+      if (dirname(this.directory) === root) retained ??= this;
+      if (this === retained) {
+        if (++attempts === 2) await retry.hold();
+        if (!allowed)
+          throw new Error("Controlled export staging cleanup refusal");
+      }
+      await closeStagedOutput.call(this);
+    });
+  const reset = vi.spyOn(session, "resetInvestigation");
+  let pending: Promise<unknown> | undefined;
+  try {
+    const exported = await client.callTool({
+      name: "export_evidence_bundle",
+      arguments: { path: exportedPath },
+    });
+    expect(parseMcpToolError(exported).error.code).toBe("cleanup_incomplete");
+    if (retained === undefined) throw new Error("Expected retained staging");
+
+    const request = {
+      name: "reset_investigation",
+      arguments: { save_path: checkpointPath, overwrite: true },
+    };
+    pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await retry.reached(pending, "retained export staging retry");
+    const signal = reset.mock.calls[0]?.[0]?.signal;
+    if (signal === undefined) throw new Error("Expected an MCP server signal");
+    const notified = new Promise<void>((resolve) => {
+      signal.addEventListener("abort", () => resolve(), { once: true });
+    });
+    controller.abort(reason);
+    await notified;
+    expect(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    retry.release();
+    const completed = reset.mock.results[0];
+    if (completed?.type !== "return")
+      throw new Error("Expected the reset result");
+    const result = await completed.value;
+    if (result.ok)
+      throw new Error("Expected retained cleanup after cancellation");
+    expect(result.error.cleanupResources).toEqual([retained.directory]);
+    expect(result.error.cleanupPrimary).toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "reset_investigation",
+    });
+    expect(result.error.cleanupPrimary?.cause).toBe(signal.reason);
+    expect(attempts).toBe(2);
+    await access(retained.directory);
+    expect(await readFile(checkpointPath, "utf8")).toBe(checkpoint);
+    expect(await currentBundle(client)).toEqual(before);
+
+    allowed = true;
+    await call(client, request.name, request.arguments);
+    expect(attempts).toBe(3);
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(projectAnalysisError(result.error).code).toBe("cancelled");
+    await expect(access(retained.directory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(
+      parseEvidenceBundle(JSON.parse(await readFile(checkpointPath, "utf8"))),
+    ).toEqual(before);
+    expect(await currentBundle(client)).toEqual(createEvidenceBundle([]));
+    expect(createClient).not.toHaveBeenCalled();
+  } finally {
+    controller.abort();
+    allowed = true;
+    retry.release();
+    const completed = reset.mock.results[0];
+    await Promise.allSettled([
+      pending,
+      completed?.type === "return" ? completed.value : undefined,
+    ]);
+    reset.mockRestore();
+    close.mockRestore();
+  }
+});
+
 it("drains ordinary exports and refuses reset until their retained artifact owner releases", async () => {
   const { root, client, session, before, createClient } = await fixture();
   const exportPath = join(root, "published.json");
@@ -130,7 +229,6 @@ it("drains ordinary exports and refuses reset until their retained artifact owne
   const checkpointBytes = Buffer.from("caller-owned checkpoint");
   await writeFile(checkpointPath, checkpointBytes);
   const ordinaryExportFinalCleanup = phaseGate();
-  const originalClose = OwnedStagedOutput.prototype.close;
   const originalProcessRetry =
     ProcessCaptureResourceScope.prototype.retryCleanup;
   let retainedOutput: OwnedStagedOutput | undefined;
@@ -167,7 +265,7 @@ it("drains ordinary exports and refuses reset until their retained artifact owne
         if (!cleanupAllowed)
           throw new Error("Controlled ordinary-export staging cleanup refusal");
       }
-      await originalClose.call(this);
+      await closeStagedOutput.call(this);
     });
   const pending: Promise<unknown>[] = [];
   try {
