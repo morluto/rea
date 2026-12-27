@@ -5853,6 +5853,7 @@
 * **config:** share Ghidra launch control checks ([52c2043](https://github.com/morluto/rea/commit/52c20436b92e1b3c5659f08e6be6da7fcc4f6b64))
 * **config:** share Ghidra launch duration cases ([#18449](https://github.com/morluto/rea/issues/18449)) ([ba1351c](https://github.com/morluto/rea/commit/ba1351c7f69f49ff9dc1b2486d28b7d15aae6eba))
 * **config:** share Goose YAML command edits ([#19349](https://github.com/morluto/rea/issues/19349)) ([41e9984](https://github.com/morluto/rea/commit/41e9984f9de6a60549c669184ac73e8de0a3d523))
+* **conformance:** table late cancellation of completed output ([#25900](https://github.com/morluto/rea/issues/25900)) ([83fc6f4](https://github.com/morluto/rea/commit/83fc6f40a2df018d1393c2c26f40068a86299f79))
 * consolidate Rizin executable identity checks ([#24178](https://github.com/morluto/rea/issues/24178)) ([049c00f](https://github.com/morluto/rea/commit/049c00f8cba5444da3c669c770db61d36999416c))
 * **contracts:** check recorded output after live schema compaction ([#24951](https://github.com/morluto/rea/issues/24951)) ([2adf2ad](https://github.com/morluto/rea/commit/2adf2ad5d9176a0e678a4e4495aabd6894a27ad7))
 * **contracts:** consolidate batch decompile address checks ([#24967](https://github.com/morluto/rea/issues/24967)) ([ff881d4](https://github.com/morluto/rea/commit/ff881d4f220f569993c9c10b9f5d699f8c74b47a))
