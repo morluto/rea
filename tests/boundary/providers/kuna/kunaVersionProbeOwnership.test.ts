@@ -322,14 +322,20 @@ it.skipIf(process.platform === "win32")(
     await writeFile(input.path, "target");
     const options = { resourceScope: resourceScopeFor(scope) };
     try {
-      const first = await provider.resolveAnalysisProfile(input, options);
+      const controller = new AbortController();
+      const pending = provider.resolveAnalysisProfile(input, {
+        ...options,
+        signal: controller.signal,
+      });
+      await waitForFile(parentExited);
+      await launcher.exits[0];
+      controller.abort();
+      const first = await pending;
       expect(first.ok).toBe(false);
-      if (first.ok)
-        throw new Error("Expected the held version probe to time out");
+      if (first.ok) throw new Error("Expected the held version probe to stop");
       const primary = first.error;
       expect(primary.cleanupIncomplete).toBe(true);
       expect(scope.hasPending).toBe(true);
-      await waitForFile(parentExited);
 
       const blocked = await provider.resolveAnalysisProfile(input, options);
       expect(blocked.ok).toBe(false);

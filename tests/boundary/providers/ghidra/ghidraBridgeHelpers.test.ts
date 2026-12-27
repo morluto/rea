@@ -438,6 +438,30 @@ describe.skipIf(jdk === undefined)(
 );
 
 describe.skipIf(jdk === undefined)(
+  "ReaGhidraBridge decompileAheadOrder",
+  () => {
+    const near = [1, 3, 2];
+    const far = Array.from({ length: 20 }, (_, index) => 100 + index);
+    const largest = (count: number, below = 120) =>
+      Array.from({ length: count }, (_, index) => below - 1 - index);
+
+    it.each([
+      ["starts the eight largest later functions first", [0], largest(8)],
+      ["adds the next largest to the held ones", largest(8), largest(8, 112)],
+      ["holds at most sixteen", largest(13), largest(3, 107)],
+      ["adds none while sixteen are held", largest(16), []],
+    ])("%s", async (_, held, early) => {
+      const stdout = await runBridgeProbe(
+        requireProbe(),
+        "read-ahead-order",
+        [near, far, held].map(String).join("\n"),
+      );
+      expect(JSON.parse(stdout)).toEqual([...early, ...near]);
+    });
+  },
+);
+
+describe.skipIf(jdk === undefined)(
   "ReaGhidraBridge spellingMatches and ValueMatcher.requiresLeafCheck",
   () => {
     it("exercises production literalMatcher, literalCandidateMatcher, and regexMatcher across leaf checks", async () => {

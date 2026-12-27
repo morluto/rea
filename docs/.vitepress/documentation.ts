@@ -166,7 +166,7 @@ export const documentationSections = [
         "/pe-unwind-ranges",
         "guides/native/",
       ),
-      guideAtRoute("MFC classes", "/mfc-classes", "guides/native/"),
+      guideAtRoute("C++ and MFC classes", "/cpp-classes", "guides/native/"),
       guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
       guideAtRoute(
         "Kernel kallsyms tables",

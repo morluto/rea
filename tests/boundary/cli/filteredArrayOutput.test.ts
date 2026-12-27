@@ -504,11 +504,7 @@ it.each([
     "entries",
     { kind: "primary", returned: 1, total: 2 },
   ],
-  [
-    "inspect_mfc_classes",
-    "classes",
-    { kind: "serializable", returned: 1, total: 2 },
-  ],
+  ["inspect_cpp_classes", "classes", { kind: "rtti", returned: 1, total: 2 }],
   ["inspect_dwarf_units", "units", {}],
   ["inspect_kernel_symbols", "symbols", { returned: 1, total: 2 }],
   [

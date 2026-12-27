@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { closePagesAfter, launchBrowser } from "./page-fixture.mjs";
+
+const browser = await launchBrowser();
 
 await test("guide search retries, reuses its index and opens the matching heading", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const origin = "https://rea.tools";
   const page = await browser.newPage();
   const files = new Map([
@@ -101,10 +100,7 @@ await test("guide search retries, reuses its index and opens the matching headin
 });
 
 await test("Turkish guide search finds lowercase tool names and keeps Turkish casing", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const origin = "https://rea.tools";
   const page = await browser.newPage({ locale: "tr" });
   const translations = Promise.withResolvers();
@@ -194,10 +190,7 @@ await test("Turkish guide search finds lowercase tool names and keeps Turkish ca
 });
 
 await test("Spanish guide search matches unaccented vowels", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage({ locale: "es-ES" });
   const origin = "https://rea.tools";
   const files = new Map([
@@ -231,10 +224,7 @@ await test("Spanish guide search matches unaccented vowels", async (t) => {
 });
 
 await test("French guide search matches unaccented queries", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage({ locale: "fr-FR" });
   const origin = "https://rea.tools";
   const files = new Map([
@@ -263,10 +253,7 @@ await test("French guide search matches unaccented queries", async (t) => {
 });
 
 await test("guide search displays results for a restored query", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage({ locale: "ar-EG" });
   const origin = "https://rea.tools";
   await page.route("**/*", (route) => {
@@ -333,10 +320,7 @@ await test("guide search displays results for a restored query", async (t) => {
 });
 
 await test("guide labels are normalized once per locale across searches", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
   const origin = "https://rea.tools";
   await page.route("**/*", (route) => {
@@ -389,10 +373,7 @@ await test("guide labels are normalized once per locale across searches", async 
 });
 
 await test("typed straight quotes match an opening single quotation mark", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
   const origin = "https://rea.tools";
   await page.route("**/*", (route) => {
@@ -432,10 +413,7 @@ await test("typed straight quotes match an opening single quotation mark", async
 });
 
 await test("Arabic guide search matches headings with optional vowel marks", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
   const origin = "https://rea.tools";
   await page.route(origin + "/", (route) =>
@@ -483,10 +461,7 @@ await test("Arabic guide search matches headings with optional vowel marks", asy
 });
 
 await test("Persian guide search finds headings without typing a half-space", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage();
   const origin = "https://rea.tools";
   await page.route("**/*", (route) => {
@@ -532,10 +507,7 @@ await test("Persian guide search finds headings without typing a half-space", as
 });
 
 await test("the beginner guide keeps the last contents link reachable on short screens", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage({
     viewport: { width: 1024, height: 320 },
     reducedMotion: "reduce",
@@ -568,10 +540,7 @@ await test("the beginner guide keeps the last contents link reachable on short s
 });
 
 await test("guide search opens matching setup and FAQ disclosures", async (t) => {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const origin = "https://rea.tools";
   for (const [locale, prefix, edition, setupQuery, privacyQuery] of [
     ["en", "", "", "working folder", "upload my app"],
@@ -632,3 +601,5 @@ await test("guide search opens matching setup and FAQ disclosures", async (t) =>
     });
   }
 });
+
+await browser.close();
