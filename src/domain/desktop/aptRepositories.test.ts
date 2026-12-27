@@ -1062,7 +1062,7 @@ describe("repository kinds and key files", () => {
     ).toBe(false);
   });
 
-  it("decodes every armored key block to binary and tells armor from binary by content", () => {
+  it("decodes every complete armored key block and refuses a cut-off block", () => {
     const first = Buffer.from(Array.from({ length: 70 }, (_, index) => index));
     const second = Buffer.from([0x99, 0x01, 0x0d]);
     const armor = (bytes: Buffer, header: string) =>
@@ -1083,6 +1083,15 @@ describe("repository kinds and key files", () => {
     expect(dearmorPublicKeys(text)?.toString("hex")).toBe(
       Buffer.concat([first, second]).toString("hex"),
     );
+    const cutOff = text.subarray(
+      0,
+      text.lastIndexOf("-----END PGP PUBLIC KEY BLOCK-----"),
+    );
+    expect(dearmorPublicKeys(cutOff)).toBeUndefined();
+    const restarted = Buffer.from(
+      `${armor(first, "Comment: cut short").replace("-----END PGP PUBLIC KEY BLOCK-----", "")}${armor(second, "Comment: next")}`,
+    );
+    expect(dearmorPublicKeys(restarted)).toBeUndefined();
     expect(dearmorPublicKeys(Buffer.from("not a key"))).toBeUndefined();
   });
 });
