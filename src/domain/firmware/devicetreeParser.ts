@@ -55,19 +55,26 @@ const FDT_CHOSEN_SUMMARY_PROPERTIES: ReadonlySet<string> = new Set([
   "stdout-path",
 ]);
 const FDT_PHANDLE_PROPERTIES = ["phandle", "linux,phandle"] as const;
-const FDT_SINGLE_CELL_PROPERTIES: ReadonlySet<string> = new Set([
-  ...FDT_PHANDLE_PROPERTIES,
-  "#address-cells",
-  "#size-cells",
-  "interrupt-parent",
-  "remote-endpoint",
-  "msi-parent",
-]);
 const FDT_PHANDLE_REFERENCE_PROPERTIES: ReadonlySet<string> = new Set([
   "interrupt-parent",
   "remote-endpoint",
   "msi-parent",
 ]);
+const FDT_SINGLE_CELL_PROPERTIES: ReadonlySet<string> = new Set([
+  ...FDT_PHANDLE_PROPERTIES,
+  "#address-cells",
+  "#size-cells",
+]);
+
+const isReferenceMetadata = (path: string) =>
+  path === "/aliases" ||
+  path === "/__symbols__" ||
+  path === "/__fixups__" ||
+  path === "/__local_fixups__" ||
+  path.startsWith("/__local_fixups__/");
+
+const isPhandleReference = (path: string, name: string) =>
+  FDT_PHANDLE_REFERENCE_PROPERTIES.has(name) && !isReferenceMetadata(path);
 
 const unassignedByteLimitations = (
   bytes: Buffer,
@@ -262,7 +269,9 @@ export const parseDevicetree = (
         strings = raw.subarray(0, -1).toString("ascii").split("\0");
       }
       const cells =
-        FDT_SINGLE_CELL_PROPERTIES.has(name) && length === 4
+        length === 4 &&
+        (FDT_SINGLE_CELL_PROPERTIES.has(name) ||
+          isPhandleReference(owner.node.path, name))
           ? [u32(cursor)]
           : null;
       const property = {
@@ -408,28 +417,32 @@ export const parseDevicetree = (
       });
   }
   const references: Devicetree["references"] = [];
-  for (const node of nodes)
+  for (const node of nodes) {
     for (const property of node.properties) {
+      if (!isPhandleReference(node.path, property.name)) continue;
       const phandle = property.derived.cells?.[0];
-      if (
-        FDT_PHANDLE_REFERENCE_PROPERTIES.has(property.name) &&
-        phandle !== undefined
-      ) {
-        const target = handles.get(phandle) ?? null;
-        admit(
-          256 +
-            (node.path.length + property.name.length + (target?.length ?? 0)) *
-              2,
+      if (phandle === undefined) {
+        if (property.name === "msi-parent") continue;
+        admit(node.path.length * 2 + 256);
+        recordUndecoded(
+          `${property.name} at ${node.path} is not a single cell. No reference was decoded.`,
         );
-        references.push({
-          source: node.path,
-          property: property.name,
-          phandle,
-          target,
-          confidence: "derived",
-        });
+        continue;
       }
+      const target = handles.get(phandle) ?? null;
+      admit(
+        256 +
+          (node.path.length + property.name.length + (target?.length ?? 0)) * 2,
+      );
+      references.push({
+        source: node.path,
+        property: property.name,
+        phandle,
+        target,
+        confidence: "derived",
+      });
     }
+  }
   const aliasNames = propertiesByPath.get("/aliases")?.keys() ?? [];
   const report: Devicetree = {
     artifact,
