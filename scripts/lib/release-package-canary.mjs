@@ -5,7 +5,6 @@ import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { DEFAULT_CATALOG_IDENTITY } from "../../dist/contracts/catalog/catalogIdentity.js";
 import { MCP_TARGET_FREE_ENVIRONMENT_OVERRIDES } from "../../dist/config/mcpTargetEnvironment.js";
 import { mergeEnvironmentOverrides } from "../../dist/process/snapshotEnvironment.js";
 import { verifyCompleteToolCatalog } from "./verify-package-core.mjs";
@@ -98,9 +97,11 @@ export async function verifyCanaryMcp(
     try {
       await owner.open(client, transport);
       const toolNames = await verifyCompleteToolCatalog(client);
+      const { TOOL_CONTRACTS } =
+        await import("../../dist/contracts/toolContracts.js");
       return {
         mcpTools: toolNames.length,
-        canonicalMcpTools: DEFAULT_CATALOG_IDENTITY.counts.mcp_tools,
+        canonicalMcpTools: TOOL_CONTRACTS.length,
       };
     } catch (cause) {
       throw new Error(`Installed package MCP verification failed: ${stderr}`, {
