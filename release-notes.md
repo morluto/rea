@@ -1637,6 +1637,7 @@
 * **mcp:** cancel retained error link sizing ([#24245](https://github.com/morluto/rea/issues/24245)) ([d923634](https://github.com/morluto/rea/commit/d923634ffb2e1e9576d5d9095223e713c8a7a0dd))
 * **mcp:** cancel retained Evidence link sizing ([#24226](https://github.com/morluto/rea/issues/24226)) ([e3ef408](https://github.com/morluto/rea/commit/e3ef4080dc9ce6f7e546257b217e3896ed8d7a44))
 * **mcp:** cancel retained JavaScript fact grouping ([#24438](https://github.com/morluto/rea/issues/24438)) ([63b0ace](https://github.com/morluto/rea/commit/63b0ace2887677a67afdbf30f8c49f8e209428d0))
+* **mcp:** cancel retained JavaScript module scans ([#25497](https://github.com/morluto/rea/issues/25497)) ([502d2a6](https://github.com/morluto/rea/commit/502d2a6dfe19e8da6072a7229e1046b652345788))
 * **mcp:** cancel sizing inside a tool catalog definition ([#25413](https://github.com/morluto/rea/issues/25413)) ([50cabc8](https://github.com/morluto/rea/commit/50cabc8ae69b6dd2febc51f01bc32d5ccc299212))
 * **mcp:** cancel source-map declaration projection ([#24270](https://github.com/morluto/rea/issues/24270)) ([656c7ce](https://github.com/morluto/rea/commit/656c7ce415e124f09711ec6d01e3a6c98770c9a7))
 * **mcp:** cancel unencoded tool-error sizing ([#25401](https://github.com/morluto/rea/issues/25401)) ([616629f](https://github.com/morluto/rea/commit/616629ffb18062279311c10883fead81f23bab98))
