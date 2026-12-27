@@ -34,9 +34,7 @@ const buildEnvBlock = (
   if (terminated && cursor < data.length) data[cursor] = 0x00;
 
   const out = Buffer.alloc(headerBytes + dataLength);
-  const checksum = corruptCrc
-    ? (crc32(data) ^ 0xff) >>> 0
-    : crc32(data) >>> 0;
+  const checksum = corruptCrc ? (crc32(data) ^ 0xff) >>> 0 : crc32(data) >>> 0;
   if (endian === "little") out.writeUInt32LE(checksum, 0);
   else out.writeUInt32BE(checksum, 0);
   if (redundant) out.writeUInt8(flags, 4);

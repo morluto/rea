@@ -132,11 +132,7 @@ export const parseUbootEnvBlock = (
     );
   }
   const size = options.size ?? bytes.length - offset;
-  if (
-    !Number.isSafeInteger(size) ||
-    size < 0 ||
-    size > bytes.length - offset
-  ) {
+  if (!Number.isSafeInteger(size) || size < 0 || size > bytes.length - offset) {
     return err(
       malformedInput(
         UBOOT_ENV_FORMAT,
@@ -177,11 +173,9 @@ export const parseUbootEnvBlock = (
   }
 
   const header = bytes.subarray(offset, dataOffset);
-  const storedCrcLe = BinaryReader.fromView(
-    header,
-    true,
-    UBOOT_ENV_FORMAT,
-  ).u32(0);
+  const storedCrcLe = BinaryReader.fromView(header, true, UBOOT_ENV_FORMAT).u32(
+    0,
+  );
   const bigEndianHeader = BinaryReader.fromView(
     header,
     false,
