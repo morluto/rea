@@ -443,8 +443,17 @@ const parseTar = (
     const local = pax[key];
     return local === "" ? undefined : (local ?? globalPax[key]);
   };
-  let globalUid: number | undefined;
-  let globalGid: number | undefined;
+  const globalOwnerIds: Record<"uid" | "gid", number | undefined> = {
+    uid: undefined,
+    gid: undefined,
+  };
+  const ownerId = (key: "uid" | "gid", field: Uint8Array) => {
+    const value = paxText(key);
+    if (value === undefined) return nonNegativeTarNumber(field);
+    return (
+      (pax[key] === undefined ? globalOwnerIds[key] : paxId(value)) ?? null
+    );
+  };
   let globalSize: { readonly value: number } | "invalid" | undefined;
   let charged = bytes.length;
   while (offset + TAR_BLOCK_BYTES <= bytes.length) {
@@ -621,8 +630,8 @@ const parseTar = (
         else targetUndecodable.delete(key);
       }
       if (isGlobal) {
-        globalUid = paxId(globalPax.uid);
-        globalGid = paxId(globalPax.gid);
+        globalOwnerIds.uid = paxId(globalPax.uid);
+        globalOwnerIds.gid = paxId(globalPax.gid);
         if (globalPax.size === undefined) globalSize = undefined;
         else {
           const parsedSize = paxId(globalPax.size);
@@ -677,12 +686,8 @@ const parseTar = (
         : (longlink?.undecodable ?? headerLink.undecodable);
     if (nameUndecodable || linkUndecodable) result.undecodableNames += 1;
     const mode = nonNegativeTarNumber(header.subarray(100, 108));
-    const uid =
-      (pax.uid === undefined ? globalUid : paxId(pax.uid)) ??
-      nonNegativeTarNumber(header.subarray(108, 116));
-    const gid =
-      (pax.gid === undefined ? globalGid : paxId(pax.gid)) ??
-      nonNegativeTarNumber(header.subarray(116, 124));
+    const uid = ownerId("uid", header.subarray(108, 116));
+    const gid = ownerId("gid", header.subarray(116, 124));
     const user = nonempty(
       paxText("uname") ?? tarText(header.subarray(265, 297)).text,
     );
@@ -955,7 +960,9 @@ const parseControl = (
   const fields =
     text === null
       ? undefined
-      : deb822Paragraphs(text, 1, (name) => repeated.add(name))[0];
+      : deb822Paragraphs(text, 1, (name) => repeated.add(name), {
+          keepFieldless: true,
+        })[0];
   const fieldValue = (name: string): string | undefined =>
     repeated.has(name) ? undefined : fields?.get(name);
   const textField = (name: string): string | null => nonempty(fieldValue(name));
@@ -973,7 +980,19 @@ const parseControl = (
       "control",
       `Repeated field names in the first control paragraph: ${String(repeated.size)}. Values for these fields were omitted.`,
     );
-  const versionText = textField("version");
+  const identityField = (name: string): string | null => {
+    const key = name.toLowerCase();
+    const value = textField(key);
+    if (text !== null && value === null && !repeated.has(key))
+      addControlIssue(
+        name,
+        `${name} is missing or empty in the first control paragraph.`,
+      );
+    return value;
+  };
+  const packageName = identityField("Package");
+  const versionText = identityField("Version");
+  const architecture = identityField("Architecture");
   let version: DebControl["version"] = null;
   if (versionText !== null) {
     const parsed = parseDebianVersion(versionText);
@@ -1062,9 +1081,9 @@ const parseControl = (
     );
   return {
     control: {
-      package: textField("package"),
+      package: packageName,
       version,
-      architecture: textField("architecture"),
+      architecture,
       maintainer: textField("maintainer"),
       installed_size,
       section: textField("section"),

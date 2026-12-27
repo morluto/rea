@@ -273,6 +273,73 @@ it("reuses keyless row counts after a column reorder", () => {
   expect(reads).toBeLessThan(rows.length);
 });
 
+it.each(["same columns", "added column", "omitted timestamp"] as const)(
+  "indexes SQLite row counts after a primary key migration with %s",
+  (layout) => {
+    const addedColumn = layout === "added column";
+    const timestamp = layout === "omitted timestamp";
+    const columns = ["id", "rank", "body", ...(timestamp ? ["saved"] : [])];
+    const rows: JsonValue[][] = Array.from({ length: 128 }, (_, id) => [
+      id,
+      128 - id,
+      { blob_hex: id.toString(16).padStart(2, "0") },
+      ...(timestamp ? ["2026-11-04 09:00:00"] : []),
+    ]);
+    rows[0]![2] = { text: "\uFFFD", bytes_hex: "80" };
+    const afterRows = rows.map((row) => [
+      ...row,
+      ...(addedColumn ? ["new column"] : []),
+    ]);
+    afterRows[0]![2] = { bytes_hex: "80", text: "\uFFFD" };
+    let reads = 0;
+    Object.defineProperty(rows[0]!, 0, {
+      get() {
+        reads++;
+        return 0;
+      },
+    });
+    const before = database({
+      notes: {
+        columns,
+        primary_key: ["id"],
+        rows,
+        truncated: false,
+      },
+      other: table("old"),
+    });
+    const after = database({
+      notes: {
+        columns: [...columns, ...(addedColumn ? ["extra"] : [])],
+        primary_key: ["rank"],
+        rows: afterRows,
+        truncated: false,
+      },
+      other: table("new"),
+    });
+    const checks = draft(before, after)?.suggested ?? [];
+    if (addedColumn) {
+      expect(checks[0]).toMatchObject({
+        kind: "row_present",
+        table: "notes",
+        where: { id: 0, rank: 128, extra: "new column" },
+      });
+      expect(checks).toHaveLength(10);
+    } else {
+      expect(checks).toEqual([
+        {
+          kind: "row_present",
+          file: FILE,
+          table: "other",
+          where: { id: 1, body: "new" },
+        },
+      ]);
+    }
+    expect(reads).toBeLessThan(10);
+    expect(passing(FILE, after, checks, "sqlite").every(Boolean)).toBe(true);
+    expect(passing(FILE, before, checks, "sqlite").some(Boolean)).toBe(false);
+  },
+);
+
 it("compares wide reordered rows with a newly added field", () => {
   const names = Array.from({ length: 512 }, (_, i) => "field" + String(i));
   const values = names.map((_, i) => i);
@@ -294,6 +361,66 @@ it("compares wide reordered rows with a newly added field", () => {
       where: { id: 1, extra: "new" },
     },
   ]);
+});
+
+describe("SQLite rebuilds that change the key columns", () => {
+  const notes = (primary_key: string[], body = "alpha") =>
+    database({
+      notes: {
+        columns: ["id", "rank", "body"],
+        primary_key,
+        rows: [
+          [1, 2, body],
+          [2, 1, "beta"],
+        ],
+        truncated: false,
+      },
+    });
+
+  it.each([
+    { before: ["id"], after: ["rank"] },
+    { before: ["id"], after: [] },
+    { before: [], after: ["id"] },
+    { before: ["id"], after: ["id", "rank"] },
+  ])(
+    "keeps unchanged rows when the key goes from $before to $after",
+    ({ before, after }) => {
+      expect(draft(notes(before), notes(after))).toBeUndefined();
+    },
+  );
+
+  it("distinguishes the edited row from a neighbor with a matching former key", () => {
+    const before = notes(["id"]);
+    const after = notes(["rank"], "beta");
+    const file = draft(before, after);
+    const checks = file?.suggested ?? [];
+    expect(passing(FILE, before, checks, "sqlite")).toContain(false);
+    expect(passing(FILE, after, checks, "sqlite").every(Boolean)).toBe(true);
+    expect(file?.change).toMatchObject({
+      added: ['notes:[1,2,"beta"]'],
+      removed: ['notes:[1,2,"alpha"]'],
+      changed: [],
+    });
+  });
+
+  it("keeps an edit to a shared column when a new layout has the same row array", () => {
+    const view = (columns: string[], key: string) =>
+      database({
+        notes: {
+          columns,
+          primary_key: [key],
+          rows: [[1, 2, "alpha"]],
+          truncated: false,
+        },
+      });
+    const before = view(["id", "rank", "body"], "id");
+    const after = view(["rank", "seq", "body"], "rank");
+    const file = draft(before, after);
+    expect(file?.change).toMatchObject({ changed_count: 1 });
+    const checks = file?.suggested ?? [];
+    expect(passing(FILE, before, checks, "sqlite")).toContain(false);
+    expect(passing(FILE, after, checks, "sqlite").every(Boolean)).toBe(true);
+  });
 });
 
 describe("SQLite rebuilds that reorder composite keys", () => {

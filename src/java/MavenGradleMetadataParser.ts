@@ -425,7 +425,7 @@ const parseGradleDependency = <
       gradle_version.strictly ??
       gradle_version.prefers,
   };
-  unresolved.coordinates(coordinates, "variant", index, false);
+  unresolved.coordinates(coordinates, "variant", index, false, gradle_version);
   const excludes = gradleObjects(value.excludes, "excludes");
   const attributes = gradleObject(value.attributes, "dependency.attributes");
   const category = gradleStringField(

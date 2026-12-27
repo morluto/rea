@@ -392,7 +392,8 @@ jobs:
         run: npm run ci:static-context
       - name: Run deep static checks
         env:
-          GOMEMLIMIT: "3GiB"
+          GOMAXPROCS: "2"
+          GOMEMLIMIT: "9GiB"
         run: npm run check:ci:deep:job
       - name: Save validated deep static task cache
         if: >-

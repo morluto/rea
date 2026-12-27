@@ -63,21 +63,30 @@ import {
   projectPythonWheelView,
   projectPythonWheelViewSteps,
 } from "./pythonWheelView.js";
-import { projectVsixPackageView } from "./vsixPackageView.js";
+import {
+  projectVsixPackageView,
+  projectVsixPackageViewSteps,
+} from "./vsixPackageView.js";
 import {
   projectBamlDocumentView,
   projectBamlDocumentViewSteps,
 } from "./bamlDocumentView.js";
 import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
 import { projectProtobufDescriptorsView } from "./protobufDescriptorsView.js";
-import { projectManagedFeatureInventoryView } from "./managedFeatureInventoryView.js";
+import {
+  projectManagedFeatureInventoryView,
+  projectManagedFeatureInventoryViewSteps,
+} from "./managedFeatureInventoryView.js";
 import {
   projectOciImageLayoutView,
   projectOciImageLayoutViewSteps,
 } from "./ociImageLayoutView.js";
 import { projectNativeExportsView } from "./nativeExportsView.js";
 import { projectPeImportsView } from "./peImportsView.js";
-import { projectPeResourcesView } from "./peResourcesView.js";
+import {
+  projectPeResourcesView,
+  projectPeResourcesViewSteps,
+} from "./peResourcesView.js";
 import { projectElfDependenciesView } from "./elfDependenciesView.js";
 import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -249,6 +258,14 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (view.kind === "summary" && parent.operation === "inspect_pe_resources") {
+    const result = yield* projectPeResourcesViewSteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_vsix_package") {
+    const result = yield* projectVsixPackageViewSteps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_python_wheel") {
     const result = yield* projectPythonWheelViewSteps(parent, view);
     return () => result;
@@ -276,6 +293,13 @@ export function* prepareReportArrayProjector(
     (view.kind === "summary" && parent.operation === "inspect_il2cpp_metadata")
   )
     return yield* prepareIl2cppMetadataProjector(parent, view);
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inventory_managed_features"
+  ) {
+    const result = yield* projectManagedFeatureInventoryViewSteps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_baml") {
     const result = yield* projectBamlDocumentViewSteps(parent, view);
     return () => result;

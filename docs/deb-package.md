@@ -60,6 +60,10 @@ Provides, and Enhances are parsed into groups of alternatives with version
 operators and architecture qualifiers. Missing optional fields stay `null`,
 not empty lists or empty strings.
 
+REA checks `Package`, `Version`, and `Architecture` in the first paragraph.
+Each missing or empty identity field produces a `malformed` issue and makes
+coverage `partial`. Values in later paragraphs cannot fill these gaps.
+
 A repeated field in the first paragraph makes coverage `partial`.
 For example, `Depends: libc6` followed by `depends: zlib1g` leaves
 `control.relationships.depends` as `null`. Neither line takes precedence.
@@ -81,9 +85,14 @@ never executed. The `triggers` file is a dpkg directive list, not a maintainer
 script, so it is not counted here.
 
 `data_entries` inventories data.tar paths with type, mode, size, owner, and
-symlink or hardlink target. `md5sums_cross_check` compares listed md5sums
-paths to regular files and hard links in that inventory. It skips symbolic
-links and does not hash file contents.
+symlink or hardlink target. PAX `uid` and `gid` records override the numeric
+owner IDs in the tar header. An empty value restores the header ID. A
+nonempty value outside the decimal range 0 through 9007199254740991 or
+with nondecimal characters gives `null` for that ID.
+
+`md5sums_cross_check` compares listed md5sums paths to regular files and
+hard links in that inventory. It skips symbolic links and does not hash
+file contents.
 
 For example, suppose `md5sums` lists `usr/bin/tool` and `usr/bin/alias`.
 The data archive contains the regular file `tool` and an alias pointing

@@ -88,8 +88,14 @@ it.each([
     const result = { count };
     const complete = await runFilteredCli(result, "toon");
     const selected = await runFilteredCli(result, "toon", "count");
+    const repeated = await runFilteredCli(
+      result,
+      "toon",
+      "count, count,.count",
+    );
     expect(decodeToon(complete)).toEqual({ count: expected });
     expect(decodeToon(selected)).toBe(expected);
+    expect(repeated).toBe(selected);
   },
 );
 
@@ -249,6 +255,35 @@ it("selects fields after comma and space in CLI output", async () => {
   );
   expect(JSON.parse(output)).toEqual({ name: "sample", source: "local" });
 });
+
+it.each(["json", "jsonl"] as const)(
+  "keeps a repeated field selection scalar in %s rows",
+  async (format) => {
+    const once = await runFilteredCli(source, format, "selected");
+    expect(
+      await runFilteredCli(source, format, "selected, selected,.selected"),
+    ).toBe(once);
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
+  "exports one collection for a repeated %s path after resolving separator spaces",
+  async (format) => {
+    const value = { page: namedRowsDocument };
+    const filter = "page.rows, page.rows";
+    const output = await runFilteredCli(value, format, filter, ["name"]);
+    const [meta, ...lines] = output.trimEnd().split(/\r?\n/u);
+    expect(JSON.parse(meta!.slice("# rea-delimited-v1 ".length))).toMatchObject(
+      {
+        selected_path: ["page", "rows"],
+      },
+    );
+    expect(lines).toEqual(["name", "first", "second", "third"]);
+    const distinct = { ...value, " page": namedRowsDocument };
+    const error = await runFilteredCli(distinct, format, filter, ["name"], 1);
+    expect(JSON.parse(error)).toMatchObject({ code: "invalid_request" });
+  },
+);
 
 it("preserves exact whitespace keys in a multi-field filter", async () => {
   const value = {

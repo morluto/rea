@@ -880,12 +880,19 @@ const delimitedPage = ({ ancestors, path }: DelimitedRowsSelection) => {
       next_offset: page.next_offset,
       matching_records: owner.matching_records,
     };
+  if (path.length !== 2 || path[0] !== "normalized_result") return undefined;
+  const operation = ancestors[0]?.operation;
   if (
-    path.length !== 2 ||
-    path[0] !== "normalized_result" ||
-    ancestors[0]?.operation !== "inspect_macho_function_starts"
+    rows === "events" &&
+    (operation === "inspect_evtx_archive" || operation === "inspect_nettrace")
   )
-    return undefined;
+    return {
+      ...bounds,
+      returned: page.returned,
+      total: page.total,
+      next_offset: page.next_offset,
+    };
+  if (operation !== "inspect_macho_function_starts") return undefined;
   if (rows === "starts")
     return {
       ...bounds,

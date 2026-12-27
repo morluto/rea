@@ -628,6 +628,7 @@ const PATH_SCOPES = {
   sqlite: [
     "src/sqlite/**",
     "src/domain/sqlite/**",
+    "src/domain/sqliteFormat.ts",
     "src/contracts/sqlite/**",
     "src/application/sqlite/**",
     "src/ports/sqlite/**",
@@ -659,6 +660,8 @@ const PATH_SCOPES = {
     "src/resources/ArtifactPaths*.ts",
     "src/resources/readStableArtifact*.ts",
     "src/filesystem/OwnedFileHandle*.ts",
+    "src/filesystem/OwnedRegularFile.ts",
+    "src/filesystem/readFileHandleRange.ts",
     "src/server/EvidenceMcpServer*.ts",
     "src/server/analysisAdmission*.ts",
     "src/server/contractToolHandler*.ts",
