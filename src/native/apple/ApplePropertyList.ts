@@ -1,3 +1,4 @@
+import type { ApplePropertyListRead } from "../../domain/apple/appleDeclarations.js";
 import { hasBinaryPlistSignature } from "../../domain/apple/appleArchiveFormat.js";
 import { decodeBinaryPropertyList } from "../../domain/apple/binaryPlistMaterializer.js";
 import { plistDuplicateKeyLimitations } from "../../domain/apple/plistDuplicateKeys.js";
@@ -9,7 +10,10 @@ import {
 } from "../../domain/apple/plistValue.js";
 import { estimateBinaryPlistExpansion } from "../../domain/apple/propertyListDecodeBudget.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
-import { malformedInput } from "../../domain/parseFailure.js";
+import {
+  malformedInput,
+  ParseFailureError,
+} from "../../domain/parseFailure.js";
 import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
 import { decodeXmlPlistText } from "../../domain/propertyListXmlText.js";
 import { isRecord } from "../../kernel/isRecord.js";
@@ -62,4 +66,22 @@ export const decodeApplePropertyList = (bytes: Buffer): DecodedPropertyList => {
     ],
     repeatedKeys: repeated[0] ?? null,
   };
+};
+
+export const readApplePropertyList = (bytes: Buffer): ApplePropertyListRead => {
+  try {
+    const { values, repeatedKeys } = decodeApplePropertyList(bytes);
+    return repeatedKeys === null
+      ? { kind: "read", values }
+      : { kind: "unknown", reason: repeatedKeys };
+  } catch (cause: unknown) {
+    if (!(cause instanceof ParseFailureError)) throw cause;
+    return {
+      kind:
+        cause.kind === "limit" || cause.kind === "unsupported"
+          ? "unknown"
+          : "malformed",
+      reason: cause.message,
+    };
+  }
 };

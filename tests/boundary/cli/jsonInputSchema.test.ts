@@ -41,6 +41,7 @@ import {
   jsonInputArgument,
   jsonInputContentSchema,
 } from "../../../src/cli/jsonInputArgument.js";
+import { appleApplicationProjectionInputSchema } from "../../../src/domain/apple/appleApplication.js";
 import { cliJsonCallerPathSchema } from "../../../src/cli/cliJsonInput.js";
 import { cliCommands } from "../../../src/cli/commandRegistry.js";
 import type { CliInstance } from "../../../src/cli/types.js";
@@ -100,7 +101,8 @@ const documents: readonly {
   },
   {
     command: cliCommandFor("project_apple_application_graph"),
-    schema: inventoryDocumentSchema,
+    schema: frame(appleApplicationProjectionInputSchema),
+    callerPaths: [["artifact_path"]],
   },
   {
     command: cliCommandFor("project_harmony_application_graph"),

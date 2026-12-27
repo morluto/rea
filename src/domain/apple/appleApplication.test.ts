@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -13,6 +14,7 @@ import { AnalysisInputError } from "../analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { createEvidence, type Evidence } from "../evidence.js";
+import { projectAppleApplication } from "../../../tests/support/applicationSessionFixture.js";
 
 type EntryKind = "file" | "directory" | "symlink" | "slice";
 type RootFormat = "ipa" | "zip" | "dmg" | "directory" | "asar";
@@ -1050,6 +1052,24 @@ it.each(["zip", "directory", "dmg"] as const)(
     expect(result.bundles).toEqual([]);
   },
 );
+
+it("asks for the mounted application instead of a disk image", async () => {
+  const result = await projectAppleApplication({
+    inventory_evidence: [inventoryEvidence("dmg", "Fixture.dmg", [])],
+    artifact_path: resolve("Fixture.dmg"),
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      issues: [
+        {
+          path: ["artifact_path"],
+          message: expect.stringContaining("Inspect the .app directory"),
+        },
+      ],
+    },
+  });
+});
 
 it.each(["ipa", "zip", "directory", "dmg"] as const)(
   "uses only the %s root convention in a mixed inventory",

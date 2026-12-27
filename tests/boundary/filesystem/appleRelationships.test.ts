@@ -1,0 +1,547 @@
+import { cp, rename, symlink, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  appleApplicationProjectionResultSchema,
+  type AppleApplicationProjectionResult,
+} from "../../../src/domain/apple/appleApplication.js";
+import {
+  AGENT,
+  AGENT_PLIST,
+  CLIENT_REQUIREMENT,
+  FILTER,
+  HELPER,
+  HELPER_REQUIREMENT,
+  HELPER_SECTIONS,
+  MENU,
+  WORKER,
+  appleHelper,
+  hostApplicationFiles,
+  universalAppleHelper,
+  writeHostApplication,
+  xmlPlist,
+  type HostFiles,
+} from "../../fixtures/appleHostApplication.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import {
+  inventoryApplicationPackage,
+  projectAppleApplication,
+  requireSuccessfulProjection,
+  writeApplicationZip,
+} from "../../support/applicationSessionFixture.js";
+
+type Relationship = NonNullable<
+  AppleApplicationProjectionResult["relationships"]
+>[number];
+
+const project = async (
+  inventoried: string,
+  artifactPath: string | undefined = inventoried,
+) =>
+  appleApplicationProjectionResultSchema.parse(
+    requireSuccessfulProjection(
+      await projectAppleApplication({
+        inventory_evidence: [
+          await inventoryApplicationPackage(inventoried, "inspect_artifact"),
+        ],
+        artifact_path: artifactPath,
+      }),
+    ).normalized_result,
+  );
+
+const projectHost = async (changes: HostFiles = {}) =>
+  project(
+    await writeHostApplication(
+      await createTestTempDirectory("rea-apple-edges-"),
+      changes,
+    ),
+  );
+
+const edges = <Kind extends Relationship["kind"]>(
+  { relationships }: AppleApplicationProjectionResult,
+  kind: Kind,
+) =>
+  (relationships ?? []).filter(
+    (edge): edge is Extract<Relationship, { kind: Kind }> => edge.kind === kind,
+  );
+
+describe("Apple background relationships", () => {
+  it("links an application to everything it declares", async () => {
+    const result = await projectHost();
+    expect(result.coverage.status).toBe("complete-within-inventory");
+    expect(result.relationships).toHaveLength(7);
+    expect(
+      result.relationships!.map(({ status, problems }) => [status, problems]),
+    ).toEqual(Array.from({ length: 7 }, () => ["declared", []]));
+    expect(edges(result, "launchd-job")).toEqual([
+      expect.objectContaining({
+        from_path: ".",
+        to_path: AGENT_PLIST,
+        domain: "agent",
+        label: "com.example.agent",
+        bundle_program: "Contents/Resources/agentd",
+        program: null,
+        program_arguments: null,
+        associated_bundle_identifiers: ["com.example.host"],
+        program_target: {
+          key: "BundleProgram",
+          resolution: "inventoried",
+          path: "Contents/Resources/agentd",
+        },
+      }),
+    ]);
+    expect(edges(result, "mach-service")).toEqual([
+      expect.objectContaining({
+        from_path: AGENT_PLIST,
+        service_name: "com.example.agent.xpc",
+        sources: [
+          expect.objectContaining({
+            path: AGENT_PLIST,
+            section: null,
+            fields: { service_name: ["MachServices", "com.example.agent.xpc"] },
+          }),
+        ],
+      }),
+      expect.objectContaining({
+        from_path: HELPER,
+        service_name: "com.example.host.helper",
+        sources: [
+          expect.objectContaining({
+            path: HELPER,
+            section: {
+              name: "__TEXT,__launchd_plist",
+              basis: "toolchain-convention",
+              architectures: ["arm64"],
+            },
+          }),
+        ],
+      }),
+    ]);
+    expect(edges(result, "xpc-service")).toEqual([
+      expect.objectContaining({
+        from_path: ".",
+        to_path: WORKER,
+        service_name: "com.example.host.worker",
+        service_type: "Application",
+        service_type_documented: true,
+        run_loop_type: "dispatch_main",
+        join_existing_session: null,
+        environment_variable_names: null,
+      }),
+    ]);
+    expect(edges(result, "login-item")).toEqual([
+      expect.objectContaining({
+        from_path: ".",
+        to_path: MENU,
+        bundle_identifier: "com.example.host.menu",
+      }),
+    ]);
+    expect(edges(result, "system-extension")).toEqual([
+      expect.objectContaining({
+        from_path: ".",
+        to_path: FILTER,
+        bundle_identifier: "com.example.host.filter",
+        file_name_check: "matched",
+      }),
+    ]);
+  });
+
+  it("reports both requirements of a privileged helper with their sources", async () => {
+    const result = await projectHost();
+    const digest = result.components.privileged_helpers[0]!.sha256;
+    const section = {
+      basis: "toolchain-convention",
+      architectures: ["arm64"],
+    };
+    expect(edges(result, "privileged-helper")).toEqual([
+      {
+        kind: "privileged-helper",
+        from_path: ".",
+        to_path: HELPER,
+        helper_name: "com.example.host.helper",
+        helper_file: "present",
+        application_entry: "present",
+        helper_requirement: HELPER_REQUIREMENT,
+        client_requirements: [CLIENT_REQUIREMENT],
+        label: "com.example.host.helper",
+        label_check: "matched",
+        slices: null,
+        status: "declared",
+        problems: [],
+        malformed_values: [],
+        sources: [
+          {
+            path: "Contents/Info.plist",
+            sha256: expect.any(String),
+            section: null,
+            fields: {
+              helper_requirement: [
+                "SMPrivilegedExecutables",
+                "com.example.host.helper",
+              ],
+            },
+          },
+          {
+            path: HELPER,
+            sha256: digest,
+            section: { name: "__TEXT,__info_plist", ...section },
+            fields: { client_requirements: ["SMAuthorizedClients"] },
+          },
+          {
+            path: HELPER,
+            sha256: digest,
+            section: { name: "__TEXT,__launchd_plist", ...section },
+            fields: { label: ["Label"] },
+          },
+        ],
+      },
+    ]);
+    expect(result.limitations).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("not observed launchd state"),
+        expect.stringContaining("syntax was not checked"),
+        expect.stringContaining("toolchain convention"),
+      ]),
+    );
+  });
+
+  it.each([
+    [
+      "missing",
+      { ...AGENT, BundleProgram: "Contents/Resources/missing" },
+      ["BundleProgram", "missing", "Contents/Resources/missing"],
+    ],
+    [
+      "absolute Program",
+      { Label: "com.example.agent", Program: "/usr/local/libexec/agentd" },
+      ["Program", "outside-inventory", "/usr/local/libexec/agentd"],
+    ],
+    [
+      "absolute ProgramArguments",
+      { Label: "com.example.agent", ProgramArguments: ["/bin/sh", "-c", "a"] },
+      ["ProgramArguments", "outside-inventory", "/bin/sh"],
+    ],
+    [
+      "relative Program",
+      { Label: "com.example.agent", Program: "agentd" },
+      ["Program", "unknown", "agentd"],
+    ],
+    [
+      "BundleProgram leaving the bundle",
+      { Label: "com.example.agent", BundleProgram: "../agentd" },
+      ["BundleProgram", "outside-inventory", "../agentd"],
+    ],
+  ])("resolves the program of a job: %s", async (_name, plist, expected) => {
+    const result = await projectHost({ [AGENT_PLIST]: xmlPlist(plist) });
+    const [job] = edges(result, "launchd-job");
+    const { key, resolution, path } = job!.program_target!;
+    expect([key, resolution, path]).toEqual(expected);
+    expect(job!.status).toBe("declared");
+  });
+
+  it("reports an undocumented service type as declared", async () => {
+    const [service] = edges(
+      await projectHost({
+        [`${WORKER}/Contents/Info.plist`]: xmlPlist({
+          CFBundleIdentifier: "com.example.host.worker",
+          XPCService: {
+            ServiceType: "User",
+            JoinExistingSession: true,
+            EnvironmentVariables: { TOKEN: "value", A: "b" },
+          },
+        }),
+      }),
+      "xpc-service",
+    );
+    expect(service).toMatchObject({
+      status: "declared",
+      service_type: "User",
+      service_type_documented: false,
+      join_existing_session: true,
+      environment_variable_names: ["A", "TOKEN"],
+    });
+    expect(JSON.stringify(service)).not.toContain('"value"');
+  });
+
+  it("reports a renamed helper and the entry it no longer satisfies", async () => {
+    const renamed = `${dirname(HELPER)}/com.example.other`;
+    const result = await projectHost({
+      [HELPER]: null,
+      [renamed]: appleHelper(HELPER_SECTIONS),
+    });
+    expect(edges(result, "privileged-helper")).toEqual([
+      expect.objectContaining({
+        helper_name: "com.example.host.helper",
+        to_path: null,
+        helper_file: "missing",
+        application_entry: "present",
+        helper_requirement: HELPER_REQUIREMENT,
+        label_check: "unknown",
+      }),
+      expect.objectContaining({
+        helper_name: "com.example.other",
+        to_path: renamed,
+        helper_file: "present",
+        application_entry: "missing",
+        helper_requirement: null,
+        label: "com.example.host.helper",
+        label_check: "mismatched",
+      }),
+    ]);
+  });
+
+  it("leaves the label check unknown without an embedded launchd plist", async () => {
+    const result = await projectHost({
+      [HELPER]: appleHelper({ info: HELPER_SECTIONS.info }),
+    });
+    expect(edges(result, "privileged-helper")).toEqual([
+      expect.objectContaining({
+        label: null,
+        label_check: "unknown",
+        client_requirements: [CLIENT_REQUIREMENT],
+        problems: [`${HELPER} (arm64) has no __TEXT,__launchd_plist section.`],
+      }),
+    ]);
+  });
+
+  it("describes a universal helper as a whole only when its slices agree", async () => {
+    const agreeing = await projectHost({
+      [HELPER]: universalAppleHelper(HELPER_SECTIONS, HELPER_SECTIONS),
+    });
+    const [whole] = edges(agreeing, "privileged-helper");
+    expect(whole).toMatchObject({ label_check: "matched", slices: null });
+    expect(whole!.sources[1]!.section!.architectures).toEqual([
+      "x86_64",
+      "arm64",
+    ]);
+    const differing = await projectHost({
+      [HELPER]: universalAppleHelper(HELPER_SECTIONS, {
+        ...HELPER_SECTIONS,
+        launchd: { Label: "com.example.changed" },
+      }),
+    });
+    expect(edges(differing, "privileged-helper")).toEqual([
+      expect.objectContaining({
+        label: null,
+        label_check: "unknown",
+        client_requirements: null,
+        slices: [
+          {
+            architecture: "x86_64",
+            label: "com.example.host.helper",
+            client_requirements: [CLIENT_REQUIREMENT],
+            mach_services: ["com.example.host.helper"],
+          },
+          {
+            architecture: "arm64",
+            label: "com.example.changed",
+            client_requirements: [CLIENT_REQUIREMENT],
+            mach_services: null,
+          },
+        ],
+      }),
+    ]);
+  });
+
+  it("compares the file name of a system extension with its identifier", async () => {
+    const info = `${FILTER}/Contents/Info.plist`;
+    const renamed = `${dirname(FILTER)}/filter.systemextension`;
+    const result = await projectHost({
+      [info]: null,
+      [`${renamed}/Contents/Info.plist`]: hostApplicationFiles()[info]!,
+    });
+    expect(edges(result, "system-extension")).toEqual([
+      expect.objectContaining({
+        to_path: renamed,
+        bundle_identifier: "com.example.host.filter",
+        file_name_check: "mismatched",
+      }),
+    ]);
+  });
+
+  it("marks an undecodable plist and still reports the other edges", async () => {
+    const result = await projectHost({ [AGENT_PLIST]: "<plist><dict>" });
+    const [job] = edges(result, "launchd-job");
+    expect(job).toMatchObject({
+      status: "malformed",
+      domain: "agent",
+      label: null,
+      program_target: null,
+    });
+    expect(result.coverage.status).toBe("partial");
+    expect(result.limitations).toContainEqual(
+      expect.stringContaining(AGENT_PLIST),
+    );
+    expect(
+      result.relationships!.filter(({ status }) => status === "declared"),
+    ).toHaveLength(5);
+  });
+
+  it("keeps the raw value of a key with the wrong type", async () => {
+    const result = await projectHost({
+      [AGENT_PLIST]: xmlPlist({ ...AGENT, Label: 7 }),
+    });
+    const [job] = edges(result, "launchd-job");
+    expect(job).toMatchObject({
+      status: "malformed",
+      label: null,
+      bundle_program: AGENT.BundleProgram,
+      malformed_values: [{ path: AGENT_PLIST, key_path: ["Label"], value: 7 }],
+    });
+    expect(result.coverage.status).toBe("partial");
+  });
+
+  it("reports unreadable helper entries when there is no helper file", async () => {
+    const result = await projectHost({
+      "Contents/Info.plist": xmlPlist({ SMPrivilegedExecutables: "wrong" }),
+      [HELPER]: null,
+    });
+    expect(edges(result, "privileged-helper")).toEqual([]);
+    expect(result.coverage.status).toBe("partial");
+    expect(result.limitations).toContain(
+      "Contents/Info.plist: SMPrivilegedExecutables has the wrong type.",
+    );
+  });
+
+  it("does not change an application without such parts", async () => {
+    const none = {
+      [AGENT_PLIST]: null,
+      [HELPER]: null,
+      [`${WORKER}/Contents/Info.plist`]: null,
+      [`${MENU}/Contents/Info.plist`]: null,
+      [`${FILTER}/Contents/Info.plist`]: null,
+      "Contents/Info.plist": xmlPlist({ CFBundleIdentifier: "com.example" }),
+    };
+    const application = await writeHostApplication(
+      await createTestTempDirectory("rea-apple-edges-"),
+      none,
+    );
+    const inventory = await inventoryApplicationPackage(
+      application,
+      "inspect_artifact",
+    );
+    const [without, read] = await Promise.all(
+      [undefined, application].map(async (path) =>
+        appleApplicationProjectionResultSchema.parse(
+          requireSuccessfulProjection(
+            await projectAppleApplication({
+              inventory_evidence: [inventory],
+              ...(path === undefined ? {} : { artifact_path: path }),
+            }),
+          ).normalized_result,
+        ),
+      ),
+    );
+    expect(without!.relationships).toBeNull();
+    expect(without!.limitations).toContainEqual(
+      expect.stringContaining("Pass artifact_path"),
+    );
+    expect(read!.relationships).toEqual([]);
+    expect(read!.coverage).toEqual(without!.coverage);
+    expect(read!.limitations).toEqual(
+      without!.limitations.filter((text) => !text.includes("artifact_path")),
+    );
+  });
+
+  it("does not use files that changed after the inventory", async () => {
+    const application = await writeHostApplication(
+      await createTestTempDirectory("rea-apple-edges-"),
+    );
+    const inventory = await inventoryApplicationPackage(
+      application,
+      "inspect_artifact",
+    );
+    await writeFile(
+      join(application, AGENT_PLIST),
+      xmlPlist({ ...AGENT, Label: "com.example.changed" }),
+    );
+    await rename(
+      join(application, HELPER),
+      join(application, "Contents/Resources/moved"),
+    );
+    const result = appleApplicationProjectionResultSchema.parse(
+      requireSuccessfulProjection(
+        await projectAppleApplication({
+          inventory_evidence: [inventory],
+          artifact_path: application,
+        }),
+      ).normalized_result,
+    );
+    expect(edges(result, "launchd-job")).toEqual([
+      expect.objectContaining({
+        status: "unknown",
+        label: null,
+        problems: [
+          `${AGENT_PLIST}: The file in artifact_path does not match the inventoried SHA-256.`,
+        ],
+      }),
+    ]);
+    expect(edges(result, "privileged-helper")).toEqual([
+      expect.objectContaining({
+        status: "unknown",
+        helper_requirement: HELPER_REQUIREMENT,
+        client_requirements: null,
+        problems: [`${HELPER}: artifact_path has no file at this path.`],
+      }),
+    ]);
+    expect(JSON.stringify(result)).not.toContain("com.example.changed");
+    expect(result.coverage.status).toBe("partial");
+  });
+
+  it("reads the same relationships from a ZIP", async () => {
+    const files = hostApplicationFiles();
+    const zip = await writeApplicationZip(
+      "rea-apple-edges-",
+      "Host.zip",
+      Object.entries(files).map(([path, content]) => ({
+        path: `Host.app/${path}`,
+        content,
+      })),
+    );
+    const { relationships } = await project(zip);
+    const directory = await projectHost();
+    const relative = JSON.parse(
+      JSON.stringify(relationships)
+        .replaceAll('"Host.app/', '"')
+        .replaceAll('"Host.app"', '"."'),
+    );
+    expect(relative).toEqual(directory.relationships);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "reports a program behind a symlink without following it",
+    async () => {
+      const application = await writeHostApplication(
+        await createTestTempDirectory("rea-apple-edges-"),
+        { "Contents/Resources/agentd": null, "Contents/Resources/other": "" },
+      );
+      await symlink(
+        "../MacOS/Host",
+        join(application, "Contents/Resources/agentd"),
+      );
+      const [job] = edges(await project(application), "launchd-job");
+      expect(job!.program_target).toEqual({
+        key: "BundleProgram",
+        resolution: "symlink",
+        path: "Contents/Resources/agentd",
+      });
+    },
+  );
+
+  it("reads a copy of the application at another path", async () => {
+    const application = await writeHostApplication(
+      await createTestTempDirectory("rea-apple-edges-"),
+    );
+    const copy = join(
+      await createTestTempDirectory("rea-apple-copy-"),
+      "B.app",
+    );
+    await cp(application, copy, { recursive: true });
+    const result = await project(application, copy);
+    expect(result.relationships).toEqual(
+      (await project(application)).relationships,
+    );
+  });
+});
