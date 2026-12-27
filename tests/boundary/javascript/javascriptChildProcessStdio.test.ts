@@ -1,9 +1,8 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const cases = [
   [
@@ -262,12 +261,10 @@ const opaqueExecCallbackCommands = [
   "cjs-wrapper-callback",
 ];
 
-cliTest(
-  "preserves effective stdio, overloads and explicit unknowns",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-child-stdio-");
-    await writeFixtureFiles(root, {
-      "entry.ts": `
+it("preserves effective stdio, overloads and explicit unknowns", async () => {
+  const root = await createTestTempDirectory("rea-child-stdio-");
+  await writeFixtureFiles(root, {
+    "entry.ts": `
         import {spawn,exec,execFile,fork} from "node:child_process";
         import {done as imported} from "./external.mjs";
         throw new Error("static fixture must never execute");
@@ -279,15 +276,15 @@ cliTest(
           ${cases.map(([source]) => `${source};`).join("\n")}
         }
       `,
-      "external.mjs": "export function done(){}",
-      "globals.js": `
+    "external.mjs": "export function done(){}",
+    "globals.js": `
         const {spawn,exec}=require("node:child_process");
         var argv=[];(()=>{}).constructor("argv={stdio:'inherit'}")();
         spawn("constructed-argv",argv,{stdio:"pipe"});
         let done=()=>{};(()=>{}).constructor("done={stdio:'inherit'}")();
         exec("constructed-callback",done);
       `,
-      "wrapper.cjs": `
+    "wrapper.cjs": `
         const {spawn,exec}=require("node:child_process");
         const argv=[]; const done=()=>{};
         spawn("cjs-argv",argv,{stdio:"inherit"});exec("cjs-callback",done);
@@ -296,19 +293,19 @@ cliTest(
         function exports(){}; args[0]={stdio:"inherit"};
         exec("cjs-wrapper-callback",exports);
       `,
-      "wrapper.cts": `
+    "wrapper.cts": `
         const {spawn,exec}=require("node:child_process");
         const argv: string[]=[]; const done=()=>{};
         spawn("cts-argv",argv,{stdio:"inherit"});exec("cts-callback",done);
       `,
-      "annex-b.cjs": annexBSource,
-      "import-equals.ts": importEqualsSource,
-      "export-assignment.ts": exportAssignmentSource,
-      "parameters.cjs": `
+    "annex-b.cjs": annexBSource,
+    "import-equals.ts": importEqualsSource,
+    "export-assignment.ts": exportAssignmentSource,
+    "parameters.cjs": `
         const {exec}=require("node:child_process");
         function mapped(cb){cb=()=>{};arguments[0]={stdio:'inherit'};exec("mapped-callback",cb)}
       `,
-      "exposed.cjs": `
+    "exposed.cjs": `
         const {spawn,exec}=require("node:child_process");
         var mode=null; Function("mode='inherit'")();
         spawn("Function-global",[],{stdio:mode});
@@ -318,98 +315,92 @@ cliTest(
         function exposed(options){let done=()=>{};eval("done=options");exec("eval-callback",done)}
         function shadowed(undefined){spawn("shadowed-undefined",[],{stdio:"inherit",...undefined})}
       `,
+  });
+  const graph = (await analyzeJavaScriptFixtureResult(root)).semantic_graph;
+  const expected = new Map<string | null, readonly [string, number | null]>(
+    cases.map(([, command, mode, count]) => [command, [mode, count]]),
+  );
+  for (const extension of ["cjs", "cts"]) {
+    expected.set(`${extension}-argv`, ["inherit", null]);
+    expected.set(`${extension}-callback`, ["default", null]);
+  }
+  expected.set("cjs-var-argv", ["inherit", null]);
+  expected.set("cjs-hoisted-callback", ["default", null]);
+  expected.set("import-equals-argv", ["inherit", null]);
+  expected.set("import-equals-callback", ["default", null]);
+  expected.set("export-assignment-argv", ["inherit", null]);
+  for (const command of opaqueExecCallbackCommands)
+    expected.set(command, ["default", null]);
+  for (const [command, count] of [
+    ["Function-global", 0],
+    ["frames-global", 0],
+    ["mapped-arguments", 0],
+    ["shadowed-undefined", 0],
+    ["constructed-argv", null],
+    ["cjs-wrapper-argv", null],
+    ["annex-b-argv", null],
+    ["annex-b-local", null],
+    ["export-assignment-annex", null],
+  ] as const)
+    expected.set(command, ["dynamic", count]);
+  const children = graph.nodes.filter((node) => node.kind === "child-process");
+  expect(children).toHaveLength(expected.size);
+  expect(children.map((child) => child.properties.command).sort()).toEqual(
+    [...expected.keys()].sort(),
+  );
+  const nodes = new Map(graph.nodes.map((node) => [node.node_id, node]));
+  for (const child of children) {
+    const command = child.properties.command as string | null;
+    const entry = expected.get(command);
+    if (entry === undefined) throw new Error(`Unexpected child ${command}`);
+    const [mode, count] = entry;
+    expect(child.properties.stdio_mode, String(command)).toBe(mode);
+    expect(child.properties.argv_count, String(command)).toBe(count);
+    expect(child.properties.environment_supplied, String(command)).toBe(
+      environmentCommands.includes(String(command)),
+    );
+    expect(child.identity.source_range).not.toBeNull();
+    const stdio = graph.relations.filter(
+      (relation) =>
+        relation.relation === "connects-stdio" &&
+        relation.source_node_id === child.node_id,
+    );
+    expect(stdio, String(command)).toHaveLength(1);
+    expect(stdio[0]?.resolution).toBe(
+      mode === "dynamic" || child.properties.builtin_authority === "candidate"
+        ? "candidate"
+        : "resolved",
+    );
+    expect(nodes.get(stdio[0]!.target_node_id)).toMatchObject({
+      kind: "stdio",
+      properties: { mode },
     });
-    const graph = (await analyzeJavaScriptDirectory("stdio MCP", cli, root))
-      .semantic_graph;
-    const expected = new Map<string | null, readonly [string, number | null]>(
-      cases.map(([, command, mode, count]) => [command, [mode, count]]),
+    const unknowns = graph.unknowns.filter(
+      (unknown) =>
+        unknown.node_id === child.node_id &&
+        unknown.family === "child-process" &&
+        unknown.relation_kinds.includes("connects-stdio"),
     );
-    for (const extension of ["cjs", "cts"]) {
-      expected.set(`${extension}-argv`, ["inherit", null]);
-      expected.set(`${extension}-callback`, ["default", null]);
-    }
-    expected.set("cjs-var-argv", ["inherit", null]);
-    expected.set("cjs-hoisted-callback", ["default", null]);
-    expected.set("import-equals-argv", ["inherit", null]);
-    expected.set("import-equals-callback", ["default", null]);
-    expected.set("export-assignment-argv", ["inherit", null]);
-    for (const command of opaqueExecCallbackCommands)
-      expected.set(command, ["default", null]);
-    for (const [command, count] of [
-      ["Function-global", 0],
-      ["frames-global", 0],
-      ["mapped-arguments", 0],
-      ["shadowed-undefined", 0],
-      ["constructed-argv", null],
-      ["cjs-wrapper-argv", null],
-      ["annex-b-argv", null],
-      ["annex-b-local", null],
-      ["export-assignment-annex", null],
-    ] as const)
-      expected.set(command, ["dynamic", count]);
-    const children = graph.nodes.filter(
-      (node) => node.kind === "child-process",
-    );
-    expect(children).toHaveLength(expected.size);
-    expect(children.map((child) => child.properties.command).sort()).toEqual(
-      [...expected.keys()].sort(),
-    );
-    const nodes = new Map(graph.nodes.map((node) => [node.node_id, node]));
-    for (const child of children) {
-      const command = child.properties.command as string | null;
-      const entry = expected.get(command);
-      if (entry === undefined) throw new Error(`Unexpected child ${command}`);
-      const [mode, count] = entry;
-      expect(child.properties.stdio_mode, String(command)).toBe(mode);
-      expect(child.properties.argv_count, String(command)).toBe(count);
-      expect(child.properties.environment_supplied, String(command)).toBe(
-        environmentCommands.includes(String(command)),
-      );
-      expect(child.identity.source_range).not.toBeNull();
-      const stdio = graph.relations.filter(
+    expect(unknowns, String(command)).toHaveLength(mode === "dynamic" ? 1 : 0);
+    if (mode === "dynamic")
+      expect(unknowns[0]).toMatchObject({ reason: "unknown-value" });
+    expect(
+      graph.relations.filter(
         (relation) =>
-          relation.relation === "connects-stdio" &&
-          relation.source_node_id === child.node_id,
-      );
-      expect(stdio, String(command)).toHaveLength(1);
-      expect(stdio[0]?.resolution).toBe(
-        mode === "dynamic" || child.properties.builtin_authority === "candidate"
-          ? "candidate"
-          : "resolved",
-      );
-      expect(nodes.get(stdio[0]!.target_node_id)).toMatchObject({
-        kind: "stdio",
-        properties: { mode },
-      });
-      const unknowns = graph.unknowns.filter(
-        (unknown) =>
-          unknown.node_id === child.node_id &&
-          unknown.family === "child-process" &&
-          unknown.relation_kinds.includes("connects-stdio"),
-      );
-      expect(unknowns, String(command)).toHaveLength(
-        mode === "dynamic" ? 1 : 0,
-      );
-      if (mode === "dynamic")
-        expect(unknowns[0]).toMatchObject({ reason: "unknown-value" });
-      expect(
-        graph.relations.filter(
-          (relation) =>
-            relation.relation === "supplies-env" &&
-            relation.target_node_id === child.node_id,
-        ),
-      ).toHaveLength(environmentCommands.includes(String(command)) ? 1 : 0);
-      expect(
-        graph.relations.filter(
-          (relation) =>
-            relation.relation === "supplies-argv" &&
-            relation.target_node_id === child.node_id,
-        ),
-      ).toHaveLength(count === null ? 0 : 1);
-    }
-    for (const relation of graph.relations) {
-      expect(nodes.has(relation.source_node_id)).toBe(true);
-      expect(nodes.has(relation.target_node_id)).toBe(true);
-    }
-  },
-);
+          relation.relation === "supplies-env" &&
+          relation.target_node_id === child.node_id,
+      ),
+    ).toHaveLength(environmentCommands.includes(String(command)) ? 1 : 0);
+    expect(
+      graph.relations.filter(
+        (relation) =>
+          relation.relation === "supplies-argv" &&
+          relation.target_node_id === child.node_id,
+      ),
+    ).toHaveLength(count === null ? 0 : 1);
+  }
+  for (const relation of graph.relations) {
+    expect(nodes.has(relation.source_node_id)).toBe(true);
+    expect(nodes.has(relation.target_node_id)).toBe(true);
+  }
+});
