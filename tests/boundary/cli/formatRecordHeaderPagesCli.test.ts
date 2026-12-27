@@ -7,7 +7,10 @@ import { expect, vi, type OnTestFinishedHandler } from "vitest";
 
 import { SystemdJournalArtifactReader } from "../../../src/artifacts/SystemdJournalArtifactReader.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import {
+  projectAnalysisError,
+  projectAnalysisErrorWithoutPartialObservation,
+} from "../../../src/domain/analysisErrorProjection.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import {
@@ -252,6 +255,9 @@ mcpTest(
           coverage: { next_offset: 35, total: 40, exhausted: false },
         },
       });
+      expect(
+        JSON.stringify(projectAnalysisErrorWithoutPartialObservation(failure)),
+      ).not.toContain(`"offset":${objectOffset(32)}`);
       expect(closing).toHaveBeenCalledTimes(1);
 
       const retried = pageResult(await client.callTool(request));
