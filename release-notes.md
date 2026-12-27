@@ -6323,6 +6323,7 @@
 * **pe:** reuse certificate inspection coverage across adapters ([#20642](https://github.com/morluto/rea/issues/20642)) ([f896b35](https://github.com/morluto/rea/commit/f896b3589e643fcfcc3a8ee021bdb4e1950e048c))
 * **pe:** verify truncated MZ headers across CLI and MCP ([#23421](https://github.com/morluto/rea/issues/23421)) ([72d3e3c](https://github.com/morluto/rea/commit/72d3e3c24d3fc53dbc9cfbd76797a642787b2747))
 * **process:** advance MCP cleanup timeouts and share diagnostic capture ([#25177](https://github.com/morluto/rea/issues/25177)) ([8d4c220](https://github.com/morluto/rea/commit/8d4c22052a44a04415d95ef6488b37e5e22aa43e))
+* **process:** capture each PID setting through one adapter ([#25972](https://github.com/morluto/rea/issues/25972)) ([fdbd36b](https://github.com/morluto/rea/commit/fdbd36b7c7c2c661e8a31e49da04f38105873f2e))
 * **process:** check launcher attribution and diagnostics together ([#24854](https://github.com/morluto/rea/issues/24854)) ([770e237](https://github.com/morluto/rea/commit/770e2372f219756efa8908bfe9cadedb94ef0213))
 * **process:** check lease deadlines after the owner connects ([#25329](https://github.com/morluto/rea/issues/25329)) ([c38a5e0](https://github.com/morluto/rea/commit/c38a5e06ce95b1c04763225831918c3ba2772028))
 * **process:** check normalization budgets against literal outcomes ([#24883](https://github.com/morluto/rea/issues/24883)) ([e4de819](https://github.com/morluto/rea/commit/e4de81906d1f6df02dd00e58d378a1e733694b71))
