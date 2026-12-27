@@ -233,6 +233,13 @@ export const pythonWheelSchema = z.strictObject({
       source: memberSourceSchema,
       wheel_version: nullableText,
       generator: nullableText,
+      generators: z
+        .array(text)
+        .min(2)
+        .exactOptional()
+        .describe(
+          "Every Generator value in file order when WHEEL names more than one; generator is then null",
+        ),
       root_is_purelib: z.boolean().nullable(),
       build: nullableText,
       tags: z.array(text),

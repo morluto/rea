@@ -479,6 +479,34 @@ it("does not choose a repeated Build field for comparison with the file name", a
   expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.buildMismatch);
 });
 
+it.each([
+  {
+    lines: ["setuptools (84.2.1)", "delocate 0.13.0"],
+    generator: null,
+    generators: ["setuptools (84.2.1)", "delocate 0.13.0"],
+  },
+  { lines: ["", "delocate 0.13.0"], generator: "delocate 0.13.0" },
+  { lines: ["maturin (1.13.1)"], generator: "maturin (1.13.1)" },
+  { lines: [], generator: null },
+])(
+  "reports each tool named by the Generator lines $lines",
+  async ({ lines, generator, generators }) => {
+    const fields = lines.map((line) => `Generator: ${line}\n`).join("");
+    const report = await parse(
+      await pythonWheelFixture({
+        members: {
+          [`${DIST_INFO}/WHEEL`]: `Wheel-Version: 1.0\n${fields}Tag: cp312-cp312-manylinux_2_17_x86_64\n`,
+        },
+      }),
+    );
+    expect(report.wheel?.generator).toBe(generator);
+    expect(report.wheel?.generators).toEqual(generators);
+    expect(report.limitations).not.toContain(
+      WHEEL_LIMITATIONS.repeatedFields(`${DIST_INFO}/WHEEL`, ["generator"]),
+    );
+  },
+);
+
 it("compares expanded wheel tags without losing their original spelling", async () => {
   const tags = ["py2-NONE-Any", "Py3-none-ANY", "py3-none-any"];
   const bytes = await pythonWheelFixture({

@@ -75,7 +75,10 @@ The summary now ends at `first`. REA reports two omitted lines in
 
 `wheel` reports `Wheel-Version`, `Generator`, `Root-Is-Purelib` (`true` or
 `false` without regard to case, otherwise `null`), `Build`, and every `Tag`
-from `WHEEL`. REA preserves the spelling on both sides and ignores case when
+from `WHEEL`. A repair tool such as delocate adds its own `Generator` line
+to the one from the build tool. In that case `generator` is `null` and
+`generators` lists every value in file order.
+REA preserves the spelling on both sides and ignores case when
 comparing the file name's expanded tag set with the declared `Tag` fields.
 A limitation reports differences between the two sets. If REA decodes
 `WHEEL` but finds no nonempty `Tag` field, it returns `wheel.tags: []` and
