@@ -9,6 +9,7 @@ import {
   APP_ENTITLEMENTS,
   cmsMessage,
   INFO_PLIST,
+  plist,
   profilePlist,
   signedMacho,
 } from "../fixtures/provisioningProfile.js";
@@ -16,6 +17,44 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const localMcp = lazyLocalToolsMcp();
+
+cliTest(
+  "compares a flat macOS driver extension with its own profile",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-provisioning-dext-");
+    const driver = join(root, "Fixture.dext");
+    await mkdir(driver);
+    await writeFile(join(driver, "Info.plist"), INFO_PLIST);
+    await writeFile(
+      join(driver, "Fixture"),
+      signedMacho({
+        xml: plist("<key>com.apple.security.app-sandbox</key><true/>"),
+      }),
+    );
+    const profile = join(driver, "embedded.provisionprofile");
+    await writeFile(profile, cmsMessage(profilePlist()));
+
+    const result = await cli.run({
+      arguments: ["inspect-provisioning-profile", driver, "--json"],
+    });
+
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(
+      toolContract("inspect_provisioning_profile").outputSchema.parse(
+        result.json,
+      ).normalized_result,
+    ).toMatchObject({
+      bundle: { platform: "macos" },
+      profile: { path: expect.stringContaining("embedded.provisionprofile") },
+      entitlement_comparison: {
+        status: "compared",
+        claims: [
+          { key: "com.apple.security.app-sandbox", result: "unrestricted" },
+        ],
+      },
+    });
+  },
+);
 
 cliTest(
   "matches app bundle comparisons and refusals across CLI and stdio MCP",
