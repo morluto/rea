@@ -3,7 +3,6 @@ import {
   javascriptSourceRangeContains,
   javascriptSourceRangeKey,
 } from "../../domain/javascript/javascriptSourceCoordinates.js";
-import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
 import type { JavaScriptSemanticGraphNode } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import { JAVASCRIPT_SEMANTIC_RELATION_FAMILIES } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import type { JavaScriptSemanticIr } from "../../domain/javascript/javascriptSemanticIr.js";
@@ -16,7 +15,6 @@ interface SourceInterval {
 
 interface CallableInterval extends SourceInterval {
   readonly callableId: string;
-  readonly priority: string;
   readonly computedKeyRange: JavaScriptSourceRange | null;
 }
 
@@ -30,62 +28,56 @@ interface SourceIntervalTree<Interval extends SourceInterval> {
   readonly right: SourceIntervalTree<Interval> | null;
 }
 
-export const createSemanticCallableOwnerLookup = (
-  ir: JavaScriptSemanticIr,
-  nodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>,
-): ((
-  location: JavaScriptSourceRange | null,
-) => JavaScriptSemanticGraphNode | undefined) => {
+const createCallableTree = (ir: JavaScriptSemanticIr) => {
   const entries = ir.callables
     .map((callable, order): CallableInterval => ({
       callableId: callable.callableId,
       range: callable.location,
       computedKeyRange: callable.computedKeyLocation,
       order,
-      priority: positionKey(callable.location),
     }))
     .sort(
       (left, right) =>
         compareJavaScriptSourcePoints(left.range.start, right.range.start) ||
-        left.order - right.order,
+        right.order - left.order,
     );
-  const tree = buildSourceIntervalTree(entries, 0, entries.length);
-  return (location) => {
-    if (location === null || tree === null || nodes.size === 0)
+  return buildSourceIntervalTree(entries, 0, entries.length);
+};
+
+export const createSemanticCallableOwnerLookup = (
+  ir: JavaScriptSemanticIr,
+  nodes: ReadonlyMap<string, JavaScriptSemanticGraphNode>,
+): ((
+  location: JavaScriptSourceRange | null,
+) => JavaScriptSemanticGraphNode | undefined) => {
+  let tree: SourceIntervalTree<CallableInterval> | null | undefined;
+  const findOwner = (
+    current: SourceIntervalTree<CallableInterval> | null,
+    location: JavaScriptSourceRange,
+  ): JavaScriptSemanticGraphNode | undefined => {
+    if (
+      current === null ||
+      compareJavaScriptSourcePoints(current.minimumStart, location.start) > 0 ||
+      compareJavaScriptSourcePoints(current.maximumEnd, location.end) < 0
+    )
       return undefined;
-    const pending = [tree];
-    let best: CallableInterval | undefined;
-    let result: JavaScriptSemanticGraphNode | undefined;
-    while (pending.length > 0) {
-      const current = pending.pop();
-      if (
-        current === undefined ||
-        compareJavaScriptSourcePoints(current.minimumStart, location.start) >
-          0 ||
-        compareJavaScriptSourcePoints(current.maximumEnd, location.end) < 0
-      )
-        continue;
-      const candidate = current.entry;
-      if (
-        javascriptSourceRangeContains(candidate.range, location) &&
-        (candidate.computedKeyRange === null ||
-          !javascriptSourceRangeContains(candidate.computedKeyRange, location))
-      ) {
-        const node = nodes.get(candidate.callableId);
-        const rank =
-          best === undefined
-            ? 1
-            : compareUnicodeCodePoints(candidate.priority, best.priority) ||
-              best.order - candidate.order;
-        if (node !== undefined && rank > 0) {
-          best = candidate;
-          result = node;
-        }
-      }
-      if (current.left !== null) pending.push(current.left);
-      if (current.right !== null) pending.push(current.right);
+    const later = findOwner(current.right, location);
+    if (later !== undefined) return later;
+    const candidate = current.entry;
+    if (
+      javascriptSourceRangeContains(candidate.range, location) &&
+      (candidate.computedKeyRange === null ||
+        !javascriptSourceRangeContains(candidate.computedKeyRange, location))
+    ) {
+      const node = nodes.get(candidate.callableId);
+      if (node !== undefined) return node;
     }
-    return result;
+    return findOwner(current.left, location);
+  };
+  return (location) => {
+    if (location === null || nodes.size === 0) return undefined;
+    if (tree === undefined) tree = createCallableTree(ir);
+    return findOwner(tree, location);
   };
 };
 
@@ -201,6 +193,3 @@ export const semanticFamilyStatus = (
     return "unsupported";
   return "partial";
 };
-
-const positionKey = (range: JavaScriptSourceRange): string =>
-  `${String(range.start.line).padStart(12, "0")}:${String(range.start.column).padStart(12, "0")}`;

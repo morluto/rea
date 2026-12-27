@@ -6,7 +6,7 @@ import {
   ROOT_CERTIFICATE,
   withExtension,
 } from "../../tests/fixtures/apkSignature/v1SignatureBlock.js";
-import { certificateFacts } from "./apkCertificateFacts.js";
+import { certificateFacts } from "../domain/x509Certificate.js";
 
 it("binds readable certificate fields to the exact carried DER despite embedded PEM", () => {
   const pem = `-----BEGIN CERTIFICATE-----\n${Buffer.from(ROOT_CERTIFICATE).toString("base64")}\n-----END CERTIFICATE-----\n`;

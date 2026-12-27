@@ -1,3 +1,4 @@
+import { cliFailureOutcome, cliOutcomeFromResult } from "../cliLogging.js";
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
 import { z } from "zod";
 import type { Logger } from "pino";
@@ -5,10 +6,9 @@ import { matchNativeFunctionsFromBundles } from "../application/native/NativeFun
 import { ArtifactResourceScope } from "../resources/index.js";
 import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
 import { FUNCTION_COMPARISON_PROVIDER } from "../domain/comparisonEvidenceIdentity.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { Evidence } from "../domain/evidence.js";
 import { cliEvidenceDeliveryInputError } from "./analysisEvidenceDeliveryOptions.js";
-import { publishCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
+import { publishCliEvidenceOutcome } from "./analysisEvidenceDelivery.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { admittedContractInput } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
@@ -47,7 +47,7 @@ export const registerNativeFunctionMatchingCommands = (
     async (_document, context) => {
       const { signal, operation, cliOptions } = context;
       const admitted = admittedContractInput(context);
-      if (!admitted.ok) return projectAnalysisError(admitted.error);
+      if (!admitted.ok) return cliFailureOutcome(admitted.error);
       const input = admitted.value;
       const delivery = {
         providerId: FUNCTION_COMPARISON_PROVIDER.id,
@@ -57,9 +57,9 @@ export const registerNativeFunctionMatchingCommands = (
         evidenceOutput: cliOptions.evidence_output,
       };
       const invalid = cliEvidenceDeliveryInputError(delivery);
-      if (invalid !== undefined) return projectAnalysisError(invalid);
+      if (invalid !== undefined) return cliFailureOutcome(invalid);
       const allowance = parseNativeMatchingAllowance(environment);
-      if (!allowance.ok) return projectAnalysisError(allowance.error);
+      if (!allowance.ok) return cliFailureOutcome(allowance.error);
       const resources = new ArtifactResourceScope();
       let sources: readonly Evidence[] = [];
       const complete = await finishAnalysisCommand(
@@ -79,7 +79,7 @@ export const registerNativeFunctionMatchingCommands = (
         delivery.operation,
         signal,
       );
-      return publishCliAnalysisEvidence(complete, {
+      return publishCliEvidenceOutcome(cliOutcomeFromResult(complete), {
         ...delivery,
         sourceEvidence: sources,
       });

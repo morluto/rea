@@ -774,6 +774,36 @@ it("pairs proven literal symbols and preserves unknown or generated origins", as
   ).toContain(leftNames.evidence_id);
 });
 
+it("pairs an imported entry symbol but not an entry point the loader named", async () => {
+  const entry = (loaderNamed: boolean) => (side: "1" | "2") => {
+    const row = ghidraRow(side, 0);
+    return [
+      {
+        ...row,
+        value: "entry",
+        symbol: {
+          ...row.symbol,
+          ...(loaderNamed ? { loader_role: "entry-point" } : {}),
+        },
+      },
+    ];
+  };
+  const summary = async (loaderNamed: boolean) => {
+    const { references, lookup } = retainedInventories(entry(loaderNamed));
+    const result = await matchNativeFunctions(references, undefined, lookup);
+    if (!result.ok) throw result.error;
+    return nativeFunctionMatchingSchema.parse(
+      result.value.evidence.normalized_result,
+    ).summary;
+  };
+  expect(await summary(false)).toMatchObject({ matched: 1, only_left: 0 });
+  expect(await summary(true)).toMatchObject({
+    matched: 0,
+    only_left: 1,
+    only_right: 1,
+  });
+});
+
 it("assigns source authentication, role selection, context, and lookup failures to their owning boundary", async () => {
   const left = nativeMatchingInventory("1", [
     { address: "0x10", value: "main" },
@@ -1294,6 +1324,52 @@ it("retains zero-byte reads with unavailable addresses when no request coordinat
   expect(result.value.sources.map((source) => source.evidence_id)).toContain(
     emptyRead.evidence_id,
   );
+});
+
+it("accepts an observation recorded from a renamed copy of the inventory target", async () => {
+  const inventory = nativeMatchingInventory("1", [
+    { address: "0x10", value: "main" },
+  ]);
+  const details = nativeMatchingDetails("1", "0x10", "c3");
+  const info = details[0]!;
+  const detail = details[1]!;
+  const observeFrom = (target: Parameters<typeof createEvidence>[0]) =>
+    createEvidence(target, nativeMatchingProvider, {
+      operation: detail.operation,
+      parameters: detail.parameters,
+      result: detail.normalized_result,
+    });
+  const copied = observeFrom({
+    ...nativeMatchingTarget("1"),
+    path: "/tmp/elsewhere/renamed-copy.elf",
+  });
+  expect(copied.subject.identity).toEqual(inventory.subject.identity);
+  expect(copied.subject).not.toEqual(inventory.subject);
+  expect(copied.evidence_id).toBe(detail.evidence_id);
+  const input = { left: inventory, right: inventory };
+  for (const field of ["left_observations", "right_observations"] as const) {
+    const original = await compare({ ...input, [field]: [info, detail] });
+    const replay = await compare({ ...input, [field]: [info, copied] });
+    expect(original.report.summary.matched).toBe(1);
+    expect(replay.evidence.evidence_id).toBe(original.evidence.evidence_id);
+    expect(replay.report).toEqual(original.report);
+    expect(replay.sources).toContainEqual(copied);
+  }
+  const otherArchitecture = observeFrom({
+    ...nativeMatchingTarget("1"),
+    architecture: "arm64",
+  });
+  const rejected = await matchNativeFunctions({
+    ...input,
+    left_observations: [info, otherArchitecture],
+  });
+  expect(rejected).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisInputError",
+      issues: [{ path: ["left_observations", 1] }],
+    },
+  });
 });
 
 it.each(["left_observations", "right_observations"] as const)(

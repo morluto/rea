@@ -153,7 +153,7 @@ it.each(
     const lease = new AnalysisCleanupLease(async () => {}, [path]);
     lease.bindCleanupError(cleanup);
     const reason = { caller: "snapshot-finalization" };
-    const failure = new GhidraSessionError(
+    const failure = GhidraSessionError.create(
       kind,
       "Controlled snapshot finalization failure",
       {},

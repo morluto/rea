@@ -64,7 +64,7 @@ export const safeResponseMetadata = (
       request_id: requestId,
       url,
       mime_type: mediaTypeDeclaration(response.mimeType),
-      content_length: contentLength(field("content-length")),
+      content_length: contentLength(headers.get("content-length")),
       content_encoding: boundedHeader(field("content-encoding")),
       csp,
       links,
@@ -269,21 +269,17 @@ const splitLinkHeader = (
 ): string[] => {
   const entries: string[] = [];
   let start = 0;
-  let quoted = false;
-  let escaped = false;
-  let target = false;
+  let mode: "plain" | "target" | "quoted" = "plain";
   for (let index = 0; index < value.length; index += 1) {
     const character = value[index];
-    if (quoted) {
-      if (escaped) escaped = false;
-      else if (character === "\\") escaped = true;
-      else if (character === '"') quoted = false;
-      continue;
-    }
-    if (character === '"' && !target) quoted = true;
-    else if (delimiter === "," && character === "<") target = true;
-    else if (delimiter === "," && character === ">") target = false;
-    else if (character === delimiter && !target) {
+    if (mode === "quoted") {
+      if (character === "\\") index += 1;
+      else if (character === '"') mode = "plain";
+    } else if (mode === "target") {
+      if (character === ">") mode = "plain";
+    } else if (character === '"') mode = "quoted";
+    else if (delimiter === "," && character === "<") mode = "target";
+    else if (character === delimiter) {
       entries.push(value.slice(start, index));
       start = index + 1;
     }
@@ -432,9 +428,13 @@ const xContentTypeOptions = (value: string | undefined): string | null => {
 };
 
 // RFC 9110 section 8.6: Content-Length = 1*DIGIT. Other spellings declare no length.
-const contentLength = (value: string | undefined): number | null => {
-  const token = trimHttpWhitespace(value ?? "");
-  if (!/^[0-9]+$/u.test(token)) return null;
+const contentLength = (lines: readonly string[] | undefined): number | null => {
+  const tokens = (lines ?? []).flatMap((line) =>
+    line.split(",").map(trimHttpWhitespace),
+  );
+  const [token] = tokens;
+  if (token === undefined || !/^[0-9]+$/u.test(token)) return null;
+  if (tokens.some((candidate) => candidate !== token)) return null;
   const length = Number(token);
   return Number.isSafeInteger(length) ? length : null;
 };

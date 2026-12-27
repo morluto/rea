@@ -110,6 +110,35 @@ it("keeps all alternatives in summary and continues a byte-limited match page", 
   });
 });
 
+it("accepts the exact serialized match page and rejects one byte less", async () => {
+  const parent = await trace();
+  for (const offset of [0, 2, 3]) {
+    const view = {
+      kind: "source-location",
+      collection: "matches",
+      offset,
+      limit: 1,
+    };
+    const probe = await readView(parent, { ...view, max_bytes: 9999 });
+    const bytes = Buffer.byteLength(JSON.stringify(probe));
+    expect(String(bytes)).toHaveLength(String(9999).length);
+    const page = await readView(parent, { ...view, max_bytes: bytes });
+    expect(Buffer.byteLength(JSON.stringify(page))).toBe(bytes);
+    expect(page).toMatchObject({
+      coverage: {
+        examined: offset === 3 ? 0 : 1,
+        next_offset: offset === 0 ? 1 : null,
+      },
+    });
+    expect(
+      await viewOf(parent, { ...view, max_bytes: bytes - 1 }),
+    ).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisResourceConstraintError" },
+    });
+  }
+});
+
 it("reports an empty lookup without inventing a mapping", async () => {
   expect(await readView(await trace(""), { kind: "summary" })).toMatchObject({
     summary: { match_count: 0, matches: [] },

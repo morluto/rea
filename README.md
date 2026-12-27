@@ -28,15 +28,10 @@ explain how a feature works, show the evidence, and build a version for your pro
 
 ## What REA does
 
-See a feature in an app that you want in your own product? Ask your agent to
-investigate it with REA. It can inspect the app without its source code,
-explain how the feature works, show the evidence, and build a version for your
-project.
-
-REA connects your agent to tools for inspecting native binaries, JavaScript and
-Electron apps, .NET assemblies, and websites. You can also use the same tools
-from your terminal. Analysis runs on your computer, and results include the
-evidence and limitations behind each conclusion.
+REA lets your coding agent inspect software locally when you have the built
+artifact or a recording. It returns evidence such as functions, module
+relationships, or network requests, along with the limits of what it examined.
+Use it through MCP or run an individual analysis from your terminal.
 
 ## Get started
 
@@ -67,8 +62,8 @@ or the [rea-agents npm package](https://www.npmjs.com/package/rea-agents).
 Setup works with the [supported agents](docs/getting-started/installation.md#supported-agents);
 other agents that support local MCP servers can use
 [manual registration](docs/getting-started/installation.md#mcp-registry). The
-[installation guide](docs/getting-started/installation.md) also covers updates
-and troubleshooting.
+[installation guide](docs/getting-started/installation.md) also covers NixOS,
+updates and troubleshooting. The Nix package includes Node.js.
 
 ## Showcases
 
@@ -130,15 +125,11 @@ question, and what you found.
 
 ## How REA works
 
-1. **You ask** your agent about an app, a game or a website on your computer.
-2. **REA looks inside** it for your agent, using tools such as Hopper, Ghidra
-   or IDA, and finds the code behind the feature.
-3. **Your agent reads the evidence**: the code, where it is used, and what is
-   still unknown. It can ask REA follow-up questions.
-4. **Your agent uses what it learned** to explain the feature, or to build and
-   test a version for your project.
-
-Agents connect to REA through MCP, and the command-line tool runs the same steps.
+Give your agent a specific target and question, such as which module sends a
+request. The agent selects the tools, reads their results, and decides what to
+examine next. Ask it to cite the observations it used and call out what remains
+unknown. Each CLI invocation runs one command. Save its Evidence to use it in a
+later command.
 
 <a id="current-status"></a>
 
@@ -148,6 +139,9 @@ REA covers native binaries, JavaScript and Electron apps, websites, .NET
 assemblies, Android apps, firmware, and recorded runtime and network activity.
 See [supported targets and requirements](docs/reference/supported-targets.md)
 and the [guides](https://rea.tools/guides/).
+
+Your agent can also look inside a program while it runs, for example to read its
+memory, with Frida, or with GDB or Rizin on Linux.
 
 <a id="choosing-a-deep-analysis-provider"></a>
 

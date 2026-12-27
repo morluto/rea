@@ -151,7 +151,7 @@ process.exit(91);
         ).toMatchObject(expected);
         if (count === 11) expect(evidence.limitations).toContain(truncation);
         else
-          expect(evidence.limitations).not.toContain(
+          expect(evidence.limitations).not.toContainEqual(
             expect.stringContaining("unparsed_lines"),
           );
 

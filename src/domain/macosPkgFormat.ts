@@ -3,6 +3,16 @@ import { decodeLimit, type ParseFailureError } from "./parseFailure.js";
 export const XAR_MAGIC = 0x78_61_72_21;
 export const XAR_MAGIC_TEXT = "xar!";
 export const XAR_HEADER_MIN_BYTES = 28;
+export const XAR_MAGIC_BYTES = Buffer.from(XAR_MAGIC_TEXT, "latin1");
+
+export const hasTruncatedXarMagicPrefix = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  prefix.length === fileSize &&
+  prefix.length > 0 &&
+  prefix.length < XAR_MAGIC_BYTES.length &&
+  XAR_MAGIC_BYTES.subarray(0, prefix.length).equals(prefix);
 export const XAR_HEADER_MAX_BYTES = 256;
 export const XAR_VERSION = 1;
 

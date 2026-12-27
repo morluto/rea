@@ -8,7 +8,8 @@ import {
 } from "../../../src/cli/artifactCommands.js";
 import { registerCoreBinaryCommands } from "../../../src/cli/coreBinaryCommands.js";
 import { registerCoreNativeCommands } from "../../../src/cli/coreNativeCommands.js";
-import { registerManagedCommands } from "../../../src/cli/managedCommands.js";
+import { registerManagedInspectionCommands } from "../../../src/cli/managedInspectionCommands.js";
+import { registerManagedWorkflowCommands } from "../../../src/cli/managedCommands.js";
 import { registerUtilityCommands } from "../../../src/cli/utilityCommands.js";
 import { AnalysisInputError } from "../../../src/domain/analysisErrorCore.js";
 import { silentLogger } from "../../../src/logger.js";
@@ -16,7 +17,9 @@ import { silentLogger } from "../../../src/logger.js";
 const registry = () => {
   const failure = {
     ok: false as const,
-    error: { code: "invalid_request", message: "Admitted target control" },
+    error: new AnalysisInputError("inspect", {
+      userMessage: "Admitted target control",
+    }),
   };
   const run = () =>
     vi.fn(async (_path: string, ..._rest: unknown[]) => failure);
@@ -40,17 +43,21 @@ const registry = () => {
   registerAppleBundleCommands(cli, silentLogger, runProviderAnalysis);
   registerCoreBinaryCommands(cli, silentLogger, runDirectAnalysis, {});
   registerCoreNativeCommands(cli, silentLogger, runDirectAnalysis);
-  registerManagedCommands(cli, silentLogger, {
-    runProviderAnalysis,
+  registerManagedInspectionCommands(cli, silentLogger, runProviderAnalysis);
+  registerManagedWorkflowCommands(
+    cli,
+    silentLogger,
     runManagedProviderEvidence,
-  });
+  );
   registerUtilityCommands(
     cli,
     silentLogger,
     {},
     {
       runProviderAnalysis,
-      runSessionStatus: async () => ({ ok: false, error: null }),
+      runSessionStatus: () => {
+        throw new Error("Unexpected status request");
+      },
     },
   );
   const serve = async (argv: readonly string[]): Promise<unknown> => {
@@ -80,6 +87,7 @@ const commands: readonly (readonly string[])[] = [
   ["search", "name"],
   ["search-bytes", "00"],
   ["search-instructions", "--scalar", "0x2a"],
+  ["derive-byte-signature", "0x1000"],
   ["inspect-native-load-image"],
   ["read-bytes", "0x1000"],
   ["address-to-file-offset", "0x1000"],

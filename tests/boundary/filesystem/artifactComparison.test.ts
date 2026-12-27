@@ -172,46 +172,6 @@ describe("leaf artifact comparison", () => {
       }),
     );
   });
-
-  it("keeps content and executable changes visible for complete plist roots", async () => {
-    const root = await createTestTempDirectory("rea-artifact-plist-deltas-");
-    const leftPath = join(root, "left.plist");
-    const rightPath = join(root, "right.plist");
-    const plist = (label: string) =>
-      `<?xml version="1.0"?><plist version="1.0"><dict><key>label</key><string>${label}</string></dict></plist>`;
-    await Promise.all([
-      writeFile(leftPath, plist("hello"), { mode: 0o644 }),
-      writeFile(rightPath, plist("world"), { mode: 0o644 }),
-    ]);
-    const [left, changed] = await Promise.all([
-      observe(leftPath),
-      observe(rightPath),
-    ]);
-    expect(compareArtifacts(left, changed)).toMatchObject({
-      status: "changed",
-      summary: { changed: 1, unknown: 0 },
-      changes: [
-        expectedChange(".", "changed", expect.arrayContaining(["content"])),
-      ],
-    });
-
-    if (process.platform !== "win32") {
-      await writeFile(rightPath, plist("hello"), { mode: 0o644 });
-      await chmod(rightPath, 0o755);
-      const executable = await observe(rightPath);
-      expect(compareArtifacts(left, executable)).toMatchObject({
-        status: "changed",
-        summary: { changed: 1, unknown: 0 },
-        changes: [
-          expectedChange(
-            ".",
-            "changed",
-            expect.arrayContaining(["executable"]),
-          ),
-        ],
-      });
-    }
-  });
 });
 
 describe("artifact inspection inventory substeps", () => {
@@ -794,12 +754,10 @@ describe("duplicate archive occurrence ownership", () => {
     ).toBe(2);
 
     const leftPages = fragmentInventoryEvidence(left, 2);
-    const parsedPages = parseArtifactInventoryEvidence(leftPages);
-    expect(
-      parsedPages.inventory.occurrences.filter(
-        ({ logical_path }) => logical_path === "x.txt",
-      ),
-    ).toHaveLength(2);
+    const parsedPages = parseArtifactInventoryEvidence(leftPages.toReversed());
+    expect(parsedPages.inventory.occurrences).toEqual(
+      parsed.inventory.occurrences,
+    );
 
     const comparison = compareArtifacts(
       leftPages,

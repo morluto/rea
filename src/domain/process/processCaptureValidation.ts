@@ -4,9 +4,11 @@ import {
   digestProcessCommitment,
   processScenarioOutputBudgetProjectionSchema,
 } from "./processScenario.js";
+import { processTreeIssue } from "./processTreeEvents.js";
 import { hasCaptureTruncation } from "./processCaptureCoverage.js";
 
 import type {
+  ProcessCaptureEventCollection,
   ProcessCaptureFinalization,
   UnverifiedProcessCapture,
 } from "./processCapture.js";
@@ -91,9 +93,10 @@ const validateEventJournal = (
     interaction_events: capture.interaction_events.length,
     lifecycle: 2,
     process_samples: capture.process_samples.length,
+    process_tree_events: capture.process_tree?.events.length ?? 0,
     filesystem_checkpoints: capture.filesystem_checkpoints.length,
   };
-  const references = new Set<string>();
+  const nextIndexes = new Map<ProcessCaptureEventCollection, number>();
   for (const [position, entry] of journal.entries()) {
     require(entry.capture_order ===
       position, `event_journal.${String(position)}.capture_order`, "capture order must be contiguous from zero");
@@ -101,11 +104,10 @@ const validateEventJournal = (
       sizes[
         entry.collection
       ], `event_journal.${String(position)}.index`, "journal reference is outside its capture collection");
-    const reference = `${entry.collection}:${String(entry.index)}`;
-    require(!references.has(
-      reference,
-    ), `event_journal.${String(position)}`, "journal references must be unique");
-    references.add(reference);
+    const expectedIndex = nextIndexes.get(entry.collection) ?? 0;
+    require(entry.index ===
+      expectedIndex, `event_journal.${String(position)}.index`, "journal references must be unique and follow collection order from zero");
+    nextIndexes.set(entry.collection, expectedIndex + 1);
   }
   const expectedSize = Object.values(sizes).reduce(
     (total, size) => total + size,
@@ -443,5 +445,10 @@ export const collectProcessCaptureIssues = (
   validateEventJournal(capture, require);
   validateLifecycle(capture, require);
   validateCoverage(capture, require);
+  const treeIssue =
+    capture.process_tree === undefined
+      ? undefined
+      : processTreeIssue(capture.process_tree, capture.normalization.pids);
+  require(treeIssue === undefined, "process_tree", treeIssue ?? "");
   return issues;
 };

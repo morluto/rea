@@ -2,25 +2,23 @@ import type { auditdLogMetadataSchema } from "../formatMetadata/androidAndSystem
 import type { ReadonlySchemaOutput } from "../formatMetadata/primitives.js";
 import {
   AuditLogLines,
-  auditLogFileSizeLimit,
   malformedAuditLog,
+  type AuditLogDecodeFailure,
+  type AuditLogDecoder,
 } from "./auditLogLines.js";
 import { createHash } from "node:crypto";
 
+import { matchesMagic } from "../binaryContainer.js";
 import { boundedList } from "../boundedList.js";
-import { ok, type Result } from "../result.js";
+import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
-import type {
-  RegionDecodeFailure,
-  RegionDecoder,
-} from "../firmware/regionDecoder.js";
 
 const MAX_RECORD_LINE_BYTES = 64 * 1024;
-export const AUDITD_LOG_MAX_FILE_BYTES = 1024 * 1024 * 1024 * 4;
 export const AUDITD_INLINE_EVENT_LIMIT = 32;
 export const AUDITD_INLINE_DIAGNOSTIC_LIMIT = 16;
 export const AUDITD_INLINE_EVENT_TYPE_LIMIT = 16;
 export const AUDITD_RETAINED_EVENT_LIMIT = 4096;
+export const AUDITD_RETAINED_EVENT_SCOPE = `the first ${String(AUDITD_RETAINED_EVENT_LIMIT)} distinct events in file order`;
 export const AUDITD_RETAINED_RECORD_LIMIT = 1024;
 export const AUDITD_RETAINED_TYPE_LIMIT = 256;
 export const AUDITD_ORDERING_NODE_LIMIT = 256;
@@ -28,8 +26,15 @@ export const AUDITD_RETAINED_EVENT_TYPE_LIMIT = 64;
 export const AUDITD_RETAINED_OMITTED_TYPE_LIMIT = 64;
 const HEADER_DECODE_CHUNK = 4096;
 
+const TYPE_PREFIX = Buffer.from("type=", "ascii");
+const NODE_PREFIX = Buffer.from("node=", "ascii");
+
 const RECORD_HEADER =
   /^(?:node=(?<node>\S+) )?type=(?<type>\S+) msg=audit\((?<sec>\d+)\.(?<millis>\d{1,3}):(?<serial>\d+)\):(?: (?<body>[\s\S]*))?$/u;
+const TRUNCATED_RECORD_HEADER =
+  /^(?:node=\S+ )?type=\S+ msg=audit\((?:\d+\.?|\d+\.\d{1,3}(?::(?:\d+\)?)?)?)?$/u;
+const TRUNCATED_HEADER_MESSAGE =
+  "auditd record header is truncated before its closing `):` delimiter";
 const AUDIT_REFERENCE = /audit\((\d+)\.(\d{1,3}):(\d+)\)/u;
 
 type AuditdLogMetadata = ReadonlySchemaOutput<typeof auditdLogMetadataSchema>;
@@ -118,6 +123,7 @@ const typeCount = (type: string, count: number): AuditEventTypeCount => {
 
 class AuditdLogScanner extends AuditLogLines {
   #recordCount = 0;
+  #truncatedHeader = false;
   // not-an-allowance: observed per-type record totals for the whole file; admitted at most AUDITD_RETAINED_TYPE_LIMIT distinct labels, which the scanner tallies rather than refuses.
   readonly #typeCounts = new Map<string, number>();
   // not-an-allowance: distinct record-type labels the tail (events past the window) held past AUDITD_RETAINED_TYPE_LIMIT; a tally reported as an omission.
@@ -149,8 +155,13 @@ class AuditdLogScanner extends AuditLogLines {
     super(MAX_RECORD_LINE_BYTES);
   }
 
-  finish(): Result<AuditdLogInventory, RegionDecodeFailure> {
+  finish(): Result<AuditdLogInventory, AuditLogDecodeFailure> {
     this.finishPendingLine();
+    if (this.#recordCount === 0 && this.#truncatedHeader)
+      return err<AuditLogDecodeFailure>({
+        kind: "truncated",
+        message: TRUNCATED_HEADER_MESSAGE,
+      });
     if (this.lineNumber === 0)
       return malformedAuditLog("file holds no audit records");
     if (this.#recordCount === 0)
@@ -215,7 +226,7 @@ class AuditdLogScanner extends AuditLogLines {
       );
     if (this.#beyondWindowEventCount > 0 || this.#skippedRecordCount > 0)
       limitations.push(
-        `per-record identity is retained for the most recent ${String(AUDITD_RETAINED_EVENT_LIMIT)} events; ${String(this.#beyondWindowEventCount)} further event start(s) and ${String(this.#skippedRecordCount)} record(s) past that window are counted in the totals, but their duplicate, interleaving and event-start status is not established, so event_count can be an upper bound when the tail interleaves events`,
+        `outside ${AUDITD_RETAINED_EVENT_SCOPE}, the totals include ${String(this.#beyondWindowEventCount)} further event run(s) and ${String(this.#skippedRecordCount)} record(s). These records are counted without checking for duplicates. A single event can span multiple runs, so event_count can be an upper bound when the tail interleaves events`,
       );
     if (this.#tailIdentityOmitted)
       limitations.push(
@@ -261,6 +272,11 @@ class AuditdLogScanner extends AuditLogLines {
     if (line.trim() === "") return;
     const match = RECORD_HEADER.exec(line);
     if (match?.groups === undefined) {
+      if (this.trailingBytes > 0 && TRUNCATED_RECORD_HEADER.test(line)) {
+        this.#truncatedHeader = true;
+        this.#diagnose(this.lineNumber, TRUNCATED_HEADER_MESSAGE, line);
+        return;
+      }
       const reference = AUDIT_REFERENCE.exec(line);
       this.#diagnose(
         this.lineNumber,
@@ -442,17 +458,22 @@ const occurrenceKey = (
 ) =>
   `${node ?? ""}\u0000${String(seconds)}.${String(millis)}:${String(serial)}`;
 
-export const hasAuditdLogRecord = (prefix: Uint8Array): boolean => {
-  if (prefix.length === 0) return false;
+export const hasAuditdLogRecord = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean => {
+  if (!matchesMagic(prefix, TYPE_PREFIX) && !matchesMagic(prefix, NODE_PREFIX))
+    return false;
   const newline = prefix.indexOf(0x0a);
   const firstLine = decodeHeaderBytes(
     newline < 0 ? prefix : prefix.subarray(0, newline),
   );
-  return RECORD_HEADER.test(firstLine);
+  return (
+    RECORD_HEADER.test(firstLine) ||
+    ((newline >= 0 || prefix.length >= fileSize) &&
+      TRUNCATED_RECORD_HEADER.test(firstLine))
+  );
 };
 
-export const createAuditdLogDecoder = (
-  fileBytes: number,
-): Result<RegionDecoder<AuditdLogInventory>, RegionDecodeFailure> =>
-  auditLogFileSizeLimit(fileBytes, AUDITD_LOG_MAX_FILE_BYTES) ??
-  ok(new AuditdLogScanner());
+export const createAuditdLogDecoder = (): AuditLogDecoder<AuditdLogInventory> =>
+  new AuditdLogScanner();

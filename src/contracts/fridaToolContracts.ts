@@ -31,9 +31,6 @@ import {
   fridaProcessListSchema,
 } from "../domain/fridaDiscovery.js";
 
-export const FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION =
-  "Remote keepalive interval in seconds";
-
 const remoteAddressMessage =
   "Expected a Frida host address, optionally followed by a port";
 
@@ -50,7 +47,7 @@ const remoteConnection = z.strictObject({
   keepalive_interval: z
     .int()
     .positive()
-    .describe(FRIDA_KEEPALIVE_INTERVAL_DESCRIPTION)
+    .describe("Remote keepalive interval in seconds")
     .optional(),
 });
 

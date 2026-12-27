@@ -9,6 +9,10 @@ import {
   retainSemanticAmbientEffect,
 } from "./javascriptSemanticAmbientWrites.js";
 import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
+import {
+  isSemanticModuleConversion,
+  semanticConvertedModuleReferences,
+} from "./javascriptModuleInterop.js";
 import { isIntrinsicKeyedCollectionEntryCall } from "./javascriptSemanticIntrinsicInstances.js";
 import { JavaScriptSemanticWorkMeter } from "./javascriptSemanticWorkAllowance.js";
 import {
@@ -17,9 +21,8 @@ import {
 } from "./javascriptSemanticTypedArrays.js";
 
 import {
-  semanticGlobalProcessOrigin,
-  semanticGlobalProcessPathOrigin,
-  semanticEffectMayReachOriginalGlobalProcess,
+  semanticGlobalBuiltinEffectOrigin,
+  semanticEffectMayReachOriginalGlobalBuiltin,
   semanticMutableBuiltinOrigin,
   semanticRequireExportsIdentity,
   semanticRequireOrigin,
@@ -145,7 +148,7 @@ interface MutationSelectionContext {
 }
 
 type ValueEffect = "write" | "escape";
-type MemberOperation = ValueEffect | "delete";
+type MemberOperation = ValueEffect | "delete" | "receiver-escape";
 
 const propertyWriteOperation = (site: t.Node): "write" | "delete" =>
   t.isUnaryExpression(site, { operator: "delete" }) ? "delete" : "write";
@@ -782,8 +785,11 @@ export function* collectSemanticMemberMutationsSteps(
     effect: ValueEffect,
     node: t.Node | undefined,
     loaderAuthority?: "candidate",
+    receiverEscape?: true,
   ): void => {
-    const identity = semanticRequireExportsIdentity(specifier, path);
+    const identity = semanticRequireExportsIdentity(specifier, path, {
+      contents: effect === "escape",
+    });
     let effectPath = identity.path;
     if (
       effect === "escape" &&
@@ -806,6 +812,7 @@ export function* collectSemanticMemberMutationsSteps(
       identity.specifier,
       effect,
       loaderAuthority,
+      receiverEscape,
       effectPath,
       node?.start,
       node?.end,
@@ -818,6 +825,7 @@ export function* collectSemanticMemberMutationsSteps(
       node,
       kind: effect,
       ...(loaderAuthority === undefined ? {} : { loaderAuthority }),
+      ...(receiverEscape === undefined ? {} : { receiverEscape }),
     });
   };
   const objectIdentities = new WeakMap<object, number>();
@@ -852,6 +860,7 @@ export function* collectSemanticMemberMutationsSteps(
       ),
       receiverIdentity: effect.receiverIdentity,
       receiverAt: objectIdentity(effect.receiverAt),
+      receiverEscape: effect.receiverEscape,
     };
     const key = JSON.stringify(fields);
     let recorded = recordedBindingEffects.get(records);
@@ -867,12 +876,12 @@ export function* collectSemanticMemberMutationsSteps(
   for (const { path, node } of state.ambientWriteEffects)
     if (
       path[0] === "global" &&
-      path[1] === "process" &&
+      (path[1] === "process" || path[1] === "console") &&
       path.length > 2 &&
       node !== undefined &&
-      semanticEffectMayReachOriginalGlobalProcess(node, state)
+      semanticEffectMayReachOriginalGlobalBuiltin(node, state, path[1])
     )
-      recordRequiredEffect("node:process", path.slice(2), "write", node);
+      recordRequiredEffect("node:" + path[1], path.slice(2), "write", node);
   const selections = new Map<string, readonly string[]>();
   const coveringPaths = new Map<string, SemanticPropertyPathCoverage>();
   state.arrayIterationUnknown = semanticAmbientArrayIterationUnknown(state);
@@ -1008,7 +1017,9 @@ export function* collectSemanticMemberMutationsSteps(
   let queryActive = false;
   let queryStates = 0;
   let queryCollapsed = false;
-  const collapsedEscapes = new Set<string>();
+  const collapsedStates = new Set<string>();
+  const collapsedCoverage = new Map<string, SemanticPropertyPathCoverage>();
+  const collapsedQueries = new Map<string, CollapsedQuery>();
   const queryBindings = new Set<string>();
   const denseBindings = new Set<string>();
   const walkValue = (
@@ -1024,7 +1035,22 @@ export function* collectSemanticMemberMutationsSteps(
     definiteReceiver = true,
     selection?: MutationSelectionContext,
   ): void => {
-    const effect: ValueEffect = operation === "delete" ? "write" : operation;
+    const receiverEscape = operation === "receiver-escape" ? true : undefined;
+    const effect: ValueEffect =
+      operation === "escape" || receiverEscape ? "escape" : "write";
+    const recordModuleEffect = (
+      specifier: string,
+      path: PropertyPath,
+      loaderAuthority?: "candidate",
+    ): void =>
+      recordRequiredEffect(
+        specifier,
+        path,
+        effect,
+        mutation,
+        loaderAuthority,
+        receiverEscape,
+      );
     type JoinedProjection = {
       readonly path: PropertyPath;
       readonly definiteReceiver: boolean;
@@ -1079,6 +1105,22 @@ export function* collectSemanticMemberMutationsSteps(
             ),
           }
         : projected;
+      if (queryCollapsed) {
+        const identity = JSON.stringify([
+          nodeIdentity(expression),
+          value.path,
+          nodeIdentity(value.originAt),
+          nodeIdentity(value.ownerInitializer),
+          widenedGetterResult,
+          value.widenedGetterResult === true,
+          value.awaitDepths ?? [],
+          capturedSelectionKey(value.capturedSelections),
+        ]);
+        if (collapsedStates.has(identity)) return;
+        collapsedStates.add(identity);
+        schedule({ ...value, memberReadAt: undefined });
+        return;
+      }
       if (binding === undefined && !call) {
         schedule(value);
         return;
@@ -1257,7 +1299,7 @@ export function* collectSemanticMemberMutationsSteps(
           effect === "escape",
         );
         if (shared !== undefined)
-          recordRequiredEffect(shared.specifier, shared.path, effect, mutation);
+          recordModuleEffect(shared.specifier, shared.path);
         continue;
       }
       const required = semanticRequireOriginCandidate(
@@ -1267,28 +1309,51 @@ export function* collectSemanticMemberMutationsSteps(
         "effect",
       );
       if (required !== undefined) {
-        recordRequiredEffect(
+        recordModuleEffect(
           required.origin.specifier,
           [...required.origin.importedPath, ...current.path],
-          effect,
-          mutation,
           required.origin.loaderAuthority,
         );
         continue;
       }
-      const globalProcess = semanticGlobalProcessPathOrigin(
+      const converted = semanticConvertedModuleReferences(
+        expression,
+        current.path,
+        state,
+        current.awaitDepths?.includes(current.path.length) === true,
+      );
+      if (converted !== undefined) {
+        const innerAwaitDepths = current.awaitDepths?.filter(
+          (depth) => depth !== current.path.length,
+        );
+        for (const { node, path, preservesAwait } of converted)
+          enqueue({
+            node,
+            path,
+            bindings: current.bindings,
+            definiteReceiver: false,
+            originAt: node,
+            memberReadAt: current.memberReadAt,
+            awaitDepths: preservesAwait
+              ? current.awaitDepths
+              : innerAwaitDepths,
+            capturedSelections: semanticShiftCapturedSelections(
+              current.capturedSelections,
+              path.length - current.path.length,
+            ),
+          });
+        continue;
+      }
+      const globalBuiltin = semanticGlobalBuiltinEffectOrigin(
         expression,
         state,
-        "effect",
       );
-      if (globalProcess !== undefined) {
-        recordRequiredEffect(
-          globalProcess.specifier,
-          [...globalProcess.importedPath, ...current.path],
-          effect,
-          mutation,
-        );
-        continue;
+      if (globalBuiltin !== undefined) {
+        recordModuleEffect(globalBuiltin.specifier, [
+          ...globalBuiltin.importedPath,
+          ...current.path,
+        ]);
+        if (!t.isIdentifier(expression)) continue;
       }
       if (t.isIdentifier(expression)) {
         let binding = resolveBinding(expression, expression.name);
@@ -1305,22 +1370,18 @@ export function* collectSemanticMemberMutationsSteps(
               key === null || typeof key === "object" ? null : String(key),
             ),
           ).paths)
-            if (retainSemanticAmbientEffect(state, effect, path, mutation)) {
+            if (
+              retainSemanticAmbientEffect(
+                state,
+                effect,
+                path,
+                mutation,
+                receiverEscape,
+              )
+            ) {
               recordedEffectCount += 1;
               clearSemanticValueCaches(state);
             }
-          const processOrigin = semanticGlobalProcessOrigin(
-            expression,
-            state,
-            "effect",
-          );
-          if (processOrigin !== undefined)
-            recordRequiredEffect(
-              processOrigin.specifier,
-              current.path,
-              effect,
-              mutation,
-            );
           if (
             (["Array", "Object"].includes(expression.name) &&
               (current.path[0] === "prototype" || current.path[0] === null) &&
@@ -1369,6 +1430,20 @@ export function* collectSemanticMemberMutationsSteps(
               current,
               new Set([...current.bindings, lifetime, captureKey]),
             );
+          continue;
+        }
+        if (queryCollapsed && current.path.length > 0) {
+          enqueue({
+            node: current.node,
+            path: [],
+            awaitDepths: collapsedAwaitDepths(current, current.path.length),
+            bindings: new Set(),
+            originAt: current.originAt,
+            definiteReceiver: false,
+            ...(current.ownerInitializer === undefined
+              ? {}
+              : { ownerInitializer: current.ownerInitializer }),
+          });
           continue;
         }
         const selectorIndex = path.findIndex(
@@ -1435,11 +1510,12 @@ export function* collectSemanticMemberMutationsSteps(
           current.originAt?.start ?? -1
         }\u0001${current.originAt?.end ?? -1}\u0001${
           current.ownerInitializer?.start ?? -1
-        }\u0001${current.ownerInitializer?.end ?? -1}\u0001${widenedGetterResult}\u0001${definiteReceiver}\u0001${assignedSources?.[0]?.target?.start ?? -1}\u0001${current.memberReadAt?.start ?? -1}\u0001${current.memberReadAt?.end ?? -1}\u0001${queryCollapsed}\u0001${JSON.stringify(current.awaitDepths ?? [])}`;
-        let covering = coveringPaths.get(pathState);
+        }\u0001${current.ownerInitializer?.end ?? -1}\u0001${widenedGetterResult}\u0001${definiteReceiver}\u0001${assignedSources?.[0]?.target?.start ?? -1}\u0001${current.memberReadAt?.start ?? -1}\u0001${current.memberReadAt?.end ?? -1}\u0001${JSON.stringify(current.awaitDepths ?? [])}`;
+        const coverage = queryCollapsed ? collapsedCoverage : coveringPaths;
+        let covering = coverage.get(pathState);
         if (covering === undefined) {
           covering = new SemanticPropertyPathCoverage();
-          coveringPaths.set(pathState, covering);
+          coverage.set(pathState, covering);
         }
         const captures = semanticNormalizeCapturedSelections(
           current.capturedSelections,
@@ -1459,52 +1535,6 @@ export function* collectSemanticMemberMutationsSteps(
             })
           : undefined;
         if (!covering.retain(path, captureContexts)) continue;
-        if (queryCollapsed && current.path.length > 0) {
-          const identity = JSON.stringify([
-            nodeIdentity(current.node),
-            nodeIdentity(current.originAt),
-            nodeIdentity(current.ownerInitializer),
-            current.awaitDepths ?? [],
-          ]);
-          if (collapsedEscapes.has(identity)) continue;
-          collapsedEscapes.add(identity);
-          if (effect === "escape" && assignedSources === undefined)
-            enqueue({
-              node: current.node,
-              path: [],
-              awaitDepths: collapsedAwaitDepths(current, current.path.length),
-              bindings: new Set(),
-              originAt: current.originAt,
-              definiteReceiver: true,
-              memberReadAt:
-                current.memberReadAt ??
-                patternClose ??
-                mutation ??
-                current.originAt,
-              capturedSelections: current.capturedSelections,
-              ...(current.ownerInitializer === undefined
-                ? {}
-                : { ownerInitializer: current.ownerInitializer }),
-            });
-          else
-            markValue(
-              current.node,
-              [],
-              new Set(),
-              "escape",
-              mutation,
-              current.originAt,
-              current.ownerInitializer,
-              widenedGetterResult,
-              undefined,
-              undefined,
-              {
-                ...current,
-                awaitDepths: collapsedAwaitDepths(current, current.path.length),
-              },
-            );
-          continue;
-        }
         const revisited = current.bindings.has(captureKey);
         let repeatedPrefix: PropertyPath | undefined;
         let repeatedBase = 0;
@@ -1596,11 +1626,9 @@ export function* collectSemanticMemberMutationsSteps(
               effect === "escape",
             );
             if (shared !== undefined)
-              recordRequiredEffect(
+              recordModuleEffect(
                 shared.specifier,
                 shared.path,
-                effect,
-                mutation,
                 origin.loaderAuthority,
               );
           }
@@ -1617,7 +1645,7 @@ export function* collectSemanticMemberMutationsSteps(
                 write.path.length < current.path.length,
             )
               ? current.path.slice(0, -1)
-              : patternClose !== undefined &&
+              : effect === "escape" &&
                   current.path.length > 0 &&
                   bindingHasMemberWrites(binding)
                 ? current.path
@@ -1646,6 +1674,7 @@ export function* collectSemanticMemberMutationsSteps(
                   node: mutation,
                   receiverInitializers,
                   ...(receiverAt === undefined ? {} : { receiverAt }),
+                  ...(receiverEscape === undefined ? {} : { receiverEscape }),
                 })
               : recordBindingEffect(binding.memberWrites, {
                   receiverIdentity: definiteReceiver ? "definite" : "possible",
@@ -1664,7 +1693,7 @@ export function* collectSemanticMemberMutationsSteps(
               enqueue({
                 node: source.node,
                 path:
-                  patternClose === undefined
+                  effect === "write"
                     ? [...source.path, current.path.at(-1)!]
                     : source.path,
                 bindings: nested,
@@ -1732,6 +1761,19 @@ export function* collectSemanticMemberMutationsSteps(
             effect,
           );
           if (copiedPath === null) continue;
+          if (queryCollapsed) {
+            if (semanticReferenceSourcesInactive(initializer, state)) continue;
+            const iterable = referenceIterable(initializer);
+            enqueue({
+              node: iterable?.node ?? initializer.node,
+              path: iterable?.projection ?? copiedPath,
+              bindings: nested,
+              definiteReceiver: false,
+              originAt: initializer.node,
+              awaitDepths: current.awaitDepths,
+            });
+            continue;
+          }
           pendingReferences.push({
             initializer,
             path: copiedPath,
@@ -1850,6 +1892,15 @@ export function* collectSemanticMemberMutationsSteps(
               undefined,
               { ...current, awaitDepths: childAwaitDepths },
             );
+          else if (value.iterableFallbackPath !== undefined && queryCollapsed)
+            enqueue({
+              node: value.node,
+              path: value.iterableFallbackPath,
+              bindings: current.bindings,
+              definiteReceiver: false,
+              originAt: current.originAt,
+              awaitDepths: childAwaitDepths,
+            });
           else if (value.iterableFallbackPath !== undefined)
             deferIterable({
               node: value.node,
@@ -1951,32 +2002,52 @@ export function* collectSemanticMemberMutationsSteps(
       if (cause !== QUERY_STATE_BUDGET_EXCEEDED) throw cause;
       for (const bindingId of queryBindings) denseBindings.add(bindingId);
       state.observations.valueResourceLimits.add("alias-selections");
-      queryCollapsed = true;
-      try {
-        walkValue(
-          node,
-          [],
-          new Set(),
-          "escape",
-          undefined,
-          originAt,
-          ownerInitializer,
-          widenedGetterResult,
-          undefined,
-          undefined,
-          {
-            ...selection,
-            awaitDepths: collapsedAwaitDepths(selection, path.length),
-          },
-        );
-        for (const stored of storedSourceNodes(assignedSources ?? []))
-          walkValue(stored, [], new Set(), "escape", undefined);
-      } finally {
-        queryCollapsed = false;
-      }
+      collapseQuery({
+        node,
+        originAt,
+        ownerInitializer,
+        widenedGetterResult,
+        awaitDepths: collapsedAwaitDepths(selection, path.length),
+      });
+      for (const stored of storedSourceNodes(assignedSources ?? []))
+        collapseQuery({ node: stored, widenedGetterResult: false });
     } finally {
       queryActive = false;
     }
+  };
+  const escapeCollapsed = (query: CollapsedQuery): void => {
+    queryActive = true;
+    queryCollapsed = true;
+    try {
+      walkValue(
+        query.node,
+        [],
+        new Set(),
+        "escape",
+        undefined,
+        query.originAt,
+        query.ownerInitializer,
+        query.widenedGetterResult,
+        undefined,
+        undefined,
+        { awaitDepths: query.awaitDepths },
+      );
+    } finally {
+      queryCollapsed = false;
+      queryActive = false;
+    }
+  };
+  const collapseQuery = (query: CollapsedQuery): void => {
+    const identity = JSON.stringify([
+      nodeIdentity(query.node),
+      nodeIdentity(query.originAt),
+      nodeIdentity(query.ownerInitializer),
+      query.widenedGetterResult,
+      query.awaitDepths ?? [],
+    ]);
+    if (collapsedQueries.has(identity)) return;
+    collapsedQueries.set(identity, query);
+    escapeCollapsed(query);
   };
   const markEscaped = (
     node: t.Node,
@@ -2055,7 +2126,8 @@ export function* collectSemanticMemberMutationsSteps(
     if (
       value.iterableFallbackPath !== undefined ||
       t.isMemberExpression(node) ||
-      t.isOptionalMemberExpression(node)
+      t.isOptionalMemberExpression(node) ||
+      isSemanticModuleConversion(node, state)
     ) {
       leaves.push(value);
       return true;
@@ -2124,7 +2196,7 @@ export function* collectSemanticMemberMutationsSteps(
         t.isOptionalMemberExpression(expression)) &&
       !state.retainedGlobalCallReceivers.has(expression.object)
     )
-      markEscaped(expression.object, mutation);
+      markValue(expression.object, [], new Set(), "receiver-escape", mutation);
   };
   const markTarget = (node: t.Node, mutation: t.Node): void => {
     const sources = semanticIterationSources(
@@ -2256,7 +2328,11 @@ export function* collectSemanticMemberMutationsSteps(
     for (const source of returnedReferences(node.callee).references)
       markEscaped(source.node, node, source.projection);
     for (const [index, argument] of node.arguments.entries())
-      if (semanticArgumentStaysInSource(node, index, state)) continue;
+      if (
+        semanticArgumentStaysInSource(node, index, state) ||
+        (index === 0 && isSemanticModuleConversion(node, state))
+      )
+        continue;
       else if (t.isSpreadElement(argument))
         deferIterable({
           node: argument.argument,
@@ -2313,7 +2389,10 @@ export function* collectSemanticMemberMutationsSteps(
           iterationOnly: source.kind === "iteration",
           ...(source.arrayPattern === undefined
             ? {}
-            : { arrayPattern: source.arrayPattern }),
+            : {
+                arrayPattern: source.arrayPattern,
+                memberReadAt: source.arrayPattern,
+              }),
         });
       }
       for (const source of semanticPropertyReadSources(node, parent, state)) {
@@ -2496,10 +2575,13 @@ export function* collectSemanticMemberMutationsSteps(
     }
     return true;
   };
+  let sweptEffects: number | undefined;
+  let sweptIteration: boolean | undefined;
   while (
     pendingReferences.length > 0 ||
     iterableReferences.length > 0 ||
-    deferredMapReceivers.size > 0
+    deferredMapReceivers.size > 0 ||
+    collapsedQueries.size > 0
   ) {
     const effectsBefore = recordedEffectCount;
     const iterablesBefore = iterableReferences.length;
@@ -2511,16 +2593,12 @@ export function* collectSemanticMemberMutationsSteps(
         pendingReferences.push(reference);
         continue;
       }
-      const { node } = initializer;
-      const forOf = t.isForOfStatement(node);
-      const offset =
-        !forOf && initializer.copyKind === "array-rest"
-          ? initializer.copyProjectionOffset
-          : undefined;
-      if (forOf || offset !== undefined) {
-        const projection = forOf ? [] : initializer.projection.slice(0, offset);
+      const forOf = t.isForOfStatement(initializer.node);
+      const iterable = referenceIterable(initializer);
+      if (iterable !== undefined) {
+        const { node, projection } = iterable;
         deferIterable({
-          node: forOf ? node.right : node,
+          node,
           projection,
           path: forOf ? [null, ...reference.path] : reference.path,
           fallbackPath: forOf ? [] : projection,
@@ -2533,7 +2611,7 @@ export function* collectSemanticMemberMutationsSteps(
           ...(reference.widenedGetterResult
             ? { widenedGetterResult: true }
             : {}),
-          originAt: forOf ? node : reference.originAt,
+          originAt: forOf ? initializer.node : reference.originAt,
           memberReadAt: reference.memberReadAt,
           awaitDepths: reference.awaitDepths,
           capturedSelections: reference.capturedSelections,
@@ -2637,11 +2715,34 @@ export function* collectSemanticMemberMutationsSteps(
       recordedEffectCount === effectsBefore &&
       iterableReferences.length === iterablesBefore &&
       state.arrayIterationUnknown === iterationBefore
-    )
-      break;
+    ) {
+      if (
+        collapsedQueries.size === 0 ||
+        (sweptEffects === recordedEffectCount &&
+          sweptIteration === state.arrayIterationUnknown)
+      )
+        break;
+      sweptEffects = recordedEffectCount;
+      sweptIteration = state.arrayIterationUnknown;
+      collapsedStates.clear();
+      collapsedCoverage.clear();
+      let queryIndex = 0;
+      for (const query of [...collapsedQueries.values()]) {
+        if (queryIndex++ % 64 === 0) yield;
+        escapeCollapsed(query);
+      }
+    }
   }
   clearSemanticValueCaches(state);
   return firstArrayDefaults;
+}
+
+interface CollapsedQuery {
+  readonly node: t.Node;
+  readonly originAt?: t.Node | undefined;
+  readonly ownerInitializer?: t.Node | undefined;
+  readonly widenedGetterResult: boolean;
+  readonly awaitDepths?: readonly number[] | undefined;
 }
 
 interface ReferencedValue extends JavaScriptSemanticObjectReference {
@@ -2831,6 +2932,23 @@ const QUERY_STATES_PER_ALIAS_SELECTION = 8;
 
 const QUERY_STATE_BUDGET_EXCEEDED = Symbol("query state budget exceeded");
 
+const referenceIterable = (
+  initializer: JavaScriptSemanticBindingState["referenceInitializers"][number],
+): { readonly node: t.Node; readonly projection: PropertyPath } | undefined => {
+  if (t.isForOfStatement(initializer.node))
+    return { node: initializer.node.right, projection: [] };
+  return initializer.copyKind === "array-rest" &&
+    initializer.copyProjectionOffset !== undefined
+    ? {
+        node: initializer.node,
+        projection: initializer.projection.slice(
+          0,
+          initializer.copyProjectionOffset,
+        ),
+      }
+    : undefined;
+};
+
 const storedSourceNodes = (
   sources: readonly SemanticIterationSource[],
 ): ReadonlySet<t.Node> => {
@@ -2979,6 +3097,7 @@ const observableMutationPaths = (
           t.isOptionalCallExpression(expression)
         ) {
           if (
+            isSemanticModuleConversion(expression, state) ||
             evaluateSemanticExpressionProvenance(
               expression.callee,
               state,

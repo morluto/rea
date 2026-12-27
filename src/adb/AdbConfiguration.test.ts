@@ -68,6 +68,25 @@ describe("parseAdbVersionOutput", () => {
     });
   });
 
+  it("reads Debian package build versions with an epoch or tilde", () => {
+    const banner = (build: string) =>
+      [
+        "Android Debug Bridge version 1.0.39",
+        `Version ${build}`,
+        "Installed as /usr/lib/android-sdk/platform-tools/adb",
+        "",
+      ].join("\n");
+    for (const build of [
+      "1:8.1.0+r23-5",
+      "1:8.1.0+r23-5~18.04",
+      "1:8.1.0+r23-5ubuntu2",
+    ])
+      expect(parseAdbVersionOutput(banner(build))).toEqual({
+        version: build,
+        installedPath: "/usr/lib/android-sdk/platform-tools/adb",
+      });
+  });
+
   it("reports null identity fields when the named lines are absent", () => {
     expect(parseAdbVersionOutput("unexpected output")).toEqual({
       version: null,

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import {
   DEFAULT_ANDROID_DTBO_READER_LIMITS,
   type AndroidDtboReaderLimits,
@@ -20,13 +22,11 @@ async function readBoundaryInventory(
   path: string,
   limits?: AndroidDtboReaderLimits,
 ) {
-  const reader = new AndroidDtboArtifactReader(path, undefined, limits);
-  try {
-    const entries = await collectEntries(reader);
-    return { entries, metadata: reader.formatMetadata() };
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new AndroidDtboArtifactReader(path, undefined, limits),
+  );
+  const entries = await collectEntries(reader);
+  return { entries, metadata: reader.formatMetadata() };
 }
 
 describe("AndroidDtboArtifactReader boundaries", () => {

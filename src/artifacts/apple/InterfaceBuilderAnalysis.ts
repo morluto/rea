@@ -22,6 +22,8 @@ import {
 } from "../../domain/apple/interfaceBuilderKeyedArchive.js";
 import {
   streamChunkToBuffer,
+  assertArtifactReadActive,
+  yieldArtifactRead,
   ArtifactResourceScope,
   ArtifactReaderFailure,
   type ArtifactEntry,
@@ -55,7 +57,7 @@ import {
   interfaceBuilderDecodeBudgetExceeded,
 } from "./InterfaceBuilderDecodeBudget.js";
 import {
-  buildInterfaceBuilderAnalysis,
+  buildInterfaceBuilderAnalysisSteps,
   interfaceBuilderLimitsSchema,
   type InterfaceBuilderDocumentInput,
   type InterfaceBuilderAnalysis,
@@ -78,7 +80,7 @@ import {
 } from "../../domain/apple/plistNumbers.js";
 import {
   hasBinaryPlistSignature,
-  hasNibArchiveSignature,
+  hasNibArchiveMagicPrefix,
 } from "../../domain/apple/appleArchiveFormat.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
@@ -198,7 +200,7 @@ const decodeInterfaceBuilderBundle = async (
           remainingInputBytes,
         );
         aggregateInputBytes += bytes.length;
-        const isNibArchive = hasNibArchiveSignature(bytes);
+        const isNibArchive = hasNibArchiveMagicPrefix(bytes);
         let nib: ReturnType<typeof projectNibArchive> | null = null;
         let xmlText: string | undefined;
         let scalarPlan!: PlistDecodePreflight;
@@ -309,7 +311,8 @@ const decodeInterfaceBuilderBundle = async (
         else unreportedInvalidArchives += 1;
       }
     }
-    const result = buildInterfaceBuilderAnalysis({
+    assertArtifactReadActive(input.signal);
+    const steps = buildInterfaceBuilderAnalysisSteps({
       targetSha256: input.targetSha256,
       ...(input.resourceRoot === undefined
         ? {}
@@ -318,7 +321,16 @@ const decodeInterfaceBuilderBundle = async (
       documents,
       limits,
     });
-    const value = finalizeHierarchyCoverage(result, {
+    let graph = steps.next();
+    try {
+      while (!graph.done) {
+        if (input.signal !== undefined) await yieldArtifactRead(input.signal);
+        graph = steps.next();
+      }
+    } finally {
+      steps.return(undefined as never);
+    }
+    const value = finalizeHierarchyCoverage(graph.value, {
       unexaminedSources,
       incompleteHierarchies,
       unresolvedConnections,
@@ -457,7 +469,7 @@ const retainCandidate = <Entry extends ArtifactEntry>(
 };
 
 const finalizeHierarchyCoverage = (
-  result: ReturnType<typeof buildInterfaceBuilderAnalysis>,
+  result: InterfaceBuilderAnalysis,
   counts: {
     unexaminedSources: ReadonlyMap<string, readonly NibUnexaminedSource[]>;
     incompleteHierarchies: ReadonlyMap<string, number>;

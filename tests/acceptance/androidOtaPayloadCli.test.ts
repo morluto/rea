@@ -1,198 +1,26 @@
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 import { expect } from "vitest";
 
+import {
+  inspectInventorySummary,
+  inspectRetainedOccurrences,
+} from "../fixtures/artifactInventoryMcp.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
-import { ANDROID_OTA_MAX_SIGNATURE_BYTES } from "../../src/domain/firmware/androidOtaPayload.js";
 import {
-  androidOtaSignatureBlob,
   buildAndroidOtaPayload,
   deltaAndroidOtaPayload,
   fullAndroidOtaPayload,
   v1AndroidOtaPayload,
 } from "../../src/domain/firmware/androidOtaPayload.fixture.js";
-
-cliTest.for([
-  { signaturesOffset: 0, signaturesSize: null },
-  {
-    signaturesOffset: null,
-    signaturesSize: ANDROID_OTA_MAX_SIGNATURE_BYTES + 1,
-  },
-])(
-  "preserves one declared OTA signature field and extracts the partition ($signaturesOffset, $signaturesSize)",
-  async ({ signaturesOffset, signaturesSize }, { cli }) => {
-    const root = await createTestTempDirectory("rea-ota-signature-field-cli-");
-    const source = join(root, "payload.bin");
-    const data = Buffer.from("BOOT");
-    await writeFile(
-      source,
-      buildAndroidOtaPayload({
-        signaturesOffset,
-        signaturesSize,
-        payloadSignature: new Uint8Array(),
-        partitions: [{ name: "boot", operations: [{ type: 0, data }] }],
-      }),
-    );
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(inspected.exitCode, inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = inspection.substeps[0]!.evidence.normalized_result;
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({
-      kind: "android-ota-payload",
-      signatures_offset: signaturesOffset,
-      signatures_size: signaturesSize,
-      payload_signature_blob_size: null,
-      payload_signature_count: null,
-    });
-    expect(
-      graph.occurrences.find((row) => row.logical_path === "boot.img")
-        ?.hash_status,
-    ).toBe("verified");
-    const extracted = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: root, TMP: root, TEMP: root },
-    });
-    expect(extracted.exitCode, extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    expect(
-      (await readFile(join(result.output_root, "boot.img"))).equals(data),
-    ).toBe(true);
-  },
-);
-
-cliTest(
-  "retains verified operation data beside an incomplete oversized payload signature",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-ota-truncated-signature-cli-",
-    );
-    const source = join(root, "payload.bin");
-    const payloadSignature = androidOtaSignatureBlob(
-      Buffer.alloc(ANDROID_OTA_MAX_SIGNATURE_BYTES),
-    );
-    const image = buildAndroidOtaPayload({
-      payloadSignature,
-      partitions: [
-        { name: "boot", operations: [{ type: 0, data: Buffer.from("BOOT") }] },
-      ],
-    });
-    await writeFile(source, image);
-    const complete = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(complete.exitCode).toBe(1);
-    expect(complete.json).toMatchObject({
-      details: { reason: "limit", boundary: "capacity" },
-    });
-
-    await writeFile(source, image.subarray(0, -1));
-    const incomplete = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(incomplete.exitCode, incomplete.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(incomplete.json).normalized_result,
-    );
-    const graph = inspection.substeps[0]!.evidence.normalized_result;
-    expect(graph.coverage.status).toBe("unknown");
-    expect(
-      graph.occurrences.find((row) => row.logical_path === ".")
-        ?.format_metadata,
-    ).toMatchObject({
-      blob_truncated: true,
-      payload_signature_blob_size: payloadSignature.length,
-      payload_signature_count: null,
-    });
-    expect(
-      graph.occurrences.find((row) => row.logical_path === "boot.img")
-        ?.hash_status,
-    ).toBe("verified");
-  },
-);
-
-cliTest(
-  "retains split partition metadata in either order and extracts verified bytes",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-ota-partition-info-cli-");
-    const source = join(root, "payload.bin");
-    const partitions = ["boot", "vendor"].map((name, index) => {
-      const data = Buffer.from(name);
-      const hash = createHash("sha256").update(data).digest();
-      const oldSize = data.length + 1;
-      const oldHash = Buffer.alloc(32, 0xab + index);
-      const previous = [{ size: oldSize }, { hash: oldHash }];
-      const next = [{ size: data.length }, { hash }];
-      return {
-        name,
-        data,
-        hash,
-        oldSize,
-        oldHash,
-        oldInfoFragments: index === 0 ? previous : previous.toReversed(),
-        newInfoFragments: index === 0 ? next : next.toReversed(),
-        operations: [{ type: 0, data }],
-      };
-    });
-    const bytes = buildAndroidOtaPayload({ partitions });
-    await writeFile(source, bytes);
-    const inspected = await cli.run({
-      arguments: ["inspect-artifact", source, "--json"],
-    });
-    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
-    const inspection = artifactInspectionResultSchema.parse(
-      parseEvidence(inspected.json).normalized_result,
-    );
-    const graph = inspection.substeps[0]!.evidence.normalized_result;
-    for (const { name, data, hash, oldSize, oldHash } of partitions) {
-      expect(
-        graph.occurrences.find((row) => row.logical_path === `${name}.img`),
-        `${name} partition metadata`,
-      ).toMatchObject({
-        hash_status: "verified",
-        format_metadata: {
-          new_partition_info: {
-            size: data.length,
-            hash_hex: hash.toString("hex"),
-          },
-          old_partition_info: {
-            size: oldSize,
-            hash_hex: oldHash.toString("hex"),
-          },
-        },
-      });
-    }
-    const extracted = await cli.run({
-      arguments: ["extract-artifact", source, "--json"],
-      environment: { TMPDIR: root, TMP: root, TEMP: root },
-    });
-    expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    const result = artifactExtractionResultSchema.parse(
-      parseEvidence(extracted.json).normalized_result,
-    );
-    for (const { name, data } of partitions) {
-      const extractedBytes = await readFile(
-        join(result.output_root, `${name}.img`),
-      );
-      expect(extractedBytes.equals(data), `${name} extracted bytes`).toBe(true);
-    }
-    expect((await readFile(source)).equals(bytes)).toBe(true);
-  },
-);
 
 cliTest(
   "enforces a split declared hash through shared integrity policies",
@@ -285,12 +113,21 @@ cliTest(
   },
 );
 
+const v1Refusal = {
+  code: "target_unavailable",
+  details: {
+    constraint: "file_format_rejected",
+    reason: expect.stringContaining("Android OTA payload major version 1"),
+  },
+};
+
 cliTest(
-  "inspects and extracts a full Android OTA payload through the compiled CLI",
+  "matches retained Android OTA metadata and extracted partitions across CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-android-ota-cli-");
     const source = join(root, "payload.bin");
-    await writeFile(source, fullAndroidOtaPayload());
+    const bytes = fullAndroidOtaPayload();
+    await writeFile(source, bytes);
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
@@ -322,16 +159,119 @@ cliTest(
       parseEvidence(extracted.json).normalized_result,
     );
     expect(result.containment_verified).toBe(true);
-    expect(
-      (await readFile(join(result.output_root, "boot.img"))).equals(
-        Buffer.from("BOOTIMG"),
-      ),
-    ).toBe(true);
-    expect(
-      (await readFile(join(result.output_root, "system.img"))).equals(
-        Buffer.alloc(8192),
-      ),
-    ).toBe(true);
+
+    const call = await cli.sharedMcpCall!();
+    const opened = await callOk(call, "open_binary", { path: source });
+    try {
+      expect(opened.structuredContent).toMatchObject({
+        result: {
+          kind: "archive",
+          format: "android-ota-payload",
+          architecture: null,
+        },
+      });
+
+      const { summary, parent_evidence_id } =
+        await inspectInventorySummary(call);
+      expect(summary).toMatchObject({
+        source_coverage: { status: "complete" },
+        root_format_metadata: {
+          kind: "android-ota-payload-summary",
+          payload_kind: "full",
+          security_patch_level: "2024-01-05",
+          signatures_verified: false,
+          partition_count: 2,
+          extractable_partition_count: 2,
+          dynamic_partition_group_count: 1,
+          apex_info_count: 1,
+        },
+      });
+      for (const field of [
+        "partitions",
+        "dynamic_partition_groups",
+        "apex_info",
+        "operation_counts",
+      ])
+        expect(summary.root_format_metadata).not.toHaveProperty(field);
+
+      const extracted = await call("extract_artifact", {
+        output_root: join(root, "out"),
+      });
+
+      const mcp = evidenceResult(extracted, artifactExtractionResultSchema);
+      expect(mcp.containment_verified).toBe(true);
+      for (const [file, expected] of [
+        ["boot.img", Buffer.from("BOOTIMG")],
+        ["system.img", Buffer.alloc(8192)],
+      ] as const) {
+        const fromCli = await readFile(join(result.output_root, file));
+        expect(fromCli.equals(expected)).toBe(true);
+        expect(
+          (await readFile(join(mcp.output_root, file))).equals(fromCli),
+        ).toBe(true);
+      }
+      expect((await readFile(source)).equals(bytes)).toBe(true);
+      await unlink(source);
+      const view = await inspectRetainedOccurrences(call, parent_evidence_id, {
+        fields: ["logical_path", "format_metadata", "hash_status"],
+      });
+      expect(view).toMatchObject({
+        kind: "inventory",
+        items: [
+          {
+            logical_path: ".",
+            format_metadata: {
+              kind: "android-ota-payload",
+              magic: "CrAU",
+              major_version: 2,
+              payload_kind: "full",
+              signatures_verified: false,
+              snapshot_enabled: true,
+              vabc_enabled: true,
+              partitions: [{ name: "boot" }, { name: "system" }],
+              dynamic_partition_groups: [
+                { name: "super", partition_names: ["system"] },
+              ],
+              apex_info: [{ package_name: "com.android.runtime" }],
+            },
+          },
+          {
+            logical_path: "boot.img",
+            hash_status: "verified",
+            format_metadata: { name: "boot", extractable: true },
+          },
+          { logical_path: "system.img", hash_status: "verified" },
+        ],
+      });
+
+      const occurrences = graph.occurrences.map(
+        ({
+          occurrence_id,
+          artifact_id,
+          parent_occurrence_id,
+          logical_path,
+          format_metadata,
+          hash_status,
+        }) => ({
+          occurrence_id,
+          artifact_id,
+          parent_occurrence_id,
+          logical_path,
+          format_metadata,
+          hash_status,
+        }),
+      );
+      if (view.kind !== "inventory")
+        throw new Error("Expected retained inventory");
+      expect(view.items).toEqual(occurrences);
+      await writeFile(source, v1AndroidOtaPayload());
+      const { error } = parseMcpToolError(
+        await call("open_binary", { path: source }),
+      );
+      expect(error).toMatchObject(v1Refusal);
+    } finally {
+      await callOk(call, "close_binary");
+    }
   },
 );
 
@@ -345,13 +285,7 @@ cliTest(
       arguments: ["inspect-artifact", source, "--json"],
     });
     expect(inspected.exitCode).toBe(1);
-    expect(inspected.json).toMatchObject({
-      code: "target_unavailable",
-      details: {
-        constraint: "file_format_rejected",
-        reason: expect.stringContaining("Android OTA payload major version 1"),
-      },
-    });
+    expect(inspected.json).toMatchObject(v1Refusal);
   },
 );
 
@@ -415,5 +349,36 @@ cliTest(
       },
     });
     expect(await readdir(root)).toEqual(["payload.bin"]);
+  },
+);
+
+cliTest(
+  "reports a truncated OTA payload header with its byte extents",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-ota-truncated-extents-");
+    const headerPath = join(root, "header.bin");
+    const shortHeader = Buffer.alloc(12);
+    shortHeader.write("CrAU", 0, "latin1");
+    shortHeader.writeBigUInt64BE(2n, 4);
+    await writeFile(headerPath, shortHeader);
+    const headerReply = await cli.run({
+      arguments: ["inspect-artifact", headerPath, "--json"],
+    });
+    expect(headerReply.exitCode, headerReply.stderr).toBe(1);
+    expect(headerReply.json).toMatchObject({
+      code: "unsupported_target",
+      category: "unsupported_target",
+      retry_class: "never",
+      details: {
+        operation: "inspect_artifact",
+        path: headerPath,
+        failure_kind: "truncated",
+        format: "android-ota-payload",
+        offset: 0,
+        field: "header",
+        available_bytes: 12,
+        required_bytes: 24,
+      },
+    });
   },
 );

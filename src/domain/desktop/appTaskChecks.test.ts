@@ -421,6 +421,25 @@ describe("evaluateTaskChecks", () => {
     );
   });
 
+  it("counts only string lines and preserves duplicate and empty lines", () => {
+    const file = "state.log";
+    const checks = [
+      { id: "whole", kind: "line_count", file, exact: "log", equals: 2 },
+      { id: "part", kind: "line_count", file, contains: "log", equals: 3 },
+      { id: "blank", kind: "line_count", file, exact: "", equals: 1 },
+      { id: "miss", kind: "line_count", file, exact: "other", equals: 0 },
+    ] as const;
+    const lines = ["log", "", "logs", "log"];
+    for (const input of [lines, [null, ...lines, 3, ["log"]]]) {
+      const views = new Map([
+        [file, { format: "text", view: { lines: input } }],
+      ]);
+      expect(
+        evaluateTaskChecks(checks, views).map(({ passed }) => passed),
+      ).toEqual([true, true, true, true]);
+    }
+  });
+
   it("reports the first mismatched request in wide line checks", () => {
     const file = "state.log";
     const prefix = ["first", "second", "third", "fourth"];
@@ -606,7 +625,6 @@ describe("evaluateTaskChecks on cut views", () => {
 
   it("leaves value_equals undecided where its pointer names nothing in a cut view, and decided on a value it keeps", () => {
     for (const [file, pointer] of [
-      ["notes.txt", "/lines/5499"],
       ["notes.db", "/tables/entries/rows/500/1"],
       ["page.xml", "/root/children/1"],
       ["notes.zip", "/entries/1100/name"],
@@ -617,9 +635,11 @@ describe("evaluateTaskChecks on cut views", () => {
         [file, pointer],
       );
     expectOutcome(
-      outcome(valueCheck("value_equals", "notes.txt", "/lines/0", "note 2")),
+      outcome(
+        valueCheck("value_equals", "page.xml", "/root/children/0", "other"),
+      ),
       { id: "c", passed: false },
-      ["notes.txt", "/lines/0", quoted("note 1"), quoted("note 2")],
+      ["page.xml", "/root/children/0", quoted("kept"), quoted("other")],
     );
   });
 });

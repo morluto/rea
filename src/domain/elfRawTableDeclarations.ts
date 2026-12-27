@@ -1,6 +1,7 @@
 import { BinaryReader, bufferView } from "./binaryContainer.js";
 import { elfFixedHeaderWidth } from "./elfFixedHeader.js";
-import { err, ok } from "./result.js";
+import { truncatedElfRecord } from "./elfRecord.js";
+import { ok } from "./result.js";
 
 export const readElfRawTableDeclarations = (
   bytes: Uint8Array,
@@ -8,10 +9,11 @@ export const readElfRawTableDeclarations = (
 ) => {
   const { elfClass, byteOrder } = format;
   const wide = elfClass === 64;
-  if (bytes.byteLength < elfFixedHeaderWidth(elfClass))
-    return err({
-      kind: "malformed" as const,
-      message: "ELF table declarations are truncated",
+  const requiredBytes = elfFixedHeaderWidth(elfClass);
+  if (bytes.byteLength < requiredBytes)
+    return truncatedElfRecord("ELF table declarations are truncated", {
+      availableBytes: bytes.byteLength,
+      requiredBytes,
     });
   const reader = new BinaryReader(
     bufferView(bytes),

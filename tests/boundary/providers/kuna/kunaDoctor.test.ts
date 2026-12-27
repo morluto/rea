@@ -48,6 +48,31 @@ it("reports an unconfigured Kuna as a missing optional engine", async () => {
   });
 });
 
+test.each([
+  { name: "unset", environment: {}, configured: false },
+  { name: "empty", environment: { REA_KUNA_COMMAND: "" }, configured: false },
+  {
+    name: "set",
+    environment: { REA_KUNA_COMMAND: "/opt/kuna/bin/kuna" },
+    configured: true,
+  },
+])(
+  "reports the same configured state on an unsupported host when REA_KUNA_COMMAND is $name",
+  async ({ environment, configured }) => {
+    expect(await inspectKunaProvider(environment, "win32")).toMatchObject({
+      configured,
+      available: false,
+      checks: [
+        {
+          code: "unsupported_host",
+          classification: "unsupported_host",
+          details: { configured },
+        },
+      ],
+    });
+  },
+);
+
 it("publishes the caller's explicit settings once the installation validates", async () => {
   const root = await createTestTempDirectory("rea-kuna-doctor-");
   const kuna = await writeFakeKuna(root, {
@@ -440,6 +465,14 @@ it("projects the fake Kuna through the completed doctor workflow", async () => {
       providers: ["kuna"],
       skill: false,
       clients: [],
+    });
+    expect(report).toMatchObject({
+      native_analysis: {
+        status: "available",
+        available_providers: expect.arrayContaining(["kuna"]),
+        blocking_checks: [],
+        target_support: "not_checked",
+      },
     });
     expect(report.providerInspections).toEqual(
       expect.arrayContaining([

@@ -125,7 +125,32 @@ it("validates the proposed PR head before generating and checking release docs",
   expect(steps.filter((step) => sequence.includes(step))).toEqual(sequence);
   expect(source.run).toContain("--source-sha");
   expect(candidate.run).toContain("--stage candidate");
-  expect(check.run).toBe("npm run docs:check && git diff --exit-code");
+  if (process.platform !== "win32") {
+    const mock = `
+      PATH=/dev/null
+      npm() { printf '%s\\0' npm "$@"; return "$fixture_docs_exit"; }
+      git() { printf '%s\\0' git "$@"; return "$fixture_diff_exit"; }
+    `;
+    const run = (docsExit: string, diffExit: string) =>
+      execFileAsync(
+        "bash",
+        ["-e", "-o", "pipefail", "-c", mock + z.string().parse(check.run)],
+        {
+          env: { fixture_docs_exit: docsExit, fixture_diff_exit: diffExit },
+        },
+      );
+    const docsCall = "npm\0run\0docs:check\0";
+    const calls = docsCall + "git\0diff\0--exit-code\0";
+    await expect(run("0", "0")).resolves.toMatchObject({ stdout: calls });
+    await expect(run("17", "0")).rejects.toMatchObject({
+      code: 17,
+      stdout: docsCall,
+    });
+    await expect(run("0", "1")).rejects.toMatchObject({
+      code: 1,
+      stdout: calls,
+    });
+  }
   for (const step of [
     named("Check out release controller and Git history"),
     checkout,

@@ -1,6 +1,7 @@
 import {
   webScreenshotRegionsSchema,
   screenshotRegionPixelVisitBudgetSchema,
+  screenshotWorkingMemoryBudgetSchema,
 } from "./screenshotRegion.js";
 import { appendToMapList } from "./appendToMapList.js";
 import { isDeepStrictEqual } from "node:util";
@@ -23,6 +24,7 @@ import {
 } from "./canonicalOrdering.js";
 import { comparisonSourceEvidenceSides } from "./comparisonSourceEvidence.js";
 import { readComparisonResult } from "./comparisonEvidenceResult.js";
+import { isNormalizedViewDimension } from "./functionComparisonSchemas.js";
 import type { Evidence } from "./evidence.js";
 import { hasComparisonEvidenceIdentity } from "./comparisonEvidenceIdentity.js";
 import { readEvidenceBundle } from "./evidenceBundle.js";
@@ -103,10 +105,10 @@ type ArtifactReplay = Pick<
   "status" | "left_manifest_id" | "right_manifest_id"
 >;
 
-export const verifyReconstruction = (
+export function* verifyReconstructionSteps(
   specificationInput: unknown,
   bundleInput: unknown,
-): ReconstructionVerificationResult => {
+): Generator<void, ReconstructionVerificationResult> {
   const parsedSpecification =
     reconstructionSpecificationSchema.safeParse(specificationInput);
   if (!parsedSpecification.success)
@@ -133,7 +135,8 @@ export const verifyReconstruction = (
     replayBlockers: new Map(),
   };
   const visualSelectors = new Set<string>();
-  const results = specification.claims.map((claim, index) => {
+  const results: ClaimResult[] = [];
+  for (const [index, claim] of specification.claims.entries()) {
     const result = evaluateClaim(
       claim,
       index,
@@ -154,8 +157,9 @@ export const verifyReconstruction = (
         );
       visualSelectors.add(selector);
     }
-    return result;
-  });
+    results.push(result);
+    yield;
+  }
   sortByStringKey(results, "claim_id");
   const summary = summarizeReconstructionClaims(results);
   const probes = reconstructionProbes(results, heads);
@@ -183,7 +187,7 @@ export const verifyReconstruction = (
     ],
   };
   return reconstructionVerificationResultSchema.parse(output);
-};
+}
 
 const evaluateClaim = (
   claim: Claim,
@@ -205,7 +209,7 @@ const evaluateClaim = (
       ? assessScreenshotComparison(claim, comparison, screenshots)
       : {
           sides: comparisonSourceEvidenceSides(comparison),
-          observation: comparisonObservation(claim, comparison),
+          observation: comparisonObservation(claim, comparison, claimIndex),
           visualBlockers: [],
         };
   const allSourceIds = uniqueSorted([...sides.left, ...sides.right]);
@@ -305,6 +309,7 @@ const screenshotComparisonParametersSchema = z.strictObject({
   include_diff_image: z.boolean().optional(),
   regions: webScreenshotRegionsSchema.optional(),
   max_region_pixel_visits: screenshotRegionPixelVisitBudgetSchema,
+  max_working_memory_bytes: screenshotWorkingMemoryBudgetSchema,
   comparison_input_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/u)
@@ -424,8 +429,13 @@ const assessScreenshotComparison = (
     replayBlockers.set(comparison.evidence_id, replayBlocker);
   }
   if (replayBlocker === undefined) {
+    const memory =
+      parsed.value.max_working_memory_bytes === undefined
+        ? {}
+        : { max_working_memory_bytes: parsed.value.max_working_memory_bytes };
     try {
       const replayedResult = comparePngScreenshots({
+        ...memory,
         before: before.screenshot.artifact,
         after: after.screenshot.artifact,
         channel_threshold: parsed.value.channel_threshold,
@@ -478,6 +488,7 @@ const assessScreenshotComparison = (
           recordedImage.sha256 !== expectedImage.sha256
         ) {
           const imageReplay = comparePngScreenshots({
+            ...memory,
             before: expectedImage,
             after: recordedImage,
             channel_threshold: 0,
@@ -700,13 +711,23 @@ interface ComparisonObservation {
 const comparisonObservation = (
   claim: Exclude<Claim, { kind: "visual" }>,
   evidence: Evidence,
+  claimIndex: number,
 ): ComparisonObservation => {
   if (claim.kind === "behavioral") {
     const parsed = readComparisonResult(evidence, "compare_process_captures");
     if (!parsed.ok) throw parsed.error;
     const result = parsed.value.result;
-    if (claim.dimension !== "overall")
-      return { status: result[claim.dimension], limitations: [] };
+    if (claim.dimension !== "overall") {
+      const status = result[claim.dimension];
+      return status === undefined
+        ? {
+            status: "unknown",
+            limitations: [
+              `The comparison has no ${claim.dimension} observations.`,
+            ],
+          }
+        : { status, limitations: [] };
+    }
     if (
       result.status === "unchanged" &&
       result.first_divergence.status === "unknown"
@@ -743,6 +764,17 @@ const comparisonObservation = (
                 dimension.status === "changed",
             )),
       };
+    if (isNormalizedViewDimension(claim.dimension)) {
+      const view = result.normalized_views?.views.find(
+        (item) => item.dimension === claim.dimension,
+      );
+      if (view === undefined)
+        throw claimDimensionInputError(
+          claimIndex,
+          "Function comparison normalized view was not requested; rerun compare_functions with include_normalized_views",
+        );
+      return { status: view.status, limitations: view.limitations };
+    }
     const dimension = result.dimensions.find(
       (item) => item.dimension === claim.dimension,
     );
@@ -762,6 +794,15 @@ const claimComparisonInputError = (claimIndex: number, message: string) =>
   new AnalysisInputError("verify_reconstruction", { userMessage: message }, [
     {
       path: ["claims", claimIndex, "comparison_evidence_id"],
+      reason: "invalid_value",
+      message,
+    },
+  ]);
+
+const claimDimensionInputError = (claimIndex: number, message: string) =>
+  new AnalysisInputError("verify_reconstruction", { userMessage: message }, [
+    {
+      path: ["claims", claimIndex, "dimension"],
       reason: "invalid_value",
       message,
     },
@@ -831,6 +872,7 @@ const processObservationSourceByDimension: Readonly<
   exit: "lifecycle",
   filesystem: "filesystem",
   process: "process",
+  process_events: "process_events",
 };
 
 const sourceProcessCoverage = (
@@ -849,6 +891,11 @@ const sourceProcessCoverage = (
       : [claim.dimension];
   return sources.flatMap(({ evidence_id, capture }) =>
     dimensions.flatMap((dimension) =>
+      !(
+        claim.dimension === "overall" &&
+        dimension === "process_events" &&
+        capture.process_tree?.coverage.state !== "observed"
+      ) &&
       processSourceTruncated(
         capture,
         processObservationSourceByDimension[dimension],

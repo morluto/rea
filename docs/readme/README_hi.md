@@ -150,6 +150,9 @@ REA नेटिव बाइनरी, JavaScript और Electron ऐप, व�
 [सपोर्ट किए गए टारगेट और ज़रूरतें](../reference/supported-targets.md) और
 [गाइड](https://rea.tools/hi/guides/) देखें।
 
+आपका एजेंट किसी प्रोग्राम के चलते समय भी उसके अंदर देख सकता है, जैसे उसकी मेमोरी
+पढ़ना, Frida से, या Linux पर GDB या Rizin से।
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 नेटिव डीकंपाइलेशन के लिए ऐसा प्रोवाइडर चुनें जो आपके टारगेट के फ़ॉर्मैट और

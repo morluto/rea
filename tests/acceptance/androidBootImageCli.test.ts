@@ -237,7 +237,6 @@ cliTest(
       expect((await readFile(path)).equals(bytes)).toBe(true);
       await call("close_binary", {});
 
-      // The CLI adapter reports the same inventory facts for the same image.
       const cliRun = await cli.run({
         arguments: ["inspect-artifact", path, "--json"],
       });
@@ -257,8 +256,6 @@ cliTest(
         inventory.occurrences.find((row) => row.logical_path === ".")
           ?.format_metadata,
       );
-      // Compare every occurrence fact (ramdisk compression, child source
-      // locations, per-entry metadata) and the node digests.
       const occurrenceFacts = (graph: typeof cliGraph | typeof inventory) =>
         graph.occurrences
           .map(

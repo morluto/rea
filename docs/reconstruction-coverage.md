@@ -99,3 +99,17 @@ regions as well as the metrics. Incomplete capture coverage, an unreadable image
 dimension mismatch, or a comparison that
 disagrees with the retained pixels leaves the claim `unknown`. Visual claims
 are counted in `summary.visual`.
+
+### Check the recorded diff image
+
+Matching metrics and changed regions do not establish a visual claim by
+themselves. For a `different` comparison, `include_diff_image: true` must have
+produced a recorded `diff_image`. A recorded image beside a comparison whose
+setting requested none, or a missing image when the setting requested one,
+leaves the claim `unknown`.
+
+When both the recorded and replayed images are present, REA decodes them and
+compares their pixels with zero channel tolerance. A PNG re-encoded with
+different compressed bytes but identical pixels is accepted; any pixel
+difference leaves the claim `unknown`. Check `include_diff_image` and
+`diff_image` together before using matching metrics as proof.

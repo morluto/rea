@@ -20,10 +20,6 @@ import type {
 } from "../ports/DesktopBuildHost.js";
 import { DESKTOP_EXPORT_FRAMEWORK_VERSION } from "../domain/desktop/appExport.js";
 import {
-  execFileOutput,
-  execFileOutputFailure,
-} from "../process/ExecFileOutput.js";
-import {
   agentEnvReportedVersion,
   buildComputerArchiveDirectory,
   defaultBuildComputerArchive,
@@ -51,10 +47,7 @@ interface SetupContext {
   readonly environment: Readonly<NodeJS.ProcessEnv>;
   readonly platform: NodeJS.Platform;
   readonly registrations: DesktopBuildRegistrationReader | undefined;
-  probe(
-    command: string,
-    arguments_: readonly string[],
-  ): Promise<{ readonly stdout: string }>;
+  probe(command: string, arguments_: readonly string[]): Promise<string>;
 }
 
 const exists = (path: string): Promise<boolean> =>
@@ -63,29 +56,12 @@ const exists = (path: string): Promise<boolean> =>
     () => false,
   );
 
-const failureReason = (cause: unknown): string => {
-  const stderr = execFileOutputFailure(cause)?.stderr.trim() ?? "";
-  const message = errorMessage(cause);
-  return stderr === "" ? message : `${message}: ${stderr.slice(-2000)}`;
-};
-
 export const systemDesktopBuildSetupHost = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
   registrations: DesktopBuildRegistrationReader | undefined,
   resources: ArtifactResourceScope,
 ): DesktopBuildSetupHost => {
-  const run = (
-    command: string,
-    arguments_: readonly string[],
-    limits: typeof PROBE,
-    env = environment,
-  ) =>
-    execFileOutput(command, arguments_, {
-      ...limits,
-      env,
-      stopSignal: "SIGTERM",
-    });
   return {
     facts: (clientIds) =>
       readSetupFacts(
@@ -93,7 +69,17 @@ export const systemDesktopBuildSetupHost = (
           environment,
           platform,
           registrations,
-          probe: (command, arguments_) => run(command, arguments_, PROBE),
+          probe: (command, arguments_) =>
+            resources.track(() =>
+              runDesktopBuildOwnedCommand({
+                command,
+                arguments: arguments_,
+                environment,
+                resources,
+                timeoutMs: PROBE.timeout,
+                maxOutputBytes: PROBE.maxBuffer,
+              }),
+            ),
         },
         clientIds,
       ),
@@ -107,7 +93,7 @@ export const systemDesktopBuildSetupHost = (
           const workspace = await mkdtemp(join(tmpdir(), "rea-desktop-pack-"));
           await runDesktopBuildOwnedCommand({
             command: process.execPath,
-            arguments: [PACK_SCRIPT, partial],
+            arguments: [PACK_SCRIPT, partial, "--owned-partial"],
             timeoutMs: PACK.timeout,
             maxOutputBytes: PACK.maxBuffer,
             resources,
@@ -155,7 +141,7 @@ export const systemDesktopBuildSetupHost = (
                 const cleanupFailure = new ProviderCleanupError(
                   "rea-desktop",
                   [partial],
-                  { reason: failureReason(cleanup) },
+                  { reason: errorMessage(cleanup) },
                   { operation: "setup", cause: cleanup },
                 );
                 cleanupFailure.bindCleanupResourceOwner(lease);
@@ -166,7 +152,7 @@ export const systemDesktopBuildSetupHost = (
                   "setup",
                 );
               }
-              return `${desktopBuildOwnedCommandReason(cause)}; partial archive cleanup failed: ${failureReason(cleanup)}`;
+              return `${desktopBuildOwnedCommandReason(cause)}; partial archive cleanup failed: ${errorMessage(cleanup)}`;
             }
           }
           if (cause instanceof AnalysisError) throw cause;
@@ -217,7 +203,7 @@ const readSetupFacts = async (
     uv === undefined
       ? undefined
       : await probe(uv, ["tool", "dir", "--bin"]).then(
-          ({ stdout }) => stdout.trim(),
+          (stdout) => stdout.trim(),
           () => undefined,
         );
   return {
@@ -237,7 +223,7 @@ const readSetupFacts = async (
     ...(agentEnv === undefined
       ? {}
       : await probe(agentEnv, ["--version"]).then(
-          ({ stdout }) => ({
+          (stdout) => ({
             agentEnvVersion: agentEnvReportedVersion(stdout),
           }),
           () => ({}),

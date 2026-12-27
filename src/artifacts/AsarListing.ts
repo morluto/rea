@@ -3,8 +3,8 @@ import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 
 import {
-  asarDeclaredSizeSchema,
   asarNodeSchema,
+  isAsarDeclaredSize,
   RoundedAsarSize,
 } from "../domain/asarNode.js";
 import {
@@ -49,14 +49,14 @@ const malformedMetadata = (subject: string, error: z.ZodError) => {
 const readDeclaredSize = (
   value: unknown,
 ): { readonly size: number | null; readonly limitation?: string } => {
+  if (typeof value === "number" && isAsarDeclaredSize(value))
+    return { size: value };
   if (value === undefined) return { size: null };
   if (value instanceof RoundedAsarSize)
     return {
       size: null,
       limitation: `ASAR entry declares numeric size ${value.excerpt}, which does not exactly represent a non-negative safe integer.`,
     };
-  const parsed = asarDeclaredSizeSchema.safeParse(value);
-  if (parsed.success) return { size: parsed.data };
   if (
     typeof value === "number" &&
     !(Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER)
@@ -216,6 +216,18 @@ export const readAsarListing = async (
         `ASAR integrity declaration ${reason}; no declaration comparison was performed: ${JSON.stringify({ algorithm: declaration.algorithm, hash: declaration.hash })}.`,
       );
     }
+    const isFile = metadata.files === undefined && metadata.link === undefined;
+    const packedOffset = isFile
+      ? parseArchiveOffset(metadata.offset)
+      : undefined;
+    if (isFile && metadata.unpacked !== true && packedOffset === undefined) {
+      const limitation =
+        metadata.offset === undefined
+          ? "ASAR packed entry declares no offset; its bytes cannot be located in the archive."
+          : `ASAR entry declares offset ${quoteSource(metadata.offset)}, which is not a non-negative safe integer.`;
+      admitRetainedBytes(limitation.length * 2 + 64);
+      limitations.push(limitation);
+    }
     const facts: AsarListedFacts = {
       path,
       executable: metadata.executable === true,
@@ -236,7 +248,7 @@ export const readAsarListing = async (
         ...facts,
         kind: "file",
         size,
-        packedOffset: parseArchiveOffset(metadata.offset),
+        packedOffset,
       });
     if (metadata.files !== undefined)
       pending.push({

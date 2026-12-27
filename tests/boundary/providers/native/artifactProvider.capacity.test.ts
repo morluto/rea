@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../support/closedAfterTest.js";
+
 import { ArtifactProvider } from "../../../../src/artifacts/ArtifactProvider.js";
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import {
@@ -31,27 +33,25 @@ it.each([1, 129])(
     await writeFile(path, bytes);
     const target = await parseBinaryTarget(path);
     if (!target.ok) throw target.error;
-    const client = new ArtifactProvider({}).createClient(target.value);
-    try {
-      const result = await client.execute("inventory_artifact", {});
-      if (count === 1) {
-        expect(result.ok).toBe(true);
-        return;
-      }
-      if (result.ok) throw new Error("Expected capacity refusal");
-      expect(bytes.length).toBeLessThan(16_384);
-      const projected = projectAnalysisError(result.error);
-      expect(projected).toMatchObject({
-        code: "partial",
-        retryable: false,
-        message: expect.stringMatching(/PyInstaller.*PYZ.*128.file.*budget/iu),
-        details: { boundary: "capacity" },
-      });
-      expect(projected.remediation.action).not.toContain(
-        "Narrow the requested path",
-      );
-    } finally {
-      await client.close();
+    const client = closedAfterTest(
+      new ArtifactProvider({}).createClient(target.value),
+    );
+    const result = await client.execute("inventory_artifact", {});
+    if (count === 1) {
+      expect(result.ok).toBe(true);
+      return;
     }
+    if (result.ok) throw new Error("Expected capacity refusal");
+    expect(bytes.length).toBeLessThan(16_384);
+    const projected = projectAnalysisError(result.error);
+    expect(projected).toMatchObject({
+      code: "partial",
+      retryable: false,
+      message: expect.stringMatching(/PyInstaller.*PYZ.*128.file.*budget/iu),
+      details: { boundary: "capacity" },
+    });
+    expect(projected.remediation.action).not.toContain(
+      "Narrow the requested path",
+    );
   },
 );

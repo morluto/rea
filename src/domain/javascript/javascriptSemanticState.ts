@@ -56,6 +56,7 @@ export interface JavaScriptSemanticMemberEffect {
   readonly receiverInitializers?: readonly JavaScriptSemanticInitializer[];
   readonly receiverIdentity?: "definite" | "possible";
   readonly receiverAt?: t.Node;
+  readonly receiverEscape?: true;
 }
 
 export type JavaScriptSemanticEffectTiming = "before" | "after" | "unknown";
@@ -111,6 +112,7 @@ export interface JavaScriptSemanticScopeState {
 
 export interface JavaScriptOpaqueScopeEffects {
   mayReferenceGlobalCode: boolean;
+  readonly evalCalls: t.CallExpression[];
   readonly sites: WeakSet<t.Node>;
   readonly sloppySites: WeakSet<t.Node>;
   readonly byScope: Map<string, t.CallExpression[]>;

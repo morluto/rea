@@ -1,4 +1,4 @@
-import { open, rm, writeFile } from "node:fs/promises";
+import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, vi } from "vitest";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
@@ -203,7 +203,6 @@ mcpTest.for([
     } finally {
       readSpy.mockRestore();
       await provider.close();
-      await rm(root, { recursive: true, force: true });
     }
   },
 );

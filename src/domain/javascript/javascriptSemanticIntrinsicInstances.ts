@@ -5,10 +5,7 @@ import {
   unwrapJavaScriptExpression,
 } from "./javascriptAstValues.js";
 import { isIntrinsicGlobalReference } from "./javascriptSemanticGlobalReference.js";
-import {
-  ambientPathMayHaveChanged,
-  ambientPathMayObserveAt,
-} from "./javascriptSemanticEffectLog.js";
+import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticEffectLog.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 import {
   resolveSemanticBindingState,
@@ -23,21 +20,6 @@ interface JavaScriptIntrinsicInstanceMethods {
   readonly constructionHooks?: readonly string[];
   readonly receiverReturningMethods?: readonly string[];
 }
-
-export const intrinsicPrototypeMemberMayHaveChanged = (
-  state: JavaScriptSemanticAnalysisState,
-  constructor: string,
-  member: string,
-  read?: t.Node,
-): boolean =>
-  [constructor, "Object"].some((owner) =>
-    [member, "__proto__"].some((key) => {
-      const path = ["global", owner, "prototype", key];
-      return read === undefined
-        ? ambientPathMayHaveChanged(state, path, "contents")
-        : ambientPathMayObserveAt(state, read, path, "contents");
-    }),
-  );
 
 export const isIntrinsicInstanceMethodCall = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
@@ -135,7 +117,7 @@ const KEYED_COLLECTION_ENTRY_CALLS: readonly JavaScriptIntrinsicInstanceMethods[
     },
     {
       constructor: "Headers",
-      methods: ["append", "delete", "get", "has", "set"],
+      methods: ["append", "delete", "get", "getSetCookie", "has", "set"],
     },
     {
       constructor: "URLSearchParams",
