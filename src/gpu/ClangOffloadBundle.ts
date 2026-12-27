@@ -82,6 +82,7 @@ export const readClangBundleDirectory = async (
       "HIP bundle entry count exceeds the inventory budget",
       "hip-bundle-entries",
       "entries",
+      count,
     );
   const declarations: {
     object: GpuObject;
@@ -128,14 +129,17 @@ export const readClangBundleDirectory = async (
         `HIP bundle ID exceeds ${String(maxIdBytes)} bytes`,
         "hip-bundle-id-bytes",
         "bytes",
+        nameSize,
       );
-    if (nameOffset - base + nameSize > maxDirectoryBytes)
+    const directoryBytes = nameOffset - base + nameSize;
+    if (directoryBytes > maxDirectoryBytes)
       throw new BinaryResourceFailure(
         "structure",
         maxDirectoryBytes,
         "HIP bundle directory exceeds its retained byte budget",
         "hip-bundle-directory-bytes",
         "bytes",
+        directoryBytes,
       );
     let name: string;
     try {

@@ -2133,12 +2133,19 @@ it("distinguishes impossible Clang bundle counts from a framed over-capacity dir
   }
   const result = await inspect(framed, { analysis: "inventory" });
   if (result.ok) throw new Error("Expected directory capacity failure");
-  expect(projectAnalysisError(result.error)).toMatchObject({
+  const projected = projectAnalysisError(result.error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected).toMatchObject({
     code: "resource_constraint",
     retryable: false,
     details: {
       resource: "memory",
-      reported_limits: { boundary: "hip-bundle-entries", maximum: 65_536 },
+      reported_limits: {
+        boundary: "hip-bundle-entries",
+        maximum: 65_536,
+        required: 65537,
+      },
+      refusal: { kind: "fixed_ceiling", limit: 65536, unit: "count" },
     },
   });
 });
@@ -2154,13 +2161,21 @@ it("checks Clang bundle ID bounds before the retained directory allowance", asyn
   const framed = Buffer.concat([header, Buffer.from(name), Buffer.alloc(1)]);
   const limited = await inspect(framed, { analysis: "inventory" });
   if (limited.ok) throw new Error("Expected a directory capacity failure");
-  expect(projectAnalysisError(limited.error)).toMatchObject({
+  const projected = projectAnalysisError(limited.error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details?.refusal).toMatchObject({
+    kind: "fixed_ceiling",
+    limit: 65536,
+    unit: "bytes",
+  });
+  expect(projected).toMatchObject({
     code: "resource_constraint",
     retryable: false,
     details: {
       resource: "memory",
       reported_limits: {
         boundary: "hip-bundle-id-bytes",
+        required: 65537,
         maximum: 65_536,
         maximum_object_bytes: 134_217_728,
         maximum_report_bytes: 16_777_216,
@@ -2198,22 +2213,15 @@ it("reports aggregate Clang directory capacity when every ID fits", async () => 
   }
   const result = await inspect(framed, { analysis: "inventory" });
   if (result.ok) throw new Error("Expected directory capacity failure");
-  expect(projectAnalysisError(result.error)).toMatchObject({
-    details: {
-      reported_limits: {
-        boundary: "hip-bundle-directory-bytes",
-        maximum: 16_777_216,
-      },
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_report_bytes",
-        effective_value: 16_777_216,
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        control: "max_report_bytes",
-      },
+  const projected = projectAnalysisError(result.error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details).toMatchObject({
+    reported_limits: {
+      boundary: "hip-bundle-directory-bytes",
+      maximum: 16_777_216,
+      required: directoryEnd,
     },
+    refusal: { kind: "fixed_ceiling", limit: 16_777_216, unit: "bytes" },
   });
 });
 
@@ -2273,7 +2281,7 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
 
   const limitedToken = await inspect(hipFixture(), {
     analysis: "inventory",
-    max_token_bytes: 4,
+    max_token_bytes: 25,
   });
   if (limitedToken.ok) throw new Error("Expected max_token_bytes refusal");
   expect(projectAnalysisError(limitedToken.error)).toMatchObject({
@@ -2282,7 +2290,8 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
       limit: {
         control_kind: "parameter",
         parameter: "max_token_bytes",
-        effective_value: 4,
+        effective_value: 25,
+        required_value: 31,
         maximum: 65_536,
         unit: "bytes",
       },
@@ -2305,6 +2314,7 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
         control_kind: "parameter",
         parameter: "max_parser_entries",
         effective_value: 1,
+        required_value: 2,
         maximum: 65_536,
         unit: "count",
       },
@@ -2317,8 +2327,8 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
 
   const recoveredHip = await inspect(hipFixture(), {
     analysis: "inventory",
-    max_parser_entries: 16,
-    max_token_bytes: 128,
+    max_parser_entries: 2,
+    max_token_bytes: 31,
   });
   expect(recoveredHip.ok).toBe(true);
 
