@@ -503,6 +503,27 @@ try {
       0,
     ],
     [
+      "missing-name-map-count",
+      Buffer.from("00060568656c6c6f0100", "hex"),
+      "uninterpretable",
+      "hello",
+      0,
+    ],
+    [
+      "missing-indirect-name-map-count",
+      Buffer.from("00060568656c6c6f0200", "hex"),
+      "uninterpretable",
+      "hello",
+      0,
+    ],
+    [
+      "empty-unknown-name-subsection",
+      Buffer.from("00060568656c6c6f7f00", "hex"),
+      "complete",
+      "hello",
+      0,
+    ],
+    [
       "inner-name-error",
       Buffer.from("00060568656c6c6f010101", "hex"),
       "unknown",

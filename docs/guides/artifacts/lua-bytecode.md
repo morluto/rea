@@ -159,8 +159,8 @@ the end without a limitation. LuaJIT coverage does not include the contents
 of constant or debug payloads. When coverage is `unknown`, a limitation
 names the problem:
 
-- Bytes after the main prototype that the parser did not consume. The chunk
-  is still read up to that point, and `trailing_bytes` reports the remainder.
+- Bytes after the main prototype in PUC-Rio Lua or after the `0x00` end
+  marker in LuaJIT. `trailing_bytes` reports this unconsumed remainder.
 - A source name longer than 512 bytes, or one that is not valid UTF-8. The
   length is reported and the text is `null`.
 
@@ -174,23 +174,23 @@ declared size the reader cannot honour is refused as unsupported. A
 `linedefined` or `lastlinedefined` that is negative, or above 4,294,967,295,
 is refused as malformed.
 
-Exceeding the prototype count, nesting or path allowance returns
-`resource_constraint` with `details.refusal.kind` set to `fixed_ceiling`.
-For PUC-Rio Lua, a chain reaching depth 64 fits the nesting allowance,
-while depth 65 exceeds it. Raising
-`artifact_limits.expanded_bytes` cannot change these ceilings. Select another
-complete chunk within the allowance if it can answer the same question.
+Exceeding a prototype allowance returns `resource_constraint` with
+`details.refusal.kind` set to `fixed_ceiling`. For PUC-Rio Lua, a chain
+reaching depth 64 fits the nesting allowance, while depth 65 exceeds it.
+Raising `artifact_limits.expanded_bytes` cannot change these ceilings. Select
+another complete chunk within the allowance if it can answer the same question.
 
 ## Limits
 
 The chunk byte ceiling is 32 MiB (`The Lua bytecode chunk byte ceiling`). A
 chunk is one unit: its prototype tree cannot be addressed without walking it
-from the first byte, so the whole chunk is read in one pass. The prototype
-allowance is 65,536 records (`The Lua chunk prototype allowance`), nesting is
-bounded at 64 levels (`The Lua chunk prototype nesting allowance`), and the
-generated prototype paths are bounded at 8 MiB in total (`The Lua chunk
-prototype path allowance`). All four are fixed ceilings with no runtime override. The aggregate
-instruction bytes also count toward `artifact_limits.expanded_bytes`.
+from the first byte, so the whole chunk is read in one pass. Both formats
+allow up to 65,536 prototype records (`The Lua chunk prototype allowance`)
+and 8 MiB of generated prototype paths in total (`The Lua chunk prototype
+path allowance`). PUC-Rio Lua also limits nesting to 64 levels
+(`The Lua chunk prototype nesting allowance`). These ceilings have no
+runtime override. The aggregate instruction bytes also count toward
+`artifact_limits.expanded_bytes`.
 
 ## Using the extracted code
 

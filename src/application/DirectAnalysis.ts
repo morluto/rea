@@ -620,6 +620,7 @@ const runAnalysis = async (
         snapshot.value,
         snapshotPath,
         true,
+        { signal, operation: tool },
       );
       if (written.ok) publishedSnapshot = written.value;
       else {

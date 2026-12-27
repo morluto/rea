@@ -32,7 +32,7 @@ import {
 } from "../../domain/analysisView/analysisViewRequest.js";
 import {
   prepareAnalysisViewProjection,
-  prepareJavaScriptFactsProjector,
+  prepareJavaScriptApplicationProjector,
   prepareReportArrayProjector,
 } from "../../domain/analysisView/analysisView.js";
 import {
@@ -387,43 +387,39 @@ const projectInterruptibleResolvedView = async (
   },
 ): Promise<Result<Evidence, AnalysisError>> => {
   const view = input.view;
+  const javascriptApplicationView =
+    view.kind === "javascript" ||
+    view.kind === "javascript-facts" ||
+    view.kind === "javascript-fact-groups" ||
+    view.kind === "page" ||
+    view.kind === "item";
   const artifactComparisonSummary =
     view.kind === "summary" && parent.operation === "compare_artifacts";
   const fileStringsSummary =
     view.kind === "summary" && parent.operation === "inspect_file_strings";
   const reportArraySummary =
     view.kind === "summary" &&
-    (parent.operation === "compare_source_to_bundle" ||
+    (parent.operation === "compare_bundles" ||
+      parent.operation === "compare_source_to_bundle" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);
-  const scannedInventoryOccurrences =
-    view.kind === "inventory" &&
-    view.collection === "occurrences" &&
-    (view.order_by !== undefined ||
-      view.path_globs !== undefined ||
-      view.artifact_kinds !== undefined);
-  const filteredExtractionArtifacts =
-    view.kind === "artifact-extraction" &&
-    view.collection === "artifacts" &&
-    (view.relative_paths !== undefined ||
-      view.path_globs !== undefined ||
-      view.artifact_ids !== undefined);
   const artifactInventorySummary =
     view.kind === "summary" &&
     (parent.operation === "inventory_artifact" ||
       parent.operation === "inspect_artifact");
   if (
     signal === undefined ||
+    ((view.kind === "page" || view.kind === "item") &&
+      view.collection !== "modules") ||
     (!fileStringsSummary &&
       !reportArraySummary &&
       view.kind !== "evidence-json" &&
-      view.kind !== "javascript-facts" &&
-      view.kind !== "javascript-fact-groups" &&
+      !javascriptApplicationView &&
       view.kind !== "bundle-comparison" &&
       view.kind !== "file-strings" &&
       view.kind !== "source-to-bundle" &&
-      !scannedInventoryOccurrences &&
+      view.kind !== "inventory" &&
       !artifactInventorySummary &&
-      !filteredExtractionArtifacts &&
+      view.kind !== "artifact-extraction" &&
       view.kind !== "artifact-comparison" &&
       !artifactComparisonSummary)
   )
@@ -454,9 +450,8 @@ const projectInterruptibleResolvedView = async (
       ? prepareArtifactInventoryProjector(viewParent, view)
       : view.kind === "evidence-json"
         ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
-        : view.kind === "javascript-facts" ||
-            view.kind === "javascript-fact-groups"
-          ? prepareJavaScriptFactsProjector(viewParent, view)
+        : javascriptApplicationView
+          ? prepareJavaScriptApplicationProjector(viewParent, view)
           : prepareReportArrayProjector(viewParent, view);
   try {
     const readySteps = comparisonSteps ?? steps;

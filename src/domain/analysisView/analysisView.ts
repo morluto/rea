@@ -180,11 +180,18 @@ const readJavaScriptParent = createAnalysisViewResultReader({
   safeParse: safeParseJavaScriptParent,
 });
 
-export function* prepareJavaScriptFactsProjector(
+export function* prepareJavaScriptApplicationProjector(
   parent: AnalysisViewParent,
   view: Extract<
     AnalysisViewRequest,
-    { readonly kind: "javascript-facts" | "javascript-fact-groups" }
+    {
+      readonly kind:
+        | "item"
+        | "page"
+        | "javascript"
+        | "javascript-facts"
+        | "javascript-fact-groups";
+    }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
   if (parent.operation !== "analyze_javascript_application") return undefined;
@@ -214,6 +221,13 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (
+    parent.operation === "compare_bundles" &&
+    (view.kind === "bundle-comparison" || view.kind === "summary")
+  ) {
+    const result = yield* projectBundleComparisonViewSteps(parent, view);
+    return () => result;
+  }
   switch (view.kind) {
     case "artifact-comparison":
       return yield* prepareArtifactComparisonProjector(parent, view);
@@ -222,11 +236,8 @@ export function* prepareReportArrayProjector(
       const result = yield* projectArtifactExtractionViewSteps(parent, view);
       return () => result;
     }
-    case "bundle-comparison": {
-      if (parent.operation !== "compare_bundles") return undefined;
-      const result = yield* projectBundleComparisonViewSteps(parent, view);
-      return () => result;
-    }
+    case "bundle-comparison":
+      return undefined;
     case "file-strings": {
       if (parent.operation !== "inspect_file_strings") return undefined;
       const result = yield* projectFileStringsViewSteps(parent, view);
