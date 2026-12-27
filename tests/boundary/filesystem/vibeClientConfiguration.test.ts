@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -111,6 +111,19 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       join(home, "profiles", "vibe", "config.toml"),
     );
 
+    for (const VIBE_HOME of [" /profiles/vibe", "~\\profiles\\vibe"]) {
+      expect(
+        vibeClientFor(home, { VIBE_HOME }, "linux").configPathError,
+      ).toContain("relative");
+    }
+    expect(
+      vibeClientFor(
+        "C:\\Users\\analyst",
+        { VIBE_HOME: "~\\profiles\\vibe" },
+        "win32",
+      ).configPath,
+    ).toBe("C:\\Users\\analyst\\profiles\\vibe\\config.toml");
+
     const relativeClient = vibeClientFor(
       home,
       { VIBE_HOME: "relative/vibe" },
@@ -127,6 +140,56 @@ describe("Mistral Vibe CLI configuration boundary", () => {
     expect(drivelessWindows.configPathError).toContain("VIBE_HOME");
     expect(drivelessWindows.configPathError).toContain("drive");
   });
+
+  it
+    .skipIf(process.platform === "win32")
+    .each(["tilde", "trailing space"] as const)(
+    "uses the VIBE_HOME profile selected by a %s path throughout registration",
+    async (kind) => {
+      const home = await createTestTempDirectory("rea-vibe-selected-");
+      const target =
+        kind === "tilde" ? join(home, "profiles", "vibe") : join(home, "vibe ");
+      const other = join(home, "vibe");
+      await mkdir(target, { recursive: true });
+      await mkdir(other);
+      if (kind === "tilde") {
+        const child = join(home, "profiles", "child");
+        await mkdir(child);
+        await symlink(child, join(home, "via"), "dir");
+      }
+      const env = { VIBE_HOME: kind === "tilde" ? "~/via/../vibe" : target };
+      const selected = join(target, "config.toml");
+      const unrelated = join(other, "config.toml");
+      const original = '# selected\nactive_model = "devstral-2"\n';
+      const untouched = "# unrelated profile\n";
+      await writeFile(selected, original);
+      await writeFile(unrelated, untouched);
+
+      const { configure } = vibeProfile(home, env);
+      expect(await configure()).toMatchObject({ status: "configured" });
+      expect(await readFile(unrelated, "utf8")).toBe(untouched);
+      expect(
+        parseClientToml(await readFile(selected, "utf8")).mcp_servers,
+      ).toEqual([expect.objectContaining({ name: "rea", transport: "stdio" })]);
+      expect(await readFile(`${selected}.rea.backup`, "utf8")).toBe(original);
+      expect(await readVibeStatus(home, env)).toMatchObject({
+        state: "aligned",
+      });
+      expect(await configure()).toEqual({ status: "unchanged" });
+      expect(
+        (await uninstallFromHome(home, env)).items.find(
+          ({ name }) => name === "vibe",
+        ),
+      ).toMatchObject({ status: "removed" });
+      expect(parseClientToml(await readFile(selected, "utf8"))).toEqual(
+        parseClientToml(original),
+      );
+      expect(await readFile(unrelated, "utf8")).toBe(untouched);
+      await expect(access(`${unrelated}.rea.backup`)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
 
   it("round-trips a disposable Vibe profile through setup, doctor, idempotent rerun, and uninstall", async () => {
     const home = await createTestTempDirectory("rea-vibe-roundtrip-");

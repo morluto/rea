@@ -895,16 +895,30 @@ export const kiroLocation = ({
   return ok(at(selected));
 };
 
+const expandVibeHome = (
+  value: string,
+  home: string,
+  platform: NodeJS.Platform,
+): string => {
+  if (value === "~") return home;
+  if (
+    value.startsWith("~/") ||
+    (platform === "win32" && value.startsWith("~\\"))
+  )
+    return appendCallerPath(home, value.slice(2), platform);
+  return value;
+};
+
 export const vibeLocation = ({
   home,
   platform,
   env,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
-  const override = env.VIBE_HOME?.trim();
+  const override = env.VIBE_HOME;
   const selected =
     override !== undefined && override.length > 0
       ? absoluteClientRoot(
-          mcporterExpandHome(override, home, platform),
+          expandVibeHome(override, home, platform),
           "VIBE_HOME",
           "Mistral Vibe CLI",
           platform,
