@@ -332,6 +332,16 @@ export const parseCpioOdcPrefix = (
           { field: "cpio", offset: cursor },
         ),
       );
+    for (const [offset, width, field] of [
+      [6, 6, "dev"],
+      [12, 6, "ino"],
+      [36, 6, "nlink"],
+      [42, 6, "rdev"],
+      [48, 11, "mtime"],
+    ] as const) {
+      const value = octalField(header, offset, width, field);
+      if (!value.ok) return finish(value.error);
+    }
     const mode = octalField(header, 18, 6, "mode");
     if (!mode.ok) return finish(mode.error);
     const uid = octalField(header, 24, 6, "uid");

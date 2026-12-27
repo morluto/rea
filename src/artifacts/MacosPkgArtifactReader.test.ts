@@ -555,6 +555,25 @@ it("refuses cpio files with malformed hard-link identity fields", () => {
   });
 });
 
+it.each([
+  ["nlink", 36, "000008"],
+  ["rdev", 42, "000008"],
+  ["mtime", 48, "00000000008"],
+] as const)(
+  "refuses a malformed %s field on a cpio odc symlink",
+  (field, offset, invalid) => {
+    const archive = buildCpioOdc([
+      { name: "first.txt", mode: 0o100644, data: Buffer.from("first") },
+      { name: "link", mode: 0o120777, data: Buffer.from("first.txt") },
+    ]);
+    const secondHeader = CPIO_ODC_HEADER_BYTES + "first.txt\0".length + 5;
+    archive.write(invalid, secondHeader + offset, "ascii");
+    const parsed = parseCpioOdcPrefix(archive);
+    expect(parsed.members.map((member) => member.name)).toEqual(["first.txt"]);
+    expect(parsed.failure?.failure).toMatchObject({ kind: "malformed", field });
+  },
+);
+
 it("retains known files and reports ambiguous reused-inode aliases as unavailable", async () => {
   const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
   const metadata = appleDoubleResourceFork();
