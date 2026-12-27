@@ -159,17 +159,17 @@ function foldGuideCharacters(text) {
 function guideMatcher(query, normalize, labels, language) {
   const terms = foldGuideCharacters(query).split(/\s+/).map(normalize);
   if (terms.every((term) => !term)) return () => false;
-  const chinese = /^zh(?:-|$)/i.test(language);
+  const optionalSpaces = /^zh(?:-|$)/i.test(language)
+    ? /(?<=\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu
+    : /^ja(?:-|$)/i.test(language)
+      ? /(?<=[\p{sc=Hira}\p{sc=Kana}ー])\s+|\s+(?=[\p{sc=Hira}\p{sc=Kana}ー])/gu
+      : null;
   return (text) => {
     let variants = labels.get(text);
     if (!variants) {
       const folded = foldGuideCharacters(text);
       let localized = normalize(folded);
-      if (chinese)
-        localized = localized.replaceAll(
-          /(?<=\p{Script=Han})\s+|\s+(?=\p{Script=Han})/gu,
-          "",
-        );
+      if (optionalSpaces) localized = localized.replaceAll(optionalSpaces, "");
       variants = [localized];
       if (localized.includes("ı")) {
         const tools = folded.replaceAll(
