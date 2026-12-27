@@ -1,5 +1,10 @@
 import { appendToMapList } from "../domain/appendToMapList.js";
 import {
+  hasVisibleNonMapPrefix,
+  mayHaveSourceMapPrefix,
+  mayHaveSourceMapText,
+} from "../domain/sourceMapPrefix.js";
+import {
   RELEASE_EXPOSURE_AUDIT_OPERATION as OPERATION,
   releaseExposureFailure,
 } from "./releaseExposure/releaseExposureFailures.js";
@@ -76,11 +81,8 @@ import {
   type InventoryOccurrence,
 } from "./releaseExposure/occurrencePaths.js";
 import {
-  hasVisibleNonMapPrefix,
   isSourceMapJsonObject,
   mapText,
-  mayHaveSourceMapPrefix,
-  mayHaveSourceMapText,
   namedMapReference,
   parsesAsSourceMap,
   type SourceMapReference,
@@ -308,12 +310,31 @@ const scanDirectory = async (
       }),
   );
 
+type FileInventoryPhase = "opening" | "admitted" | "consuming";
+
+const rethrowFileInventoryFailure = (
+  cause: unknown,
+  phase: FileInventoryPhase,
+): void => {
+  if (phase === "consuming") throw cause;
+  rethrowReadFailure(cause, "container-identity");
+  if (cause instanceof ArtifactReaderFailure && cause.admission !== undefined)
+    throw cause;
+  if (phase === "admitted") return;
+  if (
+    !(cause instanceof ArtifactReaderFailure) ||
+    cause.reason === "path" ||
+    cause.reason === "io" ||
+    (cause.reason === "limit" && cause.boundary === "file-size")
+  )
+    throw cause;
+};
+
 const scanFile = async (
   path: string,
   context: ScanContext,
 ): Promise<ReleaseExposureScan> => {
-  let rootAdmitted = false;
-  let inventoryCompleted = false;
+  let phase: FileInventoryPhase = "opening";
   try {
     return await withArtifactInventoryMembersInScope(
       path,
@@ -330,11 +351,11 @@ const scanFile = async (
         maxRootFileBytes: context.maxFileBytes,
         retainRootSource: true,
         onRootAdmitted: () => {
-          rootAdmitted = true;
+          phase = "admitted";
         },
       },
       async (inventory, inventoryMembers) => {
-        inventoryCompleted = true;
+        phase = "consuming";
         const rawReadRoot = inventoryMembers.readRootBytes;
         const canStreamRoot =
           rawReadRoot !== undefined &&
@@ -373,23 +394,7 @@ const scanFile = async (
       },
     );
   } catch (cause) {
-    if (inventoryCompleted) throw cause;
-    rethrowReadFailure(cause, "container-identity");
-    if (!rootAdmitted) {
-      if (
-        !(cause instanceof ArtifactReaderFailure) ||
-        cause.admission !== undefined ||
-        cause.reason === "path" ||
-        cause.reason === "io" ||
-        (cause.reason === "limit" && cause.boundary === "file-size")
-      )
-        throw cause;
-    } else if (
-      cause instanceof ArtifactReaderFailure &&
-      cause.admission !== undefined
-    ) {
-      throw cause;
-    }
+    rethrowFileInventoryFailure(cause, phase);
   }
   const snapshot = await readStableArtifact(
     path,

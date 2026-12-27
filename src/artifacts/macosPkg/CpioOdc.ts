@@ -5,7 +5,7 @@ import {
   type GzipFailure,
 } from "../../domain/compression/gzipMember.js";
 import type { CPIO_COMPRESSIONS } from "../../domain/formatMetadata/macosPkgMetadata.js";
-import { withoutCurrentDirectoryPrefix } from "../../resources/index.js";
+import { withoutRedundantSegments } from "../../resources/index.js";
 
 import {
   MACOS_PKG_FORMAT,
@@ -233,7 +233,7 @@ const resolveHardLinks = (
 ): number => {
   const links = records.map(({ index, linkCount }) => {
     const member = members[index]!;
-    const name = withoutCurrentDirectoryPrefix(member.name);
+    const name = withoutRedundantSegments(member.name);
     const leaf = name.lastIndexOf("/") + 1;
     const base = name.startsWith("._", leaf)
       ? name.slice(0, leaf) + name.slice(leaf + 2)
@@ -317,6 +317,10 @@ export const parseCpioOdcPrefix = (
         truncatedInput(MACOS_PKG_FORMAT, "cpio odc header is truncated", {
           field: "cpio",
           offset: cursor,
+          extent: {
+            availableBytes: bytes.length - cursor,
+            requiredBytes: CPIO_ODC_HEADER_BYTES,
+          },
         }),
       );
     const header = bytes.subarray(cursor, cursor + CPIO_ODC_HEADER_BYTES);
@@ -357,6 +361,10 @@ export const parseCpioOdcPrefix = (
         truncatedInput(MACOS_PKG_FORMAT, "cpio odc name is truncated", {
           field: "name",
           offset: cursor,
+          extent: {
+            availableBytes: bytes.length - cursor,
+            requiredBytes: namesize.value,
+          },
         }),
       );
     const nameBytes = bytes.subarray(cursor, cursor + namesize.value);
@@ -405,7 +413,14 @@ export const parseCpioOdcPrefix = (
         truncatedInput(
           MACOS_PKG_FORMAT,
           `cpio odc member ${name} is truncated`,
-          { field: "filesize", offset: cursor },
+          {
+            field: "filesize",
+            offset: cursor,
+            extent: {
+              availableBytes: bytes.length - cursor,
+              requiredBytes: filesize.value,
+            },
+          },
         ),
       );
     if (members.length >= memberLimit)

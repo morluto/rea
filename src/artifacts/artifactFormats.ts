@@ -57,6 +57,7 @@ import { MegaDriveRomArtifactReader } from "./MegaDriveRomArtifactReader.js";
 import { N64RomArtifactReader } from "./N64RomArtifactReader.js";
 import { PsxExeArtifactReader } from "./PsxExeArtifactReader.js";
 import { LuaBytecodeArtifactReader } from "./LuaBytecodeArtifactReader.js";
+import { RenpyArchiveArtifactReader } from "./RenpyArchiveArtifactReader.js";
 import { AnvilRegionArtifactReader } from "./AnvilRegionArtifactReader.js";
 import { NdsRomArtifactReader } from "./NdsRomArtifactReader.js";
 import { Iso9660ArtifactReader } from "./Iso9660ArtifactReader.js";
@@ -549,6 +550,17 @@ const NON_ZIP_FORMATS = {
         options.readerLimits?.expanded_bytes,
       ),
   }),
+  "renpy-archive": container("renpy-archive", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "Ren'Py archive inventory reads version 2.0 and 3.0 indexes as pickle data without executing them and serves members stored as one byte range. Members split over several ranges or partly held in the index are listed without bytes, and compiled scripts are not decompiled.",
+    createReader: (path, options) =>
+      new RenpyArchiveArtifactReader(
+        path,
+        sourceOf(options),
+        options.readerLimits?.expanded_bytes,
+      ),
+  }),
   "anvil-region": container("anvil-region", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
@@ -563,7 +575,7 @@ const NON_ZIP_FORMATS = {
   "lua-bytecode": container("lua-bytecode", {
     ...EXTRACTABLE_ROLE_CONTAINER,
     readerLimitation:
-      "Lua bytecode inventory reports the precompiled-chunk header each Lua version writes (5.1, 5.2, 5.3 and 5.4: version, byte order, declared sizes and conversion checks) and lists every function prototype's instruction array as a stored byte range, with its line range, declared counts and nesting. Instructions are not disassembled, constant values are not decoded, and nothing is decompiled or executed. LuaJIT chunks (\\x1bLJ) are not recognized.",
+      "Lua bytecode inventory reports the precompiled-chunk header each Lua version writes (5.1, 5.2, 5.3 and 5.4: version, byte order, declared sizes and conversion checks; LuaJIT 2.0 and 2.1: version, flags, byte order and optional chunk name) and lists every function prototype's instruction array as a stored byte range, with its line range, declared counts and nesting. Instructions are not disassembled, constant values are not decoded, and nothing is decompiled or executed.",
     createReader: (path, options) =>
       new LuaBytecodeArtifactReader(
         path,

@@ -914,24 +914,27 @@ it("counts a hardlinked md5sums path as present in the inventory", async () => {
   });
 });
 
-it("reads PAX records by byte length, so a UTF-8 path keeps the next field", async () => {
-  const report = await parseDataEntries([
-    { name: "./", type: "5", mode: 0o755, content: "" },
-    {
-      name: "./PaxHeaders/cafe",
-      type: "x",
-      content: Buffer.concat([
-        paxRecord("path", "./usr/share/café"),
-        paxRecord("linkpath", "target"),
-      ]),
-    },
-    { name: "./usr/share/cafe", type: "2", linkname: "ignored" },
-  ]);
-  const entry = report.data_entries.find(
-    (candidate) => candidate.path === "usr/share/café",
-  );
-  expect(entry?.link_target).toBe("target");
-});
+it.each(["x", "X"])(
+  "reads PAX records in %s headers by byte length, so a UTF-8 path keeps the next field",
+  async (type) => {
+    const report = await parseDataEntries([
+      { name: "./", type: "5", mode: 0o755, content: "" },
+      {
+        name: "./PaxHeaders/cafe",
+        type,
+        content: Buffer.concat([
+          paxRecord("path", "./usr/share/café"),
+          paxRecord("linkpath", "target"),
+        ]),
+      },
+      { name: "./usr/share/cafe", type: "2", linkname: "ignored" },
+    ]);
+    const entry = report.data_entries.find(
+      (candidate) => candidate.path === "usr/share/café",
+    );
+    expect(entry?.link_target).toBe("target");
+  },
+);
 
 it("keeps only the PAX keys it applies, so distinct unknown keys cost no storage", async () => {
   const unknown = Array.from({ length: 10_000 }, (_, index) =>

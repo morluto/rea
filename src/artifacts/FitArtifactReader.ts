@@ -12,6 +12,7 @@ import {
 import { MAX_DEVICETREE_FILE_BYTES } from "../domain/firmware/devicetree.js";
 import {
   ArtifactReaderFailure,
+  assertArtifactReadLength,
   type ArtifactReaderTraversal,
   malformedArtifact,
   truncatedArtifactFor,
@@ -27,10 +28,47 @@ import {
   type FitImageDeclaration,
   type FitStructure,
 } from "./fit/FitStructure.js";
+import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import { admitRepeatedStoredRanges } from "./artifactExpansionAdmission.js";
 import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
+
+const truncatedTree = truncatedArtifactFor("fit", "FIT devicetree");
+
+const admittedTreeSize = (prefix: Buffer, fileSize: number): number => {
+  let totalsize: number;
+  try {
+    ({ totalsize } = readDevicetreeHeader(prefix).header);
+  } catch (cause) {
+    if (!(cause instanceof BinaryFormatFailure)) throw cause;
+    const site = { cause, offset: 0, field: "devicetree-header" };
+    if (cause.failure.kind === "truncated")
+      throw truncatedTree(cause.message, { ...site, ...cause.failure.extent });
+    throw malformedArtifact(
+      "fit",
+      `FIT devicetree header: ${cause.message}`,
+      site,
+    );
+  }
+  if (totalsize > fileSize)
+    throw truncatedTree(
+      `totalsize ${String(totalsize)} exceeds the ${String(fileSize)}-byte file`,
+      {
+        offset: 0,
+        field: "totalsize",
+        availableBytes: fileSize,
+        requiredBytes: totalsize,
+      },
+    );
+  if (totalsize > MAX_DEVICETREE_FILE_BYTES)
+    throw new ArtifactReaderFailure(
+      "limit",
+      `FIT devicetree is ${String(totalsize)} bytes, above the fixed 16 MiB devicetree allowance; embedded image data this large is not supported (mkimage -E stores data externally). No runtime override.`,
+      { boundary: "memory" },
+    );
+  return totalsize;
+};
 
 interface FitCarrierRead {
   readonly handle: Pick<FileHandle, "read">;
@@ -150,63 +188,16 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
   ): Promise<PositionalArtifactEntries<FitMetadata>> {
     const { handle, initial } = await this.verifyCarrier(signal);
     const assertActive = (): void => this.assertOpen(signal);
-    const prefix = await readFileHandleRange(
+    const read = createExactArtifactRead(
+      this.format,
       handle,
-      0,
-      FDT_MAX_HEADER_BYTES,
+      initial.size,
       assertActive,
     );
-    let totalsize: number;
-    try {
-      ({ totalsize } = readDevicetreeHeader(prefix).header);
-    } catch (cause) {
-      if (
-        cause instanceof BinaryFormatFailure &&
-        cause.failure.kind === "truncated"
-      ) {
-        const extent = cause.failure.extent;
-        throw truncatedArtifactFor("fit", "FIT devicetree")(cause.message, {
-          cause,
-          offset: 0,
-          field: "devicetree-header",
-          ...(extent === undefined
-            ? {}
-            : {
-                availableBytes: extent.availableBytes,
-                requiredBytes: extent.requiredBytes,
-              }),
-        });
-      }
-      if (cause instanceof BinaryFormatFailure)
-        throw malformedArtifact(
-          "fit",
-          `FIT devicetree header: ${cause.message}`,
-          {
-            cause,
-            offset: 0,
-            field: "devicetree-header",
-          },
-        );
-      throw cause;
-    }
-    if (totalsize > initial.size)
-      throw truncatedArtifactFor("fit", "FIT devicetree")(
-        `totalsize ${String(totalsize)} exceeds the ${String(initial.size)}-byte file`,
-        {
-          offset: 0,
-          field: "totalsize",
-          availableBytes: initial.size,
-          requiredBytes: totalsize,
-        },
-      );
-    if (totalsize > MAX_DEVICETREE_FILE_BYTES)
-      throw new ArtifactReaderFailure(
-        "limit",
-        `FIT devicetree is ${String(totalsize)} bytes, above the fixed 16 MiB devicetree allowance; embedded image data this large is not supported (mkimage -E stores data externally). No runtime override.`,
-        { boundary: "memory" },
-      );
+    const prefix = await read(0, Math.min(initial.size, FDT_MAX_HEADER_BYTES));
+    const totalsize = admittedTreeSize(prefix, initial.size);
     const structure = readFitStructure(
-      await readFileHandleRange(handle, 0, totalsize, assertActive),
+      await read(0, totalsize),
       this.#path,
       initial.size,
     );
@@ -277,16 +268,25 @@ export class FitArtifactReader extends PositionalArtifactReader<FitMetadata> {
     if (digests.length === 0)
       return { mismatches: 0, limitations: [], declaredIntegrity: null };
     const { handle } = await this.verifyCarrier(signal);
-    if (image.size > 0)
-      for await (const chunk of readFileHandleChunks(handle, {
+    if (image.size > 0) {
+      const chunks = readFileHandleChunks(handle, {
         start: image.start,
         end: image.start + image.size - 1,
         signal,
         cancellationFailure: hashReadCancelled,
-      }) as AsyncIterable<Buffer>) {
+      });
+      for await (const chunk of chunks as AsyncIterable<Buffer>) {
         this.assertOpen(signal);
         for (const { digest } of digests) digest.update(chunk);
       }
+      this.assertOpen(signal);
+      assertArtifactReadLength(
+        "FIT image",
+        image.start,
+        image.size,
+        Number(chunks.readCoverage().bytes),
+      );
+    }
     const limitations: string[] = [];
     let mismatches = 0;
     let declaredIntegrity: ArtifactIntegrityClaim | null = null;

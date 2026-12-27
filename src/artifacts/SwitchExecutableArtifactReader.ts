@@ -3,8 +3,7 @@ import { createHash } from "node:crypto";
 import type { Readable } from "node:stream";
 
 import { decodeLz4Block } from "../compression/Lz4Block.js";
-import { Budget } from "../domain/budget.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
+import type { Budget } from "../domain/budget.js";
 import {
   BinaryFormatFailure,
   BinaryResourceFailure,
@@ -38,6 +37,7 @@ import {
   artifactParseFailure,
   artifactReadCancelledBy,
   artifactReaderLimitFailure,
+  createArtifactExpansionBudget,
   malformedArtifactFor,
   truncatedArtifactFor,
   unsupportedArtifact,
@@ -223,9 +223,7 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const header = parsed.value;
     const expansion = {
-      budget: new Budget(
-        this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize),
-      ),
+      budget: createArtifactExpansionBudget(fileSize, this.#expandedBytes),
       required: header.segments.reduce(
         (total, segment) =>
           segment.compression === "lz4" && !segment.truncated
@@ -444,6 +442,10 @@ export class SwitchExecutableArtifactReader extends PositionalArtifactReader<
     if (!parsed.ok) throw artifactParseFailure(parsed.error, signal);
     const header = parsed.value;
     const limitations = reservedHeaderLimitations(header);
+    if (header.unknownFlags !== 0)
+      limitations.push(
+        `NRO flags set unknown bits 0x${header.unknownFlags.toString(16)}; they are reported but not interpreted.`,
+      );
     if (header.additionalHeaderOffset !== 0)
       limitations.push(
         `The NRO header records an additional header at byte offset ${String(header.additionalHeaderOffset)}; REA does not interpret it or any compression it describes.`,
@@ -619,7 +621,7 @@ const executableReport = (
     format: header.format,
     version: header.version,
     flags: header.flags,
-    unknown_flags: header.format === "nso" ? header.unknownFlags : 0,
+    unknown_flags: header.unknownFlags,
     module_id: header.moduleId,
     bss_size: header.bssSize,
     mod0_offset: observed.mod0_offset,

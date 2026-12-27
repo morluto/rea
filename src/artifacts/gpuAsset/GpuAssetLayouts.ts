@@ -420,7 +420,21 @@ export const glbLayout = async (
   let unresolvedImages = 0;
   let externalImages = 0;
   const buffers = arrayOf(json["buffers"]);
-  const bufferLength = indexOf(asRecord(buffers[0])?.["byteLength"]);
+  const firstBuffer = asRecord(buffers[0]);
+  const bufferLength = indexOf(firstBuffer?.["byteLength"]);
+  if (
+    version === 2 &&
+    firstBuffer?.["uri"] === undefined &&
+    bufferLength !== undefined &&
+    (bin === undefined ? at === declaredLength : bin.length < bufferLength)
+  ) {
+    regionsExamined = "unknown";
+    limitations.push(
+      bin === undefined
+        ? `GLB buffers[0] declares ${String(bufferLength)} embedded bytes but the file has no BIN chunk.`
+        : `The GLB BIN chunk declares ${String(bin.length)} bytes but buffers[0] requires ${String(bufferLength)}.`,
+    );
+  }
   const embeddedByteLimit =
     bufferLength === undefined
       ? undefined
@@ -778,6 +792,25 @@ const ktx2ExtentLimitations = async (
   ];
 };
 
+const ktx2LevelLengthLimitations = (
+  scheme: number,
+  levels: Ktx2Metadata["levels"],
+): string[] => {
+  if (scheme !== 0 && scheme !== 1) return [];
+  const limitations: string[] = [];
+  for (const [level, row] of levels.entries()) {
+    if (row.uncompressed_length === (scheme === 0 ? row.length : 0)) continue;
+    const requirement =
+      scheme === 0
+        ? `match byteLength ${String(row.length)} without supercompression`
+        : "be zero for BasisLZ";
+    limitations.push(
+      `KTX2 level ${String(level)} declares uncompressedByteLength ${String(row.uncompressed_length)}. It must ${requirement}.`,
+    );
+  }
+  return limitations;
+};
+
 export const ktx2Layout = async (
   header: Buffer,
   fileSize: number,
@@ -854,6 +887,7 @@ export const ktx2Layout = async (
   );
   const fit = fitRegions("KTX2", regions, fileSize, declaredEnd);
   const scheme = fields.u32(44);
+  const lengthLimitations = ktx2LevelLengthLimitations(scheme, levelRows);
   const extentLimitations = await ktx2ExtentLimitations(
     headerEnd,
     fit.extent === "trailing-bytes" ? declaredEnd : fileSize,
@@ -884,7 +918,14 @@ export const ktx2Layout = async (
       extent_check: fit.extent,
     },
     regions: fit.regions,
-    limitations: [...fit.limitations, ...extentLimitations],
-    regionsExamined: extentLimitations.length === 0 ? "complete" : "unknown",
+    limitations: [
+      ...fit.limitations,
+      ...extentLimitations,
+      ...lengthLimitations,
+    ],
+    regionsExamined:
+      extentLimitations.length === 0 && lengthLimitations.length === 0
+        ? "complete"
+        : "unknown",
   };
 };

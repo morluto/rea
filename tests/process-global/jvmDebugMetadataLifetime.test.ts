@@ -17,7 +17,7 @@ import { createDeferred } from "../fixtures/binarySession.js";
 import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
 import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 
-const fixture = async () => {
+const fixture = async (environment: NodeJS.ProcessEnv = {}) => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
   await writer.add(
     "META-INF/MANIFEST.MF",
@@ -33,7 +33,7 @@ const fixture = async () => {
     "example.jar",
     bytes,
   );
-  const service = new JvmDebugMetadataService();
+  const service = new JvmDebugMetadataService(environment);
   onTestFinished(async () => {
     vi.restoreAllMocks();
     await service.close();
@@ -116,6 +116,34 @@ it("retains both failed JAR owners and retries them before the next read", async
   });
   expect(archiveClose).toHaveBeenCalledTimes(3);
   expect(fileClose).toHaveBeenCalledTimes(3);
+});
+
+it("keeps the member limit primary while a failed JAR close remains owned", async () => {
+  const environment = { REA_ARTIFACT_MEMBER_COUNT: "1" };
+  const { service, input, identity } = await fixture(environment);
+  const archiveClose = vi
+    .spyOn(ZipArtifactReader.prototype, "close")
+    .mockRejectedValueOnce(new Error("reader close failed"));
+  const result = await service.inspect(input);
+  if (result.ok) throw new Error("The restricted JAR directory was admitted");
+  expect(primaryAnalysisError(result.error)).toMatchObject({
+    _tag: "AnalysisResourceConstraintError",
+    limit: { setting: "artifact.member_count", effective_value: 1 },
+  });
+  expect(result.error.cleanupIncomplete).toBe(true);
+  expect(result.error.cleanupResources).toEqual([
+    expect.stringContaining("JAR reader"),
+  ]);
+  expect(archiveClose).toHaveBeenCalledTimes(1);
+
+  environment.REA_ARTIFACT_MEMBER_COUNT = "3";
+  const next = await service.inspect(input);
+  if (!next.ok) throw next.error;
+  expect(next.value.normalized_result).toMatchObject({
+    selected_entry: identity.selected_entry,
+  });
+  expect(archiveClose).toHaveBeenCalledTimes(3);
+  expect(result.error.cleanupIncomplete).toBe(false);
 });
 
 it("keeps missing-member diagnostics when releasing the JAR reader also fails", async () => {

@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import {
@@ -18,7 +18,14 @@ import {
 } from "../fixtures/servedToolCatalog.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { evidenceSchema } from "../../src/domain/evidence.js";
+import { agentBudgetSummaryResultOf } from "../../src/domain/agentResultBudget.js";
+import { managedMemberSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/managedSummarySchemas.js";
+import { buildManagedPeFixture } from "../../src/dotnet/ManagedPe.fixture.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../fixtures/temporaryDirectory.js";
 import { analysisViewNativeEvidence } from "../fixtures/analysisView.js";
 
 it.each(MCP_TOOL_PACKS.filter(({ id }) => id !== "all"))(
@@ -102,7 +109,7 @@ it.each([
 );
 
 it.each([
-  ["session", "inspect_analysis_view", "--tool-pack evidence"],
+  ["session", "inspect_analysis_view", "--tool-families session,views"],
   ["application", "import_evidence_bundle", "--tool-pack evidence"],
   ["session", "inspect_artifact", "--tool-pack files"],
   ["artifact", "binary_session", "--tool-pack files"],
@@ -116,12 +123,12 @@ it.each([
   [
     "artifact,session",
     "inspect_analysis_view",
-    "--tool-families artifact,session,application",
+    "--tool-families artifact,session,views",
   ],
   [
     "managed,session",
     "inspect_analysis_view",
-    "--tool-families managed,session,application",
+    "--tool-families managed,session,views",
   ],
 ])(
   "keeps %s when recommending a selection for %s",
@@ -140,6 +147,115 @@ it.each([
     await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
   },
 );
+
+it("adds only the view reader and pages a budgeted managed summary without the application family", async () => {
+  const families = "managed,session";
+  const { client, call } = await connectLocalToolsMcp(
+    {
+      REA_MCP_TOOL_FAMILIES: families + ",views",
+      REA_AGENT_RESULT_BUDGET_BYTES: "16384",
+    },
+    undefined,
+    {},
+    undefined,
+    "budgeted",
+  );
+  const before = contractsForToolFamilies(new Set(families.split(","))).map(
+    ({ name }) => name,
+  );
+  const listed = (await client.listTools()).tools;
+  expect(listed.map(({ name }) => name).sort()).toEqual(
+    [...before, "inspect_analysis_view"].sort(),
+  );
+  const application = await listServedTools({
+    ...defaultMcpEnvironment(),
+    REA_MCP_TOOL_FAMILIES: "application",
+  });
+  const isView = ({ name }: { name: string }) =>
+    name === "inspect_analysis_view";
+  expect(listed.find(isView)).toEqual(application.find(isView));
+  const path = await createTestTempFile(
+    "rea-focused-view-",
+    "fixture.dll",
+    buildManagedPeFixture({ additionalEmptyTypes: 1, methodRowCount: 8 }),
+  );
+  const result = await call("inspect_managed_members", { path });
+  expect(result.isError).not.toBe(true);
+  const { summary, delivery } = agentBudgetSummaryResultOf(
+    evidenceSchema,
+  ).parse(result.structuredContent);
+  const { parent_evidence_id: parent } =
+    managedMemberSummaryViewResultSchema.parse(summary.normalized_result);
+  expect(summary.evidence_links).toEqual([parent]);
+  expect(delivery).toMatchObject({
+    kind: "agent-budget-summary",
+    evidence_id: parent,
+    retained: "session",
+    next: { operation: "inspect_analysis_view" },
+  });
+  await unlink(path);
+  for (const [offset, name] of ["Empty0", "Program"].entries()) {
+    const page = await call("inspect_analysis_view", {
+      source: { kind: "retained-evidence", evidence_id: parent },
+      view: {
+        kind: "managed-members",
+        collection: "types",
+        fields: ["name"],
+        offset,
+        limit: 1,
+      },
+    });
+    expect(page.isError).not.toBe(true);
+    expect(page.structuredContent).toMatchObject({
+      evidence_links: [parent],
+      normalized_result: {
+        parent_evidence_id: parent,
+        coverage: { total: 2, next_offset: offset === 0 ? 1 : null },
+        page: { collection: "types", rows: [{ source_index: offset, name }] },
+      },
+    });
+  }
+  await expect(call("inspect_analysis_settings", {})).rejects.toThrow(
+    "--tool-families managed,session,application",
+  );
+});
+
+it("loads a view on its own without exposing the rest of the application family", async () => {
+  const { client, call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "views",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  const view = "inspect_analysis_view";
+  const discovery = (names: string[]) => call("discover_tools", { names });
+  const initial = await client.listTools();
+  const refused = parseMcpToolError(
+    await discovery([view, "inspect_analysis_settings"]),
+  ).error;
+  expect(refused.remediation.action).toContain("--tool-families application");
+  expect((await client.listTools()).tools).toEqual(initial.tools);
+  expect((await discovery([view])).isError).not.toBe(true);
+  expect(
+    (await client.listTools()).tools.map(({ name }) => name).sort(),
+  ).toEqual(["discover_tools", view]);
+});
+
+it("recommends application once for a mixed request for views and settings", async () => {
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "managed",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  for (const names of [
+    ["inspect_analysis_view", "inspect_analysis_settings"],
+    ["inspect_analysis_settings", "inspect_analysis_view"],
+  ]) {
+    const failure = parseMcpToolError(
+      await call("discover_tools", { names }),
+    ).error;
+    expect(failure.remediation.action).toContain(
+      "--tool-families managed,application.",
+    );
+  }
+});
 
 it("finds native tools by compiler, section and stream names without loading them", async () => {
   const { client, call } = await connectLocalToolsMcp({

@@ -334,6 +334,85 @@ it("stops a direct link inspection on SDK cancellation and serves the same page 
   }
 });
 
+it("cancels ordering one record's direct links before scanning them all", async () => {
+  const ids = Array.from(
+    { length: 768 },
+    (_, index) => `ev_${index.toString(16).padStart(64, "0")}`,
+  );
+  const first = ids[0]!;
+  const root = record("many-direct-links", [
+    leaf.evidence_id,
+    ...ids.toReversed(),
+    first,
+  ]);
+  const { client, session, reply, links } = await connect({
+    records: [root, leaf],
+  });
+  const args = { ...exactly(root), link_status: "all", limit: 1 };
+  const controller = new AbortController();
+  const tracked = [...root.evidence_links];
+  const visited = vi.fn();
+  const readLinks = tracked.values.bind(tracked);
+  Object.defineProperty(tracked, Symbol.iterator, {
+    value: function* () {
+      for (const link of readLinks()) {
+        visited(link);
+        if (link === leaf.evidence_id)
+          setImmediate(() =>
+            controller.abort(new Error("cancel direct link ordering")),
+          );
+        yield link;
+      }
+    },
+  });
+  const lookup = session.evidenceForAnalysis.bind(session);
+  const pointLookup = vi
+    .spyOn(session, "evidenceForAnalysis")
+    .mockImplementation((id) =>
+      id === root.evidence_id
+        ? { ...root, evidence_links: tracked }
+        : lookup(id),
+    );
+  const delivery = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  try {
+    await expect(
+      reply({ detail: "links", ...args }, controller.signal),
+    ).rejects.toThrow("cancel direct link ordering");
+    await client.ping();
+    await waitFor(() =>
+      expect(delivery.mock.calls[0]?.[0]).toBeInstanceOf(
+        AnalysisCancelledError,
+      ),
+    );
+    expect.soft(visited.mock.calls.length).toBeLessThan(tracked.length);
+    expect(visited).toHaveBeenCalledWith(leaf.evidence_id);
+    expect(lookup(root.evidence_id)?.evidence_links).toEqual(
+      root.evidence_links,
+    );
+    pointLookup.mockRestore();
+    expect(await links(args)).toMatchObject({
+      examined_records: 1,
+      links: { total: 769, retained: 1, missing: 768 },
+      matching_links: 769,
+      next_offset: 1,
+      rows: [
+        {
+          evidence_id: root.evidence_id,
+          linked_evidence_id: first,
+          status: "missing",
+        },
+      ],
+    });
+  } finally {
+    controller.abort();
+    pointLookup.mockRestore();
+    delivery.mockRestore();
+  }
+});
+
 it("keeps an exact direct page stable across checkpoints without listing the session", async () => {
   const targets = sortByStringKey(retainedChain(), "evidence_id");
   const late = targets.at(-1)!;
@@ -345,14 +424,14 @@ it("keeps an exact direct page stable across checkpoints without listing the ses
   const roster = vi.spyOn(session, "evidenceInspectionRecords");
   const args = { ...exactly(root), link_status: "retained", limit: 1 };
   const pending = createDeferred<ReturnType<typeof session.recordEvidence>>();
-  const has = session.hasEvidence.bind(session);
-  const membership = vi
-    .spyOn(session, "hasEvidence")
+  const lookup = session.evidenceForAnalysis.bind(session);
+  const pointLookup = vi
+    .spyOn(session, "evidenceForAnalysis")
     .mockImplementationOnce((id) => {
       setImmediate(() =>
         setImmediate(() => pending.resolve(session.recordEvidence(late))),
       );
-      return has(id);
+      return lookup(id);
     });
   try {
     const page = links(args);
@@ -381,7 +460,7 @@ it("keeps an exact direct page stable across checkpoints without listing the ses
     });
     expect(roster).not.toHaveBeenCalled();
   } finally {
-    membership.mockRestore();
+    pointLookup.mockRestore();
     roster.mockRestore();
   }
 });

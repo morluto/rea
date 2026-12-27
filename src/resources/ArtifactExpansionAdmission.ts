@@ -6,11 +6,6 @@ import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
 type ExpansionBoundary = "capacity" | "memory";
 type ExpansionRequirement = "exact" | "lower-bound";
 
-const effectiveExpansionBytes = (
-  encodedBytes: number,
-  expandedBytes: number | undefined,
-): number => expandedBytes ?? artifactExpansionBudgetBytes(encodedBytes);
-
 const expansionRefusal = (
   maximum: number,
   required: number | bigint,
@@ -28,7 +23,8 @@ const expansionRefusal = (
 export const createArtifactExpansionBudget = (
   encodedBytes: number,
   expandedBytes: number | undefined,
-): Budget => new Budget(effectiveExpansionBytes(encodedBytes, expandedBytes));
+): Budget =>
+  new Budget(artifactExpansionBudgetBytes(encodedBytes, expandedBytes));
 
 export const chargeArtifactExpansion = (
   budget: Budget,
@@ -51,7 +47,7 @@ export const admitArtifactExpansion = (
   expandedBytes: number | undefined,
   boundary: ExpansionBoundary = "capacity",
 ): number => {
-  const budget = effectiveExpansionBytes(encodedBytes, expandedBytes);
+  const budget = artifactExpansionBudgetBytes(encodedBytes, expandedBytes);
   if (declared > budget)
     throw expansionRefusal(budget, declared, boundary, "exact");
   return budget;

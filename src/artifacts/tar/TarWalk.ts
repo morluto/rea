@@ -5,6 +5,7 @@ import { Budget } from "../../domain/budget.js";
 import { malformedInput, truncatedInput } from "../../domain/parseFailure.js";
 import { isStrictUtf8 } from "../../domain/strictUtf8.js";
 import {
+  canonicalTarTypeflag,
   isTarDirectoryHeader,
   parsePaxRecords,
   parseTarHeaderBlock,
@@ -26,8 +27,8 @@ import {
   artifactReaderLimitFailure,
   artifactParseFailure,
   assertArtifactReadActive,
-  currentDirectoryPrefixLimitation,
-  withoutCurrentDirectoryPrefix,
+  redundantSegmentsLimitation,
+  withoutRedundantSegments,
 } from "../../resources/index.js";
 import {
   countNonZeroBytes,
@@ -441,7 +442,7 @@ export const walkTar = async (
         header.typeflag === TAR_TYPEFLAGS.gnuDumpDirectory;
       const typeflag = dumpDirectory
         ? TAR_TYPEFLAGS.directory
-        : header.typeflag;
+        : canonicalTarTypeflag(header.typeflag);
       const extension =
         typeflag === TAR_TYPEFLAGS.paxLocal ||
         typeflag === TAR_TYPEFLAGS.paxGlobal ||
@@ -579,8 +580,8 @@ export const walkTar = async (
       )
         unreportedDumpLists += 1;
       const sourcePath = name;
-      const path = withoutCurrentDirectoryPrefix(name);
-      const role = memberRole(typeflag, name, sparse);
+      const path = withoutRedundantSegments(name);
+      const role = memberRole(typeflag, name, path, sparse);
       const symlinkBytes =
         "member" in role && role.member === "symlink"
           ? paxLink === undefined
@@ -682,7 +683,7 @@ export const walkTar = async (
       `${String(unreportedDumpLists)} GNU incremental folder list(s) are not reported; any renames or files left out as unchanged that they record are not named.`,
     );
   if (prefixedMembers > 0)
-    limitations.push(currentDirectoryPrefixLimitation("tar", prefixedMembers));
+    limitations.push(redundantSegmentsLimitation("tar", prefixedMembers));
   return {
     members,
     omissions,
@@ -701,13 +702,14 @@ export const walkTar = async (
 const memberRole = (
   flag: number,
   name: string,
+  path: string,
   sparse: boolean,
 ):
   | { readonly member: TarMember["kind"] | "root" }
   | { readonly omit: ArtifactTraversalOmissionKind } => {
   const directory = !sparse && isTarDirectoryHeader(flag, name);
   if (flag === TAR_TYPEFLAGS.gnuVolumeLabel) return { member: "root" };
-  if (directory && /^(?:\.\/?)?$/u.test(name)) return { member: "root" };
+  if (directory && (path === "" || path === ".")) return { member: "root" };
   if (sparse) return { omit: "unsupported" };
   if (directory) return { member: "directory" };
   if (flag === TAR_TYPEFLAGS.symlink) return { member: "symlink" };

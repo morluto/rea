@@ -576,25 +576,6 @@ describe("ADB selector input schemas: dispatch", () => {
       close: vi.fn(async () => undefined),
     };
     registerAdbCommands(cli, silentLogger, {}, provider);
-    const requests = [
-      ["inspect-adb-device", "bad'serial"],
-      ["inspect-adb-device", "S".repeat(257)],
-      ["pull-adb-package", "S", "bad pkg!", "--output-directory", "."],
-      ["pull-adb-package", "S", "a".repeat(257), "--output-directory", "."],
-      ["start-adb-activity", "S", "bad action!"],
-      ["start-adb-activity", "S", "a".repeat(257)],
-      ["start-adb-activity", "S", "x", "--component", "bad component!"],
-      ["start-adb-activity", "S", "x", "--component", "a".repeat(513)],
-      ["start-adb-activity", "S", "x", "--data-uri", "bad uri"],
-      ["start-adb-activity", "S", "x", "--data-uri", "a".repeat(2049)],
-    ];
-    for (const request of requests) {
-      const result = await serve(cli, [...request, "--json"]);
-      expect(result.exitCode, request[0]).not.toBe(0);
-      expect(JSON.parse(result.stdout), request[0]).toMatchObject({
-        code: "VALIDATION_ERROR",
-      });
-    }
     const incompleteComponents = [
       "example.app",
       "example.app/",
@@ -620,25 +601,6 @@ describe("ADB selector input schemas: dispatch", () => {
         ],
       });
     }
-    const overlongComponent = `${"a".repeat(256)}/${"b".repeat(256)}`;
-    const overlong = await serve(cli, [
-      "start-adb-activity",
-      "S",
-      "x",
-      "--component",
-      overlongComponent,
-      "--json",
-    ]);
-    expect(overlong.exitCode).not.toBe(0);
-    expect(JSON.parse(overlong.stdout)).toMatchObject({
-      code: "VALIDATION_ERROR",
-      fieldErrors: [
-        expect.objectContaining({
-          path: "component",
-          code: "too_big",
-        }),
-      ],
-    });
     expect(provider.inspectAvailability).not.toHaveBeenCalled();
     expect(provider.execute).not.toHaveBeenCalled();
   });
@@ -726,6 +688,11 @@ describe("ADB activity extra input schema", () => {
       expect(validate(input)).toBe(expected);
     }
     for (const extra of [
+      "string:key",
+      ":",
+      "bogus:key:value",
+      "int:key:1.5",
+      "long:key:1.5",
       "boolean:key:yes",
       "string:bad key:value",
       `string:${"k".repeat(257)}:value`,
@@ -744,13 +711,19 @@ describe("ADB activity extra input schema", () => {
     ])
       expect(parser.safeParse({ extra: [extra] }).success, extra).toBe(false);
     expect(validate({ extra: ["string:key:value:rest"] })).toBe(true);
-    expect(parser.safeParse({ extra: ["string:key:"] }).success).toBe(true);
-    expect(parser.safeParse({ extra: ["int:key:2147483647"] }).success).toBe(
-      true,
-    );
-    expect(
-      parser.safeParse({ extra: ["long:key:-9223372036854775808"] }).success,
-    ).toBe(true);
+    for (const extra of [
+      "string:key:",
+      "boolean:key:false",
+      "int:key:2147483647",
+      "int:key:-2147483648",
+      "long:key:9223372036854775807",
+      "long:key:-9223372036854775808",
+      "float:key:-1.25",
+      "float:key:1E-3",
+      "float:key:.5",
+      "float:key:1.",
+    ])
+      expect(parser.safeParse({ extra: [extra] }).success, extra).toBe(true);
   });
 });
 

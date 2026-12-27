@@ -834,9 +834,9 @@ it("does not hide an invalid JEB endpoint in an untouched configuration layer", 
   expect(await readFile(configPath, "utf8")).toBe("{}\n");
 });
 
-it("retains legacy OpenCode environment when migrating into a native server table", async () => {
+it("preserves OpenCode environment and policy tokens during migration to the native server table", async () => {
   const root = await createTestTempDirectory("rea-opencode-environment-");
-  const configPath = join(root, "opencode.json");
+  const configPath = join(root, "opencode.jsonc");
   const client = {
     name: "opencode",
     registrationProfile: supportedClientRegistrationProfile("opencode"),
@@ -844,27 +844,32 @@ it("retains legacy OpenCode environment when migrating into a native server tabl
     configPath,
   } as const;
   const custom = { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" };
-  await writeFile(
-    configPath,
-    JSON.stringify({
-      mcp: {
-        rea: clientRegistrationEntry("opencode", staleOwnedCommand, custom),
-        servers: {
-          other: clientRegistrationEntry("opencode_v2", ["other"], {}),
-        },
-      },
-    }),
-  );
+  const original = `{"mcp":{"rea":{
+    "type":"local","command":${JSON.stringify(staleOwnedCommand)},"enabled":true,
+    "environment":${JSON.stringify(custom)},
+    "future_policy":{/* local preference */"id":9007199254740993}
+  },"servers":{"other":{"type":"local","command":["other"],"disabled":false}}}}`;
+  await writeFile(configPath, original);
   expect(
     await configureClientConfiguration(client, {}, staleOwnedCommand),
   ).toMatchObject({ status: "configured" });
+  const migrated = await readFile(configPath, "utf8");
+  expect(migrated).toContain("9007199254740993");
+  expect(migrated).toContain("/* local preference */");
+  expect(await readFile(`${configPath}.rea.backup`, "utf8")).toBe(original);
   const parsed = expectResultValue(
-    parseClientConfiguration(await readFile(configPath, "utf8"), "opencode"),
+    parseClientConfiguration(migrated, "opencode"),
   );
   expect(parsed.legacyServers).toEqual({});
-  expect(parsed.servers.rea).toEqual(
-    clientRegistrationEntry("opencode_v2", staleOwnedCommand, custom),
-  );
+  expect(parsed.servers.rea).toEqual({
+    ...clientRegistrationEntry("opencode_v2", staleOwnedCommand, custom),
+    future_policy: { id: expect.any(Number) },
+  });
+  expect(parsed.servers.other).toEqual({
+    type: "local",
+    command: ["other"],
+    disabled: false,
+  });
   expect(
     await configureClientConfiguration(client, {}, staleOwnedCommand),
   ).toEqual({ status: "unchanged" });

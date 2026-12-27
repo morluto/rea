@@ -210,6 +210,7 @@ describe("DDS headers", () => {
     [115, 2],
     [191, 2],
     [60, 1],
+    [62, 1],
     [65, 1],
   ] as const)(
     "checks the payload extent of DXGI format %i at %i bytes per texel",
@@ -388,14 +389,18 @@ describe("DDS headers", () => {
     );
   });
 
-  it.each([100, 114])(
-    "does not derive a payload size for DXGI format %i",
-    async (dxgiFormat) => {
-      const result = await read("dds", ddsDx10Fixture(dxgiFormat, 17));
-      expect(result.metadata).toMatchObject({
+  it.each([
+    [100, 17, "consistent"],
+    [114, 17, "consistent"],
+    [103, 0, "truncated"],
+  ] as const)(
+    "does not derive a payload size for DXGI format %i with %i payload bytes",
+    async (dxgiFormat, payloadBytes, extent) => {
+      const bytes = ddsDx10Fixture(dxgiFormat, payloadBytes);
+      expect((await read("dds", bytes)).metadata).toMatchObject({
         expected_payload_bytes: null,
-        payload_bytes: 17,
-        extent_check: "consistent",
+        payload_bytes: payloadBytes,
+        extent_check: extent,
       });
     },
   );
@@ -897,6 +902,43 @@ describe("KTX headers", () => {
     ]);
   });
 
+  it.each([
+    [0, 128, "match byteLength 64"],
+    [1, 64, "be zero for BasisLZ"],
+  ] as const)(
+    "retains KTX2 bytes when scheme %i contradicts the uncompressed level length",
+    async (scheme, uncompressed, reason) => {
+      const bytes = ktx2Fixture();
+      bytes.writeUInt32LE(scheme, 44);
+      bytes.writeBigUInt64LE(BigInt(uncompressed), 96);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        { status: "unknown", limitations: [expect.stringContaining(reason)] },
+      ]);
+      expect(result.metadata).toMatchObject({
+        extent_check: "consistent",
+        levels: [
+          { offset: 148, length: 64, uncompressed_length: uncompressed },
+        ],
+      });
+      expect(result.contents.get("dfd.bin")).toEqual(bytes.subarray(104, 148));
+      expect(result.contents.get("levels/0.bin")).toEqual(bytes.subarray(148));
+    },
+  );
+
+  it.each([2, 3])(
+    "allows a distinct KTX2 uncompressed length for scheme %i",
+    async (scheme) => {
+      const bytes = ktx2Fixture();
+      bytes.writeUInt32LE(scheme, 44);
+      bytes.writeBigUInt64LE(128n, 96);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
+
   it("accepts zero KTX2 alignment padding before the SGD", async () => {
     const base = ktx2Fixture();
     const bytes = Buffer.concat([
@@ -909,6 +951,7 @@ describe("KTX headers", () => {
     bytes.writeBigUInt64LE(152n, 64);
     bytes.writeBigUInt64LE(8n, 72);
     bytes.writeBigUInt64LE(160n, 80);
+    bytes.writeBigUInt64LE(0n, 96);
     const result = await read("ktx2", bytes);
     expect(result.entries.map((entry) => entry.path)).toEqual([
       "dfd.bin",

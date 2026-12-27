@@ -44,6 +44,10 @@ const limits = [
 export class JvmDebugMetadataService {
   readonly #resources = new ArtifactResourceScope();
 
+  constructor(
+    private readonly environment: Readonly<NodeJS.ProcessEnv> = process.env,
+  ) {}
+
   close(): Promise<void> {
     return this.#resources.close();
   }
@@ -66,6 +70,7 @@ export class JvmDebugMetadataService {
       path,
       args.jar_class,
       this.#resources,
+      this.environment,
       signal,
     ).then(
       (value) => ({ ok: true as const, value }),

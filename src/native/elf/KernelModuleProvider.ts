@@ -6,7 +6,10 @@ import {
 } from "../../resources/index.js";
 import type { KernelModulePort } from "../../ports/binaryDiagnostics/KernelModulePort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisResourceConstraintError,
+  parameterFileSizeConstraint,
+} from "../../domain/analysisErrorCore.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   KERNEL_MODULE_READ_BUDGETS,
@@ -72,45 +75,42 @@ const kernelModuleFailure = (
           failure instanceof ArtifactReaderFailure &&
           failure.reason === "limit"
         ) {
-          const textBudget = failure.boundary === "memory";
+          const context = { max_entries: input.max_entries };
+          if (failure.boundary === "file-size")
+            return parameterFileSizeConstraint(
+              OPERATION,
+              failure.message,
+              elfReadBudgetLimit(
+                KERNEL_MODULE_READ_BUDGETS,
+                "max_file_bytes",
+                input.max_file_bytes,
+              ),
+              failure.observedBytes,
+              { cause: failure, reportedLimitContext: context },
+            );
           return new AnalysisResourceConstraintError(
             OPERATION,
             failure.boundary ?? "memory",
             failure.message,
-            {
-              max_file_bytes: input.max_file_bytes,
-              max_entries: input.max_entries,
-            },
-            {
-              cause: failure,
-              ...(failure.boundary === undefined
-                ? {}
-                : textBudget
-                  ? failure.fixedAllowance === undefined
-                    ? {}
-                    : {
-                        retryable: false as const,
-                        fixedAllowance: failure.fixedAllowance,
-                      }
-                  : {
-                      retryable: false as const,
-                      limit: elfReadBudgetLimit(
-                        KERNEL_MODULE_READ_BUDGETS,
-                        failure.boundary === "file-size"
-                          ? "max_file_bytes"
-                          : "max_entries",
-                        failure.boundary === "file-size"
-                          ? input.max_file_bytes
-                          : input.max_entries,
-                        failure.boundary === "file-size" &&
-                          failure.observedBytes !== undefined &&
-                          failure.observedBytes <=
-                            BigInt(Number.MAX_SAFE_INTEGER)
-                          ? failure.observedBytes
-                          : undefined,
-                      ),
-                    }),
-            },
+            { max_file_bytes: input.max_file_bytes, ...context },
+            failure.boundary === "capacity"
+              ? {
+                  cause: failure,
+                  retryable: false,
+                  limit: elfReadBudgetLimit(
+                    KERNEL_MODULE_READ_BUDGETS,
+                    "max_entries",
+                    input.max_entries,
+                  ),
+                }
+              : failure.boundary === "memory" &&
+                  failure.fixedAllowance !== undefined
+                ? {
+                    cause: failure,
+                    retryable: false,
+                    fixedAllowance: failure.fixedAllowance,
+                  }
+                : { cause: failure },
           );
         }
         return undefined;

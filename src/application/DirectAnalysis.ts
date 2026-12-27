@@ -46,6 +46,7 @@ import {
 } from "../contracts/artifactToolContracts.js";
 import {
   isManagedToolName,
+  managedProviderInputSchemas,
   type ManagedToolName,
 } from "../contracts/managed/managedToolContracts.js";
 import {
@@ -293,9 +294,12 @@ export const runManagedProviderExecution = async (
   recoveryParameters?: Readonly<Record<string, JsonValue>>,
 ): Promise<Result<AnalysisExecution, AnalysisError>> =>
   withProcessCancellation(signal, async (operationSignal) => {
-    const { admitOneShotOperation } =
-      await import("./oneShotOperationInput.js");
-    const admitted = admitOneShotOperation(tool, parameters, operationSignal);
+    const admitted = admitSelectedAnalysisInput(
+      tool,
+      parameters,
+      managedProviderInputSchemas[tool],
+      operationSignal,
+    );
     if (!admitted.ok) return admitted;
     const session = await dependencies.createManagedBinarySession();
     return withSessionCleanup(
@@ -609,13 +613,14 @@ const runAnalysis = async (
       }
     }
     if (!SNAPSHOT_UNWRITTEN_TOOLS.has(tool) && snapshotPath !== undefined) {
-      const snapshot = session.exportAnalysisSnapshot("immutable");
+      const snapshot = await session.prepareAnalysisSnapshot(tool, signal);
       if (!snapshot.ok)
         return err(snapshot.error.retainPartialObservation(evidence));
       const written = await session.writeAnalysisSnapshot(
         snapshot.value,
         snapshotPath,
         true,
+        { signal, operation: tool },
       );
       if (written.ok) publishedSnapshot = written.value;
       else {

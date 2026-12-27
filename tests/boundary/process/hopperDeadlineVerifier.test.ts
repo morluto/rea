@@ -35,6 +35,8 @@ const modules = {
     "export const HOPPER_PROVIDER_IDENTITY = {};",
   "./lib/real-hopper-fixture.mjs":
     "export const loadRealHopperFixtureTargets = async () => ({ primary: { path: probe.source } });",
+  "../dist/hopper/HopperSessionValues.js":
+    "export const HOPPER_SHUTDOWN_TIMEOUT_MS = 15;",
   "../dist/hopper/HopperClient.js": String.raw`
     const success = (value) => ({ ok: true, value });
     const timeout = (providerState, operation, requestId) => ({
@@ -67,10 +69,20 @@ const modules = {
           default: throw new Error("unexpected bridge call " + operation);
         }
       }
-      async callToolIfReady(operation) {
+      async callToolIfReady(operation, _arguments, { signal } = {}) {
         if (operation !== "health") throw new Error("unexpected ready call");
         process.stderr.write("ready health\n");
         if (probe.unready) return undefined;
+        if (probe.healthStalls) {
+          if (signal === undefined) throw new Error("missing health deadline");
+          const { setTimeout } = await import("node:timers/promises");
+          try {
+            await setTimeout(1_000, undefined, { signal });
+          } catch (error) {
+            return { ok: false, error };
+          }
+          throw new Error("health probe outlived its deadline");
+        }
         if (!probe.keepsActivity) this.activity = null;
         return success({});
       }
@@ -121,6 +133,7 @@ const runVerifier = async (
     readonly unready?: boolean;
     readonly cleanupFails?: boolean;
     readonly keepsActivity?: boolean;
+    readonly healthStalls?: boolean;
   } = {},
 ) => {
   const root = await createTestTempDirectory("rea-hopper-verifier-proof-");
@@ -198,6 +211,25 @@ processTest(
     expect(result.stderr).toContain("existing Hopper bridge");
     expect(result.stderr).not.toContain("restart-capable health");
     expect(result.stderr).toContain("client close\nprofile close");
+    expect(result.retained).toEqual([]);
+  },
+);
+
+processTest(
+  "releases the fixture when same-bridge recovery health stalls",
+  async ({ processes }) => {
+    const result = await runVerifier(processes, "matching", {
+      healthStalls: true,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain(
+      "ready health\nclient close\nprofile close",
+    );
+    expect(result.stderr).toContain(
+      "Timed out waiting for health on the existing Hopper bridge",
+    );
+    expect(result.stderr).not.toContain("restart-capable health");
     expect(result.retained).toEqual([]);
   },
 );

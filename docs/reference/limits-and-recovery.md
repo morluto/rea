@@ -88,6 +88,17 @@ report the resolved policy separately where needed. See the owning guides for
 [Android class search](../guides/android/android-analysis.md), and
 [Frida capture](../guides/runtime/frida-instrumentation.md).
 
+For passive page captures, `compare_web_captures` accepts
+`max_response_match_work` (CLI `--max-response-match-work`). The default of
+100,000 units counts candidate fields and residual graph visits across all HTTP
+request groups in the call. The maximum of 400,000 units bounds the synchronous
+graph to 50,000 candidate response pairs before it allocates edges. The
+`response_matching` result records the effective limit, charged work and any
+unfinished comparison. If `recovery.action` is `increase_parameter`, retry the
+same captures with a larger allowance. At the maximum, `compare_narrower_captures`
+means recording shorter observation windows for the target activity. Other
+proven changes remain available in the original result.
+
 ADB package, process, directory, feature, and service listings apply `limit`
 and `offset` after capturing the listing. The [ADB guide](../guides/android/adb-device-analysis.md#interpret-the-result)
 describes coverage and how to continue.
@@ -118,6 +129,11 @@ accepts 1 byte through 256 MiB. On refusal, read `details.limit` and adjust
 the named parameter for the next call. The file limit reports the observed
 length as `required_value` when it is a safe integer. Fact collection stops
 at the first excess, so it omits `required_value`.
+
+`inspect_api_contract` accepts `max_fact_bytes` for the estimated facts
+retained by its OpenAPI or GraphQL inventory. It defaults to 32 MiB and
+accepts 1 byte through 128 MiB. On refusal, adjust `max_fact_bytes` for the next
+call. The full total is unknown because collection stops at the first excess.
 
 `inspect_evtx_archive` walks every record but lists at most `max_records`
 (default and maximum 20,000, which bounds retained Evidence) from the
@@ -157,11 +173,13 @@ reads), `max_report_bytes` (default and maximum 16 MiB), `max_metadata_bytes`
 (default and maximum 8 MiB), `max_structure_bytes` (default 16 MiB, up to
 512 MiB), `max_parser_entries` (default and maximum 65,536),
 `max_parser_visits` (default and maximum 262,144), and `max_token_bytes`
-(default and maximum 65,536). Top-level refusals report `details.limit`
-(`control_kind: "parameter"`), per-object payload/metadata/visit limits retain
-sibling observations with `inspection: "capacity"` naming the budget, and
-recursive container/AMDGPU MessagePack nesting caps and the 128-token PTX
-single-parameter syntax limit remain fixed ceilings; see
+(default and maximum 65,536). Adjustable top-level refusals report
+`details.limit` with `control_kind: "parameter"`. When a measured requirement
+exceeds the parameter maximum, `details.refusal.kind` is `fixed_ceiling` and
+the response omits `details.limit`. Per-object payload, metadata and visit
+limits retain sibling observations with `inspection: "capacity"` naming the
+budget. Recursive container and AMDGPU MessagePack nesting caps and the
+128-token PTX single-parameter syntax limit remain fixed. See
 [GPU code objects](../gpu-code-objects.md#work-and-limits).
 
 Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on
@@ -210,7 +228,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `inspect_elf_dependencies` accepts `max_file_bytes` (default 64 MiB, at most 512 MiB), `max_needed` (default 1,024, at most 1,048,576), `max_versions` (default 4,096, at most 1,048,576), `max_imports` (default 65,536, at most 4,194,304), and `max_dynamic_symbols` (default 262,144, at most 4,194,304, covering `.dynsym` entries and GNU hash decoding; omitting `required_value` when a chain walk stops at a lower bound), and the text scan/retained-text budget stays a derived allowance equal to the admitted image length. `inspect_elf_unwind_ranges`, `inspect_macho_function_starts`,
 `inspect_apple_ips`,
 `inspect_dwarf_units`, `inspect_native_initializers`, `inspect_pe_overlay`,
-`inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`),
+`inspect_pe_resources` (`max_entries`), `inspect_kernel_module`, `inspect_api_contract` (`max_file_bytes`, `max_fact_bytes`),
 `compare_wasm_interfaces` (`max_interface_bytes`),
 `trace_web_source_location` (`source_map_limits.*`),
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and
@@ -230,6 +248,8 @@ source bytes decoded for recorded module names.
 `inspect_uniffi_library` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_entries`, `max_text_bytes` and `max_structure_bytes`).
 
 `inspect_vsix_package` uses `max_xml_nodes` and `max_json_values` independently of the manifest byte budget. Both default to 1,048,576. The maxima are 1,572,864 XML nodes and 2,097,152 JSON values. A primary document over budget reports `details.limit` and the first excess in `details.reported_limits.lower_bound`. The total is unknown, so `required_value` is absent. See [VSIX limits and failures](../guides/managed/vsix-package.md#limits-and-failures).
+
+`inspect_privacy_manifests` stops and reports `details.limit` when an app exceeds `max_entries` or `max_total_bytes`, because a partial read cannot show that a manifest is absent. A file over `max_manifest_bytes` or `max_executable_bytes` is left out and named with its budget, and the rest of the report stays.
 
 `inspect_provisioning_profile` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). An IPA executable over `max_executable_bytes` leaves the profile in the result and names the budget as the reason the entitlements were not compared.
 
@@ -283,7 +303,7 @@ whose declared count exceeds `max_entries` reports that count as
 ### Static reader read allowance
 
 `inspect_pe_imports`, `inspect_pe_resources`, `inspect_pe_load_config`,
-`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_macho_function_starts`,
+`inspect_pe_certificates`, `inspect_pe_unwind_ranges`, `inspect_mfc_classes`, `inspect_macho_function_starts`,
 `inspect_binary_hardening` and
 `inspect_native_exports` bound the bytes they read, not the file size.
 `max_file_bytes` (CLI `--max-file-bytes`) counts each positional read of
@@ -313,6 +333,8 @@ Those readers also report `details.limit` for their per-call inventory budgets:
 names, default 16 MiB, at most 256 MiB); `inspect_pe_load_config`
 `max_callbacks`; `inspect_pe_unwind_ranges` `max_entries` (default 2,097,152, at
 most 16,777,216; the declared count is its `required_value`);
+[`inspect_mfc_classes`](../guides/native/mfc-classes.md) `max_records` (default
+262,144, at most 4,194,304);
 [`inspect_macho_function_starts`](../guides/native/macho-function-starts.md)
 `max_entries` (default 2,097,152, at most 16,777,216). Its refusal can report
 `required_value` when there is no readable starts table;
@@ -837,6 +859,12 @@ Image4 property allowance is 256 properties. The Image4 string allowance is
 string counts as one element and is not loaded to measure it. See
 [Image4 containers](../guides/apple/image4-containers.md).
 
+Ren'Py archive parsing enforces three representation allowances: a 64 MiB index
+("The Ren'Py archive index byte allowance"), an estimated 256 MiB of parsed index
+objects ("The Ren'Py archive index memory allowance") and 4,194,304 pickle steps
+("The Ren'Py archive index step allowance"). This release has no runtime override for
+them. See [Ren'Py archives](../guides/artifacts/renpy-archives.md).
+
 Linux romfs parsing enforces five representation allowances: 64 nested
 directory levels ("The romfs directory depth allowance"), 65,536 visited
 headers ("The romfs entry count allowance"), 1,024 bytes per volume or entry
@@ -1055,6 +1083,16 @@ editable setting or active worker telemetry.
 
 ## Artifact reader admission
 
+If a refusal includes `details.reader_limit`, check `can_increase` before
+retrying. A `required_value` is the known requirement for this limit.
+A `lower_bound` is the minimum observed so far, and a later read can require
+more. If neither is available, the requirement is unknown. For example,
+to pass `artifact_limits.expanded_bytes` of 25, use
+`--artifact-limits '{"expanded_bytes":25}'` in the CLI or
+`"artifact_limits":{"expanded_bytes":25}` in the MCP arguments.
+Keep the complete input. Changing the output page size does not raise a
+reader limit.
+
 `inspect_artifact` and `extract_artifact` accept per-format controls in
 `artifact_limits`. For the complete list of groups and keys, check the
 advertised input schema or the
@@ -1177,17 +1215,17 @@ recovery names both routes: the field for one large artifact, then
 repeated work. When a non-default session value applies, inventory and
 extraction report the resolved `effective_limits` even if the call selected no
 `artifact_limits`. Other reader fields are per-call only. Flutter APK
-inventory, Playwright trace import, SAZ decoding and PyTorch checkpoint
-inspection have no `artifact_limits` field. They admit central-directory records at this session count. A refusal
-stays that count and reports `artifact.member_count` as the limit, with
-`parameter` unset. Raise the count with `update_analysis_settings`, or correct
+inventory, Playwright trace import, SAZ decoding, PyTorch checkpoint
+inspection, and JVM debug inspection of a JAR use this session setting
+to admit central-directory records. A refusal reports the effective count
+as `artifact.member_count`, with `parameter` unset. Raise the count with `update_analysis_settings`, or correct
 `REA_ARTIFACT_MEMBER_COUNT` for a CLI process. Android JNI library inventory
 uses the same session count. When that count stops the scan, the report stays
 partial and names that count, the unexamined remainder, and recovery through
 `update_analysis_settings` or `REA_ARTIFACT_MEMBER_COUNT`.
 `inspect_analysis_settings` includes this setting for `identify_flutter_build`,
 `inspect_dart_aot`, `inspect_playwright_trace`, `inspect_web_network_capture`,
-and `inspect_android_jni_bindings`.
+`inspect_android_jni_bindings`, and `inspect_jvm_debug_metadata`.
 
 Flutter APK, Playwright trace and PyTorch checkpoint inspection derive a
 fixed ZIP expansion allowance from the archive size. When declared member

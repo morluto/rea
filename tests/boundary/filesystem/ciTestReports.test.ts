@@ -2194,6 +2194,35 @@ it("matches Istanbul for repeated hits and files that need location merging", as
   expect(results[1]).toEqual(results[0]);
 });
 
+it("keeps indexed coverage tied to sorted paths across reversed columns and shard orders", async () => {
+  const { default: coverage } =
+    await import("../../../scripts/ci/coverage-merge-provider.mjs");
+  const provider = await coverage.getProvider();
+  const encode = (value: unknown) =>
+    zstdCompressSync(JSON.stringify(value)).toString("base64");
+  const paths = ["a.ts", "b.ts"];
+  const empty = [[], []];
+  const locations = encode([paths.toReversed(), [[201], [101]], empty, empty]);
+  const shard = (order: number[]) => {
+    const digest = hash("sha256", JSON.stringify(order.map((id) => paths[id])));
+    const rows = [
+      [[2], [], []],
+      [[7], [], []],
+    ];
+    return `v20:${locations}:${encode([digest, order, rows])}`;
+  };
+  const forward = shard([0, 1]);
+  const reverse = shard([1, 0]);
+  const results: unknown[] = [];
+  provider.generateReports = async (merged) => {
+    results.push(
+      paths.map((path) => merged.fileCoverageFor(path).getLineCoverage()),
+    );
+  };
+  await provider.mergeReports([reverse, forward, reverse]);
+  expect(results).toEqual([[{ 1: 16 }, { 2: 11 }]]);
+});
+
 it("rejects missing or misassigned file indexes before merging coverage counters", async () => {
   const { default: coverage } =
     await import("../../../scripts/ci/coverage-merge-provider.mjs");
@@ -2208,6 +2237,7 @@ it("rejects missing or misassigned file indexes before merging coverage counters
     [[], [], []],
   ];
   const digest = hash("sha256", JSON.stringify(paths));
+  const valid = `v20:${locations}:${encode([digest, [0, 1], rows])}`;
   for (const data of [
     [digest, [0], rows],
     [digest, [0, 1], rows.slice(1)],
@@ -2216,10 +2246,13 @@ it("rejects missing or misassigned file indexes before merging coverage counters
     [digest, [0, 2], rows],
     [digest, [0, "1"], rows],
     [hash("sha256", JSON.stringify(["a.ts", "c.ts"])), [0, 1], rows],
-  ])
-    await expect(
-      provider.mergeReports([`v20:${locations}:${encode(data)}`]),
-    ).rejects.toThrow("Mismatched coverage files");
+  ]) {
+    const invalid = `v20:${locations}:${encode(data)}`;
+    for (const reports of [[invalid], [valid, invalid]])
+      await expect(provider.mergeReports(reports)).rejects.toThrow(
+        "Mismatched coverage files",
+      );
+  }
   await expect(
     provider.mergeReports([`v20:${locations}:${encode({})}`]),
   ).rejects.toThrow("Invalid coverage counters");
