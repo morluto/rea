@@ -693,6 +693,7 @@ export class GhidraHeadlessLauncher implements GhidraLauncher {
         platform,
         env: command.environment,
         hostEnvironment: {},
+        ...(platform === "win32" ? {} : { stdin: "pipe" as const }),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
       const partialLaunch = ownedGhidraLaunch(
@@ -1250,6 +1251,12 @@ export const ghidraHeadlessArguments = (
     options.scriptLogPath,
     "-scriptPath",
     bridgeDirectory,
+    ...((options.platform ?? HOST_PLATFORM.platform) === "win32"
+      ? []
+      : [
+          "-preScript",
+          scriptPath.join(bridgeDirectory, GHIDRA_BRIDGE_SOURCES.ownerWatch),
+        ]),
     ...(options.dosCom !== undefined
       ? [
           "-preScript",
