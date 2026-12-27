@@ -191,7 +191,6 @@ const readEvidenceFileContents = async (
       if (signal?.aborted) return err(cancelledBy(operation, signal));
       step = steps.next();
     }
-    if (signal !== undefined) await dispatchQueuedInterrupts();
     if (signal?.aborted) return err(cancelledBy(operation, signal));
     const parsed = step.value;
     if (!parsed.ok)
