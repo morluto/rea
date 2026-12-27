@@ -333,7 +333,7 @@ it.each([
     name: "too short for its range",
     duplicate: { commandSize: 8 },
     issues: { mis_sized_commands: 1 },
-    texts: [],
+    texts: [TEXT.misSizedStarts],
   },
   {
     name: "outside __LINKEDIT",
