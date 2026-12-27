@@ -24,11 +24,16 @@ relative to the current directory; MCP paths must be absolute.
 - Addresses are RVAs (`address_space: "rva"`). Add `image_base` to compare them
   with provider virtual addresses.
 - `coverage` counts every entry whatever page you select: `primary_entries`,
-  `chained_entries`, `unknown_entries`, `entries_with_issues`, and the
-  directory's `trailing_bytes` after its last whole entry (12 bytes on x64, 8 on ARM64). When
-  `unknown_entries` or `trailing_bytes` is nonzero, `coverage.status` is
-  `partial`, and nonzero trailing bytes add a limitation noting that the
-  trailing tail was not decoded.
+  `chained_entries`, `unknown_entries`, `entries_with_issues`,
+  `undefined_flag_entries`, and the directory's `trailing_bytes` after its last
+  whole entry (12 bytes on x64, 8 on ARM64). `undefined_flag_entries` counts x64
+  `UNWIND_INFO` headers whose flags set bits outside `ehandler`, `uhandler` and
+  `chaininfo`; those entries remain classified and keep their known flag names.
+  When `unknown_entries`, `trailing_bytes`, or `undefined_flag_entries` is
+  nonzero, `coverage.status` is `partial`. Nonzero trailing bytes add a
+  limitation noting that the trailing tail was not decoded; a nonzero
+  `undefined_flag_entries` count adds a limitation naming the first affected
+  entry and the uninterpreted flag bits.
 - Each entry has its begin, end and unwind RVAs, the `UNWIND_INFO` version,
   flags (`ehandler`, `uhandler`, `chaininfo`) and code count, and its `kind`:
   - `primary` starts a function.
