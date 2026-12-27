@@ -1297,6 +1297,27 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     expect(vtCandidate?.omitted_locations).toBe(2);
   });
 
+  it("counts a Cortex-M vector table it reads but cannot place at a load base", async () => {
+    const image = Buffer.alloc(2048, 0);
+    buildCortexMImage().copy(image, 0);
+    const orphan = 1024;
+    image.writeUInt32LE(0x20020000, orphan + 0);
+    image.writeUInt32LE(0x08000401, orphan + 4);
+    image.writeUInt32LE(0x08000405, orphan + 8);
+    image.writeUInt32LE(0x08000409, orphan + 12);
+    const report = await scanFixture("/tmp/unplaced-table.bin", "c", image);
+
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining(
+        "ARM M-profile vector table(s) were read but could not be placed at a load base",
+      ),
+    );
+    const detector = report.detectors.find(
+      (entry) => entry.detector === "cortex-m-vector-table",
+    );
+    expect(detector?.detail).toContain("could not be placed at a load base");
+  });
+
   it("recognizes x86_64 leave;ret functions, keeps uImage ppc width unknown, and preserves MIPS n32 ELF declarations", async () => {
     const x64LeaveBlob = Buffer.alloc(128, 0x90);
     for (let i = 0; i < 5; i += 1) {

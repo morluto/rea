@@ -646,6 +646,7 @@ export interface CortexMVectorScanResult {
   readonly examined_bytes: number;
   readonly total: number;
   readonly omitted: number;
+  readonly unplaced: number;
   readonly items: readonly CortexMLoadBaseCandidate[];
   readonly pointer_comparisons: {
     readonly needed: number;
@@ -673,6 +674,8 @@ export const scanCortexMVectorTableCandidates = async (
   const guessed = new BoundedListCollector<CortexMLoadBaseCandidate>(
     MAX_RETAINED_VECTOR_TABLES,
   );
+  // not-an-allowance: Cortex-M vector tables read but neither placed nor guessed
+  let unplaced = 0;
   for (const [index, table] of tables.entries()) {
     if (index % TABLES_PER_YIELD === 0) await breathe(checkActive);
     const evidence = placed.get(table.tableOffset);
@@ -682,6 +685,7 @@ export const scanCortexMVectorTableCandidates = async (
     }
     const guess = guessForTable(bytes, table, totalBytes);
     if (guess !== null) guessed.push(guess);
+    else unplaced += 1;
   }
   const first = confirmed.toList();
   const rest = guessed.toList();
@@ -694,6 +698,7 @@ export const scanCortexMVectorTableCandidates = async (
     examined_bytes: bytes.length,
     total: retained.items.length + retained.omitted,
     omitted: retained.omitted,
+    unplaced,
     items: retained.items,
     pointer_comparisons: {
       needed: pointers.comparisonsNeeded,
