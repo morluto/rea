@@ -1238,6 +1238,10 @@ it.for([
     "src/native/debugMap/DelphiMapParser.ts",
     ["tests/acceptance/delphiMapCliMcp.test.ts"],
   ],
+  [
+    "src/application/wasm/WasmInterfaceComparisonService.ts",
+    ["tests/acceptance/wasmInterfaceComparison.test.ts"],
+  ],
 ] as const)(
   "keeps explicit runtime consumers selected when %s changes",
   async ([input, consumers]) => {
