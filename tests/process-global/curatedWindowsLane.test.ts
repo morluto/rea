@@ -59,7 +59,9 @@ const explicitPaths = async (
           .flatMap((job) => job.steps ?? [])
           .map((step) => step.run)
           .filter((value) =>
-            value?.trim().startsWith("npm run test:focused -- "),
+            /^(?:npm run|node --run) test:focused -- /u.test(
+              value?.trim() ?? "",
+            ),
           );
   expect(
     runs.length,
