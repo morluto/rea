@@ -367,9 +367,9 @@ it("enforces include_index_terms presence on returned schema indexes", async () 
         }),
       ),
   });
-  expect(
-    await unexpectedTerms.inspect({ path: "/selected.db" }),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+  expect(await unexpectedTerms.inspect({ path: "/selected.db" })).toMatchObject(
+    { ok: false, error: { _tag: "AnalysisOutputError" } },
+  );
 
   const matched = new SqliteDatabaseService({
     inspect: async () =>

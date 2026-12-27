@@ -1495,9 +1495,9 @@ it("omits index terms by default and returns ordered pragma_index_xinfo terms wh
     schema_scope: "selected_table",
     include_index_terms: true,
   });
-  expect(selected.schema.indexes.every((index) => index.table === "items")).toBe(
-    true,
-  );
+  expect(
+    selected.schema.indexes.every((index) => index.table === "items"),
+  ).toBe(true);
   expect(
     selected.schema.indexes.every((index) => Array.isArray(index.terms)),
   ).toBe(true);
