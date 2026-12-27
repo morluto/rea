@@ -4,7 +4,10 @@ import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { parseJsonStringLiteral } from "../domain/jsonDuplicateMember.js";
 import { escapeJsonPointerToken } from "../domain/jsonPointer.js";
 import { setImmediate } from "node:timers/promises";
-import { assertArtifactReadActive } from "../resources/index.js";
+import {
+  assertArtifactReadActive,
+  yieldArtifactRead,
+} from "../resources/index.js";
 import type {
   ModelMetadata,
   LocatedModelTensor,
@@ -240,6 +243,7 @@ const integersOf = (value: HeaderValue | undefined): bigint[] => {
   return value;
 };
 const SAFETENSORS_LENGTH_PREFIX_BYTES = 8;
+const SAFETENSORS_INDEX_ROWS_PER_YIELD = 128;
 
 const notModelHeader = () =>
   unrecognizedInput(
@@ -313,6 +317,10 @@ export const readSafetensorsIndex = async (
   ];
   progress.onMappingsStart(limitations);
   const { metadata } = progress;
+  const { signal } = reader;
+  let examined = 0;
+  const batchDue = () =>
+    signal !== undefined && ++examined % SAFETENSORS_INDEX_ROWS_PER_YIELD === 0;
   const counts = new Map<string, number>();
   const add = (key: string, value: string | number, pointer: string | null) => {
     budget.charge(256 + 2 * key.length + 2 * (pointer?.length ?? 0));
@@ -330,6 +338,7 @@ export const readSafetensorsIndex = async (
     });
   };
   for (const name of Object.keys(weights)) {
+    if (batchDue()) await yieldArtifactRead(signal);
     const shard = weights[name];
     if (!name.trim() || typeof shard !== "string" || !shard.trim())
       return rejectModel(
@@ -350,8 +359,10 @@ export const readSafetensorsIndex = async (
   const tensor_count = metadata.length;
   if (tensor_count === 0)
     rejectModel("weight_map must contain a tensor mapping");
-  for (const [shard, count] of counts)
+  for (const [shard, count] of counts) {
+    if (batchDue()) await yieldArtifactRead(signal);
     add(`shard_counts.${shard}`, count, null);
+  }
   return {
     version: null,
     byte_order: null,

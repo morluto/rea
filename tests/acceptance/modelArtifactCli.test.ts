@@ -3,15 +3,19 @@ import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import { createHash } from "node:crypto";
 import { readFile, writeFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, vi } from "vitest";
 import { INSPECT_MODEL_ARTIFACT_CONTRACT } from "../../src/contracts/model/modelToolContracts.js";
 import {
+  modelArtifactPartialSchema,
   modelArtifactSchema,
   type ModelArtifact,
 } from "../../src/domain/model/modelArtifact.js";
+import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
+import * as jsonPointer from "../../src/domain/jsonPointer.js";
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
 import { modelArtifactSummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/modelArtifactSummarySchemas.js";
 import { createEvidence, parseEvidence } from "../../src/domain/evidence.js";
+import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
 import { evidenceResult } from "../support/mcp/toolResult.js";
 import { readEvidenceBundle } from "../../src/application/EvidenceBundleFiles.js";
 import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
@@ -24,6 +28,9 @@ import {
   storedZip,
 } from "../fixtures/model/pytorch.js";
 import { cliTest, createSharedMcpSession } from "../support/cli/cliFixture.js";
+import { settledCause } from "../support/lifecycleHarness.js";
+import { fileInspectionTest } from "../support/mcp/fileInspection.js";
+import { observeToolCall } from "../support/mcpToolCallObserver.js";
 
 const MALFORMED_MODEL = {
   code: "unsupported_target",
@@ -125,6 +132,87 @@ cliTest(
     expect(page.items).toMatchObject([
       { key: "weight_map.a.bias", value: "one.safetensors" },
     ]);
+  },
+);
+
+fileInspectionTest(
+  "stops reading safetensors index mappings when the MCP request is cancelled",
+  async ({ client }) => {
+    const path = join(
+      await createTestTempDirectory("rea-index-cancellation-"),
+      "model.safetensors.index.json",
+    );
+    const prefix = "fixture_tensor_";
+    const names = Array.from(
+      { length: 768 },
+      (_, index) => `${prefix}${index}`,
+    );
+    const weightMap = Object.fromEntries(
+      names.map((name, index) => [name, `shard-${index % 3}.safetensors`]),
+    );
+    await writeFile(path, JSON.stringify({ weight_map: weightMap }));
+    const request = {
+      name: "inspect_model_artifact",
+      arguments: { path, detail: "complete" },
+    };
+    const controller = new AbortController();
+    const reason = new Error("stop while projecting shard mappings");
+    const serverSide = new Promise<never>(() => undefined);
+    const { escapeJsonPointerToken } = jsonPointer;
+    let visited = 0;
+    const projectPointer = vi
+      .spyOn(jsonPointer, "escapeJsonPointerToken")
+      .mockImplementation((token) => {
+        if (token.startsWith(prefix) && ++visited === 1)
+          queueMicrotask(() => controller.abort(reason));
+        return escapeJsonPointerToken(token);
+      });
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
+    const observed = observeToolCall(request.name, { kind: "none" });
+    try {
+      const cancelled = settledCause(
+        client.callTool(request, { signal: controller.signal }),
+      );
+      await observed.cancelled(serverSide, request.name);
+      expect(await cancelled).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      await observed.settled(serverSide, request.name);
+      expect(observed.replies).toEqual([]);
+      expect(visited).toBeGreaterThan(0);
+      expect(visited).toBeLessThan(names.length);
+      const failure = delivery.mock.calls[0]?.[0];
+      expect(failure).toBeInstanceOf(AnalysisCancelledError);
+      const partial = modelArtifactPartialSchema.parse(
+        parseEvidence(failure?.partialObservation).normalized_result,
+      );
+      expect(partial).toMatchObject({
+        format: "safetensors-index",
+        artifact: { path, file_identity: "unverified" },
+        coverage: { metadata: "partial" },
+      });
+      expect(partial.metadata.map(({ key, value }) => [key, value])).toEqual(
+        names
+          .slice(0, visited)
+          .map((name) => [`weight_map.${name}`, weightMap[name]]),
+      );
+
+      const retried = await client.callTool(request);
+      const report = evidenceResult(retried, modelArtifactSchema);
+      expect(report.shard_index).toMatchObject({
+        tensor_count: names.length,
+        shard_count: 3,
+      });
+    } finally {
+      controller.abort();
+      observed.restore();
+      delivery.mockRestore();
+      projectPointer.mockRestore();
+    }
   },
 );
 
