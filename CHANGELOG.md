@@ -100,6 +100,8 @@
 
 - Shorten the shared MCP `detail` guidance and keep the paging instructions for retained Evidence. [#13302](https://github.com/morluto/rea/issues/13302).
 
+- Flag conflicting KTX and KTX2 face declarations while keeping readable mip levels, including the single stored level of a paletted KTX texture. [#25567](https://github.com/morluto/rea/pull/25567). Thanks @2SinceJuly.
+
 - Read a HAR file that Chrome or Edge DevTools saved before a page finished loading. REA refused the whole file because its page load time was `null`. [#25306](https://github.com/morluto/rea/pull/25306). Thanks @Plastic-time.
 - Report the available and declared file bytes for truncated ELF export tables when the size can be represented exactly.
 

@@ -831,16 +831,19 @@ describe("KTX headers", () => {
     ).toBe(true);
   });
 
-  it("reports a paletted KTX declaring six faces even when its array bytes fit", async () => {
+  it("keeps the readable level of a paletted KTX declaring six faces", async () => {
     const bytes = ktxPalettedFixture(0x8b91, false);
-    bytes.writeUInt32BE(1, 48);
     bytes.writeUInt32BE(6, 52);
     const result = await read("ktx", bytes);
+    expect(result.contents.get("levels/0.bin")).toEqual(
+      bytes.subarray(68, 68 + bytes.readUInt32BE(64)),
+    );
     expect(result.coverage[0]).toMatchObject({
       status: "unknown",
       limitations: [expect.stringContaining("paletted")],
     });
     expect(result.metadata).toMatchObject({
+      array_elements: 0,
       faces: 6,
       levels_read: 1,
       extent_check: "consistent",

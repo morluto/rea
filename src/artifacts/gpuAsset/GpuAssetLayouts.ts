@@ -616,7 +616,7 @@ export const ktxLayout = async (
   let at = 64 + keyValueBytes;
   let levelsRead = 0;
   const paddingCounts = new NonzeroByteCounts();
-  const cube = faces === 6 && arrayElements === 0;
+  const cube = !paletted && faces === 6 && arrayElements === 0;
   for (; levelsRead < storedLevels; levelsRead++) {
     const sizeBytes = await read(at, 4);
     if (sizeBytes.length < 4) break;
