@@ -8,12 +8,13 @@ import { assertArtifactReadActive } from "../resources/index.js";
 import type {
   ModelMetadata,
   LocatedModelTensor,
+  ModelArtifactPartial,
+  ModelArtifactPartialTensor,
 } from "../domain/model/modelArtifact.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
 import { unrecognizedInput, unsupportedInput } from "../domain/parseFailure.js";
 import {
   MODEL_FORMAT,
-  MODEL_HEADER_BYTES,
   MODEL_JSON_NESTING,
   modelCapacityFailure,
   ModelReportBudget,
@@ -238,15 +239,6 @@ const integersOf = (value: HeaderValue | undefined): bigint[] => {
     return rejectModel("Expected safetensors integer array");
   return value;
 };
-const exactOffset = (value: bigint): number => {
-  if (value > BigInt(Number.MAX_SAFE_INTEGER))
-    throw modelCapacityFailure(
-      "exact-offset",
-      "Safetensors data offset exceeds exact host offset precision",
-    );
-  return Number(value);
-};
-
 const SAFETENSORS_LENGTH_PREFIX_BYTES = 8;
 
 const notModelHeader = () =>
@@ -377,8 +369,60 @@ export const readSafetensorsIndex = async (
   };
 };
 
+type SafetensorsDeclaration = ModelArtifactPartialTensor & {
+  byte_length: number;
+};
+
+const safetensorsParameters = (
+  shape: readonly bigint[],
+  bits: number | undefined,
+  bytes: bigint,
+): bigint | string => {
+  let parameters = 1n;
+  for (const dimension of shape) {
+    parameters *= dimension;
+    if (parameters > 0xffffffffffffffffn)
+      return "parameter count overflows uint64";
+  }
+  if (bits !== undefined && parameters * BigInt(bits) !== bytes * 8n)
+    return "byte length does not match dtype and shape";
+  return parameters;
+};
+
+const checkSafetensorsRanges = (
+  tensors: readonly SafetensorsDeclaration[],
+  dataBytes: number,
+) => {
+  const ordered = [...tensors].sort(
+    (a, b) => a.data_offset - b.data_offset || a.byte_length - b.byte_length,
+  );
+  let end = 0;
+  for (const tensor of ordered) {
+    if (tensor.data_offset !== end)
+      rejectModel(
+        `Safetensors data ${tensor.data_offset < end ? "overlap" : "gap"} before ${tensor.name}: expected ${String(end)}, observed ${String(tensor.data_offset)}`,
+      );
+    end = tensor.data_offset + tensor.byte_length;
+  }
+  if (end !== dataBytes)
+    rejectModel(
+      `Safetensors unindexed trailing data: ${String(dataBytes - end)} bytes`,
+    );
+};
+
+type SafetensorsProgress = Pick<
+  ModelArtifactPartial,
+  | "metadata"
+  | "tensor_declarations"
+  | "coverage"
+  | "byte_order"
+  | "declared_tensor_count"
+  | "declared_metadata_count"
+>;
+
 export const readSafetensorsHeader = async (
   reader: ModelHeaderReader,
+  progress?: SafetensorsProgress,
 ): Promise<{
   version: null;
   byte_order: "little";
@@ -409,7 +453,11 @@ export const readSafetensorsHeader = async (
   }
   const root = await readHeaderObject(text, budget, reader);
   const source = { source_offset: 8, source_length: size };
-  const metadata: ModelMetadata[] = [];
+  const metadata = progress?.metadata ?? [];
+  if (progress) {
+    progress.byte_order = "little";
+    progress.coverage.metadata = "partial";
+  }
   if (Object.hasOwn(root, "__metadata__") && root.__metadata__ !== null) {
     for (const [key, value] of Object.entries(objectOf(root.__metadata__))) {
       if (typeof value !== "string")
@@ -427,12 +475,19 @@ export const readSafetensorsHeader = async (
       });
     }
   }
-  const tensors: LocatedModelTensor[] = [];
+  const declarations: SafetensorsDeclaration[] = [];
   const unknownTypes = new Set<string>();
   const tensor_data_offset = 8 + size;
   const names = Object.keys(root)
     .filter((name) => name !== "__metadata__")
     .sort();
+  if (progress) {
+    progress.tensor_declarations = declarations;
+    progress.declared_metadata_count = metadata.length;
+    progress.declared_tensor_count = names.length;
+    progress.coverage.metadata = "complete";
+    progress.coverage.tensors = "partial";
+  }
   budget.charge(names.length * 512);
   for (const name of names) {
     const entry = objectOf(root[name]);
@@ -455,62 +510,43 @@ export const readSafetensorsHeader = async (
     const rawEnd = offsets[1] ?? 0n;
     if (rawStart < 0n || rawEnd < rawStart)
       rejectModel(`Safetensors tensor ${name} has an invalid data range`);
+    const bits = safetensorsBits(type);
+    const length = rawEnd - rawStart;
+    const parameters = safetensorsParameters(shape, bits, length);
+    if (
+      typeof parameters === "bigint" &&
+      rawEnd <= BigInt(Number.MAX_SAFE_INTEGER - tensor_data_offset)
+    )
+      declarations.push({
+        index: declarations.length,
+        name,
+        type,
+        type_id: null,
+        shape: shape.map(String),
+        data_offset: Number(rawStart),
+        file_offset: null,
+        byte_length: Number(length),
+        parameter_count: parameters.toString(),
+        byte_length_state: "declared",
+        storage_validation: "not-established",
+        ...source,
+        json_pointer: `/${escapeJsonPointerToken(name)}`,
+      });
     reader.requireFileExtent(tensor_data_offset, rawEnd, {
       offset: tensor_data_offset,
       field: `tensors.${name}.data_offsets`,
     });
-    const start = exactOffset(rawStart);
-    const end = exactOffset(rawEnd);
-    let parameters = 1n;
-    for (const dimension of shape) {
-      parameters *= dimension;
-      if (parameters > 0xffffffffffffffffn)
-        rejectModel(
-          `Safetensors tensor ${name} parameter count overflows uint64`,
-        );
-    }
-    const bits = safetensorsBits(type);
+    if (typeof parameters === "string")
+      rejectModel(`Safetensors tensor ${name} ${parameters}`);
     if (bits === undefined) unknownTypes.add(type);
-    if (bits !== undefined) {
-      const expected = parameters * BigInt(bits);
-      if (expected % 8n !== 0n || expected / 8n !== BigInt(end - start))
-        rejectModel(
-          `Safetensors tensor ${name} byte length does not match dtype and shape`,
-        );
-    }
-    tensors.push({
-      index: tensors.length,
-      name,
-      type,
-      type_id: null,
-      shape: shape.map(String),
-      data_offset: start,
-      file_offset: tensor_data_offset + start,
-      byte_length: end - start,
-      parameter_count: parameters.toString(),
-      byte_length_state: "declared",
-      storage_validation: bits === undefined ? "unknown" : "consistent",
-      ...source,
-      json_pointer: `/${escapeJsonPointerToken(name)}`,
-    });
+    declarations.at(-1)!.file_offset = tensor_data_offset + Number(rawStart);
   }
-  const ordered = [...tensors].sort(
-    (a, b) =>
-      a.data_offset - b.data_offset ||
-      (a.byte_length ?? 0) - (b.byte_length ?? 0),
-  );
-  let end = 0;
-  for (const tensor of ordered) {
-    if (tensor.data_offset !== end)
-      rejectModel(
-        `Safetensors data ${tensor.data_offset < end ? "overlap" : "gap"} before ${tensor.name}: expected ${String(end)}, observed ${String(tensor.data_offset)}`,
-      );
-    end = tensor.data_offset + (tensor.byte_length ?? 0);
-  }
-  if (end !== reader.size - tensor_data_offset)
-    rejectModel(
-      `Safetensors unindexed trailing data: ${String(reader.size - tensor_data_offset - end)} bytes`,
-    );
+  checkSafetensorsRanges(declarations, reader.size - tensor_data_offset);
+  const tensors: LocatedModelTensor[] = declarations.map((row) => ({
+    ...row,
+    file_offset: row.file_offset!,
+    storage_validation: unknownTypes.has(row.type) ? "unknown" : "consistent",
+  }));
   return {
     version: null,
     byte_order: "little",
