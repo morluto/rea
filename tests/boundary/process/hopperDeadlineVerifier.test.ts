@@ -180,7 +180,7 @@ processTest.for([
 ] as const)(
   "reports the observed deadline recovery for %s",
   async (
-    [mode, activeAnalysis, nativeWorkRetained, lateReplyRecovery],
+    [mode, activeAnalysis, timedOutRequestRetained, sameBridgeRecovery],
     { processes },
   ) => {
     const result = await runVerifier(processes, mode);
@@ -189,8 +189,10 @@ processTest.for([
       expiredNativeMutations: "not_applied",
       delayedProgress: "deadline_enforced",
       activeAnalysis,
-      nativeWorkRetained,
-      lateReplyRecovery,
+      timedOutRequestRetained,
+      sameBridgeRecovery,
+      lateReplyRecovery: "not_observed",
+      nativeInterruption: "not_observed",
       cleanShutdown: true,
     });
     expect(

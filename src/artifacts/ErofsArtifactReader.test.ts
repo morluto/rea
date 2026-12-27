@@ -77,6 +77,34 @@ it.each([
   },
 );
 
+it("reports unrecognized compression declarations alongside known algorithms", async () => {
+  const { bytes } = buildErofsImage(tree, {
+    incompatible: EROFS_FEATURE.compressionConfigs,
+    algorithms: 0x8011,
+  });
+  const image = await listing(bytes);
+  expect(image.metadata).toMatchObject({
+    compression: ["lz4", "compression-bit-4", "compression-bit-15"],
+  });
+  expect(image.coverage).toEqual({
+    status: "unknown",
+    limitations: [
+      expect.stringContaining("compression-bit-4, compression-bit-15"),
+    ],
+  });
+  expectImageContent(image.contents.get("build.prop"), text);
+});
+
+it("reports only LZ4 for a legacy maximum distance of 65535", async () => {
+  const { bytes } = buildErofsImage(tree, {
+    incompatible: 0,
+    algorithms: 0xffff,
+  });
+  const image = await listing(bytes);
+  expect(image.metadata).toMatchObject({ compression: ["lz4"] });
+  expect(image.coverage).toEqual({ status: "complete", limitations: [] });
+});
+
 it("keeps the shared xattr prefix and build time out of the reserved bytes", async () => {
   const { bytes } = buildErofsImage(tree);
   bytes.writeUInt32LE(0x20, 1024 + 8);
@@ -520,6 +548,17 @@ describe("damaged and incomplete images", () => {
       }),
       options: withAlgorithm(1),
       reason: /MicroLZMA, which this reader does not decode/u,
+      stage: "listing",
+    },
+    {
+      name: "an unrecognized algorithm that the superblock lists",
+      node: compressed([{ encoded: Buffer.alloc(40, 1), length: 9000 }]),
+      options: withAlgorithm(4),
+      damage: ({ bytes, inodeOffset }) => {
+        const header = Math.ceil((inodeOffset.get("file")! + 32) / 8) * 8;
+        bytes[header + 6] = 4;
+      },
+      reason: /algorithm 4, which this reader does not support/u,
       stage: "listing",
     },
     {
