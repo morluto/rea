@@ -1184,6 +1184,7 @@ const readPackageScripts = async () =>
 it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async () => {
   const scripts = await readPackageScripts();
   for (const command of [
+    "build:cached",
     "check:ci:deep:tasks",
     "check:ci:fast:tasks",
     "knip:production",
@@ -1192,11 +1193,13 @@ it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async 
     "test:ci:merge",
     "test:ci:shard:run",
     "test:fast",
+    "test:focused",
     "test:prepare",
     "test:python",
     "verify:mutation-targets",
     "verify:package",
     "verify:test-discovery",
+    "verify:windows-native:artifact",
   ]) {
     expect(scripts[command]).toBeTruthy();
     expect(scripts[`pre${command}`]).toBeUndefined();
@@ -2053,6 +2056,12 @@ it("packs branch hit pairs without changing mixed rows", async () => {
     4: [24, 27],
   };
   expect(totals).toEqual(Array(3).fill(expected));
+  for (const invalid of [null, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const malformed = withRows([0, 4, [2], 3, 0, [5, 6, invalid], 8, 9]);
+    await expect(
+      provider.mergeReports([single, single, malformed]),
+    ).rejects.toThrow("Invalid coverage counters");
+  }
   for (const invalid of [[1], [2, [3]], [null, 4], [5, 1.5]])
     await expect(provider.mergeReports([withRows(invalid)])).rejects.toThrow(
       "Invalid coverage counters",
@@ -2521,7 +2530,7 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
     "export const sign = x => x > 0 ? 1 : -1;",
   );
   await mkdir(join(root, "nested"));
-  const unusedName = "unused".repeat(24_000);
+  const unusedName = "unused".repeat(48_000);
   await writeFile(
     join(root, "nested/unused.js"),
     `export function ${unusedName}() { return "東京🚀"; }`,
@@ -2599,7 +2608,7 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
     );
   };
   const page = await readPage("nested/unused.js.html");
-  expect(page.length).toBeGreaterThan(64 * 1024);
+  expect(page.length).toBeGreaterThan(256 * 1024);
   expect(page).toContain("東京🚀");
   const index = await readPage("index.html");
   expect(index).toContain("logic.js");

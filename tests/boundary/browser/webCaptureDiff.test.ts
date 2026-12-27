@@ -1114,6 +1114,85 @@ const markSectionsComplete = (
     );
 };
 
+const compareDom = compareInspectionDimension("dom_structure");
+
+it("compares only commensurable DOM lengths while retaining structural changes", () => {
+  for (const [beforeUnit, afterUnit, length, variation, status] of [
+    ["utf16-code-units", "utf16-code-units", 5, "none", "unchanged"],
+    ["utf8-bytes", "utf8-bytes", 10, "none", "changed"],
+    ["utf16-code-units", "utf8-bytes", 5, "none", "unknown"],
+    ["utf16-code-units", "utf8-bytes", 10, "none", "unknown"],
+    ["utf16-code-units", "utf8-bytes", 5, "node", "changed"],
+    ["utf16-code-units", "utf8-bytes", 10, "frame", "changed"],
+    ["utf16-code-units", "utf8-bytes", 5, "empty", "unchanged"],
+  ] as const) {
+    const before = passiveNetworkCapture();
+    before.dom = {
+      total_nodes: 2,
+      node_value_length_unit: beforeUnit,
+      nodes: [
+        {
+          index: 0,
+          parent_index: -1,
+          node_type: 9,
+          node_name: "#document",
+          node_value_length: 0,
+          attribute_names: [],
+        },
+        {
+          index: 1,
+          parent_index: 0,
+          node_type: 3,
+          node_name: "#text",
+          node_value_length: 5,
+          attribute_names: [],
+        },
+      ],
+    };
+    const after = structuredClone(before);
+    after.dom.node_value_length_unit = afterUnit;
+    after.dom.nodes[1]!.node_value_length = length;
+    if (variation === "node") {
+      after.dom.nodes[1]!.node_type = 8;
+      after.dom.nodes[1]!.node_name = "#comment";
+    }
+    if (variation === "frame")
+      after.frames.push({
+        frame_id: "frame",
+        parent_frame_id: null,
+        url: "https://app.example.test/other",
+        origin: "https://app.example.test",
+      });
+    if (variation === "empty") {
+      before.dom = {
+        total_nodes: 0,
+        node_value_length_unit: beforeUnit,
+        nodes: [],
+      };
+      after.dom = {
+        total_nodes: 0,
+        node_value_length_unit: afterUnit,
+        nodes: [],
+      };
+    }
+    for (const comparison of [
+      compareDom(before, after),
+      compareDom(after, before),
+    ]) {
+      expect(
+        comparison.status,
+        JSON.stringify({ beforeUnit, afterUnit, length, variation }),
+      ).toBe(status);
+      if (status === "unknown") expect(comparison.reason).toContain("unit");
+    }
+  }
+  const { node_value_length_unit: _unit, ...dom } = passiveNetworkCapture().dom;
+  expect(
+    webPageInspectionSchema.safeParse({ ...passiveNetworkCapture(), dom }).error
+      ?.issues,
+  ).toMatchObject([{ path: ["dom", "node_value_length_unit"] }]);
+});
+
 const compareNetwork = compareInspectionDimension("network");
 
 describe("HTTP response source comparison", () => {

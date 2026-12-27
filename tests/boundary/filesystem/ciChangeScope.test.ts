@@ -33,7 +33,10 @@ import {
   workflowGit as git,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
-import { packageScriptNames } from "../../support/workflowSteps.js";
+import {
+  packageScriptNames,
+  packageVerificationCommand,
+} from "../../support/workflowSteps.js";
 
 async function commit(directory: string) {
   await git(directory, ["add", "."]);
@@ -640,6 +643,7 @@ it.each([
 const fixtureLifecycleLanes = {
   apple: true,
   binary_layout: true,
+  browser: true,
   evm: true,
   apk_signature: true,
   javascript_recovery: true,
@@ -692,14 +696,13 @@ it.each([
     "scripts/lib/verifier-cleanup.mjs",
     {
       ...fixtureLifecycleLanes,
-      browser: true,
       web_runtime: true,
       web_source_map: true,
     },
   ],
   ["scripts/lib/verifier-file-sha256.mjs", { apple: true }],
   ["scripts/lib/verifier-fixture.mjs", fixtureLifecycleLanes],
-  ["scripts/lib/fixture-download.mjs", { apple: false }],
+  ["scripts/lib/fixture-download.mjs", { apple: false, browser: false }],
   ["tests/conformance/interface-builder/Main.xib", { apple: true }],
   ["tests/conformance/interface-builder/fixture.c", { apple: true }],
   ["tests/conformance/native/Assets.xcassets/Contents.json", { apple: true }],
@@ -2027,7 +2030,7 @@ it("retains native Inspector verification on every documented package host", asy
   const inspector = "node scripts/verify/inspector/runtime-observation.mjs";
   const packageSteps = workflow.jobs["package-e2e"].steps;
   const verifyPackage = packageSteps.findIndex(
-    ({ run }) => run === "node --run verify:package",
+    ({ run }) => run === packageVerificationCommand,
   );
   expect(verifyPackage).toBeGreaterThanOrEqual(0);
   expect(packageSteps[verifyPackage]?.if).toBeUndefined();
@@ -2049,7 +2052,7 @@ it("retains native Inspector verification on every documented package host", asy
   });
   const windowsSteps = workflow.jobs["windows-curated"].steps;
   const windowsBuild = windowsSteps.findIndex(
-    (step) => step.run === "npm run build:cached",
+    (step) => step.run === "node --run build:cached",
   );
   expect(windowsBuild).toBeGreaterThanOrEqual(0);
   expect(windowsSteps[windowsBuild]?.if).toBe("matrix.suite != 'typecheck'");
@@ -2789,6 +2792,15 @@ it.each([
     "src/browser/CdpProviderOperations.ts",
     "src/domain/browserObservation.ts",
   ),
+  [
+    "src/contracts/browserToolContracts.ts",
+    {
+      browser: true,
+      web_runtime: false,
+      web_source_map: true,
+      web_network: false,
+    },
+  ],
   ...scopeCases(
     { web_source_map: true, web_runtime: false, web_network: false },
     "src/domain/decodedSourceMap.ts",
@@ -3184,8 +3196,7 @@ it.each([
     "scripts/lib/verifier-cleanup.mjs",
     { code: true, readiness: true, runtime: true, package: true },
   ],
-  [
-    "scripts/lib/owned-mcp-stdio.mjs",
+  ...scopeCases(
     {
       code: true,
       runtime: true,
@@ -3202,12 +3213,15 @@ it.each([
       web_network: true,
       ghidra_bridge: true,
       go_binary: true,
+      android_cli_mcp: true,
       android_metadata: false,
       agentenv: false,
       web_runtime: true,
       web_source_map: false,
     },
-  ],
+    "scripts/lib/owned-mcp-stdio.mjs",
+    "src/process/OwnedMcpStdioTransport.ts",
+  ),
   [
     "tests/conformance/readiness/report/reconstructionReadiness.test.ts",
     { code: true, readiness: false, runtime: false, package: false },
@@ -3333,6 +3347,7 @@ it("selects the JVM source workflow when its shared verification inputs change",
       ".github/actions/windows-cross-compiler/action.yml",
       "scripts/rea.mjs",
       "scripts/lib/owned-mcp-stdio.mjs",
+      "src/process/OwnedMcpStdioTransport.ts",
       "scripts/lib/mcp-verifier-results.mjs",
       "scripts/lib/complete-evidence.mjs",
       "scripts/lib/verifier-cleanup.mjs",

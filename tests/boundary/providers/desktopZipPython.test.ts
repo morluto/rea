@@ -783,7 +783,7 @@ describe("zip entries the exported module cannot fully read", () => {
   });
 
   it("refuses JSON and key file entries over 4 MiB before building their values, as REA does", async () => {
-    const objects = `[{}${",{}".repeat(1_400_000)}]`;
+    const objects = `[{}${`,${" ".repeat(9)}{}`.repeat(355_000)}]`;
     const archive = zipArchive([
       { name: "objects.json", data: objects, method: 0 },
       { name: "objects.txt", data: `${objects.slice(0, -1)}}`, method: 0 },

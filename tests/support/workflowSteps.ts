@@ -16,6 +16,9 @@ export async function readWorkflow(filename = "ci.yml"): Promise<unknown> {
   return structuredClone(ciWorkflow.value);
 }
 
+export const packageVerificationCommand =
+  "node --run build:cached && node scripts/verify-package.mjs";
+
 export const stepsSchema = z.array(
   z.object({
     name: z.string().optional(),

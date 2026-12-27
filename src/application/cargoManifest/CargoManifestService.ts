@@ -13,6 +13,7 @@ import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
+  cancelledBy,
   parameterFileSizeConstraint,
   AnalysisTargetFailureError,
 } from "../../domain/analysisErrorCore.js";
@@ -31,9 +32,10 @@ import {
   inspectCargoManifestInputSchema,
   type InspectCargoManifestInput,
 } from "../../domain/cargoManifest/cargoManifestQuery.js";
-import { parseCargoManifest } from "../../domain/cargoManifest/parseCargoManifest.js";
+import { parseCargoManifestSteps } from "../../domain/cargoManifest/parseCargoManifest.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import {
   callerAnalysisParameters,
   parseAnalysisInput,
@@ -53,6 +55,7 @@ const manifestTargetFailure = (path: string, detail: string) =>
   });
 
 const UTF8 = strictUtf8Decoder("preserve");
+const CARGO_INVENTORY_YIELD_INTERVAL = 128;
 
 const decodeManifest = (
   bytes: Buffer,
@@ -162,6 +165,27 @@ export interface CargoManifestInspection {
   readonly observation: CargoManifest["artifact"];
 }
 
+const completeCargoInventory = async (
+  steps: ReturnType<typeof parseCargoManifestSteps>,
+  signal: AbortSignal | undefined,
+): Promise<Result<CargoManifest, AnalysisError>> => {
+  let examined = 0;
+  try {
+    for (;;) {
+      if (signal?.aborted) return err(cancelledBy(operation, signal));
+      const step = steps.next();
+      if (step.done) return step.value;
+      if (
+        signal !== undefined &&
+        ++examined % CARGO_INVENTORY_YIELD_INTERVAL === 0
+      )
+        await dispatchQueuedInterrupts();
+    }
+  } finally {
+    steps.return(undefined as never);
+  }
+};
+
 export const inspectCargoManifestEvidence = async (
   rawInput: unknown,
   resources: ArtifactResourceScope,
@@ -193,6 +217,8 @@ export const inspectCargoManifestEvidence = async (
       });
     return result;
   };
+  const signal = options.signal;
+  if (signal?.aborted) return retain(err(cancelledBy(operation, signal)));
   const document = retain(decodeManifest(bytes, input.path));
   if (!document.ok) return document;
   const artifact: CargoManifestArtifact = {
@@ -201,7 +227,10 @@ export const inspectCargoManifestEvidence = async (
     bytes: bytes.length,
   };
   const parsed = retain(
-    parseCargoManifest(document.value, artifact, input.max_fact_bytes),
+    await completeCargoInventory(
+      parseCargoManifestSteps(document.value, artifact, input.max_fact_bytes),
+      signal,
+    ),
   );
   if (!parsed.ok) return parsed;
   const result = parsed.value;
@@ -224,7 +253,7 @@ export const inspectCargoManifestEvidence = async (
         locations: [{ kind: "artifact-path", path: input.path }],
       },
     ),
-    options.signal,
+    signal,
   );
   return evidence.ok
     ? ok({ evidence: evidence.value, observation: artifact })
