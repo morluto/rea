@@ -257,6 +257,10 @@ export function* prepareReportArrayProjector(
     const result = yield* projectBundleComparisonViewSteps(parent, view);
     return () => result;
   }
+  if (view.kind === "summary" && parent.operation === "inspect_nuget_nupkg") {
+    const result = yield* projectNugetNupkgView.steps(parent, view);
+    return () => result;
+  }
   if (
     view.kind === "il2cpp-metadata" ||
     (view.kind === "summary" && parent.operation === "inspect_il2cpp_metadata")
