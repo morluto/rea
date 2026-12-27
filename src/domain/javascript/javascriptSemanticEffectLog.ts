@@ -38,6 +38,7 @@ import {
   semanticBindingLookupAt,
   type JavaScriptSemanticAnalysisState,
   type JavaScriptSemanticBindingState,
+  type JavaScriptSemanticEffectTiming,
   type JavaScriptSemanticMemberEffect,
   type JavaScriptSemanticReferenceEffectsAtSite,
 } from "./javascriptSemanticState.js";
@@ -746,6 +747,30 @@ export const bindingHasEscapesOutside = (
   binding: JavaScriptSemanticBindingState,
   except: t.Node | undefined,
 ): boolean => binding.escapedPaths.some((effect) => effect.node !== except);
+
+export function* semanticBindingMemberWritesMayPrecede(
+  state: JavaScriptSemanticAnalysisState,
+  binding: JavaScriptSemanticBindingState,
+  site: t.Node,
+): Generator<JavaScriptSemanticMemberEffect> {
+  for (const effect of binding.memberWrites)
+    if (semanticEffectMayPrecede(state, site, effect.node)) yield effect;
+}
+
+export function* semanticBindingEscapesMayPrecede(
+  state: JavaScriptSemanticAnalysisState,
+  binding: JavaScriptSemanticBindingState,
+  site: t.Node,
+): Generator<
+  JavaScriptSemanticMemberEffect & {
+    readonly timing: JavaScriptSemanticEffectTiming;
+  }
+> {
+  for (const effect of binding.escapedPaths) {
+    const timing = semanticEffectTiming(site, effect.node, state);
+    if (timing !== "after") yield { ...effect, timing };
+  }
+}
 
 export function* semanticMemberWriteNodes(
   binding: JavaScriptSemanticBindingState,

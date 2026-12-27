@@ -34,12 +34,12 @@ import {
   type SemanticAliasSelectionPath,
 } from "./javascriptSemanticAliasSelections.js";
 import { semanticProjectedSourcesAtRead } from "./javascriptSemanticProjectedSources.js";
-import {
-  semanticBindingAtRead,
-  semanticEffectTiming,
-} from "./javascriptSemanticMutationInitializers.js";
+import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 import {
   opaqueCodeMayRebindBinding,
+  semanticBindingEscapesMayPrecede,
+  semanticBindingMemberWritesMayPrecede,
+  semanticEffectMayPrecede,
   semanticMemberWriteNodes,
 } from "./javascriptSemanticEffectLog.js";
 import {
@@ -306,10 +306,8 @@ const bindingEffectsUnmodifiedAt = (
   const state = index.bindings;
   if (!state.memberMutationFactsComplete) return false;
   const allowedEscapes = new Map<string, number>();
-  for (const entry of binding.escapedPaths) {
-    const timing = semanticEffectTiming(site, entry.node, state);
+  for (const entry of semanticBindingEscapesMayPrecede(state, binding, site)) {
     if (
-      timing === "after" ||
       entry.receiverEscape !== true ||
       !isPropertyPathPrefix(entry.path, propertyPath) ||
       entry.node === undefined ||
@@ -324,7 +322,7 @@ const bindingEffectsUnmodifiedAt = (
       (propertyPath.length > 0 && calleeKind !== factoryKind)
     )
       continue;
-    const key = escapeEffectKey(timing, entry.path);
+    const key = escapeEffectKey(entry.timing, entry.path);
     allowedEscapes.set(key, (allowedEscapes.get(key) ?? 0) + 1);
   }
   for (const effect of index.effectsForReferenceAt(site, id).effects) {
@@ -357,8 +355,7 @@ const modulePathsUnmodified = (
         isPropertyPathPrefix(effect.path, targetPath),
       ) &&
       !(effect.kind === "escape" && effect.receiverEscape === true) &&
-      (effect.node === undefined ||
-        semanticEffectTiming(site, effect.node, state) !== "after"),
+      semanticEffectMayPrecede(state, site, effect.node),
   );
 };
 const moduleSlotReferenceUnmodified = (
@@ -371,15 +368,17 @@ const moduleSlotReferenceUnmodified = (
   const state = index.bindings;
   if (!state.memberMutationFactsComplete) return false;
   const targetPath = expressFactoryImportedPath(origin);
-  if (!modulePathsUnmodified(origin.specifier, [targetPath], site, index))
-    return false;
   let rootNode: t.Node = current;
   while (
     t.isMemberExpression(rootNode) ||
     t.isOptionalMemberExpression(rootNode)
   )
     rootNode = unwrapJavaScriptExpression(rootNode.object).node;
-  if (!t.isIdentifier(rootNode)) return true;
+  if (!t.isIdentifier(rootNode)) {
+    if (!modulePathsUnmodified(origin.specifier, [targetPath], site, index))
+      return false;
+    return true;
+  }
   const binding = index.bindingForReferenceAt(rootNode);
   if (binding === undefined) return false;
   const rootOrigin = expressFactoryOrigin(rootNode, index);
@@ -388,6 +387,12 @@ const moduleSlotReferenceUnmodified = (
   if (
     rootPath.length > targetPath.length ||
     !rootPath.every((key, i) => targetPath[i] === key)
+  )
+    return false;
+  if (
+    (rootOrigin === undefined ||
+      expressModuleObjectKind(rootOrigin, index) !== "namespace") &&
+    !modulePathsUnmodified(origin.specifier, [targetPath], site, index)
   )
     return false;
   const relativePath = targetPath.slice(rootPath.length);
@@ -543,10 +548,7 @@ const prototypeSlotEffectAffects = (
     if (effectPath.length === slotPath.length || effectKind === "escape")
       return true;
     if (effectPath.length === 1 && effectPath[0] === "Router") continue;
-    if (
-      effectNode === undefined ||
-      semanticEffectTiming(creationNode, effectNode, index.bindings) !== "after"
-    )
+    if (semanticEffectMayPrecede(index.bindings, creationNode, effectNode))
       return true;
   }
   return false;
@@ -649,31 +651,25 @@ const computeUnmodifiedExpressHelperCall = (
       ...(helpers.effectBuckets.get(method) ?? []),
     ]) {
       if (effect.kind === "escape" && effect.receiverEscape === true) continue;
-      if (
-        effect.node !== undefined &&
-        semanticEffectTiming(entryNode, effect.node, state) === "after"
-      )
-        continue;
+      if (!semanticEffectMayPrecede(state, entryNode, effect.node)) continue;
       if (isPropertyPathPrefix(effect.path, [method])) return false;
     }
   for (const { binding, objectKind: bindingKind } of helpers.moduleBindings) {
     if (bindingKind !== objectKind) continue;
-    for (const write of binding.memberWrites) {
-      if (
-        write.node !== undefined &&
-        semanticEffectTiming(entryNode, write.node, state) === "after"
-      )
-        continue;
+    for (const write of semanticBindingMemberWritesMayPrecede(
+      state,
+      binding,
+      entryNode,
+    )) {
       if (isPropertyPathPrefix(write.path, [method])) return false;
     }
     if (objectKind !== "exports") continue;
-    for (const entry of binding.escapedPaths) {
+    for (const entry of semanticBindingEscapesMayPrecede(
+      state,
+      binding,
+      entryNode,
+    )) {
       if (entry.receiverEscape === true) continue;
-      if (
-        entry.node !== undefined &&
-        semanticEffectTiming(entryNode, entry.node, state) === "after"
-      )
-        continue;
       if (isPropertyPathPrefix(entry.path, [method])) return false;
     }
   }
@@ -698,12 +694,11 @@ const bindingPrototypeSlotsUnmodified = (
 ): boolean => {
   const state = index.bindings;
   if (!state.memberMutationFactsComplete) return false;
-  for (const write of binding.memberWrites) {
-    if (
-      write.node !== undefined &&
-      semanticEffectTiming(site, write.node, state) === "after"
-    )
-      continue;
+  for (const write of semanticBindingMemberWritesMayPrecede(
+    state,
+    binding,
+    site,
+  )) {
     if (
       prototypeSlotEffectAffects(
         "member-write",
@@ -717,10 +712,8 @@ const bindingPrototypeSlotsUnmodified = (
       return false;
   }
   const allowedEscapes = new Map<string, number>();
-  for (const entry of binding.escapedPaths) {
-    const timing = semanticEffectTiming(site, entry.node, state);
+  for (const entry of semanticBindingEscapesMayPrecede(state, binding, site)) {
     if (
-      timing === "after" ||
       entry.receiverEscape !== true ||
       entry.node === undefined ||
       (!t.isCallExpression(entry.node) &&
@@ -736,7 +729,7 @@ const bindingPrototypeSlotsUnmodified = (
       !isUnmodifiedExpressHelperCall(entry.node, index, helpers)
     )
       continue;
-    const key = escapeEffectKey(timing, entry.path);
+    const key = escapeEffectKey(entry.timing, entry.path);
     allowedEscapes.set(key, (allowedEscapes.get(key) ?? 0) + 1);
   }
   for (const effect of index.effectsForReferenceAt(site, id).effects) {
@@ -767,8 +760,7 @@ const expressPrototypeMethodUnmodified = (
   ).some(
     (effect) =>
       !(effect.kind === "escape" && effect.receiverEscape === true) &&
-      (effect.node === undefined ||
-        semanticEffectTiming(site, effect.node, state) !== "after") &&
+      semanticEffectMayPrecede(state, site, effect.node) &&
       prototypeSlotEffectAffects(
         effect.kind,
         effect.path,
@@ -1492,7 +1484,8 @@ export class JavaScriptRouteScan {
         const sourceNode = unwrapJavaScriptExpression(initializer.node).node;
         if (
           seenInitializers.has(sourceNode) ||
-          semanticReferenceSourcesInactive(initializer, this.index.bindings)
+          semanticReferenceSourcesInactive(initializer, this.index.bindings) ||
+          !semanticEffectMayPrecede(this.index.bindings, node, initializer.node)
         )
           continue;
         seenInitializers.add(sourceNode);

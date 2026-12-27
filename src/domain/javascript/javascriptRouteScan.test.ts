@@ -2123,6 +2123,60 @@ it("claims only the dynamic path argument sources and keeps unrelated literals u
 });
 
 it.each([
+  `import express from "express"; const app = express(); let path = readPath(); app.get(path, h); const next = "/api/next"; path = next; app.get("/api/known", h);`,
+  `import express from "express"; const app = express(); let path = "/api/ghost"; path = readPath(); app.get(path, h); path = "/api/later"; app.get("/api/known", h);`,
+])(
+  "does not claim Express path assignments that happen after the route read: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    const later = source.includes('"/api/later"') ? "/api/later" : "/api/next";
+    expect(facts.candidates.map(({ path }) => path)).toContain(later);
+    expect(facts.candidates.map(({ path }) => path)).not.toContain(
+      "/api/ghost",
+    );
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(["/api/known"]);
+  },
+);
+
+it.each([
+  `import * as ns from "express"; require("express").Router = custom; const r = ns.Router(); r.get("/x", h);`,
+  `import * as ns from "express"; import { createRequire } from "node:module"; createRequire(import.meta.url)("express").Router = custom; const r = ns.Router(); r.get("/x", h);`,
+])(
+  "keeps native ESM namespace Router factory separate from later-bound CJS require slot writes: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(["/x"]);
+  },
+);
+
+it.each([
+  [
+    `import * as ns from "express"; require("express").Router = custom; const r = ns.Router(); r.get("/fake", h);`,
+    "server.cts",
+  ],
+  [
+    `import e from "express"; require("express").Router = custom; const r = e.Router(); r.get("/fake", h);`,
+    "server.mjs",
+  ],
+])(
+  "still rejects mutable exports Router writes for CJS-context namespace and default imports: %s",
+  (source, filename) => {
+    const facts = analyze(source, undefined, filename);
+    expect(
+      facts.candidates.filter(({ mechanism }) => mechanism === "router-call"),
+    ).toEqual([]);
+  },
+);
+
+it.each([
   `import e from "express"; import other from "express"; const app = e(); other.json = custom; e.json(); app.get("/fake", h);`,
   `import * as ns from "express"; import other from "express"; const app = ns(); other.json = custom; ns.json(); app.get("/fake", h);`,
   `import e from "express"; import other from "express"; const app = e(); cb(other); e.json(); app.get("/fake", h);`,

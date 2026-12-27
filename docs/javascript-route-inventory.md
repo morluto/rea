@@ -240,7 +240,8 @@ Express verb literals remain unknown rather than gaining a leading slash);
 non-literal paths on proven Express receivers remain explicit `router-call`
 unknowns and own their nested literal fragments plus reaching literal
 initializer/reference sources of dynamic path identifiers so stale values from
-earlier assignments do not surface as generic route constants. Settings getters such as `app.get("title")`,
+earlier assignments do not surface as generic route constants; assignments that
+cannot precede the route call are not treated as reaching sources. Settings getters such as `app.get("title")`,
 single-argument calls such as `app.get("/x")`, `axios.get("/x")`, unproven
 receivers, `app.use` mount prefixes, and `__importDefault(require("express"))`
 interop wrappers do not produce these routes. `app.route('/x')` keeps its

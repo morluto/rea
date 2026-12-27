@@ -13,7 +13,11 @@ import {
   createGlobalReferenceReader,
 } from "./javascriptSemanticAmbientWrites.js";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
-import { ambientPathMayObserveAt } from "./javascriptSemanticEffectLog.js";
+import {
+  ambientPathMayObserveAt,
+  semanticBindingEscapesMayPrecede,
+  semanticBindingMemberWritesMayPrecede,
+} from "./javascriptSemanticEffectLog.js";
 
 const indexFixtureReceivers = (program: t.Program) =>
   completeSemanticSteps(indexJavaScriptBindingsWithReceiversSteps(program));
@@ -819,4 +823,58 @@ it("yields between ambient effect sites after the reference-store fixpoint", () 
     if (step.done) break;
   }
   expect(previous).toEqual([count, count]);
+});
+
+it("yields only binding member writes and escapes that may precede the queried site", () => {
+  const parsed = parseJavaScriptSource(
+    `const obj = { mode: 0 }; obj.mode = 1; consume(obj); const before = obj.mode; obj.mode = 2; consume(obj);`,
+    "app.mjs",
+  );
+  if (parsed === null) throw new Error("Expected parsed effect fixture");
+  const state = completeSemanticSteps(
+    indexJavaScriptBindingsSteps(parsed.program),
+  );
+  const beforeDecl = parsed.program.body[3]!;
+  if (!t.isVariableDeclaration(beforeDecl))
+    throw new Error("Expected before declaration");
+  const exprAt = (index: number): t.Expression => {
+    const stmt = parsed.program.body[index]!;
+    if (!t.isExpressionStatement(stmt))
+      throw new Error("Expected expression statement");
+    return stmt.expression;
+  };
+  const callAt = (index: number): t.CallExpression => {
+    const expr = exprAt(index);
+    if (!t.isCallExpression(expr)) throw new Error("Expected call expression");
+    return expr;
+  };
+  const site = beforeDecl.declarations[0]!.init!;
+  const base = [...state.bindingsById.values()].find(
+    ({ name }) => name === "obj",
+  );
+  if (base === undefined) throw new Error("Missing obj binding");
+  const writeEarly = exprAt(1);
+  const writeLate = exprAt(4);
+  const callEarly = callAt(2);
+  const callLate = callAt(5);
+  const binding: typeof base = {
+    ...base,
+    memberWrites: [
+      { path: ["mode"], node: writeEarly },
+      { path: ["mode"], node: writeLate },
+      { path: ["mode"], node: undefined },
+    ],
+    escapedPaths: [
+      { path: [], node: callEarly },
+      { path: [], node: callLate },
+      { path: [], node: undefined },
+    ],
+  };
+  const writes = [
+    ...semanticBindingMemberWritesMayPrecede(state, binding, site),
+  ];
+  expect(writes.map(({ node }) => node)).toEqual([writeEarly, undefined]);
+  const escapes = [...semanticBindingEscapesMayPrecede(state, binding, site)];
+  expect(escapes.map(({ node }) => node)).toEqual([callEarly, undefined]);
+  expect(escapes.map(({ timing }) => timing)).not.toContain("after");
 });
