@@ -806,7 +806,7 @@
 
 - Inspect [ActionScript 3 classes and methods](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) in ABC 46.16 blocks. Follow inheritance, interfaces, traits and static assignments before and after class export. Read Apache Royale ASC declarations that use scope zero and duplicate the base class. Signatures show types, defaults, nested vectors and argument arrays. When both argument flags are set, REA reports the [rest array](https://github.com/morluto/rea/pull/23828). Thanks @XiaoBinGan.
 
-- List the ActionScript 3 classes and methods of SWF files whose compiler recorded an empty `try` as a zero-length exception range. Only the method with that range stays `unsupported`. Thanks @Plastic-time.
+- List the ActionScript 3 classes and methods of SWF files whose compiler recorded an empty `try` as a zero-length exception range. The method with that range is reported as `unsupported`. Thanks @Plastic-time.
 
 - Distinguish [ActionScript 3 XML operations](docs/guides/artifacts/swf-artifacts.md#read-actionscript-3-methods) that escape element content, escape attribute values or check the input to an XML filter. [#24718](https://github.com/morluto/rea/pull/24718). Thanks @XiaoBinGan.
 

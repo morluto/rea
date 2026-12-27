@@ -55,7 +55,7 @@ it("retains a protected return and the fallback", () => {
 it.each([
   { exceptions: [1, 3, 3, 3, 0, 0] },
   { exceptions: [1, 3, 3, 3, 0, 0], signature: [0, 0, 0, 2] },
-  { exceptions: [2, 0, 3, 3, 0, 0, 3, 3, 3, 0, 0] },
+  { exceptions: [2, 0, 0, 3, 0, 0, 0, 3, 3, 0, 0] },
 ])("keeps the class listing around an empty try range %#", (options) => {
   const abc = inspectAbc(
     traceAbc(simple, {
@@ -70,6 +70,15 @@ it.each([
   expect(abc.methods.map(({ reconstruction }) => reconstruction)).toMatchObject(
     [{ status: "unsupported", offset: 0 }, { status: "inferred" }],
   );
+});
+it("does not reconstruct a catch around an empty try range", () => {
+  const start = prologue.length;
+  const target = start + 4;
+  const code = [...prologue, 0x10, handler.length, 0, 0, ...handler, 0x47];
+  expect(read(code, [start, start, target], { signature })).toMatchObject({
+    status: "unsupported",
+    offset: 0,
+  });
 });
 it("rejects an exception range that ends before it starts", () => {
   expect(read(simple, [3, 2, 3])).toMatchObject({ status: "malformed" });
