@@ -135,6 +135,8 @@
 
 - Report the available and declared file bytes for truncated ELF export tables when the size can be represented exactly.
 
+- Report the true file extent when a .NET `.resources` header field extends past the end of the file, even when a smaller header read is configured. [#12709](https://github.com/morluto/rea/issues/12709).
+
 - Open ext4 images that combine `bigalloc` with 1 KiB blocks. REA took a wrong block for the group descriptors and refused the image. [#25375](https://github.com/morluto/rea/pull/25375). Thanks @Plastic-time.
 
 - Keep MCP Evidence recovery within the connection's input allowance and offer bundle export when paging cannot fit. [#1065](https://github.com/morluto/rea/issues/1065).
