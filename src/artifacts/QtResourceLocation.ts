@@ -79,16 +79,17 @@ const readNameTable = (
   return { names, end };
 };
 
-const chargeDirectory = (directory: Budget, bytes: number): void =>
-  directory.charge(bytes, () =>
-    artifactReaderLimitFailure(
-      "artifact_limits.qt_rcc.directory_bytes",
-      directory.maximum,
-      "bytes",
-      { lowerBound: BigInt(directory.used) + BigInt(bytes) },
-      "capacity",
-    ),
+const directoryLimit = (directory: Budget, bytes: number) =>
+  artifactReaderLimitFailure(
+    "artifact_limits.qt_rcc.directory_bytes",
+    directory.maximum,
+    "bytes",
+    { lowerBound: BigInt(directory.used) + BigInt(bytes) },
+    "capacity",
   );
+
+const chargeDirectory = (directory: Budget, bytes: number): void =>
+  directory.charge(bytes, () => directoryLimit(directory, bytes));
 
 const locateNames = async (
   source: ByteSource,
@@ -292,7 +293,7 @@ const treeAt = async (
   source: ByteSource,
   offset: number,
   nodeBytes: QtResourceNodeBytes,
-  entries: Budget,
+  { directory, entries }: SearchBudgets,
 ): Promise<readonly QtResourceNode[] | undefined> => {
   let window = TREE_WINDOW_BYTES;
   for (;;) {
@@ -313,7 +314,9 @@ const treeAt = async (
       read.requiredBytes > source.size - offset
     )
       return undefined;
-    window *= 4;
+    if (window >= directory.remaining)
+      throw directoryLimit(directory, read.requiredBytes);
+    window = Math.min(window * 4, directory.remaining);
   }
 };
 
@@ -321,10 +324,11 @@ const collectionAt = async (
   source: ByteSource,
   offset: number,
   floor: number,
-  { directory, entries: entryBudget }: SearchBudgets,
+  budgets: SearchBudgets,
 ): Promise<{ collection: QtResourceCollection; end: number } | undefined> => {
+  const { directory } = budgets;
   for (const nodeBytes of QT_RESOURCE_NODE_BYTES) {
-    const nodes = await treeAt(source, offset, nodeBytes, entryBudget);
+    const nodes = await treeAt(source, offset, nodeBytes, budgets);
     if (nodes === undefined) continue;
     const tree = { start: offset, end: offset + nodes.length * nodeBytes };
     const mark = directory.used;
@@ -337,7 +341,7 @@ const collectionAt = async (
     directory.restore(mark);
     if (names === undefined) continue;
     chargeDirectory(directory, tree.end - tree.start + names.end - names.start);
-    entryBudget.tryCharge(nodes.length);
+    budgets.entries.tryCharge(nodes.length);
     const entries = storedEntries(nodes);
     const dataOffset =
       entries[0]?.offset !== 0

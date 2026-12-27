@@ -223,8 +223,11 @@ export class QtResourceArtifactReader extends PositionalArtifactReader<
   ): Promise<StandaloneResources> {
     const header = await readHeader(handle, size, signal);
     const { version, treeOffset, dataOffset, namesOffset } = header;
+    const headerBytes = qtResourceHeaderBytes(version);
     const chargeDirectory = this.#charge("directory_bytes", "bytes");
     const table = async (offset: number): Promise<Buffer> => {
+      if (offset < headerBytes)
+        throw malformed("a table starts inside the header", { offset });
       const end = Math.min(
         size,
         ...[treeOffset, dataOffset, namesOffset].filter(
@@ -287,20 +290,27 @@ export class QtResourceArtifactReader extends PositionalArtifactReader<
         tables.push({ offset: namesOffset + offset, size: name.end - offset });
       }
     }
+    const dataInHeader = dataOffset < headerBytes;
     return {
       header,
       tables,
-      limitations:
-        mismatched === 0
+      limitations: [
+        ...(dataInHeader
+          ? [
+              `The header places the data table at offset ${String(dataOffset)}, inside the header itself.`,
+            ]
+          : []),
+        ...(mismatched === 0
           ? []
           : [
               `${String(mismatched)} stored name(s) do not match their hash, so Qt cannot look those files up by path.`,
-            ],
+            ]),
+      ],
       collection: {
         nodeBytes,
         treeOffset,
         namesOffset,
-        dataOffset,
+        dataOffset: dataInHeader ? null : dataOffset,
         nodes: tree.nodes,
         names,
       },
