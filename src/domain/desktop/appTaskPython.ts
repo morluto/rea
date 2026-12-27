@@ -80,7 +80,13 @@ def _viewless_entry(view, pointer: str):
     kind, item, _ = _locate(view, "/entries/" + parts[1], "zip")
     if kind != "value" or not isinstance(item, dict):
         return None
-    if isinstance(item.get("view_error"), str):
+    conditions = _selector(parts[1].replace("~1", "/").replace("~0", "~")) or []
+    if (len(conditions) == 2 and {(prefix, key) for prefix, key, _ in conditions} == {("", "name"), ("", "format")}
+            and isinstance(view.get("entries"), list)
+            and any(other is not item and isinstance(other, dict) and other.get("name") == item.get("name")
+                    for other in view["entries"])):
+        reason = "has a duplicate name in the archive"
+    elif isinstance(item.get("view_error"), str):
         reason = f"has no view: {item['view_error']}"
     elif item.get("format") == "binary":
         reason = "is binary and has no view"
