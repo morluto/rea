@@ -17,6 +17,7 @@ import {
   compressedElfNoteSectionFixture,
   coreAuxvNote,
   coreFileNote,
+  coreFileTableWithoutPaths,
   corePrpsinfoDescriptor,
   corePrpsinfoNote,
   coreSiginfoNote,
@@ -1817,15 +1818,11 @@ it.each([32, 64] as const)(
 );
 
 it("does not spend text budget on malformed or discarded NT_FILE paths", async () => {
-  const header = Buffer.alloc(16);
-  header.writeBigUInt64LE(32n, 0);
-  header.writeBigUInt64LE(4096n, 8);
-  const mappings = Buffer.alloc(32 * 24);
   const paths = Buffer.from(
     "/bin/app\0unterminated_path_without_null",
     "latin1",
   );
-  const malformed = Buffer.concat([header, mappings, paths]);
+  const malformed = Buffer.concat([coreFileTableWithoutPaths(32), paths]);
   const badFileNote = elfNote("CORE", 0x46494c45, malformed);
   const path = "p".repeat(512);
   const valid = coreFileNote([

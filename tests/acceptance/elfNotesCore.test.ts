@@ -7,6 +7,7 @@ import { toolContract } from "../../src/contracts/toolContracts.js";
 import {
   coreAuxvNote,
   coreFileNote,
+  coreFileTableWithoutPaths,
   elf32ProcessIdentityFixture,
   corePrpsinfoNote,
   coreSiginfoNote,
@@ -154,9 +155,7 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-elf-core-notes-");
     const path = join(root, "core.elf");
-    const mappingsWithoutPaths = Buffer.alloc(16 + 40 * 24);
-    mappingsWithoutPaths.writeBigUInt64LE(40n, 0);
-    mappingsWithoutPaths.writeBigUInt64LE(4096n, 8);
+    const mappingsWithoutPaths = coreFileTableWithoutPaths(40);
     const notes = Buffer.concat([
       elfNote("CORE", 0x46494c45, mappingsWithoutPaths),
       buildCoreNotes(),
