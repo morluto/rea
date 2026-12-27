@@ -62,7 +62,6 @@ const FDT_PHANDLE_REFERENCE_PROPERTIES: ReadonlySet<string> = new Set([
 ]);
 const FDT_SINGLE_CELL_PROPERTIES: ReadonlySet<string> = new Set([
   ...FDT_PHANDLE_PROPERTIES,
-  ...FDT_PHANDLE_REFERENCE_PROPERTIES,
   "#address-cells",
   "#size-cells",
 ]);
@@ -73,6 +72,9 @@ const isReferenceMetadata = (path: string) =>
   path === "/__fixups__" ||
   path === "/__local_fixups__" ||
   path.startsWith("/__local_fixups__/");
+
+const isPhandleReference = (path: string, name: string) =>
+  FDT_PHANDLE_REFERENCE_PROPERTIES.has(name) && !isReferenceMetadata(path);
 
 const unassignedByteLimitations = (
   bytes: Buffer,
@@ -267,7 +269,9 @@ export const parseDevicetree = (
         strings = raw.subarray(0, -1).toString("ascii").split("\0");
       }
       const cells =
-        FDT_SINGLE_CELL_PROPERTIES.has(name) && length === 4
+        length === 4 &&
+        (FDT_SINGLE_CELL_PROPERTIES.has(name) ||
+          isPhandleReference(owner.node.path, name))
           ? [u32(cursor)]
           : null;
       const property = {
@@ -414,9 +418,8 @@ export const parseDevicetree = (
   }
   const references: Devicetree["references"] = [];
   for (const node of nodes) {
-    if (isReferenceMetadata(node.path)) continue;
     for (const property of node.properties) {
-      if (!FDT_PHANDLE_REFERENCE_PROPERTIES.has(property.name)) continue;
+      if (!isPhandleReference(node.path, property.name)) continue;
       const phandle = property.derived.cells?.[0];
       if (phandle === undefined) {
         if (property.name === "msi-parent") continue;

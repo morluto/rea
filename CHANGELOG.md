@@ -2864,6 +2864,8 @@
 
 - Report a cut-off Windows shortcut header as truncated when its format identifier is intact, including the available and required bytes. [#20957](https://github.com/morluto/rea/pull/20957). Thanks @2SinceJuly.
 
+- Report malformed single-cell devicetree references as partial coverage, and keep alias paths and overlay metadata out of the phandle results. [#25579](https://github.com/morluto/rea/pull/25579). Thanks @2SinceJuly.
+
 - Reuse validated devicetree node lookups and unresolved-reference counts across retained Evidence pages.
 
 - Stop counting retained IL2CPP metadata when an MCP summary or page request is cancelled. The original report stays available for retry. [#1065](https://github.com/morluto/rea/issues/1065).

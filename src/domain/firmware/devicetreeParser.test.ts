@@ -731,6 +731,10 @@ it("keeps multi-cell MSI specifiers and alias paths out of single-phandle diagno
     { name: "interrupt-parent", path: "/provider" },
     { name: "remote-endpoint", path: "/ep" },
   ]);
+  expect(propertyAt(report, "/aliases", "remote-endpoint")).toMatchObject({
+    hex: dtString("/ep").toString("hex"),
+    derived: { strings: ["/ep"], cells: null },
+  });
   expect(report.references).toEqual([]);
   expect(report.coverage.status).toBe("complete");
   expect(report.limitations).toHaveLength(CAPABILITY_NOTES);
@@ -758,6 +762,13 @@ it("does not treat overlay metadata as references", () => {
       ],
     },
   ]);
+  expect(propertyAt(report, "/__symbols__", "remote-endpoint")).toMatchObject({
+    hex: dtString("/ep").toString("hex"),
+    derived: { cells: null },
+  });
+  expect(
+    propertyAt(report, "/__local_fixups__/consumer", "interrupt-parent"),
+  ).toMatchObject({ hex: "00000000", derived: { cells: null } });
   expect(report.references).toEqual([]);
   expect(report.coverage.status).toBe("complete");
 });
