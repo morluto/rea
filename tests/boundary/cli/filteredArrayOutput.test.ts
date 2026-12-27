@@ -787,6 +787,20 @@ it("projects sibling fields over the same open slice without losing empty rows",
   });
 });
 
+it("keeps whole fields and own prototype names in sorted multi-field rows", async () => {
+  const rows = freezeRecursively<unknown[]>([
+    { name: "a", ["__proto__"]: { id: 1, extra: true }, skip: 2 },
+    { name: "b", constructor: null },
+  ]);
+  const fields = ["name", "__proto__.id", "constructor", "__proto__", "name"];
+  for (const order of [fields, fields.toReversed()]) {
+    const filter = order.map((field) => `rows[].${field}`).join(",");
+    expect(await runFilteredCli({ rows }, "json", filter)).toBe(
+      '{"rows":[{"__proto__":{"id":1,"extra":true},"name":"a"},{"constructor":null,"name":"b"}]}\n',
+    );
+  }
+});
+
 it("expires whole-row and field selections at shared boundaries and skips gaps", async () => {
   const rows = Array.from({ length: 8 }, (_, id) => ({
     id,
