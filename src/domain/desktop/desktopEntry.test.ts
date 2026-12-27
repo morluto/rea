@@ -393,15 +393,14 @@ describe("unwrapDesktopCommand", () => {
     },
   );
 
-  it("does not infer an application id from a Flatpak runtime ref", () => {
-    expect(
-      unwrapDesktopCommand([
-        "flatpak",
-        "run",
-        "runtime/org.example.Sdk/x86_64/stable",
-        "arg",
-      ]),
-    ).toMatchObject({
+  it.each([
+    "runtime/org.example.Sdk/x86_64/stable",
+    "app/",
+    "app//x86_64/stable",
+    "app/./x86_64/stable",
+    "app/../x86_64/stable",
+  ])("leaves the Flatpak application id unknown for %s", (ref) => {
+    expect(unwrapDesktopCommand(["flatpak", "run", ref, "arg"])).toMatchObject({
       kind: "flatpak",
       application_id: null,
       argumentIndex: 3,
