@@ -82,11 +82,12 @@ completeness is unknown, the live collector is not contacted, protobuf encodings
 are unsupported and clock skew is not corrected. An absent span never proves that
 an operation did not occur.
 
-File admission is 32 MiB by default (`max_file_bytes`); a larger file is refused
-before parsing and the inspection fails with a resource-constraint error naming
-the `file-size` limit and the measured bytes required. Independently, a fixed
-representation allowance refuses exports with more than one million JSON values
-before parsing, bounding allocation even when individual fields are very small.
+`max_file_bytes` defaults to its maximum of 32 MiB. If an export exceeds a
+lower budget but fits within 32 MiB, pass `details.limit.required_value` as
+`max_file_bytes` on the next call. Larger exports return `fixed_ceiling`
+without `details.limit`. Select a smaller export. A separate allowance refuses
+exports with more than one million JSON values before parsing, bounding
+allocation even when individual fields are very small.
 
 `max_spans` defaults to 50,000 and accepts up to 100,000. `max_attributes` defaults
 to 128 and accepts up to 512 per span or resource. The allowance applies before an

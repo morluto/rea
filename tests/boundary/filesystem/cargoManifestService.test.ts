@@ -21,6 +21,7 @@ import {
 import { inspectCargoManifestEvidence } from "../../../src/application/cargoManifest/CargoManifestService.js";
 import { inspectApiContractEvidence } from "../../../src/application/apiContract/ApiContractService.js";
 import { inspectEvtxArchiveEvidence } from "../../../src/application/evtxArchive/EvtxArchiveService.js";
+import { inspectOtlpTraceEvidence } from "../../../src/application/otlpTrace/OtlpTraceService.js";
 import { inspectNetTraceEvidence } from "../../../src/application/netTrace/NetTraceService.js";
 import { inspectNtfsJournalEvidence } from "../../../src/application/ntfs/NtfsJournalService.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
@@ -312,6 +313,7 @@ it("cancels new snapshot requests while an earlier descriptor cleanup is pending
         "event log",
         inspectEvtxArchiveEvidence({ path }, resources, { signal }),
       ],
+      ["OTLP trace", inspectOtlpTraceEvidence({ path }, resources, { signal })],
       [".NET trace", inspectNetTraceEvidence({ path }, resources, { signal })],
       [
         "NTFS journal",

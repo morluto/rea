@@ -8,7 +8,6 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import { constants } from "node:buffer";
 import {
-  ArtifactReaderFailure,
   artifactReaderTargetFailure,
   projectStableArtifactFailure,
   readStableArtifact,
@@ -19,7 +18,10 @@ import type {
   AnalysisError,
   AnalysisErrorOptions,
 } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  parameterFileSizeConstraint,
+} from "../../domain/analysisErrorCore.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
 import {
@@ -208,14 +210,16 @@ const readExport = async (
   signal?: AbortSignal,
 ): Promise<Result<{ bytes: Buffer; sha256: string }, AnalysisError>> => {
   try {
-    const source = await resources.run(() =>
-      readStableArtifact(
-        input.path,
-        input.max_file_bytes,
-        signal,
-        undefined,
-        resources,
-      ),
+    const source = await resources.run(
+      () =>
+        readStableArtifact(
+          input.path,
+          input.max_file_bytes,
+          signal,
+          undefined,
+          resources,
+        ),
+      signal,
     );
     return ok(source);
   } catch (failure: unknown) {
@@ -234,37 +238,21 @@ const readExport = async (
         path: input.path,
         description: "OTLP export",
         fileSize: (cause, details) =>
-          parseLimitConstraint(
+          parameterFileSizeConstraint(
             operation,
-            "file-size",
-            decodeLimit(
-              "otlp-trace",
-              cause.message,
-              {
-                name: "max_file_bytes",
-                maximum: input.max_file_bytes,
-              },
-              { cause },
-            ),
+            cause.message,
             {
-              ...details,
-              legacyMaximumKey: "max_file_bytes",
-              retryable: false,
-              limit: {
-                control_kind: "parameter",
-                parameter: "max_file_bytes",
-                effective_value: input.max_file_bytes,
-                unit: "bytes",
-                minimum: 1,
-                maximum: OTLP_TRACE_MAX_FILE_BYTES,
-                default_value: OTLP_TRACE_MAX_FILE_BYTES,
-                applies_at: "next_call",
-                ...(cause.observedBytes !== undefined &&
-                cause.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-                  ? { required_value: Number(cause.observedBytes) }
-                  : {}),
-              },
+              control_kind: "parameter",
+              parameter: "max_file_bytes",
+              effective_value: input.max_file_bytes,
+              unit: "bytes",
+              minimum: 1,
+              maximum: OTLP_TRACE_MAX_FILE_BYTES,
+              default_value: OTLP_TRACE_MAX_FILE_BYTES,
+              applies_at: "next_call",
             },
+            cause.observedBytes,
+            { ...details, cause },
           ),
       },
       unclassified: (cause, details) =>

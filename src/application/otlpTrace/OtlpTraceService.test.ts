@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
-import { otlpTraceSchema } from "../../domain/otlpTrace/otlpTrace.js";
+import {
+  OTLP_TRACE_MAX_FILE_BYTES,
+  otlpTraceSchema,
+} from "../../domain/otlpTrace/otlpTrace.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { inspectOtlpTraceEvidence } from "./OtlpTraceService.js";
 
@@ -517,6 +520,36 @@ it("records the selected OTLP controls and reports the measured file size", asyn
   expect(selected.value.evidence.normalized_result).toMatchObject({
     inventory_limits: { max_spans: 60_000, max_attributes: 200 },
   });
+});
+
+it("offers a larger OTLP file budget only through the inclusive maximum", async () => {
+  const path = join(
+    await createTestTempDirectory("rea-otlp-file-size-"),
+    "trace.json",
+  );
+  await writeFile(path, "");
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.close());
+  const maximum = OTLP_TRACE_MAX_FILE_BYTES;
+  const refusal = async (bytes: number) => {
+    await truncate(path, bytes);
+    const result = await inspectOtlpTraceEvidence(
+      { path, max_file_bytes: 64 },
+      resources,
+    );
+    if (result.ok) throw new Error("Expected the file budget to stop the read");
+    return projectAnalysisError(result.error).details;
+  };
+  expect(await refusal(maximum)).toMatchObject({
+    limit: { parameter: "max_file_bytes", required_value: maximum },
+    refusal: { kind: "adjustable_budget", required_value: maximum },
+  });
+  const oversized = await refusal(maximum + 1);
+  expect(oversized).toMatchObject({
+    reported_limits: { max_file_bytes: 64, observed_file_bytes: maximum + 1 },
+    refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
+  });
+  expect(oversized).not.toHaveProperty("limit");
 });
 
 it("does not charge discarded spans or unselected AnyValue members as numeric losses", async () => {
