@@ -4099,6 +4099,8 @@
 
 - Check complete Android reference Evidence through the CLI and MCP when the default result budget would return a summary.
 
+- Stop validating and counting Android manifest declarations when MCP cancels a retained package summary. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Resolve TypeScript ambient namespace and global declarations, and preserve writes through qualified import aliases in JavaScript application analysis. [#19012](https://github.com/morluto/rea/pull/19012). Thanks @rekcilyssup.
 
 - Bound model-artifact pages by their serialized size while preserving every selected row, including isolated oversized rows and subsequent pages. [#18523](https://github.com/morluto/rea/pull/18523). Thanks @xu91102.

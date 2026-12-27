@@ -178,7 +178,10 @@ import {
 } from "./environmentStateView.js";
 import { projectEnvironmentCoverageView } from "./environmentCoverageView.js";
 import { projectPcapCaptureView } from "./pcapCaptureView.js";
-import { projectAndroidPackageView } from "./androidPackageView.js";
+import {
+  projectAndroidPackageSummarySteps,
+  projectAndroidPackageView,
+} from "./androidPackageView.js";
 import { projectAndroidSymbolSummary } from "./androidSymbolView.js";
 import { projectAndroidClassView } from "./androidClassView.js";
 import { projectAndroidJniView } from "./androidJniView.js";
@@ -270,6 +273,13 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_android_package"
+  ) {
+    const result = yield* projectAndroidPackageSummarySteps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_pe_imports") {
     const result = yield* projectPeImportsViewSteps(parent, view);
     return () => result;
