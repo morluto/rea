@@ -465,6 +465,7 @@ describe("GodotPckArtifactReader format 1", () => {
       header.write("GDPC", 0, "ascii");
       header.writeUInt32LE(2, 4);
       header.writeUInt32LE(4, 8);
+      header.writeUInt32LE(2, 12);
       const name = Buffer.from("res://ab\0", "utf8");
       const dir = Buffer.alloc(4 + 4 + name.length + 8 + 8 + 16 + 4);
       dir.writeUInt32LE(1, 0);

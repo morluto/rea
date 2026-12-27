@@ -8,6 +8,12 @@ type PckExtent = {
   readonly declaredSize: number;
 };
 
+const exporterWritesRandomPadding = (header: GodotPckMetadata): boolean =>
+  header.format_version === 2 &&
+  header.engine_major === 4 &&
+  (header.engine_minor === 0 ||
+    (header.engine_minor === 1 && header.engine_patch <= 2));
+
 const uniqueRegions = (
   header: GodotPckMetadata,
   directoryEnd: number,
@@ -55,6 +61,7 @@ export const godotPckByteAccountLimitations = async (
   let overlappingExtents = 0;
   let scanCursor = godotPckHeaderEnd(header.pack_start, header.format_version);
   const pendingPadding: { from: number; to: number }[] = [];
+  const randomPadding = exporterWritesRandomPadding(header);
   const canBeAlignmentPadding = (from: number, to: number): boolean =>
     to % 16 === 0 && to - from <= 15;
   const addGap = (from: number, to: number) => {
@@ -84,6 +91,7 @@ export const godotPckByteAccountLimitations = async (
       addGap(from, to);
       return;
     }
+    if (randomPadding) return;
 
     const first = pendingPadding[0];
     if (first !== undefined && to - first.from > PADDING_READ_WINDOW_BYTES)

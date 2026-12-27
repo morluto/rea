@@ -659,6 +659,8 @@
 
 - Keep Claude Code, Codex and Cursor on the selected Nix generation through upgrades and rollbacks. Run the chosen profile’s `bin/rea setup` to switch profiles or repair stale paths. Setup through a symlink to a profile’s `bin` directory now saves the profile command, so you can remove the symlink. If an older registration still names a missing symlink, [restore it before setup](docs/getting-started/installation.md#nixos). Setup through a temporary build link saves the verified store paths. [Uninstall before removing the profile entry](docs/getting-started/installation.md#remove-a-nix-installation) so REA can identify its client registrations. If the launcher is already gone, restore the profile before retrying. This also works with [Home Manager profiles](https://github.com/morluto/rea/pull/23781) and [prerelease packages](https://github.com/morluto/rea/pull/23838). Thanks @XiaoBinGan.
 
+- Stop reporting the random padding that Godot 4.0.0 through 4.1.2 writes between pack members as bytes that may hide unlisted members. Thanks @Plastic-time.
+
 - Report nonzero reserved words in a Godot PCK header as unknown coverage, with the byte count and first offset, instead of complete. [#24046](https://github.com/morluto/rea/issues/24046).
 
 - Format the flake and package files with `nix fmt -- flake.nix nix/*.nix`. The Nix checks use the same pinned formatter.

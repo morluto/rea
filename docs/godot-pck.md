@@ -63,6 +63,10 @@ and `rea inspect-artifact game.pck --detail complete --json` reports
 11 unaccounted bytes starting at 149. The limitation gives the size
 and start of the gap, even when its first ten bytes are zero.
 
+Godot 4.0.0 through 4.1.2 fill these gaps with random bytes. When a format 2
+pack declares one of these versions, REA accepts any bytes in a gap of up to
+15 bytes that ends on a 16-byte boundary. Larger gaps are still reported.
+
 Godot writes zeros to the 16 reserved words at the end of the pack header.
 When a readable pack stores anything else there, coverage is `unknown` and a
 limitation gives the nonzero byte count and the first offset. Members stay
