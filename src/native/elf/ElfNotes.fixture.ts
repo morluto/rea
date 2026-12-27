@@ -473,21 +473,16 @@ export interface CoreFileMapping {
   readonly path: string;
 }
 
-export const coreFileNote = (
-  mappings: readonly CoreFileMapping[],
-  pageSize = 4096,
-  bits: 32 | 64 = 64,
-  little = true,
+const coreFileTable = (
+  mappings: readonly Omit<CoreFileMapping, "path">[],
+  pageSize: number,
+  bits: 32 | 64,
+  little: boolean,
 ): Buffer => {
   const wordBytes = bits === 64 ? 8 : 4;
   const headerBytes = 2 * wordBytes;
   const mapEntryBytes = 3 * wordBytes;
-  const filenames = Buffer.concat(
-    mappings.map((m) => Buffer.from(`${m.path}\0`, "latin1")),
-  );
-  const desc = Buffer.alloc(
-    headerBytes + mappings.length * mapEntryBytes + filenames.length,
-  );
+  const desc = Buffer.alloc(headerBytes + mappings.length * mapEntryBytes);
   writeWord(desc, 0, mappings.length, bits, little);
   writeWord(desc, wordBytes, pageSize, bits, little);
   let offset = headerBytes;
@@ -497,7 +492,29 @@ export const coreFileNote = (
     writeWord(desc, offset + 2 * wordBytes, m.file_ofs, bits, little);
     offset += mapEntryBytes;
   }
-  filenames.copy(desc, offset);
+  return desc;
+};
+
+export const coreFileTableWithoutPaths = (count: number): Buffer => {
+  const pageSize = 4096;
+  const rows = Array.from({ length: count }, (_, i) => ({
+    start: (i + 1) * pageSize,
+    end: (i + 2) * pageSize,
+    file_ofs: 0,
+  }));
+  return coreFileTable(rows, pageSize, 64, true);
+};
+
+export const coreFileNote = (
+  mappings: readonly CoreFileMapping[],
+  pageSize = 4096,
+  bits: 32 | 64 = 64,
+  little = true,
+): Buffer => {
+  const desc = Buffer.concat([
+    coreFileTable(mappings, pageSize, bits, little),
+    ...mappings.map((m) => Buffer.from(`${m.path}\0`, "latin1")),
+  ]);
   return elfNote("CORE", 0x46494c45, desc, little);
 };
 
