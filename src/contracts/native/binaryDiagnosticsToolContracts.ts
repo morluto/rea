@@ -422,7 +422,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_kernel_symbols", evidenceEffects),
     kind: "native-provider",
     description:
-      "Locate the kallsyms symbol-name tables (kallsyms_num_syms, names, markers, token table and token index) inside one local uncompressed Linux kernel image (a vmlinux or a raw Image) and page the symbol type letters and names. The byte order and pointer width are reported with the evidence for each. Addresses are not decoded: the address table is not read, so symbols carry no addresses. A file with no recognisable token table returns status not_found, which is an observation about those bytes and not proof of no symbols; compressed bzImage payloads are not decompressed (use inspect_kernel_build_config for the payload formats it reads). Tables that disagree with each other fail without partial success. Only the layout written since Linux 5.10 is recognised.",
+      "Locate the kallsyms tables in an uncompressed Linux kernel image (vmlinux or raw Image, 5.10 layout onward) and page symbol types and names, with byte order and pointer width evidence. Addresses are not decoded. status not_found is not proof of no symbols; bzImage is not decompressed. Inconsistent tables fail without partial success.",
     inputSchema: inspectKernelSymbolsInputSchema,
     outputSchema: evidenceResultOf(kernelSymbolsSchema),
     examples: [

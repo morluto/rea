@@ -55,10 +55,10 @@ export const inspectKernelSymbolsInputSchema = z.strictObject({
     .max(MAX_INSPECT_KERNEL_SYMBOLS_READ_BYTES)
     .default(DEFAULT_STATIC_READ_BYTES)
     .describe(
-      "Maximum bytes this reader reads while searching for the tables and decoding the selected page (default 64 MiB). A larger file is refused with the bytes needed; its one hashing pass is not counted",
+      "Maximum bytes read while searching and decoding (default 64 MiB); the hashing pass is not counted",
     ),
   max_text_bytes: parameterBudgetSchema(KERNEL_SYMBOL_TEXT_BUDGET).describe(
-    "Maximum symbol name bytes decoded for one returned page (default 16 MiB)",
+    "Maximum name bytes per page (default 16 MiB)",
   ),
   offset: z
     .number()
