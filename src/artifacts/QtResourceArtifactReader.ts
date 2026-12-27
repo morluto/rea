@@ -427,7 +427,7 @@ const dataTableRange = (
         start,
         end: Math.min(
           fileBytes,
-          ...[treeOffset, namesOffset].filter((other) => other > start),
+          ...[treeOffset, namesOffset].filter((other) => other >= start),
         ),
       };
 

@@ -167,14 +167,22 @@ describe("Qt resource files", () => {
 
   it("does not read a table as the content of a file", async () => {
     const bytes = buildRcc([{ path: "a", data: "x" }]);
-    bytes.writeUInt32BE(5, 24);
-    await withReader(bytes, async (reader) => {
-      const [entry] = await collectEntries(reader);
-      expect(entry!.declaredSize).toBeNull();
-      await expect(reader.open(entry!)).rejects.toMatchObject({
-        limitation: expect.stringContaining("after the end of its data table"),
-      });
+    const aliases = [8, 16].map((field) => {
+      const aliased = Buffer.from(bytes);
+      aliased.copyWithin(12, field, field + 4);
+      return aliased;
     });
+    bytes.writeUInt32BE(5, 24);
+    for (const image of [bytes, ...aliases])
+      await withReader(image, async (reader) => {
+        const [entry] = await collectEntries(reader);
+        expect(entry!.declaredSize).toBeNull();
+        await expect(reader.open(entry!)).rejects.toMatchObject({
+          limitation: expect.stringContaining(
+            "after the end of its data table",
+          ),
+        });
+      });
   });
 
   it("does not read the header as a table", async () => {
