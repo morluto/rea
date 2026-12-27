@@ -401,6 +401,9 @@ const projectInterruptibleResolvedView = async (
     view.kind === "item";
   const artifactComparisonSummary =
     view.kind === "summary" && parent.operation === "compare_artifacts";
+  const managedMemberPage =
+    view.kind === "managed-members" &&
+    parent.operation === "inspect_managed_members";
   const fileStringsSummary =
     view.kind === "summary" && parent.operation === "inspect_file_strings";
   const reportArraySummary =
@@ -421,6 +424,7 @@ const projectInterruptibleResolvedView = async (
     ((view.kind === "page" || view.kind === "item") &&
       view.collection !== "modules") ||
     (!fileStringsSummary &&
+      !managedMemberPage &&
       !reportArraySummary &&
       view.kind !== "evidence-json" &&
       !javascriptApplicationView &&
