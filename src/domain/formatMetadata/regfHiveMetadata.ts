@@ -33,6 +33,7 @@ export const regfTraversalSchema = z.enum([
   "walked",
   "stopped",
   "budget_exhausted",
+  "not_walked",
 ]);
 export type RegfTraversal = z.infer<typeof regfTraversalSchema>;
 

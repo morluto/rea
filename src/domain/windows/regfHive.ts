@@ -327,7 +327,8 @@ export const parseRegfHive = async (
     remaining: Math.max(0, source.budgetBytes - REGF_BASE_BLOCK_BYTES),
   };
   const limit = Math.min(binsEnd, fileSize);
-  let traversal: RegfTraversal = "walked";
+  let traversal: RegfTraversal =
+    major === SUPPORTED_MAJOR_VERSION ? "walked" : "not_walked";
   let cursor = REGF_BASE_BLOCK_BYTES;
   while (
     major === SUPPORTED_MAJOR_VERSION &&

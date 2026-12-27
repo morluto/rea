@@ -326,5 +326,6 @@ describe("registry hive bin and cell framing", () => {
     const layout = await parse({ major: 2 });
     expect(kinds(layout)).toEqual(["unsupported_version"]);
     expect(layout.metadata.bin_count).toBe(0);
+    expect(layout.metadata.traversal).toBe("not_walked");
   });
 });
