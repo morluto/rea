@@ -37,7 +37,6 @@ export type NextAppRouteContext =
     }
   | { readonly kind: "source-reference" };
 
-/** URL route syntax, independent of filesystem path normalization. */
 export const routePath = (
   value: string,
   options: { relative?: boolean; navigation?: boolean } = {},
@@ -55,13 +54,6 @@ export type NextAppRoutePath =
   | { readonly kind: "known"; readonly path: string }
   | { readonly kind: "unknown"; readonly reason: string };
 
-/**
- * Test /(?:^|\/)app\/(?:[\s\S]*\/)?page(?:\.[cm]?[jt]sx?|-[^/?#]+\.js|)(?:[?#].*)?$/u
- * in linear time; every source literal reaches this test. The first `app/`
- * segment admits every later page segment, and `.` cannot cross a line
- * terminator, so a query or fragment after the page filename starts on the
- * last line. Retrying from each `app/` or `?` instead is quadratic.
- */
 const isPageShapedPath = (value: string): boolean => {
   const app = /(?:^|\/)app\//u.exec(value);
   if (app === null) return false;
@@ -80,7 +72,6 @@ const isPageShapedPath = (value: string): boolean => {
   return false;
 };
 
-/** Classify a page filename without treating missing routing context as absence. */
 export const classifyNextAppRoutePath = (
   raw: string,
   context: NextAppRouteContext,
@@ -97,7 +88,6 @@ export const classifyNextAppRoutePath = (
       return;
     }
   }
-  // Ownership selects the routing root before page-segment conversion.
   let relative: string | undefined;
   let chunk = false;
   if (context.kind === "source-path") {
@@ -140,8 +130,6 @@ export const classifyNextAppRoutePath = (
     return;
   }
   if (urlPath) {
-    // Captured script URLs encode filesystem segments. Decode once here, after
-    // selecting the Next asset root; source paths retain their literal spelling.
     if (/%(?:2f|5c)/iu.test(relative))
       return {
         kind: "unknown",
@@ -164,8 +152,6 @@ export const classifyNextAppRoutePath = (
   if (
     match === null ||
     (match[2] !== undefined && !chunk) ||
-    // URL parsing already removed URL suffixes. Any decoded delimiter is a
-    // filename byte, as it is in an inventoried filesystem source path.
     (match[3] !== undefined && (urlPath || context.kind === "source-path"))
   )
     return;
@@ -175,15 +161,11 @@ export const classifyNextAppRoutePath = (
       reason: "A Next page filename contains a control character.",
     };
   const sourceSegments = (match[1] ?? "").split("/");
-  // A private folder excludes the whole page, including intercepted ancestors.
-  // Keep filesystem segment spelling: only Next's explicit %5F escape is
-  // normalized below; generic URI decoding merges distinct source filenames.
   if (sourceSegments.some((segment) => segment.startsWith("_"))) return;
   const segments: string[] = [];
   for (const sourceSegment of sourceSegments) {
     const segment = sourceSegment.replace(/%5F/gu, "_");
     if (/^\([^)]*\)$/u.test(segment) || segment.startsWith("@")) continue;
-    // Intercepted routes need a parent routing context that a filename does not establish.
     if (segment.startsWith("("))
       return {
         kind: "unknown",
@@ -204,37 +186,24 @@ export const classifyNextAppRoutePath = (
             : segment,
     );
   }
-  // These are filename-derived patterns, not navigation URLs. Preserve spaces
-  // and literal delimiters rather than applying URL syntax validation.
   return { kind: "known", path: `/${segments.filter(Boolean).join("/")}` };
 };
 
 export type ExpoRouterContextKey =
   | { readonly kind: "route"; readonly path: string }
-  /** A layout or `+` file: an Expo Router convention without a URL pattern. */
   | { readonly kind: "convention-file" };
 
-/**
- * Convert one key of a bundled Metro `require.context` map, such as
- * `./(app)/[id]/edit.tsx`, with Expo Router's file conventions
- * (expo-router build/matchers.js and getRoutesCore.js). Return undefined for
- * keys outside the `./<file>.[jt]sx?` route-file shape.
- */
 export const classifyExpoRouterContextKey = (
   key: string,
 ): ExpoRouterContextKey | undefined => {
   const file = /^\.\/([\s\S]+?)(?:\+api)?\.[jt]sx?$/u.exec(key)?.[1];
   if (file === undefined) return;
-  // A platform extension selects a variant of the same route.
   const parts = file.replace(/\.(?:android|ios|native|web)$/u, "").split("/");
   const name = parts.at(-1)!;
-  // Layouts wrap their directory; `+not-found`, `+html` and other `+` files
-  // are framework entries rather than URL patterns.
   if (name === "_layout" || name.startsWith("+"))
     return { kind: "convention-file" };
   const segments: string[] = [];
   for (const part of parts) {
-    // Expo Router's group matcher, including `(a,b)` group arrays.
     if (/^[^\\()]*?\([^\\/]+\)/u.test(part)) continue;
     const dynamic = /^\[([^[\]]+?)\]$/u.exec(part)?.[1];
     segments.push(

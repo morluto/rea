@@ -15,7 +15,6 @@ interface DolSpec {
   readonly entry: number;
 }
 
-/** Build a DOL header with big-endian fields in a zero-filled file. */
 const dol = (spec: DolSpec, fileLength: number): Uint8Array => {
   const bytes = new Uint8Array(fileLength);
   const view = new DataView(bytes.buffer);
@@ -48,7 +47,6 @@ const dolWithBss = (bss: NonNullable<DolSpec["bss"]>): Uint8Array =>
     0x140,
   );
 
-/** Parse and return the refusal message, failing the test if it is accepted. */
 const refusal = (bytes: Uint8Array): string => {
   const result = parseDolHeader(bytes);
   if (result.ok) throw new Error("expected DOL refusal");

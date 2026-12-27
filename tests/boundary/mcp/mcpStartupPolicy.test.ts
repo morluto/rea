@@ -1,8 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { readFile, watch } from "node:fs/promises";
-import { performance } from "node:perf_hooks";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { setInterval } from "node:timers/promises";
+import { performance } from "node:perf_hooks";
+
+import { Client } from "@modelcontextprotocol/client";
+import * as verifier from "../../../scripts/lib/owned-mcp-stdio.mjs";
+import { createPackageVerifierCommands } from "../../../scripts/lib/verify-package-commands.mjs";
 
 import { settledCause } from "../../support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -63,6 +68,8 @@ describe("MCP startup policy", () => {
     expect(
       parseLinuxVmRssBytes("Name:\tnode\nVmRSS:\t  12345 kB\nThreads:\t7\n"),
     ).toBe(12_641_280);
+    expect(parseLinuxVmRssBytes("VmRSS:\n123 kB\n")).toBeNull();
+    expect(parseLinuxVmRssBytes("VmRSS: 9999999999999999 kB\n")).toBeNull();
     expect(parseLinuxVmRssBytes("VmSize:\t12345 kB\n")).toBeNull();
   });
 
@@ -86,6 +93,7 @@ describe("MCP startup policy", () => {
   });
 });
 
+const refusalChild = resolve("tests/fixtures/verifier-mcp-failure.mjs");
 const probeChild = resolve("tests/fixtures/mcpStartupProbeChild.mjs");
 
 const probePolicy = (
@@ -110,6 +118,175 @@ const probePolicy = (
     REA_MCP_DOCTOR_DEADLINE_MS: String(overrides.doctorDeadlineMs ?? generous),
   });
 };
+
+it("counts a module once across split and intact UTF-8 writes", async () => {
+  const diagnostic = Buffer.from(
+    "ESM 1: Storing file:///opt/node_modules/fixture-package/café.mjs\n",
+  );
+  const split = diagnostic.indexOf(0xc3) + 1;
+  const create = verifier.createOwnedMcpStdioTransport;
+  const factory = vi
+    .spyOn(verifier, "createOwnedMcpStdioTransport")
+    .mockImplementationOnce(async (options) => {
+      options.onStderr?.(diagnostic.subarray(0, split));
+      options.onStderr?.(diagnostic.subarray(split));
+      options.onStderr?.(diagnostic);
+      return create(options);
+    });
+
+  try {
+    const profile = await profileMcpModuleLoading({
+      command: process.execPath,
+      args: [probeChild],
+      environment: { ...process.env, REA_MCP_PROBE_MODE: "serve" },
+      policy: probePolicy(),
+      packageName: "fixture-package",
+    });
+    expect(profile.unique_package_modules).toBe(1);
+    expect(profile.truncated).toBe(false);
+  } finally {
+    factory.mockRestore();
+  }
+});
+
+it("counts early module lines and keeps late diagnostics from owned probe children", async () => {
+  const probe = {
+    command: process.execPath,
+    args: [probeChild],
+    policy: probePolicy(),
+  };
+  const environment = {
+    ...process.env,
+    REA_PROCESS_RUN_ID: "fixture-unowned",
+    REA_MCP_PROBE_SPLIT_DIAGNOSTIC: "1",
+  };
+  const profile = await profileMcpModuleLoading({
+    ...probe,
+    environment: { ...environment, REA_MCP_PROBE_MODE: "serve" },
+    packageName: "fixture-package",
+  });
+  expect(profile.unique_package_modules).toBe(1);
+  expect(profile.truncated).toBe(false);
+
+  await expect(
+    measureMcpStartup({
+      ...probe,
+      environment: { ...environment, REA_MCP_PROBE_MODE: "fail" },
+    }),
+  ).rejects.toThrow("file:///opt/node_modules/fixture-package/café.mjs");
+});
+
+describe.each([
+  { name: "startup timing", run: measureMcpStartup },
+  { name: "module profile", run: profileMcpModuleLoading },
+])("$name cleanup", ({ run }) => {
+  it.each(["initialize", "discovery"])(
+    "owns and closes the verifier when %s fails",
+    async (mode) => {
+      const folder = await createTestTempDirectory("rea-startup-owner-");
+      const ownership = join(folder, "ownership.txt");
+      const exit = join(folder, "exit.txt");
+      await expect(
+        run({
+          command: process.execPath,
+          args: [refusalChild],
+          environment: {
+            REA_TEST_FAILURE_MODE: mode,
+            REA_TEST_OWNERSHIP_MARKER: ownership,
+            REA_TEST_EXIT_MARKER: exit,
+          },
+          policy: probePolicy(),
+          packageName: "fixture-package",
+        }),
+      ).rejects.toThrow(`intentional ${mode} failure`);
+      expect(await readFile(exit, "utf8")).toBe("exited");
+      expect(await readFile(ownership, "utf8")).toBe("owned");
+    },
+  );
+
+  it.each(["success", "failure"] as const)(
+    "keeps and retries each close failure after %s",
+    async (outcome) => {
+      const released = vi.fn(async () => {});
+      const commands = await createPackageVerifierCommands({
+        workspace: {
+          path: await createTestTempDirectory("rea-retry-package-"),
+          close: released,
+        },
+      });
+      const primary = new Error("connection failed");
+      const clientFailure = new Error("client cleanup failed");
+      const transportFailure = new Error("transport cleanup failed");
+      const connect = vi.spyOn(Client.prototype, "connect");
+      if (outcome === "failure") connect.mockRejectedValueOnce(primary);
+      else connect.mockResolvedValueOnce(undefined);
+      const list = vi
+        .spyOn(Client.prototype, "listTools")
+        .mockResolvedValue({ tools: [] });
+      const clientClose = vi.spyOn(Client.prototype, "close");
+      if (outcome === "success")
+        clientClose.mockRejectedValueOnce(clientFailure);
+      else
+        clientClose.mockImplementationOnce(() => {
+          throw clientFailure;
+        });
+      const transport = await verifier.createOwnedMcpStdioTransport({
+        command: process.execPath,
+        arguments: [probeChild],
+      });
+      const factory = vi
+        .spyOn(verifier, "createOwnedMcpStdioTransport")
+        .mockResolvedValueOnce(transport);
+      const transportClose = vi
+        .spyOn(transport, "close")
+        .mockRejectedValueOnce(transportFailure);
+      try {
+        const failure = await settledCause(
+          run({
+            command: process.execPath,
+            args: [probeChild],
+            environment: {},
+            commands,
+            policy: probePolicy(),
+            packageName: "fixture-package",
+          }),
+        );
+        expect(clientClose).toHaveBeenCalledOnce();
+        expect(transportClose).toHaveBeenCalledOnce();
+        expect(failure).toBeInstanceOf(AggregateError);
+        if (!(failure instanceof AggregateError)) throw failure;
+        expect(failure.errors.slice(-2)).toEqual([
+          clientFailure,
+          transportFailure,
+        ]);
+        if (outcome === "success") {
+          expect(failure.errors).toHaveLength(2);
+          expect(failure.cause).toBeUndefined();
+          expect(list).toHaveBeenCalledOnce();
+        } else {
+          expect(failure.errors).toHaveLength(3);
+          expect(failure.cause).toBe(failure.errors[0]);
+          if (run === measureMcpStartup)
+            expect(failure.cause).toMatchObject({ cause: primary });
+          else expect(failure.cause).toBe(primary);
+          expect(list).not.toHaveBeenCalled();
+        }
+        expect(released).not.toHaveBeenCalled();
+        await commands.close();
+        expect(clientClose).toHaveBeenCalledTimes(2);
+        expect(transportClose).toHaveBeenCalledTimes(2);
+        expect(released).toHaveBeenCalledOnce();
+      } finally {
+        factory.mockRestore();
+        transportClose.mockRestore();
+        clientClose.mockRestore();
+        list.mockRestore();
+        connect.mockRestore();
+        await commands.close();
+      }
+    },
+  );
+});
 
 describe("packaged MCP startup probe failures", () => {
   it("names the initialize budget when that phase times out", async () => {
@@ -213,9 +390,6 @@ describe("packaged MCP startup probe failures", () => {
   });
 });
 
-// The pending phase's own budget is the largest Node can schedule, longer
-// than any test deadline, so only the first-catalog budget can end the wait
-// before the test's deadline does.
 describe("packaged MCP first-catalog budget while a phase is pending", () => {
   it.each([
     [
@@ -240,26 +414,25 @@ describe("packaged MCP first-catalog budget while a phase is pending", () => {
         ...phaseOverride,
         firstCatalogBudgetMs: 800,
       });
-      const watcher = new AbortController();
+      const readiness = new AbortController();
+      const signal = AbortSignal.any([
+        readiness.signal,
+        AbortSignal.timeout(testWaitDeadline()),
+      ]);
       const pendingMethod = (async () => {
-        for await (const event of watch(root, {
-          signal: AbortSignal.any([
-            watcher.signal,
-            AbortSignal.timeout(testWaitDeadline()),
-          ]),
-        })) {
-          if (event.filename !== marker) continue;
-          const requested = await readFile(path, "utf8").catch(
-            (cause: unknown) => {
-              if (
-                cause instanceof Error &&
-                "code" in cause &&
-                cause.code === "ENOENT"
-              )
-                return "";
-              throw cause;
-            },
-          );
+        for await (const _ of setInterval(20, undefined, { signal })) {
+          const requested = await readFile(path, {
+            encoding: "utf8",
+            signal,
+          }).catch((cause: unknown) => {
+            if (
+              cause instanceof Error &&
+              "code" in cause &&
+              cause.code === "ENOENT"
+            )
+              return "";
+            throw cause;
+          });
           if (requested.length > 0) return requested;
         }
         return undefined;
@@ -288,7 +461,7 @@ describe("packaged MCP first-catalog budget while a phase is pending", () => {
         );
         expect(message).not.toContain(phaseSetting);
       } finally {
-        watcher.abort();
+        readiness.abort();
         await vi.advanceTimersByTimeAsync(policy.firstCatalog.milliseconds);
         await settled;
         clock.mockRestore();
@@ -309,4 +482,45 @@ describe("packaged MCP first-catalog budget while a phase is pending", () => {
     expect(measurement.process_started_to_tools_list_ms).toBeGreaterThan(0);
     expect(measurement.process_started_to_tools_list_ms).toBeLessThan(30_000);
   });
+});
+
+it("keeps complete diagnostic lines in a chunk larger than the line budget", () => {
+  const collector = createEsmModuleProfileCollector();
+  collector.append(
+    "ESM 1: Storing file:///opt/node_modules/rea-agents/main.js\n" +
+      "x".repeat(2 * 1024 * 1024) +
+      "\nESM 2: file:///dep.js",
+  );
+  const first = collector.result();
+  expect(first).toMatchObject({
+    unique_file_modules: 2,
+    unique_package_modules: 1,
+    debug_lines: 2,
+    truncated: false,
+  });
+  expect(collector.result()).toEqual(first);
+});
+
+it("discards the rest of an oversized UTF-8 diagnostic before resuming", () => {
+  const collector = createEsmModuleProfileCollector();
+  collector.append("界".repeat(700000));
+  collector.append("file:///discarded.js\nESM 2: file:///kept.js\n");
+  expect(collector.result()).toMatchObject({
+    unique_file_modules: 1,
+    debug_lines: 1,
+    truncated: true,
+  });
+});
+
+it("does not report lost modules for a repeat at the unique URL limit", () => {
+  const collector = createEsmModuleProfileCollector();
+  collector.append(
+    Array.from({ length: 10000 }, (_, index) => `file:///${index}.js\n`).join(
+      "",
+    ),
+  );
+  collector.append("file:///0.js\n");
+  expect(collector.result().truncated).toBe(false);
+  collector.append("file:///new.js\n");
+  expect(collector.result().truncated).toBe(true);
 });

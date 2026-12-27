@@ -107,7 +107,6 @@ afterEach(async () => {
 });
 
 const targetFile = async (): Promise<string> => {
-  // Node discovery reports this path, so its root must be reported exactly.
   const root = await createNodeDiscoveryTempDirectory("rea-inspector-cancel-");
   const path = join(root, "entry.js");
   await writeFile(path, "// inert target file\n");

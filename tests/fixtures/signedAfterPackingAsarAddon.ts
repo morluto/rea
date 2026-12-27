@@ -11,7 +11,6 @@ import {
 } from "../../src/native/pe/PeCertificates.fixture.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
-/** ASAR whose unpacked PE companion was Authenticode-signed after packing. */
 export const createSignedAfterPackingAsarAddon = async () => {
   const root = await createTestTempDirectory("rea-signed-after-packing-asar-");
   const source = join(root, "source");
@@ -21,7 +20,6 @@ export const createSignedAfterPackingAsarAddon = async () => {
   const signed = peCertificateFixture(false, pkcs7SignedDataFixture());
   signed.writeUInt32LE(0xfeedface, 0x98 + 64);
   const original = peWithoutCertificateTableFixture();
-  // This fixture has an available (but empty) security directory before signing.
   original.writeUInt32LE(16, 0x98 + 92);
   await mkdir(join(source, "node_modules", "device"), { recursive: true });
   await writeFile(join(source, "main.js"), "module.exports = 'observed';\n");

@@ -20,8 +20,6 @@ assert.ok(
 );
 assert.equal(typeof target, "string");
 
-// Isolate the fault to this child client. The server, resource admission and
-// advertised schema are real; alter only the reply before tool validation.
 const controller = new AbortController();
 if (mode === "cancel-finalization" || mode === "failure-cancel-finalization") {
   const close = Client.prototype.close;
@@ -53,9 +51,6 @@ Client.prototype.request = async function (input, options) {
   const result = await request.call(this, input, options);
   if (input.method === "tools/list") {
     if (mode === "duplicate-first" || mode === "duplicate-last") {
-      // Paged listings return one page at a time; inject only on the page
-      // carrying the target tool, so the accumulated catalog holds exactly
-      // one duplicate, as before.
       const listed = result.tools.find(
         (tool) => tool.name === "open_bundle_resources",
       );

@@ -21,7 +21,6 @@ type ReturnShapeSelection =
       readonly reason: string;
     };
 
-/** One authenticated graph and exact export selector. */
 export interface JavaScriptExportShapeSideInput {
   readonly evidenceId: string;
   readonly graph: JavaScriptApplicationGraph;
@@ -36,7 +35,6 @@ interface ExportCandidate {
   readonly trusted: boolean;
 }
 
-/** Exact selector result plus any admitted static return-shape projection. */
 export type SelectedJavaScriptExport =
   | {
       readonly selection: Extract<SelectorResult, { status: "selected" }>;
@@ -51,13 +49,11 @@ export type SelectedJavaScriptExport =
       readonly limitations: readonly string[];
     };
 
-/** Complete return-shape inventory retained from an authenticated projection. */
 export interface RetainedJavaScriptExportShapes {
   readonly shapes: readonly Shape[];
   readonly omitted: number;
 }
 
-/** Select one exact trusted export and its exact static return-shape observation. */
 export const selectJavaScriptExport = (
   side: JavaScriptExportShapeSideInput,
 ): SelectedJavaScriptExport => {
@@ -124,7 +120,6 @@ export const selectJavaScriptExport = (
   };
 };
 
-/** Retain every authenticated variant with its explicit slot presence. */
 export const retainJavaScriptExportShapes = (
   selection: SelectedJavaScriptExport,
 ): RetainedJavaScriptExportShapes => ({

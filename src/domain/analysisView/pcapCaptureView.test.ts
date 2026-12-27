@@ -284,3 +284,40 @@ it("continues byte-limited URI pages without dropping or truncating rows", () =>
     ANALYSIS_VIEW_PAGE_BYTES,
   );
 });
+
+it("continues through a retained HTTP URI larger than the page allowance", () => {
+  const uris = [
+    "/before",
+    "/query?" + "x".repeat(ANALYSIS_VIEW_PAGE_BYTES),
+    "/after",
+  ];
+  const parent = capture("", [], uris);
+  const read = (offset: number) =>
+    projectAnalysisView(parent, {
+      kind: "pcap",
+      facet: "http-uris",
+      offset,
+      limit: uris.length,
+    });
+  expect(read(0)).toMatchObject({
+    ok: true,
+    value: {
+      page: { items: [uris[0]] },
+      coverage: { total: 3, next_offset: 1 },
+    },
+  });
+  expect(read(1)).toMatchObject({
+    ok: true,
+    value: {
+      page: { items: [uris[1]] },
+      coverage: { total: 3, next_offset: 2 },
+    },
+  });
+  expect(read(2)).toMatchObject({
+    ok: true,
+    value: {
+      page: { items: [uris[2]] },
+      coverage: { total: 3, next_offset: null },
+    },
+  });
+});

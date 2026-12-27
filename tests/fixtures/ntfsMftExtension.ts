@@ -1,4 +1,3 @@
-/** Source-built FILE records; no production decoder is used to construct them. */
 export const residentMftAttribute = (
   type: number,
   id: number,
@@ -111,7 +110,6 @@ export const linkedMftFixture = (): Buffer =>
     }),
   ]);
 
-/** Minimal FILE slot used to pair source-only journal acquisitions. */
 export const emptyJournalMftRecord = (sequence: number): Buffer => {
   const record = Buffer.alloc(1024);
   record.write("FILE");

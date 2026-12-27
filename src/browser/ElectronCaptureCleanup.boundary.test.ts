@@ -10,7 +10,6 @@ import {
 import { observeOwnedProcessLineage } from "../process/ProcessOwnershipObservation.js";
 import { ElectronCaptureCleanup } from "./ElectronCaptureCleanup.js";
 
-// An authored idle Node fixture exercises POSIX ownership; it is not Electron.
 it.skipIf(process.platform === "win32")(
   "retains transport recovery after real owned process-family cleanup",
   async () => {

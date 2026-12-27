@@ -17,6 +17,8 @@ import {
   clearSemanticValueCaches,
   evaluateSemanticBinding,
   evaluateSemanticExpression,
+  evaluateSemanticExpressionBeforeInvocation,
+  semanticValueDefinitelyNullish,
   evaluateSemanticProvenance,
 } from "./javascriptSemanticValues.js";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
@@ -193,8 +195,6 @@ ${rebound ? "a=0; b=0;" : ""}
         if (entry.name === "a" || entry.name === "b")
           evaluateSemanticBinding(entry, state);
     const value = evaluateSemanticBinding(binding, state);
-    // These object initializers read common before its lexical declaration.
-    // Expanding them into an abstract cycle would invent a runtime value.
     for (const [side, own] of [
       ["first", "a"],
       ["second", "b"],
@@ -334,8 +334,6 @@ const root = ${balancedOr(aliases)};
       work: bindingMemberships + unionCalls,
     };
   };
-  // Balanced depths remain small; doubling both independent widths must not
-  // quadruple proof construction/work while all meaningful aliases survive.
   const small = measure(32);
   const large = measure(64);
   expect(small.storage).toBeGreaterThan(0);
@@ -491,7 +489,6 @@ it.each([false, true])(
     );
     if (binding === undefined) throw new Error("Missing source binding");
 
-    // Track aggregate values only in snapshots owned by the analysis state.
     const stateCaptures = new WeakSet<object>();
     const stateSnapshots = new WeakSet<object>();
     let aggregateAccesses = 0;
@@ -565,3 +562,80 @@ it.each([false, true])(
     }
   },
 );
+
+it.each([false, true])(
+  "keeps pre-invocation value queries separate from ordinary caches (prewarm: %s)",
+  (prewarm) => {
+    const parsed = parseJavaScriptSource(
+      "export {}; const opts={get:undefined}; consume(opts);",
+      "options.mjs",
+    );
+    if (parsed === null) throw new Error("Expected source");
+    const index = completeSemanticSteps(
+      indexJavaScriptBindingsWithReceiversSteps(parsed.program),
+    );
+    completeSemanticSteps(index.indexMemberMutationFactsSteps());
+    let checked = false;
+    traverseJavaScriptAst(parsed.program, {
+      enter(node) {
+        if (
+          node.type !== "CallExpression" ||
+          node.callee.type !== "Identifier" ||
+          node.callee.name !== "consume"
+        )
+          return;
+        const argument = node.arguments[0];
+        if (argument?.type !== "Identifier")
+          throw new Error("Expected argument");
+        const ordinary = () =>
+          evaluateSemanticExpression(argument, index.bindings, node, "query");
+        if (prewarm) expect(ordinary().status).toBe("unknown");
+        const value = evaluateSemanticExpressionBeforeInvocation(
+          argument,
+          index.bindings,
+          node,
+        );
+        expect(value.status).toBe("object");
+        expect(semanticValueDefinitelyNullish(property(value, "get"))).toBe(
+          true,
+        );
+        expect(ordinary().status).toBe("unknown");
+        checked = true;
+      },
+    });
+    expect(checked).toBe(true);
+  },
+);
+
+it("preserves an earlier call escape before a later invocation", () => {
+  const parsed = parseJavaScriptSource(
+    "export {}; const opts={get:false}; consume(opts); consume(opts);",
+    "repeated-options.mjs",
+  );
+  if (parsed === null) throw new Error("Expected source");
+  const index = completeSemanticSteps(
+    indexJavaScriptBindingsWithReceiversSteps(parsed.program),
+  );
+  completeSemanticSteps(index.indexMemberMutationFactsSteps());
+  const statuses: string[] = [];
+  traverseJavaScriptAst(parsed.program, {
+    enter(node) {
+      if (
+        node.type !== "CallExpression" ||
+        node.callee.type !== "Identifier" ||
+        node.callee.name !== "consume"
+      )
+        return;
+      const argument = node.arguments[0];
+      if (argument?.type !== "Identifier") throw new Error("Expected argument");
+      statuses.push(
+        evaluateSemanticExpressionBeforeInvocation(
+          argument,
+          index.bindings,
+          node,
+        ).status,
+      );
+    },
+  });
+  expect(statuses).toEqual(["object", "unknown"]);
+});

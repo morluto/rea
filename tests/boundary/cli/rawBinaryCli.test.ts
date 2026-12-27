@@ -6,6 +6,7 @@ import { expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { buildGamecubeDol } from "../../../src/domain/gamecubeDol.fixture.js";
+// distinct-adapter: CLI checks raw-binary format and architecture selection, headerless-image refusal, entry alignment before provider startup and Hopper display claims. MCP boundary checks lifecycle output contracts, architecture omission errors and canonical entry session replacement.
 
 cliTest(
   "validates GameCube format and architecture selections",
@@ -26,7 +27,6 @@ cliTest(
       environment: { HOME: root, XDG_CONFIG_HOME: root, XDG_CACHE_HOME: root },
     });
     expect(result.exitCode).toBe(1);
-    // open_binary's pairing rule refuses before the target is opened.
     expect(result.json).toMatchObject({
       code: "invalid_request",
       details: {
@@ -72,7 +72,6 @@ cliTest(
         XDG_CACHE_HOME: root,
       },
     });
-    // Detection never assumes raw-binary; the refusal names the explicit load.
     expect(before.exitCode).not.toBe(0);
     expect(before.json).toMatchObject({
       details: { constraint: "file_format_rejected" },

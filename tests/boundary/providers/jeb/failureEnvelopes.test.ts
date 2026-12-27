@@ -21,8 +21,6 @@ const requestSchema = z.object({
 
 type EnvelopeEncoding = "structured" | "json-text";
 
-// Exercise the SDK decoder and the public REA tool together. The producer serves
-// both documented envelope encodings without mocking either MCP client.
 const startProducer = async (
   payload: JsonValue,
   encoding: EnvelopeEncoding,
@@ -58,7 +56,6 @@ const startProducer = async (
         };
       } else if (message.method === "tools/call") {
         calls.push(message.params);
-        // Distinct valid fallback detects any loss of structured evidence.
         const text =
           encoding === "structured"
             ? '{"success":false}'
@@ -132,6 +129,31 @@ const failures: {
     message: "PROJECT_BUSY",
   },
   {
+    name: "close project is explicitly unnecessary",
+    encoding: "structured",
+    payload: {
+      success: false,
+      error: {
+        code: "PROJECT_BUSY",
+        recovery_required_before_retry: false,
+        recovery_tool: "close_project",
+      },
+    },
+    message: "PROJECT_BUSY",
+  },
+  {
+    name: "required recovery without a named step",
+    encoding: "json-text",
+    payload: {
+      success: false,
+      error: {
+        code: "PROJECT_BUSY",
+        recovery_required_before_retry: true,
+      },
+    },
+    message: "PROJECT_BUSY",
+  },
+  {
     name: "outer message without nested error",
     encoding: "json-text",
     payload: { success: false, message: "Project cannot be opened" },
@@ -193,6 +215,41 @@ it.each(failures)(
     expect(projected.error).toMatchObject({
       code: "execution_failure",
       message,
+      retryable: false,
+      retry_class: "never",
+      remediation: { action: message },
+    });
+    expect(projected.error.details.diagnostics).toEqual({
+      endpoint,
+      upstream_response: payload,
+      input,
+    });
+  },
+);
+
+it.each(["structured", "json-text"] as const)(
+  "names the JEB project owner's prerequisite for a %s refusal",
+  async (encoding) => {
+    const payload: JsonValue = {
+      success: false,
+      error: {
+        code: "PROJECT_BUSY",
+        message: "A JEB project is already open",
+        recovery_required_before_retry: true,
+        recovery_tool: "close_project",
+      },
+      metadata: { retain: "the original refusal" },
+    };
+    const { projected, endpoint } = await refuseOpenProject(payload, encoding);
+    expect(projected.error).toMatchObject({
+      code: "execution_failure",
+      message: "A JEB project is already open",
+      retryable: false,
+      retry_class: "never",
+      remediation: {
+        action:
+          "Ask the project owner to close the active project in their JEB client. Then retry open_jeb_project with the same path.",
+      },
     });
     expect(projected.error.details.diagnostics).toEqual({
       endpoint,
@@ -283,6 +340,8 @@ it.each(exhaustion)(
         jvm_exhaustion_area: area,
       },
     });
+    expect(projected.error.details).not.toHaveProperty("limit");
+    expect(projected.error.details).not.toHaveProperty("refusal");
     expect(projected.error.remediation.action).toMatch(remediation);
   },
 );

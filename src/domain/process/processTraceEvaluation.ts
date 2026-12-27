@@ -1,4 +1,5 @@
-import { countValues } from "../valueCounts.js";
+import { appendToMapList } from "../appendToMapList.js";
+import { consumeCount, countValues } from "../valueCounts.js";
 import { z } from "zod";
 
 import type { JsonValue } from "../jsonValue.js";
@@ -57,7 +58,6 @@ const diagnosticSchema = z.strictObject({
   locations: z.array(processObservationLocationSchema),
 });
 
-/** Structured verdict for one declared process trace language. */
 export const processTraceComparisonResultSchema = z.strictObject({
   verdict: z.enum(["equivalent", "different", "nonconforming", "unknown"]),
   left: sideResultSchema,
@@ -82,7 +82,7 @@ const scopesFor = (
       if (source.startsWith("terminal_")) return "terminal";
       if (source === "lifecycle") return "exit";
       if (source === "filesystem") return "filesystem";
-      if (source === "process") return "process";
+      if (source === "process" || source === "process_events") return source;
       return "interaction";
     }),
   );
@@ -124,21 +124,36 @@ const failure = (input: FailureInput): EvaluatedSide => ({
   },
 });
 
+const unknownCrossSourceOrder = (
+  input: Omit<FailureInput, "message">,
+): EvaluatedSide => ({
+  result: unknownSide(input.rawTrace),
+  diagnostic: {
+    kind: input.kind,
+    message:
+      "Process-tree events are recorded separately, so their order relative to other observations is unknown.",
+    event_ids: [...input.eventIds],
+    locations: [...input.locations],
+  },
+});
+
+type FiniteTraceLanguage = Extract<
+  ProcessTraceSpecification["language"],
+  { readonly kind: "finite_traces" }
+>;
+
 type FiniteTraceEvaluation =
   | { readonly status: "pass"; readonly variant: string }
   | {
       readonly status: "fail";
+      readonly matchedPrefix: number;
       readonly eventIds: readonly string[];
       readonly locationIndexes: readonly number[];
     };
 
-/** Distinguish pure omissions from displaced successors, without relaxing the language. */
 const finiteTraceOmissions = (
   ids: readonly string[],
-  tokens: Extract<
-    ProcessTraceSpecification["language"],
-    { kind: "finite_traces" }
-  >["variants"][number]["trace"],
+  tokens: FiniteTraceLanguage["variants"][number]["trace"],
 ): readonly string[] | undefined => {
   let observed = 0;
   const missing: string[] = [];
@@ -148,10 +163,7 @@ const finiteTraceOmissions = (
     );
     while (observed < ids.length) {
       const id = ids[observed];
-      const count = id === undefined ? 0 : (remaining.get(id) ?? 0);
-      if (id === undefined || count === 0) break;
-      if (count === 1) remaining.delete(id);
-      else remaining.set(id, count - 1);
+      if (id === undefined || !consumeCount(remaining, id)) break;
       observed++;
     }
     for (const [id, count] of remaining)
@@ -160,13 +172,9 @@ const finiteTraceOmissions = (
   return observed === ids.length && missing.length > 0 ? missing : undefined;
 };
 
-/** Match variants once, retaining the best-prefix mismatch for attribution. */
 const evaluateFiniteTrace = (
   ids: readonly string[],
-  language: Extract<
-    ProcessTraceSpecification["language"],
-    { kind: "finite_traces" }
-  >,
+  language: FiniteTraceLanguage,
 ): FiniteTraceEvaluation => {
   let bestPrefix = -1;
   const bestEventIds = new Set<string>();
@@ -199,13 +207,9 @@ const evaluateFiniteTrace = (
       const remaining = countValues(expected);
       const unexpected: Array<{ readonly id: string; readonly index: number }> =
         [];
-      for (const [index, eventId] of actual.entries()) {
-        const count = remaining.get(eventId) ?? 0;
-        if (count === 0)
+      for (const [index, eventId] of actual.entries())
+        if (!consumeCount(remaining, eventId))
           unexpected.push({ id: eventId, index: offset + index });
-        else if (count === 1) remaining.delete(eventId);
-        else remaining.set(eventId, count - 1);
-      }
       const missing = [...remaining].flatMap(([eventId, count]) =>
         Array.from({ length: count }, () => eventId),
       );
@@ -238,6 +242,7 @@ const evaluateFiniteTrace = (
 
   return {
     status: "fail",
+    matchedPrefix: Math.max(0, bestPrefix),
     eventIds: [...bestEventIds],
     locationIndexes: [...bestLocationIndexes],
   };
@@ -246,6 +251,106 @@ const evaluateFiniteTrace = (
 type MatchedTrace = {
   readonly rawTrace: z.infer<typeof matchedEventSchema>[];
   readonly locationsById: ReadonlyMap<string, ProcessObservationLocation[]>;
+};
+
+const isProcessTreeLocation = (location: ProcessObservationLocation): boolean =>
+  location.collection === "process_tree_events";
+
+const mixedTraceOrder = (
+  { rawTrace }: MatchedTrace,
+  specification: ProcessTraceSpecification,
+) => {
+  const treeEntry = rawTrace.find(({ location }) =>
+    isProcessTreeLocation(location),
+  );
+  const journalEntry = rawTrace.find(
+    ({ location }) => !isProcessTreeLocation(location),
+  );
+  if (treeEntry === undefined || journalEntry === undefined) return null;
+  return {
+    processEventIds: new Set(
+      specification.events.flatMap(({ source, id }) =>
+        source === "process_events" ? [id] : [],
+      ),
+    ),
+    locations: [treeEntry.location, journalEntry.location],
+    eventIds: [treeEntry.event_id, journalEntry.event_id],
+  };
+};
+
+type MixedTraceOrder = NonNullable<ReturnType<typeof mixedTraceOrder>>;
+
+const evaluateMixedFiniteTrace = (
+  ids: readonly string[],
+  language: FiniteTraceLanguage,
+  order: MixedTraceOrder,
+): FiniteTraceEvaluation | { readonly status: "unknown" } => {
+  const streams = [true, false].map((treeStream) => {
+    const belongs = (id: string) =>
+      order.processEventIds.has(id) === treeStream;
+    const entries = ids.flatMap((id, index) =>
+      belongs(id) ? [{ id, index }] : [],
+    );
+    return { belongs, entries, ids: entries.map(({ id }) => id) };
+  });
+  let compatible = false;
+  let bestPrefix = -1;
+  const eventIds = new Set<string>();
+  const locationIndexes = new Set<number>();
+  for (const variant of language.variants) {
+    if (compatible && variant.trace.length > 1) continue;
+    const projections = streams.map((stream) => {
+      const trace = variant.trace.flatMap((token) => {
+        const events = (
+          typeof token === "string" ? [token] : token.unordered
+        ).filter(stream.belongs);
+        return events.length === 0 ? [] : [{ unordered: events }];
+      });
+      return {
+        stream,
+        evaluation: evaluateFiniteTrace(stream.ids, {
+          kind: "finite_traces",
+          variants: [{ id: variant.id, trace }],
+        }),
+      };
+    });
+    if (projections.every(({ evaluation }) => evaluation.status === "pass")) {
+      if (variant.trace.length === 1)
+        return { status: "pass", variant: variant.id };
+      compatible = true;
+      continue;
+    }
+    const prefix = projections.reduce(
+      (count, { stream, evaluation }) =>
+        count +
+        (evaluation.status === "pass"
+          ? stream.ids.length
+          : evaluation.matchedPrefix),
+      0,
+    );
+    if (prefix < bestPrefix) continue;
+    if (prefix > bestPrefix) {
+      bestPrefix = prefix;
+      eventIds.clear();
+      locationIndexes.clear();
+    }
+    for (const { stream, evaluation } of projections) {
+      if (evaluation.status === "pass") continue;
+      for (const id of evaluation.eventIds) eventIds.add(id);
+      for (const index of evaluation.locationIndexes) {
+        const original = stream.entries[index];
+        if (original !== undefined) locationIndexes.add(original.index);
+      }
+    }
+  }
+  return compatible
+    ? { status: "unknown" }
+    : {
+        status: "fail",
+        matchedPrefix: Math.max(0, bestPrefix),
+        eventIds: [...eventIds],
+        locationIndexes: [...locationIndexes],
+      };
 };
 
 const collectRecords = (
@@ -307,9 +412,7 @@ const matchRecords = (
         rawTrace,
       });
     rawTrace.push({ event_id: match.id, location: record.location });
-    const locations = locationsById.get(match.id) ?? [];
-    locations.push(record.location);
-    locationsById.set(match.id, locations);
+    appendToMapList(locationsById, match.id, record.location);
   }
   return { rawTrace, locationsById };
 };
@@ -341,14 +444,40 @@ type PartialOrderLanguage = Extract<
 const evaluateOrderingConstraints = (
   trace: MatchedTrace,
   language: PartialOrderLanguage,
-): { readonly failure: EvaluatedSide | null; readonly satisfied: string[] } => {
+): {
+  readonly failure: EvaluatedSide | null;
+  readonly uncertainty: EvaluatedSide | null;
+  readonly satisfied: string[];
+} => {
   const satisfied: string[] = [];
   const failures: FailureInput[] = [];
+  let uncertainty: EvaluatedSide | null = null;
+  const ordered = (
+    left: ProcessObservationLocation,
+    right: ProcessObservationLocation,
+    eventIds: readonly string[],
+  ): boolean => {
+    if (isProcessTreeLocation(left) === isProcessTreeLocation(right))
+      return true;
+    uncertainty ??= unknownCrossSourceOrder({
+      kind: "edge",
+      eventIds,
+      locations: [left, right],
+      rawTrace: trace.rawTrace,
+    });
+    return false;
+  };
   for (const edge of language.happens_before) {
     const before = trace.locationsById.get(edge.before) ?? [];
     const after = trace.locationsById.get(edge.after) ?? [];
     const lastBefore = before.at(-1);
     const firstAfter = after[0];
+    if (
+      lastBefore !== undefined &&
+      firstAfter !== undefined &&
+      !ordered(lastBefore, firstAfter, [edge.before, edge.after])
+    )
+      continue;
     if (lastBefore === undefined && firstAfter !== undefined)
       failures.push({
         kind: "edge",
@@ -376,6 +505,12 @@ const evaluateOrderingConstraints = (
     const anchors = trace.locationsById.get(constraint.anchor) ?? [];
     const firstEvent = events[0];
     const firstAnchor = anchors[0];
+    if (
+      firstEvent !== undefined &&
+      firstAnchor !== undefined &&
+      !ordered(firstEvent, firstAnchor, [constraint.event, constraint.anchor])
+    )
+      continue;
     if (firstEvent !== undefined && firstAnchor === undefined)
       failures.push({
         kind: "edge",
@@ -398,7 +533,7 @@ const evaluateOrderingConstraints = (
       });
     else satisfied.push(`not_before:${constraint.event}:${constraint.anchor}`);
   }
-  if (failures.length === 0) return { failure: null, satisfied };
+  if (failures.length === 0) return { failure: null, uncertainty, satisfied };
   const unique = <T>(values: readonly T[], key: (value: T) => string): T[] => [
     ...new Map(values.map((value) => [key(value), value])).values(),
   ];
@@ -416,46 +551,71 @@ const evaluateOrderingConstraints = (
       ),
       rawTrace: trace.rawTrace,
     }),
+    uncertainty,
     satisfied,
   };
 };
 
-const boundaryFailure = (
+const evaluateBoundary = (
   trace: MatchedTrace,
   kind: "prefix" | "suffix",
   expected: readonly string[],
+  order: MixedTraceOrder | null,
 ): EvaluatedSide | null => {
-  const ids = trace.rawTrace.map(({ event_id }) => event_id);
-  const actual =
-    kind === "prefix"
-      ? ids.slice(0, expected.length)
-      : expected.length === 0
-        ? []
-        : ids.slice(-expected.length);
-  if (canonicalTraceJson(actual) === canonicalTraceJson(expected)) return null;
-  const locations =
-    kind === "prefix"
-      ? trace.rawTrace.slice(0, expected.length)
-      : trace.rawTrace.slice(-expected.length);
-  return failure({
-    kind,
-    message: `Observed trace does not satisfy the declared ${kind}.`,
-    eventIds: expected,
-    locations: locations.map(({ location }) => location),
-    rawTrace: trace.rawTrace,
-  });
+  if (expected.length === 0) return null;
+  const groups =
+    order === null
+      ? [{ observed: trace.rawTrace, required: expected }]
+      : [true, false].map((treeStream) => ({
+          observed: trace.rawTrace.filter(
+            ({ location }) => isProcessTreeLocation(location) === treeStream,
+          ),
+          required: expected.filter(
+            (id) => order.processEventIds.has(id) === treeStream,
+          ),
+        }));
+  for (const { observed, required } of groups) {
+    if (required.length === 0) continue;
+    const actual =
+      kind === "prefix"
+        ? observed.slice(0, required.length)
+        : observed.slice(-required.length);
+    if (
+      canonicalTraceJson(actual.map(({ event_id }) => event_id)) ===
+      canonicalTraceJson(required)
+    )
+      continue;
+    return failure({
+      kind,
+      message: `Observed trace does not satisfy the declared ${kind}.`,
+      eventIds: expected,
+      locations: actual.map(({ location }) => location),
+      rawTrace: trace.rawTrace,
+    });
+  }
+  return order === null
+    ? null
+    : unknownCrossSourceOrder({
+        kind,
+        eventIds: expected,
+        locations: order.locations,
+        rawTrace: trace.rawTrace,
+      });
 };
 
 const evaluatePartialOrder = (
   trace: MatchedTrace,
   language: PartialOrderLanguage,
+  order: MixedTraceOrder | null,
 ): EvaluatedSide => {
   const ordering = evaluateOrderingConstraints(trace, language);
   if (ordering.failure !== null) return ordering.failure;
-  const prefixFailure = boundaryFailure(trace, "prefix", language.prefix);
-  if (prefixFailure !== null) return prefixFailure;
-  const suffixFailure = boundaryFailure(trace, "suffix", language.suffix);
-  if (suffixFailure !== null) return suffixFailure;
+  const prefix = evaluateBoundary(trace, "prefix", language.prefix, order);
+  if (prefix?.result.status === "fail") return prefix;
+  const suffix = evaluateBoundary(trace, "suffix", language.suffix, order);
+  if (suffix?.result.status === "fail") return suffix;
+  const uncertain = ordering.uncertainty ?? prefix ?? suffix;
+  if (uncertain !== null) return uncertain;
   const satisfied = ordering.satisfied;
   satisfied.push(
     ...language.unordered_groups.map(
@@ -483,14 +643,31 @@ const evaluateMatchedTrace = (
 ): EvaluatedSide => {
   const invalidCardinality = cardinalityFailure(trace, specification);
   if (invalidCardinality !== null) return invalidCardinality;
+  const order = mixedTraceOrder(trace, specification);
   if (specification.language.kind === "partial_order")
-    return evaluatePartialOrder(trace, specification.language);
+    return evaluatePartialOrder(trace, specification.language, order);
   const ids = trace.rawTrace.map(({ event_id }) => event_id);
-  const evaluation = evaluateFiniteTrace(ids, specification.language);
+  let evaluation: FiniteTraceEvaluation;
+  if (order === null)
+    evaluation = evaluateFiniteTrace(ids, specification.language);
+  else {
+    const mixed = evaluateMixedFiniteTrace(ids, specification.language, order);
+    if (mixed.status === "unknown")
+      return unknownCrossSourceOrder({
+        kind: "trace",
+        eventIds: order.eventIds,
+        locations: order.locations,
+        rawTrace: trace.rawTrace,
+      });
+    evaluation = mixed;
+  }
   return evaluation.status === "fail"
     ? failure({
         kind: "trace",
-        message: "Observed events do not match any finite trace variant.",
+        message:
+          order === null
+            ? "Observed events do not match any finite trace variant."
+            : "No finite trace variant matches the event counts and order within the observed streams.",
         eventIds: evaluation.eventIds,
         locations: evaluation.locationIndexes.flatMap((index) => {
           const location = trace.rawTrace[index]?.location;

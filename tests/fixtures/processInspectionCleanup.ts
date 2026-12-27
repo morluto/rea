@@ -7,7 +7,6 @@ import {
 } from "../../src/filesystem/OwnedRegularFile.js";
 import { createTestTempDirectory } from "./temporaryDirectory.js";
 
-/** The production file owner keeps the real descriptor after its controlled close rejection. */
 export const failedInspectionDescriptor = async (directory?: string) => {
   const root =
     directory ?? (await createTestTempDirectory("rea-inspection-fd-"));

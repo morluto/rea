@@ -8,7 +8,13 @@ import { FIXTURE_TOOLS, fixtureCommand } from "./fixture-toolchain.mjs";
 
 const execute = promisify(execFile);
 
-/** Build a source-owned freestanding ELF; never execute its target code. */
+const MIPS_ISA_FLAGS = {
+  mips1: 0x00000000,
+  mips2: 0x10000000,
+  mips32: 0x50000000,
+  mips32r2: 0x70000000,
+};
+
 export async function buildMipsFixture(
   directory,
   byteOrder,
@@ -22,6 +28,9 @@ export async function buildMipsFixture(
     throw new Error("MIPS fixture float ABI must be hard or soft");
   const recordlessAbi = options.recordlessAbi;
   const legacy = recordlessAbi !== undefined;
+  const isa = options.isa ?? (legacy ? "mips32" : "mips32r2");
+  const isaFlags = MIPS_ISA_FLAGS[isa];
+  if (isaFlags === undefined) throw new Error(`Unknown MIPS ISA ${isa}`);
   const soft = floatAbi === "soft";
   const target = byteOrder === "little" ? "mipsel-linux-gnu" : "mips-linux-gnu";
   const source = fileURLToPath(new URL("../c/mips.c", import.meta.url));
@@ -31,11 +40,11 @@ export async function buildMipsFixture(
   const probe = fileURLToPath(new URL("./mips-probe.S", import.meta.url));
   const path = join(
     directory,
-    `${target}${soft ? "-soft-float" : ""}${legacy ? `-recordless-${recordlessAbi}` : ""}.elf`,
+    `${target}${soft ? "-soft-float" : ""}${legacy ? `-recordless-${recordlessAbi}-${isa}` : ""}.elf`,
   );
   const args = [
     `--target=${target}`,
-    `-march=${legacy ? "mips32" : "mips32r2"}`,
+    `-march=${isa}`,
     "-mabi=32",
     ...(soft ? ["-msoft-float"] : []),
     ...(recordlessAbi === "o32"
@@ -60,12 +69,10 @@ export async function buildMipsFixture(
     2,
     args,
     {
-      expectedFlags:
-        recordlessAbi === "o32" ? 0x50001007 : legacy ? 0x50001001 : 0x70001001,
+      expectedFlags: isaFlags + (recordlessAbi === "o32" ? 0x1007 : 0x1001),
     },
     run,
   );
-  // Retype the ABI record independently of the ABI declared by the ELF header.
   let attested = compiled;
   if (legacy) {
     const raw = await readFile(path);
@@ -82,8 +89,6 @@ export async function buildMipsFixture(
         ? raw.readUInt32LE(offset)
         : raw.readUInt32BE(offset);
     const flags = read32(36);
-    if ((flags & 0xf0000000) !== 0x50000000)
-      throw new Error("Legacy fixture did not build as EF_MIPS_ARCH_32");
     if (recordlessAbi === "unspecified") write32(36, flags & ~0x0000f000);
     const programOffset = read32(28);
     const programCount = read16(44);
@@ -101,9 +106,6 @@ export async function buildMipsFixture(
       const offset = sectionOffset + index * 40;
       if (read32(offset + 4) === 0x7000002a) write32(offset + 4, 1);
     }
-    // GNU readelf resolves the record by section name, not type, so a retyped
-    // header alone keeps a named declaration. Replace the name in the string
-    // table in place, preserving every remaining name and offset.
     const stringTableIndex = read16(50);
     const stringTableOffset =
       stringTableIndex < sectionCount
@@ -127,7 +129,7 @@ export async function buildMipsFixture(
         : patched.readUInt32BE(36);
     if (
       patchedFlags !==
-      (recordlessAbi === "unspecified" ? 0x50000001 : 0x50001007)
+      isaFlags + (recordlessAbi === "unspecified" ? 1 : 0x1007)
     )
       throw new Error(
         "Legacy fixture did not end with the recordless o32 declaration",
@@ -141,6 +143,7 @@ export async function buildMipsFixture(
   return {
     ...attested,
     legacy,
+    isa,
     float_abi: floatAbi,
     source_sha256: createHash("sha256")
       .update(await readFile(source))
@@ -158,11 +161,6 @@ export async function buildMipsFixture(
   };
 }
 
-/**
- * Build the source-owned ET_REL object. `-G0` keeps gp-relative relocations
- * out, and `kernelModule` adds the soft-float long-call options Linux MIPS
- * modules use, so every call becomes a HI16/LO16 pair.
- */
 export async function buildMipsRelocatableFixture(
   directory,
   byteOrder,
@@ -184,7 +182,6 @@ export async function buildMipsRelocatableFixture(
     "-mno-abicalls",
     "-fno-pic",
     "-G0",
-    // Keeps powf(1.5f, 2.5f) a real external call instead of a folded constant.
     "-fno-builtin",
     "-O1",
     "-c",
@@ -202,13 +199,6 @@ export async function buildMipsRelocatableFixture(
   };
 }
 
-/**
- * Build the source-owned PIC shared library (ET_DYN) with LLD, which records
- * the MIPS GOT layout in MIPS_LOCAL_GOTNO/MIPS_GOTSYM. `softFloat` builds the
- * same library for a soft-float o32 system. Like GNU ld output, text shares
- * the first segment (page zero, so its local GOT page entry is zero) and
- * PIC calls stay `jalr $25` through the GOT instead of relaxing to `bal`.
- */
 export async function buildMipsSharedFixture(
   directory,
   byteOrder,
@@ -253,7 +243,6 @@ export async function buildMipsSharedFixture(
   };
 }
 
-/** Compile and attest the shared ELF32/o32/MIPS32r2 fixture boundary. */
 async function compileMipsFixture(
   path,
   byteOrder,

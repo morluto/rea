@@ -1,6 +1,7 @@
 import { fileIdentity } from "../../tests/fixtures/evidenceSubject.js";
 import { expect, it } from "vitest";
 import { WebNetworkCaptureService } from "./WebNetworkCaptureService.js";
+import { decodeHarCapture } from "../browser/history/HarCapture.js";
 import { historicalHar } from "../../tests/fixtures/historicalHar.js";
 import { err, ok } from "../domain/result.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -235,7 +236,6 @@ it("projects completed raw capture facts on failure through the sensitivity rule
       records: [{ ordinal: 0 }],
     },
   });
-  // Caller spellings belong to the CLI delivery, not the service.
   expect(partial.caller_input_path).toBeUndefined();
   expect(JSON.stringify(partial)).not.toContain("private-marker");
 });
@@ -651,7 +651,6 @@ it("rejects relative descriptor paths before starting a capture decoder", async 
   });
 });
 
-/** HAR-shaped record whose credential-named members hold values the decoder retains. */
 const credentialNamedReport = (): WebNetworkCapture => {
   const report = fixture();
   report.records[0]!.reported = {
@@ -701,7 +700,6 @@ it("counts credential-named members that hold a retained value, by pointer and n
     "record 0 response /session_token",
   ])
     expect(limitation).toContain(pointer);
-  // Redacted standard credentials and ordinary names are not counted.
   expect(limitation).not.toContain("Authorization");
   expect(limitation).not.toContain("Accept");
   for (const value of ["demo-token", "demo-key", "demo-pass", "demo-session"])
@@ -739,6 +737,62 @@ it("bounds the listed pointers so a long member name cannot inflate the limitati
   expect(limitation).toContain("1 more not listed");
   expect(limitation).not.toContain(long);
   expect(limitation!.length).toBeLessThan(1024 + 400);
+});
+
+it("stops counting a credential name once the HAR decoder removes its value", async () => {
+  const { log } = historicalHar();
+  const entry = log.entries[0]!;
+  const reported = credentialNamedReport().records[0]!.reported as {
+    readonly request: object;
+    readonly response: object;
+  };
+  const har = JSON.stringify({
+    log: {
+      ...log,
+      entries: [
+        {
+          ...entry,
+          request: {
+            ...entry.request,
+            ...reported.request,
+            headers: [
+              { name: "Authorization", value: "Bearer demo-bearer" },
+              { name: "X-Demo-Token", value: "demo-token" },
+            ],
+          },
+          response: {
+            ...entry.response,
+            content: {
+              size: 32,
+              mimeType: "application/json",
+              text: '{"session_token":"demo-session"}',
+            },
+          },
+        },
+      ],
+    },
+  });
+  const count = async (sensitive: readonly string[]) => {
+    const result = await new WebNetworkCaptureService({
+      inspect: () =>
+        Promise.resolve(
+          ok({ ...fixture(), ...decodeHarCapture(har, sensitive) }),
+        ),
+    }).inspect({
+      capture_path: "/capture.har",
+      format: "har",
+      sensitive_values: [...sensitive],
+    });
+    if (!result.ok) throw result.error;
+    return credentialNameLimitation(result.value.limitations);
+  };
+  const [retained] = await count([]);
+  expect(retained).toMatch(/^4 /);
+  expect(retained).not.toContain("demo-bearer");
+  const [excluded] = await count(["demo-token", "demo-pass"]);
+  expect(excluded).toMatch(/^2 /);
+  expect(excluded).toContain("record 0 request query api_key");
+  expect(excluded).toContain("record 0 response /session_token");
 });
 
 it("adds no credential-name limitation when no counted name holds a value", async () => {
@@ -827,7 +881,6 @@ it("shares the credential-name scan's value budget across the selected records",
 
 it("reports a response body whose retained source is unavailable", async () => {
   const report = credentialNamedReport();
-  // A base64 body with no retained binary field has no source to decode.
   report.records[0]!.reported = {
     request: { method: "GET", url: "https://example.test/unretained" },
     response: {

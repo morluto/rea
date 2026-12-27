@@ -6,7 +6,6 @@ import { CAPABILITY_DECLARATIONS } from "../../src/composition/capabilityDeclara
 import { projectForTest } from "../../scripts/lib/test-projects.mjs";
 import { PROVIDER_CAPABILITY_CONFORMANCE } from "./providerCapabilityCases.js";
 
-/** Test projects that run REA through its public CLI or MCP workflows. */
 const PUBLIC_WORKFLOW_PROJECTS = new Set([
   "acceptance",
   "cli-boundary",

@@ -272,7 +272,6 @@ it("refuses an action step id that the provider reserves for the initial state",
   const rejected = browserScenarioSchema.safeParse(scenario("scenario_start"));
   expect(rejected.success).toBe(false);
   expect(rejected.error?.issues[0]?.path).toEqual(["actions", 1, "step_id"]);
-  // Only the exact identity is reserved; a similar caller id stays valid.
   expect(
     browserScenarioSchema.parse(scenario("scenario_start_2")).actions,
   ).toHaveLength(2);

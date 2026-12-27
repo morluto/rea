@@ -32,22 +32,12 @@ type ParameterDefault = NonNullable<
 >[number];
 
 interface ParamRuns {
-  /** Validated ParamList starts by MethodDef row; zero is an invalid coordinate. */
   readonly starts: Uint32Array;
-  /** Largest end of a nonempty valid run in an earlier row. */
   readonly earlierEnd: Uint32Array;
-  /** Smallest start of a nonempty valid run in a later row. */
   readonly laterStart: Uint32Array;
   readonly sentinel: number;
 }
 
-/**
- * ECMA-335 II.22.26: a run continues to the next MethodDef row's ParamList, so
- * runs follow MethodDef order. A nonempty run out of order with another one
- * is contradictory rather than rescanned: accepted runs are disjoint, examined
- * positions stay bounded by the Param list, and attribution costs one pass
- * over MethodDef coordinates.
- */
 const readParamRuns = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -87,7 +77,6 @@ const readParamRuns = (
   return { starts, earlierEnd, laterStart, sentinel };
 };
 
-/** The list positions one MethodDef owns, or the reason they are unknown. */
 const attributedRun = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -131,11 +120,6 @@ const attributedRun = (
   return { start, end };
 };
 
-/**
- * A Param row's Flags column (ECMA-335 II.22.33), the only column needed to
- * decide whether the row declares a default. Most rows declare none, so they
- * are examined without the per-row bookkeeping of a retained row.
- */
 const readParamFlags = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -145,14 +129,6 @@ const readParamFlags = (
   return { offset, flags: managedMetadataReader(bytes).u16(offset) };
 };
 
-/**
- * ECMA-335 II.22.26: a method owns the Param list positions from its ParamList
- * start up to the next method's start. A Param row has no owning method when
- * no ParamPtr row lists it, or when its list position precedes every method's
- * run. A default on such a row could belong to any method, so no method's
- * defaults are complete. Rows without HasDefault or a Constant row cannot hide
- * a default.
- */
 const unownedParameterDefault = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -161,8 +137,6 @@ const unownedParameterDefault = (
 ): ManagedReaderFailure | null => {
   const declares = (row: number, reason: string) => {
     const { offset, flags } = readParamFlags(bytes, layout, row);
-    // Presence is enough to make every method's defaults unknown, so an
-    // unowned row's value is never decoded or charged.
     return !constant.declares(8, row, flags)
       ? null
       : managedFailure(
@@ -178,8 +152,6 @@ const unownedParameterDefault = (
     const failure = declares(row, "no ParamPtr row lists it");
     if (failure !== null) return failure;
   }
-  // Valid runs follow MethodDef order, so the smallest valid start is the
-  // first position any method owns.
   let first = runs.sentinel;
   for (let row = 1; row < runs.starts.length - 1; row += 1) {
     const start = runs.starts[row] ?? 0;
@@ -195,11 +167,6 @@ const unownedParameterDefault = (
   return null;
 };
 
-/**
- * Param rows a selected method owns that declare a default, decoded by the
- * shared Constant-table owner. Rows without HasDefault or a Constant row are
- * examined but neither retained nor charged.
- */
 export const createManagedParameterDefaultReader = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -207,12 +174,8 @@ export const createManagedParameterDefaultReader = (
   constant: ManagedConstantReader,
 ): ((methodRow: number) => ParameterDefault[] | null) => {
   let runs: ParamRuns | undefined;
-  // Undefined until the unowned-row scan runs; a clean scan caches null so the
-  // Param table is scanned once per reader, not once per method.
   let unowned: ManagedReaderFailure | null | undefined;
   return (methodRow) => {
-    // Without Param rows no method owns a parameter default, whatever its
-    // list coordinate says.
     if ((layout.table(8)?.rowCount ?? 0) === 0) return [];
     try {
       runs ??= readParamRuns(bytes, layout);
@@ -223,7 +186,6 @@ export const createManagedParameterDefaultReader = (
       const defaults: ParameterDefault[] = [];
       for (let position = start; position < end; position += 1) {
         const row = memberListDefinitionRow(bytes, layout, 8, position);
-        // One unreadable Param row is reported without hiding its siblings.
         const entry = readManagedValue((): ParameterDefault | null => {
           const declared = constant(
             8,
@@ -231,8 +193,6 @@ export const createManagedParameterDefaultReader = (
             readParamFlags(bytes, layout, row).flags,
           );
           if (declared === null) return null;
-          // A retained row is read like every other retained metadata row:
-          // checked columns and its per-row budget charge.
           const cursor = metadataRowCursor(bytes, layout, 8, row);
           const flags = cursor.u16();
           const sequence = cursor.u16();

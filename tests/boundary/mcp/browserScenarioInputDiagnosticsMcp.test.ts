@@ -13,7 +13,6 @@ import {
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-// Compile SDK output validators for the tools a test calls, not the whole catalog.
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
@@ -186,9 +185,10 @@ cliTest(
             "capture_browser_scenario",
           );
         else {
-          // The SDK validates the canonical schema before invoking the handler.
           expect(mcpError).toMatchObject({
             code: "invalid_request",
+            message:
+              "The arguments for MCP tool capture_browser_scenario do not match its input contract.",
             category: "invalid_input",
             retryable: false,
             recovery: { kind: "inspect_input_contract", operation: tool.name },

@@ -1,4 +1,5 @@
-/** Authored ELF load image whose export tables are declared only by PT_DYNAMIC. */
+import { integerWriter } from "../../../src/native/BinaryInteger.fixture.js";
+
 export const elfDynamicExportsImage = (
   options: {
     readonly bits?: 32 | 64;
@@ -19,19 +20,7 @@ export const elfDynamicExportsImage = (
   const headerBytes = wide ? 64 : 52;
   const bytes = Buffer.alloc(0x800);
   const base = 0x10000;
-  const u16 = (at: number, value: number): void => {
-    if (little) bytes.writeUInt16LE(value, at);
-    else bytes.writeUInt16BE(value, at);
-  };
-  const u32 = (at: number, value: number): void => {
-    if (little) bytes.writeUInt32LE(value, at);
-    else bytes.writeUInt32BE(value, at);
-  };
-  const word = (at: number, value: number): void => {
-    if (!wide) u32(at, value);
-    else if (little) bytes.writeBigUInt64LE(BigInt(value), at);
-    else bytes.writeBigUInt64BE(BigInt(value), at);
-  };
+  const { u16, u32, ptr: word } = integerWriter(bytes, bits, little);
   bytes.set([0x7f, 0x45, 0x4c, 0x46, wide ? 2 : 1, little ? 1 : 2, 1]);
   u16(16, 3);
   u16(18, options.machine ?? (wide ? (little ? 62 : 21) : 40));
@@ -79,8 +68,6 @@ export const elfDynamicExportsImage = (
     bytes.write(`${name}\0`, strings + nameOffset, "utf8");
     nameOffset += Buffer.byteLength(name) + 1;
   }
-  // One SysV bucket and three chains, including STN_UNDEF at index zero.
-  // 64-bit s390x and Alpha store each entry in eight bytes.
   const sysvBytes =
     wide && (options.machine === 22 || options.machine === 0x9026) ? 8 : 4;
   const sysvEntry = sysvBytes === 8 ? word : u32;
@@ -88,7 +75,6 @@ export const elfDynamicExportsImage = (
   sysvEntry(sysv + sysvBytes, 3);
   sysvEntry(sysv + 2 * sysvBytes, 1);
   sysvEntry(sysv + 4 * sysvBytes, 2);
-  // One GNU bucket with the two exported symbols in its contiguous chain.
   u32(gnu, 1);
   u32(gnu + 4, 1);
   u32(gnu + 8, 1);

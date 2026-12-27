@@ -2,7 +2,6 @@ import type { NativeSectionDirectory } from "../domain/native/nativeSectionDirec
 import { gpuLocation, type GpuPayloadTarget } from "./GpuObject.js";
 import { rejectGpu, type GpuSource } from "./GpuSource.js";
 
-/** ABI-qualified e_flags layouts, checked against NVIDIA producer/cuobjdump oracles. */
 export const readCudaTarget = (
   source: GpuSource,
   directory: NativeSectionDirectory,
@@ -19,7 +18,7 @@ export const readCudaTarget = (
     directory.elf_os_abi === 0x41 &&
     directory.bits === 64 &&
     directory.little &&
-    (flags & 0x00ff00ff) === 2;
+    (flags & 0x00ff0000) === 0;
   const architecture = legacy
     ? flags & 0xff
     : newer

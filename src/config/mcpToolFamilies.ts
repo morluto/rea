@@ -1,42 +1,27 @@
 import { z } from "zod";
 
 import {
-  isToolFamilyId,
-  TOOL_FAMILY_IDS,
-  type ToolFamilyId,
+  isToolSelectionId,
+  TOOL_SELECTION_IDS,
 } from "../contracts/toolFamilyIds.js";
 import { optionalSettingParser } from "./optionalSetting.js";
 
-// Agents pay context for every advertised tool schema. Scoping a registration
-// to the families a workflow needs keeps the unneeded schemas out of the
-// session entirely; out-of-scope tools stay registered but disabled.
-export const toolFamiliesConstraint = `REA_MCP_TOOL_FAMILIES must be a non-empty comma-separated subset of the tool family ids: ${TOOL_FAMILY_IDS.join(", ")}.`;
-
-// The enum drives the output type so the parsed result retains the published
-// family ids; the non-empty guard preserves the constraint message.
-const toolFamilyIdSchema = z.enum(TOOL_FAMILY_IDS);
-
-export const mcpToolFamiliesSchema = z
-  .string()
-  .transform((value) => [
+export const toolFamiliesConstraint = `REA_MCP_TOOL_FAMILIES must be a non-empty comma-separated list. Choose from ${TOOL_SELECTION_IDS.join(", ")}.`;
+export const mcpToolFamiliesSchema = z.string().transform((value, context) => {
+  const ids = [
     ...new Set(
       value
         .split(",")
-        .map((family) => family.trim())
-        .filter((family) => family !== ""),
+        .map((id) => id.trim())
+        .filter((id) => id !== ""),
     ),
-  ])
-  .refine(
-    (families) => families.length > 0 && families.every(isToolFamilyId),
-    toolFamiliesConstraint,
-  )
-  .transform((families): ToolFamilyId[] =>
-    families.map((family) => toolFamilyIdSchema.parse(family)),
-  );
-
+  ];
+  if (ids.length > 0 && ids.every(isToolSelectionId)) return ids;
+  context.addIssue({ code: "custom", message: toolFamiliesConstraint });
+  return z.NEVER;
+});
 export type McpToolFamilies = z.infer<typeof mcpToolFamiliesSchema>;
 
-/** Parse the advertised tool-family scope without loading the server. */
 export const parseMcpToolFamilies = optionalSettingParser(
   "REA_MCP_TOOL_FAMILIES",
   mcpToolFamiliesSchema,

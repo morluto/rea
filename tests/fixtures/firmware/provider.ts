@@ -8,8 +8,11 @@ import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { createTestTempDirectory } from "../temporaryDirectory.js";
 
-/** Exercise the real limiter and process ownership with synthetic pinned reports. */
-export const firmwareFixture = async (mode = "normal", banner?: string) => {
+export const firmwareFixture = async (
+  mode = "normal",
+  banner?: string,
+  environment: Readonly<Record<string, string>> = {},
+) => {
   const root = await createTestTempDirectory("rea-firmware-test-");
   const path = join(root, "input.bin");
   await writeFile(path, Buffer.from("fixture-input-data"));
@@ -20,10 +23,7 @@ export const firmwareFixture = async (mode = "normal", banner?: string) => {
   for (const engine of ["binwalk", "unblob"] as const) {
     const invocation = [
       process.execPath,
-      // Keep the synthetic JS producer within the real engines' address-space ceiling.
       "--jitless",
-      // Node 22 warns when jitless implicitly disables Wasm. Newer releases do
-      // not need this flag, and Node 26 no longer accepts it.
       ...(process.versions.node.startsWith("22.") ? ["--no-expose-wasm"] : []),
       fileURLToPath(new URL("./producer.mjs", import.meta.url)),
       engine,
@@ -43,6 +43,7 @@ export const firmwareFixture = async (mode = "normal", banner?: string) => {
   const provider = createFirmwareAnalysisProvider(
     {
       ...process.env,
+      ...environment,
       REA_BINWALK_COMMAND: commands.binwalk,
       REA_UNBLOB_COMMAND: commands.unblob,
       REA_FIRMWARE_FIXTURE_MODE: mode,
@@ -50,12 +51,15 @@ export const firmwareFixture = async (mode = "normal", banner?: string) => {
     },
     async (options) => {
       const spawned = await spawnOwnedProviderProcess(options);
+      const limiterProbe =
+        options.arguments.length === 1 &&
+        ["--version", "--help"].includes(options.arguments[0] ?? "");
       launches.push({
         cwd: options.cwd,
         pid: spawned.process.pid,
         args: options.arguments,
       });
-      if (mode === "cleanup-failure") {
+      if (mode === "cleanup-failure" && !limiterProbe) {
         return {
           ...spawned,
           cleanup: () =>

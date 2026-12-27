@@ -2,47 +2,53 @@ import { expect, it } from "vitest";
 import { readFile } from "node:fs/promises";
 import { parseDnsMessageRaw } from "./PcapDnsWire.js";
 
-it("preserves real TShark display collisions with distinct wire label identities", async () => {
-  const packets = JSON.parse(
-    await readFile(
-      new URL("../../tests/fixtures/pcap/dns-raw-tree.json", import.meta.url),
-      "utf8",
-    ),
-  ) as { _source: { layers: { dns: unknown; dns_raw: unknown } } }[];
-  const recordedDnsMessages = packets.flatMap(({ _source: { layers } }) => {
-    if (layers.dns === undefined) return [];
-    const sources = Array.isArray(layers.dns) ? layers.dns : [layers.dns];
-    const raws =
-      sources.length > 1 ? (layers.dns_raw as unknown[]) : [layers.dns_raw];
-    return sources.map((source, index) => ({ source, raw: raws[index] }));
-  });
-  const facts = recordedDnsMessages.map(({ raw, source }) =>
-    parseDnsMessageRaw(raw, source),
-  );
-  expect(facts.map((fact) => fact.questions[0]?.query)).toEqual(
-    Array(5).fill("a.b.example"),
-  );
-  expect(facts.map((fact) => fact.questions[0]?.labels_hex)).toEqual([
-    ["612e62", "6578616d706c65"],
-    ["61", "62", "6578616d706c65"],
-    ["612e62", "6578616d706c65"],
-    ["61", "62", "6578616d706c65"],
-    ["612e62", "6578616d706c65"],
-  ]);
-  for (const fact of facts)
-    expect(fact).toMatchObject({
-      assigned: [[0, "192.0.2.9"]],
-      unattributed: [],
-      incomplete: false,
+it.each([
+  { version: "4.4.19", recording: "dns-raw-tree.json" },
+  { version: "5.0.1", recording: "dns-raw-tree-5.0.1.json" },
+])(
+  "preserves real TShark $version display collisions with distinct wire label identities",
+  async ({ recording }) => {
+    const packets = JSON.parse(
+      await readFile(
+        new URL(`../../tests/fixtures/pcap/${recording}`, import.meta.url),
+        "utf8",
+      ),
+    ) as { _source: { layers: { dns: unknown; dns_raw: unknown } } }[];
+    const recordedDnsMessages = packets.flatMap(({ _source: { layers } }) => {
+      if (layers.dns === undefined) return [];
+      const sources = Array.isArray(layers.dns) ? layers.dns : [layers.dns];
+      const raws =
+        sources.length > 1 ? (layers.dns_raw as unknown[]) : [layers.dns_raw];
+      return sources.map((source, index) => ({ source, raw: raws[index] }));
     });
-});
+    const facts = recordedDnsMessages.map(({ raw, source }) =>
+      parseDnsMessageRaw(raw, source),
+    );
+    expect(facts.map((fact) => fact.questions[0]?.query)).toEqual(
+      Array(5).fill("a.b.example"),
+    );
+    expect(facts.map((fact) => fact.questions[0]?.labels_hex)).toEqual([
+      ["612e62", "6578616d706c65"],
+      ["61", "62", "6578616d706c65"],
+      ["612e62", "6578616d706c65"],
+      ["61", "62", "6578616d706c65"],
+      ["612e62", "6578616d706c65"],
+    ]);
+    for (const fact of facts)
+      expect(fact).toMatchObject({
+        assigned: [[0, "192.0.2.9"]],
+        unattributed: [],
+        incomplete: false,
+      });
+  },
+);
 
 it("does not attribute addresses on NXDOMAIN (nonzero RCODE)", () => {
   const query = label("612e62", "6578616d706c65");
   const answer = rr(query, 1, address);
   const bytes = Buffer.concat([
     word(1),
-    word(0x8183), // QR=1, RCODE=3 (NXDOMAIN)
+    word(0x8183),
     word(1),
     word(1),
     word(0),
@@ -68,7 +74,7 @@ it("does not attribute addresses on non-QUERY opcode", () => {
   const answer = rr(query, 1, address);
   const bytes = Buffer.concat([
     word(1),
-    word(0x9180), // QR=1, OPCODE=2 (STATUS)
+    word(0x9180),
     word(1),
     word(1),
     word(0),
@@ -90,7 +96,7 @@ it("does not attribute addresses when EDNS OPT extended RCODE is nonzero (BADVER
   const query = label("612e62", "6578616d706c65");
   const answer = rr(query, 1, address);
   const optTtl = Buffer.alloc(4);
-  optTtl.writeUInt32BE(1 << 24); // extended RCODE = 1 -> full RCODE = 16 (BADVERS)
+  optTtl.writeUInt32BE(1 << 24);
   const opt = Buffer.concat([
     Buffer.from([0]),
     word(41),
@@ -100,7 +106,7 @@ it("does not attribute addresses when EDNS OPT extended RCODE is nonzero (BADVER
   ]);
   const bytes = Buffer.concat([
     word(1),
-    word(0x8180), // QR=1, RD=1, header RCODE=0
+    word(0x8180),
     word(1),
     word(1),
     word(0),
@@ -136,7 +142,7 @@ it("does not let a second OPT record clear an earlier extended RCODE", () => {
   };
   const bytes = Buffer.concat([
     word(1),
-    word(0x8180), // QR=1, RD=1, header RCODE=0
+    word(0x8180),
     word(1),
     word(1),
     word(0),
@@ -161,7 +167,7 @@ it("preserves both nonzero RCODE rejection and TC truncation reasons", () => {
   const answer = rr(query, 1, address);
   const bytes = Buffer.concat([
     word(1),
-    word(0x8383), // QR=1, TC=1, RD=1, RCODE=3 (NXDOMAIN)
+    word(0x8383),
     word(1),
     word(1),
     word(0),
@@ -516,37 +522,76 @@ it("retains multiple question identities without assigning ambiguous response ow
   expect(facts.unattributed).toEqual(["192.0.2.9"]);
 });
 
-// Real official Wireshark 4.4.19 output on offline UDP 53/5353/5355 frames.
-// Child names remain dns.* while protocol trees/raw bytes use family names.
-it("parses recorded DNS, mDNS and LLMNR trees with protocol-specific class semantics", async () => {
-  const packets = JSON.parse(
-    await readFile(
-      new URL(
-        "../../tests/fixtures/pcap/dns-family-tree.json",
-        import.meta.url,
+it.each([
+  { version: "4.4.19", recording: "dns-family-tree.json" },
+  { version: "5.0.1", recording: "dns-family-tree-5.0.1.json" },
+])(
+  "parses recorded TShark $version DNS, mDNS and LLMNR trees with protocol-specific class semantics",
+  async ({ recording }) => {
+    const packets = JSON.parse(
+      await readFile(
+        new URL(`../../tests/fixtures/pcap/${recording}`, import.meta.url),
+        "utf8",
       ),
-      "utf8",
-    ),
-  ) as { _source: { layers: Record<string, unknown> } }[];
-  for (const [index, family] of (["dns", "mdns", "llmnr"] as const).entries()) {
-    const layers = packets[index]!._source.layers;
-    const facts = parseDnsMessageRaw(
-      layers[`${family}_raw`],
-      layers[family],
-      family,
-    );
-    expect(facts).toMatchObject({
-      questions: [{ query: "a.example", labels_hex: ["61", "6578616d706c65"] }],
-      assigned: [[0, "192.0.2.9"]],
-      incomplete: false,
-    });
-    const incomplete = parseDnsMessageRaw(null, layers[family], family);
-    expect(incomplete.questions).toEqual([
-      { query: "a.example", labels_hex: null },
-    ]);
-    expect(incomplete.assigned).toEqual([]);
-    expect(incomplete.unattributed).toEqual(["192.0.2.9"]);
-    expect(incomplete.incomplete).toBe(true);
-    expect(incomplete.incomplete_reasons?.length).toBeGreaterThan(0);
-  }
+    ) as { _source: { layers: Record<string, unknown> } }[];
+    for (const [index, family] of (
+      ["dns", "mdns", "llmnr"] as const
+    ).entries()) {
+      const layers = packets[index]!._source.layers;
+      const facts = parseDnsMessageRaw(
+        layers[`${family}_raw`],
+        layers[family],
+        family,
+      );
+      expect(facts).toMatchObject({
+        questions: [
+          { query: "a.example", labels_hex: ["61", "6578616d706c65"] },
+        ],
+        assigned: [[0, "192.0.2.9"]],
+        incomplete: false,
+      });
+      const incomplete = parseDnsMessageRaw(null, layers[family], family);
+      expect(incomplete.questions).toEqual([
+        { query: "a.example", labels_hex: null },
+      ]);
+      expect(incomplete.assigned).toEqual([]);
+      expect(incomplete.unattributed).toEqual(["192.0.2.9"]);
+      expect(incomplete.incomplete).toBe(true);
+      expect(incomplete.incomplete_reasons?.length).toBeGreaterThan(0);
+    }
+  },
+);
+
+it.each([
+  { layout: "an unresolved data source", suffix: [null], decoded: true },
+  { layout: "a negative data source index", suffix: [-1], decoded: false },
+  { layout: "a textual data source index", suffix: ["0"], decoded: false },
+  { layout: "an unknown seventh element", suffix: [0, 0], decoded: false },
+])("handles a raw tuple with $layout", ({ suffix, decoded }) => {
+  const bytes = packet(label("61"), [rr(pointer, 1, address)]);
+  const facts = parseDnsMessageRaw(
+    [bytes.toString("hex"), 42, bytes.length, 0, 1, ...suffix],
+    {
+      "dns.id_raw": ["0001", 42, 2, 0, 5, ...suffix],
+      "dns.qry.name": "a",
+      "dns.a": "192.0.2.9",
+    },
+  );
+  expect(facts).toMatchObject({
+    questions: [{ query: "a", labels_hex: decoded ? ["61"] : null }],
+    assigned: decoded ? [[0, "192.0.2.9"]] : [],
+    unattributed: decoded ? [] : ["192.0.2.9"],
+    incomplete: !decoded,
+  });
+});
+
+it("retains large repeated address fields when raw DNS bytes are unavailable", () => {
+  const addresses = Array<string>(150_000).fill("192.0.2.1");
+  addresses[0] = "192.0.2.2";
+  addresses[addresses.length - 1] = "192.0.2.3";
+  const result = parseDnsMessageRaw(undefined, { "dns.a": addresses });
+  expect(result.incomplete).toBe(true);
+  expect(result.unattributed).toHaveLength(addresses.length);
+  expect(result.unattributed[0]).toBe("192.0.2.2");
+  expect(result.unattributed.at(-1)).toBe("192.0.2.3");
 });

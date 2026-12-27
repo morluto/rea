@@ -9,18 +9,15 @@ import {
   readRequiredMetadataName,
 } from "../domain/managed/managedMetadataHeaps.js";
 
-/** Meaning of the MethodDef implementation bits, independent of RVA or ImplMap evidence. */
 export interface ManagedMethodImplementationFlags {
   readonly codeType: "il" | "native" | "optil" | "runtime";
   readonly managedKind: "managed" | "unmanaged";
   readonly pinvokeFlag: boolean;
-  /** MethodImplOptions.InternalCall (0x1000): the runtime implements the body. */
   readonly internalCall: boolean;
 }
 
 const METHOD_CODE_TYPES = ["il", "native", "optil", "runtime"] as const;
 
-/** Scalar MethodDef facts; consumers own heap admission and method selection. */
 export const readMethodDefinitionRow = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -36,7 +33,6 @@ export const readMethodDefinitionRow = (
   readonly signatureIndex: number;
   readonly implementation: ManagedMethodImplementationFlags;
 } => {
-  // Layout admission bounds the whole fixed-width row before a cursor is created.
   const cursor = metadataRowCursor(bytes, layout, 6, row);
   const rva = cursor.u32();
   const implFlags = cursor.u16();
@@ -59,18 +55,11 @@ export const readMethodDefinitionRow = (
   };
 };
 
-/**
- * The raw first ParamList coordinate of a MethodDef row. Attributing one
- * method's run reads every row's coordinate, so this reads the admitted table
- * extent directly instead of retaining per-row cursor bookkeeping for rows the
- * caller did not select.
- */
 export const readMethodParamList = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
   row: number,
 ): { readonly raw: number; readonly offset: number } => {
-  // The admitted MethodDef row size gives ParamList a Param-table index width.
   const offset =
     metadataRowOffset(layout, 6, row) +
     8 +

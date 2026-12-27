@@ -43,8 +43,6 @@ it("rebuilds composed Evidence when exact historical provenance is ambiguous", a
   expect(unique.evidence_id).toBe(current.evidence_id);
   expect(unique.evidence_links).toEqual(current.evidence_links);
   expect(uniqueReplay.calls).toEqual([]);
-  // Earlier composed observations did not carry links. Both are authentic,
-  // but the serialized replay binding does not identify which provenance won.
   const historical = createEvidence(target, current.provider, {
     operation: current.operation,
     parameters: current.parameters,
@@ -133,7 +131,6 @@ it.each([false, true])(
           projectCliAnalysisResult,
         ),
       );
-      // The composed overview labels the counts; the atomic record stays raw.
       expect(evidence.normalized_result).toEqual({
         ...summary,
         inventory_coverage: {
@@ -157,8 +154,6 @@ it.each([false, true])(
           (operation) => operation === "read_binary_inventory_summary",
         ),
       ).toHaveLength(1);
-      // These are real, already committed ledger IDs, not hashes fabricated by
-      // the workflow and not a before/after scan used to infer consumption.
       expect(evidence.evidence_links).toEqual(
         atomic.map((record) => record.evidence_id),
       );
@@ -388,8 +383,6 @@ it("reruns an ambiguous snapshot binding before selecting composed Evidence link
   );
   if (after.value.evidenceId === undefined)
     throw new Error("Fresh provider observation was not committed");
-  // Unchanged facts reproduce their deterministic identity. The provider call,
-  // rather than a choice between historical records, establishes this binding.
   expect(after.value.evidenceId).toBe(initial.value.evidenceId);
   expect(after.value.evidenceId).not.toBe(alternative.evidence_id);
   const originalRecord = snapshot.value.evidence_bundle.records.find(

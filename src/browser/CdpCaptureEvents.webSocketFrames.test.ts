@@ -23,7 +23,6 @@ it("preserves observed WebSocket frames and tracks unknown opcode and payload fa
   );
   const socket = events.webSocketConnectionsById.get("socket");
   if (socket === undefined) throw new Error("Expected the approved WebSocket");
-  // Each row states the retained opcode, size and shape after the raw fields.
   const cases = [
     ["continuation", { opcode: 0, payloadData: "" }, 0, 0, "binary"],
     ["missing opcode", { payloadData: "" }, null, null, null],

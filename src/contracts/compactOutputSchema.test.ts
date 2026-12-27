@@ -1,7 +1,9 @@
-import { Ajv2020 } from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 
-import { schemaBytes } from "./advertisedSchemaValidator.fixture.js";
+import {
+  schemaBytes,
+  validatorFor,
+} from "./advertisedSchemaValidator.fixture.js";
 import { schemaDepth } from "./compactJsonSchema.js";
 import {
   compactAdvertisedOutputSchema,
@@ -10,6 +12,17 @@ import {
 import { COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES } from "./mcpSchemaPresentation.js";
 import { advertisedOutputJsonSchema } from "./toolSchemaMetadata.js";
 import { toolContract } from "./toolContracts.js";
+
+const ajv = validatorFor();
+const deepProperty = (typed: boolean) => {
+  let nested: Record<string, unknown> = { type: "string" };
+  for (let i = 0; i < 9; i++)
+    nested = {
+      ...(typed ? { type: "object" } : {}),
+      properties: { child: nested },
+    };
+  return nested;
+};
 
 const annotatedSchema = {
   type: "object",
@@ -55,71 +68,50 @@ const referencedSchema = {
 
 describe("compact advertised output schema", () => {
   it("keeps nullable integers valid when a deep sibling triggers pruning", () => {
-    const nest = (
-      leaf: Record<string, unknown>,
-      levels: number,
-    ): Record<string, unknown> =>
-      levels === 0
-        ? leaf
-        : { type: "object", properties: { child: nest(leaf, levels - 1) } };
     const { schema, presentation } = compactAdvertisedOutputSchema(
       {
         type: "object",
         properties: {
           count: { type: ["integer", "null"] },
-          deep: nest({ type: "string" }, 9),
+          deep: deepProperty(true),
         },
         required: ["count", "deep"],
       },
       100_000,
     );
     expect(presentation).toBe("inline");
-    const validate = new Ajv2020({ strict: false }).compile(schema);
+    const validate = ajv.compile(schema);
     expect(validate({ count: 5, deep: {} })).toBe(true);
     expect(validate({ count: null, deep: {} })).toBe(true);
+    expect(validate({ count: 1.5, deep: {} })).toBe(false);
     expect(schemaBytes(schema)).toBeLessThanOrEqual(100_000);
   });
 
   it("keeps untyped deep schemas accepting every value after pruning", () => {
-    const nest = (
-      leaf: Record<string, unknown>,
-      levels: number,
-    ): Record<string, unknown> =>
-      levels === 0 ? leaf : { properties: { child: nest(leaf, levels - 1) } };
     const { schema, presentation } = compactAdvertisedOutputSchema(
       {
         type: "object",
-        properties: { deep: nest({ type: "string" }, 9) },
+        properties: { deep: deepProperty(false) },
         required: ["deep"],
       },
       100_000,
     );
-    // Nine untyped property nestings put the replaced node at depth 8.
-    // Pruning leaves that node as an empty schema.
-    expect(schema).toEqual({
-      type: "object",
-      properties: {
-        deep: {
-          properties: {
-            child: {
-              properties: {
-                child: {
-                  properties: {
-                    child: {},
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-      required: ["deep"],
-    });
+    expect(schema.required).toEqual(["deep"]);
+    expect(schema.type).toBe("object");
+    expect(schema).toHaveProperty(
+      "properties.deep.properties.child.properties.child.properties.child",
+      {},
+    );
     expect(schemaDepth(schema)).toBe(8);
     expect(presentation).toBe("inline");
-    const validate = new Ajv2020({ strict: false }).compile(schema);
-    for (const child of [null, 1, "text", { nested: true }])
-      expect(validate({ deep: { child: { child: { child } } } })).toBe(true);
+    const validate = ajv.compile(schema);
+    for (const value of [null, 1, "text", false, [], { nested: true }]) {
+      let deep: unknown = value;
+      for (let depth = 0; depth <= 3; depth++) {
+        expect(validate({ deep }), JSON.stringify({ deep })).toBe(true);
+        deep = { child: deep };
+      }
+    }
   });
 
   it("drops nested annotation prose while keeping the root guidance and validation", () => {
@@ -129,13 +121,9 @@ describe("compact advertised output schema", () => {
     );
     expect(presentation).toBe("inline");
     expect(schema.description).toBe("Root result guidance stays.");
-    const value = (schema.properties as Record<string, unknown>)
-      .value as Record<string, unknown>;
-    expect(value).toEqual({ type: "string" });
-    const nested = (schema.properties as Record<string, unknown>)
-      .nested as Record<string, unknown>;
-    expect(nested.description).toBeUndefined();
-    expect(nested.required).toEqual(["count"]);
+    expect(schema).toHaveProperty("properties.value", { type: "string" });
+    expect(schema).not.toHaveProperty("properties.nested.description");
+    expect(schema).toHaveProperty("properties.nested.required", ["count"]);
     expect(schema.required).toEqual(["value", "nested"]);
     expect(schema.additionalProperties).toBe(false);
   });
@@ -149,9 +137,10 @@ describe("compact advertised output schema", () => {
     expect(schema.$defs).toBeUndefined();
     expect(schema.$id).toBeUndefined();
     expect(schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
-    const entries = (schema.properties as Record<string, unknown>)
-      .entries as Record<string, unknown>;
-    expect(entries.items).toMatchObject({ type: "object" });
+    const validate = ajv.compile(schema);
+    expect(validate({ entries: [{ name: "entry" }] })).toBe(true);
+    expect(validate({ entries: [{}] })).toBe(false);
+    expect(validate({ entries: ["entry"] })).toBe(false);
   });
 
   it("keeps a non-object root accepting every JSON value when it cannot fit", () => {
@@ -170,7 +159,7 @@ describe("compact advertised output schema", () => {
     );
     expect(presentation).toBe("reduced");
     expect(schemaBytes(schema)).toBeLessThanOrEqual(128);
-    const validate = new Ajv2020({ strict: false }).compile(schema);
+    const validate = ajv.compile(schema);
     expect(validate(["anything"])).toBe(true);
     expect(validate({ also: "anything" })).toBe(true);
   });
@@ -202,9 +191,6 @@ describe("compact object-union output schemas", () => {
   });
 
   it("keeps an object-stamped union's alternatives when the canonical schema cannot inline", () => {
-    // SDK 2.4.0 stamps type:object on a root that is only a $ref union of
-    // objects. search_guidance is that shape and does not fit the compact
-    // budget once its definitions are expanded.
     const canonical = advertisedOutputJsonSchema(
       toolContract("search_guidance"),
     );
@@ -227,21 +213,20 @@ describe("compact object-union output schemas", () => {
             ?.status === "object",
       ),
     ).toBe(true);
-    const validate = new Ajv2020({ strict: false }).compile(schema);
-    const unavailable = {
-      status: "bundle_unavailable",
-      source: "installed_rea_guidance",
-      content_kind: "documentation",
-      message: "The guidance bundle is not installed.",
-    };
-    const stale = {
-      status: "stale_continuation",
-      source: "installed_rea_guidance",
-      content_kind: "documentation",
-      message: "The continuation no longer matches this bundle.",
-    };
-    expect(validate(unavailable)).toBe(true);
-    expect(validate(stale)).toBe(true);
+    const validate = ajv.compile(schema);
+    for (const [status, message] of [
+      ["bundle_unavailable", "The guidance bundle is not installed."],
+      ["stale_continuation", "The continuation no longer matches this bundle."],
+    ])
+      expect(
+        validate({
+          status,
+          source: "installed_rea_guidance",
+          content_kind: "documentation",
+          message,
+        }),
+        status,
+      ).toBe(true);
     expect(validate([])).toBe(false);
     expect(schemaBytes(schema)).toBeLessThanOrEqual(
       COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
@@ -249,9 +234,6 @@ describe("compact object-union output schemas", () => {
   });
 
   it("keeps an already object-typed workflow union's alternatives", () => {
-    // guided_workflows declares an object root so older codecs do not wrap
-    // the result. That declaration has no root properties; the compact form
-    // still has to describe each action.
     const { schema, presentation } = compactAdvertisedOutputSchema(
       advertisedOutputJsonSchema(toolContract("guided_workflows")),
       COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES,
@@ -261,7 +243,7 @@ describe("compact object-union output schemas", () => {
     expect(schema.properties).toBeUndefined();
     const alternatives = schema.anyOf as Record<string, unknown>[];
     expect(alternatives).toHaveLength(2);
-    const validate = new Ajv2020({ strict: false }).compile(schema);
+    const validate = ajv.compile(schema);
     expect(
       validate({
         action: "list",

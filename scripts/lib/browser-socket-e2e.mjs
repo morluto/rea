@@ -9,8 +9,8 @@ import {
 } from "../../dist/domain/browserObservation.js";
 import { compareWebCapturesInputSchema } from "../../dist/domain/webCaptureDiffSchemas.js";
 import { artifactCliEvidence } from "./artifact-e2e.mjs";
+import { assertStableCaptureScripts } from "./browser-verifier-assertions.mjs";
 
-/** Verify browser-socket discovery and inspection against HTTP discovery. */
 export async function verifyBrowserSocketTransport({
   provider,
   profile,
@@ -40,7 +40,6 @@ export async function verifyBrowserSocketTransport({
   };
   const throughHttp = await list(endpoint);
   const throughSocket = await list(socket);
-  // Target.getTargets reports attachment state that /json/list may omit.
   const withoutAttachment = (targets) =>
     targets.map(({ attached: _attached, ...rest }) => rest);
   assert.ok(throughSocket.targets.length > 0, "Browser socket listed no page");
@@ -96,9 +95,10 @@ export async function verifyBrowserSocketTransport({
     compared.value.normalized_result.dimensions.dom_structure.status,
     "unchanged",
   );
-  assert.equal(
-    compared.value.normalized_result.dimensions.scripts.status,
-    "unchanged",
+  assertStableCaptureScripts(
+    throughHttpInspection.value,
+    evidence.normalized_result,
+    compared.value.normalized_result.dimensions.scripts,
   );
   return {
     targets: throughSocket.targets.length,

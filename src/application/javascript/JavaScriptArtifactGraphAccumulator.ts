@@ -52,7 +52,6 @@ export class JavaScriptArtifactGraphAccumulator {
       : evidence;
   };
 
-  /** Merge observations into a stable live node; order is finalized by nodes(). */
   addNode<Input extends DisplayableNodeInput>(input: Input): ApplicationNode {
     const created = createJavaScriptApplicationNode(
       displayableNode(input),
@@ -60,34 +59,22 @@ export class JavaScriptArtifactGraphAccumulator {
     );
     const existing = this.#nodes.get(created.node_id);
     if (existing === undefined) {
+      const observationIndices = new Map<string, number>();
+      for (const observation of created.observations) {
+        const id = observation.observation_id;
+        const index = observationIndices.get(id) ?? observationIndices.size;
+        observationIndices.set(id, index);
+        created.observations[index] = observation;
+      }
+      created.observations.length = observationIndices.size;
       this.#nodes.set(created.node_id, {
         node: created,
-        observationIndices: new Map(
-          created.observations.map((observation, index) => [
-            observation.observation_id,
-            index,
-          ]),
-        ),
+        observationIndices,
         dirty: false,
       });
       return created;
     }
     const observations = existing.node.observations;
-    // The first factory input can contain duplicate IDs. As before, a later
-    // merge retains only their last occurrences without replacing the array.
-    if (existing.observationIndices.size !== observations.length) {
-      let retained = 0;
-      for (const [index, observation] of observations.entries()) {
-        if (
-          existing.observationIndices.get(observation.observation_id) !== index
-        )
-          continue;
-        observations[retained] = observation;
-        existing.observationIndices.set(observation.observation_id, retained);
-        retained += 1;
-      }
-      observations.length = retained;
-    }
     for (const observation of created.observations) {
       const index = existing.observationIndices.get(observation.observation_id);
       if (index === undefined) {
@@ -102,7 +89,6 @@ export class JavaScriptArtifactGraphAccumulator {
     return existing.node;
   }
 
-  /** Create or replace one canonical edge by semantic identifier. */
   addEdge(input: unknown): ApplicationEdge {
     const edge = createJavaScriptApplicationEdge(
       input,
@@ -112,7 +98,6 @@ export class JavaScriptArtifactGraphAccumulator {
     return edge;
   }
 
-  /** Finalize observation order in place and return all canonical nodes. */
   nodes(): readonly ApplicationNode[] {
     return [...this.#nodes.values()].map((entry) => {
       if (entry.dirty) {
@@ -128,7 +113,6 @@ export class JavaScriptArtifactGraphAccumulator {
     });
   }
 
-  /** Return all accumulated canonical edges. */
   edges(): readonly ApplicationEdge[] {
     return [...this.#edges.values()];
   }
@@ -140,18 +124,10 @@ interface AccumulatedNode {
   dirty: boolean;
 }
 
-/** Node fields whose display form is normalized before validation. */
 interface DisplayableNodeInput {
   readonly observations: readonly { readonly label: string | null }[];
 }
 
-/**
- * Static findings can carry legal empty strings, such as `fetch("")`,
- * `require("")`, or a source map's `sources: [""]`. Labels must be nonempty,
- * so an empty value has no label rather than synthetic text that a real value
- * could share; literal feature seeds match labels. Identities and observation
- * properties keep the exact value.
- */
 const displayableNode = (
   input: DisplayableNodeInput,
 ): DisplayableNodeInput => ({

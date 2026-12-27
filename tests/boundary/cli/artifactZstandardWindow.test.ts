@@ -33,7 +33,6 @@ const expectRefusal = (diagnostic: unknown, large: boolean): void => {
           narrowing: ZIP_ZSTANDARD_WINDOW_CEILING.narrowing,
         },
       },
-      // The recovery is the reader's ceiling through the refusal formatter.
       remediation: {
         action: analysisRefusalRemediation({
           kind: "fixed_ceiling",

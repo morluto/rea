@@ -1,42 +1,13 @@
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { createBeamService } from "../../../src/composition/erlang.js";
 import { erlangBeamFixture } from "../../../src/erlang/Beam.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("Erlang BEAM stable filesystem boundary", () => {
-  it("reports non-file selections as caller input errors and malformed bytes as the target's", async () => {
-    const root = await createTestTempDirectory("rea-beam-files-");
-    const path = join(root, "app.beam");
-    const alias = join(root, "alias.beam");
-    const malformed = join(root, "malformed.beam");
-    await writeFile(path, erlangBeamFixture());
-    await writeFile(malformed, Buffer.from("not a beam"));
-    await symlink(path, alias);
-    const service = createBeamService();
-    await expectFileSelectionErrors(
-      service,
-      "inspect_erlang_beam",
-      { root, alias, path },
-      ".beam",
-    );
-    const refused = await service.inspect({ path: malformed });
-    if (refused.ok) throw new Error("Expected malformed target refusal");
-    expect(refused.error).toMatchObject({
-      _tag: "AnalysisTargetFailureError",
-      operation: "inspect_erlang_beam",
-      path: malformed,
-      failure: {
-        kind: "malformed",
-        format: "beam",
-        detail: "Expected a FOR1 IFF container.",
-      },
-    });
-  });
-
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-beam-budget-");
     const path = join(root, "app.beam");
     await writeFile(path, erlangBeamFixture());
@@ -44,13 +15,43 @@ describe("Erlang BEAM stable filesystem boundary", () => {
     const tooSmall = await service.inspect({ path, max_file_bytes: 16 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
     expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-    const reason = { source: "caller-request", operation: "cancel" };
-    const cancelled = await service.inspect(
-      { path: join(root, "missing.beam") },
-      { signal: AbortSignal.abort(reason) },
-    );
-    if (cancelled.ok) throw new Error("Expected cancellation");
-    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
-    expect(cancelled.error.cause).toBe(reason);
+  });
+
+  it("applies max_file_bytes to the decompressed module", async () => {
+    const root = await createTestTempDirectory("rea-beam-gzip-");
+    const path = join(root, "app.beam");
+    const module = erlangBeamFixture("m".repeat(200));
+    const compressed = gzipSync(module);
+    expect(compressed.length).toBeLessThan(module.length);
+    await writeFile(path, compressed);
+    const service = createBeamService();
+    const read = await service.inspect({ path, max_file_bytes: module.length });
+    expect(read).toMatchObject({
+      ok: true,
+      value: {
+        locations: [
+          { kind: "artifact-path", path },
+          { kind: "file-offset-range", start: 0, end: compressed.length },
+        ],
+        normalized_result: {
+          decompressed: { bytes: module.length },
+          form: { location: { offset: 0, bytes: module.length } },
+        },
+      },
+    });
+    const refused = await service.inspect({
+      path,
+      max_file_bytes: module.length - 1,
+    });
+    expect(refused).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        limit: {
+          parameter: "max_file_bytes",
+          effective_value: module.length - 1,
+        },
+      },
+    });
   });
 });

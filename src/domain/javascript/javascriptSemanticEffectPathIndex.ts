@@ -8,7 +8,6 @@ import {
   type JavaScriptSemanticPropertyPath,
 } from "./javascriptSemanticPropertyPaths.js";
 
-/** Whether an effect recorded at one member path can reach a projected read. */
 export const semanticEffectPathMatches = (
   effectPath: JavaScriptSemanticPropertyPath,
   path: SemanticAliasSelectionPath,
@@ -31,14 +30,9 @@ export const semanticEffectPathMatches = (
     );
   });
 
-// Most nodes are leaves of one path. Materialize each collection only when it
-// holds a record or child.
 interface EffectPathNode {
-  /** Record positions whose recorded path ends at this depth. */
   ends?: number[];
-  /** Children for exact keys, by their string property name. */
   exact?: Map<string, EffectPathNode>;
-  /** Child for a wildcard or copied-slot key, which can match any name. */
   open?: EffectPathNode;
 }
 
@@ -47,8 +41,6 @@ interface EffectPathIndex {
   indexed: number;
 }
 
-// Binding member effects are append-only, so each index extends itself with
-// records appended since its previous query and lives as long as its records.
 const effectPathIndexes = new WeakMap<
   readonly JavaScriptSemanticMemberEffect[],
   EffectPathIndex
@@ -82,10 +74,6 @@ const currentEffectPathIndex = (
   return index;
 };
 
-// Visit record positions whose recorded path may match a projected read, in
-// index order. Only records longer than the read, or with an exact key that no
-// selected choice names, are skipped; wildcard and copied-slot keys remain.
-// Returns true as soon as `visit` does.
 const visitEffectPathCandidates = (
   effects: readonly JavaScriptSemanticMemberEffect[],
   path: SemanticAliasSelectionPath,
@@ -114,10 +102,6 @@ const visitEffectPathCandidates = (
   return false;
 };
 
-/**
- * Effects whose recorded path may match a projected read, in record order.
- * Candidates are a superset, so callers still apply `semanticEffectPathMatches`.
- */
 export const semanticEffectPathCandidates = (
   effects: readonly JavaScriptSemanticMemberEffect[],
   path: SemanticAliasSelectionPath,
@@ -132,7 +116,6 @@ export const semanticEffectPathCandidates = (
     .map((position) => effects[position]!);
 };
 
-/** Whether any candidate effect for a projected read satisfies `predicate`. */
 export const semanticSomeEffectPathCandidate = (
   effects: readonly JavaScriptSemanticMemberEffect[],
   path: SemanticAliasSelectionPath,

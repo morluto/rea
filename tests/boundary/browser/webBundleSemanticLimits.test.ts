@@ -14,10 +14,7 @@ cliTest(
     const source =
       "const routes={get path(){return '/a';}};createBrowserRouter([{path:routes.path}]);fetch('/kept');";
     const browser = await startFakeCdpBrowser({
-      commandResult: ({ method }) =>
-        method === "Debugger.getScriptSource"
-          ? { scriptSource: source }
-          : undefined,
+      scriptSource: source,
     });
     onTestFinished(() => browser.close());
     const { client } = await createApplicationMcpHarness({
@@ -25,9 +22,7 @@ cliTest(
       schemaValidator: createMcpSchemaValidation(),
     });
     const parameters = {
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     };
     const low = await client.callTool({
@@ -81,8 +76,6 @@ cliTest(
     expect(recovered.observations.endpoints).toEqual(
       report.observations.endpoints,
     );
-    // The fake also advertises sources excluded by capture policy. Raising
-    // evaluator precision must clear this budget, not unrelated capture gaps.
     expect(
       recovered.unknowns.filter(
         (entry) =>

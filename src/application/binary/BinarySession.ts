@@ -1,3 +1,7 @@
+import {
+  AbortedWait,
+  waitForAbortable,
+} from "../../process/AbortablePromise.js";
 import { finalizedResult, runOwned } from "../../providers/runOwned.js";
 import {
   bindSessionEvidenceExecution,
@@ -67,6 +71,7 @@ import { BinarySessionRecords } from "./BinarySessionRecords.js";
 import {
   binarySessionStatus,
   currentRouteCapability,
+  type BinarySessionCleanup,
   type BinarySessionStatusOptions,
 } from "./BinarySessionStatus.js";
 import { SessionRuntimeAvailability } from "./SessionRuntimeAvailability.js";
@@ -88,6 +93,7 @@ import {
   bindExecutionTarget,
   commitExecutionProfile,
   prepareSessionExecution,
+  profileForCapability,
 } from "./BinarySessionExecution.js";
 import {
   retainCloseOutcome,
@@ -145,6 +151,7 @@ interface SessionBinding extends SessionRun {
 
 interface CleanupFailureTracker {
   readonly error: AnalysisError | undefined;
+  readonly cancellationError: AnalysisError | undefined;
   readonly onFailure: (failure: AnalysisError) => void;
 }
 
@@ -159,6 +166,9 @@ const trackCleanupFailures = (
   return {
     get error() {
       return error;
+    },
+    get cancellationError() {
+      return cancellation === undefined ? undefined : error;
     },
     onFailure: (failure) => {
       if (
@@ -192,7 +202,6 @@ const trackCleanupFailures = (
   };
 };
 
-/** Provider metadata cannot confer authority to an uncommitted Evidence ID. */
 const unrecordedExecution = (
   result: Result<AnalysisExecution, AnalysisError>,
 ): Result<AnalysisExecution, AnalysisError> => {
@@ -202,13 +211,6 @@ const unrecordedExecution = (
   return ok(observation);
 };
 
-/**
- * Owns the single active target shared by CLI and MCP adapters.
- *
- * Target transitions are serialized because switching targets tears down the
- * active provider client. A failed switch recreates the previous target instead
- * of retaining a client whose resources were already shut down.
- */
 export class BinarySession
   extends BinarySessionRecords
   implements BinarySessionPort
@@ -220,7 +222,6 @@ export class BinarySession
     | {
         readonly run: SessionRun;
         readonly retainDocument: boolean;
-        /** Confirmed by the client's close; failures it reported read it. */
         readonly release: AnalysisCleanupRelease;
       }
     | undefined;
@@ -243,7 +244,6 @@ export class BinarySession
     providerRouter: SessionProviderRouter,
     records: InvestigationRecords = new InvestigationRecords(),
     bundleResourceFactory?: BundleResourceClientFactory,
-    /** How results deliver limitations their provider session shares. */
     sessionLimitations: SessionLimitationDelivery = "inline",
   ) {
     super(records);
@@ -252,12 +252,10 @@ export class BinarySession
     this.#sessionLimitations = sessionLimitations;
   }
 
-  /** Create an isolated session over this session's auxiliary providers. */
   createManagedBinarySession(): BinarySession {
     return new BinarySession(this.#providerRouter.auxiliaryOnly());
   }
 
-  /** Open an app resource root without requiring CFBundleExecutable. */
   openBundleResources(
     path: string,
     options: Pick<ExecutionOptions, "signal"> = {},
@@ -290,13 +288,11 @@ export class BinarySession
         { active: true },
       );
       if (unreported !== undefined) return err(unreported);
-      const pendingClosed = await this.#retryPendingCleanup();
-      if (!pendingClosed.ok) return pendingClosed;
-      const pendingResourcesClosed =
-        await this.#retryPendingBundleResourceCleanup();
-      if (!pendingResourcesClosed.ok) return pendingResourcesClosed;
-      if (isAborted(options.signal))
-        return err(cancelledBy("open_bundle_resources", options.signal));
+      const cleanup = await this.#retryCleanupBeforeOpen(
+        "open_bundle_resources",
+        options.signal,
+      );
+      if (!cleanup.ok) return cleanup;
       const runId = randomUUID();
       let bundleClient: Awaited<
         ReturnType<BundleResourceClientFactory["createClient"]>
@@ -418,24 +414,20 @@ export class BinarySession
       const imported = this.importAnalysisSnapshot(options.snapshot);
       if (!imported.ok) return imported;
     }
-    // Refresh selection facts from this open while keeping the live engine.
     this.#active = { ...retained, target };
     return ok(target);
   }
 
-  /** Identify the provider producing evidence for this session. */
   providerIdentity(operation?: AnalysisOperation): ProviderIdentity {
     return routeProviderIdentity(this.#currentRoute(), operation);
   }
 
-  /** External live state cannot be replayed by a direct or composed CLI workflow. */
   allowsSnapshotReplay(operation: AnalysisOperation): boolean {
     if (operation === "decompile_all") return false;
     if (this.#activeBundleResources !== undefined) return false;
     return routeAllowsSnapshotReplay(this.#active?.route, operation);
   }
 
-  /** Return the selected immutable profile, optionally scoped to an operation. */
   analysisProfile(
     operation?: AnalysisOperation,
   ): AnalysisProfileCommitment | undefined {
@@ -454,13 +446,11 @@ export class BinarySession
     return structuredClone(profile);
   }
 
-  /** Observe runtime provider-health changes that affect discovery metadata. */
   onAvailabilityChanged(listener: () => void | Promise<void>): () => void {
     this.#availabilityListeners.add(listener);
     return () => this.#availabilityListeners.delete(listener);
   }
 
-  /** Resolve target identity under this session's file cleanup owner. */
   resolveTarget(
     path: string,
     options: Omit<BinaryTargetResolverOptions, "resources"> = {},
@@ -471,7 +461,6 @@ export class BinarySession
     });
   }
 
-  /** Resolve a target and provider profile without creating a provider client. */
   async previewTarget(
     target: BinaryTarget,
     options: BinarySessionOpenOptions = {},
@@ -499,10 +488,6 @@ export class BinarySession
     );
   }
 
-  /**
-   * Open or switch targets after draining calls against the current target.
-   * Returns the switch failure even if best-effort restoration also fails.
-   */
   open(
     path: string,
     options: BinarySessionOpenOptions = {},
@@ -522,7 +507,6 @@ export class BinarySession
     );
   }
 
-  /** Open a previewed target without repeating parsing or provider profile discovery. */
   openResolvedTarget(
     resolved: Pick<ResolvedSessionOpen, "target" | "route">,
     options: Pick<BinarySessionOpenOptions, "signal" | "snapshot"> = {},
@@ -599,7 +583,6 @@ export class BinarySession
     return { kind: "none" };
   }
 
-  /** Read the staged snapshot only after earlier lifecycle transitions have settled. */
   async #withLoadedSnapshot(
     options: BinarySessionOpenOptions,
   ): Promise<Result<BinarySessionOpenOptions, AnalysisError>> {
@@ -640,13 +623,11 @@ export class BinarySession
       active: false,
     });
     if (unreported !== undefined) return err(unreported);
-    const pendingClosed = await this.#retryPendingCleanup();
-    if (!pendingClosed.ok) return pendingClosed;
-    const pendingResourcesClosed =
-      await this.#retryPendingBundleResourceCleanup();
-    if (!pendingResourcesClosed.ok) return pendingResourcesClosed;
-    if (isAborted(options.signal))
-      return err(cancelledBy("open_binary", options.signal));
+    const cleanup = await this.#retryCleanupBeforeOpen(
+      "open_binary",
+      options.signal,
+    );
+    if (!cleanup.ok) return cleanup;
     const retained = sameTarget && sameProfile ? this.#active : undefined;
     if (retained !== undefined) {
       const fastPath = await this.#tryRetainedFastPath(
@@ -656,7 +637,6 @@ export class BinarySession
       );
       if (fastPath !== undefined) return fastPath;
     }
-    // A live retained engine stays bound above; replacing one releases it.
     const replacing = this.#refuseUnreportedRelease("open_binary", {
       active: true,
     });
@@ -666,8 +646,6 @@ export class BinarySession
     if (previous !== undefined) {
       const closed = await this.#retireClient(previous);
       if (!closed.ok) {
-        // A failed open retires the provider cache, not the investigation.
-        // Preserve Evidence and Unknown history for export and recovery.
         this.clearSnapshot();
         this.#clearRuntimeAvailability();
         if (isAborted(options.signal))
@@ -785,7 +763,6 @@ export class BinarySession
     return ok(target);
   }
 
-  /** Serialize an external mutation and retire the potentially stale analysis. */
   withAdmittedExternalMutation<Value>(
     _path: string | undefined,
     signal: AbortSignal | undefined,
@@ -809,7 +786,6 @@ export class BinarySession
         ),
       );
     return this.#serialize(async (admittedThrough) => {
-      // Transitions are serialized, so the lane cannot change before dispatch.
       const refusal = admitExternalMutation(this.#lane());
       if (refusal !== undefined)
         return err(sessionRefusalError(operationName, refusal));
@@ -861,11 +837,6 @@ export class BinarySession
       if (isAborted(signal)) return err(cancelledBy(operationName, signal));
 
       const activeAtDispatch = this.#active;
-      // A protocol reply does not prove that background writers have stopped.
-      // Retire the old analysis and require an explicit fresh open rather than
-      // silently binding a snapshot while an unrestricted command can still write.
-      // Without a bound engine there is no analysis to retire; a staged
-      // snapshot stays bound to its target digest and profile instead.
       const retireTarget = activeAtDispatch !== undefined;
       if (retireTarget) this.invalidateSnapshot();
       const value = await operation();
@@ -901,11 +872,6 @@ export class BinarySession
     });
   }
 
-  /**
-   * Reject target acquisition once process shutdown has begun.
-   * Acquisition already inside its transition still finishes; the shutdown
-   * close queued behind that transition retires it.
-   */
   beginShutdown(): void {
     this.#shutdownStarted = true;
   }
@@ -923,7 +889,6 @@ export class BinarySession
     );
   }
 
-  /** Release the engine and replay state while retaining investigation history. */
   close(
     options: Parameters<BinarySessionPort["close"]>[0] = {},
   ): Promise<Result<EngineCloseReport | null, AnalysisError>> {
@@ -936,7 +901,6 @@ export class BinarySession
     });
   }
 
-  /** Drain earlier requests, save an immutable snapshot, and close under one lifecycle lock. */
   closeWithSnapshot(
     path: string,
     overwrite: boolean,
@@ -944,12 +908,20 @@ export class BinarySession
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
-      const snapshot = this.exportAnalysisSnapshot();
+      const { signal } = options;
+      if (isAborted(signal)) return err(cancelledBy("close_binary", signal));
+      const snapshot = await this.prepareAnalysisSnapshot(
+        "close_binary",
+        signal,
+      );
       if (!snapshot.ok) return snapshot;
       const written = await this.writeAnalysisSnapshot(
         snapshot.value,
         path,
         overwrite,
+        signal === undefined
+          ? undefined
+          : { signal, operation: "close_binary" },
       );
       if (!written.ok) return written;
       const receipt: SavedAnalysisSnapshot = {
@@ -958,8 +930,6 @@ export class BinarySession
         workflow_entries: snapshot.value.workflow_entries.length,
         evidence_records: snapshot.value.evidence_bundle.records.length,
       };
-      // A failed export or save returned above with the target still open, so
-      // only a failed retirement can offer the caller's cleanup retry.
       const closed = this.#offerCleanupRetry(
         await this.#closeActive(options),
         options.cleanupRetry,
@@ -970,14 +940,12 @@ export class BinarySession
     });
   }
 
-  /** Explicit whole-runtime disposal, separate from reusable engine cleanup. */
   dispose(
     options: Parameters<BinarySessionPort["dispose"]>[0] = {},
   ): Promise<Result<null, AnalysisError>> {
     this.beginShutdown();
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
-      // Disposal ends the process; no caller remains to read a close report.
       const closed = await this.#closeActive(options);
       if (!closed.ok) return closed;
       this.disposeInvestigationRecords();
@@ -985,7 +953,6 @@ export class BinarySession
     });
   }
 
-  /** Save once at an explicit boundary, then end the investigation atomically. */
   resetInvestigation(
     options: Parameters<BinarySessionPort["resetInvestigation"]>[0] = {},
   ): Promise<Result<ResetInvestigationReceipt, AnalysisError>> {
@@ -1028,7 +995,12 @@ export class BinarySession
       const statistics = this.investigationStatistics();
       let saved: ResetInvestigationReceipt["saved_bundle"];
       if (options.savePath !== undefined) {
-        const bundle = this.immutableEvidenceBundle();
+        const snapshot = await this.snapshotEvidenceBundle(
+          "reset_investigation",
+          options.signal,
+        );
+        if (!snapshot.ok) return snapshot;
+        const bundle = snapshot.value;
         const written = await writeEvidenceBundle(
           bundle,
           options.savePath,
@@ -1039,12 +1011,11 @@ export class BinarySession
           this.fileResources,
           options.signal,
           "reset_investigation",
+          { operation: "reset_investigation" },
         );
         if (!written.ok) return written;
         saved = evidenceBundleExportReceipt(bundle, written.value);
       }
-      // Publication can win cancellation. Report the committed file but retain
-      // the investigation if cancellation arrived during publication/cleanup.
       if (isAborted(options.signal))
         return err(
           cancelledBy(
@@ -1066,7 +1037,6 @@ export class BinarySession
     });
   }
 
-  /** Offer the caller's retry only while this session retains the failed cleanup. */
   #offerCleanupRetry<Value>(
     closed: Result<Value, AnalysisError>,
     retry: AnalysisCleanupRetry | undefined,
@@ -1076,7 +1046,8 @@ export class BinarySession
       !closed.ok &&
       retry !== undefined &&
       closed.error.cleanupIncomplete &&
-      this.#retainsCloseCleanup()
+      this.#retainsCloseCleanup() &&
+      this.#unsavedCloseReport(false) === null
     ) {
       closed.error.bindCleanupRetry(retry);
       this.#lastCloseCleanupFailure = closed.error;
@@ -1084,7 +1055,6 @@ export class BinarySession
     return closed;
   }
 
-  /** What the session holds now, as session admission reads it. */
   sessionLane(): SessionLane {
     return this.#lane();
   }
@@ -1092,27 +1062,42 @@ export class BinarySession
   #lane(): SessionLane {
     if (this.#activeBundleResources !== undefined)
       return { kind: "bundle_resources" };
-    if (this.#active === undefined)
-      return { kind: "none", cleanupRetry: this.#statusCleanupRetry() };
+    if (this.#active === undefined) {
+      const cleanup = this.#statusCleanup();
+      return {
+        kind: "none",
+        cleanupRetry: cleanup?.kind === "retained" ? cleanup.retry : undefined,
+      };
+    }
     return {
       kind: "analysis",
       bindingId: this.#active.route.binding?.identity.id,
     };
   }
 
-  /** Only a retired target's known close owner can offer this status retry. */
-  #statusCleanupRetry(): AnalysisCleanupRetry | undefined {
-    if (
-      this.#active !== undefined ||
-      this.#activeBundleResources !== undefined ||
-      this.#externalMutationCleanupFailure?.cleanupIncomplete === true ||
-      !this.#retainsCloseCleanup()
-    )
-      return undefined;
-    return this.#lastCloseCleanupFailure?.cleanupRetry;
+  #statusCleanup(): BinarySessionCleanup | undefined {
+    const external =
+      this.#externalMutationCleanupFailure?.cleanupIncomplete === true;
+    const providers = this.#active?.client.pendingCommandStops?.() ?? [];
+    if (providers.length > 0) {
+      return {
+        kind: "active_commands",
+        providers,
+        canOfferClose: !external && this.#unsavedCloseReport(true) === null,
+      };
+    }
+    if (!external && !this.#retainsCloseCleanup()) return undefined;
+    return {
+      kind: "retained",
+      retry:
+        !external &&
+        this.#active === undefined &&
+        this.#activeBundleResources === undefined
+          ? this.#lastCloseCleanupFailure?.cleanupRetry
+          : undefined,
+    };
   }
 
-  /** Owners the next close retries; external mutation owners retry elsewhere. */
   #retainsCloseCleanup(): boolean {
     return (
       this.#pendingCleanup !== undefined ||
@@ -1122,18 +1107,18 @@ export class BinarySession
     );
   }
 
-  /**
-   * Only close_binary reports engine state released unsaved, so another
-   * transition that would release it refuses instead of dropping the report.
-   * `active` includes the bound engine for transitions that replace it.
-   */
+  #unsavedCloseReport(active: boolean): EngineCloseReport | null {
+    return (
+      this.#pendingCleanup?.run.client.unsavedCloseReport?.() ??
+      (active ? (this.#active?.client.unsavedCloseReport?.() ?? null) : null)
+    );
+  }
+
   #refuseUnreportedRelease(
     operation: string,
     { active }: { readonly active: boolean },
   ): AnalysisError | undefined {
-    const report =
-      this.#pendingCleanup?.run.client.unsavedCloseReport?.() ??
-      (active ? (this.#active?.client.unsavedCloseReport?.() ?? null) : null);
+    const report = this.#unsavedCloseReport(active);
     if (report === null) return undefined;
     return new AnalysisCapabilityUnavailableError(
       this.#pendingCleanup?.run.route.identity.id ??
@@ -1177,8 +1162,6 @@ export class BinarySession
               : {}),
             ...(onCleanupFailure === undefined ? {} : { onCleanupFailure }),
           });
-    // Register the retiring resource owner before notifying observers that
-    // the engine/cache is gone. Cleanup is still pending at this boundary.
     this.clearEngineRecords();
     this.#clearRuntimeAvailability();
     const closed = await closing;
@@ -1205,7 +1188,6 @@ export class BinarySession
         );
       }
     if (resourceFailure === undefined) return closed;
-    // A released engine's report stays with the close that released it.
     return err(
       retainCloseOutcome(
         closed.ok
@@ -1218,6 +1200,25 @@ export class BinarySession
         closed,
       ),
     );
+  }
+
+  async #retryCleanupBeforeOpen(
+    operation: "open_binary" | "open_bundle_resources",
+    signal: AbortSignal | undefined,
+  ): Promise<Result<null, AnalysisError>> {
+    const failures = trackCleanupFailures(signal, operation);
+    const binary = await this.#retryPendingCleanup(
+      undefined,
+      undefined,
+      failures.onFailure,
+    );
+    if (!binary.ok) return err(failures.cancellationError ?? binary.error);
+    const bundle = await this.#retryPendingBundleResourceCleanup(
+      undefined,
+      failures.onFailure,
+    );
+    if (!bundle.ok) return err(failures.cancellationError ?? bundle.error);
+    return isAborted(signal) ? err(cancelledBy(operation, signal)) : ok(null);
   }
 
   async #retryPendingBundleResourceCleanup(
@@ -1313,8 +1314,6 @@ export class BinarySession
       onCleanupFailure === undefined ? {} : { onCleanupFailure },
     );
     if (!closed.ok) {
-      // A fresh session can hold an imported snapshot and no retired target.
-      // Clear only a binding left by a target this open already retired.
       if (previous !== undefined) this.#clearUnrestoredSnapshot();
       return analysisErrorWithCloseRejection(
         primary,
@@ -1342,14 +1341,12 @@ export class BinarySession
       : primary;
   }
 
-  /** Describe the active binary session. */
   status(options: BinarySessionStatusOptions = {}): Promise<JsonValue> {
     return options.refreshCandidates === true
       ? this.#serialize(() => this.#status(options), { abortPrompts: false })
       : this.#status(options);
   }
 
-  /** Keep an explicit candidate refresh ordered with target transitions. */
   #status(options: BinarySessionStatusOptions): Promise<JsonValue> {
     const resourceRun = this.#activeBundleResources;
     const run =
@@ -1358,7 +1355,6 @@ export class BinarySession
       this.#pendingBundleResourceCleanup[0] ??
       this.#pendingCleanup?.run;
     const client = run?.client;
-    const cleanupRetry = this.#statusCleanupRetry();
     return binarySessionStatus({
       ...options,
       investigation: this.investigationStatistics(),
@@ -1373,27 +1369,24 @@ export class BinarySession
       router: this.#providerRouter,
       runtimeUnavailability: this.#runtimeAvailability.entries,
       runId: run?.runId,
+      sessionResets: client?.sessionResets?.() ?? [],
       runtimeLineageSnapshots: client?.runtimeLineageSnapshots?.() ?? [],
       requestActivitySnapshots: client?.requestActivitySnapshots?.() ?? [],
       providerOperationHealth: client?.operationHealthSnapshot?.() ?? null,
-      ...(cleanupRetry === undefined ? {} : { cleanupRetry }),
-      cleanupPending:
-        this.#externalMutationCleanupFailure?.cleanupIncomplete === true ||
-        this.#retainsCloseCleanup(),
+      cleanup: this.#statusCleanup(),
     });
   }
 
-  /** Return the immutable artifact identity captured before its provider started. */
   activeTarget(): BinaryTarget | undefined {
     return this.#active === undefined
       ? undefined
       : structuredClone(this.#active.target);
   }
 
-  override exportAnalysisSnapshot() {
+  protected override snapshotExportBinding() {
     if (this.#activeBundleResources !== undefined)
       return err(new ResourceSnapshotMismatchError("export"));
-    return super.exportAnalysisSnapshot();
+    return super.snapshotExportBinding();
   }
 
   override importAnalysisSnapshot(snapshot: AnalysisSnapshot) {
@@ -1406,11 +1399,6 @@ export class BinarySession
     return this.#active;
   }
 
-  /**
-   * Invoke a provider operation against the active target.
-   * Calls may overlap, but a pending target transition prevents new calls from
-   * entering until the transition has settled.
-   */
   execute(
     name: Parameters<AnalysisOperationPort["execute"]>[0],
     arguments_: Readonly<Record<string, JsonValue>>,
@@ -1419,7 +1407,6 @@ export class BinarySession
     return this.#trackedExecute(name, arguments_, options);
   }
 
-  /** Preserve the one-shot caller's Evidence identity if source retention fails. */
   executeForDirectObservation(
     name: Parameters<AnalysisOperationPort["execute"]>[0],
     arguments_: Readonly<Record<string, JsonValue>>,
@@ -1447,23 +1434,22 @@ export class BinarySession
         ),
       );
     const generation = this.#transitionGeneration;
-    const call = this.#execute(
-      name,
-      arguments_,
-      options,
-      this.#transition,
+    const call = this.#execute(name, arguments_, options, this.#transition, {
       recoveryParameters,
-    );
+    });
     this.#calls.set(call, generation);
     return call.finally(() => this.#calls.delete(call));
   }
 
-  /** Run a prompt lookup only against an already connected provider child. */
-  executeIfProviderReady(
+  withReadyProviderResult<Value>(
     name: Parameters<AnalysisOperationPort["execute"]>[0],
     arguments_: Readonly<Record<string, JsonValue>>,
+    project: (
+      execution: AnalysisExecution,
+      signal: AbortSignal,
+    ) => Promise<Value>,
     options?: Pick<ExecutionOptions, "signal" | "selectorOrigin" | "workScope">,
-  ): Promise<Result<AnalysisExecution, AnalysisError> | undefined> {
+  ): Promise<Result<Value, AnalysisError> | undefined> {
     const active = this.#active;
     if (
       this.#shutdownStarted ||
@@ -1480,10 +1466,16 @@ export class BinarySession
         ? controller.signal
         : AbortSignal.any([controller.signal, options.signal]);
     const generation = this.#transitionGeneration;
-    const call = active.client.executeIfReady(name, arguments_, {
-      ...options,
-      signal,
-    });
+    const execute = active.client.executeIfReady.bind(active.client);
+    const call = (async (): Promise<
+      Result<Value, AnalysisError> | undefined
+    > => {
+      const result = await execute(name, arguments_, { ...options, signal });
+      if (!result?.ok) return result;
+      if (isAborted(signal)) return err(cancelledBy(name, signal));
+      const projected = await project(result.value, signal);
+      return isAborted(signal) ? err(cancelledBy(name, signal)) : ok(projected);
+    })();
     this.#calls.set(call, generation);
     return call.finally(() => {
       this.#calls.delete(call);
@@ -1491,7 +1483,6 @@ export class BinarySession
     });
   }
 
-  /** Admit one composed request until its result and session bookkeeping settle. */
   withAdmittedAnalysis<Value>(
     operationName: string,
     signal: AbortSignal | undefined,
@@ -1518,8 +1509,11 @@ export class BinarySession
       return ok(
         await operation({
           resourceScope: this.resourceScope,
+          isOperationAvailable: (name) => this.#currentlyAvailable(name),
           execute: (name, arguments_, options) =>
-            this.#execute(name, arguments_, options, Promise.resolve()),
+            this.#execute(name, arguments_, options, Promise.resolve(), {
+              callerOperation: operationName,
+            }),
           lookupCachedExecution: (name, arguments_, options) =>
             this.lookupCachedExecution(name, arguments_, options),
           retainResolvedExecution: (name, arguments_, execution, options) =>
@@ -1527,7 +1521,6 @@ export class BinarySession
         }),
       );
     })();
-    // Register synchronously before a lifecycle transition can snapshot calls.
     this.#calls.set(call, generation);
     return call.finally(() => this.#calls.delete(call));
   }
@@ -1537,7 +1530,15 @@ export class BinarySession
     arguments_: Readonly<Record<string, JsonValue>>,
     options: ExecutionOptions | undefined,
     transition: Promise<void>,
-    recoveryParameters?: Readonly<Record<string, JsonValue>>,
+    {
+      callerOperation,
+      recoveryParameters,
+    }: {
+      readonly callerOperation?: string;
+      readonly recoveryParameters?:
+        | Readonly<Record<string, JsonValue>>
+        | undefined;
+    } = {},
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     const transitioned = await this.#waitForTransition(
       name,
@@ -1565,6 +1566,7 @@ export class BinarySession
     const prepared = prepareSessionExecution({
       active: sessionBinding,
       operation: name,
+      callerOperation,
       parameters: arguments_,
       snapshotContext: options?.snapshotContext,
       nativeSourceAdmitted: sessionBinding?.nativeSourceAdmitted === true,
@@ -1572,6 +1574,11 @@ export class BinarySession
       isOperationAdvertised: options?.isOperationAdvertised,
       unboundOperationError: (operation, route) =>
         this.#providerRouter.unboundOperationError(operation, route),
+      alternativeProvider: (operation) =>
+        this.#providerRouter.alternativeProviderFor(
+          sessionBinding.route,
+          operation,
+        ),
       lookupSnapshot: (target, profile, operation, parameters) =>
         this.lookupSnapshot(
           target,
@@ -1584,8 +1591,6 @@ export class BinarySession
     if (!prepared.ok) return prepared;
     const { active, capability, profile, cacheable, cached } = prepared.value;
     if (cached !== undefined) return ok(cached);
-    // A failed reply cannot prove that a dispatched metadata write rolled back.
-    // Stop replay before dispatch, including reads overlapping the write.
     if (capability.effects.mutatesArtifact) this.invalidateSnapshot();
     const dispatch = this.#runtimeAvailability.dispatch();
     const executionOptions =
@@ -1653,7 +1658,6 @@ export class BinarySession
         evidenceForAnalysis: this.evidenceForAnalysis.bind(this),
       });
     }
-    // A caller who asked for a one-shot snapshot learns when it cannot replay.
     const recordingRefusal = (
       execution: AnalysisExecution,
       selected: AnalysisProfileCommitment,
@@ -1691,8 +1695,6 @@ export class BinarySession
               limitations: [...observed.value.limitations, refusal],
             }),
           );
-    // A successful Ghidra operation proves this client's native source snapshot
-    // was admitted; a composite health response and parsed path do not.
     const currentBinding = this.#active;
     if (
       execution.ok &&
@@ -1710,8 +1712,6 @@ export class BinarySession
       )
     )
       this.#emitAvailabilityChanged();
-    // Source facts belong to the observation, even when this query cannot be
-    // replayed (for example a Ghidra procedure read without a document selector).
     if (execution.ok && execution.value.sourceEvidence !== undefined) {
       const sourcesRecorded = recordEvidenceSources(
         (source) => this.recordEvidence(source),
@@ -1752,7 +1752,6 @@ export class BinarySession
     return execution;
   }
 
-  /** Look up an exact snapshot replay without starting or invoking the provider. */
   lookupCachedExecution(
     name: Parameters<AnalysisOperationPort["execute"]>[0],
     arguments_: Readonly<Record<string, JsonValue>>,
@@ -1764,11 +1763,7 @@ export class BinarySession
     if (active === undefined) return undefined;
     const capability = active.route.capabilities.get(name);
     if (capability?.available !== true) return undefined;
-    const profile =
-      active.profile !== null &&
-      capability.provider.id === active.profile.provider.id
-        ? active.profile
-        : undefined;
+    const profile = profileForCapability(active.profile, capability);
     if (
       profile === undefined ||
       !isSnapshotCacheable(
@@ -1790,10 +1785,6 @@ export class BinarySession
     );
   }
 
-  /**
-   * Retain Evidence and snapshot replay for an execution answered under a
-   * resolved address while keeping the caller's original selector parameters.
-   */
   retainResolvedExecution(
     operation: Parameters<AnalysisOperationPort["execute"]>[0],
     parameters: Readonly<Record<string, JsonValue>>,
@@ -1806,11 +1797,7 @@ export class BinarySession
     if (active === undefined) return ok(execution);
     const capability = active.route.capabilities.get(operation);
     if (capability?.available !== true) return ok(execution);
-    const profile =
-      active.profile !== null &&
-      capability.provider.id === active.profile.provider.id
-        ? active.profile
-        : undefined;
+    const profile = profileForCapability(active.profile, capability);
     const cacheable =
       profile !== undefined &&
       isSnapshotCacheable(
@@ -1942,7 +1929,6 @@ export class BinarySession
     return ok(retained);
   }
 
-  /** Whether the active route can run an operation now, as status reports it. */
   #currentlyAvailable(operation: string): boolean {
     const active = this.#active;
     const descriptor = active?.route.capabilities.get(operation);
@@ -1970,8 +1956,6 @@ export class BinarySession
           void notification.catch(() => undefined);
         }
       } catch (cause: unknown) {
-        // External observers are best-effort notifications. Contain only the
-        // callback failure so state transitions and other listeners continue.
         void cause;
       }
     }
@@ -2012,22 +1996,6 @@ export class BinarySession
     );
   }
 
-  /**
-   * Probe whether a retained provider client is still live.
-   *
-   * On production routes the client is a CompositeProvider whose `health`
-   * answers unconditionally ok without touching a child, so `health` alone
-   * cannot see a dead child. `operationHealthSnapshot` reaches the
-   * instantiated children instead. Only the known-live states allow the
-   * fast path: `exited`/`unreachable` are dead, `unknown` is never
-   * evidence of health (it is what a recorded but uncharacterized failure
-   * reports), and `not_started` is a startup that never completed — in the
-   * Hopper timeout case the client holds retained resources that block the
-   * next `start()` until `close()` retries cleanup, so treating it as live
-   * would skip the retire path and hand the wedged client to subsequent
-   * analysis. The gate fails closed: without a snapshot signal, fall back
-   * to the `health` admission probe.
-   */
   async #retainedClientLive(
     client: AnalysisClient,
     options: Pick<BinarySessionOpenOptions, "signal">,
@@ -2093,23 +2061,10 @@ export class BinarySession
     signal: AbortSignal | undefined,
     transition: Promise<void>,
   ): Promise<Result<undefined, AnalysisCancelledError>> {
-    if (signal?.aborted === true) return err(cancelledBy(operation, signal));
-    if (signal === undefined) {
-      await transition;
-      return ok(undefined);
-    }
-    return new Promise((resolve) => {
-      const onAbort = (): void => {
-        resolve(err(cancelledBy(operation, signal)));
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-      const finish = (): void => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(
-          signal.aborted ? err(cancelledBy(operation, signal)) : ok(undefined),
-        );
-      };
-      transition.then(finish, finish);
-    });
+    const waited = await waitForAbortable(transition, signal);
+    if (waited instanceof AbortedWait)
+      return err(cancelledBy(operation, waited));
+    if (isAborted(signal)) return err(cancelledBy(operation, signal));
+    return ok(undefined);
   }
 }

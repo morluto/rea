@@ -20,7 +20,6 @@ const hasPython = (() => {
   }
 })();
 
-/** Read a database with the exported `_sqlite` while another connection holds a write lock for `hold` seconds. */
 const READ_WHILE_LOCKED = `
 import sys, threading, time
 exec(open(sys.argv[1]).read())
@@ -85,7 +84,6 @@ describe.skipIf(!hasPython)("the exported app's SQLite view", () => {
   });
 });
 
-/** Write the withheld files from settings as the class does at first boot, then read the views with them left out. */
 const WRITE_WITHHELD = `
 import sys, types
 exec(open(sys.argv[1]).read())

@@ -20,8 +20,9 @@ import {
   AnalysisOutputError,
   cancelledBy,
   carriedReason,
+  parameterFileSizeConstraint,
 } from "../domain/analysisErrorCore.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import { electronFuseBudgetLimit } from "../domain/electron/electronFuses.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ZodError } from "zod";
 import {
@@ -34,14 +35,12 @@ import { errorMessage } from "../kernel/errorMessage.js";
 
 const OPERATION = "inspect_electron_fuses";
 
-/** Translate the shared fuse reader without replacing its producing outcome or cleanup owner. */
 export const electronFuseFailure = (
   cause: unknown,
   path: string,
   operation = OPERATION,
   field = "path",
 ): AnalysisError => {
-  // The path is well formed; what it selects is not an Electron binary.
   const selection = (
     reason: "invalid_value" | "invalid_format",
     message: string,
@@ -90,23 +89,30 @@ export const electronFuseFailure = (
   if (cause instanceof ElectronFusePathFailure)
     return selection(cause.reason, cause.message, cause);
   if (cause instanceof ElectronFuseResourceFailure) {
-    const { name, maximum } = cause.limit;
-    const fileSize = name === "maximum_input_bytes";
-    return parseLimitConstraint(
-      operation,
-      fileSize ? "file-size" : "capacity",
-      cause,
-      {
-        legacyMaximumKey: name,
-        ...fixedAllowanceOptions(
-          fileSize
-            ? "the Electron fuse input allowance"
-            : "The Electron fuse sentinel inventory",
-          fileSize ? "input" : "count",
-          { limit: maximum, unit: fileSize ? "bytes" : "sentinels per slice" },
-        ),
-      },
-    );
+    const { name, maximum, required } = cause.limit;
+    if (name === "maximum_input_bytes") {
+      const observedBytes =
+        typeof required === "number"
+          ? Number.isSafeInteger(required)
+            ? BigInt(required)
+            : undefined
+          : required;
+      return parameterFileSizeConstraint(
+        operation,
+        cause.failure.detail,
+        electronFuseBudgetLimit("max_file_bytes", maximum),
+        observedBytes,
+        { cause, reportedLimitContext: { [name]: maximum } },
+      );
+    }
+    return parseLimitConstraint(operation, "capacity", cause, {
+      legacyMaximumKey: name,
+      limit: electronFuseBudgetLimit(
+        name === "maximum_fuses" ? "max_fuses" : "max_sentinels_per_slice",
+        maximum,
+      ),
+      retryable: false,
+    });
   }
   const formatFailure = parseFailureAnalysisError(operation, path, cause);
   if (formatFailure !== undefined) return formatFailure;

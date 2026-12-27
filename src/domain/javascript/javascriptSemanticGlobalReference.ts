@@ -3,7 +3,7 @@ import { unwrapPureJavaScriptSequenceExpression } from "./javascriptAstValues.js
 import { electronMemberPath } from "./javascriptElectronMemberWrites.js";
 import { isUnshadowedGlobal } from "./javascriptSemanticMutationInitializers.js";
 import type { JavaScriptSemanticAnalysisState } from "./javascriptSemanticState.js";
-import { isImportMetaUrl } from "./javascriptStaticAnalysisHelpers.js";
+import { isImportMetaProperty } from "./javascriptStaticAnalysisHelpers.js";
 import {
   ambientPathMayHaveChanged,
   opaqueCodeMayChangeGlobalRead,
@@ -17,7 +17,6 @@ export const globalObjectName = (
 ): string | undefined =>
   GLOBAL_OBJECT_NAMES.find((name) => isUnshadowedGlobal(node, state, name));
 
-/** Match lexical global identity; null denotes a direct global root. */
 export const globalReferenceNamespace = (
   callee: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -33,11 +32,6 @@ export const globalReferenceNamespace = (
   return namespace !== undefined && matches(path) ? namespace : undefined;
 };
 
-/**
- * Recognize an ambient property path, optionally through a global object, without a visible
- * source-local overwrite. This is a syntax-local identity fact, not proof that
- * the runtime's globals have never been patched by other code.
- */
 export const isUnmodifiedGlobalReference = (
   callee: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -54,10 +48,6 @@ export const isUnmodifiedGlobalReference = (
   );
 };
 
-/**
- * An intrinsic global read: an unmodified global reference that no opaque code
- * may have rebound or replaced by the time its behavior is observed.
- */
 export const isIntrinsicGlobalReference = (
   reference: t.Node,
   state: JavaScriptSemanticAnalysisState,
@@ -72,15 +62,19 @@ export const isIntrinsicGlobalReference = (
     observedAt,
   );
 
-/** A module URL base is known only while its property has no visible write. */
+export const isUnmodifiedImportMetaProperty = (
+  node: t.Node | undefined,
+  state: JavaScriptSemanticAnalysisState,
+  property: "url" | "dirname" | "filename",
+): boolean =>
+  isImportMetaProperty(node, property) &&
+  !ambientPathMayHaveChanged(state, ["import-meta", property]);
+
 export const isUnmodifiedImportMetaUrl = (
   node: t.Node | undefined,
   state: JavaScriptSemanticAnalysisState,
-): boolean =>
-  isImportMetaUrl(node) &&
-  !ambientPathMayHaveChanged(state, ["import-meta", "url"]);
+): boolean => isUnmodifiedImportMetaProperty(node, state, "url");
 
-/** Strip transparent syntax wrappers and pure-leading comma sequences. */
 export const unwrapPureSemanticSequenceExpression = (
   node: t.Node,
   state: JavaScriptSemanticAnalysisState,

@@ -10,7 +10,6 @@ import nativeaot.objectmodel.MethodTable;
 import nativeaot.objectmodel.MethodTableManager;
 import java.util.Map;
 
-/** Translate a selected recovered type into provider-neutral metadata evidence. */
 final class NativeAotTypeMetadata {
     static JsonObject describe(Program program, MethodTableManager manager, Map<String, MethodTable> tablesByTypePath,
         NativeAotDirectory.Located located, DataType type, JsonObject report, JsonObject derivedRange,

@@ -1,4 +1,3 @@
-/* Source-owned freestanding analysis fixture. Never execute this target. */
 volatile unsigned int rea_riscv_global = 7;
 extern unsigned int rea_riscv_probe(unsigned int value);
 

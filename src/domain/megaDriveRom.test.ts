@@ -48,11 +48,6 @@ const withoutLayout = (rom: MegaDriveRom) => {
 it("reports the same header facts for a plain image and its SMD dump", () => {
   const plain = megaDriveRom({ imageBytes: MEGA_DRIVE_SMD_BLOCK_BYTES });
   const smd = interleaveMegaDriveSmd(plain);
-  // Pin the fixture to the published layout rather than to this decoder:
-  // each 16 KiB block stores the odd image bytes in its first 8 KiB and the
-  // even ones in its second (Genesis Plus GX deinterleave_block). "SEGA" at
-  // image 0x100 is therefore E, A at file 512 + 0x80 and S, G at
-  // 512 + 0x2000 + 0x80.
   expect([...smd.subarray(512 + 0x80, 512 + 0x82)]).toEqual([0x45, 0x41]);
   expect([...smd.subarray(512 + 0x2080, 512 + 0x2082)]).toEqual([0x53, 0x47]);
   const plainRom = decodeBytes(plain);
@@ -145,14 +140,12 @@ it("names Genesis, 32X and Sega CD from the system string", () => {
 it("sums big-endian words through the inclusive ROM end with 16-bit wraparound", () => {
   const image = new Uint8Array(0x208);
   image.set([0x12, 0x34, 0x00, 0x01, 0xff, 0xff, 0xab, 0xcd], 0x200);
-  // 0x1234 + 0x0001 + 0xffff wraps mod 2^16 back to 0x1234.
   expect(megaDriveWordSum(image, 0x205)).toEqual({
     computed: 0x1234,
     summedBytes: 6,
     empty: false,
     bounded: false,
   });
-  // Half word at the end is skipped.
   expect(megaDriveWordSum(image, 0x206).computed).toBe(0x1234);
   expect(megaDriveWordSum(image, 0x207).computed).toBe(0xbe01);
   expect(megaDriveWordSum(image, 0x2ff)).toEqual({
@@ -187,6 +180,56 @@ it("reports a checksum mismatch and keeps a matching bounded sum", () => {
   expect(past.limitations.join("\n")).toContain("longer than");
 });
 
+it("bounds the checksum window by the declared ROM range at a shifted start", () => {
+  const image = megaDriveRom({
+    imageBytes: 0x400,
+    romStart: 0x200,
+    romEnd: 0x4ff,
+  });
+  let expected = 0;
+  for (let offset = 0x200; offset < 0x300; offset += 2)
+    expected =
+      (expected + ((image[offset]! << 8) | image[offset + 1]!)) & 0xffff;
+  const rom = decodeBytes(image);
+  expect(rom.metadata.checksum.declared).toBe(expected);
+  expect(rom.metadata.checksum.computed).toBe(expected);
+  expect(rom.metadata.checksum.summed_bytes).toBe(0x100);
+  expect(rom.metadata.checksum.matches).toBe(true);
+  expect(rom.limitations.join("\n")).not.toContain("past the image");
+});
+
+it.each(["plain", "SMD"])(
+  "reports checksum limits in decoded image coordinates for a shifted %s ROM",
+  (layout) => {
+    const decode = (romEnd: number) => {
+      const image = megaDriveRom({
+        imageBytes: MEGA_DRIVE_SMD_BLOCK_BYTES,
+        romStart: 0xff00_0200,
+        romEnd,
+      });
+      return decodeBytes(
+        layout === "SMD" ? interleaveMegaDriveSmd(image) : image,
+      );
+    };
+    const empty = decode(0xff00_03ff);
+    expect(empty.metadata.checksum).toMatchObject({
+      summed_bytes: 0,
+      matches: true,
+    });
+    const limits = empty.limitations.join("\n");
+    expect(limits).toContain("image offset 0 is mapped");
+    expect(limits).toContain("image offset 0x1ff, below 0x200");
+    const bounded = decode(0xff00_42ff);
+    expect(bounded.metadata.checksum).toMatchObject({
+      summed_bytes: MEGA_DRIVE_SMD_BLOCK_BYTES - 0x200,
+      matches: true,
+    });
+    expect(bounded.limitations.join("\n")).toContain(
+      "image offset 0x40ff, past the image",
+    );
+  },
+);
+
 it("flags ROM and RAM ranges that disagree with the image", () => {
   const reversed = decodedRom({ romStart: 0x1000, romEnd: 0x10 });
   const text = reversed.limitations.join("\n");
@@ -199,8 +242,6 @@ it("flags ROM and RAM ranges that disagree with the image", () => {
   expect(ram.limitations.join("\n")).toContain("before RAM start");
   expect(ram.limitations.join("\n")).not.toContain("64 KiB work RAM");
 
-  // RAM endpoints with different top-byte aliases order on the bus: this is
-  // the 0xFF0000-0xFFFFFF work RAM. The declared values are kept.
   const aliasedRam = decodedRom({ ramStart: 0xe0ff_0000, ramEnd: 0x00ff_ffff });
   expect(aliasedRam.limitations.join("\n")).not.toContain("before RAM start");
   expect(aliasedRam.limitations.join("\n")).not.toContain("64 KiB work RAM");
@@ -217,17 +258,12 @@ it("flags ROM and RAM ranges that disagree with the image", () => {
     end: 0xffff_ffff,
   });
 
-  // SGDK declares work RAM with a nonzero top byte, which the 68000's 24-bit
-  // bus ignores; the declared values are kept as written.
   const sgdkRam = decodedRom({ ramStart: 0xe0ff_0000, ramEnd: 0xe0ff_ffff });
   expect(sgdkRam.limitations.join("\n")).not.toContain("64 KiB work RAM");
   expect(sgdkRam.metadata.ram).toMatchObject({
     start: 0xe0ff_0000,
     end: 0xe0ff_ffff,
   });
-  // Work RAM is mirrored every 64 KiB through 0xE00000-0xFFFFFF (Genesis
-  // Plus GX gen_init), so a lower mirror is the same RAM; a range larger
-  // than the 64 KiB RAM still is not.
   const mirroredRam = decodedRom({
     ramStart: 0x00e0_0000,
     ramEnd: 0x00e0_ffff,
@@ -244,7 +280,6 @@ it("flags ROM and RAM ranges that disagree with the image", () => {
   expect(wholeMirror.limitations.join("\n")).toContain("64 KiB work RAM");
 
   const wrappedRam = decodedRom({ ramStart: 0x00ff_0000, ramEnd: 0x0100_0000 });
-  // 0x01000000 drives bus address 0x000000, below the start.
   expect(wrappedRam.limitations.join("\n")).toContain("before RAM start");
 
   const wrongRam = decodedRom({ ramStart: 0, ramEnd: 0xffff });
@@ -259,7 +294,7 @@ it("flags ROM and RAM ranges that disagree with the image", () => {
   expect(trailing.limitations.join("\n")).not.toContain("past the image");
 
   const shifted = decodedRom({ romStart: 0x200 });
-  expect(shifted.limitations.join("\n")).toContain("file offset 0 is mapped");
+  expect(shifted.limitations.join("\n")).toContain("image offset 0 is mapped");
 });
 
 it("keeps raw bytes for an unprintable field and an unknown device letter", () => {
@@ -291,6 +326,21 @@ it("structures a known external RAM descriptor and reports an unknown type", () 
   expect(present.metadata.external_ram.raw_hex).toHaveLength(24);
   expect(present.complete).toBe(true);
 
+  const eeprom = decodedRom({
+    externalRam: Buffer.from("5241e8400020000100200001", "hex"),
+  });
+  expect(eeprom.metadata.external_ram).toEqual({
+    present: true,
+    raw_hex: "5241e8400020000100200001",
+    type: 0xe8,
+    battery_backed: true,
+    access: null,
+    start: 0x20_0001,
+    end: 0x20_0001,
+  });
+  expect(eeprom.limitations).toEqual([]);
+  expect(eeprom.complete).toBe(true);
+
   const unknown = decodedRom({
     externalRam: megaDriveExternalRam(0x11, 0x20_0000, 0x20_0000),
   });
@@ -309,8 +359,6 @@ it("structures a known external RAM descriptor and reports an unknown type", () 
   });
   expect(backwards.limitations.join("\n")).toContain("External RAM end");
 
-  // Endpoints that alias through different top bytes are ordered on the
-  // 68000's 24-bit bus, as the cartridge sees them.
   const aliased = decodedRom({
     externalRam: megaDriveExternalRam(0xf8, 0xff20_0000, 0x0020_ffff),
   });
@@ -327,9 +375,6 @@ it("classifies region letters, one hex digit and other text", () => {
     region_mask: null,
     region_characters: ["J", "A"],
   });
-  // A, B and E are both a classic letter and a one-digit mask (Genesis Plus
-  // GX reads a lone E as Europe and a lone A or B as a mask), so a lone one
-  // keeps both readings and is not reported as decoded.
   for (const [letter, mask] of [
     ["A", 0xa],
     ["B", 0xb],
@@ -359,9 +404,38 @@ it("classifies region letters, one hex digit and other text", () => {
   expect(decodedRom({ regions: "Z" }).metadata.region_style).toBe("other");
 });
 
+it("reads region letters around leading and inner spaces", () => {
+  for (const [field, letters] of [
+    [" U", ["U"]],
+    ["J U", ["J", "U"]],
+    ["J UE", ["J", "U", "E"]],
+  ] as const) {
+    const decoded = decodedRom({ regions: field });
+    expect(decoded.metadata).toMatchObject({
+      region_style: "letters",
+      region_mask: null,
+      region_characters: letters,
+    });
+    expect(decoded.metadata.region.text).toBe(field);
+  }
+  const spacedHex = decodedRom({ regions: "  E" });
+  expect(spacedHex.metadata).toMatchObject({
+    region_style: "ambiguous",
+    region_mask: 0xe,
+    region_characters: ["E"],
+  });
+  expect(spacedHex.limitations.join("\n")).toContain(
+    "The region field E reads either as the classic region letter E",
+  );
+  expect(decodedRom({ regions: " 4" }).metadata).toMatchObject({
+    region_style: "hex",
+    region_mask: 4,
+    region_characters: ["4"],
+  });
+  expect(decodedRom({ regions: "J Z" }).metadata.region_style).toBe("other");
+});
+
 it("compares the reset PC with the ROM range on the 68000's 24-bit bus", () => {
-  // The top byte is not driven, so 0xFF000200 fetches from 0x200, inside
-  // the default 0x0-0x3FF ROM range. The declared vector is kept as written.
   const highByte = decodedRom({ resetPc: 0xff00_0200 });
   expect(highByte.limitations.join("\n")).not.toContain(
     "outside the declared ROM range",
@@ -369,8 +443,6 @@ it("compares the reset PC with the ROM range on the 68000's 24-bit bus", () => {
   expect(highByte.complete).toBe(true);
   expect(highByte.metadata.reset_pc).toBe(0xff00_0200);
   expect(highByte.metadata.reset_pc_bus).toBe(0x200);
-  // An aliased ROM start: the bus start is where a raw m68k load maps
-  // file offset 0, and the reset PC lands inside that loaded range.
   const aliasedRom = decodedRom({ romStart: 0xff00_0000, romEnd: 0xff00_03ff });
   expect(aliasedRom.metadata.rom).toEqual({
     start: 0xff00_0000,
@@ -385,8 +457,6 @@ it("compares the reset PC with the ROM range on the 68000's 24-bit bus", () => {
 });
 
 it("reads the ROM range and checksum window on the 68000's 24-bit bus", () => {
-  // 0xFF000000-0xFF0002FF is bus 0x0-0x2FF, so the checksum stops at image
-  // offset 0x2FF, exactly as with the zero-top-byte form.
   const highEnd = decodedRom({
     romStart: 0xff00_0000,
     romEnd: 0xff00_02ff,
@@ -404,7 +474,7 @@ it("reads the ROM range and checksum window on the 68000's 24-bit bus", () => {
   const highEndText = highEnd.limitations.join("\n");
   expect(highEndText).toContain("stay in program.bin");
   expect(highEndText).not.toContain("past the image");
-  expect(highEndText).not.toContain("file offset 0 is mapped");
+  expect(highEndText).not.toContain("image offset 0 is mapped");
 
   const fullAlias = decodedRom({ romStart: 0xff00_0000, romEnd: 0xff00_03ff });
   expect(fullAlias.limitations).toEqual([]);
@@ -413,7 +483,7 @@ it("reads the ROM range and checksum window on the 68000's 24-bit bus", () => {
 
   expect(
     decodedRom({ romStart: 0xff00_0200 }).limitations.join("\n"),
-  ).toContain("file offset 0 is mapped");
+  ).toContain("image offset 0 is mapped");
 });
 
 it("flags an odd reset PC and a reset PC outside the ROM range", () => {
@@ -440,6 +510,26 @@ it("notes an SMD split flag and still returns one image", () => {
   const smd = decodeBytes(splitFile);
   expect(smd.limitations).toEqual([
     "SMD copier header byte 2 is 0x40, so more split parts follow; the file is still read as one image.",
+  ]);
+  expect(smd.complete).toBe(false);
+  expect(Buffer.from(program(smd)).equals(plain)).toBe(true);
+});
+
+it("notes nonzero reserved bytes in the SMD copier header", () => {
+  const plain = megaDriveRom({ imageBytes: MEGA_DRIVE_SMD_BLOCK_BYTES });
+  const intact = interleaveMegaDriveSmd(plain);
+  const knownOnly = Buffer.from(intact);
+  knownOnly[1] = 0x03;
+  knownOnly[10] = 0x06;
+  expect(decodeBytes(knownOnly).limitations).toEqual([]);
+  expect(decodeBytes(knownOnly).complete).toBe(true);
+
+  const filled = Buffer.from(intact);
+  filled.fill(0x41, 11, MEGA_DRIVE_SMD_HEADER_BYTES);
+  filled[3] = 0x41;
+  const smd = decodeBytes(filled);
+  expect(smd.limitations).toEqual([
+    "502 nonzero byte(s) in the reserved bytes of the SMD copier header, the first at file offset 3, were not exposed as entries.",
   ]);
   expect(smd.complete).toBe(false);
   expect(Buffer.from(program(smd)).equals(plain)).toBe(true);
@@ -575,10 +665,8 @@ it("keeps an SMD-sized file once the header is an SMD dump", () => {
   const written = decoder.value.write(prefix);
   expect(written.ok).toBe(true);
   if (!written.ok) return;
-  // The prefix is a real SMD header, so the plain ceiling does not apply.
-  // The rest of the image is absent, which is a malformed ROM, not a limit.
   const finished = decoder.value.finish();
   expect(finished.ok).toBe(false);
   if (finished.ok) return;
-  expect(finished.error.kind).toBe("malformed");
+  expect(finished.error.kind).toBe("truncated");
 });

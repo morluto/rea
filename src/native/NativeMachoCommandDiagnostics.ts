@@ -3,12 +3,10 @@ import { AnalysisOutputError } from "../domain/analysisErrorCore.js";
 import type { NativeCommandCapture } from "../providers/NativeCommandRunner.js";
 import { withoutEchoedPathHeader } from "./parsers/echoedPath.js";
 
-/** Path the command received. Diagnostics echo this operand, not the selected subject. */
 export const nativeCommandOperand = (
   capture: NativeCommandCapture,
 ): string | undefined => capture.arguments.at(-1);
 
-/** Recognize vtool's sole settled container-format refusal without hiding other failures. */
 export const isVtoolContainerRefusal = (
   capture: NativeCommandCapture,
 ): boolean => {
@@ -33,14 +31,12 @@ export const isVtoolContainerRefusal = (
 
 const MISSING_UUID_DIAGNOSTIC = "missing LC_UUID load command";
 
-/** dyld_info refusals of a slice that nm and the load table still describe. */
 const UNSUPPORTED_SLICE_DIAGNOSTICS: ReadonlySet<string> = new Set([
   "unknown platform",
   "old arm64e bind opcodes not supported",
   "chained fixups, seg_count does not match number of segments",
 ]);
 
-/** Xcode 16 and 26 use different exit codes for the same sole refusal. */
 const dyldFailureDiagnostic = (
   capture: NativeCommandCapture,
 ): string | null => {
@@ -64,14 +60,12 @@ const dyldFailureDiagnostic = (
   return diagnostic;
 };
 
-/** Keep missing-UUID admission limited to its observed stdout-only refusal. */
 export const isMissingUuidDyldFailure = (
   capture: NativeCommandCapture,
 ): boolean =>
   capture.stderr.trim().length === 0 &&
   dyldFailureDiagnostic(capture) === MISSING_UUID_DIAGNOSTIC;
 
-/** The sole diagnostic when dyld_info refuses the slice itself; nm and the load table still describe it. */
 export const dyldSliceRefusal = (
   capture: NativeCommandCapture,
 ): string | null => {
@@ -82,14 +76,12 @@ export const dyldSliceRefusal = (
     : null;
 };
 
-/** Admit the observed dSYM refusal only when no other diagnostic is present. */
 export const isUnbackedTextDyldFailure = (
   capture: NativeCommandCapture,
 ): boolean =>
   dyldFailureDiagnostic(capture) ===
   "section '__TEXT/__text' has offset=0 but is not a zero-fill section type";
 
-/** A sole CORE/FVMLIB refusal still requires an independently matching header. */
 export const parseDyldFileTypeRefusal = (
   capture: NativeCommandCapture,
 ): {
@@ -104,7 +96,6 @@ export const parseDyldFileTypeRefusal = (
   return fileType === 3 || fileType === 4 ? { fileType, diagnostic } : null;
 };
 
-/** Complete captures come from the settled native command owner. */
 export const nativeMachoCapturedOutput = (
   capture: NativeCommandCapture,
 ): AnalysisCapturedOutput => ({
@@ -117,7 +108,6 @@ export const nativeMachoCapturedOutput = (
   signal: capture.signal,
 });
 
-/** Keep the exact target diagnostic beside the incomplete collection. */
 export const dyldRefusalLimitation = (
   mode: "imports" | "exports",
   diagnostic: string,
@@ -126,7 +116,6 @@ export const dyldRefusalLimitation = (
     ? `dyld_info -imports reported '${diagnostic}'; import observations are unavailable.`
     : `dyld_info -exports reported '${diagnostic}'; exports include nm symbol-table observations only.`;
 
-/** Preserve unrecognized nonzero command output as an inspection failure. */
 export const unusableNativeCommandOutput = (
   capture: NativeCommandCapture,
 ): AnalysisOutputError =>
@@ -138,7 +127,6 @@ export const unusableNativeCommandOutput = (
     },
   );
 
-/** Refuse a recognized error when the independently parsed load table contradicts it. */
 export const conflictingUuidCommandEvidence = (
   command: NativeCommandCapture,
 ): AnalysisOutputError =>

@@ -25,7 +25,7 @@ import {
   functionDossierFixture,
   functionSnapshotFixture,
 } from "./functionDossierEvidence.fixture.js";
-import { verifyReconstruction } from "./reconstructionVerification.js";
+import { verifyReconstruction } from "../../tests/support/verifyReconstruction.js";
 const dossier = jsonValueSchema.parse(
   functionDossierFixture("return 0;", "0x1000", []),
 );
@@ -140,7 +140,6 @@ const admittedVerification = (
   sources: readonly Evidence[] = [left, right],
   dimension = "pseudocode",
 ) => {
-  // Admission controls use newly hashed Evidence and a valid bundle, not a stale digest.
   expect(parseEvidence(evidence)).toEqual(evidence);
   const bundle = createEvidenceBundle([...sources, evidence]);
   expect(parseEvidenceBundle(bundle)).toEqual(bundle);

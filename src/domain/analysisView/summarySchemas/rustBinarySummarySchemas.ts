@@ -13,7 +13,6 @@ import {
   rustBinaryViewContextSchema,
 } from "../rustBinaryView.js";
 
-/** Compact source identity and counts, retaining the complete embedded graph. */
 export const rustBinarySummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   ...rustBinaryViewContextSchema.shape,

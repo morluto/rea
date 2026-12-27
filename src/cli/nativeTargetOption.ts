@@ -1,7 +1,6 @@
 import { OPEN_BINARY_TOOL_CONTRACT } from "../contracts/openBinaryToolContract.js";
 import type { CliSessionTarget } from "./contractCliDescriptionTypes.js";
 
-/** Help of the flags that bind a native target interpretation. */
 const NATIVE_OPEN_HELP = {
   format:
     "Explicit interpretation: dos-com or raw-binary (headerless), or gamecube-dol (GameCube/Wii DOL, never auto-detected); omission preserves header-based detection",
@@ -15,17 +14,15 @@ const NATIVE_OPEN_HELP = {
     "ARM M-profile variant of a raw image, decoded in Thumb state; requires --architecture arm and --base-address",
   vectorTableAddress:
     "Address of the M-profile vector table (0xhex) when --entry-point is omitted and the table is not at --base-address",
+  functionBounds:
+    "File of function ranges to trust over discovery, one START-END or START+SIZE per line with an optional =NAME (Kuna only)",
+  functionBoundsOnly:
+    "List only the functions in --function-bounds and drop every other one",
   provider:
     "Bind deep analysis to a provider ID or use deterministic auto selection",
   snapshot: "Load and update a local analysis snapshot",
 } as const;
 
-/**
- * A native executable opened as an MCP client opens it, with `open_binary`'s
- * format, architecture, entry point, raw load and provider fields. An operation that
- * loads and updates an analysis snapshot also takes `snapshot_path`, with
- * `snapshot` as its help when it differs from the shared one.
- */
 export const nativeTarget = (
   description: string,
   snapshot?: true | string,
@@ -65,6 +62,19 @@ export const nativeTarget = (
       vector_table_address: {
         name: "vector-table-address",
         description: NATIVE_OPEN_HELP.vectorTableAddress,
+      },
+      dsym_path: {
+        name: "dsym-path",
+        description: "Load a matching .dSYM bundle for a Mach-O executable",
+      },
+      function_bounds_path: {
+        name: "function-bounds",
+        callerPath: true,
+        description: NATIVE_OPEN_HELP.functionBounds,
+      },
+      function_bounds_only: {
+        name: "function-bounds-only",
+        description: NATIVE_OPEN_HELP.functionBoundsOnly,
       },
       provider_id: { name: "provider", description: NATIVE_OPEN_HELP.provider },
     },

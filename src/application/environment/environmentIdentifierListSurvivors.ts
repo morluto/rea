@@ -1,5 +1,4 @@
 import { appendToMapList } from "../../domain/appendToMapList.js";
-/** The two keys are different namespaces: literal equality is typed, learned equality is textual. */
 export interface IdentifierListIdentity {
   readonly literal: string | undefined;
   readonly mapped: string | undefined;
@@ -17,7 +16,6 @@ export const identifierListKeys = ({
 
 type Buckets = ReadonlyMap<string, { readonly indices: readonly number[] }>;
 
-/** Attain the maximum possible matches when literals and mapped-only matches suffice. */
 export const completePairingByLiteral = (
   identities: readonly IdentifierListIdentity[],
   available: Buckets,
@@ -55,7 +53,6 @@ interface Component {
   readonly env: number[];
 }
 
-/** Only components containing a free entry on each side can add matches. */
 const conflictComponents = (
   identities: readonly IdentifierListIdentity[],
   envIdentities: readonly EnvironmentListIdentity[],
@@ -84,7 +81,6 @@ const conflictComponents = (
   };
   const first = (key: string | undefined): number | undefined =>
     key === undefined ? undefined : available.get(key)?.indices[0];
-  // Each key represents an entire bucket of equivalent environment items.
   for (const [index, { literal, mapped }] of envIdentities.entries())
     join(index, first(mapped ?? literal)!);
   const liveAnchor = identities.map(({ literal, mapped }) => {
@@ -138,7 +134,6 @@ const groupOf = (
   return group;
 };
 
-/** Find a path that moves existing matches to leave space for more survivors. */
 const fill = (start: Group, blocked: Set<Group>): boolean => {
   const pending = [start];
   const from = new Map<Group, Edge>();
@@ -246,7 +241,6 @@ const matchingGroups = (
   return { liveGroups, envGroups, matchEdge };
 };
 
-/** Maximize the survivor count with one capacity per distinct identity, then assign original positions. */
 const fillComponent = (
   component: Component,
   identities: readonly IdentifierListIdentity[],
@@ -267,7 +261,6 @@ const fillComponent = (
       changed = true;
   if (!changed) return;
 
-  // Keep the original matches where the final capacities still permit them.
   for (const [left, right] of survivors) {
     const edge = matchEdge(left, right);
     if (edge.used > 0) edge.used--;
@@ -288,7 +281,6 @@ const fillComponent = (
       }
 };
 
-/** Compact forward and reverse adjacency for iterative strongly connected components. */
 const residualGraph = (vertices: number, edgeLimit: number) => {
   const forward = new Int32Array(vertices).fill(-1);
   const reverse = new Int32Array(vertices).fill(-1);
@@ -363,7 +355,6 @@ const residualGraph = (vertices: number, edgeLimit: number) => {
 const source = 0;
 const sink = 1;
 
-/** Use occurrence indices directly when each candidate key has at most two entries. */
 const sparseForcedInversion = (
   identities: readonly IdentifierListIdentity[],
   envCount: number,
@@ -372,7 +363,6 @@ const sparseForcedInversion = (
   assigned: ReadonlySet<number>,
 ): boolean => {
   const envStart = identities.length + 2;
-  // Two keys with at most two entries each, plus one terminal arc per item.
   const graph = residualGraph(
     envStart + envCount,
     identities.length * 5 + envCount,
@@ -409,7 +399,6 @@ const sparseForcedInversion = (
   return false;
 };
 
-/** An occurrence can establish order only when every maximum matching uses that exact pair. */
 export const hasForcedIdentifierListInversion = (
   identities: readonly IdentifierListIdentity[],
   envIdentities: readonly EnvironmentListIdentity[],
@@ -417,8 +406,6 @@ export const hasForcedIdentifierListInversion = (
   survivors: ReadonlyMap<number, number>,
   assigned: ReadonlySet<number>,
 ): boolean => {
-  // Two entries is the natural maximum without excess occurrences: a
-  // learned textual key can admit both a JSON number and a JSON string.
   if ([...available.values()].every(({ indices }) => indices.length <= 2))
     return sparseForcedInversion(
       identities,
@@ -435,7 +422,6 @@ export const hasForcedIdentifierListInversion = (
   );
   const groups = [...liveGroups.values(), ...envGroups.values()];
   const index = new Map(groups.map((group, position) => [group, position + 2]));
-  // Each group candidate and terminal connection can have two residual directions.
   let edgeLimit = groups.length * 2;
   for (const group of liveGroups.values()) edgeLimit += group.edges.length * 2;
   const graph = residualGraph(groups.length + 2, edgeLimit);
@@ -456,8 +442,6 @@ export const hasForcedIdentifierListInversion = (
     if (group.free < group.indices.length) graph.connect(sink, env);
   }
 
-  // Two maximum flows differ by a residual circulation. A used singleton
-  // edge can be removed only when its reverse belongs to a residual cycle.
   const component = graph.components();
   let last = -1;
   for (const left of identities.keys()) {

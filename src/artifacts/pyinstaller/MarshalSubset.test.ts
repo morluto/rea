@@ -59,7 +59,6 @@ it.each([
   const body = bytes(hex);
   const length = Buffer.alloc(4);
   length.writeInt32LE(body.length);
-  // Unicode and reference-flagged interned Unicode use the same codec.
   for (const type of [0x75, 0xf4])
     expect(
       readMarshalSubset(Buffer.concat([Buffer.from([type]), length, body])),
@@ -159,6 +158,16 @@ it("reads a negative 32-bit integer", () => {
   expect(parsed.ok).toBe(true);
   if (!parsed.ok) return;
   expect(parsed.value).toEqual([["n", [0, -1, 1]]]);
+});
+
+it("reports a string body cut short as malformed", () => {
+  expect(readMarshalSubset(bytes("5b010000007301000000"))).toMatchObject({
+    ok: false,
+    error: {
+      reason: "malformed",
+      message: expect.stringContaining("PYZ marshal value is truncated"),
+    },
+  });
 });
 
 it("rejects a marshal type outside the subset", () => {

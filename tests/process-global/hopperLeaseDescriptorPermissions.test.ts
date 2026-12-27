@@ -43,8 +43,6 @@ afterEach(() => {
 it.skipIf(process.platform === "win32")(
   "secures only the admitted directory descriptor when its path is replaced",
   async () => {
-    // macOS limits Unix-domain socket paths to 104 bytes. Keep the selected
-    // directory path short enough for the production lease socket beneath it.
     const root = await mkdtemp("/tmp/r-");
     const selected = join(root, "selected");
     const retained = join(root, "retained");
@@ -73,7 +71,5 @@ it.skipIf(process.platform === "win32")(
       await acquired.lease.release();
       await rm(root, { recursive: true, force: true });
     }
-    // This asserts descriptor permission ownership only. Later socket
-    // operations still resolve the path, as the production comment states.
   },
 );

@@ -238,18 +238,30 @@ const decodeRiscvStream = (
         } else if (rd !== 0) {
           states.delete(rd);
         }
-      } else if (opcode === 0x03) {
-        const loadNames: Record<number, readonly [string, number]> = {
-          0: ["lb", 1],
-          1: ["lh", 2],
-          2: ["lw", 4],
-          3: ["ld", 8],
-          4: ["lbu", 1],
-          5: ["lhu", 2],
-          6: ["lwu", 4],
-        };
-        const spec = loadNames[funct3];
-        const simm12 = signExtend(BigInt((word >>> 20) & 0xfff), 12);
+      } else if (opcode === 0x03 || opcode === 0x23) {
+        const isLoad = opcode === 0x03;
+        const names: Record<number, readonly [string, number]> = isLoad
+          ? {
+              0: ["lb", 1],
+              1: ["lh", 2],
+              2: ["lw", 4],
+              3: ["ld", 8],
+              4: ["lbu", 1],
+              5: ["lhu", 2],
+              6: ["lwu", 4],
+            }
+          : {
+              0: ["sb", 1],
+              1: ["sh", 2],
+              2: ["sw", 4],
+              3: ["sd", 8],
+            };
+        const spec = names[funct3];
+        const register = isLoad ? rd : (word >>> 20) & 0x1f;
+        const immediate = isLoad
+          ? (word >>> 20) & 0xfff
+          : (((word >>> 25) & 0x7f) << 5) | ((word >>> 7) & 0x1f);
+        const simm12 = signExtend(BigInt(immediate), 12);
         const tracked = states.get(rs1);
         if (
           spec !== undefined &&
@@ -263,47 +275,15 @@ const decodeRiscvStream = (
             highMnemonic: tracked.highMnemonic,
             lowFileOffset: scanOffset + pos,
             lowAddress: pc,
-            lowMnemonic: `${spec[0]} ${riscvReg(rd)}, ${String(simm12)}(${riscvReg(rs1)})`,
+            lowMnemonic: `${spec[0]} ${riscvReg(register)}, ${String(simm12)}(${riscvReg(rs1)})`,
             baseRegister: riscvReg(rs1),
             pattern: `${tracked.highOpLabel}+${spec[0]}`,
-            accessKind: "load",
+            accessKind: isLoad ? "load" : "store",
             accessWidthBytes: spec[1],
             synthesizedAddress: addr,
           });
         }
-        if (rd !== 0) states.delete(rd);
-      } else if (opcode === 0x23) {
-        const storeNames: Record<number, readonly [string, number]> = {
-          0: ["sb", 1],
-          1: ["sh", 2],
-          2: ["sw", 4],
-          3: ["sd", 8],
-        };
-        const spec = storeNames[funct3];
-        const rs2 = (word >>> 20) & 0x1f;
-        const imm = (((word >>> 25) & 0x7f) << 5) | ((word >>> 7) & 0x1f);
-        const simm12 = signExtend(BigInt(imm), 12);
-        const tracked = states.get(rs1);
-        if (
-          spec !== undefined &&
-          (spec[1] < 8 || is64) &&
-          tracked !== undefined
-        ) {
-          const addr = wrapArch(tracked.baseValue + simm12, is64);
-          emit({
-            highFileOffset: tracked.highFileOffset,
-            highAddress: tracked.highAddress,
-            highMnemonic: tracked.highMnemonic,
-            lowFileOffset: scanOffset + pos,
-            lowAddress: pc,
-            lowMnemonic: `${spec[0]} ${riscvReg(rs2)}, ${String(simm12)}(${riscvReg(rs1)})`,
-            baseRegister: riscvReg(rs1),
-            pattern: `${tracked.highOpLabel}+${spec[0]}`,
-            accessKind: "store",
-            accessWidthBytes: spec[1],
-            synthesizedAddress: addr,
-          });
-        }
+        if (isLoad && rd !== 0) states.delete(rd);
       } else if (
         opcode === 0x63 ||
         opcode === 0x67 ||

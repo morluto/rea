@@ -1,3 +1,4 @@
+import { isMissingPathError } from "../filesystem/isMissingPathError.js";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -25,7 +26,6 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import { RegularFileOperationCancelled } from "../filesystem/RegularFile.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 
-/** One language definition and the compiler specs it declares. */
 export interface GhidraLanguageDefinition {
   readonly id: string;
   readonly compilerSpecIds: readonly string[];
@@ -36,13 +36,10 @@ interface GhidraLanguageCatalog {
   readonly oversizedFiles: readonly string[];
 }
 
-// Language definitions are small XML files; refuse anything implausibly large.
 const MAX_LDEFS_BYTES = 4 * 1024 * 1024;
-// Processor modules ship under Processors; installed extensions may add more.
 const LANGUAGE_ROOTS = ["Ghidra/Processors", "Ghidra/Extensions"] as const;
 const CATALOG_CONCURRENCY = 8;
 
-/** Parse the `<language>` elements of one `.ldefs` document. */
 const parseGhidraLanguageDefinitions = (
   text: string,
 ): readonly GhidraLanguageDefinition[] => {
@@ -97,10 +94,6 @@ const languageDirectories = async (
   return directories;
 };
 
-/**
- * Parse one definition before its final close. An oversized file remains
- * unexamined. The caller's scope owns a descriptor whose close is unconfirmed.
- */
 const readLanguageDefinitionFile = (
   path: string,
   resources: ArtifactResourceScope,
@@ -116,8 +109,6 @@ const readLanguageDefinitionFile = (
         cancellationFailure: (reason) =>
           new RegularFileOperationCancelled(reason),
       });
-      // The XML byte owner validates encoding and declaration before syntax
-      // parsing; a literal U+FFFD cannot diagnose invalid source bytes.
       if (bytes === undefined) return undefined;
       try {
         return parseGhidraLanguageDefinitions(decodeXmlPlistText(bytes));
@@ -217,13 +208,7 @@ const discoverLanguageDefinitionFiles = async (
       try {
         entries = await readdir(directory);
       } catch (cause: unknown) {
-        // A module may contain no language directory; inability to read one is not absence.
-        if (
-          cause instanceof Error &&
-          "code" in cause &&
-          (cause.code === "ENOENT" || cause.code === "ENOTDIR")
-        )
-          return;
+        if (isMissingPathError(cause)) return;
         throw cause;
       }
       const ldefs: string[] = [];
@@ -235,11 +220,6 @@ const discoverLanguageDefinitionFiles = async (
   return slots.flat();
 };
 
-/**
- * Read every language definition shipped by one Ghidra installation. Admission
- * first retries cleanup the scope retains, so an unconfirmed close blocks reads
- * only until that exact owner releases.
- */
 export const readGhidraLanguageCatalog = (
   installDir: string,
   resources: ArtifactResourceScope,
@@ -248,7 +228,6 @@ export const readGhidraLanguageCatalog = (
   resources.run(async () => {
     const directories = await languageDirectories(installDir, signal);
     const files = await discoverLanguageDefinitionFiles(directories, signal);
-    // An empty scan starts no definition reads that could observe cancellation.
     assertArtifactReadActive(signal);
     const results = new Array<readonly GhidraLanguageDefinition[] | undefined>(
       files.length,

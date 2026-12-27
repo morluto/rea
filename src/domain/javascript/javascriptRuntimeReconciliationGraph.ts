@@ -8,7 +8,10 @@ import type {
   ApplicationNode,
 } from "./javascriptApplicationGraphSchemas.js";
 import type { ParsedStaticLayer } from "./javascriptRuntimeReconciliationParsing.js";
-import type { ParsedRuntimeCapture } from "./javascriptRuntimeReconciliationCaptureParsing.js";
+import {
+  workerCoverageLedgers,
+  type ParsedRuntimeCapture,
+} from "./javascriptRuntimeReconciliationCaptureParsing.js";
 import { joinCoverageStatus } from "../coverage.js";
 import {
   known,
@@ -18,8 +21,11 @@ import {
   type Known,
 } from "../known.js";
 import { applicationCoverageKnowledge } from "./javascriptApplicationEvidenceSchemas.js";
-import { uniqueSorted } from "../canonicalOrdering.js";
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import {
+  sortByStringKey,
+  uniqueSorted,
+  uniqueSortedBy,
+} from "../canonicalOrdering.js";
 import type { RuntimeProjection } from "./javascriptRuntimeReconciliationRuntime.js";
 
 interface ReconciledGraphInput {
@@ -31,61 +37,70 @@ interface ReconciledGraphInput {
 }
 
 interface GraphCoverageFacts {
-  /** Projection plus source omissions; unknown when any source cannot count. */
   readonly omissions: Known<number>;
   readonly inputCoverage: ReturnType<typeof reconciliationInputCoverage>;
   readonly outputTruncated: boolean;
 }
 
-/** What the static graphs and passive captures establish about their coverage. */
 export type ReconciliationInputStatus =
   | "complete"
   | "partial"
   | "truncated"
   | "unknown";
 
-/**
- * The one reading of reconciliation input coverage. Bounded captures report
- * only known gaps; a static graph whose producer could not tell or could not
- * run makes the inputs unknown, which wins over a known truncation.
- * `truncated` keeps a known input truncation even when the status is unknown.
- */
 export const reconciliationInputCoverage = (
   input: Pick<ReconciledGraphInput, "layers" | "captures">,
 ): {
   readonly status: ReconciliationInputStatus;
   readonly truncated: boolean;
+  readonly captureOmissions: Known<number>;
 } => {
+  const ledgers = input.captures.flatMap((capture) => [
+    capture.inspection.completeness,
+    ...(capture.kind === "browser"
+      ? workerCoverageLedgers(capture.inspection.workers)
+      : []),
+  ]);
+  const captureTruncated = ledgers.some((ledger) =>
+    ledger?.conditions.includes("truncated"),
+  );
+  const captureOmissions = captureTruncated
+    ? unknownBecause("a passive capture is truncated")
+    : ledgers.some(
+          (ledger) =>
+            ledger === undefined ||
+            ledger.attach_limited_sections.length > 0 ||
+            ledger.unavailable_sections.length > 0,
+        )
+      ? unknownBecause(
+          "a passive capture has missing observations or attach-limited or unavailable sections",
+        )
+      : known(0);
   const coverage = joinCoverageStatus([
-    "complete",
+    ledgers.every((ledger) => ledger?.status === "complete_within_window")
+      ? "complete"
+      : "partial",
     ...input.layers.map(({ graph }) =>
       applicationCoverageKnowledge(graph.coverage.status),
-    ),
-    ...input.captures.map(({ inspection }) =>
-      inspection.completeness.status === "complete_within_window"
-        ? ("complete" as const)
-        : ("partial" as const),
     ),
   ]);
   const truncated =
     input.layers.some(({ graph }) => graph.coverage.truncated) ||
-    input.captures.some(({ inspection }) =>
-      inspection.completeness.conditions.includes("truncated"),
-    );
+    captureTruncated;
   return {
     status:
       coverage === "unknown" ? "unknown" : truncated ? "truncated" : coverage,
     truncated,
+    captureOmissions,
   };
 };
 
-/** Combined graph plus omissions introduced while merging its observations. */
 export interface ReconciledApplicationGraphProjection {
   readonly graph: JavaScriptApplicationGraph;
   readonly omittedGraphItems: number;
+  readonly inputCoverage: GraphCoverageFacts["inputCoverage"];
 }
 
-/** Merge source graphs, runtime nodes, and inferred mappings into one valid JAG. */
 export const buildReconciledApplicationGraph = (
   input: ReconciledGraphInput,
 ): ReconciledApplicationGraphProjection => {
@@ -93,19 +108,19 @@ export const buildReconciledApplicationGraph = (
     ...input.layers.flatMap(({ graph }) => graph.nodes),
     ...input.runtime.nodes,
   ]);
-  const allEdges = uniqueEdges([
+  const allEdges = [
     ...input.layers.flatMap(({ graph }) => graph.edges),
     ...input.runtime.edges,
     ...input.reconciliationEdges,
-  ]);
-  const bounded = boundGraphContent(input, merged, allEdges);
-  const facts = graphCoverageFacts(input, bounded.omittedItems);
+  ];
+  const content = projectGraphContent(input, merged, allEdges);
+  const facts = graphCoverageFacts(input);
   const graph = createJavaScriptApplicationGraph({
     schema: "JavaScriptApplicationGraph",
-    root_node_ids: bounded.rootNodeIds,
-    nodes: bounded.nodes,
-    edges: bounded.edges,
-    coverage: graphCoverage(input, facts, bounded.nodes.length),
+    root_node_ids: content.rootNodeIds,
+    nodes: content.nodes,
+    edges: content.edges,
+    coverage: graphCoverage(input, facts, content.nodes.length),
     limitations: uniqueSorted([
       ...input.layers.flatMap(({ graph }) => graph.limitations),
       "Runtime presence is bounded to passive capture windows and does not prove feature execution.",
@@ -130,11 +145,12 @@ export const buildReconciledApplicationGraph = (
   });
   return {
     graph,
-    omittedGraphItems: bounded.omittedItems,
+    omittedGraphItems: 0,
+    inputCoverage: facts.inputCoverage,
   };
 };
 
-const boundGraphContent = (
+const projectGraphContent = (
   input: ReconciledGraphInput,
   nodes: readonly ApplicationNode[],
   edges: readonly ApplicationEdge[],
@@ -142,28 +158,18 @@ const boundGraphContent = (
   readonly rootNodeIds: string[];
   readonly nodes: ApplicationNode[];
   readonly edges: ApplicationEdge[];
-  readonly omittedItems: number;
 } => {
-  const allRoots = preferredRootIds(input);
-  const rootNodeIds = allRoots;
-  const sortedNodes = [...nodes].sort((left, right) =>
-    compareUnicodeCodePoints(left.node_id, right.node_id),
-  );
-  const retainedNodes = sortedNodes;
+  const rootNodeIds = preferredRootIds(input);
+  const retainedNodes = sortByStringKey([...nodes], "node_id");
   const retainedIds = new Set(retainedNodes.map(({ node_id: id }) => id));
-  const retainedEdges = [...edges]
-    .sort((left, right) =>
-      compareUnicodeCodePoints(left.edge_id, right.edge_id),
-    )
-    .filter(
-      ({ source_node_id: source, target_node_id: target }) =>
-        retainedIds.has(source) && retainedIds.has(target),
-    );
+  const retainedEdges = uniqueSortedBy(edges, ({ edge_id }) => edge_id).filter(
+    ({ source_node_id: source, target_node_id: target }) =>
+      retainedIds.has(source) && retainedIds.has(target),
+  );
   return {
     rootNodeIds,
     nodes: retainedNodes,
     edges: retainedEdges,
-    omittedItems: 0,
   };
 };
 
@@ -182,36 +188,20 @@ const preferredRootIds = (input: ReconciledGraphInput): string[] => {
 
 const graphCoverageFacts = (
   input: ReconciledGraphInput,
-  omittedNodeObservations: number,
 ): GraphCoverageFacts => {
   const projectionOmissions =
-    input.runtime.omittedEntities +
-    input.omittedReconciliationItems +
-    omittedNodeObservations;
-  const captureTruncated = input.captures.some(({ inspection }) =>
-    inspection.completeness.conditions.includes("truncated"),
-  );
-  const captureHasUnknownOmissions = input.captures.some(
-    ({ inspection }) =>
-      inspection.completeness.attach_limited_sections.length > 0 ||
-      inspection.completeness.unavailable_sections.length > 0,
-  );
-  const outputTruncated = projectionOmissions > 0;
-  const omissions = captureTruncated
-    ? unknownBecause("a passive capture is truncated")
-    : captureHasUnknownOmissions
-      ? unknownBecause(
-          "a passive capture has attach-limited or unavailable sections",
-        )
-      : sumKnownCounts([
-          known(projectionOmissions),
-          ...input.layers.map(({ graph }) =>
-            graph.coverage.omitted_count === null
-              ? unknownBecause("a static graph did not count its omissions")
-              : known(graph.coverage.omitted_count),
-          ),
-        ]);
+    input.runtime.omittedEntities + input.omittedReconciliationItems;
   const inputCoverage = reconciliationInputCoverage(input);
+  const outputTruncated = projectionOmissions > 0;
+  const omissions = sumKnownCounts([
+    inputCoverage.captureOmissions,
+    known(projectionOmissions),
+    ...input.layers.map(({ graph }) =>
+      graph.coverage.omitted_count === null
+        ? unknownBecause("a static graph did not count its omissions")
+        : known(graph.coverage.omitted_count),
+    ),
+  ]);
   return { omissions, inputCoverage, outputTruncated };
 };
 
@@ -258,7 +248,3 @@ const graphCoverage = (
     limits,
   };
 };
-
-const uniqueEdges = (edges: readonly ApplicationEdge[]): ApplicationEdge[] => [
-  ...new Map(edges.map((edge) => [edge.edge_id, edge])).values(),
-];

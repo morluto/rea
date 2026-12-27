@@ -1,3 +1,8 @@
+import {
+  BINARY_NINJA_DOCTOR_SETTINGS,
+  inspectBinaryNinjaRegistration,
+} from "./binaryNinja/BinaryNinjaDoctor.js";
+import { readBinaryNinjaConfiguration } from "./binaryNinja/BinaryNinjaConfiguration.js";
 import { HOST_PLATFORM, type HostPlatform } from "./platform/HostPlatform.js";
 import {
   systemDoctorHost,
@@ -30,7 +35,12 @@ import {
 } from "./kuna/KunaDoctor.js";
 import { readIdaConfiguration } from "./ida/IdaConfiguration.js";
 import { selectLinuxPrivateDisplayStrategy } from "./hopper/LinuxPrivateDisplayProbe.js";
+import {
+  createMacHopperPythonHost,
+  inspectMacHopperPython,
+} from "./hopper/MacHopperPython.js";
 import { ok } from "./domain/result.js";
+import type { AnalysisProviderSelector } from "./domain/providerSelection.js";
 import { cancelledBy, carriedReason } from "./domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "./domain/providerCleanupError.js";
 import {
@@ -71,17 +81,9 @@ import {
 } from "./application/LinuxHopperPython.js";
 import { settleConcurrent } from "./application/settleConcurrent.js";
 
-/**
- * A selected client's own environment, when its registration records one.
- * Provider checks read the terminal by default; a caller that asked about one
- * client wants the values that client passes to the server it starts.
- */
 interface SelectedRegistrationEnvironment {
-  /** The terminal a selected client inherits, overlaid by its registration. */
   readonly environment: Readonly<Record<string, string | undefined>>;
-  /** Names the client records as expressions this process cannot evaluate. */
   readonly unresolved: ReadonlySet<string>;
-  /** Why registration settings cannot authorize provider probes. */
   readonly unavailable?: RegistrationProbeRefusal;
 }
 
@@ -96,7 +98,6 @@ const selectedRegistrationEnvironment = async (
   projectDirectory: string | undefined,
 ): Promise<SelectedRegistrationEnvironment | undefined> => {
   const [selected] = clients;
-  // Only an unambiguous selection can stand for the terminal's environment.
   if (selected === undefined || clients.length !== 1) return undefined;
   signal.throwIfAborted();
   const home = homeDirectoryFromEnvironment(processEnvironment, platform);
@@ -109,7 +110,6 @@ const selectedRegistrationEnvironment = async (
       unresolved: new Set(),
       unavailable: "unreadable",
     };
-  // Host diagnostics use the terminal when the client supplies no active overlay.
   if (
     client.format === "unsupported" ||
     (client.name === "mastracode" &&
@@ -155,18 +155,6 @@ const registrationEnvironmentOverlay = (
     platform,
   );
 
-/**
- * Fold a selected registration and the terminal it inherits into the canonical
- * names a provider check reads: the registration's recorded values win, names
- * it records as unreadable expressions are dropped, and everything else
- * survives from the terminal.
- *
- * Windows treats setting names case-insensitively, so a registration recording
- * `ghidra_install_dir` must override the terminal's `GHIDRA_INSTALL_DIR`
- * rather than sit beside it, and a dropped expression must be found under
- * either spelling. `snapshotEnvironment` performs that fold;
- * `mergeEnvironmentOverrides` alone keeps the winning layer's spelling.
- */
 export const selectedProviderSettings = (
   selected: SelectedRegistrationEnvironment | undefined,
   terminal: Readonly<NodeJS.ProcessEnv>,
@@ -193,7 +181,6 @@ type SelectedRegistration = {
   readonly unresolvedSettings: ReadonlySet<string>;
 };
 
-/** Read the selected client's registration, or report it as unreadable. */
 const readSelectedRegistration = async (
   client: Parameters<typeof readEffectiveClientRegistrationConfiguration>[0],
   resourceScope: RetainedResourceScope,
@@ -204,8 +191,6 @@ const readSelectedRegistration = async (
   | { readonly unavailable: RegistrationProbeRefusal }
   | undefined
 > => {
-  // A failed close is a retained owner, not a read outcome: transfer it to the
-  // caller's scope so `close()` retries it instead of losing it.
   const configuration = await resourceScope
     .run(() =>
       readEffectiveClientRegistrationConfiguration(
@@ -222,8 +207,6 @@ const readSelectedRegistration = async (
       }
       throw cause;
     });
-  // A registration this process cannot read says nothing about the values the
-  // client passes on; the terminal is not those values.
   if (configuration === undefined) return { unavailable: "unreadable" };
   if (!configuration.ok) {
     const cleanup = configuration.error.cleanupFailure;
@@ -255,20 +238,14 @@ const readSelectedRegistration = async (
     : { unavailable: "unreadable" };
 };
 
-/** Registration settings read by each provider's readiness probe. */
 const PROVIDER_SETTINGS: Readonly<Record<string, readonly string[]>> = {
   ghidra: GHIDRA_DOCTOR_SETTINGS,
   ida: IDA_DOCTOR_SETTINGS,
+  "binary-ninja": BINARY_NINJA_DOCTOR_SETTINGS,
   jadx: JADX_DOCTOR_SETTINGS,
   kuna: KUNA_DOCTOR_SETTINGS,
 };
 
-/**
- * Whether a setting an unresolved expression removed is one this probe actually
- * reads for the configuration the client supplied. A literal `JAVA_HOME` and
- * jar path make JADX never consult `PATH`, so failing that probe closed would
- * report `unknown` for a provider that has everything it needs.
- */
 export const settingAffectsProbe = (
   id: string,
   name: string,
@@ -279,11 +256,8 @@ export const settingAffectsProbe = (
     environment[platform === "win32" ? key.toUpperCase() : key];
   switch (id) {
     case "jadx":
-      // Java comes from JAVA_HOME when it is explicit; only then is PATH unused.
       return name !== "PATH" || read("JAVA_HOME") === undefined;
     case "ghidra":
-      // An existing project changes admission only on Windows, which cannot
-      // open one. Both the install directory and the JDK fall back to PATH.
       if (name === "REA_GHIDRA_PROJECT_PATH") return platform === "win32";
       return (
         name !== "PATH" ||
@@ -326,6 +300,7 @@ const providerSettingOrigins = (
 const PROVIDER_CONFIGURATION_KEYS: Readonly<Record<string, string>> = {
   ghidra: "GHIDRA_INSTALL_DIR",
   ida: "REA_IDA_MCP_CONFIG",
+  "binary-ninja": BINARY_NINJA_DOCTOR_SETTINGS[0],
   jadx: "REA_JADX_MCP_JAR",
   kuna: "REA_KUNA_COMMAND",
 };
@@ -396,11 +371,33 @@ const withProbeResourceScope = <T>(
     }
   });
 
-/** Compose provider diagnostics at the outer CLI adapter boundary. */
+const scopedRegistrationReader = <T>(
+  read: (
+    path: string,
+    options: { resourceScope: RetainedResourceScope; signal: AbortSignal },
+  ) => Promise<T>,
+) => {
+  const scopes = new WeakMap<RetainedResourceScope, Map<string, Promise<T>>>();
+  return (path: string, scope: RetainedResourceScope, signal: AbortSignal) => {
+    let byPath = scopes.get(scope);
+    if (byPath === undefined) {
+      byPath = new Map();
+      scopes.set(scope, byPath);
+    }
+    let registration = byPath.get(path);
+    if (registration === undefined) {
+      registration = withProbeResourceScope(scope, path, (resourceScope) =>
+        read(path, { resourceScope, signal }),
+      );
+      byPath.set(path, registration);
+    }
+    return registration;
+  };
+};
+
 export const createSystemDoctorHost = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   signal?: AbortSignal,
-  /** The host diagnosed; tests select another host's client layout. */
   host: HostPlatform = HOST_PLATFORM,
   savedDefaults?: ReadonlySet<string>,
   registrationScope: "user" | "all" = "all",
@@ -438,48 +435,69 @@ export const createSystemDoctorHost = (
     }
     return read;
   };
-  const idaBudgetLookup = (
-    analysisProvider: Parameters<RetainedProviderRequestBudgetResolver>[0],
-    registration: Parameters<RetainedProviderRequestBudgetResolver>[1],
+  const readIdaRegistration = scopedRegistrationReader(readIdaConfiguration);
+  const readBinaryNinjaRegistration = scopedRegistrationReader(
+    readBinaryNinjaConfiguration,
+  );
+  const budgetProviders = [
+    { id: "ida", setting: IDA_DOCTOR_SETTINGS[0], read: readIdaRegistration },
+    {
+      id: "binary-ninja",
+      setting: BINARY_NINJA_DOCTOR_SETTINGS[0],
+      read: readBinaryNinjaRegistration,
+    },
+  ] as const;
+  const budgetLookups = (
+    selection: AnalysisProviderSelector,
+    registration: Readonly<Record<string, string>>,
   ) => {
-    if (analysisProvider !== "ida" && analysisProvider !== "auto")
-      return { kind: "none" } as const;
     const explicit = registrationEnvironmentOverlay(
       inheritedEnvironment,
       registration,
       platform,
     );
-    const path = explicit.REA_IDA_MCP_CONFIG;
-    return path === undefined
-      ? ({ kind: "saved", environment: explicit } as const)
-      : ({ kind: "explicit", path } as const);
+    return budgetProviders
+      .filter(({ id }) => selection === "auto" || selection === id)
+      .map((provider) => {
+        const path = explicit[provider.setting];
+        return {
+          ...provider,
+          path,
+          savedLookup:
+            provider.id === "ida" && path === undefined ? explicit : undefined,
+        };
+      });
   };
-  const registrationReads = new WeakMap<
-    RetainedResourceScope,
-    Map<string, ReturnType<typeof readIdaConfiguration>>
-  >();
-  const readRegistration = (
-    path: string,
-    resourceScope: RetainedResourceScope,
-    inspectionSignal: AbortSignal,
-  ) => {
-    let byPath = registrationReads.get(resourceScope);
-    if (byPath === undefined) {
-      byPath = new Map();
-      registrationReads.set(resourceScope, byPath);
-    }
-    let registration = byPath.get(path);
-    if (registration === undefined) {
-      registration = withProbeResourceScope(resourceScope, path, (probeScope) =>
-        readIdaConfiguration(path, {
-          resourceScope: probeScope,
-          signal: inspectionSignal,
-        }),
-      );
-      byPath.set(path, registration);
-    }
-    return registration;
-  };
+  const resolveProviderRequestBudget: RetainedProviderRequestBudgetResolver =
+    async (
+      analysisProvider,
+      registrationEnvironment,
+      resourceScope,
+      inspectionSignal,
+    ) => {
+      let budget: number | undefined;
+      for (const provider of budgetLookups(
+        analysisProvider,
+        registrationEnvironment,
+      )) {
+        let path = provider.path;
+        if (provider.savedLookup !== undefined) {
+          const defaults = await readProviderDefaults(provider.savedLookup);
+          if (!defaults.ok) return defaults;
+          path = defaults.value.REA_IDA_MCP_CONFIG;
+        }
+        if (path === undefined) continue;
+        const registration = await provider.read(
+          path,
+          resourceScope,
+          inspectionSignal,
+        );
+        if (registration.ok)
+          budget = Math.max(budget ?? 0, registration.value.timeoutMs);
+        else if (analysisProvider !== "auto") return registration;
+      }
+      return ok(budget);
+    };
   return systemDoctorHost({
     environment,
     platform,
@@ -487,56 +505,22 @@ export const createSystemDoctorHost = (
     registrationScope,
     savedDefaults,
     ...(signal === undefined ? {} : { signal }),
-    resolveProviderRequestBudget: Object.assign(
-      async (
-        analysisProvider: Parameters<RetainedProviderRequestBudgetResolver>[0],
-        registrationEnvironment: Parameters<RetainedProviderRequestBudgetResolver>[1],
-        resourceScope: Parameters<RetainedProviderRequestBudgetResolver>[2],
-        inspectionSignal: Parameters<RetainedProviderRequestBudgetResolver>[3],
-      ) => {
-        const lookup = idaBudgetLookup(
-          analysisProvider,
-          registrationEnvironment,
-        );
-        if (lookup.kind === "none") return ok(undefined);
-        let path: string | undefined;
-        if (lookup.kind === "explicit") path = lookup.path;
-        else {
-          const defaults = await readProviderDefaults(lookup.environment);
-          if (!defaults.ok) return defaults;
-          path = defaults.value.REA_IDA_MCP_CONFIG;
-        }
-        if (path === undefined) return ok(undefined);
-        const registration = await readRegistration(
-          path,
-          resourceScope,
-          inspectionSignal,
-        );
-        if (registration.ok) return ok(registration.value.timeoutMs);
-        // An invalid IDA registration cannot be selected automatically. Keep it
-        // out of recommendations for another available provider, but surface the
-        // parser-owned error when IDA itself was explicitly selected.
-        return analysisProvider === "ida" ? registration : ok(undefined);
-      },
-      {
-        budgetSettings: (
-          analysisProvider: Parameters<RetainedProviderRequestBudgetResolver>[0],
-          registrationEnvironment: Parameters<RetainedProviderRequestBudgetResolver>[1],
-        ) => {
-          const lookup = idaBudgetLookup(
-            analysisProvider,
-            registrationEnvironment,
-          );
-          if (lookup.kind === "none") return new Set<string>();
-          return new Set([
-            "REA_IDA_MCP_CONFIG",
-            ...(lookup.kind === "saved"
-              ? userConfigLocationSettings(lookup.environment, platform)
-              : []),
-          ]);
-        },
-      },
-    ),
+    resolveProviderRequestBudget: Object.assign(resolveProviderRequestBudget, {
+      budgetSettings: (
+        provider: AnalysisProviderSelector,
+        registration: Readonly<Record<string, string>>,
+      ) =>
+        new Set(
+          budgetLookups(provider, registration).flatMap(
+            ({ setting, savedLookup }) => [
+              setting,
+              ...(savedLookup === undefined
+                ? []
+                : userConfigLocationSettings(savedLookup, platform)),
+            ],
+          ),
+        ),
+    }),
     selectProviderConfiguration: async (
       resourceScope,
       inspectionSignal,
@@ -576,7 +560,6 @@ export const createSystemDoctorHost = (
           },
         };
 
-      // Values loaded from the terminal's saved file cannot mask the client's file.
       const explicit = selectedProviderSettings(
         selection,
         inheritedEnvironment,
@@ -659,6 +642,12 @@ export const createSystemDoctorHost = (
         inspectionEnvironment,
         platform,
       );
+      const binaryNinjaUnresolved = unresolvedProvider(
+        "binary-ninja",
+        unresolved,
+        inspectionEnvironment,
+        platform,
+      );
       const jadxUnresolved = unresolvedProvider(
         "jadx",
         unresolved,
@@ -693,12 +682,32 @@ export const createSystemDoctorHost = (
                 inspectionSignal,
                 inspectionEnvironment.REA_IDA_MCP_CONFIG === undefined
                   ? undefined
-                  : readRegistration(
+                  : readIdaRegistration(
                       inspectionEnvironment.REA_IDA_MCP_CONFIG,
                       resourceScope,
                       inspectionSignal,
                     ),
               ),
+            ),
+        binaryNinjaUnresolved !== undefined
+          ? Promise.resolve(binaryNinjaUnresolved)
+          : withProbeResourceScope(
+              resourceScope,
+              "binary-ninja-doctor",
+              (probeScope) =>
+                inspectBinaryNinjaRegistration(
+                  inspectionEnvironment.REA_BINARY_NINJA_MCP_CONFIG,
+                  probeScope,
+                  inspectionSignal,
+                  inspectionEnvironment.REA_BINARY_NINJA_MCP_CONFIG ===
+                    undefined
+                    ? undefined
+                    : readBinaryNinjaRegistration(
+                        inspectionEnvironment.REA_BINARY_NINJA_MCP_CONFIG,
+                        resourceScope,
+                        inspectionSignal,
+                      ),
+                ),
             ),
         jadxUnresolved !== undefined
           ? Promise.resolve(jadxUnresolved)
@@ -743,6 +752,25 @@ export const createSystemDoctorHost = (
             inspectionSignal,
           ),
       ),
+    macHopperPythonCheck: ({
+      launcherPath,
+      run,
+      resourceScope,
+      signal: inspectionSignal,
+      environment: probeEnvironment,
+    }) =>
+      withProbeResourceScope(resourceScope, "hopper-python", (probeScope) =>
+        inspectMacHopperPython(
+          createMacHopperPythonHost({
+            run,
+            environment: probeEnvironment,
+            architecture: host.architecture,
+            resourceScope: probeScope,
+            signal: inspectionSignal,
+          }),
+          launcherPath,
+        ),
+      ),
   });
 };
 
@@ -762,15 +790,7 @@ const inspectLinuxHopperDemoRuntime = async (
   });
   if (!selection.ok && selection.cleanup !== undefined) {
     const { lease, reason } = selection.cleanup;
-    resourceScope.retain(
-      {
-        close: () => lease.release(),
-        get cleanupResources() {
-          return lease.cleanupResources;
-        },
-      },
-      "hopper-private-display-probe",
-    );
+    resourceScope.retain(lease.asCloseOwner(), "hopper-private-display-probe");
     const cleanup = {
       reason,
       resources: [

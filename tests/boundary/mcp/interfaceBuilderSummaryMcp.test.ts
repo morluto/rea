@@ -1,10 +1,14 @@
 import { readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import { z } from "zod";
 
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
+import * as records from "../../../src/domain/apple/interfaceBuilderKeyedArchive.js";
+import { DirectoryArtifactReader } from "../../../src/resources/index.js";
+import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
 import { evidenceOf } from "../../fixtures/mcpEvidenceEnvelope.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -30,7 +34,6 @@ const pageSchema = z.object({
   coverage: z.object({ next_offset: z.number().nullable() }),
 });
 
-/** A two-document app; each nib is a real rooted UIKit outlet archive. */
 const fixtureApp = async (): Promise<string> => {
   const app = join(
     await createTestTempDirectory("rea-ib-summary-mcp-"),
@@ -48,6 +51,97 @@ const fixtureApp = async (): Promise<string> => {
   await writeFile(join(resources, "Second.nib"), nib);
   return app;
 };
+
+mcpTest(
+  "stops reading Interface Builder hierarchy entries when the MCP caller cancels",
+  async ({ mcp, onTestFinished }) => {
+    const app = join(
+      await createTestTempDirectory("rea-ib-hierarchy-cancel-"),
+      "Fixture.app",
+    );
+    const resources = await writeInterfaceBuilderBundle(
+      app,
+      "Fixture",
+      "<plist><dict><key>CFBundleExecutable</key><string>Fixture</string></dict></plist>",
+    );
+    const ids = Array.from(
+      { length: 768 },
+      (_, index) => `fixture-view-${index}`,
+    );
+    const rows = ids
+      .map((id) => `<dict><key>objectID</key><string>${id}</string></dict>`)
+      .join("");
+    await writeFile(
+      join(resources, "Main.nib"),
+      `<plist><dict><key>com.apple.ibtool.document.hierarchy</key><array>${rows}</array></dict></plist>`,
+    );
+    const client = await openArtifactTarget(mcp, onTestFinished, app);
+    const request = {
+      name: "decode_interface_builder",
+      arguments: { detail: "summary" },
+    };
+    const controller = new AbortController();
+    const reason = new Error("cancel Interface Builder hierarchy");
+    const targets = new Set(ids);
+    const visited = new Set<string>();
+    const firstString = records.firstString;
+    const scan = vi
+      .spyOn(records, "firstString")
+      .mockImplementation((...args) => {
+        const value = firstString(...args);
+        if (value !== null && targets.has(value)) {
+          if (visited.size === 0) setImmediate(() => controller.abort(reason));
+          visited.add(value);
+        }
+        return value;
+      });
+    const closeGate = phaseGate();
+    const originalClose = DirectoryArtifactReader.prototype.close;
+    let held = false;
+    const close = vi
+      .spyOn(DirectoryArtifactReader.prototype, "close")
+      .mockImplementation(async function (this: DirectoryArtifactReader) {
+        if (visited.size > 0 && !held) {
+          held = true;
+          await closeGate.hold();
+        }
+        await originalClose.call(this);
+      });
+    const observed = observeToolCall(request.name, { kind: "none" });
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    const server = new Promise<never>(() => undefined);
+    try {
+      await closeGate.reached(server, "Interface Builder reader close");
+      await observed.cancelled(server, "Interface Builder cancellation");
+      expect(await pending).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      expect.soft(visited.size).toBeLessThan(ids.length);
+      closeGate.release();
+      await observed.settled(server, "Interface Builder handler settled");
+      expect(observed.replies).toEqual([]);
+    } finally {
+      controller.abort();
+      closeGate.release();
+      close.mockRestore();
+      scan.mockRestore();
+      observed.restore();
+    }
+    await expect(client.ping()).resolves.toEqual({});
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    const report = evidenceOf(summarySchema).parse(
+      retry.structuredContent,
+    ).normalized_result;
+    expect(report.summary.available_counts).toMatchObject({
+      nodes: ids.length + 1,
+      edges: ids.length,
+    });
+  },
+);
 
 mcpTest(
   "retains omitted-archive coverage and source truncation on Interface Builder pages",
@@ -99,7 +193,6 @@ mcpTest(
     const app = await fixtureApp();
     const client = await openArtifactTarget(mcp, onTestFinished, app);
 
-    // Summary first: its own retained parent must serve every later page.
     const summarized = await client.callTool({
       name: "decode_interface_builder",
       arguments: { detail: "summary" },
@@ -149,7 +242,6 @@ mcpTest(
     const edges = await readAll({ collection: "edges" });
     const mainNodes = await readAll({ collection: "nodes", document: main });
 
-    // Only then compare with a complete call made for reference.
     const complete = await client.callTool({
       name: "decode_interface_builder",
       arguments: {},
@@ -161,7 +253,6 @@ mcpTest(
     expect(full.parameters).not.toHaveProperty("detail");
     const report = full.normalized_result;
     expect(report.documents).toHaveLength(2);
-    // Delivery detail never reaches the decoder or the source Evidence ID.
     expect(summary.parent_evidence_id).toBe(full.evidence_id);
     expect(summary.summary.documents).toEqual(report.documents);
     expect(summary.summary.available_counts).toEqual({

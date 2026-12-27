@@ -7,7 +7,6 @@ import { uniqueSortedBy } from "../domain/canonicalOrdering.js";
 type Binding = NonNullable<ReconstructionObligation["binding"]>;
 type Diagnostic = ReconstructionObligation["diagnostics"][number];
 
-/** Merge generated and manifest-supplied original observations canonically. */
 export const originalCasesFor = (
   candidate: ReconstructionObligationCandidate,
   binding: Binding | null,
@@ -17,15 +16,12 @@ export const originalCasesFor = (
     ({ kind, evidence_id, location }) => `${kind}:${evidence_id}:${location}`,
   );
 
-/** Report original cases that are absent or lack comparable Evidence authority. */
 export const originalCaseDiagnostics = (
   candidate: ReconstructionObligationCandidate,
   originalCases: ReconstructionObligation["observed_cases"],
   evidenceById: ReadonlyMap<string, Evidence>,
 ): Diagnostic[] => {
   const diagnostics: Diagnostic[] = [];
-  // Retain optional case rows, but never leave one of their Evidence links
-  // unresolved merely because its kind is not required for closure.
   for (const { kind, evidence_id: evidenceId } of originalCases)
     if (!evidenceById.has(evidenceId))
       diagnostics.push({

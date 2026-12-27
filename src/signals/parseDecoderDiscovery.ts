@@ -17,7 +17,6 @@ function* discoveryLines(text: string): Generator<string, void> {
   }
 }
 
-/** Parse only the 0.7.2 catalog grammar; help remains literal producer text. */
 export const parseDecoderDiscovery = (
   text: string,
   input: InspectSignalDecodersInput,
@@ -28,9 +27,6 @@ export const parseDecoderDiscovery = (
   let examined = 0;
   let matching = 0;
   let recordBudgetReached = false;
-  // Copy selected strings so a page does not retain the complete producer
-  // output. A page ends early at the record budget, so a short line cannot
-  // expand into an unbounded number of records; it stays contiguous.
   const select = (): boolean => {
     const index = matching++ - input.offset;
     if (index < 0 || (input.limit !== null && index >= input.limit))

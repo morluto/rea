@@ -10,59 +10,31 @@ import {
   schemaMaps,
 } from "./jsonSchemaKeywords.js";
 
-// The portable advertised dialect: the subset of JSON Schema that every
-// client and model gateway REA has been seen to meet accepts, and the regex
-// grammar that compiles in V8 (plain, `u`, `v`), Python `re`, Go `regexp`
-// (RE2), Rust `regex` and `fancy-regex`. One construct outside it can make a
-// client refuse the complete tools request, not only the affected tool. The
-// server still validates every call against the canonical contract, so a
-// projection into this dialect may widen an advertised constraint but never
-// narrow it. Each rule names the rejection that forces it.
-
-/** One advertised construct outside the portable dialect. */
 export interface AdvertisedDialectViolation {
   readonly tool: string;
   readonly schema: "tool" | "input" | "output";
-  /** JSON path inside the selected schema; `$` is its root. */
   readonly path: string;
   readonly rule: AdvertisedDialectRule;
-  /** The specific keyword, type or regex construct, when the rule has several. */
   readonly detail?: string;
 }
 
 export type AdvertisedDialectRule =
-  // Bedrock caps names at 64 and clients prefix `mcp__rea__` (10 characters).
   | "tool-name"
-  // Claude Code truncates a tool description at 4,096 characters.
   | "tool-description-length"
-  // Moonshot rejects a parameters schema above its literal size cap (#1484),
-  // measured after clients such as Kimi expand its references.
   | "input-bytes"
-  // OpenCode and Muse Spark reject nesting deeper than ten levels (#2813, #919).
   | "input-depth"
-  // Anthropic and OpenAI require a plain object root without a combinator (#1052).
   | "root-shape"
-  // Each keyword outside the allowlist is rejected by at least one target.
   | "keyword"
   // Gemini, Moonshot and Ark reject type lists and untyped nodes (#7103,
   // #3800); nested unions express alternatives through typed `anyOf` branches.
   | "type"
-  // VS Code and OpenAI reject arrays without `items`; Gemini rejects `items`
-  // beside a non-array type (#3576, #7103).
   | "array-items"
-  // Gemini accepts only non-empty string enums (#4025, #5201).
   | "enum"
-  // Root, empty or untyped unions, and unions beside properties (#3800).
   | "any-of"
-  // VS Code truncates nested descriptions above 1,024 characters.
   | "description-length"
-  // llama.cpp grammars fail at length and item bounds of 1,999 or more.
   | "bound"
-  // Anthropic and Gemini property-name rules.
   | "property-name"
-  // A pattern outside the portable regex grammar (#1329, #10348, #10389).
   | "pattern"
-  // Codex turns `true` into a string schema.
   | "boolean-schema";
 
 const ALLOWED_KEYWORDS: ReadonlySet<string> = new Set([
@@ -93,30 +65,9 @@ const PRIMITIVE_TYPES: ReadonlySet<string> = new Set([
 const TOOL_NAME = /^[a-z][a-z0-9_]{0,53}$/u;
 const PROPERTY_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/u;
 const TOOL_DESCRIPTION_LIMIT = 4096;
-/** VS Code truncates a nested description above this many characters. */
 export const ADVERTISED_DESCRIPTION_MAX_CHARACTERS = 1024;
-/** llama.cpp grammars fail at length and item bounds of this value or more. */
 export const ADVERTISED_BOUND_LIMIT = 1999;
-// The smallest per-tool input schema size a client acts on. Codex compacts
-// any MCP input schema above 5,000 serialized bytes
-// (DEFAULT_COMPACT_TOOL_SCHEMA_BYTES in codex-rs/tools/src/json_schema/
-// compaction.rs), dropping descriptions and nested structure first. Moonshot
-// rejects a request above a larger cap, measured between ~13.7 KB and ~15 KB
-// (https://github.com/morluto/rea/issues/1484), so this budget satisfies both.
 export const ADVERTISED_INPUT_SCHEMA_MAX_BYTES = 5_000;
-
-// ---- Portable regex grammar -------------------------------------------------
-//
-// pattern := "^" alt "$"   (llama.cpp grammars require both anchors)
-// atom    := literal | escape | class | "(?:" alt ")" | "(" alt ")"
-// quant   := * + ? {n} {n,} {n,m}  with n, m <= 1000, no leading zeros and no
-//            lazy or possessive suffix
-// escape  := "\" one of ^$\.*+?()[]{}|  | \t \n \r \f \v | \x[0-7][0-9A-Fa-f]
-// class   := "[" "^"? item+ "]"  where "-" is a range only between two
-//            endpoints, "-" elsewhere is escaped, and no punctuator repeats.
-// Excluded: ".", \d \w \s \b and negations (portable syntax, different
-// semantics), look-around, backreferences, named groups, \p, \u, \x{..}, \0,
-// octal, inline flags, \A \z \Q..\E, non-ASCII literals.
 
 const ALNUM = /^[A-Za-z0-9]$/u;
 const ESCAPABLE_OUTSIDE_CLASS = new Set("^$\\.*+?()[]{}|");
@@ -146,11 +97,6 @@ const escapeViolation = (escaped: string): string => {
   return `escape:\\${escaped}`;
 };
 
-/**
- * Name every construct in `pattern` outside the portable regex grammar. An
- * empty result means it compiles with the same syntax in all seven engine
- * modes the grammar was checked against.
- */
 export const portablePatternViolations = (
   pattern: string,
 ): readonly string[] => {
@@ -301,7 +247,6 @@ export const portablePatternViolations = (
         index++;
         continue;
       }
-      // Go reads a bound with a leading zero, such as `{01}`, as literal text.
       if (
         [repeat[1], repeat[2]].some(
           (bound) => bound !== undefined && /^0\d/u.test(bound),
@@ -337,11 +282,8 @@ export const portablePatternViolations = (
   return [...found].sort();
 };
 
-// ---- Schema walk ------------------------------------------------------------
-
 type SchemaKind = "input" | "output";
 
-/** Visit every schema position; instance literals stay opaque. */
 const visitSchemas = (
   schema: unknown,
   path: string,
@@ -418,10 +360,6 @@ const visitNodePatterns = (
   return false;
 };
 
-/**
- * Every regular expression at a schema position, with its path: `pattern`
- * values and `patternProperties` keys. Clients compile both.
- */
 export const advertisedSchemaPatterns = (
   root: unknown,
 ): readonly { readonly path: string; readonly pattern: string }[] => {
@@ -454,7 +392,6 @@ const isNullBranch = (branch: unknown): boolean =>
   branch.type === "null" &&
   Object.keys(branch).length === 1;
 
-/** A nested union can state its types entirely in its branches. */
 const isTypedUnion = (node: Readonly<Record<string, unknown>>): boolean =>
   Array.isArray(node.anyOf) &&
   node.anyOf.length >= 2 &&
@@ -480,7 +417,6 @@ const scanNodeInputViolations = (
   report: (rule: AdvertisedDialectRule, detail?: string) => boolean,
 ): boolean => {
   if (!isRecord(node)) {
-    // `additionalProperties: false` is the closed-object form every target accepts.
     return (
       typeof node === "boolean" &&
       !(node === false && keyword === "additionalProperties") &&
@@ -495,7 +431,6 @@ const scanNodeInputViolations = (
   } else if (type === undefined) {
     if (!isTypedUnion(node) && report("type", "untyped")) return true;
   } else if (
-    // A bare null branch is typed by its own `type`.
     type === "null" &&
     keyword === "anyOf" &&
     Object.keys(node).length === 1
@@ -564,10 +499,6 @@ const scanNodeInputViolations = (
   return false;
 };
 
-/**
- * Short-circuiting equivalent of `advertisedInputDialectViolations(tool).length > 0`
- * for an input schema without allocating per-violation diagnostics.
- */
 export const hasAdvertisedInputDialectViolation = (
   input: unknown,
   options?: { readonly skipRootBounds?: boolean },
@@ -595,7 +526,6 @@ export const hasAdvertisedInputDialectViolation = (
   );
 };
 
-/** Advertised tool fields the portable dialect constrains. */
 export interface AdvertisedToolDefinition {
   readonly name: string;
   readonly description?: string | undefined;
@@ -603,10 +533,6 @@ export interface AdvertisedToolDefinition {
   readonly outputSchema?: unknown;
 }
 
-/**
- * Every construct outside the portable dialect in one tool's name,
- * description and input schema: the definition a client forwards to a model.
- */
 export const advertisedInputDialectViolations = (
   tool: AdvertisedToolDefinition,
 ): readonly AdvertisedDialectViolation[] => {
@@ -639,11 +565,6 @@ export const advertisedInputDialectViolations = (
   return violations;
 };
 
-/**
- * Patterns outside the portable grammar in one tool's output schema. No model
- * reads output schemas, but SDK clients compile every one, and a pattern their
- * engine refuses fails the call before it is sent.
- */
 export const advertisedOutputPatternViolations = (
   tool: AdvertisedToolDefinition,
 ): readonly AdvertisedDialectViolation[] =>

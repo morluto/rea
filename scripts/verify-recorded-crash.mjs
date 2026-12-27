@@ -43,7 +43,6 @@ const options = { root: root.path, environment, runId: run.run_id };
 const entrypoint =
   process.argv[2] ?? fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const failures = [];
-const sessions = [];
 let sentinel;
 let verifier;
 let cases = 0;
@@ -67,7 +66,6 @@ try {
   const core = await createRecordedCore(options);
   sentinel = await startCoreSentinel(options);
   sentinel.assertAlive();
-  // Valid signed ELF PID, outside this Linux host's assignable PID range.
   const unlistedPid = 2 ** 31 - 1;
   const pidMaximum = Number(await readFile("/proc/sys/kernel/pid_max", "utf8"));
   assert.ok(Number.isSafeInteger(pidMaximum) && pidMaximum < unlistedPid);
@@ -89,8 +87,11 @@ try {
   );
   const spaced = join(root.path, "recording with spaces.core");
   await copyFile(core, spaced);
-  const basic = await connectRecordedCrash({ entrypoint, environment });
-  sessions.push(basic);
+  const basic = await connectRecordedCrash({
+    entrypoint,
+    environment,
+    fixture: root,
+  });
   const advertised = (await basic.client.listTools()).tools;
   assert.equal(
     advertised.filter((tool) => tool.name === "inspect_recorded_crash").length,
@@ -174,7 +175,6 @@ try {
       "truncated-owner",
       "nonzero-note-tail",
     ]) {
-      // Damaged recordings are target failures, not invalid requests.
       const error = await basic.inspect(mode, fixtures[name], {
         category: "unsupported_target",
       });
@@ -297,8 +297,6 @@ try {
     ],
   ]) {
     if (name === "wrong-profile") {
-      // Source-owned failure injection changes only the in-memory reported version.
-      // The selected upstream checkout and its installed files remain unchanged.
       await writeFile(
         changes.REA_PWNDBG_GDBINIT,
         `from pathlib import Path\nentry = ${JSON.stringify(environment.REA_PWNDBG_GDBINIT)}\nexec(compile(Path(entry).read_bytes(), entry, 'exec'), {'__name__': '__main__', '__file__': entry})\nimport pwndbg.lib.version\npwndbg.lib.version.__version__ = '0.0.0-source-owned'\n`,
@@ -307,8 +305,8 @@ try {
     const session = await connectRecordedCrash({
       entrypoint,
       environment: { ...environment, ...changes },
+      fixture: root,
     });
-    sessions.push(session);
     for (const mode of ["cli", "mcp"]) {
       const error = await session.inspect(mode, core, {
         debuggerContext: true,
@@ -353,9 +351,6 @@ try {
 } catch (cause) {
   failures.push(cause);
 } finally {
-  // Sessions, the sentinel and any surviving descendant may still use files
-  // under the root, so it is released only after all of them are proven gone.
-  for (const session of sessions) root.releaseAfter(() => session.close());
   if (sentinel) root.releaseAfter(() => sentinel.close());
   root.releaseAfter(async () => {
     verifier = await completeVerifierRun(run);

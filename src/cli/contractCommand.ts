@@ -2,13 +2,17 @@ import { z } from "zod";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import type { Logger } from "pino";
 
-import { logCliCommand } from "../cliLogging.js";
+import {
+  type CliOutcome,
+  cliAnalysisFailure,
+  cliFailureOutcome,
+  cliOutcomeFromResult,
+  logCliOutcome,
+} from "../cliLogging.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
-import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import type { CallerInputPaths } from "../domain/evidence.js";
-import type { JsonValue } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
@@ -30,12 +34,11 @@ import type {
   CliJsonInputCheck,
 } from "./contractCliDescriptionTypes.js";
 import {
-  cliDeliveredEvidence,
+  cliControlSource,
   recordCliResultControls,
 } from "./cliResultControls.js";
 import {
   cliResultControlsIn,
-  failurePartialObservation,
   projectCliInputFields,
 } from "./projectCliAnalysisResult.js";
 import {
@@ -44,16 +47,8 @@ import {
   registerCliCommand,
 } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
-import { isRecord } from "../kernel/isRecord.js";
 import { optionFlagName } from "./optionFields.js";
 
-/**
- * CLI adapter for contract commands. The command itself is described in
- * `contractCliDescription.ts`; this module only renders that description as
- * CLI args and options and runs the handler.
- */
-
-/** What a contract command's handler receives besides the contract input. */
 export interface ContractCommandContext<
   CliOptions extends Readonly<Record<string, unknown>> = Readonly<
     Record<string, unknown>
@@ -64,56 +59,20 @@ export interface ContractCommandContext<
   >,
 > {
   readonly signal: AbortSignal;
-  /** The contract name, which is the canonical operation. */
   readonly operation: string;
-  /** Each caller-path field as the caller spelled it, before resolution. */
   readonly callerInputs: CallerInputPaths;
-  /**
-   * The session target as the caller spelled it, for a projection with
-   * `sessionTarget`; undefined otherwise.
-   */
   readonly sessionTarget: string | undefined;
-  /**
-   * The source contract and each Evidence target as the caller spelled it,
-   * in argv order, for a projection with `evidenceTargets`; undefined
-   * otherwise.
-   */
   readonly evidenceTargets: CliEvidenceTargetSelection | undefined;
-  /**
-   * The session target's opening fields, or the Evidence targets' source
-   * fields, the caller selected, in that contract's spelling; empty when the
-   * projection declares none.
-   */
   readonly opening: Readonly<Record<string, unknown>>;
-  /** The admitted delivery, for a projection with `evidenceDelivery`. */
   readonly delivery: CliEvidenceDeliveryChoice | undefined;
-  /**
-   * The contract's parse of the input, when admission parsed the whole
-   * input: the projection decodes JSON at run time, or argv supplies every
-   * contract field. Undefined when a session target, Evidence target or the
-   * handler supplies part of the input.
-   */
   readonly parsed: Parsed | undefined;
-  /**
-   * The contract's parse of an argv-supplied whole input, or its refusal,
-   * which the handler reports in its own workflow's shape. It parses on
-   * first call and reuses the result; undefined when argv does not supply
-   * the whole input. Read it through `admittedContractInput`.
-   */
   readonly parseWholeInput:
     | (() => Result<Parsed, AnalysisInputError>)
     | undefined;
-  /** What each `jsonInputChecks` check admitted, by contract field. */
   readonly checked: Checked;
-  /** The projection's CLI-only options, whose effect the handler owns. */
   readonly cliOptions: CliOptions;
 }
 
-/**
- * The contract's parse of a projection whose admission parses the whole
- * input, or its refusal. Neither means the projection supplies part of the
- * input elsewhere, which is a defect in that command's registration.
- */
 export const admittedContractInput = <Parsed>(context: {
   readonly operation: string;
   readonly parsed: Parsed | undefined;
@@ -129,23 +88,16 @@ export const admittedContractInput = <Parsed>(context: {
   return context.parseWholeInput();
 };
 
-/** The Evidence targets one invocation selected. */
 export interface CliEvidenceTargetSelection {
-  /** The source contract each target runs. */
   readonly source: string;
-  /** Source contract fields this command takes as options, with their flags. */
   readonly sourceFlags: Readonly<Record<string, string>>;
   readonly targets: readonly {
-    /** The contract field the target's source Evidence supplies. */
     readonly field: string;
-    /** The target's positional key. */
     readonly key: string;
-    /** The target as the caller spelled it. */
     readonly target: string;
   }[];
 }
 
-/** The caller's spelling of the selected target `path`. */
 export const callerTargetPath = ({
   operation,
   callerInputs,
@@ -156,39 +108,25 @@ export const callerTargetPath = ({
   return path;
 };
 
-/**
- * A command's output named for the CLI: renamed issue paths and failure
- * flags (`projectCliInputFields`), and the flags of controls its result
- * records, which the CLI renders in its own envelope.
- */
-export const projectCliResult = <Output>(
-  output: Output,
-  outputSchema: z.ZodType | undefined,
+export const projectCliResult = (
+  outcome: CliOutcome,
   binding: Parameters<typeof projectCliInputFields>[1],
-): Output => {
-  // A command without flags, or without a result schema that declares
-  // recorded controls, has no control to render.
+  outputSchema?: z.ZodType,
+): CliOutcome => {
   if (outputSchema !== undefined && Object.keys(binding.flags).length > 0)
     recordCliResultControls(() =>
-      // A wrapped delivery recorded its complete Evidence, which the
-      // contract's output schema describes; so does a failure's partial
-      // Evidence of the same operation.
       cliResultControlsIn(
-        cliDeliveredEvidence() ??
-          failurePartialObservation(output, binding.operation) ??
-          output,
+        cliControlSource(outcome, binding.operation),
         outputSchema,
         binding,
       ),
     );
-  return projectCliInputFields(output, binding);
+  return outcome.projectFailure((value) =>
+    projectCliInputFields(value, binding),
+  );
 };
 
-/**
- * The session target's opening fields, or the Evidence targets' source
- * fields, when the command declares any.
- */
-export const admitOpening = (
+const admitOpening = (
   description: {
     readonly contract: { readonly name: string };
     readonly sessionTarget: ContractCliSessionTarget | undefined;
@@ -205,7 +143,41 @@ export const admitOpening = (
         )
       : { ok: true, value: {} };
 
-/** Target positionals, the contract's own, then CLI-only ones, in argv order. */
+export const admitContractInputs = async (
+  description: ContractCliDescription,
+  values: Readonly<Record<string, unknown>>,
+  signal: AbortSignal,
+  route?: {
+    readonly decoded: Readonly<Record<string, unknown>>;
+    readonly remainingJson: ReadonlySet<string>;
+  },
+) => {
+  const options = description.admitDeliveryOptions(route?.decoded ?? values);
+  if (!options.ok) return err(cliOutcomeFromResult(options));
+  const read = await readJsonInputs(
+    description,
+    options.value,
+    signal,
+    route?.remainingJson,
+  );
+  if (!read.ok) return read;
+  const admitted = description.admit(read.value);
+  if (!admitted.ok)
+    return err(
+      projectCliResult(
+        cliOutcomeFromResult(admitted),
+        description.inputBinding,
+      ),
+    );
+  const opening = admitOpening(description, values);
+  if (!opening.ok) return err(cliOutcomeFromResult(opening));
+  return ok({
+    ...admitted.value,
+    opening: opening.value,
+    checked: read.checked,
+  });
+};
+
 export const commandPositionals = (
   description: ContractCliDescription,
 ): readonly { readonly key: string; readonly schema: z.ZodType }[] => [
@@ -252,13 +224,8 @@ export const commandOptions = (
       });
 };
 
-/**
- * Register one CLI command described from a tool contract. The handler
- * receives the contract input, with caller paths made absolute.
- */
 export const registerContractCommand = <
   Contract extends ProjectedContract,
-  Value,
   CliOptions extends CliOptionShape = Record<never, z.ZodType>,
   Checks extends {
     readonly [Key in ContractField<Contract>]?: CliJsonInputCheck;
@@ -277,7 +244,7 @@ export const registerContractCommand = <
       z.output<Contract["inputSchema"]>,
       CliCheckedJsonInputs<Checks>
     >,
-  ) => Promise<Value>,
+  ) => Promise<CliOutcome>,
 ): void => {
   const description = describeContractCommand(contract, projection);
   const chosen = describeOperationChoices(description, projection);
@@ -311,7 +278,6 @@ export const registerContractCommand = <
         readonly options: Readonly<Record<string, unknown>>;
       }) => {
         const values: Record<string, unknown> = { ...options, ...args };
-        // A selector's positional and named option may share one key.
         for (const { key, selectorOption } of description.parameters)
           if (selectorOption !== undefined) {
             values[key] = args?.[key];
@@ -325,22 +291,13 @@ export const registerContractCommand = <
             : (chosen.get(values[projection.operationBy.option]) ??
               description);
         return withCommandCancellation((signal) =>
-          logCliCommand(logger, description.command, async () => {
-            const options = selected.admitDeliveryOptions(values);
-            if (!options.ok) return projectAnalysisError(options.error);
-            const read = await readJsonInputs(selected, options.value, signal);
-            if (!read.ok) return read.error;
-            const admitted = selected.admit(read.value);
-            // Admission and handler issues alike name renamed fields by CLI key.
-            if (!admitted.ok)
-              return projectCliInputFields(
-                projectAnalysisError(admitted.error),
-                selected.inputBinding,
-              );
-            const opening = admitOpening(selected, values);
-            if (!opening.ok) return projectAnalysisError(opening.error);
-            // A composed command also takes its sources' options; a control
-            // its result records from a source is set by that option.
+          logCliOutcome(logger, description.command, async () => {
+            const admitted = await admitContractInputs(
+              selected,
+              values,
+              signal,
+            );
+            if (!admitted.ok) return admitted.error;
             const operations = contractDescriptionOperations(selected);
             const resultBinding =
               description.evidenceTargets === undefined
@@ -378,7 +335,7 @@ export const registerContractCommand = <
                             }),
                           ),
                         },
-                  opening: opening.value,
+                  opening: admitted.value.opening,
                   delivery: admitted.value.delivery,
                   parsed: admitted.value.parsed as
                     | z.output<Contract["inputSchema"]>
@@ -389,14 +346,15 @@ export const registerContractCommand = <
                         AnalysisInputError
                       >)
                     | undefined,
-                  checked: read.checked as CliCheckedJsonInputs<Checks>,
+                  checked: admitted.value
+                    .checked as CliCheckedJsonInputs<Checks>,
                   cliOptions: selected.cliOptionValues(
                     values,
                   ) as CliOptionValues<CliOptions>,
                 },
               ),
-              selected.contract.outputSchema,
               resultBinding,
+              selected.contract.outputSchema,
             );
           }),
         );
@@ -416,7 +374,6 @@ export const registerContractCommand = <
   );
 };
 
-/** The CLI keys of a description's JSON inputs. */
 export const jsonInputKeys = (
   description: ContractCliDescription,
 ): ReadonlySet<string> =>
@@ -426,12 +383,6 @@ export const jsonInputKeys = (
       .map(({ key }) => key),
   );
 
-/**
- * Read and decode each JSON input the caller gave, inline or from a file,
- * before the parameters are admitted; `keys` limits which are read. A file
- * that cannot be read keeps its own failure; inline text that is not JSON is
- * refused under its CLI key.
- */
 export const readJsonInputs = async (
   description: ContractCliDescription,
   values: Readonly<Record<string, unknown>>,
@@ -443,7 +394,7 @@ export const readJsonInputs = async (
       readonly value: Readonly<Record<string, unknown>>;
       readonly checked: Readonly<Record<string, unknown>>;
     }
-  | { readonly ok: false; readonly error: JsonValue }
+  | { readonly ok: false; readonly error: CliOutcome }
 > => {
   const decoded: Record<string, unknown> = { ...values };
   const checked: Record<string, unknown> = {};
@@ -463,40 +414,36 @@ export const readJsonInputs = async (
     if (!parsed.ok)
       return {
         ok: false,
-        error: keepsOwnFailure(parsed.error)
-          ? parsed.error
-          : projectAnalysisError(
-              new AnalysisInputError(description.contract.name, undefined, [
-                {
-                  path: [key],
-                  reason: "invalid_format",
-                  expected: "JSON",
-                  ...(runtimeJson === undefined
-                    ? {}
-                    : { message: runtimeJson }),
-                },
-              ]),
-            ),
+        error:
+          parsed.kind !== "invalid-inline"
+            ? cliOutcomeFromResult(parsed)
+            : cliFailureOutcome(
+                new AnalysisInputError(description.contract.name, undefined, [
+                  {
+                    path: [key],
+                    reason: "invalid_format",
+                    expected: "JSON",
+                    ...(runtimeJson === undefined
+                      ? {}
+                      : { message: runtimeJson }),
+                  },
+                ]),
+              ),
       };
     decoded[key] = parsed.value;
     if (checkJsonInput === undefined) continue;
-    // Refuse this input before the next one is read.
     const admitted = checkJsonInput(parsed.value);
     if (!admitted.ok)
       return {
         ok: false,
-        error: projectCliInputFields(
-          projectAnalysisError(admitted.error),
-          description.inputBinding,
+        error: cliAnalysisFailure(
+          projectCliInputFields(
+            projectAnalysisError(admitted.error),
+            description.inputBinding,
+          ),
         ),
       };
     checked[field] = admitted.value;
   }
   return { ok: true, value: decoded, checked };
 };
-
-/** A file failure names the selected path, and a cancellation is its own. */
-const keepsOwnFailure = (error: JsonValue): boolean =>
-  isRecord(error) &&
-  ("input_path" in error ||
-    (error as { readonly code?: unknown }).code === "cancelled");

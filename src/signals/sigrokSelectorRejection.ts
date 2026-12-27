@@ -6,7 +6,6 @@ export type SigrokSelectorRejection = AnalysisInputIssue & {
   readonly message: string;
 };
 
-/** Caller selectors that a sigrok command loads, keyed by their input field. */
 export type SigrokSelection =
   | Pick<
       DecodeSignalRecordingInput,
@@ -37,12 +36,6 @@ const INPUT_FORMAT_RECOVERY =
 const INPUT_OPTION_RECOVERY =
   "Use options supported by the selected sigrok input format, or remove the rejected option.";
 
-/**
- * sigrok-cli loads selected decoders before decoding or showing help, so an
- * unknown ID yields the same refusal for both commands. A missing module named
- * exactly after the decoder separates an unknown ID from an installed decoder
- * whose own imports or code fail to load.
- */
 const unknownDecoderRefusal = (
   hasDiagnostic: SigrokDiagnosticMatcher,
   id: string,
@@ -57,12 +50,6 @@ const unknownDecoderRefusal = (
     : undefined;
 };
 
-/**
- * The sigrok-cli 0.7.2 channel mapper reports missing and unknown targets as
- * plain stderr diagnostics, even though it continues with the other mappings. Match
- * the exact selected channel key or target value rather than searching the
- * selector text for a substring.
- */
 const missingSelectedChannelRefusal = (
   hasDiagnostic: SigrokDiagnosticMatcher,
   decoders: string,
@@ -85,16 +72,56 @@ const missingSelectedChannelRefusal = (
   return undefined;
 };
 
-/**
- * Recognize only observed sigrok-cli 0.7.2 selector refusals whose rejected
- * name equals a caller-supplied selector; other failures stay unclassified.
- */
+const decoderOptionRefusal = (
+  hasDiagnostic: SigrokDiagnosticMatcher,
+  diagnosticLines: readonly string[],
+  decoders: string,
+): string | undefined => {
+  for (const decoder of decoders.split(",")) {
+    for (const assignment of decoder.split(":").slice(1)) {
+      const separator = assignment.indexOf("=");
+      const key = separator < 0 ? assignment : assignment.slice(0, separator);
+      if (key === "") continue;
+      const unknown = `Unknown option or channel '${key}'`;
+      if (hasDiagnostic(unknown)) return unknown;
+      const valueRefusal = diagnosticLines.find(
+        (line) =>
+          line.startsWith("Protocol decoder '") &&
+          (line.endsWith(`' option '${key}' requires a number.`) ||
+            line.endsWith(`' option '${key}' requires a float number.`)),
+      );
+      if (valueRefusal !== undefined) return valueRefusal;
+    }
+  }
+  return undefined;
+};
+
+const annotationRefusal = (
+  hasDiagnostic: SigrokDiagnosticMatcher,
+  annotations: string,
+): string | undefined => {
+  for (const entry of annotations.split(",")) {
+    const [decoder = "", classes, ...rest] = entry.split("=");
+    if (decoder === "") continue;
+    const decoderRefusal = [
+      `Protocol decoder '${decoder}' not found.`,
+      `Protocol decoder '${decoder}' has no annotations.`,
+    ].find(hasDiagnostic);
+    if (decoderRefusal !== undefined) return decoderRefusal;
+    if (classes === undefined || rest.length > 0) continue;
+    for (const annotation of classes.split(":")) {
+      const producerMessage = `Annotation '${annotation}' not found for protocol decoder '${decoder}'.`;
+      if (annotation !== "" && hasDiagnostic(producerMessage))
+        return producerMessage;
+    }
+  }
+  return undefined;
+};
+
 export const parseSigrokSelectorRejection = (
   stderr: string,
   selection: SigrokSelection,
 ): SigrokSelectorRejection | undefined => {
-  // Selected option keys may contain LF, which the tagged producer prints verbatim.
-  // Match the complete caption at diagnostic boundaries without splitting it.
   const hasDiagnostic: SigrokDiagnosticMatcher = (message) =>
     stderr === message ||
     stderr.startsWith(`${message}\n`) ||
@@ -118,8 +145,6 @@ export const parseSigrokSelectorRejection = (
       inputFormatRefusal,
       INPUT_FORMAT_RECOVERY,
     );
-  // sigrok-cli 0.7.2 parses format:option=value with colon separators and
-  // warns on unknown option keys, then continues with the supported options.
   for (const option of inputOptions) {
     const key = option.split("=", 1)[0] ?? "";
     const producerMessage = `Unknown keyword: ${key}.`;
@@ -130,7 +155,6 @@ export const parseSigrokSelectorRejection = (
         INPUT_OPTION_RECOVERY,
       );
   }
-  // sigrok-cli stacks decoders with "," and appends options with ":".
   for (const entry of selection.decoders.split(",")) {
     const refusal = unknownDecoderRefusal(
       hasDiagnostic,
@@ -145,19 +169,18 @@ export const parseSigrokSelectorRejection = (
   );
   if (missingChannel !== undefined)
     return rejectedSelector("decoders", missingChannel, CHANNEL_RECOVERY);
-  // Annotation selections are "decoder=class:class,decoder".
-  for (const entry of selection.annotations?.split(",") ?? []) {
-    const [decoder = "", classes, ...rest] = entry.split("=");
-    if (decoder === "" || classes === undefined || rest.length > 0) continue;
-    for (const annotation of classes.split(":")) {
-      const producerMessage = `Annotation '${annotation}' not found for protocol decoder '${decoder}'.`;
-      if (annotation !== "" && hasDiagnostic(producerMessage))
-        return rejectedSelector(
-          "annotations",
-          producerMessage,
-          DECODE_RECOVERY,
-        );
-    }
-  }
-  return undefined;
+  const optionRefusal = decoderOptionRefusal(
+    hasDiagnostic,
+    stderr.split("\n"),
+    selection.decoders,
+  );
+  if (optionRefusal !== undefined)
+    return rejectedSelector("decoders", optionRefusal, DECODE_RECOVERY);
+  const annotationsRefusal = annotationRefusal(
+    hasDiagnostic,
+    selection.annotations ?? "",
+  );
+  return annotationsRefusal === undefined
+    ? undefined
+    : rejectedSelector("annotations", annotationsRefusal, DECODE_RECOVERY);
 };

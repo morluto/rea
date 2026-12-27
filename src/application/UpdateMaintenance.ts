@@ -18,16 +18,11 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 import type { ClientSystemPaths } from "./SupportedClients.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/**
- * A client maintenance left alone: its registration as inspected, and why REA
- * cannot update it (unresolved identity, or setup's preflight refusal).
- */
 export type UnresolvedMaintenanceClient = Pick<
   ClientRegistrationStatus,
   "client" | "config_path" | "state"
 > & { readonly remediation: string };
 
-/** Existing REA integrations selected for maintenance, without discovering new targets. */
 export interface MaintenanceScope {
   readonly clients: readonly string[];
   readonly skill: boolean;
@@ -39,12 +34,10 @@ export interface MaintenanceScope {
   }[];
 }
 
-/** Unapplied maintenance evidence produced by the updated setup executable. */
 export type IntegrationMaintenance =
   | {
       readonly status: "current";
       readonly plannedActions: readonly [];
-      /** Clients left unmaintained because REA cannot identify or update their registration. */
       readonly unresolved?: readonly UnresolvedMaintenanceClient[];
     }
   | {
@@ -83,7 +76,6 @@ const unresolvedRegistrationDetail = ({
 }: UnresolvedMaintenanceClient): string =>
   `${client} (${config_path}): ${remediation}`;
 
-/** Clients a maintenance result left alone because REA cannot identify or update their registration. */
 export const unresolvedMaintenanceClients = (
   maintenance: IntegrationMaintenance,
 ): readonly UnresolvedMaintenanceClient[] =>
@@ -91,13 +83,11 @@ export const unresolvedMaintenanceClients = (
     ? maintenance.unresolved
     : maintenance.scope?.unresolved) ?? [];
 
-/** One sentence naming each unknown client and its own recovery. */
 export const unresolvedMaintenanceRemediation = (
   unresolved: readonly UnresolvedMaintenanceClient[],
 ): string =>
   `REA did not maintain ${unresolved.length === 1 ? "one client" : `${String(unresolved.length)} clients`} whose registration it cannot update: ${unresolved.map(unresolvedRegistrationDetail).join(" ")}`;
 
-/** A maintenance failure that still reports the unknown clients it found. */
 const unavailableMaintenance = (
   remediation: string,
   scope: MaintenanceScope | undefined,
@@ -113,16 +103,12 @@ const unavailableMaintenance = (
   };
 };
 
-/** Where maintenance reads: the caller's resource scope and system layers. */
 export interface MaintenanceInputs {
-  /** The platform whose client layout and environment identity apply. */
   readonly platform: NodeJS.Platform;
   readonly resources?: ArtifactResourceScope;
-  /** System configuration files; tests point them inside their own home. */
   readonly systemPaths?: ClientSystemPaths;
 }
 
-/** Discover owned registrations and REA skills without writes. */
 export const existingMaintenanceScope = async (
   home: string,
   entryPoint: string,
@@ -135,9 +121,6 @@ export const existingMaintenanceScope = async (
     {
       platform,
       environment,
-      // A registration REA wrote must be refreshed even when the product
-      // profile is absent, so maintenance reads ownership evidence instead of
-      // product applicability. Owned rows stay the only ones selected below.
       evidence: "ownership",
       scope: "user",
       ...(resources === undefined ? {} : { resources }),
@@ -146,8 +129,6 @@ export const existingMaintenanceScope = async (
   );
   const clients: string[] = [];
   const unresolved: UnresolvedMaintenanceClient[] = [];
-  // The launcher and explicitly selected settings the maintenance setup run
-  // registers; provider defaults doctor discovers there are not known here.
   const command = currentClientRegistrationCommand({
     platform,
     entrypointPath: entryPoint,
@@ -171,12 +152,6 @@ export const existingMaintenanceScope = async (
       registration.command_identity !== "owned"
     )
       continue;
-    // One client setup refuses (a client policy, or a read-only inline layer
-    // that would override the refreshed entry) blocks the whole setup plan,
-    // so ask setup's own refusal check first and report that client instead
-    // of selecting it. An aligned registration is checked too: setup still
-    // preflights it. When the conflict involves only provider settings setup
-    // discovers, alignment is unknown here, not aligned or refused.
     const refusal = await clientRefreshRefusal(client, settings, command, {
       platform,
       currentCommandPath: entryPoint,
@@ -193,14 +168,6 @@ export const existingMaintenanceScope = async (
     }
     clients.push(registration.client);
   }
-  // Each setup action rewrites only that client's own configuration path, so
-  // maintenance keeps every selected client instead of deferring one view of
-  // a registration to another client's inspection: ZCode writes
-  // ~/.zcode/cli/config.json and deliberately leaves the ~/.agents/mcp.json
-  // fallback untouched (docs/getting-started/client-configuration.md), while FreeBuff writes
-  // the shared file itself. Dropping FreeBuff because ZCode reads that
-  // fallback would leave the row both products load pinned to the old
-  // version.
   const skills = await existingSkillDestinations(
     home,
     environment,
@@ -216,7 +183,6 @@ export const existingMaintenanceScope = async (
   };
 };
 
-/** Ask the verified new executable to plan only existing REA integrations. */
 export const planIntegrationMaintenance = async (
   home: string,
   entryPoint: string,
@@ -233,9 +199,6 @@ export const planIntegrationMaintenance = async (
       environment,
       inputs,
     );
-    // An unresolved client fails closed on its own: it stays out of the
-    // maintained clients and is reported, while every resolved client is
-    // still maintained. Skill destinations are one shared selection.
     if ((scope.skillIssues?.length ?? 0) > 0)
       return unavailableMaintenance(
         `Integration maintenance is unresolved: ${(scope.skillIssues ?? [])
@@ -300,7 +263,6 @@ export const planIntegrationMaintenance = async (
       ),
     };
   } catch (cause: unknown) {
-    // Without a supplied scope, the typed failure is the caller's cleanup capability.
     if (resources === undefined && cause instanceof RegularFileCleanupFailure)
       throw cause;
     return unavailableMaintenance(errorMessage(cause), scope);

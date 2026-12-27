@@ -5,6 +5,7 @@ import {
   runtimeFunctionParameters,
 } from "./javascriptAstValues.js";
 import { moduleFactory } from "./javascriptStaticAnalysisHelpers.js";
+import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
 import { traverseJavaScriptAst } from "./javascriptSemanticTraversal.js";
 import {
   identifierBindingId,
@@ -13,7 +14,6 @@ import {
   type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
 
-/** A literal module table dispatched by a standalone CommonJS-style runtime. */
 interface JavaScriptBootstrap {
   readonly body: t.BlockStatement;
   readonly table: t.ObjectExpression;
@@ -22,7 +22,6 @@ interface JavaScriptBootstrap {
   readonly tableBindingId: string;
 }
 
-/** Recognize syntax, never invoke a bootstrap or infer it from variable names. */
 export const javascriptBootstrapAt = (
   call: t.CallExpression,
   state: JavaScriptSemanticAnalysisState,
@@ -102,6 +101,190 @@ export const javascriptBootstrapAt = (
   }
   return undefined;
 };
+
+function* startupExpressionValues(
+  expression: t.Expression,
+): Generator<t.Expression> {
+  if (t.isSequenceExpression(expression)) {
+    for (const value of expression.expressions)
+      yield* startupExpressionValues(value);
+  } else if (
+    t.isAssignmentExpression(expression, { operator: "=" }) &&
+    t.isIdentifier(expression.left)
+  ) {
+    yield* startupExpressionValues(expression.right);
+  } else {
+    yield expression;
+  }
+}
+
+function* startupStatementValues(
+  statement: t.Statement,
+): Generator<t.Expression> {
+  if (t.isExpressionStatement(statement)) {
+    yield* startupExpressionValues(statement.expression);
+  } else if (t.isVariableDeclaration(statement)) {
+    for (const { init } of statement.declarations)
+      if (init != null) yield* startupExpressionValues(init);
+  } else if (t.isReturnStatement(statement) && statement.argument != null) {
+    yield* startupExpressionValues(statement.argument);
+  }
+}
+
+const startupMemberBinding = (
+  member: t.Node,
+  key: string,
+  state: JavaScriptSemanticAnalysisState,
+): string | undefined =>
+  t.isMemberExpression(member) &&
+  t.isIdentifier(member.object) &&
+  semanticStaticPropertyKey(member.property, member.computed) === key
+    ? identifierBindingId(state, member.object)
+    : undefined;
+
+export type WebpackLoaderMemberWrites = ReadonlyMap<
+  string,
+  ReadonlySet<t.Node>
+>;
+
+const delegatesToStartup = (
+  write: t.Node,
+  binding: string,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  if (!t.isAssignmentExpression(write, { operator: "=" })) return false;
+  const value = write.right;
+  if (!t.isFunctionExpression(value) && !t.isArrowFunctionExpression(value))
+    return false;
+  const previous = (node: t.Node | undefined): boolean => {
+    if (!t.isIdentifier(node)) return false;
+    const initializer = semanticStableInitializer(
+      resolveSemanticBindingState(state, node, node.name),
+      state,
+    )?.node;
+    return (
+      initializer !== undefined &&
+      startupMemberBinding(initializer, "x", state) === binding
+    );
+  };
+  const loadsChunks = (node: t.Node): boolean =>
+    t.isCallExpression(node) &&
+    (startupMemberBinding(node.callee, "e", state) === binding ||
+      isUnmodifiedGlobalReference(node.callee, state, ["Promise", "all"]));
+  const invokesPrevious = (node: t.Expression): boolean => {
+    if (!t.isCallExpression(node)) return false;
+    const callee = node.callee;
+    return (
+      previous(callee) ||
+      (node.arguments.length === 1 &&
+        previous(node.arguments[0]) &&
+        t.isMemberExpression(callee) &&
+        semanticStaticPropertyKey(callee.property, callee.computed) ===
+          "then" &&
+        loadsChunks(callee.object))
+    );
+  };
+  if (!t.isBlockStatement(value.body))
+    return [...startupExpressionValues(value.body)].some(invokesPrevious);
+  for (const statement of value.body.body) {
+    if (t.isEmptyStatement(statement)) continue;
+    if (
+      !t.isExpressionStatement(statement) &&
+      !t.isVariableDeclaration(statement) &&
+      !t.isReturnStatement(statement)
+    )
+      return false;
+    if ([...startupStatementValues(statement)].some(invokesPrevious))
+      return true;
+    if (t.isReturnStatement(statement)) return false;
+  }
+  return false;
+};
+
+export interface WebpackStartupLoader {
+  readonly bindingIds: ReadonlySet<string>;
+  readonly selectingWrites: () => WebpackLoaderMemberWrites;
+}
+
+const keepsStartupMember = (
+  wrapper: t.CallExpression | t.AssignmentExpression,
+  binding: string,
+  writes: ReadonlySet<t.Node>,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  t.isAssignmentExpression(wrapper)
+    ? [...writes].every(
+        (write) =>
+          write === wrapper || delegatesToStartup(write, binding, state),
+      )
+    : writes.size <= 1 &&
+      [...writes].every((write) => (write.end ?? 0) <= (wrapper.start ?? 0));
+
+const hasStartupDispatch = (
+  wrapper: t.CallExpression | t.AssignmentExpression,
+  loader: WebpackStartupLoader,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const [key, member] = t.isAssignmentExpression(wrapper)
+    ? (["x", wrapper.left] as const)
+    : (["O", wrapper.callee] as const);
+  const binding = startupMemberBinding(member, key, state);
+  if (binding === undefined || !loader.bindingIds.has(binding)) return false;
+  let statement: t.Node | undefined = wrapper;
+  while (statement !== undefined && !t.isStatement(statement))
+    statement = state.parentsByNode.get(statement);
+  if (!t.isStatement(statement)) return false;
+  const block = state.parentsByNode.get(statement);
+  if (!t.isBlockStatement(block)) return false;
+  const index = block.body.indexOf(statement);
+  if (index < 0) return false;
+  const values = [...startupStatementValues(statement)];
+  const wrapperIndex = values.indexOf(wrapper);
+  if (wrapperIndex < 0) return false;
+  const hasDispatch = (values: Iterable<t.Expression>): boolean => {
+    for (const value of values)
+      if (
+        t.isCallExpression(value) &&
+        startupMemberBinding(value.callee, key, state) === binding &&
+        (key === "x" || value.arguments.length <= 1)
+      )
+        return true;
+    return false;
+  };
+  let dispatched = hasDispatch(values.slice(wrapperIndex + 1));
+  if (!dispatched && !t.isReturnStatement(statement)) {
+    for (const later of block.body.slice(index + 1)) {
+      dispatched = hasDispatch(startupStatementValues(later));
+      if (dispatched || t.isReturnStatement(later) || t.isThrowStatement(later))
+        break;
+    }
+  }
+  return (
+    dispatched &&
+    keepsStartupMember(
+      wrapper,
+      binding,
+      loader.selectingWrites().get(key) ?? new Set(),
+      state,
+    )
+  );
+};
+
+export const runsAtBootstrapStartup = (
+  ancestors: readonly t.Node[],
+  loader: WebpackStartupLoader,
+  state: JavaScriptSemanticAnalysisState,
+): boolean =>
+  ancestors.every((node, index) => {
+    if (!t.isFunction(node)) return true;
+    const parent = ancestors[index - 1];
+    return (
+      ((t.isCallExpression(parent) && parent.arguments[2] === node) ||
+        (t.isAssignmentExpression(parent, { operator: "=" }) &&
+          parent.right === node)) &&
+      hasStartupDispatch(parent, loader, state)
+    );
+  });
 
 const dispatchedTableBinding = (
   call: t.CallExpression,

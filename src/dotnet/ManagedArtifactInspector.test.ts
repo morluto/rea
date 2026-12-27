@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 
 import { describe, expect, it, vi } from "vitest";
 
-/** MethodDef member-list lookups, each the start of a declaring-type index build. */
 const methodListLookups = vi.hoisted(() => ({ count: 0, budget: Infinity }));
 vi.mock(
   "../domain/managed/managedMemberPointers.js",
@@ -27,7 +26,6 @@ vi.mock(
   },
 );
 
-/** Run `inspect` while more than `budget` MethodDef list lookups fail at once. */
 const withMethodListLookupBudget = <T>(budget: number, inspect: () => T): T => {
   methodListLookups.count = 0;
   methodListLookups.budget = budget;
@@ -47,6 +45,7 @@ import {
 } from "./ManagedPe.fixture.js";
 import { readManagedFixtureMetadataLayout } from "./ManagedPeMetadata.fixture.js";
 import { readManagedPeLayout } from "../domain/managed/managedPeReader.js";
+import * as managedSignatures from "../domain/managed/managedMemberInspectorCore.js";
 
 const inspectArtifactFixture = (bytes: Buffer) =>
   inspectManagedArtifactBytes(bytes, managedPeFixtureTarget(bytes));
@@ -73,7 +72,6 @@ describe("managed PE optional-header directory count", () => {
     "retains an unreadable PE32+ directory count at optional size %i",
     (optionalSize) => {
       const { bytes, optional } = resizedOptionalHeader(optionalSize, 0x020b);
-      // The section's first four bytes look like a count that excludes CLI.
       bytes.writeUInt32LE(14, optional + optionalSize);
 
       const layout = readManagedPeLayout(bytes);
@@ -352,8 +350,6 @@ describe("managed artifact inventory", () => {
     expect(result.coverage).toMatchObject({ state: "complete", issues: [] });
   });
 
-  // dotnet/runtime corhdr.h: 32BITREQUIRED and 32BITPREFERRED form one
-  // two-bit field, so neither bit can be read on its own.
   it.each([
     ["neither bit", 0x0000_0001, "anycpu", false],
     ["32BITREQUIRED alone", 0x0000_0003, "x86", true],
@@ -585,9 +581,6 @@ describe("managed artifact coded indexes", () => {
   });
 
   it("resolves local attribute constructors without rescanning TypeDef rows", () => {
-    // The owning type follows every empty type. The method owner index is
-    // built once per layout; rebuilding it per attribute scans every TypeDef
-    // row 16,000 times.
     const bytes = buildManagedPeFixture({
       additionalEmptyTypes: 16_000,
       customAttributeRowCount: 16_000,
@@ -657,6 +650,98 @@ describe("managed artifact reference inventory", () => {
   });
 
   it.each([
+    [
+      "a generic instantiation",
+      [0x15, 0x12, 0x0d, 0x01, 0x0e],
+      "Fixture.Outer+BindingAttribute`1",
+    ],
+    [
+      "a value-type generic instantiation",
+      [0x15, 0x11, 0x0d, 0x01, 0x08],
+      "Fixture.Outer+BindingAttribute`1",
+    ],
+    ["an array", [0x1d, 0x0d], null],
+  ] as const)(
+    "resolves the attribute type of a constructor on %s TypeSpec",
+    (_shape, signature, typeName) => {
+      const bytes = buildManagedPeFixture({
+        customAttributeTypeRaw: (1 << 3) | 3,
+        memberRefParentRaw: (1 << 3) | 4,
+        typeSpecSignatures: [Buffer.from(signature)],
+        typeReferences: [
+          { namespace: "Fixture", name: "Outer" },
+          { namespace: "", name: "BindingAttribute`1", enclosingRow: 2 },
+        ],
+      });
+      const result = inspectArtifactFixture(bytes);
+
+      expect(result.attributes[0]).toMatchObject({
+        constructor_token: "0x0a000001",
+        type_name: typeName,
+      });
+      expect(result.coverage).toEqual({ state: "complete", issues: [] });
+    },
+  );
+
+  it("reports a malformed constructor TypeSpec and keeps the attribute", () => {
+    const bytes = buildManagedPeFixture({
+      customAttributeTypeRaw: (1 << 3) | 3,
+      memberRefParentRaw: (1 << 3) | 4,
+      typeSpecSignatures: [Buffer.from([0x15, 0x12, 0x09])],
+      typeReferences: [{ namespace: "Fixture", name: "BindingAttribute`1" }],
+    });
+    const result = inspectArtifactFixture(bytes);
+
+    expect(result.attributes[0]).toMatchObject({
+      constructor_token: "0x0a000001",
+      type_name: null,
+    });
+    expect(result.coverage).toMatchObject({
+      state: "partial",
+      issues: [
+        expect.objectContaining({ scope: "metadata.TypeSpec:0x1b000001" }),
+      ],
+    });
+  });
+
+  it.each([
+    [
+      "generic",
+      [0x15, 0x12, 0x09, 0x01, 0x0e],
+      "Fixture.BindingAttribute`1",
+      0,
+    ],
+    ["non-generic", [0x1d, 0x0d], null, 0],
+    ["malformed", [0x15, 0x12, 0x09], null, 1],
+  ] as const)(
+    "resolves a shared %s attribute TypeSpec once per inspection",
+    (_shape, signature, expectedName, expectedIssues) => {
+      const bytes = buildManagedPeFixture({
+        customAttributeRowCount: 16,
+        customAttributeTypeRaw: (1 << 3) | 3,
+        memberRefParentRaw: (1 << 3) | 4,
+        typeSpecSignatures: [Buffer.from(signature)],
+        typeReferences: [{ namespace: "Fixture", name: "BindingAttribute`1" }],
+      });
+      const decode = vi.spyOn(managedSignatures, "typeSpecSignatureFacts");
+      try {
+        const result = inspectArtifactFixture(bytes);
+        expect(
+          result.attributes.map((attribute) => attribute.type_name),
+        ).toEqual(Array(16).fill(expectedName));
+        expect(
+          result.coverage.issues.filter(
+            (issue) => issue.scope === "metadata.TypeSpec:0x1b000001",
+          ),
+        ).toHaveLength(expectedIssues);
+        expect(decode).toHaveBeenCalledTimes(1);
+      } finally {
+        decode.mockRestore();
+      }
+    },
+  );
+
+  it.each([
     {
       label: "duplicate NestedClass rows",
       additionalEmptyTypes: 1,
@@ -687,6 +772,20 @@ describe("managed artifact reference inventory", () => {
 
     expect(result.attributes[0]?.type_name).toBeNull();
     expect(result.coverage.state).toBe(fixture.coverage);
+  });
+
+  it("qualifies a local nested attribute type with its enclosing type", () => {
+    const result = inspectArtifactFixture(
+      buildManagedPeFixture({
+        additionalEmptyTypes: 1,
+        customAttributeTypeRaw: (1 << 3) | 2,
+        nestedTypes: [[2, 1]],
+        typeName: "InnerAttribute",
+        typeNamespace: "",
+      }),
+    );
+    expect(result.attributes[0]?.type_name).toBe("Empty0+InnerAttribute");
+    expect(result.coverage).toEqual({ state: "complete", issues: [] });
   });
 
   it("leaves a custom-attribute name unknown when nesting exceeds its cap", () => {
@@ -797,8 +896,58 @@ describe("managed implementation classification", () => {
     },
   );
 
+  it("retains Unity and target framework evidence together with ReadyToRun", () => {
+    const targetFramework = ".NETFramework,Version=v4.8";
+    const result = inspectArtifactFixture(
+      buildManagedPeFixture({
+        readyToRun: true,
+        targetFramework,
+        references: ["UnityEngine.CoreModule"],
+      }),
+    );
+    expect(result).toMatchObject({
+      classification: {
+        runtime_family: "modern-dotnet",
+        implementation: "cil-and-ready-to-run",
+        evidence: expect.arrayContaining([
+          expect.objectContaining({ code: "ready-to-run-signature-observed" }),
+          expect.objectContaining({ code: "unity-reference-observed" }),
+          expect.objectContaining({ code: "target-framework-observed" }),
+        ]),
+      },
+      target_frameworks: [targetFramework],
+    });
+  });
+
+  it.each([
+    [".NETStandard,Version=v2.0", false, "unknown", "does not identify"],
+    [".NETCoreApp,Version=v8.0", false, "modern-dotnet", "names modern .NET"],
+    [".NETStandard,Version=v2.0", true, "modern-dotnet", "does not identify"],
+  ] as const)(
+    "separates target %s from runtime evidence (ReadyToRun %s)",
+    (targetFramework, readyToRun, runtimeFamily, detail) => {
+      const result = inspectArtifactFixture(
+        buildManagedPeFixture({ targetFramework, readyToRun }),
+      );
+      expect(result).toMatchObject({
+        classification: {
+          runtime_family: runtimeFamily,
+          implementation: readyToRun ? "cil-and-ready-to-run" : "cil",
+        },
+        target_frameworks: [targetFramework],
+        coverage: { state: "complete", issues: [] },
+      });
+      expect(result.classification.evidence).toContainEqual(
+        expect.objectContaining({
+          code: "target-framework-observed",
+          detail: expect.stringContaining(detail),
+          file_offset: expect.any(Number),
+        }),
+      );
+    },
+  );
+
   it("classifies crossgen2 ReadyToRun output without ILONLY as modern .NET", () => {
-    // crossgen2 writes IL_LIBRARY | STRONGNAMESIGNED and clears ILONLY.
     const bytes = buildManagedPeFixture({ readyToRun: true, cliFlags: 0xc });
     const result = inspectArtifactFixture(bytes);
 

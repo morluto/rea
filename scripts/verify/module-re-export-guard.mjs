@@ -1,6 +1,5 @@
 import { tokenize } from "./source-tokens.mjs";
 
-/** Count forwarding declarations, including named namespaces and type-only exports. */
 export const moduleReExportCount = (source) => {
   const { tokens } = tokenize(source);
   let count = 0;

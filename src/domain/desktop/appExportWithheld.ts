@@ -4,7 +4,6 @@ import { shellQuote } from "./shellQuote.js";
 const homeList = (paths: readonly string[]) =>
   paths.map((path) => `\`~/${path}\``).join(", ");
 
-/** The env.toml lines that set each withheld file's setting to its environment variable; none without any. */
 export const withheldToml = (withheld: readonly WithheldFile[]): string[] =>
   withheld.length === 0
     ? []
@@ -17,7 +16,6 @@ export const withheldToml = (withheld: readonly WithheldFile[]): string[] =>
         ),
       ];
 
-/** The class's settings: each withheld file, its bytes in base64, a secret no record keeps; built with real types, since the module's annotations stay strings. */
 export const withheldSettingsClass = (
   withheld: readonly WithheldFile[],
 ): string =>
@@ -28,7 +26,6 @@ export const withheldSettingsClass = (
     Settings = create_model("Settings", __base__=ComputerAppEnvironment.Settings, ${withheld.map(({ setting }) => `${setting}=(SecretStr, ...)`).join(", ")})
 `;
 
-/** The README lines on withheld sign-in state: each file's variable and how to fill it, and what was seeded with consent. */
 export const withheldNotes = ({
   withheld = [],
   consentedFiles = [],

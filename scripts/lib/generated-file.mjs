@@ -1,7 +1,6 @@
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/** Read the shared generation or check mode, rejecting unknown arguments. */
 export function checkOnly(generator, args = process.argv.slice(2)) {
   const unknown = args.find((argument) => argument !== "--check");
   if (unknown !== undefined)
@@ -17,7 +16,6 @@ const isMissing = (cause) =>
 
 const normalizeLineEndings = (value) => value.replaceAll("\r\n", "\n");
 
-/** Read generator input as UTF-8 with LF line endings. */
 export const readNormalizedText = async (path) =>
   normalizeLineEndings(await readFile(path, "utf8"));
 
@@ -26,7 +24,6 @@ const preserveLineEndings = (source, existing) =>
     ? normalizeLineEndings(source).replaceAll("\n", "\r\n")
     : source;
 
-/** Compare or update one generated text artifact with actionable diagnostics. */
 export const ensureGeneratedFile = async ({
   path,
   source,
@@ -52,7 +49,6 @@ export const ensureGeneratedFile = async ({
   return { changed: true };
 };
 
-/** Relative paths in depth-first order, sorting siblings by entry name. */
 export async function regularFilePaths(root, invalidEntryMessage) {
   const paths = [];
   async function walk(directory, prefix) {

@@ -47,9 +47,6 @@ const unusedHostToolExecution = async (): Promise<never> => {
   throw new Error("Host-tool execution is outside the target-free fixture");
 };
 
-// These fixed ports keep this fake-session harness independent of whichever
-// Android tools happen to be installed on the test host. The dedicated public
-// availability test below continues to exercise status projection separately.
 const androidAnalysis: AndroidAnalysisPort = {
   inspectAvailability: async () => HOST_TOOLS_NOT_CONFIGURED,
   close: async () => {},
@@ -70,6 +67,7 @@ const apktoolAnalysis: RequestAnalysisPort<ApktoolRequest> = {
 
 export interface SessionMcpHarness {
   readonly mcp: Client;
+  readonly session: ReturnType<typeof createTestBinarySession>;
   readonly first: string;
   readonly second: string;
   readonly closed: string[];
@@ -131,6 +129,7 @@ export const createSessionMcpHarness = async (
   await mcp.connect(clientTransport);
   return {
     mcp,
+    session,
     first,
     second,
     closed,

@@ -1,4 +1,8 @@
-import { isMachOFormat } from "../binaryTargetTypes.js";
+import { binaryMetadataArchitecture } from "../binaryMetadataArchitecture.js";
+import {
+  isMachOFormat,
+  type BinaryArchitecture,
+} from "../binaryTargetTypes.js";
 import { getEvidenceInputContract } from "../evidenceInputContract.js";
 import { managedNativeVerificationRequestSchema } from "./managedNativeVerificationSchemas.js";
 
@@ -14,6 +18,7 @@ import { analysisInputErrorFromIssues } from "../inputIssueProjection.js";
 import { readEvidence, readEvidenceResult } from "../evidenceValidation.js";
 import { err, ok, type Result } from "../result.js";
 import { functionDossierSchema } from "../native/functionDossier.js";
+import { nativeExportsSchema } from "../native/nativeExports.js";
 import { inspectMachoSchema } from "../native/nativeInspection.js";
 import {
   managedNativeBoundaryInspectionSchema,
@@ -35,15 +40,15 @@ export interface ManagedNativeVerificationSource {
   readonly nativeObservations: readonly ManagedNativeObservationFacts[];
 }
 
-/** Module lookup semantics proved by the native subject's format. */
-export type ManagedNativePlatform = "pe" | "elf" | "mach-o" | null;
+export const MANAGED_NATIVE_PLATFORMS = ["pe", "elf", "mach-o", null] as const;
+export type ManagedNativePlatform = (typeof MANAGED_NATIVE_PLATFORMS)[number];
 
 export interface ManagedNativeObservationFacts {
   readonly evidence: Evidence;
   readonly symbols: readonly NativeSymbol[];
   readonly supported: boolean;
   readonly platform: ManagedNativePlatform;
-  /** Coverage of an export inventory; function observations are targeted. */
+  readonly architecture: BinaryArchitecture | null;
   readonly exportCoverage?: {
     readonly exhaustive: boolean;
     readonly limitations: readonly string[];
@@ -67,18 +72,22 @@ const readNativeObservation = (
   const read = readEvidence(raw);
   if (!read.ok) return read;
   const evidence = read.value;
-  const format = evidenceFileTarget(evidence)?.format;
+  const target = evidenceFileTarget(evidence);
+  const format = target?.format;
   const platform: ManagedNativePlatform = isMachOFormat(format)
     ? "mach-o"
     : format === "pe" || format === "elf"
       ? format
       : null;
+  const architecture =
+    binaryMetadataArchitecture(target?.architecture ?? "") ?? null;
   if (evidence.operation === "inspect_macho") {
     const payload = readEvidenceResult(inspectMachoSchema, evidence);
     if (!payload.ok) return payload;
     return ok({
       evidence,
       platform,
+      architecture,
       supported: true,
       exportCoverage: {
         exhaustive: payload.value.exports.exhaustive,
@@ -101,6 +110,7 @@ const readNativeObservation = (
     return ok({
       evidence,
       platform,
+      architecture,
       supported: true,
       symbols: [
         {
@@ -115,15 +125,80 @@ const readNativeObservation = (
       ],
     });
   }
+  if (evidence.operation === "inspect_native_exports") {
+    // #15342: PE/ELF export inventories are the documented native Evidence for
+    // non-Apple platforms; refusing them left P/Invoke verification unsupported.
+    const payload = readEvidenceResult(nativeExportsSchema, evidence);
+    if (!payload.ok) return payload;
+    const report = payload.value;
+    // The inventory belongs to one file; Evidence whose subject is a different
+    // file must not lend its exports to that subject's verification.
+    if (target !== undefined && target.sha256 !== report.artifact.sha256)
+      return err(
+        inputFailure(
+          ["subject", "identity", "sha256"],
+          "inspect_native_exports Evidence describes a different file than its subject",
+        ),
+      );
+    if (target !== undefined && target.format !== report.format)
+      return err(
+        inputFailure(
+          ["subject", "identity", "format"],
+          "inspect_native_exports Evidence format does not match its subject",
+        ),
+      );
+    const subject = evidenceSubjectDisplay(evidence);
+    const module_name = subject?.name ?? null;
+    const module_path = subject?.local_path ?? null;
+    const base = {
+      evidence_id: evidence.evidence_id,
+      operation: evidence.operation,
+      module_name,
+      module_path,
+      source: "native-export" as const,
+    };
+    const symbols: NativeSymbol[] =
+      report.format === "pe"
+        ? report.exports.flatMap((row) =>
+            row.name === null
+              ? []
+              : [{ ...base, name: row.name, address: row.address }],
+          )
+        : report.exports.flatMap((row) =>
+            row.name_utf8_decodable
+              ? [{ ...base, name: row.name, address: row.value }]
+              : [],
+          );
+    return ok({
+      evidence,
+      platform,
+      architecture: binaryMetadataArchitecture(report.architecture) ?? null,
+      supported: true,
+      exportCoverage: {
+        exhaustive: report.coverage.status === "complete",
+        limitations: [
+          ...report.limitations,
+          ...(report.coverage.reason === null
+            ? []
+            : [`Export inventory incomplete: ${report.coverage.reason}.`]),
+          ...report.issues.map(
+            (issue) =>
+              `Export entry ${issue.location ?? "?"}: ${issue.message} (${issue.code}).`,
+          ),
+        ],
+      },
+      symbols,
+    });
+  }
   return ok({
     evidence,
     platform,
+    architecture,
     supported: false,
     symbols: [],
   });
 };
 
-/** Authenticate and parse source Evidence once, retaining it for session recording. */
 export const readManagedNativeVerificationSource = (
   rawInput: unknown,
 ): Result<ManagedNativeVerificationSource, AnalysisError> => {

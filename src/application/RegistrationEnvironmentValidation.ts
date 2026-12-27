@@ -16,7 +16,6 @@ export interface ValidatedRegistrationEnvironment {
   readonly unresolvedSettings: ReadonlySet<string>;
 }
 
-/** Validate literal registration settings while retaining expression-owned unknowns. */
 export const validateRegistrationEnvironment = (
   values: Readonly<Record<string, string>>,
   expressionSettings: ReadonlySet<string>,

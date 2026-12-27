@@ -43,8 +43,6 @@ const completeDossier = (result) => {
   return result;
 };
 
-// Bundle records keep each operation's normalized result as JSON; read it
-// through that operation's own contract.
 const annotationResult = toolContract("annotate_native_function").outputSchema
   .shape.normalized_result;
 const nativeApiResult =
@@ -101,7 +99,6 @@ export async function verifyGhidraSnapshotLifecycle(
   try {
     const entry = edited.procedure.address;
     const snapshotPath = join(workspace, "original.json");
-    // The CLI has its own unmodified database and writes the production snapshot format.
     const original = await cli("function", entry, ["--snapshot", snapshotPath]);
     const snapshotBytes = await readFile(snapshotPath);
     const snapshot = parseAnalysisSnapshot(
@@ -142,7 +139,6 @@ export async function verifyGhidraSnapshotLifecycle(
       edited,
     );
 
-    // Mutable results remain exportable as observations, with their mutation Evidence.
     const bundlePath = join(workspace, "observations.json");
     await call("export_evidence_bundle", { path: bundlePath });
     const bundle = parseEvidenceBundle(
@@ -243,7 +239,6 @@ async function verifyConcurrentSnapshotClose({
     await call("analyze_function", { procedure: entry, detail: "complete" }),
     updated.dossier,
   );
-  // Discard the ephemeral edit and leave the caller with a pristine database.
   await call("close_binary");
   await call("open_binary", { path: target.path, provider_id: "ghidra" });
   assert.deepEqual(

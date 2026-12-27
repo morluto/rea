@@ -1,3 +1,4 @@
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
 import {
   escapeJsonPointerToken,
   jsonPointerTokens,
@@ -13,13 +14,12 @@ import {
 } from "./appTaskDraftGuards.js";
 import { isStamp } from "./appTaskDraftNoise.js";
 import { valueEqualsCheck } from "./appTaskDraftScalars.js";
-import {
-  isRecordIdField,
-  KIND_FIELD,
-  pairRecordsById,
-} from "./jsonRecordPairing.js";
+import { KIND_FIELD } from "./jsonRecordPairing.js";
 import { pairMembers } from "./memberPairing.js";
-import type { DesktopStateDifference } from "./stateChanges.js";
+import type {
+  DesktopStateDifference,
+  GeneratedRecordIds,
+} from "./stateChanges.js";
 import {
   locatePointer as locateView,
   resolvePointer as resolveView,
@@ -39,86 +39,42 @@ type Ends = {
   readonly final: JsonValue | null;
 };
 
-/** Identify only fields the record pairing actually selected as generated ids. */
-export const generatedRecordId = (ends: Ends, format: "json" | "zip") => {
-  const lists = new Map<
-    string,
-    | { readonly field: string; readonly selectors: ReadonlySet<string> }
-    | undefined
-  >();
-  return (pointer: string): boolean => {
-    const segments = pointer.split("/");
-    if (segments.length < 3) return false;
-    const field = unescapeJsonPointerToken(segments.at(-1)!);
-    if (!isRecordIdField(field)) return false;
-    const member = unescapeJsonPointerToken(segments.at(-2)!);
-    const list = segments.slice(0, -2).join("/");
-    if (!lists.has(list)) {
-      const after = resolveView(ends.final, list, format);
-      const before = resolveView(ends.baseline, list, format);
-      const paired = Array.isArray(after)
-        ? pairRecordsById(after, Array.isArray(before) ? before : [])
-        : undefined;
-      lists.set(list, paired?.generatedIds);
+export const generatedValue = (
+  generated: GeneratedRecordIds,
+  view: JsonValue,
+  format: string | null,
+) => {
+  const generatedIn = (value: JsonValue): "reference" | "id" | undefined => {
+    if (value === null || typeof value !== "object") return undefined;
+    const list = Array.isArray(value);
+    let hasId = generated.fields.has(value);
+    for (const item of list ? value : Object.values(value)) {
+      if (list && typeof item === "string" && generated.values.has(item))
+        return "reference";
+      const nested = generatedIn(item);
+      if (nested === "reference") return nested;
+      if (nested === "id") hasId = true;
     }
-    const paired = lists.get(list);
-    if (paired === undefined || field !== paired.field || member === undefined)
-      return false;
-    return paired.selectors.has(member);
+    return hasId ? "id" : undefined;
+  };
+  return (pointer: string, value: JsonValue | undefined) => {
+    if (value === undefined || generated.values.size === 0) return undefined;
+    if (typeof value !== "string") return generatedIn(value);
+    if (!generated.values.has(value)) return undefined;
+    const at = pointer.lastIndexOf("/");
+    const owner = resolveView(view, pointer.slice(0, at), format);
+    if (Array.isArray(owner)) return "reference";
+    return isRecord(owner) &&
+      generated.fields.get(owner) ===
+        unescapeJsonPointerToken(pointer.slice(at + 1))
+      ? "id"
+      : undefined;
   };
 };
 
-/** Find the generated record IDs inside added JSON subtrees named by a diff. */
-export const generatedIdsInAdditions = (
-  ends: Ends,
-  format: "json" | "zip",
-  pointers: readonly string[],
-  isJson: (pointer: string) => boolean,
-  generatedId: (pointer: string) => boolean,
-): ReadonlySet<string> => {
-  const found = new Set<string>();
-  const pending: { pointer: string; value: JsonValue }[] = [];
-  for (const pointer of pointers) {
-    const value = resolveView(ends.final, pointer, format);
-    if (value !== undefined && isJson(pointer))
-      pending.push({ pointer, value });
-  }
-  while (pending.length > 0) {
-    const item = pending.pop();
-    if (item === undefined) break;
-    const { pointer, value } = item;
-    if (typeof value === "string" && generatedId(pointer)) found.add(value);
-    else if (Array.isArray(value)) {
-      const { keys } = pairMembers(value, [], undefined, "json").newer;
-      value.forEach((child, index) =>
-        pending.push({
-          pointer: `${pointer}/${escapeJsonPointerToken(keys[index] ?? String(index))}`,
-          value: child,
-        }),
-      );
-    } else if (value !== null && typeof value === "object") {
-      for (const [key, child] of Object.entries(value))
-        pending.push({
-          pointer: `${pointer}/${escapeJsonPointerToken(key)}`,
-          value: child,
-        });
-    }
-  }
-  return found;
-};
-
-/** Count checks a JSON file's draft suggests, and count guards it offers. */
 const MAX_COUNTS = 2;
-const MAX_COUNT_GUARDS = 1;
-/** Pointers a note lists. */
 const MAX_LISTED = 5;
 
-/**
- * The record a pointer reads a field of that the record's selector names it
- * by, where that selector reads a path inside the record, as
- * `/nodes/[format=BOOK][>data~1Title=The Silk Roads]` for its `data/Title`
- * and `format`, which the selector already decides; undefined when it reads none.
- */
 const ownNameRecord = (pointer: string): string | undefined => {
   const spelled = pointer.split("/");
   const segments = spelled.map(unescapeJsonPointerToken);
@@ -133,12 +89,6 @@ const ownNameRecord = (pointer: string): string | undefined => {
   return at === -1 ? undefined : spelled.slice(0, at + 1).join("/");
 };
 
-/**
- * The checks without those of a field its record's selector names it by
- * (`ownNameRecord`), but for the first of a record no other check reads, as
- * a new record holding only a generated uid and its title, so its addition
- * is still checked.
- */
 export const ownNamesUnreadOtherwise = (
   checks: readonly Suggestion[],
 ): Suggestion[] => {
@@ -147,9 +97,7 @@ export const ownNamesUnreadOtherwise = (
   );
   const read = new Set<string>();
   const reads = (pointer: string) => {
-    const parts = pointer.split("/");
-    for (let end = 1; end < parts.length; end += 1)
-      read.add(parts.slice(0, end).join("/"));
+    for (const prefix of slashPrefixes(pointer)) read.add(prefix);
   };
   const kept = checks.filter((check, index) => {
     if (records[index] !== undefined) return false;
@@ -166,13 +114,11 @@ export const ownNamesUnreadOtherwise = (
   return kept;
 };
 
-/** A counted array, and the kind field and value its counted members share, when they carry one. */
 interface Counted {
   readonly list: string;
   readonly kind?: { readonly key: string; readonly value: string };
 }
 
-/** The kind a member names, as `format="BOOK"`, when its array's records share the field with more than one value. */
 const kindOf = (member: JsonValue | undefined, items: readonly JsonValue[]) => {
   if (!isRecord(member)) return undefined;
   const key = Object.keys(member).find((field) => KIND_FIELD.test(field));
@@ -185,11 +131,13 @@ const kindOf = (member: JsonValue | undefined, items: readonly JsonValue[]) => {
     : { key, value };
 };
 
-const memberCount = (items: readonly JsonValue[], kind?: Counted["kind"]) =>
-  items.filter(
-    (item) =>
-      kind === undefined || (isRecord(item) && item[kind.key] === kind.value),
-  ).length;
+const memberCount = (items: readonly JsonValue[], kind?: Counted["kind"]) => {
+  if (kind === undefined) return items.length;
+  let count = 0;
+  for (const item of items)
+    if (isRecord(item) && item[kind.key] === kind.value) count++;
+  return count;
+};
 
 const countOf = (
   file: string,
@@ -205,44 +153,58 @@ const countOf = (
   equals,
 });
 
-/**
- * `member_count` checks and guards of a JSON file's arrays, as for XML:
- * where members were added or removed, a check that the array holds the
- * end's number, of the members' kind where records share a kind field, as
- * TreeLine's `/nodes` matching `[format=BOOK]`, at most two, the
- * shallowest first; where members were only edited, a guard that the
- * innermost array an edit goes through holds as many as it did, at most one.
- * Never through a step by position.
- */
+const namedArrays = (ends: Ends, list: string) => {
+  const seed = locatePointer(ends.baseline, list);
+  const end = locatePointer(ends.final, list);
+  if (
+    seed.byPosition.length ||
+    end.byPosition.length ||
+    end.kind !== "value" ||
+    !Array.isArray(end.value)
+  )
+    return undefined;
+  return {
+    seed:
+      seed.kind === "value" && Array.isArray(seed.value)
+        ? seed.value
+        : undefined,
+    end: end.value,
+  };
+};
+
+export const jsonRemovals = (
+  file: string,
+  ends: Ends,
+  removed: readonly string[],
+  canCount: (list: string) => boolean = () => true,
+) => {
+  const cleared = new Set<string>();
+  const remaining: string[] = [];
+  for (const pointer of removed) {
+    const list = pointer.slice(0, pointer.lastIndexOf("/"));
+    if (cleared.has(list)) continue;
+    const arrays = namedArrays(ends, list);
+    if (arrays?.seed?.length && arrays.end.length === 0 && canCount(list))
+      cleared.add(list);
+    else remaining.push(pointer);
+  }
+  return {
+    checks: [...cleared].map((list) => countOf(file, { list }, 0)),
+    remaining,
+  };
+};
+
 export const jsonCounts = (
   file: string,
   change: Pick<DesktopStateDifference, "added" | "changed" | "removed">,
   ends: Ends,
 ): { readonly checks: Suggestion[]; readonly guards: Suggestion[] } => {
-  const namedArrays = (list: string) => {
-    const seed = locatePointer(ends.baseline, list);
-    const end = locatePointer(ends.final, list);
-    if (
-      seed.byPosition.length ||
-      end.byPosition.length ||
-      end.kind !== "value" ||
-      !Array.isArray(end.value)
-    )
-      return undefined;
-    return {
-      seed:
-        seed.kind === "value" && Array.isArray(seed.value)
-          ? seed.value
-          : undefined,
-      end: end.value,
-    };
-  };
   const lists = new Map<string, Counted & { seed: number; end: number }>();
   const note = (pointer: string, removed: boolean) => {
     const list = pointer.replace(/\/[^/]+$/u, "");
     if (list === pointer) return;
-    const arrays = namedArrays(list);
-    if (arrays === undefined) return;
+    const arrays = namedArrays(ends, list);
+    if (arrays === undefined || arrays.end.length === 0) return;
     const items = removed ? arrays.seed : arrays.end;
     if (items === undefined) return;
     const kind = kindOf(
@@ -263,13 +225,10 @@ export const jsonCounts = (
   const depth = ({ list }: Counted) => list.split("/").length;
   const checks = [...lists.values()]
     .toSorted((left, right) => depth(left) - depth(right))
-    // A lone member makes no list.
     .filter(({ seed, end }) => seed !== end && Math.max(seed, end) > 1)
     .map((counted) => countOf(file, counted, counted.end))
     // generation-cap: suggested count checks
     .slice(0, MAX_COUNTS);
-  // Edits stop at the first guard, and each list is read once, however many records they touch.
-  const guards: Suggestion[] = [];
   const tried = new Set<string>();
   for (const pointer of change.changed) {
     const segments = pointer.split("/");
@@ -279,35 +238,25 @@ export const jsonCounts = (
       if (tried.has(list)) continue;
       tried.add(list);
       if (lists.has(JSON.stringify(counted))) continue;
-      const arrays = namedArrays(list);
+      const arrays = namedArrays(ends, list);
       if (arrays?.seed === undefined) continue;
       const seed = memberCount(arrays.seed);
-      if (seed > 1 && seed === memberCount(arrays.end)) {
-        guards.push(countOf(file, counted, seed));
-        break;
-      }
+      if (seed > 1 && seed === memberCount(arrays.end))
+        return { checks, guards: [countOf(file, counted, seed)] };
     }
-    if (guards.length === MAX_COUNT_GUARDS) break;
   }
-  return { checks, guards };
+  return { checks, guards: [] };
 };
 
-/** A record added whole that a pointer goes through: the innermost array holding a record on its way, the record's segment and place there, the path into it, and its like records, those of its kind (`kindOf`), at each end. */
 interface AddedRecord {
   readonly list: string;
   readonly member: string;
-  readonly place: number;
   readonly field: string;
-  readonly likes: {
-    readonly baseline: readonly JsonValue[];
-    readonly final: readonly {
-      readonly item: JsonValue;
-      readonly place: number;
-    }[];
-  };
+  readonly item: JsonValue;
+  readonly items: readonly JsonValue[];
+  readonly like: (item: JsonValue) => boolean;
 }
 
-/** The record added whole a pointer goes through (`AddedRecord`), when the change lists it among `added`; undefined when the nearest record on the way is kept. */
 const addedRecordOf = (
   ends: Ends,
   added: ReadonlySet<string>,
@@ -326,24 +275,18 @@ const addedRecordOf = (
       item !== record &&
       isRecord(item) &&
       (kind === undefined || item[kind.key] === kind.value);
-    const older = resolvePointer(ends.baseline, list);
     return {
       list,
       member,
-      place: items.indexOf(record),
       field: `/${segments.slice(index + 1).join("/")}`,
-      likes: {
-        baseline: (Array.isArray(older) ? older : []).filter(like),
-        final: items.flatMap((item, place) =>
-          like(item) ? [{ item, place }] : [],
-        ),
-      },
+      item: record,
+      items,
+      like,
     };
   }
   return undefined;
 };
 
-/** Whether a field of a record added whole holds what every like record at the end holds there, as the empty `children` of every TreeLine book: a default, not what the user entered. */
 export const isLikeDefault = (
   ends: Ends,
   added: ReadonlySet<string>,
@@ -351,17 +294,33 @@ export const isLikeDefault = (
   value: JsonValue,
 ): boolean => {
   const record = addedRecordOf(ends, added, pointer);
-  return (
-    record !== undefined &&
-    record.field !== "/" &&
-    record.likes.final.length > 0 &&
-    record.likes.final.every(({ item }) =>
-      equalJsonValues(resolvePointer(item, record.field), value),
-    )
-  );
+  if (record === undefined || record.field === "/") return false;
+  let found = false;
+  for (const item of record.items) {
+    if (!record.like(item)) continue;
+    if (!equalJsonValues(resolvePointer(item, record.field), value))
+      return false;
+    found = true;
+  }
+  return found;
 };
 
-/** Whether a member's selector reads a field, as `[format=BOOK][>data~1Title=SPQR]` reads `/data/Title`: a guard of it proves only that such a member exists. */
+const variesInBaseline = (
+  baseline: JsonValue,
+  record: AddedRecord,
+): boolean => {
+  const older = resolvePointer(baseline, record.list);
+  if (!Array.isArray(older)) return false;
+  let first: string | undefined;
+  for (const item of older) {
+    if (!record.like(item)) continue;
+    const value = JSON.stringify(resolvePointer(item, record.field) ?? null);
+    if (first !== undefined && first !== value) return true;
+    first = value;
+  }
+  return false;
+};
+
 const selectsBy = (member: string, field: string) => {
   const path = jsonPointerTokens(field).join("/");
   return (selectorOf(member) ?? []).some(
@@ -369,7 +328,6 @@ const selectsBy = (member: string, field: string) => {
   );
 };
 
-/** The guard at a field of a like record a pairing names alike at both ends, not by position: its seed value, which the end holds too, and no stamp. */
 const recordGuard = (
   file: string,
   ends: Ends,
@@ -391,16 +349,6 @@ const recordGuard = (
     : undefined;
 };
 
-/**
- * Guards of a record added whole, as XML's: for each `value_equals` through
- * it, its field on up to two like records, nearest first among the
- * `MAX_SIBLINGS_READ` nearest that both ends name alike by selector, at the
- * seed value the end holds too, where like records at the seed hold
- * different values in it and the record's selector does not read it, as
- * TreeLine's `[format=BOOK][>data~1Title=Small Engines of Life]/data/Author`
- * beside a new book's author; at most `MAX_GUARDS` a file, none at a
- * suggested pointer.
- */
 export const recordGuards = (
   file: string,
   suggested: readonly Suggestion[],
@@ -433,21 +381,18 @@ export const recordGuards = (
       record === undefined ||
       /^\d+$/u.test(record.member) ||
       record.field === "/" ||
-      new Set(
-        record.likes.baseline.map((item) =>
-          JSON.stringify(resolvePointer(item, record.field) ?? null),
-        ),
-      ).size < 2
+      !variesInBaseline(ends.baseline, record)
     )
       continue;
     const pairing = pairingOf(record.list);
-    const siblings = record.likes.final
+    const addedAt = record.items.indexOf(record.item);
+    const siblings = record.items
+      .flatMap((item, place) => (record.like(item) ? [place] : []))
       .toSorted(
         (left, right) =>
-          Math.abs(left.place - record.place) -
-            Math.abs(right.place - record.place) || left.place - right.place,
+          Math.abs(left - addedAt) - Math.abs(right - addedAt) || left - right,
       )
-      .flatMap(({ place }) => {
+      .flatMap((place) => {
         const key = pairing.newer.keys[place];
         const partner = pairing.newer.partners[place];
         return key === undefined ||
@@ -479,13 +424,6 @@ export const recordGuards = (
   return guards.slice(0, MAX_GUARDS);
 };
 
-/** Pointers without a listed ancestor: a record removed whole is checked gone by its own pointer. */
-export const outermost = (pointers: readonly string[]): readonly string[] =>
-  pointers.filter(
-    (pointer) => !pointers.some((other) => pointer.startsWith(`${other}/`)),
-  );
-
-/** The checks that tell a file's ends apart: none the seed already passes, nor an absence the end fills, as a place by position another record took. */
 export const decisive = (
   suggestions: readonly Suggestion[],
   ends: Ends,
@@ -500,7 +438,6 @@ export const decisive = (
         locatePointer(ends.final, check.pointer).kind === "none",
   );
 
-/** A `by_position` note on a JSON file's suggestions that reach their value only by position, as a record nothing names: another save may order the array otherwise. */
 export const positionalNotes = (
   file: string,
   suggestions: readonly Suggestion[],

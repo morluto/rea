@@ -1,4 +1,5 @@
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { fallbackEnvelopeTooLarge } from "./analysisViewPageBudget.js";
+import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
 import {
   goBinarySchema,
@@ -8,6 +9,7 @@ import {
   goStringLiteralSchema,
   goStringLiteralsSchema,
   type GoBinary,
+  type GoStringBudgetKey,
 } from "../go/goBinary.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -17,20 +19,17 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import {
-  boundedViewLimitations,
+  artifactReportContext,
   boundedViewMessages,
-  completeWithinViewCoverage,
-  selectedViewPage,
   unavailableViewCoverage,
 } from "./analysisViewCoverage.js";
-import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
-  filterSet,
-  matchingViewFields,
-  pickFields,
-  selectViewRows,
-} from "./selectViewRows.js";
+  analysisViewPageTooLarge,
+  invalidAnalysisView,
+} from "./analysisViewErrors.js";
+import { filterSet, matchingViewFields, pickFields } from "./selectViewRows.js";
 
 const indexSchema = z.number().int().nonnegative();
 const count = z.number().int().nonnegative();
@@ -45,7 +44,6 @@ const page = {
   limit: z.number().int().positive().default(64),
 };
 
-/** Exact filters intersect; empty arrays select none. Offsets count matching rows. */
 export const goBinaryViewRequestSchema = z.discriminatedUnion("collection", [
   z.strictObject({
     ...page,
@@ -141,7 +139,6 @@ export const readGoMetadataReport = createMetadataReportReader(
 const GO_BINARY_RUNTIME_UNKNOWN =
   "Embedded build records do not establish complete runtime dependencies or target behavior.";
 
-/** Unknowns owned by the Go build-information view. Other projections reuse them. */
 export const goBinaryUnknowns = (
   report: GoBinary,
 ): {
@@ -170,15 +167,27 @@ export const goBinaryUnknowns = (
     values.push(
       "Recovered string_literals reflect static (ptr, len) pairs into read-only data; stack/immediate strings and runtime reachability remain unknown.",
     );
-    if (stringLiterals.truncated)
-      values.push(
-        "Static (ptr, len) string_literals were truncated by item, aggregate-byte or scan budgets; additional candidates remain uninspected.",
-      );
+    if (stringLiterals.truncated) {
+      const limits = stringLiterals.limits_reached ?? [];
+      const isOutputLimit = (limit: GoStringBudgetKey): boolean =>
+        limit === "max_string_literals" || limit === "max_string_bytes";
+      if (limits.some(isOutputLimit))
+        values.push(
+          "The output limit omitted some discovered Go string literals.",
+        );
+      if (limits.some((limit) => !isOutputLimit(limit)))
+        values.push(
+          "Go string-literal discovery is incomplete because a collection limit was reached.",
+        );
+      if (limits.length === 0)
+        values.push(
+          "Go string literals were truncated. The retained Evidence does not record which limits were reached.",
+        );
+    }
   }
   return { required, values };
 };
 
-/** Query the existing metadata owner's facts; never reopen or reinterpret a file. */
 export const projectGoBinaryView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -197,8 +206,7 @@ export const projectGoBinaryView = (
   const unknowns = goBinaryUnknowns(report);
   const stringLiterals = report.string_literals;
   const shared = {
-    ...viewParentIdentity(parent, "inspect_go_binary"),
-    artifact: { path: report.artifact.path, sha256: report.artifact.sha256 },
+    ...artifactReportContext(parent, "inspect_go_binary", report),
     source_coverage: {
       build_info_available: info !== null,
       module_parse_complete: info?.module.complete ?? null,
@@ -210,7 +218,6 @@ export const projectGoBinaryView = (
             ? ("truncated" as const)
             : ("complete" as const),
     },
-    limitations: boundedViewLimitations(parent, report.limitations),
     unknowns: boundedViewMessages(
       unknowns.values,
       parent.evidenceId,
@@ -226,52 +233,44 @@ export const projectGoBinaryView = (
       const { items, ...facts } = stringLiterals;
       stringSummary = { ...facts, available_count: items.length };
     }
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        bytes: report.artifact.bytes,
-        format: report.format,
-        architecture: report.architecture,
-        bits: report.bits,
-        byte_order: report.byte_order,
-        ...(report.selected_slice === undefined
-          ? {}
-          : { selected_slice: report.selected_slice }),
-        build_info:
-          info === null
-            ? null
-            : {
-                header_offset: info.header_offset,
-                encoding: info.encoding,
-                go_version: info.go_version,
-                version_location: info.version_location,
-                module_location: info.module_location,
-                module: {
-                  path: info.module.path,
-                  main: info.module.main,
-                  complete: info.module.complete,
-                  available_counts: {
-                    dependencies: info.module.dependencies.length,
-                    settings: info.module.settings.length,
-                    unparsed_lines: info.module.unparsed_lines.length,
-                    unparsed_line_bytes_base64:
-                      info.module.unparsed_line_bytes_base64.length,
-                  },
+    return completeSummaryView(shared, view, {
+      bytes: report.artifact.bytes,
+      format: report.format,
+      architecture: report.architecture,
+      bits: report.bits,
+      byte_order: report.byte_order,
+      ...(report.selected_slice === undefined
+        ? {}
+        : { selected_slice: report.selected_slice }),
+      build_info:
+        info === null
+          ? null
+          : {
+              header_offset: info.header_offset,
+              encoding: info.encoding,
+              go_version: info.go_version,
+              version_location: info.version_location,
+              module_location: info.module_location,
+              module: {
+                path: info.module.path,
+                main: info.module.main,
+                complete: info.module.complete,
+                available_counts: {
+                  dependencies: info.module.dependencies.length,
+                  settings: info.module.settings.length,
+                  unparsed_lines: info.module.unparsed_lines.length,
+                  unparsed_line_bytes_base64:
+                    info.module.unparsed_line_bytes_base64.length,
                 },
               },
-        ...(stringSummary === undefined
-          ? {}
-          : {
-              string_literals: stringSummary,
-            }),
-      },
-      coverage: completeWithinViewCoverage(1),
+            },
+      ...(stringSummary === undefined
+        ? {}
+        : {
+            string_literals: stringSummary,
+          }),
     });
   }
-  const indices = filterSet(view.indices);
-  const fields = filterSet<string>(view.fields);
   const projectPage = <
     Request extends z.output<typeof goBinaryViewRequestSchema>,
     Source extends Record<string, unknown>,
@@ -281,31 +280,44 @@ export const projectGoBinaryView = (
     matches: ((row: Source, index: number) => boolean) | undefined,
     fieldKeys: readonly (keyof Source & string)[],
   ) => {
+    const fields = filterSet<string>(rows === null ? undefined : view.fields);
     const selectedFields =
       fields === undefined
         ? fieldKeys
         : fieldKeys.filter((key) => fields.has(key));
-    const { items, coverage } =
-      rows === null
-        ? { items: [], coverage: unavailableViewCoverage() }
-        : selectedViewPage(
-            request.offset,
-            selectViewRows(
-              rows,
-              request,
-              matches,
-              (row, index) => ({ index, ...pickFields(row, selectedFields) }),
-              indices,
-            ),
-          );
     const collection: Request["collection"] = request.collection;
-    return ok({
+    type PageRow = Partial<Source> & { index: number };
+    const envelope = (rows: PageRow[]) => ({
       kind: "go" as const,
       view: request,
       ...shared,
-      page: { collection, rows: items },
-      coverage,
+      page: { collection, rows },
     });
+    const pageEnvelope = envelope([]);
+    const { items, coverage } =
+      rows === null
+        ? { items: [], coverage: unavailableViewCoverage() }
+        : selectViewPageWithSingleRowFallback(
+            rows,
+            request,
+            {
+              matches,
+              project: (row, index) => ({
+                index,
+                ...pickFields(row, selectedFields),
+              }),
+              candidateIndices: filterSet(request.indices),
+            },
+            pageEnvelope,
+            `Go ${collection}`,
+          );
+    if (fallbackEnvelopeTooLarge(items.length, pageEnvelope, coverage))
+      return analysisViewPageTooLarge(
+        parent.evidenceId,
+        "The Go view exceeds the page byte allowance before adding any rows.",
+        { collection },
+      );
+    return ok({ ...envelope(items as unknown as PageRow[]), coverage });
   };
   if (view.collection === "string_literals") {
     if (stringLiterals === undefined)

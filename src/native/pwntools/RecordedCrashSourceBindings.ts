@@ -29,7 +29,6 @@ const REGISTER_OFFSETS: Record<
   "aarch64-little-endian": buildRegisterOffsetMap("aarch64-little-endian"),
 };
 
-/** Bind interpreted values and register identities to recorded source bytes. */
 export function validateRecordedCrashSources(
   report: RecordedCrash,
   snapshot: Buffer,
@@ -65,8 +64,6 @@ export function validateRecordedCrashSources(
       throw cause;
     }
   };
-  // Offsets come from unchanged pwntools 4.15.0 elf_prstatus_amd64 /
-  // elf_prstatus_aarch64 and elf_siginfo_64 through the shared domain profile.
   for (const thread of report.threads) {
     const start = descriptorOffset(thread.note_index, profile.prstatusBytes);
     if (
@@ -105,7 +102,6 @@ export function validateRecordedCrashSources(
   }
   for (const thread of report.threads)
     for (const register of thread.registers) {
-      // The source identity and descriptor extent were admitted above.
       const offsetHex = register.location.offset;
       const start =
         offsetHex.length <= 15 ? Number(offsetHex) : Number(BigInt(offsetHex));

@@ -1,15 +1,8 @@
 import { AnalysisCapabilityUnavailableError } from "./analysisErrorCore.js";
 
-/**
- * Expected refusal when a host control required before launch is unavailable.
- *
- * Process-layer owners raise one subtype per control; provider adapters
- * project every subtype through {@link runtimeControlCapabilityError}.
- */
 export abstract class RuntimeControlUnavailableError extends Error {
   abstract readonly code: string;
   readonly retryable: boolean;
-  /** Caller-facing recovery, when the owner knows a specific one. */
   readonly remediationAction: string | undefined;
 
   constructor(
@@ -25,7 +18,6 @@ export abstract class RuntimeControlUnavailableError extends Error {
   }
 }
 
-/** Project a host-control refusal as the provider's unavailable capability. */
 export const runtimeControlCapabilityError = (
   providerId: string,
   operation: string,

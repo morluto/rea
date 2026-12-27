@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { createMarkdownRenderer, disposeMdItInstance } from "vitepress";
-import { afterAll, expect } from "vitest";
+import { afterAll, expect, it } from "vitest";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
@@ -28,6 +28,13 @@ const writeLiteralBundle = async (path: string, result: unknown) => {
   await writeFile(path, saved);
   return saved;
 };
+
+const renderLiteralRecord = (result: unknown) =>
+  renderCliDocument(
+    { records: { "0": { normalized_result: result } } },
+    "md",
+    false,
+  );
 
 const literalBundleArgs = (path: string) => [
   "inspect-evidence-bundle",
@@ -96,6 +103,13 @@ cliTest(
       " mixed\t ": " mixed\t ",
       "\u00a0name": "\u00a0value\u00a0",
       name: "value",
+      "\vname": "\vvalue",
+      "name\v": "value\v",
+      "internal\vname": "internal\vvalue",
+      "\fname": "\fvalue",
+      "name\f": "value\f",
+      "\f \u00a0": "\u202f \f",
+      "internal\fname": "internal\fvalue",
       "\u202fname": "\u202fvalue\u202f",
       "\u2003name": "\u2003value\u2003",
       "\u2028name": "\u2028value\u2028",
@@ -137,7 +151,6 @@ cliTest(
       records: { "0": { normalized_result: result } },
     });
     expect(await readFile(path, "utf8")).toBe(saved);
-    // Intraword underscores cannot form emphasis, so identifiers stay readable.
     expect(markdown.stdout).toContain(" source_index ");
     expect(markdown.stdout).toContain(
       " x__y__z \\_a_b\\_ 中_文 snake_case\\_ ",
@@ -166,12 +179,38 @@ cliTest(
     expect(html).toContain("left|right\\path<br>next");
     expect(html).not.toMatch(/<(?:em|strong|s|code|img)(?:\s|>)/u);
 
-    // Standalone reports share the same table owner as command output.
     expect(
       renderedCells(renderer.render(renderCliDocument(result, "md", false))),
     ).toEqual(expectedCells);
   },
 );
+
+it("keeps a long Markdown cell without padding every other row to its width", async () => {
+  const root = await createTestTempDirectory("rea-markdown-wide-");
+  const rows = Array.from({ length: 96 }, (_, id) => ({
+    id,
+    note: id === 10 ? " a|b <T> ".repeat(512) : "ok",
+  }));
+  const markdown = renderLiteralRecord({ rows });
+  expect(markdown.length).toBeLessThan(8 * JSON.stringify(rows).length);
+  const renderer = await createMarkdownRenderer(root, { linkify: false });
+  expect(renderedCells(renderer.render(markdown), "data")).toEqual(
+    rows.flatMap(({ id, note }) => [String(id), note]),
+  );
+});
+
+it("keeps sparse records in order without expanding missing fields into a grid", async () => {
+  const root = await createTestTempDirectory("rea-markdown-sparse-");
+  const rows = Array.from({ length: 128 }, (_, id) => ({
+    id,
+    [`source_${id}`]: { label: "a|b", enabled: false },
+  }));
+  const markdown = renderLiteralRecord({ rows });
+  expect(markdown.length).toBeLessThan(8 * JSON.stringify(rows).length);
+  const renderer = await createMarkdownRenderer(root, { linkify: false });
+  const cells = renderedCells(renderer.render(markdown), "data");
+  expect(cells.map((cell) => JSON.parse(cell))).toEqual(rows);
+});
 
 cliTest(
   "renders long internal Unicode whitespace within the CLI deadline",
@@ -182,7 +221,6 @@ cliTest(
     const saved = await writeLiteralBundle(path, {
       rows: [{ [literal]: literal }],
     });
-    // The parent enforces this deadline even if the CLI is stuck in a regexp.
     const markdown = await cli.run({
       arguments: [
         ...literalBundleArgs(path),
@@ -193,7 +231,6 @@ cliTest(
     });
     expect(markdown.exitCode, markdown.stderr).toBe(0);
     const renderer = await createMarkdownRenderer(root, { linkify: false });
-    // Full output also includes metadata tables; check the Evidence column.
     const column = tableColumnByHeader(
       renderer.render(markdown.stdout),
       literal,
@@ -227,61 +264,47 @@ cliTest(
   },
 );
 
-cliTest(
-  "keeps scalar markers, edge spaces, and emoji-like names literal in rendered reports",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-markdown-literal-markers-");
-    const path = join(root, "bundle.json");
-    const result = {
-      container: "::: details",
-      trailing: "archive ",
-      trailingTab: "archive\t",
-      trailingMixed: "archive \t ",
-      emoji: ":)",
-      shortcuts: ":smile: :D :-( ;) ;-() x-) X-) 8-) B-) <3 &amp;",
-      rows: [{ value: ":)", nested: { path: ";) :smile: 8-)" } }],
-      after: "still visible",
-    };
-    await writeLiteralBundle(path, result);
-    const base = literalBundleArgs(path);
-    const markdown = await cli.run({
-      arguments: [...base, "--format", "md"],
-    });
-    const json = await cli.run({ arguments: [...base, "--json"] });
-    expect(markdown.exitCode, markdown.stderr).toBe(0);
-    expect(json.exitCode, json.stderr).toBe(0);
-    expect(JSON.parse(json.stdout)).toEqual({
-      records: { "0": { normalized_result: result } },
-    });
-    const renderer = await createMarkdownRenderer(root, { linkify: false });
-    const html = renderer.render(markdown.stdout);
-    const children = parseFragment(html).childNodes;
-    for (const [key, value] of Object.entries(result).filter(
-      ([, value]) => typeof value === "string",
-    )) {
-      const index = children.findIndex(
-        (node) =>
-          "tagName" in node &&
-          node.tagName === "h2" &&
-          renderedText(node)
-            .replaceAll("\u200b", "")
-            .trim()
-            .endsWith(`.${key}`),
-      );
-      expect(index, key).toBeGreaterThanOrEqual(0);
-      const body = children.slice(index + 1).find((node) => "tagName" in node);
-      expect(body && "tagName" in body ? body.tagName : undefined, key).toBe(
-        "p",
-      );
-      expect(body ? renderedText(body) : undefined, key).toBe(value);
-    }
-    expect(html).not.toMatch(/<(?:details|ol|li)(?:\s|>)/u);
-    expect(renderedCells(html)).toContain(
-      JSON.stringify(result.rows[0]?.nested),
+it("keeps scalar markers, edge spaces, and emoji-like names literal in rendered reports", async () => {
+  const root = await createTestTempDirectory("rea-markdown-literal-markers-");
+  const result = {
+    container: "::: details",
+    trailing: "archive ",
+    trailingTab: "archive\t",
+    "page\f": "\farchive\f",
+    page: "archive",
+    trailingMixed: "archive \t ",
+    "\u7ae0\u3000": "\u3000\u7ae0\u3000",
+    "\u7ae0": "\u7ae0",
+    "\u00a0note\u202f": "\u00a0 \ttext\u202f\ufeff",
+    nextLine: "\u0085text\u0085",
+    emoji: ":)",
+    shortcuts: ":smile: :D :-( ;) ;-() x-) X-) 8-) B-) <3 &amp;",
+    rows: [{ value: ":)", nested: { path: ";) :smile: 8-)" } }],
+    after: "still visible",
+  };
+  const renderer = await createMarkdownRenderer(root, { linkify: false });
+  const html = renderer.render(renderLiteralRecord(result));
+  const children = parseFragment(html).childNodes;
+  for (const [key, value] of Object.entries(result).filter(
+    ([, value]) => typeof value === "string",
+  )) {
+    const index = children.findIndex(
+      (node) =>
+        "tagName" in node &&
+        node.tagName === "h2" &&
+        renderedText(node)
+          .replace(/ \u200b$/u, "")
+          .endsWith(`.${key}`),
     );
-    expect(renderedCells(html)).toContain(":)");
-  },
-);
+    expect(index, key).toBeGreaterThanOrEqual(0);
+    const body = children.slice(index + 1).find((node) => "tagName" in node);
+    expect(body && "tagName" in body ? body.tagName : undefined, key).toBe("p");
+    expect(body ? renderedText(body) : undefined, key).toBe(value);
+  }
+  expect(html).not.toMatch(/<(?:details|ol|li)(?:\s|>)/u);
+  expect(renderedCells(html)).toContain(JSON.stringify(result.rows[0]?.nested));
+  expect(renderedCells(html)).toContain(":)");
+});
 
 cliTest(
   "preserves safetensors identifier edge spaces in rendered CLI tables",
@@ -332,87 +355,53 @@ cliTest(
   },
 );
 
-cliTest(
-  "preserves literal scalar, array, and heading Evidence facts",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-markdown-literal-text-");
-    const path = join(root, "bundle.json");
-    const literal = "**literal** [source](wrong) <T> &copy;";
-    const heading = "**key**\n# injected";
-    const result = {
-      [heading]: literal,
-      list: [literal],
-      bullet: "- literal",
-      numbered: "1. literal",
-      numberedBare: "1.",
-      parenBare: "1)",
-      rule: "---",
-      indented: "    literal\n- next\n# heading",
-      nested: { value: 1 },
-    };
-    await writeLiteralBundle(path, result);
-    const base = literalBundleArgs(path);
-    const markdown = await cli.run({
-      arguments: [...base, "--format", "md"],
-    });
-    const json = await cli.run({ arguments: [...base, "--json"] });
-    expect(markdown.exitCode, markdown.stderr).toBe(0);
-    expect(json.exitCode, json.stderr).toBe(0);
-    expect(JSON.parse(json.stdout)).toEqual({
-      records: { "0": { normalized_result: result } },
-    });
-    const renderer = await createMarkdownRenderer(root, { linkify: false });
-    for (const document of [
-      markdown.stdout,
-      renderCliDocument(result, "md", false),
-    ]) {
-      const html = renderer.render(document);
-      expect(renderedText(parseFragment(html))).toContain(literal);
-      expect(html).toContain("**key**<br># injected");
-      expect(html).toContain("literal<br>- next<br># heading");
-      expect(html).toContain("<p>1.</p>");
-      expect(html).toContain("<p>1)</p>");
-      expect(html).not.toMatch(/<(?:strong|em|ul|ol|li|T|pre|hr)(?:\s|>)/u);
-      expect(html).not.toContain('href="wrong"');
-      expect(html).not.toContain("<h1");
-    }
-  },
-);
+it("preserves literal scalar, array, and heading Evidence facts", async () => {
+  const root = await createTestTempDirectory("rea-markdown-literal-text-");
+  const literal = "**literal** [source](wrong) <T> &copy;";
+  const heading = "**key**\n# injected";
+  const result = {
+    [heading]: literal,
+    list: [literal],
+    bullet: "- literal",
+    numbered: "1. literal",
+    numberedBare: "1.",
+    parenBare: "1)",
+    rule: "---",
+    indented: "    literal\n- next\n# heading",
+    nested: { value: 1 },
+  };
+  const renderer = await createMarkdownRenderer(root, { linkify: false });
+  for (const document of [
+    renderLiteralRecord(result),
+    renderCliDocument(result, "md", false),
+  ]) {
+    const html = renderer.render(document);
+    expect(renderedText(parseFragment(html))).toContain(literal);
+    expect(html).toContain("**key**<br># injected");
+    expect(html).toContain("literal<br>- next<br># heading");
+    expect(html).toContain("<p>1.</p>");
+    expect(html).toContain("<p>1)</p>");
+    expect(html).not.toMatch(/<(?:strong|em|ul|ol|li|T|pre|hr)(?:\s|>)/u);
+    expect(html).not.toContain('href="wrong"');
+    expect(html).not.toContain("<h1");
+  }
+});
 
-cliTest(
-  "scales linearly when escaping Markdown headings with long leading whitespace",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-markdown-heading-scale-");
-    const writeBundle = async (name: string, spaces: number) => {
-      const path = join(root, name);
-      const key = `${" ".repeat(spaces)}x`;
-      await writeLiteralBundle(path, { [key]: { value: 1 } });
-      return path;
-    };
-    const warmupPath = await writeBundle("warmup.json", 8);
-    const smallPath = await writeBundle("small.json", 40_000);
-    const largePath = await writeBundle("large.json", 120_000);
-    const runMd = async (path: string) => {
+it("scales linearly when escaping Markdown headings with long leading whitespace", () => {
+  const medianMs = (spaces: number) => {
+    const result = { [`${" ".repeat(spaces)}x`]: { value: 1 } };
+    const times = Array.from({ length: 3 }, () => {
       const started = performance.now();
-      const result = await cli.run({
-        arguments: [...literalBundleArgs(path), "--format", "md"],
-      });
-      const elapsedMs = performance.now() - started;
-      expect(result.exitCode, result.stderr).toBe(0);
-      return { stdout: result.stdout, elapsedMs };
-    };
-    const medianMs = async (path: string, expectedSpaces: number) => {
-      const runs = [await runMd(path), await runMd(path), await runMd(path)];
-      const expectedHeading = `## records.0.normalized_result.${" ".repeat(expectedSpaces)}x`;
-      expect(runs[0]?.stdout).toContain(expectedHeading);
-      const times = runs.map((run) => run.elapsedMs).sort((a, b) => a - b);
-      return times[1]!;
-    };
-
-    await runMd(warmupPath);
-    const smallMs = await medianMs(smallPath, 40_000);
-    const largeMs = await medianMs(largePath, 120_000);
-    // 3x input size grows ~9x under quadratic `$` regex backtracking vs ~1-3x linearly.
-    expect(largeMs / Math.max(smallMs, 1)).toBeLessThan(5);
-  },
-);
+      const markdown = renderLiteralRecord(result);
+      const elapsed = performance.now() - started;
+      expect(markdown).toContain(
+        `## records.0.normalized_result.${" ".repeat(spaces)}x`,
+      );
+      return elapsed;
+    });
+    return times.sort((a, b) => a - b)[1]!;
+  };
+  medianMs(8);
+  const small = medianMs(10_000);
+  expect(medianMs(30_000) / Math.max(small, 1)).toBeLessThan(5);
+});

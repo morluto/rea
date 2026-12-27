@@ -13,10 +13,10 @@ import { runProviderAnalysis } from "../../../src/application/DirectAnalysis.js"
 import { createArtifactBinarySession } from "../../../src/composition/artifactSession.js";
 import {
   createBinarySession,
-  createManagedBinarySession,
   createNativeBinarySession,
   createNativeDispatchBinarySession,
 } from "../../../src/composition/binary.js";
+import { createManagedBinarySession } from "../../../src/composition/managedSession.js";
 
 it("routes a CLI app resource path through the resource session and keeps the target identity unknown", async () => {
   const bundlePath = await createTestTempDirectory("rea-cli-resource-root-");

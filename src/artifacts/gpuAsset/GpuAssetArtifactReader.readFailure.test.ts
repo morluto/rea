@@ -47,7 +47,6 @@ it.each(["io", "read-coverage"] as const)(
         });
       expect(injected).toBe(true);
       expect(reader.formatMetadata()).toBeUndefined();
-      // The failed preparation leaves the reader usable for the same unchanged file.
       await expect(inventory()).resolves.not.toHaveLength(0);
       expect(reader.formatMetadata()).toMatchObject({
         kind: "glb",

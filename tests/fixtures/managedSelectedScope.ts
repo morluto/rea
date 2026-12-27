@@ -11,7 +11,6 @@ import {
 } from "../../src/domain/managed/managedMetadataHeaps.js";
 import { readMethodDefinitionRow } from "../../src/dotnet/ManagedMethodDefinitionRows.js";
 
-/** Two nested Inner declarations, one with its own Fixture namespace. */
 export const namespaceBearingNestedTypes = () => {
   const bytes = buildManagedNestedTypeFixture();
   const layout = readManagedFixtureMetadataLayout(bytes);
@@ -23,7 +22,6 @@ export const namespaceBearingNestedTypes = () => {
   return bytes;
 };
 
-/** Same selected display, different enclosing owner, primitive signatures and CIL. */
 export const distinctSelectedNestedOwners = () => {
   const left = namespaceBearingNestedTypes();
   const right = Buffer.from(left);
@@ -48,8 +46,6 @@ export const distinctSelectedNestedOwners = () => {
         field.readIndex(layout.blobIndexSize),
       )[1] = 0x0a;
     }
-    // All three MethodDefs share this fixture body and signature. Tiny bodies
-    // avoid unresolved MemberRefs and keep the two signatures and shapes distinct.
     const body =
       index === 0
         ? Buffer.from([0x0a, 0x17, 0x2a])

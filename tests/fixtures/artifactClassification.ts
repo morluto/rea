@@ -3,7 +3,6 @@ import { createXmlPlistSignatureProbe } from "../../src/domain/apple/appleArchiv
 import { readFatContainerHeader } from "../../src/domain/apple/machoContainer.js";
 import { createAsarHeaderSignatureProbe } from "../../src/resources/index.js";
 
-/** Observe a supplied byte prefix before assigning an inventory path role. */
 export const classifyArtifactBytesAtPath = (
   path: string,
   bytes: Buffer,

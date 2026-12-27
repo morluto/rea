@@ -84,7 +84,6 @@ it.each([
     const directory = await createTestTempDirectory("rea-dispatch-strings-");
     const path = join(directory, "fixture.bin");
     const bytes = machoWithPropertyAttributes("Tq,N");
-    // Invalid UTF-8 and a NUL-only name remain distinct from EF BB BF payload.
     bytes.set(name, 0x600);
     await writeFile(path, bytes);
     const target = await parseBinaryTarget(path);

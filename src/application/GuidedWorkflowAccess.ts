@@ -18,7 +18,6 @@ import {
 
 export const GUIDED_WORKFLOWS_OPERATION = "guided_workflows";
 
-/** Validate and perform a provider-free list or render request. */
 export const accessGuidedWorkflows = (
   input: unknown,
   options: {

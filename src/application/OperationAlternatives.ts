@@ -1,17 +1,11 @@
 import type { AnalysisOperation } from "../ports/AnalysisProvider.js";
+import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 
-/** One operation that observes part of what a missing operation answers. */
 interface OperationAlternative {
   readonly operation: AnalysisOperation;
-  /** What it returns, as a noun phrase. */
   readonly observes: string;
 }
 
-/**
- * Follow-ups for one question shape that an undeclared operation would have
- * answered. They are conditional rather than substitutes: `limitation`
- * states what none of them establishes.
- */
 interface OperationAlternativeRelation {
   readonly question: string;
   readonly alternatives: readonly OperationAlternative[];
@@ -39,7 +33,6 @@ const INSTRUCTION_OBSERVATIONS: OperationAlternativeRelation = {
     "None navigates arbitrary analyzed objects such as data or addresses outside a procedure, and neither listing order nor address plus length proves executed control flow.",
 };
 
-/** Operations absent from this relation keep their consumer's generic advice. */
 const OPERATION_ALTERNATIVES: ReadonlyMap<
   string,
   OperationAlternativeRelation
@@ -48,18 +41,11 @@ const OPERATION_ALTERNATIVES: ReadonlyMap<
   ["prev_address", INSTRUCTION_OBSERVATIONS],
 ]);
 
-/** Declared alternatives the caller can run now, in declaration order. */
 export interface OfferedOperationAlternatives {
   readonly operations: readonly AnalysisOperation[];
-  /** Each offer's scope, what none establishes, and the provider choice. */
   readonly remediation: string;
 }
 
-/**
- * Select the declared alternatives for an operation the current provider does
- * not declare. `isOffered` holds only for operations that provider makes
- * available and the caller advertises. Undefined means none qualifies.
- */
 export const offeredOperationAlternatives = (
   operation: string,
   isOffered: (alternative: AnalysisOperation) => boolean,
@@ -81,4 +67,35 @@ export const offeredOperationAlternatives = (
     operations: offered.map((alternative) => alternative.operation),
     remediation: `For ${relation.question}, the current provider offers ${listed}. ${relation.limitation} Running ${operation} itself requires a provider that declares it.`,
   };
+};
+
+export interface ProviderAlternative {
+  readonly providerId: string;
+}
+
+export const alternativeProviderFor = (
+  operation: string,
+  candidates: readonly Readonly<{
+    provider: Readonly<{ id: string }>;
+    available: boolean;
+    targetSupported: boolean;
+    operations: readonly {
+      readonly operation: string;
+      readonly available: boolean;
+    }[];
+  }>[],
+): ProviderAlternative | undefined => {
+  const qualifying = candidates
+    .filter(
+      (candidate) =>
+        candidate.available &&
+        candidate.targetSupported &&
+        candidate.operations.some(
+          (declared) => declared.operation === operation && declared.available,
+        ),
+    )
+    .map((candidate) => candidate.provider.id)
+    .sort(compareUnicodeCodePoints);
+  const [providerId] = qualifying;
+  return providerId === undefined ? undefined : { providerId };
 };

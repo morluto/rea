@@ -37,8 +37,6 @@ it("reads sticky selection from the override root instead of the native home", a
       HOST_PLATFORM.platform,
     ).directories,
   ).toEqual([{ client: "hermes", directory: join(nestedProfile, "skills") }]);
-  // A selection the override root names but does not contain stays
-  // unresolved instead of falling back to the native home's profile.
   await rm(nestedProfile, { recursive: true });
   expect(() =>
     resolveHermesClientHome(home, "linux", { HERMES_HOME: nested }),

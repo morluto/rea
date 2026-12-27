@@ -56,7 +56,6 @@ const projectFixture = await VerifierFixture.open({
   private: false,
 });
 const projectRoot = projectFixture.path;
-// The package command owner releases the fixture after its commands close.
 const commands = await createPackageVerifierCommands({
   workspace: { path: projectRoot, close: () => projectFixture.release() },
 });

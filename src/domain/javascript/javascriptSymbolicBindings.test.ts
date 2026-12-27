@@ -23,18 +23,16 @@ const resolverFor = (source: string, indexMemberMutationFacts?: () => void) => {
   const state = completeSemanticSteps(
     indexJavaScriptBindingsSteps(parsed.program),
   );
-  return {
-    parsed,
-    resolver: new JavaScriptSymbolicBindings(
-      state,
-      parsed.program,
-      undefined,
-      indexMemberMutationFacts,
-    ),
-  };
+  const resolver = new JavaScriptSymbolicBindings(
+    state,
+    parsed.program,
+    undefined,
+    indexMemberMutationFacts,
+  );
+  completeSemanticSteps(resolver.prepareSteps());
+  return { parsed, resolver };
 };
 
-/** Parse a fixture and collect the first argument of each inspect call. */
 const inspectFixture = (
   source: string,
   evaluate: (
@@ -105,8 +103,6 @@ it("bounds a late loader proof across 15,000 aliases", () => {
 });
 
 it("bounds a late loader proof across 15,000 expression nodes", () => {
-  // Build the accepted AST directly so this tests the resolver's depth bound
-  // independently of the source parser's own stack capacity.
   let initializer: t.Expression = t.identifier("value0");
   for (let index = 1; index < 15_000; index += 1)
     initializer = t.binaryExpression(
@@ -616,7 +612,6 @@ it.each(['args[0]="real"', 'args[2]="added"', "args.handled=true"])(
   },
 );
 
-// `delete` neither creates an element nor changes the array's length.
 it.each([
   ["an index deleted past its end", "delete args[2]"],
   ["an index both deleted and read past its end", "delete args[5]; args[5]"],
@@ -732,7 +727,6 @@ it("builds a parameter's written members once for every read and call", () => {
     overwrittenMembers: new Set(["outer"]),
   });
   expect(first?.overwrittenMembers).toEqual(new Set(["channel", "extra"]));
-  // Read-specific enumeration shares the same value-invalidation facts.
   expect(second?.overwrittenMembers).toBe(first?.overwrittenMembers);
   expect(other).not.toBe(first);
   expect(other?.overwrittenMembers).toBe(first?.overwrittenMembers);
@@ -773,6 +767,185 @@ it("keeps function declarations hoisted and checks closures at invocation", () =
   expect(inspected[1]).toEqual(externalCandidate("electron"));
   expect(inspected[2]).toEqual(externalCandidate("electron"));
 });
+
+const tscEnum = `var Channel;
+(function (Channel) {
+    Channel["Ping"] = "app:ping";
+    Channel[Channel["Retries"] = 3] = "Retries";
+})(Channel || (Channel = {}));`;
+const babelEnum = `var Channel = /*#__PURE__*/function (Channel) {
+  Channel["Ping"] = "app:ping";
+  Channel[Channel["Retries"] = 3] = "Retries";
+  return Channel;
+}(Channel || {});`;
+const exportedTscEnum = tscEnum.replace(
+  "(Channel = {})",
+  "(exports.Channel = Channel = {})",
+);
+const exportedBabelEnum = babelEnum
+  .replace("var Channel =", "let Channel = exports.Channel =")
+  .replace("(Channel || {})", "({})");
+
+it.each([
+  ["tsc", tscEnum],
+  [
+    "minified tsc",
+    `var Channel;(function(e){e.Ping="app:ping",e[e.Retries=3]="Retries"})(Channel||(Channel={}));`,
+  ],
+  ["Babel", babelEnum],
+  [
+    "minified Babel",
+    `var Channel=(function(e){return e.Ping="app:ping",e[e.Retries=3]="Retries",e})(Channel||{});`,
+  ],
+  [
+    "esbuild",
+    `var Channel = /* @__PURE__ */ ((Channel2) => {
+  Channel2["Ping"] = "app:ping";
+  Channel2[Channel2["Retries"] = 3] = "Retries";
+  return Channel2;
+})(Channel || {});`,
+  ],
+  [
+    "minified esbuild",
+    `var Channel=(e=>(e.Ping="app:ping",e[e.Retries=3]="Retries",e))(Channel||{});`,
+  ],
+])("reads %s enum members after their initializer", (_emitter, source) => {
+  const [ping, retries, reverse, missing] = inspectedValues(`${source}
+    inspect(Channel.Ping); inspect(Channel.Retries);
+    inspect(Channel[3]); inspect(Channel.Missing);`);
+  expect(ping).toEqual({ kind: "literal", value: "app:ping" });
+  expect(retries).toEqual({ kind: "literal", value: 3 });
+  expect(reverse).toEqual({ kind: "literal", value: "Retries" });
+  expect(missing).toMatchObject({ kind: "unknown" });
+});
+
+it("reads a function-local enum only after its initializer", () => {
+  const values = inspectedValues(`function run() {
+      inspect(Channel.Ping);
+      ${tscEnum}
+      return Channel.Ping;
+    }
+    inspect(run());`);
+  expect(values).toEqual([
+    expect.objectContaining({ kind: "unknown" }),
+    { kind: "literal", value: "app:ping" },
+  ]);
+});
+
+it("keeps an enum read before its initializer unresolved", () => {
+  const { resolver, values } = inspectFixture(`inspect(Channel);\n${tscEnum}`);
+  expect(values).toEqual([
+    {
+      kind: "unknown",
+      reason: "initializer not available at this read",
+    },
+  ]);
+  expect(resolver.unresolved).toBe(true);
+});
+
+it.each([
+  ["a later member write", `${tscEnum}\nChannel.Ping = "app:other";`],
+  ["a dynamic member write", `${tscEnum}\nChannel[key] = "app:other";`],
+  ["a deleted member", `${babelEnum}\ndelete Channel.Ping;`],
+  ["a compound member write", `${babelEnum}\nChannel.Ping += "-other";`],
+  [
+    "a defined member",
+    `${babelEnum}\nObject.defineProperty(Channel, "Ping", { value: "app:other" });`,
+  ],
+  ["a reassignment", `${babelEnum}\nChannel = other;`],
+  [
+    "a member write in a function that receives the enum",
+    `${tscEnum}\nfunction mutate(value) { value.Ping = "app:other"; }\nmutate(Channel);`,
+  ],
+  [
+    "a member write in a function that receives the Babel enum",
+    `${babelEnum}\nfunction mutate(value) { value.Ping = "app:other"; }\nmutate(Channel);`,
+  ],
+  [
+    "an assigning call",
+    `${tscEnum}\nObject.assign(Channel, { Ping: "app:other" });`,
+  ],
+  [
+    "a defined member under a dynamic key",
+    `${babelEnum}\nObject.defineProperty(Channel, key, { value: "app:other" });`,
+  ],
+  [
+    "a member write through an alias",
+    `${tscEnum}\nconst alias = Channel;\nalias.Ping = runtimeChannel;`,
+  ],
+  [
+    "a merged declaration",
+    `${tscEnum}\n(function (Channel) { Channel["Other"] = "app:other"; })(Channel || (Channel = {}));`,
+  ],
+  ["a computed key", tscEnum.replace(`Channel["Ping"]`, "Channel[key]")],
+  [
+    "a store through a setter around the Babel initializer",
+    `const holder = { set E(value) { value.Ping = "app:other"; } };\n${babelEnum
+      .replace("var Channel =", "var Channel = holder.E =")
+      .replace("(Channel || {})", "({})")}`,
+  ],
+  [
+    "a store through a setter around the tsc object",
+    `const holder = { set E(value) { value.Ping = "app:other"; } };\n${tscEnum.replace(
+      "(Channel = {})",
+      "(holder.E = Channel = {})",
+    )}`,
+  ],
+  ["a tsc export store", exportedTscEnum],
+  ["a Babel export store", exportedBabelEnum],
+  [
+    "a setter on the exports object around the Babel initializer",
+    `Object.defineProperty(exports, "Channel", { set(value) { value.Ping = "app:other"; } });\n${exportedBabelEnum}`,
+  ],
+  [
+    "a setter on the exports object around the tsc object",
+    `Object.defineProperty(exports, "Channel", { set(value) { Object.defineProperty(value, "Ping", { get: () => "app:other", set() {} }); } });\n${exportedTscEnum}`,
+  ],
+  [
+    "a fixed key whose expression writes a member",
+    tscEnum.replace(
+      `] = "Retries";`,
+      `] = "Retries";\n    Channel[void (Channel.Ping = "app:other")] = "ignored";`,
+    ),
+  ],
+  ["a computed value", babelEnum.replace(`"app:ping"`, `prefix + "ping"`)],
+  [
+    "another body statement",
+    tscEnum.replace(`] = "Retries";`, `] = "Retries"; register(Channel);`),
+  ],
+  [
+    "a write to another object",
+    tscEnum.replace(`Channel["Ping"]`, "other.Ping"),
+  ],
+  ["a supplied object", babelEnum.replace("(Channel || {})", "(base)")],
+  [
+    "another returned value",
+    babelEnum.replace("return Channel;", "return other;"),
+  ],
+  ["a conditional tsc initializer", `if (flag) {\n${tscEnum}\n}`],
+  ["a conditional Babel initializer", `if (flag) {\n${babelEnum}\n}`],
+  [
+    "an initializer in another function",
+    `var Channel;\nfunction init() {\n${tscEnum.replace("var Channel;", "")}\n}\ninit();`,
+  ],
+])("keeps an enum member unresolved with %s", (_name, source) => {
+  const value = inspectOne(`${source}\ninspect(Channel.Ping);`);
+  expect(
+    symbolicVariants(value).filter(({ kind }) => kind !== "unknown"),
+  ).toEqual([]);
+});
+
+it.each([
+  ["tsc", tscEnum],
+  ["Babel", babelEnum],
+])(
+  "reads %s enum members before a later call receives the enum",
+  (_emitter, source) => {
+    expect(
+      inspectOne(`${source}\ninspect(Channel.Ping);\nregister(Channel);`),
+    ).toEqual({ kind: "literal", value: "app:ping" });
+  },
+);
 
 it("keeps a synchronous cross-function callback before initialization unresolved", () => {
   const { parsed, resolver } = resolverFor(`function outer() {
@@ -1536,7 +1709,6 @@ it("bounds recursion with fresh arguments while preserving own stable members", 
       expect(stable).toMatchObject({ kind: "literal", value: 1 });
       expect(members).toContain("stable");
       expect(unknownMembers).toBeGreaterThan(0);
-      // A bounded recursive read must restore depth for a later independent read.
       expect(bindings.property(obj, "stable")).toMatchObject({
         kind: "literal",
         value: 1,
@@ -1565,6 +1737,37 @@ it("keeps repeated cached queries within an independent depth budget", () => {
   expect(values).toHaveLength(1);
   expect(resolver.truncated).toBe(false);
 });
+
+it.each([
+  ["a later const binding", 'const api = require("electron");', "external"],
+  [
+    "a reassigned binding",
+    'let api = require("electron"); globalThis.reset = () => { api = null; };',
+    "unknown",
+  ],
+])(
+  "reads a Webpack export getter of %s through a re-export getter",
+  (_name, binding, kind) => {
+    const value = inspectOne(`(() => {
+      var modules = {
+        2: (module, exports, load) => { load.d(exports, { api: () => api }); ${binding} },
+        3: (module, exports, load) => { load.d(exports, { api: () => source.api }); var source = load(2); },
+        4: (module, exports, load) => { inspect(load(3).api); },
+      };
+      function load(id) { var module = { exports: {} }; modules[id](module, module.exports, load); return module.exports; }
+      load.d = (exports, definition) => { for (var key in definition) load.o(definition, key) && !load.o(exports, key) && Object.defineProperty(exports, key, { enumerable: true, get: definition[key] }); };
+      load.o = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+      load(4);
+    })();`);
+    expect(value.kind).toBe(kind);
+    if (kind === "external")
+      expect(value).toEqual({
+        kind: "external",
+        loaderAuthority: "candidate",
+        path: ["electron"],
+      });
+  },
+);
 
 it("retains each external selection guard once across deep member reads", () => {
   const { parsed, resolver } = resolverFor("if (guard) {};");

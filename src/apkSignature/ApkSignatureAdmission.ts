@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import {
   AnalysisResourceConstraintError,
   cancelledBy,
@@ -8,10 +9,9 @@ import { APK_SIGNATURE_LIMITS } from "./ApkSignatureRelease.js";
 const OPERATION = "inspect_apk_signature";
 type Release = () => void;
 
-/** One whole-file scan at a time, shared by every provider in this process. */
 class ApkSignatureAdmission {
   #active = false;
-  readonly #waiting: (() => void)[] = [];
+  readonly #waiting: (() => boolean)[] = [];
 
   acquire(signal?: AbortSignal): Promise<Release> {
     if (signal?.aborted) return Promise.reject(cancelledBy(OPERATION, signal));
@@ -34,15 +34,20 @@ class ApkSignatureAdmission {
       );
     return new Promise((resolve, reject) => {
       const grant = () => {
-        signal?.removeEventListener("abort", onAbort);
+        listener?.[Symbol.dispose]();
+        if (signal?.aborted) {
+          reject(cancelledBy(OPERATION, signal));
+          return false;
+        }
         resolve(this.#release());
+        return true;
       };
       const onAbort = () => {
         const index = this.#waiting.indexOf(grant);
         if (index !== -1) this.#waiting.splice(index, 1);
         reject(cancelledBy(OPERATION, carriedReason(signal?.reason)));
       };
-      signal?.addEventListener("abort", onAbort, { once: true });
+      const listener = signal && addAbortListener(signal, onAbort);
       this.#waiting.push(grant);
     });
   }
@@ -52,9 +57,10 @@ class ApkSignatureAdmission {
     return () => {
       if (released) return;
       released = true;
-      const grant = this.#waiting.shift();
-      if (grant === undefined) this.#active = false;
-      else grant();
+      while (this.#waiting.length > 0) {
+        if (this.#waiting.shift()!()) return;
+      }
+      this.#active = false;
     };
   }
 }

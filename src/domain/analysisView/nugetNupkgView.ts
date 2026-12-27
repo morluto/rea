@@ -1,13 +1,17 @@
 import { artifactSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
-import { nugetNupkgSchema } from "../nuget/nupkg.js";
-import type { AdmittedView } from "./analysisViewShape.js";
+import { nugetNupkgSchema, type NugetNupkg } from "../nuget/nupkg.js";
 import {
-  createSummaryReportReader,
+  createReportArrayReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 
-/** Package identity and counts; member rows and dependencies stay in the complete parent. */
 export const nugetNupkgSummarySchema = nugetNupkgSchema
   .pick({
     artifact: true,
@@ -24,19 +28,34 @@ export const nugetNupkgSummarySchema = nugetNupkgSchema
     limitation_count: z.int().nonnegative(),
   });
 
-const readReport = createSummaryReportReader(
-  nugetNupkgSchema,
-  "NuGet package Evidence supports the summary view.",
-);
+const readNupkg = createReportArrayReader<"dependency_groups", NugetNupkg>({
+  schema: nugetNupkgSchema,
+  header: nugetNupkgSchema.extend({ dependency_groups: z.unknown() }),
+  field: "dependency_groups",
+  row: nugetNupkgSchema.shape.dependency_groups.element,
+});
 
-/** Summarize retained NuGet package facts without reopening the .nupkg. */
-export const projectNugetNupkgView = (
+const GROUPS_PER_CHECKPOINT = 128;
+
+function* projectNugetNupkgViewSteps(
   parent: AnalysisViewParent,
   admitted: AdmittedView,
-) => {
-  const parsed = readReport(parent, admitted);
+) {
+  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "NuGet package Evidence supports the summary view.",
+    );
+  const parsed = yield* readNupkg(parent);
   if (!parsed.ok) return parsed;
-  const { view, report } = parsed.value;
+  const report = parsed.value;
+  let dependencyCount = 0;
+  let visited = 0;
+  for (const group of report.dependency_groups.values()) {
+    dependencyCount += group.dependencies.length;
+    if (++visited % GROUPS_PER_CHECKPOINT === 0) yield;
+  }
+  if (visited % GROUPS_PER_CHECKPOINT !== 0) yield;
   const summary = {
     artifact: report.artifact,
     identity: report.identity,
@@ -45,10 +64,7 @@ export const projectNugetNupkgView = (
     nuspec: report.nuspec,
     coverage: report.coverage,
     dependency_group_count: report.dependency_groups.length,
-    dependency_count: report.dependency_groups.reduce(
-      (total, group) => total + group.dependencies.length,
-      0,
-    ),
+    dependency_count: dependencyCount,
     content_count: report.contents.length,
     limitation_count: report.limitations.length,
   };
@@ -58,4 +74,14 @@ export const projectNugetNupkgView = (
     examined: summary.content_count,
     reportLimitations: report.limitations,
   });
-};
+}
+
+export const projectNugetNupkgView = Object.assign(
+  (parent: AnalysisViewParent, view: AdmittedView) => {
+    const steps = projectNugetNupkgViewSteps(parent, view);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  },
+  { steps: projectNugetNupkgViewSteps },
+);

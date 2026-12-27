@@ -1,3 +1,4 @@
+import { appendToMapList } from "../../../domain/appendToMapList.js";
 import type { StableRegularFileDescriptor } from "../../../filesystem/RegularFile.js";
 import type { PlaywrightTracePort } from "../../../ports/playwrightTrace/PlaywrightTracePort.js";
 import {
@@ -10,14 +11,21 @@ import {
   hashStableRootArtifactHandle,
   assertArtifactFileSelectedSource,
   ZipArtifactReader,
+  truncatedArtifact,
 } from "../../../resources/index.js";
+import { readFileHandleRange } from "../../../filesystem/readFileHandleRange.js";
+import {
+  hasTrailingZipArchive,
+  hasZipSignature,
+  ZIP_SIGNATURE_BYTES,
+  zipPackageTruncation,
+} from "../../../domain/zipPackageFormat.js";
 import {
   AnalysisResourceConstraintError,
   cancelledBy,
   unrecognizedTarget,
 } from "../../../domain/analysisErrorCore.js";
 import { analysisErrorWithCancellation } from "../../../domain/analysisErrorCancellation.js";
-import { fixedAllowanceOptions } from "../../../domain/fixedAllowanceRemediation.js";
 import { err, ok } from "../../../domain/result.js";
 import {
   playwrightTraceLimitRecovery,
@@ -36,7 +44,36 @@ import type { AnalysisSettingsReader } from "../../../domain/analysisSettings.js
 import type { ArtifactMemberCount } from "../../../domain/artifactReaderLimits.js";
 import { operationZipMemberCount } from "../../../config/artifactMemberCount.js";
 
+const PLAYWRIGHT_TRACE_FORMAT = "playwright-trace";
+
 type SelectedMember = { entry: ArtifactEntry; member: TraceMember };
+
+const assertTraceArchive = async (
+  path: string,
+  source: StableRegularFileDescriptor,
+  size: number,
+  signal: AbortSignal | undefined,
+) => {
+  const read = (offset: number, length: number) =>
+    readFileHandleRange(source.handle, offset, length, () =>
+      assertArtifactReadActive(signal),
+    );
+  const prefix = await read(0, Math.min(size, ZIP_SIGNATURE_BYTES));
+  const truncation = await zipPackageTruncation(prefix, size);
+  if (truncation !== undefined)
+    throw truncatedArtifact(
+      PLAYWRIGHT_TRACE_FORMAT,
+      `Playwright trace ${truncation.reason}.`,
+      { offset: 0, field: "header", ...truncation.extent },
+    );
+  if (!hasZipSignature(prefix) && !(await hasTrailingZipArchive(size, read)))
+    throw unrecognizedTarget(
+      operation,
+      path,
+      PLAYWRIGHT_TRACE_FORMAT,
+      "Selected file is not a ZIP archive (Playwright trace).",
+    );
+};
 
 const readStreams = async (
   inventory: TraceInventory,
@@ -58,10 +95,7 @@ const readStreams = async (
       profileKnown: false,
       ...(signal === undefined ? {} : { signal }),
     });
-    inventory.streams.push(stream);
-    const previous = profiles.get(member.path) ?? [];
-    previous.push(stream);
-    profiles.set(member.path, previous);
+    appendToMapList(profiles, member.path, stream);
   }
   for (const { entry, member } of selected.filter((row) =>
     row.member.path.endsWith(".network"),
@@ -72,21 +106,18 @@ const readStreams = async (
       paired.length === 1 &&
       paired[0]?.version === 10 &&
       paired[0].state === "supported";
-    inventory.streams.push(
-      await readTraceStream({
-        inventory,
-        reader,
-        entry,
-        member,
-        budget,
-        profileKnown: known,
-        ...(signal === undefined ? {} : { signal }),
-      }),
-    );
+    await readTraceStream({
+      inventory,
+      reader,
+      entry,
+      member,
+      budget,
+      profileKnown: known,
+      ...(signal === undefined ? {} : { signal }),
+    });
   }
 };
 
-/** One invocation owns its verified identity and completed facts across finalization. */
 class TraceArchiveRead {
   inventory: TraceInventory | undefined;
   identity: FileSnapshotPartialObservation | undefined;
@@ -177,19 +208,17 @@ class TraceArchiveRead {
       this.limits,
     );
     this.inventory = facts;
+    await assertTraceArchive(this.path, source, hash.bytes, this.signal);
     const memberCount = operationZipMemberCount(
       this.environment,
       this.settings,
     );
     this.memberCount = memberCount;
-    const reader = new ZipArtifactReader(
-      this.path,
-      "zip",
-      this.limits.metadata_bytes,
-      source,
-      undefined,
-      memberCount.value,
-    );
+    const reader = new ZipArtifactReader(this.path, "zip", {
+      maximumMetadataReadBytes: this.limits.metadata_bytes,
+      admitted: source,
+      memberCount: memberCount.value,
+    });
     let outcome:
       | { kind: "completed"; value: PlaywrightTrace }
       | { kind: "failed"; cause: unknown };
@@ -204,7 +233,7 @@ class TraceArchiveRead {
         throw unrecognizedTarget(
           operation,
           this.path,
-          "playwright-trace",
+          PLAYWRIGHT_TRACE_FORMAT,
           "Archive contains no Playwright trace or network stream members.",
         );
       if (!selected.some((row) => row.member.path.endsWith(".network")))
@@ -249,7 +278,6 @@ class TraceArchiveRead {
   }
 }
 
-/** Offline decoder; failed cleanup stays with the caller's shared scope. */
 export class PlaywrightTraceDecoder implements PlaywrightTracePort {
   #running = false;
   constructor(
@@ -274,7 +302,6 @@ export class PlaywrightTraceDecoder implements PlaywrightTracePort {
           { maximum_concurrent_trace_imports: 1 },
           {
             retryable: true,
-            // An occupied admission: the slot frees when the import ends.
             measuredExhaustion: true,
             remediationAction:
               "Wait for the active import to finish, then retry. Queries against retained Evidence do not need another import.",

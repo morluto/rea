@@ -32,7 +32,6 @@ import type { OwnedLease } from "../../process/OwnedLease.js";
 import { systemCodeFromError } from "../../kernel/reportedSystemCode.js";
 import type { RetainedResourceScope } from "../../ports/AnalysisProvider.js";
 
-/** Publication committed before its staging cleanup failed. */
 export class ExportPublishedCleanupFailure extends ArtifactReaderFailure {
   constructor(
     readonly publishedPath: string,
@@ -54,7 +53,6 @@ export class ExportPublishedCleanupFailure extends ArtifactReaderFailure {
   }
 }
 
-/** Bytes written and synced in an owned staging directory, not yet published. */
 export type StagedExportFile =
   | {
       readonly owner: {
@@ -65,13 +63,11 @@ export type StagedExportFile =
       readonly path: string;
       readonly failure: { readonly cause: unknown } | undefined;
     }
-  /** The staging directory could not be created. */
   | {
       readonly owner: undefined;
       readonly failure: { readonly cause: unknown };
     };
 
-/** Own every descriptor and staging area until cleanup, then release the directory lease. */
 export class ExportResources {
   readonly #files = new ArtifactResourceScope();
   readonly #cleanup: AnalysisCleanupLease;
@@ -140,7 +136,6 @@ export class ExportResources {
       (await this.#files.release(owner)).kind === "released";
   }
 
-  /** Check existing output with bounded memory and the shared file identity owner. */
   async hashFile(path: string, signal?: AbortSignal): Promise<string> {
     let cleanupLease: AnalysisCleanupLease | undefined;
     try {
@@ -166,28 +161,23 @@ export class ExportResources {
     }
   }
 
-  /** Publish only a verified staged file; failed close or removal stays owned. */
   async publish(
-    bytes: string | Buffer,
+    bytes: string | Buffer | Iterable<string>,
     destination: string,
     mode: "link" | "rename",
   ): Promise<void> {
     await this.publishStaged(await this.stage(bytes), destination, mode);
   }
 
-  /**
-   * Write and sync bytes in an owned staging directory without publishing
-   * them. Never rejects: a failure stays with the staging owner and is thrown
-   * by `publishStaged`, so staging can run ahead of publication. Cleanup waits
-   * for staging in flight, so closing never removes a directory still in use.
-   */
-  stage(bytes: string | Buffer): Promise<StagedExportFile> {
+  stage(bytes: string | Buffer | Iterable<string>): Promise<StagedExportFile> {
     return this.#files
       .track(() => this.#stage(bytes))
       .catch((cause: unknown) => ({ owner: undefined, failure: { cause } }));
   }
 
-  async #stage(bytes: string | Buffer): Promise<StagedExportFile> {
+  async #stage(
+    bytes: string | Buffer | Iterable<string>,
+  ): Promise<StagedExportFile> {
     let directory: string;
     try {
       directory = await mkdtemp(join(this.root, ".decompile-stage-"));
@@ -214,7 +204,6 @@ export class ExportResources {
     }
   }
 
-  /** Publish a staged file under its final name, then release its staging. */
   async publishStaged(
     staged: StagedExportFile,
     destination: string,
@@ -249,15 +238,10 @@ export class ExportResources {
     if (outcome.kind === "failed") throw outcome.cause;
   }
 
-  /**
-   * Remove a staged file that will not be published. A failed removal stays
-   * owned by this export, which retries and reports it when it closes.
-   */
   async discardStaged(staged: StagedExportFile): Promise<void> {
     if (staged.owner !== undefined) await this.#files.release(staged.owner);
   }
 
-  /** Keep the lease through all initialization cleanup, including any retry. */
   async failedInitialization(
     error: AnalysisError,
   ): Promise<Result<never, AnalysisError>> {
@@ -294,16 +278,7 @@ export class ExportResources {
       this.#cleanup.bindCleanupError(error);
       if (!this.#retained && this.scope !== undefined) {
         this.#retained = true;
-        const cleanup = this.#cleanup;
-        this.scope.retain(
-          {
-            close: () => cleanup.release(),
-            get cleanupResources() {
-              return cleanup.cleanupResources;
-            },
-          },
-          this.root,
-        );
+        this.scope.retain(this.#cleanup.asCloseOwner(), this.root);
       }
       return err(error);
     }
@@ -317,8 +292,6 @@ export class ExportResources {
       root.isSymbolicLink()
     )
       throw new Error("Export directory identity changed during cleanup");
-    // Initialization has not exported functions. Refuse unexpected entries rather
-    // than recursively deleting work introduced by another owner.
     if (!this.#journalRemoved) {
       const journal = join(this.root, DECOMPILE_DIRECTORY_JOURNAL_NAME);
       const stat = await lstat(journal, { bigint: true }).catch(

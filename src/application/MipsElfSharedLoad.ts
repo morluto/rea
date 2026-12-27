@@ -28,7 +28,6 @@ type SharedLoadFacts = Extract<
   { status: "complete" }
 >;
 
-/** Source ELF facts only; the provider owns interpretation and admission. */
 export const readMipsElfSharedLoad = async (
   programHeaders: readonly ElfProgramHeader[],
   little: boolean,
@@ -68,18 +67,15 @@ export const readMipsElfSharedLoad = async (
   }
   if (dynamic === undefined)
     return err("MIPS shared image has no PT_DYNAMIC table");
-  if (dynamic.size === 0 || dynamic.size % 8 !== 0)
-    return err("invalid MIPS ELF32 dynamic table size");
+  const dynamicTableBytes = dynamic.size - (dynamic.size % 8);
+  if (dynamicTableBytes === 0)
+    return err("MIPS PT_DYNAMIC range holds no complete entry");
   if (dynamic.offset > fileSize - dynamic.size)
     return err("MIPS PT_DYNAMIC range extends beyond the file");
-  // Source facts only: every PT_LOAD address with its program-header index.
-  // Providers apply their own image-base selection rules to these.
   const loadAddresses = loads.map((load) => ({
     headerIndex: load.index,
     virtualAddress: load.address,
   }));
-  // Android apriori prelink trailer: the prelinked base word, then the tag
-  // "PRE " (padding around the tag is tolerated).
   let prelinkBase: number | null = null;
   if (fileSize >= 8) {
     const trailer = await read(fileSize - 8, 8, "MIPS prelink trailer");
@@ -99,7 +95,6 @@ export const readMipsElfSharedLoad = async (
         "overlapping MIPS PT_LOAD memory ranges require separate mapping verification",
       );
   }
-  // One normalized index prevents relocation count * program-header count work.
   const mapped = (address: number, length: number, fileBacked: boolean) => {
     let low = 0;
     let high = ranges.length;
@@ -125,9 +120,8 @@ export const readMipsElfSharedLoad = async (
       "MIPS PT_DYNAMIC has no unique matching file-backed PT_LOAD range",
     );
 
-  // Bound temporary storage, not admitted artifact size. ELF32 records are
-  // exact eight-byte structures; every declared record is examined or refused.
   const chunkBytes = 64 * 1024;
+  const DT_SONAME = 14;
   const DT_FLAGS_1 = 0x6ffffffb;
   const relrTags = Object.values(ELF_RELR_DYNAMIC_TAGS.standard).map(Number);
   const relevant = new Set([
@@ -141,6 +135,7 @@ export const readMipsElfSharedLoad = async (
     20,
     23,
     ...relrTags,
+    DT_SONAME,
     DT_FLAGS_1,
   ]);
   const tags = new Map<number, number>();
@@ -148,12 +143,12 @@ export const readMipsElfSharedLoad = async (
   let declaresAndroidRelocations = false;
   for (
     let offset = 0;
-    offset < dynamic.size && !terminated;
+    offset < dynamicTableBytes && !terminated;
     offset += chunkBytes
   ) {
     const chunk = await read(
       dynamic.offset + offset,
-      Math.min(chunkBytes, dynamic.size - offset),
+      Math.min(chunkBytes, dynamicTableBytes - offset),
       "dynamic table",
     );
     if (!chunk.ok) return chunk;
@@ -182,6 +177,7 @@ export const readMipsElfSharedLoad = async (
   const imageFacts = {
     loadAddresses,
     prelinkBase,
+    ...(tags.has(DT_SONAME) ? { declaresSoname: true as const } : {}),
     ...(((tags.get(DT_FLAGS_1) ?? 0) & DF_1_PIE) === 0
       ? {}
       : { declaresPie: true as const }),

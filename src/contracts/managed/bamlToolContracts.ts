@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Static WPF BAML inspection is independent of WPF, .NET and native-analysis providers. */
 export const BAML_TOOL_CONTRACTS = [
   {
     name: "inspect_baml",
@@ -19,7 +18,7 @@ export const BAML_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_baml", evidenceEffects),
     kind: "artifact-provider",
     description:
-      "Inspect a local WPF BAML document (compiled XAML, such as a .baml member extracted from <Assembly>.g.resources) without loading WPF, .NET or the document's assemblies. Returns the BAML version, declared assemblies and types, XML namespaces and CLR mappings, x:Class, and the element tree with types, x:Name, dictionary keys, code-behind connection IDs, property values with their converters and markup extensions, bindings with their paths and StaticResource/DynamicResource references. WPF's own types and properties are named from a pinned dotnet/wpf table. Binary-serialized geometry and system resource keys are named, not decoded. Malformed, truncated or unsupported streams and exhausted budgets fail without partial success. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary of identity and counts; inspect_analysis_view kind evidence-json pages the complete record.",
+      "Inspect local WPF BAML (compiled XAML, including .baml from .g.resources) without loading .NET or assemblies. Lists version, assemblies, types, XML namespaces, CLR mappings, x:Class and the element tree with x:Name, keys, connection IDs, properties, converters, markup extensions, bindings (path, ElementName, Mode, Converter, RelativeSource) and event handlers by element, ID and class, StaticResource and DynamicResource references. Uses pinned dotnet/wpf names. Labels binary geometry and system keys without decoding them. Invalid, cut, unsupported or over-budget streams fail. Summary covers identity and counts. Page with kind evidence-json. See detail on resource_constraint.",
     inputSchema: inspectBamlInputSchema.extend({
       detail: analysisDetailSchema,
     }),

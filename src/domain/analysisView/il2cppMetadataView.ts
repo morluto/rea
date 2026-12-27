@@ -1,9 +1,11 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   filterSet,
+  matchingViewFields,
   pickSourceOrderedFields,
-  selectViewRows,
 } from "./selectViewRows.js";
+import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 import { z } from "zod";
 import {
   invalidAnalysisViewSubject,
@@ -40,10 +42,6 @@ import {
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
-import {
-  completeWithinViewCoverage,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
 import { evidenceFileTarget } from "../evidence.js";
 
 const createStateCountsSchema = () =>
@@ -68,16 +66,12 @@ const countsSchema = z.strictObject({
   string_literals: z.number().int().nonnegative().nullable(),
   code_gen_modules: z.number().int().nonnegative().nullable(),
   method_addresses: z.number().int().nonnegative().nullable(),
-  /** method_addresses rows per state; null when native observations were not collected. */
   method_address_states: createStateCountsSchema(),
   return_types: z.number().int().nonnegative().nullable(),
   field_types: z.number().int().nonnegative().nullable(),
   parameter_types: z.number().int().nonnegative().nullable(),
-  /** Null unless generic_instances was requested, or before it was collected. */
   generic_method_instances: z.number().int().nonnegative().nullable(),
-  /** generic_method_instances rows per state; null as above. */
   generic_method_instance_states: createStateCountsSchema(),
-  /** generic_methods.issues rows; null as above. */
   generic_method_issues: z.number().int().nonnegative().nullable(),
 });
 
@@ -102,8 +96,6 @@ const summaryRowFieldNames = Object.keys(summaryRowFields);
 export const il2cppMetadataSummarySchema = il2cppMetadataObjectSchema
   .omit({ ...summaryRowFields, binary: true })
   .extend({
-    // Links retained before generic instances existed omit generic_methods.
-    // Issues page through generic_method_issues; the summary keeps a count.
     binary: il2cppBinaryLinkSchema
       .omit({ code_gen_modules: true })
       .extend({
@@ -150,7 +142,6 @@ const indexPage = {
 const page = { ...indexPage, names: z.array(z.string()).optional() };
 const declaringTypes = z.array(z.number().int().min(-1)).optional();
 
-/** Filters intersect; pages use metadata order and always retain the source row index. */
 export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -207,7 +198,6 @@ export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
     z.strictObject({
       ...page,
       collection: z.literal("generic_method_instances"),
-      /** Metadata method indices of the generic definitions. */
       method_indices: z.array(indexSchema).optional(),
       addresses: z.array(z.string().regex(/^0x[0-9a-fA-F]{1,16}$/u)).optional(),
       states: z.array(il2cppGenericMethodInstanceSchema.shape.state).optional(),
@@ -216,7 +206,6 @@ export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
     z.strictObject({
       ...indexPage,
       collection: z.literal("generic_method_issues"),
-      /** genericMethodTable rows the issues leave unknown. */
       rows: z.array(indexSchema).optional(),
       fields: indexedRows.genericIssue.fields(),
     }),
@@ -236,7 +225,6 @@ export const il2cppMetadataViewRequestSchema = z.discriminatedUnion(
     z.strictObject({
       ...page,
       collection: z.literal("parameter_types"),
-      // Owners come from the retained parameters collection.
       method_indices: z.array(indexSchema).optional(),
       fields: indexedRows.typeReference.fields(),
     }),
@@ -249,6 +237,7 @@ export const il2cppMetadataViewItemsSchema = z.union(
 
 export const il2cppMetadataViewContextSchema = z.strictObject({
   metadata_version: il2cppMetadataObjectSchema.shape.metadata_version,
+  version_layout: il2cppMetadataObjectSchema.shape.version_layout,
   counts: countsSchema,
   binary_source: il2cppBinaryLinkSchema
     .pick({
@@ -296,46 +285,49 @@ interface CheckedReport {
 const readMetadataReport = createAnalysisViewResultReader(
   il2cppMetadataParentSchema,
 );
-// The validated immutable report owns its derived counts for its lifetime.
-const checkedReports = new WeakMap<object, CheckedReport>();
 
-const countStates = (
+function* countStatesSteps(
   rows: readonly { readonly state: string }[] | null | undefined,
-) => {
+  checkpoint?: () => boolean,
+) {
   if (rows == null) return null;
   const counts = { code: 0, no_body: 0, unknown: 0 };
   for (const { state } of rows) {
+    if (checkpoint?.()) yield;
     if (state === "code") counts.code++;
     else if (state === "no-body") counts.no_body++;
     else counts.unknown++;
   }
   return counts;
-};
+}
 
-const parseMetadataReport = (
-  parent: AnalysisViewParent,
-): Result<CheckedReport, AnalysisError> => {
-  const parsed = readMetadataReport(parent);
-  if (!parsed.ok) return parsed;
-  const report = parsed.value;
-  const reusable = isImmutableJsonSnapshot(report);
-  const cached = reusable ? checkedReports.get(report) : undefined;
-  if (cached !== undefined) return ok(cached);
+const METADATA_FACT_ROWS_PER_STEP = 128;
+
+function* buildMetadataFactsSteps(
+  report: Report,
+  cooperative: boolean,
+): Generator<void, CheckedReport> {
   const rowCount = (collection: Request["collection"]) =>
     rowsFor(report, collection)?.length ?? null;
   const methodAddresses =
     report.binary == null ? undefined : report.method_addresses;
-  const checked = {
+  let examined = 0;
+  const checkpoint = cooperative
+    ? () => ++examined % METADATA_FACT_ROWS_PER_STEP === 0
+    : undefined;
+  let nestedTypes = 0;
+  for (const type of report.types) {
+    if (checkpoint?.()) yield;
+    if (type.declaring_type !== -1) nestedTypes++;
+  }
+  return {
     report,
     counts: {
       sections: report.sections.length,
       images: report.images.length,
       types: report.types.length,
       methods: report.methods.length,
-      nested_types: report.types.reduce(
-        (count, type) => count + Number(type.declaring_type !== -1),
-        0,
-      ),
+      nested_types: nestedTypes,
       fields: report.fields?.length ?? null,
       properties: report.properties?.length ?? null,
       events: report.events?.length ?? null,
@@ -343,24 +335,41 @@ const parseMetadataReport = (
       string_literals: report.string_literals?.length ?? null,
       code_gen_modules: rowCount("code_gen_modules"),
       method_addresses: methodAddresses?.length ?? null,
-      method_address_states: countStates(methodAddresses),
+      method_address_states: yield* countStatesSteps(
+        methodAddresses,
+        checkpoint,
+      ),
       return_types: rowCount("return_types"),
       field_types: rowCount("field_types"),
       parameter_types: rowCount("parameter_types"),
       generic_method_instances: report.generic_method_instances?.length ?? null,
-      generic_method_instance_states: countStates(
+      generic_method_instance_states: yield* countStatesSteps(
         report.generic_method_instances,
+        checkpoint,
       ),
       generic_method_issues: rowCount("generic_method_issues"),
     },
   };
-  if (reusable) checkedReports.set(report, checked);
-  return ok(checked);
-};
+}
 
-/** Compile caller selections once; large batches do not multiply per-row work. */
+const metadataFacts = new WeakMap<Report, CheckedReport>();
+
+function* parseMetadataReportSteps(
+  parent: AnalysisViewParent,
+  cooperative: boolean,
+): Generator<void, Result<CheckedReport, AnalysisError>> {
+  const parsed = readMetadataReport(parent);
+  if (!parsed.ok) return parsed;
+  const report = parsed.value;
+  const reusable = isImmutableJsonSnapshot(report);
+  const known = reusable ? metadataFacts.get(report) : undefined;
+  if (known !== undefined) return ok(known);
+  const facts = yield* buildMetadataFactsSteps(report, cooperative);
+  if (reusable) metadataFacts.set(report, facts);
+  return ok(facts);
+}
+
 const selection = (view: Request, report: Report) => {
-  const names = filterSet("names" in view ? view.names : undefined);
   const owners = filterSet(
     "declaring_types" in view ? view.declaring_types : undefined,
   );
@@ -372,7 +381,11 @@ const selection = (view: Request, report: Report) => {
       ? view.addresses?.map((value) => BigInt(value).toString(16))
       : undefined,
   );
-  const states = filterSet<string>(hasAddressFilters ? view.states : undefined);
+  const matchText = matchingViewFields<Record<string, unknown>>([
+    ["state", hasAddressFilters ? view.states : undefined],
+    ["name", "names" in view ? view.names : undefined],
+    ["namespace", view.collection === "types" ? view.namespaces : undefined],
+  ]);
   const methods = filterSet(
     view.collection === "parameters" ||
       view.collection === "parameter_types" ||
@@ -380,17 +393,12 @@ const selection = (view: Request, report: Report) => {
       ? view.method_indices
       : undefined,
   );
-  // A parameter type row is owned by the method of the parameter at its
-  // index; parameter and generic instance rows name their method.
   const parameterOwner = (row: Row, index: number) =>
     "method" in row
       ? row.method
       : view.collection === "parameter_types"
         ? report.parameters?.[index]?.method
         : undefined;
-  const namespaces = filterSet(
-    view.collection === "types" ? view.namespaces : undefined,
-  );
   const imageIndices =
     view.collection === "types" ? view.image_indices : undefined;
   const ranges: { start: number; end: number }[] = [];
@@ -426,10 +434,8 @@ const selection = (view: Request, report: Report) => {
       moduleImages,
       issueRows,
       addresses,
-      states,
-      names,
+      matchText,
       owners,
-      namespaces,
       methods,
       imageIndices,
     ].every((filter) => filter === undefined)
@@ -450,21 +456,10 @@ const selection = (view: Request, report: Report) => {
         !addresses.has(BigInt(row.address).toString(16)))
     )
       return false;
-    if (states !== undefined && (!("state" in row) || !states.has(row.state)))
-      return false;
-    if (
-      names !== undefined &&
-      (!("name" in row) || row.name === null || !names.has(row.name))
-    )
-      return false;
+    if (matchText !== undefined && !matchText(row)) return false;
     if (
       owners !== undefined &&
       (!("declaring_type" in row) || !owners.has(row.declaring_type))
-    )
-      return false;
-    if (
-      namespaces !== undefined &&
-      (!("namespace" in row) || !namespaces.has(row.namespace))
     )
       return false;
     if (methods !== undefined) {
@@ -485,11 +480,11 @@ const selection = (view: Request, report: Report) => {
   };
 };
 
-/** Reuse retained facts; source indices stay distinct from filtered page offsets. */
-export const projectIl2cppMetadataView = (
+function* projectIl2cppMetadataViewSteps(
   parent: AnalysisViewParent,
   admitted: AdmittedView,
-) => {
+  cooperative: boolean,
+) {
   const view = ownedView<
     SummaryAnalysisView | z.output<typeof il2cppMetadataViewRequestSchema>
   >(admitted, "summary", "il2cpp-metadata");
@@ -497,7 +492,7 @@ export const projectIl2cppMetadataView = (
     return invalidAnalysisView(
       "IL2CPP metadata Evidence supports summary and selected sections, images, types, methods, member, parameter, string literal, method address, type reference, generic method instance and generic method issue pages.",
     );
-  const parsed = parseMetadataReport(parent);
+  const parsed = yield* parseMetadataReportSteps(parent, cooperative);
   if (!parsed.ok) return parsed;
   const { report, counts } = parsed.value;
   const subject = evidenceFileTarget(parent);
@@ -574,16 +569,10 @@ export const projectIl2cppMetadataView = (
                           registration)(generic_methods),
                 }),
           }))(report.binary);
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...identity,
-        ...(binary === undefined ? {} : { binary }),
-        counts,
-      },
-      coverage: completeWithinViewCoverage(1),
+    return completeSummaryView(shared, view, {
+      ...identity,
+      ...(binary === undefined ? {} : { binary }),
+      counts,
     });
   }
   const rows = rowsFor(report, view.collection);
@@ -603,19 +592,14 @@ export const projectIl2cppMetadataView = (
     if (selectedFields === undefined) return { index, ...row };
     return { index, ...pickSourceOrderedFields(row, selectedFields) };
   };
-  const { rows: items, total } = selectViewRows(
-    rows,
-    view,
-    matches,
-    project,
-    filterSet(view.indices),
-  );
-  return ok({
+  const context = {
     kind: "il2cpp-metadata" as const,
     view,
     ...shared,
-    items,
     metadata_version: report.metadata_version,
+    ...(report.version_layout === undefined
+      ? {}
+      : { version_layout: report.version_layout }),
     ...(report.binary == null
       ? {}
       : {
@@ -627,6 +611,32 @@ export const projectIl2cppMetadataView = (
           },
         }),
     counts,
-    coverage: pageViewCoverage(view.offset, items.length, total),
-  });
+  };
+  const page = selectViewPageWithSingleRowFallback(
+    rows,
+    view,
+    { matches, project, candidateIndices: filterSet(view.indices) },
+    context,
+    `IL2CPP metadata ${view.collection}`,
+  );
+  return ok({ ...context, ...page });
+}
+
+export const projectIl2cppMetadataView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const step = projectIl2cppMetadataViewSteps(parent, view, false).next();
+  if (!step.done)
+    throw new Error("Synchronous IL2CPP metadata projection yielded");
+  return step.value;
 };
+
+export function* prepareIl2cppMetadataProjector(
+  parent: AnalysisViewParent,
+  view: SummaryAnalysisView | Request,
+) {
+  if (parent.operation !== "inspect_il2cpp_metadata") return undefined;
+  const result = yield* projectIl2cppMetadataViewSteps(parent, view, true);
+  return () => result;
+}

@@ -19,7 +19,6 @@ import {
 import { nativeApiBoundarySchema } from "./nativeApiBoundary.js";
 import { nativeValueFlowSchema } from "./nativeValueFlow.js";
 
-/** Provider-neutral complete raw-instruction list for one analyzed function. */
 export const functionInstructionWindowSchema = z
   .object({
     procedure: procedureIdentitySchema,
@@ -33,7 +32,6 @@ const facetAvailabilitySchema = z.discriminatedUnion("available", [
   z.object({ available: z.literal(false), reason: z.string().min(1) }).strict(),
 ]);
 
-/** Provider-declared availability per dossier facet; an omitted facet declares nothing. */
 export const functionFacetAvailabilitySchema = z
   .object({
     pseudocode: facetAvailabilitySchema.exactOptional(),
@@ -139,10 +137,8 @@ export const functionDossierSchema = requirePresence(
   ],
 );
 
-/** Strict analyzed-function dossier shared by provider and comparison boundaries. */
 export type FunctionDossier = z.infer<typeof functionDossierSchema>;
 
-/** Strictly parse a complete provider-neutral function dossier. */
 export const parseFunctionDossier = (
   value: JsonValue,
 ): Result<FunctionDossier, AnalysisOutputError> => {

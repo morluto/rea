@@ -1,3 +1,4 @@
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 
 import { exportWebScripts } from "../application/WebScriptExportService.js";
@@ -9,7 +10,6 @@ import { registerContractCommand } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
 import type { CliInstance } from "./types.js";
 
-/** Register the local captured-script export CLI workflow. */
 export const registerWebScriptCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -48,8 +48,6 @@ export const registerWebScriptCommands = (
         signal,
         "Web script export resources",
       );
-      return result.ok
-        ? result.value
-        : { error: "Script export failed", ...result.error };
+      return cliOutcomeFromResult(result, "Script export failed");
     },
   );

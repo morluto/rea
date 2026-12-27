@@ -346,7 +346,6 @@ const projectManifestMethod = (state, token) => {
     projected.ok,
     `application graph projection failed for method ${token}`,
   );
-  // Read the projection through the managed graph owner's result schema.
   const graph = managedApplicationGraphResultSchema.parse(
     projected.value.normalized_result,
   );

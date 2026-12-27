@@ -4,7 +4,12 @@ import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 
 import { readPngHeaderDimensions } from "./pngHeader.js";
-import { pngChunk } from "../../tests/fixtures/pngChunk.js";
+import {
+  animatedPngFixture,
+  grayscale16Png,
+  pngChunk,
+  pngFromIdat,
+} from "../../tests/fixtures/pngChunk.js";
 import { comparePngScreenshots, isOneColourPng } from "./pngVisualDiff.js";
 import {
   AnalysisResourceConstraintError,
@@ -83,8 +88,15 @@ describe("PNG visual diff", () => {
         before: one,
         after: near,
         channel_threshold: 2,
-      }).status,
-    ).toBe("identical");
+      }),
+    ).toMatchObject({
+      status: "identical",
+      compared_pixels: 1,
+      changed_pixels: 0,
+      changed_ratio: 0,
+      maximum_channel_delta: 2,
+      mean_absolute_channel_delta: 0.5,
+    });
     expect(
       compareFixture({
         before: one,
@@ -93,18 +105,79 @@ describe("PNG visual diff", () => {
     ).toMatchObject({ status: "dimension_mismatch", compared_pixels: 0 });
   });
 
+  it("unfilters grayscale scanlines before applying a transparency key", () => {
+    const gray = createWebScreenshotArtifact(
+      pngFromIdat(
+        2,
+        2,
+        0,
+        deflateSync(Buffer.from([1, 8, 2, 2, 2, 255])),
+        Buffer.from([0, 10]),
+      ),
+    );
+    const rgba = artifact(
+      2,
+      2,
+      [8, 8, 8, 255, 10, 10, 10, 0, 10, 10, 10, 0, 9, 9, 9, 255],
+    );
+    for (const [before, after] of [
+      [gray, rgba],
+      [rgba, gray],
+    ] as const)
+      expect(compareFixture({ before, after })).toMatchObject({
+        status: "identical",
+        compared_pixels: 4,
+        maximum_channel_delta: 0,
+      });
+  });
+
+  it("preserves grayscale alpha and locates an alpha-only change", () => {
+    const after = createWebScreenshotArtifact(
+      pngFromIdat(2, 1, 4, deflateSync(Buffer.from([1, 40, 255, 5, 254]))),
+    );
+    const before = artifact(2, 1, [40, 40, 40, 255, 45, 45, 45, 255]);
+    expect(
+      compareFixture({ before, after, include_diff_image: true }),
+    ).toMatchObject({
+      status: "different",
+      changed_pixels: 1,
+      changed_bounds: { x: 1, y: 0, width: 1, height: 1 },
+      maximum_channel_delta: 2,
+      mean_absolute_channel_delta: 0.25,
+    });
+  });
+
+  it.each([
+    [0, 1],
+    [0, 3],
+    [4, 2],
+  ])("rejects color type %i with a %i-byte tRNS", (colorType, length) => {
+    const image = transparencyArtifact(
+      colorType,
+      Buffer.alloc(length),
+      [10, 20],
+    );
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Unsupported PNG transparency",
+    );
+  });
+
   it("preserves RGB transparent-color samples when comparing RGBA pixels", () => {
     const transparent = Buffer.alloc(6);
     transparent.writeUInt16BE(10, 0);
     transparent.writeUInt16BE(20, 2);
     transparent.writeUInt16BE(30, 4);
     const rgb = createWebScreenshotArtifact(
-      encodePng(2, 1, [0, 10, 20, 30, 10, 20, 31], {
+      encodePng(4, 1, [0, 10, 20, 30, 11, 20, 30, 10, 21, 30, 10, 20, 31], {
         colorType: 2,
         transparency: transparent,
       }),
     );
-    const rgba = artifact(2, 1, [10, 20, 30, 0, 10, 20, 31, 255]);
+    const rgba = artifact(
+      4,
+      1,
+      [10, 20, 30, 0, 11, 20, 30, 255, 10, 21, 30, 255, 10, 20, 31, 255],
+    );
     expect(compareFixture({ before: rgb, after: rgba })).toMatchObject({
       status: "identical",
       changed_pixels: 0,
@@ -174,6 +247,25 @@ describe("PNG visual diff", () => {
 });
 
 describe("isOneColourPng", () => {
+  it("checks both intensity and alpha in grayscale frames", () => {
+    const frame = (colorType: number, samples: number[]) =>
+      pngFromIdat(
+        2,
+        1,
+        colorType,
+        deflateSync(Buffer.from([0, ...samples])),
+      ).toString("base64");
+    expect(isOneColourPng(frame(0, [30, 30]))).toBe(true);
+    expect(isOneColourPng(frame(0, [30, 31]))).toBe(false);
+    expect(isOneColourPng(frame(4, [30, 255, 30, 254]))).toBe(false);
+  });
+
+  it("does not classify an animation by its single-colour default image", () => {
+    const { fallback, animated } = animatedPngFixture(false);
+    expect(isOneColourPng(fallback.toString("base64"))).toBe(true);
+    expect(isOneColourPng(animated.toString("base64"))).toBeUndefined();
+  });
+
   it("accepts a single pixel and detects an alpha change at the row boundary", () => {
     const pixel = [15, 35, 55, 75];
     expect(isOneColourPng(png(1, 1, pixel).toString("base64"))).toBe(true);
@@ -197,11 +289,81 @@ describe("isOneColourPng", () => {
 });
 
 describe("PNG comparison memory budget", () => {
+  it("reserves the second grayscale expansion before inflating either image", () => {
+    const image = createWebScreenshotArtifact(
+      pngFromIdat(6000, 4900, 0, Buffer.from([0])),
+    );
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      AnalysisResourceConstraintError,
+    );
+  });
+
   it("admits compacted scanlines while still validating the inflated length", () => {
     const image = createWebScreenshotArtifact(headerOnlyPng(4480, 4000));
     expect(() => compareFixture({ before: image, after: image })).toThrow(
       "Unexpected PNG size",
     );
+  });
+
+  it("counts the later RGBA frame once when regions are recorded", () => {
+    const image = createWebScreenshotArtifact(headerOnlyPng(5000, 4450));
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      "Unexpected PNG size",
+    );
+  });
+
+  it("charges the extra compressed buffer for split IDAT chunks", () => {
+    const compressed = deflateSync(Buffer.from([0]));
+    const image = createWebScreenshotArtifact(
+      Buffer.concat([
+        headerOnlyPng(0x7fffffff, 1).subarray(0, 33),
+        pngChunk("IDAT", compressed.subarray(0, 2)),
+        pngChunk("IDAT", compressed.subarray(2)),
+        pngChunk("IEND", Buffer.alloc(0)),
+      ]),
+    );
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      expect.objectContaining({
+        reportedLimits: expect.objectContaining({
+          estimated_working_memory_bytes: "25769803935",
+        }),
+      }),
+    );
+  });
+
+  it("reports the preflight byte estimate without promising a retry value", () => {
+    const side = 384;
+    const image = createWebScreenshotArtifact(
+      pngFromIdat(
+        side,
+        side,
+        6,
+        deflateSync(Buffer.alloc(side * (1 + 4 * side)), { level: 0 }),
+      ),
+    );
+
+    try {
+      compareFixture({
+        before: image,
+        after: image,
+        max_working_memory_bytes: 1024 * 1024,
+      });
+      throw new Error("expected PNG preflight memory rejection");
+    } catch (cause: unknown) {
+      if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
+      const details = projectAnalysisError(cause).details;
+      expect(details?.reported_limits).toMatchObject({
+        estimated_working_memory_bytes: String(2 * image.bytes),
+        before_dimensions: null,
+        after_dimensions: null,
+      });
+      expect(details?.refusal).toMatchObject({ kind: "adjustable_budget" });
+      expect(details?.limit).toMatchObject({
+        effective_value: 1024 * 1024,
+        parameter: "max_working_memory_bytes",
+      });
+      expect(details?.limit).not.toHaveProperty("required_value");
+    }
   });
 
   it("classifies legal huge dimensions as a memory constraint before inflate", () => {
@@ -220,7 +382,7 @@ describe("PNG comparison memory budget", () => {
         resource: "memory",
         reportedLimits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
-          estimated_working_memory_bytes: "25769803911",
+          estimated_working_memory_bytes: "25769803902",
           before_dimensions: { width: 0x7fffffff, height: 1 },
           after_dimensions: { width: 0x7fffffff, height: 1 },
         },
@@ -228,21 +390,53 @@ describe("PNG comparison memory budget", () => {
       if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
       const projected = projectAnalysisError(cause);
       expect(projected.retryable).toBe(false);
+      expect(projected.details?.limit).toBeUndefined();
       expect(projected.details?.refusal).toEqual({
         kind: "fixed_ceiling",
         operation: "compare_web_screenshots",
-        allowance: "The screenshot comparison working-memory allowance",
+        allowance: "The screenshot comparison working-memory ceiling",
         allowance_kind: "bytes",
-        limit: 256 * 1024 * 1024,
+        limit: 2 * 1024 * 1024 * 1024,
         unit: "bytes",
         narrowing:
           "Capture smaller screenshots or reduce their viewport dimensions.",
       });
-      expect(projected.remediation.action).toContain("fixed byte allowance");
-      expect(projected.remediation.action).toContain(
-        "Capture smaller screenshots",
-      );
     }
+  });
+});
+
+it("admits a pair at exactly the reported memory requirement", () => {
+  const pixels = Array.from({ length: 512 * 512 }, () => [0, 0, 0, 255]).flat();
+  const before = createWebScreenshotArtifact(png(512, 512, pixels));
+  const after = createWebScreenshotArtifact(
+    png(512, 512, [255, ...pixels.slice(1)]),
+  );
+  const compare = (max_working_memory_bytes: number) =>
+    compareFixture({ before, after, max_working_memory_bytes });
+  const refusal = (maximum: number) => {
+    try {
+      compare(maximum);
+    } catch (cause: unknown) {
+      if (cause instanceof AnalysisResourceConstraintError) return cause;
+      throw cause;
+    }
+    throw new Error("expected PNG working-memory rejection");
+  };
+  const required = Number(
+    refusal(1024 * 1024).reportedLimits?.estimated_working_memory_bytes,
+  );
+  expect(refusal(required - 1).limit).toMatchObject({
+    parameter: "max_working_memory_bytes",
+    effective_value: required - 1,
+    required_value: required,
+    default_value: 256 * 1024 * 1024,
+  });
+  expect(
+    projectAnalysisError(refusal(required - 1)).details?.refusal,
+  ).toMatchObject({ kind: "adjustable_budget" });
+  expect(compare(required)).toMatchObject({
+    status: "different",
+    changed_pixels: 1,
   });
 });
 
@@ -352,14 +546,7 @@ describe("PNG chunk integrity", () => {
       }),
     ).toThrow("Invalid PNG end chunk");
 
-    const grayscaleHeader = Buffer.from(bytes.subarray(16, 29));
-    grayscaleHeader[9] = 0;
-    const grayscaleBytes = Buffer.concat([
-      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      pngChunk("IHDR", grayscaleHeader),
-      pngChunk("IDAT", deflateSync(Buffer.from([0, 30]))),
-      pngChunk("IEND", Buffer.alloc(0)),
-    ]);
+    const grayscaleBytes = grayscale16Png();
     expect(readPngHeaderDimensions(grayscaleBytes)).toEqual({
       width: 1,
       height: 1,
@@ -375,6 +562,27 @@ describe("PNG chunk integrity", () => {
 });
 
 describe("PNG chunk ordering", () => {
+  it("rejects malformed or misplaced animation controls", () => {
+    const bytes = png(1, 1, [0, 0, 0, 255]);
+    const control = pngChunk("acTL", Buffer.from([0, 0, 0, 1, 0, 0, 0, 0]));
+    const idat = bytes.subarray(33, -12);
+    for (const chunks of [
+      [pngChunk("acTL", Buffer.alloc(7)), idat],
+      [pngChunk("acTL", Buffer.alloc(8)), idat],
+      [pngChunk("acTL", Buffer.from([128, 0, 0, 0, 0, 0, 0, 0])), idat],
+      [pngChunk("acTL", Buffer.from([0, 0, 0, 1, 128, 0, 0, 0])), idat],
+      [control, control, idat],
+      [idat, control],
+    ]) {
+      const image = createWebScreenshotArtifact(
+        Buffer.concat([bytes.subarray(0, 33), ...chunks, bytes.subarray(-12)]),
+      );
+      expect(() => compareFixture({ before: image, after: image })).toThrow(
+        "Invalid PNG animation control",
+      );
+    }
+  });
+
   it("rejects malformed palettes, interrupted data and misplaced transparency while retaining valid chunks", () => {
     const header = Buffer.from(png(1, 1, [10, 20, 30, 255]).subarray(16, 29));
     header[9] = 2;
@@ -478,20 +686,14 @@ const encodePng = (
   height: number,
   scanlines: readonly number[],
   format?: { colorType: number; transparency: Buffer },
-): Buffer => {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header[8] = 8;
-  header[9] = format?.colorType ?? 6;
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    pngChunk("IHDR", header),
-    ...(format === undefined ? [] : [pngChunk("tRNS", format.transparency)]),
-    pngChunk("IDAT", deflateSync(Buffer.from(scanlines))),
-    pngChunk("IEND", Buffer.alloc(0)),
-  ]);
-};
+): Buffer =>
+  pngFromIdat(
+    width,
+    height,
+    format?.colorType ?? 6,
+    deflateSync(Buffer.from(scanlines)),
+    format?.transparency,
+  );
 
 const transparencyArtifact = (
   colorType: number,
@@ -503,8 +705,6 @@ const transparencyArtifact = (
   );
 
 describe("PNG scanline reconstruction", () => {
-  // Independent PNG encodings, decoded byte-for-byte with Pillow 13.0.0.
-  // Each 4x3 vector uses one filter for all rows, including its first row.
   const vectors = [
     {
       channels: 3,
@@ -592,4 +792,204 @@ describe("PNG scanline reconstruction", () => {
       }
     },
   );
+});
+
+describe("PNG changed regions", () => {
+  const canvas = (
+    width: number,
+    height: number,
+    boxes: readonly (readonly [number, number, number, number])[],
+  ) => {
+    const pixels: number[] = [];
+    for (let y = 0; y < height; y += 1)
+      for (let x = 0; x < width; x += 1) {
+        const inside = boxes.some(
+          ([left, top, boxWidth, boxHeight]) =>
+            x >= left && x < left + boxWidth && y >= top && y < top + boxHeight,
+        );
+        pixels.push(inside ? 0 : 255, inside ? 0 : 255, 255, 255);
+      }
+    return artifact(width, height, pixels);
+  };
+
+  it("reports one exact box for one changed element", () => {
+    const result = compareFixture({
+      before: canvas(64, 48, []),
+      after: canvas(64, 48, [[20, 10, 5, 3]]),
+    });
+    expect(result).toMatchObject({
+      status: "different",
+      changed_pixels: 15,
+      changed_regions: {
+        cell_pixels: 16,
+        total: 1,
+        omitted: 0,
+        items: [{ x: 20, y: 10, width: 5, height: 3, changed_pixels: 15 }],
+      },
+    });
+    expect(result).not.toHaveProperty("diff_image");
+  });
+
+  it("joins nearby glyphs, keeps distant elements apart and sorts by box area", () => {
+    const after = canvas(128, 64, [
+      [4, 4, 3, 6],
+      [10, 4, 3, 6],
+      [16, 4, 3, 6],
+      [80, 40, 20, 10],
+    ]);
+    const result = compareFixture({ before: canvas(128, 64, []), after });
+    expect(result.status === "different" && result.changed_regions).toEqual({
+      cell_pixels: 16,
+      total: 2,
+      omitted: 0,
+      items: [
+        { x: 80, y: 40, width: 20, height: 10, changed_pixels: 200 },
+        { x: 4, y: 4, width: 15, height: 6, changed_pixels: 54 },
+      ],
+    });
+    const fine = compareFixture({
+      before: canvas(128, 64, []),
+      after,
+      region_cell_pixels: 4,
+    });
+    expect(
+      fine.status === "different" &&
+        fine.changed_regions?.items.map(({ x, width }) => [x, width]),
+    ).toEqual([
+      [80, 20],
+      [4, 15],
+    ]);
+  });
+
+  it("counts regions past max_regions and says so in limitations", () => {
+    const result = compareFixture({
+      before: canvas(128, 32, []),
+      after: canvas(128, 32, [
+        [0, 0, 4, 4],
+        [40, 0, 8, 8],
+        [100, 20, 2, 2],
+      ]),
+      max_regions: 1,
+    });
+    expect(result).toMatchObject({
+      changed_regions: {
+        total: 3,
+        omitted: 2,
+        items: [{ x: 40, y: 0, width: 8, height: 8, changed_pixels: 64 }],
+      },
+    });
+    expect(result.limitations).toContain(
+      "Returned the 1 largest of 3 changed regions; raise max_regions or region_cell_pixels to see the rest.",
+    );
+    expect(
+      compareFixture({
+        before: canvas(8, 8, []),
+        after: canvas(8, 8, []),
+      }),
+    ).not.toHaveProperty("changed_regions");
+  });
+
+  it("returns a content-addressed diff image with changed pixels in red", () => {
+    const result = compareFixture({
+      before: canvas(6, 4, []),
+      after: canvas(6, 4, [[2, 1, 2, 2]]),
+      include_diff_image: true,
+    });
+    if (result.status !== "different" || result.diff_image === undefined)
+      throw new Error("Expected a diff image");
+    expect(webScreenshotDiffSchema.parse(result)).toEqual(result);
+    const red = [255, 0, 0, 255];
+    const grey = [254, 254, 254, 255];
+    const expected: number[] = [];
+    for (let y = 0; y < 4; y += 1)
+      for (let x = 0; x < 6; x += 1)
+        expected.push(...(x >= 2 && x < 4 && y >= 1 && y < 3 ? red : grey));
+    expect(
+      compareFixture({
+        before: result.diff_image,
+        after: artifact(6, 4, expected),
+      }).status,
+    ).toBe("identical");
+  });
+});
+
+it("combines automatic regions and the diff PNG with duplicate selected regions", () => {
+  const pixels = Array.from({ length: 256 }, () => [0, 0, 0, 255]).flat();
+  const changed = [...pixels];
+  changed[(1 * 16 + 1) * 4] = 255;
+  changed[(14 * 16 + 14) * 4] = 255;
+  const result = compareFixture({
+    before: artifact(16, 16, pixels),
+    after: artifact(16, 16, changed),
+    regions: [
+      { x: 0, y: 0, width: 4, height: 4 },
+      { x: 0, y: 0, width: 4, height: 4 },
+    ],
+    region_cell_pixels: 4,
+    max_regions: 1,
+    include_diff_image: true,
+  });
+  expect(webScreenshotDiffSchema.safeParse(result).success).toBe(true);
+  if (result.status !== "different") throw new Error("Expected changed pixels");
+  expect(result.changed_pixels).toBe(2);
+  expect(result.changed_bounds).toEqual({ x: 1, y: 1, width: 14, height: 14 });
+  expect(result.region_diffs?.map((region) => region.changed_pixels)).toEqual([
+    1, 1,
+  ]);
+  expect(result.changed_regions).toMatchObject({
+    cell_pixels: 4,
+    total: 2,
+    omitted: 1,
+  });
+  expect(result.changed_regions?.items).toHaveLength(1);
+  expect(result.diff_image?.bytes).toBeGreaterThan(0);
+});
+
+it.each([2, 6])(
+  "admits diff-image memory before decoding a color-type %i PNG",
+  (colorType) => {
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(3000);
+    header.writeUInt32BE(3000, 4);
+    header[8] = 8;
+    header[9] = colorType;
+    const image = createWebScreenshotArtifact(
+      Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        pngChunk("IHDR", header),
+        pngChunk("IDAT", Buffer.from([0])),
+        pngChunk("IEND", Buffer.alloc(0)),
+      ]),
+    );
+    expect(() =>
+      compareFixture({ before: image, after: image, include_diff_image: true }),
+    ).toThrow(AnalysisResourceConstraintError);
+    expect(() =>
+      compareFixture({
+        before: image,
+        after: image,
+        include_diff_image: false,
+      }),
+    ).toThrow(TypeError);
+  },
+);
+
+it("normalizes omitted output options like explicit defaults", () => {
+  const before = artifact(1, 1, [0, 0, 0, 255]);
+  const after = artifact(1, 1, [12, 0, 0, 255]);
+  const {
+    region_cell_pixels: _cell,
+    max_regions: _count,
+    include_diff_image: _image,
+    ...input
+  } = compareWebScreenshotsInputSchema.parse({ before, after });
+  const omitted = comparePngScreenshots(input);
+  expect(omitted).toEqual(compareFixture({ before, after }));
+  expect(omitted).not.toHaveProperty("diff_image");
+  expect(
+    comparePngScreenshots({ ...input, include_diff_image: false }),
+  ).toEqual(omitted);
+  expect(
+    comparePngScreenshots({ ...input, include_diff_image: true }),
+  ).toHaveProperty("diff_image");
 });

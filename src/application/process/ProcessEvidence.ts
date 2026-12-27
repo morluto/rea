@@ -9,6 +9,7 @@ import { posix, win32 } from "node:path";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import {
   createEvidence,
+  type Evidence,
   type EvidenceProvider,
 } from "../../domain/evidence.js";
 import {
@@ -41,7 +42,6 @@ const PROCESS_SCENARIO_PLAN_EVIDENCE = {
   predicate: "rea.process-scenario-plan",
 } as const;
 
-/** Semantic rejection facts; CLI and MCP retain their own error projections. */
 export type ProcessCaptureEvidenceFailure =
   | { readonly kind: "invalid-evidence"; readonly cause: EvidenceReadFailure }
   | {
@@ -58,7 +58,6 @@ export type ProcessCaptureEvidenceFailure =
     }
   | { readonly kind: "invalid-capture"; readonly cause: z.ZodError };
 
-/** The workflow a capture input must come from and the one it came from, as input-issue facts. */
 export const wrongWorkflowIssueFacts = (
   failure: Extract<ProcessCaptureEvidenceFailure, { kind: "wrong-workflow" }>,
 ) => ({
@@ -72,7 +71,10 @@ export const wrongWorkflowIssueFacts = (
   },
 });
 
-/** Authenticate capture Evidence before admitting its workflow, provider and payload. */
+export const matchesProcessCaptureWorkflow = (record: Evidence): boolean =>
+  record.operation === PROCESS_CAPTURE_EVIDENCE.operation &&
+  record.predicate_type === PROCESS_CAPTURE_EVIDENCE.predicate;
+
 export const parseProcessCaptureEvidence = (
   input: unknown,
 ): Result<ParsedProcessCaptureEvidence, ProcessCaptureEvidenceFailure> => {
@@ -80,10 +82,7 @@ export const parseProcessCaptureEvidence = (
   if (!parsedEvidence.ok)
     return err({ kind: "invalid-evidence", cause: parsedEvidence.error });
   const record = parsedEvidence.value;
-  if (
-    record.operation !== PROCESS_CAPTURE_EVIDENCE.operation ||
-    record.predicate_type !== PROCESS_CAPTURE_EVIDENCE.predicate
-  )
+  if (!matchesProcessCaptureWorkflow(record))
     return err({
       kind: "wrong-workflow",
       expected: PROCESS_CAPTURE_EVIDENCE,
@@ -97,7 +96,6 @@ export const parseProcessCaptureEvidence = (
     : err({ kind: "invalid-capture", cause: parsedCapture.error });
 };
 
-/** Project one process scenario into secret-free Evidence parameters. */
 const processEvidenceParameters = (
   scenario: Omit<ProcessScenario, "dry_run">,
   platform: ProcessCapture["manifest"]["platform"],
@@ -112,11 +110,6 @@ const processEvidenceParameters = (
   normalization: scenario.normalization,
 });
 
-/**
- * The captured root process as the Evidence subject: its PID, start identity
- * and stable executable digest; withheld when the caller normalized PIDs;
- * otherwise not observed.
- */
 const processCaptureSubject = (
   manifest: ProcessCapture["manifest"],
 ): ProcessTargetIdentity | UnknownTargetIdentity => {
@@ -136,7 +129,6 @@ const processCaptureSubject = (
   }
 };
 
-/** Create one canonical observed process capture Evidence record. */
 export const createProcessCaptureEvidence = (
   scenario: ProcessScenario,
   capture: ProcessCapture,
@@ -165,7 +157,6 @@ export const createProcessCaptureEvidence = (
   );
 };
 
-/** Create one canonical planned-scenario Evidence record without observing a process. */
 export const createProcessScenarioPlanEvidence = (
   scenario: Omit<ProcessScenario, "dry_run">,
   platform: ProcessCapture["manifest"]["platform"],

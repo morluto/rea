@@ -1,7 +1,6 @@
 import { geminiUnsupportedLiteral } from "../../scripts/lib/gemini-schema-literals.mjs";
 import { clientSchemaPositions } from "../../scripts/lib/client-schema-positions.mjs";
 
-/** VS Code Copilot rejects falsy `items` for any type that admits arrays. */
 export const arrayItemSchemaError = (
   schema: unknown,
   path: string,
@@ -18,7 +17,6 @@ export const arrayItemSchemaError = (
   return undefined;
 };
 
-/** Reject Gemini-incompatible boolean and empty-string input literals. */
 export const unsupportedInputLiteralSchemaError = (
   schema: unknown,
   path: string,

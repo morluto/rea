@@ -18,8 +18,6 @@ import {
 } from "./desktopTextSyntax.js";
 import { PYTHON_X11_PROPERTIES } from "./x11Windows.js";
 
-/** The generated module's imports. */
-/** The class method that holds readiness until the app's own window shows, not a splash screen with its class. */
 export const PYTHON_READY_CHECK = `
     @ready_check
     def main_window_shown(self) -> bool:
@@ -58,37 +56,14 @@ from agentenv_protocol.computer.dataplane import file_parts
 from agentenv_protocol.types import DataPart
 `;
 
-/** Translate the shared XML grammar's code point escapes into Python regex escapes. */
 const PYTHON_XML_ELEMENT_OPENING = XML_ELEMENT_OPENING.replaceAll(
   /\\u\{([0-9a-f]+)\}/giu,
   (_, code: string) => `\\U${code.padStart(8, "0")}`,
 );
 
-/** Python helpers the class uses to seed the home, load dconf keys and read typed views. */
 const PYTHON_HELPER_BODY = String.raw`
 XML_SUFFIXES = (".xml", ".xbel", ".plist", ".svg", ".ui")
-XML_ELEMENT_OPENING = re.compile(r"${PYTHON_XML_ELEMENT_OPENING}")
-def _opens_element(text: str) -> bool:
-    """Whether text opens with an element, after a DOCTYPE with no internal subset or none. A '[' inside a quoted id is not a subset."""
-    if XML_ELEMENT_OPENING.match(text):
-        return True
-    declared = re.match(r"(?:<\?xml[^>]*>\s*)?<!DOCTYPE\b", text)
-    if declared is None:
-        return False
-    quote = ""
-    for index in range(declared.end(), len(text)):
-        character = text[index]
-        if quote:
-            if character == quote:
-                quote = ""
-            continue
-        if character in ('"', "'"):
-            quote = character
-        elif character == "[":
-            return False
-        elif character == ">":
-            return XML_ELEMENT_OPENING.match(text[index + 1:].lstrip()) is not None
-    return False
+XML_OPENING = re.compile(r"(?:<!--|<\?|<!DOCTYPE\b|${PYTHON_XML_ELEMENT_OPENING})")
 KEYFILE_CONTROL_LINE = re.compile(${JSON.stringify(KEYFILE_CONTROL_LINE)})
 KEYFILE_ENTRY_LINE = re.compile(${JSON.stringify(KEYFILE_ENTRY_LINE)})
 LINE_BREAK = re.compile(${JSON.stringify(DESKTOP_LINE_BREAK)})
@@ -448,9 +423,7 @@ def _text_view(name: str, text: str, size: int) -> dict:
         if view is not None:
             return view
     lowered = name.lower()
-    # Text that opens with an element, after a DOCTYPE with no internal subset or none, is XML if it parses, whatever
-    # the file is called, as a Freeplane map or KmPlot's <!DOCTYPE kmpdoc> plot.
-    if lowered.endswith(XML_SUFFIXES) or trimmed.startswith("<?xml") or _opens_element(trimmed):
+    if lowered.endswith(XML_SUFFIXES) or XML_OPENING.match(trimmed):
         view = _xml_view(text)
         return _text(text) if view is None else {"format": "xml", "view": view, "truncated": view["truncated"]}
     if _is_keyfile(text):
@@ -533,14 +506,11 @@ def _views(home: Path, paths: list, leaving_out=()) -> dict:
     return files
 `.concat(PYTHON_ZIP_HELPERS);
 
-/** Render the accepted policy before helpers which consume it. */
 export const renderPythonHelpers = (policy: DesktopViewPolicy): string =>
   `\n${pythonDesktopViewPolicy(policy)}\n${PYTHON_HELPER_BODY}`;
 
-/** Default helpers for existing generated-reader consumers. */
 export const PYTHON_HELPERS = renderPythonHelpers(DESKTOP_VIEW_DEFAULTS);
 
-/** Constants the class module assigns before the helpers. */
 const PYTHON_CONSTANTS = [
   "HERE",
   "SEED_HOME",
@@ -553,7 +523,6 @@ const PYTHON_CONSTANTS = [
   "WITHHELD",
 ] as const;
 
-/** Names a Python source binds at its top level: imports, assignments, functions and classes. */
 const boundNames = (source: string): readonly string[] => [
   ...[...source.matchAll(/^(?:from \S+ )?import (?<names>.+)$/gmu)].flatMap(
     (match) =>
@@ -580,11 +549,6 @@ export const PYTHON_MODULE_NAMES: ReadonlySet<string> = new Set([
   ...PYTHON_CONSTANTS,
 ]);
 
-/**
- * The class body of an app that owns no files: launched at boot, its captured
- * dconf settings loaded if any, serving no data operations, or, when its task
- * judges its screen, a reset that only relaunches it.
- */
 export const ownlessBody = (
   title: string,
   dconf: boolean,
@@ -619,7 +583,6 @@ ${reset}${PYTHON_READY_CHECK}`;
 ${reset}${PYTHON_READY_CHECK}`;
 };
 
-/** The data hooks of an app whose withheld files no get serves: neither as parts nor in the views. */
 export const PYTHON_WITHHELD_DATA_HOOKS = `
     @add_data
     async def add_files(self, parts: list) -> None:
@@ -636,7 +599,6 @@ export const PYTHON_WITHHELD_DATA_HOOKS = `
         await reset(self.paths)
 `;
 
-/** The data hooks of an app that owns paths; `_views` reads files, so it runs in a thread. */
 export const PYTHON_DATA_HOOKS = `
     @add_data
     async def add_files(self, parts: list) -> None:

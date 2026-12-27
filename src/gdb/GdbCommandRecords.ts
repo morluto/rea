@@ -1,6 +1,5 @@
 import { isGdbStreamRecord } from "../domain/commandObservation.js";
 
-/** Snapshot ordered MI records and retain their raw stream encodings. */
 export const snapshotGdbCommandRecords = (records: readonly string[]) => {
   const snapshot = [...records];
   const stream = (name: "console" | "target" | "log") =>

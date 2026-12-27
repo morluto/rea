@@ -128,7 +128,6 @@ it.each(["objectID", "object-id"])(
   (field) => {
     const source = archive({ [field]: uid(8), title: "Parent" });
     source.$objects[2] = { $class: uid(4), [field]: uid(8), title: "Child" };
-    // The authored string also collides with the child's numeric UID spelling.
     source.$objects.push("2");
     const result = buildInterfaceBuilderAnalysis({
       targetSha256: "a".repeat(64),
@@ -201,7 +200,7 @@ it.each([
   uid(-1),
   uid(99),
   uid(0),
-  uid(4), // A class descriptor is not an archived connection endpoint.
+  uid(4),
 ])("does not interpret a non-object-UID connector endpoint: %j", (endpoint) => {
   const source = archive();
   source.$objects[3] = {
@@ -423,6 +422,8 @@ it.each([
   ["UIImageView", "view"],
   ["NSColorWell", "control"],
   ["NSImage", "resource"],
+  ["UIImageNibPlaceholder", "resource"],
+  ["UIProxyObject", "placeholder"],
 ])("keeps %s UI identity separate from resource names", (className, kind) => {
   expect(
     parseInterfaceBuilderRecords({

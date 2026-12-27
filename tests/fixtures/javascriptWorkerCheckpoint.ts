@@ -1,4 +1,3 @@
-/** Minimal complete static checkpoint shared by worker protocol fixtures. */
 export const staticCheckpointFacts = {
   parse_status: "complete",
   parse_error_count: 0,

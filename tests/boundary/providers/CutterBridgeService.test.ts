@@ -179,8 +179,6 @@ it("retains uncertain command completion as Evidence without encouraging a retry
           ),
         ]),
         provider: { version: "Cutter fixture version" },
-        // Cutter reports the path it opened, but REA neither opened nor
-        // hashed that file, so the subject does not claim it (#11417).
         subject: {
           identity: { kind: "unknown", reason: "not-observed" },
           name: null,
@@ -698,7 +696,6 @@ it("gates a concurrent command behind a same-session command whose completion is
   const first = service.execute(cutterInput);
   const second = service.execute(cutterInput);
   await waitFor(() => expect(finishFirst).toBeDefined());
-  // The second command waits for the first instead of dispatching beside it.
   expect(dispatches).toBe(1);
   finishFirst?.();
   expect(await first).toMatchObject({
@@ -749,7 +746,6 @@ it("keeps the session gate when a queued command is cancelled before its turn", 
     ok: false,
     error: { _tag: "AnalysisCancelledError" },
   });
-  // A later command still queues behind the running one.
   const later = service.execute(cutterInput);
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(dispatches).toBe(1);

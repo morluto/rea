@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { access, readdir, rm } from "node:fs/promises";
+import { access, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createIdaTarget } from "../../tests/fixtures/idaMcp.js";
 import { RecordingHexRaysIdaMcp } from "../../tests/fixtures/idaHexRaysMcp.js";
 import {
@@ -21,34 +21,10 @@ import { readCallGraphCallees } from "./IdaCallGraph.js";
 import { IdaSessionClient } from "./IdaSessionClient.js";
 import { runHexRaysQuery } from "./IdaHexRaysProtocol.js";
 import type { JsonValue } from "../domain/jsonValue.js";
-import { WindowsPrivateRuntime } from "../windows/WindowsPrivateRuntime.js";
+import { registerIdaFixtureCleanup } from "../../tests/fixtures/idaFixtureCleanup.js";
 
 const roots: string[] = [];
-const windowsRuntimes = new Set<WindowsPrivateRuntime>();
-beforeEach(() => {
-  if (process.platform !== "win32") return;
-  const create = WindowsPrivateRuntime.create;
-  vi.spyOn(WindowsPrivateRuntime, "create").mockImplementation(
-    (parent, prefix) => {
-      const runtime = create(parent, prefix);
-      windowsRuntimes.add(runtime);
-      return runtime;
-    },
-  );
-});
-afterEach(async () => {
-  try {
-    // A retained workspace keeps its native owner, which blocks rm on Windows.
-    for (const runtime of windowsRuntimes) {
-      await runtime.close();
-      windowsRuntimes.delete(runtime);
-    }
-    for (const root of roots.splice(0))
-      await rm(root, { recursive: true, force: true });
-  } finally {
-    vi.restoreAllMocks();
-  }
-});
+registerIdaFixtureCleanup(roots);
 
 const fixture = async () => {
   const { root, target } = await createIdaTarget();
@@ -69,13 +45,11 @@ const fixture = async () => {
   );
   return { root, target, producer, client };
 };
-/** Private workspaces REA allocated beside the fixture target. */
 const workspaces = async (root: string) =>
   (await readdir(root)).filter((name) => name.startsWith("rea-ida-"));
 
 const hasPython = spawnSync("python3", ["--version"]).status === 0;
 
-/** Run the actual generated bridge and queries in one owned Python namespace. */
 const pythonBridgeFixture = (processes: TestProcesses) => {
   const fixturePath = fileURLToPath(
     new URL("../../bridge/ida/test_hexrays_queries.py", import.meta.url),
@@ -202,8 +176,6 @@ describe("Hex-Rays query line", () => {
         { queries: names },
         1000,
       );
-      // Parse only the generated line; evaluating literals runs no code.
-      // -S skips site, whose host sitecustomize may write to stderr.
       const decoded = spawnSync(
         "python3",
         [
@@ -247,7 +219,6 @@ describe("Hex-Rays IDA MCP startup profile", () => {
     expect(closing.error.cleanupIncomplete).toBe(true);
     await access(path);
 
-    // Nexus can publish the worker after open_database has returned the error.
     const idbPath = path + ".i64";
     producer.peers = [
       { path: idbPath, backend: "idat", status: "unavailable" },
@@ -440,7 +411,6 @@ describe("Hex-Rays IDA MCP evidence", () => {
       }[];
       observations: { output?: { stderr: string } }[];
     };
-    // One identity read before and one after the operation.
     expect(raw.health_observations).toHaveLength(2);
     for (const observation of raw.health_observations) {
       expect(observation.tool).toBe("execute_python");
@@ -472,7 +442,6 @@ describe("Hex-Rays IDA MCP session", () => {
       expect(open?.args.set_current).toBe(false);
       expect(open?.args.path).not.toBe(target.path);
       expect(String(open?.args.path)).toContain(root);
-      // Every read is the fixed bridge; no other tool can reach the database.
       const reads = producer.calls.filter(
         ({ name }) => !["open_database", "list_databases"].includes(name),
       );
@@ -533,7 +502,6 @@ describe("Hex-Rays IDA MCP session", () => {
     const closed = await client.close();
     expect(closed.ok).toBe(false);
     expect(await workspaces(root)).toHaveLength(1);
-    // A GUI database is never REA's to release.
     expect(producer.calls.map(({ name }) => name)).not.toContain(
       "close_database",
     );
@@ -591,7 +559,6 @@ describe("Hex-Rays IDA MCP session", () => {
     });
     expect(await workspaces(retained.root)).toHaveLength(1);
 
-    // An unconfirmed release is retried, not assumed.
     retained.producer.rejectClose = undefined;
     expect((await retained.client.close()).ok).toBe(true);
     expect(

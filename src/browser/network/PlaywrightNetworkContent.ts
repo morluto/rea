@@ -29,13 +29,11 @@ import type {
 import { withPlaywrightExecutionBoundary } from "../PlaywrightExecutionBoundary.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 
-/** The producer seam for ordered, duplicate-preserving HTTP headers. */
 export interface NetworkHeadersSource {
   headers(): Record<string, string>;
   headersArray(): Promise<{ name: string; value: string }[]>;
 }
 
-/** A bounded read cannot delay browser cleanup indefinitely. */
 export interface NetworkReadOptions {
   readonly redactionScope?: ScenarioRedactionScope;
   readonly timeoutMs: number;
@@ -102,7 +100,6 @@ export const networkBodyMediaType = (
         : "bytes",
 });
 
-/** Publish only the type that can still be read after privacy projection. */
 const retainNetworkMediaType = (
   { value, declarationNames }: BodyMediaType,
   secrets: BrowserScenarioSecrets,
@@ -123,7 +120,6 @@ const retainNetworkMediaType = (
   return value;
 };
 
-/** Read actual producer headers without flattening duplicates or exposing credentials. */
 export const captureNetworkHeaders = async (
   source: NetworkHeadersSource,
   retainValues: boolean,
@@ -201,7 +197,6 @@ export const captureNetworkHeaders = async (
   }
 };
 
-/** Retain bytes returned by Playwright's body API, after declared-secret redaction. */
 export const captureNetworkBody = async (
   read: () => Promise<Buffer | null>,
   phase: "request" | "response",
@@ -218,8 +213,6 @@ export const captureNetworkBody = async (
       options.signal,
     );
     if (observed === null) return { state: "not_exposed" };
-    // This bounds subsequent redaction, base64 and validation copies, but the
-    // Playwright API itself has already materialized the body (see PR limits).
     const maxBodyBytes = options.maxBodyBytes;
     if (observed.length > maxBodyBytes)
       return {

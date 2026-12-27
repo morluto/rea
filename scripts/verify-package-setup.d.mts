@@ -1,13 +1,11 @@
 import type { PackageVerifierCommands } from "./lib/package-command-owner.mjs";
 
-/** Validate a live registration and its byte-identical pre-setup backup. */
 export function assertClientConfig(
   cli: string,
   configPath: string,
   original: Uint8Array,
 ): Promise<void>;
 
-/** Verify setup using the parent's explicit command owner. */
 export function verifyPackageSetup(input: {
   readonly commands: Pick<
     PackageVerifierCommands,

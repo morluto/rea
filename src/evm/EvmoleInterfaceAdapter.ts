@@ -12,7 +12,6 @@ const reportedMetadata = z.strictObject({
         z.strictObject({ type: z.literal("string"), value: z.string() }),
         z.strictObject({
           type: z.literal("integer"),
-          // Reported integers can exceed the safe range; fractions still violate the tag.
           value: z.number().refine(Number.isInteger, "Expected an integer"),
         }),
         z.strictObject({ type: z.literal("bytes"), value: z.string() }),
@@ -22,18 +21,12 @@ const reportedMetadata = z.strictObject({
     }),
   ),
 });
-/** Parse the exact producer representation before assigning portable field names. */
 export const evmoleInterfaceReplySchema = z.strictObject({
-  // The unchanged JS binding exposes disabled facets as own undefined keys.
-  // Their JSON transport representation is absence; actual facet values are
-  // outside this interface-only profile and must still fail validation.
   storage: z.undefined().optional(),
   transientStorage: z.undefined().optional(),
   disassembled: z.undefined().optional(),
   basicBlocks: z.undefined().optional(),
   controlFlowGraph: z.undefined().optional(),
-  // Upstream also extracts metadata when selectors are requested, regardless
-  // of its metadata flag. Retain its reported values without precision claims.
   metadata: reportedMetadata.optional(),
   functions: z
     .array(
@@ -48,7 +41,6 @@ export const evmoleInterfaceReplySchema = z.strictObject({
     .optional(),
 });
 
-/** Preserve inference strings and unknown absence; selectors use the conventional 0x display prefix. */
 export const projectEvmoleFunctions = (
   producer: z.output<typeof evmoleInterfaceReplySchema>,
 ): EvmInterface["functions"] =>

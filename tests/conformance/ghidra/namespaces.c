@@ -1,4 +1,3 @@
-// Emit C++ ABI names with the host C compiler; no C++ runtime is required.
 #if defined(__APPLE__)
 #define REA_CPP_SYMBOL(name) "_" name
 #else

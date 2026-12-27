@@ -1,16 +1,8 @@
 import { z } from "zod";
 import { webTextArtifactSchema } from "./webContentArtifact.js";
 
-/**
- * Zero-based UTF-16 column in a resource, as CDP reports it. CDP declares
- * columns as plain integers. Chrome reports a negative start column for some
- * inline scripts, and positions on a script's first line include that start
- * column, so a negative column is kept as reported. It does not locate a
- * column in the resource.
- */
 export const cdpResourceColumnSchema = z.int();
 
-/** Structural DOM facts shared by passive web and Electron observations. */
 export const cdpDomNodeSchema = z.object({
   index: z.number().int().min(0),
   parent_index: z.number().int().min(-1),
@@ -24,7 +16,6 @@ export const cdpDomNodeSchema = z.object({
   attribute_names: z.array(z.string()),
 });
 
-/** Unit applies to every retained node. */
 export const cdpDomSnapshotSchema = z.object({
   total_nodes: z.int().min(0),
   node_value_length_unit: z
@@ -33,7 +24,6 @@ export const cdpDomSnapshotSchema = z.object({
   nodes: z.array(cdpDomNodeSchema),
 });
 
-/** Captured text or an explicit reason why source is unavailable. */
 export const cdpScriptSourceSchema = z.discriminatedUnion("included", [
   z.object({ included: z.literal(false), reason: z.string() }),
   z.object({
@@ -42,7 +32,6 @@ export const cdpScriptSourceSchema = z.discriminatedUnion("included", [
   }),
 ]);
 
-/** Producer script declarations; unavailable facts remain null. */
 export const cdpScriptMetadataSchema = z.object({
   cdp_hash: z
     .string()

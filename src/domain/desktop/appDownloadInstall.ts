@@ -2,10 +2,8 @@ import { z } from "zod";
 
 import { rewriteAppImageDesktop } from "./appDownloadDesktop.js";
 
-/** The Debian architectures an agentenv computer runs. */
 export const COMPUTER_ARCHITECTURES = ["amd64", "arm64"] as const;
 
-/** A URL agentenv downloads from: http or https in lowercase, without a user name or password. */
 export const downloadUrlSchema = z
   .url({ protocol: /^https?$/u, abort: true })
   .regex(/^https?:\/\//u)
@@ -18,7 +16,6 @@ export const downloadUrlSchema = z
   );
 export const sha256Schema = z.string().regex(/^[0-9a-f]{64}$/u);
 
-/** A file of an archive, by its path from the archive's top: segments that start with neither a dot nor a slash. */
 const archivePathSchema = z
   .string()
   .max(255)
@@ -26,7 +23,6 @@ const archivePathSchema = z
     /^[A-Za-z0-9_+@\x2d][A-Za-z0-9._+@\x2d]*(?:\/[A-Za-z0-9_+@\x2d][A-Za-z0-9._+@\x2d]*)*$/u,
   );
 
-/** The fields every download names: where it is, its SHA-256 and the one architecture it runs on. */
 export const downloadFields = {
   url: downloadUrlSchema.describe(
     "Where the computer downloads the file when the bundle is put: a release URL that keeps serving these bytes.",
@@ -39,7 +35,6 @@ export const downloadFields = {
     .describe("The architecture the file is built for."),
 };
 
-/** A tarball's fields beside the download's: the program it runs and the name its menu entry shows. */
 export const tarballFields = {
   ...downloadFields,
   program: archivePathSchema.describe(
@@ -69,7 +64,6 @@ const desktopEntryId = z
   .max(255)
   .transform((id) => id.replace(/\.desktop$/u, ""));
 
-/** An app the computer downloads and unpacks, with the desktop entry that launches it: as a build request names it, and as the export takes it with `--download-install`. */
 export const downloadInstallSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("appimage"),
@@ -84,26 +78,21 @@ export const downloadInstallSchema = z.discriminatedUnion("kind", [
 ]);
 export type DownloadInstall = z.output<typeof downloadInstallSchema>;
 
-/** The run script that unpacks a download, shared by the build computer and the export. */
 export const DOWNLOAD_INSTALL_SCRIPT = "install-download.sh";
 const APPLICATIONS = "/usr/local/share/applications";
 
-/** The folder a download unpacks into, named after its desktop entry. */
 export const downloadPrefix = (
   install: Pick<DownloadInstall, "desktop_entry">,
 ) => `/opt/rea-apps/${install.desktop_entry}`;
 
-/** Where agentenv puts the download in the environment folder. */
 export const downloadedFile = (install: Pick<DownloadInstall, "kind">) =>
   install.kind === "appimage" ? "vendor/app.AppImage" : "vendor/app.tar";
 
-/** The program the installed desktop entry runs. */
 export const downloadedProgram = (install: DownloadInstall): string =>
   install.kind === "appimage"
     ? `${downloadPrefix(install)}/squashfs-root/AppRun`
     : `${downloadPrefix(install)}/${install.program}`;
 
-/** A validated value as one single-quoted shell word; refused when it is not one REA's schemas admit. */
 const word = (value: string): string => {
   if (!/^[A-Za-z0-9._/+@-]+$/u.test(value))
     throw new TypeError(`${JSON.stringify(value)} is not a download path.`);
@@ -137,14 +126,12 @@ const appImageScript = (install: DownloadInstall): string =>
     "  exit 1",
     "fi",
     'chmod -R a+rX "$prefix"',
-    // The installer and export share this format-aware rewrite.
     `python3 - "$desktop" "${APPLICATIONS}/$entry.desktop" "$prefix/squashfs-root/AppRun" /usr/local/share/icons/hicolor/scalable/apps /usr/local/share/pixmaps <<'PY'`,
     rewriteAppImageDesktop,
     "PY",
     "",
   ].join("\n");
 
-/** Where a tarball's desktop entry is kept in the environment folder. */
 const tarballEntryFile = (install: DownloadInstall) =>
   `applications/${install.desktop_entry}.desktop`;
 
@@ -157,7 +144,6 @@ const tarballScript = (
       "unpack the archive under its folder and install the desktop entry REA wrote for its program.",
     ),
     `program=${word(install.program)}`,
-    // Python's tarfile reads gzip, bzip2 and xz, and the computer has no xz program; its data filter refuses links out of the folder.
     'python3 - "$download" "$prefix" <<\'PY\'',
     "import sys",
     "import tarfile",
@@ -176,7 +162,6 @@ const tarballScript = (
     "",
   ].join("\n");
 
-/** A tarball's menu entry: its name, and its program with the files it opens. */
 const tarballEntry = (
   install: Extract<DownloadInstall, { kind: "tarball" }>,
 ): string => {
@@ -191,7 +176,6 @@ const tarballEntry = (
   ].join("\n");
 };
 
-/** The files a download adds to the environment folder: the script that unpacks it, and a tarball's desktop entry. */
 export const downloadInstallFiles = (
   install: DownloadInstall,
 ): readonly { readonly path: string; readonly content: string }[] =>

@@ -3,7 +3,6 @@ import type { IL2cppMetadataSectionName } from "../../../src/domain/il2cpp/il2cp
 type SectionName = IL2cppMetadataSectionName;
 type Width = 1 | 2 | 4;
 
-/** Authored serialized header slots; never derive fixture bytes from the decoder catalog. */
 const COMMON_HEADER_PREFIX = [
   "stringLiterals",
   "stringLiteralData",
@@ -43,6 +42,10 @@ const V24_HEADER = [
   "exportedTypeDefinitions",
 ] as const satisfies readonly SectionName[];
 
+const EARLY_V24_HEADER = V24_HEADER.flatMap((name): readonly SectionName[] =>
+  name === "images" ? ["rgctxEntries", name] : [name],
+);
+
 const V27_HEADER = [
   ...COMMON_HEADER_PREFIX,
   "fieldRefs",
@@ -69,46 +72,28 @@ const MODERN_HEADER = [
   "exportedTypeDefinitions",
 ] as const satisfies readonly SectionName[];
 
-/** Synthetic version 39 metadata small enough to read in a hex dump. */
+type EarlyLayout = "24.0" | "24.1";
+
 interface Il2cppMetadataFixtureOptions {
-  /** Serialized TypeIndex width. */
+  readonly earlyLayout?: EarlyLayout;
   readonly typeIndexWidth?: Width;
-  /** Omit interfaceOffsets so the TypeIndex width comes from type records. */
   readonly interfaceOffsets?: boolean;
-  /** Raw interfaceOffsets record size; defaults to 4 + typeIndexWidth. */
   readonly interfaceOffsetRecordBytes?: number;
-  /** Make type 1 also list type 0, so 0 and 1 nest in each other. */
   readonly nestingCycle?: boolean;
-  /** Append an image with no types, whose start is the -1 sentinel at the narrow width. */
   readonly emptyImage?: boolean;
-  /** Nonempty property/event tables with deliberately different owner ranges. */
   readonly propertiesAndEvents?: boolean;
-  /** Override type names while preserving the fixture's row ownership. */
   readonly typeNames?: Readonly<Record<number, string>>;
   readonly typeNamespaces?: Readonly<Record<number, string>>;
-  /** Total generic argument count per type, including enclosing parameters. */
   readonly genericTypeArgumentCounts?: Readonly<Record<number, number>>;
-  /** Metadata version; 29 and 31 use fixed 4-byte indices and no header counts. */
   readonly version?: 24 | 27 | 29 | 31 | 39;
-  /**
-   * Version 39 entry counts that widen the serialized indices: filler type
-   * definitions (the last owns one extra method), zero-filled generic
-   * containers, and zero-filled parameter rows that no method owns.
-   */
   readonly wide?: {
     readonly fillerTypes: number;
     readonly genericContainers: number;
     readonly parameters: number;
   };
-  /** Write FIXTURE_GENERIC_CONTAINERS and point their owners at them. */
   readonly genericOwners?: boolean;
 }
 
-/**
- * Generic containers as [owner, argument count, is method, first parameter]:
- * System.Größe<T0>, Game.Player.Slot.Add<T0, T1> and System.Größe.ToString<T0>;
- * the fixture names each container's parameters T0, T1 and so on.
- */
 const FIXTURE_GENERIC_CONTAINERS = [
   [3, 1, 0, 0],
   [2, 2, 1, 1],
@@ -167,7 +152,6 @@ export const FIXTURE_METHODS = [
   { name: "ToString", declaring_type: 3 },
 ] as const;
 
-/** Members of types 0 and 1; row position is the FieldIndex. */
 export const FIXTURE_FIELDS = [
   { name: "slot", declaring_type: 0 },
   { name: "Count", declaring_type: 1 },
@@ -184,7 +168,6 @@ export const FIXTURE_EVENTS = [
   { name: "Completed", declaring_type: 3 },
 ] as const;
 
-/** The one parameter, owned by method 2 (`Add`). */
 export const FIXTURE_PARAMETERS = [{ name: "amount", method: 2 }] as const;
 
 const INVALID_UTF8_LITERAL = Buffer.from([0xff, 0xfe]);
@@ -193,10 +176,6 @@ export const FIXTURE_STRING_LITERALS = [
   { value: null, value_base64: INVALID_UTF8_LITERAL.toString("base64") },
 ] as const;
 
-/**
- * Per-image method tokens. Row ids restart in each image and do not follow
- * metadata order, so linking must use the token rather than the position.
- */
 const FIXTURE_METHOD_TOKENS = [
   0x06000002, 0x06000001, 0x06000003, 0x06000001, 0x06000002,
 ] as const;
@@ -213,7 +192,6 @@ const writeIndex = (
   else target.writeInt32LE(value, offset);
 };
 
-/** Built bytes with helpers that address header fields and records by name. */
 export interface Il2cppMetadataFixture {
   readonly bytes: Buffer;
   readonly typeIndexWidth: Width;
@@ -222,7 +200,6 @@ export interface Il2cppMetadataFixture {
     readonly images: number;
     readonly methods: number;
   };
-  /** Byte offset of a header entry field; only version 39 records counts. */
   header(name: SectionName, field: "offset" | "size" | "count"): number;
   section(name: SectionName): {
     offset: number;
@@ -230,21 +207,82 @@ export interface Il2cppMetadataFixture {
     count: number | null;
   };
   record(name: "typeDefinitions" | "images" | "methods", index: number): number;
-  /** Absolute offset of a string's first byte in the strings section. */
   stringOffset(value: string): number;
 }
 
 type SectionContent = { bytes: Buffer; count: number };
 
-/** Write the header and lay out non-empty sections in header order. */
+const RGCTX_INSERTS = {
+  typeDefinitions: [[28, 8]],
+  methods: [[20, 20]],
+} as const;
+
+const ATTRIBUTE_INSERTS = {
+  typeDefinitions: [[8, 4]],
+  methods: [[16, 4]],
+  fields: [[8, 4]],
+  parameters: [[8, 4]],
+  properties: [[16, 4]],
+  events: [[20, 4]],
+} as const;
+
+const earlyRecords = (
+  layout: EarlyLayout,
+  contents: ReadonlyMap<SectionName, SectionContent>,
+): ReadonlyMap<SectionName, SectionContent> => {
+  const inserts: Partial<
+    Record<SectionName, readonly (readonly [number, number])[]>
+  > = {};
+  for (const table of layout === "24.0"
+    ? [ATTRIBUTE_INSERTS, RGCTX_INSERTS]
+    : [RGCTX_INSERTS])
+    for (const [name, added] of Object.entries(table))
+      inserts[name as SectionName] = [
+        ...(inserts[name as SectionName] ?? []),
+        ...added,
+      ];
+  const reshape = (
+    name: SectionName,
+    { bytes, count }: SectionContent,
+  ): SectionContent => {
+    const size = bytes.length / count;
+    const kept = layout === "24.0" && name === "images" ? size - 8 : size;
+    const rows = Array.from({ length: count }, (_, index) => {
+      const record = bytes.subarray(index * size, index * size + kept);
+      let at = 0;
+      const parts: Buffer[] = [];
+      for (const [offset, length] of inserts[name] ?? []) {
+        parts.push(record.subarray(at, offset), Buffer.alloc(length, 0x7e));
+        at = offset;
+      }
+      return Buffer.concat([...parts, record.subarray(at)]);
+    });
+    return { bytes: Buffer.concat(rows), count };
+  };
+  return new Map(
+    [...contents].map(([name, content]) => [
+      name,
+      content.count === 0 || (inserts[name] === undefined && name !== "images")
+        ? content
+        : reshape(name, content),
+    ]),
+  );
+};
+
 export const assembleIl2cppMetadataFile = (
   version: 24 | 27 | 29 | 31 | 39,
   contents: ReadonlyMap<SectionName, SectionContent>,
+  early = false,
 ) => {
   const fixed = version !== 39;
   const entryBytes = fixed ? 8 : 12;
-  const names: readonly SectionName[] =
-    version === 24 ? V24_HEADER : version === 27 ? V27_HEADER : MODERN_HEADER;
+  const names: readonly SectionName[] = early
+    ? EARLY_V24_HEADER
+    : version === 24
+      ? V24_HEADER
+      : version === 27
+        ? V27_HEADER
+        : MODERN_HEADER;
   const headerBytes = 8 + names.length * entryBytes;
   const header = Buffer.alloc(headerBytes);
   header.writeUInt32LE(0xfab11baf, 0);
@@ -283,7 +321,6 @@ export const assembleIl2cppMetadataFile = (
   return { bytes, headerField, section };
 };
 
-/** Image rows a fixture holds, including the optional empty image. */
 export const fixtureImages = (options: Il2cppMetadataFixtureOptions = {}) => [
   ...FIXTURE_IMAGES,
   ...(options.emptyImage === true
@@ -291,7 +328,6 @@ export const fixtureImages = (options: Il2cppMetadataFixtureOptions = {}) => [
     : []),
 ];
 
-/** Method records with parameter ranges for the fixture parameters. */
 const encodeMethods = (
   rows: readonly { readonly name: string; readonly declaring_type: number }[],
   methodBytes: number,
@@ -337,7 +373,6 @@ const encodeMethods = (
   return methods;
 };
 
-/** Named member, parameter and string literal sections for the fixture rows. */
 const encodeMembers = ({
   T,
   fixed,
@@ -352,14 +387,11 @@ const encodeMembers = ({
     readonly events: readonly { name: string }[];
   };
 }) => {
-  // Field records: name, type index, token. Parameters: name, token, type.
   const fields = Buffer.alloc(FIXTURE_FIELDS.length * (8 + T));
   FIXTURE_FIELDS.forEach((field, index) => {
     fields.writeInt32LE(intern(field.name), index * (8 + T));
     writeIndex(fields, index * (8 + T) + 4, T, 0);
   });
-  // Property: name, get, set, flags, token. Event: name, TypeIndex,
-  // add/remove/raise MethodIndex values, token. Method indices stay int32.
   const properties = Buffer.alloc(named.properties.length * 20);
   named.properties.forEach((property, index) => {
     const at = index * 20;
@@ -383,8 +415,6 @@ const encodeMembers = ({
     parameterRows.writeInt32LE(intern(parameter.name), index * (8 + T));
     writeIndex(parameterRows, index * (8 + T) + 8, T, 0);
   });
-  // Version 39 stores start offsets plus a sentinel; earlier versions store
-  // (length, offset) pairs.
   const literalData = Buffer.concat([
     Buffer.from("Hello", "utf8"),
     INVALID_UTF8_LITERAL,
@@ -420,7 +450,6 @@ const encodeMembers = ({
 const widthFor = (entries: number): Width =>
   entries <= 0xff ? 1 : entries <= 0xffff ? 2 : 4;
 
-/** Type and method rows a fixture holds, including any wide-index filler. */
 export const fixtureRows = (options: Il2cppMetadataFixtureOptions = {}) => {
   const fillers = options.wide?.fillerTypes ?? 0;
   const last = FIXTURE_TYPES.length + fillers - 1;
@@ -447,7 +476,6 @@ export const fixtureRows = (options: Il2cppMetadataFixtureOptions = {}) => {
   return { types, methods };
 };
 
-/** Real rows followed by zero-filled rows that no owner claims. */
 const paddedRows = (
   rows: Buffer,
   count: number,
@@ -457,7 +485,6 @@ const paddedRows = (
   count,
 });
 
-/** Encode the type record and its distinct member ranges in one place. */
 const encodeTypes = ({
   typeRows,
   recordSize,
@@ -486,8 +513,6 @@ const encodeTypes = ({
     types.writeInt32LE(intern(type.name), at);
     types.writeInt32LE(intern(type.namespace), at + 4);
     at += 8;
-    // byval, native declaring and parent TypeIndex values are deliberately
-    // unrelated to nesting; the reader must use nestedTypes instead.
     for (let field = 0; field < typeIndexFields; field += 1, at += T)
       writeIndex(types, at, T, 0x2a);
     writeIndex(types, at, G, genericContainerIndices.get(index) ?? -1);
@@ -666,11 +691,11 @@ const createStringTable = () => {
   };
 };
 
-/** Lay sections out in header order; empty sections share the next offset. */
 export const createIl2cppMetadataFixture = (
   options: Il2cppMetadataFixtureOptions = {},
 ): Il2cppMetadataFixture => {
-  const version = options.version ?? 39;
+  const { earlyLayout } = options;
+  const version = earlyLayout === undefined ? (options.version ?? 39) : 24;
   const fixed = version !== 39;
   const T: Width = fixed ? 4 : (options.typeIndexWidth ?? 1);
   const rows = fixtureRows(options);
@@ -686,9 +711,7 @@ export const createIl2cppMetadataFixture = (
   const D: Width = fixed ? 4 : widthFor(rows.types.length);
   const G = genericLayout.width;
   const P: Width = fixed ? 4 : widthFor(parameterCount);
-  // Versions 29 and 31 also store elementTypeIndex in type records.
   const typeIndexFields = version === 24 ? 5 : fixed ? 4 : 3;
-  // Version 31 added returnParameterToken to method records.
   const returnToken = version === 31 || version === 39 ? 4 : 0;
   const nestedTypeEntries = options.nestingCycle === true ? [1, 0] : [1];
   const typeRows = rows.types.map((type, index) =>
@@ -763,11 +786,10 @@ export const createIl2cppMetadataFixture = (
       ? null
       : Buffer.alloc(interfaceOffsetBytes);
 
-  const contents = new Map<SectionName, SectionContent>([
+  const rowsBySection = new Map<SectionName, SectionContent>([
     ["stringLiterals", { bytes: literals, count: literalRecords }],
     ["stringLiteralData", { bytes: literalData, count: 2 }],
     ["strings", { bytes: stringTable.bytes(), count: stringTable.count() }],
-    // Wide-index padding rows are zero-filled and owned by no method.
     ["parameters", paddedRows(parameterRows, parameterCount, 8 + T)],
     ...(genericRows.parameterCount === 0
       ? []
@@ -805,23 +827,37 @@ export const createIl2cppMetadataFixture = (
         ]),
   ]);
 
+  const contents =
+    earlyLayout === undefined
+      ? rowsBySection
+      : earlyRecords(earlyLayout, rowsBySection);
   const { bytes, headerField, section } = assembleIl2cppMetadataFile(
     version,
     contents,
+    earlyLayout !== undefined,
   );
+  const rowBytes = (name: "typeDefinitions" | "images" | "methods") => {
+    const content = contents.get(name)!;
+    return content.count === 0
+      ? recordBytes[name]
+      : content.bytes.length / content.count;
+  };
   return {
     bytes,
     typeIndexWidth: T,
-    recordBytes,
+    recordBytes: {
+      typeDefinitions: rowBytes("typeDefinitions"),
+      images: rowBytes("images"),
+      methods: rowBytes("methods"),
+    },
     header: headerField,
     section,
-    record: (name, index) => section(name).offset + index * recordBytes[name],
+    record: (name, index) => section(name).offset + index * rowBytes(name),
     stringOffset: (value) =>
       section("strings").offset + stringTable.offset(value),
   };
 };
 
-/** Fixture variant whose generic instance type arguments have metadata owners. */
 export const createLinkedIl2cppMetadataFixture = (
   options: Il2cppMetadataFixtureOptions = {},
 ): Il2cppMetadataFixture =>

@@ -43,7 +43,6 @@ import {
 } from "../providers/classifyProviderFailure.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Keep typed cleanup history and one canonical output owner, including after resolution. */
 export const createSqliteCleanupError = (
   resources: readonly string[],
   diagnostics: Readonly<Record<string, JsonValue>>,
@@ -72,7 +71,6 @@ export const createSqliteCleanupError = (
   );
 };
 
-/** The file-set member a filesystem error names, if it is the database, its WAL or its journal. */
 const busyMember = (cause: Error, path: string): string => {
   const failed = "path" in cause ? cause.path : undefined;
   return typeof failed === "string" &&
@@ -83,10 +81,6 @@ const busyMember = (cause: Error, path: string): string => {
 
 const OPERATION = "inspect_sqlite_database";
 
-/**
- * The SQLite dialect for the shared provider failure classifier: snapshot
- * acquisition, the selected database file set, and the owned worker.
- */
 export const sqliteDatabaseDialect = (
   path: string,
   phase: string,
@@ -110,21 +104,13 @@ export const sqliteDatabaseDialect = (
       if (cause instanceof ArtifactReaderFailure) {
         if (cause.reason === "io" && cause.cause !== undefined)
           return classifyProviderFailure(cause.cause, dialect);
-        // The shared owner names the integrity check that failed.
         if (cause.reason === "integrity")
           return readerIntegrityFailure(OPERATION, path, cause);
-        // The shared owner reports the read's cancellation.
         return cause.reason === "cancelled"
           ? undefined
           : stableArtifactInputFailure(cause, OPERATION);
       }
-      // Only the caller's own abort is a cancellation. An abort error with
-      // another reason, or with no caller abort, is classified as itself.
       if (isAbortOf(cause, signal)) return cancelledBy(OPERATION, signal);
-      // Windows reports a sharing violation as EBUSY: another process holds
-      // the file without read sharing. The unchanged request succeeds once
-      // that process releases it. Name the member of the file set that was
-      // busy (the database, its WAL or its journal) when the error says.
       if (
         phase === "artifact-read" &&
         cause instanceof Error &&
@@ -137,7 +123,6 @@ export const sqliteDatabaseDialect = (
           `Selected database file set is in use by another process (EBUSY): ${busyMember(cause, path)}`,
           {
             cause,
-            // Like occupied capacity, the holder may release the file by itself.
             retry: "same_call",
             userMessage:
               "The selected SQLite database is held open by another process without read sharing. Close that application or inspect a copy, then retry.",
@@ -148,12 +133,10 @@ export const sqliteDatabaseDialect = (
     command: (outcome) =>
       sqliteWorkerCommand(outcome, path, workerTimeoutMs, { phase, path }),
     commandCleanup: sqliteWorkerCleanup,
-    // A database file the read could not open names the selected file set.
     ...(phase === "artifact-read"
       ? { file: { path, description: "database file set" } }
       : {}),
     readCleanup: (read, primary) => {
-      // A plain read failure carries its physical cause beside the cleanup.
       const previous =
         primary ??
         (read instanceof ArtifactFileCleanupFailure || read.cause === undefined
@@ -183,7 +166,6 @@ export const sqliteDatabaseDialect = (
   return dialect;
 };
 
-/** The selected worker deadline, its setting and what it does not cover. */
 const sqliteWorkerTimeout = (
   workerTimeoutMs: number,
 ): ProviderOutcomeContext["timeout"] => ({
@@ -201,19 +183,12 @@ const sqliteWorkerTimeout = (
   } This per-call setting needs no server restart. It covers worker startup, queries and reply writing, not snapshot acquisition or final reply reads/cleanup. Allow client headroom for the whole call; increasing only the client deadline does not change the worker budget. Keep the selected database/WAL and requested facts; narrow table/columns/schema_scope/row_limit only if the question permits it. Byte and heap safety limits remain fixed. Resolve incomplete cleanup before retrying; do not repeat the unchanged failed call.`,
 });
 
-/** The fixed diagnostic capture allowance the owned worker's output exceeded. */
 const SQLITE_DIAGNOSTIC_CAPTURE = fixedAllowanceOptions(
   `The SQLite worker diagnostic capture allowance of ${String(SQLITE_DATABASE_LIMITS.diagnosticBytes)} bytes (this release has no runtime override; worker_timeout_ms does not raise it)`,
   "capture",
   { limit: SQLITE_DATABASE_LIMITS.diagnosticBytes, unit: "bytes" },
 );
 
-/**
- * How the owned SQLite worker's outcomes report. The shared classifier owns
- * cancellation, the deadline, the capture allowance and the runtime's heap
- * report; an exit or a collection failure has no SQLite meaning beyond the
- * facts the provider's unclassified report keeps.
- */
 const sqliteWorkerCommand = (
   outcome: ProviderOutcome,
   selectedPath: string,
@@ -242,8 +217,6 @@ const sqliteWorkerCommand = (
       remediationAction: `The SQLite worker's ${String(SQLITE_DATABASE_LIMITS.workerHeapMiB)} MiB JavaScript heap is fixed in this release; worker_timeout_ms does not raise it. Narrow table, columns, schema_scope or row_limit only if the question permits it; repeating the unchanged request is expected to fail the same way.`,
     },
   }),
-  // The unclassified report keeps the output in its diagnostics, beside the
-  // examined exit facts, so the classified output is not repeated.
   dialect: (exit, _details, unclassified) =>
     unclassified({
       capturedOutput: undefined,
@@ -260,10 +233,6 @@ const sqliteWorkerCommand = (
     }),
 });
 
-/**
- * A worker whose cleanup failed reports that cleanup. A deadline stays its
- * typed primary; any other outcome is recorded as the failure it was.
- */
 const sqliteWorkerCleanup = (
   command: OwnedCommandFailure & { readonly cleanupFailure: string },
   primary: AnalysisError,

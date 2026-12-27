@@ -2,7 +2,8 @@ import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { runtimeFunctionParameters } from "./javascriptAstValues.js";
 
-import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
+import { uniqueSorted } from "../canonicalOrdering.js";
+import { incrementCount } from "../valueCounts.js";
 import type { JavaScriptSemanticCallAnalysis } from "./javascriptSemanticCalls.js";
 import type {
   JavaScriptSemanticCallable,
@@ -34,7 +35,6 @@ interface SemanticFingerprintCollectionInput {
   readonly parserPartial: boolean;
 }
 
-/** Build bounded rename- and formatting-resistant components per callable, yielding between callables. */
 export function* collectJavaScriptSemanticFingerprintsSteps(
   input: SemanticFingerprintCollectionInput,
 ): Generator<void, JavaScriptSemanticFunctionFingerprint[]> {
@@ -55,10 +55,9 @@ export function* collectJavaScriptSemanticFingerprintsSteps(
     calls.callSites,
     ({ callerCallableId }) => callerCallableId,
   );
-  const captureCountByCallable = countByOwner(
-    calls.closureCaptures,
-    ({ callableId }) => callableId,
-  );
+  const captureCountByCallable = new Map<string, number>();
+  for (const { callableId } of calls.closureCaptures)
+    incrementCount(captureCountByCallable, callableId);
   const promiseEffectsByOwner = groupByOwner(promises, ownerId);
   const eventEffectsByOwner = groupByOwner(events, ownerId);
   const timerEffectsByOwner = groupByOwner(timers, ownerId);
@@ -116,9 +115,7 @@ export function* collectJavaScriptSemanticFingerprintsSteps(
             promiseEffects,
           ),
         ),
-        literalSetSha256: digest(
-          [...new Set(syntax.literals)].sort(compareUnicodeCodePoints),
-        ),
+        literalSetSha256: digest(uniqueSorted(syntax.literals)),
         effects: [
           ...(isAsyncCallable(node) ? (["async"] as const) : []),
           ...(childProcessEffects.length > 0
@@ -161,18 +158,6 @@ const groupByOwner = <T, K extends string | null>(
     appendToMapList(grouped, owner, value);
   }
   return grouped;
-};
-
-const countByOwner = <T, K extends string | null>(
-  values: readonly T[],
-  getOwner: (value: T) => K,
-): Map<K, number> => {
-  const counts = new Map<K, number>();
-  for (const value of values) {
-    const owner = getOwner(value);
-    counts.set(owner, (counts.get(owner) ?? 0) + 1);
-  }
-  return counts;
 };
 
 interface FingerprintSyntax {
@@ -270,8 +255,6 @@ const controlFlowToken = (node: t.Node): string | null => {
 };
 
 const semanticLiteral = (node: t.Node): string | null => {
-  // Babel retains directive escapes in value; decoding them would erase the
-  // distinction between a strict-mode directive and an escaped lookalike.
   if (t.isDirectiveLiteral(node)) return `directive:${node.value}`;
   if (t.isStringLiteral(node)) return `string:${node.value}`;
   if (t.isNumericLiteral(node)) return `number:${String(node.value)}`;

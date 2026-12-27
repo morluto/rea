@@ -1,3 +1,4 @@
+import { inferredWorkflowObservation } from "./InferredWorkflowObservation.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
@@ -12,7 +13,6 @@ import {
 
 const OPERATION = "build_reconstruction_obligation_ledger";
 
-/** Build portable ledger Evidence from a caller-selected request. */
 export const buildReconstructionObligationLedgerEvidence = (
   input: unknown,
 ): Result<Evidence, AnalysisError> => {
@@ -21,7 +21,6 @@ export const buildReconstructionObligationLedgerEvidence = (
   return ok(buildResolvedReconstructionObligationLedgerEvidence(request.value));
 };
 
-/** Generate and evaluate against the same authenticated bundle and record index. */
 export const buildResolvedReconstructionObligationLedgerEvidence = (
   request: ResolvedReconstructionObligationRequest,
 ): Evidence => {
@@ -42,13 +41,9 @@ export const buildResolvedReconstructionObligationLedgerEvidence = (
         ledger_id: ledger.ledger_id,
         closure_digest: ledger.closure_digest,
       },
-      result: ledger,
+      ...inferredWorkflowObservation(ledger),
       rawResult: null,
-      confidence: "inferred",
-      authority: "analyst-inference",
       environment: null,
-      limitations: ledger.limitations,
-      evidenceLinks: ledger.evidence_links,
     },
   );
 };

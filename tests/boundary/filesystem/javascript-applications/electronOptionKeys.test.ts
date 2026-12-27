@@ -45,7 +45,6 @@ describe("Electron option keys in reconstructed application graphs", () => {
       expect(result.electron_summary.preload_entrypoints).toBe(0);
       expect(result.electron_summary.explicit_web_preferences).toBe(0);
 
-      // A nested literal cannot bypass the unresolved options owner.
       expect(
         result.graph.nodes.filter(({ kind }) => kind === "electron-preload"),
       ).toEqual([]);
@@ -113,6 +112,66 @@ describe("Electron option keys in reconstructed application graphs", () => {
   );
 
   it.each([
+    [
+      "minified booleans",
+      "{ sandbox: !0, contextIsolation: !0, nodeIntegration: !1, spellcheck: !1, backgroundThrottling: !1 }",
+      [
+        ["backgroundThrottling", false],
+        ["contextIsolation", true],
+        ["nodeIntegration", false],
+        ["sandbox", true],
+        ["spellcheck", false],
+      ],
+      "complete",
+    ],
+    [
+      "negated literals",
+      '{ webSecurity: (!1), sandbox: !"", nodeIntegration: !null, contextIsolation: !!1, webviewTag: !true }',
+      [
+        ["contextIsolation", true],
+        ["nodeIntegration", true],
+        ["sandbox", true],
+        ["webSecurity", false],
+        ["webviewTag", false],
+      ],
+      "complete",
+    ],
+    [
+      "unresolved negation",
+      "{ sandbox: !0, nodeIntegration: !config.node }",
+      [
+        ["nodeIntegration", "!config.node"],
+        ["sandbox", true],
+      ],
+      "partial",
+    ],
+  ] as const)(
+    "reconstructs %s in BrowserWindow preferences",
+    async (_, preferences, expected, coverage) => {
+      const result = await reconstructSource(
+        `new BrowserWindow({ webPreferences: ${preferences} });`,
+      );
+      const graph: unknown = JSON.parse(JSON.stringify(result.graph));
+      const transported = parseJavaScriptApplicationGraph(graph);
+      const windows = transported.nodes.filter(
+        ({ kind }) => kind === "browser-window",
+      );
+      expect(windows).toHaveLength(1);
+      const observation = windows[0]?.observations[0];
+      expect(observation?.evidence.coverage.status).toBe(coverage);
+      expect(observation?.properties.web_preferences).toEqual(
+        expected.map(([name, value]) => ({
+          name,
+          value:
+            typeof value === "boolean"
+              ? { status: "literal", value, expression: null }
+              : { status: "dynamic", value: null, expression: value },
+        })),
+      );
+    },
+  );
+
+  it.each([
     ["-0", { status: "dynamic", value: null, expression: "-0" }],
     ["-0.0", { status: "dynamic", value: null, expression: "-0.0" }],
     ["-1e999", { status: "dynamic", value: null, expression: "-1e999" }],
@@ -136,8 +195,6 @@ describe("Electron option keys in reconstructed application graphs", () => {
 });
 
 describe("Electron utility-process options in reconstructed application graphs", () => {
-  // Electron's fork(modulePath[, args][, options]) treats a non-array object in
-  // the args slot as the options and then ignores the third argument.
   it.each([
     ["second-slot options", `{ serviceName: "gpu" }`, "gpu", "complete"],
     ["explicit argv", `[], { serviceName: "gpu" }`, "gpu", "complete"],
@@ -182,7 +239,6 @@ describe("Electron utility-process options in reconstructed application graphs",
         ({ kind }) => kind === "electron-utility",
       );
       expect(utilities).toHaveLength(1);
-      // Observation order follows content identity, so select by operation.
       const fork = utilities[0]?.observations.find(
         ({ evidence }) =>
           evidence.extractor.operation === "observe-utility-process-fork",

@@ -247,20 +247,57 @@ describe("mcuboot domain parser", () => {
         type: 0x24,
         algorithm: "ed25519",
         length: 64,
-        keyhash_sha256: keyhash1.toString("hex"),
+        keyhash: keyhash1.toString("hex"),
       },
       {
         area: "unprotected",
         type: 0x22,
         algorithm: "ecdsa-sig",
         length: 64,
-        keyhash_sha256: null,
+        keyhash: null,
       },
     ]);
     expect(unprotectedParsed.value.encryptionTlvs).toEqual(["enc-kw"]);
     expect(JSON.stringify(unprotectedParsed.value)).not.toContain(
       wrappedAesKey.toString("hex"),
     );
+  });
+
+  it("names ENC_X25519_SHA512 and the decompression and UUID TLV types", () => {
+    const types = [0x34, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75];
+    const records = types.map((type) => {
+      const record = Buffer.alloc(6);
+      record.writeUInt16LE(type, 0);
+      record.writeUInt16LE(2, 2);
+      record.writeUInt16LE(0xbeef, 4);
+      return record;
+    });
+    const info = Buffer.alloc(4);
+    info.writeUInt16LE(MCUBOOT_TLV_MAGIC, 0);
+    info.writeUInt16LE(4 + records.length * 6, 2);
+
+    const parsed = parseMcubootTlvArea(
+      Buffer.concat([info, ...records]),
+      "unprotected",
+      0,
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    expect(
+      parsed.value.records.map(({ type, type_name }) => [type, type_name]),
+    ).toEqual([
+      [0x34, "enc-x25519-sha512"],
+      [0x70, "decomp-size"],
+      [0x71, "decomp-sha"],
+      [0x72, "decomp-signature"],
+      [0x73, "comp-dec-size"],
+      [0x74, "uuid-vid"],
+      [0x75, "uuid-cid"],
+    ]);
+    expect(parsed.value.encryptionTlvs).toEqual(["enc-x25519-sha512"]);
+    expect(parsed.value.digests).toEqual([]);
+    expect(parsed.value.signatures).toEqual([]);
   });
 
   it("refuses malformed or truncated TLV info headers and records", () => {

@@ -93,6 +93,49 @@ it.each(["peer", "last"] as const)(
   },
 );
 
+it("keeps only the unconfirmed command after a mixed close and clears it on retry", async () => {
+  const first = unprovenCleanupLauncher("decompile");
+  const second = unprovenCleanupLauncher("decompile");
+  let current = first;
+  const fixture = await session(
+    "rea-kuna-mixed-close-",
+    { decompile: "hang" },
+    { REA_KUNA_TIMEOUT_MS: "500" },
+    (options) => current.launcher(options),
+    2,
+  );
+  const client = fixture.open();
+  try {
+    for (const [procedure, owner] of [
+      ["main", first],
+      ["parse", second],
+    ] as const) {
+      current = owner;
+      const result = await client.execute("procedure_pseudo_code", {
+        procedure,
+        analysis: "independent_fresh",
+      });
+      if (result.ok) throw new Error("Expected retained command cleanup");
+      expect(result.error.cleanupIncomplete).toBe(true);
+    }
+    expect(client.pendingCommandStops?.()).toEqual([
+      { providerId: "kuna", unconfirmedStops: 2 },
+    ]);
+    first.release();
+    expect((await client.close()).ok).toBe(false);
+    expect(client.pendingCommandStops?.()).toEqual([
+      { providerId: "kuna", unconfirmedStops: 1 },
+    ]);
+    second.release();
+    expect((await client.close()).ok).toBe(true);
+    expect(client.pendingCommandStops?.()).toEqual([]);
+  } finally {
+    first.release();
+    second.release();
+    expect((await client.close()).ok).toBe(true);
+  }
+});
+
 it("keeps cancellation output and primary reason while exact command cleanup is retried", async () => {
   const unproven = unprovenCleanupLauncher("strings");
   const fixture = await session(

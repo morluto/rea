@@ -63,10 +63,6 @@ import {
   type UnresolvedDefinition,
 } from "../domain/managed/managedUnresolvedDefinitions.js";
 
-/**
- * Declaring-type tokens whose members are decoded in full; null selects every
- * type. Unselected members keep only their name so edges stay labelled.
- */
 export type SelectedTypeTokens = ReadonlySet<string> | null;
 
 const isSelected = (
@@ -75,12 +71,6 @@ const isSelected = (
 ): boolean =>
   selected === null || (declared !== undefined && selected.has(declared.token));
 
-/**
- * Monotonic TypeDef list pointers without FieldPtr/MethodPtr indirection let
- * selected scopes iterate `[start, end)` directly instead of scanning or
- * allocating a full-table owner index. Any out-of-range or decreasing pointer
- * falls back cleanly to `memberDeclaringTypeRowLookup`.
- */
 const canIterateMemberIntervals = (
   layout: ManagedMetadataLayout,
   table: MemberDefinitionTable,
@@ -236,7 +226,6 @@ export const parseFields = (
     readonly signatureTypeName: SignatureTypeName;
     readonly displayTypeName: SignatureDisplayTypeName;
     readonly declarationTypeName: DeclarationTypeName;
-    /** The inspection's Constant-table owner, shared with Param defaults. */
     readonly constant: ManagedConstantReader;
     readonly selected?: SelectedTypeTokens;
   },
@@ -282,10 +271,6 @@ export const parseFields = (
     issues,
   );
   for (let row = 1; row <= rowCount; row += 1) {
-    // The owner comes from the shared range lookup, not the row itself: a
-    // row belonging to no selected type is skipped without a cursor or name
-    // charge. A selected method that references such a row keeps its name
-    // through readReferencedMemberCores instead.
     const owner =
       ownerRow === undefined
         ? undefined
@@ -304,7 +289,6 @@ export const parseFields = (
 
 const TYPE_FORWARDER_FLAG = 0x0020_0000;
 
-/** Read ExportedType rows, including type forwarders, as declared. */
 export const parseExportedTypes = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -456,7 +440,6 @@ interface ParseMethodsInput {
   readonly declarationTypeName: DeclarationTypeName;
   readonly memberRefKinds: ReadonlyMap<string, "field" | "method">;
   readonly memberLists: TypeMemberListFacts;
-  /** The inspection's Constant-table owner, shared with field defaults. */
   readonly constant: ManagedConstantReader;
   readonly selected?: SelectedTypeTokens;
   readonly methodOffset?: number;
@@ -515,7 +498,6 @@ const decodeMethodRow = (
       owner === undefined ||
       owner === 0 ||
       isSelected(selected, declared) ||
-      // A type whose name is unreadable may be one the caller requested.
       declared?.fullName === null);
   const produced = methods.length;
   readManagedValue(() => {
@@ -677,10 +659,6 @@ export const parseMethods = ({
   readonly methods: readonly DecodedMethod[];
   readonly core: ReadonlyMap<string, MemberCore>;
   readonly issues: readonly ManagedParseIssue[];
-  /**
-   * Methods that may belong to a selected type but whose CIL was not fully
-   * scanned: rows that produced no method, or bodies whose decoding stopped.
-   */
   readonly unscannedMethods: number;
   readonly unresolvedDefinitions: UnresolvedDefinition[];
 } => {
@@ -730,17 +708,11 @@ export const parseMethods = ({
     issues,
   );
   for (let row = 1; row <= rowCount; row += 1) {
-    // The owner is read first: a row that produced no method hides a selected
-    // body only when its owner is selected, unknown, or unreadably named.
     const owner =
       ownerRow === undefined
         ? undefined
         : readManagedValue(() => ownerRow(row), issues);
     const declared = owner === undefined ? undefined : ranges[owner - 1];
-    // As in parseFields: a row belonging to no selected type is skipped
-    // without reading it. The unscanned count keeps its existing meaning:
-    // a skipped row hides a selected body only when its owner is unknown
-    // or unreadably named.
     if (
       owner !== undefined &&
       selected !== null &&
@@ -762,13 +734,6 @@ export const parseMethods = ({
   };
 };
 
-/**
- * Core entries for Field and MethodDef rows a selected method's body
- * references. Edge targets outside the selection keep their names, but
- * reading every unselected row to name them spends the representation
- * budget on the whole assembly; only referenced rows are read here.
- * MemberRef tokens need no fill: member references decode in full.
- */
 export const readReferencedMemberCores = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -829,10 +794,6 @@ export const readReferencedMemberCores = (
   return { core, issues };
 };
 
-/**
- * Member kinds each operand kind may name. A MemberRef whose signature does
- * not decode keeps its name on calls, as before, but is never named a field.
- */
 const NAMEABLE_KINDS = new Map<string, ReadonlySet<MemberCore["kind"]>>([
   ["method", new Set(["method", "unknown"])],
   ["field", new Set(["field"])],
@@ -847,7 +808,6 @@ const targetKind = (table: number): ManagedCallEdge["target_kind"] =>
         ? "method-spec"
         : "unknown";
 
-/** The member an operand names, if the operand kind can name that member's kind. */
 const namedTarget = (
   members: ReadonlyMap<string, MemberCore>,
   operandKind: string,
@@ -879,7 +839,6 @@ export const edges = (
       }),
     );
     if (derives) budget.admitTransient(callerNameBytes(method), null);
-    // Built once per method, only after its exact size was admitted.
     const caller = derives ? callerName(method) : method.name;
     for (const instruction of tokenInstructions) {
       const anchor = {
@@ -894,7 +853,6 @@ export const edges = (
         target !== undefined &&
         (target.identitySha256 != null || target.rowResolved === true);
       if (anchor.operand_kind === "method") {
-        // Each derived record is admitted before the graph grows further.
         callEdges.push(
           admitManagedProjection(
             {
@@ -932,7 +890,6 @@ export const edges = (
         );
       }
     }
-    // Every record now reserves the name it carries.
     if (derives) budget.releaseTransient();
   }
   return { callEdges, fieldAccesses };
@@ -943,7 +900,6 @@ const callerName = (method: ManagedMethod): string =>
     ? method.name
     : `${method.declaring_type}.${method.name}`;
 
-/** JSON bytes of `callerName`, from its parts: the joining dot adds one byte. */
 const callerNameBytes = (method: ManagedMethod): number =>
   method.declaring_type === null
     ? jsonStringByteLength(method.name)
@@ -960,7 +916,6 @@ const budgetedSignature = (
   owner: {
     readonly scope: string;
     readonly kind?: "field" | "method";
-    /** The artifact the blob was read from, for artifact issue offsets. */
     readonly artifact: Buffer;
   },
 ): ReturnType<typeof metadataSignature> => {

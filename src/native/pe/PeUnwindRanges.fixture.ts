@@ -1,5 +1,3 @@
-/** Synthetic PE32+ images with an authored x64 exception directory. */
-
 export const PE_UNWIND_FIXTURE = {
   imageBase: 0x140000000n,
   textRva: 0x1000,
@@ -9,7 +7,7 @@ export const PE_UNWIND_FIXTURE = {
 } as const;
 
 const FILE_HEADER_BYTES = 0x400;
-const fileOffsetOf = (rva: number): number =>
+export const fileOffsetOf = (rva: number): number =>
   FILE_HEADER_BYTES + (rva - PE_UNWIND_FIXTURE.textRva);
 
 export interface PeUnwindFixtureEntry {
@@ -20,17 +18,14 @@ export interface PeUnwindFixtureEntry {
 
 export interface PeUnwindFixtureOptions {
   readonly entries: readonly PeUnwindFixtureEntry[];
-  /** UNWIND_INFO (or RUNTIME_FUNCTION) blobs placed at their RVA in .rdata. */
+  readonly table?: Buffer;
   readonly blobs?: readonly { readonly rva: number; readonly bytes: Buffer }[];
   readonly machine?: number;
-  /** Declared exception-directory size; defaults to the entries' bytes. */
   readonly directorySize?: number;
   readonly directoryRva?: number;
-  /** Cut the file to this many bytes after building it. */
   readonly truncateTo?: number;
 }
 
-/** x64 UNWIND_INFO header (version 1), codes, and an optional chained RUNTIME_FUNCTION. */
 export const unwindInfo = (
   flags: number,
   codeCount: number,
@@ -49,7 +44,6 @@ export const unwindInfo = (
   return bytes;
 };
 
-/** A RUNTIME_FUNCTION record, for indirect (low-bit) unwind references. */
 export const runtimeFunction = (entry: PeUnwindFixtureEntry): Buffer => {
   const bytes = Buffer.alloc(12);
   bytes.writeUInt32LE(entry.begin, 0);
@@ -102,7 +96,9 @@ export const peUnwindImage = (options: PeUnwindFixtureOptions): Buffer => {
     directories + 24,
   );
   bytes.writeUInt32LE(
-    options.directorySize ?? options.entries.length * 12,
+    options.directorySize ??
+      options.table?.length ??
+      options.entries.length * 12,
     directories + 28,
   );
   const sections = optional + optionalSize;
@@ -127,6 +123,7 @@ export const peUnwindImage = (options: PeUnwindFixtureOptions): Buffer => {
       fileOffsetOf(layout.pdataRva) + index * 12,
     );
   });
+  options.table?.copy(bytes, fileOffsetOf(layout.pdataRva));
   for (const blob of options.blobs ?? [])
     blob.bytes.copy(bytes, fileOffsetOf(blob.rva));
   return options.truncateTo === undefined

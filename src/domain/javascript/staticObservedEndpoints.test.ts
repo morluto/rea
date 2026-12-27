@@ -7,6 +7,7 @@ import { JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE } from "../../contracts/javascr
 import { javascriptApplicationAnalysisResultSchema } from "./javascriptApplicationAnalysis.js";
 import { analysisViewCaptureFixture } from "../../../tests/fixtures/analysisView.js";
 import { WebNetworkApiSurfaceAccumulator } from "../analysisView/WebNetworkApiSurfaceAccumulator.js";
+import { ENDPOINT_COMPARISON_PROJECTION_REQUEST } from "../analysisView/webNetworkProjectionBudget.js";
 import { compareStaticObservedEndpoints } from "./staticObservedEndpoints.js";
 import { staticObservedEndpointComparisonSchema } from "./staticObservedEndpointSchemas.js";
 
@@ -82,7 +83,7 @@ const run = (
   const accumulator = new WebNetworkApiSurfaceAccumulator(
     options.budget,
     false,
-    { operation: "compare_static_and_observed_endpoints" },
+    ENDPOINT_COMPARISON_PROJECTION_REQUEST,
   );
   for (const [ordinal, request] of requests.entries()) {
     const added = accumulator.add({

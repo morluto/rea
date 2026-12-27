@@ -7,6 +7,11 @@ import {
 } from "../domain/engineCloseReport.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  cancelledBy,
+  isAborted,
+  type AnalysisCancelledError,
+} from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import type { AnalysisCleanupRetry } from "../domain/analysisErrorRecovery.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -18,10 +23,6 @@ import {
   type ArtifactResourceScope,
 } from "../resources/index.js";
 
-/**
- * The session whose target the lifecycle tools close or reset, and the
- * adapter-owned resources that close with it.
- */
 export interface SessionLifecycleOptions {
   readonly session: BinarySessionPort;
   readonly logger: Logger;
@@ -29,7 +30,6 @@ export interface SessionLifecycleOptions {
   readonly closeProcessResources: () => Promise<Result<null, AnalysisError>>;
 }
 
-/** Expected lifecycle failures keep the same typed result when a child rejects. */
 const closeResult = async <Value>(
   close: () => Promise<Result<Value, AnalysisError>>,
 ): Promise<Result<Value, AnalysisError>> => {
@@ -41,30 +41,20 @@ const closeResult = async <Value>(
   }
 };
 
-/** close_binary retries the session and process-capture cleanup it retains. */
 export const CLOSE_RETRY: AnalysisCleanupRetry = { operation: "close_binary" };
 
-/** The process-capture scope keeps failed leases for the next close_binary. */
-const retainedProcessCleanup = (error: AnalysisError): AnalysisError =>
+const retainedSessionCleanup = (error: AnalysisError): AnalysisError =>
   error.cleanupIncomplete ? error.bindCleanupRetry(CLOSE_RETRY) : error;
 
-/**
- * Close the session together with the process-capture resources it owns.
- * Both settle; a failed resource cleanup is kept for the next close_binary,
- * and what the session close completed (a saved snapshot, engine state
- * released unsaved) stays reported when only the resources failed.
- */
-export const closeWithProcessResources =
-  ({
-    logger,
-    closeProcessResources,
-  }: Pick<SessionLifecycleOptions, "logger" | "closeProcessResources">) =>
+export const closeWithSessionResources =
+  (options: Omit<SessionLifecycleOptions, "session">) =>
   async <Value extends CloseValue>(
     closeSession: () => Promise<Result<Value, AnalysisError>>,
   ): Promise<Result<Value, AnalysisError>> => {
+    const { logger } = options;
     const [sessionClose, resourceClose] = await Promise.allSettled([
       closeResult(closeSession),
-      closeResult(closeProcessResources),
+      closeResult(sessionResourceCleanupRetry(options, "close_binary")),
     ]);
     if (sessionClose.status === "rejected") {
       if (resourceClose.status === "rejected")
@@ -72,12 +62,12 @@ export const closeWithProcessResources =
           {
             error: errorMessage(resourceClose.reason),
           },
-          "Process capture cleanup threw while closing the session",
+          "MCP resource cleanup threw while closing the session",
         );
       else if (!resourceClose.value.ok)
         logger.warn(
           { error: resourceClose.value.error.message },
-          "Process capture cleanup failed while closing the session",
+          "MCP resource cleanup failed while closing the session",
         );
       throw sessionClose.reason;
     }
@@ -90,8 +80,6 @@ export const closeWithProcessResources =
         analysisErrorWithCleanupDependencies(closed.error, resources.error),
         closed,
       );
-      // The session offers a retry only after retiring its target; a failed
-      // save keeps that target open and needs its own recovery first.
       return err(
         closed.error.cleanupRetry === undefined
           ? combined
@@ -99,22 +87,15 @@ export const closeWithProcessResources =
       );
     }
     if (resources.ok) return closed;
-    // The session closed: its snapshot and released-engine facts stay true.
-    // Those facts are this close's. The cleanup error is shared with any
-    // other close awaiting the same retry, so they are attached to a follower.
     return err(
       retainCloseOutcome(
-        retainedProcessCleanup(processCaptureFailureForClose(resources.error)),
+        retainedSessionCleanup(processCaptureFailureForClose(resources.error)),
         closed,
       ),
     );
   };
 
-/**
- * Retry the adapter-owned cleanup a reset joins under the session's drain.
- * Retry keeps the shared artifact scope open for the next investigation.
- */
-export const resetCleanupRetry =
+export const sessionResourceCleanupRetry =
   (
     {
       artifactResources,
@@ -123,11 +104,22 @@ export const resetCleanupRetry =
       SessionLifecycleOptions,
       "artifactResources" | "closeProcessResources"
     >,
-    operation: string,
+    operation: "close_binary" | "reset_investigation",
+    signal?: AbortSignal,
   ) =>
   async (): Promise<Result<null, AnalysisError>> => {
+    let firstFailure:
+      | { readonly cancellation?: AnalysisCancelledError }
+      | undefined;
+    const observe = (result: Result<null, AnalysisError>) => {
+      if (!result.ok)
+        firstFailure ??= isAborted(signal)
+          ? { cancellation: cancelledBy(operation, signal) }
+          : {};
+      return result;
+    };
     const [process, artifacts] = await Promise.all([
-      closeProcessResources(),
+      closeProcessResources().then(observe),
       artifactResources.retryCleanup().then(
         () => ok(null),
         (cause: unknown) => {
@@ -142,17 +134,30 @@ export const resetCleanupRetry =
             { cause, operation },
           );
           bindArtifactFileCleanup(cause, error);
-          return err(error);
+          return observe(err(error));
         },
       ),
     ]);
-    if (!process.ok && !artifacts.ok)
-      return err(
-        analysisErrorWithCleanupDependencies(
-          process.error,
-          artifacts.error,
-          operation,
-        ),
-      );
-    return process.ok ? artifacts : process;
+    const cleanup =
+      !process.ok && !artifacts.ok
+        ? err(
+            analysisErrorWithCleanupDependencies(
+              process.error,
+              artifacts.error,
+              operation,
+            ),
+          )
+        : process.ok
+          ? artifacts
+          : process;
+    const cancellation = firstFailure?.cancellation;
+    return cleanup.ok || cancellation === undefined
+      ? cleanup
+      : err(
+          analysisErrorWithCleanupDependencies(
+            cancellation,
+            cleanup.error,
+            operation,
+          ),
+        );
   };

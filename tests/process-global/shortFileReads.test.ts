@@ -350,7 +350,6 @@ it("reports changed dyld header facts when short positive data ends before the m
   const resources = new ArtifactResourceScope();
   try {
     const image = await new DylibFileAccess(resources, root).image(path);
-    // The file measured larger than the bytes it returned, so it changed.
     expect(image.facts).toMatchObject({
       status: "failed",
       failure: { kind: "changed", format: "macho" },
@@ -420,7 +419,6 @@ it.each(["cancelled", "eof", "io"] as const)(
     const scanPositions: number[] = [];
     fault.path = path;
     fault.beforeRead = (position, length) => {
-      // Header reads use their format windows; the scan starts with the full file.
       if (position === 0 && length === image.bytes.length) {
         scanning = true;
         fault.maximum = 2;

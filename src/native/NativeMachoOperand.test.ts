@@ -13,7 +13,6 @@ import { NativeCommandFailure } from "../providers/NativeCommandRunner.js";
 import { inspectMachoSchema } from "../domain/native/nativeInspection.js";
 import { err, ok } from "../domain/result.js";
 
-/** A FAT container whose arm64 row matches the canned lipo fixture. */
 const parenthesizedFatTarget = () => {
   const bytes = Buffer.alloc(40_960);
   bytes.writeUInt32BE(0xcafebabe, 0);

@@ -1,5 +1,4 @@
-import { completeSummaryView } from "./analysisViewBase.js";
-import { viewParentIdentity } from "./viewParentIdentity.js";
+import { completeSummaryView, subjectContext } from "./analysisViewBase.js";
 import { z } from "zod";
 
 import {
@@ -9,25 +8,19 @@ import {
 } from "../artifactGraph.js";
 import { boundedList, byteBoundedList } from "../boundedList.js";
 import { prefixedDigestSchema } from "../digests.js";
-import { evidenceSubjectTarget } from "../evidence.js";
 import { ok } from "../result.js";
 import {
   byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
+  selectByteBoundedViewRowsSteps,
   type ByteBoundedPageOwner,
 } from "./byteBoundedViewRows.js";
 import {
-  invalidAnalysisViewSubject,
-  invalidAnalysisView,
-} from "./analysisViewErrors.js";
-import {
-  createAnalysisViewResultReader,
+  createReportArrayReader,
   type AnalysisViewParent,
 } from "./analysisViewParent.js";
-import {
-  boundedViewLimitations,
-  byteBoundedItemsPage,
-} from "./analysisViewCoverage.js";
+import { byteBoundedItemsPage } from "./analysisViewCoverage.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import {
   ownedView,
   type AdmittedView,
@@ -44,23 +37,17 @@ export const EXTRACT_ARTIFACT_OPERATION = "extract_artifact" as const;
 
 type Extracted = ArtifactExtractionResult["artifacts"][number];
 
-/** Rows of a collection that a summary samples before counting the rest. */
 const SUMMARY_SAMPLE = 16;
-/**
- * Serialized bytes each sampled collection may use. A contradiction can carry
- * signer names of tens of kilobytes; it is counted and paged instead.
- */
 const SUMMARY_SAMPLE_BYTES = 4096;
+const EXTRACTION_ROWS_PER_CHECKPOINT = 512;
 
 const count = z.int().nonnegative();
 
 const page = analysisViewPageFields("artifact-extraction");
 
-/** Fields of one written file that a page may select. */
 export const extractedArtifactFieldSchema =
   artifactExtractionResultSchema.shape.artifacts.element.keyof();
 
-/** One page of a retained extraction's written files or its other lists. */
 export const artifactExtractionViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -101,7 +88,6 @@ const sampled = <Item extends z.ZodType>(item: Item, description: string) =>
 
 const resultShape = artifactExtractionResultSchema.shape;
 
-/** The extraction's identity, verification and counts in place of its lists. */
 export const artifactExtractionSummarySchema = z.strictObject({
   effective_limits: resultShape.effective_limits,
   manifest: resultShape.manifest,
@@ -133,31 +119,27 @@ export const artifactExtractionSummarySchema = z.strictObject({
   ),
 });
 
-/** One written file with its position in the complete extraction. */
 export const extractedArtifactRowSchema = resultShape.artifacts.element
   .partial()
   .extend({ index: count });
 
-const readExtraction = createAnalysisViewResultReader(
-  artifactExtractionResultSchema,
-);
-
-/** A leading sample bounded by count and bytes; an oversized row ends it. */
 const sample = <Item>(items: readonly Item[]) => {
   const listed = boundedList(items, SUMMARY_SAMPLE);
   const kept = byteBoundedList(listed.items, SUMMARY_SAMPLE_BYTES).items;
   return { items: kept, omitted: items.length - kept.length };
 };
 
-const summarize = (
+function* summarizeExtractionSteps(
   extraction: ArtifactExtractionResult,
-): z.output<typeof artifactExtractionSummarySchema> => {
+): Generator<void, z.output<typeof artifactExtractionSummarySchema>> {
   let created = 0;
   let bytesWritten = 0;
-  for (const artifact of extraction.artifacts) {
+  for (const [index, artifact] of extraction.artifacts.entries()) {
+    if (index > 0 && index % EXTRACTION_ROWS_PER_CHECKPOINT === 0) yield;
     if (artifact.created) created += 1;
     bytesWritten += artifact.bytes_written;
   }
+  yield;
   const { selected_occurrence_ids, ...manifest } =
     extraction.extraction_manifest;
   const { residual_paths, ...cleanup } = extraction.cleanup;
@@ -183,9 +165,8 @@ const summarize = (
     provenance: sample(extraction.provenance),
     integrity_contradictions: sample(extraction.integrity_contradictions),
   };
-};
+}
 
-/** Exact selectors intersect; an empty selector matches nothing. */
 const artifactMatcher = (
   view: Extract<ExtractionView, { collection: "artifacts" }>,
 ) => {
@@ -200,26 +181,29 @@ const artifactMatcher = (
     (globs === undefined || globs.some((glob) => glob(row.relative_path)));
 };
 
-/** One byte-bounded page of the selected collection. */
-const collectionPage = (
+function* collectionPage(
   extraction: ArtifactExtractionResult,
   view: ExtractionView,
   owner: ByteBoundedPageOwner,
-) => {
+) {
   if (view.collection === "artifacts") {
     const fields = filterSet(view.fields);
-    return selectByteBoundedViewRows(
+    const matches = artifactMatcher(view);
+    const page = yield* selectByteBoundedViewRowsSteps(
       extraction.artifacts,
       view,
       {
-        matches: artifactMatcher(view),
+        matches,
         project: (row, index): z.output<typeof extractedArtifactRowSchema> => ({
           index,
           ...(fields === undefined ? row : pickFields(row, fields)),
         }),
       },
       owner,
+      EXTRACTION_ROWS_PER_CHECKPOINT,
     );
+    if (matches !== undefined) yield;
+    return page;
   }
   const rows =
     view.collection === "residual_paths"
@@ -231,42 +215,53 @@ const collectionPage = (
     { matches: undefined, project: (row: (typeof rows)[number]) => row },
     owner,
   );
-};
+}
 
-/** Project a retained extraction's summary or one page of its lists. */
-export const projectArtifactExtractionView = (
+const readExtraction = createReportArrayReader<
+  "artifacts",
+  ArtifactExtractionResult
+>({
+  schema: artifactExtractionResultSchema,
+  header: artifactExtractionResultSchema.extend({ artifacts: z.unknown() }),
+  field: "artifacts",
+  row: resultShape.artifacts.element,
+});
+
+export function* projectArtifactExtractionViewSteps(
   parent: AnalysisViewParent,
-  request: AdmittedView,
-) => {
-  const admitted = ownedView<SummaryAnalysisView | ExtractionView>(
-    request,
+  admitted: AdmittedView,
+) {
+  const view = ownedView<SummaryAnalysisView | ExtractionView>(
+    admitted,
     "summary",
     "artifact-extraction",
   );
-  if (admitted === undefined)
+  if (view === undefined)
     return invalidAnalysisView(
       "Select an artifact-extraction or summary view.",
       "kind",
     );
-  const parsed = readExtraction(parent);
+  const parsed = yield* readExtraction(parent);
   if (!parsed.ok) return parsed;
-  const subject = evidenceSubjectTarget(parent.subject);
-  if (subject === undefined)
-    return invalidAnalysisViewSubject(
-      "Artifact extraction views require the recorded artifact subject identity.",
-    );
   const extraction = parsed.value;
+  const artifactContext = subjectContext(
+    parent,
+    EXTRACT_ARTIFACT_OPERATION,
+    "Artifact extraction views require the recorded artifact subject identity.",
+  );
+  if (!artifactContext.ok) return artifactContext;
   const shared = {
-    ...viewParentIdentity(parent, EXTRACT_ARTIFACT_OPERATION),
-    artifact: { path: subject.path, sha256: subject.sha256 },
-    limitations: boundedViewLimitations(parent),
+    ...artifactContext.value,
     unknowns: [
       "Written files reflect the extraction when it ran; later changes under output_root are not observed.",
     ],
   };
-  if (admitted.kind === "summary")
-    return completeSummaryView(shared, admitted, summarize(extraction));
-  const view = admitted;
+  if (view.kind === "summary")
+    return completeSummaryView(
+      shared,
+      view,
+      yield* summarizeExtractionSteps(extraction),
+    );
   const context = {
     ...shared,
     kind: "artifact-extraction" as const,
@@ -278,7 +273,17 @@ export const projectArtifactExtractionView = (
     view.collection,
     context,
   );
-  const page = collectionPage(extraction, view, owner);
+  const page = yield* collectionPage(extraction, view, owner);
   if (!page.ok) return page;
   return ok(byteBoundedItemsPage(context, page.value));
+}
+
+export const projectArtifactExtractionView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const steps = projectArtifactExtractionViewSteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

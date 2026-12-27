@@ -84,7 +84,6 @@ export const androidSuperFixture = (
 const writeSha256 = (bytes: Buffer, offset: number, input: Buffer) =>
   createHash("sha256").update(input).digest().copy(bytes, offset);
 
-// Negative cases can alter table facts without failing the checksum gate first.
 export const rehashSuperGeometry = (bytes: Buffer, offset: number): void => {
   bytes.fill(0, offset + 8, offset + 40);
   writeSha256(bytes, offset + 8, bytes.subarray(offset, offset + 52));
@@ -99,7 +98,6 @@ export const rehashSuperMetadata = (bytes: Buffer, offset: number): void => {
   writeSha256(bytes, offset + 12, bytes.subarray(offset, tablesStart));
 };
 
-/** Synthesized checksummed image whose admitted slot exceeds a default MCP frame. */
 export const largeAndroidSuperFixture = (): Buffer => {
   const partitionCounts = [14_000, 100] as const;
   const metadataBytes =
@@ -141,7 +139,6 @@ export const largeAndroidSuperFixture = (): Buffer => {
       );
       tables.writeUInt32LE(index, index * 52 + 40);
       tables.writeUInt32LE(1, index * 52 + 44);
-      // A zero-filled logical block, without any carrier payload.
       tables.writeBigUInt64LE(8n, 52 * count + index * 24);
       tables.writeUInt32LE(1, 52 * count + index * 24 + 8);
     }

@@ -4,7 +4,6 @@ import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { DEFAULT_DENO_READER_LIMITS } from "../../domain/artifactReaderLimits.js";
 import { walkDenoVirtualFs } from "./DenoVirtualFs.js";
 
-// Independent format and admission examples.
 const MAX_DENO_LOGICAL_PATH_PARTS = 256;
 const MAX_DENO_VFS_NAME_UNITS = 4_096;
 const MAX_DENO_VFS_DEPTH = 512;
@@ -187,7 +186,6 @@ it("refuses an entry count above the selected allowance", () => {
     });
   }
   expect(failure).toBeInstanceOf(ArtifactReaderFailure);
-  // The walk stops at the first entry past the allowance; the total is unknown.
   expect((failure as ArtifactReaderFailure).readerLimit).not.toHaveProperty(
     "required_value",
   );
@@ -377,7 +375,6 @@ it("charges directory paths against the retained allowance", () => {
   }));
   const chain = (depth: number): unknown[] =>
     depth === 0 ? emptySiblings : [{ Dir: { n: name, e: chain(depth - 1) } }];
-  // Directory sources alone (64 + 129 + 194 units) exceed the selection.
   expect(() =>
     walkDenoVirtualFs(chain(3), 0, undefined, {
       ...DEFAULT_DENO_READER_LIMITS,

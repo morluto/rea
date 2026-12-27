@@ -27,10 +27,8 @@ import {
 
 type Declaration = ManagedConstant["declarations"][number];
 
-/** Field and Param parents; Property defaults are not decoded. */
 export type ManagedConstantParentTable = 4 | 8;
 
-/** FieldAttributes.HasDefault and ParamAttributes.HasDefault (ECMA-335 II.23.1.5, II.23.1.13). */
 const OWNERS: Readonly<
   Record<ManagedConstantParentTable, { name: string; hasDefault: number }>
 > = {
@@ -38,7 +36,6 @@ const OWNERS: Readonly<
   8: { name: "parameter", hasDefault: 0x1000 },
 };
 
-/** Index physical declarations once; only selected owners decode their blobs. */
 const constantDeclarations = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -84,21 +81,11 @@ const constantDeclarations = (
   return result;
 };
 
-/**
- * One Constant-table owner per inspection: Field and Param consumers share its
- * declaration index, and the layout budget owns decoding allocations and
- * retained values. Null means the row has neither HasDefault nor a Constant row.
- */
 export type ManagedConstantReader = ((
   table: ManagedConstantParentTable,
   row: number,
   flags: number,
 ) => ManagedConstant | null) & {
-  /**
-   * Whether the row declares a default (HasDefault or a Constant row), read
-   * from its flags and the declaration index alone: no blob is read, decoded
-   * or charged.
-   */
   readonly declares: (
     table: ManagedConstantParentTable,
     row: number,

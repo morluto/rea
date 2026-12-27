@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** Stable provider identifier accepted at CLI, MCP, and environment boundaries. */
 export const analysisProviderIdSchema = z
   .string()
   .min(1)
@@ -9,21 +8,19 @@ export const analysisProviderIdSchema = z
     message: "auto is reserved for provider selection",
   });
 
-/** Explicit provider ID or the deterministic automatic-selection policy. */
 export const analysisProviderSelectorSchema = z.union([
   z.literal("auto"),
   analysisProviderIdSchema,
 ]);
 
-/** Providers that analyze native machine code, such as a Windows .exe. */
 export const NATIVE_ANALYSIS_PROVIDER_IDS: ReadonlySet<string> = new Set([
   "hopper",
   "ghidra",
   "ida",
+  "binary-ninja",
   "kuna",
 ]);
 
-/** Stable reasons a deep provider cannot participate in target selection. */
 export const PROVIDER_REJECTION_CODES = [
   "not_configured",
   "executable_missing",
@@ -36,6 +33,7 @@ export const PROVIDER_REJECTION_CODES = [
   "architecture_unsupported",
   "target_role_unsupported",
   "managed_target_unsupported",
+  "function_bounds_unsupported",
   "open_options_invalid",
   "version_unresolved",
 ] as const;
@@ -44,5 +42,4 @@ export type AnalysisProviderSelector = z.infer<
   typeof analysisProviderSelectorSchema
 >;
 
-/** Stable reason a deep provider cannot participate in target selection. */
 export type ProviderRejectionCode = (typeof PROVIDER_REJECTION_CODES)[number];

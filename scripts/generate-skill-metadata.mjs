@@ -8,6 +8,7 @@ import {
   readNormalizedText,
   regularFilePaths,
 } from "./lib/generated-file.mjs";
+import { pinPackagedSkill } from "./lib/packaged-skill.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 const { addSkillManifestToolCount } = await importVerifierSource(
@@ -28,7 +29,6 @@ const { DEFAULT_CATALOG_IDENTITY } = await import(
 const { PRODUCT_IDENTITY } = await import(
   `${pathToFileURL(join(root, "dist/identity.js")).href}?${cacheBust}`
 );
-// A shipped skill must run the version it ships with, not whatever `@latest` resolves to.
 const latestSpecifier = PRODUCT_IDENTITY.packageSpecifier;
 const pinnedSpecifier = PRODUCT_IDENTITY.registrationPackageSpecifier;
 const generated = addSkillManifestToolCount(
@@ -36,11 +36,14 @@ const generated = addSkillManifestToolCount(
   DEFAULT_CATALOG_IDENTITY.counts.mcp_tools,
 );
 if (!generated.ok) throw generated.error;
-const source = generated.value.replaceAll(latestSpecifier, pinnedSpecifier);
+const source = pinPackagedSkill(
+  generated.value,
+  latestSpecifier,
+  pinnedSpecifier,
+);
 const invalidSkillEntry = (path) =>
   `Skill bundle requires regular files or directories: ${path}`;
 const paths = await regularFilePaths(sourceRoot, invalidSkillEntry);
-// Rebuild this owned output directory so removed references cannot survive a build.
 if (!check) await rm(outputRoot, { recursive: true, force: true });
 for (const relativePath of paths) {
   const path = join(outputRoot, relativePath);

@@ -7,7 +7,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { resolveTypeScriptCompiler } from "./run-typescript.mjs";
 
-/** Use the pinned turbo package's platform inventory and launcher mapping. */
 export const isTurboPlatformSupported = (
   platform,
   arch,
@@ -50,7 +49,6 @@ const main = async () => {
       return;
     }
   }
-  // Compute the actual host compiler before Turbo hashes or restores its tasks.
   process.env.REA_TYPESCRIPT_COMPILER = resolveTypeScriptCompiler().identity;
   await import(pathToFileURL(require.resolve("turbo/bin/turbo")).href);
 };

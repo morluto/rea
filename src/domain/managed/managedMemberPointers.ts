@@ -10,10 +10,8 @@ import {
   ManagedReaderFailure,
 } from "./managedReaderFailure.js";
 
-/** Field, MethodDef and Param rows; each pointer table precedes its definition table. */
 type MemberTable = 4 | 6 | 8;
 type ListRowLookup = (definitionRow: number) => number;
-/** Pointer positions by definition row (zero when unlisted) and their lookup. */
 interface MemberListIndex {
   readonly positions: Uint32Array;
   readonly lookup: ListRowLookup;
@@ -23,7 +21,6 @@ const lookups = new WeakMap<
   Map<MemberTable, MemberListIndex | ManagedReaderFailure>
 >();
 
-/** TypeDef and MethodDef list coordinates refer to the nonempty pointer table when present. */
 export const memberListTable = (
   layout: ManagedMetadataLayout,
   table: MemberTable,
@@ -34,7 +31,6 @@ export const memberListTable = (
     : layout.table(table);
 };
 
-/** List columns must accommodate either physical definition or pointer rows. */
 export const memberListIndexSize = (
   layout: ManagedMetadataLayout,
   table: MemberTable,
@@ -43,7 +39,6 @@ export const memberListIndexSize = (
     ? 4
     : 2;
 
-/** Normalize a TypeDef list coordinate once for parsing and owner lookup. */
 export const validatedMemberListStart = (
   start: number,
   table: MetadataTableLayout | undefined,
@@ -54,7 +49,6 @@ export const validatedMemberListStart = (
     : null;
 };
 
-/** Validate a nonempty pointer table once and index its definition rows. */
 const memberListIndex = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -68,8 +62,6 @@ const memberListIndex = (
   if (cached !== undefined) return cached;
 
   const definitionCount = layout.table(table)?.rowCount ?? 0;
-  // The layout already admitted the source table extent. Reserve retained index
-  // storage and its fixed bookkeeping before allocating either container.
   managedDecodeBudget(layout).reserve(
     (definitionCount + 1) * Uint32Array.BYTES_PER_ELEMENT + 256,
     pointers.offset,
@@ -81,8 +73,6 @@ const memberListIndex = (
   const positions = new Uint32Array(definitionCount + 1);
   try {
     const width = layout.tableIndexSize(table);
-    // The pointer table's index width is a property of the layout, not of the row, so one
-    // reader covers the whole scan and each row keeps the width the table declares.
     const reader = new BinaryReader(bytes, true, "managed-metadata-pointers");
     for (let row = 1; row <= pointers.rowCount; row += 1) {
       const offset: number = pointers.offset + (row - 1) * pointers.rowSize;
@@ -125,7 +115,6 @@ const memberListIndex = (
   }
 };
 
-/** Resolve physical definition rows to list positions without changing token identity. */
 export const memberListRowLookup = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -133,10 +122,6 @@ export const memberListRowLookup = (
 ): ListRowLookup =>
   memberListIndex(bytes, layout, table)?.lookup ?? ((row) => row);
 
-/**
- * Whether some pointer row lists this definition row. Without a pointer table
- * every row is listed; an unlisted row has no owning list run.
- */
 export const memberListListsDefinition = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -147,7 +132,6 @@ export const memberListListsDefinition = (
   return index === undefined || (index.positions[definitionRow] ?? 0) !== 0;
 };
 
-/** Resolve a validated list position to its physical definition row. */
 export const memberListDefinitionRow = (
   bytes: Buffer,
   layout: ManagedMetadataLayout,
@@ -156,7 +140,6 @@ export const memberListDefinitionRow = (
 ): number => {
   const pointers = layout.table(table - 1);
   if (pointers === undefined || pointers.rowCount === 0) return position;
-  // The index validates every pointer row once and replays its failure.
   memberListIndex(bytes, layout, table);
   return metadataIndexAt(
     bytes,

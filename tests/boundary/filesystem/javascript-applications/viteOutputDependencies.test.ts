@@ -3,13 +3,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-import {
-  reconstructJavaScriptFixture,
-  writeFixtureFiles,
-} from "../../../support/javascriptApplicationFixture.js";
+import { writeFixtureFiles } from "../../../support/javascriptApplicationFixture.js";
+import { reconstructJavaScriptFixture } from "../../../support/javascriptApplicationScope.js";
 
-// Vite's absolute-base build output: the helper table names files under the
-// output directory, and the real import is relative to the importing chunk.
 const viteBuild = async (): Promise<string> => {
   const root = await createTestTempDirectory("rea-vite-output-");
   await writeFixtureFiles(root, {
@@ -74,8 +70,6 @@ describe("Vite build-output preload dependencies", () => {
         observations.map(({ properties }) => properties.resolution_status),
       ),
     ).not.toContain("external");
-    // Also guard nested graph metadata so the original graph-wide exclusion
-    // remains in force if a producer adds another resolution-status location.
     expect(JSON.stringify(result.graph)).not.toContain(
       '"resolution_status":"external"',
     );

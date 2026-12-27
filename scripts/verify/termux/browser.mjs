@@ -9,8 +9,6 @@ import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
 const execute = promisify(execFile);
 assert.equal(process.platform, "android", "Run this verifier inside Termux");
 assert.equal(process.env.PLAYWRIGHT_BROWSERS_PATH, undefined);
-// Import no browser provider here: the public dispatcher must establish its
-// Android cache fallback before Playwright initializes in each subprocess.
 const { stdout: doctorOutput } = await execute(
   process.execPath,
   ["scripts/rea.mjs", "mcp", "doctor", "--format", "json"],

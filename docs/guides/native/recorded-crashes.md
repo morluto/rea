@@ -1,8 +1,9 @@
 # Recorded crash evidence
 
 `inspect_recorded_crash` / `rea inspect-recorded-crash` inspect a caller-selected
-Linux ELF64 little-endian core independently of an active binary target. Apple
-`.ips` crash reports use the separate [Apple IPS](../../apple-ips.md) workflow. Two
+Linux ELF64 little-endian core independently of an active binary target. For Windows dumps, use the
+[Windows minidump workflow](#windows-minidumps).
+Run the decoder on a Linux x86-64 host. Apple `.ips` crash reports use the separate [Apple IPS](../../apple-ips.md) workflow. Two
 architecture profiles are interpreted, x86-64 and AArch64; each binds registers
 to its own `NT_PRSTATUS` layout, and any other `e_machine` is refused as
 `unsupported_target` before note interpretation.
@@ -103,10 +104,13 @@ debugger context is `observed`.
 
 Initial Linux x64 limits: 32 MiB input, 64 MiB decoder reply, 1 MiB diagnostics per
 stage, 30 seconds owned wall deadline per stage, 3 GiB address-space soft ceiling
-and 30 seconds CPU soft ceiling. `REA_PWNTOOLS_MAX_INPUT_BYTES` is the runtime
-setting `pwntools.max_input_bytes`. Change the active value with
-`update_analysis_settings`. It raises the input bound alone, up to 1 GiB, and
-returns `provider_unavailable` when it is not a decimal integer in range.
+and 30 seconds CPU soft ceiling. `pwntools.max_input_bytes` is the runtime
+setting, seeded at launch by `REA_PWNTOOLS_MAX_INPUT_BYTES`; change the active
+value with `update_analysis_settings`. Values range from 1 to 1 GiB and raise
+the input bound alone. An invalid launch seed makes an inspection that relies
+on it fail with `provider_unavailable`, while `producer_limits.input_bytes`
+overrides that seed for the call. `update_analysis_settings` refuses an invalid
+value as `invalid_request`.
 Per-call `producer_limits` selects input/output/diagnostic,
 file/address-space bytes and CPU seconds; positive safe integers apply on the
 next call. `input_bytes` overrides the accepted setting, and the
@@ -158,3 +162,49 @@ does not establish containment of every possible kernel interaction.
 The syscall trace also rejects access to the still-present
 source executable. The CI workflow defines Ubuntu 24.04 and Debian 13 (GDB 16)
 container lanes. Original inputs and host configuration remain unchanged.
+
+## Windows minidumps
+
+Run the minidump inspection on a supported Node.js host. Supply one saved
+Windows minidump file. `inspect_artifact` recognizes the signature and suggests
+`inspect_windows_minidump` as the next step.
+
+```sh
+rea inspect-windows-minidump ./crash.dmp --json
+```
+
+For MCP, call `inspect_windows_minidump` with
+`{ "path": "/artifacts/crash.dmp" }`. Compare the returned artifact SHA-256 and
+byte count with the file you selected.
+
+The report lists the header, directory entries, system information, threads,
+exception, modules and present memory ranges. Each reported file range uses
+an offset and byte count from the original dump. Contexts identified as AMD64
+by both the system information and the context flags provide integer, flags
+and segment registers with their source ranges. Other contexts retain their
+file ranges. Unknown stream types retain their
+directory entry and range.
+
+Thread IDs and module paths describe the recorded process. Module names,
+CodeView ranges and memory descriptors are observations from the dump. Current
+file identity, symbol resolution and memory absent from the dump remain
+unknown.
+
+Some dumps, such as those written with `MiniDumpWithFullMemory`, keep a stack
+inside a larger memory range. When the thread has no file offset, REA derives
+`threads[].stack.location` if the recorded ranges that cover the entire stack
+agree on its file location. If none covers the whole stack or the locations
+disagree, `location` is `null`. `declared_bytes` preserves the size in the
+thread record. Limitations give the number of stacks in each case.
+
+For a large file, set `max_file_bytes` (default 256 MiB). Set `max_entries` to
+adjust the inventory budget (default 65,536). It counts directory, thread,
+module and memory descriptors plus decoded context registers. Use
+`max_name_bytes` to cap the cumulative source bytes of decoded module names
+(default and maximum 16 MiB). Malformed or truncated
+structures and exhausted budgets return a typed failure. If the stable read
+finished first, the failure retains the observed file identity.
+
+The [Microsoft minidump header](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_header)
+and [location descriptors](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/ns-minidumpapiset-minidump_location_descriptor)
+define the file layout and range units.

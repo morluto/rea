@@ -1,8 +1,3 @@
-/**
- * The wide Unicode encoding a byte order mark declares, or null when there is
- * none. UTF-32 is reported apart because no consumer decodes it, and it is
- * checked first because its little-endian mark begins with UTF-16's.
- */
 export const byteOrderMarkEncoding = (
   bytes: Uint8Array,
 ): "utf-16le" | "utf-16be" | "utf-32" | null => {

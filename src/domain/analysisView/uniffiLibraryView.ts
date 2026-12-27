@@ -1,93 +1,69 @@
 import { artifactSummaryView } from "./analysisViewBase.js";
-import { z } from "zod";
-import { uniffiLibrarySchema } from "../native/uniffiLibrary.js";
+import { boundedViewLimitationsSteps } from "./analysisViewCoverage.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import type { AdmittedView } from "./analysisViewShape.js";
-import { createSummaryReportReader } from "./analysisViewParent.js";
-import { createSummaryTextBound } from "./analysisViewText.js";
-import { boundedList } from "../boundedList.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
+import { createSummaryTextBound, omissionNotice } from "./analysisViewText.js";
+import { readUniffiLibrarySummary } from "./uniffiLibrarySummarySource.js";
 
-/** Namespaces listed in the summary; the rest stay in the complete parent. */
-const SUMMARY_NAMESPACES = 32;
-/** UTF-16 code-unit cap for summary names so summaries stay within the agent budget. */
 const SUMMARY_TEXT_UNITS = 200;
 
-const count = z.int().nonnegative();
-
-/** Per-namespace counts; objects, members and symbols stay in the complete parent. */
-export const uniffiLibrarySummarySchema = uniffiLibrarySchema
-  .pick({ artifact: true, format: true, architecture: true, coverage: true })
-  .extend({
-    namespaces: z.array(
-      z.strictObject({
-        name: z.string(),
-        contract_version: z.int().nonnegative().nullable(),
-        object_count: count,
-        method_count: count,
-        constructor_count: count,
-        function_count: count,
-        callback_interface_count: count,
-        metadata_count: count,
-      }),
-    ),
-    namespace_count: count,
-    text_truncated: z.boolean(),
-    limitation_count: count,
-  });
-
-const readReport = createSummaryReportReader(
-  uniffiLibrarySchema,
-  "UniFFI library Evidence supports the summary view.",
-);
-
-/** Summarize a retained UniFFI library report without reading the file again. */
-export const projectUniffiLibraryView = (
+export function* projectUniffiLibrarySummarySteps(
   parent: AnalysisViewParent,
-  admitted: AdmittedView,
-) => {
-  const parsed = readReport(parent, admitted);
+  view: SummaryAnalysisView,
+) {
+  const parsed = yield* readUniffiLibrarySummary(parent);
   if (!parsed.ok) return parsed;
-  const { view, report } = parsed.value;
+  const report = parsed.value;
   const text = createSummaryTextBound(SUMMARY_TEXT_UNITS);
-  const listed = boundedList(report.namespaces, SUMMARY_NAMESPACES);
+  const namespaces = report.namespaces.items.map((namespace) => ({
+    ...namespace,
+    name: text.clip(namespace.name),
+  }));
   const summary = {
-    artifact: report.artifact,
-    format: report.format,
-    architecture: report.architecture,
-    coverage: report.coverage,
-    namespaces: listed.items.map((namespace) => ({
-      name: text.clip(namespace.name),
-      contract_version: namespace.contract_version,
-      object_count: namespace.objects.length,
-      method_count: namespace.objects.reduce(
-        (total, { methods }) => total + methods.length,
-        0,
-      ),
-      constructor_count: namespace.objects.reduce(
-        (total, { constructors }) => total + constructors.length,
-        0,
-      ),
-      function_count: namespace.functions.length,
-      callback_interface_count: namespace.callback_interfaces.length,
-      metadata_count: namespace.metadata.length,
-    })),
-    namespace_count: report.namespaces.length,
+    ...report.facts,
+    namespaces,
+    namespace_count: report.namespaceCount,
     text_truncated: text.truncated,
     limitation_count: report.limitations.length,
   };
   const required = [
-    ...(listed.omitted > 0
-      ? [
-          `The summary omits ${String(listed.omitted)} of ${String(report.namespaces.length)} namespaces; inspect parent Evidence ${parent.evidenceId} for the rest.`,
-        ]
-      : []),
+    ...omissionNotice(
+      report.namespaces,
+      "namespaces",
+      parent.evidenceId,
+      "omits",
+    ),
     ...text.truncationNotice(parent.evidenceId, "A namespace name"),
   ];
+  const limitations = yield* boundedViewLimitationsSteps(
+    parent,
+    report.limitations,
+    required,
+  );
   return artifactSummaryView(parent, view, {
     operation: "inspect_uniffi_library",
     summary,
     examined: summary.namespace_count,
-    reportLimitations: report.limitations,
-    requiredLimitations: required,
+    limitations,
   });
+}
+
+export const projectUniffiLibraryView = (
+  parent: AnalysisViewParent,
+  admitted: AdmittedView,
+) => {
+  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "UniFFI library Evidence supports the summary view.",
+    );
+  const steps = projectUniffiLibrarySummarySteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

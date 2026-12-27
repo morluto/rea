@@ -362,8 +362,6 @@ it.each([
   const controller = new AbortController();
   const reason = { stage: "decoding" };
   const pending = decodeNodeSeaBlob(bytes, controller.signal);
-  // Let a batch run; cancellation must be observed before the whole table or
-  // padding scan finishes, without relying on elapsed-time assertions.
   await setImmediate();
   controller.abort(reason);
   await expect(pending).rejects.toMatchObject({
@@ -377,4 +375,25 @@ it("preserves cancellation before decoding even a malformed blob", async () => {
   await expect(
     decodeNodeSeaBlob(Buffer.alloc(0), AbortSignal.abort(reason)),
   ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
+});
+
+it("locates short reads inside the SEA blob instead of using the executable size", async () => {
+  const blob = buildNodeSeaBlob({ codePath: "a.js", main: "abc" });
+  for (const [size, field, offset, availableBytes, requiredBytes] of [
+    [6, "header", 0, 6, 9],
+    [15, "size", 9, 6, 8],
+    [20, "value", 17, 3, 12],
+    [blob.length - 1, "value", blob.length - 3, 2, 3],
+  ] as const) {
+    await expect(
+      decodeNodeSeaBlob(blob.subarray(0, size)),
+    ).rejects.toMatchObject({
+      reason: "truncated",
+      parseFailure: {
+        field,
+        offset,
+        extent: { availableBytes, requiredBytes },
+      },
+    });
+  }
 });

@@ -140,7 +140,6 @@ it.each([
       bytes.writeUInt32LE(16, 36);
       bytes.write("a\0b\0", 44);
     } else {
-      // Two header-only commands, each with a complete eight-byte frame.
       for (const offset of [32, 40]) {
         bytes.writeUInt32LE(0x0a, offset);
         bytes.writeUInt32LE(8, offset + 4);

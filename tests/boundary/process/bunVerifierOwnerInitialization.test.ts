@@ -14,8 +14,6 @@ it.each([
   async (_name, failure, rootClosed) => {
     const root = await createTestTempDirectory("rea-bun-owner-test-");
     await mkdir(join(root, "scripts", "lib"), { recursive: true });
-    // VerifierFixture loads src/process/PrivateRuntimeRoot.ts beside its
-    // copied scripts/lib, so the stand-in root sits there.
     await mkdir(join(root, "src", "process"), { recursive: true });
     await mkdir(join(root, "dist", "domain"), { recursive: true });
     await writeFile(

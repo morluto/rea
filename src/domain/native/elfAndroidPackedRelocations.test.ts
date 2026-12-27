@@ -213,7 +213,6 @@ it("admits equivalent expanded table work before iterating a compressed group", 
 });
 
 it("bounds Android packed relocation input and expanded work with caller structureBytes", () => {
-  // 100 RELA64 records = 2400 expanded bytes.
   const expandedFixture = packedImage(aps2Table([100, 0]));
   let expandedFailure: unknown;
   try {
@@ -239,7 +238,6 @@ it("bounds Android packed relocation input and expanded work with caller structu
     },
   });
 
-  // Non-APS2 garbage exceeding structureBytes stays malformed, not a budget refusal.
   const nonAps2Fixture = packedImage(Buffer.alloc(2048, 0x58));
   expect(() => [
     ...readElfRelocationWritesSteps(nonAps2Fixture.bytes, {
@@ -248,7 +246,6 @@ it("bounds Android packed relocation input and expanded work with caller structu
     }),
   ]).toThrow("lacks an APS2 header");
 
-  // Packed input bytes exceeding structureBytes fails before decoding APS2 header.
   const oversizedPacked = Buffer.concat([
     Buffer.from("APS2"),
     Buffer.alloc(2048, 0),
@@ -278,7 +275,6 @@ it("bounds Android packed relocation input and expanded work with caller structu
     },
   });
 
-  // Raising structureBytes above expanded bytes admits the table.
   const validPacked = aps2Table([3, 0x500 - 8, 3, 15, 8, 8, 0x20]);
   const validFixture = packedImage(validPacked);
   expect(() => [

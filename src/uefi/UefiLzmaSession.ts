@@ -1,10 +1,14 @@
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
+import { addAbortListener } from "node:events";
 import type { Readable, Writable } from "node:stream";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
-import { AnalysisTimeoutError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisTimeoutError,
+  isAborted,
+} from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { UEFI_FIRMWARE_LIMITS } from "../domain/uefi/uefiLimits.js";
 import type { UefiOperation } from "../domain/uefi/uefiFirmwareAnalysis.js";
@@ -66,7 +70,7 @@ const throwIfWorkerAborted = (
   signal: AbortSignal,
   snapshot: ProviderProcessSnapshot | null = null,
 ): void => {
-  if (signal.aborted) {
+  if (isAborted(signal)) {
     throw workerAbortFailure(signal, snapshot);
   }
 };
@@ -144,10 +148,11 @@ class ActiveWorkerStdin {
     }
     await new Promise<void>((resolve, reject) => {
       let settled = false;
+      let abortListener: ReturnType<typeof addAbortListener> | undefined;
       const finish = (outcome: () => void): void => {
         if (settled) return;
         settled = true;
-        signal.removeEventListener("abort", onAbort);
+        abortListener?.[Symbol.dispose]();
         this.stdin.off("error", onStreamError);
         this.stdin.off("close", onStreamClose);
         outcome();
@@ -174,7 +179,7 @@ class ActiveWorkerStdin {
           ),
         );
       };
-      signal.addEventListener("abort", onAbort, { once: true });
+      abortListener = addAbortListener(signal, onAbort);
       this.stdin.once("error", onStreamError);
       this.stdin.once("close", onStreamClose);
       this.stdin.write(frame, (err) => {
@@ -212,12 +217,6 @@ interface ActiveLzmaWorker {
   readonly resources: readonly string[];
 }
 
-/**
- * Per-scan bounded LZMA worker session. Spawns at most one isolated Node child
- * inside one `PrivateRuntimeRoot`, streams multiple compressed UEFI sections
- * over length-prefixed stdio frames, and stops the child before removing its
- * workspace root.
- */
 export class UefiLzmaSession {
   #active: ActiveLzmaWorker | undefined;
 
@@ -420,7 +419,7 @@ export class UefiLzmaSession {
       } catch (cause: unknown) {
         throwCommandPreparationFailure(
           cause,
-          signal.aborted
+          isAborted(signal)
             ? signal.reason instanceof AnalysisTimeoutError
               ? "timeout"
               : "cancelled"

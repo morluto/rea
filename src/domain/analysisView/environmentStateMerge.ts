@@ -6,10 +6,8 @@ import {
   type StateEntity,
 } from "./environmentStateRules.js";
 
-/** One entity object as one tool recorded it. */
 export interface StateObservation {
   readonly position: number;
-  /** Where in its read the entity was listed; 0 for an item read. */
   readonly index: number;
   readonly ordinal: number;
   readonly tool: string;
@@ -17,17 +15,14 @@ export interface StateObservation {
   readonly object: JsonObject;
 }
 
-/** Every init observation of one entity, with where it was first seen. */
 export interface ObservedEntity {
   readonly type: string;
   readonly collection: string;
   readonly id: string;
-  /** The earliest recorded sighting: timeline position, then position in its list. */
   order: readonly [number, number];
   readonly observations: StateObservation[];
 }
 
-/** Collection order: type, collection, then first sighting. */
 export const compareObservedEntities = (
   left: ObservedEntity,
   right: ObservedEntity,
@@ -37,7 +32,6 @@ export const compareObservedEntities = (
   left.order[0] - right.order[0] ||
   left.order[1] - right.order[1];
 
-/** One entity: item views' latest values win over list views', and a view whose latest values differ keeps them. */
 export const mergeObservedEntity = (entity: ObservedEntity): StateEntity => {
   const latest = new Map<string, StateObservation>();
   for (const observation of entity.observations)
@@ -66,7 +60,6 @@ export const mergeObservedEntity = (entity: ObservedEntity): StateEntity => {
       }))
       .filter((view) => Object.keys(view.fields).length > 0)
       .sort((left, right) => compare(left.tool, right.tool)),
-    // Cited in timeline order, whichever plan observed them first.
     record_ordinals: [
       ...new Set(
         entity.observations
@@ -77,13 +70,6 @@ export const mergeObservedEntity = (entity: ObservedEntity): StateEntity => {
   };
 };
 
-/**
- * How observed values changed, per entity in timeline order. A shared field that differs from the
- * previous repeat of the same request line is volatile, unless a recorded write lies between them;
- * a field that differs from its previous observation on another line across a write rewrites the
- * type. Either across a write means the reads do not agree on one initial state; each such pair of
- * observations is a span the type's initial reads can end before.
- */
 export const classifyEntityChanges = (
   entities: Iterable<ObservedEntity>,
   lineOf: (observation: StateObservation) => readonly string[],
@@ -119,7 +105,6 @@ export const classifyEntityChanges = (
       (left, right) => left.position - right.position,
     );
     const lastOfLine = new Map<string, StateObservation>();
-    // Sparse projections do not erase where each field was last observed.
     const lastOfField = new Map<
       string,
       { readonly observation: StateObservation; readonly line: string }
@@ -129,7 +114,6 @@ export const classifyEntityChanges = (
       const repeat = lastOfLine.get(line);
       if (repeat !== undefined) {
         if (writeBetween(repeat, after)) {
-          // Key additions/removals are changes too, even when every shared field is unchanged.
           if (!same(repeat.object, after.object))
             rewrite(entity.type, repeat, after);
         } else

@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { vi } from "vitest";
 
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import type { FakeCommandOptions } from "./reverseEngineeringService.js";
+import type {
+  FakeCommand,
+  FakeCommandOptions,
+} from "./reverseEngineeringService.js";
 
 export type { FakeCommandOptions };
 
-/** A selected executable on disk; the injected runner never executes it. */
 export const rizinExecutableFixture = async () => {
   const directory = await createTestTempDirectory("rea-rizin-identity-");
   const executable = join(directory, "rizin");
@@ -23,19 +25,22 @@ export const rizinExecutableFixture = async () => {
   return { executable, path, digest };
 };
 
-/** A fake runner: `-v` prints the banner, any other command fixed output. */
-export const versionProbeRunner = (banner: () => string) =>
+type ProbeOutput = Awaited<ReturnType<FakeCommand>>;
+
+export const versionProbeRunner = (probe: () => string | ProbeOutput) =>
   vi.fn(
     async (
       _command: string,
       args: readonly string[],
       _options?: FakeCommandOptions,
-    ) => ({
-      stdout: args[0] === "-v" ? banner() : "command output",
-      stderr: "",
-    }),
+    ): Promise<ProbeOutput> => {
+      if (args[0] !== "-v") return { stdout: "command output", stderr: "" };
+      const output = probe();
+      return typeof output === "string"
+        ? { stdout: output, stderr: "" }
+        : output;
+    },
   );
 
-/** The version probes a fake runner has received. */
 export const versionProbeCount = (run: ReturnType<typeof versionProbeRunner>) =>
   run.mock.calls.filter(([, args]) => args[0] === "-v").length;

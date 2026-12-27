@@ -3,7 +3,8 @@ import type {
   GpuLocation,
 } from "../domain/gpu/gpuCodeObjects.js";
 import { BinaryFormatFailure } from "../domain/binaryContainer.js";
-import { amdCount, amdRecord, amdString } from "./AmdGpuMetadata.js";
+import { amdCount, amdRecord } from "./AmdGpuMetadata.js";
+import { stringOrNull } from "../domain/stringOrNull.js";
 import { rejectGpu } from "./GpuSource.js";
 
 type Pipeline = GpuAmdPalMetadata["pipelines"][number];
@@ -13,12 +14,6 @@ export interface AmdPalNotes {
   readonly limitations: readonly string[];
 }
 
-/**
- * Accumulates the PAL-ABI pipeline declarations of one code object's
- * `amdpal.pipelines` notes (LLVM AMDGPUUsage, AMDPAL code object metadata).
- * Container shapes the schema requires are malformed when violated; a scalar
- * of an unexpected type stays unknown with a limitation.
- */
 export class AmdPalMetadataReader {
   readonly #pipelines: Pipeline[] = [];
   readonly #limitations: string[] = [];
@@ -26,7 +21,6 @@ export class AmdPalMetadataReader {
   #version: GpuAmdPalMetadata["version"] = null;
   #notes = 0;
 
-  /** Read one note map; earlier notes and pipelines survive a later failure. */
   read(metadata: Record<string, unknown>, location: GpuLocation): void {
     this.#notes++;
     const note = `AMDGPU PAL note ${String(this.#notes - 1)}`;
@@ -67,7 +61,6 @@ export class AmdPalMetadataReader {
     }
   }
 
-  /** Declared facts, with limitations for values that remain unknown. */
   result(): AmdPalNotes | null {
     return this.#notes === 0
       ? null
@@ -86,8 +79,6 @@ export class AmdPalMetadataReader {
       Array.isArray(value) && value.length === 2 ? value.map(amdCount) : null;
     const declared = Object.hasOwn(metadata, "amdpal.version");
     const valid = parts !== null && !parts.includes(null);
-    // LLVM omits amdpal.version unless the module sets one, so absence
-    // leaves the version null without a limitation.
     if (declared && !valid)
       this.#limit(
         `${note} amdpal.version is not two unsigned integers; the version is unknown`,
@@ -109,7 +100,7 @@ export class AmdPalMetadataReader {
 
   #string(row: Record<string, unknown>, key: string, where: string) {
     if (!Object.hasOwn(row, key)) return null;
-    const value = amdString(row[key]);
+    const value = stringOrNull(row[key]);
     if (value === null)
       this.#limit(`${where} ${key} is not a string; it remains unknown`);
     return value;
@@ -125,7 +116,6 @@ export class AmdPalMetadataReader {
     return value;
   }
 
-  /** Stage maps are keyed by declared stage names, kept as written. */
   #entries(
     row: Record<string, unknown>,
     key: string,
@@ -147,7 +137,7 @@ export class AmdPalMetadataReader {
   ): string[] | null {
     if (!Object.hasOwn(shader, ".hardware_mapping")) return null;
     const value = shader[".hardware_mapping"];
-    const stages = Array.isArray(value) ? value.map(amdString) : null;
+    const stages = Array.isArray(value) ? value.map(stringOrNull) : null;
     if (stages === null || stages.includes(null))
       rejectGpu(`${where} .hardware_mapping is not an array of strings`);
     return stages as string[];

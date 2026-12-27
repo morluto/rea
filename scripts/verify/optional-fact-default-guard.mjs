@@ -1,19 +1,3 @@
-// Counts optional parsed facts defaulted to an observed value in comparison,
-// coverage and count code: a property read (`report.count`,
-// `side?.omitted`) followed by `?? 0`, `?? []` or `?? false`, including the
-// last link of a chain (`left.count ?? right.count ?? 0`). Map accumulators
-// (`map.get(k) ?? []`) and indexed reads (`bytes[i] ?? 0`) end in a call or
-// element read, not a property read, so they are not counted.
-//
-// A default that is legitimate (a request default such as a pagination
-// offset, a library field that is optional by contract, or absence that is
-// modelled elsewhere) carries a comment on the line before its expression,
-// on that expression's first line, or on the default's line:
-// `// optional-fact-default: <why the default is not an observation>`.
-//
-// The source is tokenized by source-tokens.mjs, so only executable
-// expressions are counted and exemption markers are read only from comments.
-
 import { isReasonMarker } from "./reason-marker.mjs";
 import { tokenize } from "./source-tokens.mjs";
 
@@ -26,13 +10,21 @@ export const isComparisonOrCountFile = (path) =>
 
 const kind = (token) => (token?.kind === "punct" ? token.text : undefined);
 
-const isPropertyRead = (tokens, end) =>
-  tokens[end]?.kind === "id" &&
-  (kind(tokens[end - 1]) === "." || kind(tokens[end - 1]) === "?.");
+const skipNonNullAssertions = (tokens, end) => {
+  while (tokens[end]?.nonNullAssertion === true) end -= 1;
+  return end;
+};
+
+const isPropertyRead = (tokens, end) => {
+  const property = skipNonNullAssertions(tokens, end);
+  return (
+    tokens[property]?.kind === "id" &&
+    (kind(tokens[property - 1]) === "." || kind(tokens[property - 1]) === "?.")
+  );
+};
 
 const closers = { ")": "(", "]": "[", "}": "{" };
 
-/** Index of the bracket that opens the group closed at `close`. */
 const matchingOpen = (tokens, close) => {
   let depth = 0;
   for (let at = close; at >= 0; at -= 1) {
@@ -46,16 +38,16 @@ const matchingOpen = (tokens, close) => {
   return undefined;
 };
 
-/** Ends a callee or object, so a following `(` or `[` is a call or element read. */
 const endsOperand = (token) =>
   (token?.kind === "id" && token.keyword !== true) ||
+  token?.nonNullAssertion === true ||
   kind(token) === ")" ||
   kind(token) === "]";
 
-/** First token of the member, call and element chain ending at `end`. */
 const operandStart = (tokens, end) => {
   let at = end;
   for (;;) {
+    at = skipNonNullAssertions(tokens, at);
     const text = kind(tokens[at]);
     if (text === ")" || text === "]") {
       const open = matchingOpen(tokens, at);
@@ -73,7 +65,6 @@ const operandStart = (tokens, end) => {
   }
 };
 
-/** First token of the `??` chain whose last operand ends at `end`. */
 const chainStart = (tokens, end) => {
   let at = operandStart(tokens, end);
   while (kind(tokens[at - 1]) === "??" && at >= 2)
@@ -89,9 +80,6 @@ const isObservedDefault = (tokens, at) => {
   return undefined;
 };
 
-// Tokens that end the `??` expression, so the literal is the whole right
-// operand. Any other operator binds tighter (`?? 0 | mask`, `?? 0 + 1`) and
-// makes the default a computed value.
 const endsDefault = new Set([")", "]", "}", ",", ";", ":", "?", "??"]);
 
 const isWholeDefault = (tokens, last, lineOf) => {
@@ -102,7 +90,6 @@ const isWholeDefault = (tokens, last, lineOf) => {
     endsDefault.has(kind(next))
   )
     return true;
-  // A statement that ends without a semicolon continues on a later line.
   return (
     next.kind !== "punct" &&
     !["as", "satisfies", "in", "instanceof"].includes(next.text) &&
@@ -132,7 +119,6 @@ export const optionalFactDefaultCount = (source) => {
   };
   const exempt = new Set(
     comments
-      // A marker without a reason does not exempt a default.
       .filter(({ text }) => isReasonMarker(text, "optional-fact-default"))
       .map(({ end }) => lineOf(end - 1)),
   );
@@ -142,9 +128,6 @@ export const optionalFactDefaultCount = (source) => {
     const last = isObservedDefault(tokens, at + 1);
     if (last === undefined) return;
     if (!isWholeDefault(tokens, last, lineOf)) return;
-    // A marker belongs to the expression it opens or ends: the line before
-    // the chain, its first line, or the default's line. A marker on a line in
-    // between explains a nested expression, not this default.
     const start = lineOf(tokens[chainStart(tokens, at - 1)].start);
     const end = lineOf(tokens[last].start);
     if ([start - 1, start, end].some((line) => exempt.has(line))) return;

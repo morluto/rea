@@ -3,7 +3,6 @@ import {
   type Il2cppMetadata,
 } from "./il2cppMetadata.js";
 
-/** Fresh empty facts for domain and application boundary tests. */
 export const createEmptyIl2cppMetadataFixture = (): Il2cppMetadata => ({
   artifact: {
     path: "/artifacts/global-metadata.dat",

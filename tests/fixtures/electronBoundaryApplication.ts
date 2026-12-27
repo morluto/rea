@@ -1,7 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-/** Write a source-owned Electron boundary fixture; none of its code is executed. */
 export const writeElectronBoundaryFixture = async (
   root: string,
 ): Promise<void> => {

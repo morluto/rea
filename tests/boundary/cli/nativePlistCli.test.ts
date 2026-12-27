@@ -28,6 +28,31 @@ describe.skipIf(process.platform !== "darwin")(
   "native plist CLI selection",
   () => {
     cliTest(
+      "reports a cut binary plist header as truncated through native inspection",
+      async ({ cli }) => {
+        const directory = await createTestTempDirectory(
+          "rea-short-binary-plist-",
+        );
+        for (const signature of ["bplist", "bplist0"]) {
+          const path = join(directory, signature + ".plist");
+          await writeFile(path, signature);
+          const result = await inspectPlist(cli, path);
+          expect(result.exitCode, result.stderr).toBe(1);
+          expect(result.json).toMatchObject({
+            code: "unsupported_target",
+            details: {
+              format: "plist",
+              failure_kind: "truncated",
+              field: "header",
+              offset: 0,
+              available_bytes: signature.length,
+              required_bytes: 8,
+            },
+          });
+        }
+      },
+    );
+    cliTest(
       "inspects an outside plist only as its own target",
       async ({ cli }) => {
         const directory = await createTestTempDirectory("rea-plist-cli-scope-");
@@ -69,7 +94,6 @@ describe.skipIf(process.platform !== "darwin")(
       },
     );
 
-    // Targets are app-relative: the bundle, its program file, or a plist file.
     cliTest.for([
       ["default", "", undefined, "default"],
       ["alternate", "", "Contents/Alternate.plist", "alternate"],
@@ -260,10 +284,8 @@ describe.skipIf(process.platform !== "darwin")(
             "<key>CFBundleIdentifier</key><string>com.example.types</string>",
             "<key>Blob</key><data>AAEC</data>",
             "<key>Separators</key><string>a\u0085b\u2028c\u2029d</string>",
-            // CoreFoundation keeps a literal CR, so plutil's binary conversion holds it too.
             "<key>Returns</key><string>a\rb\r\nc\nd</string>",
             "<key>Built</key><date>2020-01-01T00:00:00Z</date>",
-            // Parse the unsigned extended year as a UTC field, without JS string-date inference.
             "<key>Far</key><date>11507-08-17T05:20:00Z</date>",
             "<key>Ratio</key><real>nan</real>",
             "<key>Nested</key><array><dict>",
@@ -309,7 +331,6 @@ describe.skipIf(process.platform !== "darwin")(
               ],
             },
             bundle: { identifier: "com.example.types", executable: "App" },
-            // An XML source also records its successful native format validation.
             provenance:
               format === "xml"
                 ? [

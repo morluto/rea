@@ -3,17 +3,32 @@ import { parse, relative, resolve, sep } from "node:path";
 
 import { createVitest, parseCLI } from "vitest/node";
 
-// CLI file filters are substring matches. Select discovered specifications by
-// identity instead, retaining each project's include/exclude and runner settings.
+import {
+  BUILT_TEST_PROJECTS,
+  LINUX_X64_BUILT_TEST_FILES,
+} from "./lib/test-projects.mjs";
+
 const args = process.argv.slice(2);
 const ciSelected = args[0] === "ci-selected";
-if (ciSelected) args[0] = "run";
+const ciFastBuilt = args[0] === "ci-fast-built";
+const ciWindowsGated = args[0] === "ci-windows-gated";
+const ciInventory = ciFastBuilt || ciWindowsGated;
+if (ciSelected || ciInventory) args[0] = "run";
 const { filter, options } = parseCLI(["vitest", ...args]);
 if (
-  ciSelected &&
+  (ciSelected || ciInventory) &&
   (options.testNamePattern !== undefined || options.tagsFilter !== undefined)
 )
   throw new Error("Selected test groups cannot filter cases by name or tag");
+if (ciFastBuilt && filter.length > 0)
+  throw new Error("Fast built test groups use the configured test inventory");
+if (ciWindowsGated && filter.length > 0)
+  throw new Error("Windows-gated test groups use the tracked test inventory");
+const requested = ciWindowsGated
+  ? (await import("./ci/darwin-gated-tests.mjs")).windowsX64GatedTests(
+      process.cwd(),
+    )
+  : filter;
 const vitest = await createVitest({ ...options, watch: false });
 const signalExitCodes = { SIGINT: 130, SIGTERM: 143 };
 let shutdownSignal;
@@ -32,8 +47,16 @@ try {
   if (shutdownSignal === undefined) await vitest.standalone();
   if (shutdownSignal === undefined) {
     const discovered = new Map();
-    for (const specification of await vitest.globTestSpecifications()) {
+    for (const specification of await testInventory()) {
       const path = resolve(specification.moduleId);
+      if (
+        ciFastBuilt &&
+        (!BUILT_TEST_PROJECTS.some(
+          ({ name }) => name === specification.project.name,
+        ) ||
+          LINUX_X64_BUILT_TEST_FILES.includes(relative(process.cwd(), path)))
+      )
+        continue;
       const specifications = discovered.get(path) ?? [];
       specifications.push(specification);
       discovered.set(path, specifications);
@@ -41,7 +64,7 @@ try {
     const selected = new Set();
     const missing = [];
     let discoveredByIdentity;
-    for (const path of filter) {
+    for (const path of ciFastBuilt ? discovered.keys() : requested) {
       const absolute = resolve(path);
       let matches = discovered.get(absolute) ?? [];
       if (matches.length === 0) {
@@ -105,10 +128,24 @@ try {
         throw new Error(
           `Cannot run ${shard.count} shards for ${specifications.length} selected test specifications`,
         );
-      // runTestSpecifications takes the final inventory for this shard.
       specifications = await new sequence.sequencer(vitest).shard(
         specifications,
       );
+    }
+    if (
+      (ciFastBuilt || (ciSelected && !vitest.config.coverage.enabled)) &&
+      shutdownSignal === undefined
+    ) {
+      const acceptance = specifications.find(
+        ({ project, moduleId }) =>
+          project.name === "acceptance" &&
+          (ciFastBuilt || moduleId.endsWith("Cli.test.ts")),
+      )?.project;
+      if (acceptance) {
+        const { completeDetailCommands } =
+          await import("./lib/complete-evidence.mjs");
+        acceptance.provide("cliDetailCommands", await completeDetailCommands());
+      }
     }
     if (shutdownSignal === undefined)
       await vitest.runTestSpecifications(specifications);
@@ -118,6 +155,22 @@ try {
 }
 if (shutdownSignal !== undefined)
   process.exitCode = signalExitCodes[shutdownSignal];
+
+async function testInventory() {
+  if (ciFastBuilt) return vitest.globTestSpecifications();
+
+  const specifications = [];
+  for (const path of requested) {
+    const absolute = resolve(path);
+    const matches = vitest.getModuleSpecifications(
+      absolute.split(sep).join("/"),
+    );
+    if (matches.length !== 1 || resolve(matches[0].moduleId) !== absolute)
+      return vitest.globTestSpecifications();
+    specifications.push(matches[0]);
+  }
+  return specifications;
+}
 
 async function hasMismatchedSymlinkComponent(selected, candidate) {
   const selectedAbsolute = resolve(selected);
@@ -144,7 +197,6 @@ async function hasMismatchedSymlinkComponent(selected, candidate) {
         lstat(selectedPath),
         lstat(candidatePath),
       ]);
-      // Matching inode/realpath does not make an excluded symlink a discovered path.
       if (selectedEntry.isSymbolicLink() || candidateEntry.isSymbolicLink())
         return true;
     }

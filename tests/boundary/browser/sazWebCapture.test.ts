@@ -17,7 +17,7 @@ import {
 } from "vitest";
 import { z } from "zod";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { webNetworkCaptureSummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { webNetworkCaptureSummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/webNetworkCaptureSummarySchema.js";
 import { evidenceRecordSelectionSchema } from "../../../src/domain/evidenceRecordSummary.js";
 import { lifecycleResultOf } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import {
@@ -25,6 +25,7 @@ import {
   webNetworkCaptureSchema,
 } from "../../../src/domain/webNetworkCapture.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { createSharedMcpSession } from "../../support/mcp/sharedMcpSession.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { protobufFrame } from "../../fixtures/protobufCapture.js";
@@ -44,13 +45,14 @@ import { issuesByContractField } from "../../support/cli/cliIssueFields.js";
 
 const it = runtimeTest.skipIf(!hasMemoryBound || !runtimeSupported);
 
-// Share schema compilation, not sessions or their retained Evidence.
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
-const connectSazMcp = () =>
-  connectLocalToolsMcp({}, undefined, {}, schemaValidation);
+const sazMcp = createSharedMcpSession((registerCleanup) =>
+  connectLocalToolsMcp({}, registerCleanup, {}, schemaValidation),
+);
+afterAll(() => sazMcp.close());
+const connectSazMcp = () => sazMcp.session.call();
 
-// Synthetic member fixtures based on Telerik's SAZ layout; not a real-producer golden.
 const compressedBody = gzipSync(Buffer.from("stored compressed body"));
 const members = (): [string, Buffer][] => [
   [
@@ -374,7 +376,6 @@ it("keeps automatic framing applicability unknown when SAZ Content-Type is exclu
     sha256: createHash("sha256").update(body).digest("hex"),
   });
 
-  // Repeated declarations with one media-type essence agree; distinct essences conflict.
   const visible = await inspect([
     "--record",
     "0",
@@ -391,7 +392,6 @@ it("keeps automatic framing applicability unknown when SAZ Content-Type is exclu
     ]);
     expect(record(ordinal)?.limitations).toEqual([]);
   }
-  // The first raw declaration, including its SAZ leading space, remains the reported value.
   expect(record(4)?.protobuf?.[0]?.content_type).toBe(" application/grpc");
   expect(record(1)?.protobuf).toBeUndefined();
   expect(record(1)?.limitations).toEqual([unknown]);
@@ -940,8 +940,6 @@ it("excludes explicit literals from XML, HTTP byte views, member coordinates and
     sha256: null,
     content_base64: null,
   });
-  // The Evidence ID hashes the already redacted record. Its hexadecimal
-  // spelling can contain the short session ID by coincidence.
   const { evidence_id, ...redactedRecord } = result;
   expect(JSON.stringify(redactedRecord)).not.toContain("0042");
 
@@ -1073,6 +1071,8 @@ it.each([
       ["raw/8_c.txt", Buffer.from("GET /a HTTP/1.1\r\n\r\n")],
       ["raw/9_c.txt", Buffer.from("GET /b HTTP/1.1\r\n\r\n")],
     ];
+  if (variant === "expanded-limit")
+    entries.push(["raw/8_c.txt", Buffer.alloc(33 * 1024 * 1024, 0x61)]);
   let bytes = await archive(
     entries,
     variant === "encrypted" ? "fixture-password" : undefined,
@@ -1088,22 +1088,17 @@ it.each([
     expect(offset).toBeGreaterThan(0);
     bytes[offset + 9] = 0x35;
   }
-  if (variant === "expanded-limit") {
-    const central = bytes.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
-    bytes.writeUInt32LE(33 * 1024 * 1024, central + 24);
-  }
   const path = await fixture(bytes);
   const result = await cliResponse(path, ["--record", "0"]);
   expect(result.ok, result.stdout).toBe(false);
   const failure = JSON.parse(result.stdout);
-  expect(failure.category).toBe(
+  expect(failure.category, result.stdout).toBe(
     ["encrypted", "unknown-member", "dtd"].includes(variant)
       ? "unsupported_provider"
       : "invalid_input",
   );
   if (variant === "encrypted")
     expect(failure.message).toContain("export an unencrypted copy");
-  // Expanded size is a caller-correctable input bound, not a decoder failure.
   if (variant === "expanded-limit") {
     const error = failure;
     expect(error.code).toBe("invalid_request");
@@ -1124,7 +1119,6 @@ it.each([
     });
     expect(response.isError).toBe(true);
     const mcpFailure = parseMcpToolError(response);
-    // The CLI names the capture by its argument, otherwise as MCP does.
     const cliError = issuesByContractField(error, {
       capturePath: "capture_path",
     }) as typeof error;
@@ -1153,7 +1147,6 @@ it.each([
 });
 
 it("names the ZIP decoder window instead of the expanded-input budget for a large-window member", async () => {
-  // Window descriptor 0x90 declares 256 MiB, above the ZIP reader's window.
   const { content, compressed } = zstandardWindowFrameFixture(0x90);
   const path = await fixture(
     zstandardZipFixture(content, { compressed, name: "raw/1_c.txt" }),
@@ -1174,7 +1167,6 @@ it("names the ZIP decoder window instead of the expanded-input budget for a larg
         narrowing: ZIP_ZSTANDARD_WINDOW_CEILING.narrowing,
       },
     },
-    // The recovery is the reader's ceiling through the refusal formatter.
     remediation: {
       action: analysisRefusalRemediation({
         kind: "fixed_ceiling",

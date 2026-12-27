@@ -1,10 +1,10 @@
+import { projectView } from "../../../tests/fixtures/projectAnalysisView.js";
 import { vsixInspectionReport } from "../../../tests/fixtures/vsixInspectionReport.js";
 import { expect, it } from "vitest";
 import { createEvidence } from "../evidence.js";
 import { projectAnalysisView } from "./analysisView.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
-import { vsixPackageSummaryViewResultSchema } from "./analysisViewResult.js";
-import { analysisViewRequestSchema } from "./analysisViewRequest.js";
+import { vsixPackageSummaryViewResultSchema } from "./summarySchemas/vsixPackageSummarySchema.js";
 
 const report = vsixInspectionReport();
 
@@ -34,12 +34,9 @@ const parent = (override: typeof report = report): AnalysisViewParent => {
 };
 
 it("summarizes VS Code extension Evidence with identity and counts", () => {
-  const result = projectAnalysisView(
-    parent(),
-    analysisViewRequestSchema.parse({ kind: "summary" }),
+  const view = vsixPackageSummaryViewResultSchema.parse(
+    projectView(parent(), { kind: "summary" }),
   );
-  if (!result.ok) throw result.error;
-  const view = vsixPackageSummaryViewResultSchema.parse(result.value);
   expect(view.summary).toMatchObject({
     vsix_identity: { id: "demo.hello", version: "1.2.3" },
     text_truncated: false,
@@ -72,12 +69,9 @@ it("bounds oversized summary text fields without splitting surrogate pairs", () 
       browser: null,
     },
   });
-  const result = projectAnalysisView(
-    source,
-    analysisViewRequestSchema.parse({ kind: "summary" }),
+  const view = vsixPackageSummaryViewResultSchema.parse(
+    projectView(source, { kind: "summary" }),
   );
-  if (!result.ok) throw result.error;
-  const view = vsixPackageSummaryViewResultSchema.parse(result.value);
   expect(view.summary.text_truncated).toBe(true);
   expect(view.summary.vsix_identity?.description).toBe("a".repeat(399));
   expect(view.summary.vsix_identity?.display_name?.length).toBe(200);
@@ -91,4 +85,43 @@ it("bounds oversized summary text fields without splitting surrogate pairs", () 
       expect.stringContaining("truncated"),
     ]),
   );
+});
+
+it("preserves validation paths for nested VSIX rows and the limitations list", () => {
+  const result = projectAnalysisView(
+    {
+      ...parent(),
+      normalizedResult: {
+        ...report,
+        contributes: {
+          ...report.contributes,
+          commands: [
+            { command: "demo.show", title: null, default_title: false },
+          ],
+        },
+        extension_dependencies: {
+          ...report.extension_dependencies,
+          vsixmanifest: [12],
+        },
+        limitations: [],
+      },
+    },
+    { kind: "summary" },
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      issues: expect.arrayContaining(
+        [
+          ["contributes", "commands", 0, "default_title"],
+          ["extension_dependencies", "vsixmanifest", 0],
+          ["limitations"],
+        ].map((path) =>
+          expect.objectContaining({
+            path: ["source", "normalized_result", ...path],
+          }),
+        ),
+      ),
+    },
+  });
 });

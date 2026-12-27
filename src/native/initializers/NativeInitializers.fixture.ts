@@ -1,5 +1,3 @@
-/** Synthetic ELF and Mach-O images with known initializer slots. */
-
 import { name16 } from "../apple/MachoName.fixture.js";
 
 const elfIdent = (
@@ -113,7 +111,6 @@ const cStringTable = (
   return { bytes: Buffer.concat(parts), offsets };
 };
 
-/** Linked ELF64 with two unmapped targets beside a one-byte mapped constructor. */
 export const elfUnmappedInitializerTargets = (
   options: { readonly type?: 2 | 3; readonly metadataAllocated?: boolean } = {},
 ): Buffer => {
@@ -157,10 +154,6 @@ export const elfUnmappedInitializerTargets = (
   return file;
 };
 
-/**
- * ELF64 PIE: DT_INIT, RELATIVE init_array, one import, one RELR fini slot.
- * `needed` prepends that many DT_NEEDED entries, which repeat by design.
- */
 export const elf64PieInitializers = (
   needed = 0,
   relrTags: "standard" | "android" = "standard",
@@ -247,16 +240,28 @@ export const elf64PieInitializers = (
   return file;
 };
 
-/** Two initializer addresses share source bytes; only the original has a section RELA write. */
+export const elf64OverlappedInitArray = (
+  name: string,
+  type: number,
+  flags: number,
+): Buffer => {
+  const file = elf64PieInitializers();
+  const namesSizeAt = 0x800 + 11 * 64 + 32;
+  const nameOffset = Number(file.readBigUInt64LE(namesSizeAt));
+  file.write(name, 0x680 + nameOffset, "latin1");
+  file.writeBigUInt64LE(BigInt(nameOffset + name.length + 1), namesSizeAt);
+  file.writeUInt16LE(13, 60);
+  shdr64(file, 12, 0x800, nameOffset, type, flags, 0x200, 0x200, 16);
+  return file;
+};
+
 export const elf64AliasedInitializers = (): Buffer => {
   const file = elf64PieInitializers();
   file.writeUInt16LE(3, 56);
   phdr64(file, 176, 1, 6, 0x200, 0x1200, 24);
-  // Observe both mappings through independent dynamic array declarations.
   dyn64(file, 2, 25, 0x1200);
   dyn64(file, 3, 27, 8);
   dyn64(file, 6, 32, 0x200);
-  // Exercise the allocated section-relocation fallback rather than DT_RELA.
   for (let index = 8; index <= 10; index++)
     dyn64(file, index, 0x70000000 + index, 0);
   return file;
@@ -305,7 +310,6 @@ const shdr32 = (
   file.writeUInt32LE(entsize, at + 36);
 };
 
-/** ELF32 image whose one init_array slot is an in-place R_386_RELATIVE addend. */
 export const elf32RelativeInitializers = (): Buffer => {
   const file = Buffer.alloc(0x480);
   const strtab = cStringTable(["ctor"]);
@@ -353,11 +357,53 @@ export const elf32RelativeInitializers = (): Buffer => {
   return file;
 };
 
-/**
- * ET_REL object: every section starts at address 0. `.ctors` holds sentinel -1,
- * one R_X86_64_64 slot against `ctor`, and sentinel 0. `.init_array` holds one
- * slot against the `.text` section symbol plus addend 8, where `init_b` lives.
- */
+export const elfArmRelocatableInitializers = (
+  slots: readonly { readonly kind: number; readonly symbol: 1 | 2 | 3 }[],
+): Buffer => {
+  const file = Buffer.alloc(0x400);
+  const strtab = cStringTable(["arm_ctor", "thumb_ctor", "external_ctor"]);
+  const shstr = cStringTable([
+    ".text",
+    ".init_array",
+    ".rel.init_array",
+    ".symtab",
+    ".strtab",
+    ".shstrtab",
+  ]);
+  elfIdent(file, 32, 1, 40);
+  file.writeUInt32LE(0x280, 32);
+  file.writeUInt16LE(52, 40);
+  file.writeUInt16LE(40, 46);
+  file.writeUInt16LE(7, 48);
+  file.writeUInt16LE(6, 50);
+  slots.forEach(({ kind, symbol }, index) => {
+    file.writeUInt32LE(index * 4, 0xa0 + index * 8);
+    file.writeUInt32LE((symbol << 8) | kind, 0xa4 + index * 8);
+  });
+  [
+    { value: 4, section: 1 },
+    { value: 9, section: 1 },
+    { value: 0, section: 0 },
+  ].forEach(({ value, section }, index) => {
+    const at = 0xd0 + index * 16;
+    file.writeUInt32LE(strtab.offsets[index] ?? 0, at);
+    file.writeUInt32LE(value, at + 4);
+    file.writeUInt8(section === 0 ? 0x10 : 0x12, at + 12);
+    file.writeUInt16LE(section, at + 14);
+  });
+  strtab.bytes.copy(file, 0x110);
+  shstr.bytes.copy(file, 0x150);
+  const name = (index: number): number => shstr.offsets[index] ?? 0;
+  shdr32(file, 1, name(0), 1, 6, 0, 0x60, 16);
+  shdr32(file, 2, name(1), 14, 3, 0, 0x80, slots.length * 4);
+  shdr32(file, 3, name(2), 9, 0x40, 0, 0xa0, slots.length * 8, 4, 8);
+  file.writeUInt32LE(2, 0x280 + 3 * 40 + 28);
+  shdr32(file, 4, name(3), 2, 0, 0, 0xc0, 64, 5, 16);
+  shdr32(file, 5, name(4), 3, 0, 0, 0x110, strtab.bytes.length);
+  shdr32(file, 6, name(5), 3, 0, 0, 0x150, shstr.bytes.length);
+  return file;
+};
+
 export const elfRelocatableCtors = (): Buffer => {
   const file = Buffer.alloc(0x740);
   const strtab = cStringTable(["ctor", "init_b"]);
@@ -397,7 +443,6 @@ export const elfRelocatableCtors = (): Buffer => {
   return file;
 };
 
-/** MIPS64 little-endian RELA: its symbol word precedes four one-byte type fields. */
 export const elfMips64RelocatableInitializer = (relocated = true): Buffer => {
   const file = Buffer.alloc(0x4c0);
   const names = cStringTable([
@@ -409,16 +454,16 @@ export const elfMips64RelocatableInitializer = (relocated = true): Buffer => {
     ".shstrtab",
   ]);
   elfIdent(file, 64, 1, 8);
-  file.writeUInt32LE(0x60000000, 48); // EF_MIPS_ARCH_64, n64 ABI.
+  file.writeUInt32LE(0x60000000, 48);
   file.writeBigUInt64LE(0x300n, 40);
   file.writeUInt16LE(64, 52);
   file.writeUInt16LE(64, 58);
   file.writeUInt16LE(7, 60);
   file.writeUInt16LE(6, 62);
-  file.writeBigUInt64LE(0xfeedn, 0x88); // Stored word is not the RELA value.
-  file[0x9f] = 18; // r_sym=0, r_ssym/type3/type2=0, r_type=R_MIPS_64.
+  file.writeBigUInt64LE(0xfeedn, 0x88);
+  file[0x9f] = 18;
   file.writeBigInt64LE(0x1234n, 0xa0);
-  sym64(file, 0xd8, 0, 3, 1, 0); // Local .text section symbol after STN_UNDEF.
+  sym64(file, 0xd8, 0, 3, 1, 0);
   names.bytes.copy(file, 0x110);
   const name = (index: number): number => names.offsets[index] ?? 0;
   shdr64(file, 1, 0x300, name(0), 1, 6, 0, 0x80, 8);
@@ -472,7 +517,6 @@ const section64 = (
   file.writeUInt32LE(flags, at + 64);
 };
 
-/** Little-endian arm64 image with one chained initializer, one offset, one raw terminator. */
 export const machoArm64Initializers = (): Buffer => {
   const file = Buffer.alloc(0x8000);
   const base = 0x100000000n;
@@ -556,7 +600,6 @@ export const machoArm64Initializers = (): Buffer => {
   return file;
 };
 
-/** Universal Mach-O whose arm64 slice is `machoArm64Initializers`. */
 export const machoArm64FatInitializers = (): Buffer => {
   const thin = machoArm64Initializers();
   const file = Buffer.alloc(0x1000 + thin.length);
@@ -571,22 +614,15 @@ export const machoArm64FatInitializers = (): Buffer => {
   return file;
 };
 
-/**
- * The arm64 image with LC_DYLD_INFO_ONLY in place of chained fixups: a legacy
- * rebase opcode covers the `__mod_init_func` slot, which stores its target.
- */
 export const machoArm64LegacyRebaseInitializers = (): Buffer => {
   const file = machoArm64Initializers();
-  // Turn LC_DYLD_CHAINED_FIXUPS into a 16-byte LC_SOURCE_VERSION.
   file.writeUInt32LE(0x2a, 496);
   file.writeBigUInt64LE(0n, 504);
-  // Append LC_DYLD_INFO_ONLY after LC_SYMTAB.
   file.writeUInt32LE(5, 16);
   file.writeUInt32LE(504 + 48, 20);
   file.writeUInt32LE(0x80000022, 536);
   file.writeUInt32LE(48, 540);
   file.writeUInt32LE(0x3300, 544);
-  // SET_TYPE_IMM(pointer), SET_SEGMENT_AND_OFFSET_ULEB(__DATA, 0), DO_REBASE_IMM_TIMES(1), DONE.
   const rebase = Buffer.from([0x11, 0x21, 0x00, 0x51, 0x00]);
   file.writeUInt32LE(rebase.length, 548);
   rebase.copy(file, 0x3300);
@@ -594,11 +630,6 @@ export const machoArm64LegacyRebaseInitializers = (): Buffer => {
   return file;
 };
 
-/**
- * i386 MH_EXECUTE with one `__mod_init_func` slot storing `_init` and an
- * LC_DYLD_INFO_ONLY whose bind stream has `bindSize` bytes. 32-bit images have
- * no fixup decoder here.
- */
 export const macho32Initializers = (bindSize: number): Buffer => {
   const file = Buffer.alloc(0x2000);
   file.writeUInt32LE(0xfeedface, 0);
@@ -666,12 +697,6 @@ export const macho32Initializers = (bindSize: number): Buffer => {
   return file;
 };
 
-/**
- * x86-64 MH_OBJECT: `_before` at 0x0 and `_startup` at 0x10 in `__text`. The
- * first `__mod_init_func` slot stores 0 under an external
- * X86_64_RELOC_UNSIGNED against `_startup`; the second stores 0 under a
- * section-ordinal entry, so its stored address names `_before`.
- */
 export const machoX8664ObjectInitializers = (): Buffer => {
   const file = Buffer.alloc(0x300);
   file.writeUInt32LE(0xfeedfacf, 0);
@@ -685,10 +710,8 @@ export const machoX8664ObjectInitializers = (): Buffer => {
   section64(file, 184, "__mod_init_func", "__DATA", 0x20n, 16, 0x220, 0x9);
   file.writeUInt32LE(0x240, 184 + 56);
   file.writeUInt32LE(2, 184 + 60);
-  // r_address 0, r_symbolnum 1 (_startup), r_length 3, r_extern 1, UNSIGNED.
   file.writeUInt32LE(0, 0x240);
   file.writeUInt32LE(1 | (3 << 25) | (1 << 27), 0x244);
-  // r_address 8, r_symbolnum 1 (section __text), r_length 3, r_extern 0.
   file.writeUInt32LE(8, 0x248);
   file.writeUInt32LE(1 | (3 << 25), 0x24c);
   file.writeUInt32LE(0x2, 264);
@@ -710,20 +733,6 @@ export const machoX8664ObjectInitializers = (): Buffer => {
   return file;
 };
 
-/**
- * LLVM 19.1.7 golden: llvm-mc -triple=x86_64-apple-macosx -filetype=obj input.s.
- * Producer source (Lstartup is a temporary label, absent from the symbol table):
- *   .text
- *   .space 8, 0x90
- *   Lstartup: ret
- *   .globl _alias
- *   .set _alias, _external
- *   .section __DATA,__mod_init_func,mod_init_funcs
- *   .p2align 3
- *   .quad Lstartup
- * llvm-readobj --symbols --relocations confirms N_INDR _alias has n_value=8
- * (the string index of _external), and the slot has a section-relative relocation.
- */
 export const machoIndirectInitializerGolden = (): Buffer =>
   Buffer.from(
     "z/rt/gcAAAEDAAAAAQAAAAMAAABQAQAAAAAAAAAAAAAZAAAA6AAAAAAAAAAAAAAAAAAAAAAAAAAA" +
@@ -737,14 +746,10 @@ export const machoIndirectInitializerGolden = (): Buffer =>
     "base64",
   );
 
-/** An n_value string index collides with a real initializer address. */
 export const machoInitializerSymbolKinds = (type: number): Buffer => {
   const file = Buffer.alloc(0x400);
   machoX8664ObjectInitializers().copy(file);
-  // The second, section-relative pointer also selects _startup at 0x10.
   file.writeBigUInt64LE(0x10n, 0x228);
-  // First symbol: an indirect alias to the unresolved _external, whose string
-  // index (0x10) is not the address of _startup. Defined kinds serve as controls.
   file.writeUInt8(type | 1, 0x254);
   file.writeUInt8(type === 0x0e ? 1 : 0, 0x255);
   file.writeBigUInt64LE(0x10n, 0x258);
@@ -759,7 +764,6 @@ export const machoInitializerSymbolKinds = (type: number): Buffer => {
   return file;
 };
 
-/** Sparse bind runs bracket the initializer slots without binding any of them. */
 export const machoSparseBindInitializers = (count: number): Buffer => {
   const uleb = (value: number): Buffer => {
     let n = BigInt(value);

@@ -1,3 +1,4 @@
+import { yamlStringTag } from "../domain/yamlString.js";
 import {
   Document,
   isAlias,
@@ -17,6 +18,7 @@ import {
 import {
   editYamlConfigurationMember,
   initializeEmptyYamlMapping,
+  yamlConfigurationStringOptions,
   yamlConfigurationValue,
   retainYamlScalarSource,
 } from "./YamlConfigurationSource.js";
@@ -97,11 +99,13 @@ const gooseScalarTags = (tags: Tags): Tags => {
     return { ...rest, default: false, resolve };
   };
   return [
-    ...tags.filter(
-      (tag) =>
-        typeof tag === "string" ||
-        (tag.tag !== integer.tag && tag.tag !== float.tag),
-    ),
+    ...tags
+      .filter(
+        (tag) =>
+          typeof tag === "string" ||
+          (tag.tag !== integer.tag && tag.tag !== float.tag),
+      )
+      .map(yamlStringTag),
     retainYamlScalarSource({
       ...integer,
       test: nativeIntegerSyntax,
@@ -142,12 +146,11 @@ const gooseYamlOptions = {
   intAsBigInt: true,
   logLevel: "error",
   customTags: gooseScalarTags,
+  toStringDefaults: yamlConfigurationStringOptions,
 } as const;
 
-/** A diagnostic from Goose's native YAML reader or editor. */
 export class GooseConfigurationYamlError extends ConfigurationError {}
 
-/** A duplicate YAML member cannot establish one selected configuration value. */
 class GooseDuplicateMemberError extends GooseConfigurationYamlError {
   readonly kind = "shadowed_member";
   constructor(
@@ -161,7 +164,6 @@ class GooseDuplicateMemberError extends GooseConfigurationYamlError {
   }
 }
 
-/** Recover a diagnostic key path from the parser-owned duplicate position. */
 const duplicatePath = (
   node: unknown,
   offset: number,
@@ -212,24 +214,19 @@ const gooseDocumentValue = (document: Document): unknown => {
   }
 };
 
-/** Parse Goose's native scalar facts without replacing exact 64-bit integers. */
 export const parseGooseConfigurationYaml = (text: string): unknown =>
   gooseDocumentValue(parseGooseDocument(text));
 
 export const stringifyGooseConfigurationYaml = (
   document: Record<string, unknown>,
-): string =>
-  new Document(document, gooseYamlOptions).toString({ lineWidth: 0 });
+): string => new Document(document, gooseYamlOptions).toString();
 
-/** Edit one extension member while retaining unrelated YAML nodes and comments. */
 export const editGooseConfigurationYaml = (
   text: string,
   path: readonly string[],
   value: unknown,
 ): string => {
   const document = parseGooseDocument(text);
-  // Resolve against the original graph before editing, including the YAML
-  // library's native alias-expansion admission.
   gooseDocumentValue(document);
   initializeEmptyYamlMapping(document);
   if (!isMap(document.contents))
@@ -253,5 +250,5 @@ export const editGooseConfigurationYaml = (
   }
   const sourcePath = resolveYamlEditPath(document, path);
   if (!editYamlConfigurationMember(document, sourcePath, value)) return text;
-  return document.toString({ lineWidth: 0 });
+  return document.toString();
 };

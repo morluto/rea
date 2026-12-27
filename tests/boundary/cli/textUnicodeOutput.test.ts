@@ -1,7 +1,8 @@
 import { Writable } from "node:stream";
-import { captureOutput } from "../../support/cli/capturedOutput.js";
+import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { expect, it } from "vitest";
 import { decode } from "@toon-format/toon";
+import { estimateTokenCount } from "tokenx";
 import { createCliResultOutput } from "../../../src/cli/cliResultOutput.js";
 import { parseCliOutputArguments } from "../../../src/cli/cliOutput.js";
 import { logCliCommand } from "../../../src/cliLogging.js";
@@ -17,11 +18,11 @@ const writeCaptured = async (
   value: unknown,
   ...flags: string[]
 ) => {
-  const { destination, text: capturedText } = captureOutput();
-  const output = createCliResultOutput(
-    parseCliOutputArguments(["--format", format, ...flags]),
-    destination,
-  );
+  const { output, text: capturedText } = captureResultOutput([
+    "--format",
+    format,
+    ...flags,
+  ]);
   if (output === undefined) throw new Error("invalid output settings");
   expect(
     await output.write(value, { command: "fixture", duration: "1ms" }),
@@ -96,6 +97,32 @@ it("keeps valid supplementary characters and an authored replacement character",
   });
 });
 
+it.each(["true", "42", "null", "", " key ", "key: value", "one\ntwo"])(
+  "round-trips a filtered string as a TOON document for %j",
+  async (value) => {
+    const { output, capturedText } = await writeCaptured(
+      "toon",
+      { selected: value },
+      "--filter-output",
+      "selected",
+    );
+    expect(output.error).toBeUndefined();
+    expect(decode(capturedText())).toBe(value);
+  },
+);
+
+it("counts the emitted TOON document for a filtered string", async () => {
+  const selected = "text that needs quoting\n".repeat(24);
+  const value = { selected };
+  const flags = ["--filter-output", "selected"];
+  const rendered = await writeCaptured("toon", value, ...flags);
+  const counted = await writeCaptured("toon", value, ...flags, "--token-count");
+  expect(counted.output.error).toBeUndefined();
+  expect(Number(counted.capturedText())).toBe(
+    estimateTokenCount(rendered.capturedText()),
+  );
+});
+
 it("only refuses malformed code units in selected TOON output", async () => {
   const { output, capturedText } = await writeCaptured(
     "toon",
@@ -110,6 +137,10 @@ it("only refuses malformed code units in selected TOON output", async () => {
 it.each([
   { flags: ["--token-limit", "1000"], selected: { value: "\ud800" } },
   { flags: ["--token-count"], selected: { ["\udc00"]: "value" } },
+  {
+    flags: ["--filter-output", "value", "--token-count"],
+    selected: { value: "\ud800" },
+  },
   { flags: ["--full-output", "--token-limit", "1000"], selected: "\ud800" },
 ])("reports a typed TOON refusal for $flags", async ({ flags, selected }) => {
   const { output } = await writeCaptured("toon", selected, ...flags);
@@ -130,6 +161,38 @@ it.each(["\ud800", "\u0000"])(
     expect(capturedText()).not.toContain("�");
   },
 );
+
+it.each([
+  {
+    value: { rows: [{ name: "a\u0000b" }] },
+    flags: ["--filter-output", "rows[].name"],
+  },
+  { value: { ["bad\ud800"]: "value" }, flags: ["--full-output"] },
+])(
+  "refuses to count unrenderable Markdown with $flags",
+  async ({ value, flags }) => {
+    const { output, capturedText } = await writeCaptured(
+      "md",
+      value,
+      ...flags,
+      "--token-count",
+    );
+    expect(output.error).toMatchObject({ code: "invalid_request" });
+    expect(capturedText()).toContain("Markdown cannot preserve NUL");
+  },
+);
+
+it("counts only the selected Markdown when an omitted field cannot be rendered", async () => {
+  const value = { kept: "😀�", omitted: "\u0000\ud800" };
+  const flags = ["--filter-output", "kept"];
+  const rendered = await writeCaptured("md", value, ...flags);
+  const counted = await writeCaptured("md", value, ...flags, "--token-count");
+  expect(rendered.output.error).toBeUndefined();
+  expect(counted.output.error).toBeUndefined();
+  expect(Number(counted.capturedText())).toBe(
+    estimateTokenCount(rendered.capturedText()),
+  );
+});
 
 it("refuses unrepresentable delimited cells and column names before output", () => {
   for (const [rows, fields] of [

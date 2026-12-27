@@ -19,6 +19,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { z } from "zod";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const validation = createMcpSchemaValidation();
 afterAll(() => validation.clear());
@@ -37,7 +38,6 @@ const row = {
 };
 const referenceRows = Array.from({ length: 500 }, (_, index) => ({
   ...row,
-  // Keep one duplicate to prove that paging preserves distinct row identities.
   source_address: `0x${(0x2000 + Math.max(0, index - 1)).toString(16)}`,
 }));
 const instruction = (
@@ -175,7 +175,6 @@ it.each(["compact"] as const)(
       );
       if (listed === undefined)
         throw new Error("Missing advertised view schema");
-      // Every call, including continuation pages, checks the whole reply.
       const advertised = withCanonicalOutputSchema(listed);
       expect(
         validation.assertions.validateSchema(
@@ -298,18 +297,11 @@ it("recovers the complete parent when a single reference exceeds the page budget
   const retained = session.recordEvidence(parent);
   if (!retained.ok) throw retained.error;
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "oversized-instruction-reference",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "oversized-instruction-reference",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const source = {
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,

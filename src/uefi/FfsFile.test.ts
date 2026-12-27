@@ -28,7 +28,7 @@ it("observes the FFS2 driver header under either erase polarity and detects chec
     stateFlags,
   });
 
-  file[23] = 0x07; // The state byte is independent of the header checksum.
+  file[23] = 0x07;
   expect(parseFfsFileHeader(region, 0, false)).toMatchObject({
     rawState: 0x07,
     stateFlags,

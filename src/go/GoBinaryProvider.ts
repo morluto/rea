@@ -1,17 +1,14 @@
 import { basename } from "node:path";
-import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
+import { parameterBudgetLimit } from "../domain/parameterBudget.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { GO_BINARY_PROVIDER_IDENTITY } from "./GoBinaryProviderIdentity.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
-  artifactFilePrimaryFacts,
   assertArtifactReadActive,
   yieldArtifactRead,
   ArtifactResourceScope,
-  ArtifactReaderFailure,
 } from "../resources/index.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { GoBinaryPort } from "../ports/go/GoBinaryPort.js";
@@ -19,9 +16,9 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
+  parameterFileSizeConstraint,
 } from "../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 import {
   goBinarySchema,
   goAnalysisBudgets,
@@ -38,10 +35,7 @@ import {
   type GoBinaryImage,
 } from "./GoBinaryImage.js";
 import { requireSelectedNativeImageFromReader } from "../domain/apple/machoSliceSelection.js";
-import {
-  BinaryResourceFailure,
-  isNativeStructureFailure,
-} from "../domain/binaryContainer.js";
+import { BinaryResourceFailure } from "../domain/binaryContainer.js";
 import {
   NATIVE_STRUCTURE_BYTES,
   nativeStructureConstraint,
@@ -50,22 +44,17 @@ import {
 const OPERATION = "inspect_go_binary";
 const HEADER_PREFIX_BYTES = 4096;
 
-/** The per-call control of an exhausted budget, while a larger value is selectable. */
-const budgetLimit = (
-  parameter: keyof GoAnalysisBudgets,
-  value: number,
-): { readonly limit: AnalysisControlLimit } => ({
-  // At its maximum the generated recovery asks for a narrower request.
-  limit: {
-    control_kind: "parameter",
+const budgetLimit = (parameter: keyof GoAnalysisBudgets, value: number) => ({
+  limit: parameterBudgetLimit(
     parameter,
-    effective_value: value,
-    unit: parameter.endsWith("_bytes") ? "bytes" : "count",
-    minimum: 1,
-    maximum: GO_ANALYSIS_BUDGET_MAXIMA[parameter],
-    default_value: GO_ANALYSIS_BUDGET_DEFAULTS[parameter],
-    applies_at: "next_call",
-  },
+    {
+      unit: parameter.endsWith("_bytes") ? "bytes" : "count",
+      minimum: 1,
+      maximum: GO_ANALYSIS_BUDGET_MAXIMA[parameter],
+      default_value: GO_ANALYSIS_BUDGET_DEFAULTS[parameter],
+    },
+    value,
+  ),
 });
 
 const failureFor = (
@@ -75,17 +64,31 @@ const failureFor = (
   snapshot: { readonly sha256: string; readonly bytes: number } | undefined,
   completed: GoBinary | undefined,
 ): AnalysisError => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: GO_BINARY_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       path,
       description: "artifact",
-      recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, path);
+      fileSize: (failure) =>
+        parameterFileSizeConstraint(
+          OPERATION,
+          failure.message,
+          budgetLimit("max_input_bytes", budgets.max_input_bytes).limit,
+          failure.observedBytes,
+          {
+            cause: failure,
+            reportedLimitContext: {
+              maximum_input_bytes: budgets.max_input_bytes,
+              parameter: "max_input_bytes",
+              unit: "bytes",
+            },
+          },
+        ),
+      recognise: (failure) => {
+        const structure = nativeStructureConstraint(OPERATION, failure, path);
+        if (structure !== undefined) return structure;
         if (failure instanceof BinaryResourceFailure) {
           const parameter =
             failure.boundary === "search"
@@ -93,8 +96,6 @@ const failureFor = (
               : failure.boundary === "build-info"
                 ? "max_build_info_bytes"
                 : undefined;
-          // Only the container's tables (max_structure_bytes, above) and these
-          // two Go budgets raise a resource failure here.
           if (parameter === undefined) return undefined;
           return parseLimitConstraint(
             OPERATION,
@@ -107,38 +108,11 @@ const failureFor = (
             },
           );
         }
-        if (
-          origin === "owned-or-classified" &&
-          failure instanceof ArtifactReaderFailure &&
-          failure.reason === "limit"
-        )
-          return new AnalysisResourceConstraintError(
-            OPERATION,
-            "file-size",
-            failure.message,
-            {
-              maximum_input_bytes: budgets.max_input_bytes,
-              parameter: "max_input_bytes",
-              unit: "bytes",
-            },
-            {
-              cause: failure,
-              retryable: false,
-              ...budgetLimit("max_input_bytes", budgets.max_input_bytes),
-            },
-          );
         return undefined;
       },
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    path,
-    GO_BINARY_PROVIDER_IDENTITY.id,
-    OPERATION,
+    },
     snapshot,
+    completed,
   );
 };
 
@@ -158,7 +132,6 @@ const outputLimit = (path: string, maximumBytes: number) =>
     },
   );
 
-/** Fixed reader boundaries plus unknowns left by the observed metadata. */
 const limitationsFor = (
   image: GoBinaryImage,
   stringLiterals: GoStringLiterals | undefined,
@@ -215,7 +188,6 @@ const limitationsFor = (
   ];
 };
 
-/** Locate image-relative build-info ranges in the selected file. */
 const inFile = (
   info: GoBinaryImage["build_info"],
   fileOffset: number,
@@ -253,20 +225,18 @@ const inFileStringLiterals = (
         })),
       };
 
-/** Stable in-process metadata inspection without subprocesses, temporary files or Go installation. */
 export class GoBinaryProvider implements GoBinaryPort {
   readonly identity = GO_BINARY_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       GO_BINARY_PROVIDER_IDENTITY,
       OPERATION,
     );
   }
 
-  /** Read complete compiler/module metadata while preserving original byte identity and source ranges. */
   async inspect(
     input: Omit<InspectGoBinaryInput, "detail">,
     options?: ExecutionOptions,
@@ -279,7 +249,7 @@ export class GoBinaryProvider implements GoBinaryPort {
     const structureBytes =
       input.max_structure_bytes ?? NATIVE_STRUCTURE_BYTES.default_value;
     try {
-      return await this.#resources.run(async () => {
+      const inspect = async () => {
         const parsedData = await withStableArtifactHandle<GoBinary>(
           input.path,
           budgets.max_input_bytes,
@@ -366,7 +336,8 @@ export class GoBinaryProvider implements GoBinaryPort {
           },
         );
         return ok(parsedData);
-      });
+      };
+      return await this.#resources.run(inspect, options?.signal);
     } catch (cause: unknown) {
       return err(failureFor(cause, input.path, budgets, snapshot, completed));
     }

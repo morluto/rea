@@ -1,12 +1,8 @@
-import { createHash } from "node:crypto";
+import { fixtureArtifact } from "../../../tests/fixtures/artifactEvidence.js";
 import { expect, it } from "vitest";
 
-import {
-  AnalysisOutputError,
-  AnalysisCancelledError,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisOutputError } from "../../domain/analysisErrorCore.js";
 import { ok } from "../../domain/result.js";
-import type { MavenGradleMetadata } from "../../domain/java/mavenGradleMetadata.js";
 import { parseMavenGradleMetadata } from "../../java/MavenGradleMetadataParser.js";
 import {
   gradleModuleFixture,
@@ -14,62 +10,39 @@ import {
 } from "../../java/MavenGradleMetadata.fixture.js";
 import { MavenGradleMetadataService } from "./MavenGradleMetadataService.js";
 
-const reportFor = (
-  format: MavenGradleMetadata["format"],
-): MavenGradleMetadata => {
-  const gradle = format === "gradle-module";
-  const bytes = Buffer.from(
-    gradle ? gradleModuleFixture : mavenPomFixture,
-    "utf8",
-  );
-  return parseMavenGradleMetadata(bytes, {
-    path: gradle ? "/artifacts/demo.module" : "/artifacts/pom.xml",
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    bytes: bytes.length,
-  });
+const reportFor = (path: string, text: string) => {
+  const bytes = Buffer.from(text);
+  return parseMavenGradleMetadata(bytes, fixtureArtifact(path, bytes));
 };
 
-const serviceFor = (report: MavenGradleMetadata) =>
+const mavenReport = reportFor("/artifacts/pom.xml", mavenPomFixture);
+const gradleReport = reportFor("/artifacts/demo.module", gradleModuleFixture);
+
+const serviceFor = (report: typeof mavenReport) =>
   new MavenGradleMetadataService({
-    identity: {
-      id: "metadata-fixture",
-      name: "Metadata fixture",
-      version: "1",
-    },
+    identity: { id: "metadata", name: "Metadata fixture", version: "1" },
     close: async () => {},
     inspect: async () => ok(report),
   });
 
-const inspect = (report: MavenGradleMetadata, path = report.artifact.path) =>
-  serviceFor(report).inspect({ path });
+it.each([mavenReport, gradleReport])(
+  "accepts $format at the selected byte limit and refuses one byte less",
+  async (report) => {
+    const { path, bytes } = report.artifact;
+    const service = serviceFor(report);
+    const input = { path, max_file_bytes: bytes };
+    const accepted = await service.inspect({ ...input });
+    if (!accepted.ok) throw accepted.error;
+    expect(accepted.value.parameters).toEqual(input);
+    const excess = await service.inspect({ path, max_file_bytes: bytes - 1 });
+    if (excess.ok) throw new Error("Accepted oversized report");
+    expect(excess.error).toBeInstanceOf(AnalysisOutputError);
+  },
+);
 
-const mavenReport = reportFor("maven-pom");
-const gradleReport = reportFor("gradle-module");
-
-it("retains completed Evidence and selected parameters on late cancellation", async () => {
-  const report = mavenReport;
-  const controller = new AbortController();
-  const reason = { source: "metadata completion" };
-  const provider = serviceFor(report).provider;
-  const service = new MavenGradleMetadataService({
-    ...provider,
-    inspect: async () => {
-      controller.abort(reason);
-      return ok(report);
-    },
-  });
-  const result = await service.inspect(
-    { path: report.artifact.path },
-    { signal: controller.signal },
-  );
-  if (result.ok) throw new Error("Expected late cancellation");
-  expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-  expect(result.error.cause).toBe(reason);
-  expect(result.error.partialObservation).toMatchObject({
-    operation: "inspect_maven_gradle_metadata",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
+const asVariantDependency = (row: object) => ({
+  ...row,
+  origin: "variant-dependencies",
 });
 
 it.for([
@@ -77,10 +50,7 @@ it.for([
     name: "a Maven row attributed to a Gradle variant",
     report: {
       ...mavenReport,
-      dependencies: mavenReport.dependencies.map((dependency) => ({
-        ...dependency,
-        origin: "variant-dependencies",
-      })),
+      dependencies: mavenReport.dependencies.map(asVariantDependency),
     },
   },
   {
@@ -91,9 +61,8 @@ it.for([
     name: "a dependency origin from the wrong Gradle collection",
     report: {
       ...gradleReport,
-      dependency_management: gradleReport.dependency_management.map(
-        (constraint) => ({ ...constraint, origin: "variant-dependencies" }),
-      ),
+      dependency_management:
+        gradleReport.dependency_management.map(asVariantDependency),
     },
   },
   {
@@ -101,22 +70,20 @@ it.for([
     report: {
       ...mavenReport,
       coverage: {
-        ...mavenReport.coverage,
+        status: "complete",
         examined_bytes: mavenReport.artifact.bytes + 8,
       },
     },
   },
   {
     name: "an artifact identity different from the caller path",
-    path: mavenReport.artifact.path,
-    report: {
-      ...mavenReport,
-      artifact: { ...mavenReport.artifact, path: "/other/pom.xml" },
-    },
+    path: "/other/pom.xml",
+    report: mavenReport,
   },
 ])("rejects $name before forming Evidence", async ({ report, path }) => {
-  // Untrusted runtime providers can return values outside the typed port.
-  const result = await inspect(report as MavenGradleMetadata, path);
+  const result = await serviceFor(report as typeof mavenReport).inspect({
+    path: path ?? report.artifact.path,
+  });
   if (result.ok) throw new Error("Provider output entered Evidence");
   expect(result.error).toBeInstanceOf(AnalysisOutputError);
 });

@@ -3,7 +3,6 @@ import type { FirmwareLauncher } from "../firmware/FirmwareCommand.js";
 import { FirmwareProvider } from "../firmware/FirmwareProvider.js";
 import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 
-/** Construct one firmware provider without launching or acquiring an engine. */
 export const createFirmwareAnalysisProvider = (
   environment: Readonly<Record<string, string | undefined>> = process.env,
   launcher?: FirmwareLauncher,

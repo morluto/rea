@@ -3,7 +3,6 @@ import { sanitizeBrowserUrl } from "../domain/browserObservation.js";
 import { isAbortOf } from "../process/SignalAbort.js";
 import { err, ok, type Result } from "../domain/result.js";
 
-/** Why a URL was refused before any vendor response could be admitted. */
 export type HopperUrlRefusal =
   | "invalid_url"
   | "non_https"
@@ -12,24 +11,15 @@ export type HopperUrlRefusal =
   | "redirect_limit"
   | "redirect_cross_origin";
 
-/**
- * Transport facts for one Hopper request that yielded no admitted bytes.
- * `url` is the caller-selected request with any URL userinfo removed, never a
- * redirect target. URLs carrying credentials are refused before any request,
- * so no transport detail can contain them.
- */
 export type HopperDownloadFailure = { readonly url: string } & (
   | {
       readonly kind: "http_status";
-      /** Absent when the response did not carry a valid HTTP failure status. */
       readonly httpStatus?: number;
     }
   | {
       readonly kind: "timeout";
-      /** No bytes arrived within the stall bound, or the overall bound elapsed. */
       readonly limit: "stalled" | "deadline";
       readonly timeoutMs: number;
-      /** Response body bytes received before the limit was reached. */
       readonly receivedBytes: number;
     }
   | { readonly kind: "network"; readonly detail: string }
@@ -37,43 +27,28 @@ export type HopperDownloadFailure = { readonly url: string } & (
   | { readonly kind: "url_refused"; readonly refusal: HopperUrlRefusal }
 );
 
-/** Admitted response bytes, or the observed reason none were admitted. */
 export type HopperDownload = Result<Uint8Array, HopperDownloadFailure>;
 
-/** The vendor request a Hopper workflow made; identifies the failed stage. */
 export type HopperVendorRequest = "release_feed" | "package" | "public_key";
 
-/** A failed download attributed to the workflow stage that requested it. */
 export type HopperRequestFailure = HopperDownloadFailure & {
   readonly request: HopperVendorRequest;
 };
 
-/** Maximum admitted vendor response bytes, shared by Hopper setup adapters. */
 export const HOPPER_DOWNLOAD_BYTES = 100_000_000;
 
-/** Longest wait for the response or its next bytes before a download stalls. */
 const HOPPER_DOWNLOAD_STALL_MS = 30_000;
 
-/**
- * Overall bound for one download. A slow connection that keeps delivering
- * bytes is bounded here rather than by a deadline sized for fast networks.
- */
 const HOPPER_DOWNLOAD_TIMEOUT_MS = 15 * 60_000;
 
 /** Small release feed and key requests must not use the package bounds. */
 export const HOPPER_METADATA_TIMEOUT_MS = 10_000;
 
-/**
- * Bound observed response bytes before retaining them, including chunked bodies.
- * Expected transport outcomes are returned; caller cancellation still rejects
- * with the caller's abort reason so cancellation stays distinct from failure.
- */
 export const downloadHopperPackage = async (
   url: string,
   options: {
     readonly signal?: AbortSignal;
     readonly maxBytes?: number;
-    /** Overall bound; a stall bound applies only when it is shorter. */
     readonly timeoutMs?: number;
   } = {},
 ): Promise<HopperDownload> => {
@@ -91,7 +66,6 @@ export const downloadHopperPackage = async (
     maxBytes > HOPPER_DOWNLOAD_BYTES
   )
     throw new RangeError("Invalid Hopper response byte budget");
-  // Remove transport credentials once, where every failure is created.
   const reported = sanitizeBrowserUrl(url).url;
   let receivedBytes = 0;
   let expired:
@@ -122,8 +96,6 @@ export const downloadHopperPackage = async (
     options.signal === undefined
       ? deadline.signal
       : AbortSignal.any([options.signal, deadline.signal]);
-  // Node may replace falsy abort reasons during body reads. Send a unique,
-  // truthy reason through fetch so only its own rejection can be attributed.
   const transport = new AbortController();
   const transportReason = {};
   const cancelTransport = () => transport.abort(transportReason);
@@ -144,7 +116,6 @@ export const downloadHopperPackage = async (
     if (isAbortOf(cause, options.signal)) throw cause;
     if (expired !== undefined && isAbortOf(cause, deadline.signal))
       return err({ url: reported, kind: "timeout", ...expired });
-    // Fetch reports network errors (DNS, TLS, reset, truncated body) as TypeError.
     if (cause instanceof TypeError)
       return err({
         url: reported,
@@ -169,7 +140,6 @@ const readHopperResponse = async (
   }: {
     readonly signal: AbortSignal;
     readonly maxBytes: number;
-    /** Reports received body bytes so the stall bound restarts. */
     readonly progressed: (receivedBytes: number) => void;
   },
 ): Promise<HopperDownload> => {
@@ -225,7 +195,6 @@ const releaseBody = async (
   try {
     await body?.cancel();
   } catch (cause: unknown) {
-    // best-effort cleanup: an errored stream is already released.
     void cause;
   }
 };
@@ -237,8 +206,6 @@ const networkDetail = (cause: TypeError): string => {
     : `${cause.message}: ${underlying}`;
 };
 
-// HTTP-redirect fetch admits at most 20 redirects; retain that existing Fetch
-// bound while checking each destination before the next request.
 const FETCH_REDIRECT_LIMIT = 20;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
@@ -256,7 +223,6 @@ const fetchHopperResponse = async (
   const expectedOrigin = selected.origin;
   for (let redirects = 0; ; redirects++) {
     if (selected.protocol !== "https:") return err("non_https");
-    // Fetch cannot request userinfo and would echo it in its TypeError message.
     if (selected.username !== "" || selected.password !== "")
       return err("credentials");
     const response = await fetch(requested, {
@@ -275,15 +241,9 @@ const fetchHopperResponse = async (
     } catch {
       return err("invalid_url");
     }
-    // Check the destination's own refusals before its origin, so an HTTPS
-    // downgrade still reports non_https and a credentialed destination
-    // still reports credentials, as the next loop pass would.
     if (next.protocol !== "https:") return err("non_https");
     if (next.username !== "" || next.password !== "") return err("credentials");
-    // Redirects may leave the validated origin; only the initial URL was
-    // checked by callers, so refuse a hop another origin would produce.
     if (next.origin !== expectedOrigin) return err("redirect_cross_origin");
-    // Fetch inherits the previous fragment when Location has none.
     if (!location.includes("#")) next.hash = selected.hash;
     selected = next;
     requested = next.href;
@@ -305,7 +265,6 @@ const refusals: Readonly<Record<HopperUrlRefusal, string>> = {
   redirect_cross_origin: "a redirect response left the requested origin",
 };
 
-/** One sentence naming the failed request, its URL and the observed outcome. */
 export const describeHopperRequestFailure = (
   failure: HopperRequestFailure,
 ): string => {
@@ -328,7 +287,6 @@ export const describeHopperRequestFailure = (
   }
 };
 
-/** Next step for a failed request, owned with the transport facts that select it. */
 export const hopperRequestRecovery = (
   failure: HopperDownloadFailure,
 ): string => {

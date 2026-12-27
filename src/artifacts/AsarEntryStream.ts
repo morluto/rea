@@ -1,3 +1,5 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
+import { addAbortListener } from "node:events";
 import type { FileHandle } from "node:fs/promises";
 import type { FileHandleChunkStream } from "../filesystem/readFileHandleChunks.js";
 import { Readable } from "node:stream";
@@ -8,7 +10,6 @@ import { asarCancellationFailure, asarFailure } from "./AsarFailure.js";
 
 const ASAR_READ_CHUNK_BYTES = 256 * 1024;
 
-/** Stream one bounded packed ASAR member range via positional preads on an open handle. */
 export const readValidatedAsarRange = (
   handle: Pick<FileHandle, "read">,
   start: number,
@@ -35,12 +36,14 @@ export const readValidatedAsarRange = (
     ended = true;
     output.destroy(asarFailure(archivePath, `read ${entryPath}`, cause));
   };
+  const cancelIfAborted = (): boolean => {
+    if (!isAborted(signal)) return false;
+    fail(asarCancellationFailure(signal.reason));
+    return true;
+  };
   const pump = async (): Promise<void> => {
     while (remaining > 0 && !ended && !output.destroyed) {
-      if (signal?.aborted) {
-        fail(asarCancellationFailure(signal.reason));
-        return;
-      }
+      if (cancelIfAborted()) return;
       const length = Math.min(ASAR_READ_CHUNK_BYTES, remaining);
       const buffer = Buffer.allocUnsafe(length);
       readState = "pending";
@@ -49,7 +52,6 @@ export const readValidatedAsarRange = (
         ({ bytesRead } = await handle.read(buffer, 0, length, position));
         readState = "idle";
       } catch (cause: unknown) {
-        // Keep physical read errors primary even if cancellation arrives in flight.
         readState = "failed";
         if (output.destroyed) return;
         fail(cause);
@@ -70,29 +72,17 @@ export const readValidatedAsarRange = (
       remaining -= bytesRead;
       const chunk =
         bytesRead === buffer.length ? buffer : buffer.subarray(0, bytesRead);
-      if (signal?.aborted) {
-        fail(asarCancellationFailure(signal.reason));
-        return;
-      }
+      if (cancelIfAborted()) return;
       const wantMore = output.push(chunk);
-      if (output.destroyed) return;
+      if (output.destroyed || cancelIfAborted()) return;
       if (remaining === 0) {
-        if (signal?.aborted) {
-          fail(asarCancellationFailure(signal.reason));
-          return;
-        }
         ended = true;
         output.push(null);
-        return;
-      }
-      if (signal?.aborted) {
-        fail(asarCancellationFailure(signal.reason));
         return;
       }
       if (!wantMore) break;
     }
   };
-  // Cancellation can precede the caller's first read while it prepares output.
   output.on("error", () => undefined);
   const onAbort = (): void => {
     if (readState === "idle" && !output.destroyed && !output.readableEnded) {
@@ -100,16 +90,15 @@ export const readValidatedAsarRange = (
       output.destroy(asarCancellationFailure(signal!.reason));
     }
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription = signal && addAbortListener(signal, onAbort);
   output.once("close", () => {
     ended = true;
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
   });
-  if (signal?.aborted) onAbort();
+  if (isAborted(signal)) onAbort();
   return output;
 };
 
-/** Validate and contextualize bytes read from one ASAR member source. */
 export const readValidatedAsarEntry = (
   source: FileHandleChunkStream,
   expectedBytes: number | undefined,
@@ -133,7 +122,7 @@ export const readValidatedAsarEntry = (
         `ASAR entry size disagrees with its header: ${entryPath}`,
         { integrityCheck: "declared-size" },
       );
-    if (signal?.aborted) return asarCancellationFailure(signal.reason);
+    if (isAborted(signal)) return asarCancellationFailure(signal.reason);
     return undefined;
   };
   const output = Readable.from(
@@ -155,7 +144,7 @@ export const readValidatedAsarEntry = (
               `ASAR entry exceeded its declared size: ${entryPath}`,
               { integrityCheck: "declared-size" },
             );
-          if (coverage.kind === "complete" && signal?.aborted) {
+          if (coverage.kind === "complete" && isAborted(signal)) {
             const failure = completionFailure();
             if (failure !== undefined) throw failure;
           }
@@ -175,8 +164,6 @@ export const readValidatedAsarEntry = (
       }
     })(),
   );
-  // Cancellation can precede the caller's first read while it prepares output.
-  // Retain the stream error for that consumer without an unhandled error event.
   output.on("error", () => undefined);
   const onSourceError = (cause: unknown): void => {
     const completedCancellation =
@@ -204,11 +191,11 @@ export const readValidatedAsarEntry = (
       if (failure !== undefined) output.destroy(failure);
     }
   };
-  signal?.addEventListener("abort", onAbort, { once: true });
+  const subscription = signal && addAbortListener(signal, onAbort);
   output.once("close", () => {
-    signal?.removeEventListener("abort", onAbort);
+    subscription?.[Symbol.dispose]();
     if (!source.destroyed) source.destroy();
   });
-  if (signal?.aborted) onAbort();
+  if (isAborted(signal)) onAbort();
   return output;
 };

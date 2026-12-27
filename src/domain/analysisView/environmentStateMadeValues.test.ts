@@ -109,3 +109,29 @@ describe("values an application counts and makes with each created entity", () =
     ).toBeUndefined();
   });
 });
+
+it("separates wide clock and identity groups from incremented and invariant members", () => {
+  const stamp = "2026-10-17T18:00:02Z";
+  const clocks = Array.from({ length: 2048 }, (_, i) => "time" + i);
+  const own = clocks.map((key) => "owner" + key);
+  const value = {
+    ...Object.fromEntries(clocks.map((key) => [key, stamp])),
+    ...Object.fromEntries(own.map((key) => [key, 20])),
+    count: 4,
+    label: "same",
+  };
+  const evidence = {
+    startMs: Date.parse(stamp),
+    type: [{ data: { count: 3, label: "same" } }],
+    entity: { id: 20 },
+    idField: "id",
+  };
+  expect(createdMadeObject("data", value, evidence)).toMatchObject({
+    clocks,
+    own,
+    counts: [{ member: "count", start: 4 }],
+  });
+  expect(
+    createdMadeObject("data", { ...value, label: "changed" }, evidence),
+  ).toBeUndefined();
+});

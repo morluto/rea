@@ -1,4 +1,3 @@
-/** Synthetic HAR 1.2 fixture with producer-declared sizes independent of Unicode content. */
 export const historicalHar = () => ({
   log: {
     version: "1.2",
@@ -35,7 +34,6 @@ export const historicalHar = () => ({
   },
 });
 
-/** Unknown document fields may resemble entry fields without owning HTTP semantics. */
 export const harWithContainerLookalikes = () => {
   const fixture = historicalHar();
   const entry = fixture.log.entries[0]!;
@@ -75,7 +73,6 @@ export const harWithContainerLookalikes = () => {
   };
 };
 
-/** Request paths exercising only the public API surface format rules. */
 export const apiSurfaceHar = () => {
   const fixture = historicalHar();
   const entry = fixture.log.entries[0]!;
@@ -121,7 +118,6 @@ type ManifestRow = readonly [
   postText?: string,
 ];
 
-/** Twenty-eight recorded exchanges of a Grafana-shaped application: UI assets, a second origin, JSON API reads and writes. */
 const ENVIRONMENT_MANIFEST_ROWS: readonly ManifestRow[] = [
   [
     "GET",
@@ -296,7 +292,6 @@ const ENVIRONMENT_MANIFEST_ROWS: readonly ManifestRow[] = [
   ],
 ];
 
-/** Playwright-declared HAR 1.2 fixture for the environment-manifest view; every body is synthetic. */
 export const environmentManifestHar = () => ({
   log: {
     version: "1.2",
@@ -350,7 +345,6 @@ export const environmentManifestHar = () => ({
   },
 });
 
-/** The Grafana-shaped HAR with one second between requests, so its timeline orders reads before the writes that follow them. */
 export const environmentStateHar = () => {
   const har = environmentManifestHar();
   const start = Date.parse("2026-10-17T18:00:00.000Z");

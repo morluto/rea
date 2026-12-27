@@ -1,3 +1,4 @@
+import { lowerBoundNumber } from "../kernel/lowerBoundNumber.js";
 import { appendToMapList } from "./appendToMapList.js";
 import type { Node } from "@babel/types";
 import { stringValue } from "./javascript/javascriptAstValues.js";
@@ -53,14 +54,8 @@ const rangeContainsKeyword = (
   start: number,
   end: number,
 ): boolean => {
-  let lo = 0;
-  let hi = offsets.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (offsets[mid]! < start) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo < offsets.length && offsets[lo]! < end;
+  const index = lowerBoundNumber(offsets, start);
+  return index < offsets.length && offsets[index]! < end;
 };
 
 const addImportedReference = (
@@ -116,8 +111,6 @@ const minDecoratorStart = (node: Node, start: number): number => {
   return start;
 };
 
-// Babel's `decorators-legacy` plugin places `node.start` after leading
-// decorators on patterns, object members, and `AssignmentPattern.left`.
 const effectiveNodeStart = (node: Node, nodeStart: number): number => {
   let start = minDecoratorStart(node, nodeStart);
   let current: Node = node;
@@ -179,7 +172,6 @@ const traverseModuleImports = (
           record("dynamic-import", node.source);
           break;
         default:
-          // Other AST nodes declare no module import.
           break;
       }
     },
@@ -188,7 +180,6 @@ const traverseModuleImports = (
   return imports;
 };
 
-/** Collect module declarations, omitting whole-statement type-only forms. */
 export const collectWebModuleImports = (
   source: string,
   sourcePath: string,
@@ -346,7 +337,6 @@ const matchIndexed = (
   return candidates;
 };
 
-/** Create a reusable matcher for repeated queries against one captured script inventory. */
 export const createCapturedModuleMatcher = (
   scripts: readonly ExportedWebScript[],
 ): ((url: string) => CapturedModuleCandidate[]) => {

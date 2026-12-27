@@ -4,7 +4,6 @@ import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 
 import type { ArtifactInventoryResult } from "../../src/domain/artifactGraph.js";
 
-/** Write real ZIP entries in the supplied central-directory order. */
 export const writeOrderedZip = async (
   path: string,
   entries: readonly string[],
@@ -24,7 +23,6 @@ export const writeOrderedZip = async (
   await writeFile(path, await writer.close());
 };
 
-/** Express occurrence parents by logical path for structural assertions. */
 export const artifactParentPaths = (
   inventory: ArtifactInventoryResult,
 ): Record<string, string | null> => {
@@ -42,17 +40,4 @@ export const artifactParentPaths = (
         : (paths.get(item.parent_occurrence_id) ?? "missing-parent"),
     ]),
   );
-};
-
-/** Require an explicitly observed occurrence in a real inventory. */
-export const artifactOccurrenceAt = (
-  inventory: ArtifactInventoryResult,
-  path: string,
-) => {
-  const occurrence = inventory.occurrences.find(
-    (item) => item.logical_path === path,
-  );
-  if (occurrence === undefined)
-    throw new Error(`Missing inventory path: ${path}`);
-  return occurrence;
 };

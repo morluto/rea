@@ -4,15 +4,7 @@ import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 
 type NameRow = z.infer<typeof addressedValueSchema>;
 
-/**
- * How a name selector matched the provider's name inventory:
- * - `exact_name`: an observed name equals the selector.
- * - `import_name`: the provider reports an external (imported) symbol whose
- *   library-qualified name, such as `KERNEL32.DLL::VirtualAlloc`, has the
- *   selector as its imported name, or the selector's library qualifier
- *   equals the reported one.
- */
-export type NativeSymbolMatch = "exact_name" | "import_name";
+export type NativeSymbolMatch = "exact_name" | "import_name" | "import_slot";
 
 export interface NativeSymbolCandidate {
   readonly address: string;
@@ -33,17 +25,11 @@ export type NativeSymbolSelection =
     }
   | {
       readonly status: "unresolved";
-      /**
-       * Observed names equal to the imported name of a library-qualified
-       * selector whose library the provider does not report. The library
-       * association is unknown, so none is selected.
-       */
       readonly candidates: readonly NativeSymbolCandidate[];
     };
 
 const QUALIFIER = "::";
 
-/** Split `LIBRARY::name` at its first separator; C++ names may contain more. */
 const libraryQualified = (
   value: string,
 ): { readonly library: string; readonly name: string } | undefined => {
@@ -61,8 +47,11 @@ const select = (
   match: NativeSymbolMatch,
 ): NativeSymbolSelection | undefined => {
   const byAddress = new Map<string, string>();
-  for (const row of matches)
+  const hasSlot = matches.some((row) => row.import_role === "slot");
+  for (const row of matches) {
+    if (hasSlot && row.import_role === "placeholder") continue;
     if (!byAddress.has(row.address)) byAddress.set(row.address, row.value);
+  }
   if (byAddress.size === 0) return undefined;
   const candidates = [...byAddress]
     .map(([address, name]) => ({ address, name }))
@@ -70,18 +59,14 @@ const select = (
       compareUnicodeCodePoints(left.address, right.address),
     );
   return candidates.length === 1
-    ? { status: "resolved", ...candidates[0]!, match }
+    ? {
+        status: "resolved",
+        ...candidates[0]!,
+        match: hasSlot ? "import_slot" : match,
+      }
     : { status: "ambiguous", match, candidates };
 };
 
-/**
- * Resolve one name selector against a provider's parsed name inventory. Every
- * name-taking native operation uses this owner, so one selector means the same
- * symbol in each. Import equivalence relies on the provider's `external`
- * symbol fact, never on name patterns: a provider that reports imports without
- * their library leaves a library-qualified selector unresolved, with the
- * same-named rows as candidates.
- */
 export const selectNativeSymbol = (
   rows: readonly NameRow[],
   selector: string,

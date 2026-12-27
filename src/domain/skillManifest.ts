@@ -1,3 +1,4 @@
+import { isSafeNonNegativeInteger as isToolCount } from "./safeNonNegativeInteger.js";
 import { isMap, parseDocument, type Document } from "yaml";
 import { err, ok, type Result } from "./result.js";
 
@@ -28,7 +29,6 @@ const emptyMetadata = (): SkillManifestMetadata => ({
 const invalidManifest = (message: string, metadata = emptyMetadata()) =>
   err(new SkillManifestMetadataError(message, metadata));
 
-/** The frontmatter range owns YAML; body examples never supply metadata. */
 const readFrontmatter = (content: string) => {
   const opening = /^---\r?\n/u.exec(content);
   if (opening === null)
@@ -55,9 +55,6 @@ const readFrontmatter = (content: string) => {
   if (!metadata.ok) return metadata;
   return ok({ document, body, metadata: metadata.value });
 };
-
-const isToolCount = (value: unknown): value is number =>
-  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 const metadataOf = (
   document: Document,
@@ -123,13 +120,11 @@ const readAuthoredSkillManifest = (content: string) => {
   });
 };
 
-/** Read the validated fields shared by authored skill publishers. */
 export const parseAuthoredSkillManifest = (content: string) => {
   const manifest = readAuthoredSkillManifest(content);
   return manifest.ok ? ok(manifest.value.fields) : manifest;
 };
 
-/** Update only authored YAML frontmatter, retaining the instruction body. */
 export const addSkillManifestToolCount = (
   content: string,
   toolCount: number,

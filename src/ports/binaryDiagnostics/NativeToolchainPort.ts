@@ -9,7 +9,6 @@ import type {
 } from "../../domain/native/nativeToolchain.js";
 import type { Result } from "../../domain/result.js";
 
-/** Stable read and toolchain marker search, independent of a disassembler session. */
 export interface NativeToolchainPort {
   readonly identity: ProviderIdentity;
   close?(): Promise<void>;

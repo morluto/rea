@@ -3,8 +3,8 @@ import { z } from "zod";
 import { declaredCheckedPattern } from "../domain/schemaConstraints.js";
 import { decimalTokenPattern } from "./decimalTokenPattern.js";
 
-/** Decimal integer argv text. Leading zeros stay decimal; `0x` and exponent spellings do not. */
 const DECIMAL_INTEGER_TOKEN = /^[0-9]+$/u;
+const DECIMAL_INTEGER_MESSAGE = "Expected a decimal integer";
 
 type DecimalWrapper =
   | { readonly kind: "default"; readonly value: number | null }
@@ -13,21 +13,42 @@ type DecimalWrapper =
       readonly kind: "optional" | "exactOptional" | "nullable" | "readonly";
     };
 
-const decimalToken = (domain: z.ZodNumber) =>
-  declaredCheckedPattern(
-    z.string().regex(DECIMAL_INTEGER_TOKEN, "Expected a decimal integer"),
-    new RegExp(decimalTokenPattern(domain), "u"),
-  )
-    .pipe(z.coerce.number<string>())
-    .pipe(domain);
+type NumericCore = z.ZodNumber | z.ZodLiteral<number>;
+
+export const isNumericCore = (field: z.ZodType): field is NumericCore =>
+  field instanceof z.ZodNumber ||
+  (field instanceof z.ZodLiteral &&
+    [...field.values].every(
+      (value) =>
+        typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
+    ));
+
+const literalTokenGrammar = (
+  domain: z.ZodLiteral<number>,
+): { readonly pattern: RegExp; readonly message: string } => {
+  const members = [...domain.values];
+  return {
+    pattern: new RegExp(`^0*(?:${members.join("|")})$`, "u"),
+    message: `Expected one of ${members.join(", ")}`,
+  };
+};
+
+const tokenGrammar = (domain: NumericCore) => {
+  if (domain instanceof z.ZodNumber)
+    return declaredCheckedPattern(
+      z.string().regex(DECIMAL_INTEGER_TOKEN, DECIMAL_INTEGER_MESSAGE),
+      new RegExp(decimalTokenPattern(domain), "u"),
+    );
+  const { pattern, message } = literalTokenGrammar(domain);
+  return z.string().regex(pattern, message);
+};
+
+const decimalToken = (domain: NumericCore) =>
+  tokenGrammar(domain).pipe(z.coerce.number<string>()).pipe(domain);
 
 const unwrapSchema = (field: { unwrap: () => unknown }): z.ZodType =>
   field.unwrap() as z.ZodType;
 
-/**
- * Command schemas advertise Zod's output view. Publish the input view so an argv token
- * grammar that transforms text survives `--schema` and other SDK conversions.
- */
 export const publishArgvInput = <Field extends z.ZodType>(
   field: Field,
 ): Field => {
@@ -41,7 +62,7 @@ const numericStack = (
   field: z.ZodType,
 ):
   | {
-      readonly core: z.ZodNumber;
+      readonly core: NumericCore;
       readonly wrappers: readonly DecimalWrapper[];
       readonly description: string | undefined;
     }
@@ -68,7 +89,7 @@ const numericStack = (
     else break;
     current = unwrapSchema(current);
   }
-  return current instanceof z.ZodNumber
+  return isNumericCore(current)
     ? { core: current, wrappers, description }
     : undefined;
 };
@@ -92,10 +113,6 @@ const applyDecimalWrappers = (
   return admitted;
 };
 
-/**
- * Parse a decimal token, then let the domain field own bounds, defaults,
- * nullability and help. JSON numbers remain valid for schema consumers.
- */
 export const cliDecimalField = <Field extends z.ZodType>(
   field: Field,
 ): z.ZodType<z.output<Field>> => {
@@ -104,8 +121,14 @@ export const cliDecimalField = <Field extends z.ZodType>(
     throw new Error(
       `cliDecimalField expected a numeric domain field, received ${field.constructor.name}`,
     );
+  const branches = [numeric.core, decimalToken(numeric.core)] as const;
   const admitted = applyDecimalWrappers(
-    z.union([numeric.core, decimalToken(numeric.core)]),
+    z.union(branches, {
+      error:
+        numeric.core instanceof z.ZodLiteral
+          ? literalTokenGrammar(numeric.core).message
+          : DECIMAL_INTEGER_MESSAGE,
+    }),
     numeric.wrappers,
   );
   const described =
@@ -115,7 +138,6 @@ export const cliDecimalField = <Field extends z.ZodType>(
   return publishArgvInput(described) as z.ZodType<z.output<Field>>;
 };
 
-/** Adapt each numeric property of a shared shape; other properties stay unchanged. */
 export const cliDecimalShape = <Shape extends Record<string, z.ZodType>>(
   shape: Shape,
 ): Shape =>

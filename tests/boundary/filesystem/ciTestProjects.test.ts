@@ -140,7 +140,6 @@ describe("Vitest project configuration", () => {
       },
     ].flatMap(({ alsoHosted, ...policy }) => [
       { ...policy, hosted: false, workers: 2, scale: 1 },
-      // Check hosted scaling with coverage both off and on.
       ...(alsoHosted
         ? [{ ...policy, hosted: true, workers: 4, scale: 2 }]
         : []),
@@ -160,6 +159,7 @@ describe("Vitest project configuration", () => {
       const project = (name) => config.test.projects.find(project => project.test.name === name).test;
       const deadlines = (name) => [project(name).testTimeout, project(name).hookTimeout];
       console.log(JSON.stringify({
+        fsModuleCachePath: config.test.fsModuleCachePath,
         execArgv: project('cli-boundary').execArgv,
         deadlines: {
           default: [config.test.testTimeout, config.test.hookTimeout],
@@ -177,15 +177,12 @@ describe("Vitest project configuration", () => {
         ["--import", "tsx", script, ...flags],
         {
           cwd: repository,
-          // Select the runner explicitly; CI itself sets GITHUB_ACTIONS.
           env: { ...process.env, GITHUB_ACTIONS: hosted ? "true" : "" },
         },
       );
-      // Deadlines are hang detection owned by the project: the source
-      // deadline scales with coverage and hosted runners, built projects allow
-      // four times it, and the long-running tag ten times.
       expect(result.exitCode, result.stderr).toBe(0);
       expect(JSON.parse(result.stdout)).toEqual({
+        fsModuleCachePath: join(repository, ".cache", "vitest"),
         execArgv: ["--max-old-space-size=512"],
         deadlines: {
           default: [timeout * scale, timeout * scale],

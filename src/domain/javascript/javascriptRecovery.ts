@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { analyzeJavaScriptApplicationInputSchema } from "./javascriptApplicationAnalysis.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 
-/** Recover derived readable modules from explicitly selected local scripts. */
 export const javascriptRecoveryInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute path to a UTF-8 JavaScript file; never executed",
@@ -33,11 +33,7 @@ export const javascriptRecoveryInputSchema = z.strictObject({
     ),
 });
 
-const fileSchema = z.strictObject({
-  path: z.string().min(1),
-  sha256: digestSchema,
-  bytes: z.int().nonnegative(),
-});
+const fileSchema = artifactReportSourceSchema(z.int().nonnegative());
 
 const rangeSchema = z.strictObject({
   start: z.int().nonnegative(),
@@ -49,7 +45,6 @@ const sourceSchema = fileSchema.extend({
   published_copy: fileSchema,
 });
 
-/** Complete published artifacts and exact producer provenance for source recovery. */
 export const javascriptRecoveryResultSchema = z.strictObject({
   source: sourceSchema,
   additional_sources: z.array(sourceSchema).optional(),
@@ -118,7 +113,6 @@ export type JavaScriptRecoveryResult = z.output<
   typeof javascriptRecoveryResultSchema
 >;
 
-/** Completed publication retained when cleanup fails after durable commit. */
 export interface JavaScriptRecoveryPartialObservation {
   readonly kind: "javascript-recovery";
   readonly result: JavaScriptRecoveryResult;

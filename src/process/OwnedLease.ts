@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { chmod, mkdir, open, rm, rmdir } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
@@ -19,14 +20,12 @@ import {
 import { safeParseJson } from "../domain/safeJson.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** The process that holds a lease, as that process reports itself. */
 export interface LeaseOwner {
   readonly runId: string;
   readonly processId: number;
 }
 
 export interface OwnedLease {
-  /** Bound socket identity for cleanup diagnostics; omission remains unknown. */
   readonly socketPath?: string;
   readonly release: () => Promise<void>;
 }
@@ -35,7 +34,6 @@ export type LeaseAcquisition =
   | { readonly acquired: true; readonly lease: OwnedLease }
   | { readonly acquired: false; readonly owner: LeaseOwner };
 
-/** Why a lease could be neither acquired nor attributed to its owner. */
 export type LeaseFailure =
   | { readonly kind: "directory_create" }
   | { readonly kind: "directory_not_private" }
@@ -55,26 +53,17 @@ export type LeaseFailureFactory = (
   cause?: unknown,
 ) => Error;
 
-/** How long an owner may take to answer before the probe reports it unverified. */
 export const LEASE_OWNER_RESPONSE_TIMEOUT_MS = 250;
 
-/** Reason on `owner_unverified` when that probe budget elapses with no identity. */
 export const LEASE_OWNER_RESPONSE_TIMED_OUT = "owner response timed out";
 
-/** Reason on `owner_unverified` when the caller's signal stops the probe. */
 export const LEASE_OWNER_PROBE_ABORTED = "owner probe aborted";
 
-/**
- * A caller's bound on the owner-identity probe. The probe never waits longer
- * than `LEASE_OWNER_RESPONSE_TIMEOUT_MS`; a shorter `timeoutMs` is that
- * caller's own deadline. `signal` ends the probe when the caller stops.
- */
 export interface LeaseOwnerProbe {
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
 }
 
-/** Recovery finalization retains its operation outcome and every failed owner. */
 export class OwnedLeaseCleanupFailure extends ArtifactReaderFailure {
   override readonly cleanupLeases;
   constructor(
@@ -90,18 +79,9 @@ export class OwnedLeaseCleanupFailure extends ArtifactReaderFailure {
   }
 }
 
-/**
- * Hold one named lease for as long as this process keeps it.
- *
- * The lease is a listening local socket, so the operating system ends it when
- * the owning process exits. A crashed owner leaves a socket that refuses
- * connections; recovery replaces only that stale socket. A live owner answers
- * with its own identity, which is reported instead of a PID guess.
- */
 export const acquireOwnedLease = async (input: {
   readonly identity: Readonly<Record<string, unknown>>;
   readonly runId: string;
-  /** Private per-user directory for POSIX sockets. Unused on Windows. */
   readonly directory: string;
   readonly failure: LeaseFailureFactory;
   readonly resources?: ArtifactResourceScope | undefined;
@@ -119,8 +99,6 @@ export const acquireOwnedLease = async (input: {
   const resources = input.resources ?? new ArtifactResourceScope();
   const owner = { runId: input.runId, processId: process.pid };
   if (HOST_PLATFORM.platform === "win32") {
-    // A named pipe disappears with its last handle, so no stale pipe needs
-    // recovery. A pipe that vanished between bind and owner lookup is retried.
     const pipePath = `\\\\.\\pipe\\rea-lease-${key}`;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const acquisition = await tryAcquireLease(
@@ -147,8 +125,6 @@ export const acquireOwnedLease = async (input: {
   );
   if (typeof acquisition !== "string") return acquisition;
 
-  // Serialize stale cleanup through the replacement bind: otherwise two
-  // recoverers can unlink the socket that one of them has just acquired.
   const recoveryPath = `${socketPath}.recovery`;
   await reserveRecovery(recoveryPath, fail);
   const recoveryOwner = {
@@ -255,7 +231,6 @@ const tryAcquireLease = async (
   const server = createServer((socket) => {
     connections.add(socket);
     socket.once("close", () => connections.delete(socket));
-    // A failed owner reply ends only this connection, not the lease owner.
     socket.on("error", () => socket.destroy());
     sendOwner(socket, owner);
   });
@@ -276,10 +251,7 @@ const tryAcquireLease = async (
     release: () => {
       if (released) return Promise.resolve();
       releasing ??= (async () => {
-        // Owner replies do not require peers to close their writable half. End
-        // every accepted connection before awaiting the listening server.
         for (const socket of connections) socket.destroy();
-        // Node removes the bound socket; never unlink a later owner's socket.
         await closeServer(server);
         released = true;
       })().finally(() => {
@@ -338,9 +310,6 @@ const ensureLeaseDirectory = async (
       cause,
     );
   };
-  // Use O_DIRECTORY|O_NOFOLLOW to open the directory without following symlinks,
-  // then inspect and secure that descriptor. Later socket operations still use
-  // the path and are not made atomic by this directory validation.
   try {
     const handle = await open(
       directory,
@@ -363,13 +332,9 @@ const ensureLeaseDirectory = async (
               directoryStat.uid !== process.getuid())
           )
             throw fail({ kind: "directory_not_private" });
-          // POSIX permission hardening: chmod on the already-opened descriptor avoids
-          // a second TOCTOU window where the directory could be swapped between check
-          // and permission fix.
           const posixPermissionsApply = process.getuid !== undefined;
           if (posixPermissionsApply && (directoryStat.mode & 0o077) !== 0) {
             await handle.chmod(0o700);
-            // Re-verify permissions on the same opened directory.
             const afterChmod = await handle.stat();
             if (
               afterChmod.isSymbolicLink() ||
@@ -418,6 +383,7 @@ const readOwner = (
   new Promise((resolveOwner, rejectOwner) => {
     const socket = createConnection(socketPath);
     socket.setEncoding("utf8");
+    let listener: ReturnType<typeof addAbortListener> | undefined;
     let response = "";
     let settled = false;
     let timer: NodeJS.Timeout | undefined;
@@ -427,7 +393,7 @@ const readOwner = (
     );
     const stopWaiting = (): void => {
       clearTimeout(timer);
-      probe?.signal?.removeEventListener("abort", onAbort);
+      listener?.[Symbol.dispose]();
     };
     const reject = (reason: string, cause?: unknown): void => {
       if (settled) return;
@@ -444,7 +410,8 @@ const readOwner = (
       return;
     }
     timer = setTimeout(() => reject(LEASE_OWNER_RESPONSE_TIMED_OUT), timeoutMs);
-    probe?.signal?.addEventListener("abort", onAbort, { once: true });
+    if (probe?.signal !== undefined)
+      listener = addAbortListener(probe.signal, onAbort);
     const finish = (owner: LeaseOwner | "missing" | "stale"): void => {
       if (settled) return;
       settled = true;

@@ -1,11 +1,15 @@
-import type { AvailabilityPolicy } from "../application/CapabilityInventory.js";
+import { processCaptureHostRefusal } from "../process/capture/ProcessCaptureCapability.js";
 import {
   HOST_RESTRICTED_FEATURES,
   type HostRestrictedFeature,
 } from "../contracts/toolAvailability.js";
-import type { CapabilityAvailabilityFacts } from "../application/CapabilityAvailability.js";
+import {
+  OPTIONAL_AVAILABILITY_FEATURES,
+  type OptionalAvailabilityFeature,
+  type AvailabilityPolicy,
+  type CapabilityAvailabilityFacts,
+} from "../application/CapabilityAvailability.js";
 
-/** Either the caller or the observed host can mark an integration unsupported. */
 const combineHostUnsupported = (
   configured: AvailabilityPolicy["hostUnsupported"],
   observed: NonNullable<AvailabilityPolicy["hostUnsupported"]>,
@@ -17,13 +21,12 @@ const combineHostUnsupported = (
   return combined;
 };
 
-/** Select configured availability reporting or the target-free defaults. */
 export const sessionAvailabilityPolicy = (
   configured: (() => AvailabilityPolicy) | undefined,
   defaults: CapabilityAvailabilityFacts,
-  /** The host process capture plans for and runs on. */
   platform: NodeJS.Platform,
 ): (() => AvailabilityPolicy) => {
+  const captureRefusal = processCaptureHostRefusal(platform);
   const policy =
     configured ??
     (() => {
@@ -31,34 +34,23 @@ export const sessionAvailabilityPolicy = (
         ...defaults.optionalFeatures,
         ...defaults.observeOptionalFeatures?.(),
       };
-      return {
-        packetCaptureEnabled: features.packetCaptureEnabled ?? false,
-        signalRecordingEnabled: features.signalRecordingEnabled ?? false,
-        wasmArtifactEnabled: features.wasmArtifactEnabled ?? false,
-        evmInterfaceEnabled: features.evmInterfaceEnabled ?? false,
-        processCaptureEnabled: platform !== "win32",
-        recordedCrashEnabled: features.recordedCrashEnabled ?? false,
-        binaryLayoutEnabled: features.binaryLayoutEnabled ?? false,
-        firmwareInspectionEnabled: features.firmwareInspectionEnabled ?? false,
-        firmwareExtractionEnabled: features.firmwareExtractionEnabled ?? false,
-        javascriptRecoveryEnabled: features.javascriptRecoveryEnabled ?? false,
-        webModuleResolutionEnabled:
-          features.webModuleResolutionEnabled ?? false,
-        browserObservationEnabled: features.browserObservationEnabled ?? false,
-        browserScenarioEnabled: features.browserScenarioEnabled ?? false,
-        electronObservationEnabled:
-          features.electronObservationEnabled ?? false,
-        electronAutomationEnabled: features.electronAutomationEnabled ?? false,
-        v8InspectorObservationEnabled:
-          features.v8InspectorObservationEnabled ?? false,
-      };
+      const enabled: Partial<Record<OptionalAvailabilityFeature, boolean>> = {};
+      for (const feature of OPTIONAL_AVAILABILITY_FEATURES)
+        enabled[feature] = features[feature] ?? false;
+      return { ...enabled, processCaptureEnabled: true };
     });
-  // Observed host support also bounds a configured policy: no policy lets the
-  // default providers pass their execution host checks.
   return () => {
     const value: AvailabilityPolicy = policy();
     return {
       ...value,
+      processCaptureEnabled:
+        captureRefusal === undefined && value.processCaptureEnabled,
+      ...(captureRefusal === undefined
+        ? {}
+        : {
+            processCaptureHostRemediation:
+              captureRefusal.remediationAction ?? captureRefusal.reason,
+          }),
       ...(defaults.optionalProviderLoadFailures === undefined
         ? {}
         : {

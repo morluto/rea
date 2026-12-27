@@ -1,6 +1,5 @@
 import { isNode, type Node, type YAMLSeq } from "yaml";
 
-/** Move unique argument annotations with their value; keep ambiguous comments on the list. */
 export const retainYamlSequenceAnnotations = (
   previous: YAMLSeq,
   next: YAMLSeq,

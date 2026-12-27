@@ -16,6 +16,10 @@ import {
   createGoSplitElfFixture,
   createGoOverlappingElfFixture,
   GO_MODULE_TEXT,
+  setGoElfLoadFileSize,
+  setGoMachOSectionSize,
+  setGoMachOSegmentFileSize,
+  setGoPeVirtualSize,
 } from "../../fixtures/go/image.js";
 
 const readBuildInfo = async (bytes: Buffer) =>
@@ -256,6 +260,49 @@ it("reads inline build strings past the ELF build-info discovery section", async
   });
 });
 
+it("reads inline build strings past the Mach-O build-info section but not past its segment", async () => {
+  const fixture = createGoBinaryFixture({ format: "macho" });
+  setGoMachOSectionSize(fixture.bytes, 32);
+  expect(await readBuildInfo(fixture.bytes)).toMatchObject({
+    header_offset: fixture.headerOffset,
+    module_text: GO_MODULE_TEXT,
+    ...expectedBuildStringLocations(fixture),
+  });
+  setGoMachOSegmentFileSize(
+    fixture.bytes,
+    fixture.moduleOffset + fixture.moduleBytes.length - 1,
+  );
+  await expect(readBuildInfo(fixture.bytes)).rejects.toThrow(
+    /range is truncated/u,
+  );
+});
+
+it("does not read an inline build string past its ELF load", async () => {
+  const fixture = createGoBinaryFixture();
+  setGoElfLoadFileSize(
+    fixture.bytes,
+    fixture.moduleOffset + fixture.moduleBytes.length - 1,
+  );
+  await expect(readBuildInfo(fixture.bytes)).rejects.toThrow(
+    /string range is not file mapped/u,
+  );
+});
+
+it("reads PE32 pointer metadata from a section with zero VirtualSize", async () => {
+  const fixture = createGoBinaryFixture({
+    format: "pe",
+    bits: 32,
+    encoding: "pointer",
+  });
+  setGoPeVirtualSize(fixture.bytes, 0);
+  expect(await readBuildInfo(fixture.bytes)).toMatchObject({
+    header_offset: fixture.headerOffset,
+    encoding: "pointer",
+    module_text: GO_MODULE_TEXT,
+    ...expectedBuildStringLocations(fixture),
+  });
+});
+
 it.each(["elf", "pe", "macho"] as const)(
   "follows mapped pointers in legacy %s metadata",
   async (format) => {
@@ -316,7 +363,6 @@ it.each(["inline", "pointer"] as const)(
     if (encoding === "pointer") {
       fixture.bytes.writeBigUInt64LE(0xffffffffffffffffn, 1544);
     } else {
-      // Maximum ULEB64: valid length encoding, impossible physical extent.
       const at = fixture.headerOffset + 32;
       fixture.bytes.fill(0xff, at, at + 9);
       fixture.bytes[at + 9] = 1;
@@ -380,7 +426,6 @@ it("refuses overlong or truncated varints before decoding or allocating strings"
   const { bytes, headerOffset } = createGoBinaryFixture();
   bytes.writeBigUInt64LE(33n, 256 + 64 * 2 + 32);
   bytes[headerOffset + 32] = 0x80;
-  // The owning PT_LOAD still exposes the next byte and terminates the varint.
   await expect(readGoFixture(bytes)).rejects.toThrowError(
     "Go build-info string range is truncated",
   );
@@ -391,6 +436,22 @@ it("refuses overlong or truncated varints before decoding or allocating strings"
   await expect(readGoFixture(bytes)).rejects.toThrowError(
     "Go build-info varint is truncated",
   );
+});
+
+it("reports a build-info section cut before its 32-byte header as truncated", async () => {
+  const fixture = createGoBinaryFixture();
+  fixture.bytes.writeBigUInt64LE(20n, 256 + 64 * 2 + 32);
+  await expect(readGoFixture(fixture.bytes)).rejects.toMatchObject({
+    kind: "truncated",
+    failure: {
+      kind: "truncated",
+      format: "native-binary",
+      detail: "Go build-info header is truncated",
+      offset: fixture.headerOffset,
+      field: "header",
+      extent: { availableBytes: 20, requiredBytes: 32 },
+    },
+  });
 });
 
 it("refuses invalid module framing and preserves BOMs without replacement decoding", async () => {
@@ -765,8 +826,9 @@ it("rejects out-of-file bytes in an unmapped Mach-O segment", async () => {
   );
 });
 
-it("rejects oversized Mach-O file contents when initial protection is set", async () => {
+it("reads Go metadata beside a zero-size Mach-O segment whose initial protection is set", async () => {
   const fixture = createGoBinaryFixture({ format: "macho" });
+  const expected = await readBuildInfo(fixture.bytes);
   addLegacyMapping(fixture.bytes, "macho", {
     address: 0x20000n,
     fileOffset: 3072,
@@ -774,12 +836,9 @@ it("rejects oversized Mach-O file contents when initial protection is set", asyn
     memorySize: 0,
     protection: 3,
   });
-  await expect(readGoFixture(fixture.bytes)).rejects.toThrowError(
-    /addresses or sizes are invalid/i,
-  );
+  expect(await readBuildInfo(fixture.bytes)).toEqual(expected);
 });
 
-/** A Mach-O fixture with a second `__go_buildinfo` in an unmapped segment. */
 const unmappedBuildInfoFixture = (keepMapped: boolean) => {
   const fixture = createGoBinaryFixture({ format: "macho" });
   const command = 32 + 72 + 80;
@@ -796,7 +855,6 @@ const unmappedBuildInfoFixture = (keepMapped: boolean) => {
   fixture.bytes.writeUInt32LE(3, command + 56);
   fixture.bytes.writeUInt32LE(0, command + 60);
   fixture.bytes.writeUInt32LE(1, command + 64);
-  // Without the mapped declaration, the unmapped one is the only one.
   if (!keepMapped) fixture.bytes.write("__go_buildinfx", 32 + 72);
   const section = command + size;
   fixture.bytes.write("__go_buildinfo", section);
@@ -814,8 +872,6 @@ it("rejects build-info declared inside an unmapped Mach-O segment", async () => 
 });
 
 it("rejects a repeated Mach-O build-info section before reading either", async () => {
-  // Previously the first declaration was read before the repeat was noticed,
-  // so the unmapped second one decided the failure.
   await expect(
     readGoFixture(unmappedBuildInfoFixture(true)),
   ).rejects.toThrowError("Mach-O has ambiguous build-info sections");
@@ -1042,3 +1098,106 @@ it.each(pointerMappingCases)(
     });
   },
 );
+
+it("uses a retained prefix for Go build info and rejects extra bytes from an admitted read", async () => {
+  const { bytes, headerOffset } = createGoSplitElfFixture({
+    sectionless: true,
+    encoding: "pointer",
+  });
+  const read = (prefix: Buffer) =>
+    readGoBinaryImageFromHandle(
+      {
+        size: bytes.length,
+        prefix,
+        readRange: async (offset, length) => {
+          const part = bytes.subarray(offset, offset + length);
+          return offset === headerOffset
+            ? Buffer.concat([part, Buffer.alloc(1)])
+            : part;
+        },
+      },
+      undefined,
+      async () => {},
+    );
+  await expect(read(bytes)).resolves.toMatchObject({
+    build_info: { header_offset: headerOffset, go_version: "go1.26.0" },
+  });
+  await expect(read(bytes.subarray(0, 512))).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
+});
+
+it.each(["search", "header", "version", "module"] as const)(
+  "rejects an incomplete Go build-info %s read as an integrity failure",
+  async (part) => {
+    const { bytes, headerOffset, versionOffset, moduleOffset } =
+      createGoSplitElfFixture({ sectionless: true, encoding: "pointer" });
+    const target = {
+      search: headerOffset,
+      header: headerOffset,
+      version: versionOffset,
+      module: moduleOffset,
+    }[part];
+    await expect(
+      readGoBinaryImageFromHandle(
+        {
+          size: bytes.length,
+          prefix: bytes.subarray(0, 512),
+          readRange: async (offset, length) => {
+            if (offset !== target)
+              return bytes.subarray(offset, offset + length);
+            const cut = {
+              search: length > 32,
+              header: length === 32,
+              version: true,
+              module: true,
+            }[part];
+            return bytes.subarray(offset, offset + length - (cut ? 1 : 0));
+          },
+        },
+        undefined,
+        async () => {},
+      ),
+    ).rejects.toMatchObject({
+      reason: "integrity",
+      integrityCheck: "read-coverage",
+    });
+  },
+);
+
+it.each([
+  ["elf", 256 + 2 * 64 + 32, "ELF build-info section"],
+  ["macho", 32 + 72 + 40, "Mach-O build-info section"],
+] as const)(
+  "measures the declared %s build-info section past EOF",
+  async (format, sizeAt, field) => {
+    const { bytes, headerOffset } = createGoBinaryFixture({ format });
+    const availableBytes = bytes.length - headerOffset;
+    const requiredBytes = availableBytes + 1;
+    bytes.writeBigUInt64LE(BigInt(requiredBytes), sizeAt);
+    await expect(readGoFixture(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format,
+        field,
+        offset: headerOffset,
+        extent: { availableBytes, requiredBytes },
+      },
+    });
+  },
+);
+
+it("omits a build-info section width that would round during projection", async () => {
+  const { bytes, headerOffset } = createGoBinaryFixture();
+  bytes.writeBigUInt64LE((1n << 53n) + 1n, 256 + 2 * 64 + 32);
+  const result = readGoFixture(bytes);
+  await expect(result).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      field: "ELF build-info section",
+      offset: headerOffset,
+    },
+  });
+  await expect(result).rejects.not.toHaveProperty("failure.extent");
+});

@@ -1,4 +1,4 @@
-import spawn from "cross-spawn";
+import { spawn } from "cross-spawn";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { spawn as spawnWindows } from "node:child_process";
 import { win32 } from "node:path";
@@ -8,7 +8,10 @@ import {
   isWindowsBatchFile,
   windowsBatchCommand,
 } from "../process/WindowsBatchCommand.js";
-import { ArtifactResourceScope } from "../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  ArtifactResourceScope,
+} from "../resources/index.js";
 import {
   ProviderProcessSupervisor,
   type ProviderProcessSnapshot,
@@ -23,7 +26,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 const UPDATE_COMMAND_OUTPUT_BYTES = 4 * 1024 * 1024;
 const UPDATE_PROBE_TIMEOUT_MS = 10_000;
 
-/** The runner owns whether the process started; callers need not infer it from text. */
 export interface UpdateCommandFailure {
   readonly kind: "launch" | "execution";
   readonly detail: string;
@@ -34,7 +36,11 @@ const commandFailure = (
   kind: UpdateCommandFailure["kind"] = "execution",
 ) => err({ kind, detail });
 
-/** Own metadata subprocesses through cancellation, final collection and cleanup retry. */
+const metadataProbeInterruption = (probe?: ProviderStartupDeadline): string =>
+  probe?.interruption === "timeout"
+    ? `Update metadata probe timed out after ${String(probe.timeoutMs)} ms.`
+    : "Update metadata probe cancelled.";
+
 export class UpdateCommandRunner {
   readonly #resources = new ArtifactResourceScope();
   readonly #controller = new AbortController();
@@ -53,19 +59,28 @@ export class UpdateCommandRunner {
       this.#controller.signal,
     );
     try {
-      return await this.#resources.run(() =>
-        runUpdateProcess(
-          command,
-          environment,
-          output,
-          workingDirectory,
-          "complete",
-          this.#resources,
-          deadline.signal,
-          deadline,
-        ),
+      return await this.#resources.run(
+        () =>
+          runUpdateProcess(
+            command,
+            environment,
+            output,
+            workingDirectory,
+            "complete",
+            this.#resources,
+            deadline.signal,
+            deadline,
+          ),
+        deadline.signal,
       );
     } catch (cause: unknown) {
+      if (
+        cause instanceof ArtifactReaderFailure &&
+        cause.reason === "cancelled" &&
+        deadline.signal.aborted &&
+        Object.is(cause.cause, deadline.signal.reason)
+      )
+        return commandFailure(metadataProbeInterruption(deadline));
       return commandFailure(errorMessage(cause));
     } finally {
       deadline.dispose();
@@ -78,19 +93,21 @@ export class UpdateCommandRunner {
     output: UpdateOutput,
     workingDirectory?: string,
   ): Promise<Result<string, string>> {
-    if (this.#controller.signal.aborted)
-      return err("Update command runner is closed.");
+    const signal = this.#controller.signal;
+    if (signal.aborted) return err("Update command runner is closed.");
     return this.#resources
-      .run(() =>
-        runUpdateProcess(
-          command,
-          environment,
-          output,
-          workingDirectory,
-          "diagnostics",
-          this.#resources,
-          this.#controller.signal,
-        ),
+      .run(
+        () =>
+          runUpdateProcess(
+            command,
+            environment,
+            output,
+            workingDirectory,
+            "diagnostics",
+            this.#resources,
+            signal,
+          ),
+        signal,
       )
       .then((result) => (result.ok ? result : err(result.error.detail)))
       .catch((cause: unknown) => err(errorMessage(cause)));
@@ -117,7 +134,6 @@ const runUpdateProcess = async (
   const [executable, ...args] = command;
   if (executable === undefined)
     return commandFailure("No executable supplied.", "launch");
-  // Spawning is host-bound: the child runs on this host's platform.
   const { platform } = HOST_PLATFORM;
   const environment = snapshotEnvironment(
     withoutPackageRunnerIdentity(selectedEnvironment, platform),
@@ -142,11 +158,13 @@ const runUpdateProcess = async (
         return commandFailure(
           failure.kind === "interrupted"
             ? "Update command PATH lookup interrupted before launch."
-            : failure.kind === "inspection"
-              ? `Update command PATH candidate could not be inspected: ${failure.path} (${failure.code ?? "unknown"}).`
-              : failure.kind === "invalid_extension"
-                ? `Invalid Windows PATHEXT extension: ${failure.extension}`
-                : `Update executable was not found on the selected Windows PATH/PATHEXT: ${executable}`,
+            : failure.kind === "store_alias"
+              ? `Update executable was found only as a Microsoft Store app execution alias: ${failure.path}. Install a non-Store version or use the full path to a non-Store executable.`
+              : failure.kind === "inspection"
+                ? `Update command PATH candidate could not be inspected: ${failure.path} (${failure.code ?? "unknown"}).`
+                : failure.kind === "invalid_extension"
+                  ? `Invalid Windows PATHEXT extension: ${failure.extension}`
+                  : `Update executable was not found on the selected Windows PATH/PATHEXT: ${executable}`,
           failure.kind === "interrupted" ? "execution" : "launch",
         );
       }
@@ -216,10 +234,7 @@ const runUpdateProcess = async (
     );
     let interrupted: string | undefined;
     if (!completed) {
-      interrupted =
-        probe?.interruption === "timeout"
-          ? `Update metadata probe timed out after ${String(probe.timeoutMs)} ms.`
-          : "Update metadata probe cancelled.";
+      interrupted = metadataProbeInterruption(probe);
       const stopped = await supervisor.stop();
       if (stopped.status === "incomplete") {
         retained = true;
@@ -294,7 +309,6 @@ const runUpdateProcess = async (
       );
     return ok(retention === "diagnostics" ? "" : snapshot.stdout.text.trim());
   } finally {
-    // Failed stop ownership stays on the runner for a later cleanup attempt.
     if (!retained) supervisor.dispose();
     await progress?.close();
   }

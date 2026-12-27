@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-import { parseEvidence, immutableEvidence, type Evidence } from "./evidence.js";
+import {
+  parseEvidence,
+  immutableEvidence,
+  parseOwnedImmutableEvidenceSteps,
+  type Evidence,
+} from "./evidence.js";
 import { EvidenceIntegrityError } from "./evidenceErrors.js";
 import {
   isUnsupportedEvidenceFormat,
@@ -12,20 +17,27 @@ import {
 } from "./validationFailure.js";
 import { err, ok, type Result } from "./result.js";
 
-/** A record that fails its schema, or one written in another format revision. */
 export type EvidenceReadFailure = z.ZodError | UnsupportedEvidenceFormat;
 
-/** Expected authentication failures, independent of a caller's error contract. */
 export const safeParseEvidence = (
   input: unknown,
 ): Result<Evidence, EvidenceReadFailure> =>
   authenticateEvidence(input, parseEvidence);
 
-/** Authenticate and seal source records while retaining typed validation failures. */
 export const safeParseImmutableEvidence = (
   input: unknown,
 ): Result<Evidence, EvidenceReadFailure> =>
   authenticateEvidence(input, immutableEvidence);
+
+export function* safeParseOwnedImmutableEvidenceSteps(
+  input: unknown,
+): Generator<void, Result<Evidence, EvidenceReadFailure>> {
+  try {
+    return ok(yield* parseOwnedImmutableEvidenceSteps(input));
+  } catch (cause: unknown) {
+    return evidenceReadFailure(cause);
+  }
+}
 
 /**
  * Recognize Evidence in a union of partial observations. Input that names no
@@ -40,10 +52,6 @@ export const recognizeEvidence = (
     ? readEvidence(input)
     : ok(undefined);
 
-/**
- * The single refusal of Evidence from another format revision: an integrity
- * mismatch whose message carries the recreate guidance, as for bundles.
- */
 export const unsupportedEvidenceFormatError = (
   cause: UnsupportedEvidenceFormat,
   side?: "left" | "right",
@@ -54,17 +62,11 @@ export const unsupportedEvidenceFormatError = (
     ...(side === undefined ? {} : { side }),
   });
 
-/**
- * Where a source record sits in a two-sided request, and where a validated
- * payload sits inside its Evidence record, so failures name both.
- */
 export interface EvidenceSourceLocation {
   readonly side?: "left" | "right";
-  /** Path of a validated payload inside the Evidence record. */
   readonly within?: readonly (string | number)[];
 }
 
-/** Authenticate one source record, preserving unexpected implementation failures. */
 export const readEvidence = (
   input: unknown,
   location?: Pick<EvidenceSourceLocation, "side">,
@@ -75,7 +77,6 @@ export const readEvidence = (
     : err(integrityFailure(parsed.error, { ...location, within: [] }));
 };
 
-/** Authenticate and seal source records retained independently of mutable input. */
 export const readImmutableEvidence = (
   input: unknown,
 ): Result<Evidence, EvidenceIntegrityError> => {
@@ -92,13 +93,18 @@ const authenticateEvidence = (
   try {
     return ok(parse(input));
   } catch (cause: unknown) {
-    if (cause instanceof z.ZodError || isUnsupportedEvidenceFormat(cause))
-      return err(cause);
-    throw cause;
+    return evidenceReadFailure(cause);
   }
 };
 
-/** Validate an authenticated source payload, separately from generated output. */
+const evidenceReadFailure = (
+  cause: unknown,
+): Result<never, EvidenceReadFailure> => {
+  if (cause instanceof z.ZodError || isUnsupportedEvidenceFormat(cause))
+    return err(cause);
+  throw cause;
+};
+
 export const readEvidencePayload = <Output>(
   schema: z.ZodType<Output>,
   input: unknown,
@@ -110,7 +116,6 @@ export const readEvidencePayload = <Output>(
     : err(integrityFailure(parsed.error, location));
 };
 
-/** Validate the normalized result at its fixed location in an admitted record. */
 export const readEvidenceResult = <Output>(
   schema: z.ZodType<Output>,
   evidence: Evidence,
@@ -119,10 +124,6 @@ export const readEvidenceResult = <Output>(
     within: ["normalized_result"],
   });
 
-/**
- * Schema issue facts for an integrity failure. The issue path is reported
- * only when its position in the record (`within`) is known.
- */
 export const validationIssueOptions = (
   cause: unknown,
   within?: readonly (string | number)[],

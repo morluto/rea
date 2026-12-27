@@ -13,6 +13,57 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { issuesByContractField } from "../../support/cli/cliIssueFields.js";
 
 cliTest(
+  "reads a DevTools HAR saved before the page finished loading",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-har-unfinished-page-");
+    const path = join(root, "unfinished.har");
+    const { log } = historicalHar();
+    const page = {
+      startedDateTime: "2026-10-07T13:00:00.123+08:00",
+      id: "page_1",
+      title: "https://example.test/",
+      pageTimings: { onContentLoad: 16.75, onLoad: null },
+    };
+    await writeFile(
+      path,
+      JSON.stringify({
+        log: {
+          ...log,
+          creator: { name: "WebInspector", version: "537.36" },
+          pages: [page],
+        },
+      }),
+    );
+    const capture = await cli.run({
+      arguments: ["inspect-web-network-capture", path, "har", "--json"],
+    });
+    expect(
+      capture.exitCode,
+      capture.stderr || JSON.stringify(capture.json),
+    ).toBe(0);
+    const result = webNetworkCaptureSchema.parse(
+      parseEvidence(capture.json).normalized_result,
+    );
+    expect(result.container.reported).toMatchObject({ log: { pages: [page] } });
+    expect(result.records).toHaveLength(1);
+    expect(result.limitations).toContainEqual(
+      expect.stringMatching(/null for onContentLoad or onLoad.*unknown/u),
+    );
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const reply = await call("inspect_web_network_capture", {
+      capture_path: path,
+      format: "har",
+      detail: "complete",
+    });
+    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+    expect(parseEvidence(reply.structuredContent).normalized_result).toEqual(
+      result,
+    );
+  },
+);
+
+cliTest(
   "omits HAR extension payloads from capture previews while retaining complete records",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-har-preview-");
@@ -188,7 +239,6 @@ cliTest(
           ],
         },
       };
-      // The CLI names the capture by its argument, otherwise as MCP does.
       expect(
         issuesByContractField(output.json, { capturePath: "capture_path" }),
       ).toMatchObject(expected);
@@ -219,7 +269,6 @@ cliTest(
         text: Buffer.from('{"theme":"dark"}').toString("base64"),
         encoding: "base64",
       },
-      // Unknown encodings remain opaque even if their representation looks like JSON.
       {
         path: "opaque",
         text: '{"theme":"opaque-marker"}',

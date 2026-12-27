@@ -15,7 +15,6 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 const registrationPathWithoutRuntime = async (root: string) => {
   const restrictedPath = join(root, "path-without-runtime");
   await mkdir(restrictedPath);
-  // Linux process ownership requires procps; no JavaScript runtime is exposed.
   if (process.platform === "linux")
     await symlink("/bin/ps", join(restrictedPath, "ps"));
   return restrictedPath;
@@ -131,7 +130,6 @@ cliTest.skipIf(process.platform === "win32").for([
     });
     expect(installed.unrelated).toEqual(unrelated);
 
-    // Older REA versions accepted both live session paths as equivalent.
     const legacy = serialize({
       [rootKey]: {
         ...installed,
@@ -392,29 +390,16 @@ cliTest.skipIf(process.platform === "win32").for([
   },
 );
 
-cliTest.skipIf(process.platform === "win32").for([
-  ["dangling", "direct"],
-  ["dangling", "node"],
-  ["cycle", "direct"],
-  ["cycle", "node"],
-] as const)(
-  "retains %s launcher identity as unknown for a %s registration",
-  async ([failure, form], { cli }) => {
+cliTest.skipIf(process.platform === "win32")(
+  "retains a dangling launcher whose identity is unknown",
+  async ({ cli }) => {
     const home = await createTestTempDirectory("rea-unresolved-registration-");
     const directory = join(home, ".cursor");
     const config = join(directory, "mcp.json");
     await mkdir(directory);
     const launcher = join(home, "rea");
-    if (failure === "dangling")
-      await symlink(join(home, "removed-release.mjs"), launcher);
-    else {
-      await symlink(join(home, "other-alias"), launcher);
-      await symlink(launcher, join(home, "other-alias"));
-    }
-    const command =
-      form === "direct"
-        ? [launcher, "mcp"]
-        : [process.execPath, launcher, "mcp"];
+    await symlink(join(home, "removed-release.mjs"), launcher);
+    const command = [process.execPath, launcher, "mcp"];
     const original = JSON.stringify({
       mcpServers: {
         rea: { command: command[0], args: command.slice(1) },

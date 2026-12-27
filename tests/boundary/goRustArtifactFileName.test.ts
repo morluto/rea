@@ -29,8 +29,6 @@ it("records native file names before Evidence serialization and CycloneDX projec
         await writeFile(path, bytes);
         const result = await service.inspect({ path });
         if (!result.ok) throw result.error;
-        // A later consumer only receives the serialized facts, without access
-        // to the source filesystem or its path implementation.
         const evidence = JSON.parse(
           JSON.stringify(result.value),
         ) as typeof result.value;

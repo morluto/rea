@@ -1,8 +1,11 @@
 import { readUint16At, readUint32At } from "../binaryContainer.js";
 import type { SvdIrqLookupEntry } from "./firmwareSvdInterrupts.js";
-import { hex32, type RiscvTrapSlot } from "./firmwareVectorTable.js";
+import {
+  hex32,
+  svdInterruptNameFacts,
+  type RiscvTrapSlot,
+} from "./firmwareVectorTable.js";
 
-/** Interrupt `mcause` codes of the RISC-V Privileged Architecture (mcause table, Interrupt = 1). */
 const RISCV_STANDARD_INTERRUPTS: Readonly<Record<number, string>> = {
   1: "SupervisorSoftwareInterrupt",
   3: "MachineSoftwareInterrupt",
@@ -12,7 +15,6 @@ const RISCV_STANDARD_INTERRUPTS: Readonly<Record<number, string>> = {
   11: "MachineExternalInterrupt",
 };
 
-/** Causes 16 and up are designated for platform use. */
 const RISCV_LOCAL_INTERRUPT_CAUSE_BASE = 16;
 
 const signExtend = (value: number, bits: number): number => {
@@ -79,11 +81,7 @@ const decodeRiscvSlotInstruction = (
       target_code_address: hex32(target),
     };
   }
-  if (
-    opcode === 0x17 &&
-    relOffset + 8 <= tableBytes.length &&
-    slotAddress + 7 <= 0xffff_ffff
-  ) {
+  if (opcode === 0x17 && relOffset + 8 <= tableBytes.length) {
     const word2 = readUint32At(tableBytes, relOffset + 4, true);
     const rd1 = (word >>> 7) & 0x1f;
     const rs1 = (word2 >>> 15) & 0x1f;
@@ -95,7 +93,6 @@ const decodeRiscvSlotInstruction = (
     ) {
       const hi20 = word & 0xfffff000;
       const lo12 = signExtend(word2 >>> 20, 12);
-      // RISC-V JALR clears bit 0 of (rs1 + sext(imm12)).
       const target = ((slotAddress + hi20 + lo12) & ~1) >>> 0;
       return {
         encoding: "auipc_jalr",
@@ -155,22 +152,15 @@ export const decodeRiscvVectorSlots = (options: {
     const manualName = RISCV_STANDARD_INTERRUPTS[i];
     const isLocalIrq = i >= RISCV_LOCAL_INTERRUPT_CAUSE_BASE;
     const svd = isLocalIrq ? svdMap.get(i) : undefined;
-    let name: string | null = null;
-    let nameBasis: RiscvTrapSlot["name_basis"] = "observed_slot";
-    let peripheralName: string | null = null;
-    let ambiguousNames: string[] = [];
-    if (manualName !== undefined) {
-      name = manualName;
-      nameBasis = "architecture_manual";
-    } else if (svd !== undefined) {
-      if (svd.primaryName !== null) {
-        name = svd.primaryName;
-        nameBasis = "explicit_profile";
-        peripheralName = svd.primaryPeripheral;
-      } else {
-        ambiguousNames = [...svd.ambiguousNames];
-      }
-    }
+    const nameFacts =
+      manualName !== undefined
+        ? {
+            name: manualName,
+            name_basis: "architecture_manual" as const,
+            peripheral_name: null,
+            ambiguous_profile_names: [],
+          }
+        : svdInterruptNameFacts(svd);
 
     const decoded = decodeRiscvSlotInstruction(tableBytes, rel, slotAddress);
     const slotEnd = rel + (decoded.encoding === "auipc_jalr" ? 8 : 4);
@@ -187,10 +177,7 @@ export const decodeRiscvVectorSlots = (options: {
       file_offset: vectorTableOffset + rel,
       slot_address: hex32(slotAddress),
       cause_code: i,
-      name,
-      name_basis: nameBasis,
-      peripheral_name: peripheralName,
-      ambiguous_profile_names: ambiguousNames,
+      ...nameFacts,
       ...decoded,
     });
   }

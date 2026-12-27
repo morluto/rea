@@ -25,7 +25,6 @@ it("shares suffix work when distinct names truncate to the same suffixed prefix"
     `get_${stem}_99`,
     `get_${stem.slice(1)}_100`,
   ]);
-  // Counts the owner operation directly, independent of host timing or GC.
   expect(has.mock.calls.length).toBeLessThanOrEqual(names.length * 2);
 });
 

@@ -30,7 +30,6 @@ const available = (command: string, args: string[]) => {
     return false;
   }
 };
-// The real provider is optional, as in the other external-tool conformance cases.
 const hasDconf = process.platform === "linux" && available("dconf", ["help"]);
 const hasPython = available("python3", ["-I", "-c", "import sqlite3"]);
 const python = hasPython
@@ -205,7 +204,6 @@ const pythonModule = (body: string) =>
     body,
   ].join("\n");
 
-/** Report `_dconf` failures by errno and exit status, not traceback prose. */
 const DCONF_DUMP_PROBE = `try:
     sys.stdout.write(_dconf(["dump", "/"], {}))
 except OSError as error:
@@ -234,7 +232,6 @@ interface SelectedDconfFailure {
   readonly stderr: string | null;
 }
 
-/** The typed failure the denied and exiting readers must surface. */
 const selectedDconfFailure = (
   searchPath: string,
   deniedCommand: string,
@@ -281,7 +278,6 @@ const exportFailureOf = (failure: SelectedDconfFailure) =>
         command: failure.command,
       };
 
-// A command-lookup boundary, independent of the optional system dconf provider.
 for (const searchPath of [
   "tools",
   "",

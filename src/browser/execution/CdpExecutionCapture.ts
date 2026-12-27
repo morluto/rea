@@ -11,7 +11,6 @@ import type { CdpCommandResult } from "../protocol/CdpCommands.js";
 import { normalizePreciseCoverage } from "./CdpPreciseCoverage.js";
 import type { CdpRuntimeSources } from "./CdpRuntimeSources.js";
 
-/** Capture one explicit resetting coverage sample and its request-source relationships. */
 export const captureWebExecution = async (
   input: ObserveWebExecutionInput,
   sources: CdpRuntimeSources,
@@ -52,7 +51,6 @@ export const captureWebExecution = async (
         },
       );
     const waiting = window.start(input.observation_ms);
-    // Cancellation may arrive while asynchronous progress is being delivered.
     void waiting.catch(() => undefined);
     await session.options.progress?.report({
       phase: "browser_execution",

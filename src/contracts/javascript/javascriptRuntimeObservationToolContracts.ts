@@ -13,7 +13,6 @@ import {
 
 const endpoint = "http://127.0.0.1:9229";
 
-/** Passive Node/Electron V8 Inspector discovery and observation contracts. */
 export const JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS = [
   {
     name: "list_javascript_runtime_targets",

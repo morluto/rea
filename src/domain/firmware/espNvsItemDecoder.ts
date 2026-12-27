@@ -1,6 +1,7 @@
 import { crc32 } from "node:zlib";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+import { floatingPointText } from "../floatingPointText.js";
 import { decodeStrictUtf8, isStrictUtf8 } from "../strictUtf8.js";
 import {
   BinaryReader,
@@ -21,11 +22,9 @@ export const MAX_BLOB_PREVIEW_BYTES = 128;
 export const EMPTY_SHA256 = sha256Hex(Buffer.alloc(0));
 const itemHeaderCrcScratch = Buffer.allocUnsafe(28);
 
-/** Compute ESP-IDF `esp_rom_crc32_le(0xffffffff, buf, len)`. */
 export const espIdfCrc32 = (bytes: Uint8Array): number =>
   crc32(bytes, CRC_SEED) >>> 0;
 
-/** Compute ESP-IDF NVS 32-byte item header CRC over `[0..4) || [8..32)`. */
 export const computeNvsItemHeaderCrc = (slot32: Uint8Array): number => {
   itemHeaderCrcScratch.set(slot32.subarray(0, 4), 0);
   itemHeaderCrcScratch.set(slot32.subarray(8, 32), 4);
@@ -45,22 +44,15 @@ export const readBitmapSlotState = (
   return "illegal";
 };
 
-/** Decode bytes as UTF-8, keeping a leading U+FEFF as stored, or null when malformed. */
 const utf8OrNull = (bytes: Uint8Array): string | null =>
   isStrictUtf8(bytes) ? decodeStrictUtf8(bytes, "preserve") : null;
 
 export interface DecodedNvsKey {
   readonly key: string;
-  /** Canonical byte-exact lookup identity so distinct byte encodings never merge. */
   readonly keyId: string;
   readonly problem?: string;
 }
 
-/**
- * Decode a 16-byte NVS key. ESP-IDF writes at most 15 bytes and a NUL, so a
- * key without a NUL or with invalid UTF-8 is reported; its display text falls
- * back to Latin-1 while lookup keeps the exact stored byte sequence before NUL.
- */
 export const decodeNvsKey = (bytes16: Uint8Array): DecodedNvsKey => {
   const nul = bytes16.indexOf(0);
   const slice = nul === -1 ? bytes16 : bytes16.subarray(0, nul);
@@ -109,7 +101,6 @@ export interface RawBlobIndex extends NvsSlotSource {
   readonly headerCrcValid: boolean;
 }
 
-/** ESP-IDF `ItemType` codes (`nvs_handle.hpp`, `nvs.h`). */
 export const ITEM_TYPE = {
   SZ: 0x21,
   BLOB: 0x41,
@@ -117,12 +108,9 @@ export const ITEM_TYPE = {
   BLOB_IDX: 0x48,
   U8: 0x01,
 } as const;
-/** ESP-IDF `Item::CHUNK_ANY`: the chunk index of every item that is not `BLOB_DATA`. */
 const CHUNK_ANY = 0xff;
-/** Namespace index 0 holds namespace definitions (`NVS_CONST_NS_INDEX`). */
 const NAMESPACE_INDEX = 0;
 
-/** The one-entry item types and their little-endian 8-byte value encodings. */
 const PRIMITIVE_TYPES: ReadonlyMap<
   number,
   readonly [
@@ -153,26 +141,16 @@ export interface DecodedSingleSlotResult {
   readonly immediateEntry?: PendingNvsEntry;
   readonly blobChunk?: RawBlobChunk;
   readonly blobIndex?: RawBlobIndex;
-  /** The item header failed CRC32 or ESP-IDF's consistency rules, so none of its fields were trusted. */
   readonly inconsistentHeader?: boolean;
-  /** The header was trusted but the item itself is damaged or unusable. */
   readonly damagedItem?: boolean;
   readonly anomalies: readonly string[];
 }
 
 const ENTRY_BYTES = ESP_NVS_ENTRY_BYTES;
 const ENTRIES_PER_PAGE = ESP_NVS_ENTRY_COUNT;
-/** ESP-IDF `(UINT8_MAX / 2) * (ENTRY_COUNT - 1) * ENTRY_SIZE`: two version ranges of chunk indexes. */
 const MAX_BLOB_INDEX_DATA_BYTES =
   Math.floor(255 / 2) * (ENTRIES_PER_PAGE - 1) * ENTRY_BYTES;
 
-/**
- * ESP-IDF `Item::checkHeaderConsistency` after the CRC32: one-entry types use
- * span 1, `BLOB_IDX` uses span 1 and chunk index 0xff with a bounded size,
- * `BLOB_DATA` never uses chunk index 0xff, and a variable item's span is one
- * header entry plus its data rounded up to whole entries, within the page.
- * Every other type is invalid. Returns the reason, or undefined when consistent.
- */
 const itemHeaderInconsistency = (
   slot: Uint8Array,
   entryIndex: number,
@@ -211,7 +189,6 @@ const itemHeaderInconsistency = (
   return `has unrecognized item type ${typeText}`;
 };
 
-/** ESP-IDF `isVariableLengthType`: SZ, BLOB (v1) and BLOB_DATA carry a length and data CRC32. */
 const isVariableLengthType = (typeCode: number): boolean =>
   typeCode === ITEM_TYPE.SZ ||
   typeCode === ITEM_TYPE.BLOB ||
@@ -260,7 +237,6 @@ export const blobValues = (payload: Buffer) => ({
   blob_sha256: sha256Hex(payload),
 });
 
-/** Decode a consistent SZ, BLOB (v1) or BLOB_DATA item and its payload entries. */
 const decodeVariableSpanItem = (
   context: SlotContext,
   header: {
@@ -275,7 +251,6 @@ const decodeVariableSpanItem = (
   const { source, typeCode, span, chunkIndex, data8 } = header;
   const { key } = source;
   const { pageBytes, pageSeqNo, entryIndex } = context;
-  // The consistency check bounds the declared size by the page.
   const dataSize = readUint16At(data8, 0, true);
   const declaredDataCrc = readUint32At(data8, 4, true);
   const payloadStart =
@@ -332,7 +307,6 @@ const decodeVariableSpanItem = (
   };
 };
 
-/** Decode one written NVS entry starting at `entryIndex` (0..125). */
 export const decodeWrittenNvsSlot = (
   context: SlotContext,
 ): DecodedSingleSlotResult => {
@@ -377,8 +351,6 @@ export const decodeWrittenNvsSlot = (
   if (decodedKey.problem !== undefined)
     anomalies.push(`${slotLabel(context, key)} ${decodedKey.problem}.`);
 
-  // Every continuation slot of a multi-slot item must also be marked WRITTEN in
-  // the page's 2-bit entry-state bitmap; otherwise the write or erase was torn.
   if (span > 1) {
     for (let offset = 1; offset < span; offset += 1) {
       const continuationSlot = entryIndex + offset;
@@ -445,7 +417,6 @@ export const decodeWrittenNvsSlot = (
     );
   }
 
-  // The consistency check admits only one-entry primitive types here.
   const [dataType, read] = PRIMITIVE_TYPES.get(typeCode)!;
   const value = read(pageReader, slotOffset + ITEM_DATA_OFFSET);
   return {
@@ -457,7 +428,7 @@ export const decodeWrittenNvsSlot = (
       span: 1,
       ...emptyValues,
       ...(dataType === "float" || dataType === "double"
-        ? { value_float: Object.is(value, -0) ? "-0" : String(value) }
+        ? { value_float: floatingPointText(value) }
         : { value_integer: String(value) }),
       crc_valid: true,
       completeness: "complete",

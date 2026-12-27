@@ -1,13 +1,12 @@
 import { createHash } from "node:crypto";
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { readNativeHeaderFormat } from "../../../src/domain/binaryTarget.js";
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 import { readElfFixedHeader } from "../../../src/domain/elfFixedHeader.js";
 import { expectBinaryTargetError } from "../../fixtures/binaryTargetAdmission.js";
-import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createTestTempFile } from "../../fixtures/temporaryDirectory.js";
 
 const image = (bits: 32 | 64, little: boolean) => {
   const bytes = Buffer.alloc(368);
@@ -54,9 +53,11 @@ const image = (bits: 32 | 64, little: boolean) => {
 };
 
 const admit = async (bytes: Buffer) => {
-  const directory = await createTestTempDirectory("rea-elf-declared-ranges-");
-  const path = join(directory, "image.elf");
-  await writeFile(path, bytes);
+  const path = await createTestTempFile(
+    "rea-elf-declared-ranges-",
+    "image.elf",
+    bytes,
+  );
   const result = await parseBinaryTarget(path);
   const digest = createHash("sha256").update(bytes).digest("hex");
   expect(
@@ -176,7 +177,7 @@ for (const bits of [32, 64] as const) {
       fixture.word(fixture.section + (wide ? 32 : 20), outside);
       fixture.word(fixture.program + (wide ? 8 : 4), outside);
       fixture.word(fixture.program + (wide ? 32 : 16), 0n);
-      fixture.word(128 + (wide ? 24 : 16), outside); // Inactive section-zero fields.
+      fixture.word(128 + (wide ? 24 : 16), outside);
       fixture.word(128 + (wide ? 32 : 20), outside);
       expect((await admit(fixture.bytes)).ok).toBe(true);
     });
@@ -288,18 +289,39 @@ it("detects PT_INTERP in program headers and records hasInterpreter for RISC-V",
   }
 });
 
-it.each([0n, 1n])(
-  "refuses an implausibly short PT_INTERP range (%s bytes)",
-  async (size) => {
-    const fixture = image(64, true);
+it("refuses a PT_INTERP range too short for a path and its terminator", async () => {
+  const fixture = image(64, true);
+  fixture.u32(fixture.program, 3);
+  fixture.word(fixture.program + 32, 1n);
+  expect(await admit(fixture.bytes)).toMatchObject({
+    ok: false,
+    error: {
+      constraint: "file_format_rejected",
+      reason: "invalid ELF PT_INTERP file size",
+    },
+  });
+});
+
+it.each([32, 64] as const)(
+  "admits an ELF%i debug file whose PT_INTERP bytes were removed, without an interpreter",
+  async (bits) => {
+    const fixture = image(bits, true);
+    fixture.u16(18, 243);
+    fixture.u16(16, 3);
     fixture.u32(fixture.program, 3);
-    fixture.word(fixture.program + 32, size);
+    const size = fixture.program + (bits === 64 ? 32 : 16);
+    fixture.word(size, 0n);
     expect(await admit(fixture.bytes)).toMatchObject({
-      ok: false,
-      error: {
-        constraint: "file_format_rejected",
-        reason: "invalid ELF PT_INTERP file size",
+      ok: true,
+      value: {
+        architecture: "riscv",
+        riscv: expect.not.objectContaining({ hasInterpreter: true }),
       },
+    });
+    fixture.word(size, 16n);
+    expect(await admit(fixture.bytes)).toMatchObject({
+      ok: true,
+      value: { riscv: { hasInterpreter: true } },
     });
   },
 );

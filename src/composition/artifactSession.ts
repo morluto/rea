@@ -7,7 +7,6 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { snapshotEnvironment } from "../process/snapshotEnvironment.js";
 import { createBundleResourceFactory } from "./bundleResources.js";
 
-/** Compose the artifact operations without candidates for deep analysis engines. */
 export const createArtifactBinarySession = (
   selectedEnvironment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,
@@ -30,11 +29,6 @@ export const createArtifactBinarySession = (
     ),
   );
 
-/**
- * Compose path-selected `inspect_artifact`: a directory is inventoried by the
- * artifact provider directly, and any other path in its own artifact-only
- * session. Neither uses a caller's open session target.
- */
 export const createArtifactPathInspection = (
   selectedEnvironment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform = HOST_PLATFORM.platform,

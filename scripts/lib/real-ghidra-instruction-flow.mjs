@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 
-/** Verify decoded return evidence and distinct non-return flows on owned fixtures. */
 export async function verifyGhidraInstructionFlow(call, names, cli, target) {
-  // inventory.c emits these controls only for an x86-64 ELF compilation.
-  // Provider name omission cannot establish whether that source branch applied.
   const controlsRequired =
     target !== null &&
     target.format === "elf" &&

@@ -148,8 +148,6 @@ describe("reference import paths beyond the platform limit", () => {
     async () => {
       const root = await createTestTempDirectory("rea-import-deep-path-");
       await writeFile(join(root, "kept.txt"), "k");
-      // Relative creation lets the tree exceed PATH_MAX (1024 on macOS, 4096
-      // on Linux) while each 200-byte component stays below NAME_MAX.
       const deepTree = (action: "create" | "remove") =>
         promisify(execFile)(process.execPath, [
           "-e",
@@ -204,7 +202,6 @@ describe("reference import paths beyond the platform limit", () => {
         expect(deep?.limitations.join(" ")).toContain(
           failed?.status === "failed" ? failed.message : "missing failure",
         );
-        // A directory-only secret rule still applies when the kind is unknown.
         const secretPattern = `${failed?.path ?? "missing"}/`;
         const secret = await importReferenceSource({
           root,

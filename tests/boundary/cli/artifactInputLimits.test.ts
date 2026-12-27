@@ -5,38 +5,31 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-for (const { command, limit, recovery, cliFlag } of [
+for (const { command, limit, adjustable } of [
   {
     command: "inspect-go-binary",
     limit: 2 * 1024 * 1024 * 1024,
-    recovery: "max_input_bytes",
-    cliFlag: "--max-input-bytes",
+    adjustable: { parameter: "max_input_bytes", cliFlag: "--max-input-bytes" },
   },
   {
     command: "inspect-rust-binary",
     limit: 2 * 1024 * 1024 * 1024,
-    recovery: "producer_limits.input_bytes",
-    // The provider binds producer_limits.input_bytes; the CLI names the
-    // option that sets the whole field.
-    cliFlag: "--producer-limits",
+    adjustable: {
+      parameter: "producer_limits.input_bytes",
+      cliFlag: "--producer-limits",
+    },
   },
   {
     command: "inspect-il2cpp-metadata",
     limit: 256 * 1024 * 1024,
-    recovery: "within the fixed IL2CPP input allowance",
+    adjustable: undefined,
   },
   {
     command: "inspect-wasm-artifact",
     limit: 8 * 1024 * 1024,
-    recovery: "max_input_bytes",
-    cliFlag: "--max-input-bytes",
+    adjustable: { parameter: "max_input_bytes", cliFlag: "--max-input-bytes" },
   },
-] as readonly {
-  readonly command: string;
-  readonly limit: number;
-  readonly recovery: string;
-  readonly cliFlag?: string;
-}[]) {
+] as const) {
   cliTest.skipIf(process.platform === "win32")(
     `${command} identifies input-size refusal and applicable recovery`,
     async ({ cli }) => {
@@ -79,18 +72,31 @@ exit 1
           remediation: z.object({ action: z.string() }),
         })
         .parse(output.json);
-      // Raising the evidence-reply allowance cannot admit an oversized input.
-      expect(refusal.remediation.action).toContain(recovery);
-      if (cliFlag !== undefined) {
+      if (adjustable === undefined) {
         expect(output.json).toMatchObject({
-          details: { limit: { parameter: recovery, cli_flag: cliFlag } },
+          details: {
+            reported_limits: { observed_file_bytes: limit + 1 },
+            refusal: { kind: "fixed_ceiling", limit, unit: "bytes" },
+          },
         });
-        if (command === "inspect-go-binary") {
-          expect(refusal.remediation.action).toContain(cliFlag);
-          expect(refusal.remediation.action).toContain(`rea ${command}`);
-        } else {
-          expect(refusal.remediation.action).not.toContain("--");
-        }
+        expect(output.json).not.toHaveProperty("details.limit");
+        expect(refusal.remediation.action).toContain(
+          "Select a suitable complete artifact",
+        );
+        expect(refusal.remediation.action).toContain(`${String(limit)} bytes`);
+        expect(refusal.remediation.action).not.toContain("Pass a larger");
+      } else {
+        expect(output.json).toMatchObject({
+          details: {
+            limit: {
+              parameter: adjustable.parameter,
+              cli_flag: adjustable.cliFlag,
+            },
+          },
+        });
+        expect(refusal.remediation.action).toContain(adjustable.parameter);
+        expect(refusal.remediation.action).toContain(adjustable.cliFlag);
+        expect(refusal.remediation.action).toContain(`rea ${command}`);
       }
       expect(refusal.remediation.action).not.toMatch(
         /allowance for the evidence reply/u,

@@ -15,7 +15,6 @@ describe("build computer action log", () => {
       at,
     ]);
     log.begin("drag", "computer_drag", { path, button: "left" });
-    // Two-byte characters, so the cut must not split one.
     log.begin("type", "computer_type", { text: "é".repeat(LOGGED_TEXT_BYTES) });
     log.begin("key", "computer_key", { keys: ["Control", "x".repeat(2000)] });
     log.begin("click", "computer_click", { x: 1, y: 2 });
@@ -50,7 +49,6 @@ describe("build computer action log", () => {
   });
 
   it("keeps a secret's handle and never a known secret's value in any argument", () => {
-    // A made-up value, as a secret the server has typed.
     const value = "e-Plum7-Kite-Throwaway-42";
     const log = new BuildComputerActionLog((text) =>
       text.replaceAll(value, "<secret:master>"),

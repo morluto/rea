@@ -1,3 +1,4 @@
+import { admittedTarget } from "../../../fixtures/binaryTargetAdmission.js";
 import { createOwnedArtifactClient } from "../../../support/artifactClientScope.js";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,7 +7,6 @@ import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import {
   CPU,
   machoImage,
@@ -86,8 +86,7 @@ describe("artifact directory inventory", () => {
 });
 
 const target = async (path: string): Promise<BinaryTarget> => {
-  const parsed = await parseBinaryTarget(path);
-  if (!parsed.ok) throw parsed.error;
-  expect(parsed.value.bundleInfoPlist).toBe(join(path, "Contents/Info.plist"));
-  return parsed.value;
+  const admitted = await admittedTarget(path);
+  expect(admitted.bundleInfoPlist).toBe(join(path, "Contents/Info.plist"));
+  return admitted;
 };

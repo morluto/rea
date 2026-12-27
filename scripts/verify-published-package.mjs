@@ -1,6 +1,5 @@
 import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
-import { createPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
-import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
+import { withPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
 import { readFile, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,7 +27,6 @@ if (
     "Usage: node scripts/verify-published-package.mjs <version> [--recovery]",
   );
 
-// npm and the package's children write beneath the root, as under the former mkdtemp.
 const fixture = await VerifierFixture.open({
   prefix: "rea-published-canary-",
   private: false,
@@ -38,37 +36,37 @@ const serverEnvironment = {
   ...process.env,
   npm_config_cache: join(canaryRoot, "npm-cache"),
 };
-const commands = await createPackageVerifierCommands({
-  // The package command owner releases the fixture after its commands close.
-  workspace: { path: canaryRoot, close: () => fixture.release() },
-});
-let surface;
-let update;
-await withVerifierCleanup(async () => {
-  const publishedRoot = await installCanaryPackage(
-    `rea-agents@${version}`,
-    canaryRoot,
-    serverEnvironment,
-    commands,
-  );
-  surface = await verifyInstalledCanaryPackage(
-    publishedRoot,
-    version,
-    canaryRoot,
-    { environment: serverEnvironment, commands },
-  );
-  update = await verifyPublishedUpdate({
-    version,
-    canaryRoot,
-    updaterRoot: publishedRoot,
-    allowSuperseded: mode === "--recovery",
-  });
-}, [() => commands.close()]);
+const { surface, update } = await withPackageVerifierCommands(
+  { path: canaryRoot, close: () => fixture.release() },
+  async (commands) => {
+    const publishedRoot = await installCanaryPackage(
+      `rea-agents@${version}`,
+      canaryRoot,
+      serverEnvironment,
+      commands,
+    );
+    const surface = await verifyInstalledCanaryPackage(
+      publishedRoot,
+      version,
+      canaryRoot,
+      { environment: serverEnvironment, commands },
+    );
+    const update = await verifyPublishedUpdate({
+      commands,
+      version,
+      canaryRoot,
+      updaterRoot: publishedRoot,
+      allowSuperseded: mode === "--recovery",
+    });
+    return { surface, update };
+  },
+);
 process.stdout.write(
   `${JSON.stringify({ verifier_run: await completeVerifierRun(verifierRun), package: "rea-agents", version, ...surface, update })}\n`,
 );
 
 async function verifyPublishedUpdate({
+  commands,
   version: targetVersion,
   canaryRoot,
   updaterRoot,
@@ -82,14 +80,14 @@ async function verifyPublishedUpdate({
   const prefix = join(canaryRoot, "update-prefix");
   const home = join(canaryRoot, "update-home");
   const environment = {
-    ...process.env,
-    ...packageVerifierHomeEnvironment(home),
+    ...packageVerifierHomeEnvironment(home, process.env),
     OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.json"),
     npm_config_cache: join(canaryRoot, "npm-cache"),
     npm_config_prefix: prefix,
     PATH: `${join(prefix, "bin")}${delimiter}${process.env.PATH ?? ""}`,
   };
   const previousVersion = await findPreviousPublishedVersion(
+    commands,
     updateVersion,
     canaryRoot,
     environment,
@@ -120,8 +118,6 @@ async function verifyPublishedUpdate({
       maxBuffer: 16 * 1024 * 1024,
     })
   ).stdout.trim();
-  // Older releases may predate the update command. Exercise the new published
-  // updater's production workflow against that real previous installation.
   const harness = join(canaryRoot, "update.mjs");
   await writeFile(
     harness,
@@ -180,7 +176,12 @@ if (result.status === "failed") process.exitCode = 1;
   };
 }
 
-async function findPreviousPublishedVersion(targetVersion, cwd, environment) {
+async function findPreviousPublishedVersion(
+  commands,
+  targetVersion,
+  cwd,
+  environment,
+) {
   const { stdout } = await commands.execNpm(
     ["view", "rea-agents", "versions", "--json"],
     { cwd, env: environment, timeout: 30000, maxBuffer: 16 * 1024 * 1024 },

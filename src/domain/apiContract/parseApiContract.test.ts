@@ -20,8 +20,8 @@ const document = (paths: unknown, openapi = "3.0.4") => ({
   info: { title: "Owned API", version: "1" },
   paths,
 });
-const parse = (value: unknown, source = artifact) => {
-  const steps = parseApiContractSteps(value, source);
+const parse = (value: unknown, source = artifact, maxFactBytes?: number) => {
+  const steps = parseApiContractSteps(value, source, undefined, maxFactBytes);
   for (;;) {
     const step = steps.next();
     if (step.done) return step.value;
@@ -342,8 +342,6 @@ it("diagnoses both malformed shared methods even when inline rows take precedenc
 });
 
 it("charges storage once for one malformed declaration reached by many paths", () => {
-  // A shared long pointer makes duplicate diagnostic charges observable while
-  // the reference traversal, reference rows and operations fit the allowance.
   const key = "s".repeat(4000);
   const reference = `#/components/pathItems/${key}`;
   const paths = (count: number) =>
@@ -517,29 +515,40 @@ it("handles 3.2 QUERY and case-sensitive additional methods, diagnosing invalid 
   );
 });
 
-it("bounds expanded identities and source pointers before building a giant row", () => {
-  const result = parse(
-    document({
-      "/retained": { get: {} },
-      [`/${"a".repeat(1_100_000)}`]: { get: {} },
-    }),
-  );
+it("bounds expanded identities at the default and retains them with a raised allowance", () => {
+  const largePath = `/${"a".repeat(1_100_000)}`;
+  const input = document({
+    "/retained": { get: {} },
+    [largePath]: { get: {} },
+  });
+  const result = parse(input);
   expect(result.ok).toBe(false);
   if (result.ok) throw new Error("Expected a retained-facts refusal");
   expect(result.error._tag).toBe("AnalysisResourceConstraintError");
   const projected = projectAnalysisError(result.error);
   expect(projected.retryable).toBe(false);
   expect(projected.details?.refusal).toMatchObject({
-    kind: "fixed_ceiling",
-    allowance: "The API contract retained-facts allowance",
-    limit: API_CONTRACT_FACT_BYTES,
+    kind: "adjustable_budget",
+    control: "max_fact_bytes",
+    effective_value: API_CONTRACT_FACT_BYTES,
     unit: "bytes",
   });
+  expect(projected.details?.limit).not.toHaveProperty("required_value");
   const partial = apiContractSchema.parse(result.error.partialObservation);
   expect(partial.operations.map((row) => row.path)).toEqual(["/retained"]);
   expect(partial.source_coverage).toMatchObject({
     status: "partial",
     path_entries_examined: 1,
+  });
+  const retried = parse(input, artifact, API_CONTRACT_FACT_BYTES * 2);
+  if (!retried.ok) throw retried.error;
+  expect(retried.value.operations.map((row) => row.path)).toEqual([
+    "/retained",
+    largePath,
+  ]);
+  expect(retried.value.source_coverage).toMatchObject({
+    status: "complete-within-scope",
+    path_entries_examined: 2,
   });
 });
 
@@ -635,7 +644,6 @@ it("does not count a partially traversed Path Item as examined on cancellation",
     );
     expect(partial.summary.operation_slots).toBe(partial.operations.length);
     expect(partial.source_coverage.status).toBe("partial");
-    // Every actual yield precedes completion of the second (last) Path Item.
     expect(partial.source_coverage.path_entries_examined).toBeLessThan(2);
     expect(partial.source_coverage.path_entries_examined).toBeLessThanOrEqual(
       partial.operations.length,

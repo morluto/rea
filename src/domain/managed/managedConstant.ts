@@ -1,6 +1,5 @@
 import { z } from "zod";
 
-/** File-backed Constant-table declaration of a field or parameter, not a runtime observation. */
 export const managedConstantSchema = z.object({
   state: z.enum(["decoded", "unavailable"]),
   element_type: z

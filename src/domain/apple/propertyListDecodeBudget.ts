@@ -21,8 +21,8 @@ import {
 } from "./plistScalars.js";
 
 const DEFAULT_PLIST_DECODE_BUDGET = "the property list decode budget";
+const MIN_BINARY_PLIST_FRAMING_BYTES = 40;
 
-/** Preflight the representation created by the pinned plist decoder. */
 export const preflightPropertyListDecode = (
   bytes: Buffer,
   maxBytes: number,
@@ -62,7 +62,6 @@ export const preflightPropertyListDecode = (
   };
 };
 
-/** Refuse an XML plist whose decoded representation exceeds the byte allowance. */
 export const preflightXmlPropertyListDecode = (
   xml: string,
   maxBytes: number,
@@ -85,12 +84,6 @@ export const preflightXmlPropertyListDecode = (
   return estimatedBytes;
 };
 
-/**
- * Peak heap of the XML decoder's DOM: each element measured 1,000–1,160
- * bytes, each text, comment, CDATA or attribute node up to 240 bytes, and
- * each entity or character reference about 26 bytes beyond its characters,
- * with @xmldom/xmldom on 64-bit Node. Number projection adds literal metadata.
- */
 const XML_ELEMENT_BYTES = 1280;
 const XML_NUMBER_PROJECTION_ELEMENT_BYTES = 256;
 const XML_NODE_BYTES = 384;
@@ -102,17 +95,12 @@ const estimateXmlPlistExpansion = (
   numberProjection: boolean,
   budget: string,
 ): number => {
-  // The decoded text and the DOM's copies of its character data.
   let estimate = xml.length * 4;
   const elementBytes =
     XML_ELEMENT_BYTES +
     (numberProjection ? XML_NUMBER_PROJECTION_ELEMENT_BYTES : 0);
-  // Value nesting is bounded by the shared plist parser, which counts plist
-  // value depth; raw element depth would also count the envelope and keys.
   for (const token of xmlPreflightTokens(xml)) {
     if (token.internalSubset)
-      // Only a declaration outside opaque text can introduce an internal
-      // subset. Brackets in quoted external identifiers are literal text.
       throw decodeBudgetExceeded(
         `XML plist internal entity expansion exceeds ${budget}`,
         maxBytes,
@@ -127,11 +115,6 @@ const estimateXmlPlistExpansion = (
   return estimate;
 };
 
-/**
- * Index of the "]" closing an empty DOCTYPE internal subset opened at
- * `open`, allowing only XML whitespace between the brackets. An empty subset
- * declares nothing, so nothing in it can expand.
- */
 const emptyInternalSubsetEnd = (
   xml: string,
   open: number,
@@ -142,19 +125,10 @@ const emptyInternalSubsetEnd = (
   return xml[close] === "]" ? close : undefined;
 };
 
-/**
- * Consume each XML span once; malformed tokens cannot restart suffix scans.
- * Each token reports the DOM node it creates (none for an end tag), whether
- * character data, which becomes a text node, precedes it, and the references
- * the parser expands in that text and in the tag's attribute values. Opaque
- * comment, CDATA, PI and declaration content holds no references.
- */
 function* xmlPreflightTokens(xml: string): Generator<{
   readonly kind: "element" | "node" | "none";
   readonly text: boolean;
-  /** Unquoted "=" signs; each attribute of a well-formed tag has one. */
   readonly attributes: number;
-  /** "&" in the preceding text and in this start tag's attribute values. */
   readonly references: number;
   readonly internalSubset: boolean;
 }> {
@@ -199,10 +173,6 @@ function* xmlPreflightTokens(xml: string): Generator<{
       };
       continue;
     }
-    // Classify by the character after "<" rather than a name pattern: any
-    // other markup starts an element, whatever its name's script. Saxes
-    // rejects malformed markup before the DOM is built, so over-counting it
-    // is harmless.
     const doctype = /^<!DOCTYPE\b/iu.test(xml.slice(start, start + 10));
     const declaration = xml[start + 1] === "!";
     const endTag = xml[start + 1] === "/";
@@ -238,20 +208,16 @@ function* xmlPreflightTokens(xml: string): Generator<{
   }
 }
 
-/** Deepest binary plist value nesting the reference walk admits. */
 export const MAX_BINARY_PLIST_NESTING_DEPTH = 128;
 
-/** Limit name of the decoded-representation budget a plist preflight enforces. */
 export const PLIST_DECODE_BYTES_LIMIT = "plist-decode-bytes";
 
-/** The decoded representation would exceed the caller's byte budget. */
 const decodeBudgetExceeded = (
   detail: string,
   maximum: number,
 ): ParseFailureError<"limit"> =>
   decodeLimit("plist", detail, { name: PLIST_DECODE_BYTES_LIMIT, maximum });
 
-/** Whether a plist preflight refused the decode for its byte budget. */
 export const isPlistDecodeBudgetFailure = (
   cause: unknown,
 ): cause is ParseFailureError<"limit"> =>
@@ -259,21 +225,11 @@ export const isPlistDecodeBudgetFailure = (
   cause.failure.kind === "limit" &&
   cause.failure.limit.name === PLIST_DECODE_BYTES_LIMIT;
 
-/** How a caller names its budget and selects binary plist projection. */
 export interface BinaryPlistExpansionOptions {
-  /** Source-value depth; archive consumers retain the default 128-level allowance. */
   readonly maximumDepth?: number;
-  /** Include original number metadata and exact-integer attribute projection. */
   readonly numberProjection?: boolean;
-  /** Retain typed UID locations for Foundation archive interpretation. */
   readonly uidProjection?: boolean;
-  /** Budget named in failure messages. */
   readonly budget?: string;
-  /**
-   * Structural bounds: "strict" keeps objects and the offset table before the
-   * trailer; "decoder" follows the decoder's object-table boundary policy
-   * while still rejecting structures whose coercion would lose plist facts.
-   */
   readonly bounds?: "strict" | "decoder";
 }
 
@@ -284,7 +240,6 @@ export interface BinaryPlistContainer {
   readonly keys?: readonly string[];
 }
 
-/** Validated source references, separate from upstream scalar conversion. */
 export interface BinaryPlistValuePlan {
   readonly topObject: number;
   readonly scalars: readonly { object: number; uid: boolean }[];
@@ -292,11 +247,9 @@ export interface BinaryPlistValuePlan {
   readonly uidIdentity: boolean;
 }
 
-/** Preflight size and binary-key observations; XML keys are inspected by decode. */
 export interface PlistDecodePreflight extends Required<BinaryPlistScalarDecodePlan> {
   readonly binaryValuePlan?: BinaryPlistValuePlan;
   readonly estimatedBytes: number;
-  /** Number of expanded references to precision-unknown overlapping dates. */
   readonly datePrecisionOverlapCount: number;
 }
 
@@ -347,13 +300,6 @@ const binaryPlistTableWidth = (
   );
 };
 
-/**
- * Validate and budget every expanded source reference before scalar decoding
- * and independent container materialization. Malformed structure throws
- * TypeError, and a reference cycle a malformed parse failure; a budget throws
- * a `limit` parse failure ({@link PLIST_DECODE_BYTES_LIMIT}, or the
- * nesting-depth limit of {@link PlistNestingLimitError}).
- */
 export const estimateBinaryPlistExpansion = (
   bytes: Buffer,
   maxBytes: number,
@@ -365,11 +311,23 @@ export const estimateBinaryPlistExpansion = (
     maximumDepth = MAX_BINARY_PLIST_NESTING_DEPTH,
   }: BinaryPlistExpansionOptions = {},
 ): PlistDecodePreflight => {
-  if (bytes.length < 40)
-    throw truncatedInput("plist", "binary plist trailer is truncated");
-  const sourceLayoutResult = readBinaryPlistLayout(bytes);
-  if (!sourceLayoutResult.ok)
-    throw truncatedInput("plist", "binary plist trailer is truncated");
+  const sourceLayoutResult =
+    bytes.length < MIN_BINARY_PLIST_FRAMING_BYTES
+      ? null
+      : readBinaryPlistLayout(bytes);
+  if (sourceLayoutResult === null || !sourceLayoutResult.ok)
+    throw truncatedInput(
+      "plist",
+      "binary plist is shorter than its header and trailer",
+      {
+        offset: 0,
+        field: "header and trailer",
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: MIN_BINARY_PLIST_FRAMING_BYTES,
+        },
+      },
+    );
   const sourceLayout = sourceLayoutResult.value;
   const {
     trailerOffset: trailer,
@@ -422,13 +380,8 @@ export const estimateBinaryPlistExpansion = (
       "plist",
       "binary plist object reference count is invalid",
     );
-  // Reserve source container/reference facts, scalar indexing, and the scalar
-  // array/table overhead; projection also retains numeric/UID source metadata.
   const objectBytes = numberProjection || uidProjection ? 512 : 256;
   const expandedNodeBytes = numberProjection || uidProjection ? 224 : 96;
-  // Scalar projection may require a same-sized parser-compatible input copy
-  // for wide integers and sub-millisecond dates. The scalar array decoder keeps
-  // another input-sized copy; reserve both before allocation.
   const exceeded = (stage: string) =>
     decodeBudgetExceeded(`binary plist ${stage} exceeds ${budget}`, maxBytes);
   let estimate =
@@ -466,11 +419,18 @@ export const estimateBinaryPlistExpansion = (
     const width = 1 << (marker & 0x0f);
     const size = readInteger(markerOffset + 1, width);
     const cursor = markerOffset + 1 + width;
-    // A length record crossing the object area is truncated before its value is checked.
     if (cursor > objectsEnd)
       throw truncatedInput(
         "plist",
         "binary plist extended object size is truncated",
+        {
+          offset: markerOffset,
+          field: "extended length",
+          extent: {
+            availableBytes: Math.max(0, objectsEnd - markerOffset),
+            requiredBytes: 1 + width,
+          },
+        },
       );
     if (size < 0)
       throw malformedInput(
@@ -496,8 +456,20 @@ export const estimateBinaryPlistExpansion = (
     let size = marker & 0x0f;
     let cursor = offset + 1;
     if (size === 15) ({ size, cursor } = readExtendedLength(cursor));
-    if (cursor + size * (type === 6 ? 2 : 1) > objectsEnd)
-      throw truncatedInput("plist", "binary plist scalar object is truncated");
+    const byteLength = size * (type === 6 ? 2 : 1);
+    if (!Number.isSafeInteger(byteLength) || cursor + byteLength > objectsEnd)
+      throw truncatedInput("plist", "binary plist scalar object is truncated", {
+        offset: cursor,
+        field: "dictionary key",
+        ...(Number.isSafeInteger(byteLength)
+          ? {
+              extent: {
+                availableBytes: Math.max(0, objectsEnd - cursor),
+                requiredBytes: byteLength,
+              },
+            }
+          : {}),
+      });
     let key = "";
     for (let index = 0; index < size; index += 1)
       key += String.fromCharCode(
@@ -556,11 +528,15 @@ export const estimateBinaryPlistExpansion = (
           "plist",
           `binary plist date marker 0x${marker.toString(16)} is invalid`,
         );
-      // The offset table and trailer are not part of an encoded object. Keep
-      // this scalar boundary even when compatibility mode follows decoder
-      // bounds for other object and reference checks.
       if (offset + 9 > offsetTable)
-        throw truncatedInput("plist", "binary plist date object is truncated");
+        throw truncatedInput("plist", "binary plist date object is truncated", {
+          offset,
+          field: "date",
+          extent: {
+            availableBytes: Math.max(0, offsetTable - offset),
+            requiredBytes: 9,
+          },
+        });
       if (numberProjection) {
         reachableDateOffsets.add(offset);
         reachableDateOccurrences.push(offset);
@@ -570,7 +546,14 @@ export const estimateBinaryPlistExpansion = (
     if (type === 8) {
       const uidWidth = (marker & 0x0f) + 1;
       if (offset + 1 + uidWidth > objectsEnd)
-        throw truncatedInput("plist", "binary plist UID object is truncated");
+        throw truncatedInput("plist", "binary plist UID object is truncated", {
+          offset,
+          field: "uid",
+          extent: {
+            availableBytes: Math.max(0, objectsEnd - offset),
+            requiredBytes: 1 + uidWidth,
+          },
+        });
       const normalizedWidth = binaryPlistUidNormalizationWidth(bytes, offset);
       if (normalizedWidth !== undefined)
         uidWidthsToNormalize.set(offset, normalizedWidth);
@@ -587,6 +570,14 @@ export const estimateBinaryPlistExpansion = (
         throw truncatedInput(
           "plist",
           "binary plist numeric scalar is truncated",
+          {
+            offset,
+            field: type === 1 ? "integer" : "real",
+            extent: {
+              availableBytes: Math.max(0, offsetTable - offset),
+              requiredBytes: 1 + width,
+            },
+          },
         );
       if (numberProjection) {
         reachableNumericOffsets.add(offset);
@@ -600,10 +591,22 @@ export const estimateBinaryPlistExpansion = (
       ({ size, cursor } = readExtendedLength(cursor));
     if (type === 4 || type === 5 || type === 6) {
       const byteLength = type === 6 ? size * 2 : size;
-      if (cursor + byteLength > objectsEnd)
+      if (!Number.isSafeInteger(byteLength) || cursor + byteLength > objectsEnd)
         throw truncatedInput(
           "plist",
           "binary plist scalar object is truncated",
+          {
+            offset: cursor,
+            field: type === 4 ? "data" : "string",
+            ...(Number.isSafeInteger(byteLength)
+              ? {
+                  extent: {
+                    availableBytes: Math.max(0, objectsEnd - cursor),
+                    requiredBytes: byteLength,
+                  },
+                }
+              : {}),
+          },
         );
       estimate += type === 4 ? size + 4 * Math.ceil(size / 3) : byteLength * 2;
       if (estimate > maxBytes) throw exceeded("scalar expansion");
@@ -611,11 +614,28 @@ export const estimateBinaryPlistExpansion = (
     }
     if (type !== 10 && type !== 13) continue;
     const childCount = type === 13 ? size * 2 : size;
-    const refsEnd = cursor + childCount * referenceSize;
-    if (!Number.isSafeInteger(refsEnd) || refsEnd > objectsEnd)
+    const refsBytes = childCount * referenceSize;
+    const refsEnd = cursor + refsBytes;
+    if (
+      !Number.isSafeInteger(refsBytes) ||
+      !Number.isSafeInteger(refsEnd) ||
+      refsEnd > objectsEnd
+    )
       throw truncatedInput(
         "plist",
         "binary plist reference table is truncated",
+        {
+          offset: cursor,
+          field: "reference table",
+          ...(Number.isSafeInteger(refsBytes)
+            ? {
+                extent: {
+                  availableBytes: Math.max(0, objectsEnd - cursor),
+                  requiredBytes: refsBytes,
+                },
+              }
+            : {}),
+        },
       );
     const availableNodes = Math.floor(
       (maxBytes - estimate) / expandedNodeBytes,
@@ -738,10 +758,6 @@ export const estimateBinaryPlistExpansion = (
     };
   }
 
-  // Distinct objects can legally overlap in binary plists. Rewriting a date or
-  // wide integer in place could change another reachable value, so isolate
-  // affected scalar records in the decoder copy. Track both overlap directions
-  // using the same bounded span parser as scalar collection.
   const reachableSpans = [...reachableObjectOffsets]
     .map((offset) => ({
       offset,

@@ -157,9 +157,7 @@ it("buffers clock-response events while dropping lifecycle history before the cl
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 20,
     }),
   );
@@ -235,9 +233,7 @@ it.each([
     trackBrowser(browser);
     const result = await new CdpBrowserProvider().observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 20,
       }),
     );
@@ -297,9 +293,7 @@ it("keeps pre-clock buffer exhaustion primary over later terminal events", async
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 20,
     }),
   );
@@ -349,9 +343,7 @@ it("ignores unrelated protocol payloads before charging the timeline buffer", as
   trackBrowser(browser);
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 1,
     }),
   );
@@ -374,8 +366,6 @@ it("keeps cancellation authoritative while an over-budget clock request is pendi
       return onEvent.call(this, (event) => {
         listener(event);
         if (cdpFrameEvent(event)?.facts.loaderId === "oversized-before-clock")
-          // All subscribers finish synchronously before this microtask, including
-          // the timeline owner that admits or rejects the received payload.
           queueMicrotask(() => received.arrive());
       });
     });
@@ -387,9 +377,7 @@ it("keeps cancellation authoritative while an over-budget clock request is pendi
   const controller = new AbortController();
   const pending = new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 20,
     }),
     { signal: controller.signal },
@@ -429,4 +417,33 @@ it("keeps cancellation authoritative while an over-budget clock request is pendi
     () => browser.activeConnectionCount() === 0,
     "the cancelled observation did not release its CDP connection",
   );
+});
+
+it("ends an armed observation on cancellation despite stopped event propagation", async () => {
+  const browser = await startFakeCdpBrowser({});
+  trackBrowser(browser);
+  const controller = new AbortController();
+  controller.signal.addEventListener("abort", (event) => {
+    event.stopImmediatePropagation();
+  });
+  const reason = new Error("cancel armed observation");
+  const result = await new CdpBrowserProvider().observeSession(
+    observeWebSessionInputSchema.parse({
+      ...browser.approvedPage,
+      observation_ms: 60_000,
+    }),
+    {
+      signal: controller.signal,
+      progress: {
+        async report(update) {
+          if (update.completed === 1)
+            setImmediate(() => controller.abort(reason));
+        },
+      },
+    },
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisCancelledError", cause: reason },
+  });
 });

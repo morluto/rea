@@ -1,5 +1,6 @@
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { joinCoverageStatus } from "../../domain/coverage.js";
+import { compareUtf16Strings } from "../../domain/canonicalOrdering.js";
 import { wasmInterfaceEntryRepresentationBytes } from "../../domain/wasm/wasmInterface.js";
 import { setImmediate } from "node:timers/promises";
 import { constants as bufferConstants } from "node:buffer";
@@ -40,7 +41,6 @@ import {
 } from "../../domain/evidenceValidation.js";
 import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import type { EvidenceInputPath } from "../../domain/evidenceInputContract.js";
-import { completeProviderEvidence } from "../ProviderOperationExecution.js";
 import type { EvidenceWorkflowExecution } from "../investigation/EvidenceWorkflowExecution.js";
 import {
   withEvidenceSources,
@@ -50,7 +50,6 @@ import {
 const OPERATION = "compare_wasm_interfaces";
 const PRODUCER = "inspect_wasm_artifact";
 
-/** Authenticate one side and require the inspection producer's record. */
 const admitInspection = (
   input: unknown,
   path: EvidenceInputPath,
@@ -66,7 +65,6 @@ const admitInspection = (
   );
 };
 
-/** Read the inspection payload and bind it to the record's own subject. */
 const readInspection = (
   evidence: Evidence,
   side: "left" | "right",
@@ -92,7 +90,6 @@ const readInspection = (
   );
 };
 
-/** Compare only producer-owned typed facts; no raw WAT or original file is reread. */
 export const compareWasmInterfaces = async (
   rawInput: unknown,
   options?: ExecutionOptions,
@@ -224,13 +221,11 @@ export const compareWasmInterfaces = async (
         reason,
       });
     }
-    const compareText = (a: string, b: string): number =>
-      a < b ? -1 : a > b ? 1 : 0;
     changes.sort(
       (a, b) =>
-        compareText(a.direction, b.direction) ||
-        compareText(a.module ?? "", b.module ?? "") ||
-        compareText(a.name, b.name),
+        compareUtf16Strings(a.direction, b.direction) ||
+        compareUtf16Strings(a.module ?? "", b.module ?? "") ||
+        compareUtf16Strings(a.name, b.name),
     );
     const joined = joinCoverageStatus([
       inventoryCoverage,
@@ -298,12 +293,16 @@ export const compareWasmInterfaces = async (
       },
     );
     await setImmediate();
-    const completed = completeProviderEvidence(evidence, options?.signal);
     const sources = [left.evidence, right.evidence];
-    return withEvidenceSources(
-      completed.ok ? ok({ evidence: completed.value, sources }) : completed,
-      sources,
-    );
+    return options?.signal?.aborted
+      ? withEvidenceSources(
+          {
+            ...err(cancelledBy(OPERATION, options.signal)),
+            completedEvidence: evidence,
+          },
+          sources,
+        )
+      : withEvidenceSources(ok({ evidence, sources }), sources);
   } catch (cause: unknown) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;

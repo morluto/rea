@@ -4,24 +4,22 @@ import { z } from "zod";
 import {
   captureProcessScenarioFile,
   projectCaptureFileFailure,
-  projectProcessCliInputCleanupError,
 } from "../application/process/ProcessCli.js";
 import {
   compareParsedProcessEvidence,
   readProcessComparisonSource,
 } from "../application/process/ProcessComparisonService.js";
 import { SESSION_TOOL_CONTRACTS } from "../contracts/sessionToolContracts.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { ok } from "../domain/result.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
 import { registerCliCommand } from "./commandRegistry.js";
-import { logCliCommand } from "../cliLogging.js";
+import { cliOutcomeFromResult, logCliResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { localPathStringSchema } from "../domain/localPath.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 
-/** Register direct process capture and comparison commands. */
 export const registerProcessCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -37,12 +35,12 @@ export const registerProcessCommands = (
       }),
       run: ({ args }) =>
         withCommandCancellation((signal) =>
-          logCliCommand(logger, "capture-process", () =>
-            captureProcessScenarioFile(
-              args.scenario,
-              environment,
-              signal,
-            ).catch(projectProcessCliInputCleanupError),
+          logCliResult(
+            logger,
+            CLI_COMMANDS.captureProcess,
+            "Process command failed",
+            () =>
+              captureProcessScenarioFile(args.scenario, environment, signal),
           ),
         ),
     },
@@ -62,8 +60,6 @@ export const registerProcessCommands = (
         right: "right must be capture Evidence JSON or a JSON file path",
         trace_spec: "traceSpec must be JSON or a JSON file path",
       },
-      // Authenticate the left capture before the right one is read, and the
-      // right one before the trace specification.
       jsonInputChecks: {
         left: (value) =>
           readProcessComparisonSource("left", value, projectCaptureFileFailure),
@@ -101,9 +97,9 @@ export const registerProcessCommands = (
             : { traceSpecification: parsed.trace_spec }),
         },
       );
-      return result.ok
-        ? result.value.evidence
-        : projectAnalysisError(result.error);
+      return cliOutcomeFromResult(
+        result.ok ? ok(result.value.evidence) : result,
+      );
     },
   );
 };

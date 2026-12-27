@@ -22,7 +22,6 @@ import type { ManagedConstantReader } from "./ManagedConstants.js";
 import { createManagedConstantReader } from "./ManagedConstants.js";
 import { createManagedParameterDefaultReader } from "./ManagedParameterDefaults.js";
 
-/** Static void Configure(int32 count, int32 mode = ...). */
 const configureSignature = Buffer.from([0x00, 0x02, 0x01, 0x08, 0x08]);
 const paramParent = (row: number) => (row << 2) | 1;
 
@@ -90,7 +89,6 @@ it("retains an i4 parameter default with its Param and Constant rows", () => {
       },
     ],
   });
-  // A method whose Param run is empty was examined and declares no default.
   expect(result.methods[1]).toMatchObject({
     name: "Main",
     parameter_defaults: [],
@@ -252,7 +250,6 @@ describe("unavailable parameter defaults retain independent facts", () => {
   });
 
   it("keeps runs out of order with another nonempty run unattributed", () => {
-    // A's run 2..3 and C's run 1..4 would both claim Param row 2.
     const result = inspect({
       methods: [
         { name: "A", paramList: 2, params: [{ name: "first" }] },
@@ -311,7 +308,6 @@ describe("unavailable parameter defaults retain independent facts", () => {
 });
 
 describe("Param rows before every ParamList run", () => {
-  // Configure's run starts at 2, so Param row 1 belongs to no method.
   const leading = (
     constants: NonNullable<ManagedPeFixtureOptions["constants"]>,
   ): ManagedPeFixtureOptions => ({
@@ -385,7 +381,6 @@ describe("ParamPtr indirection", () => {
           value: Buffer.from("04000000", "hex"),
         },
       ],
-      // Configure's position 1 names Param row 2; Main's position 2 names row 1.
       paramPointers: [2, 1],
     });
     expect(result.methods.map((method) => method.parameter_defaults)).toEqual([
@@ -402,7 +397,6 @@ describe("ParamPtr indirection", () => {
   });
 
   it("keeps every method's defaults unknown when an unlisted Param row declares one", () => {
-    // ParamPtr lists only Param row 1, so row 2's default has no owning method.
     const result = inspect({
       methods: [
         {
@@ -478,7 +472,6 @@ describe("Param rows no method owns", () => {
       pe.cli.metadata.size,
     );
   };
-  // ParamPtr lists only Param row 1, so row 2 has no owning method.
   const unlistedSecondRow = (
     modeFlags: number,
     constants: NonNullable<ManagedPeFixtureOptions["constants"]> = [],
@@ -538,8 +531,6 @@ describe("Param rows no method owns", () => {
       issues,
       constant,
     );
-    // Index the Constant table first, then leave less than one KiB of the
-    // budget: decoding the unowned value would exceed it.
     expect(constant.declares(8, 2, 0x1010)).toBe(true);
     const budget = managedDecodeBudget(layout);
     budget.reserve(63 * 1024 * 1024, null);
@@ -603,9 +594,7 @@ it("projects parameter defaults from retained method rows", () => {
 
 it("loads member Evidence saved before parameter defaults were reported", () => {
   const result = inspect(configure(0x1010, []));
-  // Current inspections always report the field.
   expect(result.methods[0]).toHaveProperty("parameter_defaults");
-  // Evidence from an earlier version has method records without the field.
   const methods = result.methods.map(
     ({ parameter_defaults: _defaults, ...method }) => method,
   );

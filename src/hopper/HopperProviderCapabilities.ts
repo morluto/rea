@@ -11,7 +11,10 @@ import {
   type RegexWorkerHeapRequest,
 } from "../config/regexWorkerHeapRequest.js";
 import { launchRegexMatchingLimitation } from "../process/RegexMatcher.js";
-import type { CapabilityDescriptor } from "../ports/AnalysisProvider.js";
+import type {
+  AnalysisOperation,
+  CapabilityDescriptor,
+} from "../ports/AnalysisProvider.js";
 
 const MUTATING_OPERATIONS = new Set<string>([
   "set_address_name",
@@ -22,7 +25,46 @@ const MUTATING_OPERATIONS = new Set<string>([
   "unset_bookmark",
 ]);
 
-/** Source-owned capabilities without acquiring or probing a Hopper session. */
+const hopperSearchLimitation = (
+  deadline: RegexMatchingDeadline,
+  heapRequest: RegexWorkerHeapRequest,
+  mode: "literal" | "regex" | undefined,
+): string => {
+  const literal = "Literal mode retains native casefold semantics.";
+  if (mode === "literal") return literal;
+  const regex = launchRegexMatchingLimitation(deadline, heapRequest);
+  return mode === "regex" ? regex : regex + " " + literal;
+};
+
+export const hopperOperationLimitations = (
+  operation: AnalysisOperation,
+  deadline: RegexMatchingDeadline,
+  heapRequest: RegexWorkerHeapRequest,
+  searchMode?: "literal" | "regex",
+): readonly string[] =>
+  operation === "health"
+    ? []
+    : [
+        "Results depend on Hopper's completed static analysis.",
+        ...(operation === "address_to_file_offset"
+          ? [
+              "Original-file coordinates require source bytes matching the selected executable digest. A changed, unavailable, or database-only source retains native mapping facts in partial error evidence.",
+            ]
+          : []),
+        ...(operation === "search_strings" || operation === "search_procedures"
+          ? [hopperSearchLimitation(deadline, heapRequest, searchMode)]
+          : []),
+        ...(operation === "list_strings" ||
+        operation === "search_strings" ||
+        operation === "analyze_function"
+          ? [
+              "String values cover native typed objects. Hopper may split long literals into adjacent unterminated fragments; string searches match each object independently.",
+              "Undecodable typed objects retain native display text with an explicit decoding unknown; these values do not establish decoded source literals.",
+              "Reported string encodings are inferred from typed bytes and native display; the original source's intended encoding is unknown.",
+            ]
+          : []),
+      ];
+
 export const hopperCapabilities = (
   deadline: RegexMatchingDeadline = DEFAULT_REGEX_MATCHING_DEADLINE,
   heapRequest: RegexWorkerHeapRequest = DEFAULT_REGEX_WORKER_HEAP_REQUEST,
@@ -32,7 +74,6 @@ export const hopperCapabilities = (
       Object.freeze({
         provider: HOPPER_PROVIDER_IDENTITY,
         operation,
-        // Hopper's GUI can change the document without a revision token.
         cachePolicy: "live" as const,
         ...(operation === "search_bytes"
           ? {
@@ -49,29 +90,9 @@ export const hopperCapabilities = (
           changesPermissions: false,
           requiresRoot: false,
         }),
-        limitations: Object.freeze([
-          "Results depend on Hopper's completed static analysis.",
-          ...(operation === "address_to_file_offset"
-            ? [
-                "Original-file coordinates require source bytes matching the selected executable digest. A changed, unavailable, or database-only source retains native mapping facts in partial error evidence.",
-              ]
-            : []),
-          ...(operation === "search_strings" ||
-          operation === "search_procedures"
-            ? [
-                `${launchRegexMatchingLimitation(deadline, heapRequest)} Literal mode retains native casefold semantics.`,
-              ]
-            : []),
-          ...(operation === "list_strings" ||
-          operation === "search_strings" ||
-          operation === "analyze_function"
-            ? [
-                "String values cover native typed objects. Hopper may split long literals into adjacent unterminated fragments; string searches match each object independently.",
-                "Undecodable typed objects retain native display text with an explicit decoding unknown; these values do not establish decoded source literals.",
-                "Reported string encodings are inferred from typed bytes and native display; the original source's intended encoding is unknown.",
-              ]
-            : []),
-        ]),
+        limitations: Object.freeze(
+          hopperOperationLimitations(operation, deadline, heapRequest),
+        ),
       }),
     ),
   );

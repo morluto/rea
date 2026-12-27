@@ -63,7 +63,6 @@ const boot = async (
         if (source.kind !== "session")
           throw new Error("Expected a session-owned server source");
         session = source.session;
-        // A configured policy cannot hide an actual adapter loading failure.
         const created = createServer(source, {
           ...options,
           availabilityPolicy: () => ({

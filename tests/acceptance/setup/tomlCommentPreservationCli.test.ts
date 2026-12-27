@@ -6,6 +6,7 @@ import { expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { unrelatedValues } from "../../fixtures/unrelatedTomlValues.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { tomlSetupCli } from "./tomlSetupCli.js";
 
 const scenarios = [
   {
@@ -73,33 +74,17 @@ cliTest(
       await mkdir(dirname(config.path), { recursive: true });
       await writeFile(config.path, config.original);
     }
-    const run = (arguments_: readonly string[]) =>
-      cli.run({
-        arguments: arguments_,
-        cwd: home,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          CODEX_HOME: join(home, ".codex"),
-          GROK_HOME: join(home, ".grok"),
-          XDG_CONFIG_HOME: join(home, ".config"),
-          TMPDIR: home,
-        },
-      });
-    const setup = [
-      "setup",
-      ...configs.flatMap(({ client }) => ["--client", client]),
-      "--skill=false",
-      "--json",
-    ];
-
-    const preview = await run([...setup, "--dry-run"]);
-    expect(preview.exitCode, preview.stdout).toBe(0);
-    expect(preview.json).toMatchObject({ status: "planned" });
+    const setup = tomlSetupCli(
+      cli,
+      home,
+      configs.map(({ client }) => client),
+      { GROK_HOME: join(home, ".grok") },
+    );
+    await setup.expectPreview();
     for (const { path, original } of configs)
       expect(await readFile(path, "utf8"), path).toBe(original);
 
-    const applied = await run([...setup, "--yes"]);
+    const applied = await setup.apply();
     expect(applied.exitCode, applied.stdout).toBe(0);
     expect(applied.json).toMatchObject({
       status: "ready",
@@ -119,18 +104,11 @@ cliTest(
       expect(await readFile(`${path}.rea.backup`, "utf8"), path).toBe(original);
     }
 
-    const repeated = await run([...setup, "--yes"]);
-    expect(repeated.exitCode, repeated.stdout).toBe(0);
-    expect(repeated.json).toMatchObject({
-      status: "ready",
-      appliedActions: [],
-    });
+    await setup.expectNoNewActions();
     for (const { path, text } of configured)
       expect(await readFile(path, "utf8"), path).toBe(text);
 
-    const removed = await run(["uninstall", "--json"]);
-    expect(removed.exitCode, removed.stdout).toBe(0);
-    expect(removed.json).toMatchObject({ status: "complete" });
+    await setup.expectUninstallComplete();
     for (const { path, comments, unrelated } of configs) {
       const text = await readFile(path, "utf8");
       for (const comment of comments) expect(text, path).toContain(comment);
@@ -138,5 +116,50 @@ cliTest(
       expect(unrelatedValues(text), path).toEqual(unrelated);
       expect(text.endsWith("\n"), path).toBe(true);
     }
+  },
+);
+
+cliTest(
+  "mcp add preserves the Grok disable list and its comments until explicit setup",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-grok-disabled-");
+    const grok = join(home, ".grok");
+    await mkdir(grok);
+    const path = join(grok, "config.toml");
+    const policy = 'disabled_mcp_servers = ["other", "rea"] # paused';
+    const original = [
+      policy,
+      "[mcp_servers.rea]",
+      'command = "npx"',
+      'args = ["-y", "rea-agents@6.1.0", "mcp"]',
+      "startup_timeout_sec = 30",
+      "",
+    ].join("\n");
+    await writeFile(path, original);
+    const add = () =>
+      cli.run({
+        arguments: ["mcp", "add", "--agent", "grok-build", "--json"],
+        cwd: home,
+        environment: { HOME: home, USERPROFILE: home, GROK_HOME: grok },
+      });
+
+    const added = await add();
+    expect(added.exitCode, added.stdout).toBe(0);
+    expect(added.json).toMatchObject({ clients: [{ status: "configured" }] });
+    const refreshed = await readFile(path, "utf8");
+    expect(refreshed).toContain(policy);
+    expect(refreshed).not.toContain("rea-agents@6.1.0");
+    expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+    expect((await add()).json).toMatchObject({
+      clients: [{ status: "unchanged" }],
+    });
+    expect(await readFile(path, "utf8")).toBe(refreshed);
+
+    const setup = tomlSetupCli(cli, home, ["grok_build"], { GROK_HOME: grok });
+    const applied = await setup.apply();
+    expect(applied.exitCode, applied.stdout).toBe(0);
+    expect(parseToml(await readFile(path, "utf8"))).toMatchObject({
+      disabled_mcp_servers: ["other"],
+    });
   },
 );

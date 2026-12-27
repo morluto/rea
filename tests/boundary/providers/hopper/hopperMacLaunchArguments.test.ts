@@ -204,8 +204,6 @@ macTest(
 it.skipIf(process.platform !== "darwin")(
   "observes native AppleScript literal interpretation for inert path strings",
   async () => {
-    // Same quoted-literal representation seen in the pinned vendor helper. This
-    // tests the real parser without opening an application or running target code.
     const backslashPath = "/selected/literal\\nname.hop";
     const parsed = await execFileOutput(
       "/usr/bin/osascript",

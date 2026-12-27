@@ -1,6 +1,5 @@
 import { userInfo } from "node:os";
 
-/** Resolve selected home values in precedence order, reading only what is needed. */
 export const selectedHomeDirectory = (
   platform: NodeJS.Platform,
   read: (name: string) => string | undefined,
@@ -20,7 +19,6 @@ export const selectedHomeDirectory = (
   return nonempty("HOME");
 };
 
-/** Settings consulted before selecting a home, including omitted values. */
 export const selectedHomeDirectorySettings = (
   platform: NodeJS.Platform,
   environment: Readonly<NodeJS.ProcessEnv>,
@@ -33,7 +31,6 @@ export const selectedHomeDirectorySettings = (
   return names;
 };
 
-/** Resolve the caller's selected home before consulting the host account. */
 export const homeDirectoryFromEnvironment = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,

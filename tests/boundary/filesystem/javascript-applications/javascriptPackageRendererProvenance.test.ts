@@ -1,20 +1,18 @@
-import { writeFile } from "node:fs/promises";
-import { join } from "node:path";
-
 import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../../support/javascriptApplicationScope.js";
+import { writeFixtureFiles } from "../../../support/workspace/writeFixtureFiles.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 
 const packageGraph = async (metadata: Record<string, unknown>) => {
   const root = await createTestTempDirectory(
     "rea-package-renderer-provenance-",
   );
-  await Promise.all([
-    writeFile(join(root, "package.json"), JSON.stringify(metadata)),
-    writeFile(join(root, "entry.js"), "export const value = 42;"),
-  ]);
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify(metadata),
+    "entry.js": "export const value = 42;",
+  });
   const result = await analyzeJavaScriptApplication({
     input_path: root,
     format: "directory",

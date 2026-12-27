@@ -6,7 +6,6 @@ import {
   NON_BLANK_PATTERN,
 } from "../domain/stringPatterns.js";
 
-/** Transport-independent request grammar; rendering never executes a workflow. */
 export const guidedWorkflowsInputSchema = z.discriminatedUnion("action", [
   z.strictObject({ action: z.literal("list") }),
   z.strictObject({
@@ -33,7 +32,6 @@ const guidedWorkflowItemSchema = z.strictObject({
     }),
   ),
 });
-// Every alternative is an object; the advertised root says so for older MCP codecs.
 export const guidedWorkflowsOutputSchema = presentObjectRoot(
   z.discriminatedUnion("action", [
     z.strictObject({

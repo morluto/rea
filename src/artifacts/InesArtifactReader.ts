@@ -1,8 +1,10 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import {
   artifactOperationCause,
   ArtifactReaderFailure,
   artifactParseFailure,
+  assertArtifactReadLength,
   copyArtifactEntry,
   assertProducedEntry,
   type ArtifactEntry,
@@ -34,13 +36,11 @@ const CLASSIC_INES_LIMITATION =
 const NES_2_LIMITATION =
   "NES 2.0 file regions are observed; header mapper, nametable layout flags, RAM/NVRAM, timing, console and expansion-device values are declarations. Effective nametable wiring, mapper execution, CPU bank mappings, CHR-RAM contents, miscellaneous ROM boundaries, 6502 analysis and emulator behavior are not observed. Trailing bytes are retained without interpretation. UNIF is unsupported.";
 
-/** Report the analysis limits of the selected iNES container format. */
 export const inesInventoryLimitation = (
   header: InesInventory["header"],
 ): string =>
   header.format === "ines" ? CLASSIC_INES_LIMITATION : NES_2_LIMITATION;
 
-/** Actual concatenated bytes observed by the inventory's ordered region scan. */
 export type InesRegionScan = Omit<InesInventory["reconstruction"], "verified">;
 
 const regionReadFailure = (cause: unknown): ArtifactReaderFailure =>
@@ -48,7 +48,6 @@ const regionReadFailure = (cause: unknown): ArtifactReaderFailure =>
     ? cause
     : new ArtifactReaderFailure("io", "Could not read iNES region", { cause });
 
-/** Read positional regions from a descriptor retained by the artifact resource scope. */
 export class InesArtifactReader implements ArtifactReader {
   readonly format = "ines" as const;
   readonly #entries = new Map<string, ArtifactEntry>();
@@ -73,12 +72,15 @@ export class InesArtifactReader implements ArtifactReader {
   ): AsyncIterable<ArtifactEntry> {
     const layout = await this.#scope.run(async () => {
       await this.#verifySource(signal);
-      const prefix = await readFileHandleRange(this.source.handle, 0, 16, () =>
-        abortIfNeeded(signal),
+      const length = Math.min(16, this.source.initial.size);
+      const prefix = await readFileHandleRange(
+        this.source.handle,
+        0,
+        length,
+        () => abortIfNeeded(signal),
       );
-      abortIfNeeded(signal);
-      // Concurrent source changes take precedence over malformed header diagnostics.
       await this.#verifySource(signal);
+      assertArtifactReadLength("iNES header", 0, length, prefix.length);
       const parsed = parseInesLayout(prefix, this.source.initial.size);
       if (!parsed.ok)
         throw artifactParseFailure(new ParseFailureError(parsed.error), signal);
@@ -105,7 +107,6 @@ export class InesArtifactReader implements ArtifactReader {
       yield entry;
     }
     this.#assertOpen(signal);
-    // The regions tile the file: header, trainer, units and any trailing bytes.
     options?.onCoverage?.({ status: "complete", limitations: [] });
   }
 
@@ -150,8 +151,6 @@ export class InesArtifactReader implements ArtifactReader {
       signal: active,
       cancellationFailure: failure,
     });
-    // Transform destruction can precede an asynchronous final callback. Keep
-    // that descriptor validation admitted independently of stream retirement.
     const verify = () =>
       this.#scope.run(() => this.#verifySource(active, failure));
     const assertActive = () => this.#assertOpen(active, failure);
@@ -214,7 +213,6 @@ export class InesArtifactReader implements ArtifactReader {
     return output;
   }
 
-  /** Validate the completed region scan without rereading its payload. */
   async verifyReconstruction(
     expectedSha256: string,
     observed: InesRegionScan,
@@ -268,8 +266,6 @@ export class InesArtifactReader implements ArtifactReader {
   }
 
   async close(): Promise<void> {
-    // Inventory borrows its admitting scope's descriptor. Extraction owns its
-    // separately opened descriptor and retains this reader if close fails.
     this.#closed = true;
     this.#lifecycle.abort(this.#closedFailure);
     await this.#scope.close();
@@ -302,7 +298,6 @@ export class InesArtifactReader implements ArtifactReader {
         );
       throw artifactOperationCause(cause);
     }
-    // State validation is asynchronous even after the final byte was consumed.
     this.#assertOpen(signal, interruption);
   }
 
@@ -310,8 +305,7 @@ export class InesArtifactReader implements ArtifactReader {
     signal?: AbortSignal,
     interruption?: () => ArtifactReaderFailure,
   ): void {
-    if (signal?.aborted === true && interruption !== undefined)
-      throw interruption();
+    if (isAborted(signal) && interruption !== undefined) throw interruption();
     abortIfNeeded(signal);
     if (this.#closed) throw this.#closedFailure;
   }

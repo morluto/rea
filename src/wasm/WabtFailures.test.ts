@@ -9,11 +9,11 @@ import {
   WABT_RELEASE_LINE,
   WABT_VERSION,
   WASM_RESOURCE_DEFAULTS,
+  WASM_RESOURCE_MAXIMUMS,
 } from "../domain/wasm/wasmArtifact.js";
 import { OwnedCommandFailure } from "../process/OwnedCommand.js";
 import { UnclassifiedProviderFailure } from "../domain/unclassifiedProviderFailure.js";
 
-/** Classify a raw failure the way the provider does, through WABT's dialect. */
 const wabtFailure = (
   cause: unknown,
   ...dialect: Parameters<typeof wabtFailureDialect>
@@ -51,8 +51,6 @@ it.each(["configuration", "producer"] as const)(
     const failure = wabtFailure(cause, phase, "/module.wasm", {
       commandTimeoutMs: 1234,
     });
-    // The typed timeout stays the cleanup primary, so its control is the
-    // composite's own limit.
     expect(failure.cleanupPrimary?.cause).toBe(cause);
     const projected = projectAnalysisError(failure);
     expect(projected).toMatchObject({
@@ -224,13 +222,33 @@ it.each([
     expect(projected).toMatchObject({
       code: "capability_unavailable",
       retryable: false,
-      // No structured fact names the setting or distinguishes these
-      // refusals, so each keeps the setting and its errno-specific repair.
       remediation: { action: expect.stringContaining(action) },
     });
     expect(projected.remediation.action).toContain("REA_WABT_BIN_DIRECTORY");
   },
 );
+
+it("does not offer a larger input budget after unmeasured growth at the runtime maximum", () => {
+  const cause = new ArtifactReaderFailure(
+    "limit",
+    "Input grew during the read",
+    { boundary: "file-size" },
+  );
+  const projected = projectAnalysisError(
+    wabtFailure(cause, "artifact", "selected.wasm", {
+      commandTimeoutMs: 1000,
+      limits: {
+        ...WASM_RESOURCE_DEFAULTS,
+        inputBytes: WASM_RESOURCE_MAXIMUMS.inputBytes,
+      },
+    }),
+  );
+  expect(projected.code).toBe("resource_constraint");
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details?.reported_limits).not.toHaveProperty(
+    "observed_file_bytes",
+  );
+});
 
 it.each([false, true])(
   "preserves the file-size boundary with cleanup=%s when an input exceeds its allowance",
@@ -348,7 +366,6 @@ it("keeps setup guidance when a version probe's output cannot be collected", () 
     wabtFailure(cause, "configuration", "/module.wasm"),
   );
   expect(projected).toMatchObject({ code: "capability_unavailable" });
-  // The setting name has no structured field on this refusal.
   expect(projected.remediation.action).toContain("REA_WABT_BIN_DIRECTORY");
 });
 

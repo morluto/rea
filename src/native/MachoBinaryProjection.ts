@@ -1,37 +1,15 @@
+import { hexLiteral } from "../domain/hexLiteral.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
-import { legacyMachoPlatform } from "../domain/apple/machoPlatform.js";
+import {
+  legacyMachoPlatform,
+  machoPlatformName,
+} from "../domain/apple/machoPlatform.js";
 import {
   LC,
   machoLoadCommandName,
 } from "../domain/apple/machoLoadCommandCodes.js";
 import type { MachoCommandNames } from "../domain/apple/machoCommandNames.js";
 
-const PLATFORM_NAMES = new Map<number, string>([
-  [1, "MACOS"],
-  [2, "IOS"],
-  [3, "TVOS"],
-  [4, "WATCHOS"],
-  [5, "BRIDGEOS"],
-  [6, "MACCATALYST"],
-  [7, "IOSSIMULATOR"],
-  [8, "TVOSSIMULATOR"],
-  [9, "WATCHOSSIMULATOR"],
-  [10, "DRIVERKIT"],
-  [11, "VISIONOS"],
-  [12, "VISIONOSSIMULATOR"],
-  [13, "FIRMWARE"],
-  [14, "SEPOS"],
-  [15, "MACOS_EXCLAVECORE"],
-  [16, "MACOS_EXCLAVEKIT"],
-  [17, "IOS_EXCLAVECORE"],
-  [18, "IOS_EXCLAVEKIT"],
-  [19, "TVOS_EXCLAVECORE"],
-  [20, "TVOS_EXCLAVEKIT"],
-  [21, "WATCHOS_EXCLAVECORE"],
-  [22, "WATCHOS_EXCLAVEKIT"],
-  [23, "VISIONOS_EXCLAVECORE"],
-  [24, "VISIONOS_EXCLAVEKIT"],
-]);
 const TOOL_NAMES = new Map<number, string>([
   [1, "CLANG"],
   [2, "SWIFT"],
@@ -54,8 +32,6 @@ const DYLIBS = new Set([
   "LC_LOADFVMLIB",
   "LC_PREBOUND_DYLIB",
 ]);
-// Fixed-VM and prebound library commands carry fields after the name that this
-// projection does not decode.
 const UNDECODED_STRING_COMMANDS = new Set<number>([
   LC.LOADFVMLIB,
   LC.IDFVMLIB,
@@ -109,7 +85,6 @@ const numberOrNull = (value: bigint): number | null =>
   value <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(value) : null;
 const rawNumber = (value: bigint, width: number): number | string =>
   numberOrNull(value) ?? `0x${value.toString(16).padStart(width, "0")}`;
-const address = (value: bigint) => `0x${value.toString(16)}`;
 const version = (value: number, includePatch = false) => {
   const major = value >>> 16;
   const minor = (value >>> 8) & 0xff;
@@ -187,7 +162,6 @@ export interface BinaryMachoProjection {
   readonly buildLimitations: string[];
 }
 
-/** Project only observed binary fields; unmodeled command payloads are explicit. */
 export const projectMachoBinary = (
   binary: MachoCommandNames,
 ): BinaryMachoProjection => {
@@ -310,9 +284,9 @@ export const projectMachoBinary = (
           ...(sectionName.bytesHex === null
             ? {}
             : { name_bytes_hex: sectionName.bytesHex }),
-          address: address(section.address),
+          address: hexLiteral(section.address),
           size,
-          ...(size === null ? { size_hex: address(section.size) } : {}),
+          ...(size === null ? { size_hex: hexLiteral(section.size) } : {}),
           file_offset: section.fileOffset,
           alignment,
           ...(alignment === null
@@ -324,18 +298,18 @@ export const projectMachoBinary = (
       segments.push({
         name: name.text,
         ...(name.bytesHex === null ? {} : { name_bytes_hex: name.bytesHex }),
-        vm_address: address(row.segment.address),
+        vm_address: hexLiteral(row.segment.address),
         vm_size: vmSize,
         ...(vmSize === null
-          ? { vm_size_hex: address(row.segment.memorySize) }
+          ? { vm_size_hex: hexLiteral(row.segment.memorySize) }
           : {}),
         file_offset: fileOffset,
         ...(fileOffset === null
-          ? { file_offset_hex: address(row.segment.fileOffset) }
+          ? { file_offset_hex: hexLiteral(row.segment.fileOffset) }
           : {}),
         file_size: fileSize,
         ...(fileSize === null
-          ? { file_size_hex: address(row.segment.fileSize) }
+          ? { file_size_hex: hexLiteral(row.segment.fileSize) }
           : {}),
         maximum_permissions: permissions(row.segment.maxProtection),
         initial_permissions: permissions(row.segment.protection),
@@ -425,8 +399,7 @@ export const projectMachoBinary = (
         };
       });
       builds.push({
-        platform:
-          PLATFORM_NAMES.get(row.build.platform) ?? String(row.build.platform),
+        platform: machoPlatformName(row.build.platform),
         minimum_os: fields.minos,
         sdk: fields.sdk,
         tools,
@@ -442,7 +415,7 @@ export const projectMachoBinary = (
         platform:
           effective === platform
             ? (["MACOSX", "IPHONEOS", "TVOS", "WATCHOS"][platform - 1] ?? null)
-            : (PLATFORM_NAMES.get(effective) ?? String(effective)),
+            : machoPlatformName(effective),
         minimum_os: fields.version,
         sdk: fields.sdk,
         tools: [],

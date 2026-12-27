@@ -1,3 +1,4 @@
+import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { unknownTarget } from "../../domain/targetIdentity.js";
 import { expect, it } from "vitest";
 import { createHash } from "node:crypto";
@@ -539,7 +540,6 @@ it("reconstructs discontiguous bodies from adjacent byte reads without next-proc
     ],
     right_observations: rightDetails,
   });
-  // Same concatenated bytes with a different body layout do not become a pair.
   expect(report.summary.matched).toBe(0);
   expect(report.matches[0]?.left[0]).toMatchObject({
     address,
@@ -774,6 +774,36 @@ it("pairs proven literal symbols and preserves unknown or generated origins", as
   ).toContain(leftNames.evidence_id);
 });
 
+it("pairs an imported entry symbol but not an entry point the loader named", async () => {
+  const entry = (loaderNamed: boolean) => (side: "1" | "2") => {
+    const row = ghidraRow(side, 0);
+    return [
+      {
+        ...row,
+        value: "entry",
+        symbol: {
+          ...row.symbol,
+          ...(loaderNamed ? { loader_role: "entry-point" } : {}),
+        },
+      },
+    ];
+  };
+  const summary = async (loaderNamed: boolean) => {
+    const { references, lookup } = retainedInventories(entry(loaderNamed));
+    const result = await matchNativeFunctions(references, undefined, lookup);
+    if (!result.ok) throw result.error;
+    return nativeFunctionMatchingSchema.parse(
+      result.value.evidence.normalized_result,
+    ).summary;
+  };
+  expect(await summary(false)).toMatchObject({ matched: 1, only_left: 0 });
+  expect(await summary(true)).toMatchObject({
+    matched: 0,
+    only_left: 1,
+    only_right: 1,
+  });
+});
+
 it("assigns source authentication, role selection, context, and lookup failures to their owning boundary", async () => {
   const left = nativeMatchingInventory("1", [
     { address: "0x10", value: "main" },
@@ -932,8 +962,6 @@ const ghidraRow = (side: "1" | "2", index: number) => ({
 });
 
 it("charges a borrowed retained inventory for its emitted members, not its resident payload", async () => {
-  // One shared 40 KB string per row: ~40 KB resident, but a per-occurrence
-  // walk would charge 1000 copies of it.
   const resident = "r".repeat(40_000);
   const { left, right, references, lookup } = retainedInventories((side) =>
     Array.from({ length: 1000 }, (_, i) => ({
@@ -948,7 +976,6 @@ it("charges a borrowed retained inventory for its emitted members, not its resid
       borrowed.value.evidence.normalized_result,
     ).summary.matched,
   ).toBe(1000);
-  // Inline Evidence is authenticated by cloning, so its whole payload is charged.
   const inline = await matchNativeFunctions({
     left: structuredClone(left),
     right: structuredClone(right),
@@ -959,8 +986,6 @@ it("charges a borrowed retained inventory for its emitted members, not its resid
 });
 
 it("still charges a borrowed inventory's envelope, which matching copies into its result", async () => {
-  // Limitations are prefixed into the report and Evidence; 25 distinct
-  // 1 MiB entries are charged above the allowance although rows are few.
   const record = (side: "1" | "2", limitations: readonly string[]) =>
     immutableEvidence(
       createEvidence(nativeMatchingTarget(side), nativeMatchingProvider, {
@@ -1003,7 +1028,6 @@ it("matches 20,000 retained Ghidra-shaped rows per side and refuses an oversized
     nativeFunctionMatchingSchema.parse(matched.value.evidence.normalized_result)
       .summary,
   ).toEqual({ matched: 20_000, only_left: 0, only_right: 0, unresolved: 0 });
-  // A malformed final row would be an integrity failure if parsing began.
   const oversized = retainedInventories((side) => [
     ...Array.from({ length: 50_000 }, (_, i) => ghidraRow(side, i)),
     { address: "not an address", value: 1 },
@@ -1055,14 +1079,17 @@ it("enforces the caller-resolved representation allowance and names its setting"
   });
   if (!(lowered.error instanceof AnalysisResourceConstraintError))
     throw lowered.error;
-  expect(lowered.error.remediationAction).toContain(
-    "update_analysis_settings with setting native.matching_representation_bytes",
+  const continuingRecovery = projectAnalysisError(lowered.error).remediation
+    .action;
+  expect(continuingRecovery).toContain("update_analysis_settings");
+  expect(continuingRecovery).toContain("native.matching_representation_bytes");
+  expect(continuingRecovery).toContain(
+    "Splitting inventories changes global name and body uniqueness",
   );
-  expect(lowered.error.remediationAction).toContain(
-    "REA_NATIVE_MATCHING_REPRESENTATION_BYTES",
-  );
+  expect(
+    projectAnalysisError(lowered.error, "invocation").remediation.action,
+  ).toContain("REA_NATIVE_MATCHING_REPRESENTATION_BYTES");
   expect((await matchNativeFunctions(small)).ok).toBe(true);
-  // A request refused by the 96 MiB default fits a raised allowance unchanged.
   const large = {
     left: nativeMatchingInventory("1", rows(15_000)),
     right: nativeMatchingInventory("2", rows(15_000)),
@@ -1297,6 +1324,52 @@ it("retains zero-byte reads with unavailable addresses when no request coordinat
   expect(result.value.sources.map((source) => source.evidence_id)).toContain(
     emptyRead.evidence_id,
   );
+});
+
+it("accepts an observation recorded from a renamed copy of the inventory target", async () => {
+  const inventory = nativeMatchingInventory("1", [
+    { address: "0x10", value: "main" },
+  ]);
+  const details = nativeMatchingDetails("1", "0x10", "c3");
+  const info = details[0]!;
+  const detail = details[1]!;
+  const observeFrom = (target: Parameters<typeof createEvidence>[0]) =>
+    createEvidence(target, nativeMatchingProvider, {
+      operation: detail.operation,
+      parameters: detail.parameters,
+      result: detail.normalized_result,
+    });
+  const copied = observeFrom({
+    ...nativeMatchingTarget("1"),
+    path: "/tmp/elsewhere/renamed-copy.elf",
+  });
+  expect(copied.subject.identity).toEqual(inventory.subject.identity);
+  expect(copied.subject).not.toEqual(inventory.subject);
+  expect(copied.evidence_id).toBe(detail.evidence_id);
+  const input = { left: inventory, right: inventory };
+  for (const field of ["left_observations", "right_observations"] as const) {
+    const original = await compare({ ...input, [field]: [info, detail] });
+    const replay = await compare({ ...input, [field]: [info, copied] });
+    expect(original.report.summary.matched).toBe(1);
+    expect(replay.evidence.evidence_id).toBe(original.evidence.evidence_id);
+    expect(replay.report).toEqual(original.report);
+    expect(replay.sources).toContainEqual(copied);
+  }
+  const otherArchitecture = observeFrom({
+    ...nativeMatchingTarget("1"),
+    architecture: "arm64",
+  });
+  const rejected = await matchNativeFunctions({
+    ...input,
+    left_observations: [info, otherArchitecture],
+  });
+  expect(rejected).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisInputError",
+      issues: [{ path: ["left_observations", 1] }],
+    },
+  });
 });
 
 it.each(["left_observations", "right_observations"] as const)(

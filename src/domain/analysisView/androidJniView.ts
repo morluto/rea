@@ -26,6 +26,7 @@ import {
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { viewParentIdentity } from "./viewParentIdentity.js";
 import {
   boundedViewLimitations,
   boundedViewMessages,
@@ -38,13 +39,12 @@ import {
   pickSourceOrderedFields,
 } from "./selectViewRows.js";
 import {
-  PLACEHOLDER_COVERAGE,
+  itemsPageOwner,
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 
 const reportSchema = androidResultSchemas.inspect_android_jni_bindings;
 const readReport = createAnalysisViewResultReader(reportSchema);
-/** A bounded relation closure; preview coverage counts selected binding rows only. */
 export const androidJniSummarySchema = reportSchema
   .pick({
     engine: true,
@@ -69,20 +69,12 @@ export const androidJniSummarySchema = reportSchema
     declarations: z.array(androidJniDeclarationSchema),
     candidates: z.array(androidJniCandidateSchema),
     libraries: z.array(androidJniLibrarySchema),
-    /** Libraries the summary lists; page collection libraries for the rest. */
     library_coverage: analysisViewCoverageSchema,
     selected_declaration_ids: z.array(z.string()),
     declaration_coverage: analysisViewCoverageSchema,
   });
 
-/** Rows of each collection the summary previews at most. */
 const SUMMARY_PREVIEW = 16;
-/**
- * Serialized bytes the previews may use, so a summary stays within the
- * default agent result budget. A binding counts with the candidates and
- * declarations it brings in: one registration candidate can name hundreds
- * of same-signature declarations. Collection pages read the rest.
- */
 const PREVIEW_BYTES = { relations: 16 * 1024, libraries: 8 * 1024 } as const;
 
 type JniReport = z.output<typeof reportSchema>;
@@ -90,25 +82,18 @@ type JniReport = z.output<typeof reportSchema>;
 const rowBytes = (row: object): number =>
   jsonValueByteLength(row as unknown as JsonValue);
 
-/** Leading rows within the preview's count and byte allowance. */
-const previewRows = <Row extends object>(
+const previewRows = <Row>(
   rows: readonly Row[],
-  bytes: number,
-): Row[] => {
-  const kept: Row[] = [];
-  let used = 0;
+  admit: (row: Row) => boolean,
+) => {
+  const preview: Row[] = [];
   for (const row of boundedList(rows, SUMMARY_PREVIEW).items) {
-    used += rowBytes(row);
-    if (used > bytes) break;
-    kept.push(row);
+    if (!admit(row)) break;
+    preview.push(row);
   }
-  return kept;
+  return preview;
 };
 
-/**
- * The selected declaration IDs and leading bindings the relation allowance
- * admits, each with the declarations and candidates it adds to the closure.
- */
 const previewRelations = (report: JniReport) => {
   const declarations = new Map(
     report.declarations.map((row) => [row.declaration_id, row]),
@@ -119,7 +104,6 @@ const previewRelations = (report: JniReport) => {
   const declarationIds = new Set<string>();
   const candidateIds = new Set<string>();
   let used = 0;
-  /** Admit one row and its new relations, or report that it does not fit. */
   const admit = (
     row: object,
     newCandidates: readonly string[],
@@ -149,17 +133,12 @@ const previewRelations = (report: JniReport) => {
     for (const id of addedDeclarations) declarationIds.add(id);
     return true;
   };
-  const selectedIds: string[] = [];
-  for (const id of boundedList(report.selected_declaration_ids, SUMMARY_PREVIEW)
-    .items) {
-    if (!admit({ id }, [], [id])) break;
-    selectedIds.push(id);
-  }
-  const bindings: JniReport["bindings"] = [];
-  for (const binding of boundedList(report.bindings, SUMMARY_PREVIEW).items) {
-    if (!admit(binding, binding.candidate_ids, [binding.declaration_id])) break;
-    bindings.push(binding);
-  }
+  const selectedIds = previewRows(report.selected_declaration_ids, (id) =>
+    admit({ id }, [], [id]),
+  );
+  const bindings = previewRows(report.bindings, (binding) =>
+    admit(binding, binding.candidate_ids, [binding.declaration_id]),
+  );
   return {
     selectedIds,
     bindings,
@@ -172,7 +151,6 @@ const previewRelations = (report: JniReport) => {
   };
 };
 
-/** Source facts are already parsed; views never reopen the APK or rerun either reader. */
 export const projectAndroidJniView = (
   parent: AnalysisViewParent,
   view: AdmittedView,
@@ -191,9 +169,7 @@ export const projectAndroidJniView = (
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const shared = {
-    parent_operation: "inspect_android_jni_bindings" as const,
-    parent_evidence_id: parent.evidenceId,
-    parent_digest: parent.evidenceId.slice(3),
+    ...viewParentIdentity(parent, parent.operation),
     artifact: report.apk,
     limitations: boundedViewLimitations(parent),
     unknowns: boundedViewMessages(
@@ -213,7 +189,11 @@ export const projectAndroidJniView = (
   if (view.kind === "summary") {
     const { selectedIds, bindings, candidates, declarations } =
       previewRelations(report);
-    const libraries = previewRows(report.libraries, PREVIEW_BYTES.libraries);
+    let libraryBytes = 0;
+    const libraries = previewRows(report.libraries, (row) => {
+      libraryBytes += rowBytes(row);
+      return libraryBytes <= PREVIEW_BYTES.libraries;
+    });
     const counts = {
       declarations: report.declarations.length,
       selected_declarations: report.selected_declaration_ids.length,
@@ -273,8 +253,6 @@ export const projectAndroidJniView = (
         library_inventory: report.library_inventory,
         selection: report.selection,
       },
-      items: [],
-      coverage: PLACEHOLDER_COVERAGE,
     };
     const pick = <Row extends object>(
       source: readonly Row[],
@@ -288,11 +266,7 @@ export const projectAndroidJniView = (
           project,
           candidateIndices: indices,
         },
-        {
-          parentEvidenceId: parent.evidenceId,
-          envelope: envelope as unknown as JsonValue,
-          facet: `JNI ${view.collection}`,
-        },
+        itemsPageOwner(parent.evidenceId, `JNI ${view.collection}`, envelope),
       );
       if (!selected.ok) return selected;
       const { rows, total } = selected.value;

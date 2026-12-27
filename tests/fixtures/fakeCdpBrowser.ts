@@ -5,8 +5,10 @@ import {
 } from "node:http";
 
 import type { Duplex } from "node:stream";
+import { promisify } from "node:util";
 
 import { WebSocket, WebSocketServer } from "ws";
+import type { CdpEvent } from "../../src/browser/CdpConnection.js";
 
 import { emitEvents } from "./fakeCdpBrowserEvents.js";
 import { resultFor, versionTargetId } from "./fakeCdpBrowserResults.js";
@@ -18,7 +20,6 @@ import type {
 } from "./fakeCdpBrowserTypes.js";
 
 export type { FakeCdpBrowser, FakeOptions } from "./fakeCdpBrowserTypes.js";
-/** Start a real HTTP/WebSocket fake at the same seams as a user-owned browser. */
 export const startFakeCdpBrowser = async (
   options: FakeOptions = {},
 ): Promise<FakeCdpBrowser> => {
@@ -29,8 +30,7 @@ export const startFakeCdpBrowser = async (
     cookie: string | undefined;
     referer: string | undefined;
   }[] = [];
-  const sockets = new Set<WebSocket>();
-  // Upgrades a handshake gate holds; close() destroys them.
+  const sockets = new Map<WebSocket, SocketSessionState>();
   const heldUpgrades = new Set<Duplex>();
   let openedConnections = 0;
   let frameTreeReads = 0;
@@ -56,7 +56,6 @@ export const startFakeCdpBrowser = async (
       );
     };
     if (options.handshakeGate !== undefined) {
-      // Flowing, so a client that abandons the handshake is observed.
       socket.resume();
       socket.once("end", () => socket.destroy());
       heldUpgrades.add(socket);
@@ -77,9 +76,10 @@ export const startFakeCdpBrowser = async (
     const sessionState: SocketSessionState = {
       nextSessionNumber: 1,
       attachedSessions: new Set(),
+      autoAttachedSessions: new Set(),
     };
     openedConnections += 1;
-    sockets.add(socket);
+    sockets.set(socket, sessionState);
     socket.on("close", () => sockets.delete(socket));
     socket.on("message", (raw) => {
       const command = parseCommand(raw.toString());
@@ -133,28 +133,31 @@ export const startFakeCdpBrowser = async (
     endpoint,
     browserWebSocketUrl: `ws://127.0.0.1:${String(port)}/devtools/browser/fake`,
     allowedOrigin: endpoint,
+    approvedPage: {
+      cdp_endpoint: endpoint,
+      allowed_origins: [endpoint],
+      target_id: "allowed-page",
+    },
     commands,
+    isListening: () => http.listening,
     activeConnectionCount: () => sockets.size,
     openedConnectionCount: () => openedConnections,
     emitRawMessage(message) {
-      for (const socket of sockets) socket.send(message);
+      for (const socket of sockets.keys()) socket.send(message);
     },
     emitEvent(event) {
-      for (const socket of sockets) socket.send(JSON.stringify(event));
+      for (const [socket, state] of sockets)
+        sendSessionEvent(socket, event, state);
     },
     closeActiveConnections() {
-      for (const socket of sockets) socket.close();
+      for (const socket of sockets.keys()) socket.close();
     },
     httpRequests,
     async close() {
       for (const socket of heldUpgrades) socket.destroy();
-      for (const socket of sockets) socket.terminate();
+      for (const socket of sockets.keys()) socket.terminate();
       await new Promise<void>((resolve) => webSockets.close(() => resolve()));
-      await new Promise<void>((resolve, reject) =>
-        http.close((error) =>
-          error === undefined ? resolve() : reject(error),
-        ),
-      );
+      await promisify(http.close).call(http);
     },
   };
 };
@@ -230,7 +233,6 @@ const boundPort = (
   return address.port;
 };
 
-/** Every ordinary reply uses the request's flattened target session. */
 const sendCommandReply = (
   socket: WebSocket,
   command: FakeCdpCommand,
@@ -252,6 +254,7 @@ const sendCommandReply = (
 interface SocketSessionState {
   nextSessionNumber: number;
   readonly attachedSessions: Set<string>;
+  readonly autoAttachedSessions: Set<string>;
 }
 
 const sessionNotFoundError = {
@@ -270,7 +273,7 @@ const handleSimulatedWireFault = (
   const commandError = options.commandError?.(command);
   if (commandError !== undefined) {
     if (options.eventsBeforeReply?.includes(command.method) === true)
-      sendCommandEvents(socket, command, port, options);
+      sendCommandEvents(socket, command, port, options, sessionState);
     sendCommandReply(socket, command, { error: commandError });
     if (options.closeAfterMethod === command.method)
       setImmediate(() => socket.close());
@@ -280,7 +283,11 @@ const handleSimulatedWireFault = (
     socket.close();
     return true;
   }
-  if (options.hangOnMethod === command.method) return true;
+  if (
+    options.hangOnMethod === command.method ||
+    options.hangOnCommand?.(command)
+  )
+    return true;
   if (options.malformedMessageOnMethod === command.method) {
     socket.send("{not-json");
     return true;
@@ -311,7 +318,6 @@ const handleSimulatedWireFault = (
   return false;
 };
 
-/** Emit a configured producer reply and its associated events. */
 const replyToCommand = (
   socket: WebSocket,
   command: FakeCdpCommand,
@@ -344,6 +350,7 @@ const replyToCommand = (
       sendCommandReply(socket, command, { error: sessionNotFoundError });
       return;
     }
+    sessionState.autoAttachedSessions.delete(sessionId);
   }
   const result =
     customResult ??
@@ -379,7 +386,7 @@ const replyToCommand = (
   const eventsFirst =
     options.eventsBeforeReply?.includes(command.method) === true;
   if (!eventsFirst) reply();
-  sendCommandEvents(socket, command, port, options);
+  sendCommandEvents(socket, command, port, options, sessionState);
   if (eventsFirst) reply();
   if (options.closeAfterMethod === command.method)
     setImmediate(() => socket.close());
@@ -390,13 +397,43 @@ const sendCommandEvents = (
   command: FakeCdpCommand,
   port: number,
   options: FakeOptions,
+  state: SocketSessionState,
 ): void => {
   const customEvents = options.commandEvents?.(
     command,
     `http://127.0.0.1:${String(port)}`,
   );
   if (customEvents === undefined) emitEvents(socket, command, port, options);
-  else for (const event of customEvents) socket.send(JSON.stringify(event));
+  else for (const event of customEvents) sendSessionEvent(socket, event, state);
+};
+
+const sendSessionEvent = (
+  socket: WebSocket,
+  event: CdpEvent,
+  state: SocketSessionState,
+): void => {
+  const { method, params } = event;
+  if (
+    params !== null &&
+    typeof params === "object" &&
+    "sessionId" in params &&
+    typeof params.sessionId === "string" &&
+    params.sessionId.length > 0
+  ) {
+    if (
+      method === "Target.attachedToTarget" &&
+      !state.attachedSessions.has(params.sessionId)
+    ) {
+      state.autoAttachedSessions.add(params.sessionId);
+      state.attachedSessions.add(params.sessionId);
+    }
+    if (
+      method === "Target.detachedFromTarget" &&
+      state.autoAttachedSessions.delete(params.sessionId)
+    )
+      state.attachedSessions.delete(params.sessionId);
+  }
+  socket.send(JSON.stringify(event));
 };
 
 const serveSourceMap = (

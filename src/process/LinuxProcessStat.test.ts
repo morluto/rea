@@ -50,8 +50,6 @@ it("accepts zero parent, process-group, and session IDs as native facts", () => 
 });
 
 it("retains identity when Linux teardown reports unavailable group and session IDs", () => {
-  // Linux v6.8 fs/proc/array.c: do_task_stat initializes pgid/sid to -1
-  // and only replaces them while lock_task_sighand succeeds.
   expect(
     parseLinuxProcessStat(
       statRecord({
@@ -75,7 +73,7 @@ it("retains identity when Linux teardown reports unavailable group and session I
 });
 
 it.each([
-  ["missing PID", "(worker) S 1 2 3"],
+  ["missing PID", statRecord({ pid: "" })],
   ["PID zero", statRecord({ pid: "0" })],
   ["malformed state", statRecord({ state: "??" })],
   ["malformed start time", statRecord({ startTime: "not-a-number" })],
@@ -97,12 +95,16 @@ it.each(["R", "S", "D"])(
   },
 );
 
-it.each(["Z", "X", "x"])(
+it.each([
+  ["Z", "zombie"],
+  ["X", "dead"],
+  ["x", "dead"],
+])(
   "recognizes terminal native state %s independently of flags",
-  (state) => {
+  (state, expected) => {
     expect(
       parseLinuxProcessStat(statRecord({ state, flags: "invalid" }))?.lifecycle,
-    ).toBe(state === "Z" ? "zombie" : "dead");
+    ).toBe(expected);
   },
 );
 
@@ -122,22 +124,16 @@ it.each(["invalid", "-1", "4.1", "9007199254740992"])(
   },
 );
 
-it("distinguishes a kernel thread from a process sharing its flags", () => {
-  // Field 9 task_flags: PF_KTHREAD is 0x00200000; PF_EXITING stays orthogonal.
-  expect(parseLinuxProcessStat(statRecord({ flags: "2097408" }))).toMatchObject(
-    {
-      kernelThread: true,
-      lifecycle: "non-zombie",
-    },
-  );
-  expect(parseLinuxProcessStat(statRecord({ flags: "2097156" }))).toMatchObject(
-    {
-      kernelThread: true,
-      lifecycle: "exiting",
-    },
-  );
-  expect(parseLinuxProcessStat(statRecord({ flags: "4" }))).toMatchObject({
-    kernelThread: false,
-    lifecycle: "exiting",
-  });
-});
+it.each([
+  ["2097408", true, "non-zombie"],
+  ["2097156", true, "exiting"],
+  ["4", false, "exiting"],
+] as const)(
+  "distinguishes kernel threads from exiting processes for flags %s",
+  (flags, kernelThread, lifecycle) => {
+    expect(parseLinuxProcessStat(statRecord({ flags }))).toMatchObject({
+      kernelThread,
+      lifecycle,
+    });
+  },
+);

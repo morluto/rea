@@ -144,7 +144,6 @@ const runtimeMembers = (): ManagedMemberInspection => {
   };
 };
 
-/** Minimal valid managed member comparison request for public contracts. */
 export const MANAGED_MEMBER_COMPARISON_EXAMPLE = {
   left: evidence(
     emptyManagedMembers("0".repeat(64), "00112233-4455-6677-8899-aabbccddeeff"),
@@ -156,7 +155,6 @@ export const MANAGED_MEMBER_COMPARISON_EXAMPLE = {
 
 const runtimeExampleEvidence = evidence(runtimeMembers());
 
-/** Minimal valid managed application graph projection request. */
 export const MANAGED_APPLICATION_GRAPH_EXAMPLE = {
   managed_members: runtimeExampleEvidence,
 };
@@ -293,7 +291,6 @@ const coverage = <Item>(items: readonly Item[]) => ({
   limitations: [],
 });
 
-/** Minimal valid managed decompiler reconstruction import request. */
 export const MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE = {
   static_members: runtimeExampleEvidence,
   decompiler: {
@@ -323,7 +320,6 @@ export const MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE = {
   ],
 };
 
-/** Minimal valid managed/native verification request. */
 export const MANAGED_NATIVE_VERIFICATION_EXAMPLE = {
   managed_boundaries: boundaryEvidence(),
   native_observations: [nativeExportEvidence()],

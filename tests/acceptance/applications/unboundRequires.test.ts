@@ -5,17 +5,15 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import {
-  analyzeJavaScriptDirectory,
-  resolveJavaScriptApplicationMcpCall,
-} from "../../support/cli/javascriptApplication.js";
+import { resolveJavaScriptApplicationMcpCall } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const execute = promisify(execFile);
 
@@ -250,271 +248,255 @@ const expectSelectedLoaderEdges = (
     .toBeUndefined();
 };
 
-cliTest(
-  "distinguishes exact loader suffixes from uppercase artifact names",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-loader-suffix-case-");
-    const source = "console.log(42);";
-    await writeFixtureFiles(root, {
-      "package.json": JSON.stringify({
-        type: "commonjs",
-        main: "upper-module.MJS",
-      }),
-      "upper-module.MJS":
-        'const value = require("./dep.cjs"); console.log(value);',
-      "dep.cjs": "module.exports = 42;",
-      "upper-export.MJS": "module.exports = { value: 42 };",
-      "upper-resolve.MJS": 'require.resolve("./dep.cjs");',
-      "wrapped-resolve.TS": '(require.resolve as any)("./dep.cjs");',
-      "wrapped-receiver.TS": '(require as any).resolve("./dep.cjs");',
-      "wrapped-shadow.TS":
-        'const require = {resolve() {}}; (require as any).resolve("./dep.cjs");',
-      "wrapped-mutated.TS":
-        'require.resolve = custom; (require as any).resolve("./dep.cjs");',
-      "upper-shadow.MJS":
-        'const require = { resolve() {} }; require.resolve("./dep.cjs");',
-      "upper-mutated.MJS":
-        'require.resolve = custom; require.resolve("./dep.cjs");',
-      "upper-alias.MJS":
-        'var module; const dep = require("./dep.cjs"); module.exports = dep;',
-      "nested-mutated.MJS":
-        'require.call=custom;require.call.call(require,"./receiver.cjs","./invented.node");',
-      "nested-mutated.cjs":
-        'require.call=custom;require.call.apply(require,["./receiver.cjs","./invented.node"]);',
-      "candidate-alias.MJS": 'const load = require; load("./alias-dep.cjs");',
-      "candidate-new-alias.MJS":
-        'const load = require; new load("./alias-dep.cjs");',
-      "candidate-new-shadow.MJS":
-        'const require = function() {}; new require("./alias-dep.cjs");',
-      "candidate-new-replaced.MJS":
-        'require = function() {}; const load = require; new load("./alias-dep.cjs");',
-      "consecutive-methods.cjs":
-        'require.resolve.paths = custom; require.resolve("./benign-dep.cjs"); require.call.extra = 1; require.call(null, "./call-dep.cjs");',
-      "nested-loader.cjs":
-        'const box = {load: require}; box.load.call = () => 0; box.load.call(null, "./nested-false.cjs");',
-      "nested-child.cjs":
-        'const box = {load: require}; box.load.call.extra = 1; box.load.call(null, "./nested-valid.cjs");',
-      "wrapped-call.cts":
-        'require.call = () => 0; (require.call as any)(null, "./false-dep.cjs");',
-      "alias-dep.cjs": "module.exports = 1;",
-      "benign-dep.cjs": "module.exports = 2;",
-      "call-dep.cjs": "module.exports = 3;",
-      "false-dep.cjs": "module.exports = 4;",
-      "nested-false.cjs": "module.exports = 5;",
-      "nested-valid.cjs": "module.exports = 6;",
-      "upper-wrapper.CJS": source,
-      "lower-module.mjs": source,
-      "lower-wrapper.cjs": source,
-    });
-    const control = await execute(
-      process.execPath,
-      [join(root, "upper-module.MJS")],
-      {
-        cwd: root,
-        timeout: 5_000,
-      },
-    );
-    expect(control.stdout.trim()).toBe("42");
-    const result = await analyzeJavaScriptDirectory("CLI", cli, root);
-    expect(result.statistics.parse_failures).toBe(0);
-    expectUnknownLoaderCandidates(result.graph);
-    for (const path of ["nested-mutated.MJS", "nested-mutated.cjs"]) {
-      expect(
-        result.graph.edges.some(
-          ({ properties, evidence }) =>
-            (properties.specifier === "./receiver.cjs" ||
-              properties.specifier === "./invented.node") &&
-            evidence.location.available &&
-            evidence.location.value.kind === "source-range" &&
-            evidence.location.value.source === path,
-        ),
-      ).toBe(false);
-    }
-    expectSelectedLoaderEdges(result.graph);
-    const modules = result.graph.nodes
-      .filter((node) => node.kind === "javascript-module")
-      .flatMap((node) =>
-        node.observations.map((observation) => observation.properties),
-      );
-    expect(modules).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          path: "upper-module.MJS",
-          module_format: "unknown",
-        }),
-        expect.objectContaining({
-          path: "upper-wrapper.CJS",
-          module_format: "unknown",
-        }),
-        expect.objectContaining({
-          path: "upper-export.MJS",
-          module_format: "unknown",
-          export_names: [],
-        }),
-        expect.objectContaining({
-          path: "lower-module.mjs",
-          module_format: "esm",
-        }),
-        expect.objectContaining({
-          path: "lower-wrapper.cjs",
-          module_format: "commonjs",
-        }),
-      ]),
-    );
-  },
-);
-
-cliTest(
-  "retains conditional Electron boundaries without resolving their roles",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-candidate-electron-");
-    await writeFixtureFiles(root, {
-      "entry.MJS": [
-        'const { BrowserWindow, ipcMain, protocol, contextBridge, ipcRenderer } = require("electron");',
-        'const win = new BrowserWindow({ webPreferences: { preload: "./preload.cjs" } });',
-        'win.loadFile("./index.html");',
-        'win.loadURL("https://candidate.example.test/app");',
-        'ipcMain.handle("ping", () => 1);',
-        'protocol.handle("demo", () => null);',
-        'contextBridge.exposeInMainWorld("api", { ping: () => ipcRenderer.invoke("ping") });',
-      ].join("\n"),
-      "preload.cjs": "console.log(1);",
-      "index.html": "<html></html>",
-      "dynamic.MJS": [
-        'const name = "electron";',
-        "const { contextBridge, ipcRenderer } = require(name);",
-        'contextBridge.exposeInMainWorld("dynamicApi", { ping: () => ipcRenderer.invoke("dynamicPing") });',
-      ].join("\n"),
-    });
-    const result = await analyzeJavaScriptDirectory("CLI", cli, root);
-    const { nodes } = result.graph;
-    const expectCandidate = (
-      kind: string,
-      source: string,
-      properties: object,
-    ) =>
-      expect(nodes).toContainEqual(
-        expect.objectContaining({
-          kind,
-          observations: expect.arrayContaining([
-            expect.objectContaining({
-              properties: expect.objectContaining(properties),
-              evidence: expect.objectContaining({
-                confidence: "low",
-                location: expect.objectContaining({
-                  value: expect.objectContaining({ source }),
-                }),
-              }),
-            }),
-          ]),
-        }),
-      );
-
-    for (const kind of ["browser-window", "ipc-handler", "url-scheme"])
-      expectCandidate(kind, "entry.MJS", { loader_authority: "candidate" });
+it("distinguishes exact loader suffixes from uppercase artifact names", async () => {
+  const root = await createTestTempDirectory("rea-loader-suffix-case-");
+  const source = "console.log(42);";
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({
+      type: "commonjs",
+      main: "upper-module.MJS",
+    }),
+    "upper-module.MJS":
+      'const value = require("./dep.cjs"); console.log(value);',
+    "dep.cjs": "module.exports = 42;",
+    "upper-export.MJS": "module.exports = { value: 42 };",
+    "upper-resolve.MJS": 'require.resolve("./dep.cjs");',
+    "wrapped-resolve.TS": '(require.resolve as any)("./dep.cjs");',
+    "wrapped-receiver.TS": '(require as any).resolve("./dep.cjs");',
+    "wrapped-shadow.TS":
+      'const require = {resolve() {}}; (require as any).resolve("./dep.cjs");',
+    "wrapped-mutated.TS":
+      'require.resolve = custom; (require as any).resolve("./dep.cjs");',
+    "upper-shadow.MJS":
+      'const require = { resolve() {} }; require.resolve("./dep.cjs");',
+    "upper-mutated.MJS":
+      'require.resolve = custom; require.resolve("./dep.cjs");',
+    "upper-alias.MJS":
+      'var module; const dep = require("./dep.cjs"); module.exports = dep;',
+    "nested-mutated.MJS":
+      'require.call=custom;require.call.call(require,"./receiver.cjs","./invented.node");',
+    "nested-mutated.cjs":
+      'require.call=custom;require.call.apply(require,["./receiver.cjs","./invented.node"]);',
+    "candidate-alias.MJS": 'const load = require; load("./alias-dep.cjs");',
+    "candidate-new-alias.MJS":
+      'const load = require; new load("./alias-dep.cjs");',
+    "candidate-new-shadow.MJS":
+      'const require = function() {}; new require("./alias-dep.cjs");',
+    "candidate-new-replaced.MJS":
+      'require = function() {}; const load = require; new load("./alias-dep.cjs");',
+    "consecutive-methods.cjs":
+      'require.resolve.paths = custom; require.resolve("./benign-dep.cjs"); require.call.extra = 1; require.call(null, "./call-dep.cjs");',
+    "nested-loader.cjs":
+      'const box = {load: require}; box.load.call = () => 0; box.load.call(null, "./nested-false.cjs");',
+    "nested-child.cjs":
+      'const box = {load: require}; box.load.call.extra = 1; box.load.call(null, "./nested-valid.cjs");',
+    "wrapped-call.cts":
+      'require.call = () => 0; (require.call as any)(null, "./false-dep.cjs");',
+    "alias-dep.cjs": "module.exports = 1;",
+    "benign-dep.cjs": "module.exports = 2;",
+    "call-dep.cjs": "module.exports = 3;",
+    "false-dep.cjs": "module.exports = 4;",
+    "nested-false.cjs": "module.exports = 5;",
+    "nested-valid.cjs": "module.exports = 6;",
+    "upper-wrapper.CJS": source,
+    "lower-module.mjs": source,
+    "lower-wrapper.cjs": source,
+  });
+  const control = await execute(
+    process.execPath,
+    [join(root, "upper-module.MJS")],
+    {
+      cwd: root,
+      timeout: 5_000,
+    },
+  );
+  expect(control.stdout.trim()).toBe("42");
+  const result = await analyzeJavaScriptFixtureResult(root);
+  expect(result.statistics.parse_failures).toBe(0);
+  expectUnknownLoaderCandidates(result.graph);
+  for (const path of ["nested-mutated.MJS", "nested-mutated.cjs"]) {
     expect(
-      nodes.some(
-        ({ kind }) =>
-          kind === "electron-preload" || kind === "electron-renderer",
+      result.graph.edges.some(
+        ({ properties, evidence }) =>
+          (properties.specifier === "./receiver.cjs" ||
+            properties.specifier === "./invented.node") &&
+          evidence.location.available &&
+          evidence.location.value.kind === "source-range" &&
+          evidence.location.value.source === path,
       ),
     ).toBe(false);
-    expectCandidate("unknown", "entry.MJS", {
-      candidate_role: "renderer",
-      loader_authority: "candidate",
-      declared_path: "./index.html",
-      resolution_status: "unavailable",
-      resolved_path: null,
-    });
-    expectCandidate("endpoint", "entry.MJS", {
-      value: "https://candidate.example.test/app",
-      interpretation: "candidate",
-    });
-    for (const [source, channel] of [
-      ["entry.MJS", "ping"],
-      ["dynamic.MJS", "dynamicPing"],
-    ] as const)
-      expectCandidate("javascript-expression", source, {
-        loader_authority: "candidate",
-        terminal: "electron.ipcRenderer.invoke",
-        channel,
-      });
-    expect(result.summary).toMatchObject({
-      browser_windows: 0,
-      preload_entrypoints: 0,
-      protocol_registrations: 0,
-      ipc: { operations: 0, main_handlers: 0 },
-    });
-    expect(result.graph.limitations.join(" ")).toContain(
-      "Conditional Electron findings",
+  }
+  expectSelectedLoaderEdges(result.graph);
+  const modules = result.graph.nodes
+    .filter((node) => node.kind === "javascript-module")
+    .flatMap((node) =>
+      node.observations.map((observation) => observation.properties),
     );
-  },
-);
+  expect(modules).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        path: "upper-module.MJS",
+        module_format: "unknown",
+      }),
+      expect.objectContaining({
+        path: "upper-wrapper.CJS",
+        module_format: "unknown",
+      }),
+      expect.objectContaining({
+        path: "upper-export.MJS",
+        module_format: "unknown",
+        export_names: [],
+      }),
+      expect.objectContaining({
+        path: "lower-module.mjs",
+        module_format: "esm",
+      }),
+      expect.objectContaining({
+        path: "lower-wrapper.cjs",
+        module_format: "commonjs",
+      }),
+    ]),
+  );
+});
 
-cliTest(
-  "retains loader uncertainty in Electron semantic paths over MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-electron-semantic-authority-",
-    );
-    const source = [
-      'const { contextBridge, ipcRenderer } = require("electron");',
+it("retains conditional Electron boundaries without resolving their roles", async () => {
+  const root = await createTestTempDirectory("rea-candidate-electron-");
+  await writeFixtureFiles(root, {
+    "entry.MJS": [
+      'const { BrowserWindow, ipcMain, protocol, contextBridge, ipcRenderer } = require("electron");',
+      'const win = new BrowserWindow({ webPreferences: { preload: "./preload.cjs" } });',
+      'win.loadFile("./index.html");',
+      'win.loadURL("https://candidate.example.test/app");',
+      'ipcMain.handle("ping", () => 1);',
+      'protocol.handle("demo", () => null);',
       'contextBridge.exposeInMainWorld("api", { ping: () => ipcRenderer.invoke("ping") });',
-    ].join("\n");
-    await writeFixtureFiles(root, {
-      "candidate.MJS": source,
-      "proven.cjs": source,
+    ].join("\n"),
+    "preload.cjs": "console.log(1);",
+    "index.html": "<html></html>",
+    "dynamic.MJS": [
+      'const name = "electron";',
+      "const { contextBridge, ipcRenderer } = require(name);",
+      'contextBridge.exposeInMainWorld("dynamicApi", { ping: () => ipcRenderer.invoke("dynamicPing") });',
+    ].join("\n"),
+  });
+  const result = await analyzeJavaScriptFixtureResult(root);
+  const { nodes } = result.graph;
+  const expectCandidate = (kind: string, source: string, properties: object) =>
+    expect(nodes).toContainEqual(
+      expect.objectContaining({
+        kind,
+        observations: expect.arrayContaining([
+          expect.objectContaining({
+            properties: expect.objectContaining(properties),
+            evidence: expect.objectContaining({
+              confidence: "low",
+              location: expect.objectContaining({
+                value: expect.objectContaining({ source }),
+              }),
+            }),
+          }),
+        ]),
+      }),
+    );
+
+  for (const kind of ["browser-window", "ipc-handler", "url-scheme"])
+    expectCandidate(kind, "entry.MJS", { loader_authority: "candidate" });
+  expect(
+    nodes.some(
+      ({ kind }) => kind === "electron-preload" || kind === "electron-renderer",
+    ),
+  ).toBe(false);
+  expectCandidate("unknown", "entry.MJS", {
+    candidate_role: "renderer",
+    loader_authority: "candidate",
+    declared_path: "./index.html",
+    resolution_status: "unavailable",
+    resolved_path: null,
+  });
+  expectCandidate("endpoint", "entry.MJS", {
+    value: "https://candidate.example.test/app",
+    interpretation: "candidate",
+  });
+  for (const [source, channel] of [
+    ["entry.MJS", "ping"],
+    ["dynamic.MJS", "dynamicPing"],
+  ] as const)
+    expectCandidate("javascript-expression", source, {
+      loader_authority: "candidate",
+      terminal: "electron.ipcRenderer.invoke",
+      channel,
     });
-    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    const graph = result.semantic_graph;
-    const pathNodes = graph.nodes.filter((node) =>
-      node.identity.role_key.startsWith("electron-path:"),
+  expect(result.summary).toMatchObject({
+    browser_windows: 0,
+    preload_entrypoints: 0,
+    protocol_registrations: 0,
+    ipc: { operations: 0, main_handlers: 0 },
+  });
+  expect(result.graph.limitations.join(" ")).toContain(
+    "Conditional Electron findings",
+  );
+});
+
+it("retains loader uncertainty in Electron semantic paths", async () => {
+  const root = await createTestTempDirectory(
+    "rea-electron-semantic-authority-",
+  );
+  const source = [
+    'const { contextBridge, ipcRenderer } = require("electron");',
+    'contextBridge.exposeInMainWorld("api", { ping: () => ipcRenderer.invoke("ping") });',
+  ].join("\n");
+  await writeFixtureFiles(root, {
+    "candidate.MJS": source,
+    "proven.cjs": source,
+  });
+  const result = await analyzeJavaScriptFixtureResult(root);
+  const graph = result.semantic_graph;
+  const pathNodes = graph.nodes.filter((node) =>
+    node.identity.role_key.startsWith("electron-path:"),
+  );
+  const candidate = pathNodes.filter(
+    (node) => node.identity.module_path === "candidate.MJS",
+  );
+  const proven = pathNodes.filter(
+    (node) => node.identity.module_path === "proven.cjs",
+  );
+  expect(candidate.length).toBeGreaterThan(0);
+  expect(proven.length).toBeGreaterThan(0);
+  const evidenceFor = (contextId: string) =>
+    graph.evidence_contexts.find(({ context_id }) => context_id === contextId);
+  for (const node of candidate) {
+    expect(node.properties.loader_authority).toBe("candidate");
+    const evidence = evidenceFor(node.evidence.context_id);
+    expect(evidence).toMatchObject({ state: "inferred", confidence: "low" });
+    expect(evidence?.limitations.join(" ")).toContain("loader is unknown");
+  }
+  for (const node of proven) {
+    expect(node.properties.loader_authority).toBeUndefined();
+    expect(evidenceFor(node.evidence.context_id)).toMatchObject({
+      state: "observed",
+      confidence: "exact",
+    });
+  }
+  const relationsFor = (nodes: typeof pathNodes) => {
+    const ids = new Set(nodes.map(({ node_id }) => node_id));
+    return graph.relations.filter(
+      ({ source_node_id, target_node_id }) =>
+        ids.has(source_node_id) || ids.has(target_node_id),
     );
-    const candidate = pathNodes.filter(
-      (node) => node.identity.module_path === "candidate.MJS",
-    );
-    const proven = pathNodes.filter(
-      (node) => node.identity.module_path === "proven.cjs",
-    );
-    expect(candidate.length).toBeGreaterThan(0);
-    expect(proven.length).toBeGreaterThan(0);
-    const evidenceFor = (contextId: string) =>
-      graph.evidence_contexts.find(
-        ({ context_id }) => context_id === contextId,
-      );
-    for (const node of candidate) {
-      expect(node.properties.loader_authority).toBe("candidate");
-      const evidence = evidenceFor(node.evidence.context_id);
-      expect(evidence).toMatchObject({ state: "inferred", confidence: "low" });
-      expect(evidence?.limitations.join(" ")).toContain("loader is unknown");
-    }
-    for (const node of proven) {
-      expect(node.properties.loader_authority).toBeUndefined();
-      expect(evidenceFor(node.evidence.context_id)).toMatchObject({
-        state: "observed",
-        confidence: "exact",
-      });
-    }
-    const relationsFor = (nodes: typeof pathNodes) => {
-      const ids = new Set(nodes.map(({ node_id }) => node_id));
-      return graph.relations.filter(
-        ({ source_node_id, target_node_id }) =>
-          ids.has(source_node_id) || ids.has(target_node_id),
-      );
-    };
-    const relations = relationsFor(candidate);
-    const provenRelations = relationsFor(proven);
-    expect(relations.length).toBeGreaterThan(0);
-    expect(provenRelations).toHaveLength(relations.length);
-    for (const relation of provenRelations)
-      expect(relation.properties.loader_authority).toBeUndefined();
-    for (const relation of relations) {
-      expect(relation.properties.loader_authority).toBe("candidate");
-      const evidence = evidenceFor(relation.evidence.context_id);
-      expect(evidence).toMatchObject({ state: "inferred", confidence: "low" });
-      expect(evidence?.limitations.join(" ")).toContain("loader is unknown");
-    }
-  },
-);
+  };
+  const relations = relationsFor(candidate);
+  const provenRelations = relationsFor(proven);
+  expect(relations.length).toBeGreaterThan(0);
+  expect(provenRelations).toHaveLength(relations.length);
+  for (const relation of provenRelations)
+    expect(relation.properties.loader_authority).toBeUndefined();
+  for (const relation of relations) {
+    expect(relation.properties.loader_authority).toBe("candidate");
+    const evidence = evidenceFor(relation.evidence.context_id);
+    expect(evidence).toMatchObject({ state: "inferred", confidence: "low" });
+    expect(evidence?.limitations.join(" ")).toContain("loader is unknown");
+  }
+});
 const compiler = join(
   dirname(createRequire(import.meta.url).resolve("typescript/package.json")),
   "bin",
@@ -816,7 +798,6 @@ const expectImportEqualsRelationships = (
   ).toHaveLength(0);
 };
 
-/** Source-module facts and semantic require edges of one analyzed source. */
 const sourceRequireFacts = (
   graph: ReturnType<
     typeof javascriptApplicationAnalysisResultSchema.parse
@@ -857,10 +838,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-package-type-requires-");
     const source = (dependency: string) =>
       `try { console.log(require(${JSON.stringify(dependency)})); } catch (error) { console.log(error.name); }\n`;
-    // The nearest package.json owns each .js file's scope (Node packages.md,
-    // "Determining module system"). Requiring Electron, directly, through a
-    // local loader, or in a bundler factory default that never runs, does not
-    // give a Node-loaded module a require.
     await writeFixtureFiles(root, {
       "package.json": JSON.stringify({ type: "module" }),
       "main.js": source("./dep.cjs"),
@@ -928,96 +905,86 @@ cliTest(
   },
 );
 
-cliTest(
-  "keeps the script loader and IPC pairing for a declared preload in a module package",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-package-type-preload-");
-    await writeFixtureFiles(root, {
-      "package.json": JSON.stringify({ type: "module", main: "main.mjs" }),
-      "main.mjs": [
-        'import { app, BrowserWindow, ipcMain } from "electron";',
-        'import { fileURLToPath } from "node:url";',
-        'ipcMain.handle("ping", () => "pong");',
-        "app.whenReady().then(() => {",
-        "  const window = new BrowserWindow({",
-        '    webPreferences: { sandbox: false, preload: fileURLToPath(new URL("./preload.js", import.meta.url)) },',
-        "  });",
-        '  window.loadFile("index.html");',
-        "});",
-      ].join("\n"),
-      "preload.js": [
-        'const { contextBridge, ipcRenderer } = require("electron");',
-        'function expose() { contextBridge.exposeInMainWorld("api", { ping: () => ipcRenderer.invoke("ping") }); } expose();',
-      ].join("\n"),
-      "index.html": "<!doctype html><title>app</title>\n",
-    });
-    const { graph, summary } = await analyzeJavaScriptDirectory(
-      "CLI",
-      cli,
-      root,
-    );
-    expect(sourceRequireFacts(graph, "preload.js")).toEqual({
-      module_format: "commonjs",
-      import_relationships: 2,
-      require_targets: [
-        ["electron", null, "external"],
-        ["electron", null, "external"],
-      ],
-    });
-    expect(summary.ipc).toMatchObject({
-      main_handlers: 1,
-      renderer_transmissions: 1,
-      paired_renderer_transmissions: 1,
-    });
-  },
-);
+it("keeps the script loader and IPC pairing for a declared preload in a module package", async () => {
+  const root = await createTestTempDirectory("rea-package-type-preload-");
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({ type: "module", main: "main.mjs" }),
+    "main.mjs": [
+      'import { app, BrowserWindow, ipcMain } from "electron";',
+      'import { fileURLToPath } from "node:url";',
+      'ipcMain.handle("ping", () => "pong");',
+      "app.whenReady().then(() => {",
+      "  const window = new BrowserWindow({",
+      '    webPreferences: { sandbox: false, preload: fileURLToPath(new URL("./preload.js", import.meta.url)) },',
+      "  });",
+      '  window.loadFile("index.html");',
+      "});",
+    ].join("\n"),
+    "preload.js": [
+      'const { contextBridge, ipcRenderer } = require("electron");',
+      'function expose() { contextBridge.exposeInMainWorld("api", { ping: () => ipcRenderer.invoke("ping") }); } expose();',
+    ].join("\n"),
+    "index.html": "<!doctype html><title>app</title>\n",
+  });
+  const { graph, summary } = await analyzeJavaScriptFixtureResult(root);
+  expect(sourceRequireFacts(graph, "preload.js")).toEqual({
+    module_format: "commonjs",
+    import_relationships: 2,
+    require_targets: [
+      ["electron", null, "external"],
+      ["electron", null, "external"],
+    ],
+  });
+  expect(summary.ipc).toMatchObject({
+    main_handlers: 1,
+    renderer_transmissions: 1,
+    paired_renderer_transmissions: 1,
+  });
+});
 
-cliTest(
-  "uses proven window declarations to select helper-only preload loaders",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-preload-authority-");
-    await writeFixtureFiles(root, {
-      "package.json": JSON.stringify({ type: "module", main: "main.mjs" }),
-      "main.mjs":
-        'import { BrowserWindow } from "electron"; new BrowserWindow({webPreferences:{sandbox:false,preload:"./aaa-preload.js"}});',
-      "aaa-preload.js": 'require("./helper.cjs");',
-      "candidate.MJS":
-        'const {BrowserWindow}=require("electron"); new BrowserWindow({webPreferences:{sandbox:false,preload:"./candidate-preload.js"}});',
-      "candidate-preload.js": 'require("./helper.cjs");',
-      "helper.cjs": "module.exports = 1;",
-    });
+it("uses proven window declarations to select helper-only preload loaders", async () => {
+  const root = await createTestTempDirectory("rea-preload-authority-");
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({ type: "module", main: "main.mjs" }),
+    "main.mjs":
+      'import { BrowserWindow } from "electron"; new BrowserWindow({webPreferences:{sandbox:false,preload:"./aaa-preload.js"}});',
+    "aaa-preload.js": 'require("./helper.cjs");',
+    "candidate.MJS":
+      'const {BrowserWindow}=require("electron"); new BrowserWindow({webPreferences:{sandbox:false,preload:"./candidate-preload.js"}});',
+    "candidate-preload.js": 'require("./helper.cjs");',
+    "helper.cjs": "module.exports = 1;",
+  });
 
-    const { graph } = await analyzeJavaScriptDirectory("CLI", cli, root);
-    expect(sourceRequireFacts(graph, "aaa-preload.js")).toEqual({
-      module_format: "commonjs",
-      import_relationships: 1,
-      require_targets: [["./helper.cjs", "helper.cjs", "resolved"]],
-    });
-    expect(graph.nodes).toContainEqual(
-      expect.objectContaining({
-        kind: "browser-window",
-        observations: expect.arrayContaining([
-          expect.objectContaining({
-            evidence: expect.objectContaining({
-              location: expect.objectContaining({
-                value: expect.objectContaining({ source: "candidate.MJS" }),
-              }),
-            }),
-            properties: expect.objectContaining({
-              loader_authority: "candidate",
-              preload_path: "./candidate-preload.js",
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  expect(sourceRequireFacts(graph, "aaa-preload.js")).toEqual({
+    module_format: "commonjs",
+    import_relationships: 1,
+    require_targets: [["./helper.cjs", "helper.cjs", "resolved"]],
+  });
+  expect(graph.nodes).toContainEqual(
+    expect.objectContaining({
+      kind: "browser-window",
+      observations: expect.arrayContaining([
+        expect.objectContaining({
+          evidence: expect.objectContaining({
+            location: expect.objectContaining({
+              value: expect.objectContaining({ source: "candidate.MJS" }),
             }),
           }),
-        ]),
-      }),
-    );
-    expect(sourceRequireFacts(graph, "candidate-preload.js")).toEqual({
-      module_format: "unknown",
-      import_relationships: 0,
-      require_targets: [],
-    });
-  },
-);
+          properties: expect.objectContaining({
+            loader_authority: "candidate",
+            preload_path: "./candidate-preload.js",
+          }),
+        }),
+      ]),
+    }),
+  );
+  expect(sourceRequireFacts(graph, "candidate-preload.js")).toEqual({
+    module_format: "unknown",
+    import_relationships: 0,
+    require_targets: [],
+  });
+});
 
 const expectCommonJsRelationships = (
   graph: ReturnType<

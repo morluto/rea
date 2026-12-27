@@ -300,7 +300,6 @@ it.for([
       await writeFile(join(flavor, "program"), "not analyzed");
       await writeFile(join(flavor, "program.stripped"), "not analyzed");
     }
-    // Only symbol discovery is simulated; no provider workflow should start.
     const nm = join(root, "nm");
     await writeFile(
       nm,
@@ -477,8 +476,6 @@ it.for([
       ],
     });
     const nm = join(root, "nm");
-    // The host compiler creates a real fixture, but provider output and symbol
-    // discovery are simulated to isolate the verifier's cleanup contract.
     await writeFile(
       nm,
       `#!${process.execPath}\nprocess.stdout.write("00001000 T main\\n00001040 T rea_checksum\\n00001080 T rea_classify\\n");\n`,
@@ -586,7 +583,6 @@ await exited;
           ),
         ).toBe("retained cleanup owner");
       } finally {
-        // The test owns this injected file; production intentionally retains it.
         await rm(report.retained_workspace, { recursive: true, force: true });
       }
     } else expect(report.retained_workspace).toBeUndefined();

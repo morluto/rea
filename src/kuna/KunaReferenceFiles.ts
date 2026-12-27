@@ -14,7 +14,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import { isRecord } from "../kernel/isRecord.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** The raw xref budget also bounds its materialized rows. */
 export const KUNA_XREF_OUTPUT_BYTES = 16 * 1024 * 1024;
 
 const addressKeys = new Set(["address", "from_address", "to_address"]);
@@ -79,7 +78,6 @@ const GRAPH_DOCUMENT = {
         ]),
         addresses: new Set(["address", "forwardsTo"]),
         empty: new Set<string>(),
-        // `--functions ''` requests no bodies; one is refused unassembled.
         nulls: new Set(["codeC", "assembly", "error"]),
       },
     ],
@@ -97,10 +95,8 @@ const GRAPH_DOCUMENT = {
 
 interface CallerEdgeState {
   readonly targets: Set<string>;
-  /** Next expected sequential calleeOrder while orders arrive as 0, 1, 2, ... */
   sequentialCount: number;
   maxOrder: number;
-  /** Allocated only when calleeOrder arrives out of sequential 0..n-1 order. */
   orders: Set<number> | undefined;
 }
 
@@ -165,13 +161,8 @@ const parseGraphEdgeFast = (
   return parseKunaRow(graphEdge, "graph edge", fields);
 };
 
-/**
- * Validates `kuna decompile-graph --functions ''` as Kuna writes it and
- * retains only the facts call queries use.
- */
 export class KunaCallGraphReader extends KunaJsonDocumentReader<KunaCallGraph> {
   readonly #nodes = new Map<string, KunaGraphNode>();
-  /** Per-caller edge targets and callee orders, cleared once validated. */
   readonly #callerEdges = new Map<string, CallerEdgeState>();
   readonly #callers = new Map<string, string[]>();
   readonly #callees = new Map<string, string[]>();
@@ -237,11 +228,6 @@ export class KunaCallGraphReader extends KunaJsonDocumentReader<KunaCallGraph> {
       index.clear();
   }
 
-  /**
-   * Index one edge as it arrives, so the working set grows under the row
-   * admission instead of after it; endpoints are checked once every node is
-   * known.
-   */
   #index(edge: z.infer<typeof graphEdge>): void {
     const { callerAddress: caller, calleeAddress: callee, calleeOrder } = edge;
     this.#edgeCount += 1;
@@ -294,7 +280,6 @@ export class KunaCallGraphReader extends KunaJsonDocumentReader<KunaCallGraph> {
     if (calleeOrder > state.maxOrder) state.maxOrder = calleeOrder;
   }
 
-  /** Why the edges contradict the nodes, if they do. */
   #invalidEdges(): string | undefined {
     let missingOrder = false;
     for (const [caller, state] of this.#callerEdges) {
@@ -302,7 +287,6 @@ export class KunaCallGraphReader extends KunaJsonDocumentReader<KunaCallGraph> {
       for (const callee of state.targets)
         if (!this.#nodes.has(callee))
           return "graph edge has an unknown endpoint";
-      // Distinct non-negative orders cover 0..n-1 iff maxOrder === size - 1.
       if (
         state.orders !== undefined &&
         state.maxOrder !== state.orders.size - 1
@@ -398,7 +382,6 @@ export interface KunaIncomingReferences {
   > | null;
 }
 
-/** Code from incoming-reference admission, plus the address field when one failed. */
 export interface KunaIncomingReferenceError {
   readonly code: string;
   readonly field?: string;
@@ -448,7 +431,6 @@ const parseXrefRowFast = (raw: unknown): z.infer<typeof xrefRow> => {
   return xrefRow.parse(raw);
 };
 
-/** Native --to unifies forwarding aliases; REA xrefs asks for the exact address. */
 export const parseKunaIncomingReferences = (
   text: string,
   input: string,
@@ -535,8 +517,6 @@ export const parseKunaIncomingReferences = (
         continue;
       }
       addresses.add(row.from_address);
-      // An exact incoming call row alone does not distinguish indirect forms.
-      // Accept only Kuna's arm64 BL with a literal matching the parsed target.
       if (
         row.kind !== "call" ||
         row.from_function === null ||

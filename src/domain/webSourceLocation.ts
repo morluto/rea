@@ -19,13 +19,11 @@ import {
   webArtifactFileSchema,
 } from "./webScriptArtifacts.js";
 
-/** JavaScript source-map positions use UTF-16 columns and one-based lines. */
 export const webSourcePositionSchema = z.strictObject({
   line: z.int().min(1),
   column: z.int().min(0),
 });
 
-/** Trace one explicit generated position through an explicitly paired local map. */
 export const webSourceLocationInputSchema = selectedWebScriptInputSchema.extend(
   {
     source_map: z.strictObject({
@@ -68,7 +66,6 @@ const originalContentSchema = z.discriminatedUnion("state", [
   }),
 ]);
 
-/** Keep every matching segment, including anonymous mappings and duplicate URLs. */
 export const webSourceMapMatchSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("generated-only") }),
   z.strictObject({
@@ -93,7 +90,6 @@ export const webSourceMapMatchSchema = z.discriminatedUnion("state", [
   }),
 ]);
 
-/** Codec observations; map association and deployment authenticity remain selected context. */
 export const webSourceMapReportSchema = z.strictObject({
   source_map_sha256: digestSchema,
   url_context: z.string().min(1),
@@ -104,8 +100,6 @@ export const webSourceMapReportSchema = z.strictObject({
       version: z.string().min(1),
       v8_heap_limit_bytes: z.int().min(1),
     }),
-    // Bun reports V8-shaped heap statistics but does not enforce V8 heap flags.
-    // On Windows REA instead enforces a Job Object commit limit on the codec.
     z.strictObject({
       id: z.literal("bun"),
       version: z.string().min(1),
@@ -128,11 +122,9 @@ export const webSourceMapReportSchema = z.strictObject({
   diagnostics: z.array(z.string()),
 });
 
-/** Decode deadline used when decode_timeout_ms is omitted. */
 export const DEFAULT_WEB_SOURCE_MAP_DECODE_TIMEOUT_MS =
   WEB_SOURCE_MAP_LIMITS.decodeTimeoutMs;
 
-/** Source-map decode deadlineExpired text for trace_web_source_location. */
 export const webSourceMapDecodeTimeoutRecovery = (
   timeoutMs: number,
 ): BrowserDeadlineRecovery => ({
@@ -146,7 +138,6 @@ export const webSourceMapDecodeTimeoutRecovery = (
 });
 export type WebSourceMapReport = z.output<typeof webSourceMapReportSchema>;
 
-/** Selected capture/map byte identities and complete point attribution inline. */
 export const webSourceLocationResultSchema = webSourceMapReportSchema.extend({
   manifest: capturedWebManifestIdentitySchema,
   source: webArtifactFileSchema.extend({
