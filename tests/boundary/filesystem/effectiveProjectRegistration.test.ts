@@ -152,6 +152,25 @@ it("accepts a bare Copilot project server map", async () => {
   });
 });
 
+it("reports a mixed Copilot project map instead of falling back to the user launcher", async () => {
+  const { clientFor, projectDirectory, read } = await layout();
+  await writeJson(clientFor("copilot_cli").configPath, {
+    mcpServers: { rea: copilotServer("/user/node") },
+  });
+  const project = join(projectDirectory, ".mcp.json");
+  const metadata = { $schema: "project.json" };
+  const rea = copilotServer("/project/node");
+  await writeJson(project, { ...metadata, rea });
+  expect(await read("copilot_cli")).toMatchObject({
+    ok: false,
+    error: { detail: expect.stringContaining("mcpServers") },
+  });
+  await writeJson(project, { ...metadata, mcpServers: { rea } });
+  const repaired = await read("copilot_cli");
+  if (!repaired.ok) throw new Error(repaired.error.detail);
+  expect(reaServer(repaired.value.document, "rea")).toMatchObject(rea);
+});
+
 it("uses the nearest trusted Codex project file", async () => {
   const { clientFor, repository, projectDirectory, read } = await layout();
   const client = clientFor("codex");

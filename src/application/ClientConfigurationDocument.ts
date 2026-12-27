@@ -363,6 +363,16 @@ const readClientDocument = (
         environmentKey: "env",
         legacyServers: {},
       };
+    const rea = clientConfigurationRecordSchema.safeParse(
+      document[PRODUCT_IDENTITY.mcpServerKey],
+    );
+    if (
+      rea.success &&
+      (typeof rea.data.command === "string" || typeof rea.data.url === "string")
+    )
+      throw new ClientConfigurationShapeError(
+        'The Copilot project mixes a top-level "rea" server with other settings. Move the servers into "mcpServers" before continuing.',
+      );
   }
   const environmentKey = clientConfigurationEnvironmentKey(format);
   const serversKey =

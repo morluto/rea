@@ -314,6 +314,36 @@ it.runIf(process.platform === "win32")(
 );
 
 it.each([
+  { rea: { command: "old" }, peer: null },
+  { $schema: "project.json", rea: { url: "https://fixture.invalid" } },
+])(
+  "leaves an ambiguous bare Copilot registration untouched",
+  async (document) => {
+    const original = JSON.stringify(document);
+    const { path, directory } = await settingsFixture(original);
+    const result = await registerMcpClientOnHost(
+      {
+        ...globalClient(path, "copilot_cli_project", "github-copilot-cli"),
+        scope: "project",
+        projectRoot: directory,
+        readOnlyConfigPaths: [],
+      },
+      launcher,
+      undefined,
+      resources,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("mcpServers") },
+    });
+    expect(await readFile(path, "utf8")).toBe(original);
+    await expect(readFile(`${path}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
+it.each([
   { format: "copilot_cli_project", scope: "project" },
   { format: "copilot_cli", scope: "global" },
 ] as const)(
