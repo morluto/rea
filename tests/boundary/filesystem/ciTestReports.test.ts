@@ -1197,6 +1197,7 @@ it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async 
     "verify:mutation-targets",
     "verify:package",
     "verify:test-discovery",
+    "verify:windows-native:artifact",
   ]) {
     expect(scripts[command]).toBeTruthy();
     expect(scripts[`pre${command}`]).toBeUndefined();
