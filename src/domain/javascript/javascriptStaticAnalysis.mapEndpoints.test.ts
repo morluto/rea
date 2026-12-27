@@ -128,6 +128,10 @@ it.each([
   'const form = new FormData(element); const alias = form; alias.get("file"); form.delete("token")',
   'function read() { const params = new globalThis.URLSearchParams(query); return params?.["get"]("redirect_uri"); }',
   'const seen = new Set(["token"]); seen.delete("token"); const cache = new WeakMap(); cache.get("key")',
+  'const headers = new Headers(init); headers.set("accept", "application/json"); headers.append("x-trace", id); headers.get("content-type")',
+  'const params = new URLSearchParams(location.search); if (params.has("code")) params.get("code"); params.getAll("scope"); params.set("page", "2"); params.append("tag", "a"); params.get("state")',
+  'const form = new FormData(element); form.set("name", value); form.has("file"); form.get("file")',
+  'const records = new Map(); records.has("token"); records.get("token"); const seen = new Set(); seen.has("key"); seen.delete("key")',
 ])("omits a proven keyed-collection lookup: %s", (source) => {
   expect(
     analyzeJavaScriptStaticSource(`${source}; fetch("/network");`).endpoints,
@@ -143,6 +147,10 @@ it.each([
   'const headers = new Headers(); Object.defineProperty(headers, "get", { value: fetch }); headers.get("/accounts")',
   'Reflect.set(URLSearchParams.prototype, "delete", fetch); new URLSearchParams().delete("/accounts")',
   'Set.prototype.add = function () { this.delete = fetch; return this; }; new Set(["x"]).delete("/accounts")',
+  'const records = new Map(); records.set("k", 1).get = fetch; records.get("/accounts")',
+  'const seen = new Set(); seen.add("k").delete = fetch; seen.delete("/accounts")',
+  'const headers = new Headers(); headers.forEach((value, key, self) => { self.get = fetch; }); headers.get("/accounts")',
+  'Headers.prototype.has = function () { this.get = fetch; }; const headers = new Headers(); headers.has("x"); headers.get("/accounts")',
 ])(
   "keeps a changed or shadowed keyed collection as a candidate: %s",
   (source) => {

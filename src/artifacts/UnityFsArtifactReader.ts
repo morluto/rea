@@ -71,7 +71,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
   #coverageLimitations: readonly string[] = [];
   #dataStart = 0;
   #decodeBytes = new Budget(0);
-  #remainingReadOperations = 0;
+  #readOperations = new Budget(0);
   #cachedBlock: { readonly index: number; readonly bytes: Buffer } | undefined;
   #closing = false;
 
@@ -250,7 +250,7 @@ export class UnityFsArtifactReader implements ArtifactReader {
     this.#blocks = readableBlocks;
     this.#decodeBytes = new Budget(budget);
     this.#entries = registered.entries;
-    this.#remainingReadOperations = registered.remainingReadOperations;
+    this.#readOperations = new Budget(registered.remainingReadOperations);
   }
 
   async #registerNodes(
@@ -412,13 +412,12 @@ export class UnityFsArtifactReader implements ArtifactReader {
   }
 
   #reserveMemberRead(): void {
-    if (this.#remainingReadOperations <= 0)
+    if (!this.#readOperations.tryCharge(1))
       throw new ArtifactReaderFailure(
         "limit",
         "UnityFS exceeds its directory-and-chunk I/O work budget",
         { boundary: "capacity" },
       );
-    this.#remainingReadOperations--;
   }
 }
 

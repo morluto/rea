@@ -17,7 +17,7 @@ export const KUNA_NOT_CONFIGURED_REMEDIATION = toolSetupRemediation(
 );
 
 export const KUNA_UNSUPPORTED_HOST_REMEDIATION =
-  "Use Linux or macOS for the Kuna provider, or run REA and Kuna inside WSL2 on Windows. Native Windows process-tree ownership for Kuna is not verified.";
+  "Use Linux or macOS for the Kuna provider, or run REA and Kuna inside WSL2 on Windows; see docs/kuna-provider.md#windows-with-wsl2.";
 
 export const KUNA_VERSION_PROBE_REMEDIATION =
   "Run the selected executable with --version: it must exit promptly and print `kuna <major>.<minor>`.";

@@ -156,23 +156,9 @@ const truncatedHeader = (fileSize: number) =>
     },
   );
 
-export type GameBoyRomClaim =
-  | { readonly state: "recognized" }
-  | { readonly state: "refused"; readonly reason: string };
-
-export const gameBoyRomRecognition = (
-  prefix: Uint8Array,
-  fileSize: number,
-): GameBoyRomClaim | undefined => {
-  if (prefix.length < GAME_BOY_RECOGNITION_BYTES) return undefined;
-  if (logoStatus(prefix) === "mismatch") return undefined;
-  if (fileSize < GAME_BOY_HEADER_END)
-    return {
-      state: "refused",
-      reason: truncatedHeader(fileSize).message.replace(/\.$/u, ""),
-    };
-  return { state: "recognized" };
-};
+export const hasGameBoyRomSignature = (prefix: Uint8Array): boolean =>
+  prefix.length >= GAME_BOY_RECOGNITION_BYTES &&
+  logoStatus(prefix) !== "mismatch";
 
 export const gameBoyHeaderChecksum = (header: Uint8Array): number => {
   let sum = 0;

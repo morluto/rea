@@ -1,11 +1,12 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect } from "vitest";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createCliCommandSession } from "../../support/cli/cliCommandSession.js";
 import {
   createCliSessionFrameReader,
   encodeCliSessionFrame,
@@ -20,8 +21,70 @@ const worker = fileURLToPath(
 );
 
 processTest(
-  "keeps a real CLI worker frame failure nonzero when EOF joins command completion",
+  "restores the shared CLI context before publishing a response",
   async ({ processes }) => {
+    const root = await createTestTempDirectory("rea-cli-worker-context-");
+    const work = join(root, "work");
+    const observed = join(root, "response-context.json");
+    const preload = join(root, "observe-response-context.mjs");
+    await mkdir(work);
+    await writeFile(
+      preload,
+      `
+import { writeFileSync } from "node:fs";
+const write = process.stdout.write.bind(process.stdout);
+process.stdout.write = (chunk, ...arguments_) => {
+  const frame = Buffer.isBuffer(chunk)
+    ? JSON.parse(chunk.subarray(4).toString("utf8"))
+    : undefined;
+  if (frame?.id === 1 && frame.fatal !== true)
+    writeFileSync(${JSON.stringify(observed)}, JSON.stringify({
+      cwd: process.cwd(),
+      marker: process.env.REA_TEST_CLI_CONTEXT,
+    }));
+  return write(chunk, ...arguments_);
+};
+`,
+    );
+    const session = createCliCommandSession({
+      spawnWorker: (environment) =>
+        processes.spawn(
+          process.execPath,
+          ["--import", pathToFileURL(preload).href, worker],
+          {
+            cwd: root,
+            env: { ...environment, REA_TEST_CLI_CONTEXT: "launch" },
+          },
+        ),
+    });
+    const request = {
+      arguments: ["--help"],
+      cwd: work,
+      environment: {
+        PATH: process.env.PATH ?? "",
+        REA_LOG_LEVEL: "silent",
+        REA_TEST_CLI_CONTEXT: "command",
+      },
+    };
+    try {
+      expect((await session.run(request)).exitCode).toBe(0);
+      expect(JSON.parse(await readFile(observed, "utf8"))).toEqual({
+        cwd: root,
+        marker: "launch",
+      });
+      const pid = session.processId();
+      expect(pid).toBeDefined();
+      expect((await session.run(request)).exitCode).toBe(0);
+      expect(session.processId()).toBe(pid);
+    } finally {
+      await session.close();
+    }
+  },
+);
+
+processTest.for(["first", "all"] as const)(
+  "keeps a CLI worker failure nonzero at EOF when rejecting %s response frames",
+  async (rejection, { processes }) => {
     const root = await createTestTempDirectory("rea-cli-worker-completion-");
     const preload = join(root, "deny-response-frame.mjs");
     await writeFile(
@@ -33,7 +96,8 @@ process.stdout.write = (chunk, ...arguments_) => {
   const frame = Buffer.isBuffer(chunk)
     ? JSON.parse(chunk.subarray(4).toString("utf8"))
     : undefined;
-  if (frame?.ready === true) return write(chunk, ...arguments_);
+  if (frame?.ready === true || (frame?.fatal === true && ${rejection === "first"}))
+    return write(chunk, ...arguments_);
   const callback = arguments_.find((value) => typeof value === "function");
   const deny = () => callback(failure);
   if (process.stdin.readableEnded) setImmediate(deny);
@@ -44,7 +108,7 @@ process.stdout.write = (chunk, ...arguments_) => {
     );
     const child = processes.spawn(process.execPath, [
       "--import",
-      preload,
+      pathToFileURL(preload).href,
       worker,
     ]);
     const closed = new Promise<void>((resolve) => {
@@ -55,11 +119,18 @@ process.stdout.write = (chunk, ...arguments_) => {
       stderr += chunk.toString("utf8");
     });
     const workerReady = phaseArrival();
+    const fatalFrames: unknown[] = [];
     child.stdout.on(
       "data",
       createCliSessionFrameReader((value: unknown) => {
-        const frame = z.object({ ready: z.boolean() }).parse(value);
+        const frame = z
+          .object({
+            ready: z.boolean().optional(),
+            fatal: z.boolean().optional(),
+          })
+          .parse(value);
         if (frame.ready) workerReady.arrive();
+        if (frame.fatal) fatalFrames.push(value);
       }),
     );
     await workerReady.reached(closed, "CLI worker startup");
@@ -76,6 +147,17 @@ process.stdout.write = (chunk, ...arguments_) => {
     expect(child.signalCode, stderr).toBeNull();
     expect(child.exitCode, stderr).toBe(1);
     expect(stderr).toContain("selected CLI response frame write failed");
+    if (rejection === "first")
+      expect(fatalFrames).toMatchObject([
+        {
+          id: 1,
+          fatal: true,
+          stderr: expect.stringContaining(
+            "selected CLI response frame write failed",
+          ),
+        },
+      ]);
+    else expect(fatalFrames).toEqual([]);
   },
 );
 
@@ -109,7 +191,7 @@ process.stdout.write = (chunk, ...arguments_) => {
     );
     const child = processes.spawn(process.execPath, [
       "--import",
-      preload,
+      pathToFileURL(preload).href,
       worker,
     ]);
     const closed = new Promise<void>((resolve) => {

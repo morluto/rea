@@ -31,7 +31,7 @@ import { classifyProviderFailure } from "../providers/classifyProviderFailure.js
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
-import { err, ok, type Result } from "../domain/result.js";
+import { err, ok } from "../domain/result.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ProviderProcessSupervisor } from "../process/ProviderProcess.js";
 import {
@@ -39,6 +39,7 @@ import {
   outputDirectoryAdmissionRefusal,
   AnalysisCleanupLease,
 } from "../resources/index.js";
+import { admitLinuxLimiter } from "../process/LinuxLimiterAdmission.js";
 import { publishFirmwareExtraction } from "./FirmwarePublication.js";
 import {
   BINWALK_PROVIDER_IDENTITY,
@@ -49,14 +50,15 @@ import {
   type FirmwareDeadline,
 } from "./FirmwareDeadline.js";
 import { admitFirmwareVersion } from "./FirmwareVersion.js";
+import { firmwareFileSizeCap } from "./FirmwareFileSizeCap.js";
 import {
-  firmwareFileSizeLimit,
   firmwareToolUnavailable,
   resolveFirmwareCommand,
   firmwareExecutionOutput,
   runFirmwareCommand,
   readFirmwareCommandReport,
   type FirmwareLauncher,
+  type FirmwareStagingBudget,
 } from "./FirmwareCommand.js";
 import {
   inventoryFirmwareOutput,
@@ -370,11 +372,50 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
       const ownedRootLease = new AnalysisCleanupLease(() => ownedRoot.close());
       rootLease = ownedRootLease;
       const target = await this.#files.snapshot(request, root.path, signal);
+      const { command: limiter } = await admitLinuxLimiter({
+        environment,
+        configurationKey: "REA_FIRMWARE_PRLIMIT_COMMAND",
+        subject: `running ${engineName}`,
+        signal,
+        operation: request.operation,
+        provider: engineName,
+        probe: async (selected, arguments_) => {
+          const output = await runFirmwareCommand({
+            engine: engineName,
+            operation: request.operation,
+            fileSizeCeiling: command.fileSizeCeiling,
+            command: selected.invocationPath,
+            limiter: selected.invocationPath,
+            args: arguments_,
+            cwd: ownedRoot.path,
+            environment,
+            signal,
+            deadline,
+            resources: this.#files.resources,
+            limiterProbe: true,
+            retainCleanup: (supervisor) => {
+              this.#pendingCleanup.set(ownedRoot.path, {
+                supervisor,
+                root: ownedRoot,
+                rootLease: ownedRootLease,
+                engine: engineName,
+                operation: request.operation,
+              });
+            },
+            ...(this.launcher === undefined ? {} : { launcher: this.launcher }),
+          });
+          const { text } = output.stdout;
+          return {
+            stdout: text,
+            capturedOutput: firmwareExecutionOutput(output),
+          };
+        },
+      });
       const run = async (
         args: readonly string[],
-        outputBudget?: { root: string; bytes: number; entries: number },
+        outputBudget?: FirmwareStagingBudget,
       ) => {
-        for (const selected of [command.command, command.limiter])
+        for (const selected of [command.command, limiter])
           await assertArtifactCommandPath(selected, request.operation, {
             signal,
           });
@@ -383,7 +424,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
           operation: request.operation,
           fileSizeCeiling: command.fileSizeCeiling,
           command: command.command.invocationPath,
-          limiter: command.limiter.invocationPath,
+          limiter: limiter.invocationPath,
           args,
           cwd: root?.path ?? "",
           environment,
@@ -404,7 +445,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
             ? {}
             : { outputBudget, acceptReportedExtractionFailure: true }),
         });
-        for (const selected of [command.command, command.limiter])
+        for (const selected of [command.command, limiter])
           await assertArtifactCommandPath(selected, request.operation, {
             capturedOutput: firmwareExecutionOutput(output),
           });
@@ -452,6 +493,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
           operation: request.operation,
           execution: processRun,
           files: this.#files,
+          fileSizeCeiling: command.fileSizeCeiling,
           signal,
           deadline,
         });
@@ -469,6 +511,10 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
         raw = { report, execution: processRun, version_execution: versionRun };
       } else {
         const outputRoot = join(root.path, "extracted");
+        const outputBudget = {
+          bytes: request.input.max_output_bytes,
+          entries: request.input.max_output_files,
+        };
         const processRun = await run(
           [
             "--process-num",
@@ -485,11 +531,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
             outputRoot,
             target.inputPath,
           ],
-          {
-            root: outputRoot,
-            bytes: request.input.max_output_bytes,
-            entries: request.input.max_output_files,
-          },
+          { root: outputRoot, ...outputBudget },
         );
         const report = await readFirmwareCommandReport({
           path: reportPath,
@@ -497,6 +539,8 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
           operation: request.operation,
           execution: processRun,
           files: this.#files,
+          fileSizeCeiling: command.fileSizeCeiling,
+          outputBudget,
           signal,
           deadline,
         });
@@ -515,10 +559,7 @@ export class FirmwareProvider implements FirmwareAnalysisPort {
           outputRoot,
           request.input.max_output_bytes,
           request.input.max_output_files,
-          firmwareFileSizeLimit(
-            command.fileSizeCeiling,
-            request.input.max_output_bytes,
-          ),
+          firmwareFileSizeCap(command.fileSizeCeiling, outputBudget).bytes,
           request.operation,
           signal,
           deadline,

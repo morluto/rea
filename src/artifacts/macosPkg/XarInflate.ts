@@ -1,6 +1,8 @@
 import type { Transform } from "node:stream";
 import * as zlib from "node:zlib";
 
+import { Budget } from "../../domain/budget.js";
+
 import {
   MACOS_PKG_FORMAT,
   macosPkgLimitFailure,
@@ -8,10 +10,11 @@ import {
 } from "../../domain/macosPkgFormat.js";
 import { malformedInput, unsupportedInput } from "../../domain/parseFailure.js";
 import { err, ok, type Result } from "../../domain/result.js";
-import { errorMessage } from "../../kernel/errorMessage.js";
+import { nodeCodecResult } from "../../kernel/nodeCodecResult.js";
+import { reportedSystemCode } from "../../kernel/reportedSystemCode.js";
 import {
+  chargeArtifactExpansion,
   ArtifactReaderFailure,
-  artifactReaderLimitFailure,
   malformedArtifact,
 } from "../../resources/index.js";
 
@@ -54,11 +57,6 @@ export const maxXarArchivedBytes = (
   );
 };
 
-export const extractedSizeExceedsBudget = (
-  declaredSize: number,
-  maxOutputBytes: number,
-): boolean => declaredSize > maxOutputBytes;
-
 export const extractedSizeLimitError = (
   path: string,
   declaredSize: number,
@@ -77,27 +75,18 @@ export const extractedSizeLimitError = (
 export const extractedSizeMismatchError = (
   path: string,
   declaredSize: number,
-  actualLength: number,
-): MacosPkgParseError =>
+  decoded: number | { readonly lowerBound: number },
+) =>
   malformedInput(
     MACOS_PKG_FORMAT,
-    `${path} extracted size ${String(declaredSize)} does not match the ${String(actualLength)}-byte decoded member`,
+    typeof decoded === "number"
+      ? `${path} extracted size ${String(declaredSize)} does not match the ${String(decoded)}-byte decoded member`
+      : `${path} declares ${String(declaredSize)} extracted bytes but decoding produced at least ${String(decoded.lowerBound)} bytes`,
     { field: "extracted-size" },
   );
 
-export const isZlibOutputLimitError = (cause: unknown): boolean => {
-  const code =
-    typeof cause === "object" && cause !== null && "code" in cause
-      ? cause.code
-      : undefined;
-  if (code === "ERR_BUFFER_TOO_LARGE") return true;
-  const message = errorMessage(cause);
-  return (
-    /exceeding/iu.test(message) ||
-    /maxOutputLength/u.test(message) ||
-    /too small/iu.test(message)
-  );
-};
+export const isZlibOutputLimitError = (cause: unknown): boolean =>
+  reportedSystemCode(cause) === "ERR_BUFFER_TOO_LARGE";
 
 const inflateLimitError = (
   path: string,
@@ -111,6 +100,13 @@ const inflateLimitError = (
     },
     "gzip",
   );
+
+const inflateTrailingBytesMessage = (
+  path: string,
+  trailingBytes: number,
+  lowerBound = false,
+): string =>
+  `${path} zlib payload has ${lowerBound ? "at least " : ""}${String(trailingBytes)} trailing byte(s) after the zlib stream`;
 
 export const inflateXarMemberBytes = (
   archived: Buffer,
@@ -128,7 +124,21 @@ export const inflateXarMemberBytes = (
       ),
     );
   try {
-    return ok(zlib.inflateSync(archived, { maxOutputLength: maxOutputBytes }));
+    const { buffer, consumedBytes } = nodeCodecResult(
+      zlib.inflateSync(archived, {
+        info: true,
+        maxOutputLength: maxOutputBytes,
+      }),
+    );
+    if (consumedBytes !== archived.length)
+      return err(
+        malformedInput(
+          MACOS_PKG_FORMAT,
+          inflateTrailingBytesMessage(path, archived.length - consumedBytes),
+          { field: "gzip" },
+        ),
+      );
+    return ok(buffer);
   } catch (cause: unknown) {
     if (isZlibOutputLimitError(cause))
       return err(inflateLimitError(path, maxOutputBytes));
@@ -142,20 +152,11 @@ export const inflateXarMemberBytes = (
   }
 };
 
-export const mapXarInflateStreamError = (
+const mapXarInflateStreamError = (
   cause: unknown,
-  maxOutputBytes: number,
   path: string,
 ): ArtifactReaderFailure => {
   if (cause instanceof ArtifactReaderFailure) return cause;
-  if (isZlibOutputLimitError(cause))
-    return artifactReaderLimitFailure(
-      "artifact_limits.expanded_bytes",
-      maxOutputBytes,
-      "bytes",
-      undefined,
-      "memory",
-    );
   const detail =
     cause instanceof Error
       ? `XAR member zlib inflate failed: ${path}: ${cause.message}`
@@ -169,23 +170,35 @@ export const mapXarInflateStreamError = (
 export const createBoundedXarInflate = (
   maxOutputBytes: number,
   path: string,
+  archivedBytes: number,
 ): Transform => {
   const inflate = zlib.createInflate();
-  let emitted = 0;
+  const budget = new Budget(maxOutputBytes);
   const push = inflate.push.bind(inflate);
   inflate.push = ((chunk: unknown, encoding?: BufferEncoding) => {
-    if (chunk !== null && chunk !== undefined) {
-      emitted += (chunk as Buffer).length;
-      if (emitted > maxOutputBytes) {
-        inflate.destroy(
-          artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            maxOutputBytes,
-            "bytes",
-            emitted,
-            "memory",
+    if (chunk === null && inflate.bytesWritten < archivedBytes) {
+      inflate.destroy(
+        malformedArtifact(
+          MACOS_PKG_FORMAT,
+          inflateTrailingBytesMessage(
+            path,
+            archivedBytes - inflate.bytesWritten,
+            true,
           ),
-        );
+          { field: "gzip" },
+        ),
+      );
+      return false;
+    }
+    if (chunk !== null && chunk !== undefined) {
+      const refusal = chargeArtifactExpansion(
+        budget,
+        (chunk as Buffer).length,
+        "memory",
+        "lower-bound",
+      );
+      if (refusal !== undefined) {
+        inflate.destroy(refusal);
         return false;
       }
     }
@@ -194,7 +207,7 @@ export const createBoundedXarInflate = (
   const emit = inflate.emit.bind(inflate);
   inflate.emit = ((event: string | symbol, ...args: unknown[]) => {
     if (event === "error") {
-      const mapped = mapXarInflateStreamError(args[0], maxOutputBytes, path);
+      const mapped = mapXarInflateStreamError(args[0], path);
       return emit(event, mapped);
     }
     return emit(event, ...args);

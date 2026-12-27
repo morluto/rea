@@ -234,6 +234,38 @@ const provenElectronFinding = (finding: {
   readonly loader_authority?: "candidate" | undefined;
 }): boolean => finding.loader_authority !== "candidate";
 
+export const unprovenElectronBoundaries = (
+  analysis: JavaScriptArtifactAnalysis,
+  records: readonly ElectronIpcRecord[],
+): ElectronBoundarySummary["unproven"] => {
+  let browserWindows = 0;
+  let contextBridgeApis = 0;
+  for (const { javascript } of analysis.files) {
+    if (javascript === null) continue;
+    const { browser_windows, context_bridge_apis } = javascript.electron;
+    browserWindows += countWhere(browser_windows, candidateElectronFinding);
+    contextBridgeApis += countWhere(
+      context_bridge_apis,
+      candidateElectronFinding,
+    );
+  }
+  const ipc = records.filter(({ finding }) =>
+    candidateElectronFinding(finding),
+  );
+  return browserWindows + contextBridgeApis + ipc.length === 0
+    ? undefined
+    : {
+        browser_windows: browserWindows,
+        context_bridge_apis: contextBridgeApis,
+        ipc_operations: ipc.length,
+        main_handlers: countWhere(ipc, isMainHandler),
+      };
+};
+
+const candidateElectronFinding = (
+  finding: Parameters<typeof provenElectronFinding>[0],
+): boolean => !provenElectronFinding(finding);
+
 export const hasCandidateElectronFindings = (
   analysis: JavaScriptArtifactAnalysis,
 ): boolean =>
@@ -250,9 +282,7 @@ export const hasCandidateElectronFindings = (
         javascript.electron.protocols,
         javascript.electron.app_path_changes ?? [],
         javascript.electron.call_paths ?? [],
-      ].some((findings) =>
-        findings.some((finding) => !provenElectronFinding(finding)),
-      ),
+      ].some((findings) => findings.some(candidateElectronFinding)),
   );
 
 const electronExaminationLimited = ({
@@ -404,8 +434,10 @@ export const summarizeElectronBoundaries = (
   }
 
   const semantics = electronSemanticsState(coverageAnalysis);
+  const unproven = unprovenElectronBoundaries(analysis, ipcContext.records);
   return {
     ...(semantics === undefined ? {} : { electron_semantics: semantics }),
+    ...(unproven === undefined ? {} : { unproven }),
     browser_windows: browserWindows,
     explicit_web_preferences: explicitWebPreferences,
     preload_entrypoints: preloadEntrypoints,

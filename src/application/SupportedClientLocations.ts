@@ -5,9 +5,15 @@ import type {
   ClientRegistrationConnectionProfile,
   NativeStdioIncompatibility,
 } from "./ClientRegistrationProfile.js";
-import { dirname, join, posix, resolve, win32 } from "node:path";
+import { join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import {
+  lstatSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { err, ok, type Result } from "../domain/result.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import {
@@ -15,6 +21,7 @@ import {
   appendCallerPath,
   hasParentTraversal,
   isQualifiedCallerPath,
+  windowsShellDrivePath,
 } from "../filesystem/callerPath.js";
 import {
   absoluteClientRoot,
@@ -84,20 +91,10 @@ export const piAgentDirectory = ({
   env,
 }: ClientPathContext): string => {
   const paths = platform === "win32" ? win32 : posix;
-  let directory = env.PI_CODING_AGENT_DIR;
+  const directory = env.PI_CODING_AGENT_DIR;
   if (!directory) return paths.join(home, ".pi", "agent");
-  if (
-    platform === "win32" &&
-    directory.startsWith("/") &&
-    !directory.startsWith("//") &&
-    !directory.includes("\\")
-  ) {
-    const drive = /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/iu.exec(
-      directory,
-    );
-    if (drive !== null)
-      directory = `${drive[1]?.toUpperCase()}:\\${drive[2]?.replaceAll("/", "\\") ?? ""}`;
-  }
+  const drivePath = windowsShellDrivePath(directory, platform);
+  if (drivePath !== undefined) return drivePath.replaceAll("/", "\\");
   if (directory === "~") return home;
   if (
     directory.startsWith("~/") ||
@@ -608,7 +605,7 @@ export const clineSettingsDirectory =
     );
   };
 
-const ZED_FLATPAK_CONFIG = [".var", "app", "dev.zed.Zed", "config"] as const;
+const ZED_FLATPAK_CONFIG = ".var/app/dev.zed.Zed/config/zed";
 
 const clientPathPresent = (
   path: string,
@@ -653,13 +650,12 @@ export const zedLocation = ({
   platform,
   env,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
-  const pathApi = platform === "win32" ? win32 : posix;
   const at = (directory: string): ClientLocation => ({
-    configPath: pathApi.join(directory, "settings.json"),
+    configPath: appendCallerPath(directory, "settings.json", platform),
     markerPath: directory,
   });
   if (platform === "darwin")
-    return ok(at(pathApi.join(home, ".config", "zed")));
+    return ok(at(appendCallerPath(home, ".config/zed", platform)));
   if (platform === "win32")
     return ok(at(join(windowsAppDataRoots(home, env).roaming, "Zed")));
   const flatpakOverride = env.FLATPAK_XDG_CONFIG_HOME;
@@ -670,10 +666,16 @@ export const zedLocation = ({
       "Zed",
       platform,
     );
-    return selected.ok ? ok(at(pathApi.join(selected.value, "zed"))) : selected;
+    return selected.ok
+      ? ok(at(appendCallerPath(selected.value, "zed", platform)))
+      : selected;
   }
-  const native = pathApi.join(absoluteXdgConfigHome({ home, env }), "zed");
-  const sandboxed = pathApi.join(home, ...ZED_FLATPAK_CONFIG, "zed");
+  const native = appendCallerPath(
+    absoluteXdgConfigHome({ home, env }),
+    "zed",
+    platform,
+  );
+  const sandboxed = appendCallerPath(home, ZED_FLATPAK_CONFIG, platform);
   const flatpak = clientPathPresent(sandboxed, "Zed");
   if (!flatpak.ok) return flatpak;
   if (!flatpak.value) return ok(at(native));
@@ -899,27 +901,96 @@ export const kiroLocation = ({
   return ok(at(selected));
 };
 
+const expandVibeHome = (
+  value: string,
+  home: string,
+  platform: NodeJS.Platform,
+): string => {
+  if (value === "~") return home;
+  if (
+    value.startsWith("~/") ||
+    (platform === "win32" && value.startsWith("~\\"))
+  )
+    return appendCallerPath(home, value.slice(2), platform);
+  return value;
+};
+
+const resolveVibeParentTraversal = (
+  path: string,
+  platform: NodeJS.Platform,
+): ClientPathResult => {
+  if (
+    platform === "win32" ||
+    HOST_PLATFORM.platform === "win32" ||
+    !hasParentTraversal(path)
+  )
+    return ok(path);
+
+  const isLink = (component: string): boolean => {
+    try {
+      return lstatSync(component).isSymbolicLink();
+    } catch (cause: unknown) {
+      if (isMissingPathError(cause)) return false;
+      throw cause;
+    }
+  };
+  const links = new Map<string, string | null>();
+  const walk = (target: string, parent: string): string => {
+    let directory = posix.isAbsolute(target) ? "/" : parent;
+    for (const segment of target.split("/")) {
+      if (segment === "" || segment === ".") continue;
+      if (segment === "..") {
+        directory = posix.dirname(directory);
+        continue;
+      }
+      const next = posix.join(directory, segment);
+      const resolved = links.get(next);
+      if (resolved === null) throw new Error(`Symlink loop at ${next}`);
+      if (resolved !== undefined) {
+        directory = resolved;
+      } else if (isLink(next)) {
+        links.set(next, null);
+        directory = walk(readlinkSync(next), directory);
+        links.set(next, directory);
+      } else {
+        directory = next;
+      }
+    }
+    return directory;
+  };
+  try {
+    return ok(walk(path, "/"));
+  } catch (cause: unknown) {
+    return err({
+      path,
+      message: `Could not resolve the VIBE_HOME profile directory: ${errorMessage(cause)}`,
+    });
+  }
+};
+
 export const vibeLocation = ({
   home,
   platform,
   env,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
-  const override = env.VIBE_HOME?.trim();
+  const override = env.VIBE_HOME;
   const selected =
     override !== undefined && override.length > 0
       ? absoluteClientRoot(
-          mcporterExpandHome(override, home, platform),
+          expandVibeHome(override, home, platform),
           "VIBE_HOME",
           "Mistral Vibe CLI",
           platform,
         )
       : ok(appendCallerPath(home, ".vibe", platform));
-  return selected.ok
+  if (!selected.ok) return selected;
+  const directory = resolveVibeParentTraversal(selected.value, platform);
+  return directory.ok
     ? ok({
-        configPath: appendCallerPath(selected.value, "config.toml", platform),
-        markerPath: selected.value,
+        configPath: appendCallerPath(directory.value, "config.toml", platform),
+        markerPath: directory.value,
       })
-    : selected;
+    : directory;
 };
 
 export const junieLocation = ({

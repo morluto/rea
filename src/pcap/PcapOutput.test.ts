@@ -417,29 +417,35 @@ it("includes decoded HTTP/2 URIs with shared credential handling and reports unr
   ).toBe(true);
 });
 
-it("parses recorded Wireshark raw trees without merging display-colliding names", async () => {
-  const output = await readFile(
-    new URL("../../tests/fixtures/pcap/dns-raw-tree.json", import.meta.url),
-    "utf8",
-  );
-  const result = await readTsharkFields(output);
-  expect(result.packetCount).toBe(5);
-  expect(result.dnsQueries).toEqual([
-    {
-      query: "a.b.example",
-      query_labels_hex: ["612e62", "6578616d706c65"],
-      response_addresses: ["192.0.2.9"],
-      response_address_count: 1,
-    },
-    {
-      query: "a.b.example",
-      query_labels_hex: ["61", "62", "6578616d706c65"],
-      response_addresses: ["192.0.2.9"],
-      response_address_count: 1,
-    },
-  ]);
-  expect(result.partial).toBe(false);
-});
+it.each([
+  { version: "4.4.19", recording: "dns-raw-tree.json" },
+  { version: "5.0.1", recording: "dns-raw-tree-5.0.1.json" },
+])(
+  "parses recorded Wireshark $version raw trees without merging display-colliding names",
+  async ({ recording }) => {
+    const output = await readFile(
+      new URL(`../../tests/fixtures/pcap/${recording}`, import.meta.url),
+      "utf8",
+    );
+    const result = await readTsharkFields(output);
+    expect(result.packetCount).toBe(5);
+    expect(result.dnsQueries).toEqual([
+      {
+        query: "a.b.example",
+        query_labels_hex: ["612e62", "6578616d706c65"],
+        response_addresses: ["192.0.2.9"],
+        response_address_count: 1,
+      },
+      {
+        query: "a.b.example",
+        query_labels_hex: ["61", "62", "6578616d706c65"],
+        response_addresses: ["192.0.2.9"],
+        response_address_count: 1,
+      },
+    ]);
+    expect(result.partial).toBe(false);
+  },
+);
 
 it("shares the decoded-graph allowance across base and DNS acquisitions", async () => {
   const padding = Array<string>(360_000).fill("");

@@ -6,6 +6,7 @@ import { setImmediate as nextTurn } from "node:timers/promises";
 import { Writable } from "node:stream";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../support/lifecycleHarness.js";
 
 const UPDATE_COMMAND_OUTPUT_BYTES = 4 * 1024 * 1024;
 const execution = vi.hoisted(() => ({ spawn: vi.fn() }));
@@ -269,6 +270,89 @@ it("retains incomplete probe cleanup until a later close succeeds", async () => 
   await expect(updateCommands.close()).resolves.toBeUndefined();
   expect(child?.signalCode).not.toBeNull();
 });
+
+it.each(["probe", "install"] as const)(
+  "interrupts a queued update %s before an earlier stop retry finishes",
+  async (operation) => {
+    await updateCommands.close();
+    const timeoutMs = 2000;
+    updateCommands = new UpdateCommandRunner(timeoutMs);
+    const retry = phaseGate();
+    const stopProcess = ProviderProcessSupervisor.prototype.stop;
+    const stop = vi
+      .spyOn(ProviderProcessSupervisor.prototype, "stop")
+      .mockResolvedValueOnce({
+        status: "incomplete",
+        reason: "controlled stop refusal",
+      })
+      .mockImplementationOnce(async function (this: ProviderProcessSupervisor) {
+        await retry.hold();
+        return stopProcess.call(this);
+      });
+
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const ready = nextChildReady();
+    const first = updateCommands.runProbe(command(hangingProbe), process.env);
+    try {
+      await awaitAcknowledgement(ready, first, "first update probe readiness");
+      const originalChild = child;
+      await vi.advanceTimersByTimeAsync(timeoutMs);
+      expect(await first).toMatchObject({
+        ok: false,
+        error: { detail: expect.stringContaining("Cleanup incomplete") },
+      });
+
+      const next = command("console.log('next command')");
+      const waiting =
+        operation === "probe"
+          ? updateCommands.runProbe(next, process.env)
+          : updateCommands.runInstall(next, process.env, "structured");
+      let closing: Promise<void> | undefined;
+      try {
+        await retry.reached(waiting, "update probe stop retry");
+        if (operation === "probe") {
+          await vi.advanceTimersByTimeAsync(timeoutMs);
+        } else {
+          closing = updateCommands.close();
+        }
+        const outcome = await Promise.race([
+          waiting,
+          nextTurn("waiting for previous update probe cleanup" as const),
+        ]);
+        if (typeof outcome === "string") throw new Error(outcome);
+        expect(outcome).toEqual({
+          ok: false,
+          error:
+            operation === "probe"
+              ? {
+                  kind: "execution",
+                  detail: `Update metadata probe timed out after ${String(timeoutMs)} ms.`,
+                }
+              : "Artifact resource scope is closed",
+        });
+        expect(execution.spawn).toHaveBeenCalledTimes(1);
+        expect(originalChild?.signalCode).toBeNull();
+      } finally {
+        vi.useRealTimers();
+        retry.release();
+        await waiting;
+        await closing;
+      }
+      if (operation === "probe")
+        expect(await updateCommands.runProbe(next, process.env)).toEqual({
+          ok: true,
+          value: "next command",
+        });
+      expect(originalChild?.signalCode).not.toBeNull();
+      expect(stop).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      retry.release();
+      await updateCommands.close();
+      await first;
+    }
+  },
+);
 
 it("joins an install past the metadata deadline without cancelling it", async () => {
   await updateCommands.close();

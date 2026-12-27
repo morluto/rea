@@ -1,4 +1,9 @@
+import { getEventListeners } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+import { testWaitDeadline } from "../../tests/support/testWait.js";
 import {
   windowsObservationAuthority as authorityWith,
   windowsObservationPeTarget,
@@ -60,7 +65,10 @@ describe("Windows native UI helper runtime", () => {
 
   it("creates, observes, and closes a Windows UI worker cleanly", async () => {
     let cleaned = 0;
+    const authority = authorityWith({ nativeUi: true, protocolStdin: true });
     const launcher: WindowsUiWorkerLauncher = (payload) => {
+      expect(payload.addonPath).toBe(authority.imagePath);
+      expect(payload.addonIdentity).toEqual(authority.imageIdentity);
       expect(payload.request).toMatchObject({
         pid: 42,
         window_id: 100,
@@ -84,7 +92,7 @@ describe("Windows native UI helper runtime", () => {
       "observe_native_ui",
       {},
       5000,
-      () => authorityWith({ nativeUi: true, protocolStdin: true }),
+      () => authority,
       launcher,
     );
     expect(runtime.resources()).toEqual([]);
@@ -92,6 +100,7 @@ describe("Windows native UI helper runtime", () => {
     expect(response).toEqual({ ok: true, result: { marker: "ok" } });
     expect(cleaned).toBe(1);
     expect(runtime.resources()).toEqual([]);
+    expect(getEventListeners(runtime.signal, "abort")).toEqual([]);
     await runtime.close();
   });
 
@@ -247,34 +256,30 @@ describe("Windows native UI helper runtime", () => {
     expect(
       provider.capabilities().every((cap) => cap.effects.launchesProcess),
     ).toBe(true);
-    const client = provider.createClient(peTarget);
-    try {
-      const result = await client.execute("observe_native_ui", {
-        pid: 4242,
-        window_id: 65536,
-        screenshot: false,
-        accessibility: true,
-      });
-      expect(result.ok).toBe(true);
-      if (!result.ok) return;
-      expect(result.value.provider.id).toBe("native-ui");
-      expect(result.value.result).toMatchObject({
-        target_sha256: peTarget.sha256,
-        initial: {
-          window: { class_name: "#32770", title: "Demo Dialog" },
-          nodes: [
-            expect.objectContaining({ role: "Window", class_name: "#32770" }),
-            expect.objectContaining({
-              role: "Button",
-              control_id: 1,
-              actions: ["Invoke"],
-            }),
-          ],
-        },
-      });
-    } finally {
-      await client.close();
-    }
+    const client = closedAfterTest(provider.createClient(peTarget));
+    const result = await client.execute("observe_native_ui", {
+      pid: 4242,
+      window_id: 65536,
+      screenshot: false,
+      accessibility: true,
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.provider.id).toBe("native-ui");
+    expect(result.value.result).toMatchObject({
+      target_sha256: peTarget.sha256,
+      initial: {
+        window: { class_name: "#32770", title: "Demo Dialog" },
+        nodes: [
+          expect.objectContaining({ role: "Window", class_name: "#32770" }),
+          expect.objectContaining({
+            role: "Button",
+            control_id: 1,
+            actions: ["Invoke"],
+          }),
+        ],
+      },
+    });
   });
 
   it("stops waiting immediately on abort even if a hung worker never resolves result", async () => {
@@ -366,6 +371,7 @@ describe("Windows native UI helper runtime", () => {
     );
     expect(terminated).toBe(true);
     expect(closed).toBe(true);
+    expect(getEventListeners(runtime.signal, "abort")).toEqual([]);
     await runtime.close();
   });
 
@@ -426,5 +432,68 @@ describe("Windows native UI helper runtime", () => {
     expect(observedTimeoutMs as number).toBeGreaterThan(60_000);
     expect(observedTimeoutMs as number).toBeLessThanOrEqual(180_000);
     await runtime.close();
+  });
+
+  it("aborts an in-flight Windows UI invocation when an earlier listener stops propagation on the runtime signal", async () => {
+    let finishWorker:
+      | ((value: {
+          stdout: string;
+          stderr: string;
+          exitCode: number | null;
+        }) => void)
+      | undefined;
+    let markStarted: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let terminated = false;
+
+    const launcher: WindowsUiWorkerLauncher = () => {
+      markStarted?.();
+      return {
+        resourceId: "windows-native-ui-worker:1007",
+        result: new Promise((resolve) => {
+          finishWorker = resolve;
+        }),
+        cleanup: async () => {
+          terminated = true;
+          finishWorker?.({ stdout: "", stderr: "", exitCode: null });
+          return { cleaned: true, signaled: true };
+        },
+      };
+    };
+
+    const runtime = createWindowsNativeUiHelperRuntime(
+      "observe_native_ui",
+      {},
+      30,
+      () => authorityWith({ nativeUi: true, protocolStdin: true }),
+      launcher,
+    );
+    const waitController = new AbortController();
+    runtime.signal.addEventListener(
+      "abort",
+      (event) => event.stopImmediatePropagation(),
+      { once: true },
+    );
+    const pending = runtime.invoke({ pid: 42, window_id: 100 });
+    void pending.catch(() => undefined);
+    try {
+      await started;
+      const caught = await Promise.race([
+        pending.catch((cause: unknown) => cause),
+        delay(testWaitDeadline(), "timed-out", {
+          signal: waitController.signal,
+        }),
+      ]);
+      expect(terminated).toBe(true);
+      expect(caught).toBeInstanceOf(ExecFileOutputCancelledError);
+      expect(getEventListeners(runtime.signal, "abort")).toEqual([]);
+    } finally {
+      waitController.abort();
+      finishWorker?.({ stdout: "", stderr: "", exitCode: null });
+      await pending.catch(() => undefined);
+      await runtime.close();
+    }
   });
 });

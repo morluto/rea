@@ -39,5 +39,10 @@ export const invalidEnhancedInput = (
   input: unknown,
 ): EnhancedResult =>
   Promise.resolve(
-    err(analysisInputErrorFromIssues(name, cause.issues, input, { cause })),
+    err(
+      analysisInputErrorFromIssues(name, cause.issues, input, {
+        cause,
+        schema: enhancedInputSchemas[name],
+      }),
+    ),
   );

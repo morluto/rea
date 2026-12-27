@@ -1,3 +1,4 @@
+import { createOwnership, byPid } from "./ProcessOwnership.fixture.js";
 import { expect, it, vi } from "vitest";
 import {
   verifyNoTokenOwnedProcesses,
@@ -5,7 +6,6 @@ import {
   type ProcessOwnershipHost,
   type ProcessTableEntry,
 } from "./ProcessOwnership.js";
-import { ProcessOwnershipEvidenceOwner } from "./ProcessOwnershipEvidence.js";
 
 it.each(["absent", "zombie", "live", "unavailable"] as const)(
   "settles a baseline candidate against its final native lifetime: %s",
@@ -38,16 +38,13 @@ it.each(["absent", "zombie", "live", "unavailable"] as const)(
     const host: ProcessOwnershipHost = {
       platform: "darwin",
       listProcesses: async () => [row],
-      processIdentities: async (members) =>
-        new Map(members.map(({ pid }) => [pid, identity()])),
+      processIdentities: async (members) => byPid(members, () => identity()),
       runTokens: async (members) => {
         tokenRead = true;
-        return new Map(
-          members.map(({ pid }) => [
-            pid,
-            { state: "unavailable" as const, reason: "EACCES" },
-          ]),
-        );
+        return byPid(members, () => ({
+          state: "unavailable" as const,
+          reason: "EACCES",
+        }));
       },
       environment: async () => ({}),
       signalGroup,
@@ -56,11 +53,7 @@ it.each(["absent", "zombie", "live", "unavailable"] as const)(
       "run",
       host,
       [{ pid: row.pid, identity: "baseline-generation" }],
-      {
-        leaderPid: 100,
-        processGroupId: 100,
-        evidenceOwner: new ProcessOwnershipEvidenceOwner(),
-      },
+      createOwnership(),
     );
     if (lifetime === "absent" || lifetime === "zombie")
       expect(result).toEqual({ cleaned: true, signaled: false });

@@ -15,18 +15,32 @@ export const analysisErrorWithCleanupFailure = (
   primary: AnalysisError,
   cleanup: AnalysisError,
   operation = "close_binary",
+  {
+    cleanupPresentation = cleanup,
+    cause,
+  }: {
+    readonly cleanupPresentation?: AnalysisError;
+    readonly cause?: AggregateError | undefined;
+  } = {},
 ): AnalysisError =>
   new ProviderAdapterError(
-    cleanup instanceof ProviderAdapterError ? cleanup.providerId : "rea",
+    cleanupPresentation instanceof ProviderAdapterError
+      ? cleanupPresentation.providerId
+      : "rea",
     operation,
     {
       cleanupPrimary: primary,
-      cause: new AggregateError(
-        [primary, cleanup],
-        "Analysis failed and cleanup remains incomplete.",
-        { cause: primary },
-      ),
-      ...composedCallerGuidance({ message: primary, remediation: cleanup }),
+      cause:
+        cause ??
+        new AggregateError(
+          [primary, cleanup],
+          "Analysis failed and cleanup remains incomplete.",
+          { cause: primary },
+        ),
+      ...composedCallerGuidance({
+        message: primary,
+        remediation: cleanupPresentation,
+      }),
       ...(primary.capturedOutput === undefined
         ? {}
         : { capturedOutput: primary.capturedOutput }),
@@ -35,8 +49,8 @@ export const analysisErrorWithCleanupFailure = (
         : { partialObservation: primary.partialObservation }),
       cleanup: {
         reason:
-          cleanup.cleanup?.reason ??
-          analysisErrorUserMessage(cleanup, "invocation"),
+          cleanupPresentation.cleanup?.reason ??
+          analysisErrorUserMessage(cleanupPresentation, "invocation"),
         resources: [
           ...new Set([
             ...(primary.cleanupIncomplete ? primary.cleanupResources : []),
@@ -52,7 +66,7 @@ export const analysisErrorWithCleanupFailure = (
             ? {}
             : { capturedOutput: "omit" as const }),
         },
-        cleanup_error: { error: cleanup },
+        cleanup_error: { error: cleanupPresentation },
       }),
     },
   );
@@ -89,10 +103,18 @@ export const analysisErrorWithCloseRejection = (
   primary: AnalysisError,
   rejection: AnalysisError,
   operation = "close_binary",
-): AnalysisError =>
-  rejection.cleanupIncomplete
-    ? analysisErrorWithCleanupDependencies(primary, rejection, operation)
-    : analysisErrorWithCleanupFailure(primary, rejection, operation);
+  cause?: AggregateError,
+): AnalysisError => {
+  const failure = analysisErrorWithCleanupFailure(
+    primary,
+    rejection,
+    operation,
+    { cause },
+  );
+  return rejection.cleanupIncomplete
+    ? failure.bindCleanupDependencies([primary, rejection])
+    : failure;
+};
 
 export const analysisErrorWithCloseRejections = (
   first: AnalysisError,
@@ -186,9 +208,11 @@ export const providerCleanupErrorFromCloseRejections = (
 
 export const withInheritedCleanupOwnership = <Failure extends AnalysisError>(
   failure: Failure,
-  owner: AnalysisError,
+  ...owners: [AnalysisError, ...AnalysisError[]]
 ): Failure =>
-  owner.cleanupIncomplete ? failure.bindCleanupDependencies([owner]) : failure;
+  owners.some((owner) => owner.cleanupIncomplete)
+    ? failure.bindCleanupDependencies(owners)
+    : failure;
 
 export const withProjectedCleanupResources = <Failure extends AnalysisError>(
   failure: Failure,

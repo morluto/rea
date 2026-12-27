@@ -115,6 +115,8 @@ AI 代理透過 MCP 連接 REA，命令列工具也執行同樣的步驟。
 
 REA 支援原生二進位檔案、JavaScript 和 Electron 應用、網站、.NET 程式集、Android 應用、韌體，以及錄製下來的執行階段和網路活動。請見[支援的目標與執行需求](../reference/supported-targets.md)和[指南](https://rea.tools/zh-TW/guides/)。
 
+AI 代理還可以在程式執行時查看它的內部，例如讀取它的記憶體：可以用 Frida，在 Linux 上也可以用 GDB 或 Rizin。
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 進行原生反編譯時，請選擇支援你的目標格式和作業系統的分析提供者。請見[選擇深度分析提供者](../reference/supported-targets.md#choosing-a-deep-analysis-provider)。已經在用 Ghidra 或 IDA？請看[讓 AI 程式設計助手使用 Ghidra 或 IDA](https://rea.tools/zh-TW/guides/ghidra-ida-ai-agent/)。

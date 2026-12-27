@@ -10,9 +10,18 @@ export const isComparisonOrCountFile = (path) =>
 
 const kind = (token) => (token?.kind === "punct" ? token.text : undefined);
 
-const isPropertyRead = (tokens, end) =>
-  tokens[end]?.kind === "id" &&
-  (kind(tokens[end - 1]) === "." || kind(tokens[end - 1]) === "?.");
+const skipNonNullAssertions = (tokens, end) => {
+  while (tokens[end]?.nonNullAssertion === true) end -= 1;
+  return end;
+};
+
+const isPropertyRead = (tokens, end) => {
+  const property = skipNonNullAssertions(tokens, end);
+  return (
+    tokens[property]?.kind === "id" &&
+    (kind(tokens[property - 1]) === "." || kind(tokens[property - 1]) === "?.")
+  );
+};
 
 const closers = { ")": "(", "]": "[", "}": "{" };
 
@@ -31,12 +40,14 @@ const matchingOpen = (tokens, close) => {
 
 const endsOperand = (token) =>
   (token?.kind === "id" && token.keyword !== true) ||
+  token?.nonNullAssertion === true ||
   kind(token) === ")" ||
   kind(token) === "]";
 
 const operandStart = (tokens, end) => {
   let at = end;
   for (;;) {
+    at = skipNonNullAssertions(tokens, at);
     const text = kind(tokens[at]);
     if (text === ")" || text === "]") {
       const open = matchingOpen(tokens, at);

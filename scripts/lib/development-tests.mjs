@@ -36,9 +36,8 @@ export const parseDevelopmentTestRequest = (mode, arguments_) => {
 
 const artifactConsumers = {
   "artifacts:skills": [
-    "tests/boundary/cli/guidanceCli.test.ts",
-    "tests/boundary/guidanceSearch.test.ts",
     "tests/boundary/mcp/guidanceMcp.test.ts",
+    "tests/boundary/guidanceSearch.test.ts",
   ],
   "artifacts:product-catalog": [
     "tests/boundary/filesystem/documentationFacts.test.ts",

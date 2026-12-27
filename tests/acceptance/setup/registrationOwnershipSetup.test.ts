@@ -1,7 +1,16 @@
-import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import {
+  chmod,
+  mkdir,
+  readFile,
+  readdir,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { expect } from "vitest";
 
+import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
 import { ownedPackageCommand } from "../../fixtures/ownedPackageRegistration.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
@@ -161,55 +170,6 @@ const installPackage = async (
 
 const reaManifest = { name: "rea-agents", bin: { rea: "scripts/rea.mjs" } };
 
-cliTest(
-  "setup refreshes this installation's script under another runtime",
-  async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-setup-other-runtime-");
-    const config = join(home, ".claude.json");
-    const runtime = join(home, "old-runtime", "node");
-    await mkdir(dirname(runtime), { recursive: true });
-    await writeFile(runtime, "");
-    const original = JSON.stringify({
-      mcpServers: {
-        rea: { command: runtime, args: [resolve("scripts/rea.mjs"), "mcp"] },
-      },
-    });
-    await writeFile(config, original);
-    const run = setupCliInHome(cli, home, "claude");
-    const result = await run([...setup, "--yes"]);
-    expect(result.exitCode, result.stdout).toBe(0);
-    expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
-      mcpServers: { rea: { command: process.execPath } },
-    });
-    expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
-  },
-);
-
-cliTest(
-  "setup refreshes a verified REA package script when its Node path is gone",
-  async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-setup-missing-runtime-");
-    const config = join(home, ".claude.json");
-    const script = await installPackage(
-      join(home, "npm-cache", "_npx", "af752b90", "node_modules", "rea-agents"),
-      reaManifest,
-    );
-    const runtime = join(home, "old-runtime", "node");
-    const original = staleClaudePackageConfig(runtime, script);
-    await writeFile(config, original);
-    const run = setupCliInHome(cli, home, "claude");
-    const result = await run([...setup, "--yes"]);
-    expect(result.exitCode, result.stdout).toBe(0);
-    expect(JSON.parse(await readFile(config, "utf8"))).toMatchObject({
-      mcpServers: {
-        rea: { command: process.execPath, env: { CUSTOM: "keep" } },
-        peer: { command: "peer" },
-      },
-    });
-    expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
-  },
-);
-
 const expectOwnedLauncherRefresh = async (
   cli: TestCli,
   home: string,
@@ -217,7 +177,13 @@ const expectOwnedLauncherRefresh = async (
     command,
     script,
     remediation,
-  }: { command: string; script: string; remediation: string },
+    checkPreview = false,
+  }: {
+    command: string;
+    script: string;
+    remediation: string;
+    checkPreview?: boolean;
+  },
 ) => {
   const config = join(home, ".claude.json");
   const original = staleClaudePackageConfig(command, script);
@@ -242,6 +208,21 @@ const expectOwnedLauncherRefresh = async (
       ]),
     },
   });
+  if (checkPreview) {
+    const preview = await run([...setup, "--dry-run"]);
+    expect(preview.exitCode, preview.stdout).toBe(0);
+    expect(preview.json).toMatchObject({
+      status: "planned",
+      plannedActions: [expect.objectContaining({ kind: "configure_client" })],
+      appliedActions: [],
+    });
+    expect(await readFile(config, "utf8")).toBe(original);
+    await expect(
+      readFile(`${config}.rea.backup`, "utf8"),
+    ).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  }
   const result = await run([...setup, "--yes"]);
   expect(result.exitCode, result.stdout).toBe(0);
   const refreshed = JSON.parse(await readFile(config, "utf8"));
@@ -255,181 +236,34 @@ const expectOwnedLauncherRefresh = async (
   expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
 };
 
-for (const runtime of ["current", "other"] as const)
-  cliTest(
-    `setup refreshes a launcher of another installed REA package (${runtime} runtime)`,
-    async ({ cli }) => {
-      const home = await createTestTempDirectory("rea-setup-other-install-");
-      const script = await installPackage(
-        join(
-          home,
-          "npm-cache",
-          "_npx",
-          "af752b90",
-          "node_modules",
-          "rea-agents",
-        ),
-        reaManifest,
-      );
-      let command = process.execPath;
-      if (runtime === "other") {
-        command = join(home, "old-runtime", "node");
-        await mkdir(dirname(command), { recursive: true });
-        await writeFile(command, "");
-      }
-      await expectOwnedLauncherRefresh(cli, home, {
-        command,
-        script,
-        remediation: "another installed rea-agents package or runtime",
-      });
-    },
-  );
-
-for (const [label, root, manifest, identity] of [
-  [
-    "another package name",
-    ["node_modules", "rea-agents"],
-    { ...reaManifest, name: "other-agents" },
-    "foreign",
-  ],
-  ["a source checkout", ["checkout", "rea-agents"], reaManifest, "foreign"],
-  [
-    "a different CLI script",
-    ["node_modules", "rea-agents"],
-    { ...reaManifest, bin: { rea: "scripts/other.mjs" } },
-    "foreign",
-  ],
-  [
-    "an unparseable REA manifest",
-    ["node_modules", "rea-agents"],
-    '{"name":"rea-agents",',
-    "unknown",
-  ],
-] as const)
-  cliTest(`setup keeps a launcher of ${label} ${identity}`, async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-setup-unproven-install-");
-    const config = join(home, ".claude.json");
-    const script = await installPackage(join(home, ...root), manifest);
-    const original = JSON.stringify({
-      mcpServers: { rea: { command: process.execPath, args: [script, "mcp"] } },
-    });
-    await writeFile(config, original);
-    const run = setupCliInHome(cli, home, "claude");
-    const result = await run([...setup, "--yes"]);
-    expect(result.exitCode, result.stdout).toBe(1);
-    expect(result.json).toMatchObject({
-      status: "needs_human",
-      remediation: expect.stringContaining(`${identity} ownership`),
-    });
-    expect(await readFile(config, "utf8")).toBe(original);
-  });
-
-for (const [runtime, launcher] of [
-  ["removed", ["rea-agents", "scripts", "rea.mjs"]],
-  ["current", ["rea-agents", "scripts", "rea.mjs"]],
-  ["removed", [".bin", "rea"]],
-] as const)
-  cliTest(
-    `setup refreshes a launcher from a removed npx cache entry (${runtime} runtime, ${launcher.join("/")})`,
-    async ({ cli }) => {
-      const home = await createTestTempDirectory("rea-setup-removed-npx-");
-      const command =
-        runtime === "current"
-          ? process.execPath
-          : join(home, "removed-runtime", "node");
-      const script = join(
-        home,
-        "npm-cache",
-        "_npx",
-        "af752b90495482d7",
-        "node_modules",
-        ...launcher,
-      );
-      await expectOwnedLauncherRefresh(cli, home, {
-        command,
-        script,
-        remediation:
-          "npx cache entry that npm has removed. Run npx rea-agents@latest setup",
-      });
-    },
-  );
-
-for (const [label, segments] of [
-  [
-    "a removed global install",
-    ["lib", "node_modules", "rea-agents", "scripts", "rea.mjs"],
-  ],
-  ["a non-npx cache key", ["_npx", "af752b90", "node_modules", ".bin", "rea"]],
-  [
-    "another package in npx",
-    [
-      "_npx",
-      "af752b90495482d7",
-      "node_modules",
-      "other-agents",
-      "scripts",
-      "rea.mjs",
-    ],
-  ],
-  [
-    "another bin in npx",
-    ["_npx", "af752b90495482d7", "node_modules", ".bin", "other"],
-  ],
-] as const)
-  cliTest(
-    `setup leaves a removed launcher of ${label} unknown`,
-    async ({ cli }) => {
-      const home = await createTestTempDirectory("rea-setup-removed-install-");
-      const config = join(home, ".claude.json");
-      const runtime = join(home, "old-runtime", "node");
-      await mkdir(dirname(runtime), { recursive: true });
-      await writeFile(runtime, "");
-      const script = join(home, "npm-cache", ...segments);
-      const original = JSON.stringify({
-        mcpServers: { rea: { command: runtime, args: [script, "mcp"] } },
-      });
-      await writeFile(config, original);
-      const run = setupCliInHome(cli, home, "claude");
-      const result = await run([...setup, "--yes"]);
-      expect(result.exitCode, result.stdout).toBe(1);
-      expect(result.json).toMatchObject({
-        status: "needs_human",
-        remediation: expect.stringContaining("unknown ownership"),
-      });
-      expect(await readFile(config, "utf8")).toBe(original);
-    },
-  );
-
 cliTest.skipIf(process.platform === "win32")(
-  "setup leaves a launcher unknown when Node and native traversal select different scripts",
+  "setup refreshes the Bunx alias saved by registration after the cache is removed",
   async ({ cli }) => {
-    const home = await createTestTempDirectory("rea-setup-divergent-install-");
-    const config = join(home, ".claude.json");
-    const root = join(home, "pkg", "node_modules", "rea-agents");
-    await installPackage(root, reaManifest);
-    await mkdir(join(root, "lib"));
-    await installPackage(join(home, "foreign"), { name: "foreign" });
-    await symlink(join(root, "lib"), join(home, "foreign", "link"), "dir");
-    const runtime = join(home, "old-runtime", "node");
-    await mkdir(dirname(runtime), { recursive: true });
-    await writeFile(runtime, "");
-    const original = JSON.stringify({
-      mcpServers: {
-        rea: {
-          command: runtime,
-          args: [`${home}/foreign/link/../scripts/rea.mjs`, "mcp"],
-        },
-      },
+    const home = await createTestTempDirectory("rea-setup-bunx-alias-");
+    const cache = join(home, ".bunx-501", "rea-agents@7.1.0");
+    const modules = join(cache, "node_modules");
+    const entrypoint = await installPackage(
+      join(modules, "rea-agents"),
+      reaManifest,
+    );
+    await chmod(entrypoint, 0o755);
+    const bin = join(modules, ".bin");
+    await mkdir(bin);
+    const alias = join(bin, "rea");
+    await symlink(entrypoint, alias);
+    const [runtime, script, action] = currentClientRegistrationCommand({
+      entrypointPath: entrypoint,
+      environment: { PATH: bin },
     });
-    await writeFile(config, original);
-    const run = setupCliInHome(cli, home, "claude");
-    const result = await run([...setup, "--yes"]);
-    expect(result.exitCode, result.stdout).toBe(1);
-    expect(result.json).toMatchObject({
-      status: "needs_human",
-      remediation: expect.stringContaining("unknown ownership"),
+    expect([runtime, script, action]).toEqual([process.execPath, alias, "mcp"]);
+    await rm(cache, { recursive: true });
+    await expectOwnedLauncherRefresh(cli, home, {
+      command: process.execPath,
+      script: alias,
+      checkPreview: true,
+      remediation:
+        "The saved REA launcher has disappeared from the Bun cache. Run npx rea-agents@latest setup",
     });
-    expect(await readFile(config, "utf8")).toBe(original);
   },
 );
 

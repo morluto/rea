@@ -17,7 +17,9 @@ import {
   writeFile,
   open,
 } from "node:fs/promises";
-import { dirname, join, parse, resolve } from "node:path";
+import * as nodeFs from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, parse, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
@@ -234,6 +236,187 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
       abiVersion: 1,
     });
     report.controls.renamedHostNodeApi = true;
+    const projectionRoot = join(
+      homedir(),
+      ".rea",
+      "cache",
+      "native",
+      "windows",
+    );
+    assert.equal(
+      native.call("cutter_bridge_verify_directory", [projectionRoot])
+        .privateDacl,
+      true,
+    );
+    const addonName = "rea-windows-x64.node";
+    const addonDigest = await sha256File(
+      join(packageRoot, "native", "windows", "build", addonName),
+    );
+    assert.equal(
+      native.imagePath,
+      join(projectionRoot, addonDigest, addonName),
+    );
+    assert.equal(await sha256File(native.imagePath), addonDigest);
+    report.controls.nativeProjectionRootPrivate = true;
+    const commands = await createVerifierCommands();
+    fixture.releaseAfter(() => commands.close());
+    const runWorker = (name, request, addonIdentity) => {
+      const worker = join(packageRoot, "scripts", name);
+      const payload = { addonPath: native.imagePath, addonIdentity, request };
+      return commands.exec(process.execPath, [worker], {
+        stdin: Buffer.from(`${JSON.stringify(payload)}\n`),
+        timeout: 60_000,
+        windowsHide: true,
+      });
+    };
+    const workerRefusal = async (name, addonIdentity) => {
+      try {
+        await runWorker(name, {}, addonIdentity);
+      } catch (cause) {
+        if (cause?.name !== "VerifierCommandExitError" || cause.code !== 1)
+          throw cause;
+        return cause.snapshot.stderr.text;
+      }
+      assert.fail(`${name} unexpectedly accepted the request`);
+    };
+    const sampled = await runWorker(
+      "windows-process-sample-worker.mjs",
+      {
+        pid: process.pid,
+        executable: process.execPath,
+        sha256: await sha256File(process.execPath),
+        include_threads: false,
+        include_modules: false,
+        max_threads: 1,
+        max_modules: 1,
+      },
+      native.imageIdentity,
+    );
+    assert.equal(JSON.parse(sampled.stdout).ok, true);
+    const observed = await workerRefusal(
+      "windows-native-ui-worker.mjs",
+      native.imageIdentity,
+    );
+    assert.doesNotMatch(observed, /other than the verified one/u);
+    report.controls.workersRetainVerifiedImageIdentity = true;
+    const foreignIdentity = {
+      ...native.imageIdentity,
+      fileId:
+        native.imageIdentity.fileId === "0".repeat(32)
+          ? "1".repeat(32)
+          : "0".repeat(32),
+    };
+    for (const worker of [
+      "windows-process-sample-worker.mjs",
+      "windows-native-ui-worker.mjs",
+    ]) {
+      const refused = await workerRefusal(worker, foreignIdentity);
+      assert.match(refused, /other than the verified one/u);
+    }
+    report.controls.workersRefuseForeignImageIdentity = true;
+    const junctionHome = join(workspace, "projection-junction-home");
+    const junctionTarget = join(workspace, "projection-junction-target");
+    await mkdir(junctionHome);
+    await mkdir(junctionTarget);
+    await symlink(junctionTarget, join(junctionHome, ".rea"), "junction");
+    const refusedLoad = await commands.exec(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `import {requireWindowsNativeAuthority} from ${JSON.stringify(loaderUrl)};
+try { requireWindowsNativeAuthority(); process.stdout.write("loaded"); }
+catch (cause) { process.stdout.write(cause.failureStage + " " + cause.retryable); }`,
+      ],
+      {
+        env: { ...process.env, USERPROFILE: junctionHome, HOME: junctionHome },
+        timeout: 60_000,
+        windowsHide: true,
+      },
+    );
+    assert.equal(refusedLoad.stdout, "projection false", refusedLoad.stderr);
+    assert.deepEqual(await readdir(junctionTarget), []);
+    report.controls.refusedProjectionLoadsNothing = true;
+    const { WindowsNativeProjectionError, projectWindowsNativeArtifact } =
+      await import(
+        pathToFileURL(
+          join(packageRoot, "dist/windows/WindowsNativeProjection.js"),
+        )
+      );
+    const heldHome = join(workspace, "projection-held-home");
+    const heldEnvironment = {
+      execFileSync: (file, args, options) =>
+        execFileSync(file, [...args], options),
+      homedir: () => heldHome,
+      env: process.env,
+      fs: nodeFs,
+    };
+    const heldArtifact = Buffer.from("rea-native-projection-refusal");
+    const heldTarget = projectWindowsNativeArtifact(
+      heldArtifact,
+      heldEnvironment,
+    );
+    const readPrivateFixture = () =>
+      native.call("cutter_bridge_read_descriptor", [
+        dirname(heldTarget),
+        basename(heldTarget),
+        heldArtifact.length,
+      ]);
+    assert.deepEqual(readPrivateFixture(), heldArtifact);
+    await commands.exec(
+      "powershell.exe",
+      windowsPowerShellArguments(
+        windowsPowerShellObserverPrelude +
+          String.raw`
+        $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        $system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+        $image = [IO.FileInfo]$env:REA_TEST_PROJECTION_IMAGE
+        foreach ($item in @($image, $image.Directory)) {
+          $acl = $item.GetAccessControl('Owner,Access')
+          if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+              !$user.Equals($acl.GetOwner([Security.Principal.SecurityIdentifier]))) {
+            throw 'Expected an owned projection fixture'
+          }
+          $acl.SetAccessRuleProtection($true, $true)
+          $acl.PurgeAccessRules($system)
+          $item.SetAccessControl($acl)
+          $rules = $item.GetAccessControl().GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+          if ($rules.Count -ne 1 -or !$user.Equals($rules[0].IdentityReference)) {
+            throw 'Expected only the fixture owner to retain access'
+          }
+        }
+      `,
+      ),
+      {
+        timeout: windowsPowerShellObserverTimeoutMs,
+        env: {
+          ...windowsPowerShellEnvironment,
+          REA_TEST_PROJECTION_IMAGE: heldTarget,
+        },
+      },
+    );
+    assert.throws(readPrivateFixture, /DACL/u);
+    assert.equal(
+      projectWindowsNativeArtifact(heldArtifact, heldEnvironment),
+      heldTarget,
+    );
+    assert.deepEqual(readPrivateFixture(), heldArtifact);
+    report.controls.cachedProjectionPermissionsRepaired = true;
+    await writeFile(heldTarget, "stale");
+    const heldReader = await startDeleteSharingDeniedReader(heldTarget);
+    try {
+      assert.throws(
+        () => projectWindowsNativeArtifact(heldArtifact, heldEnvironment),
+        WindowsNativeProjectionError,
+      );
+    } finally {
+      await stopDeleteSharingDeniedReader(heldReader);
+    }
+    assert.deepEqual(await readdir(dirname(heldTarget)), [
+      basename(heldTarget),
+    ]);
+    assert.equal(await readFile(heldTarget, "utf8"), "stale");
+    report.controls.refusedProjectionRemovesItsTemporaryFile = true;
     const { supportedClients } = await import(
       pathToFileURL(join(packageRoot, "dist/application/SupportedClients.js"))
     );
@@ -247,8 +430,6 @@ process.stdout.write(JSON.stringify({executable:basename(process.execPath),abiVe
     assert(client);
     const targetConfig = join(configHome, "settings.json");
     const originalConfig = '{ "theme": "keep" }';
-    const commands = await createVerifierCommands();
-    fixture.releaseAfter(() => commands.close());
     const createLinkedConfig = `
       import { mkdir, symlink, writeFile } from "node:fs/promises";
       import { dirname } from "node:path";

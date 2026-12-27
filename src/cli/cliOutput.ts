@@ -6,10 +6,10 @@ import {
 } from "../cliBuiltinArguments.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
-import { formatCliOutput } from "./cliOutputFormatter.js";
+import { formatCliOutput, terminateCliOutput } from "./cliOutputFormatter.js";
 import {
   parseOutputFilter,
-  type OutputFilterPath,
+  type OutputFilterSelection,
   type OutputFilterError,
 } from "./outputFilter.js";
 import type { Result } from "../domain/result.js";
@@ -38,6 +38,8 @@ export const CLI_OUTPUT_FORMATS = [
   "tsv",
 ] as const;
 export type CliOutputFormat = (typeof CLI_OUTPUT_FORMATS)[number];
+export const isTableFormat = (format: string) =>
+  format === "csv" || format === "tsv";
 const CLI_OUTPUT_FORMAT_SET: ReadonlySet<string> = new Set(CLI_OUTPUT_FORMATS);
 
 const isCliOutputFormat = (value: string): value is CliOutputFormat =>
@@ -50,7 +52,7 @@ export const renderCliDocument = (
 ): string =>
   format === "json" || format === "jsonl"
     ? [...jsonOutputParts(value, format, stdoutIsTerminal)].join("")
-    : `${formatCliOutput(value, format)}\n`;
+    : terminateCliOutput(formatCliOutput(value, format), format);
 
 export type CliOutputArgumentValidation =
   | { readonly ok: true }
@@ -63,12 +65,13 @@ export type CliOutputArgumentValidation =
         | "INVALID_OUTPUT_VALUE"
         | "MISSING_OUTPUT_VALUE";
       readonly message: string;
+      readonly remediation?: { readonly action: string };
     };
 
 interface CliOutputControls {
   readonly filterOutput: string | undefined;
-  readonly filterPaths:
-    | Result<readonly OutputFilterPath[], OutputFilterError>
+  readonly filterSelections:
+    | Result<readonly OutputFilterSelection[], OutputFilterError>
     | undefined;
   readonly columns: readonly string[] | undefined;
   readonly format: CliOutputFormat;
@@ -87,6 +90,51 @@ export interface ParsedCliOutputArguments extends CliOutputControls {
   readonly versionReportFormat: CliOutputFormat | "bare" | undefined;
 }
 
+export const CLI_SINGLE_REPORT_FORMATS = CLI_DOCUMENT_OUTPUT_FORMATS.filter(
+  (format) => format !== "jsonl",
+);
+export const CLI_REPORT_WITH_TABLES_FORMATS = CLI_OUTPUT_FORMATS.filter(
+  (format) => format !== "jsonl",
+);
+
+export const validateReportOutput = (
+  output: ParsedCliOutputArguments,
+  formats: readonly CliOutputFormat[] | undefined,
+  recordStream = false,
+): CliOutputArgumentValidation => {
+  if (!output.validation.ok) return output.validation;
+  if (recordStream) {
+    if (
+      (!output.formatExplicit || output.format === "jsonl") &&
+      !output.fullOutput &&
+      !output.tokenCount &&
+      !output.tokenWindow &&
+      output.filterOutput === undefined &&
+      output.columns === undefined
+    )
+      return output.validation;
+    return {
+      ok: false,
+      format: output.format === "jsonl" ? "jsonl" : "json",
+      code: "UNSUPPORTED_OUTPUT_COMBINATION",
+      message: "Batch writes one complete JSONL record per call.",
+      remediation: {
+        action: "Remove global output controls or use only --format jsonl.",
+      },
+    };
+  }
+  if (formats === undefined || formats.includes(output.format))
+    return output.validation;
+  const action = "Use --format json for the complete report.";
+  return {
+    ok: false,
+    format: output.format === "jsonl" ? "jsonl" : "json",
+    code: "UNSUPPORTED_OUTPUT_COMBINATION",
+    message: `This report does not support --format ${output.format}. ${action}`,
+    remediation: { action },
+  };
+};
+
 export const parseCliOutputArguments = (
   arguments_: readonly string[],
 ): ParsedCliOutputArguments =>
@@ -103,15 +151,18 @@ export const structuredOutputRequested = (
   controls.tokenCount ||
   controls.filterOutput !== undefined;
 
+const nonControlIndices = (global: CliGlobalArguments): ReadonlySet<number> =>
+  new Set([...global.timingIndices, ...global.optionValueIndices]);
+
 export const readCliOutputArguments = (
   global: CliGlobalArguments,
 ): ParsedCliOutputArguments => {
-  const tokens = global.arguments;
+  const { arguments: tokens, globalsEnd } = global;
   const values = new Set(global.outputValues.map(({ index }) => index));
-  const timing = new Set(global.timingIndices);
+  const skipped = nonControlIndices(global);
   const rootVersion = global.flags.has("--version");
   let format: CliOutputFormat = "toon";
-  let versionEligible = true;
+  let versionEligible = globalsEnd === tokens.length;
   let formatExplicit = false;
   let filterOutput: string | undefined;
   let columns: readonly string[] | undefined;
@@ -121,9 +172,9 @@ export const readCliOutputArguments = (
   let tokenCount = false;
   let tokenLimit: number | undefined;
   let tokenOffset: number | undefined;
-  for (let index = 0; index < tokens.length; index += 1) {
+  for (let index = 0; index < globalsEnd; index += 1) {
     const argument = tokens[index]!;
-    if (values.has(index) || timing.has(index)) continue;
+    if (values.has(index) || skipped.has(index)) continue;
     if (
       argument !== "--version" &&
       argument !== "--json" &&
@@ -167,7 +218,7 @@ export const readCliOutputArguments = (
   const parseError = invalidValue !== undefined;
   const controls: CliOutputControls = {
     filterOutput,
-    filterPaths:
+    filterSelections:
       filterOutput === undefined ? undefined : parseOutputFilter(filterOutput),
     columns,
     format,
@@ -207,16 +258,14 @@ export const readCliOutputArguments = (
 export const missingCliOutputValueMessage = (flag: string): string =>
   `${flag} requires a value, as in ${flag} <value> or ${flag}=<value>.`;
 
-const discoveryRowFormatFlag = (
-  global: CliGlobalArguments,
+export const discoveryDocumentFlag = (
+  flags: ReadonlySet<string>,
 ): "--llms" | "--llms-full" | "--schema" | undefined => {
-  const { command, flags } = global;
   const help = flags.has("--help") || flags.has("-h");
   if ((flags.has("--update") && !help) || flags.has("--mcp")) return undefined;
   if (flags.has("--llms-full")) return "--llms-full";
   if (flags.has("--llms")) return "--llms";
-  if (flags.has("--version") && !help) return undefined;
-  if (command.length === 0 || help) return undefined;
+  if (flags.has("--version") || help) return undefined;
   if (flags.has("--schema")) return "--schema";
   return undefined;
 };
@@ -224,7 +273,7 @@ const discoveryRowFormatFlag = (
 const validateCliOutputControls = (
   {
     filterOutput,
-    filterPaths,
+    filterSelections,
     columns,
     format,
     missingValue,
@@ -246,7 +295,7 @@ const validateCliOutputControls = (
   });
   if (invalidValue !== undefined)
     return reject("INVALID_OUTPUT_VALUE", invalidValue);
-  if (filterPaths?.ok === false)
+  if (filterSelections?.ok === false)
     return reject(
       "INVALID_OUTPUT_FILTER",
       {
@@ -260,19 +309,24 @@ const validateCliOutputControls = (
           "The --filter-output expression has a nonnumeric slice bound. Use a number or leave the bound empty.",
         invalid_array_index:
           "The --filter-output expression has an invalid array index. Use a finite integer in [index].",
-      }[filterPaths.error.kind],
+      }[filterSelections.error.kind],
     );
-  const delimited = format === "csv" || format === "tsv";
+  const delimited = isTableFormat(format);
   if (missingValue !== undefined && (delimited || missingValue === "--columns"))
     return reject(
       "MISSING_OUTPUT_VALUE",
       missingCliOutputValueMessage(missingValue),
     );
-  const discoveryFlag = delimited ? discoveryRowFormatFlag(global) : undefined;
-  if (delimited && discoveryFlag !== undefined)
+  const discoveryFlag = delimited
+    ? discoveryDocumentFlag(global.flags)
+    : undefined;
+  if (
+    discoveryFlag !== undefined &&
+    (discoveryFlag !== "--schema" || global.command.length > 0)
+  )
     return reject(
       "UNSUPPORTED_OUTPUT_COMBINATION",
-      `${discoveryFlag} returns a complete document and does not support --format ${format}. Use --format json, yaml, md, toon, or jsonl; CSV/TSV output is available only for selected row collections.`,
+      `${discoveryFlag} returns a complete document and does not support --format ${format}. Use --format json for the complete document. CSV/TSV output is available only for selected row collections.`,
     );
   if (delimited && rootVersion)
     return reject(
@@ -331,6 +385,7 @@ export interface CliPreExecutionError {
     | "AMP_PROJECT_SCOPE_UNSUPPORTED"
     | "CONFIGURATION_INVALID";
   readonly message: string;
+  readonly remediation?: { readonly action: string };
 }
 
 export const renderCliOutputArgumentError = (
@@ -339,6 +394,7 @@ export const renderCliOutputArgumentError = (
   const value = {
     ok: false,
     error: { code: error.code, message: error.message },
+    remediation: error.remediation,
   };
   if (error.format === "yaml")
     return `ok: false\nerror:\n  code: ${error.code}\n  message: ${JSON.stringify(error.message)}\n`;

@@ -21,6 +21,7 @@ import {
 } from "./plistScalars.js";
 
 const DEFAULT_PLIST_DECODE_BUDGET = "the property list decode budget";
+const MIN_BINARY_PLIST_FRAMING_BYTES = 40;
 
 export const preflightPropertyListDecode = (
   bytes: Buffer,
@@ -310,11 +311,23 @@ export const estimateBinaryPlistExpansion = (
     maximumDepth = MAX_BINARY_PLIST_NESTING_DEPTH,
   }: BinaryPlistExpansionOptions = {},
 ): PlistDecodePreflight => {
-  if (bytes.length < 40)
-    throw truncatedInput("plist", "binary plist trailer is truncated");
-  const sourceLayoutResult = readBinaryPlistLayout(bytes);
-  if (!sourceLayoutResult.ok)
-    throw truncatedInput("plist", "binary plist trailer is truncated");
+  const sourceLayoutResult =
+    bytes.length < MIN_BINARY_PLIST_FRAMING_BYTES
+      ? null
+      : readBinaryPlistLayout(bytes);
+  if (sourceLayoutResult === null || !sourceLayoutResult.ok)
+    throw truncatedInput(
+      "plist",
+      "binary plist is shorter than its header and trailer",
+      {
+        offset: 0,
+        field: "header and trailer",
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: MIN_BINARY_PLIST_FRAMING_BYTES,
+        },
+      },
+    );
   const sourceLayout = sourceLayoutResult.value;
   const {
     trailerOffset: trailer,
@@ -410,6 +423,14 @@ export const estimateBinaryPlistExpansion = (
       throw truncatedInput(
         "plist",
         "binary plist extended object size is truncated",
+        {
+          offset: markerOffset,
+          field: "extended length",
+          extent: {
+            availableBytes: Math.max(0, objectsEnd - markerOffset),
+            requiredBytes: 1 + width,
+          },
+        },
       );
     if (size < 0)
       throw malformedInput(
@@ -435,8 +456,20 @@ export const estimateBinaryPlistExpansion = (
     let size = marker & 0x0f;
     let cursor = offset + 1;
     if (size === 15) ({ size, cursor } = readExtendedLength(cursor));
-    if (cursor + size * (type === 6 ? 2 : 1) > objectsEnd)
-      throw truncatedInput("plist", "binary plist scalar object is truncated");
+    const byteLength = size * (type === 6 ? 2 : 1);
+    if (!Number.isSafeInteger(byteLength) || cursor + byteLength > objectsEnd)
+      throw truncatedInput("plist", "binary plist scalar object is truncated", {
+        offset: cursor,
+        field: "dictionary key",
+        ...(Number.isSafeInteger(byteLength)
+          ? {
+              extent: {
+                availableBytes: Math.max(0, objectsEnd - cursor),
+                requiredBytes: byteLength,
+              },
+            }
+          : {}),
+      });
     let key = "";
     for (let index = 0; index < size; index += 1)
       key += String.fromCharCode(
@@ -496,7 +529,14 @@ export const estimateBinaryPlistExpansion = (
           `binary plist date marker 0x${marker.toString(16)} is invalid`,
         );
       if (offset + 9 > offsetTable)
-        throw truncatedInput("plist", "binary plist date object is truncated");
+        throw truncatedInput("plist", "binary plist date object is truncated", {
+          offset,
+          field: "date",
+          extent: {
+            availableBytes: Math.max(0, offsetTable - offset),
+            requiredBytes: 9,
+          },
+        });
       if (numberProjection) {
         reachableDateOffsets.add(offset);
         reachableDateOccurrences.push(offset);
@@ -506,7 +546,14 @@ export const estimateBinaryPlistExpansion = (
     if (type === 8) {
       const uidWidth = (marker & 0x0f) + 1;
       if (offset + 1 + uidWidth > objectsEnd)
-        throw truncatedInput("plist", "binary plist UID object is truncated");
+        throw truncatedInput("plist", "binary plist UID object is truncated", {
+          offset,
+          field: "uid",
+          extent: {
+            availableBytes: Math.max(0, objectsEnd - offset),
+            requiredBytes: 1 + uidWidth,
+          },
+        });
       const normalizedWidth = binaryPlistUidNormalizationWidth(bytes, offset);
       if (normalizedWidth !== undefined)
         uidWidthsToNormalize.set(offset, normalizedWidth);
@@ -523,6 +570,14 @@ export const estimateBinaryPlistExpansion = (
         throw truncatedInput(
           "plist",
           "binary plist numeric scalar is truncated",
+          {
+            offset,
+            field: type === 1 ? "integer" : "real",
+            extent: {
+              availableBytes: Math.max(0, offsetTable - offset),
+              requiredBytes: 1 + width,
+            },
+          },
         );
       if (numberProjection) {
         reachableNumericOffsets.add(offset);
@@ -536,10 +591,22 @@ export const estimateBinaryPlistExpansion = (
       ({ size, cursor } = readExtendedLength(cursor));
     if (type === 4 || type === 5 || type === 6) {
       const byteLength = type === 6 ? size * 2 : size;
-      if (cursor + byteLength > objectsEnd)
+      if (!Number.isSafeInteger(byteLength) || cursor + byteLength > objectsEnd)
         throw truncatedInput(
           "plist",
           "binary plist scalar object is truncated",
+          {
+            offset: cursor,
+            field: type === 4 ? "data" : "string",
+            ...(Number.isSafeInteger(byteLength)
+              ? {
+                  extent: {
+                    availableBytes: Math.max(0, objectsEnd - cursor),
+                    requiredBytes: byteLength,
+                  },
+                }
+              : {}),
+          },
         );
       estimate += type === 4 ? size + 4 * Math.ceil(size / 3) : byteLength * 2;
       if (estimate > maxBytes) throw exceeded("scalar expansion");
@@ -547,11 +614,28 @@ export const estimateBinaryPlistExpansion = (
     }
     if (type !== 10 && type !== 13) continue;
     const childCount = type === 13 ? size * 2 : size;
-    const refsEnd = cursor + childCount * referenceSize;
-    if (!Number.isSafeInteger(refsEnd) || refsEnd > objectsEnd)
+    const refsBytes = childCount * referenceSize;
+    const refsEnd = cursor + refsBytes;
+    if (
+      !Number.isSafeInteger(refsBytes) ||
+      !Number.isSafeInteger(refsEnd) ||
+      refsEnd > objectsEnd
+    )
       throw truncatedInput(
         "plist",
         "binary plist reference table is truncated",
+        {
+          offset: cursor,
+          field: "reference table",
+          ...(Number.isSafeInteger(refsBytes)
+            ? {
+                extent: {
+                  availableBytes: Math.max(0, objectsEnd - cursor),
+                  requiredBytes: refsBytes,
+                },
+              }
+            : {}),
+        },
       );
     const availableNodes = Math.floor(
       (maxBytes - estimate) / expandedNodeBytes,

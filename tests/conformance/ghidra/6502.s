@@ -1,4 +1,3 @@
-; Source-owned NMOS 6502 fixture: direct call, conditional branch, and arithmetic.
 .setcpu "6502"
 .segment "CODE"
 .export entry, add_three

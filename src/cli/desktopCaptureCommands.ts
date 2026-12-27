@@ -21,11 +21,10 @@ import { localPathStringSchema } from "../domain/localPath.js";
 import { err, ok } from "../domain/result.js";
 import { cliJsonText } from "./cliJsonOption.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { cliDecimalField } from "./options.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
-import { logProjected } from "../cliLogging.js";
+import { logCliResult } from "../cliLogging.js";
 import {
   DESKTOP_CAPTURE_DEFAULTS,
   type DesktopCaptureProgress,
@@ -41,15 +40,19 @@ import type { CliInstance } from "./types.js";
 import { writeCliProgressLine } from "./cliProgress.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-const viewPolicyOption = cliJsonText("view-policy must be a JSON object")
-  .pipe(desktopViewPolicyInputSchema)
+const viewPolicyOption = cliJsonText(
+  "view-policy must be a JSON object",
+  desktopViewPolicyInputSchema,
+)
   .optional()
   .describe(
     "JSON budget overrides: file_bytes, sqlite_tables, sqlite_rows, sqlite_view_bytes, text_lines, xml_nodes, xml_depth, parsed_bytes, json_depth, zip_entries, zip_entry_bytes, zip_bytes, zip_ratio. Positive safe integers. Applies on this call and to exported readers; no restart. Does not recover bytes the capture never retained or raise Evidence/worker limits.",
   );
 
-const libraryPolicyOption = cliJsonText("library-policy must be a JSON object")
-  .pipe(desktopLibraryPolicyInputSchema)
+const libraryPolicyOption = cliJsonText(
+  "library-policy must be a JSON object",
+  desktopLibraryPolicyInputSchema,
+)
   .optional()
   .describe(
     "JSON dependency inventory budgets: libraries (default 512, also per-image DT_NEEDED entries), search_path_entries (16 distinct offsets per DT_RUNPATH/DT_RPATH kind), string_bytes (4096 per string including NUL), table_bytes (1048576 per ELF program/dynamic table). Positive safe integers; applies to this capture without restart. Does not raise content or query-output budgets.",
@@ -228,7 +231,7 @@ const withStateReaders = async (
     "rea-desktop",
     operation,
     signal,
-  ).then(projectCliAnalysisResult);
+  );
 };
 
 const withheldExportOptions = {
@@ -342,9 +345,10 @@ const registerDesktopExportCommand = (
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logProjected(
+        logCliResult(
           logger,
           CLI_COMMANDS.exportDesktopApplication,
+          undefined,
           async () => {
             const { exportDesktopApplication } =
               await import("../application/desktop/DesktopApplicationExport.js");
@@ -400,9 +404,10 @@ const registerDesktopTaskCommand = (
     options: z.object({ ...checkpointOptions, viewPolicy: viewPolicyOption }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logProjected(
+        logCliResult(
           logger,
           CLI_COMMANDS.describeDesktopApplicationTask,
+          undefined,
           async () => {
             const { draftDesktopApplicationTask } =
               await import("../application/desktop/DesktopTaskDraft.js");
@@ -449,9 +454,10 @@ const registerDesktopStateCommand = (
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logProjected(
+        logCliResult(
           logger,
           CLI_COMMANDS.inspectDesktopApplicationState,
+          undefined,
           async () => {
             const { inspectDesktopApplicationState } =
               await import("../application/desktop/DesktopApplicationState.js");
@@ -487,9 +493,10 @@ export const registerDesktopCaptureCommands = (
     options: captureOptions,
     run: ({ options }) =>
       withCommandCancellation((signal) =>
-        logProjected(
+        logCliResult(
           logger,
           CLI_COMMANDS.captureDesktopApplication,
+          "Desktop capture failed",
           async () => {
             const requests = new SessionRequestQueue(
               createInterface({ input: process.stdin, terminal: false }),

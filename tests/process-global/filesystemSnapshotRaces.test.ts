@@ -1,4 +1,4 @@
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, expect, it, vi } from "vitest";
@@ -160,7 +160,6 @@ const withTemporaryRoot = async <Value>(
     return await run(root);
   } finally {
     resetRace();
-    await rm(root, { recursive: true, force: true });
   }
 };
 

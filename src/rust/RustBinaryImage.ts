@@ -23,9 +23,10 @@ import {
   RUST_AUDITABLE_FORMAT,
 } from "./RustAuditableReader.js";
 import {
-  hasWasmPreamble,
+  startsWasmModule,
   readRustWasmSectionsFromReader,
 } from "./RustWasmImage.js";
+import { readAdmittedRange } from "../resources/index.js";
 import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
 
 const RUSTC_PREFIX = Buffer.from("/rustc/");
@@ -78,7 +79,7 @@ export const readRustBinaryImageFromHandle = async (
     0,
     Math.min(source.size, 8),
   );
-  const layout: RustImageLayout = hasWasmPreamble(preamble)
+  const layout: RustImageLayout = startsWasmModule(preamble, source.size)
     ? await wasmLayoutFromReader(source, pause, maxWasmSections)
     : nativeLayoutFromContainer(
         await readBinaryContainerFromReader(
@@ -161,7 +162,15 @@ const rustcCommitFromReader = async (
     while (cursor < range.end && retention.limit === undefined) {
       if (cursor > range.offset) await pause();
       const length = Math.min(RUSTC_SCAN_WINDOW_BYTES, range.end - cursor);
-      const chunk = await readByteSourceSlice(source, cursor, length);
+      const chunk =
+        source.prefix !== undefined && cursor + length <= source.prefix.length
+          ? source.prefix.subarray(cursor, cursor + length)
+          : await readAdmittedRange(
+              "Rust compiler path scan",
+              source,
+              cursor,
+              length,
+            );
       collectHashesInChunk(chunk, cursor, retention);
       if (cursor + length >= range.end) break;
       cursor += length - RUSTC_SCAN_OVERLAP_BYTES;

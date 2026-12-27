@@ -1321,7 +1321,7 @@ export class ReverseEngineeringService {
     const lookup = await this.#lookup(
       profile.executable,
       () => process.cwd(),
-      environment.PATH,
+      environment,
       { signal, timeoutMs },
     );
     if (lookup.status === "interrupted") {
@@ -1343,6 +1343,12 @@ export class ReverseEngineeringService {
             }),
       );
     }
+    if (lookup.status === "invalid-search-extension")
+      return ok(
+        unidentified(
+          `its lookup could not use PATHEXT entry ${JSON.stringify(lookup.extension)}`,
+        ),
+      );
     if (lookup.status === "denied")
       return ok(
         unidentified(

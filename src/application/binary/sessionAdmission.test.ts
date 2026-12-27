@@ -1,6 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 
 import { TOOL_CONTRACTS } from "../../contracts/toolContracts.js";
@@ -56,56 +58,48 @@ describe("session admission parity", () => {
   ] as const)(
     "refuses each active-target tool with its advertised remediation in %s",
     async (_lane, prepare) => {
-      const session = createSession();
-      try {
-        await prepare(session);
-        const inventory = new Map(
-          buildCapabilityInventory(await session.status(), {
-            processCaptureEnabled: false,
-          }).map((tool) => [tool.name, tool]),
-        );
-        for (const name of activeTargetTools) {
-          const advertised = inventory.get(name);
-          const called = await session.execute(name as AnalysisOperation, {});
-          if (advertised?.available === true) {
-            expect(called.ok, name).toBe(true);
-            continue;
-          }
-          if (called.ok) throw new Error(`${name} was admitted`);
-          expect(advertised, name).toMatchObject({
-            reason: expect.stringMatching(/^target_(required|unsupported)$/u),
-          });
-          expect(analysisErrorRemediationAction(called.error), name).toBe(
-            advertised?.remediation,
-          );
+      const session = closedAfterTest(createSession());
+      await prepare(session);
+      const inventory = new Map(
+        buildCapabilityInventory(await session.status(), {
+          processCaptureEnabled: false,
+        }).map((tool) => [tool.name, tool]),
+      );
+      for (const name of activeTargetTools) {
+        const advertised = inventory.get(name);
+        const called = await session.execute(name as AnalysisOperation, {});
+        if (advertised?.available === true) {
+          expect(called.ok, name).toBe(true);
+          continue;
         }
-      } finally {
-        await session.close();
+        if (called.ok) throw new Error(`${name} was admitted`);
+        expect(advertised, name).toMatchObject({
+          reason: expect.stringMatching(/^target_(required|unsupported)$/u),
+        });
+        expect(analysisErrorRemediationAction(called.error), name).toBe(
+          advertised?.remediation,
+        );
       }
     },
   );
 
   it("refuses an external mutation beside a resource-only session and names close_binary", async () => {
-    const session = createSession();
-    try {
-      await openResources(session);
-      const mutate = vi.fn(async () => ok("mutated"));
-      const admitted = await session.withAdmittedExternalMutation(
-        undefined,
-        undefined,
-        mutate,
-        (_value, error) => error,
-      );
-      if (admitted.ok) throw new Error("external mutation was admitted");
-      expect(mutate).not.toHaveBeenCalled();
-      expect(projectAnalysisError(admitted.error)).toMatchObject({
-        code: "capability_unavailable",
-        remediation: {
-          action: expect.stringContaining("Call close_binary"),
-        },
-      });
-    } finally {
-      await session.close();
-    }
+    const session = closedAfterTest(createSession());
+    await openResources(session);
+    const mutate = vi.fn(async () => ok("mutated"));
+    const admitted = await session.withAdmittedExternalMutation(
+      undefined,
+      undefined,
+      mutate,
+      (_value, error) => error,
+    );
+    if (admitted.ok) throw new Error("external mutation was admitted");
+    expect(mutate).not.toHaveBeenCalled();
+    expect(projectAnalysisError(admitted.error)).toMatchObject({
+      code: "capability_unavailable",
+      remediation: {
+        action: expect.stringContaining("Call close_binary"),
+      },
+    });
   });
 });

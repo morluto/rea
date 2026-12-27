@@ -1,8 +1,10 @@
 import { z } from "zod";
 
 import { knownCoverageStatusSchema } from "../../coverage.js";
+import { apktoolResourceIdSchema } from "../../apktool/apktoolResourceAnalysis.js";
 import {
   apktoolManifestViewRequestSchema,
+  apktoolResourceIdsViewRequestSchema,
   apktoolStringsViewRequestSchema,
 } from "../../apktool/apktoolResourcesQuery.js";
 import {
@@ -11,6 +13,7 @@ import {
 } from "../analysisViewBase.js";
 import {
   apktoolManifestPageItemSchema,
+  apktoolResourceIdsSummarySchema,
   apktoolResourcesSummarySchema,
   apktoolStringRowSchema,
   apktoolStringTableSummarySchema,
@@ -43,7 +46,22 @@ export const apktoolManifestViewResultSchema = z.strictObject({
   item: apktoolManifestPageItemSchema,
 });
 
+export const apktoolResourceIdsViewResultSchema = z.strictObject({
+  ...viewResultBaseFields,
+  kind: z.literal("android-resources"),
+  facet: z.literal("resource_ids"),
+  parent_operation,
+  view: apktoolResourceIdsViewRequestSchema,
+  table: apktoolResourceIdsSummarySchema,
+  items: z.array(apktoolResourceIdSchema),
+  byte_limited: z.boolean(),
+});
+
 export const apktoolResourcesPageViewResultSchema = z.discriminatedUnion(
   "facet",
-  [apktoolStringsViewResultSchema, apktoolManifestViewResultSchema],
+  [
+    apktoolStringsViewResultSchema,
+    apktoolManifestViewResultSchema,
+    apktoolResourceIdsViewResultSchema,
+  ],
 );

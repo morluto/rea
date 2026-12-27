@@ -1,3 +1,5 @@
+import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
+
 const REQUIRED_HELP_COMMANDS = [
   "setup",
   "update",
@@ -52,12 +54,25 @@ async function readHostLinuxDistribution() {
 }
 
 export async function verifyPackageDiscovery({ commands, cli, environment }) {
-  const help = await commands.run(cli, ["--help"], environment);
-  const llms = await commands.run(cli, ["--llms"], environment);
-  const doctorExecution = await commands.runWithStatus(
-    cli,
-    ["doctor", "--json"],
-    environment,
+  let help, llms, doctorExecution;
+  await runSettledConcurrent(
+    [
+      async () => {
+        help = await commands.run(cli, ["--help"], environment);
+      },
+      async () => {
+        doctorExecution = await commands.runWithStatus(
+          cli,
+          ["doctor", "--json"],
+          environment,
+        );
+      },
+      async () => {
+        llms = await commands.run(cli, ["--llms"], environment);
+      },
+    ],
+    2,
+    (verify) => verify(),
   );
   const doctor = JSON.parse(doctorExecution.stdout);
   const { supportedSetupHost, hopperReadinessRequired, hopperSetupSupported } =

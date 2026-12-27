@@ -13,7 +13,7 @@ import {
 } from "./analysisViewErrors.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import type { JsonValue } from "../jsonValue.js";
-import { cachedImmutableJsonIndex } from "../immutableJson.js";
+import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import {
   il2cppMetadataImageSchema,
   il2cppMetadataMemberSchema,
@@ -237,6 +237,7 @@ export const il2cppMetadataViewItemsSchema = z.union(
 
 export const il2cppMetadataViewContextSchema = z.strictObject({
   metadata_version: il2cppMetadataObjectSchema.shape.metadata_version,
+  version_layout: il2cppMetadataObjectSchema.shape.version_layout,
   counts: countsSchema,
   binary_source: il2cppBinaryLinkSchema
     .pick({
@@ -285,24 +286,40 @@ const readMetadataReport = createAnalysisViewResultReader(
   il2cppMetadataParentSchema,
 );
 
-const countStates = (
+function* countStatesSteps(
   rows: readonly { readonly state: string }[] | null | undefined,
-) => {
+  checkpoint?: () => boolean,
+) {
   if (rows == null) return null;
   const counts = { code: 0, no_body: 0, unknown: 0 };
   for (const { state } of rows) {
+    if (checkpoint?.()) yield;
     if (state === "code") counts.code++;
     else if (state === "no-body") counts.no_body++;
     else counts.unknown++;
   }
   return counts;
-};
+}
 
-const buildMetadataFacts = (report: Report): CheckedReport => {
+const METADATA_FACT_ROWS_PER_STEP = 128;
+
+function* buildMetadataFactsSteps(
+  report: Report,
+  cooperative: boolean,
+): Generator<void, CheckedReport> {
   const rowCount = (collection: Request["collection"]) =>
     rowsFor(report, collection)?.length ?? null;
   const methodAddresses =
     report.binary == null ? undefined : report.method_addresses;
+  let examined = 0;
+  const checkpoint = cooperative
+    ? () => ++examined % METADATA_FACT_ROWS_PER_STEP === 0
+    : undefined;
+  let nestedTypes = 0;
+  for (const type of report.types) {
+    if (checkpoint?.()) yield;
+    if (type.declaring_type !== -1) nestedTypes++;
+  }
   return {
     report,
     counts: {
@@ -310,10 +327,7 @@ const buildMetadataFacts = (report: Report): CheckedReport => {
       images: report.images.length,
       types: report.types.length,
       methods: report.methods.length,
-      nested_types: report.types.reduce(
-        (count, type) => count + Number(type.declaring_type !== -1),
-        0,
-      ),
+      nested_types: nestedTypes,
       fields: report.fields?.length ?? null,
       properties: report.properties?.length ?? null,
       events: report.events?.length ?? null,
@@ -321,28 +335,39 @@ const buildMetadataFacts = (report: Report): CheckedReport => {
       string_literals: report.string_literals?.length ?? null,
       code_gen_modules: rowCount("code_gen_modules"),
       method_addresses: methodAddresses?.length ?? null,
-      method_address_states: countStates(methodAddresses),
+      method_address_states: yield* countStatesSteps(
+        methodAddresses,
+        checkpoint,
+      ),
       return_types: rowCount("return_types"),
       field_types: rowCount("field_types"),
       parameter_types: rowCount("parameter_types"),
       generic_method_instances: report.generic_method_instances?.length ?? null,
-      generic_method_instance_states: countStates(
+      generic_method_instance_states: yield* countStatesSteps(
         report.generic_method_instances,
+        checkpoint,
       ),
       generic_method_issues: rowCount("generic_method_issues"),
     },
   };
-};
-const cachedMetadataFacts = cachedImmutableJsonIndex(buildMetadataFacts);
+}
 
-const parseMetadataReport = (
+const metadataFacts = new WeakMap<Report, CheckedReport>();
+
+function* parseMetadataReportSteps(
   parent: AnalysisViewParent,
-): Result<CheckedReport, AnalysisError> => {
+  cooperative: boolean,
+): Generator<void, Result<CheckedReport, AnalysisError>> {
   const parsed = readMetadataReport(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
-  return ok(cachedMetadataFacts(report) ?? buildMetadataFacts(report));
-};
+  const reusable = isImmutableJsonSnapshot(report);
+  const known = reusable ? metadataFacts.get(report) : undefined;
+  if (known !== undefined) return ok(known);
+  const facts = yield* buildMetadataFactsSteps(report, cooperative);
+  if (reusable) metadataFacts.set(report, facts);
+  return ok(facts);
+}
 
 const selection = (view: Request, report: Report) => {
   const owners = filterSet(
@@ -455,10 +480,11 @@ const selection = (view: Request, report: Report) => {
   };
 };
 
-export const projectIl2cppMetadataView = (
+function* projectIl2cppMetadataViewSteps(
   parent: AnalysisViewParent,
   admitted: AdmittedView,
-) => {
+  cooperative: boolean,
+) {
   const view = ownedView<
     SummaryAnalysisView | z.output<typeof il2cppMetadataViewRequestSchema>
   >(admitted, "summary", "il2cpp-metadata");
@@ -466,7 +492,7 @@ export const projectIl2cppMetadataView = (
     return invalidAnalysisView(
       "IL2CPP metadata Evidence supports summary and selected sections, images, types, methods, member, parameter, string literal, method address, type reference, generic method instance and generic method issue pages.",
     );
-  const parsed = parseMetadataReport(parent);
+  const parsed = yield* parseMetadataReportSteps(parent, cooperative);
   if (!parsed.ok) return parsed;
   const { report, counts } = parsed.value;
   const subject = evidenceFileTarget(parent);
@@ -571,6 +597,9 @@ export const projectIl2cppMetadataView = (
     view,
     ...shared,
     metadata_version: report.metadata_version,
+    ...(report.version_layout === undefined
+      ? {}
+      : { version_layout: report.version_layout }),
     ...(report.binary == null
       ? {}
       : {
@@ -591,4 +620,23 @@ export const projectIl2cppMetadataView = (
     `IL2CPP metadata ${view.collection}`,
   );
   return ok({ ...context, ...page });
+}
+
+export const projectIl2cppMetadataView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const step = projectIl2cppMetadataViewSteps(parent, view, false).next();
+  if (!step.done)
+    throw new Error("Synchronous IL2CPP metadata projection yielded");
+  return step.value;
 };
+
+export function* prepareIl2cppMetadataProjector(
+  parent: AnalysisViewParent,
+  view: SummaryAnalysisView | Request,
+) {
+  if (parent.operation !== "inspect_il2cpp_metadata") return undefined;
+  const result = yield* projectIl2cppMetadataViewSteps(parent, view, true);
+  return () => result;
+}

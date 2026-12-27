@@ -88,7 +88,6 @@ class ComputerHelperTests(unittest.TestCase):
             (package / "bundle.py").write_text(PACKAGE)
             down = root / "teardown"
             env = {**os.environ, "PYTHONPATH": str(root), "DOWN_FILE": str(down)}
-            # Caller state must not select fixture failure modes by accident.
             env.pop("STILL_UP", None)
             env.pop("NO_COMPUTER", None)
             if remaining:

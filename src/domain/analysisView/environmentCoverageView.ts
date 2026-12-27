@@ -15,12 +15,14 @@ import type {
   WriteEffect,
   WriteReason,
 } from "./environmentStateWriteRules.js";
+import { webNetworkProjectionBytesSchema } from "./webNetworkProjectionBudget.js";
 
 export const environmentCoverageViewRequestSchema = z.strictObject({
   kind: z.literal("environment-coverage"),
   template_rules: templateRulesSchema.describe(
     "Opt-in template rules as for environment-manifest, each listed at most once. Use the rules of the manifest the environment serves so tool names match.",
   ),
+  max_projection_bytes: webNetworkProjectionBytesSchema,
 });
 
 export const WITHHELD_WRITE_HINTS = {

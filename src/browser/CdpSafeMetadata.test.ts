@@ -538,6 +538,7 @@ it("preserves URI and quoted delimiters without merging neighboring links", () =
       '</plugin.js>; rel="preload"; type="text/javascript; charset=utf-8"; title="a,b"',
       String.raw`</paired-slash.js>; title="ends with \\"; rel="preload"`,
       String.raw`</escaped-quote.js>; title="quoted \" comma, value"; rel="preload"`,
+      String.raw`</title.js>; title="a \"; rel=ignored, <"; rel=preload; as=script`,
       '<https://elsewhere.test/red,blue.js>; rel="preload"',
       '</ordinary.js>; rel="modulepreload"',
     ].join(", "),
@@ -554,6 +555,7 @@ it("preserves URI and quoted delimiters without merging neighboring links", () =
     },
     { href: "https://owned.test/paired-slash.js", rel: ["preload"] },
     { href: "https://owned.test/escaped-quote.js", rel: ["preload"] },
+    { href: "https://owned.test/title.js", rel: ["preload"], as: "script" },
     {
       href: "https://elsewhere.test/red,blue.js",
       destination_scope: "outside_policy",
@@ -636,6 +638,29 @@ describe("safe CDP response metadata referrer policy", () => {
     );
     expect(captured.response.content_length).toBe(expected);
   });
+
+  it.each<[string, number | null]>([
+    ["100\n100", 100],
+    ["100, 100", 100],
+    ["100,100\n 100 ", 100],
+    ["100\n200", null],
+    ["100, 200", null],
+    ["100\n", null],
+    ["100,", null],
+    ["100\n+100", null],
+    ["9007199254740992\n9007199254740992", null],
+  ])(
+    "declares repeated Content-Length %j only when every value matches",
+    (raw, expected) => {
+      const captured = safeResponseMetadata(
+        "request-length-repeated",
+        `${origin}/api`,
+        { headers: { "Content-Length": raw } },
+        new Set([origin]),
+      );
+      expect(captured.response.content_length).toBe(expected);
+    },
+  );
 });
 
 describe("Link context identity and display", () => {

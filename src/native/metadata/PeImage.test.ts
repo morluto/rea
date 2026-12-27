@@ -336,6 +336,43 @@ it("reads only the 16 directories the loader reads when NumberOfRvaAndSizes is l
 });
 
 it.each([
+  ["a one-byte optional header", 64 + 24 + 1],
+  ["fixed optional-header fields", 64 + 24 + 64],
+  ["a partial data-directory table", 64 + 24 + 200],
+  ["one byte before the declared optional header ends", 64 + 24 + 239],
+] as const)(
+  "reports %s as a truncated PE optional header",
+  async (_label, end) => {
+    const bytes = pe(0x8664).subarray(0, end);
+    const offset = 64 + 24;
+    const failure = {
+      kind: "truncated",
+      format: "pe",
+      offset,
+      field: "pe.optional-header",
+      extent: { availableBytes: end - offset, requiredBytes: 240 },
+    };
+    expect(() => readPeImage(bytes)).toThrow(
+      expect.objectContaining({ failure: expect.objectContaining(failure) }),
+    );
+    await expect(
+      readPeImageFromReader({
+        size: bytes.length,
+        prefix: bytes.subarray(0, 64),
+        readRange: async (offset, length) =>
+          bytes.subarray(offset, offset + length),
+      }),
+    ).rejects.toMatchObject({ failure });
+  },
+);
+
+it("admits the optional header when its declared extent ends at the file end", () => {
+  expect(readPeImage(pe(0x8664).subarray(0, 64 + 24 + 240))).toMatchObject({
+    format: "pe",
+  });
+});
+
+it.each([
   ["before the section table end", 44],
   ["past the file end", 0x10000],
 ])("records SizeOfHeaders %s instead of refusing", (_, sizeOfHeaders) => {
@@ -348,6 +385,30 @@ it.each([
   expect(anomalyCodes(bytes)).toEqual(["size_of_headers_inconsistent"]);
 });
 
+it.each([
+  ["PE signature and COFF header", 64, 24],
+  ["PE sections", 312, 40],
+] as const)(
+  "measures a one-byte cut in %s in both PE readers",
+  async (field, offset, requiredBytes) => {
+    const bytes = headerOnlyPe().subarray(0, offset + requiredBytes - 1);
+    bytes.writeUInt16LE(1, 64 + 6);
+    const failure = {
+      kind: "truncated",
+      format: "pe",
+      field,
+      offset,
+      extent: { availableBytes: requiredBytes - 1, requiredBytes },
+    };
+    expect(() => readPeImage(bytes)).toThrow(
+      expect.objectContaining({ failure: expect.objectContaining(failure) }),
+    );
+    await expect(
+      readPeImageFromReader(bufferByteSource(bytes, 64)),
+    ).rejects.toMatchObject({ failure });
+  },
+);
+
 it("refuses mapped section bytes past the file but admits them for header-only readers", () => {
   const bytes = headerOnlyPe();
   bytes.writeUInt16LE(1, 64 + 6);
@@ -357,7 +418,15 @@ it("refuses mapped section bytes past the file but admits them for header-only r
   bytes.writeUInt32LE(0x1000, section + 16);
   bytes.writeUInt32LE(bytes.length, section + 20);
   expect(() => readPeImage(bytes)).toThrow(
-    expect.objectContaining({ kind: "truncated" }),
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        kind: "truncated",
+        format: "pe",
+        field: "PE section",
+        offset: bytes.length,
+        extent: { availableBytes: 0, requiredBytes: 4096 },
+      }),
+    }),
   );
   expect(readPeImage(bytes, "headers")).toMatchObject({
     mappings: [],

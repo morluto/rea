@@ -291,8 +291,7 @@ const nameSelector = (
     operation === "xrefs"
       ? "address"
       : operation === "procedure_callers" ||
-          (operation === "procedure_references" &&
-            parameters.direction === "incoming")
+          operation === "procedure_references"
         ? "procedure"
         : undefined;
   if (field === undefined) return undefined;
@@ -348,10 +347,10 @@ export const executeWithNativeSymbolSelection = async (
   if (named === undefined) return execute(parameters);
   return named.operation === "xrefs"
     ? executeXrefs(analysis, parameters, execute, named.selector, options)
-    : executeIncoming(analysis, parameters, execute, named, options);
+    : executeProcedure(analysis, parameters, execute, named, options);
 };
 
-const executeIncoming = async (
+const executeProcedure = async (
   analysis: AnalysisOperationPort,
   parameters: Readonly<Record<string, JsonValue>>,
   execute: (
@@ -391,11 +390,10 @@ const executeIncoming = async (
       : resolved;
   const resolution = resolved.value;
   if (resolution.status === "resolved") {
-    const answers = await answersSymbolByAddress(
-      analysis,
-      resolution.address,
-      options,
-    );
+    const answers =
+      resolution.match === "import_slot"
+        ? ok(true)
+        : await answersSymbolByAddress(analysis, resolution.address, options);
     if (!answers.ok) return answers;
     if (answers.value)
       return answeredByAddress(

@@ -6,6 +6,7 @@ import { expect } from "vitest";
 
 import {
   buildDenoSection,
+  DENO_FIXTURE_SECTION_MAGIC,
   denoElf,
   denoMachO,
   denoPe,
@@ -15,10 +16,12 @@ import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js
 import { artifactInventorySummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { peResourceFixture } from "../../src/domain/pe/peResources.fixture.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { expectCarrierProbes } from "../fixtures/nativeCarrierProbes.js";
 import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { callOk } from "../support/mcp/toolResult.js";
 
 const contents = "throw new Error('must not execute');\n";
 
@@ -93,6 +96,42 @@ cliTest.for(carriers)(
 );
 
 cliTest(
+  "reports a Deno section ending inside a fixed field through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-deno-fixed-field-");
+    const path = join(root, "app");
+    const section = Buffer.concat([
+      DENO_FIXTURE_SECTION_MAGIC,
+      Buffer.alloc(4),
+    ]);
+    await writeFile(path, denoElf(section));
+
+    const expected = {
+      code: "unsupported_target",
+      details: {
+        path,
+        failure_kind: "truncated",
+        format: "deno-standalone",
+        offset: 8,
+        available_bytes: 4,
+        required_bytes: 8,
+      },
+    };
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(1);
+    expect(inspected.json).toMatchObject(expected);
+
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path });
+    const reply = await call("inspect_artifact", { detail: "summary" });
+    expect(reply.isError).toBe(true);
+    expect(parseMcpToolError(reply).error).toMatchObject(expected);
+  },
+);
+
+cliTest(
   "distinguishes the fixed Deno PE entry allowance from malformed framing",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-deno-pe-entry-allowance-");
@@ -118,9 +157,10 @@ cliTest(
       details: {
         reason: "limit",
         boundary: "capacity",
-        reported_limits: { maximum: 65_536, required: 65_537 },
+        reported_limits: { maximum: 65_536, lower_bound: 65_537 },
       },
     });
+    expect(capped.json).not.toHaveProperty("details.reported_limits.required");
 
     const [, typeDirectory] = fixture.directoryOffsets;
     if (typeDirectory === undefined)

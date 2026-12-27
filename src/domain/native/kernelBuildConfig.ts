@@ -34,6 +34,7 @@ export const KERNEL_BUILD_CONFIG_VALUE_KINDS = [
   "m",
   "string",
   "number",
+  "empty",
   "not_set",
 ] as const;
 

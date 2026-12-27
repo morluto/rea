@@ -1,3 +1,4 @@
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { constants } from "node:fs";
 import { constants as osConstants } from "node:os";
 import type { BigIntStats, Stats } from "node:fs";
@@ -15,8 +16,7 @@ export class RegularFileOperationCancelled extends Error {
 }
 
 export const assertRegularFileActive = (signal?: AbortSignal): void => {
-  if (signal?.aborted === true)
-    throw new RegularFileOperationCancelled(signal.reason);
+  if (isAborted(signal)) throw new RegularFileOperationCancelled(signal.reason);
 };
 
 export class NonRegularFileReadError extends Error {

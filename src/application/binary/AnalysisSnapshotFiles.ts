@@ -2,10 +2,10 @@ import { setImmediate } from "node:timers/promises";
 import { z } from "zod";
 
 import {
-  prepareSnapshotEntry,
-  parsePreparedAnalysisSnapshot,
+  prepareOwnedSnapshotEntry,
+  parsePreparedAnalysisSnapshotSteps,
   type PreparedSnapshotEntry,
-  serializeAnalysisSnapshot,
+  serializeAnalysisSnapshotParts,
   type AnalysisSnapshot,
 } from "../../domain/analysisSnapshot.js";
 import {
@@ -22,21 +22,23 @@ import {
   AnalysisCancelledError,
   cancelledBy,
 } from "../../domain/analysisErrorCore.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import { readJsonObjectMembersFile } from "../JsonFiles.js";
 import {
-  writeTextFile,
+  writeTextParts,
   type ArtifactResourceScope,
   type TextFileOverwrite,
+  type TextWriteCancellation,
 } from "../../resources/index.js";
 import type { JsonObjectMemberReader } from "../JsonInputFile.js";
 
 type SnapshotFailure = EvidenceFileError | EvidenceIntegrityError;
-const READ_OPERATION = "open_binary";
 
 export const readAnalysisSnapshot = async (
   path: string,
   signal?: AbortSignal,
   resources?: ArtifactResourceScope,
+  operation = "open_binary",
 ): Promise<
   Result<
     AnalysisSnapshot,
@@ -75,21 +77,32 @@ export const readAnalysisSnapshot = async (
       ],
       signal,
       resources,
-      READ_OPERATION,
+      operation,
+      { combineScans: true },
     );
     if (!loaded.ok) return loaded;
     signal?.throwIfAborted();
-    const snapshot = parsePreparedAnalysisSnapshot(
+    const steps = parsePreparedAnalysisSnapshotSteps(
       header,
       entries.finish(),
       workflows.finish(),
+      signal !== undefined,
     );
-    await setImmediate();
-    signal?.throwIfAborted();
-    return ok(snapshot);
+    try {
+      let step = steps.next();
+      while (!step.done) {
+        await dispatchQueuedInterrupts();
+        signal?.throwIfAborted();
+        step = steps.next();
+      }
+      await setImmediate();
+      signal?.throwIfAborted();
+      return ok(step.value);
+    } finally {
+      steps.return(undefined as never);
+    }
   } catch (cause: unknown) {
-    if (signal?.aborted === true)
-      return err(cancelledBy(READ_OPERATION, signal));
+    if (signal?.aborted === true) return err(cancelledBy(operation, signal));
     return err(snapshotValidationError(cause));
   }
 };
@@ -123,7 +136,7 @@ const snapshotEntryReader = (kind: "provider" | "workflow") => {
     accept: (value) => {
       if (failure !== undefined) return;
       try {
-        entries.push(prepareSnapshotEntry(value, kind));
+        entries.push(prepareOwnedSnapshotEntry(value, kind));
       } catch (cause: unknown) {
         throw locateEntryFailure(cause, collection, entries.length);
       }
@@ -148,17 +161,30 @@ export const writeAnalysisSnapshot = async (
   path: string,
   overwrite: TextFileOverwrite,
   resources: ArtifactResourceScope,
-  recovery?: EvidencePublicationRecovery,
+  options: {
+    readonly recovery?: EvidencePublicationRecovery;
+    readonly cancellation?: TextWriteCancellation | undefined;
+  } = {},
 ): Promise<
-  Result<{ readonly path: string; readonly bytes: number }, SnapshotFailure>
+  Result<
+    { readonly path: string; readonly bytes: number },
+    SnapshotFailure | AnalysisCancelledError
+  >
 > => {
-  let encoded: string;
+  let encoded: Iterable<string>;
   try {
-    encoded = serializeAnalysisSnapshot(snapshot);
+    encoded = serializeAnalysisSnapshotParts(snapshot);
   } catch (cause: unknown) {
     return err(snapshotValidationError(cause));
   }
-  return writeTextFile(encoded, path, overwrite, resources, recovery);
+  return writeTextParts(
+    encoded,
+    path,
+    overwrite,
+    resources,
+    options.cancellation,
+    options.recovery,
+  );
 };
 
 const snapshotValidationError = (cause: unknown): EvidenceIntegrityError => {

@@ -1,6 +1,8 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { readHistoricalCaptureReply } from "./HistoricalCaptureReply.js";
@@ -19,19 +21,15 @@ it("accepts a SAZ member-count reply", async () => {
       member_count: 1,
     }),
   );
-  const resources = new ArtifactResourceScope();
-  try {
-    const decoded = await readHistoricalCaptureReply(
-      path,
-      join(root, "capture.saz"),
-      resources,
-    );
-    expect(decoded.value).toMatchObject({
-      ok: false,
-      reason: "member-count",
-      member_count: 1,
-    });
-  } finally {
-    await resources.close();
-  }
+  const resources = closedAfterTest(new ArtifactResourceScope());
+  const decoded = await readHistoricalCaptureReply(
+    path,
+    join(root, "capture.saz"),
+    resources,
+  );
+  expect(decoded.value).toMatchObject({
+    ok: false,
+    reason: "member-count",
+    member_count: 1,
+  });
 });

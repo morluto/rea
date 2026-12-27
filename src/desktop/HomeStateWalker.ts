@@ -1,10 +1,10 @@
 import { assertArtifactReadActive } from "../resources/index.js";
 import type { BigIntStats } from "node:fs";
 import { lstat, readdir } from "node:fs/promises";
-import { join } from "node:path";
 
 import type { DesktopPathState } from "../domain/desktop/desktopStateDiff.js";
 import { isWithinAny } from "../domain/desktop/desktopStateDiff.js";
+import { appendCallerPath } from "../filesystem/callerPath.js";
 import type { HomeStateWalk } from "../ports/DesktopApplicationSession.js";
 
 const LSTAT_CONCURRENCY = 64;
@@ -57,7 +57,7 @@ const listDirectory = async (
   progress: WalkProgress,
 ): Promise<boolean> => {
   const paths = names
-    .map((name) => join(directory.path, name))
+    .map((name) => appendCallerPath(directory.path, name))
     .filter(
       (path) => !progress.entries.has(path) && !isWithinAny(path, excluded),
     );

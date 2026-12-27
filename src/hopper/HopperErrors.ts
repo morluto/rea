@@ -1,4 +1,10 @@
-import { isAborted } from "../domain/analysisErrorCore.js";
+import {
+  ANALYSIS_CANCELLED_CLASSIFICATION,
+  isAborted,
+  RESTART_CANCELLED_ANALYSIS,
+  REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+  UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
+} from "../domain/analysisErrorCore.js";
 import {
   ProviderOwnedAnalysisError,
   providerErrorTag,
@@ -36,18 +42,19 @@ const HOPPER_CLASSIFICATIONS = {
     category: "timeout",
     retry: "same_call",
   },
-  cancelled: { code: "cancelled", category: "cancelled", retry: "same_call" },
-  protocol: {
-    code: "unreadable_output",
-    category: "execution_failure",
-    retry: "never",
-  },
+  cancelled: ANALYSIS_CANCELLED_CLASSIFICATION,
+  protocol: UNREADABLE_ANALYSIS_OUTPUT_CLASSIFICATION,
   unavailable: {
     code: "provider_unavailable",
     category: "unavailable",
     retry: "same_call",
   },
 } as const satisfies Record<string, AnalysisErrorClassification>;
+
+const HOPPER_SENT_TIMEOUT_CLASSIFICATION = {
+  ...HOPPER_CLASSIFICATIONS.timeout,
+  retry: "unknown_outcome",
+} as const;
 
 const hopperRemoteClassification = (
   diagnosticType: HopperDiagnosticType,
@@ -95,17 +102,22 @@ export type HopperLauncherOutcome = {
   readonly diagnostic_truncated: boolean;
 };
 
-export const HOPPER_STARTUP_TIMEOUT_REMEDIATION =
-  'Review details.launcher and inspect Hopper for ongoing initial analysis or a pending loader, demo, or license dialog. On macOS, if Hopper logged "Cannot execute Python script" or shows "Python is Unavailable", it could not load a Python framework for REA\'s bridge bootstrap; run rea doctor --provider hopper to check its PythonPath default and installed frameworks. For a large target, set REA_HOPPER_STARTUP_TIMEOUT_MS higher in the environment of a new REA invocation, then rerun the command; that invocation starts Hopper again. Resolve retained cleanup before rerunning.';
+const HOPPER_STARTUP_CHECKS =
+  'Review details.launcher and check Hopper for ongoing initial analysis or a pending loader, demo, or license dialog. On macOS, if Hopper shows "Python is Unavailable" or logs "Cannot execute Python script", run rea doctor --provider hopper to check PythonPath and installed frameworks. A script can fail even after Python loads. Keep Hopper\'s script error output for diagnosis.';
 
-const HOPPER_STARTUP_TIMEOUT_CONTINUING_REMEDIATION =
-  'Review details.launcher and inspect Hopper for ongoing initial analysis or a pending loader, demo, or license dialog. On macOS, if Hopper logged "Cannot execute Python script" or shows "Python is Unavailable", it could not load a Python framework for REA\'s bridge bootstrap; run rea doctor --provider hopper to check its PythonPath default and installed frameworks. For a large target, use update_analysis_settings with setting hopper.startup_timeout_ms and action set for the next startup attempt without restarting REA, or increase REA_HOPPER_STARTUP_TIMEOUT_MS for future REA processes. Allow at least that long in the MCP client. Resolve retained cleanup before reopening.';
+export const HOPPER_STARTUP_TIMEOUT_REMEDIATION = `${HOPPER_STARTUP_CHECKS} For a large target, set REA_HOPPER_STARTUP_TIMEOUT_MS higher in the environment of a new REA invocation, then rerun the command; that invocation starts Hopper again. Resolve retained cleanup before rerunning.`;
+
+const HOPPER_STARTUP_TIMEOUT_CONTINUING_REMEDIATION = `${HOPPER_STARTUP_CHECKS} For a large target, use update_analysis_settings with setting hopper.startup_timeout_ms and action set for the next startup attempt without restarting REA, or increase REA_HOPPER_STARTUP_TIMEOUT_MS for future REA processes. Allow at least that long in the MCP client. Resolve retained cleanup before reopening.`;
 
 const RESTART_OWNED_PROVIDER =
   "Restart the owned provider by calling close_binary, then open the target again and retry.";
 const RESTART_UNREACHABLE_HOPPER = `${RESTART_OWNED_PROVIDER} close_binary preserves retained Evidence and Unknown history on this connection; export_evidence_bundle before ending the REA process if you need to resume later.`;
 const RERUN_HOPPER_INVOCATION =
   "Review the reported Hopper state and resolve any incomplete cleanup before rerunning the command.";
+const READ_BACK_HOPPER_REQUEST =
+  "Read the current state before repeating the operation; Hopper may already have applied it.";
+const WAIT_AND_READ_BACK_HOPPER_REQUEST =
+  "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.";
 
 const HOPPER_APPLE_EVENTS_ENTITLEMENT_ID =
   "com.apple.security.automation.apple-events" as const;
@@ -159,18 +171,21 @@ export class HopperTimeoutError extends HopperError {
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
     const { operation } = this;
+    const requestSent = this.providerState === "busy";
     const continuing =
       operation === undefined
         ? undefined
-        : this.providerState === "busy"
-          ? "Check binary_session.analysis_activity, wait for the active Hopper request to finish, then retry."
+        : requestSent
+          ? WAIT_AND_READ_BACK_HOPPER_REQUEST
           : "Check binary_session for Hopper health, then retry the operation.";
     return {
-      ...HOPPER_CLASSIFICATIONS.timeout,
+      ...(requestSent
+        ? HOPPER_SENT_TIMEOUT_CLASSIFICATION
+        : HOPPER_CLASSIFICATIONS.timeout),
       message:
         operation === undefined
-          ? 'REA timed out waiting for Hopper bridge readiness, which includes initial analysis. Hopper may still be analyzing the target or waiting for a loader, demo, or license dialog. On macOS, Hopper also cannot start the bridge without a usable Python framework ("Cannot execute Python script"); run rea doctor --provider hopper to check it. Review the captured launcher outcome and resolve retained cleanup before retrying.'
-          : this.providerState === "busy"
+          ? "REA timed out waiting for Hopper bridge readiness, which includes initial analysis. Hopper may still be analyzing the target or waiting for a loader, demo, or license dialog. Review the captured launcher outcome and resolve retained cleanup before retrying."
+          : requestSent
             ? `Hopper timed out during ${operation} while the provider remained busy.`
             : `Hopper timed out during ${operation} before it started.`,
       ...(continuing === undefined
@@ -184,7 +199,9 @@ export class HopperTimeoutError extends HopperError {
       remediation:
         operation === undefined
           ? HOPPER_STARTUP_TIMEOUT_REMEDIATION
-          : RERUN_HOPPER_INVOCATION,
+          : requestSent
+            ? READ_BACK_HOPPER_REQUEST
+            : RERUN_HOPPER_INVOCATION,
       details: {
         stage: operation === undefined ? "startup" : this.stage,
         timeout_ms: this.timeoutMs,
@@ -192,7 +209,8 @@ export class HopperTimeoutError extends HopperError {
           ? {}
           : { launcher: this.launcherOutcome }),
         provider_state: this.providerState,
-        retry_action: this.providerState === "busy" ? "wait" : "retry",
+        retry_action: requestSent ? "wait" : "retry",
+        ...(requestSent ? { outcome: "unknown" } : {}),
         ...(operation === undefined ? {} : { operation }),
         ...(this.requestId === undefined ? {} : { request_id: this.requestId }),
       },
@@ -238,6 +256,7 @@ export class HopperCancelledError extends HopperError {
     if (!this.requestSent)
       return {
         ...HOPPER_CLASSIFICATIONS.cancelled,
+        remediation: RESTART_CANCELLED_ANALYSIS,
         details: { operation: "hopper", cleanup: "complete" },
       };
     return {
@@ -245,11 +264,9 @@ export class HopperCancelledError extends HopperError {
       retry: "unknown_outcome",
       message:
         "The operation was cancelled after Hopper received it. Hopper may still apply it.",
-      remediation:
-        "Read the current state before repeating the operation; Hopper may already have applied it.",
+      remediation: READ_BACK_HOPPER_REQUEST,
       continuing: {
-        remediationAction:
-          "Wait until binary_session.analysis_activity no longer shows the Hopper request, then read the current state before repeating the operation.",
+        remediationAction: WAIT_AND_READ_BACK_HOPPER_REQUEST,
       },
       details: { operation: "hopper", cleanup: "pending", outcome: "unknown" },
     };
@@ -268,7 +285,10 @@ export class HopperProtocolError extends HopperError {
   readonly _tag = providerErrorTag("HopperProtocolError");
 
   override ownPresentation(): AnalysisErrorOwnPresentation {
-    return HOPPER_CLASSIFICATIONS.protocol;
+    return {
+      ...HOPPER_CLASSIFICATIONS.protocol,
+      remediation: REVIEW_UNREADABLE_ANALYSIS_OUTPUT,
+    };
   }
 }
 
@@ -754,6 +774,11 @@ export const hopperErrorCatalogue =
       providerErrorTag("HopperTimeoutError"),
       "",
       HOPPER_CLASSIFICATIONS.timeout,
+    ),
+    catalogueRow(
+      providerErrorTag("HopperTimeoutError"),
+      "request sent to Hopper",
+      HOPPER_SENT_TIMEOUT_CLASSIFICATION,
     ),
     catalogueRow(
       providerErrorTag("HopperCancelledError"),

@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+// distinct-adapter: CLI checks endpoint diagnostics and recovery, decompile item validation, and per-operation exit codes and error attribution. MCP checks discovery availability and timeout cleanup, advertised schemas, inline Evidence records, and provider failure reasons.
 
 import { serveCli } from "./cliServeHarness.js";
 import { createTestCli } from "../../support/cli/cliFixture.js";

@@ -15,9 +15,10 @@ import {
   BinaryFormatFailure,
   BinaryReader,
 } from "../../domain/binaryContainer.js";
-import { malformedInput } from "../../domain/parseFailure.js";
+import { malformedInput, truncatedInput } from "../../domain/parseFailure.js";
 import {
   formatWindowsGuid,
+  hasWindowsShortcutHeader,
   SHELL_LINK_CLSID,
   SHELL_LINK_HEADER_BYTES,
 } from "../../domain/windows/windowsShortcutHeader.js";
@@ -236,12 +237,14 @@ const uuidV1 = (
   const timeMid = BigInt(reader.u16(offset + 4));
   const timeHi = BigInt(timeHiVersion & 0x0fff);
   const timestamp = (timeHi << 48n) | (timeMid << 32n) | timeLow;
+  const node = bytes.subarray(offset + 10, offset + 16);
+  const multicastNode = ((node[0] ?? 0) & 1) === 1;
   return {
     evidence_kind: "derived",
     version: 1,
-    mac: [...bytes.subarray(offset + 10, offset + 16)]
-      .map((byte) => byteToHex(byte))
-      .join(":"),
+    mac: multicastNode
+      ? null
+      : [...node].map((byte) => byteToHex(byte)).join(":"),
     timestamp_iso8601: isoFromUnsigned100ns(timestamp, UUID_UNIX_EPOCH),
     timestamp_100ns: timestamp.toString(10),
   };
@@ -1317,11 +1320,25 @@ export const parseWindowsShortcut = async (
   signal?: AbortSignal,
 ): Promise<WindowsShortcut> => {
   assertArtifactReadActive(signal);
-  if (bytes.length < SHELL_LINK_HEADER_BYTES)
+  if (bytes.length < SHELL_LINK_HEADER_BYTES) {
+    if (hasWindowsShortcutHeader(bytes, bytes.length))
+      throw truncatedInput(
+        "windows-shortcut",
+        `ShellLinkHeader needs ${String(SHELL_LINK_HEADER_BYTES)} bytes; the file holds ${String(bytes.length)}`,
+        {
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: bytes.length,
+            requiredBytes: SHELL_LINK_HEADER_BYTES,
+          },
+        },
+      );
     throw malformedInput(
       "windows-shortcut",
       `File is ${String(bytes.length)} bytes, below the 76-byte ShellLinkHeader`,
     );
+  }
   const reader = new BinaryReader(bytes, true, "windows-shortcut");
   const headerSize = reader.u32(0);
   if (headerSize !== SHELL_LINK_HEADER_BYTES)

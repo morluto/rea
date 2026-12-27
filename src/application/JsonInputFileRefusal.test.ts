@@ -1,9 +1,14 @@
 import { constants } from "node:buffer";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { getHeapStatistics } from "node:v8";
 import { describe, expect, it } from "vitest";
-import { readJsonInputFile } from "./JsonInputFile.js";
+import {
+  readJsonInputFile,
+  readJsonObjectFile,
+  type JsonObjectMemberReader,
+} from "./JsonInputFile.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -134,4 +139,80 @@ describe("JsonInputFile resource constraint classification", () => {
       },
     });
   });
+});
+
+describe("streamed JSON completion", () => {
+  it.each([
+    ["flushes the final number", "1.25e+9", { ok: true, value: 1_250_000_000 }],
+    [
+      "rejects an incomplete exponent at EOF",
+      "1.25e+",
+      {
+        ok: false,
+        error: {
+          _tag: "AnalysisInputError",
+          issues: [{ reason: "invalid_format" }],
+        },
+      },
+    ],
+  ])("%s across file chunks", async (_label, ending, expected) => {
+    const directory = await createTestTempDirectory("rea-json-finish-");
+    const path = join(directory, "value.json");
+    await writeFile(path, " ".repeat(64 * 1024 - 3) + ending);
+    let sample = 0;
+    const result = await readJsonInputFile(
+      path,
+      "read_evidence_file",
+      undefined,
+      undefined,
+      false,
+      {
+        getHeapStatistics: () => {
+          sample += 1;
+          const actual = getHeapStatistics();
+          return sample === 1 ? { ...actual, total_available_size: 0 } : actual;
+        },
+      },
+    );
+    expect(result).toMatchObject(expected);
+  });
+});
+
+it("stops selected JSON callbacks after in-flight cancellation", async () => {
+  const directory = await createTestTempDirectory("rea-json-select-cancel-");
+  const path = join(directory, "snapshot.json");
+  await writeFile(
+    path,
+    '{"entries":[1,2],"padding":' + " ".repeat(8 * 1024 * 1024) + "true}",
+  );
+  const controller = new AbortController();
+  const reason = new Error("fixture cancellation");
+  const accepted: unknown[] = [];
+  const members = new Map<string, JsonObjectMemberReader>([
+    [
+      "entries",
+      {
+        mode: "array",
+        begin: () => undefined,
+        async accept(value) {
+          accepted.push(value);
+          controller.abort(reason);
+          await setImmediate();
+        },
+        reject(cause) {
+          throw cause;
+        },
+      },
+    ],
+  ]);
+
+  await expect(
+    readJsonObjectFile(
+      path,
+      "restore_analysis_snapshot",
+      [members],
+      controller.signal,
+    ),
+  ).rejects.toMatchObject({ _tag: "JsonInputCancellationFailure", reason });
+  expect(accepted).toEqual([1]);
 });
