@@ -825,6 +825,7 @@
 * **ci:** retry transient macOS DMG fixture attachment after cleanup ([#23196](https://github.com/morluto/rea/issues/23196)) ([dff100b](https://github.com/morluto/rea/commit/dff100b97be474bc926930b00220372193aa3afd))
 * **ci:** retry triage label reads after connection failures ([#20372](https://github.com/morluto/rea/issues/20372)) ([b3eb0a8](https://github.com/morluto/rea/commit/b3eb0a8574e93e27d872cc57affddf6e97864498))
 * **ci:** reuse verified timing history across repository name casing changes ([#19033](https://github.com/morluto/rea/issues/19033)) ([e3e332c](https://github.com/morluto/rea/commit/e3e332cd09b5a87708d7c71b2de1e513c87a4cc2))
+* **ci:** route JVM class identity checks for public entry changes ([#25512](https://github.com/morluto/rea/issues/25512)) ([aa66829](https://github.com/morluto/rea/commit/aa66829cd1d7b41740248556e67922b122c1f7ab))
 * **ci:** route Lua bytecode checks through portable CI ([#21120](https://github.com/morluto/rea/issues/21120)) ([c804da5](https://github.com/morluto/rea/commit/c804da5ae1c93dc16bb152a8fbbaeb09861c221b))
 * **ci:** route offline MCP binding changes ([#24230](https://github.com/morluto/rea/issues/24230)) ([1631099](https://github.com/morluto/rea/commit/16310991bdadcf9a4fe3951717685fa16684d4db))
 * **ci:** route shared browser verifier changes ([#24224](https://github.com/morluto/rea/issues/24224)) ([22c5101](https://github.com/morluto/rea/commit/22c510122ba376c0b1b2b57e183263ebf72bad3d))
