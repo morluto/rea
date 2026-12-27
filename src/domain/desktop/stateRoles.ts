@@ -191,28 +191,30 @@ const namedInTitles = (
   home: string,
   titles: readonly string[],
 ): boolean => {
-  const name = path.split("/").at(-1) ?? "";
   const relative = relativeHomePath(path, home);
   if (relative !== null && isWithinAny(relative, NEVER_NAMED)) return false;
+  const name = path.slice(path.lastIndexOf("/") + 1);
   const bare = name.lastIndexOf(".") <= 0;
   return titles.some(
     (title) =>
-      (name.length >= 3 && spelledIn(title, name, bare)) ||
-      (relative !== null && spelledIn(title, `~/${relative}`)) ||
-      spelledIn(title, path),
+      title.includes(name) &&
+      ((name.length >= 3 && spelledIn(title, name, bare)) ||
+        (relative !== null && spelledIn(title, `~/${relative}`)) ||
+        spelledIn(title, path)),
   );
 };
 
 export const titleMatcher = (
   home: string,
-  titles: readonly string[],
+  observedTitles: readonly string[],
   selections: DesktopRoleFacts["selections"],
 ) => {
+  if (observedTitles.length === 0) return () => false;
+  const titles = [...new Set(observedTitles)];
   const aliases = groupByNonNullKey(selections, ({ path, physical }) =>
     path === physical ? null : physical,
   );
   return (path: string): boolean => {
-    if (titles.length === 0) return false;
     if (namedInTitles(path, home, titles)) return true;
     if (aliases.size === 0) return false;
     return [path, ...slashPrefixes(path)].some((prefix) =>

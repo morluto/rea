@@ -135,6 +135,7 @@ describe("checkpointTaken", () => {
   it.each([
     ["current.mscz", "blob.mscz", "", "current.mscz"],
     ["project", "versions", "/Makefile", "~/project/Makefile"],
+    ["x", "draft.txt", "", "~/x"],
   ])(
     "keeps a save named through the selected link %s in the first ten",
     (link, target, suffix, title) => {
@@ -152,7 +153,7 @@ describe("checkpointTaken", () => {
         checkpoint([...others, physical + suffix].map((path) => change(path))),
         HOME,
         selected,
-        [`${title} - Editor`],
+        ["data0.txt - Editor", `${title} - Editor`, "data0.txt - Editor"],
       );
       expect(taken.changed_files?.[0]).toBe(`work/${target}${suffix}`);
       expect(taken.more_changed_files).toBe(1);
