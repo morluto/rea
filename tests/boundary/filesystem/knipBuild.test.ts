@@ -1,4 +1,5 @@
 import {
+  appendFile,
   copyFile,
   glob,
   mkdir,
@@ -70,6 +71,14 @@ it("checks the same imports again after the missing build outputs appear", async
     await expect(beforeBuild).rejects.toMatchObject({
       stderr: expect.stringContaining(specifier),
     });
+  await appendFile(
+    join(cwd, "index.js"),
+    'import "./missing-on-actions.js";\n',
+  );
+  await expect(check(true)).rejects.toMatchObject({
+    code: 1,
+    stdout: expect.stringContaining("missing-on-actions.js"),
+  });
   await unlink(join(cwd, "dist/composition/webBundleAnalysisWorkerProcess.js"));
   await expect(check(true)).rejects.toMatchObject({
     code: 1,
