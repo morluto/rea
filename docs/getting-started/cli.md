@@ -1462,6 +1462,9 @@ and `next_offset` refer to the selected table, either `normalized_result.starts`
 or `normalized_result.data_in_code_entries`. Check `kind` to see which tables
 the command requested. With a positive limit, pass the selected table's
 `next_offset` to `--offset` until it is `null`. A zero limit returns counts only.
+For `inspect-asset-catalog`, only `normalized_result.records` is paged.
+The `catalogs` and `resource_key_matches` tables span all record pages and
+have empty `pagination` metadata. Export each of those tables once.
 The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.

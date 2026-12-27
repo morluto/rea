@@ -930,6 +930,11 @@ const delimitedMetadata = (
         return value === undefined ? [] : [[key, value]];
       }),
     );
+  const unpagedCatalogTable =
+    ancestors[0]?.operation === "inspect_asset_catalog" &&
+    path.length === 2 &&
+    path[0] === "normalized_result" &&
+    (path[1] === "catalogs" || path[1] === "resource_key_matches");
   const pagination = {
     ...projectOwnFields([
       "offset",
@@ -963,7 +968,7 @@ const delimitedMetadata = (
       "parent_digest",
       "inventory_evidence_ids",
     ]),
-    pagination,
+    pagination: unpagedCatalogTable ? {} : pagination,
   };
 };
 
