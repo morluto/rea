@@ -1553,6 +1553,8 @@
 
 - Report a GPU code object file cut inside its CUDA fatbinary, Clang offload bundle or CCOB magic as a truncated header, with the available and required byte counts. Thanks @Plastic-time.
 
+- Report measured Clang offload bundle limits, keeping directory bytes as a lower bound for report size and suppressing retries above the accepted ceiling. [#25522](https://github.com/morluto/rea/pull/25522). Thanks @2SinceJuly.
+
 - Preserve sharing metadata and the document body when authored HTML uses `<head/>` or `<body/>`.
 
 - Verify that each contributor card points to the GitHub profile of the declared user. [#21591](https://github.com/morluto/rea/pull/21591). Thanks @ShuaixinHuang.
