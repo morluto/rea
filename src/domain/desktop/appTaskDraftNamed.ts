@@ -46,6 +46,7 @@ import {
 import { isXmlElement, locatePointer, resolvePointer } from "./viewPointer.js";
 import {
   ARCHIVE,
+  checkEntryFormat,
   referenceRoots,
   valueFormat,
   type CheckTree,
@@ -586,11 +587,12 @@ const namedDraftWithin = (
         .slice(0, MAX_GUARDS)
         .concat(counts.guards)
     : [];
+  const forEntry = (check: Suggestion) => checkEntryFormat(ends.final, check);
   return {
-    suggested,
+    suggested: tree === ARCHIVE ? suggested.map(forEntry) : suggested,
     values,
     valuesCut: cut,
-    guards,
+    guards: tree === ARCHIVE ? guards.map(forEntry) : guards,
     notes: generatedReferenceNotes(file, innermost(generatedReferences)),
     facts: factsOf(checks, texts, {
       listed,

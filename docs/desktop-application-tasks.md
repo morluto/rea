@@ -166,6 +166,11 @@ operation `describe_desktop_application_task` and predicate type
   text changed, then elements added or removed whole, then values changed,
   added and removed, an entry or a JSON value added whole through its
   members, and an empty array or object as it is.
+  For JSON entries and for removals inside any structured entry the draft
+  includes the saved format in the selector, as in
+  `/entries/[name=state.json][format=json]/view/obsolete`. If an incomplete
+  save leaves only text, its missing keys and its own `line_count` cannot
+  stand in for the document's values.
   - A selector names a member by its tag, then by its identifiers (`name`,
     `id`, `xid`, `xml:id`), then by one other attribute, a name-like key such
     as Scribus's `ANNAME` or `inkscape:label`, a worded value or an integer of
