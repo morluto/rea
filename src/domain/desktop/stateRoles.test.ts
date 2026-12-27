@@ -3,22 +3,25 @@ import { describe, expect, it } from "vitest";
 import type { DesktopApplicationCapture } from "./desktopCapture.js";
 import {
   isApplicationDconfGroup,
-  namedInTitles,
+  titleMatcher,
   roleFacts,
   stateReasons,
   stateRole,
   type DesktopRoleFacts,
 } from "./stateRoles.js";
 
-const desktopRoleFacts = (
-  overrides: Partial<DesktopRoleFacts>,
-): DesktopRoleFacts => ({
+const desktopRoleFacts = ({
+  titles = [],
+  ...overrides
+}: Partial<DesktopRoleFacts> & {
+  titles?: readonly string[];
+}): DesktopRoleFacts => ({
   home: "/home/ada",
   stateDirectories: [],
   stateTails: [],
   selectedRoots: [],
   selections: [],
-  titles: [],
+  namedInTitle: titleMatcher("/home/ada", titles, overrides.selections ?? []),
   openedFiles: new Set(),
   ...overrides,
 });
@@ -163,7 +166,7 @@ describe("stateReasons", () => {
       "home-notebook.ctd - /home/user/Documents - CherryTree 1.1.2",
     ];
     const named = (path: string, titles: readonly string[]) =>
-      namedInTitles(path, "/home/user", titles);
+      titleMatcher("/home/user", titles, [])(path);
 
     expect(named("/home/user/Documents/home-notebook.ctd", cherry)).toBe(true);
     expect(named("/home/user/.cache/dconf/user", cherry)).toBe(false);

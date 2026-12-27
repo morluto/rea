@@ -268,7 +268,7 @@ const recordCapture = async (
     const event = checkpointTaken(
       taken,
       home,
-      context.scope.selectedPaths.map(({ physical }) => physical),
+      context.scope.selectedPaths,
       titles,
     );
     await host.report(

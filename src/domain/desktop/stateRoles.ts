@@ -1,3 +1,5 @@
+import { slashPrefixes } from "../../kernel/slashPrefixes.js";
+import { groupByNonNullKey } from "../appendToMapList.js";
 import type {
   DesktopApplicationCapture,
   DesktopStateChange,
@@ -94,7 +96,7 @@ export interface DesktopRoleFacts {
     readonly path: string;
     readonly physical: string;
   }[];
-  readonly titles: readonly string[];
+  readonly namedInTitle: (path: string) => boolean;
   readonly openedFiles: ReadonlySet<string>;
   readonly sqliteSidecars?: ReadonlySet<string>;
 }
@@ -149,9 +151,13 @@ export const roleFacts = (
       );
     }),
     selections,
-    titles: session.windows
-      .filter((window) => window.application)
-      .flatMap((window) => window.titles),
+    namedInTitle: titleMatcher(
+      host.home,
+      session.windows
+        .filter((window) => window.application)
+        .flatMap((window) => window.titles),
+      selections,
+    ),
     openedFiles: new Set(session.opened_files.map((file) => file.path)),
   };
 };
@@ -180,7 +186,7 @@ const spelledIn = (title: string, spelling: string, bare = false): boolean => {
   return false;
 };
 
-export const namedInTitles = (
+const namedInTitles = (
   path: string,
   home: string,
   titles: readonly string[],
@@ -195,6 +201,28 @@ export const namedInTitles = (
       (relative !== null && spelledIn(title, `~/${relative}`)) ||
       spelledIn(title, path),
   );
+};
+
+export const titleMatcher = (
+  home: string,
+  titles: readonly string[],
+  selections: DesktopRoleFacts["selections"],
+) => {
+  const aliases = groupByNonNullKey(selections, ({ path, physical }) =>
+    path === physical ? null : physical,
+  );
+  return (path: string): boolean => {
+    if (titles.length === 0) return false;
+    if (namedInTitles(path, home, titles)) return true;
+    if (aliases.size === 0) return false;
+    return [path, ...slashPrefixes(path)].some((prefix) =>
+      aliases
+        .get(prefix)
+        ?.some(({ path: selected }) =>
+          namedInTitles(selected + path.slice(prefix.length), home, titles),
+        ),
+    );
+  };
 };
 
 export const stateReasons = (
@@ -217,19 +245,7 @@ export const stateReasons = (
     facts.openedFiles.has(path)
   )
     reasons.push("opened_by_application");
-  if (
-    namedInTitles(path, facts.home, facts.titles) ||
-    facts.selections.some(
-      ({ path: selected, physical }) =>
-        isWithinAny(path, [physical]) &&
-        namedInTitles(
-          `${selected}${path.slice(physical.length)}`,
-          facts.home,
-          facts.titles,
-        ),
-    )
-  )
-    reasons.push("named_in_window_title");
+  if (facts.namedInTitle(path)) reasons.push("named_in_window_title");
   if (isWithinAny(path, facts.selectedRoots)) reasons.push("selected_path");
   if (dconfApplicationKeys) reasons.push("dconf_application_keys");
   if (relative !== null && isWithinAny(relative, SHARED_DESKTOP_PATHS))

@@ -132,6 +132,33 @@ const checkpoint = (changes: DesktopStateChange[]): DesktopCheckpoint => ({
 });
 
 describe("checkpointTaken", () => {
+  it.each([
+    ["current.mscz", "blob.mscz", "", "current.mscz"],
+    ["project", "versions", "/Makefile", "~/project/Makefile"],
+  ])(
+    "keeps a save named through the selected link %s in the first ten",
+    (link, target, suffix, title) => {
+      const physical = `${HOME}/work/${target}`;
+      const others = Array.from(
+        { length: 10 },
+        (_, i) => `${HOME}/a${String(i)}.txt`,
+      );
+      const selected = [
+        ...others.map((path) => ({ path, physical: path })),
+        { path: `${HOME}/${link}`, physical },
+        { path: `${HOME}/second-link`, physical },
+      ];
+      const taken = checkpointTaken(
+        checkpoint([...others, physical + suffix].map((path) => change(path))),
+        HOME,
+        selected,
+        [`${title} - Editor`],
+      );
+      expect(taken.changed_files?.[0]).toBe(`work/${target}${suffix}`);
+      expect(taken.more_changed_files).toBe(1);
+    },
+  );
+
   it("names the changed files, home-relative under the home, those the app held open first, then its state, each by path, leaving out folders", () => {
     const taken = checkpointTaken(
       checkpoint([
@@ -201,7 +228,7 @@ describe("checkpointTaken", () => {
         change(document),
       ]),
       HOME,
-      [document],
+      [{ path: document, physical: document }],
     );
 
     expect(taken.changed_files).toEqual([
@@ -240,7 +267,10 @@ describe("checkpointTaken", () => {
     const taken = checkpointTaken(
       checkpoint(ordered.toReversed().map((path) => change(path, marks[path]))),
       HOME,
-      [profile, `${HOME}/Documents/pinned.txt`],
+      [profile, `${HOME}/Documents/pinned.txt`].map((path) => ({
+        path,
+        physical: path,
+      })),
       ["Untitled 1 - LibreOffice Draw", "drawing.odg - LibreOffice Draw"],
     );
 
@@ -260,7 +290,7 @@ describe("checkpointTaken", () => {
         }),
       ]),
       HOME,
-      [selected],
+      [{ path: selected, physical: selected }],
     );
 
     expect(taken.changed_files).toEqual([
