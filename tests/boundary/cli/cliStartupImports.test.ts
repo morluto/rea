@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 
+import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { jvmFixtureExecution } from "../../fixtures/jvmExecution.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -463,27 +464,43 @@ describe("CLI startup imports", () => {
     expect(imports).toEqual(new Set(["artifact-session"]));
   });
 
-  it("refuses closed, cancelled and unavailable IDA calls without loading input contracts", async () => {
-    const resolved = await resolvedPackages(
-      evaluate(`
-      import assert from "node:assert/strict";
-      import { IdaSessionClient } from "./dist/ida/IdaSessionClient.js";
-      const client = new IdaSessionClient({ protocol: "native", mode: "attached" }, {}, { close: async () => {} });
-      const refusal = async (operation, signal) => (await client.execute(operation, {}, { signal })).error?._tag;
-      assert.equal(await refusal("list_documents", AbortSignal.abort()), "AnalysisCancelledError");
-      assert.equal(await refusal("read_bytes"), "AnalysisCapabilityUnavailableError");
-      assert.equal(await refusal("resolve_containing_procedure"), "AnalysisCapabilityUnavailableError");
-      assert.equal((await client.close()).ok, true);
-      assert.equal(await refusal("list_documents"), "AnalysisProtocolError");
-    `),
-      [
-        ...DEFERRED_IMPORTS,
-        { name: "ida-input", path: "/dist/ida/IdaInput.js" },
-      ],
-    );
-    expect(resolved).not.toContain("ida-input");
-    expect(resolved).not.toContain("tool-contracts");
-  });
+  it.each([
+    {
+      provider: "IDA",
+      setup: `import { IdaSessionClient } from "./dist/ida/IdaSessionClient.js";
+        const client = new IdaSessionClient({ protocol: "native", mode: "attached" }, {}, { close: async () => {} });`,
+      input: "/dist/ida/IdaInput.js",
+      unsupported: "resolve_containing_procedure",
+      closed: "AnalysisProtocolError",
+    },
+    {
+      provider: "attached Binary Ninja",
+      setup: `import { BinaryNinjaSessionClient } from "./dist/binaryNinja/BinaryNinjaSessionClient.js";
+        const client = new BinaryNinjaSessionClient({}, {}, { close: async () => {} });`,
+      input: "/dist/binaryNinja/BinaryNinjaInput.js",
+      unsupported: "resolve_containing_procedure",
+      closed: "AnalysisProtocolError",
+    },
+  ])(
+    "refuses closed, cancelled and unavailable $provider calls without loading input contracts",
+    async ({ setup, input, unsupported, closed }) => {
+      const resolved = await resolvedPackages(
+        evaluate(`
+          import assert from "node:assert/strict";
+          ${setup}
+          const refusal = async (operation, signal) => (await client.execute(operation, {}, { signal })).error?._tag;
+          assert.equal(await refusal("list_documents", AbortSignal.abort()), "AnalysisCancelledError");
+          assert.equal(await refusal("read_bytes"), "AnalysisCapabilityUnavailableError");
+          assert.equal(await refusal(${JSON.stringify(unsupported)}), "AnalysisCapabilityUnavailableError");
+          assert.equal((await client.close()).ok, true);
+          assert.equal(await refusal("list_documents"), ${JSON.stringify(closed)});
+        `),
+        [...DEFERRED_IMPORTS, { name: "provider-input", path: input }],
+      );
+      expect(resolved).not.toContain("provider-input");
+      expect(resolved).not.toContain("tool-contracts");
+    },
+  );
 
   it("checks one-shot input and a missing target without loading the full catalog", async () => {
     const target = join(
@@ -624,6 +641,44 @@ describe("CLI one-shot command imports", () => {
         HEAVY_SHARED_MODULES,
       ),
     ).resolves.toEqual(new Set(["inspect-byte-entropy"]));
+  });
+
+  it("opens a managed target without loading desktop providers or the shared operation catalog", async () => {
+    const dir = await createTestTempDirectory("rea-managed-startup-");
+    const target = join(dir, "sample.dll");
+    await writeFile(target, buildManagedPeFixture());
+    const modules = [
+      ...BUNDLED_WORKFLOWS,
+      {
+        name: "managed",
+        path: "/dist/dotnet/ManagedStaticProvider.js",
+        bundledSource: true,
+      },
+      {
+        name: "ghidra",
+        path: "/dist/ghidra/GhidraProvider.js",
+        bundledSource: true,
+      },
+      {
+        name: "hopper",
+        path: "/dist/hopper/HopperProvider.js",
+        bundledSource: true,
+      },
+      { name: "ida", path: "/dist/ida/IdaProvider.js", bundledSource: true },
+      { name: "kuna", path: "/dist/kuna/KunaProvider.js", bundledSource: true },
+    ];
+    await expect(
+      resolvedPackages(
+        [
+          "scripts/rea.mjs",
+          "inspect-managed-artifact",
+          target,
+          "--json",
+          "--no-retain",
+        ],
+        modules,
+      ),
+    ).resolves.toEqual(new Set(["managed"]));
   });
 
   it("loads summary projection and bundle delivery only when requested", async () => {
@@ -778,6 +833,39 @@ describe("Bundled heavy startup controls", () => {
       HEAVY_SHARED_MODULES,
     );
     expect(appContractResolved).toContain("application-tool-contracts");
+  });
+
+  it("skips unrelated output schemas and defers managed workflows during inspection", async () => {
+    const entries = [
+      {
+        name: "shared",
+        path: "/dist/contracts/toolOutputSchemaGroups.js",
+        bundledSource: true,
+      },
+      {
+        name: "inspection",
+        path: "/dist/contracts/managed/managedToolContracts.js",
+        bundledSource: true,
+      },
+      {
+        name: "workflow",
+        path: "/dist/contracts/managed/managedWorkflowToolContracts.js",
+        bundledSource: true,
+      },
+      {
+        name: "comparison",
+        path: "/dist/application/managed/ManagedMemberComparisonService.js",
+        bundledSource: true,
+      },
+    ];
+    const resolveSchema = (name: string) =>
+      resolvedPackages(["scripts/rea.mjs", name, "--schema"], entries);
+    const comparison = await resolveSchema("compare-managed-members");
+    expect(comparison).toContain("workflow");
+    expect(comparison).not.toContain("shared");
+    await expect(resolveSchema("inspect-managed-artifact")).resolves.toEqual(
+      new Set(["inspection"]),
+    );
   });
 
   it("does not load AnalysisView, session, or application contract barrels for single-command startup", async () => {

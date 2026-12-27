@@ -3,7 +3,7 @@ import type { Budget } from "./budget.js";
 import { jsonStringCharacterByteLength } from "./jsonStringByteLength.js";
 import type { SwfScriptSource } from "./formatMetadata/swfMetadata.js";
 
-type ScriptFailure = Exclude<SwfScriptSource, { status: "inferred" }>;
+export type ScriptFailure = Exclude<SwfScriptSource, { status: "inferred" }>;
 
 export class ScriptStop extends Error {
   constructor(

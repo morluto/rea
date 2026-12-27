@@ -572,6 +572,24 @@ it("preserves Debian package recognition ahead of generic ar", async () => {
   });
 });
 
+it("drops empty and dot folders inside long member names", async () => {
+  const result = await inspect(
+    arFile(
+      arMember("//", "Debug//x.o/\nDebug/./y.o/\n"),
+      arMember("/0", "x"),
+      arMember("/12", "y"),
+    ),
+  );
+  expect([...result.contents]).toEqual([
+    ["Debug/x.o", "x"],
+    ["Debug/y.o", "y"],
+  ]);
+  expect(result.entries.map((entry) => entry.formatMetadata)).toMatchObject([
+    { source_path: "Debug//x.o" },
+    { source_path: "Debug/./y.o" },
+  ]);
+});
+
 it("preserves filename spaces and treats interior NULs as unreadable", async () => {
   const result = await inspect(
     arFile(

@@ -136,8 +136,9 @@ export class WabtArtifactProvider implements WasmArtifactPort {
       HOST_PLATFORM.platform,
     );
     try {
-      return await this.#resources.run(() =>
-        this.#inspect(input, environment, options),
+      return await this.#resources.run(
+        () => this.#inspect(input, environment, options),
+        options?.signal,
       );
     } catch (cause: unknown) {
       if (cause instanceof ArtifactResourceRetryFailure)

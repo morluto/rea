@@ -4,6 +4,7 @@ let implementation;
 
 export async function createOwnedMcpStdioTransport({
   gracefulInputCloseMs = 2000,
+  onStderr,
   ...options
 }) {
   implementation ??= importVerifierSource(
@@ -17,6 +18,7 @@ export async function createOwnedMcpStdioTransport({
     label: "Artifact verifier",
     maxFrameBytes: 10 * 1024 * 1024,
     gracefulInputCloseMs,
+    onStderr,
     maxDiagnosticBytes: 64 * 1024,
     diagnosticRetention: "tail",
   });

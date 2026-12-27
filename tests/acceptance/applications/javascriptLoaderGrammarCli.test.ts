@@ -5,8 +5,9 @@ import { expect } from "vitest";
 import { historicalSourceGraphSchema } from "../../../src/domain/referenceSourceGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
+import { processTest } from "../../support/process/processFixture.js";
 
 const wrapper =
   'void new.target; var await = 1; with ({value: 1}) { void value; } require("./dep.cjs"); return;';
@@ -54,9 +55,9 @@ const syntaxRecovery = [
 ] as const;
 const rejected = [...syntaxRecovery, "collision.cjs"] as const;
 
-cliTest(
+processTest(
   "uses observed loader grammar without contaminating source Evidence",
-  async ({ cli, processes }) => {
+  async ({ processes }) => {
     const { root, files } = await fixture();
     for (const path of [...accepted, ...rejected]) {
       const checked = await processes.run(process.execPath, [join(root, path)]);
@@ -66,7 +67,7 @@ cliTest(
       if (rejected.some((candidate) => candidate === path))
         expect(checked.stderr, path).toContain("SyntaxError");
     }
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    const { graph } = await analyzeJavaScriptFixtureResult(root);
     const observations = graph.nodes.flatMap(
       ({ observations }) => observations,
     );
@@ -185,9 +186,9 @@ cliTest.runIf(process.platform !== "win32")(
   },
 );
 
-cliTest(
+processTest(
   "matches Node's lexical wrapper detection in CLI and stdio MCP dependency Evidence",
-  async ({ cli, processes }) => {
+  async ({ processes }) => {
     const root = await createTestTempDirectory("rea-lexical-loader-");
     const request =
       'function read(){return require("./dep.cjs");} console.log(JSON.stringify(typeof require));';
@@ -210,7 +211,7 @@ cliTest(
       expect(control.exitCode, control.stderr).toBe(0);
       expect(JSON.parse(control.stdout)).toBe(value);
     }
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    const { graph } = await analyzeJavaScriptFixtureResult(root);
     const observations = graph.nodes.flatMap(
       ({ observations }) => observations,
     );

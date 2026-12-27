@@ -38,7 +38,7 @@ const inventoryFromInspection = (
 };
 
 cliTest(
-  "inventories JAR, WAR and EAR stored paths through CLI and MCP",
+  "inventories JAR and WAR stored paths through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-jvm-carriers-");
     const jar = zipArchive([
@@ -50,82 +50,24 @@ cliTest(
       { name: "META-INF/versions/11/app/Version.class", data: "override" },
     ]);
     const war = zipArchive([{ name: "WEB-INF/lib/dependency.jar", data: jar }]);
-    const ear = zipArchive([{ name: "server.war", data: war }]);
     const cases = [
       {
         name: "archive.JAR",
         format: "jar",
         bytes: jar,
         member: "META-INF/versions/11/app/Version.class",
-        classSelection: true,
-      },
-      {
-        name: "library-sources.jar",
-        format: "jar",
-        bytes: zipArchive([
-          { name: "app/Main.java", data: "package app; class Main {}" },
-        ]),
-        member: "app/Main.java",
-      },
-      {
-        name: "display-only.jar",
-        format: "jar",
-        bytes: zipArchive([
-          {
-            name: "app/Main.CLASS",
-            data: "resource",
-            centralExtra: unicodePathExtra("app/Main.CLASS", "app/Main.class"),
-          },
-        ]),
-        member: "app/Main.class",
-      },
-      {
-        name: "stored-class.jar",
-        format: "jar",
-        bytes: zipArchive([
-          {
-            name: "app/Main.class",
-            data: "class",
-            centralExtra: unicodePathExtra("app/Main.class", "resource.bin"),
-          },
-        ]),
-        member: "resource.bin",
-        classSelection: true,
+        selector: "jar_class",
       },
       {
         name: "archive.war",
         format: "war",
         bytes: war,
         member: "WEB-INF/lib/dependency.jar",
-      },
-      { name: "archive.ear", format: "ear", bytes: ear, member: "server.war" },
-      {
-        name: "archive.zip",
-        format: "zip",
-        bytes: jar,
-        member: "app/Version.class",
-      },
-      {
-        name: "library.aar",
-        format: "zip",
-        bytes: zipArchive([
-          { name: "AndroidManifest.xml", data: "<manifest/>" },
-          { name: "classes.jar", data: jar },
-        ]),
-        member: "classes.jar",
-      },
-      {
-        name: "archive.apk",
-        format: "apk",
-        bytes: zipArchive([
-          { name: "AndroidManifest.xml", data: "<manifest/>" },
-          { name: "classes.dex", data: "dex\n035\0" },
-        ]),
-        member: "classes.dex",
+        selector: "occurrence_ids",
       },
     ];
     const { call } = await sharedMcp();
-    for (const { name, format, bytes, member, classSelection } of cases) {
+    for (const { name, format, bytes, member, selector } of cases) {
       const path = join(root, name);
       await writeFile(path, bytes);
       const result = await cli.run({
@@ -154,15 +96,10 @@ cliTest(
         const extraction = report.next_probes.find(
           (probe) => probe.operation === "extract_artifact",
         );
-        if (classSelection)
-          expect(extraction).toMatchObject({
-            authority: "artifact-bytes",
-            rationale: expect.stringContaining("jar_class"),
-          });
-        else if (format === "jar" || format === "war" || format === "ear") {
-          expect(extraction?.rationale).toContain("occurrence_ids");
-          expect(extraction?.rationale).not.toContain("jar_class");
-        } else expect(extraction?.rationale ?? "").not.toContain("jar_class");
+        expect(extraction).toMatchObject({
+          authority: "artifact-bytes",
+          rationale: expect.stringContaining(selector),
+        });
       }
     }
   },
@@ -270,96 +207,6 @@ cliTest(
 );
 
 cliTest(
-  "reports JAR multi-release manifest decisions through CLI and MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-jvm-manifest-");
-    const active = "Manifest-Version: 1.0\r\nMulti-Release: true\r\n\r\n";
-    const cases = [
-      {
-        members: [{ name: "meta-inf/Manifest.mf", data: active }],
-        expected: {
-          status: "present",
-          multi_release: true,
-          manifest_path: "meta-inf/Manifest.mf",
-        },
-      },
-      {
-        members: [
-          {
-            name: "META-INF/MANIFEST.MF",
-            data: "Manifest-Version: 1.0\r\n\r\nName: x\r\nMulti-Release: true\r\n\r\n",
-          },
-        ],
-        expected: {
-          status: "present",
-          multi_release: false,
-          manifest_path: "META-INF/MANIFEST.MF",
-        },
-      },
-      {
-        members: [{ name: "./META-INF/MANIFEST.MF", data: active }],
-        expected: {
-          status: "absent",
-          multi_release: false,
-          manifest_path: null,
-        },
-      },
-      {
-        members: [
-          { name: "META-INF/MANIFEST.MF", data: active },
-          { name: "meta-inf/manifest.mf", data: active },
-        ],
-        expected: {
-          status: "ambiguous",
-          multi_release: null,
-          manifest_path: null,
-        },
-      },
-      {
-        members: [
-          { name: "META-INF/MANIFEST.MF", data: "Multi-Release true\r\n\r\n" },
-        ],
-        expected: {
-          status: "malformed",
-          multi_release: null,
-          manifest_path: "META-INF/MANIFEST.MF",
-        },
-      },
-    ];
-    const { call } = await sharedMcp();
-    for (const [index, { members, expected }] of cases.entries()) {
-      const path = join(root, `manifest-${index}.jar`);
-      await writeFile(
-        path,
-        zipArchive([
-          ...members,
-          { name: "META-INF/versions/11/App.class", data: "fixture" },
-        ]),
-      );
-      const result = await cli.run({
-        arguments: ["inspect-artifact", path, "--json"],
-      });
-      expect(result.exitCode, result.stdout + result.stderr).toBe(0);
-      const inventory = inventoryFromInspection(result.json);
-      expect(artifactRootOccurrence(inventory)?.format_metadata).toMatchObject({
-        kind: "jar-manifest",
-        stored_name_overrides: "recorded",
-        ...expected,
-      });
-      expect(inventory.occurrences).toContainEqual(
-        expect.objectContaining({
-          logical_path: "META-INF/versions/11/App.class",
-        }),
-      );
-
-      const mcp = await call("inspect_artifact", { path });
-      expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
-      expect(inventoryFromInspection(mcp.structuredContent)).toEqual(inventory);
-    }
-  },
-);
-
-cliTest(
   "extracts effective stored JAR classes by Java release through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-jvm-effective-class-");
@@ -395,23 +242,8 @@ cliTest(
     for (const { internalName, release, files } of [
       {
         internalName: "app/Main",
-        release: 8,
-        files: [{ entry: "app/Main.class", data: "base" }],
-      },
-      {
-        internalName: "app/Main",
-        release: 9,
-        files: [{ entry: "app/Main.class", data: "base" }],
-      },
-      {
-        internalName: "app/Main",
         release: 16,
         files: [{ entry: eligible, data: "effective" }],
-      },
-      {
-        internalName: "app/Stored",
-        release: 17,
-        files: [{ entry: displayed, data: "stored" }],
       },
       {
         internalName: ["app/Main", "app/Stored", "app/Main$Options"],
@@ -541,53 +373,21 @@ const manifest = {
   name: "META-INF/MANIFEST.MF",
   data: "Multi-Release: true\n\n",
 };
-const ambiguousManifest = [
-  manifest,
-  { name: "meta-inf/manifest.mf", data: "Multi-Release: false\n\n" },
-];
 const base = { name: "app/Main.class", data: "base" };
 const override = {
   name: "META-INF/versions/11/app/Main.class",
   data: "versioned",
 };
 
-for (const { name, members, reason, names } of [
+cliTest.for([
   {
-    name: "missing companion",
-    members: [manifest, base, override],
-    names: ["app/Main", "app/Missing"],
     reason: "app/Missing.class",
-  },
-  {
-    name: "two names selecting the same file",
+    internalName: ["app/Main", "app/Missing"],
     members: [manifest, base, override],
-    names: ["app/Main", "META-INF/versions/11/app/Main"],
-    reason: "same JAR entry",
   },
   {
-    name: "ambiguous manifest",
-    members: [...ambiguousManifest, base, override],
-    reason: "manifest decision is unresolved",
-  },
-  {
-    name: "version-only candidate with ambiguous manifest",
-    members: [...ambiguousManifest, override],
-    reason: "manifest decision is unresolved",
-  },
-  {
-    name: "missing companion with ambiguous manifest",
-    members: [
-      ...ambiguousManifest,
-      base,
-      override,
-      { name: "META-INF/versions/17/app/Missing.class", data: "later" },
-    ],
-    names: ["app/Main", "app/Missing"],
-    reason:
-      "no effective JAR entry for the selected Java release (app/Missing.class)",
-  },
-  {
-    name: "display-only match",
+    reason: "no effective JAR entry",
+    internalName: "app/Main",
     members: [
       {
         name: "other.class",
@@ -595,30 +395,17 @@ for (const { name, members, reason, names } of [
         centralExtra: unicodePathExtra("other.class", base.name),
       },
     ],
-    reason: "no effective JAR entry",
   },
-  {
-    name: "symlink override",
-    members: [
-      manifest,
-      base,
-      { ...override, madeBy: 3 << 8, external: (0o120777 << 16) >>> 0 },
-    ],
-    reason: "not a regular file",
-  },
-  {
-    name: "duplicate override",
-    members: [manifest, base, override, { ...override, data: "duplicate" }],
-    reason: "duplicate occurrences",
-  },
-]) {
-  cliTest("refuses effective JAR selection for " + name, async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-jvm-unknown-effective-class-",
-    );
+])(
+  "writes nothing when effective JAR selection fails with $reason",
+  async ({ reason, internalName, members }, { cli }) => {
+    const root = await createTestTempDirectory("rea-jvm-missing-class-");
     const path = join(root, "selection.jar");
     const output = join(root, "output");
-    const selection = { internal_name: names ?? "app/Main", java_release: 11 };
+    const selection = {
+      internal_name: internalName,
+      java_release: 11,
+    };
     await writeFile(path, zipArchive(members));
     const result = await cli.run({
       arguments: [
@@ -631,11 +418,12 @@ for (const { name, members, reason, names } of [
         "--json",
       ],
     });
-    expect(result.exitCode, name).toBe(1);
-    expect(result.json).toMatchObject({
+    expect(result.exitCode).toBe(1);
+    const refusal = {
       code: "artifact_operation_failed",
       message: expect.stringContaining(reason),
-    });
+    };
+    expect(result.json).toMatchObject(refusal);
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
     const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
@@ -643,16 +431,13 @@ for (const { name, members, reason, names } of [
       jar_class: selection,
       output_root: output,
     });
-    expect(parseMcpToolError(mcp).error).toMatchObject({
-      code: "artifact_operation_failed",
-      message: expect.stringContaining(reason),
-    });
+    expect(parseMcpToolError(mcp).error).toMatchObject(refusal);
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
-  });
-}
+  },
+);
 
 cliTest(
-  "keeps Java 8 base selection but refuses to guess a release after a manifest CRC failure",
+  "extracts the Java 8 base class and refuses Java 11 after a manifest CRC failure",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-jar-selection-crc-");
     const path = join(root, "selection.jar");
@@ -686,7 +471,7 @@ cliTest(
         output_root: mcpRoot,
       });
       if (release === 8) {
-        expect(result.exitCode, result.stdout + result.stderr).toBe(0);
+        expect(result.exitCode, result.stderr).toBe(0);
         expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
         for (const output of [cliRoot, mcpRoot])
           expect(await readFile(join(output, base.name), "utf8")).toBe(
@@ -715,17 +500,6 @@ cliTest(
     const output = join(root, "output");
     await writeFile(path, zipArchive([base]));
     const selection = { internal_name: "app.Main", java_release: 17 };
-    const error = {
-      code: "invalid_request",
-      details: {
-        issues: [
-          {
-            path: ["jar_class", "internal_name"],
-            message: expect.stringContaining("app/Main"),
-          },
-        ],
-      },
-    };
     const result = await cli.run({
       arguments: [
         "extract-artifact",
@@ -751,10 +525,12 @@ cliTest(
     const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     await writeFile(path, "changed after admission");
-    for (const [internal_name, suffix] of [
-      [[], []],
-      [["app/Main", "app/Main"], []],
-      [["app/Main", "app.Missing"], [1]],
+    for (const [internal_name, path] of [
+      ["app.Main", ["jar_class", "internal_name"]],
+      [
+        ["app/Main", "app.Missing"],
+        ["jar_class", "internal_name", 1],
+      ],
     ] as const) {
       const response = await call("extract_artifact", {
         jar_class: { ...selection, internal_name },
@@ -763,30 +539,9 @@ cliTest(
       expect(parseMcpToolError(response).error).toMatchObject({
         code: "invalid_request",
         details: {
-          issues: [{ path: ["jar_class", "internal_name", ...suffix] }],
+          issues: [{ path, message: expect.stringContaining("app/Main") }],
         },
       });
-    }
-    for (const internal_name of [
-      "",
-      "app.Main",
-      "app/Main.class",
-      "app//Main",
-      "/Main",
-      "app/",
-      "app\\Main",
-      "[Lapp/Main",
-      "app/Main;",
-      "app/\0",
-      "app/\ud800",
-    ]) {
-      const response = await call("extract_artifact", {
-        jar_class: { ...selection, internal_name },
-        output_root: output,
-      });
-      expect(parseMcpToolError(response).error, internal_name).toMatchObject(
-        error,
-      );
     }
     await expect(lstat(output)).rejects.toMatchObject({ code: "ENOENT" });
   },

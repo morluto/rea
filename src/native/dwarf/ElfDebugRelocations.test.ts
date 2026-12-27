@@ -576,3 +576,17 @@ it("orders a large unsorted table in steps that the caller can cancel", async ()
     expect(calls).toBe(stop);
   }
 });
+
+it("does not wrap an overflowing 32-bit RELA string offset", async () => {
+  const x32: Layout = { ...X86_64, bits: 32 };
+  const symbols = SYMBOLS.map((symbol, index) =>
+    index === 2 ? { section: STR, value: 0xffff_fffe } : symbol,
+  );
+  const { walk } = await read(
+    stringImage([{ offset: NAME_AT, symbol: 2, addend: 8 }], x32, { symbols }),
+  );
+  expect(walk.units[0]).toMatchObject({
+    name: UNRESOLVED,
+    issues: [{ code: "unapplied_relocation" }],
+  });
+});

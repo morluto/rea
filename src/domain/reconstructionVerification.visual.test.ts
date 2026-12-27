@@ -13,7 +13,7 @@ import {
   type WebScreenshotDiff,
 } from "./webScreenshot.js";
 import { unknownTarget } from "./targetIdentity.js";
-import { verifyReconstruction } from "./reconstructionVerification.js";
+import { verifyReconstruction } from "../../tests/support/verifyReconstruction.js";
 import { comparePngScreenshots } from "./pngVisualDiff.js";
 import { reconstructionVerificationResultSchema } from "./reconstructionVerificationSchemas.js";
 
@@ -39,7 +39,7 @@ const unverifiedDocument = "The captured document could not be verified.";
 const screenshot = (
   bytes: string,
   capturedAt: string,
-  { limited = false, width = 1 } = {},
+  { limited = false, width = 1, height = 1 } = {},
 ): Evidence =>
   createEvidence(unknownTarget("not-observed"), browserProvider, {
     predicateType: "rea.web-screenshot",
@@ -59,7 +59,7 @@ const screenshot = (
         origin: "https://example.test",
       },
       captured_at: capturedAt,
-      viewport: { width, height: 1 },
+      viewport: { width, height },
       artifact: createWebScreenshotArtifact(Buffer.from(bytes, "base64")),
       completeness: {
         ...completeCapture(),
@@ -81,6 +81,7 @@ const comparison = (
   spatial?: {
     readonly regions?: readonly WebScreenshotRegion[];
     readonly max_region_pixel_visits?: number;
+    readonly max_working_memory_bytes?: number;
     readonly result?: Partial<WebScreenshotDiff>;
   },
 ): Evidence =>
@@ -100,6 +101,9 @@ const comparison = (
         : {
             max_region_pixel_visits: spatial.max_region_pixel_visits,
           }),
+      ...(spatial?.max_working_memory_bytes === undefined
+        ? {}
+        : { max_working_memory_bytes: spatial.max_working_memory_bytes }),
     },
     result: {
       before: { width: 1, height: 1 },
@@ -263,6 +267,42 @@ describe("spatial reconstruction evidence", () => {
         },
       ]);
     }
+  });
+
+  it("enforces the working-memory budget recorded with the comparison", () => {
+    const side = 384;
+    const viewport = { width: side, height: side };
+    const pixels = Buffer.alloc(side * (1 + 4 * side));
+    const image = (level: number) =>
+      pngFromIdat(side, side, 6, deflateSync(pixels, { level })).toString(
+        "base64",
+      );
+    const before = screenshot(image(1), "2026-01-01T00:00:00.000Z", viewport);
+    const after = screenshot(image(9), "2026-01-01T00:00:01.000Z", viewport);
+    const verifyWithBudget = (budget: number) =>
+      verify(
+        comparison(before, after, "identical", 0, {
+          max_working_memory_bytes: budget,
+          result: {
+            before: viewport,
+            after: viewport,
+            compared_pixels: side ** 2,
+          },
+        }),
+        [before, after],
+      ).claims.items;
+
+    expect(verifyWithBudget(1024 * 1024)).toMatchObject([
+      {
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          expect.stringContaining("1048576-byte budget"),
+        ]),
+      },
+    ]);
+    expect(verifyWithBudget(8 * 1024 * 1024)).toMatchObject([
+      { status: "pass" },
+    ]);
   });
 
   it("rejects internally consistent bounds contradicted by retained pixels", () => {

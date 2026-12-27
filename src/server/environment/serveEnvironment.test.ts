@@ -1,19 +1,35 @@
 import {
   Client,
+  InMemoryTransport,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
-import { DEFAULT_MAX_REQUEST_BODY_SIZE } from "@modelcontextprotocol/server";
+import {
+  DEFAULT_MAX_REQUEST_BODY_SIZE,
+  isCallToolResult,
+  isJSONRPCResultResponse,
+  type JSONRPCMessage,
+  ProtocolErrorCode,
+} from "@modelcontextprotocol/server";
 import { once } from "node:events";
 import { connect } from "node:net";
+import { setImmediate } from "node:timers/promises";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { environmentServeSource } from "../../../tests/fixtures/environmentServe.js";
+import { environmentToolAnswer } from "../../application/environment/environmentToolAnswer.js";
+import { analysisErrorProjectionSchema } from "../../domain/analysisErrorProjectionSchema.js";
+import { timedCaptureEvidence } from "../../../tests/fixtures/analysisView.js";
+import { createDeferred } from "../../../tests/fixtures/deferred.js";
+import {
+  environmentServeSource,
+  environmentStateServeFixture,
+} from "../../../tests/fixtures/environmentServe.js";
 import {
   environmentCard,
   environmentToolDefinitions as prepareDefinitions,
   REPLAY_CATALOG_INSTRUCTIONS,
 } from "../../application/environment/environmentTools.js";
 import { TARGET_CONTENT_RESULT_META } from "../toolResultEncoding.js";
+import { createEnvironmentMcpServer } from "./environmentMcpServer.js";
 import {
   ENVIRONMENT_CARD_PATH,
   ENVIRONMENT_RPC_PATH,
@@ -374,8 +390,169 @@ describe("environment tool annotations", () => {
   });
 });
 
+const resultText = (result: unknown): string => {
+  if (
+    !isCallToolResult(result) ||
+    result.content.length !== 1 ||
+    result.content[0]?.type !== "text"
+  )
+    throw new Error("Expected one replay text block");
+  return result.content[0].text;
+};
+
+it("marks overlapping results at their source and never runs rejected calls", async () => {
+  const [client, peer] = InMemoryTransport.createLinkedPair();
+  const answer = environmentToolAnswer(source, undefined);
+  const missing = environmentToolAnswer(
+    { ...source, exchanges: new Map() },
+    undefined,
+  );
+  const calls: unknown[] = [];
+  const server = createEnvironmentMcpServer(
+    source.manifest.name,
+    definitions,
+    (tool, args) => {
+      calls.push(args);
+      if (args["id"] === "fail") throw new Error("fixture failure");
+      return args["id"] === "missing"
+        ? missing(tool, args)
+        : answer(tool, args);
+    },
+  );
+  const messages: JSONRPCMessage[] = [];
+  client.onmessage = (message) => {
+    messages.push(message);
+  };
+  server.enableRequestTracking();
+  await Promise.all([client.start(), server.connect(peer)]);
+  try {
+    const send = (args: Record<string, unknown>) =>
+      client.send({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "get_users_by_id", arguments: args },
+      });
+    await Promise.all([
+      send({ id: "2" }),
+      send({}),
+      send({ id: "fail" }),
+      send({ id: "missing" }),
+    ]);
+    await expect.poll(() => messages.length).toBe(4);
+    expect(calls).toHaveLength(3);
+    expect(calls).toEqual(
+      expect.arrayContaining([{ id: "2" }, { id: "fail" }, { id: "missing" }]),
+    );
+    const replies = messages
+      .filter(isJSONRPCResultResponse)
+      .map(({ result }) => result);
+    expect(replies).toHaveLength(4);
+    for (const result of replies)
+      expect(result._meta).toEqual(TARGET_CONTENT_RESULT_META);
+    expect(replies).toContainEqual(
+      expect.objectContaining({
+        structuredContent: expect.objectContaining({ status: 200 }),
+      }),
+    );
+    const errors = replies
+      .filter((reply) => reply["isError"] === true)
+      .map(resultText);
+    expect(errors).toHaveLength(3);
+    expect(errors).toContain("fixture failure");
+    const projected = errors
+      .filter((text) => text !== "fixture failure")
+      .map((text) => analysisErrorProjectionSchema.parse(JSON.parse(text)));
+    expect(projected).toEqual(
+      expect.arrayContaining(
+        ["get_users_by_id", "environment-serve"].map((operation) =>
+          expect.objectContaining({
+            code: "invalid_request",
+            details: expect.objectContaining({ operation }),
+          }),
+        ),
+      ),
+    );
+    expect(await server.drainRequests(1000)).toBe(true);
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+  }
+});
+
+it("stops replay reply encoding when the MCP caller cancels", async () => {
+  const body = { label: "x".repeat(160 * 1024) };
+  const capture = timedCaptureEvidence([["GET", "/api/items", body]]);
+  const replaySource = environmentServeSource(
+    environmentStateServeFixture(capture),
+  );
+  expect(replaySource.exchanges.get(0)?.bodyText).toBe(JSON.stringify(body));
+  const answer = environmentToolAnswer(replaySource, undefined);
+  const [client, peer] = InMemoryTransport.createLinkedPair();
+  const cancelled = createDeferred<void>();
+  let calls = 0;
+  const server = createEnvironmentMcpServer(
+    replaySource.manifest.name,
+    environmentToolDefinitions(replaySource, replaySource.manifest.name),
+    (tool, args) => {
+      const result = answer(tool, args);
+      if (++calls === 1)
+        void setImmediate()
+          .then(() =>
+            client.send({
+              jsonrpc: "2.0",
+              method: "notifications/cancelled",
+              params: { requestId: 1 },
+            }),
+          )
+          .then(cancelled.resolve, cancelled.reject);
+      return result;
+    },
+  );
+  const messages: JSONRPCMessage[] = [];
+  client.onmessage = (message) => {
+    messages.push(message);
+  };
+  server.enableRequestTracking();
+  await Promise.all([client.start(), server.connect(peer)]);
+  const call = (id: number) =>
+    client.send({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "get_items", arguments: {} },
+    });
+  const resultFor = (id: number) =>
+    messages.filter(isJSONRPCResultResponse).find((reply) => reply.id === id)
+      ?.result;
+  try {
+    await call(1);
+    await cancelled.promise;
+    expect(await server.drainRequests(1000)).toBe(true);
+    expect(calls).toBe(1);
+    expect(
+      messages.flatMap((message) => ("id" in message ? [message.id] : [])),
+    ).not.toContain(1);
+
+    await client.send({ jsonrpc: "2.0", id: 2, method: "ping" });
+    await expect.poll(() => resultFor(2)).toEqual({});
+    await call(3);
+    await expect.poll(() => resultFor(3) !== undefined).toBe(true);
+    const result = resultFor(3);
+    if (!isCallToolResult(result)) throw new Error("Expected a replay reply");
+    expect(calls).toBe(2);
+    expect(result.structuredContent).toMatchObject({
+      body,
+      replay: { exact_match: true, truncated: false },
+    });
+    expect(JSON.parse(resultText(result))).toEqual(result.structuredContent);
+    expect(result._meta).toEqual(TARGET_CONTENT_RESULT_META);
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+  }
+});
+
 describe("serveEnvironment", () => {
-  it("marks successful replay and SDK argument failures as target content", async () => {
+  it("marks replay results and reports argument failures before invoking a tool", async () => {
     const entry = await start();
     const url = new URL(entry.url);
     expect(entry.card.name).toBe("grafana-example");
@@ -403,22 +580,39 @@ describe("serveEnvironment", () => {
         body: { login: "probe" },
         replay: { exact_match: true, evidence_id: source.evidenceId },
       });
-      expect(
-        JSON.parse(String((exact.content as { text: string }[])[0]?.text)),
-      ).toEqual(exact.structuredContent);
-      const missing = await client.callTool({
-        name: "get_users_by_id",
-        arguments: {},
-      });
-      expect(missing.isError).toBe(true);
-      expect(missing._meta).toEqual(TARGET_CONTENT_RESULT_META);
-      const unknown = await client.callTool({
-        name: "get_users_by_id",
-        arguments: { id: "2", unrecognized_option: "x" },
-      });
-      expect(unknown.isError).toBe(true);
-      expect(unknown._meta).toEqual(TARGET_CONTENT_RESULT_META);
-      expect(unknown.structuredContent).toBeUndefined();
+      expect(JSON.parse(resultText(exact))).toEqual(exact.structuredContent);
+      for (const args of [{}, { id: "2", unrecognized_option: "x" }]) {
+        const result = await client.callTool({
+          name: "get_users_by_id",
+          arguments: args,
+        });
+        expect(result.isError).toBe(true);
+        expect(result._meta).toEqual(TARGET_CONTENT_RESULT_META);
+        expect(result.structuredContent).toBeUndefined();
+        const failure = analysisErrorProjectionSchema.parse(
+          JSON.parse(resultText(result)),
+        );
+        expect(failure).toMatchObject({
+          code: "invalid_request",
+          category: "invalid_input",
+          remediation: { action: expect.stringContaining("tools/list") },
+          details: {
+            operation: "get_users_by_id",
+            issues: [
+              {
+                reason: "invalid_value",
+                path: [],
+                message: expect.stringContaining(
+                  "id" in args ? "additional" : "id",
+                ),
+              },
+            ],
+          },
+        });
+      }
+      await expect(
+        client.callTool({ name: "no_such_environment_tool", arguments: {} }),
+      ).rejects.toMatchObject({ code: ProtocolErrorCode.InvalidParams });
     } finally {
       await client.close();
     }

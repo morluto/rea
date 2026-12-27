@@ -840,7 +840,7 @@ it("checks unused code after preparing the build without transferring Knip metad
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const steps = ci?.workflow.jobs?.build?.steps ?? [];
   const prepare = steps.findIndex(
-    (step) => step.run === "npm run test:prepare",
+    (step) => step.run === "node --run test:prepare",
   );
   const check = steps.findIndex(
     (step) => step.run === "node scripts/run-turbo.mjs run knip",

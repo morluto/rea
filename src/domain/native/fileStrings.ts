@@ -106,9 +106,6 @@ const printableCodePoint = (codePoint: number): boolean =>
     codePoint !== 0xffff &&
     codePoint <= 0x10ffff);
 
-const printableUtf16Unit = (unit: number): boolean =>
-  unit < 0x100 && printableCodePoint(unit);
-
 interface Run {
   start: number;
   bytes: number;
@@ -332,29 +329,48 @@ export const createFileStringScanner = (options: {
       undefined,
     ];
     const littleEndian = encoding === "utf-16le";
+    const canBePrintable = (
+      first: number | undefined,
+      second: number | undefined,
+    ) => {
+      const high = littleEndian ? second : first;
+      const low = littleEndian ? first : second;
+      return (
+        (high === undefined || high === 0) &&
+        (low === undefined || printableCodePoint(low))
+      );
+    };
+    let splitStart = false;
     lanes.push({
       push(byte, offset) {
         const starts = offset % 2 === 0 ? 0 : 1;
         const completes = starts === 0 ? 1 : 0;
         const first = pending[completes];
         pending[starts] = byte;
-        if (first === undefined) return;
+        if (first === undefined) {
+          splitStart = canBePrintable(undefined, byte);
+          return;
+        }
         pending[completes] = undefined;
-        const unit = littleEndian ? first | (byte << 8) : (first << 8) | byte;
-        const start = offset - 1;
-        if (printableUtf16Unit(unit)) {
-          const cut =
-            start === windowStart + 1 && windowStart % 2 !== completes;
-          append((runs[completes] ??= begin(start, cut)), unit, 2);
+        if (canBePrintable(first, byte)) {
+          const start = offset - 1;
+          const cut = splitStart && start === windowStart + 1;
+          append(
+            (runs[completes] ??= begin(start, cut)),
+            littleEndian ? first : byte,
+            2,
+          );
         } else runs[completes] = close(runs[completes], encoding);
       },
       end() {
         for (const parity of [0, 1] as const) {
           const run = runs[parity];
+          const first = pending[parity];
           const split =
-            pending[parity] !== undefined &&
+            first !== undefined &&
             run !== undefined &&
-            run.start + run.bytes === windowEnd - 1;
+            run.start + run.bytes === windowEnd - 1 &&
+            canBePrintable(first, undefined);
           pending[parity] = undefined;
           runs[parity] = close(run, encoding, split);
           if (overflow !== undefined) break;

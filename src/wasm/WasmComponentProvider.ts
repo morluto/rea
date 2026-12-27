@@ -185,7 +185,7 @@ export class WasmComponentProvider implements WasmComponentPort {
         completed = { sha256: snapshot.sha256, bytes: snapshot.bytes.length };
         assertArtifactReadActive(options?.signal);
         return ok(await this.#decode(input.path, snapshot, options?.signal));
-      });
+      }, options?.signal);
     } catch (cause: unknown) {
       return err(failureFor(cause, input.path, completed, options?.signal));
     }

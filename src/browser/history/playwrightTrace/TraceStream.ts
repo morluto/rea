@@ -25,11 +25,7 @@ import {
   type TraceEvent,
 } from "../../../domain/playwrightTrace/playwrightTrace.js";
 import { captureObject } from "../CaptureRedaction.js";
-import {
-  CAPTURE_FORMAT,
-  CAPTURE_LIMITS,
-  CaptureFormatError,
-} from "../CaptureFormatError.js";
+import { CAPTURE_FORMAT, CaptureFormatError } from "../CaptureFormatError.js";
 import {
   parseCaptureJsonForRetainedTypes,
   type SelectiveCaptureJsonResult,

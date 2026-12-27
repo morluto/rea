@@ -158,6 +158,10 @@ export const CLI_COMMAND_REGISTRATIONS = {
     () => import("./mavenGradleMetadataCommands.js"),
     "registerMavenGradleMetadataCommands",
   ),
+  jvmDebugMetadata: cliRegistrar(
+    () => import("./jvmDebugMetadataCommands.js"),
+    "registerJvmDebugMetadataCommands",
+  ),
   sqlite: cliRegistrarWithEnvironment(
     () => import("./sqliteCommands.js"),
     "registerSqliteCommands",
@@ -185,12 +189,21 @@ export const CLI_COMMAND_REGISTRATIONS = {
       ),
   ),
   managed: withAnalysis(
-    () => import("./managedCommands.js"),
+    () => import("./managedInspectionCommands.js"),
     (module, context) =>
-      module.registerManagedCommands(
+      module.registerManagedInspectionCommands(
         context.cli,
         context.logger,
-        context.analysis,
+        context.analysis.runProviderAnalysis,
+      ),
+  ),
+  managedWorkflow: withAnalysis(
+    () => import("./managedCommands.js"),
+    (module, context) =>
+      module.registerManagedWorkflowCommands(
+        context.cli,
+        context.logger,
+        context.analysis.runManagedProviderEvidence,
       ),
   ),
   firmware: cliRegistrarWithEnvironment(
@@ -384,12 +397,13 @@ const CLI_FAMILY_REGISTRATIONS: {
     "erlang",
     "v8CodeCache",
     "mavenGradleMetadata",
+    "jvmDebugMetadata",
     "sqlite",
     "artifact",
     "artifactComparison",
     "appleBundleArtifact",
   ],
-  managed: ["managed"],
+  managed: ["managed", "managedWorkflow"],
   firmware: ["firmware"],
   uefi: ["uefi"],
   android: ["android"],

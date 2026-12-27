@@ -52,6 +52,37 @@ const inferred = (statement: string, index = 1, other = "return 0;") => ({
 it("retains a protected return and the fallback", () => {
   expect(read(simple, [0, 3, 3])).toEqual(inferred("return 4;"));
 });
+it.each([
+  { exceptions: [1, 3, 3, 3, 0, 0] },
+  { exceptions: [1, 3, 3, 3, 0, 0], signature: [0, 0, 0, 2] },
+  { exceptions: [2, 0, 0, 3, 0, 0, 0, 3, 3, 0, 0] },
+])("keeps the class listing around an empty try range %#", (options) => {
+  const abc = inspectAbc(
+    traceAbc(simple, {
+      maxScope: 2,
+      locals: 4,
+      secondBody: [0x47],
+      ...options,
+    }),
+    new Budget(8192),
+  );
+  if (abc.status !== "decoded") throw new Error(JSON.stringify(abc));
+  expect(abc.methods.map(({ reconstruction }) => reconstruction)).toMatchObject(
+    [{ status: "unsupported", offset: 0 }, { status: "inferred" }],
+  );
+});
+it("does not reconstruct a catch around an empty try range", () => {
+  const start = prologue.length;
+  const target = start + 4;
+  const code = [...prologue, 0x10, handler.length, 0, 0, ...handler, 0x47];
+  expect(read(code, [start, start, target], { signature })).toMatchObject({
+    status: "unsupported",
+    offset: 0,
+  });
+});
+it("rejects an exception range that ends before it starts", () => {
+  expect(read(simple, [3, 2, 3])).toMatchObject({ status: "malformed" });
+});
 it("retains a direct catch-all that rethrows the original value", () => {
   expect(read([0x24, 4, 0x48, 0xd5, 0xd1, 3], [0, 3, 3])).toEqual(
     inferred("return 4;", 1, "throw caught1;"),
