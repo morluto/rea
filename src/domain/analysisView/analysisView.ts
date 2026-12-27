@@ -83,7 +83,10 @@ import {
 } from "./ociImageLayoutView.js";
 import { projectNativeExportsView } from "./nativeExportsView.js";
 import { projectPeImportsView } from "./peImportsView.js";
-import { projectPeResourcesView } from "./peResourcesView.js";
+import {
+  projectPeResourcesView,
+  projectPeResourcesViewSteps,
+} from "./peResourcesView.js";
 import { projectElfDependenciesView } from "./elfDependenciesView.js";
 import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
@@ -255,6 +258,10 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (view.kind === "summary" && parent.operation === "inspect_pe_resources") {
+    const result = yield* projectPeResourcesViewSteps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_vsix_package") {
     const result = yield* projectVsixPackageViewSteps(parent, view);
     return () => result;
