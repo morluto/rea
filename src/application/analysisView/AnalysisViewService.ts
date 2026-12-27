@@ -164,25 +164,31 @@ const inspectFormatRecordPage = async (
       },
       (completed) => {
         projected = project(completed);
-        return projected.ok ? projected.value : undefined;
       },
     );
     projected = project(items);
   } catch (cause: unknown) {
+    const failure = translateArtifactFailure(
+      INSPECT_ANALYSIS_VIEW_OPERATION,
+      view.artifact_path,
+      cause,
+    );
+    if (!projected?.ok) return err(failure);
+    if (!signal?.aborted)
+      return err(failure.retainPartialObservation(projected.value));
     return err(
-      translateArtifactFailure(
+      analysisErrorWithCleanupDependencies(
+        cancelledBy(INSPECT_ANALYSIS_VIEW_OPERATION, signal, {
+          partialObservation: projected.value,
+        }),
+        failure,
         INSPECT_ANALYSIS_VIEW_OPERATION,
-        view.artifact_path,
-        cause,
       ),
     );
   }
-  if (!projected.ok || !signal?.aborted) return projected;
-  return err(
-    cancelledBy(INSPECT_ANALYSIS_VIEW_OPERATION, signal, {
-      partialObservation: projected.value,
-    }),
-  );
+  return projected.ok
+    ? cancelledFileViewResult(projected, signal, projected.value)
+    : projected;
 };
 
 const inspectFileView = async (
@@ -424,8 +430,10 @@ const projectInterruptibleResolvedView = async (
       parent.operation === "inspect_deb_package" ||
       parent.operation === "inspect_oci_image_layout" ||
       parent.operation === "inspect_sqlite_database" ||
+      parent.operation === "recover_protobuf_descriptors" ||
       parent.operation === "inspect_desktop_application" ||
       parent.operation === "inspect_evtx_archive" ||
+      parent.operation === "inspect_devicetree" ||
       parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "inspect_python_wheel" ||
       parent.operation === "inspect_nettrace" ||
@@ -434,6 +442,7 @@ const projectInterruptibleResolvedView = async (
       parent.operation === "inspect_baml" ||
       parent.operation === "inspect_pe_imports" ||
       parent.operation === "inspect_pe_resources" ||
+      parent.operation === "inspect_uniffi_library" ||
       parent.operation === "inspect_vsix_package" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);
   const artifactInventorySummary =

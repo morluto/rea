@@ -43,6 +43,10 @@ const RIZIN_SHARED_INPUTS = [
   "src/process/ownedDebuggerSession.ts",
   "src/process/ProviderProcess.ts",
 ];
+const GHIDRA_VERIFIER_INTERRUPTION =
+  "scripts/lib/verifier-command-interruption.mjs";
+const GHIDRA_FIXTURE_TOOLCHAIN =
+  "tests/conformance/ghidra/fixture-toolchain.mjs";
 const GHIDRA_ARM_INPUTS = [
   "scripts/verify-real-ghidra-arm.mjs",
   "scripts/lib/arm-objcopy.*",
@@ -93,6 +97,7 @@ const BROWSER_OBSERVATION_INPUTS = [
   "src/cli/browserCommands.ts",
   "src/cli/browserContractCommands.ts",
   "src/composition/browserObservation.ts",
+  "src/contracts/browserToolContracts.ts",
 ];
 
 const HAR_PROJECTION_INPUTS =
@@ -126,7 +131,11 @@ const CLI_LAUNCHER_INPUTS = [
 
 const VERIFIER_SOURCE_LOADER = "scripts/lib/verifier-source-loader.mjs";
 const MCP_VERIFIER_RESULTS = "scripts/lib/mcp-verifier-results.mjs";
-const OWNED_MCP_STDIO = "scripts/lib/owned-mcp-stdio.mjs";
+const EARLY_SHARED_VERIFIER_INPUTS = ["src/process/OwnedMcpStdioTransport.ts"];
+const OWNED_MCP_STDIO_INPUTS = [
+  "scripts/lib/owned-mcp-stdio.mjs",
+  ...EARLY_SHARED_VERIFIER_INPUTS,
+];
 const VERIFIER_RUN = "scripts/lib/verifier-run.mjs";
 const VERIFIER_FIXTURE = "scripts/lib/verifier-fixture.mjs";
 const VERIFIER_CLEANUP = "scripts/lib/verifier-cleanup.mjs";
@@ -153,7 +162,7 @@ const PATH_SCOPES = {
     ...VERIFIER_FIXTURE_LIFECYCLE_INPUTS,
     VERIFIER_FILE_SHA256,
     MCP_VERIFIER_RESULTS,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     UBUNTU_ARCHIVE_ACTION,
     HOST_APT_PACKAGES_ACTION,
     "tests/boundary/captures/**",
@@ -161,7 +170,10 @@ const PATH_SCOPES = {
     "tests/boundary/mcp/packetCaptureMcp.test.ts",
     "tests/boundary/pcap/**",
     "tests/acceptance/pcapVerifier.test.ts",
+    "tests/fixtures/pcap/capinfos-stub.sh",
+    "tests/fixtures/pcap/inspectConfiguredPcapStubs.ts",
     "tests/fixtures/pcap/offlineHttpCapture.ts",
+    "tests/fixtures/pcap/tshark-stub.sh",
     "src/captures/**",
     "src/pcap/**",
     "src/domain/pcap/**",
@@ -190,7 +202,7 @@ const PATH_SCOPES = {
     VERIFIER_RUN,
     ...VERIFIER_FIXTURE_LIFECYCLE_INPUTS,
     MCP_VERIFIER_RESULTS,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     "tests/boundary/signals/**",
     "tests/boundary/cli/signalCleanup.test.ts",
     "tests/boundary/mcp/signalRecordingMcp.test.ts",
@@ -216,7 +228,7 @@ const PATH_SCOPES = {
     "scripts/verify-reconstruction-readiness.mjs",
     "scripts/lib/complete-evidence.mjs",
     "scripts/lib/verifier-cleanup.mjs",
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     ...CLI_LAUNCHER_INPUTS,
   ],
   reverse_tools: [
@@ -287,7 +299,7 @@ const PATH_SCOPES = {
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     MCP_VERIFIER_RESULTS,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     "src/server/offlineInspectionToolBindings.ts",
     "src/artifacts/InesArtifactReader.ts",
     PACKAGE_COMMAND_VERIFIER_INPUTS,
@@ -455,7 +467,7 @@ const PATH_SCOPES = {
     "scripts/verify-release-artifact.mjs",
     "scripts/lib/release-package-canary.mjs",
     VERIFIER_MCP_OWNER,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     "scripts/lib/verify-package-core.*",
     "tests/boundary/mcp/packageCatalogVerification.test.ts",
@@ -685,12 +697,12 @@ const PATH_SCOPES = {
   ],
   browser: [
     ...CLI_LAUNCHER_INPUTS,
-    VERIFIER_CLEANUP,
+    ...VERIFIER_FIXTURE_LIFECYCLE_INPUTS,
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     ".github/workflows/real-browser.yml",
     PACKAGE_COMMAND_VERIFIER_INPUTS,
     ...CHROME_VERIFICATION_ACTIONS,
@@ -741,7 +753,6 @@ const PATH_SCOPES = {
     "src/server/createServer.ts",
     "src/cli/webModuleCommands.ts",
     "src/application/BrowserEvidence.ts",
-    "src/contracts/browserToolContracts.ts",
     "src/cli/browserAdvancedCommands.ts",
     "src/cli/environmentCommands.ts",
     "src/cli.ts",
@@ -784,7 +795,7 @@ const PATH_SCOPES = {
     "src/domain/analysisError*.ts",
     "scripts/verify-binary-layout.mjs",
     VERIFIER_MCP_OWNER,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     OWNERSHIP_PS_TRACE,
     "scripts/lib/elf-section-name-fixtures.mjs",
     "scripts/lib/large-result-mcp.mjs",
@@ -823,7 +834,7 @@ const PATH_SCOPES = {
     "src/resources/ArtifactReader.ts",
     "scripts/verify-evm-interface.mjs",
     VERIFIER_MCP_OWNER,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     OWNERSHIP_PS_TRACE,
     "scripts/verify-solidity-metadata.mjs",
     "scripts/verify-solidity-source-map.mjs",
@@ -868,9 +879,10 @@ const PATH_SCOPES = {
   javascript_recovery: [
     COMPLETE_EVIDENCE_VERIFIER,
     MCP_VERIFIER_RESULTS,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     VERIFIER_SOURCE_LOADER,
     ".github/workflows/real-javascript-recovery.yml",
+    "src/javascript/analysis/**",
     "src/javascript/recovery/**",
     "src/domain/javascript/**",
     "src/application/javascript/JavaScriptApplicationService.ts",
@@ -878,7 +890,9 @@ const PATH_SCOPES = {
     "src/application/javascript/JavaScriptArtifactReconstruction.ts",
     "src/application/javascript/JavaScriptRecovery*.ts",
     "src/ports/javascript/JavaScriptRecovery*.ts",
+    "src/composition/javascriptAnalysisWorkerProcess.ts",
     "src/composition/javascriptRecovery.ts",
+    "src/composition/javascriptSourceAnalysis.ts",
     "src/contracts/javascript/javascriptRecoveryToolContracts.ts",
     "src/cli/javascriptRecoveryCommands.ts",
     "src/cli/javascriptApplicationAnalysis.ts",
@@ -901,7 +915,7 @@ const PATH_SCOPES = {
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     MCP_VERIFIER_RESULTS,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     ".github/workflows/real-recorded-crash.yml",
     ".github/actions/install-verifier-package/**",
     "bridge/pwntools/**",
@@ -939,7 +953,7 @@ const PATH_SCOPES = {
     ...VERIFIER_FIXTURE_LIFECYCLE_INPUTS,
     VERIFIER_FILE_SHA256,
     MCP_VERIFIER_RESULTS,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     ".github/workflows/real-web-network-captures.yml",
     "scripts/ci/install-npm-toolchain.mjs",
     "scripts/ci/npm-toolchain-integrity.json",
@@ -983,7 +997,7 @@ const PATH_SCOPES = {
     "src/browser/assets/**",
     "src/domain/webScriptExport*.ts",
     ...VERIFIER_COMMAND_INPUTS,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     "scripts/lib/browser-worker-e2e.mjs",
     "scripts/fixtures/browser-worker-site.mjs",
     "src/browser/CdpWorkerCapture.ts",
@@ -1107,7 +1121,7 @@ const PATH_SCOPES = {
     ...GHIDRA_ARM_INPUTS,
     ...GHIDRA_PROJECT_COVERAGE_INPUTS,
     VERIFIER_MCP_OWNER,
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     "bridge/ghidra/**",
     "src/ghidra/GhidraBridgeSources.ts",
     "src/ghidra/GhidraClient.ts",
@@ -1117,6 +1131,8 @@ const PATH_SCOPES = {
     "src/providers/BridgeStartupCoordinator.ts",
     "scripts/verify-ghidra-bridge-sources.mjs",
     "scripts/verify-real-ghidra-xtensa.mjs",
+    GHIDRA_FIXTURE_TOOLCHAIN,
+    GHIDRA_VERIFIER_INTERRUPTION,
     "scripts/verify-ghidra-prototype-conflicts.mjs",
     "tests/conformance/ghidra/ReaInstructionContextProbe.java",
     "tests/conformance/ghidra/ReaComputedCallCoverageProbe.java",
@@ -1134,7 +1150,7 @@ const PATH_SCOPES = {
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     ".github/workflows/real-go-binary.yml",
-    OWNED_MCP_STDIO,
+    ...OWNED_MCP_STDIO_INPUTS,
     "src/go/**",
     "src/domain/go/**",
     "src/domain/binaryContainer.ts",
@@ -1218,10 +1234,14 @@ export function testShardJob(event, tier, mode) {
     : "test-shard";
 }
 
-const sameJobs = (paths, jobs, selection = {}) => ({
+const sameJobs = (paths, jobs, { earlyInputs = [], ...selection } = {}) => ({
   paths,
   required: { fast: jobs, full: jobs },
   ...selection,
+  earlyInputs: [
+    ...earlyInputs,
+    ...EARLY_SHARED_VERIFIER_INPUTS.filter((input) => paths.includes(input)),
+  ],
 });
 export const CI_LANES = {
   code: {
@@ -1233,7 +1253,7 @@ export const CI_LANES = {
     selectedTests: ["build", "test-shard", "test"],
   },
   runtime: sameJobs(
-    [OWNED_MCP_STDIO, ...VERIFIER_COMMAND_INPUTS],
+    [...OWNED_MCP_STDIO_INPUTS, ...VERIFIER_COMMAND_INPUTS],
     ["windows-native-build", "package-e2e"],
   ),
   package: sameJobs(PATH_SCOPES.package, ["windows-curated"], {
@@ -1311,6 +1331,8 @@ export const CI_LANES = {
     earlyInputs: [
       ...GHIDRA_PROJECT_COVERAGE_INPUTS,
       ...GHIDRA_ARM_INPUTS,
+      GHIDRA_FIXTURE_TOOLCHAIN,
+      GHIDRA_VERIFIER_INTERRUPTION,
       CANONICAL_OUTPUT_SCHEMA,
     ],
   }),
@@ -1339,7 +1361,7 @@ export const CI_LANES = {
       ...CLI_LAUNCHER_INPUTS,
       COMPLETE_EVIDENCE_VERIFIER,
       MCP_VERIFIER_RESULTS,
-      OWNED_MCP_STDIO,
+      ...OWNED_MCP_STDIO_INPUTS,
       VERIFIER_MCP_OWNER,
       "src/server/serviceToolBindings.ts",
       "scripts/lib/mcp-verification-environment.mjs",

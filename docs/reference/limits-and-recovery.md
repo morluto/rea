@@ -234,7 +234,7 @@ their per-call budgets (`max_file_bytes`, entry, depth and decoded-byte budgets,
 `compare_wasm_interfaces` (`max_interface_bytes`),
 `trace_web_source_location` (`source_map_limits.*`),
 `inspect_v8_code_cache` (`max_file_bytes`, `max_strings`) and
-`inspect_erlang_beam` and `inspect_model_artifact` (`max_pickle_opcodes`,
+`inspect_erlang_beam` and `inspect_model_artifact` (`max_report_bytes`, `max_pickle_opcodes`,
 `max_pickle_memo_entries`; see [model files](../model-artifacts.md#bounds-and-unsupported-inputs))
 report it too. For `inspect_elf_unwind_ranges`, `max_text_bytes` (default 16 MiB, at most 256 MiB) bounds the symbol-name text decoded for one returned page; refusals report `details.limit` without `required_value` (decoding stops at the first excess), and callers can pass a higher `max_text_bytes`, request a smaller page `limit`, or page with `offset`. `inspect_erlang_beam` accepts `max_table_rows` (export,
 import and lambda rows combined; default 65,536, at most 1,048,576).

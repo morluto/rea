@@ -29,6 +29,8 @@ export const devicetreeLimitFailure = (
     { name: limit, maximum },
   );
 
+const ITEMS_PER_STEP = 128;
+const BYTES_PER_STEP = 64 * 1024;
 const align = (n: number) => Math.ceil(n / 4) * 4;
 
 const FDT_STRING_PROPERTIES: ReadonlySet<string> = new Set([
@@ -39,16 +41,20 @@ const FDT_STRING_PROPERTIES: ReadonlySet<string> = new Set([
   "stdout-path",
 ]);
 
-const countPrintableStrings = (raw: Buffer): number => {
+function* countPrintableStringsSteps(raw: Buffer): Generator<void, number> {
   if (raw.length === 0 || raw[raw.length - 1] !== 0) return 0;
   let entries = 0;
-  for (let index = 0; index < raw.length; index += 1) {
-    const byte = raw[index]!;
-    if (byte === 0) entries += 1;
-    else if (byte < 0x20 || byte > 0x7e) return 0;
+  for (let start = 0; start < raw.length; start += BYTES_PER_STEP) {
+    if (start > 0) yield;
+    const end = Math.min(start + BYTES_PER_STEP, raw.length);
+    for (let index = start; index < end; index += 1) {
+      const byte = raw[index]!;
+      if (byte === 0) entries += 1;
+      else if (byte < 0x20 || byte > 0x7e) return 0;
+    }
   }
   return entries;
-};
+}
 
 const FDT_CHOSEN_SUMMARY_PROPERTIES: ReadonlySet<string> = new Set([
   "bootargs",
@@ -76,36 +82,46 @@ const isReferenceMetadata = (path: string) =>
 const isPhandleReference = (path: string, name: string) =>
   FDT_PHANDLE_REFERENCE_PROPERTIES.has(name) && !isReferenceMetadata(path);
 
-const unassignedByteLimitations = (
+function* unassignedByteLimitationSteps(
   bytes: Buffer,
   { header, headerEnd }: ReturnType<typeof readDevicetreeHeader>,
   reservationBytes: number,
   structureBytes: number,
-): readonly string[] => {
+): Generator<void, readonly string[]> {
   const unassigned = new NonzeroByteCounts();
   for (const { offset, length } of unaccountedRanges(0, header.totalsize, [
     { offset: 0, size: headerEnd },
     { offset: header.off_mem_rsvmap, size: reservationBytes },
     { offset: header.off_dt_struct, size: structureBytes },
     { offset: header.off_dt_strings, size: header.size_dt_strings },
-  ]))
-    unassigned.observe(bytes.subarray(offset, offset + length), offset);
+  ])) {
+    const end = offset + length;
+    for (let start = offset; start < end; start += BYTES_PER_STEP) {
+      if (start > offset) yield;
+      unassigned.observe(
+        bytes.subarray(start, Math.min(start + BYTES_PER_STEP, end)),
+        start,
+      );
+    }
+  }
   const { nonzeroBytes: count, firstNonzero: first } = unassigned;
   if (first === undefined) return [];
   return [
     `${String(count)} nonzero ${count === 1 ? "byte" : "bytes"} inside the FDT totalsize ${count === 1 ? "belongs" : "belong"} to no FDT block and ${count === 1 ? "was" : "were"} not decoded. The first is at file offset ${String(first)}.`,
   ];
-};
+}
 
-export const parseDevicetree = (
-  bytes: Buffer,
-  artifact: Devicetree["artifact"],
-  input: InspectDevicetreeInput,
-): {
+interface ParsedDevicetree {
   report: Devicetree;
   structureLimitations: readonly string[];
   unassignedLimitations: readonly string[];
-} => {
+}
+
+export function* parseDevicetreeSteps(
+  bytes: Buffer,
+  artifact: Devicetree["artifact"],
+  input: InspectDevicetreeInput,
+): Generator<void, ParsedDevicetree> {
   if (bytes.length > input.max_file_bytes)
     throw devicetreeLimitFailure("max_file_bytes", input.max_file_bytes);
   const layout = readDevicetreeHeader(bytes);
@@ -133,9 +149,12 @@ export const parseDevicetree = (
         input.max_decoded_bytes,
       );
   };
+  let examinedItems = 0;
+  const checkpoint = () => ++examinedItems % ITEMS_PER_STEP === 0;
   const reservations: Devicetree["reservations"] = [];
   let cursor = header.off_mem_rsvmap;
   for (;;) {
+    if (checkpoint()) yield;
     if (cursor > reservationEnd - 16)
       malformed("Unterminated or overlapping FDT reservation block");
     const address = reader.word(cursor, 64),
@@ -152,17 +171,25 @@ export const parseDevicetree = (
     });
   }
   const reservationBytes = cursor - header.off_mem_rsvmap;
-  const text = (
+  function* readTextSteps(
     start: number,
     stop: number,
-  ): { value: string; next: number } => {
+  ): Generator<void, { value: string; next: number }> {
     const nul = bytes.indexOf(0, start);
     if (nul < start || nul >= stop) return malformed("Unterminated FDT name");
     const raw = bytes.subarray(start, nul);
-    if (raw.some((c) => c < 0x20 || c > 0x7e)) malformed("Non-ASCII FDT name");
+    for (let offset = 0; offset < raw.length; offset += BYTES_PER_STEP) {
+      if (offset > 0) yield;
+      if (
+        raw
+          .subarray(offset, offset + BYTES_PER_STEP)
+          .some((c) => c < 0x20 || c > 0x7e)
+      )
+        malformed("Non-ASCII FDT name");
+    }
     admit(raw.length * 2);
     return { value: raw.toString("ascii"), next: nul + 1 };
-  };
+  }
   const names = new Map<number, string>();
   const propertiesByPath = new Map<
     string,
@@ -179,6 +206,7 @@ export const parseDevicetree = (
   };
   const padding = new NonzeroByteCounts();
   while (cursor < structEnd) {
+    if (checkpoint()) yield;
     need(4);
     const offset = cursor,
       token = u32(cursor);
@@ -188,7 +216,7 @@ export const parseDevicetree = (
         throw devicetreeLimitFailure("max_depth", input.max_depth);
       if (nodes.length >= input.max_nodes)
         throw devicetreeLimitFailure("max_nodes", input.max_nodes);
-      const name = text(cursor, structEnd);
+      const name = yield* readTextSteps(cursor, structEnd);
       const next = align(name.next);
       need(next - cursor);
       if (name.next < next)
@@ -236,10 +264,10 @@ export const parseDevicetree = (
         malformed("FDT property string offset out of range");
       let name = names.get(nameoff);
       if (name === undefined) {
-        name = text(
+        name = (yield* readTextSteps(
           header.off_dt_strings + nameoff,
           header.off_dt_strings + header.size_dt_strings,
-        ).value;
+        )).value;
         names.set(nameoff, name);
       }
       const propertyMap = propertiesByPath.get(owner.node.path);
@@ -255,7 +283,9 @@ export const parseDevicetree = (
         FDT_STRING_PROPERTIES.has(name) || owner.node.path === "/aliases";
       if (stringProperty) admit(raw.length * 4);
       let strings: string[] | null = null;
-      const entries = stringProperty ? countPrintableStrings(raw) : 0;
+      const entries = stringProperty
+        ? yield* countPrintableStringsSteps(raw)
+        : 0;
       if (entries > 0) {
         admit(entries * 32);
         const repeatedInSummary =
@@ -307,7 +337,7 @@ export const parseDevicetree = (
       : [
           `FDT structure padding contains ${String(padding.nonzeroBytes)} nonzero ${padding.nonzeroBytes === 1 ? "byte" : "bytes"}. The first is at file offset ${String(padding.firstNonzero)}.`,
         ];
-  const unassignedLimitations = unassignedByteLimitations(
+  const unassignedLimitations = yield* unassignedByteLimitationSteps(
     bytes,
     layout,
     reservationBytes,
@@ -334,6 +364,7 @@ export const parseDevicetree = (
     coverageComplete = false;
   };
   for (const node of nodes) {
+    if (checkpoint()) yield;
     const declared: number[] = [];
     let malformedPhandle = false;
     for (const name of FDT_PHANDLE_PROPERTIES) {
@@ -410,15 +441,19 @@ export const parseDevicetree = (
       let p = reg.offset;
       p < reg.offset + reg.bytes;
       p += (addresses + sizes) * 4
-    )
+    ) {
+      if (checkpoint()) yield;
       reg.derived.reg.push({
         address: readCells(p, addresses),
         size: readCells(p + addresses * 4, sizes),
       });
+    }
   }
   const references: Devicetree["references"] = [];
   for (const node of nodes) {
+    if (checkpoint()) yield;
     for (const property of node.properties) {
+      if (checkpoint()) yield;
       if (!isPhandleReference(node.path, property.name)) continue;
       const phandle = property.derived.cells?.[0];
       if (phandle === undefined) {
@@ -443,7 +478,11 @@ export const parseDevicetree = (
       });
     }
   }
-  const aliasNames = propertiesByPath.get("/aliases")?.keys() ?? [];
+  const aliases: Devicetree["summary"]["aliases"] = [];
+  for (const name of propertiesByPath.get("/aliases")?.keys() ?? []) {
+    if (checkpoint()) yield;
+    aliases.push({ name, path: singleString("/aliases", name) });
+  }
   const report: Devicetree = {
     artifact,
     header,
@@ -456,10 +495,7 @@ export const parseDevicetree = (
       model: singleString("/", "model"),
       bootargs: singleString("/chosen", "bootargs"),
       stdout_path: singleString("/chosen", "stdout-path"),
-      aliases: Array.from(aliasNames, (name) => ({
-        name,
-        path: singleString("/aliases", name),
-      })),
+      aliases,
     },
     coverage: {
       status: knownCoverage(coverageComplete, "see limitations"),
@@ -470,4 +506,14 @@ export const parseDevicetree = (
     limitations,
   };
   return { report, structureLimitations, unassignedLimitations };
+}
+
+export const parseDevicetree = (
+  ...args: Parameters<typeof parseDevicetreeSteps>
+): ParsedDevicetree => {
+  const steps = parseDevicetreeSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
 };

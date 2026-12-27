@@ -24,9 +24,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   appleIps: { cases: ["tests/acceptance/appleIpsArmJoinCli.test.ts"] },
   applicationWorkflows: {
-    cases: [
-      "tests/acceptance/applications/applicationVersionMatchingCli.test.ts",
-    ],
+    cases: ["tests/acceptance/applications/applicationWorkflowCli.test.ts"],
   },
   artifactGraph: {
     cases: ["tests/acceptance/artifactAdmittedIdentityMcp.test.ts"],
@@ -155,9 +153,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   modelArtifact: { cases: ["tests/acceptance/modelArtifactCli.test.ts"] },
   nativeExports: {
-    cases: [
-      "tests/acceptance/applications/nativeExportsDynamicSegment.test.ts",
-    ],
+    cases: ["tests/acceptance/applications/nativeExportsViews.test.ts"],
   },
   nativeInitializers: {
     cases: ["tests/acceptance/nativeInitializersCli.test.ts"],

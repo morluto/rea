@@ -640,6 +640,7 @@ it.each([
 const fixtureLifecycleLanes = {
   apple: true,
   binary_layout: true,
+  browser: true,
   evm: true,
   apk_signature: true,
   javascript_recovery: true,
@@ -692,14 +693,13 @@ it.each([
     "scripts/lib/verifier-cleanup.mjs",
     {
       ...fixtureLifecycleLanes,
-      browser: true,
       web_runtime: true,
       web_source_map: true,
     },
   ],
   ["scripts/lib/verifier-file-sha256.mjs", { apple: true }],
   ["scripts/lib/verifier-fixture.mjs", fixtureLifecycleLanes],
-  ["scripts/lib/fixture-download.mjs", { apple: false }],
+  ["scripts/lib/fixture-download.mjs", { apple: false, browser: false }],
   ["tests/conformance/interface-builder/Main.xib", { apple: true }],
   ["tests/conformance/interface-builder/fixture.c", { apple: true }],
   ["tests/conformance/native/Assets.xcassets/Contents.json", { apple: true }],
@@ -988,6 +988,8 @@ it.each([
   const head = await change(directory, [path], "updated fixture");
   expect(await runPlanScript(directory, base, head)).toMatchObject({
     package: false,
+    packet_capture: !windows,
+    signal_recording: false,
     windowsTestFiles: windows ? suites : [],
     ...(windows ? { testSelection: { mode: "selected", files: suites } } : {}),
   });
@@ -996,6 +998,20 @@ it.each([
       confirmed: { mode: "selected", files: suites, shards: 1 },
     });
 });
+
+it.each([
+  ["inspectConfiguredPcapStubs.ts", true],
+  ["offlineHttpCapture.ts", true],
+  ["README.md", false],
+])(
+  "routes packet capture fixture %s to hosted verification",
+  async (file, selected) => {
+    expect(await classifyPaths([`tests/fixtures/pcap/${file}`])).toMatchObject({
+      packet_capture: selected,
+      signal_recording: false,
+    });
+  },
+);
 
 const windowsOnlyTest =
   'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
@@ -2454,6 +2470,14 @@ it.each([
     "scripts/verify-real-ghidra.mjs",
     { code: true, runtime: false, package: false, apple: false, evm: false },
   ],
+  ...scopeCases(
+    { ghidra_bridge: true },
+    "tests/conformance/ghidra/fixture-toolchain.mjs",
+    "tests/conformance/ghidra/arm-fixture.mjs",
+    "scripts/lib/verifier-command-interruption.mjs",
+  ),
+  ["tests/conformance/ghidra/ppc-fixture.mjs", { ghidra_bridge: false }],
+  ["scripts/lib/package-command-owner.mts", { ghidra_bridge: false }],
   [
     "scripts/verify-real-ghidra-xtensa.mjs",
     { code: true, ghidra_bridge: true, runtime: false, package: false },
@@ -2646,6 +2670,10 @@ it.each([
     "src/application/javascript/JavaScriptApplicationService.ts",
     "src/application/javascript/JavaScriptArtifactAnalysis.ts",
     "src/application/javascript/JavaScriptArtifactReconstruction.ts",
+    "src/composition/javascriptAnalysisWorkerProcess.ts",
+    "src/composition/javascriptSourceAnalysis.ts",
+    "src/javascript/analysis/JavaScriptSourceAnalysis.ts",
+    "src/javascript/analysis/JavaScriptAnalysisWorkerServer.ts",
     "src/server/javascriptRecoveryToolBindings.ts",
     "src/cli/javascriptRecoveryCommands.ts",
   ),
@@ -2761,6 +2789,15 @@ it.each([
     "src/browser/CdpProviderOperations.ts",
     "src/domain/browserObservation.ts",
   ),
+  [
+    "src/contracts/browserToolContracts.ts",
+    {
+      browser: true,
+      web_runtime: false,
+      web_source_map: true,
+      web_network: false,
+    },
+  ],
   ...scopeCases(
     { web_source_map: true, web_runtime: false, web_network: false },
     "src/domain/decodedSourceMap.ts",
@@ -3156,8 +3193,7 @@ it.each([
     "scripts/lib/verifier-cleanup.mjs",
     { code: true, readiness: true, runtime: true, package: true },
   ],
-  [
-    "scripts/lib/owned-mcp-stdio.mjs",
+  ...scopeCases(
     {
       code: true,
       runtime: true,
@@ -3174,12 +3210,15 @@ it.each([
       web_network: true,
       ghidra_bridge: true,
       go_binary: true,
+      android_cli_mcp: true,
       android_metadata: false,
       agentenv: false,
       web_runtime: true,
       web_source_map: false,
     },
-  ],
+    "scripts/lib/owned-mcp-stdio.mjs",
+    "src/process/OwnedMcpStdioTransport.ts",
+  ),
   [
     "tests/conformance/readiness/report/reconstructionReadiness.test.ts",
     { code: true, readiness: false, runtime: false, package: false },
@@ -3305,6 +3344,7 @@ it("selects the JVM source workflow when its shared verification inputs change",
       ".github/actions/windows-cross-compiler/action.yml",
       "scripts/rea.mjs",
       "scripts/lib/owned-mcp-stdio.mjs",
+      "src/process/OwnedMcpStdioTransport.ts",
       "scripts/lib/mcp-verifier-results.mjs",
       "scripts/lib/complete-evidence.mjs",
       "scripts/lib/verifier-cleanup.mjs",
@@ -3346,6 +3386,9 @@ it.each([
   ["src/cli/artifactCommands.ts", true],
   ["src/contracts/artifactToolContracts.ts", true],
   ["src/artifacts/JvmMemberReader.ts", true],
+  ["src/domain/desktop/zipArchive.fixture.ts", true],
+  ["tests/fixtures/jvm/Probe.java", true],
+  ["tests/fixtures/jvm/ArchiveFixture.java", false],
   [".github/workflows/real-jvm-class-identity.yml", true],
   ["src/cli/artifactComparisonCommand.ts", false],
 ] as const)(
