@@ -1496,6 +1496,10 @@ takes precedence. For array results, an exact key in any record takes
 precedence for the entire selection. To request a literal leading space or
 tab explicitly, put the path first or begin it with a dot, as in `setting,. source`.
 
+Repeating a single field path selects it once. For example, `setting,setting`
+returns the same scalar as `setting`. CSV and TSV accept `page.rows,page.rows`
+as one collection. Distinct paths still require separate exports.
+
 Filtering applies to command schemas and structured `--llms` and `--llms-full`
 manifests before token counting or slicing. For example,
 `rea config --schema --json --filter-output options.type` prints
