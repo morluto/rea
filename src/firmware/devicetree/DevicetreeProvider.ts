@@ -5,13 +5,12 @@ import {
 } from "../../domain/parseFailureAnalysisError.js";
 import {
   closeArtifactScope,
-  ArtifactReaderFailure,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { DevicetreePort } from "../../ports/binaryDiagnostics/DevicetreePort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { parameterFileSizeConstraint } from "../../domain/analysisErrorCore.js";
 import {
   DEVICETREE_READ_BUDGETS,
   devicetreeReadBudgetLimit,
@@ -64,7 +63,15 @@ const devicetreeFailure = (
       path: input.path,
       description: "devicetree blob",
       fallbackMessage: "devicetree inspection failed.",
-      recognise: (failure, origin) => {
+      fileSize: (failure) =>
+        parameterFileSizeConstraint(
+          OPERATION,
+          failure.message,
+          devicetreeReadBudgetLimit("max_file_bytes", input.max_file_bytes),
+          failure.observedBytes,
+          { cause: failure },
+        ),
+      recognise: (failure) => {
         if (isParseLimit(failure, DEVICETREE_FORMAT)) {
           const { name, maximum } = failure.failure.limit;
           const parameter = devicetreeReadBudget(name);
@@ -79,25 +86,6 @@ const devicetreeFailure = (
               },
             );
         }
-        if (
-          origin === "owned-or-classified" &&
-          failure instanceof ArtifactReaderFailure &&
-          failure.reason === "limit"
-        )
-          return new AnalysisResourceConstraintError(
-            OPERATION,
-            failure.boundary ?? "memory",
-            failure.message,
-            { max_file_bytes: input.max_file_bytes },
-            {
-              cause: failure,
-              retryable: false,
-              limit: devicetreeReadBudgetLimit(
-                "max_file_bytes",
-                input.max_file_bytes,
-              ),
-            },
-          );
         return undefined;
       },
     },

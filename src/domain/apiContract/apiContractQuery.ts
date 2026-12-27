@@ -7,6 +7,7 @@ import {
   type ParameterBudget,
 } from "../parameterBudget.js";
 import { graphqlContractViewRequestSchema } from "./graphqlContractQuery.js";
+import { API_CONTRACT_FACT_BYTES_BUDGET } from "./contractFactAllowance.js";
 import {
   API_CONTRACT_MAX_FILE_BYTES,
   apiContractDiagnosticSchema,
@@ -106,6 +107,14 @@ const commonInput = {
     "Absolute path to a local API contract document",
   ),
   max_file_bytes: apiContractFileBytesSchema,
+  max_fact_bytes: z
+    .int()
+    .min(API_CONTRACT_FACT_BYTES_BUDGET.minimum)
+    .max(API_CONTRACT_FACT_BYTES_BUDGET.maximum)
+    .optional()
+    .describe(
+      "Maximum estimated bytes retained for API contract facts per call (default 32 MiB, up to 128 MiB); reply paging does not raise this allowance",
+    ),
   detail: z.enum(["summary", "complete"]).default("summary"),
 };
 const selectionDescription =

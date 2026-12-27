@@ -104,9 +104,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
     } else {
       const { call } = await connectLocalToolsMcp();
       const response = await call("observe_web_session", {
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 5,
       });
       expect(response.isError, JSON.stringify(response)).not.toBe(true);

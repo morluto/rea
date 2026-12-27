@@ -1,3 +1,4 @@
+import type { FilesystemImageSource } from "../filesystemImage.js";
 import { truncatedInput } from "../parseFailure.js";
 import {
   EXT4_FORMAT,
@@ -100,18 +101,12 @@ class SegmentJoiner {
   }
 }
 
-export interface Ext4VolumeSource {
-  readonly fileSize: number;
-  readonly read: (offset: number, length: number) => Promise<Buffer>;
-  readonly chargeMapping: (bytes: number) => void;
-}
-
 export class Ext4Volume {
   readonly #inodeTables = new Map<number, number>();
 
   constructor(
     readonly superblock: Ext4Superblock,
-    private readonly source: Ext4VolumeSource,
+    private readonly source: FilesystemImageSource,
   ) {}
 
   async inode(number: number): Promise<Ext4Inode> {
@@ -152,10 +147,18 @@ export class Ext4Volume {
 
   async read(offset: number, length: number, field: string): Promise<Buffer> {
     const { fileSize } = this.source;
-    if (offset + length > fileSize)
+    const { filesystemBytes } = this.superblock;
+    const end = offset + length;
+    if (end > filesystemBytes)
+      throw ext4Malformed(
+        `${field} at bytes ${String(offset)} to ${String(end - 1)} is outside the ${String(filesystemBytes)}-byte filesystem`,
+        offset,
+        field,
+      );
+    if (end > fileSize)
       throw truncatedInput(
         EXT4_FORMAT,
-        `ext4 ${field} at bytes ${String(offset)} to ${String(offset + length - 1)} is past the ${String(fileSize)} available image bytes`,
+        `ext4 ${field} at bytes ${String(offset)} to ${String(end - 1)} is past the ${String(fileSize)} available image bytes`,
         {
           offset,
           field,

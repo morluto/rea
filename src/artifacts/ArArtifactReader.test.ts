@@ -1,5 +1,7 @@
 import { buffer } from "node:stream/consumers";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
 import { inventoryArtifact } from "../../tests/fixtures/artifactInventory.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
@@ -17,38 +19,34 @@ const arFile = (...members: Buffer[]): Buffer =>
 
 const inspect = async (bytes: Buffer, limits?: ArReaderLimits) => {
   const path = await createTestTempFile("rea-ar-", "archive.bin", bytes);
-  const reader = new ArArtifactReader(path, undefined, limits);
-  try {
-    let failure: unknown;
-    const { entries, coverage } = await collectEntriesWithCoverage(
-      reader,
-      (cause) => {
-        failure = cause;
-      },
-    );
-    const contents = new Map<string, string>();
-    for (const entry of entries) {
-      if (entry.kind === "file")
-        contents.set(
-          entry.path,
-          (await buffer(await reader.open(entry))).toString(),
-        );
-      else
-        await expect(reader.open(entry)).rejects.toThrow(
-          "no physical byte range",
-        );
-    }
-    return {
-      entries,
-      failure,
-      coverage,
-      contents,
-      metadata: reader.formatMetadata(),
-      path,
-    };
-  } finally {
-    await reader.close();
+  const reader = closedAfterTest(new ArArtifactReader(path, undefined, limits));
+  let failure: unknown;
+  const { entries, coverage } = await collectEntriesWithCoverage(
+    reader,
+    (cause) => {
+      failure = cause;
+    },
+  );
+  const contents = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.kind === "file")
+      contents.set(
+        entry.path,
+        (await buffer(await reader.open(entry))).toString(),
+      );
+    else
+      await expect(reader.open(entry)).rejects.toThrow(
+        "no physical byte range",
+      );
   }
+  return {
+    entries,
+    failure,
+    coverage,
+    contents,
+    metadata: reader.formatMetadata(),
+    path,
+  };
 };
 
 it("reads GNU and BSD long names and aligns stored member ranges", async () => {
@@ -572,6 +570,24 @@ it("preserves Debian package recognition ahead of generic ar", async () => {
     ok: true,
     value: { format: "deb" },
   });
+});
+
+it("drops empty and dot folders inside long member names", async () => {
+  const result = await inspect(
+    arFile(
+      arMember("//", "Debug//x.o/\nDebug/./y.o/\n"),
+      arMember("/0", "x"),
+      arMember("/12", "y"),
+    ),
+  );
+  expect([...result.contents]).toEqual([
+    ["Debug/x.o", "x"],
+    ["Debug/y.o", "y"],
+  ]);
+  expect(result.entries.map((entry) => entry.formatMetadata)).toMatchObject([
+    { source_path: "Debug//x.o" },
+    { source_path: "Debug/./y.o" },
+  ]);
 });
 
 it("preserves filename spaces and treats interior NULs as unreadable", async () => {

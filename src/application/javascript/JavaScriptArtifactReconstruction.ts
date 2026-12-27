@@ -388,6 +388,9 @@ export const reconstructJavaScriptArtifact = async (
                           ? "Script parsing recovered from errors"
                           : null)),
                 facts: javascript?.routes ?? null,
+                route_enumeration_partial:
+                  javascript?.analysis_coverage.examination.refused_phase ===
+                  "member-mutations",
               })),
             ...files.unavailable_relevant_files
               .filter((file) => file.kind === "javascript")

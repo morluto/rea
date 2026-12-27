@@ -1,5 +1,8 @@
 import { projectNativeByteReadView } from "./nativeByteReadView.js";
-import { projectArtifactComparisonView } from "./artifactComparisonView.js";
+import {
+  prepareArtifactComparisonProjector,
+  projectArtifactComparisonView,
+} from "./artifactComparisonView.js";
 import {
   projectBundleComparisonView,
   projectBundleComparisonViewSteps,
@@ -68,7 +71,10 @@ import { projectByteEntropyView } from "./byteEntropyView.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import { projectJavaScriptRoutesView } from "./javascriptRoutesView.js";
 import { projectWebBundleView } from "./webBundleView.js";
-import { projectSourceToBundleView } from "./sourceToBundleView.js";
+import {
+  projectSourceToBundleView,
+  projectSourceToBundleViewSteps,
+} from "./sourceToBundleView.js";
 import { projectEndpointComparisonView } from "./endpointComparisonView.js";
 import { projectFeatureTraceView } from "./featureTraceView.js";
 import { projectNativeFeatureTraceView } from "./nativeFeatureTraceView.js";
@@ -174,11 +180,18 @@ const readJavaScriptParent = createAnalysisViewResultReader({
   safeParse: safeParseJavaScriptParent,
 });
 
-export function* prepareJavaScriptFactsProjector(
+export function* prepareJavaScriptApplicationProjector(
   parent: AnalysisViewParent,
   view: Extract<
     AnalysisViewRequest,
-    { readonly kind: "javascript-facts" | "javascript-fact-groups" }
+    {
+      readonly kind:
+        | "item"
+        | "page"
+        | "javascript"
+        | "javascript-facts"
+        | "javascript-fact-groups";
+    }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
   if (parent.operation !== "analyze_javascript_application") return undefined;
@@ -199,26 +212,48 @@ export function* prepareReportArrayProjector(
     AnalysisViewRequest,
     {
       readonly kind:
+        | "artifact-comparison"
         | "artifact-extraction"
         | "bundle-comparison"
-        | "file-strings";
+        | "file-strings"
+        | "source-to-bundle"
+        | "summary";
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (
+    parent.operation === "compare_bundles" &&
+    (view.kind === "bundle-comparison" || view.kind === "summary")
+  ) {
+    const result = yield* projectBundleComparisonViewSteps(parent, view);
+    return () => result;
+  }
   switch (view.kind) {
+    case "artifact-comparison":
+      return yield* prepareArtifactComparisonProjector(parent, view);
     case "artifact-extraction": {
       if (parent.operation !== EXTRACT_ARTIFACT_OPERATION) return undefined;
       const result = yield* projectArtifactExtractionViewSteps(parent, view);
       return () => result;
     }
-    case "bundle-comparison": {
-      if (parent.operation !== "compare_bundles") return undefined;
-      const result = yield* projectBundleComparisonViewSteps(parent, view);
-      return () => result;
-    }
+    case "bundle-comparison":
+      return undefined;
     case "file-strings": {
       if (parent.operation !== "inspect_file_strings") return undefined;
       const result = yield* projectFileStringsViewSteps(parent, view);
+      return () => result;
+    }
+    case "source-to-bundle":
+    case "summary": {
+      if (
+        view.kind === "summary" &&
+        parent.operation === EXTRACT_ARTIFACT_OPERATION
+      ) {
+        const result = yield* projectArtifactExtractionViewSteps(parent, view);
+        return () => result;
+      }
+      if (parent.operation !== "compare_source_to_bundle") return undefined;
+      const result = yield* projectSourceToBundleViewSteps(parent, view);
       return () => result;
     }
   }

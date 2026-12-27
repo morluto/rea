@@ -55,7 +55,7 @@ import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { mcpTest as it, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { ownArtifactSession } from "../../support/mcp/artifactSession.js";
 import { observeOutcome, phaseGate } from "../../support/lifecycleHarness.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { observeTrackedToolCall } from "../../support/mcpToolCallObserver.js";
 import { ArtifactProvider } from "../../../src/artifacts/ArtifactProvider.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
 import { createServer } from "../../../src/server/createServer.js";
@@ -332,15 +332,15 @@ it.for(["closed", "recovered", "pending", "incomplete scan"] as const)(
     await writeFile(member, "fixture");
     const session = await createArtifactBinarySession({});
     ownArtifactSession(session, onTestFinished);
-    const client = await connect(
-      mcp,
-      session,
-      "directory-inventory-cancellation",
-    );
+    const server = createServer({ kind: "session", session });
+    const client = await mcp.connect(server, {
+      name: "directory-inventory-cancellation",
+      version: "1",
+    });
     const initialRecords = session.recordsForAnalysis().length;
     const gate = phaseGate();
     const controller = new AbortController();
-    const toolCall = observeToolCall("inspect_artifact", { kind: "none" });
+    const toolCall = observeTrackedToolCall(server, "inspect_artifact");
     const enumeration = DirectoryArtifactReader.prototype.entries;
     let scanSignal: AbortSignal | undefined;
     const entries = vi
@@ -383,15 +383,14 @@ it.for(["closed", "recovered", "pending", "incomplete scan"] as const)(
         () => "fulfilled",
         () => "cancelled",
       );
-    const waiting = new Promise<never>(() => undefined);
     try {
       await gate.reached(request, "directory inventory cancellation");
       controller.abort();
-      await toolCall.cancelled(waiting, "MCP cancellation delivered");
+      await toolCall.cancelled("MCP cancellation delivered");
       expect(scanSignal?.aborted).toBe(true);
       gate.release();
       await expect(request).resolves.toBe("cancelled");
-      await toolCall.settled(waiting, "cancelled directory inventory settled");
+      await toolCall.settled("cancelled directory inventory settled");
       expect(toolCall.replies).toEqual([]);
       expect(close).toHaveBeenCalledTimes(outcome === "closed" ? 1 : 2);
       const recorded = session.recordsForAnalysis().slice(initialRecords);
@@ -431,7 +430,7 @@ it.for(["closed", "recovered", "pending", "incomplete scan"] as const)(
       controller.abort();
       gate.release();
       await request;
-      toolCall.restore();
+      await toolCall.restore();
       entries.mockRestore();
       close.mockRestore();
       await mcp.close();
@@ -466,9 +465,15 @@ it("distinguishes a streamed ZIP prefix from the final total on the same open ar
     details: { reader_limit: { lower_bound: 12, can_increase: true } },
   });
   expect(prefix).not.toHaveProperty("details.reader_limit.required_value");
+  expect(prefix.remediation.action).toContain("artifact_limits.expanded_bytes");
+  expect(prefix.remediation.action).not.toContain("--artifact-limits");
+  expect(prefix.remediation.action).not.toContain(prefix.message);
+  expect(prefix.message).toContain("at least 12 bytes");
   const final = parseMcpToolError(await inspect(12)).error;
   expect(final).toHaveProperty("details.reader_limit.required_value", 25);
   expect(final).not.toHaveProperty("details.reader_limit.lower_bound");
+  expect(final.remediation.action).not.toContain(final.message);
+  expect(final.message).toContain("requires 25 bytes");
   expect((await inspect(25)).isError).not.toBe(true);
 });
 
@@ -977,7 +982,6 @@ it.for(["left", "right"] as const)(
     });
     ownArtifactSession(session, onTestFinished);
     const server = createServer({ kind: "session", session });
-    server.enableRequestTracking();
     const client = await mcp.connect(server, {
       name: "artifact-comparison-cancel",
       version: "1",
@@ -1020,7 +1024,7 @@ it.for(["left", "right"] as const)(
         right: { kind: "path", path: paths.right },
       },
     };
-    const observed = observeToolCall(request.name, { kind: "none" });
+    const observed = observeTrackedToolCall(server, request.name);
     const pending = observeOutcome(
       client.callTool(request, { signal: controller.signal }),
     );
@@ -1031,13 +1035,10 @@ it.for(["left", "right"] as const)(
       );
       expect(signal?.aborted).toBe(false);
       controller.abort(new Error("cancel artifact comparison"));
-      await observed.cancelled(
-        server.drainRequests(),
-        "comparison cancellation",
-      );
+      await observed.cancelled("comparison cancellation");
       expect(signal?.aborted).toBe(true);
       gate.release();
-      await observed.settled(server.drainRequests(), "comparison settled");
+      await observed.settled("comparison settled");
       expect(await pending).toMatchObject({ ok: false });
       expect(inspected).toEqual(
         side === "left" ? [paths.left] : [paths.left, paths.right],
@@ -1066,8 +1067,8 @@ it.for(["left", "right"] as const)(
     } finally {
       controller.abort();
       gate.release();
-      await server.drainRequests();
-      observed.restore();
+      await pending;
+      await observed.restore();
       delivery.mockRestore();
       factory.mockRestore();
     }

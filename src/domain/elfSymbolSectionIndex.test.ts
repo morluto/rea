@@ -65,25 +65,67 @@ it("keeps raw special indices distinct from ordinary and extended sections", () 
   expect(readElfSymbolSectionReference(2, 1, 2, true).ok).toBe(false);
 });
 
-it("does not invent a section when the companion entry is missing or invalid", () => {
-  expect(readElfSymbolSectionReference(ELF_SHN_XINDEX, 1, 70000, true).ok).toBe(
-    false,
-  );
+it.each([true, false])(
+  "measures short extended section indices inside the supplied view (little=%s)",
+  (little) => {
+    const backing = new Uint8Array(21).fill(0xff);
+    const start = 5;
+    new DataView(backing.buffer).setUint32(start + 4, 42, little);
+    for (const [length, availableBytes] of [0, 0, 0, 0, 0, 1, 2, 3].entries()) {
+      const view = backing.subarray(start, start + length);
+      expect(
+        readElfSymbolSectionReference(ELF_SHN_XINDEX, 1, 70000, little, view),
+      ).toEqual({
+        ok: false,
+        error: {
+          kind: "truncated",
+          message: "extended symbol section-index entry is truncated",
+          extent: { availableBytes, requiredBytes: 4 },
+        },
+      });
+    }
+    expect(
+      readElfSymbolSectionReference(
+        ELF_SHN_XINDEX,
+        1,
+        70000,
+        little,
+        backing.subarray(start, start + 8),
+      ),
+    ).toEqual({ ok: true, value: { kind: "section", index: 42 } });
+  },
+);
+
+it("rejects invalid symbol positions without claiming a short read", () => {
+  for (const position of [
+    -1,
+    0.5,
+    Number.NaN,
+    Number.MAX_SAFE_INTEGER,
+    Number.POSITIVE_INFINITY,
+  ]) {
+    expect(
+      readElfSymbolSectionReference(
+        ELF_SHN_XINDEX,
+        position,
+        70000,
+        true,
+        new Uint8Array(8),
+      ),
+    ).toMatchObject({ ok: false, error: { kind: "malformed" } });
+  }
+});
+
+it("does not invent a section when the companion table is missing or its entry is invalid", () => {
   expect(
-    readElfSymbolSectionReference(
-      ELF_SHN_XINDEX,
-      1,
-      70000,
-      true,
-      new Uint8Array(7),
-    ).ok,
-  ).toBe(false);
+    readElfSymbolSectionReference(ELF_SHN_XINDEX, 1, 70000, true),
+  ).toMatchObject({ ok: false, error: { kind: "malformed" } });
   for (const index of [0, 70000, 0xffffffff]) {
     const bytes = new Uint8Array(8);
     new DataView(bytes.buffer).setUint32(4, index, true);
     expect(
-      readElfSymbolSectionReference(ELF_SHN_XINDEX, 1, 70000, true, bytes).ok,
-    ).toBe(false);
+      readElfSymbolSectionReference(ELF_SHN_XINDEX, 1, 70000, true, bytes),
+    ).toMatchObject({ ok: false, error: { kind: "malformed" } });
   }
 });
 

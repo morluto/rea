@@ -1,10 +1,10 @@
 import * as operationParser from "../../domain/apiContract/GraphqlOperationFacts.js";
 import * as schemaParser from "../../domain/apiContract/GraphqlSchemaFacts.js";
-import { createHash } from "node:crypto";
+import { expectedFileSnapshot } from "../../../tests/support/expectedFileSnapshot.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
+import { createTestArtifactResourceScope } from "../../../tests/fixtures/artifactResourceScope.js";
 import { parseEvidence } from "../../domain/evidence.js";
 import { graphqlContractSchema } from "../../domain/apiContract/graphqlContract.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
@@ -27,16 +27,6 @@ const files = async (
     ...(operations === undefined ? {} : { operations_path }),
   };
 };
-const withScope = async <Value>(
-  run: (resources: ArtifactResourceScope) => Promise<Value>,
-) => {
-  const resources = new ArtifactResourceScope();
-  try {
-    return await run(resources);
-  } finally {
-    await resources.close();
-  }
-};
 const reportOf = (value: unknown) =>
   graphqlContractSchema.parse(parseEvidence(value).normalized_result);
 
@@ -44,61 +34,60 @@ it("binds both independently verified byte snapshots and preserves optional-BOM 
   const schema = "\uFEFFtype Query { greeting: String }",
     operations = "query Q { renamed: greeting }";
   const input = await files(schema, operations);
-  await withScope(async (resources) => {
-    const result = await inspectApiContractEvidence(input, resources);
-    if (!result.ok) throw result.error;
-    const report = reportOf(result.value);
-    expect(result.value.parameters).toEqual({
-      ...input,
-      max_file_bytes: 33554432,
-    });
-    expect(report.artifact.sha256).toBe(
-      createHash("sha256").update(schema).digest("hex"),
-    );
-    expect(report.operations_artifact?.sha256).toBe(
-      createHash("sha256").update(operations).digest("hex"),
-    );
-    expect(
-      schema.slice(
-        report.fields[0]!.source.start_utf16,
-        report.fields[0]!.source.end_utf16,
-      ),
-    ).toBe("greeting: String");
-    expect(report.references[0]).toMatchObject({
-      response_key: "renamed",
-      schema_field_id: report.fields[0]!.field_id,
-      state: "resolved",
-    });
-    expect(await readFile(input.path, "utf8")).toBe(schema);
+  const resources = createTestArtifactResourceScope();
+  const result = await inspectApiContractEvidence(input, resources);
+  if (!result.ok) throw result.error;
+  const report = reportOf(result.value);
+  expect(result.value.parameters).toEqual({
+    ...input,
+    max_file_bytes: 33554432,
   });
+  expect(report.artifact).toEqual(expectedFileSnapshot(input.path, schema));
+  expect(report.operations_artifact).toEqual(
+    expectedFileSnapshot(input.operations_path!, operations),
+  );
+  expect(
+    schema.slice(
+      report.fields[0]!.source.start_utf16,
+      report.fields[0]!.source.end_utf16,
+    ),
+  ).toBe("greeting: String");
+  expect(report.references[0]).toMatchObject({
+    response_key: "renamed",
+    schema_field_id: report.fields[0]!.field_id,
+    state: "resolved",
+  });
+  expect(await readFile(input.path, "utf8")).toBe(schema);
 });
 
 it.each(["path", "operations_path"] as const)(
   "preserves known source identities on invalid UTF-8 in %s",
   async (parameter) => {
+    const invalid = Buffer.from([255]);
+    const schema =
+      parameter === "path" ? invalid : "type Query { greeting: String }";
     const input = await files(
-      parameter === "path"
-        ? Buffer.from([255])
-        : "type Query { greeting: String }",
-      parameter === "operations_path" ? Buffer.from([255]) : "{ greeting }",
+      schema,
+      parameter === "operations_path" ? invalid : "{ greeting }",
     );
-    await withScope(async (resources) => {
-      const result = await inspectApiContractEvidence(input, resources);
-      if (result.ok) throw new Error("Expected invalid UTF-8");
-      expect(result.error._tag).toBe("AnalysisInputError");
-      expect(projectAnalysisError(result.error)).toMatchObject({
-        details: { issues: [{ path: [parameter] }] },
-      });
-      const partial = reportOf(result.error.partialObservation);
-      expect(partial.artifact.path).toBe(input.path);
-      expect(partial.source_coverage).toMatchObject({
-        status: "partial",
-        schema_declarations: "unavailable",
-      });
-      expect(partial.operations_artifact !== null).toBe(
-        parameter === "operations_path",
-      );
+    const resources = createTestArtifactResourceScope();
+    const result = await inspectApiContractEvidence(input, resources);
+    if (result.ok) throw new Error("Expected invalid UTF-8");
+    expect(result.error._tag).toBe("AnalysisInputError");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      details: { issues: [{ path: [parameter] }] },
     });
+    const partial = reportOf(result.error.partialObservation);
+    expect(partial.artifact).toEqual(expectedFileSnapshot(input.path, schema));
+    expect(partial.source_coverage).toMatchObject({
+      status: "partial",
+      schema_declarations: "unavailable",
+    });
+    expect(partial.operations_artifact).toEqual(
+      parameter === "operations_path"
+        ? expectedFileSnapshot(input.operations_path!, invalid)
+        : null,
+    );
   },
 );
 
@@ -107,20 +96,19 @@ it("retains SDL facts when the operation syntax is malformed", async () => {
     "type Query { greeting: String }",
     "query Q { greeting(",
   );
-  await withScope(async (resources) => {
-    const result = await inspectApiContractEvidence(input, resources);
-    if (!result.ok) throw result.error;
-    const report = reportOf(result.value);
-    expect(report.fields).toHaveLength(1);
-    expect(report.source_coverage).toMatchObject({
-      status: "partial",
-      schema_declarations: "complete",
-      operations: "unavailable",
-    });
-    expect(report.diagnostics[0]).toMatchObject({
-      code: "operations-parse-refused",
-      source: { role: "operations" },
-    });
+  const resources = createTestArtifactResourceScope();
+  const result = await inspectApiContractEvidence(input, resources);
+  if (!result.ok) throw result.error;
+  const report = reportOf(result.value);
+  expect(report.fields).toHaveLength(1);
+  expect(report.source_coverage).toMatchObject({
+    status: "partial",
+    schema_declarations: "complete",
+    operations: "unavailable",
+  });
+  expect(report.diagnostics[0]).toMatchObject({
+    code: "operations-parse-refused",
+    source: { role: "operations" },
   });
 });
 
@@ -128,44 +116,42 @@ it("rejects primary SDL syntax with queryable partial Evidence and neutral diagn
   const input = await files(
     'type Query { field: "https://user:credential@host/path" }',
   );
-  await withScope(async (resources) => {
-    const result = await inspectApiContractEvidence(input, resources);
-    if (result.ok) throw new Error("Expected a syntax refusal");
-    const report = reportOf(result.error.partialObservation);
-    expect(report.source_coverage.schema_declarations).toBe("unavailable");
-    expect(report.diagnostics[0]?.source?.role).toBe("schema");
-    expect(JSON.stringify(projectAnalysisError(result.error))).not.toContain(
-      "user:credential",
-    );
-  });
+  const resources = createTestArtifactResourceScope();
+  const result = await inspectApiContractEvidence(input, resources);
+  if (result.ok) throw new Error("Expected a syntax refusal");
+  const report = reportOf(result.error.partialObservation);
+  expect(report.source_coverage.schema_declarations).toBe("unavailable");
+  expect(report.diagnostics[0]?.source?.role).toBe("schema");
+  expect(JSON.stringify(projectAnalysisError(result.error))).not.toContain(
+    "user:credential",
+  );
 });
 
 it("attributes auxiliary file admission failures to operations_path and retains the primary identity", async () => {
   const input = await files("type Query { field: String }");
-  await withScope(async (resources) => {
-    const missing = await inspectApiContractEvidence(
-      { ...input, operations_path: join(input.path, "missing") },
-      resources,
-    );
-    if (missing.ok) throw new Error("Expected missing operation file");
-    expect(projectAnalysisError(missing.error)).toMatchObject({
-      details: { issues: [{ path: ["operations_path"] }] },
-    });
-    expect(reportOf(missing.error.partialObservation).artifact.path).toBe(
-      input.path,
-    );
-    const relative = await inspectApiContractEvidence(
-      { ...input, operations_path: "relative.graphql" },
-      resources,
-    );
-    expect(relative.ok).toBe(false);
-    if (!relative.ok) expect(relative.error.partialObservation).toBeUndefined();
-    const wrongFormat = await inspectApiContractEvidence(
-      { path: input.path, operations_path: input.path },
-      resources,
-    );
-    expect(wrongFormat.ok).toBe(false);
+  const resources = createTestArtifactResourceScope();
+  const missing = await inspectApiContractEvidence(
+    { ...input, operations_path: join(input.path, "missing") },
+    resources,
+  );
+  if (missing.ok) throw new Error("Expected missing operation file");
+  expect(projectAnalysisError(missing.error)).toMatchObject({
+    details: { issues: [{ path: ["operations_path"] }] },
   });
+  expect(reportOf(missing.error.partialObservation).artifact.path).toBe(
+    input.path,
+  );
+  const relative = await inspectApiContractEvidence(
+    { ...input, operations_path: "relative.graphql" },
+    resources,
+  );
+  expect(relative.ok).toBe(false);
+  if (!relative.ok) expect(relative.error.partialObservation).toBeUndefined();
+  const wrongFormat = await inspectApiContractEvidence(
+    { path: input.path, operations_path: input.path },
+    resources,
+  );
+  expect(wrongFormat.ok).toBe(false);
 });
 
 it("keeps real SDL facts on cooperative cancellation rather than dropping them with provisional AST state", async () => {
@@ -191,20 +177,19 @@ it("keeps real SDL facts on cooperative cancellation rather than dropping them w
       }
     });
   try {
-    await withScope(async (resources) => {
-      const result = await inspectApiContractEvidence(input, resources, {
-        signal: controller.signal,
-      });
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cause).toBe("within-schema-facts");
-      const report = reportOf(result.error.partialObservation);
-      expect(report.fields.length).toBeGreaterThan(0);
-      expect(report.fields.length).toBeLessThan(1000);
-      expect(report.source_coverage).toMatchObject({
-        status: "partial",
-        schema_declarations: "partial",
-      });
+    const resources = createTestArtifactResourceScope();
+    const result = await inspectApiContractEvidence(input, resources, {
+      signal: controller.signal,
+    });
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(result.error.cause).toBe("within-schema-facts");
+    const report = reportOf(result.error.partialObservation);
+    expect(report.fields.length).toBeGreaterThan(0);
+    expect(report.fields.length).toBeLessThan(1000);
+    expect(report.source_coverage).toMatchObject({
+      status: "partial",
+      schema_declarations: "partial",
     });
   } finally {
     scheduled.mockRestore();
@@ -223,16 +208,15 @@ it("retains completed facts on cancellation queued after the last projection", a
       return result;
     });
   try {
-    await withScope(async (resources) => {
-      const result = await inspectApiContractEvidence(input, resources, {
-        signal: controller.signal,
-      });
-      if (result.ok) throw new Error("Expected late cancellation");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(
-        reportOf(result.error.partialObservation).source_coverage.status,
-      ).toBe("complete-within-scope");
+    const resources = createTestArtifactResourceScope();
+    const result = await inspectApiContractEvidence(input, resources, {
+      signal: controller.signal,
     });
+    if (result.ok) throw new Error("Expected late cancellation");
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    expect(
+      reportOf(result.error.partialObservation).source_coverage.status,
+    ).toBe("complete-within-scope");
   } finally {
     scheduled.mockRestore();
   }
@@ -240,46 +224,45 @@ it("retains completed facts on cancellation queued after the last projection", a
 
 it("applies the selected file allowance to the auxiliary document and retains its known read coverage", async () => {
   const input = await files("type Query { f: String }", "#".repeat(128));
-  await withScope(async (resources) => {
-    const result = await inspectApiContractEvidence(
-      { ...input, max_file_bytes: 32 },
-      resources,
-    );
-    if (result.ok) throw new Error("Expected auxiliary file capacity refusal");
-    expect(result.error._tag).toBe("AnalysisResourceConstraintError");
-    const projected = projectAnalysisError(result.error);
-    expect(projected).toMatchObject({
-      code: "resource_constraint",
-      retryable: false,
-      details: {
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_file_bytes",
-          effective_value: 32,
-          unit: "bytes",
-          minimum: 1,
-          maximum: 33_554_432,
-          default_value: 33_554_432,
-          applies_at: "next_call",
-          required_value: 128,
-        },
-        refusal: {
-          kind: "adjustable_budget",
-          operation: "inspect_api_contract",
-          control: "max_file_bytes",
-          effective_value: 32,
-          unit: "bytes",
-          range: { minimum: 1, maximum: 33_554_432 },
-          default_value: 33_554_432,
-          required_value: 128,
-        },
+  const resources = createTestArtifactResourceScope();
+  const result = await inspectApiContractEvidence(
+    { ...input, max_file_bytes: 32 },
+    resources,
+  );
+  if (result.ok) throw new Error("Expected auxiliary file capacity refusal");
+  expect(result.error._tag).toBe("AnalysisResourceConstraintError");
+  const projected = projectAnalysisError(result.error);
+  expect(projected).toMatchObject({
+    code: "resource_constraint",
+    retryable: false,
+    details: {
+      limit: {
+        control_kind: "parameter",
+        parameter: "max_file_bytes",
+        effective_value: 32,
+        unit: "bytes",
+        minimum: 1,
+        maximum: 33_554_432,
+        default_value: 33_554_432,
+        applies_at: "next_call",
+        required_value: 128,
       },
-    });
-    const partial = reportOf(result.error.partialObservation);
-    expect(partial.artifact.path).toBe(input.path);
-    expect(partial.operations_artifact).toBeNull();
-    expect(partial.source_coverage.operations).toBe("unavailable");
+      refusal: {
+        kind: "adjustable_budget",
+        operation: "inspect_api_contract",
+        control: "max_file_bytes",
+        effective_value: 32,
+        unit: "bytes",
+        range: { minimum: 1, maximum: 33_554_432 },
+        default_value: 33_554_432,
+        required_value: 128,
+      },
+    },
   });
+  const partial = reportOf(result.error.partialObservation);
+  expect(partial.artifact.path).toBe(input.path);
+  expect(partial.operations_artifact).toBeNull();
+  expect(partial.source_coverage.operations).toBe("unavailable");
 });
 
 it.each(["query Q", "fragment Q on Query"])(
@@ -317,19 +300,17 @@ it.each(["query Q", "fragment Q on Query"])(
         }
       });
     try {
-      await withScope(async (resources) => {
-        const result = await inspectApiContractEvidence(input, resources, {
-          signal: controller.signal,
-        });
-        if (result.ok)
-          throw new Error("Expected cancellation within selections");
-        expect(result.error._tag).toBe("AnalysisCancelledError");
-        expect(result.error.cause).toBe("within-wide-operation");
-        const report = reportOf(result.error.partialObservation);
-        expect(report.references.length).toBeGreaterThan(0);
-        expect(report.references.length).toBeLessThan(count);
-        expect(report.source_coverage.operations).toBe("partial");
+      const resources = createTestArtifactResourceScope();
+      const result = await inspectApiContractEvidence(input, resources, {
+        signal: controller.signal,
       });
+      if (result.ok) throw new Error("Expected cancellation within selections");
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe("within-wide-operation");
+      const report = reportOf(result.error.partialObservation);
+      expect(report.references.length).toBeGreaterThan(0);
+      expect(report.references.length).toBeLessThan(count);
+      expect(report.source_coverage.operations).toBe("partial");
     } finally {
       observed.mockRestore();
     }

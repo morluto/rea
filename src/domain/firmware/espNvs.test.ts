@@ -99,6 +99,58 @@ const writeVarSlot = (options: {
 };
 
 describe("parseEspNvsPartition", () => {
+  it("skips entries with non-erased reserved header bytes and retains healthy pages", async () => {
+    const first = initActivePage(1);
+    const second = initActivePage(2);
+    const third = initActivePage(3);
+    first.writeUInt32LE(0xffff_fffc, 0);
+    second.writeUInt32LE(0xffff_fffc, 0);
+    writeNamespaceSlot(first, 0, "first", 1);
+    writeNamespaceSlot(second, 0, "middle", 2);
+    writeNamespaceSlot(third, 0, "last", 3);
+    const inspect = async () => {
+      const sliceBytes = Buffer.concat([first, second, third]);
+      const result = await parseEspNvsPartition({
+        artifact: {
+          path: "/tmp/nvs-reserved-header.bin",
+          sha256: "a".repeat(64),
+          bytes: sliceBytes.length,
+        },
+        partitionOffset: 0,
+        sliceBytes,
+      });
+      if (!result.ok) throw result.error;
+      return result.value;
+    };
+
+    const clean = await inspect();
+    expect(clean.namespaces.map(({ name }) => name)).toEqual([
+      "first",
+      "middle",
+      "last",
+    ]);
+    expect(clean.coverage.status).toBe("complete");
+
+    second[12] = 0;
+    second.writeUInt32LE(espIdfCrc32(second.subarray(4, 28)), 28);
+    const changed = await inspect();
+    expect(changed.namespaces.map(({ name }) => name)).toEqual([
+      "first",
+      "last",
+    ]);
+    expect(changed.pages[1]).toMatchObject({
+      seq_no: 2,
+      header_crc_valid: true,
+      written_slot_count: 1,
+      entries_decoded: false,
+    });
+    expect(changed.undecoded_page_count).toBe(1);
+    expect(changed.coverage.status).toBe("partial");
+    expect(changed.anomalies.join("\n")).toContain(
+      "reserved header byte at offset 12 is 0x00 instead of 0xff",
+    );
+  });
+
   it("decodes namespaces, primitives, UTF-8 strings, and multi-chunk v2 blobs across pages", async () => {
     const p0 = initActivePage(1, 0xfe);
     writeNamespaceSlot(p0, 0, "wifi", 1);

@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   buildRomfsImage,
   type RomfsFixtureNode,
@@ -31,17 +33,10 @@ const readBoundary = async (
   expandedBytes?: number,
   limits?: RomfsReaderLimitOverrides,
 ) => {
-  const reader = new RomfsArtifactReader(
-    path,
-    undefined,
-    expandedBytes,
-    limits,
+  const reader = closedAfterTest(
+    new RomfsArtifactReader(path, undefined, expandedBytes, limits),
   );
-  try {
-    return await collectEntries(reader);
-  } finally {
-    await reader.close();
-  }
+  return await collectEntries(reader);
 };
 
 const traverseBoundary = async (

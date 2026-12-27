@@ -190,6 +190,13 @@ CodeView ranges and memory descriptors are observations from the dump. Current
 file identity, symbol resolution and memory absent from the dump remain
 unknown.
 
+Some dumps, such as those written with `MiniDumpWithFullMemory`, keep a stack
+inside a larger memory range. When the thread has no file offset, REA derives
+`threads[].stack.location` if the recorded ranges that cover the entire stack
+agree on its file location. If none covers the whole stack or the locations
+disagree, `location` is `null`. `declared_bytes` preserves the size in the
+thread record. Limitations give the number of stacks in each case.
+
 For a large file, set `max_file_bytes` (default 256 MiB). Set `max_entries` to
 adjust the inventory budget (default 65,536). It counts directory, thread,
 module and memory descriptors plus decoded context registers. Use

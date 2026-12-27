@@ -1,7 +1,5 @@
 import { z } from "zod";
-import { isRecord } from "../kernel/isRecord.js";
 
-import type { AnalysisErrorProjection } from "../domain/analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 
 const cliInputReasonSchema = z.enum([
@@ -34,37 +32,3 @@ export const analysisCliErrorEnvelopeSchema = z
       });
     }
   });
-
-export const cliInputFields = (path?: string, reason?: CliInputReason) => ({
-  ...(path === undefined ? {} : { input_path: path }),
-  ...(reason === undefined ? {} : { input_reason: reason }),
-});
-
-export type CliInputFields = Readonly<ReturnType<typeof cliInputFields>>;
-
-export const readCliErrorDocument = (
-  value: unknown,
-):
-  | {
-      readonly envelope?: { readonly error: string } & CliInputFields;
-      readonly projection: AnalysisErrorProjection;
-    }
-  | undefined => {
-  if (!isRecord(value)) return undefined;
-  if (typeof value.error !== "string")
-    return analysisErrorProjectionSchema.safeParse(value).success
-      ? { projection: value as AnalysisErrorProjection }
-      : undefined;
-  if (!analysisCliErrorEnvelopeSchema.safeParse(value).success)
-    return undefined;
-  const {
-    error,
-    input_path: inputPath,
-    input_reason: inputReason,
-    ...projection
-  } = value as z.infer<typeof analysisCliErrorEnvelopeSchema>;
-  return {
-    envelope: { error, ...cliInputFields(inputPath, inputReason) },
-    projection: projection as unknown as AnalysisErrorProjection,
-  };
-};

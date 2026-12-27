@@ -8,7 +8,10 @@ import {
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
 import { selectedViewPage } from "./analysisViewCoverage.js";
-import { orderedViewRowIndices, selectViewRows } from "./selectViewRows.js";
+import {
+  orderedViewRowIndices,
+  selectViewRowsSteps,
+} from "./selectViewRows.js";
 
 export const PLACEHOLDER_COVERAGE = {
   ...WIDEST_VIEW_PAGE_COVERAGE,
@@ -157,27 +160,46 @@ export const selectByteBoundedViewRowsWithSingleRowFallback = <Source, Row>(
   view: { readonly offset: number; readonly limit: number },
   selection: ByteBoundedRowSelection<Source, Row>,
   owner: ByteBoundedPageOwner,
-): ByteBoundedRows<Row> => {
-  const page = completeRowSelection(
-    selectRowsWithinBudgetSteps(
+): ByteBoundedRows<Row> =>
+  completeRowSelection(
+    selectByteBoundedViewRowsWithSingleRowFallbackSteps(
       rows,
       view,
       selection,
-      createRowByteBudget(owner.envelope, "retain"),
+      owner,
     ),
+  );
+
+export function* selectByteBoundedViewRowsWithSingleRowFallbackSteps<
+  Source,
+  Row,
+>(
+  rows: readonly Source[],
+  view: { readonly offset: number; readonly limit: number },
+  selection: ByteBoundedRowSelection<Source, Row>,
+  owner: ByteBoundedPageOwner,
+  rowsPerStep = Infinity,
+): Generator<void, ByteBoundedRows<Row>> {
+  const page = yield* selectRowsWithinBudgetSteps(
+    rows,
+    view,
+    selection,
+    createRowByteBudget(owner.envelope, "retain"),
+    rowsPerStep,
   );
   if (page !== undefined) return page;
   return {
-    ...selectViewRows(
+    ...(yield* selectViewRowsSteps(
       rows,
       { ...view, limit: 1 },
       selection.matches,
       selection.project,
       selection.candidateIndices,
-    ),
+      rowsPerStep,
+    )),
     byte_limited: true,
   };
-};
+}
 
 export const selectViewPageWithSingleRowFallback = <Source, Row>(
   rows: readonly Source[],

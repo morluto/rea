@@ -167,7 +167,9 @@ const reservedElfDynamicSymbolNote = (
 ): string | null => {
   const parsed = readElfSymbol(bytes, bits, littleEndian);
   if (!parsed.ok)
-    throw new BinaryFormatFailure(parsed.error.kind, parsed.error.message);
+    throw new BinaryFormatFailure(parsed.error.kind, parsed.error.message, {
+      extent: parsed.error.extent,
+    });
   const symbol = parsed.value;
   if (
     symbol.binding !== 0 ||
@@ -442,6 +444,7 @@ function* projectElfExports(
       throw new BinaryFormatFailure(
         parsedSymbol.error.kind,
         parsedSymbol.error.message,
+        { extent: parsedSymbol.error.extent },
       );
     const symbol = parsedSymbol.value;
     const binding = elfSymbolExportBinding(symbol.binding);

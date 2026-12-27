@@ -60,6 +60,14 @@ export function* projectFileStringsViewSteps(
     : report;
 }
 
+export function* prepareFileStringsSummaryProjector(
+  parent: AnalysisViewParent,
+  view: SummaryAnalysisView,
+) {
+  const summary = yield* projectFileStringsViewSteps(parent, view);
+  return () => summary;
+}
+
 export const projectFileStringsView = (
   parent: AnalysisViewParent,
   view: AdmittedView,

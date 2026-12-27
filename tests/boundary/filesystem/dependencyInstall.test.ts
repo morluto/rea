@@ -78,6 +78,31 @@ const fixture = async (
   return root;
 };
 
+it("checks dependencies before locking and preserves the artifact command exit code", async () => {
+  const run = (cwd: string) =>
+    spawnSync(
+      process.execPath,
+      [
+        join(sourceRoot, "scripts", "run-exclusive.mjs"),
+        "--check-deps",
+        "artifacts",
+        process.execPath,
+        "-e",
+        "process.exitCode = 47",
+      ],
+      { cwd, encoding: "utf8" },
+    );
+  const stale = await fixture("0.0.0");
+  const blocked = run(stale);
+  expect(blocked.status).toBe(1);
+  expect(blocked.stderr).toContain("alpha: installed 0.0.0, expected 1.0.0");
+  await expect(
+    readFile(join(stale, ".cache", "rea-command-locks", "artifacts.sqlite")),
+  ).rejects.toMatchObject({ code: "ENOENT" });
+  const launched = run(await fixture());
+  expect(launched.status, launched.stderr).toBe(47);
+});
+
 describe("dependency install freshness", () => {
   it("accepts matching direct packages and ignores extraneous packages", async () => {
     const result = spawnSync(process.execPath, [script], {

@@ -191,13 +191,15 @@ function unpackColumns(columns) {
       throw new Error("Invalid coverage locations");
     maps[name] = [statements[i], functions[i], branches[i]];
   }
-  return maps;
+  return { maps, names };
 }
 
 function decodeLocations(raw, grouped) {
   const decoded = JSON.parse(raw.toString());
-  const maps = grouped ? unpackColumns(decoded) : decoded;
-  for (const name of Object.keys(maps)) {
+  const { maps, names } = grouped
+    ? unpackColumns(decoded)
+    : { maps: decoded, names: Object.keys(decoded) };
+  for (const name of names) {
     const map = maps[name];
     if (!Array.isArray(map)) continue;
     const path = map.length === 3 ? name : map.shift();
@@ -216,7 +218,11 @@ function decodeLocations(raw, grouped) {
       branchMap: expand(branches),
     };
   }
-  return maps;
+  return {
+    maps,
+    names: grouped ? names.sort() : names,
+    keyedByPath: grouped || names.every((name) => maps[name]?.path === name),
+  };
 }
 
 function unpackBranchHits(values, branchPairs, reuse) {
@@ -299,7 +305,7 @@ function readLocations(previous, encoded, grouped) {
   return {
     encoded,
     grouped,
-    maps: decodeLocations(raw, grouped),
+    ...decodeLocations(raw, grouped),
     remaining,
     merged: 0,
   };
@@ -330,13 +336,10 @@ function indexedCounters(data, paths) {
 }
 
 function counterRows(files, previous) {
-  if (previous.grouped) {
-    previous.paths ??= Object.keys(previous.maps).sort();
-    return indexedCounters(files, previous.paths);
-  }
+  if (previous.grouped) return indexedCounters(files, previous.names);
   const names = Object.keys(files);
   if (
-    names.length !== Object.keys(previous.maps).length ||
+    names.length !== previous.names.length ||
     names.some((name) => !Object.hasOwn(previous.maps, name))
   )
     throw new Error("Mismatched coverage files");
@@ -382,8 +385,7 @@ function createCoverageMerger(coverage, reportCount) {
     const files = JSON.parse(decode(counters, previous.remaining).toString());
     const { names, rows } = counterRows(files, previous);
     const targets =
-      previous.merged > 0 &&
-      names.every((name) => previous.maps[name].path === name)
+      previous.merged > 0 && previous.keyedByPath
         ? coverage.toJSON()
         : undefined;
     const pending = Object.create(null);
@@ -409,21 +411,50 @@ const readOnlyReporters = new Set([
   fileURLToPath(new URL("./coverage-files-reporter.mjs", import.meta.url)),
 ]);
 
+function thresholdMap(provider, originals, cached) {
+  const map = provider.createCoverageMap();
+  const add = map.addFileCoverage.bind(map);
+  map.addFileCoverage = (file) => {
+    add(file);
+    if (originals[file.path] !== file) return;
+    const copy = map.fileCoverageFor(file.path);
+    if (copy.toJSON() === file.toJSON()) {
+      copy.toSummary = file.toSummary;
+      cached.push(copy);
+    }
+  };
+  return map;
+}
+
 async function generateReports(provider, coverage) {
   const reporters = provider.resolveOptions()?.reporter;
   if (!reporters?.every(([name]) => readOnlyReporters.has(name)))
     return provider.generateReports(coverage, true);
 
-  const files = Object.values(coverage.toJSON());
+  const originals = coverage.toJSON();
+  const files = Object.values(originals);
+  const reporting = Object.create(provider);
+  reporting.createCoverageMap = () => thresholdMap(provider, originals, files);
   try {
     for (const file of files) {
       const read = file.getLineCoverage;
+      const summarize = file.toSummary;
       let lines;
+      let nonemptySummary;
       file.getLineCoverage = () => (lines ??= read.call(file));
+      file.toSummary = () => {
+        if (nonemptySummary) return nonemptySummary;
+        const totals = summarize.call(file);
+        if (!totals.isEmpty()) nonemptySummary = totals;
+        return totals;
+      };
     }
-    await provider.generateReports(coverage, true);
+    await reporting.generateReports(coverage, true);
   } finally {
-    for (const file of files) delete file.getLineCoverage;
+    for (const file of files) {
+      delete file.getLineCoverage;
+      delete file.toSummary;
+    }
   }
 }
 

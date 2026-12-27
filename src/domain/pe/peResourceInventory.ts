@@ -250,7 +250,7 @@ const parsePeResourceInventory = async (
         );
       const identity = await readIdentity(record.identity);
       const key = identityKey(identity);
-      if (keys.has(key))
+      if (keys.has(key) && path.length < 2)
         peFailure("Duplicate identity within a resource directory.");
       keys.add(key);
       if (identity.kind === "id") {
@@ -416,7 +416,10 @@ const indexIconImages = (resources: PeResources["resources"]) => {
     number,
     {
       readonly indices: number[];
-      readonly byLanguage: Map<string, PeResources["resources"][number]>;
+      readonly byLanguage: Map<
+        string,
+        PeResources["resources"][number] | "ambiguous"
+      >;
     }
   >();
   for (const resource of resources) {
@@ -433,8 +436,10 @@ const indexIconImages = (resources: PeResources["resources"]) => {
     }
     candidates.indices.push(resource.index);
     const language = identityKey(resource.language);
-    if (!candidates.byLanguage.has(language))
-      candidates.byLanguage.set(language, resource);
+    candidates.byLanguage.set(
+      language,
+      candidates.byLanguage.has(language) ? "ambiguous" : resource,
+    );
   }
   return imagesById;
 };
@@ -477,7 +482,8 @@ const readIconGroups = async (
       const at = index * entryBytes;
       const id = reader.u16(at + 12);
       const candidates = imagesByName.get(id);
-      const exact = candidates?.byLanguage.get(language);
+      const match = candidates?.byLanguage.get(language);
+      const exact = match === "ambiguous" ? undefined : match;
       ensureCapacity(302 + (candidates?.indices.length ?? 0) * 11);
       const declaredBytes = reader.u32(at + 8);
       const image = {

@@ -164,7 +164,7 @@ export const resolveBrowserCaptureComparison = (
     if (!before.ok) return before;
     const after = side("after");
     if (!after.ok) return after;
-    assembled = { before: before.value, after: after.value };
+    assembled = { ...request, before: before.value, after: after.value };
   }
   const input = parseAnalysisInput(
     OPERATION,

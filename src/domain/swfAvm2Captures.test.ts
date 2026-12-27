@@ -233,6 +233,13 @@ it("rejects an incomplete sign-extended short", () => {
   });
 });
 
+it("keeps a variable-length U30 short operand", () => {
+  expect(read({ body: [0x25, 0x81, 0x80, 0x04, 0x48] })).toEqual({
+    status: "inferred",
+    source: "return 1;",
+  });
+});
+
 it("does not mistake an operand for a new activation", () => {
   expect(read({ body: [0x25, 0x81, 0x57, 0x48] })).toEqual({
     status: "inferred",

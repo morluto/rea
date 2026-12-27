@@ -252,9 +252,7 @@ cliTest(
     retainBrowser(browser);
     const { client, session } = await connectBrowser();
     const args = {
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     };
     const cliResult = await cli.run({
       arguments: [
@@ -447,9 +445,7 @@ const verifySessionAndComparisonTools = async (
   const observedSession = await connected.client.callTool({
     name: "observe_web_session",
     arguments: {
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 5,
     },
   });
@@ -465,9 +461,7 @@ const verifySessionAndComparisonTools = async (
   const webMcp = await connected.client.callTool({
     name: "discover_webmcp_tools",
     arguments: {
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     },
   });
@@ -572,9 +566,7 @@ const verifyScreenshotTools = async (
   const screenshot = await client.callTool({
     name: "capture_web_screenshot",
     arguments: {
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     },
   });
   expect(screenshot.isError).not.toBe(true);
@@ -1012,9 +1004,7 @@ it.each([24, 32, "crc", "invalid interlace"])(
     const result = await client.callTool({
       name: "capture_web_screenshot",
       arguments: {
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
       },
     });
     expect(parseMcpToolError(result)).toMatchObject({

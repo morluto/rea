@@ -5,7 +5,10 @@ import { expect } from "vitest";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { toolContract } from "../../src/contracts/toolContracts.js";
-import { windowsMinidumpFixture } from "../../src/native/minidump/WindowsMinidump.fixture.js";
+import {
+  separateStackMinidumpFixture,
+  windowsMinidumpFixture,
+} from "../../src/native/minidump/WindowsMinidump.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
@@ -84,5 +87,38 @@ cliTest(
       contract.outputSchema.parse(limitedMcp.structuredContent).parameters,
     ).toEqual(explicit);
     expect((await readFile(path)).equals(bytes)).toBe(true);
+  },
+);
+
+cliTest(
+  "retains declared stack bytes when recorded file locations disagree",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-minidump-cli-");
+    const path = join(root, "crash.dmp");
+    const { bytes } = separateStackMinidumpFixture(0x7ffe0004n, 8, 0x7ffe0000n);
+    await writeFile(path, bytes);
+    const result = await cli.run({
+      arguments: ["inspect-windows-minidump", path, "--json"],
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const reply = await call(contract.name, { path });
+    expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+
+    const observed = contract.outputSchema.parse(result.json);
+    const mcp = contract.outputSchema.parse(reply.structuredContent);
+    expect(mcp.normalized_result).toEqual(observed.normalized_result);
+    expect(observed.normalized_result).toMatchObject({
+      threads: [
+        {
+          stack: {
+            start_address: "0x7ffe0004",
+            declared_bytes: 8,
+            location: null,
+          },
+        },
+      ],
+    });
   },
 );

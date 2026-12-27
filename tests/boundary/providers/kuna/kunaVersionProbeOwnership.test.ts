@@ -7,6 +7,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../support/closedAfterTest.js";
+
 import { ArtifactResourceScope } from "../../../../src/resources/ArtifactResourceScope.js";
 import {
   createKunaResourceScope,
@@ -104,45 +106,41 @@ it.skipIf(process.platform === "win32")(
       parentExited,
     );
     const launcher = makeLauncher();
-    const scope = new ArtifactResourceScope();
-    try {
-      const result = await inspectKunaInstallation(
-        { REA_KUNA_COMMAND: executable },
-        {
-          platform: HOST_PLATFORM.platform,
-          resourceScope: resourceScopeFor(scope),
-          processLauncher: launcher.launcher,
-          probeTimeoutMs: 3_000,
+    const scope = closedAfterTest(new ArtifactResourceScope());
+    const result = await inspectKunaInstallation(
+      { REA_KUNA_COMMAND: executable },
+      {
+        platform: HOST_PLATFORM.platform,
+        resourceScope: resourceScopeFor(scope),
+        processLauncher: launcher.launcher,
+        probeTimeoutMs: 3_000,
+      },
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        code: "version_unresolved",
+        diagnostics: {
+          exit_code: 0,
+          signal: null,
+          probe_failure_reason: "timeout",
+          stdout: "kuna 1.833\n",
+          stderr: "x".repeat(1024),
+          stdout_bytes: 11,
+          stdout_observed_bytes: 11,
+          stderr_bytes: 1024,
+          stderr_observed_bytes: 1024,
+          diagnostic_truncated: false,
+          output_incomplete: false,
+          output_truncated: false,
+          deadline_ms: 3_000,
         },
-      );
-      expect(result).toMatchObject({
-        ok: false,
-        error: {
-          code: "version_unresolved",
-          diagnostics: {
-            exit_code: 0,
-            signal: null,
-            probe_failure_reason: "timeout",
-            stdout: "kuna 1.833\n",
-            stderr: "x".repeat(1024),
-            stdout_bytes: 11,
-            stdout_observed_bytes: 11,
-            stderr_bytes: 1024,
-            stderr_observed_bytes: 1024,
-            diagnostic_truncated: false,
-            output_incomplete: false,
-            output_truncated: false,
-            deadline_ms: 3_000,
-          },
-        },
-      });
-      await waitForFile(childStarted);
-      await waitForFile(parentExited);
-      expect(scope.hasPending).toBe(false);
-      expect(launcher.groups).toHaveLength(1);
-    } finally {
-      await scope.close();
-    }
+      },
+    });
+    await waitForFile(childStarted);
+    await waitForFile(parentExited);
+    expect(scope.hasPending).toBe(false);
+    expect(launcher.groups).toHaveLength(1);
   },
 );
 

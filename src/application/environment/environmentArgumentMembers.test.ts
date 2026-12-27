@@ -8,10 +8,13 @@ import {
 import { callQuery } from "./environmentStateCallLines.js";
 import { admitWriteQuery } from "./environmentStateWriteQuery.js";
 
+const serving = servedFrom();
+const { source } = serving;
+const first = source.exchanges.values().next().value!;
+
 it.each(["__proto__", "constructor", "toString"])(
   "preserves an own %s probe argument and treats omission as absent",
   (name) => {
-    const { source } = servedFrom();
     const original = source.manifest.tools[0]!;
     const tool = {
       ...original,
@@ -33,7 +36,7 @@ it.each(["__proto__", "constructor", "toString"])(
     expect([...callQuery(tool, {})]).toEqual([]);
     expect([...callQuery(tool, call!.args)]).toEqual([[name, "selected"]]);
     const exchange = {
-      ...source.exchanges.values().next().value!,
+      ...first,
       path: "/api/books",
       query: `?${name}=selected`,
     };
@@ -48,17 +51,16 @@ it.each(["__proto__", "constructor", "toString"])(
 it.each(["__proto__", "constructor"])(
   "admits the pinned %s value and preserves whether the caller supplied it",
   (name) => {
-    const serving = servedFrom();
     const tool = {
       ...serving.source.manifest.tools[0]!,
       params: [],
       query_parameter_names: [name],
     };
     const exchange = {
-      ...serving.source.exchanges.values().next().value!,
+      ...first,
       query: `?${name}=selected`,
     };
-    const source = {
+    const pinned = {
       ...serving.source,
       exchanges: new Map([[exchange.ordinal, exchange]]),
     };
@@ -71,7 +73,7 @@ it.each(["__proto__", "constructor"])(
       [Object.fromEntries([[name, "selected"]]), true],
     ] as const) {
       const result = admitWriteQuery(
-        { source, store: serving.store },
+        { source: pinned, store: serving.store },
         { tool, plan, args },
       );
       if (!result.ok) throw result.error;
@@ -82,7 +84,6 @@ it.each(["__proto__", "constructor"])(
 );
 
 it("keeps a prototype-named path argument and every own body member in a probe", () => {
-  const { source } = servedFrom();
   const tool = {
     ...source.manifest.tools[0]!,
     method: "PATCH",
@@ -98,9 +99,8 @@ it("keeps a prototype-named path argument and every own body member in a probe",
     ],
     query_parameter_names: [],
   };
-  const body = JSON.parse(
-    '{"__proto__":{"selected":true},"constructor":"value"}',
-  );
+  const json = '{"__proto__":{"selected":true},"constructor":"value"}';
+  const body = JSON.parse(json);
   const call = matchProbeRequest(
     { ...source.manifest, tools: [tool] },
     {
@@ -114,5 +114,5 @@ it("keeps a prototype-named path argument and every own body member in a probe",
   expect(Object.hasOwn(call!.args, "__proto__")).toBe(true);
   expect(call!.args["__proto__"]).toBe("3");
   expect(call!.args.body).toBe(body);
-  expect(JSON.stringify(call!.args.body)).toBe(JSON.stringify(body));
+  expect(JSON.stringify(call!.args.body)).toBe(json);
 });

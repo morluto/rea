@@ -308,8 +308,12 @@ const claudeCodeManagedPaths = ({
 const claudeCodeConfigDirectory = ({ home, env }: ClientPathContext): string =>
   env.CLAUDE_CONFIG_DIR || home;
 
-const claudeCodeMarkerDirectory = ({ home, env }: ClientPathContext): string =>
-  env.CLAUDE_CONFIG_DIR || join(home, ".claude");
+const claudeCodeMarkerDirectory = ({
+  home,
+  env,
+  platform,
+}: ClientPathContext): string =>
+  env.CLAUDE_CONFIG_DIR || joinClientPath(home, platform, ".claude");
 
 const codexDirectory = ({ home, env }: ClientPathContext): string =>
   env.CODEX_HOME || join(home, ".codex");
@@ -598,7 +602,11 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     registrationConnection: typeAndUrlMcpConnection,
     displayName: "Claude Code",
     skillPath: (context: ClientPathContext) =>
-      join(claudeCodeMarkerDirectory(context), "skills"),
+      joinClientPath(
+        claudeCodeMarkerDirectory(context),
+        context.platform,
+        "skills",
+      ),
     configPath: (context: ClientPathContext) =>
       join(claudeCodeConfigDirectory(context), ".claude.json"),
     markerPath: claudeCodeMarkerDirectory,

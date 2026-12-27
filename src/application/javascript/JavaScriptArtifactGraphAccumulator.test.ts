@@ -26,22 +26,22 @@ const nodeInput = (value: string, sha256 = "a".repeat(64)) => ({
 
 it("updates held nodes and deduplicates observations across finalization", () => {
   const accumulator = new JavaScriptArtifactGraphAccumulator();
-  const first = nodeInput("雪😀");
-  const held = accumulator.addNode({
-    ...first,
-    observations: [...first.observations, ...first.observations],
-  });
-  const other = accumulator.addNode(nodeInput("other", "b".repeat(64)));
-  const alpha = nodeInput("alpha");
-  accumulator.addNode({
-    ...alpha,
-    observations: [...alpha.observations, ...alpha.observations],
-  });
+  const addRepeated = (label: string, digest?: string) => {
+    const input = nodeInput(label, digest);
+    return accumulator.addNode({
+      ...input,
+      observations: [...input.observations, ...input.observations],
+    });
+  };
+  const held = addRepeated("雪😀");
+  const other = addRepeated("other", "b".repeat(64));
+  addRepeated("alpha");
   accumulator.addNode(nodeInput("beta"));
 
-  const labels = () => held.observations.map(({ label }) => label).sort();
+  const labels = (node: typeof held) =>
+    node.observations.map(({ label }) => label).sort();
   const finalized = accumulator.nodes();
-  expect(labels()).toEqual(["alpha", "beta", "雪😀"]);
+  expect(labels(held)).toEqual(["alpha", "beta", "雪😀"]);
   expect(finalized.map(({ node_id }) => node_id).toSorted()).toEqual(
     [held.node_id, other.node_id].toSorted(),
   );
@@ -51,18 +51,12 @@ it("updates held nodes and deduplicates observations across finalization", () =>
   expect(identifiers).toEqual(identifiers.toSorted());
 
   accumulator.addNode(nodeInput("later"));
-  accumulator.addNode(alpha);
-  expect(labels()).toEqual(["alpha", "beta", "later", "雪😀"]);
-  const published = accumulator.nodes();
-  expect(
-    published
-      .find(({ node_id }) => node_id === held.node_id)
-      ?.observations.map(({ label }) => label)
-      .sort(),
-  ).toEqual(["alpha", "beta", "later", "雪😀"]);
-  expect(
-    published
-      .find(({ node_id }) => node_id === other.node_id)
-      ?.observations.map(({ label }) => label),
-  ).toEqual(["other"]);
+  accumulator.addNode(nodeInput("alpha"));
+  const expected = ["alpha", "beta", "later", "雪😀"];
+  expect(labels(held)).toEqual(expected);
+  const published = new Map(
+    accumulator.nodes().map((node) => [node.node_id, labels(node)]),
+  );
+  expect(published.get(held.node_id)).toEqual(expected);
+  expect(published.get(other.node_id)).toEqual(["other"]);
 });

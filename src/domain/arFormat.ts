@@ -180,17 +180,31 @@ export interface ArMember {
   readonly dataSize: number;
 }
 
+export interface ArReadRange {
+  readonly offset: number;
+  readonly availableBytes: number;
+  readonly requiredBytes: number;
+}
+
+export const arReadRange = (
+  fileSize: number,
+  offset: number,
+  requiredBytes: number,
+): ArReadRange => ({
+  offset,
+  availableBytes: fileSize - offset,
+  requiredBytes,
+});
+
 export type ArMemberFailure =
-  | { readonly kind: "truncated-header" }
+  | {
+      readonly kind: "truncated-header" | "inline-name-bounds";
+      readonly range: ArReadRange;
+    }
   | { readonly kind: "header"; readonly reason: "header" | "size" | "name" }
   | {
       readonly kind: "inline-name";
       readonly reason: "thin" | "length";
-    }
-  | {
-      readonly kind: "inline-name-bounds";
-      readonly length: number;
-      readonly available: number;
     }
   | { readonly kind: "name-limit"; readonly required: number };
 
@@ -213,7 +227,10 @@ export const readArMember = async (
   },
 ): Promise<Result<ArMember, ArMemberFailure>> => {
   if (offset + AR_HEADER_BYTES > fileSize)
-    return err({ kind: "truncated-header" });
+    return err({
+      kind: "truncated-header",
+      range: arReadRange(fileSize, offset, AR_HEADER_BYTES),
+    });
   const parsed = readArHeader(
     await read(offset, AR_HEADER_BYTES),
     options.archiveKind,
@@ -242,8 +259,7 @@ export const readArMember = async (
     if (name.length > options.maxNameBytes || name.length > available)
       return err({
         kind: "inline-name-bounds",
-        length: name.length,
-        available,
+        range: arReadRange(fileSize, dataOffset, name.length),
       });
     const raw = arInlineName(await read(dataOffset, name.length));
     return member(decodedArName(raw), name.length);

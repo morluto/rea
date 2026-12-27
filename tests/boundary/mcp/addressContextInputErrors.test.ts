@@ -2,6 +2,8 @@ import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
@@ -109,126 +111,123 @@ it.each(["compact"] as const)(
     const target = join(directory, "fixture.com");
     await writeFile(target, Buffer.from([0xb8, 0x00, 0x4c, 0xcd, 0x21]));
     const session = createContextRecoverySession();
-    const server = createServer(
-      { kind: "session", session },
-      {
-        environment: {
-          ...process.env,
-          REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
-          REA_MCP_TOOL_FAMILIES: "session",
+    const server = closedAfterTest(
+      createServer(
+        { kind: "session", session },
+        {
+          environment: {
+            ...process.env,
+            REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+            REA_MCP_TOOL_FAMILIES: "session",
+          },
         },
-      },
+      ),
     );
-    const client = await linkFixtureClient(server, {
-      name: "context-comment-recovery",
-      version: "1",
+    const client = closedAfterTest(
+      await linkFixtureClient(server, {
+        name: "context-comment-recovery",
+        version: "1",
+      }),
+    );
+    expect(
+      (
+        await client.callTool({
+          name: "open_binary",
+          arguments: { path: target, format: "dos-com" },
+        })
+      ).isError,
+    ).not.toBe(true);
+    const response = await client.callTool({
+      name: "inspect_address_context",
+      arguments: { address: "0x401001", document: "fixture" },
     });
-    try {
-      expect(
-        (
-          await client.callTool({
-            name: "open_binary",
-            arguments: { path: target, format: "dos-com" },
-          })
-        ).isError,
-      ).not.toBe(true);
-      const response = await client.callTool({
-        name: "inspect_address_context",
-        arguments: { address: "0x401001", document: "fixture" },
-      });
-      const contract = SESSION_TOOL_CONTRACTS.find(
-        (candidate) => candidate.name === "inspect_address_context",
-      );
-      if (contract === undefined)
-        throw new Error("inspect_address_context contract is missing");
-      const result = contract.outputSchema.parse(
-        response.structuredContent,
-      ).result;
-      for (const facet of [result.comment, result.inline_comment]) {
-        expect(facet).toMatchObject({
-          state: "unavailable",
-          remediation: expect.stringContaining('"procedure":"0x401000"'),
-        });
-        if (facet.state !== "unavailable")
-          throw new Error("expected unavailable facet");
-        expect(facet.remediation).toContain("same document");
-        expect(facet.remediation).toContain("exact requested address");
-        expect(facet.remediation).toContain("parent_evidence_id");
-        expect(facet.remediation).toContain("inspect_analysis_view");
-      }
-      const outside = await client.callTool({
-        name: "inspect_address_context",
-        arguments: { address: "0x402000", document: "fixture" },
-      });
-      const outsideResult = contract.outputSchema.parse(
-        outside.structuredContent,
-      ).result;
-      expect(outsideResult.procedure).toMatchObject({
-        state: "available",
-        value: {
-          query_address: "0x402000",
-          found: false,
-          procedure: null,
-          reason: "not_in_procedure",
-        },
-      });
-      expect(outsideResult.comment).toMatchObject({
+    const contract = SESSION_TOOL_CONTRACTS.find(
+      (candidate) => candidate.name === "inspect_address_context",
+    );
+    if (contract === undefined)
+      throw new Error("inspect_address_context contract is missing");
+    const result = contract.outputSchema.parse(
+      response.structuredContent,
+    ).result;
+    for (const facet of [result.comment, result.inline_comment]) {
+      expect(facet).toMatchObject({
         state: "unavailable",
-        remediation: expect.stringContaining("binary_session"),
+        remediation: expect.stringContaining('"procedure":"0x401000"'),
       });
-      if (outsideResult.comment.state !== "unavailable")
+      if (facet.state !== "unavailable")
         throw new Error("expected unavailable facet");
-      expect(outsideResult.comment.remediation).toContain("detail complete");
-      expect(outsideResult.comment.remediation).toContain("search_procedures");
-      expect(outsideResult.comment.remediation).not.toContain(
-        "analyze_function",
-      );
-      const transient = await client.callTool({
-        name: "inspect_address_context",
-        arguments: { address: "0x403000", document: "fixture" },
-      });
-      expect(transient.isError, JSON.stringify(transient)).not.toBe(true);
-      const transientResult = contract.outputSchema.parse(
-        transient.structuredContent,
-      ).result;
-      expect(transientResult.comment).toMatchObject({
-        state: "unavailable",
-        remediation: "Wait for the fixture to become ready.",
-      });
-      const continuing = await client.callTool({
-        name: "inspect_address_context",
-        arguments: { address: "0x405000", document: "fixture" },
-      });
-      const continuingResult = contract.outputSchema.parse(
-        continuing.structuredContent,
-      ).result;
-      expect(continuingResult.comment).toMatchObject({
-        state: "unavailable",
-        remediation: "Refresh the current session.",
-      });
-      const unsupportedProcedure = await client.callTool({
-        name: "inspect_address_context",
-        arguments: { address: "0x404000", document: "fixture" },
-      });
-      const unsupportedResult = contract.outputSchema.parse(
-        unsupportedProcedure.structuredContent,
-      ).result;
-      expect(unsupportedResult.procedure).toMatchObject({
-        state: "unavailable",
-        remediation: expect.stringContaining("binary_session"),
-      });
-      if (unsupportedResult.procedure.state !== "unavailable")
-        throw new Error("expected unavailable facet");
-      expect(unsupportedResult.procedure.remediation).toContain(
-        "detail complete",
-      );
-      expect(unsupportedResult.procedure.remediation).toContain(
-        "search_procedures",
-      );
-    } finally {
-      await client.close();
-      await server.close();
+      expect(facet.remediation).toContain("same document");
+      expect(facet.remediation).toContain("exact requested address");
+      expect(facet.remediation).toContain("parent_evidence_id");
+      expect(facet.remediation).toContain("inspect_analysis_view");
     }
+    const outside = await client.callTool({
+      name: "inspect_address_context",
+      arguments: { address: "0x402000", document: "fixture" },
+    });
+    const outsideResult = contract.outputSchema.parse(
+      outside.structuredContent,
+    ).result;
+    expect(outsideResult.procedure).toMatchObject({
+      state: "available",
+      value: {
+        query_address: "0x402000",
+        found: false,
+        procedure: null,
+        reason: "not_in_procedure",
+      },
+    });
+    expect(outsideResult.comment).toMatchObject({
+      state: "unavailable",
+      remediation: expect.stringContaining("binary_session"),
+    });
+    if (outsideResult.comment.state !== "unavailable")
+      throw new Error("expected unavailable facet");
+    expect(outsideResult.comment.remediation).toContain("detail complete");
+    expect(outsideResult.comment.remediation).toContain("search_procedures");
+    expect(outsideResult.comment.remediation).not.toContain("analyze_function");
+    const transient = await client.callTool({
+      name: "inspect_address_context",
+      arguments: { address: "0x403000", document: "fixture" },
+    });
+    expect(transient.isError, JSON.stringify(transient)).not.toBe(true);
+    const transientResult = contract.outputSchema.parse(
+      transient.structuredContent,
+    ).result;
+    expect(transientResult.comment).toMatchObject({
+      state: "unavailable",
+      remediation: "Wait for the fixture to become ready.",
+    });
+    const continuing = await client.callTool({
+      name: "inspect_address_context",
+      arguments: { address: "0x405000", document: "fixture" },
+    });
+    const continuingResult = contract.outputSchema.parse(
+      continuing.structuredContent,
+    ).result;
+    expect(continuingResult.comment).toMatchObject({
+      state: "unavailable",
+      remediation: "Refresh the current session.",
+    });
+    const unsupportedProcedure = await client.callTool({
+      name: "inspect_address_context",
+      arguments: { address: "0x404000", document: "fixture" },
+    });
+    const unsupportedResult = contract.outputSchema.parse(
+      unsupportedProcedure.structuredContent,
+    ).result;
+    expect(unsupportedResult.procedure).toMatchObject({
+      state: "unavailable",
+      remediation: expect.stringContaining("binary_session"),
+    });
+    if (unsupportedResult.procedure.state !== "unavailable")
+      throw new Error("expected unavailable facet");
+    expect(unsupportedResult.procedure.remediation).toContain(
+      "detail complete",
+    );
+    expect(unsupportedResult.procedure.remediation).toContain(
+      "search_procedures",
+    );
   },
 );
 
@@ -290,89 +289,88 @@ it.each([
       },
       close: async () => ok(null),
     }));
-    const server = createServer(
-      { kind: "session", session },
-      {
-        environment: {
-          ...process.env,
-          REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
-          REA_MCP_TOOL_FAMILIES: "session",
-        },
-      },
-    );
-    const client = await linkFixtureClient(server, {
-      name: "context-input-error",
-      version: "1",
-    });
-    try {
-      const definitions = new Map(
-        (await client.listTools()).tools.map((tool) => [tool.name, tool]),
-      );
-      const contextDefinition = definitions.get("inspect_address_context");
-      if (contextDefinition === undefined)
-        throw new Error("inspect_address_context was not advertised");
-      expect(
-        (
-          await client.callTool({
-            name: "open_binary",
-            arguments: { path: target, format: "dos-com" },
-          })
-        ).isError,
-      ).not.toBe(true);
-      const response = await client.callTool(
+    const server = closedAfterTest(
+      createServer(
+        { kind: "session", session },
         {
-          name: "inspect_address_context",
-          arguments: { address: "0x401001", document: "fixture" },
-        },
-        { toolDefinition: withCanonicalOutputSchema(contextDefinition) },
-      );
-      expect(response.isError).not.toBe(true);
-      const contract = SESSION_TOOL_CONTRACTS.find(
-        (
-          candidate,
-        ): candidate is Extract<
-          (typeof SESSION_TOOL_CONTRACTS)[number],
-          { readonly name: "inspect_address_context" }
-        > => candidate.name === "inspect_address_context",
-      );
-      if (contract === undefined)
-        throw new Error("inspect_address_context contract is missing");
-      const parsed = contract.outputSchema.parse(
-        response.structuredContent,
-      ).result;
-      const expected = projectAnalysisError(inputFailure);
-      expect(parsed.name).toEqual({ state: "available", value: "entry" });
-      expect(parsed.procedure).toMatchObject({
-        state: "available",
-        value: { found: true, query_address: "0x401001" },
-      });
-      const rejected =
-        rejectedOperation === "comment" ? parsed.comment : parsed.bookmarks;
-      expect(rejected).toEqual({
-        state: "unavailable",
-        reason: expected.message,
-        remediation: expected.remediation.action,
-        error: expected,
-      });
-      if (rejectedOperation === "comment")
-        expect(parsed.bookmarks).toEqual({ state: "available", value: [] });
-      else expect(parsed.comment).toEqual({ state: "available", value: null });
-      expect(parsed.inline_comment).toMatchObject({ state: "unavailable" });
-      expect(parsed.inline_comment).not.toHaveProperty("error");
-      expect(expected.details).toMatchObject({
-        issues: [
-          {
-            path: [rejectedOperation === "comment" ? "address" : "document"],
-            expected: "controlled-value",
+          environment: {
+            ...process.env,
+            REA_MCP_OUTPUT_SCHEMA_PROFILE: profile,
+            REA_MCP_TOOL_FAMILIES: "session",
           },
-        ],
-        diagnostics: { producer_fact: "retained" },
-      });
-      expect(Object.hasOwn(expected, "recovery")).toBe(!conforms);
-    } finally {
-      await client.close();
-      await server.close();
-    }
+        },
+      ),
+    );
+    const client = closedAfterTest(
+      await linkFixtureClient(server, {
+        name: "context-input-error",
+        version: "1",
+      }),
+    );
+    const definitions = new Map(
+      (await client.listTools()).tools.map((tool) => [tool.name, tool]),
+    );
+    const contextDefinition = definitions.get("inspect_address_context");
+    if (contextDefinition === undefined)
+      throw new Error("inspect_address_context was not advertised");
+    expect(
+      (
+        await client.callTool({
+          name: "open_binary",
+          arguments: { path: target, format: "dos-com" },
+        })
+      ).isError,
+    ).not.toBe(true);
+    const response = await client.callTool(
+      {
+        name: "inspect_address_context",
+        arguments: { address: "0x401001", document: "fixture" },
+      },
+      { toolDefinition: withCanonicalOutputSchema(contextDefinition) },
+    );
+    expect(response.isError).not.toBe(true);
+    const contract = SESSION_TOOL_CONTRACTS.find(
+      (
+        candidate,
+      ): candidate is Extract<
+        (typeof SESSION_TOOL_CONTRACTS)[number],
+        { readonly name: "inspect_address_context" }
+      > => candidate.name === "inspect_address_context",
+    );
+    if (contract === undefined)
+      throw new Error("inspect_address_context contract is missing");
+    const parsed = contract.outputSchema.parse(
+      response.structuredContent,
+    ).result;
+    const expected = projectAnalysisError(inputFailure);
+    expect(parsed.name).toEqual({ state: "available", value: "entry" });
+    expect(parsed.procedure).toMatchObject({
+      state: "available",
+      value: { found: true, query_address: "0x401001" },
+    });
+    const rejected =
+      rejectedOperation === "comment" ? parsed.comment : parsed.bookmarks;
+    expect(rejected).toEqual({
+      state: "unavailable",
+      reason: expected.message,
+      remediation: expected.remediation.action,
+      error: expected,
+    });
+    if (rejectedOperation === "comment")
+      expect(parsed.bookmarks).toEqual({ state: "available", value: [] });
+    else expect(parsed.comment).toEqual({ state: "available", value: null });
+    expect(parsed.inline_comment).toMatchObject({ state: "unavailable" });
+    expect(parsed.inline_comment).not.toHaveProperty("error");
+    expect(expected.details).toMatchObject({
+      issues: [
+        {
+          path: [rejectedOperation === "comment" ? "address" : "document"],
+          expected: "controlled-value",
+        },
+      ],
+      diagnostics: { producer_fact: "retained" },
+    });
+    expect(Object.hasOwn(expected, "recovery")).toBe(!conforms);
   },
 );
 

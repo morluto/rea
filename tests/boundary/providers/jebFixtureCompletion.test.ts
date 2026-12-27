@@ -4,6 +4,8 @@ import { IncomingMessage, request, Server, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 
 import { startJebMcpFixture } from "../../fixtures/jebMcp.js";
@@ -152,32 +154,30 @@ for (const scenario of ["tool", "catalog", "late-render-failure"] as const) {
 
 it("JEB fixture preserves intentionally handled 500 replies and ordinary callback completion", async () => {
   const refusal = new Error("intentional protocol refusal");
-  const fixture = await startJebMcpFixture((tool) => {
-    if (tool === "refuse") throw refusal;
-    return { success: true, selected: tool };
-  });
-  try {
-    const send = (name: string) =>
-      fetch(fixture.endpoint, {
-        method: "POST",
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 1,
-          method: "tools/call",
-          params: { name },
-        }),
-        signal: AbortSignal.timeout(2_000),
-      });
-    const ordinary = await send("ordinary");
-    expect(ordinary.status).toBe(200);
-    expect(await ordinary.json()).toMatchObject({
-      result: { structuredContent: { success: true, selected: "ordinary" } },
+  const fixture = closedAfterTest(
+    await startJebMcpFixture((tool) => {
+      if (tool === "refuse") throw refusal;
+      return { success: true, selected: tool };
+    }),
+  );
+  const send = (name: string) =>
+    fetch(fixture.endpoint, {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name },
+      }),
+      signal: AbortSignal.timeout(2_000),
     });
-    const refused = await send("refuse");
-    expect(refused.status).toBe(500);
-    expect(await refused.text()).toBe(String(refusal));
-    expect(fixture.calls).toEqual(["ordinary", "refuse"]);
-  } finally {
-    await fixture.close();
-  }
+  const ordinary = await send("ordinary");
+  expect(ordinary.status).toBe(200);
+  expect(await ordinary.json()).toMatchObject({
+    result: { structuredContent: { success: true, selected: "ordinary" } },
+  });
+  const refused = await send("refuse");
+  expect(refused.status).toBe(500);
+  expect(await refused.text()).toBe(String(refusal));
+  expect(fixture.calls).toEqual(["ordinary", "refuse"]);
 });

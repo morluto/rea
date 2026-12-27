@@ -99,13 +99,16 @@ export const delayWithCancellation = async (
   }
 };
 
+export const browserObservationReadyPhase = "browser_observation_ready";
+
 export const reportCapture = async (
   progress: ProgressReporter | undefined,
   completed: number,
   message: string,
+  phase = "browser_observation",
 ): Promise<void> =>
   await progress?.report({
-    phase: "browser_observation",
+    phase,
     completed,
     total: 3,
     message,

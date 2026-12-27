@@ -14,6 +14,46 @@ const allBmpStrings = (values: Iterable<string>): boolean => {
 export const compareUtf16Strings = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 
+const SORT_RUN_SIZE = 256;
+
+export function* sortRowsSteps<Row>(
+  rows: Row[],
+  compare: (left: Row, right: Row) => number,
+  checkpoint: (() => boolean) | undefined,
+): Generator<void, Row[]> {
+  if (checkpoint === undefined || rows.length <= SORT_RUN_SIZE)
+    return rows.sort(compare);
+
+  for (let offset = 0; offset < rows.length; offset += SORT_RUN_SIZE) {
+    const run = rows.slice(offset, offset + SORT_RUN_SIZE).sort(compare);
+    for (let index = 0; index < run.length; index++)
+      rows[offset + index] = run[index]!;
+    yield;
+  }
+
+  let sorted = rows;
+  let merged = new Array<Row>(rows.length);
+  for (let width = SORT_RUN_SIZE; width < rows.length; width *= 2) {
+    for (let offset = 0; offset < rows.length; offset += width * 2) {
+      const middle = Math.min(offset + width, rows.length);
+      const end = Math.min(offset + width * 2, rows.length);
+      let left = offset;
+      let right = middle;
+      for (let index = offset; index < end; index++) {
+        if (checkpoint()) yield;
+        if (
+          right === end ||
+          (left < middle && compare(sorted[left]!, sorted[right]!) <= 0)
+        )
+          merged[index] = sorted[left++]!;
+        else merged[index] = sorted[right++]!;
+      }
+    }
+    [sorted, merged] = [merged, sorted];
+  }
+  return sorted;
+}
+
 export const sameOrderedStrings = (
   left: readonly string[],
   right: readonly string[],

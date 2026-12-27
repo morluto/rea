@@ -241,6 +241,22 @@ it.each([
     "overlapping slice ranges",
   ],
   [
+    "a slice over both the table and the end of the file",
+    fat([{ bytes: Buffer.alloc(0), offset: 8, size: 4096 }]),
+    "malformed",
+    "fat_arch",
+    8,
+    "invalid slice range",
+  ],
+  [
+    "an unsupported alignment",
+    fat([{ ...thinUuid(FIRST), alignment: 53 }]),
+    "unsupported",
+    "fat_arch",
+    28,
+    "alignment exponent 53 is unsupported",
+  ],
+  [
     "a misaligned slice",
     fat([{ ...thinUuid(FIRST), offset: 33, alignment: 4 }]),
     "malformed",
@@ -301,5 +317,68 @@ it.each([
       },
     });
     if (!failed.ok) expect(failed.error.parseFailure).toBe(failed.error.cause);
+    if (!failed.ok && kind !== "truncated") {
+      expect(failed.error.parseFailure?.failure).not.toHaveProperty("extent");
+      expect(failed.error.diagnostics?.parse_failure).not.toHaveProperty(
+        "available_bytes",
+      );
+    }
+  },
+);
+
+it.each([
+  ["thin header", thin([]).subarray(0, 12), "mach_header", 0, 12, 32],
+  ["slice magic", fat([{ bytes: Buffer.alloc(1) }]), "magic", 28, 1, 4],
+  [
+    "slice header",
+    fat([{ bytes: thin([]).subarray(0, 31) }]),
+    "mach_header",
+    28,
+    31,
+    32,
+  ],
+  [
+    "slice table",
+    fat([
+      { bytes: thin([uuidCommand(FIRST)]).subarray(0, 48) },
+      thinUuid(SECOND),
+    ]),
+    "sizeofcmds",
+    80,
+    16,
+    24,
+  ],
+  [
+    "slice range",
+    fat([{ bytes: Buffer.alloc(8), size: 56 }]),
+    "fat_arch",
+    28,
+    8,
+    56,
+  ],
+] as const)(
+  "reports byte bounds for a truncated %s in UUID admission",
+  async (_label, bytes, field, offset, availableBytes, requiredBytes) => {
+    expect(await readUuids(bytes)).toMatchObject({
+      ok: false,
+      error: {
+        parseFailure: {
+          failure: {
+            kind: "truncated",
+            field,
+            offset,
+            extent: { availableBytes, requiredBytes },
+          },
+        },
+        diagnostics: {
+          parse_failure: {
+            field,
+            offset,
+            available_bytes: availableBytes,
+            required_bytes: requiredBytes,
+          },
+        },
+      },
+    });
   },
 );

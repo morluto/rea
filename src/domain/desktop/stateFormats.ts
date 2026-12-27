@@ -195,12 +195,15 @@ export function* jsonStringChunks(
 const namedJson = (path: string, trimmed: string): boolean =>
   path.toLowerCase().endsWith(".json") || /^[[{]/u.test(trimmed);
 
-const namedXml = (path: string, trimmed: string): boolean =>
-  XML_EXTENSIONS.test(path) || trimmed.startsWith("<?xml");
+const xmlCandidate = (path: string, trimmed: string): boolean =>
+  XML_EXTENSIONS.test(path) ||
+  trimmed.startsWith("<!--") ||
+  trimmed.startsWith("<?") ||
+  opensLikeXml(trimmed);
 
-const doctypeBoundary = (text: string): number | "subset" | undefined => {
+export const doctypeHasInternalSubset = (text: string): boolean => {
   const declared = /^(?:<\?xml[^>]*>\s*)?<!DOCTYPE\b/u.exec(text);
-  if (declared === null) return undefined;
+  if (declared === null) return false;
   let quote = "";
   for (let index = declared[0].length; index < text.length; index += 1) {
     const character = text[index] ?? "";
@@ -209,23 +212,11 @@ const doctypeBoundary = (text: string): number | "subset" | undefined => {
       continue;
     }
     if (character === '"' || character === "'") quote = character;
-    else if (character === "[") return "subset";
-    else if (character === ">") return index;
+    else if (character === "[") return true;
+    else if (character === ">") return false;
   }
-  return undefined;
+  return false;
 };
-
-const opensElement = (trimmed: string): boolean => {
-  if (!trimmed.startsWith("<!DOCTYPE") && opensLikeXml(trimmed)) return true;
-  const boundary = doctypeBoundary(trimmed);
-  return (
-    typeof boundary === "number" &&
-    opensLikeXml(trimmed.slice(boundary + 1).trimStart())
-  );
-};
-
-export const doctypeHasInternalSubset = (opening: string): boolean =>
-  doctypeBoundary(opening) === "subset";
 
 export const textSyntaxFormat = (
   path: string,
@@ -234,7 +225,7 @@ export const textSyntaxFormat = (
   const trimmed = text.trimStart();
   if (namedJson(path, trimmed) && isJsonText(text)) return "json";
   if (
-    (namedXml(path, trimmed) || opensElement(trimmed)) &&
+    xmlCandidate(path, trimmed) &&
     isWellFormedXml(text, { doctype: "external" })
   )
     return "xml";
@@ -266,7 +257,7 @@ export const detectStateFormat = (
       : safeParseJson(text).ok)
   )
     return "json";
-  if (namedXml(path, trimmed) || opensElement(trimmed))
+  if (xmlCandidate(path, trimmed))
     return isWellFormedXml(text, XML_POLICY) ? "xml" : "text";
   return isKeyfile(text) ? "keyfile" : "text";
 };

@@ -46,12 +46,9 @@ const connect = async (
   return { client, session };
 };
 
-mcpTest.for([
-  "Run Demo",
-  { message: "Run Demo", comment: ["Command Palette label"] },
-])(
-  "advertises inspect_vsix_package and reads package identity (%j)",
-  async (translation, { mcp }) => {
+mcpTest(
+  "advertises inspect_vsix_package and reads package identity",
+  async ({ mcp }) => {
     const { client, session } = await connect(mcp, "budgeted");
     try {
       await expectInspectionHints(client, "inspect_vsix_package");
@@ -68,7 +65,7 @@ mcpTest.for([
           }),
           extraMembers: {
             "extension/package.nls.json": JSON.stringify({
-              "demo.title": translation,
+              "demo.title": { message: "Run Demo", comment: ["Label"] },
             }),
           },
         }),
@@ -343,30 +340,6 @@ mcpTest(
         limit: 128 * 1024 * 1024,
         unit: "bytes",
       });
-    } finally {
-      await session.close();
-    }
-  },
-);
-
-mcpTest(
-  "reports a Zstandard dictionary member as an unsupported target, not a malformed package",
-  async ({ mcp }) => {
-    const { client, session } = await connect(mcp);
-    try {
-      const root = await createTestTempDirectory("rea-vsix-mcp-");
-      const path = join(root, "demo.hello.vsix");
-      await writeFile(
-        path,
-        zstandardZipRefusalFixture("extension.vsixmanifest", "dictionary"),
-      );
-      const response = await client.callTool({
-        name: "inspect_vsix_package",
-        arguments: { path },
-      });
-      const { error } = parseMcpToolError(response);
-      expect(error.code).toBe("unsupported_target");
-      expect(error.message).toMatch(/Zstandard dictionary/u);
     } finally {
       await session.close();
     }

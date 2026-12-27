@@ -633,6 +633,20 @@ it.each([
 
 it.each([
   {
+    label: "an empty module name",
+    preamble: "module name: <>\n",
+    payload: String.raw`\00\01\00`,
+    diagnostic: "",
+    metadata: "complete",
+  },
+  {
+    label: "missing the module-name length",
+    preamble: "",
+    payload: String.raw`\00\00`,
+    diagnostic: "",
+    metadata: "uninterpretable",
+  },
+  {
     label: "a valid empty function-name map",
     preamble: "module name: <hello>\n",
     payload: String.raw`\00\06\05hello\01\01\00`,

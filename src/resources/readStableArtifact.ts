@@ -169,7 +169,7 @@ interface StableArtifactChunkOptions {
   readonly resourceScope?: ArtifactResourceScope | undefined;
 }
 
-export interface StableArtifactStreamOptions extends StableArtifactChunkOptions {
+interface StableArtifactStreamOptions extends StableArtifactChunkOptions {
   readonly onChunk: (chunk: Buffer) => void | Promise<void>;
 }
 
@@ -234,8 +234,8 @@ export function admittedByteSource(
   };
 }
 
-export interface StableArtifactHandleOptions<
-  Value = unknown,
+interface StableArtifactHandleOptions<
+  Value,
 > extends StableArtifactChunkOptions {
   readonly onIdentity?: (identity: {
     readonly sha256: string;

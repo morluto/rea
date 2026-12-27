@@ -573,11 +573,18 @@ export const readMachoCommandNames = async (
         frame.size - offset,
         "Mach-O fileset entry string",
       );
+      const reserved = view.u32(20);
+      if (reserved !== 0)
+        throw malformedCommand(
+          at + 28,
+          "fileset entry reserved field",
+          `Mach-O fileset entry reserved field is ${String(reserved)}, not zero`,
+        );
       fileset = {
         address: view.word(0, 64),
         fileOffset: view.word(8, 64),
         entryId,
-        reserved: view.u32(20),
+        reserved,
       };
       filesetStringEnd = offset + entryId.byteLength + 1;
     }

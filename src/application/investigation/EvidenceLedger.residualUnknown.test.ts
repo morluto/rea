@@ -24,7 +24,6 @@ import {
 } from "../../domain/residualUnknown.js";
 
 const provider = { id: "fixture", name: "Fixture", version: "1" };
-const ledger = (): EvidenceLedger => new EvidenceLedger();
 const evidence = (
   label: string,
   confidence: "observed" | "derived" | "inferred" = "derived",
@@ -100,7 +99,7 @@ const update = (
 it.each(["record", "atomic"] as const)(
   "reports the current head revision when %s creation collides after an update",
   (mode) => {
-    const store = ledger();
+    const store = new EvidenceLedger();
     const request = input(
       "Does duplicate recovery retain the current revision?",
     );
@@ -134,7 +133,7 @@ it.each(["record", "atomic"] as const)(
 
 describe("residual unknown registry reads and identity", () => {
   it("seals mutation Evidence without freezing caller-owned inputs", () => {
-    const store = ledger();
+    const store = new EvidenceLedger();
     const recordMutation = mutation("mutable-record-mutation");
     const recorded = store.recordUnknown(
       input("Does record mutation evidence stay stable?"),
@@ -179,7 +178,7 @@ describe("residual unknown registry reads and identity", () => {
   });
 
   it("merges record-only bundles without changing retained unknown history", () => {
-    const store = ledger();
+    const store = new EvidenceLedger();
     const created = store.recordUnknown(
       input("Does a later record preserve this unknown?"),
       mutation("record-only-import"),
@@ -236,7 +235,7 @@ describe("residual unknown dependency histories", () => {
       previousId = unknown.unknown_id;
     }
     const bundle = createEvidenceBundle(records, unknowns);
-    const store = ledger();
+    const store = new EvidenceLedger();
 
     expect(store.import(bundle)).toEqual({
       ok: true,
@@ -251,7 +250,7 @@ describe("residual unknown dependency histories", () => {
   });
 
   it("returns detached unknowns and evidence bundles from every read surface", () => {
-    const store = ledger();
+    const store = new EvidenceLedger();
     expect(store.record(evidence("detached-record")).ok).toBe(true);
     const created = store.recordUnknown(
       input("Does detached state remain intact?"),
@@ -290,7 +289,7 @@ describe("residual unknown dependency histories", () => {
   });
 
   it("derives stable IDs, filters heads, and rejects duplicate creation", () => {
-    const store = ledger();
+    const store = new EvidenceLedger();
     const first = store.recordUnknown(
       input("  Is branch live?  "),
       mutation("one"),
@@ -331,7 +330,7 @@ describe("residual unknown dependency histories", () => {
 });
 
 it("pages combined Unknown filters in ID order and sees revised heads", () => {
-  const store = ledger();
+  const store = new EvidenceLedger();
   const rows = Array.from({ length: 12 }, (_, index) => {
     const result = store.recordUnknown(
       input(`Question ${String(index)}`, {
@@ -357,18 +356,14 @@ it("pages combined Unknown filters in ID order and sees revised heads", () => {
     offset: 1,
     next_offset: 2,
   });
-  expect(store.listUnknownsPage({ ...query, offset: 4, limit: 1 })).toEqual({
-    items: [],
-    total: 4,
-    offset: 4,
-    next_offset: null,
-  });
-  expect(store.listUnknownsPage({ ...query, offset: 9, limit: 1 })).toEqual({
-    items: [],
-    total: 4,
-    offset: 9,
-    next_offset: null,
-  });
+  for (const offset of [4, 9]) {
+    expect(store.listUnknownsPage({ ...query, offset, limit: 1 })).toEqual({
+      items: [],
+      total: 4,
+      offset,
+      next_offset: null,
+    });
+  }
   expect(
     store.updateUnknown(update(matches[0]!), mutation("page-revision")).ok,
   ).toBe(true);
@@ -383,7 +378,7 @@ it("pages combined Unknown filters in ID order and sees revised heads", () => {
   ).toMatchObject([{ unknown_id: matches[0]!.unknown_id, revision: 2 }]);
   expect(store.listUnknownsPage(query).total).toBe(3);
 
-  const other = ledger();
+  const other = new EvidenceLedger();
   const added = other.recordUnknown(
     input("Question imported into the current filter"),
     mutation("page-import"),
@@ -408,7 +403,7 @@ it("pages combined Unknown filters in ID order and sees revised heads", () => {
 
 describe("residual unknown registry resolution and history", () => {
   it("rejects inference for observed resolution, then accepts matching live evidence", () => {
-    const store = ledger();
+    const store = new EvidenceLedger();
     const inferred = evidence("inference", "inferred");
     expect(store.record(inferred).ok).toBe(true);
     const created = store.recordUnknown(
@@ -461,7 +456,7 @@ describe("residual unknown registry resolution and history", () => {
   });
 
   it("rejects broken references, dependency cycles, deletion, and tampering", () => {
-    const store = ledger();
+    const store = new EvidenceLedger();
     const first = store.recordUnknown(input("First?"), mutation("first"));
     if (!first.ok) throw first.error;
     const second = store.recordUnknown(
@@ -516,14 +511,14 @@ describe("residual unknown registry resolution and history", () => {
   });
 
   it("merges independent histories commutatively and rejects divergent heads atomically", () => {
-    const left = ledger();
-    const right = ledger();
+    const left = new EvidenceLedger();
+    const right = new EvidenceLedger();
     expect(left.recordUnknown(input("Left?"), mutation("left")).ok).toBe(true);
     expect(right.recordUnknown(input("Right?"), mutation("right")).ok).toBe(
       true,
     );
-    const leftThenRight = ledger();
-    const rightThenLeft = ledger();
+    const leftThenRight = new EvidenceLedger();
+    const rightThenLeft = new EvidenceLedger();
     expect(leftThenRight.import(left.export()).ok).toBe(true);
     expect(leftThenRight.import(right.export()).ok).toBe(true);
     expect(rightThenLeft.import(right.export()).ok).toBe(true);
@@ -532,7 +527,7 @@ describe("residual unknown registry resolution and history", () => {
       serializeEvidenceBundle(rightThenLeft.export()),
     );
 
-    const base = ledger();
+    const base = new EvidenceLedger();
     const created = base.recordUnknown(input("Divergent?"), mutation("base"));
     if (!created.ok) throw created.error;
     const source = withEvidenceCallerInputPath(
@@ -540,7 +535,7 @@ describe("residual unknown registry resolution and history", () => {
       "./original",
     );
     expect(base.record(source).ok).toBe(true);
-    const branch = ledger();
+    const branch = new EvidenceLedger();
     expect(branch.import(base.export()).ok).toBe(true);
     expect(
       branch.import(
@@ -569,7 +564,7 @@ describe("residual unknown registry resolution and history", () => {
 
 describe("residual unknown imported identity", () => {
   it("rejects a rehashed wrong ID atomically and accepts valid history", () => {
-    const store = ledger();
+    const store = new EvidenceLedger();
     const created = store.recordUnknown(
       input("Stable question?"),
       mutation("stable"),
@@ -614,7 +609,7 @@ describe("residual unknown imported identity", () => {
       store.updateUnknown(update(created.value), mutation("stable-update")).ok,
     ).toBe(true);
     const validHistory = store.export();
-    const imported = ledger();
+    const imported = new EvidenceLedger();
     expect(imported.import(validHistory).ok).toBe(true);
     expect(imported.export()).toEqual(validHistory);
   });
