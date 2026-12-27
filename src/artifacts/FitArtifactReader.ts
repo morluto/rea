@@ -31,7 +31,6 @@ import {
 import { createExactArtifactRead } from "./ArtifactFileRange.js";
 import { admitRepeatedStoredRanges } from "./artifactExpansionAdmission.js";
 import { readFileHandleChunks } from "../filesystem/readFileHandleChunks.js";
-import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 
 const truncatedTree = truncatedArtifactFor("fit", "FIT devicetree");
@@ -75,29 +74,6 @@ interface FitCarrierRead {
   readonly assertActive: () => void;
 }
 
-const unexposedTrailingBytes = async (
-  { handle, assertActive }: FitCarrierRead,
-  {
-    extent,
-    trailingPaddingLengths,
-  }: Pick<FitStructure, "extent" | "trailingPaddingLengths">,
-  fileSize: number,
-): Promise<string | undefined> => {
-  const trailing = fileSize - extent;
-  if (trailing <= 0) return undefined;
-  if (trailingPaddingLengths.includes(trailing)) {
-    const padding = await readFileHandleRange(
-      handle,
-      extent,
-      trailing,
-      assertActive,
-    );
-    if (padding.length === trailing && padding.every((byte) => byte === 0))
-      return undefined;
-  }
-  return `${String(trailing)} byte(s) after the FIT devicetree and its external image data, starting at offset ${String(extent)}, were not exposed as entries.`;
-};
-
 const zeroFilled = async (
   { handle, assertActive }: FitCarrierRead,
   start: number,
@@ -112,6 +88,24 @@ const zeroFilled = async (
     if (!chunk.every((byte) => byte === 0)) return false;
   }
   return chunks.readCoverage().bytes === BigInt(bytes);
+};
+
+const unexposedTrailingBytes = async (
+  carrier: FitCarrierRead,
+  {
+    extent,
+    trailingPaddingLengths,
+  }: Pick<FitStructure, "extent" | "trailingPaddingLengths">,
+  fileSize: number,
+): Promise<string | undefined> => {
+  const trailing = fileSize - extent;
+  if (trailing <= 0) return undefined;
+  if (
+    trailingPaddingLengths.includes(trailing) &&
+    (await zeroFilled(carrier, extent, trailing))
+  )
+    return undefined;
+  return `${String(trailing)} byte(s) after the FIT devicetree and its external image data, starting at offset ${String(extent)}, were not exposed as entries.`;
 };
 
 const unexposedInteriorGaps = async (

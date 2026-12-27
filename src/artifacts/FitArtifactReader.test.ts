@@ -1239,11 +1239,23 @@ it("keeps mkimage's zero alignment padding between external images complete", as
 
 const blockAlignedFit = (
   block: number,
-  { images = 2, totalsizeSlack = 0, secondOffset = 0 } = {},
+  {
+    images = 2,
+    totalsizeSlack = 0,
+    storeOffset = 0,
+    secondOffset = 0,
+    position,
+  }: {
+    images?: number;
+    totalsizeSlack?: number;
+    storeOffset?: number;
+    secondOffset?: number;
+    position?: number;
+  } = {},
 ) => {
   const upTo = (value: number) => Math.ceil(value / block) * block;
   const names = ["first", "second"].slice(0, images);
-  const data = Buffer.from("image data", "latin1");
+  const data = Buffer.from("ok", "latin1");
   const offset = (index: number) =>
     index * upTo(data.length) + (index === 1 ? secondOffset : 0);
   const fdt = fitFixture({
@@ -1251,28 +1263,38 @@ const blockAlignedFit = (
       name,
       data: Buffer.alloc(0),
       properties: {
-        "data-offset": cells(offset(index)),
+        ...(position === undefined
+          ? { "data-offset": cells(storeOffset + offset(index)) }
+          : { "data-position": cells(position + offset(index)) }),
         "data-size": cells(data.length),
       },
     })),
-    mode: "offset",
+    mode: position === undefined ? "offset" : "position",
   });
   const totalsize = upTo(fdt.readUInt32BE(4)) + totalsizeSlack;
-  const file = Buffer.alloc(totalsize + offset(images - 1) + upTo(data.length));
+  const store = position ?? totalsize + storeOffset;
+  const file = Buffer.alloc(store + offset(images - 1) + upTo(data.length));
   fdt.copy(file);
-  names.forEach((_, index) => data.copy(file, totalsize + offset(index)));
+  names.forEach((_, index) => data.copy(file, store + offset(index)));
   return {
     file: withTotalsize(file, totalsize),
-    firstEnd: totalsize + data.length,
-    lastEnd: totalsize + offset(images - 1) + data.length,
+    totalsize,
+    firstEnd: store + data.length,
+    lastEnd: store + offset(images - 1) + data.length,
   };
 };
 
-it.each([8, 512, 4096])(
-  "keeps zero padding from mkimage -B with %i-byte blocks complete",
-  async (block) => {
+it.each([
+  { block: 8 },
+  { block: 512 },
+  { block: 4096 },
+  { block: 512, position: 0x1100 },
+])(
+  "keeps zero padding from mkimage -B complete: %o",
+  async ({ block, ...options }) => {
+    const { file } = blockAlignedFit(block, options);
     const snapshot = await scanCanonicalArtifactInventory(
-      await writeFit("block-aligned.itb", blockAlignedFit(block).file),
+      await writeFit("block-aligned.itb", file),
     );
     expect(snapshot.coverage).toMatchObject({ status: "complete" });
     expect(snapshot.limitations.join("\n")).not.toContain("not exposed");
@@ -1301,6 +1323,11 @@ it.each([
 ])("reports zero gaps of a FIT with %s", async (_, options) => {
   const { file, firstEnd, lastEnd } = blockAlignedFit(512, options);
   expect(await unexposedStarts(file)).toEqual([firstEnd, lastEnd]);
+});
+
+it("reports an empty block before the first image of a block-aligned FIT", async () => {
+  const { file, totalsize } = blockAlignedFit(512, { storeOffset: 512 });
+  expect(await unexposedStarts(file)).toEqual([totalsize]);
 });
 
 it("reports a block-sized zero tail after a single external image", async () => {

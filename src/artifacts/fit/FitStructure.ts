@@ -491,18 +491,15 @@ const checkedFitExtent = (
     previous = image;
     end = image.start + image.size;
   }
-  const blockSizes = mkimageBlockSizes(placed, totalsize);
+  const blockTails = mkimageBlockTails(placed, totalsize);
   return {
     extent: end,
     trailingPaddingLengths:
       previous === undefined
         ? [0]
-        : [
-            ...mkimagePaddingLengths(previous.size, previous),
-            ...blockSizes.map((block) => paddingTo(end, block)),
-          ],
+        : [...mkimagePaddingLengths(previous.size, previous), ...blockTails],
     interiorGaps:
-      blockSizes.length === 0
+      blockTails.length === 0
         ? interiorGaps
         : interiorGaps.map((gap) =>
             gap.start === totalsize ? gap : { ...gap, mkimageFill: true },
@@ -510,29 +507,25 @@ const checkedFitExtent = (
   };
 };
 
-const paddingTo = (offset: number, block: number): number =>
-  Math.ceil(offset / block) * block - offset;
-
-const mkimageBlockSizes = (
+const mkimageBlockTails = (
   placed: readonly Pick<FitImageDeclaration, "start" | "size">[],
   totalsize: number,
 ): number[] => {
-  const blocks: number[] = [];
-  if (placed.length < 2) return blocks;
-  for (
-    let block = 8;
-    totalsize % block === 0 && placed.every(({ start }) => start % block === 0);
-    block *= 2
-  ) {
-    const followsBlocks = placed.every(({ start }, index) => {
-      const before = placed[index - 1];
-      if (before === undefined) return true;
-      const end = before.start + before.size;
-      return start === end + paddingTo(end, block);
+  const [first] = placed;
+  const tails: number[] = [];
+  if (first === undefined || placed.length < 2) return tails;
+  for (let block = 8; totalsize % block === 0; block *= 2) {
+    let next = first.start;
+    let end = next;
+    const followsBlocks = placed.every(({ start, size }) => {
+      if (start !== next) return false;
+      end = start + size;
+      next += Math.ceil(size / block) * block;
+      return true;
     });
-    if (followsBlocks) blocks.push(block);
+    if (followsBlocks) tails.push(next - end);
   }
-  return blocks;
+  return tails;
 };
 
 const mkimagePaddingLengths = (
