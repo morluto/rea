@@ -142,6 +142,12 @@ export class InvestigationRecords
     return this.#evidence.import(bundle);
   }
 
+  mergeEvidenceBundleSteps(
+    bundle: unknown,
+  ): Generator<void, Result<EvidenceImportDelta, AnalysisError>> {
+    return this.#evidence.importSteps(bundle);
+  }
+
   clear(): void {
     this.#evidence.clear();
   }
