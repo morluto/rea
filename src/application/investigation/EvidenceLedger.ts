@@ -1,9 +1,14 @@
 import { appendToMapList } from "../../domain/appendToMapList.js";
-import { sortByStringKey } from "../../domain/canonicalOrdering.js";
+import {
+  compareUtf16Strings,
+  sortByStringKey,
+  sortRowsSteps,
+} from "../../domain/canonicalOrdering.js";
 import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import type {
   EvidenceInspectionRecords,
   EvidenceMembershipSnapshot,
+  EvidenceOperationInspection,
 } from "../../domain/evidenceRecordSummary.js";
 import { InvalidResidualUnknownGraphError } from "../../domain/residualUnknownGraphError.js";
 import { z } from "zod";
@@ -93,6 +98,11 @@ interface RetentionChanges {
   readonly recordBytes: ReadonlyMap<string, number>;
 }
 
+interface EvidenceOperationIndex {
+  readonly groups: Map<string, readonly Evidence[]>;
+  readonly ids: ReadonlySet<string>;
+}
+
 interface UnknownHeadPages {
   sorted?: readonly ResidualUnknown[];
   filtered?: {
@@ -180,7 +190,7 @@ export class EvidenceLedger {
   #cachedImmutableBundle: EvidenceBundle | undefined;
   #bundleRevision = 0;
   #cachedInspectionRecords: EvidenceInspectionRecords | undefined;
-  #recordsByOperation: Map<string, Evidence[]> | undefined;
+  #recordsByOperation: EvidenceOperationIndex | undefined;
   readonly #retained: Budget;
   constructor(
     private readonly retentionPolicy: InvestigationRetentionPolicy = {},
@@ -436,13 +446,11 @@ export class EvidenceLedger {
 
   evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
     if (operation !== undefined) {
-      const records = this.#inspectionRecordsByOperation().get(operation) ?? [];
-      if (!Object.isFrozen(records))
-        Object.freeze(sortByStringKey(records, "evidence_id"));
-      return Object.freeze({
-        records,
-        unknownRevisions: this.#unknownRevisions.size,
-      });
+      const step = this.evidenceOperationInspectionSteps(operation).next();
+      if (!step.done)
+        throw invariantViolation("Synchronous Evidence inspection yielded");
+      const { records, unknownRevisions } = step.value;
+      return Object.freeze({ records, unknownRevisions });
     }
     this.#cachedInspectionRecords ??= Object.freeze({
       records: Object.freeze(
@@ -453,14 +461,44 @@ export class EvidenceLedger {
     return this.#cachedInspectionRecords;
   }
 
-  #inspectionRecordsByOperation(): Map<string, Evidence[]> {
-    if (this.#recordsByOperation === undefined) {
-      const groups = new Map<string, Evidence[]>();
-      for (const record of this.#records.values())
-        appendToMapList(groups, record.operation, record);
-      this.#recordsByOperation = groups;
+  *evidenceOperationInspectionSteps(
+    operation: string,
+    checkpoint?: () => boolean,
+  ): Generator<void, EvidenceOperationInspection> {
+    const revision = this.#bundleRevision;
+    const unknownRevisions = this.#unknownRevisions.size;
+    const index =
+      this.#recordsByOperation ??
+      (yield* indexEvidenceOperations(
+        checkpoint === undefined
+          ? this.#records.values()
+          : this.recordsForAnalysis(),
+        checkpoint,
+      ));
+    const selected = index.groups.get(operation);
+    const records =
+      selected !== undefined && Object.isFrozen(selected)
+        ? selected
+        : Object.freeze(
+            yield* sortRowsSteps(
+              [...(selected ?? [])],
+              (left, right) =>
+                compareUtf16Strings(left.evidence_id, right.evidence_id),
+              checkpoint,
+            ),
+          );
+    if (revision === this.#bundleRevision) {
+      const current = (this.#recordsByOperation ??= index);
+      const cached = current.groups.get(operation);
+      if (cached !== undefined && !Object.isFrozen(cached))
+        current.groups.set(operation, records);
     }
-    return this.#recordsByOperation;
+    return {
+      records,
+      total: index.ids.size,
+      unknownRevisions,
+      hasEvidence: (id) => index.ids.has(id),
+    };
   }
 
   has(evidenceId: string): boolean {
@@ -990,6 +1028,20 @@ export class EvidenceLedger {
         invariantViolation("Admitted investigation retention no longer fits"),
       );
   }
+}
+
+function* indexEvidenceOperations(
+  records: Iterable<Evidence>,
+  checkpoint?: () => boolean,
+): Generator<void, EvidenceOperationIndex> {
+  const groups = new Map<string, Evidence[]>();
+  const ids = new Set<string>();
+  for (const record of records) {
+    appendToMapList(groups, record.operation, record);
+    ids.add(record.evidence_id);
+    if (checkpoint?.()) yield;
+  }
+  return { groups, ids };
 }
 
 const LEDGER_ENTRY_BYTES = 256;
