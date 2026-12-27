@@ -225,11 +225,88 @@ const readSvdDimArray = (el: Element, rawName: string): SvdDimArray | null => {
   };
 };
 
-interface SvdRegisterScope {
+interface SvdRegisterFacts {
+  readonly offset: bigint;
+  readonly sizeBits: number | null;
+  readonly byteWidth: bigint;
+  readonly array: SvdDimArray;
+}
+
+interface SvdClusterFacts {
   readonly element: Element;
+  readonly offset: bigint;
+  readonly array: SvdDimArray;
+}
+
+interface SvdRegisterGroup {
+  readonly clusters: readonly SvdClusterFacts[];
+  readonly registers: readonly SvdRegisterFacts[];
+}
+
+interface SvdRegisterScope {
+  readonly group: SvdRegisterGroup;
   readonly prefix: string;
   readonly offset: bigint;
 }
+
+const readSvdRegisterGroup = (
+  element: Element,
+  prefix: string,
+  pName: string,
+  skip: (message: string) => void,
+): SvdRegisterGroup => {
+  const clusters: SvdClusterFacts[] = [];
+  for (const cluster of xmlChildrenNamed(element, "cluster")) {
+    const rawName = xmlFirstChildTrimmedText(cluster, "name");
+    const label = `<cluster> ${prefix}${rawName ?? "unnamed"} in ${pName}`;
+    const offset = parseBigUint(
+      xmlFirstChildTrimmedText(cluster, "addressOffset"),
+    );
+    if (rawName === null || offset === null) {
+      skip(`Skipped ${label} without a <name> and valid <addressOffset>.`);
+      continue;
+    }
+    const array = readSvdDimArray(cluster, rawName);
+    if (array === null) {
+      skip(
+        `Skipped ${label} without a valid positive <dim> and <dimIncrement>.`,
+      );
+      continue;
+    }
+    if (cluster.hasAttribute("derivedFrom"))
+      skip(`Registers that ${label} inherits with derivedFrom are not named.`);
+    clusters.push({ element: cluster, offset, array });
+  }
+  const registers: SvdRegisterFacts[] = [];
+  for (const register of xmlChildrenNamed(element, "register")) {
+    const rawName = xmlFirstChildTrimmedText(register, "name");
+    const offset = parseBigUint(
+      xmlFirstChildTrimmedText(register, "addressOffset"),
+    );
+    const size = parseBigUint(xmlFirstChildTrimmedText(register, "size"));
+    const sizeBits = size !== null && size <= 64n ? Number(size) : null;
+    const byteWidth = BigInt(Math.max(1, (sizeBits ?? 32) >> 3));
+    if (
+      rawName === null ||
+      offset === null ||
+      offset + byteWidth > MAX_ADDR_SPACE_END
+    ) {
+      skip(
+        `Skipped <register> (${rawName === null ? "unnamed" : `${prefix}${rawName}`}) in ${pName} without a valid <addressOffset>.`,
+      );
+      continue;
+    }
+    const array = readSvdDimArray(register, rawName);
+    if (array === null) {
+      skip(
+        `Skipped CMSIS-SVD <register> array ${prefix}${rawName} in ${pName} without a valid positive <dim> and <dimIncrement>.`,
+      );
+      continue;
+    }
+    registers.push({ offset, sizeBits, byteWidth, array });
+  }
+  return { clusters, registers };
+};
 
 const expandSvdClusters = (
   regsEl: Element,
@@ -238,43 +315,30 @@ const expandSvdClusters = (
   skip: (message: string) => void,
 ): Result<readonly SvdRegisterScope[], SvdPeripheralParseError> => {
   const scopes: SvdRegisterScope[] = [
-    { element: regsEl, prefix: "", offset: 0n },
+    {
+      group: readSvdRegisterGroup(regsEl, "", pName, skip),
+      prefix: "",
+      offset: 0n,
+    },
   ];
+  const groups = new Map<Element, SvdRegisterGroup>();
   for (const scope of scopes) {
-    for (const cluster of xmlChildrenNamed(scope.element, "cluster")) {
-      const rawName = xmlFirstChildTrimmedText(cluster, "name");
-      const label = `<cluster> ${scope.prefix}${rawName ?? "unnamed"} in ${pName}`;
-      const clusterOffset = parseBigUint(
-        xmlFirstChildTrimmedText(cluster, "addressOffset"),
-      );
-      if (rawName === null || clusterOffset === null) {
-        skip(`Skipped ${label} without a <name> and valid <addressOffset>.`);
-        continue;
-      }
-      const array = readSvdDimArray(cluster, rawName);
-      if (array === null) {
-        skip(
-          `Skipped ${label} without a valid positive <dim> and <dimIncrement>.`,
-        );
-        continue;
-      }
-      if (cluster.hasAttribute("derivedFrom"))
-        skip(
-          `Registers that ${label} inherits with derivedFrom are not named.`,
-        );
+    for (const { element, offset: clusterOffset, array } of scope.group
+      .clusters) {
       for (let index = 0; index < array.count; index += 1) {
-        const offset =
-          scope.offset + clusterOffset + BigInt(index) * array.increment;
-        if (offset > MAX_UINT64) break;
         const limitErr = charge(
           scope.prefix.length + array.names.lengthAt(index) + 1,
         );
         if (limitErr !== null) return err(limitErr);
-        scopes.push({
-          element: cluster,
-          prefix: `${scope.prefix}${array.names.nameAt(index)}.`,
-          offset,
-        });
+        const offset =
+          scope.offset + clusterOffset + BigInt(index) * array.increment;
+        if (offset > MAX_UINT64) break;
+        const prefix = `${scope.prefix}${array.names.nameAt(index)}.`;
+        const group =
+          groups.get(element) ??
+          readSvdRegisterGroup(element, prefix, pName, skip);
+        groups.set(element, group);
+        scopes.push({ group, prefix, offset });
       }
     }
   }
@@ -406,60 +470,37 @@ export const parseSvdPeripheralMap = (
     const ownRegisters = new Map<bigint, SvdRegisterDescriptor>();
     let ownMaxRegEnd = 4n;
     const regsEl = xmlFirstChildNamed(pEl, "registers");
+    const skip = (message: string): void => {
+      if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) skipped.push(message);
+    };
     const scopes =
       regsEl === undefined
         ? ok([])
-        : expandSvdClusters(regsEl, pName, chargeExpandedChars, (message) => {
-            if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) skipped.push(message);
-          });
+        : expandSvdClusters(regsEl, pName, chargeExpandedChars, skip);
     if (!scopes.ok) return scopes;
-    for (const scope of scopes.value) {
-      for (const rEl of xmlChildrenNamed(scope.element, "register")) {
-        const ownName = xmlFirstChildTrimmedText(rEl, "name");
-        const rName = ownName === null ? null : `${scope.prefix}${ownName}`;
-        const ownOffset = parseBigUint(
-          xmlFirstChildTrimmedText(rEl, "addressOffset"),
-        );
-        const rOff = ownOffset === null ? null : scope.offset + ownOffset;
-        const rSize = parseBigUint(xmlFirstChildTrimmedText(rEl, "size"));
-        const sizeBits = rSize !== null && rSize <= 64n ? Number(rSize) : null;
-        const byteWidth = BigInt(Math.max(1, (sizeBits ?? 32) >> 3));
-        if (
-          rName === null ||
-          rOff === null ||
-          rOff + byteWidth > MAX_ADDR_SPACE_END
-        ) {
-          if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
-            skipped.push(
-              `Skipped <register> (${rName ?? "unnamed"}) in ${pName} without a valid <addressOffset>.`,
-            );
-          }
-          continue;
-        }
-        const registerArray = readSvdDimArray(rEl, rName);
-        if (registerArray === null) {
-          if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
-            skipped.push(
-              `Skipped CMSIS-SVD <register> array ${rName} in ${pName} without a valid positive <dim> and <dimIncrement>.`,
-            );
-          }
-          continue;
-        }
-        for (let idx = 0; idx < registerArray.count; idx += 1) {
-          const offset = rOff + BigInt(idx) * registerArray.increment;
-          const registerEnd = offset + byteWidth;
-          if (registerEnd > MAX_ADDR_SPACE_END) break;
+    for (const { group, prefix, offset: scopeOffset } of scopes.value) {
+      for (const { offset, sizeBits, byteWidth, array } of group.registers) {
+        for (let idx = 0; idx < array.count; idx += 1) {
           const limitErr = chargeExpandedChars(
-            pName.length + registerArray.names.lengthAt(idx) + 1,
+            pName.length + prefix.length + array.names.lengthAt(idx) + 1,
           );
           if (limitErr !== null) return err(limitErr);
+          const address = scopeOffset + offset + BigInt(idx) * array.increment;
+          const registerEnd = address + byteWidth;
+          if (registerEnd > MAX_ADDR_SPACE_END) {
+            if (idx === 0)
+              skip(
+                `Skipped <register> (${prefix}${array.names.nameAt(0)}) in ${pName} without a valid <addressOffset>.`,
+              );
+            break;
+          }
           if (registerEnd > ownMaxRegEnd) ownMaxRegEnd = registerEnd;
-          const name = registerArray.names.nameAt(idx);
-          const prior = ownRegisters.get(offset);
+          const name = `${prefix}${array.names.nameAt(idx)}`;
+          const prior = ownRegisters.get(address);
           if (prior !== undefined && prior.name !== name) {
-            ownRegisters.set(offset, { name: null, sizeBits });
+            ownRegisters.set(address, { name: null, sizeBits });
           } else if (prior === undefined) {
-            ownRegisters.set(offset, { name, sizeBits });
+            ownRegisters.set(address, { name, sizeBits });
           }
         }
       }

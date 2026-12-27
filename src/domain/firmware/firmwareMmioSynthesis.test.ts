@@ -827,6 +827,27 @@ describe("CMSIS-SVD peripherals", () => {
     });
   });
 
+  it("reads the children of a cluster array once for all its instances", () => {
+    const parsed = expectResultValue(
+      registersMap(`<cluster><dim>3</dim><dimIncrement>0x20</dimIncrement><name>CH[%s]</name><addressOffset>0</addressOffset>
+        <cluster/><register/>${register("A", "4")}</cluster>`),
+    );
+    expect(parsed.skipped).toEqual([
+      "Skipped <cluster> CH[0].unnamed in PWM0 without a <name> and valid <addressOffset>.",
+      "Skipped <register> (unnamed) in PWM0 without a valid <addressOffset>.",
+    ]);
+  });
+
+  it("charges cluster registers that fall outside the address space", () => {
+    expect(
+      registersMap(
+        `<cluster><dim>4096</dim><dimIncrement>0x20</dimIncrement><name>CH[%s]</name><addressOffset>0x100</addressOffset>
+          ${register("FAR", "0xffffffffffffff00").repeat(64)}</cluster>`,
+        { maxExpandedChars: 500_000 },
+      ),
+    ).toMatchObject(LIMIT);
+  });
+
   it("charges nested empty cluster arrays to max_svd_expanded_chars", () => {
     const array = (name: string, inner: string) =>
       `<cluster><dim>65536</dim><dimIncrement>4</dimIncrement><name>${name}%s</name><addressOffset>0</addressOffset>${inner}</cluster>`;
