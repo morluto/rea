@@ -351,6 +351,7 @@ const emptyReport = (
     unknown_entries: 0,
     entries_with_issues: 0,
     trailing_bytes: 0,
+    undefined_flag_entries: 0,
   },
   page: {
     kind: input.kind,
@@ -528,6 +529,7 @@ export const parsePeUnwindRangesFromHandle = async (
       unknown_entries: unknown,
       entries_with_issues: withIssues,
       trailing_bytes: trailingBytes,
+      undefined_flag_entries: undefinedFlags.entries,
     },
     page: {
       kind: input.kind,

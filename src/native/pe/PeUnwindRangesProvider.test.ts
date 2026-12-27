@@ -150,6 +150,7 @@ describe("x64 PE exception directory", () => {
       unknown_entries: 1,
       entries_with_issues: 2,
       trailing_bytes: 0,
+      undefined_flag_entries: 0,
     });
     const [hot, cold, indirect, nested, empty, unmapped] = value.entries;
     expect(hot).toMatchObject({
@@ -397,6 +398,7 @@ describe("x64 PE exception directory", () => {
           unknown_entries: 0,
           entries_with_issues: 0,
           trailing_bytes: 5,
+          undefined_flag_entries: 0,
         },
         page: {
           ...baseReport.page,
@@ -414,6 +416,34 @@ describe("x64 PE exception directory", () => {
       const result = await validatingService.inspect({ path: stubPath });
       expect(result.ok).toBe(false);
     }
+    const undefinedCoverage = {
+      ...baseReport,
+      coverage: {
+        ...baseReport.coverage,
+        status: "partial" as const,
+        undefined_flag_entries: 1,
+      },
+      limitations: ["unrelated wording"],
+    };
+    const accepted = await new PeUnwindRangesService({
+      identity: PE_UNWIND_RANGES_PROVIDER,
+      inspect: async () => ok(undefinedCoverage),
+    }).inspect({ path: stubPath });
+    expect(accepted.ok).toBe(true);
+    const rejected = await new PeUnwindRangesService({
+      identity: PE_UNWIND_RANGES_PROVIDER,
+      inspect: async () =>
+        ok({
+          ...undefinedCoverage,
+          coverage: {
+            ...undefinedCoverage.coverage,
+            status: "partial" as const,
+            undefined_flag_entries: 0,
+          },
+          limitations: ["x64 UNWIND_INFO header wording only"],
+        }),
+    }).inspect({ path: stubPath });
+    expect(rejected.ok).toBe(false);
   });
 });
 

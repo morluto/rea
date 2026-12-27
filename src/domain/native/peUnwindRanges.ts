@@ -175,6 +175,7 @@ export const peUnwindRangesSchema = z.strictObject({
     unknown_entries: uint,
     entries_with_issues: uint,
     trailing_bytes: uint,
+    undefined_flag_entries: uint,
   }),
   page: z.strictObject({
     kind: z.enum(["all", "primary", "chained", "issues"]),
