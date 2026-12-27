@@ -37,6 +37,12 @@ from that section start to the file end and `details.required_bytes` as its
 declared end relative to that section. Extents that exceed exact host offset
 precision remain `malformed`.
 
+If a checkout contains a Git LFS pointer in place of the model, inspection
+reports `failure_kind: "unsupported"`. The reason gives the object ID and
+declared size in bytes. Materialize the file in your checkout and retry.
+REA only reads the selected pointer file. It does not fetch the object or
+look in the local LFS cache.
+
 Once the opening JSON brace identifies a safetensors header, a declared header
 extent past the end of the file fails with `failure_kind: "truncated"`, `details.format: "model"`,
 `details.offset: 0`, `details.field: "header"`, `details.available_bytes`
@@ -47,9 +53,9 @@ tensor's declared `data_offsets` end extends past it fails the same way with
 `tensors.<name>.data_offsets`, `details.available_bytes` from that section start
 to the file end and `details.required_bytes` as the declared end offset. A
 declared length or offset that exceeds exact host offset precision remains
-`malformed`. A file that is not a GGUF, ZIP or pickle prefix, does not begin
-like a shard index and has no opening brace after the length prefix, including
-an empty file or one too short to hold that brace, fails as `unrecognized`.
+`malformed`. Otherwise, files with no recognized model prefix, shard index,
+Git LFS pointer or opening brace after the length prefix fail as
+`unrecognized`. This includes empty files and plain text notes.
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf --json
