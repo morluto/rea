@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { createHash } from "node:crypto";
+import {
+  inventorySource,
+  javaScriptWorkerSource,
+} from "../../../tests/fixtures/javascriptWorkerSource.js";
+import { rootArtifactInventoryExample } from "../../contracts/rootArtifactInventoryExample.js";
+import { artifactInventoryResultSchema } from "../../domain/artifactGraph.js";
 import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution.js";
 import { analyzeAndAdoptJavaScriptArtifactFiles } from "./JavaScriptArtifactAnalysis.js";
 import { createJavaScriptSemanticGraphProjection } from "./JavaScriptSemanticGraphBuilder.js";
 import { buildImmutableJavaScriptArtifactGraphSteps } from "./JavaScriptArtifactGraphBuilder.js";
 import { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
-import type { JavaScriptArtifactFile } from "../../domain/javascript/javascriptArtifactFiles.js";
-import type { ArtifactInventorySnapshot } from "../../domain/artifactInventorySnapshot.js";
 import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascriptStaticAnalysis.js";
 import { ok } from "../../domain/result.js";
@@ -19,21 +22,7 @@ const paths = [
   "renderer/100%.js",
   "app.js",
 ];
-const files = new Map<string, JavaScriptArtifactFile>(
-  paths.map((path) => [
-    path,
-    {
-      path,
-      container_sha256: "a".repeat(64),
-      sha256: "b".repeat(64),
-      bytes: 0,
-      inventory_artifact_id: path,
-      kind: "javascript",
-      unpacked: false,
-      text: { included: true, value: "" },
-    },
-  ]),
-);
+const files = new Map(paths.map((path) => [path, inventorySource(path)]));
 const jsonDocuments = new JavaScriptJsonDocuments();
 const resolve = (declaredPath: string, htmlBaseHref: string) =>
   resolveArtifactPathByContext({
@@ -44,57 +33,25 @@ const resolve = (declaredPath: string, htmlBaseHref: string) =>
     files,
     jsonDocuments,
   });
-const htmlFile = (path: string, value: string): JavaScriptArtifactFile => ({
-  path,
-  sha256: createHash("sha256").update(value).digest("hex"),
-  container_sha256: "1".repeat(64),
-  bytes: Buffer.byteLength(value),
-  inventory_artifact_id: path,
-  kind: "html",
-  unpacked: false,
-  text: { included: true, value },
-});
-
-const jsFile = (path: string, value: string): JavaScriptArtifactFile => ({
-  path,
-  sha256: createHash("sha256").update(value).digest("hex"),
-  container_sha256: "1".repeat(64),
-  bytes: Buffer.byteLength(value),
-  inventory_artifact_id: path,
-  kind: "javascript",
-  unpacked: false,
-  text: { included: true, value },
-});
-
-const graphSnapshot = {
-  manifest: {
-    root_artifact_id: `art_${"a".repeat(64)}`,
-    root_sha256: "a".repeat(64),
-    root_format: "directory",
-    manifest_id: `agm_${"a".repeat(64)}`,
-    graph_sha256: "a".repeat(64),
-  },
-  nodes: [
-    { artifact_id: `art_${"a".repeat(64)}`, sha256: "a".repeat(64), size: 1 },
-  ],
-  occurrences: [],
-  limitations: [],
-  integrity_contradictions: [],
-  coverage: { scope: "root", status: "complete" },
-} as unknown as ArtifactInventorySnapshot;
+const graphSnapshot = artifactInventoryResultSchema.parse(
+  rootArtifactInventoryExample("1".repeat(64), "directory"),
+);
 
 describe("HTML base href script order", () => {
   it("resolves a script before the base tag against the document directory", async () => {
     const html =
       '<script src="before.js"></script><base href="./assets/"><script src="after.js"></script>';
     const files = [
-      htmlFile("index.html", html),
-      jsFile("before.js", 'document.documentElement.dataset.before = "root";'),
-      jsFile(
+      { ...javaScriptWorkerSource("index.html", html), kind: "html" as const },
+      javaScriptWorkerSource(
+        "before.js",
+        'document.documentElement.dataset.before = "root";',
+      ),
+      javaScriptWorkerSource(
         "assets/after.js",
         'document.documentElement.dataset.after = "assets";',
       ),
-    ];
+    ].map((file) => ({ ...file, inventory_artifact_id: file.path }));
     const fileSet = {
       files,
       unavailable_relevant_files: [],
@@ -138,11 +95,13 @@ describe("HTML base href script order", () => {
       expect.arrayContaining([
         expect.objectContaining({
           script_path: "before.js",
+          base_href: null,
           resolved_path: "before.js",
           resolution_status: "resolved",
         }),
         expect.objectContaining({
           script_path: "after.js",
+          base_href: "./assets/",
           resolved_path: "assets/after.js",
           resolution_status: "resolved",
         }),
@@ -257,6 +216,7 @@ describe("HTML base href path syntax", () => {
 });
 describe("HTML reference URL text", () => {
   it.each([
+    ["100%.js", "", "renderer/100%.js"],
     ["%61pp.js", "/assets/", "assets/app.js"],
     [" \napp.\njs\t ", "/assets/", "assets/app.js"],
     ["app.js", "%61/", "renderer/a/app.js"],
@@ -269,29 +229,15 @@ describe("HTML reference URL text", () => {
       resolved_path: expected,
     });
   });
-  it("keeps a literal percent sign that starts no escape", () => {
-    expect(resolve("100%.js", "")).toMatchObject({
-      resolution_status: "resolved",
-      resolved_path: "renderer/100%.js",
-    });
-  });
-  it.each(["%00app.js", "%ff.js"])(
-    "rejects %j, which decodes to no canonical artifact path",
-    (declared) => {
-      expect(resolve(declared, "")).toMatchObject({
-        resolution_status: "rejected",
-        resolved_path: null,
-      });
-    },
-  );
-  it("rejects a base href whose URL whitespace splits an encoded separator", () => {
-    expect(resolve("app.js", "a%2\nf/")).toMatchObject({
-      resolution_status: "rejected",
-      resolved_path: null,
-    });
-  });
-  it("rejects a base href that decodes to NUL", () => {
-    expect(resolve("app.js", "/a%00/")).toMatchObject({
+  it.each([
+    ["%00app.js", ""],
+    ["%ff.js", ""],
+    ["a%2fapp.js", ""],
+    ["%2\ne%2\te/app.js", ""],
+    ["app.js", "a%2\nf/"],
+    ["app.js", "/a%00/"],
+  ])("rejects unsafe URL text %j with base %j", (declared, base) => {
+    expect(resolve(declared, base)).toMatchObject({
       resolution_status: "rejected",
       resolved_path: null,
     });
@@ -301,14 +247,6 @@ describe("HTML reference URL text", () => {
     (declared) => {
       expect(resolve(declared, "")).toMatchObject({
         resolution_status: "external",
-      });
-    },
-  );
-  it.each(["a%2fapp.js", "%2\ne%2\te/app.js"])(
-    "still rejects encoded dot and separator bytes in %j",
-    (declared) => {
-      expect(resolve(declared, "")).toMatchObject({
-        resolution_status: "rejected",
       });
     },
   );

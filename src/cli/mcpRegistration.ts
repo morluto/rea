@@ -28,7 +28,6 @@ import {
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
 import {
-  CLI_DOCUMENT_OUTPUT_FORMATS,
   readCliOutputArguments,
   renderCliOutputArgumentError,
   validateReportOutput,
@@ -56,6 +55,7 @@ import {
 } from "./cliResultOutput.js";
 import {
   isMcpRegistrationCommand,
+  mcpAddOutputFormats,
   MCP_ADD_GLOBAL_OPTIONS,
 } from "./mcpBuiltinCommands.js";
 import { formatCommandHelp } from "./help.js";
@@ -119,10 +119,7 @@ export const serveMcpRegistration = (
     )
       return Promise.resolve();
     try {
-      const request = readRegistrationRequest(
-        global.command.slice(offset + 2),
-        environment,
-      );
+      const request = readRegistrationRequest(global, offset + 2, environment);
       if (!request.ok) {
         await presentation.validation(
           request.error.message,
@@ -157,12 +154,10 @@ const createRegistrationPresentation = (
     else process.exitCode = 1;
   };
   const output = readCliOutputArguments(global);
-  const discovery = classifyMcpAddDiscovery(global.flags);
-  const formats =
-    discovery === "bypass" || discovery === "version"
-      ? CLI_DOCUMENT_OUTPUT_FORMATS
-      : MCP_ADD_GLOBAL_OPTIONS.formats;
-  const validation = validateReportOutput(output, formats);
+  const validation = validateReportOutput(
+    output,
+    mcpAddOutputFormats(global.flags),
+  );
   if (!validation.ok) {
     write(renderCliOutputArgumentError(validation));
     fail();
@@ -245,10 +240,11 @@ const serveRegistrationDiscovery = async (
 };
 
 const readRegistrationRequest = (
-  arguments_: readonly string[],
+  global: CliGlobalArguments,
+  start: number,
   environment: Readonly<NodeJS.ProcessEnv>,
 ): Result<RegistrationRequest, RegistrationInputIssue> => {
-  const request = readMcpAddArguments(arguments_);
+  const request = readMcpAddArguments(global, start);
   if (!request.validation.ok) {
     const issue = request.validation.error;
     return err({

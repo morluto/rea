@@ -1,6 +1,6 @@
 import { artifactMcpCall } from "../../../scripts/lib/artifact-e2e.mjs";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { createHash } from "node:crypto";
 import { chmod, readFile, writeFile } from "node:fs/promises";
@@ -14,7 +14,7 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it.skipIf(process.platform === "win32")(
   "preserves caller destination and reports the effective pushed file path through MCP",
@@ -59,15 +59,11 @@ else if (args[0] === "-s" && args[2] === "shell" && args[3] === "test") {
       },
     );
     onTestFinished(() => server.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client(
-      { name: "adb-push-boundary", version: "0.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "adb-push-boundary",
+      version: "0.0.0",
+    });
     onTestFinished(() => client.close());
-    await client.connect(clientTransport);
     const response = await artifactMcpCall(client, {
       name: "push_adb_file",
       arguments: {
@@ -175,15 +171,11 @@ it
       },
     );
     onTestFinished(() => server.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client(
-      { name: "adb-resolve-boundary", version: "0.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "adb-resolve-boundary",
+      version: "0.0.0",
+    });
     onTestFinished(() => client.close());
-    await client.connect(clientTransport);
     const response = await artifactMcpCall(client, {
       name: "start_adb_app",
       arguments: { serial: "emulator-5554", package: "com.example" },
@@ -241,15 +233,11 @@ it.skipIf(process.platform === "win32").each([
       },
     );
     onTestFinished(() => server.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client(
-      { name: "adb-resolve-boundary", version: "0.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "adb-resolve-boundary",
+      version: "0.0.0",
+    });
     onTestFinished(() => client.close());
-    await client.connect(clientTransport);
     const response = await artifactMcpCall(client, {
       name: "start_adb_app",
       arguments: { serial: "emulator-5554", package: "com.example" },
@@ -342,15 +330,11 @@ it
       },
     );
     onTestFinished(() => server.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client(
-      { name: "adb-start-boundary", version: "0.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "adb-start-boundary",
+      version: "0.0.0",
+    });
     onTestFinished(() => client.close());
-    await client.connect(clientTransport);
 
     const input =
       operation === "start_adb_app"
@@ -484,15 +468,11 @@ it.skipIf(process.platform === "win32")(
       },
     );
     onTestFinished(() => server.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client(
-      { name: "adb-start-refusal-mcp", version: "0.0.0" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "adb-start-refusal-mcp",
+      version: "0.0.0",
+    });
     onTestFinished(() => client.close());
-    await client.connect(clientTransport);
 
     const input = {
       serial: "emulator-5554",

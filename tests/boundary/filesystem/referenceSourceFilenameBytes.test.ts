@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { readReferenceSource } from "../../../src/reference/ReferenceSourceReader.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -20,44 +22,40 @@ it.skipIf(process.platform !== "linux")(
       writeFile(join(root, "good.js"), "GOOD_FILE"),
     ]);
 
-    const resources = new ArtifactResourceScope();
-    try {
-      const result = await readReferenceSource(root, resources);
-      if (!result.ok) throw result.error;
-      expect(result.value.rootFailure).toMatchObject({
-        code: "unsupported",
-        message: expect.stringContaining(
-          `First raw basename bytes: ${rawName.toString("hex")}`,
-        ),
-      });
-      expect(result.value.entries).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            status: "read",
-            kind: "file",
-            path: "bad\ufffd.js",
-            size: 12,
-            bytes: Buffer.from("UNICODE_FILE"),
-          }),
-          expect.objectContaining({
-            status: "read",
-            kind: "file",
-            path: "good.js",
-            size: 9,
-            bytes: Buffer.from("GOOD_FILE"),
-          }),
-        ]),
-      );
-      expect(
-        result.value.entries.filter(
-          (entry) => entry.kind === "file" && entry.path === "bad\ufffd.js",
-        ),
-      ).toHaveLength(1);
-      expect(result.value.bytesRead).toBe(
-        "UNICODE_FILE".length + "GOOD_FILE".length,
-      );
-    } finally {
-      await resources.close();
-    }
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const result = await readReferenceSource(root, resources);
+    if (!result.ok) throw result.error;
+    expect(result.value.rootFailure).toMatchObject({
+      code: "unsupported",
+      message: expect.stringContaining(
+        `First raw basename bytes: ${rawName.toString("hex")}`,
+      ),
+    });
+    expect(result.value.entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          status: "read",
+          kind: "file",
+          path: "bad\ufffd.js",
+          size: 12,
+          bytes: Buffer.from("UNICODE_FILE"),
+        }),
+        expect.objectContaining({
+          status: "read",
+          kind: "file",
+          path: "good.js",
+          size: 9,
+          bytes: Buffer.from("GOOD_FILE"),
+        }),
+      ]),
+    );
+    expect(
+      result.value.entries.filter(
+        (entry) => entry.kind === "file" && entry.path === "bad\ufffd.js",
+      ),
+    ).toHaveLength(1);
+    expect(result.value.bytesRead).toBe(
+      "UNICODE_FILE".length + "GOOD_FILE".length,
+    );
   },
 );

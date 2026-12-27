@@ -24,7 +24,8 @@ const relativePathSchema = z
         .split("/")
         .every((part) => part !== "" && part !== "." && part !== ".."),
     "Expected a normalized relative POSIX path without traversal",
-  );
+  )
+  .describe("Source-relative POSIX path.");
 
 const classificationSchema = z.enum([
   "source",
@@ -143,7 +144,9 @@ const exclusionSchema = z.discriminatedUnion("reason", [
       "default-ignored",
       "caller-excluded",
     ]),
-    pattern: nonEmptyTextSchema,
+    pattern: nonEmptyTextSchema.describe(
+      "The rule that excluded this entry during import.",
+    ),
   }),
   z.strictObject({
     path: relativePathSchema,

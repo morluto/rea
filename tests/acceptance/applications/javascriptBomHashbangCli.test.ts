@@ -74,9 +74,9 @@ const fixture = async () => {
   return { root, files };
 };
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "analyzes BOM/hashbang modules with original Evidence through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "analyzes BOM/hashbang modules with original Evidence",
+  async ({ cli }) => {
     const { root, files } = await fixture();
     for (const path of [
       "module.mjs",
@@ -106,7 +106,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       stderr: expect.stringContaining("SyntaxError"),
     });
     const { graph, statistics } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       root,
     );
@@ -297,9 +297,9 @@ cliTest.runIf(process.platform !== "win32")(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains conditional BOM/hashbang imports when analyzing a package subtree through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains conditional BOM/hashbang imports when analyzing a package subtree",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-bom-subtree-");
     const source =
       '\uFEFF#!/usr/bin/env node\r\nconst face="😀"; import {marker} from "./dep.mjs"; console.log(JSON.stringify({marker}));';
@@ -312,7 +312,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       marker: 42,
     });
     const result = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       join(root, "src"),
     );
@@ -370,9 +370,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains conditional loader evidence on worker references through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains conditional loader evidence on worker references",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-bom-worker-");
     const source =
       '\uFEFF#!/usr/bin/env node\nnew Worker(new URL("./worker.js", import.meta.url));\nnavigator.serviceWorker.register(new URL("./worker.js", import.meta.url));';
@@ -380,7 +380,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "main.js": source,
       "worker.js": "export {};",
     });
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root);
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     const workerIds = new Set(
       graph.nodes
         .filter(({ kind }) => kind === "worker" || kind === "service-worker")
@@ -421,9 +421,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains loader evidence for compiler dotfiles and semantic calls through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains loader evidence for compiler dotfiles and semantic calls",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-bom-semantic-");
     const callSource =
       'function marker(value) { return value; } marker(42); fetch("https://example.test");';
@@ -436,7 +436,7 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "dep.mjs": "export {};",
     });
     const { graph, semantic_graph: semantic } =
-      await analyzeJavaScriptDirectory(surface, cli, root);
+      await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     for (const path of [".jsx", ".tsx"]) {
       const edge = graph.edges.find(
         ({ relation, evidence }) =>

@@ -19,7 +19,7 @@ import { collectJavaScriptIdentityWritesSteps } from "./javascriptElectronMember
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 import { isUnmodifiedGlobalReference } from "./javascriptSemanticGlobalReference.js";
 import { createSemanticModuleInterop } from "./javascriptModuleInterop.js";
-import { semanticRequireOriginCandidate } from "./javascriptSemanticRequireOrigin.js";
+import { semanticReplaceableRequireOrigin } from "./javascriptSemanticRequireOrigin.js";
 import type { JavaScriptRequireOrigin } from "./javascriptSemanticRequireOriginSlot.js";
 import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
 import {
@@ -42,6 +42,8 @@ import { semanticConsumerMemo } from "./javascriptSemanticConsumer.js";
 const BOOTSTRAP_RUNTIME = "webpack-bootstrap";
 
 interface BootstrapExternals {
+  readonly replacedKeys: ReadonlySet<string>;
+  readonly loaderProven: boolean;
   readonly loaderBindingIds: ReadonlySet<string>;
   readonly interopGetterBindingIds: ReadonlySet<string>;
   readonly exportGetterBindingIds: ReadonlySet<string>;
@@ -147,12 +149,6 @@ export const semanticBundledRequireOriginCandidate = (
   }
   return undefined;
 };
-
-export const semanticWebpackExportGetterLoaders = (
-  call: t.CallExpression,
-  state: JavaScriptSemanticAnalysisState,
-): ReadonlySet<string> =>
-  bootstrapExternals(call, state)?.exportGetterBindingIds ?? new Set();
 
 export const webpackLoaderMemberWrites = (
   loaderBindingIds: ReadonlySet<string>,
@@ -503,7 +499,7 @@ const isParameterlessArrow = (
 ): node is t.ArrowFunctionExpression =>
   t.isArrowFunctionExpression(node) && node.params.length === 0;
 
-const bootstrapExternals = (
+export const bootstrapExternals = (
   call: t.CallExpression,
   state: JavaScriptSemanticAnalysisState,
 ): BootstrapExternals | null => {
@@ -562,10 +558,20 @@ const proveBootstrapExternals = (
     const specifier = integrity.replacedKeys.has(key)
       ? undefined
       : externalSpecifier(factory, state);
-    if (externals.has(key)) externals.set(key, null);
-    else externals.set(key, specifier ?? null);
+    const replaceable =
+      !integrity.contained || integrity.cachedKeys?.has(key) === false;
+    if (specifier === undefined || externals.has(key)) externals.set(key, null);
+    else
+      externals.set(
+        key,
+        replaceable
+          ? { ...specifier, loaderAuthority: "candidate" }
+          : specifier,
+      );
   }
   return {
+    replacedKeys: integrity.replacedKeys,
+    loaderProven: integrity.contained && integrity.cachedKeys?.size !== 0,
     loaderBindingIds,
     ...canonicalWebpackRuntimeHelpers(loaderBindingIds, bootstrap.body, state),
     externals,
@@ -619,10 +625,7 @@ const externalSpecifier = (
     target?.bindingId !== moduleBinding.bindingId
   )
     return undefined;
-  const required = semanticRequireOriginCandidate(
-    expression.right,
-    state,
-  )?.origin;
+  const required = semanticReplaceableRequireOrigin(expression.right, state);
   return required !== undefined && required.importedPath.length === 0
     ? required
     : undefined;

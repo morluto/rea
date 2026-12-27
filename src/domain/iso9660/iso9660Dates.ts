@@ -4,6 +4,7 @@
  * UTC in 15-minute units. Unrecorded or out-of-range dates are `null`.
  */
 
+import { readUint32At } from "../binaryContainer.js";
 import { isGregorianCalendarDay } from "../gregorianCalendar.js";
 
 interface Clock {
@@ -43,16 +44,40 @@ const signedByte = (bytes: Uint8Array, at: number): number => {
   return value > 0x7f ? value - 0x100 : value;
 };
 
+const recordingClockAt = (bytes: Uint8Array, at: number): Clock => ({
+  year: 1900 + (bytes[at] ?? 0),
+  month: bytes[at + 1] ?? 0,
+  day: bytes[at + 2] ?? 0,
+  hour: bytes[at + 3] ?? 0,
+  minute: bytes[at + 4] ?? 0,
+  second: bytes[at + 5] ?? 0,
+});
+
 export const decodeIso9660RecordDate = (
   bytes: Uint8Array,
   at: number,
-): string | null => {
-  const [years = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0] =
-    bytes.subarray(at, at + 6);
-  return formatDate(
-    { year: 1900 + years, month, day, hour, minute, second },
+): string | null =>
+  formatDate(
+    recordingClockAt(bytes.subarray(at, at + 6), 0),
     signedByte(bytes, at + 6),
   );
+
+export const createIso9660RecordingDateReader = (
+  bytes: Buffer,
+): ((at: number) => string | null) => {
+  let firstFour: number | undefined;
+  let lastFour: number | undefined;
+  let date: string | null = null;
+  return (at) => {
+    const start = readUint32At(bytes, at, true);
+    const end = readUint32At(bytes, at + 3, true);
+    if (start !== firstFour || end !== lastFour) {
+      date = formatDate(recordingClockAt(bytes, at), signedByte(bytes, at + 6));
+      firstFour = start;
+      lastFour = end;
+    }
+    return date;
+  };
 };
 
 export const decodeIso9660VolumeDate = (

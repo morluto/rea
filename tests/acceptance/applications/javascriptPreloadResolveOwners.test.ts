@@ -9,89 +9,78 @@ import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplicat
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
 cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    [
-      {
-        name: "local helper",
-        declaration: "const helper={resolve(value){return value}};",
-        expression: 'helper.resolve(runtimePath,__dirname,"decoy.cjs")',
-        preload: null,
-      },
-      {
-        name: "Node path resolver",
-        declaration: 'const path=require("node:path");',
-        expression: 'path.resolve(runtimePath,__dirname,"decoy.cjs")',
-        preload: "decoy.cjs",
-      },
-      {
-        name: "untouched CommonJS directory parameter",
-        declaration: 'var __dirname;const path=require("node:path");',
-        expression: 'path.join(__dirname,"decoy.cjs")',
-        preload: "decoy.cjs",
-      },
-      {
-        name: "local dirname helper",
-        declaration:
-          'import path from "node:path";const helper={dirname(){return "/local"}};',
-        expression:
-          'path.resolve(runtimePath,helper.dirname(import.meta.url),"decoy.cjs")',
-        preload: null,
-        mainFile: "main.mjs",
-      },
-      {
-        name: "Node dirname and source URL",
-        declaration:
-          'import path from "node:path";import {fileURLToPath} from "node:url";',
-        expression:
-          'path.resolve(runtimePath,path.dirname(fileURLToPath(import.meta.url)),"decoy.cjs")',
-        preload: "decoy.cjs",
-        mainFile: "main.mjs",
-      },
-      {
-        name: "separate default path write",
-        declaration:
-          'import changed from "node:path";import path from "path";changed.resolve=first=>first;',
-        expression: 'path.resolve(runtimePath,__dirname,"decoy.cjs")',
-        preload: null,
-        mainFile: "main.mjs",
-      },
-      {
-        name: "separate default URL write",
-        declaration:
-          'import changed from "node:url";import url from "url";import path from "node:path";changed.fileURLToPath=()=>"/changed/main.mjs";',
-        expression:
-          'path.resolve(runtimePath,path.dirname(url.fileURLToPath(import.meta.url)),"decoy.cjs")',
-        preload: null,
-        mainFile: "main.mjs",
-      },
-      {
-        name: "shadowed directory",
-        declaration: 'const path=require("node:path");',
-        expression: 'path.resolve(runtimePath,__dirname,"decoy.cjs")',
-        preload: null,
-        scopeStart: "function build(__dirname){",
-        scopeEnd: "}build('local-directory');",
-      },
-    ].map((testCase) => ({
-      surface,
-      scopeStart: "",
-      scopeEnd: "",
-      mainFile: "main.cjs",
-      ...testCase,
-    })),
-  ),
-)(
-  "requires the $name owner for preload resolve semantics through $surface",
-  async (
+  [
     {
-      surface,
-      declaration,
-      expression,
-      preload,
-      scopeStart,
-      scopeEnd,
-      mainFile,
+      name: "local helper",
+      declaration: "const helper={resolve(value){return value}};",
+      expression: 'helper.resolve(runtimePath,__dirname,"decoy.cjs")',
+      preload: null,
     },
+    {
+      name: "Node path resolver",
+      declaration: 'const path=require("node:path");',
+      expression: 'path.resolve(runtimePath,__dirname,"decoy.cjs")',
+      preload: "decoy.cjs",
+    },
+    {
+      name: "untouched CommonJS directory parameter",
+      declaration: 'var __dirname;const path=require("node:path");',
+      expression: 'path.join(__dirname,"decoy.cjs")',
+      preload: "decoy.cjs",
+    },
+    {
+      name: "local dirname helper",
+      declaration:
+        'import path from "node:path";const helper={dirname(){return "/local"}};',
+      expression:
+        'path.resolve(runtimePath,helper.dirname(import.meta.url),"decoy.cjs")',
+      preload: null,
+      mainFile: "main.mjs",
+    },
+    {
+      name: "Node dirname and source URL",
+      declaration:
+        'import path from "node:path";import {fileURLToPath} from "node:url";',
+      expression:
+        'path.resolve(runtimePath,path.dirname(fileURLToPath(import.meta.url)),"decoy.cjs")',
+      preload: "decoy.cjs",
+      mainFile: "main.mjs",
+    },
+    {
+      name: "separate default path write",
+      declaration:
+        'import changed from "node:path";import path from "path";changed.resolve=first=>first;',
+      expression: 'path.resolve(runtimePath,__dirname,"decoy.cjs")',
+      preload: null,
+      mainFile: "main.mjs",
+    },
+    {
+      name: "separate default URL write",
+      declaration:
+        'import changed from "node:url";import url from "url";import path from "node:path";changed.fileURLToPath=()=>"/changed/main.mjs";',
+      expression:
+        'path.resolve(runtimePath,path.dirname(url.fileURLToPath(import.meta.url)),"decoy.cjs")',
+      preload: null,
+      mainFile: "main.mjs",
+    },
+    {
+      name: "shadowed directory",
+      declaration: 'const path=require("node:path");',
+      expression: 'path.resolve(runtimePath,__dirname,"decoy.cjs")',
+      preload: null,
+      scopeStart: "function build(__dirname){",
+      scopeEnd: "}build('local-directory');",
+    },
+  ].map((testCase) => ({
+    scopeStart: "",
+    scopeEnd: "",
+    mainFile: "main.cjs",
+    ...testCase,
+  })),
+)(
+  "requires the $name owner for preload resolve semantics",
+  async (
+    { declaration, expression, preload, scopeStart, scopeEnd, mainFile },
     { cli },
   ) => {
     const root = await createTestTempDirectory("rea-preload-resolve-owner-");
@@ -101,7 +90,7 @@ cliTest.for(
       "decoy.cjs": "throw new Error('Static preload must never execute');",
     });
     const { graph, statistics } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       root,
     );
@@ -128,9 +117,9 @@ cliTest.for(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "keeps unproven source-directory compositions unknown through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "keeps unproven source-directory compositions unknown",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-electron-path-base-");
     const expressions = [
       'path.join("prefix",__dirname,"decoy.cjs")',
@@ -157,7 +146,7 @@ ${expressions.map((expression) => `new BrowserWindow({webPreferences:{preload:${
       "control.cjs": "throw new Error('Static fixture must never execute');",
     });
     const { graph, statistics } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       root,
     );

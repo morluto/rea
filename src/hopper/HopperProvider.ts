@@ -1,3 +1,4 @@
+import { bridgeRequestActivitySnapshots } from "../providers/BridgeRequestActivity.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   bindArtifactFileCleanup,
@@ -503,6 +504,22 @@ export class HopperProvider implements AnalysisProviderCandidate {
                   "Hopper does not serve this operation.",
                 ),
               );
+            if (
+              operation === "procedure_references" &&
+              parameters.size !== undefined
+            )
+              return err(
+                new AnalysisCapabilityUnavailableError(
+                  "hopper",
+                  operation,
+                  "Hopper does not read references by byte range.",
+                  {
+                    remediationAction:
+                      "Omit size to read references to the one address, or select Ghidra for the whole range.",
+                    retry: "change_first",
+                  },
+                ),
+              );
             const observed = await encryption?.observe(options?.signal);
             if (observed instanceof AbortedWait)
               return err(cancelledBy(operation, observed));
@@ -676,24 +693,11 @@ export class HopperProvider implements AnalysisProviderCandidate {
           ? []
           : [{ provider: executionProvider, observation }];
       },
-      requestActivitySnapshots: () => {
-        const activity = client.requestActivity();
-        return [
-          {
-            provider: executionProvider,
-            active:
-              activity === null
-                ? null
-                : {
-                    requestId: activity.requestId,
-                    operation: activity.operation,
-                    elapsedMs: activity.elapsedMs,
-                    callerState: activity.callerState,
-                  },
-            queuedRequests: activity?.queuedRequests ?? 0,
-          },
-        ];
-      },
+      requestActivitySnapshots: () =>
+        bridgeRequestActivitySnapshots(
+          executionProvider,
+          client.requestActivity(),
+        ),
       operationHealthSnapshot: () => client.operationHealth(),
       close: async (options) => {
         await regexSearch.close();

@@ -816,7 +816,7 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
     await workflowGit(root, ["init", "--initial-branch=main"]);
     await workflowGit(root, ["add", "."]);
     await workflowGit(root, ["commit", "-m", "test: seed compiler isolation"]);
-    const run = (task: string, dryRun = false) =>
+    const run = (task: string, dryRun = false, env = process.env) =>
       execute(
         join(root, "scripts/run-turbo.mjs"),
         [
@@ -828,6 +828,7 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
           cache,
         ],
         root,
+        env,
       );
     const hash = (task: string) => {
       const result = run(task, true);
@@ -867,6 +868,17 @@ it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
       0,
     );
     expect(checkedAgain.stdout).toMatch(/Cached:\s+1 cached/u);
+
+    const missingChecker = {
+      ...process.env,
+      TSRS_BINARY: join(root, "missing-tsrs"),
+    };
+    const rejected = run("typecheck", false, missingChecker);
+    expect(rejected.status).not.toBe(0);
+    expect(rejected.stdout + rejected.stderr).toContain("TSRS_BINARY");
+    const unchanged = run("compile", false, missingChecker);
+    expect(unchanged.status, unchanged.stdout + unchanged.stderr).toBe(0);
+    expect(unchanged.stdout).toMatch(/Cached:\s+1 cached/u);
 
     await writeFile(join(root, "src/repro.ts"), "export const broken = ;");
     const invalid = run("compile");

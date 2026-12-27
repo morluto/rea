@@ -13,8 +13,9 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { getDefaultEnvironment } from "@modelcontextprotocol/client/stdio";
 import { completeEvidenceClient } from "../../lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 
 const execute = promisify(execFile);
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -32,13 +33,6 @@ const client = completeEvidenceClient(
     version: "1.0.0",
   }),
 );
-const transport = new StdioClientTransport({
-  command: process.execPath,
-  args: ["scripts/rea.mjs", "mcp"],
-  cwd: repository,
-  env: environment,
-  stderr: "pipe",
-});
 const names = [
   "node-target.mjs",
   "plain.cjs",
@@ -50,9 +44,18 @@ const names = [
   ...(process.platform === "win32" ? [] : ['with"quote.cjs']),
 ];
 
-rootFixture.releaseAfter(() => client.close());
-rootFixture.releaseAfter(() => transport.close());
 await withVerifierFixture(rootFixture, async () => {
+  const transport = await createOwnedMcpStdioTransport({
+    command: process.execPath,
+    arguments: ["scripts/rea.mjs", "mcp"],
+    cwd: repository,
+    env: environment,
+    hostEnvironment: getDefaultEnvironment(),
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
+  });
+  rootFixture.releaseAfter(() => client.close());
+  rootFixture.releaseAfter(() => transport.close());
   await client.connect(transport);
   for (const name of names) {
     const targetPath =

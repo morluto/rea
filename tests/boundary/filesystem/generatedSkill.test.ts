@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -18,10 +18,10 @@ async function fixture(eol = "\n") {
   const root = await createTestTempDirectory("rea-generated-skill-");
   await copyScriptsWithImports(["scripts/generate-skill-metadata.mjs"], root);
   await mkdir(join(root, "node_modules"));
-  await cp(
+  await symlink(
     join(repositoryRoot, "node_modules/yaml"),
     join(root, "node_modules/yaml"),
-    { recursive: true },
+    "junction",
   );
   const sourceRoot = join(root, ".agents/skills/reverse-engineer-anything");
   const outputRoot = join(root, "skills/reverse-engineer-anything");

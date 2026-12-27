@@ -87,6 +87,18 @@ const projectedErrors = z.discriminatedUnion("code", [
         z
           .object({
             logical_path: z.string(),
+            algorithm: z.literal("sha1"),
+            declared_sha1: z.string().regex(/^[a-f0-9]{40}$/u),
+            calculated_sha1: z
+              .string()
+              .regex(/^[a-f0-9]{40}$/u)
+              .nullable(),
+            unpacked: z.boolean(),
+          })
+          .catchall(jsonValueSchema),
+        z
+          .object({
+            logical_path: z.string(),
             algorithm: z.enum(["dfu-crc32", "crc32"]),
             declared_crc32: z.string().regex(/^[a-f0-9]{8}$/u),
             calculated_crc32: z

@@ -4,13 +4,13 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../analysisErrorCore.js";
-import { isHostLimitFailure } from "../parseFailure.js";
 import { err, ok, type Result } from "../result.js";
 import type { GraphqlContract } from "./graphqlContract.js";
 import { API_CONTRACT_OPERATION } from "./apiContract.js";
 import { GraphqlInventory } from "./GraphqlInventory.js";
 import {
   GraphqlDocumentRefusal,
+  graphqlRuntimeConstraint,
   parseGraphqlDocument,
   type GraphqlSourceDocument,
 } from "./GraphqlDocuments.js";
@@ -20,11 +20,13 @@ import { collectGraphqlOperationFacts } from "./GraphqlOperationFacts.js";
 export function* parseGraphqlContractSteps(
   schema: GraphqlSourceDocument,
   operations?: GraphqlSourceDocument,
+  maxFactBytes?: number,
 ): Generator<void, Result<GraphqlContract, AnalysisError>> {
   const inventory = new GraphqlInventory(
     schema.artifact,
     operations?.artifact ?? null,
     version,
+    maxFactBytes,
   );
   try {
     const document = parseGraphqlDocument(schema, "schema");
@@ -41,14 +43,12 @@ export function* parseGraphqlContractSteps(
       inventory.roots = roots;
       model = constructed;
     } catch (cause) {
-      if (isHostLimitFailure(cause))
-        throw new AnalysisResourceConstraintError(
-          API_CONTRACT_OPERATION,
-          "memory",
-          "GraphQL schema construction exceeded a runtime representation allowance.",
-          {},
-          { cause },
-        );
+      const constraint = graphqlRuntimeConstraint(
+        cause,
+        "schema",
+        "buildASTSchema",
+      );
+      if (constraint !== undefined) throw constraint;
       if (!(cause instanceof Error)) throw cause;
       inventory.diagnostic(
         "schema-model-unavailable",
@@ -83,12 +83,17 @@ export function* parseGraphqlContractSteps(
   } catch (cause) {
     let error: AnalysisError;
     if (cause instanceof GraphqlDocumentRefusal) {
-      inventory.diagnostic(
-        "schema-parse-refused",
-        "The schema document was refused by GraphQL syntax/parser allowance checks; inspect this source location and the documented allowances.",
-        "schema",
-        cause.source,
-      );
+      try {
+        inventory.diagnostic(
+          "schema-parse-refused",
+          "The schema document was refused by GraphQL syntax/parser allowance checks; inspect this source location and the documented allowances.",
+          "schema",
+          cause.source,
+        );
+      } catch (diagnosticFailure) {
+        if (!(diagnosticFailure instanceof AnalysisResourceConstraintError))
+          throw diagnosticFailure;
+      }
       error = new AnalysisInputError(API_CONTRACT_OPERATION, { cause }, [
         {
           path: ["path"],

@@ -101,8 +101,23 @@ const formatFailure = (
 ): ArtifactReaderFailure =>
   malformedArtifact("node-sea", message, cause === undefined ? {} : { cause });
 
-const truncatedFailure = (message: string): ArtifactReaderFailure =>
-  truncatedArtifact("node-sea", message);
+const truncatedFailure = (
+  field: string,
+  offset: number,
+  availableBytes: number,
+  requiredBytes: number | bigint,
+): ArtifactReaderFailure =>
+  truncatedArtifact(
+    "node-sea",
+    `${NODE_SEA_TRUNCATED}: ${field} at blob offset ${String(offset)} has ${String(availableBytes)} bytes and needs at least ${String(requiredBytes)}`,
+    {
+      field,
+      offset,
+      ...(requiredBytes <= Number.MAX_SAFE_INTEGER
+        ? { availableBytes, requiredBytes: Number(requiredBytes) }
+        : {}),
+    },
+  );
 
 export const decodeNodeSeaBlob = async (
   bytes: Buffer,
@@ -119,10 +134,12 @@ export const decodeNodeSeaBlob = async (
       "memory",
     );
   const cursor = new BlobCursor(bytes, limits);
-  if (cursor.remaining < 4) throw truncatedFailure(NODE_SEA_TRUNCATED);
+  if (cursor.remaining < 4)
+    throw truncatedFailure("header", 0, bytes.length, 4);
   const magic = cursor.u32();
   if (magic !== NODE_SEA_MAGIC) throw formatFailure(NODE_SEA_BAD_MAGIC);
-  if (cursor.remaining < 5) throw truncatedFailure(NODE_SEA_TRUNCATED);
+  if (cursor.remaining < 5)
+    throw truncatedFailure("header", 0, bytes.length, 9);
   const flags = cursor.u32();
   if ((flags & ~KNOWN_FLAGS) !== 0) throw formatFailure(NODE_SEA_UNKNOWN_FLAGS);
   const execArgvExtension = extensionName(cursor.u8());
@@ -363,7 +380,12 @@ class BlobCursor {
   #size(minimumTailBytes: number): number {
     const value = this.#readSizeField();
     if (value > BigInt(this.remaining - minimumTailBytes))
-      throw truncatedFailure(NODE_SEA_TRUNCATED);
+      throw truncatedFailure(
+        "value",
+        this.#offset,
+        this.remaining,
+        value + BigInt(minimumTailBytes),
+      );
     return Number(value);
   }
 
@@ -377,7 +399,12 @@ class BlobCursor {
       value >
       BigInt(Math.floor((this.remaining - minimumTailBytes) / minimumRowBytes))
     )
-      throw truncatedFailure(NODE_SEA_TRUNCATED);
+      throw truncatedFailure(
+        field,
+        this.#offset,
+        this.remaining,
+        value * BigInt(minimumRowBytes) + BigInt(minimumTailBytes),
+      );
     const count = Number(value);
     if (count > this.limits[field])
       throw artifactReaderLimitFailure(
@@ -390,7 +417,8 @@ class BlobCursor {
   }
 
   #takeOffset(length: number): number {
-    if (length > this.remaining) throw truncatedFailure(NODE_SEA_TRUNCATED);
+    if (length > this.remaining)
+      throw truncatedFailure("size", this.#offset, this.remaining, length);
     const start = this.#offset;
     this.#offset += length;
     return start;

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { windowsInspectionDefaults } from "../../tests/fixtures/windowsNativeObservation.js";
 import { windowsNativeArtifactFixture } from "../../tests/fixtures/windowsNativeArtifact.js";
 import { inspectWindowsNativeReadiness } from "../process/WindowsAuthority.js";
+import { WindowsNativeProjectionError } from "./WindowsNativeProjection.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import {
   loadWindowsNativeAuthority,
@@ -36,6 +37,26 @@ const fixture = (
     directory: true,
   };
   let loads = 0;
+  const imagePath = "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node";
+  const calls: { operation: string; arguments_: readonly unknown[] }[] = [];
+  const behavior: {
+    image: Buffer;
+    verify?: () => unknown;
+    openedFileId?: string;
+    read?: () => unknown;
+    inspected: Record<string, unknown>;
+  } = {
+    image: bytes,
+    inspected: {
+      ...windowsInspectionDefaults,
+      filesystem: identity,
+      loadedImageBinding: true,
+      ...inspectionCapabilities,
+    },
+  };
+  const projected: Buffer[] = [];
+  const loadedPaths: string[] = [];
+  const handle = { kind: "image" };
   const host: WindowsNativeLoadHost = {
     platform: "win32",
     architecture: "x64",
@@ -43,18 +64,59 @@ const fixture = (
     packageVersion: "1.0.0",
     readManifest: () => manifest,
     readArtifact: () => bytes,
-    loadArtifact: () => {
+    projectArtifact: (artifact) => {
+      projected.push(artifact);
+      return imagePath;
+    },
+    loadArtifact: (path) => {
       loads++;
+      loadedPaths.push(path);
       return {
-        call: () => ({
-          ...windowsInspectionDefaults,
-          filesystem: identity,
-          ...inspectionCapabilities,
-        }),
+        call: (operation: string, arguments_: readonly unknown[]) => {
+          calls.push({ operation, arguments_ });
+          if (operation === "inspect") return behavior.inspected;
+          if (operation === "loaded_image_verify")
+            return (
+              behavior.verify?.() ?? {
+                ...identity,
+                requestedPath: imagePath,
+                directory: false,
+                size: behavior.image.length,
+              }
+            );
+          if (operation === "open")
+            return {
+              ...identity,
+              requestedPath: imagePath,
+              directory: false,
+              size: behavior.image.length,
+              fileId: behavior.openedFileId ?? identity.fileId,
+              handle,
+            };
+          if (operation === "read") {
+            const [, offset, length] = arguments_ as [unknown, number, number];
+            return (
+              behavior.read?.() ??
+              behavior.image.subarray(offset, offset + length)
+            );
+          }
+          return null;
+        },
       };
     },
   };
-  return { host, manifest, bytes, loads: () => loads };
+  return {
+    host,
+    manifest,
+    bytes,
+    loads: () => loads,
+    calls,
+    behavior,
+    projected,
+    loadedPaths,
+    imagePath,
+    handle,
+  };
 };
 
 describe("packaged Windows native compatibility", () => {
@@ -493,6 +555,142 @@ describe("packaged Windows native artifact validation", () => {
     expect(loadWindowsNativeAuthority(value.host)).toMatchObject({
       available: false,
       reason: expect.stringContaining("privateBridgeDescriptorAccess"),
+    });
+  });
+});
+
+describe("loaded image binding", () => {
+  it("loads the projected path for the validated bytes and exposes it", () => {
+    const value = fixture();
+    const result = loadWindowsNativeAuthority(value.host);
+    expect(value.projected).toEqual([value.bytes]);
+    expect(value.loadedPaths).toEqual([value.imagePath]);
+    expect(result).toMatchObject({
+      available: true,
+      authority: {
+        imagePath: value.imagePath,
+        imageIdentity: {
+          volumeSerial: "0123456789abcdef",
+          fileId: "0123456789abcdef0123456789abcdef",
+        },
+      },
+    });
+    expect(value.calls.map(({ operation }) => operation)).toEqual([
+      "inspect",
+      "loaded_image_verify",
+      "open",
+      "read",
+      "close",
+    ]);
+    expect(value.calls[1]?.arguments_).toEqual([value.imagePath]);
+  });
+
+  it("fails at the artifact stage without loading when projection throws", () => {
+    const value = fixture();
+    expect(
+      loadWindowsNativeAuthority({
+        ...value.host,
+        projectArtifact: () => {
+          throw new Error("temp directory is read-only");
+        },
+      }),
+    ).toMatchObject({
+      available: false,
+      failureStage: "artifact",
+      reason: expect.stringContaining("temp directory is read-only"),
+    });
+    expect(value.loads()).toBe(0);
+  });
+
+  it.each([
+    ["access", undefined],
+    ["powershell", true],
+    ["write", true],
+  ] as const)(
+    "maps a %s projection refusal to the projection stage without loading",
+    (check, retryable) => {
+      const value = fixture();
+      const loaded = loadWindowsNativeAuthority({
+        ...value.host,
+        projectArtifact: () => {
+          throw new WindowsNativeProjectionError(check, "C:\\root", "detail");
+        },
+      });
+      expect(loaded).toMatchObject({
+        available: false,
+        failureStage: "projection",
+        reason: expect.stringContaining(`failed check: ${check}`),
+      });
+      expect(loaded.available === false ? loaded.retryable : "available").toBe(
+        retryable,
+      );
+      expect(windowsNativeFailureRemediation("projection")).toContain(
+        "~/.rea/cache/native/windows",
+      );
+      expect(value.loads()).toBe(0);
+    },
+  );
+
+  it.each([undefined, false])(
+    "refuses loadedImageBinding %j",
+    (loadedImageBinding) => {
+      const value = fixture();
+      value.behavior.inspected.loadedImageBinding = loadedImageBinding;
+      expect(loadWindowsNativeAuthority(value.host)).toMatchObject({
+        available: false,
+        failureStage: "inspection",
+        reason: expect.stringContaining("loadedImageBinding"),
+      });
+    },
+  );
+
+  it("withholds authority when loaded_image_verify throws", () => {
+    const value = fixture();
+    value.behavior.verify = () => {
+      throw new Error("Loaded native image is not the expected projection");
+    };
+    expect(loadWindowsNativeAuthority(value.host)).toMatchObject({
+      available: false,
+      failureStage: "inspection",
+      reason: expect.stringContaining("not the expected projection"),
+    });
+  });
+
+  it("refuses an opened file other than the loaded image", () => {
+    const value = fixture();
+    value.behavior.openedFileId = "fedcba9876543210fedcba9876543210";
+    expect(loadWindowsNativeAuthority(value.host)).toMatchObject({
+      available: false,
+      failureStage: "inspection",
+      reason: expect.stringContaining("not the loaded image"),
+    });
+    expect(value.calls.at(-1)?.operation).toBe("close");
+  });
+
+  it("refuses bytes read back that differ from the manifest digest", () => {
+    const value = fixture();
+    value.behavior.image = Buffer.from(value.bytes);
+    value.behavior.image[127] = (value.behavior.image[127] ?? 0) ^ 1;
+    expect(loadWindowsNativeAuthority(value.host)).toMatchObject({
+      available: false,
+      failureStage: "inspection",
+      reason: expect.stringContaining("SHA-256"),
+    });
+  });
+
+  it("closes the image handle when reading throws", () => {
+    const value = fixture();
+    value.behavior.read = () => {
+      throw new Error("read denied");
+    };
+    expect(loadWindowsNativeAuthority(value.host)).toMatchObject({
+      available: false,
+      failureStage: "inspection",
+      reason: expect.stringContaining("read denied"),
+    });
+    expect(value.calls.at(-1)).toEqual({
+      operation: "close",
+      arguments_: [value.handle],
     });
   });
 });

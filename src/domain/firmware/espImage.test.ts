@@ -909,6 +909,27 @@ const esp8266 = (bytes: Uint8Array, chunkBytes?: number) => {
 
 const ESP8266 = esp8266ImageOf({ segments: ESP8266_SEGMENTS });
 
+it.each([
+  ["ESP32", image, espImage({ segments: [], hashAppended: false }), 29],
+  ["ESP8266", esp8266, ESP8266, 77],
+] as const)(
+  "locates nonzero %s padding without changing the checksum",
+  (_, read, original, offset) => {
+    const clean = read(original);
+    expect(clean.coverage).toBe("complete");
+    const bytes = Buffer.from(original);
+    bytes[offset] = 0x41;
+    bytes[offset + 1] = 0xff;
+    const decoded = read(bytes, 1);
+    expect(decoded).toEqual(read(bytes, bytes.length));
+    expect(decoded.metadata).toEqual(clean.metadata);
+    expect(decoded.coverage).toBe("unknown");
+    expect(decoded.limitations).toContain(
+      `The first nonzero byte in the padding before the ESP image checksum is at file offset 0x${offset.toString(16)}.`,
+    );
+  },
+);
+
 describe("ESP8266 image decoding", () => {
   it("reports repeated addresses even if both segment payloads are identical", () => {
     const segment = { address: 0x4010_0000, data: pattern(4, 1) };

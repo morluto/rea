@@ -186,7 +186,16 @@ export const writeWebResponse = async (
   const cancel = (): void => {
     if (cancelled || reader === undefined) return;
     cancelled = true;
-    retainCleanup(reader.cancel(), options);
+    const closed = reader.closed;
+    const cleanup = reader.cancel().catch(async (cause: unknown) => {
+      try {
+        await closed;
+      } catch (sourceError: unknown) {
+        if (Object.is(cause, sourceError)) return;
+      }
+      throw cause;
+    });
+    retainCleanup(cleanup, options);
   };
   try {
     if (target.destroyed) {

@@ -692,69 +692,52 @@ it("defaults invalidRegexPatternError issue path to pattern and accepts a custom
 });
 
 it("disposes queued regex worker abort listeners on cancellation and on worker grant", async () => {
-  const realAny = AbortSignal.any.bind(AbortSignal);
-  let cancelledQueueSignal: AbortSignal | undefined;
-  let grantedQueueSignal: AbortSignal | undefined;
-  const anySpy = vi.spyOn(AbortSignal, "any").mockImplementation((signals) => {
-    const composite = realAny(signals);
-    if (cancelledQueueSignal === undefined) cancelledQueueSignal = composite;
-    else if (grantedQueueSignal === undefined) grantedQueueSignal = composite;
-    return composite;
-  });
+  const active = new AbortController();
   const activeRuns = Array.from({ length: 4 }, () =>
     matchRegexValues({
       operation: "search_strings",
       pattern: "^(a+)+$",
       caseSensitive: true,
       values: [`${"a".repeat(40)}b`],
-      deadline: { deadlineMs: 400, source: "runtime" },
+      signal: active.signal,
     }).then(() => "active-settled" as const),
   );
-  const cancelController = new AbortController();
-  const grantController = new AbortController();
-  const reason = { caller: "cancelled while queued" };
-  const queuedRuns: Promise<unknown>[] = [];
+  const queued = (signal: AbortSignal) =>
+    matchRegexValues({
+      operation: "search_strings",
+      pattern: "storage",
+      caseSensitive: true,
+      values: ["storage/read"],
+      signal,
+    });
+  const cancel = new AbortController();
+  const grant = new AbortController();
+  const anySpy = vi.spyOn(AbortSignal, "any");
+  const cancelled = queued(cancel.signal);
+  const granted = queued(grant.signal);
+  const [cancelSignal, grantSignal] = anySpy.mock.results.map(
+    (result) => result.value,
+  );
+  anySpy.mockRestore();
   try {
-    const queuedCancelled = matchRegexValues({
-      operation: "search_strings",
-      pattern: "storage",
-      caseSensitive: true,
-      values: ["storage/read"],
-      signal: cancelController.signal,
-    });
-    queuedRuns.push(queuedCancelled);
-    const queuedGranted = matchRegexValues({
-      operation: "search_strings",
-      pattern: "storage",
-      caseSensitive: true,
-      values: ["storage/read"],
-      signal: grantController.signal,
-    });
-    queuedRuns.push(queuedGranted);
-    anySpy.mockRestore();
-    expect(cancelledQueueSignal).toBeDefined();
-    expect(grantedQueueSignal).toBeDefined();
-    expect(getEventListeners(cancelledQueueSignal!, "abort")).toHaveLength(1);
-    expect(getEventListeners(grantedQueueSignal!, "abort")).toHaveLength(1);
-
-    cancelController.abort(reason);
-    const settled = await Promise.race([queuedCancelled, ...activeRuns]);
-    expect(settled).not.toBe("active-settled");
-    const cancelResult = await queuedCancelled;
-    expect(cancelResult.ok).toBe(false);
-    if (!cancelResult.ok) {
-      expect(cancelResult.error).toBeInstanceOf(AnalysisCancelledError);
-      expect(cancelResult.error.cause).toBe(reason);
-    }
-    expect(getEventListeners(cancelledQueueSignal!, "abort")).toEqual([]);
-
-    const grantResult = await queuedGranted;
-    expect(grantResult).toEqual({ ok: true, value: [0] });
-    expect(getEventListeners(grantedQueueSignal!, "abort")).toEqual([]);
+    expect(getEventListeners(cancelSignal, "abort")).toHaveLength(1);
+    expect(getEventListeners(grantSignal, "abort")).toHaveLength(1);
+    const reason = { caller: "cancelled while queued" };
+    cancel.abort(reason);
+    const result = await Promise.race([cancelled, ...activeRuns]);
+    if (result === "active-settled" || result.ok)
+      throw new Error("Expected cancellation before a worker became available");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
+    expect(getEventListeners(cancelSignal, "abort")).toEqual([]);
+    expect(getEventListeners(grantSignal, "abort")).toHaveLength(1);
+    active.abort();
+    await expect(granted).resolves.toEqual({ ok: true, value: [0] });
+    expect(getEventListeners(grantSignal, "abort")).toEqual([]);
   } finally {
-    anySpy.mockRestore();
-    cancelController.abort(reason);
-    grantController.abort();
-    await Promise.allSettled([...activeRuns, ...queuedRuns]);
+    active.abort();
+    cancel.abort();
+    grant.abort();
+    await Promise.allSettled([...activeRuns, cancelled, granted]);
   }
 });

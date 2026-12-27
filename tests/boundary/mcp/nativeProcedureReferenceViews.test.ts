@@ -1,6 +1,8 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
@@ -168,23 +170,19 @@ it.each(["compact"] as const)(
     } finally {
       await first.close();
     }
-    const second = await setup(profile);
-    try {
-      await callStructured(second.client, "import_evidence_bundle", { path });
-      expect(
-        await view(second.client, {
-          collection: "references",
-          offset: 1,
-          limit: 1,
-        }),
-      ).toMatchObject({
-        items: {
-          rows: [{ source_index: 1, target_procedure: { kind: "null" } }],
-        },
-      });
-    } finally {
-      await second.close();
-    }
+    const second = closedAfterTest(await setup(profile));
+    await callStructured(second.client, "import_evidence_bundle", { path });
+    expect(
+      await view(second.client, {
+        collection: "references",
+        offset: 1,
+        limit: 1,
+      }),
+    ).toMatchObject({
+      items: {
+        rows: [{ source_index: 1, target_procedure: { kind: "null" } }],
+      },
+    });
   },
 );
 

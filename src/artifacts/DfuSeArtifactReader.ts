@@ -34,7 +34,10 @@ const dfuSeRegions: RegionDecoding<DfuSeImage> = {
         bytes: element.bytes,
       };
     }),
-    coverage: { status: "complete", limitations: image.limitations },
+    coverage: {
+      status: image.complete ? "complete" : "unknown",
+      limitations: image.limitations,
+    },
     containerIntegrity: [
       {
         algorithm: "dfu-crc32",

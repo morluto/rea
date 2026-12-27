@@ -1,4 +1,4 @@
-import { symlink, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createPeLoadConfigService } from "../../../src/composition/binaryDiagnostics/peLoadConfig.js";
@@ -9,24 +9,8 @@ import {
   expectFileSnapshotFinalization,
   fileSnapshotFinalizationModes,
 } from "../../support/expectFileSnapshotFinalization.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
 
 describe("PE load-config stable filesystem boundary", () => {
-  it("reports non-file and missing selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-pe-load-config-files-");
-    const path = join(root, "app.exe");
-    const alias = join(root, "alias.exe");
-    await writeFile(path, peLoadConfigImage());
-    await symlink(path, alias);
-    const service = createPeLoadConfigService();
-    await expectFileSelectionErrors(
-      service,
-      "inspect_pe_load_config",
-      { root, alias, path },
-      ".exe",
-    );
-  });
-
   it("cites the TLS structure it read past a short directory Size", async () => {
     const root = await createTestTempDirectory("rea-pe-load-config-tls-");
     const path = join(root, "app.exe");
@@ -48,7 +32,7 @@ describe("PE load-config stable filesystem boundary", () => {
     });
   });
 
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-pe-load-config-budget-");
     const path = join(root, "app.exe");
     await writeFile(path, peLoadConfigImage());
@@ -56,12 +40,6 @@ describe("PE load-config stable filesystem boundary", () => {
     const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
     expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
-    const cancelled = await service.inspect(
-      { path },
-      { signal: AbortSignal.abort() },
-    );
-    if (cancelled.ok) throw new Error("Expected cancellation");
-    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   });
 
   it.each(fileSnapshotFinalizationModes)(

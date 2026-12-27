@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 
-import { parseBinaryTarget } from "../BinaryTargetResolver.js";
+import { nativeMachoTarget } from "../../../tests/fixtures/nativeCommands.js";
 import type {
   AnalysisProvider,
   ProviderIdentity,
@@ -31,46 +31,38 @@ const providerWithClient = (
   },
 });
 
-const target = async () => {
-  const parsed = await parseBinaryTarget(process.execPath);
-  if (!parsed.ok) throw parsed.error;
-  return parsed.value;
-};
+const target = nativeMachoTarget("/fixture/unused");
+const lazy = (load: () => Promise<AnalysisProvider>) =>
+  new LazyAnalysisProvider({ identity, capabilities: [], load });
 
-it("returns a tagged provider error when lazy loading fails", async () => {
-  const provider = new LazyAnalysisProvider({
-    identity,
-    capabilities: [],
-    load: async () => {
-      throw new Error("provider module unavailable");
-    },
-  });
-
-  const result = await provider
-    .createClient(await target())
-    .execute("health", {});
-
-  expect(result).toMatchObject({
-    ok: false,
-    error: {
-      _tag: "ProviderAdapterError",
-      providerId: "test-provider",
-      operation: "health",
-    },
-  });
+it("reports the failed import and lets the same client recover on the next call", async () => {
+  let available = false;
+  const client = lazy(async () => {
+    if (!available) throw new Error("provider module unavailable");
+    return providerWithClient();
+  }).createClient(target);
+  try {
+    expect(await client.execute("health", {})).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "ProviderAdapterError",
+        providerId: "test-provider",
+        operation: "health",
+      },
+    });
+    available = true;
+    expect((await client.execute("health", {})).ok).toBe(true);
+  } finally {
+    expect(await client.close()).toEqual(resultOk(null));
+  }
 });
 
 it("joins a cancelled unabortable module load and refuses late client acquisition", async () => {
   const loading = phaseGate<void, AnalysisProvider>();
   let creates = 0;
-  const provider = new LazyAnalysisProvider({
-    identity,
-    capabilities: [],
-    load: () => loading.hold(),
-  });
   const controller = new AbortController();
   const reason = { request: "cancel during import" };
-  const client = provider.createClient(await target());
+  const client = lazy(() => loading.hold()).createClient(target);
   let settled = false;
   const pending = client
     .execute("health", {}, { signal: controller.signal })
@@ -100,9 +92,7 @@ it("joins a cancelled unabortable module load and refuses late client acquisitio
   }, [
     () => controller.abort(),
     () => loading.release(providerWithClient()),
-    async () => {
-      await pending;
-    },
+    () => pending,
     async () => {
       const closed = await client.close();
       if (!closed.ok) throw closed.error;
@@ -111,13 +101,10 @@ it("joins a cancelled unabortable module load and refuses late client acquisitio
 });
 
 it("reports that a lazy client was closed before its first operation", async () => {
-  const provider = new LazyAnalysisProvider({
-    identity,
-    capabilities: [],
-    load: async () => providerWithClient(),
-  });
-  const client = provider.createClient(await target());
-  await client.close();
+  const client = lazy(async () => {
+    throw new Error("closed client must not load");
+  }).createClient(target);
+  expect(await client.close()).toEqual(resultOk(null));
 
   expect(await client.execute("health", {})).toMatchObject({
     ok: false,

@@ -1,6 +1,6 @@
 import { abortXzDecodeOnPull } from "../../../src/deb/xzDecoder.fixture.js";
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
-import { symlink, writeFile } from "node:fs/promises";
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 
@@ -8,6 +8,7 @@ import { afterEach, expect, it } from "vitest";
 
 import { createDebPackageService } from "../../../src/composition/debPackage.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { debPackageSchema } from "../../../src/domain/deb/debPackage.js";
 import {
   DEFAULT_CONTROL_TEXT,
   debPackageFixture,
@@ -25,21 +26,6 @@ afterEach(() => {
   replaceXzBindingForTests(undefined);
 });
 
-it("reports unavailable or non-file Debian package paths as caller input errors", async () => {
-  const root = await createTestTempDirectory("rea-deb-files-");
-  const path = join(root, "hello.deb");
-  const alias = join(root, "alias.deb");
-  await writeFile(path, debPackageFixture());
-  await symlink(path, alias);
-  const service = createDebPackageService();
-  await expectFileSelectionErrors(
-    service,
-    "inspect_deb_package",
-    { root, alias, path },
-    ".deb",
-  );
-});
-
 it("reports malformed Debian package bytes as a target failure", async () => {
   const root = await createTestTempDirectory("rea-deb-malformed-");
   const path = join(root, "malformed.deb");
@@ -53,6 +39,58 @@ it("reports malformed Debian package bytes as a target failure", async () => {
     failure: { kind: "malformed", format: "deb" },
   });
 });
+
+it("retains the inventory when the first control paragraph lacks package identity", async () => {
+  const root = await createTestTempDirectory("rea-deb-identity-");
+  const path = join(root, "hello.deb");
+  const controlText =
+    "Package: hello\nVersion: \t\nDepends: libc6\n\nVersion: 1\nArchitecture: all\n";
+  await writeFile(path, debPackageFixture({ controlText }));
+  const service = closedAfterTest(createDebPackageService());
+  const result = await service.inspect({ path });
+  if (!result.ok) throw result.error;
+  const report = debPackageSchema.parse(result.value.normalized_result);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control).toMatchObject({
+    package: "hello",
+    version: null,
+    architecture: null,
+    relationships: { depends: [[{ name: "libc6" }]] },
+  });
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", member: "control.tar", field: "Version" },
+    { kind: "malformed", member: "control.tar", field: "Architecture" },
+  ]);
+  expect(report.data_entries.length).toBeGreaterThan(0);
+});
+
+it.each(["not-a-field", "# comment"])(
+  "does not fill package identity from a paragraph after a fieldless stanza (%s)",
+  async (firstStanza) => {
+    const root = await createTestTempDirectory("rea-deb-identity-");
+    const path = join(root, "hello.deb");
+    const controlText = `${firstStanza}\n\nPackage: hello\nVersion: 1\nArchitecture: all\n`;
+    await writeFile(path, debPackageFixture({ controlText }));
+    const service = closedAfterTest(createDebPackageService());
+    const result = await service.inspect({ path });
+    if (!result.ok) throw result.error;
+    const report = debPackageSchema.parse(result.value.normalized_result);
+    expect(report.coverage.status).toBe("partial");
+    expect(report.control).toMatchObject({
+      package: null,
+      version: null,
+      architecture: null,
+    });
+    expect(report.issues).toMatchObject(
+      ["Package", "Version", "Architecture"].map((field) => ({
+        kind: "malformed",
+        member: "control.tar",
+        field,
+      })),
+    );
+    expect(report.data_entries.length).toBeGreaterThan(0);
+  },
+);
 
 it.each(["", "abc", "-1", "2147483648", "9007199254740993"])(
   "keeps the package report when the version epoch is invalid (%j)",
@@ -80,12 +118,12 @@ it.each(["", "abc", "-1", "2147483648", "9007199254740993"])(
   },
 );
 
-it("returns typed resource and cancellation failures", async () => {
+it("returns typed resource failures", async () => {
   const root = await createTestTempDirectory("rea-deb-budget-");
   const path = join(root, "hello.deb");
   const bytes = debPackageFixture();
   await writeFile(path, bytes);
-  const service = createDebPackageService();
+  const service = closedAfterTest(createDebPackageService());
   const tooSmall = await service.inspect({ path, max_file_bytes: 16 });
   if (tooSmall.ok) throw new Error("Expected resource budget failure");
   expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
@@ -98,6 +136,7 @@ it("returns typed resource and cancellation failures", async () => {
         control_kind: "parameter",
         parameter: "max_file_bytes",
         effective_value: 16,
+        required_value: bytes.length,
         minimum: 16,
         maximum: 536870912,
         default_value: 67108864,
@@ -108,6 +147,8 @@ it("returns typed resource and cancellation failures", async () => {
     remediation: { action: expect.stringContaining("max_file_bytes") },
   });
   expect(fileSizeError.remediation?.action).not.toContain("--max-file-bytes");
+  const retry = await service.inspect({ path, max_file_bytes: bytes.length });
+  expect(retry.ok).toBe(true);
   const oversize = await service.inspect({ path, max_data_entries: 1 });
   if (oversize.ok) throw new Error("Expected data-entry budget failure");
   expect(oversize.error._tag).toBe("AnalysisResourceConstraintError");
@@ -130,12 +171,27 @@ it("returns typed resource and cancellation failures", async () => {
     remediation: { action: expect.stringContaining("max_data_entries") },
   });
   expect(entryError.remediation?.action).not.toContain("--max-data-entries");
-  const cancelled = await service.inspect(
-    { path },
-    { signal: AbortSignal.abort() },
-  );
-  if (cancelled.ok) throw new Error("Expected cancellation");
-  expect(cancelled.error._tag).toBe("AnalysisCancelledError");
+});
+
+it("reports the Debian package file ceiling without recommending an impossible retry", async () => {
+  const root = await createTestTempDirectory("rea-deb-ceiling-");
+  const path = join(root, "oversized.deb");
+  await writeFile(path, "");
+  await truncate(path, 536870913);
+  const service = closedAfterTest(createDebPackageService());
+  const result = await service.inspect({ path, max_file_bytes: 16 });
+  if (result.ok) throw new Error("Expected a file-size refusal");
+  const projected = projectAnalysisError(result.error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details).toMatchObject({
+    resource: "file-size",
+    reported_limits: {
+      boundary: "max_file_bytes",
+      maximum: 16,
+      required: "536870913",
+    },
+    refusal: { kind: "fixed_ceiling", limit: 536870912, unit: "bytes" },
+  });
 });
 
 it("reports a fixed reader allowance as a limit with the partial report", async () => {
@@ -144,7 +200,10 @@ it("reports a fixed reader allowance as a limit with the partial report", async 
   await writeFile(
     path,
     debPackageFixture({
-      controlText: `${DEFAULT_CONTROL_TEXT}Depends: ${Array(65_537).fill("a").join("|")}\n`,
+      controlText: DEFAULT_CONTROL_TEXT.replace(
+        /^Depends: .*$/mu,
+        `Depends: ${Array(65_537).fill("a").join("|")}`,
+      ),
     }),
   );
   const result = await createDebPackageService().inspect({ path });

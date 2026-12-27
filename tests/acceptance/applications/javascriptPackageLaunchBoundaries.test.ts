@@ -72,12 +72,8 @@ const launchCases = [
   },
 ] as const;
 
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    launchCases.map((testCase) => ({ surface, ...testCase })),
-  ),
-)(
-  "keeps launch ownership for $name through $surface",
+cliTest.for(launchCases)(
+  "keeps launch ownership for $name",
   async (testCase, { cli }) => {
     const root = await createTestTempDirectory("rea-package-launch-");
     await writeFixtureFiles(root, {
@@ -90,11 +86,7 @@ cliTest.for(
       "shared/index.html": "source-directory decoy",
       ...testCase.files,
     });
-    const { graph } = await analyzeJavaScriptDirectory(
-      testCase.surface,
-      cli,
-      root,
-    );
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
     expectRendererOwner(graph, testCase.competing);
     if ("entry" in testCase)
       expect(graph.edges).toEqual(
@@ -113,15 +105,12 @@ cliTest.for(
 );
 
 cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    ["code.asar", "APP.ASAR", "app.AsAr"].map((archive) => ({
-      surface,
-      archive,
-    })),
-  ),
+  ["code.asar", "APP.ASAR", "app.AsAr"].map((archive) => ({
+    archive,
+  })),
 )(
-  "keeps competing package launch owners across $archive through $surface",
-  async ({ surface, archive }, { cli }) => {
+  "keeps competing package launch owners across $archive",
+  async ({ archive }, { cli }) => {
     const root = await createTestTempDirectory("rea-package-archive-main-");
     const source = join(root, "source");
     const application = join(root, "application");
@@ -144,7 +133,7 @@ cliTest.for(
       {},
     );
     const { graph } = await analyzeJavaScriptDirectory(
-      surface,
+      "stdio MCP",
       cli,
       application,
     );

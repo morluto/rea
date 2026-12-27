@@ -22,6 +22,7 @@ import { verifyGhidraSnapshotLifecycle } from "./real-ghidra-snapshot-lifecycle.
 import { verifyGhidraTargetAdmission } from "./real-ghidra-target-admission.mjs";
 import { verifyGhidraLargeResults } from "./real-ghidra-large-results.mjs";
 import { verifyGhidraEntryAliases } from "./real-ghidra-entry-aliases.mjs";
+import { verifyGhidraLoaderEntry } from "./real-ghidra-loader-entry.mjs";
 import { verifyGhidraNamespaceAnnotations } from "./real-ghidra-namespace-annotations.mjs";
 import { verifyGhidraBatchIdentity } from "./real-ghidra-batch-identity.mjs";
 import { verifyGhidraInstructionFlow } from "./real-ghidra-instruction-flow.mjs";
@@ -866,6 +867,7 @@ export async function verifyGhidraBoundaries(
     entrypoint,
     env,
   });
+  await verifyGhidraLoaderEntry({ call, evidence, target });
   await verifyGhidraLargeResults({
     call,
     reject: invalid,

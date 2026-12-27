@@ -1,4 +1,4 @@
-import { readFile, glob } from "node:fs/promises";
+import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -6,6 +6,7 @@ import ts from "typescript6";
 
 import { COMPLETENESS_ENUM_MARKERS } from "./completeness-enum-guard.mjs";
 import { markedLineNumbers } from "./reason-marker.mjs";
+import { mayContainStringText } from "./string-literal-guard.mjs";
 
 const enumArguments = (file: ts.SourceFile) => {
   const argumentsWithCalls: {
@@ -65,7 +66,7 @@ const literalTuple = (declaration: ts.Declaration | undefined) => {
 
 export const namedCompletenessEnumLines = (source: string): number[] => {
   if (!source.includes("enum") && !source.includes("\\u")) return [];
-  if (!source.includes("complete") && !source.includes("\\")) return [];
+  if (!mayContainStringText(source, "complete")) return [];
   const file = ts.createSourceFile(
     "guard-source.ts",
     source,
@@ -95,7 +96,7 @@ export const namedCompletenessEnumLines = (source: string): number[] => {
 if (import.meta.main) {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const failures: string[] = [];
-  for await (const path of glob("src/**/*.ts", {
+  for (const path of globSync("src/**/*.ts", {
     cwd: root,
     exclude: [
       "**/*.test.ts",
@@ -104,7 +105,7 @@ if (import.meta.main) {
       "src/domain/coverage.ts",
     ],
   })) {
-    const source = await readFile(join(root, path), "utf8");
+    const source = readFileSync(join(root, path), "utf8");
     for (const line of namedCompletenessEnumLines(source))
       failures.push(`${path}:${line}`);
   }

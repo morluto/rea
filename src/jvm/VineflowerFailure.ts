@@ -15,7 +15,12 @@ import {
   artifactFileCancellationError,
 } from "../resources/index.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
-import type { JvmOperation } from "../domain/jvm/jvmAnalysis.js";
+import {
+  VINEFLOWER_DIAGNOSTIC_BYTES,
+  VINEFLOWER_MAX_DIAGNOSTIC_BYTES,
+  type JvmOperation,
+} from "../domain/jvm/jvmAnalysis.js";
+import { producerLimitControl } from "../domain/producerResourceLimits.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { capturedProviderOutput } from "../process/capturedProviderOutput.js";
@@ -23,13 +28,48 @@ import type { ProviderFailureDialect } from "../providers/classifyProviderFailur
 import { processInspectionCancellationError } from "../providers/OwnedCommandCleanup.js";
 import { VINEFLOWER_PROVIDER_IDENTITY } from "./VineflowerProviderIdentity.js";
 
-export const VERSION_PROBE_MS = 20_000;
 export const TIMEOUT_MS = 600_000;
-export const DIAGNOSTIC_BYTES = 4 * 1024 * 1024;
+
+export interface VineflowerCommandLimits {
+  readonly kind: "version" | "decompile";
+  readonly timeoutMs: number;
+  readonly diagnosticBytes: number;
+}
+
+export const VERSION_PROBE_LIMITS: VineflowerCommandLimits = {
+  kind: "version",
+  timeoutMs: 20_000,
+  diagnosticBytes: 4 * 1024 * 1024,
+};
+
+const diagnosticRecovery = ({
+  kind,
+  diagnosticBytes,
+}: VineflowerCommandLimits) =>
+  kind === "version"
+    ? fixedAllowanceOptions(
+        "The Vineflower version-output capture allowance",
+        "capture",
+        {
+          limit: diagnosticBytes,
+          unit: "bytes",
+          narrowing:
+            "Check that the selected launcher starts Vineflower and prints only its help text.",
+        },
+      )
+    : {
+        retryable: false,
+        limit: producerLimitControl(
+          "diagnostic_bytes",
+          diagnosticBytes,
+          VINEFLOWER_DIAGNOSTIC_BYTES,
+          VINEFLOWER_MAX_DIAGNOSTIC_BYTES,
+        ),
+      };
 
 export const vineflowerFailureDialect = (
   operation: JvmOperation,
-  timeoutMs: number,
+  limits: VineflowerCommandLimits,
   signal?: AbortSignal,
 ): ProviderFailureDialect => ({
   providerId: VINEFLOWER_PROVIDER_IDENTITY.id,
@@ -38,22 +78,13 @@ export const vineflowerFailureDialect = (
     operation,
     capturedOutput: capturedProviderOutput,
     timeout: {
-      ms: timeoutMs,
-      remediationAction: `The Vineflower ${timeoutMs === VERSION_PROBE_MS ? "version probe" : "decompilation command"} reached its fixed ${String(timeoutMs)} ms deadline (no runtime override). Check the selected launcher and Java installation. For decompilation, select a smaller complete artifact if it answers the same question.`,
+      ms: limits.timeoutMs,
+      remediationAction: `The Vineflower ${limits.kind === "version" ? "version probe" : "decompilation command"} reached its fixed ${String(limits.timeoutMs)} ms deadline (no runtime override). Check the selected launcher and Java installation. For decompilation, select a smaller complete artifact if it answers the same question.`,
     },
     outputLimit: {
       reason: "Vineflower diagnostics exceeded the retained output budget",
-      limits: { diagnostic_bytes: DIAGNOSTIC_BYTES },
-      recovery: fixedAllowanceOptions(
-        "The Vineflower diagnostic capture",
-        "capture",
-        {
-          limit: DIAGNOSTIC_BYTES,
-          unit: "bytes",
-          narrowing:
-            "Check that the launcher writes only Vineflower diagnostics. Select a smaller complete artifact when it answers the same question.",
-        },
-      ),
+      limits: { diagnostic_bytes: limits.diagnosticBytes },
+      recovery: diagnosticRecovery(limits),
     },
     dialect: (outcome, details) =>
       new AnalysisOutputError(

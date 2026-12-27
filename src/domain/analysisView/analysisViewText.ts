@@ -5,7 +5,10 @@ import {
 import type { AnalysisError } from "../analysisErrorBase.js";
 import type { BoundedList } from "../boundedList.js";
 import { excerptEnd } from "../excerpt.js";
-import { jsonStringCharacterByteLength } from "../jsonStringByteLength.js";
+import {
+  JSON_STRING_CHUNK_CODE_UNITS,
+  jsonStringCharacterByteLength,
+} from "../jsonStringByteLength.js";
 import type { JsonValue } from "../jsonValue.js";
 import { ok, type Result } from "../result.js";
 import { z } from "zod";
@@ -69,20 +72,31 @@ type AnalysisTextPageResult = Result<
   AnalysisError
 >;
 
-const projectAnalysisTextRange = (
+type TextPageRange = { readonly offset: number; readonly limit: number };
+
+const admitAnalysisTextRange = (
   body: string,
-  { offset, limit }: { readonly offset: number; readonly limit: number },
+  { offset, limit }: TextPageRange,
   label: string,
-  selectEnd: (start: number, maxEnd: number) => number,
-): AnalysisTextPageResult => {
+): Result<
+  { readonly start: number; readonly maxEnd: number },
+  AnalysisError
+> => {
   const start = Math.min(offset, body.length);
   if (splitsSurrogatePair(body, start))
     return invalidAnalysisView(
       `${label} offset splits a UTF-16 surrogate pair.`,
       "offset",
     );
-  const maxEnd = Math.min(start + limit, body.length);
-  const end = selectEnd(start, maxEnd);
+  return ok({ start, maxEnd: Math.min(start + limit, body.length) });
+};
+
+const completeAnalysisTextPage = (
+  body: string,
+  start: number,
+  end: number,
+  label: string,
+): AnalysisTextPageResult => {
   if (end === start && start < body.length)
     return invalidAnalysisView(
       `Increase ${label.toLowerCase()} limit to include the next complete Unicode character.`,
@@ -102,59 +116,95 @@ export const analysisTextPage = (
   offset: number,
   limit: number,
   label = "Pseudocode",
-): AnalysisTextPageResult =>
-  projectAnalysisTextRange(body, { offset, limit }, label, (start, maxEnd) =>
+): AnalysisTextPageResult => {
+  const range = admitAnalysisTextRange(body, { offset, limit }, label);
+  if (!range.ok) return range;
+  const { start, maxEnd } = range.value;
+  return completeAnalysisTextPage(
+    body,
+    start,
     completeTextEnd(body, start, maxEnd),
+    label,
   );
+};
 
 const MAX_JSON_BYTES_PER_CODE_UNIT = 6;
 
-export const byteBoundedAnalysisTextPage = (
+function* byteBoundedAnalysisTextPageSteps(
   body: string,
-  page: { readonly offset: number; readonly limit: number },
+  page: TextPageRange,
   envelope: JsonValue,
-  label = "Pseudocode",
-): AnalysisTextPageResult => {
+  label: string,
+): Generator<void, AnalysisTextPageResult> {
+  const range = admitAnalysisTextRange(body, page, label);
+  if (!range.ok) return range;
+  const { start, maxEnd } = range.value;
   const remainingBytes = Math.max(
     0,
     ANALYSIS_VIEW_PAGE_BYTES - viewPageBytesWithDigest(envelope),
   );
-  return projectAnalysisTextRange(body, page, label, (start, maxEnd) => {
-    if ((maxEnd - start) * MAX_JSON_BYTES_PER_CODE_UNIT <= remainingBytes)
-      return completeTextEnd(body, start, maxEnd);
-    let end = start;
-    let bytes = 0;
-    while (end < maxEnd) {
-      const charBytes = jsonStringCharacterByteLength(body, end);
-      const step = charBytes === 4 ? 2 : 1;
-      if (end + step > maxEnd) break;
-      if (bytes + charBytes > remainingBytes) {
-        if (end === start) end += step;
-        break;
-      }
-      bytes += charBytes;
-      end += step;
+  if ((maxEnd - start) * MAX_JSON_BYTES_PER_CODE_UNIT <= remainingBytes)
+    return completeAnalysisTextPage(
+      body,
+      start,
+      completeTextEnd(body, start, maxEnd),
+      label,
+    );
+
+  let end = start;
+  let bytes = 0;
+  let checkpoint = start + JSON_STRING_CHUNK_CODE_UNITS;
+  while (end < maxEnd) {
+    if (end >= checkpoint) {
+      checkpoint = end + JSON_STRING_CHUNK_CODE_UNITS;
+      yield;
     }
-    return end;
-  });
+    const charBytes = jsonStringCharacterByteLength(body, end);
+    const step = charBytes === 4 ? 2 : 1;
+    if (end + step > maxEnd) break;
+    if (bytes + charBytes > remainingBytes) {
+      if (end === start) end += step;
+      break;
+    }
+    bytes += charBytes;
+    end += step;
+  }
+  return completeAnalysisTextPage(body, start, end, label);
+}
+
+const completeTextPageSteps = <Value>(steps: Generator<void, Value>): Value => {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };
 
-export const byteBoundedTextItemView = <
-  Base extends {
-    readonly view: { readonly offset: number; readonly limit: number };
-  },
+export const byteBoundedAnalysisTextPage = (
+  body: string,
+  page: TextPageRange,
+  envelope: JsonValue,
+  label = "Pseudocode",
+): AnalysisTextPageResult =>
+  completeTextPageSteps(
+    byteBoundedAnalysisTextPageSteps(body, page, envelope, label),
+  );
+
+export function* byteBoundedTextItemViewSteps<
+  Base extends { readonly view: TextPageRange },
 >(
   body: string,
   base: Base,
   label = "Pseudocode",
-): Result<
-  Base & {
-    readonly item: Readonly<z.output<typeof analysisTextPageItemSchema>>;
-    readonly coverage: AnalysisViewCoverage;
-  },
-  AnalysisError
-> => {
-  const page = byteBoundedAnalysisTextPage(
+): Generator<
+  void,
+  Result<
+    Base & {
+      readonly item: Readonly<z.output<typeof analysisTextPageItemSchema>>;
+      readonly coverage: AnalysisViewCoverage;
+    },
+    AnalysisError
+  >
+> {
+  const page = yield* byteBoundedAnalysisTextPageSteps(
     body,
     base.view,
     {
@@ -165,4 +215,12 @@ export const byteBoundedTextItemView = <
     label,
   );
   return page.ok ? ok({ ...base, ...page.value }) : page;
-};
+}
+
+export const byteBoundedTextItemView = <
+  Base extends { readonly view: TextPageRange },
+>(
+  body: string,
+  base: Base,
+  label = "Pseudocode",
+) => completeTextPageSteps(byteBoundedTextItemViewSteps(body, base, label));
