@@ -4094,6 +4094,8 @@
 
 - Preserve readable safetensors metadata and tensor declarations when storage validation fails. The error still identifies the first storage failure and leaves the declarations unverified. [#25505](https://github.com/morluto/rea/pull/25505). Thanks @ShuaixinHuang.
 
+- Stop projecting safetensors headers and shard indexes or checking tensor ranges when an MCP request is cancelled. Completed metadata and declarations remain available as partial Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Report available and required bytes when recognized safetensors headers or declared tensor data end early. [#21055](https://github.com/morluto/rea/pull/21055). Thanks @2SinceJuly.
 
 - Compare artifact occurrences by merging their ordered logical paths.
