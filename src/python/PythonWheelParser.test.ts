@@ -364,7 +364,7 @@ it.each(["", "Wheel-Version: \t\n"])(
     expect(stateOf(report, path)).toBe("verified");
     expect(report.wheel).toMatchObject({ wheel_version: null, tags: [tag] });
     expect(report.limitations).toContain(
-      `"${path}" lacks a nonempty value for required field(s) wheel-version.`,
+      WHEEL_LIMITATIONS.missingRequiredFields(path, ["wheel-version"]),
     );
   },
 );
