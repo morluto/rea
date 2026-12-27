@@ -1297,289 +1297,230 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     expect(vtCandidate?.omitted_locations).toBe(2);
   });
 
-  it("recognizes x86_64 leave;ret functions, keeps uImage ppc width unknown, and preserves MIPS n32 ELF declarations", async () => {
-    const x64LeaveBlob = Buffer.alloc(128, 0x90);
-    for (let i = 0; i < 5; i += 1) {
-      const fn = i * 16;
-      Buffer.from([0x55, 0x48, 0x89, 0xe5]).copy(x64LeaveBlob, fn);
-      Buffer.from([0xc9, 0xc3]).copy(x64LeaveBlob, fn + 8);
-    }
-    const x64Report = await scanFixture(
-      "/tmp/x64-leave.bin",
-      "a",
-      x64LeaveBlob,
-    );
-    expect(x64Report.instruction_census.leader_profile_id).toBe("x86_64-le");
-    expect(x64Report.candidates[0]).toMatchObject({
-      cpu_family: "x86_64",
-      word_size: 64,
-      byte_order: "little",
-      detector: "instruction-signature-census",
+  const repeated = (stride: number, count: number, bytes: Buffer, fill = 0) => {
+    const image = Buffer.alloc(128, fill);
+    for (let index = 0; index < count; index += 1)
+      bytes.copy(image, index * stride);
+    return image;
+  };
+  const words = (order: "LE" | "BE", ...values: readonly number[]) => {
+    const bytes = Buffer.alloc(values.length * 4);
+    for (const [index, value] of values.entries())
+      if (order === "LE") bytes.writeUInt32LE(value, index * 4);
+      else bytes.writeUInt32BE(value, index * 4);
+    return bytes;
+  };
+  const elf32 = (machine: number, littleEndian: boolean, flags?: number) =>
+    buildMinimalElfHeader({
+      elfClass: 32,
+      littleEndian,
+      machine,
+      ...(flags === undefined ? {} : { flags }),
     });
-    const x86Profile = x64Report.instruction_census.profiles.find(
-      (p) => p.profile_id === "x86-le",
-    );
-    expect(x86Profile).toMatchObject({
-      distinct_signatures_matched: 1,
-      meets_threshold: false,
+  const uImage = (arch: number, loadAddress: number, entryPoint: number) =>
+    buildUImage({
+      arch,
+      compression: 0,
+      loadAddress,
+      entryPoint,
+      payload: Buffer.alloc(16),
     });
+  const unsupported = { admitted_today: false, rizin_decoder_hint: null };
+  const armUnknownMode = {
+    cpu_family: "arm",
+    isa_mode: "unknown",
+    raw_binary_support: { ...unsupported, open_binary_arguments: null },
+  };
+  const MIPS = 8;
+  const mipsN32 = elf32(MIPS, false, 0x8000_0020);
+  const mips16 = elf32(MIPS, false, 0x7400_1000);
 
-    const endingsOnly = Buffer.alloc(128, 0x90);
-    for (let i = 0; i < 6; i += 1) {
-      Buffer.from([0xc9, 0xc3, 0x5d, 0xc3]).copy(endingsOnly, i * 8);
-    }
-    const endingsReport = await scanFixture(
+  it.each([
+    {
+      name: "x86_64 functions ending in leave and ret",
+      image: repeated(
+        16,
+        5,
+        Buffer.from([
+          0x55, 0x48, 0x89, 0xe5, 0x90, 0x90, 0x90, 0x90, 0xc9, 0xc3,
+        ]),
+        0x90,
+      ),
+      leader: "x86_64-le",
+      runnerUp: {
+        profile_id: "x86-le",
+        distinct_signatures_matched: 1,
+        meets_threshold: false,
+      },
+      candidate: {
+        cpu_family: "x86_64",
+        word_size: 64,
+        byte_order: "little",
+        detector: "instruction-signature-census",
+      },
+    },
+    {
+      name: "big-endian MIPS code without a width",
+      image: repeated(12, 6, words("BE", 0x27bdffe0, 0x03e00008)),
+      leader: "mips-be",
+      candidate: {
+        cpu_family: "mips",
+        word_size: "unknown",
+        byte_order: "big",
+        detector: "instruction-signature-census",
+        raw_binary_support: unsupported,
+      },
+    },
+    {
+      name: "little-endian MIPS code without a width",
+      image: repeated(12, 6, words("LE", 0x27bdffe0, 0x03e00008)),
+      leader: "mips-le",
+      candidate: {
+        cpu_family: "mips",
+        word_size: "unknown",
+        byte_order: "little",
+        raw_binary_support: { rizin_decoder_hint: null },
+      },
+    },
+    {
+      name: "A32 code with its mode",
+      image: repeated(12, 5, words("LE", 0xe92d4010, 0xe8bd8010, 0xe12fff1e)),
+      leader: "arm-a32-le",
+      candidate: {
+        cpu_family: "arm",
+        isa_mode: "arm",
+        word_size: 32,
+        byte_order: "little",
+        raw_binary_support: {
+          admitted_today: true,
+          open_binary_arguments: {
+            format: "raw-binary",
+            architecture: "arm",
+            entry_point_required: true,
+          },
+          rizin_decoder_hint: { asm_arch: "arm", asm_bits: 32 },
+        },
+      },
+    },
+    {
+      name: "a PowerPC uImage without a width",
+      image: uImage(7, 0, 0),
+      candidate: {
+        cpu_family: "powerpc",
+        word_size: "unknown",
+        byte_order: "big",
+        detector: "uimage-header",
+        raw_binary_support: unsupported,
+      },
+    },
+    {
+      name: "an ARM uImage without a mode",
+      image: uImage(2, 0x08000000, 0x08000101),
+      candidate: { ...armUnknownMode, detector: "uimage-header" },
+    },
+    {
+      name: "an ARM ELF without a mode",
+      image: elf32(40, true),
+      candidate: {
+        ...armUnknownMode,
+        word_size: 32,
+        byte_order: "little",
+        detector: "embedded-elf-census",
+      },
+    },
+    {
+      name: "a MIPS n32 ELF as 64-bit",
+      image: mipsN32,
+      tally: {
+        machine: MIPS,
+        cpu_family: "mips",
+        elf_class: 32,
+        byte_order: "big",
+        mips_declarations: {
+          arch_bits: 64,
+          abi: "n32",
+          mode_32bit: false,
+          raw_arch_abi_flags: "0x80000020",
+        },
+      },
+      candidate: {
+        cpu_family: "mips",
+        word_size: 64,
+        byte_order: "big",
+        detector: "embedded-elf-census",
+        raw_binary_support: {
+          rizin_decoder_hint: { asm_arch: "mips", asm_bits: 64 },
+        },
+      },
+    },
+    {
+      name: "a MIPS16 ELF without a mode",
+      image: mips16,
+      tally: {
+        mips_declarations: {
+          arch_bits: 32,
+          abi: "o32",
+          isa_encoding: "mips16",
+          raw_arch_abi_flags: "0x74001000",
+        },
+      },
+      candidate: {
+        cpu_family: "mips",
+        isa_mode: "unknown",
+        word_size: 32,
+        raw_binary_support: unsupported,
+      },
+    },
+    {
+      name: "a MIPS ELF with contradictory flags without a width",
+      image: elf32(MIPS, false, 0x5000_0020),
+      candidate: {
+        cpu_family: "mips",
+        word_size: "unknown",
+        raw_binary_support: { rizin_decoder_hint: null },
+      },
+    },
+  ])("reports $name", async ({ image, leader, runnerUp, tally, candidate }) => {
+    const report = await scanFixture("/tmp/candidate.bin", "a", image);
+    expect(report.candidates[0]).toMatchObject(candidate);
+    if (leader !== undefined)
+      expect(report.instruction_census.leader_profile_id).toBe(leader);
+    if (tally !== undefined)
+      expect(report.elf_census.tallies[0]).toMatchObject(tally);
+    if (runnerUp !== undefined)
+      expect(report.instruction_census.profiles).toContainEqual(
+        expect.objectContaining(runnerUp),
+      );
+  });
+
+  it("does not name an architecture from function endings alone", async () => {
+    const report = await scanFixture(
       "/tmp/endings-only.bin",
       "b",
-      endingsOnly,
+      repeated(8, 6, Buffer.from([0xc9, 0xc3, 0x5d, 0xc3]), 0x90),
     );
-    expect(endingsReport.status).toBe("unknown");
-
-    const ppcUImage = buildUImage({
-      arch: 7, // IH_ARCH_PPC
-      compression: 0,
-      loadAddress: 0x0000_0000,
-      entryPoint: 0x0000_0000,
-      payload: Buffer.alloc(16, 0),
-    });
-    const ppcUImageReport = await scanFixture(
-      "/tmp/ppc.uimage",
-      "c",
-      ppcUImage,
-    );
-    expect(ppcUImageReport.candidates[0]).toMatchObject({
-      cpu_family: "powerpc",
-      word_size: "unknown",
-      byte_order: "big",
-      detector: "uimage-header",
-      raw_binary_support: {
-        admitted_today: false,
-        rizin_decoder_hint: null,
-      },
-    });
-
-    const mipsN32 = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: false,
-      machine: 8, // EM_MIPS
-      flags: 0x8000_0020,
-    });
-    const n32Report = await scanFixture("/tmp/mips-n32.elf", "d", mipsN32);
-    expect(n32Report.elf_census.tallies[0]).toMatchObject({
-      machine: 8,
-      cpu_family: "mips",
-      elf_class: 32,
-      byte_order: "big",
-      mips_declarations: {
-        arch_bits: 64,
-        abi: "n32",
-        mode_32bit: false,
-        raw_arch_abi_flags: "0x80000020",
-      },
-    });
-    expect(n32Report.candidates[0]).toMatchObject({
-      cpu_family: "mips",
-      word_size: 64,
-      byte_order: "big",
-      detector: "embedded-elf-census",
-      raw_binary_support: {
-        rizin_decoder_hint: { asm_arch: "mips", asm_bits: 64 },
-      },
-    });
-
-    const mipsO32 = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: false,
-      machine: 8,
-      flags: 0x5000_1001, // EF_MIPS_ARCH_32 | EF_MIPS_ABI_O32 | EF_MIPS_NOREORDER
-    });
-    const mixedMips = Buffer.concat([mipsO32, Buffer.alloc(32, 0), mipsN32]);
-    const mixedMipsReport = await scanFixture(
-      "/tmp/mixed-mips-o32-n32.bin",
-      "e",
-      mixedMips,
-    );
-    expect(mixedMipsReport.elf_census).toMatchObject({
-      total_valid_headers: 2,
-      distinct_buckets: 2,
-      consensus: "mixed",
-    });
-    expect(
-      mixedMipsReport.candidates.some(
-        (c) => c.detector === "embedded-elf-census",
-      ),
-    ).toBe(false);
-
-    const badMipsFlags = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: false,
-      machine: 8,
-      flags: 0x5000_0020,
-    });
-    const badMipsReport = await scanFixture(
-      "/tmp/contradictory-mips.elf",
-      "f",
-      badMipsFlags,
-    );
-    expect(badMipsReport.candidates[0]).toMatchObject({
-      cpu_family: "mips",
-      word_size: "unknown",
-      raw_binary_support: { rizin_decoder_hint: null },
-    });
+    expect(report.status).toBe("unknown");
   });
 
-  it("keeps MIPS instruction-census word_size unknown and separates ARM header ambiguity from A32 census mode", async () => {
-    const mipsBeCode = Buffer.alloc(128, 0);
-    const mipsLeCode = Buffer.alloc(128, 0);
-    for (let i = 0; i < 6; i += 1) {
-      const off = i * 12;
-      mipsBeCode.writeUInt32BE(0x27bdffe0, off);
-      mipsBeCode.writeUInt32BE(0x03e00008, off + 4);
-      mipsLeCode.writeUInt32LE(0x27bdffe0, off);
-      mipsLeCode.writeUInt32LE(0x03e00008, off + 4);
-    }
-    const mipsBeReport = await scanFixture(
-      "/tmp/mips-be-code.bin",
-      "1",
-      mipsBeCode,
-    );
-    expect(mipsBeReport.instruction_census.leader_profile_id).toBe("mips-be");
-    expect(mipsBeReport.candidates[0]).toMatchObject({
-      cpu_family: "mips",
-      word_size: "unknown",
-      byte_order: "big",
-      detector: "instruction-signature-census",
-      raw_binary_support: {
-        admitted_today: false,
-        rizin_decoder_hint: null,
-      },
-    });
-    const mipsLeReport = await scanFixture(
-      "/tmp/mips-le-code.bin",
-      "2",
-      mipsLeCode,
-    );
-    expect(mipsLeReport.instruction_census.leader_profile_id).toBe("mips-le");
-    expect(mipsLeReport.candidates[0]).toMatchObject({
-      cpu_family: "mips",
-      word_size: "unknown",
-      byte_order: "little",
-      raw_binary_support: { rizin_decoder_hint: null },
-    });
-
-    const armLeElf = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: true,
-      machine: 40, // EM_ARM
-    });
-    const armElfReport = await scanFixture(
-      "/tmp/cortexm-or-a32.elf",
-      "3",
-      armLeElf,
-    );
-    expect(armElfReport.candidates[0]).toMatchObject({
-      cpu_family: "arm",
-      isa_mode: "unknown",
-      word_size: 32,
-      byte_order: "little",
-      detector: "embedded-elf-census",
-      raw_binary_support: {
-        admitted_today: false,
-        open_binary_arguments: null,
-        rizin_decoder_hint: null,
-      },
-    });
-
-    const armUImage = buildUImage({
-      arch: 2, // IH_ARCH_ARM
-      compression: 0,
-      loadAddress: 0x08000000,
-      entryPoint: 0x08000101,
-      payload: Buffer.alloc(16, 0),
-    });
-    const armUImageReport = await scanFixture(
-      "/tmp/arm.uimage",
-      "4",
-      armUImage,
-    );
-    expect(armUImageReport.candidates[0]).toMatchObject({
-      cpu_family: "arm",
-      isa_mode: "unknown",
-      detector: "uimage-header",
-      raw_binary_support: {
-        admitted_today: false,
-        open_binary_arguments: null,
-        rizin_decoder_hint: null,
-      },
-    });
-
-    const armA32Code = Buffer.alloc(128, 0);
-    for (let i = 0; i < 5; i += 1) {
-      const off = i * 12;
-      armA32Code.writeUInt32LE(0xe92d4010, off);
-      armA32Code.writeUInt32LE(0xe8bd8010, off + 4);
-      armA32Code.writeUInt32LE(0xe12fff1e, off + 8);
-    }
-    const armA32Report = await scanFixture("/tmp/a32.bin", "5", armA32Code);
-    expect(armA32Report.instruction_census.leader_profile_id).toBe(
-      "arm-a32-le",
-    );
-    expect(armA32Report.candidates[0]).toMatchObject({
-      cpu_family: "arm",
-      isa_mode: "arm",
-      word_size: 32,
-      byte_order: "little",
-      raw_binary_support: {
-        admitted_today: true,
-        open_binary_arguments: {
-          format: "raw-binary",
-          architecture: "arm",
-          entry_point_required: true,
-        },
-        rizin_decoder_hint: { asm_arch: "arm", asm_bits: 32 },
-      },
-    });
-
-    const mips16Elf = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: false,
-      machine: 8, // EM_MIPS
-      flags: 0x7400_1000, // EF_MIPS_ARCH_32R2 | EF_MIPS_ARCH_ASE_M16 | EF_MIPS_ABI_O32
-    });
-    const mips16Report = await scanFixture("/tmp/mips16.elf", "6", mips16Elf);
-    expect(mips16Report.elf_census.tallies[0]).toMatchObject({
-      mips_declarations: {
-        arch_bits: 32,
-        abi: "o32",
-        isa_encoding: "mips16",
-        raw_arch_abi_flags: "0x74001000",
-      },
-    });
-    expect(mips16Report.candidates[0]).toMatchObject({
-      cpu_family: "mips",
-      isa_mode: "unknown",
-      word_size: 32,
-      raw_binary_support: {
-        admitted_today: false,
-        rizin_decoder_hint: null,
-      },
-    });
-    const mipsStd32r2 = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: false,
-      machine: 8,
-      flags: 0x7000_1000, // EF_MIPS_ARCH_32R2 | EF_MIPS_ABI_O32
-    });
-    const mixedMips16 = Buffer.concat([
-      mipsStd32r2,
-      Buffer.alloc(32, 0),
-      mips16Elf,
-    ]);
-    const mixedMips16Report = await scanFixture(
-      "/tmp/mixed-mips16.bin",
-      "7",
-      mixedMips16,
-    );
-    expect(mixedMips16Report.elf_census.consensus).toBe("mixed");
-  });
+  it.each([
+    ["ABI", elf32(MIPS, false, 0x5000_1001), mipsN32],
+    ["encoding", elf32(MIPS, false, 0x7000_1000), mips16],
+  ])(
+    "keeps MIPS headers that differ in %s apart",
+    async (_name, one, other) => {
+      const report = await scanFixture(
+        "/tmp/mixed-mips.bin",
+        "e",
+        Buffer.concat([one, Buffer.alloc(32), other]),
+      );
+      expect(report.elf_census).toMatchObject({
+        total_valid_headers: 2,
+        distinct_buckets: 2,
+        consensus: "mixed",
+      });
+      expect(report.candidates.map(({ detector }) => detector)).not.toContain(
+        "embedded-elf-census",
+      );
+    },
+  );
 });
