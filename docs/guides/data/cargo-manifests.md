@@ -27,6 +27,11 @@ has no root package. It can declare shared dependencies in
 `invalid-manifest-form` once per misplaced table and marks coverage
 `partial`. All target conditions share one diagnostic at `/target`.
 
+REA also flags misplaced `[lib]`, `[badges]`, `[lints]`, `[hints]`,
+`[[bin]]`, `[[example]]`, `[[test]]` and `[[bench]]` sections without
+inventorying their contents. Multiple binaries share one diagnostic at
+`/bin`. Use `[workspace.lints]` for shared lints.
+
 ## Declaration shape
 
 The inventory includes defaults. For example, `serde = "1"` yields

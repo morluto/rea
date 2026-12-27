@@ -128,12 +128,35 @@ describe("parseCargoManifest virtual workspaces", () => {
     "dev_dependencies",
     "build-dependencies",
     "build_dependencies",
+    "lib",
+    "badges",
+    "lints",
+    "hints",
   ])("diagnoses [%s] even when the table is empty", (name) => {
     const report = read(`[workspace]\n[${name}]`);
     expect(report.diagnostics).toMatchObject([
       { code: "invalid-manifest-form", source_pointer: `/${name}` },
     ]);
   });
+
+  it.each(["bin", "example", "test", "bench"])(
+    "reports one diagnostic for multiple [[%s]] targets",
+    (name) => {
+      const report = read(`[workspace]
+[[${name}]]
+name = "one"
+[[${name}]]
+name = "two"`);
+      expect(report.diagnostics).toMatchObject([
+        {
+          code: "invalid-manifest-form",
+          source_pointer: `/${name}`,
+          message: expect.stringContaining(`[[${name}]]`),
+        },
+      ]);
+      expect(report.source_coverage.status).toBe("partial");
+    },
+  );
 
   it("keeps the existing diagnostic for a malformed section", () => {
     const report = read("dependencies = 42\n[workspace]");
@@ -142,8 +165,11 @@ describe("parseCargoManifest virtual workspaces", () => {
     ]);
   });
 
-  it("allows shared dependencies without a root package", () => {
-    const report = read('[workspace.dependencies]\nserde = "1"');
+  it("allows shared dependencies and lints without a root package", () => {
+    const report = read(`[workspace.dependencies]
+serde = "1"
+[workspace.lints.rust]
+unsafe_code = "forbid"`);
     expect(report.summary.workspace_dependencies).toBe(1);
     expect(report.diagnostics).toEqual([]);
     expect(report.source_coverage.status).toBe("complete-within-scope");
@@ -157,13 +183,18 @@ edition = "2021"
 [features]
 default = []
 [target.'cfg(unix)'.dependencies]
-libc = "0.2"`);
+libc = "0.2"
+[lints.rust]
+unsafe_code = "forbid"
+[[bin]]
+name = "demo"`);
     expect(report.summary.target_dependencies).toBe(1);
     expect(report.diagnostics).toEqual([]);
   });
 
   it("charges virtual workspace diagnostics to the fact budget", () => {
     expectFactRefusal({ workspace: {}, features: {} }, 1);
+    expectFactRefusal({ workspace: {}, bin: [{}] }, 1);
   });
 });
 

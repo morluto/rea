@@ -41,6 +41,17 @@ const DEPENDENCY_TABLES = [
   "build_dependencies",
 ] as const;
 
+const PACKAGE_ONLY_TABLES = [
+  ...DEPENDENCY_TABLES,
+  "target",
+  "features",
+  "lib",
+  "badges",
+  "lints",
+  "hints",
+];
+const PACKAGE_TARGET_ARRAYS = ["bin", "example", "test", "bench"];
+
 interface DependencyTable {
   readonly pointer: string;
   readonly target: string | null;
@@ -631,12 +642,18 @@ export const parseCargoManifest = (
       is_workspace_root: workspace !== undefined,
     });
   } else {
-    for (const name of [...DEPENDENCY_TABLES, "target", "features"]) {
-      if (!isRecord(table[name])) continue;
+    const misplaced = [
+      ...PACKAGE_ONLY_TABLES.filter((name) => isRecord(table[name])),
+      ...PACKAGE_TARGET_ARRAYS.filter((name) => Array.isArray(table[name])),
+    ];
+    for (const name of misplaced) {
+      const section = Array.isArray(table[name]) ? `[[${name}]]` : `[${name}]`;
       const recorded = inventory.diagnostic(
         "invalid-manifest-form",
         `/${name}`,
-        `[${name}] requires a root package. Move it to a package manifest or declare a root [package].`,
+        name === "lints"
+          ? "[lints] requires a root package. Use [workspace.lints] for shared lints or move [lints] to a package manifest."
+          : `${section} requires a root package. Move it to a package manifest or declare a root [package].`,
       );
       if (!recorded.ok) return recorded;
     }

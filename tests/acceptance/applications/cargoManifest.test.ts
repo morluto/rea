@@ -199,6 +199,10 @@ libc = "0.2"
 cc = "1"
 [features]
 default = []
+[lints.rust]
+unsafe_code = "forbid"
+[[bin]]
+name = "demo"
 `,
     );
     const { call } = await sharedMcp();
@@ -211,13 +215,15 @@ default = []
       dependencies: 4,
       target_dependencies: 2,
       workspace_dependencies: 1,
-      diagnostics: 3,
+      diagnostics: 5,
     });
     expect(report.features).toMatchObject([{ name: "default", enables: [] }]);
     expect(report.diagnostics).toMatchObject([
       { code: "invalid-manifest-form", source_pointer: "/dependencies" },
       { code: "invalid-manifest-form", source_pointer: "/target" },
       { code: "invalid-manifest-form", source_pointer: "/features" },
+      { code: "invalid-manifest-form", source_pointer: "/lints" },
+      { code: "invalid-manifest-form", source_pointer: "/bin" },
     ]);
     expect(report.source_coverage.status).toBe("partial");
   },
