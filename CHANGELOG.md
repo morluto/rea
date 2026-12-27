@@ -2123,6 +2123,8 @@
 
 - Stop scanning a provider's document list when the caller cancels MCP prompt completion. A retry can still complete from that inventory. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Stop comparing provider bookmarks when an MCP client cancels address-context inspection. A retry can still find the matching bookmark. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - MCP paging guidance shows how to import a saved Evidence bundle once and reuse its retained records across pages.
 
 - The JVM guide shows how to load only the MCP tools needed for a selected class, spot missing dependencies and check inferred overrides, Java bridge methods and Kotlin properties against the original bytes.
