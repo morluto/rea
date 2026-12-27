@@ -258,10 +258,30 @@ it.for([
   },
   { members: ["docs/license.txt"], issue: "only by ASCII case" },
   { members: ["docs/LICENSE.txt"], issue: null },
+  { value: "/docs/LICENSE.txt", members: ["docs/LICENSE.txt"], issue: null },
+  {
+    value: "docs/License Text.txt",
+    members: ["docs/License%20Text.txt"],
+    issue: null,
+  },
+  {
+    value: "docs/License%20Text.txt",
+    members: ["docs/License%2520Text.txt"],
+    issue: null,
+  },
+  {
+    value: "docs/License%20Text.txt",
+    members: ["docs/License%20Text.txt"],
+    issue: "no matching",
+  },
+  {
+    value: "docs/License Text.txt",
+    members: ["docs/License%FF%20Text.txt"],
+    issue: "could not be percent-decoded",
+  },
 ])(
   "checks a file license against $members without reading its contents",
-  async ({ members, issue }) => {
-    const value = ".\\docs\\LICENSE.txt";
+  async ({ members, issue, value = ".\\docs\\LICENSE.txt" }) => {
     const bytes = await nugetNupkgFixture({
       nuspec: ungroupedNuspec.replace(
         "</metadata>",
