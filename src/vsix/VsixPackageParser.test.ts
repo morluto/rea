@@ -1723,16 +1723,23 @@ it.each([
   },
 );
 
-it.each([".", "./out/.."])(
-  "does not resolve browser %s against a sibling of the extension directory",
-  async (browser) => {
+it.each([
+  { browser: ".", path: "extension", present: false },
+  { browser: "./out/..", path: "extension", present: false },
+  { browser: "./", path: "extension/.js", present: true },
+])(
+  "resolves browser $browser within the extension directory",
+  async ({ browser, path, present }) => {
     const report = await inspect({
       packageJson: JSON.stringify({ ...basePackageJsonFields(), browser }),
-      extraMembers: { "extension.js": "/* fixture */" },
+      extraMembers: {
+        "extension.js": "/* fixture */",
+        "extension/.js": "/* fixture */",
+      },
     });
     expect(report.entry_points.browser).toEqual({
-      path: "extension",
-      present: false,
+      path,
+      present,
     });
   },
 );
