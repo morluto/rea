@@ -107,7 +107,7 @@
   "src/process/ownedDebuggerSession.ts": 1,
   "src/process/privateWorkspaceFailure.ts": 1,
   "src/resources/artifactReadBudget.ts": 2,
-  "src/rust/RustBinaryProvider.ts": 2,
+  "src/rust/RustBinaryProvider.ts": 1,
   "src/server/ErrorEvidenceTransport.ts": 1,
   "src/server/ProgressiveToolCatalog.ts": 1,
   "src/server/ToolResultDelivery.ts": 1,
