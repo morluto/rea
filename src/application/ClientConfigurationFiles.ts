@@ -224,7 +224,9 @@ export const readClientConfigurationFiles = async (
       overrides: path === client.configPath ? writeOverrides : undefined,
     });
   const deferFragmentValidation =
-    client.format === "opencode" || client.name === "kiro";
+    client.format === "opencode" ||
+    client.format === "mimo_code" ||
+    client.name === "kiro";
   const documents = await readUserConfigurationSources(
     client,
     resources,
@@ -253,6 +255,7 @@ export const readClientConfigurationFiles = async (
       const path = source.sourcePath;
       if (
         path === undefined ||
+        client.format === "mimo_code" ||
         (replacesRows && !(writing && path === client.configPath))
       )
         continue;
@@ -1677,13 +1680,14 @@ export const readApplicableMimoCodeClaudeImport = async (
     resources,
   );
   if (!native.ok) return native;
-  if (native.value) return ok(undefined);
   const imported = await readMimoCodeClaudeImport(
-    mimoCodeClaudeImportPaths(
-      client.claudeImportPaths ?? [],
-      projectDirectory,
-      platform,
-    ),
+    native.value
+      ? (client.claudeImportPaths ?? [])
+      : mimoCodeClaudeImportPaths(
+          client.claudeImportPaths ?? [],
+          projectDirectory,
+          platform,
+        ),
     resources,
   );
   if (imported.ok) return imported;

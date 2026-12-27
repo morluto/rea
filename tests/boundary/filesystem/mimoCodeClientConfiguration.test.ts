@@ -1230,3 +1230,173 @@ it("binds a failed Claude Code import close to the workflow cleanup scope", asyn
     restoreClose();
   }
 });
+
+it("validates merged MiMo Code layers instead of overridden values", async () => {
+  const home = await createTestTempDirectory("rea-mimo-layered-env-");
+  const root = join(home, ".config", "mimocode");
+  await mkdir(root, { recursive: true });
+  const entry = (profile: string) =>
+    JSON.stringify({
+      mcp: {
+        rea: {
+          type: "local",
+          command,
+          enabled: true,
+          environment: { REA_MCP_INPUT_SCHEMA_PROFILE: profile },
+        },
+      },
+    });
+  await writeFile(join(root, "config.json"), entry("full"));
+  await writeFile(join(root, "mimocode.jsonc"), entry("compact"));
+  const row = await mimoRow(home);
+  if (row === undefined) throw new Error("MiMo Code row is missing");
+  const effective = await readEffectiveClientRegistrationConfiguration(
+    row,
+    undefined,
+    platform,
+  );
+  if (!effective.ok) throw new Error(effective.error.detail);
+  expect(
+    (await configureClientConfiguration(row, {}, command)).status,
+  ).not.toBe("failed");
+
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: home,
+      home,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  const prepared = await prepareRegistration(
+    client.configPath,
+    client,
+    { command: command[0] ?? "", args: command.slice(1) },
+    platform,
+    {},
+  );
+  if (!prepared.ok) throw prepared.error;
+  const candidate = parseJsonc(prepared.value.contents) as {
+    mcp: { rea: Record<string, unknown> };
+  };
+  expect(candidate.mcp.rea.environment).toEqual({
+    REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
+  });
+});
+
+it("checks the home import when a native project row suppresses the project import", async () => {
+  const writeProject = async (home: string) => {
+    const project = join(home, "project");
+    await mkdir(join(project, ".mimocode"), { recursive: true });
+    await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+    await writeFile(
+      join(project, ".mimocode", "mimocode.jsonc"),
+      JSON.stringify({
+        mcp: { rea: { type: "local", command: ["mine"], enabled: true } },
+      }),
+    );
+    await writeFile(join(project, ".claude.json"), "{ malformed");
+    const homeImport = join(home, ".claude.json");
+    await writeFile(
+      homeImport,
+      JSON.stringify({
+        mcpServers: { rea: { command: "other-server", args: ["serve"] } },
+      }),
+    );
+    return { project, homeImport };
+  };
+
+  const home = await createTestTempDirectory("rea-mimo-home-import-");
+  const { project, homeImport } = await writeProject(home);
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    const row = await mimoRow(home);
+    if (row === undefined) throw new Error("MiMo Code row is missing");
+    const configured = await configureClientConfiguration(row, {}, command);
+    expect(configured).toMatchObject({
+      status: "failed",
+      reason: "registration_ownership",
+    });
+    if (
+      configured.status === "failed" &&
+      configured.reason === "registration_ownership"
+    )
+      expect(configured.detail).toContain(homeImport);
+    await expect(readFile(row.configPath, "utf8")).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  } finally {
+    cwd.mockRestore();
+  }
+
+  const addHome = await createTestTempDirectory("rea-mimo-home-import-add-");
+  const add = await writeProject(addHome);
+  const selected = await resolveMcpRegistrationClients(
+    {
+      agents: ["mimo-code"],
+      global: true,
+      cwd: add.project,
+      home: addHome,
+      platform,
+      environment: {},
+    },
+    new ArtifactResourceScope(),
+  );
+  if (!selected.ok) throw selected.error;
+  const client = selected.value[0];
+  if (client === undefined) throw new Error("MiMo Code client is missing");
+  const addCwd = vi.spyOn(process, "cwd").mockReturnValue(add.project);
+  let prepared;
+  try {
+    prepared = await prepareRegistration(
+      client.configPath,
+      client,
+      { command: command[0] ?? "", args: command.slice(1) },
+      platform,
+      {},
+    );
+  } finally {
+    addCwd.mockRestore();
+  }
+  expect(prepared.ok).toBe(false);
+  if (!prepared.ok) expect(prepared.error.message).toContain(add.homeImport);
+});
+
+it("uninstalls past a project import a native project row suppresses", async () => {
+  const home = await createTestTempDirectory("rea-mimo-uninstall-suppressed-");
+  const root = join(home, ".config", "mimocode");
+  const project = join(home, "project");
+  await mkdir(root, { recursive: true });
+  await mkdir(join(project, ".mimocode"), { recursive: true });
+  await writeFile(join(project, ".git"), "gitdir: elsewhere\n");
+  const target = join(root, "mimocode.jsonc");
+  await writeFile(
+    target,
+    JSON.stringify({
+      mcp: { rea: { type: "local", command, enabled: true } },
+    }),
+  );
+  await writeFile(
+    join(project, ".mimocode", "mimocode.jsonc"),
+    JSON.stringify({
+      mcp: { rea: { type: "local", command: ["mine"], enabled: true } },
+    }),
+  );
+  await writeFile(join(project, ".claude.json"), "{ malformed");
+  const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
+  try {
+    expect((await uninstallMimo(home))?.status).toBe("removed");
+  } finally {
+    cwd.mockRestore();
+  }
+  const after = parseJsonc(await readFile(target, "utf8")) as {
+    mcp: Record<string, unknown>;
+  };
+  expect(after.mcp).not.toHaveProperty("rea");
+});

@@ -20,10 +20,6 @@ import {
   removeManagedSkills,
 } from "./UninstallDataAndSkills.js";
 import { clientProjectConfigurationPaths } from "./SupportedClientLocations.js";
-import {
-  mimoCodeClaudeImportPaths,
-  readMimoCodeClaudeImport,
-} from "./MimoCodeClaudeImport.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { appendCallerPath } from "../filesystem/callerPath.js";
 import {
@@ -63,6 +59,7 @@ import {
   inlineSources,
   effectiveClientConfiguration,
   projectDocumentFormat,
+  readApplicableMimoCodeClaudeImport,
   readEffectiveClientRegistrationConfiguration,
   type ClientConfigurationSource,
 } from "./ClientConfigurationFiles.js";
@@ -798,12 +795,10 @@ export const systemUninstallHost = (
               ? inline.path
               : undefined;
           if (client.format === "mimo_code" && remaining === undefined) {
-            const imported = await readMimoCodeClaudeImport(
-              mimoCodeClaudeImportPaths(
-                client.claudeImportPaths ?? [],
-                process.cwd(),
-                platform,
-              ),
+            const imported = await readApplicableMimoCodeClaudeImport(
+              client,
+              process.cwd(),
+              platform,
               resources,
             );
             if (!imported.ok)
