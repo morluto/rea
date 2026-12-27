@@ -3415,6 +3415,7 @@
 * **ci:** overlap installed package discovery checks ([#23620](https://github.com/morluto/rea/issues/23620)) ([5953055](https://github.com/morluto/rea/commit/5953055dd905a967dcf1d0d723da31f9fb9da9ea))
 * **ci:** overlap Linux package install checks ([#21029](https://github.com/morluto/rea/issues/21029)) ([ed4d172](https://github.com/morluto/rea/commit/ed4d1728058b6921f386c2f88dd3413a5e284003))
 * **ci:** overlap macOS CLI and PTY checks after package installs ([#25988](https://github.com/morluto/rea/issues/25988)) ([ff54ce9](https://github.com/morluto/rea/commit/ff54ce997c75fd4dc0773b2b31e0bc9b5fb18abb))
+* **ci:** overlap macOS CLI checks after package updates ([#26005](https://github.com/morluto/rea/issues/26005)) ([bbb8397](https://github.com/morluto/rea/commit/bbb8397aa285ff7b3319100be5c99d35aa83e142))
 * **ci:** overlap package setup plans with isolated first-run checks ([#23582](https://github.com/morluto/rea/issues/23582)) ([6981fb1](https://github.com/morluto/rea/commit/6981fb1169ccb964d0148ac35982ccf7c8683920))
 * **ci:** overlap portable Windows file verification ([#21096](https://github.com/morluto/rea/issues/21096)) ([8d667b6](https://github.com/morluto/rea/commit/8d667b6908b780c3bee9c5515367f26c346313f2))
 * **ci:** overlap the package setup dry run with redirected output checks ([#23992](https://github.com/morluto/rea/issues/23992)) ([70acb8a](https://github.com/morluto/rea/commit/70acb8ad45032af3fddef7fc0ca0b2bddc09c9d0))
