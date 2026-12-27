@@ -381,6 +381,7 @@
 - Reject incomplete Rust compiler path reads before reporting inferred rustc commits. A short scan window could silently drop a commit at its boundary.
 
 - Reject incomplete positional reads during ELF dependency scans before decoding a partial dynamic table.
+- Stop counting retained ELF version requirements when an MCP dependency view is cancelled. Retrying uses the same Evidence and returns the full count. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Report measured `available_bytes` and `required_bytes` for truncated WebAssembly sections and section-size integers in `inspect-rust-binary` / `inspect_rust_binary`, and for short custom-section-name reads from direct `ByteSource` callers.
 
