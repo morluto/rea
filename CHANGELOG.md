@@ -67,6 +67,8 @@
 
 - Report the fixed input ceiling when a YARA rule or scanned file exceeds 64 GiB. Within that ceiling, the error gives the measured size for retry. [#25554](https://github.com/morluto/rea/pull/25554). Thanks @2SinceJuly.
 
+- Report the fixed 4 GiB input ceiling for Electron fuse inspection when the file exceeds it. Give the exact retry size for files within the ceiling. [#25591](https://github.com/morluto/rea/pull/25591). Thanks @2SinceJuly.
+
 - Report when ELF, DWARF, native toolchain and package readers can retry with an exact file size. Inputs above a reader’s maximum get a fixed limit, including Windows minidumps. [#11456](https://github.com/morluto/rea/issues/11456).
 
 - Report the observed file size when `inspect_devicetree` reaches its byte budget. Give the exact retry size when the file fits within the supported ceiling, and show the fixed ceiling when it exceeds it. [#25488](https://github.com/morluto/rea/pull/25488). Thanks @2SinceJuly.

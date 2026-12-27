@@ -160,12 +160,12 @@ payload exceeds the remaining allowance, its event reports
 `1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
 (default `32`, range `1..4096`, per slice in universal binaries), and
 `max_fuses` (default `65536`, range `1..262144`, decoded fuses across all
-slices). Exceeding any budget returns `details.limit`
-(`control_kind: "parameter"`, `applies_at: "next_call"`, `retryable: false`)
-instead of a `fixed_ceiling` refusal. File-size refusals include the observed
-file length as `required_value` when it is a safe integer;
-`max_sentinels_per_slice` and `max_fuses` stop at the first excess and omit
-`required_value`. See
+slices). If the file exceeds the selected budget but is at most 4 GiB,
+`details.limit.required_value` gives the file size in bytes to pass as
+`max_file_bytes` on the next call. For larger files, `details.refusal.kind`
+is `fixed_ceiling` and the response omits `details.limit`. Choose a smaller
+file. The two count budgets stop at the first excess and report
+`details.limit` without `required_value`. See
 [Electron fuse state](../electron-fuses.md#unknown-and-multiple-sentinels).
 
 `inspect_gpu_code_objects` accepts per-call budgets `max_object_bytes` (default
