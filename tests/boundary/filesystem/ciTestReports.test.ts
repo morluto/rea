@@ -1193,6 +1193,7 @@ it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async 
     "test:ci:merge",
     "test:ci:shard:run",
     "test:fast",
+    "test:focused",
     "test:prepare",
     "test:python",
     "verify:mutation-targets",

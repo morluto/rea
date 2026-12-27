@@ -344,7 +344,7 @@ it("runs every discovered macOS-gated test in the macOS lane", async () => {
     (step) => step.if === "matrix.suite == 'tests'",
   );
   const run =
-    'read -r -a tests <<< "${TEST_FILES:?}"\nnpm run test:focused -- "${tests[@]}"\n';
+    'read -r -a tests <<< "${TEST_FILES:?}"\nnode --run test:focused -- "${tests[@]}"\n';
   expect(steps).toMatchObject([
     {
       id: "apple-inventory",

@@ -1129,7 +1129,7 @@ jobs:
           path: native/windows/build/
       - run: node --run verify:windows-native:artifact
       - name: Verify NativeAOT diagnostic applicability on this host
-        run: npm run test:focused -- tests/evaluation/package/nativeAotDiagnostics.test.ts
+        run: node --run test:focused -- tests/evaluation/package/nativeAotDiagnostics.test.ts
       - run: node --run verify:package
         env:
           npm_config_cache: ${{ steps.npm-cache.outputs.path }}
@@ -1202,7 +1202,7 @@ jobs:
           TEST_FILES: ${{ steps.apple-inventory.outputs.compiler }}
         run: &apple-focused-tests |
           read -r -a tests <<< "${TEST_FILES:?}"
-          npm run test:focused -- "${tests[@]}"
+          node --run test:focused -- "${tests[@]}"
       - name: Build the packaged process ownership helper for the artifact tests
         if: matrix.suite == 'tests'
         run: node scripts/ci/prepare-apple-test-helper.mjs
