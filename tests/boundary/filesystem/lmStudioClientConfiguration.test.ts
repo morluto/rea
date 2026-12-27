@@ -104,18 +104,38 @@ describe("LM Studio home resolution", () => {
     });
   });
 
-  it.skipIf(process.platform === "win32")(
-    "rejects a FIFO pointer without waiting for a writer",
-    async () => {
-      const home = await createTestTempDirectory("rea-lm-studio-pipe-");
-      const pointer = join(home, ".lmstudio-home-pointer");
-      await promisify(execFile)("mkfifo", [pointer]);
-      expect(lmStudioClient(home)).toMatchObject({
-        configPath: pointer,
-        configPathError: expect.stringContaining("regular file"),
-      });
-    },
-  );
+  it("rejects a non-regular home pointer without waiting for a FIFO writer", async ({
+    signal,
+  }) => {
+    const home = await createTestTempDirectory("rea-lm-studio-pipe-");
+    const pointer = join(home, ".lmstudio-home-pointer");
+    const execute = promisify(execFile);
+    if (process.platform === "win32") await mkdir(pointer);
+    else await execute("mkfifo", [pointer], { signal, timeout: 5_000 });
+    const clients = new URL(
+      "../../../src/application/SupportedClients.ts",
+      import.meta.url,
+    );
+    const { stdout } = await execute(
+      process.execPath,
+      [
+        "--import",
+        import.meta.resolve("tsx"),
+        "--input-type=module",
+        "--eval",
+        `import { supportedClients } from ${JSON.stringify(clients.href)};
+           const client = supportedClients(process.argv[1], process.platform, {}).find(({ name }) => name === "lm_studio");
+           console.log(JSON.stringify({ configPath: client.configPath, configPathError: client.configPathError }));`,
+        home,
+      ],
+      { signal, timeout: 15_000, killSignal: "SIGKILL" },
+    );
+    const result: unknown = JSON.parse(stdout);
+    expect(result).toMatchObject({
+      configPath: pointer,
+      configPathError: expect.stringContaining("regular file"),
+    });
+  });
 
   it.skipIf(process.platform === "win32")(
     "follows a pointer link to a regular file",
