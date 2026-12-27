@@ -171,7 +171,9 @@ const textSuggestions = (
               },
         )),
   ];
-  if (!truncated) {
+  if (gone.length > 0 && isRecord(final.view) && final.view.line_count === 0) {
+    suggestions.push({ kind: "line_count", file, contains: "", equals: 0 });
+  } else if (!truncated) {
     if (gone.length > 0 && gone.length <= MAX_SUGGESTIONS)
       suggestions.push({ kind: "lines_absent", file, lines: gone });
     for (const { line, final: n } of sharedLineCounts(before, after).filter(

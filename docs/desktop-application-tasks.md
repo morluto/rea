@@ -107,6 +107,9 @@ operation `describe_desktop_application_task` and predicate type
   its exact count. For example, two identical expenses in a CSV file must
   both be present. When the ten-check limit leaves too little room for
   individual counts, the remaining lines share a presence check.
+  Clearing a text file gives `file_present` and a single `line_count` with
+  `contains: ""` and `equals: 0`, even when more than ten lines were removed.
+  Every line contains the empty string, so even a blank line fails this check.
   A new line holding an XML attribute
   REA recognizes as generated, such as a named epoch time or `ID_329023692`, gets a
   `line_count` of the lines `contains` its text up to that value, as

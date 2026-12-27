@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
+import { parseDesktopTask } from "./appTask.js";
 import { evaluateTaskChecks } from "./appTaskChecks.js";
 import { draftTaskFiles, type TaskDraftFile } from "./appTaskDraft.js";
 import {
@@ -17,7 +18,7 @@ import {
 import { innermost } from "./appTaskDraftNamed.js";
 import { leftOutFiles } from "./appExportUnowned.js";
 import type { DesktopStatePath } from "./desktopState.js";
-import { xmlView } from "./stateFormats.js";
+import { textView, xmlView } from "./stateFormats.js";
 import { locatePointer } from "./viewPointer.js";
 
 describe("innermost draft pointers", () => {
@@ -133,6 +134,36 @@ describe("draftTaskFiles", () => {
         new Map(),
       );
       expect(missing.some(({ passed }) => !passed)).toBe(true);
+    },
+  );
+
+  it.each([2, 100])(
+    "requires a text file to remain empty after clearing %i lines",
+    (count) => {
+      const file = "Documents/notes.txt";
+      const before = textView(
+        Array.from({ length: count }, (_, i) => `note ${String(i)}`).join("\n"),
+      );
+      const after = textView("");
+      const { suggested } = draftFile(file, "text", before, after);
+      const task = parseDesktopTask({
+        name: "notes",
+        prompt: "Clear the notes file.",
+        checks: suggested,
+      });
+      if (!task.ok) throw new Error(task.error);
+      const passes = (view?: JsonValue) =>
+        evaluateTaskChecks(
+          task.value.checks,
+          view === undefined
+            ? new Map()
+            : new Map([[file, { format: "text", view }]]),
+        ).every(({ passed }) => passed);
+      expect(passes(after)).toBe(true);
+      expect(passes(before)).toBe(false);
+      expect(passes(textView("unrelated"))).toBe(false);
+      expect(passes(textView("\n"))).toBe(false);
+      expect(passes()).toBe(false);
     },
   );
 
