@@ -172,6 +172,9 @@ export const processTreeIssue = (
   const invalidCoverage = coverageIssue(tree);
   if (invalidCoverage !== undefined) return invalidCoverage;
   const complete = processTreeComplete(tree);
+  const unresolvedEndpoints =
+    tree.coverage.state === "observed" &&
+    tree.coverage.parent_history.unresolved_endpoints;
   const spawned = new Set<number>([PROCESS_TREE_ROOT]);
   const seen = new Set<number>([PROCESS_TREE_ROOT]);
   const exited = new Set<number>();
@@ -194,19 +197,21 @@ export const processTreeIssue = (
     } else if (complete && !spawned.has(event.process))
       return "complete coverage requires the spawn of every process instance";
     seen.add(event.process);
-    const related =
+    const reference =
       event.kind === "spawn"
-        ? [event.creator]
+        ? event.creator
         : event.kind === "exit"
-          ? [event.parent]
-          : [];
-    for (const reference of related) {
-      if (reference === event.process)
-        return "a process instance cannot be its own parent";
-      if (typeof reference === "number" && !seen.has(reference))
-        return "related processes must reference an observed instance";
-      if (complete && reference === "unknown")
+          ? event.parent
+          : undefined;
+    if (reference === event.process)
+      return "a process instance cannot be its own parent";
+    if (typeof reference === "number" && !seen.has(reference))
+      return "related processes must reference an observed instance";
+    if (reference === "unknown") {
+      if (complete)
         return "complete coverage cannot contain an unknown relationship";
+      if (!unresolvedEndpoints)
+        return "unknown relationships require unresolved parent endpoints";
     }
     if (event.kind === "exit") {
       if (event.process === PROCESS_TREE_ROOT)

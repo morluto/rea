@@ -691,6 +691,32 @@ describe("validation", () => {
     ).toEqual([expect.objectContaining({ path: "process_tree" })]);
   });
 
+  it.each<[string, ProcessTreeEvent[]]>([
+    ["creator", [{ ...spawn, creator: "unknown" }, exit]],
+    ["exit parent", [spawn, { ...exit, parent: "unknown" }]],
+  ])("requires coverage to disclose an unknown %s", (_name, events) => {
+    expect(processCaptureIssues(capture({ ...lossy, events }))).toEqual([
+      {
+        path: "process_tree",
+        message: "unknown relationships require unresolved parent endpoints",
+      },
+    ]);
+    expect(
+      processCaptureIssues(
+        capture({
+          coverage: {
+            ...lossy.coverage,
+            parent_history: {
+              ...lossy.coverage.parent_history,
+              unresolved_endpoints: true,
+            },
+          },
+          events,
+        }),
+      ),
+    ).toEqual([]);
+  });
+
   it("rejects events from an unavailable observer", () => {
     expect(
       processCaptureIssues(capture({ ...unavailable, events: [spawn] })),
