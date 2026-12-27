@@ -6,7 +6,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { serveCli } from "./cliServeHarness.js";
+import { createCaseCli, serveCli } from "./cliServeHarness.js";
 import { cutterDiscoveryLimitations } from "../../../src/domain/cutterDiscovery.js";
 import {
   spawnOwnedProviderProcess,
@@ -242,19 +242,26 @@ describe("Cutter CLI command output flags", () => {
       { mode: 0o600 },
     );
 
-    const result = await serveCli(
-      ["cutter-command", SESSION_ID, "000", "pdi", "--json-output"],
-      { REA_CUTTER_BRIDGE_DIR: directory },
-    );
+    const serveCase = createCaseCli({ REA_CUTTER_BRIDGE_DIR: directory });
+    const result = await serveCase([
+      "cutter-command",
+      SESSION_ID,
+      "000",
+      "pdi",
+      "--json-output",
+    ]);
 
     expect(result.exitCode).toBe(0);
     expect(commandJsonModes).toEqual([true]);
     expect(result.stdout).toContain("answer: 42");
 
-    const formatted = await serveCli(
-      ["cutter-command", SESSION_ID, "0", "pdi", "--json"],
-      { REA_CUTTER_BRIDGE_DIR: directory },
-    );
+    const formatted = await serveCase([
+      "cutter-command",
+      SESSION_ID,
+      "0",
+      "pdi",
+      "--json",
+    ]);
     expect(formatted.exitCode).toBe(0);
     expect(commandJsonModes).toEqual([true, false]);
     expect(() => JSON.parse(formatted.stdout)).not.toThrow();
@@ -267,10 +274,13 @@ describe("Cutter CLI command output flags", () => {
       [["--json-output=false", "--json"], false],
       [["--json-output=true", "--json"], true],
     ] as const) {
-      const selected = await serveCli(
-        ["cutter-command", SESSION_ID, "0", "pdi", ...flags],
-        { REA_CUTTER_BRIDGE_DIR: directory },
-      );
+      const selected = await serveCase([
+        "cutter-command",
+        SESSION_ID,
+        "0",
+        "pdi",
+        ...flags,
+      ]);
       expect(selected.exitCode).toBe(0);
       expect(commandJsonModes.at(-1)).toBe(expected);
       if (flags.some((flag) => flag === "--json"))
@@ -279,10 +289,13 @@ describe("Cutter CLI command output flags", () => {
 
     const commandsBeforeRejectedFlags = commandJsonModes.length;
     for (const flag of ["--json=true", "--json=false"]) {
-      const rejected = await serveCli(
-        ["cutter-command", SESSION_ID, "0", "pdi", flag],
-        { REA_CUTTER_BRIDGE_DIR: directory },
-      );
+      const rejected = await serveCase([
+        "cutter-command",
+        SESSION_ID,
+        "0",
+        "pdi",
+        flag,
+      ]);
       expect(rejected.exitCode).toBe(1);
       expect(rejected.stdout).toContain("Unknown flag: --json");
     }

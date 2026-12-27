@@ -869,7 +869,7 @@ const countedPageRows = new Map([
   ["inspect_nettrace", "events"],
   ["inspect_elf_unwind_ranges", "ranges"],
   ["inspect_pe_unwind_ranges", "entries"],
-  ["inspect_mfc_classes", "classes"],
+  ["inspect_cpp_classes", "classes"],
   ["inspect_dwarf_units", "units"],
 ]);
 
@@ -907,7 +907,7 @@ const delimitedPage = ({
     return {
       ...bounds,
       ...(operation === "inspect_pe_unwind_ranges" ||
-      operation === "inspect_mfc_classes"
+      operation === "inspect_cpp_classes"
         ? { kind: page.kind }
         : {}),
       returned: units ? selected.length : page.returned,

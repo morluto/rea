@@ -32,6 +32,8 @@ import { readdirSync } from "node:fs";
 import { registerHooks } from "node:module";
 registerHooks({
   load(url, context, next) {
+    if (url === ${JSON.stringify(pathToFileURL(resolve("dist/contracts/toolContracts.js")).href)})
+      throw new Error("Canary loaded the tool catalog before installation");
     if (url !== ${JSON.stringify(pathToFileURL(resolve("scripts/lib/package-command-owner.mts")).href)}) {
       return next(url, context);
     }

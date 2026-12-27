@@ -483,40 +483,6 @@ describe("captured script publication failures and cleanup", () => {
     ).rejects.toBeDefined();
     expect(await readdir(root)).toEqual(["capture.json"]);
   });
-
-  it("keeps the exact caller reason when cancellation interrupts the first output write", async () => {
-    const { input, resources } = await setup(
-      scriptScenarioFixture([
-        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
-        scriptSource("https://fixture.test/second.js", "export const b = 2;"),
-      ]),
-    );
-    const controller = new AbortController();
-    const reason = { request: "stop export" };
-    const create = SafeOutputTree.create.bind(SafeOutputTree);
-    const createSpy = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (...args) => {
-        const tree = await create(...args);
-        const write = tree.write.bind(tree);
-        vi.spyOn(tree, "write").mockImplementationOnce(async (...writeArgs) => {
-          controller.abort(reason);
-          return write(...writeArgs);
-        });
-        return tree;
-      });
-    try {
-      const result = await exportWebScripts(input, resources, {
-        signal: controller.signal,
-      });
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cause).toBe(reason);
-      expect(resources.hasPending).toBe(false);
-    } finally {
-      createSpy.mockRestore();
-    }
-  });
 });
 
 describe("independent script publication failure", () => {
@@ -590,80 +556,62 @@ describe("independent script publication failure", () => {
 });
 
 describe("captured script cancellation finalization", () => {
-  it("keeps the caller reason when rollback also fails after an interrupted write", async () => {
-    const { input, resources } = await setup(
-      scriptScenarioFixture([
-        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
-      ]),
-    );
-    const controller = new AbortController();
-    const reason = { request: "stop export" };
-    const create = SafeOutputTree.create.bind(SafeOutputTree);
-    const createSpy = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (...args) => {
-        const tree = await create(...args);
-        const write = tree.write.bind(tree);
-        vi.spyOn(tree, "write").mockImplementationOnce(async (...args) => {
-          controller.abort(reason);
-          return write(...args);
+  it.each([
+    ["an ordinary reason", { request: "stop export" }, false],
+    ["a failed rollback", { request: "stop export" }, true],
+    [
+      "another operation's cancellation",
+      new AnalysisCancelledError("upstream_workflow", {
+        cause: { request: "stop upstream" },
+      }),
+      false,
+    ],
+  ])(
+    "keeps the caller reason when a write is interrupted with %s",
+    async (_name, reason, rollbackFails) => {
+      const { input, resources } = await setup(
+        scriptScenarioFixture([
+          scriptSource("https://fixture.test/first.js", "export const a = 1;"),
+          scriptSource("https://fixture.test/second.js", "export const b = 2;"),
+        ]),
+      );
+      const controller = new AbortController();
+      const create = SafeOutputTree.create.bind(SafeOutputTree);
+      const createSpy = vi
+        .spyOn(SafeOutputTree, "create")
+        .mockImplementationOnce(async (...args) => {
+          const tree = await create(...args);
+          const write = tree.write.bind(tree);
+          vi.spyOn(tree, "write").mockImplementationOnce(
+            async (...writeArgs) => {
+              controller.abort(reason);
+              return write(...writeArgs);
+            },
+          );
+          if (rollbackFails)
+            vi.spyOn(tree, "rollback").mockRejectedValueOnce(
+              new Error("injected rollback failure"),
+            );
+          return tree;
         });
-        vi.spyOn(tree, "rollback").mockRejectedValueOnce(
-          new Error("injected rollback failure"),
-        );
-        return tree;
-      });
-    try {
-      const result = await exportWebScripts(input, resources, {
-        signal: controller.signal,
-      });
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error._tag).toBe("AnalysisCancelledError");
-      expect(result.error.cause).toBe(reason);
-      expect(result.error.cleanupIncomplete).toBe(true);
-    } finally {
-      createSpy.mockRestore();
-      await resources.close();
-    }
-  });
-
-  it("wraps a caller-owned cancellation reason under the export operation", async () => {
-    const { input, resources } = await setup(
-      scriptScenarioFixture([
-        scriptSource("https://fixture.test/first.js", "export const a = 1;"),
-      ]),
-    );
-    const controller = new AbortController();
-    const reason = new AnalysisCancelledError("upstream_workflow", {
-      cause: { request: "stop upstream" },
-    });
-    const create = SafeOutputTree.create.bind(SafeOutputTree);
-    const createSpy = vi
-      .spyOn(SafeOutputTree, "create")
-      .mockImplementationOnce(async (...args) => {
-        const tree = await create(...args);
-        const write = tree.write.bind(tree);
-        vi.spyOn(tree, "write").mockImplementationOnce(async (...writeArgs) => {
-          controller.abort(reason);
-          return write(...writeArgs);
+      try {
+        const result = await exportWebScripts(input, resources, {
+          signal: controller.signal,
         });
-        return tree;
-      });
-    try {
-      const result = await exportWebScripts(input, resources, {
-        signal: controller.signal,
-      });
-      if (result.ok) throw new Error("Expected cancellation");
-      expect(result.error).not.toBe(reason);
-      if (!(result.error instanceof AnalysisCancelledError))
-        throw new Error("Expected AnalysisCancelledError");
-      expect(result.error.operation).toBe("export_web_scripts");
-      expect(result.error.cause).toBe(reason);
-    } finally {
-      createSpy.mockRestore();
-      await resources.close();
-    }
-  });
+        if (result.ok) throw new Error("Expected cancellation");
+        expect(result.error).toMatchObject({
+          _tag: "AnalysisCancelledError",
+          operation: "export_web_scripts",
+          cleanupIncomplete: rollbackFails,
+        });
+        expect(result.error.cause).toBe(reason);
+        expect(resources.hasPending).toBe(rollbackFails);
+      } finally {
+        createSpy.mockRestore();
+        await resources.close();
+      }
+    },
+  );
 });
 
 describe("captured script final commit cancellation", () => {

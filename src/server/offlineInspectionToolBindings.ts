@@ -29,7 +29,7 @@ import type { PeImportsService } from "../application/binaryDiagnostics/PeImport
 import type { PeLoadConfigService } from "../application/binaryDiagnostics/PeLoadConfigService.js";
 import type { MachoFunctionStartsService } from "../application/binaryDiagnostics/MachoFunctionStartsService.js";
 import type { MachoUnwindRangesService } from "../application/binaryDiagnostics/MachoUnwindRangesService.js";
-import type { MfcClassesService } from "../application/binaryDiagnostics/MfcClassesService.js";
+import type { CppClassesService } from "../application/binaryDiagnostics/CppClassesService.js";
 import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeUnwindRangesService.js";
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
@@ -174,12 +174,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeLoadConfigService>,
-  mfcClasses: ((service) => ({
-    inspect_mfc_classes: {
+  cppClasses: ((service) => ({
+    inspect_cpp_classes: {
       admission: "sdk",
       run: (input, options) => service.inspect(input, options),
     },
-  })) satisfies Bind<MfcClassesService>,
+  })) satisfies Bind<CppClassesService>,
   peUnwindRanges: ((service) => ({
     inspect_pe_unwind_ranges: {
       admission: "sdk",

@@ -437,51 +437,13 @@ describe("Zip64 end-of-central-directory", () => {
     expect((await parseZipTail(extended)).ok).toBe(true);
   });
 
-  it("follows a Zip64 EOCD locator to the central-directory offset", async () => {
-    const body = new Bytes().raw(Array.from({ length: 40 }, () => 0));
-    const cdOffset = body.b.length;
-    const cd = new Bytes().raw([0xca, 0xfe, 0xca, 0xfe]);
-    const recordOffset = cdOffset + cd.b.length;
-    const record = new Bytes()
-      .u32(0x06064b50)
-      .u64(44)
-      .u16(45)
-      .u16(45)
-      .u32(0)
-      .u32(0)
-      .u64(1)
-      .u64(1)
-      .u64(cd.b.length)
-      .u64(cdOffset);
-    const locator = new Bytes().u32(0x07064b50).u32(0).u64(recordOffset).u32(1);
-    const eocd = new Bytes()
-      .u32(0x06054b50)
-      .u16(0)
-      .u16(0)
-      .u16(0xffff)
-      .u16(0xffff)
-      .u32(0xffffffff)
-      .u32(0xffffffff)
-      .u16(0);
-    const tail = await parseZipTail(
-      Uint8Array.from([
-        ...body.b,
-        ...cd.b,
-        ...record.b,
-        ...locator.b,
-        ...eocd.b,
-      ]),
-    );
-    expect(tail.ok).toBe(true);
-    if (!tail.ok) return;
-    expect(tail.value.centralDirectoryOffset).toBe(cdOffset);
-    expect(tail.value.centralDirectorySize).toBe(cd.b.length);
-    expect(tail.value.totalEntries).toBe(1);
-  });
-
-  it.each([70_000, 0x1_0000_0001])(
-    "keeps the Zip64 entry count %i when only the 16-bit count saturates",
-    async (entries) => {
+  it.each([
+    [1, true],
+    [70_000, false],
+    [0x1_0000_0001, false],
+  ])(
+    "reads the Zip64 record for %i entries (saturated directory: %s)",
+    async (entries, saturated) => {
       const body = new Bytes().raw(Array.from({ length: 40 }, () => 0));
       const cdOffset = body.b.length;
       const cd = new Bytes().raw([0xca, 0xfe, 0xca, 0xfe]);
@@ -508,8 +470,8 @@ describe("Zip64 end-of-central-directory", () => {
         .u16(0)
         .u16(0xffff)
         .u16(0xffff)
-        .u32(cd.b.length)
-        .u32(cdOffset)
+        .u32(saturated ? 0xffffffff : cd.b.length)
+        .u32(saturated ? 0xffffffff : cdOffset)
         .u16(0);
       const tail = await parseZipTail(
         Uint8Array.from([
@@ -522,6 +484,8 @@ describe("Zip64 end-of-central-directory", () => {
       );
       expect(tail.ok).toBe(true);
       if (!tail.ok) return;
+      expect(tail.value.centralDirectoryOffset).toBe(cdOffset);
+      expect(tail.value.centralDirectorySize).toBe(cd.b.length);
       expect(tail.value.totalEntries).toBe(entries);
       expect(tail.value.classicEntryCount).toBe(0xffff);
     },

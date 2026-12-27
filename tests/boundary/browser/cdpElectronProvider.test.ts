@@ -1081,6 +1081,28 @@ describe("CdpElectronProvider malformed inventory replies", () => {
     );
   });
 
+  it("filters an unowned worker outside the file scope without calling workers unavailable", async () => {
+    const { workers, completeness } = await inspectInventoryReplies({
+      "Target.getTargets": () => ({
+        targetInfos: [
+          {
+            targetId: "extension",
+            type: "service_worker",
+            url: "chrome-extension://fixture/background.js",
+            attached: false,
+          },
+        ],
+      }),
+    });
+    expect(workers).toEqual([]);
+    expect(completeness.unavailable_sections).not.toContain("workers");
+    expect(
+      completeness.excluded.filter(({ section }) => section === "workers"),
+    ).toEqual([
+      { section: "workers", reason: "out_of_target_scope", count: 1 },
+    ]);
+  });
+
   it("reports each malformed optional inventory without failing the observation", async () => {
     const inspected = await inspectInventoryReplies({
       "DOMSnapshot.captureSnapshot": () => ({ strings: [] }),
