@@ -83,7 +83,6 @@ it("preserves last-value-wins for prototype keys split across character-data nod
       dictionaries: 1,
       replaced: 1,
       names: ["__proto__"],
-      namesOmitted: false,
     },
   });
 });
@@ -124,7 +123,6 @@ it.each([
       dictionaries: 1,
       replaced: 2,
       names: ["ab"],
-      namesOmitted: false,
     },
   });
 });
@@ -140,7 +138,6 @@ it("keeps empty keys and alias-looking source keys distinct", () => {
       dictionaries: 1,
       replaced: 2,
       names: [""],
-      namesOmitted: false,
     },
   });
 });
@@ -189,7 +186,6 @@ it("preserves OpenStep __proto__ keys and duplicate assignment semantics", () =>
       dictionaries: 1,
       replaced: 3,
       names: ["__proto__"],
-      namesOmitted: false,
     },
   });
   const nested = (result.value as { nested: object }).nested;
@@ -208,7 +204,6 @@ it("preserves OpenStep compound keys that coerce to __proto__", () => {
       dictionaries: 1,
       replaced: 1,
       names: ["__proto__"],
-      namesOmitted: false,
     },
   });
 });

@@ -204,9 +204,32 @@ describe("app bundle Info.plist repeated keys", () => {
     );
   });
 
-  it("still opens a bundle whose unrelated key repeats", async () => {
+  const repeatedUsageDescriptions = Array.from(
+    { length: 12 },
+    (_, index) => `<key>Usage${String(index)}</key><string>text</string>`,
+  )
+    .join("")
+    .repeat(2);
+
+  it("names CFBundleExecutable when many other keys repeat before it", async () => {
     const bundle = await bundleWith(
-      "<key>CFBundleExecutable</key><string>First</string><key>CFBundleName</key><string>A</string><key>CFBundleName</key><string>B</string>",
+      `${repeatedUsageDescriptions}<key>CFBundleExecutable</key><string>First</string><key>CFBundleExecutable</key><string>Last</string>`,
+    );
+    const result = await resolveAppleBundleExecutable(bundle);
+    expect(result.ok ? "" : result.error.message).toContain(
+      "Info.plist may declare CFBundleExecutable more than once",
+    );
+  });
+
+  it.each([
+    [
+      "one unrelated key repeats",
+      "<key>CFBundleName</key><string>A</string><key>CFBundleName</key><string>B</string>",
+    ],
+    ["many unrelated keys repeat", repeatedUsageDescriptions],
+  ])("still opens a bundle when %s", async (_, repeats) => {
+    const bundle = await bundleWith(
+      `<key>CFBundleExecutable</key><string>First</string>${repeats}`,
     );
     const result = await resolveAppleBundleExecutable(bundle);
     expect(result).toMatchObject({

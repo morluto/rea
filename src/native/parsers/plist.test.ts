@@ -1202,7 +1202,6 @@ it("counts OpenStep dictionary keys declared more than once", () => {
     dictionaries: 2,
     replaced: 3,
     names: ["c", "a"],
-    namesOmitted: false,
   });
 });
 
@@ -1213,10 +1212,12 @@ it("lists each repeated key once, shortens long keys and marks omitted names", (
     .map((key, index) => `"${key}" = ${String(index)};`)
     .join(" ");
   const parsed = parseXmlPropertyList(`{ ${entries} }`).duplicateKeys;
-  expect(parsed).toMatchObject({ replaced: 11, namesOmitted: true });
-  expect(plistDuplicateKeyLimitations(parsed)[0]).toContain(
+  expect(parsed).toMatchObject({ replaced: 11, names: [long, ...nine] });
+  const [limitation] = plistDuplicateKeyLimitations(parsed);
+  expect(limitation).toContain(
     `"${"k".repeat(64)}"… (100 UTF-16 code units), "n0"`,
   );
+  expect(limitation).toContain('"n6", and 2 more)');
   const single = parseXmlPropertyList("{ a = 1; a = 2; a = 3; }").duplicateKeys;
   expect(plistDuplicateKeyLimitations(single)[0]).toContain('("a").');
 });
