@@ -1,13 +1,15 @@
 import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
 import { peImportsSchema } from "../../../src/domain/native/peImports.js";
 import { peResourcesSchema } from "../../../src/domain/native/peResources.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import {
@@ -22,12 +24,136 @@ import {
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
+import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const DEFAULT_BUDGET_BYTES = 32_768;
 
 const importsContract = toolContract("inspect_pe_imports");
 const resourcesContract = toolContract("inspect_pe_resources");
+
+mcpTest(
+  "stops scanning retained PE resource rows on MCP cancellation",
+  async ({ mcp }) => {
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("PE inspection must not start a deep provider");
+      }),
+    );
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const path = join(
+      await createTestTempDirectory("rea-pe-summary-cancel-"),
+      "resources.exe",
+    );
+    await writeFile(path, explorerLikeResourceImage());
+    const inspected = await client.callTool({
+      name: "inspect_pe_resources",
+      arguments: { path, detail: "complete" },
+    });
+    expect(inspected.isError, JSON.stringify(inspected.content)).not.toBe(true);
+    const parent = parseEvidence(inspected.structuredContent);
+    const { resources } = peResourcesSchema.parse(parent.normalized_result);
+    expect(resources).toHaveLength(202);
+    const recordIds = () =>
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+    const before = recordIds();
+    expect(before).toContain(parent.evidence_id);
+    const request = {
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: { kind: "summary" },
+      },
+    };
+    const controller = new AbortController();
+    const reason = new Error("cancel retained PE summary");
+    const queued = phaseArrival();
+    const observed = observeToolCall(request.name, { kind: "none" });
+    const iterator = Array.prototype[Symbol.iterator];
+    let visited = 0;
+    const restoreScan = () => {
+      Array.prototype[Symbol.iterator] = iterator;
+    };
+    Array.prototype[Symbol.iterator] = function (this: unknown[]) {
+      const rows = iterator.call(this);
+      const matches =
+        this.length === resources.length &&
+        [0, 100, 201].every((index) => {
+          const row = this[index];
+          return (
+            isRecord(row) &&
+            row.index === resources[index]?.index &&
+            isRecord(row.payload) &&
+            row.payload.sha256 === resources[index]?.payload.sha256
+          );
+        });
+      if (!matches) return rows;
+      const next = rows.next.bind(rows);
+      rows.next = () => {
+        const step = next();
+        if (!step.done && ++visited === 1) {
+          setImmediate(() => controller.abort(reason));
+          queued.arrive();
+        }
+        return step;
+      };
+      return rows;
+    };
+    onTestFinished(() => {
+      controller.abort();
+      restoreScan();
+      observed.restore();
+    });
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await queued.reached(pending, "PE resource row scan");
+    expect(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "PE summary cancellation",
+    );
+    observed.restore();
+    restoreScan();
+    expect.soft(visited).toBeLessThan(resources.length);
+    expect.soft(observed.replies).toEqual([]);
+    expect(recordIds()).toEqual(before);
+
+    await expect(client.ping()).resolves.toEqual({});
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    expect(
+      parseEvidence(retry.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        resource_count: 202,
+        types: {
+          items: [
+            { type: { kind: "id", id: 3 }, resource_count: 40 },
+            { type: { kind: "id", id: 6 }, resource_count: 160 },
+            { type: { kind: "id", id: 16 }, resource_count: 1 },
+            { type: { kind: "id", id: 24 }, resource_count: 1 },
+          ],
+          omitted: 0,
+        },
+        languages: {
+          items: [
+            { language: { kind: "id", id: 1033 }, resource_count: 122 },
+            { language: { kind: "id", id: 1041 }, resource_count: 80 },
+          ],
+          omitted: 0,
+        },
+      },
+    });
+  },
+);
 
 interface BudgetedReply {
   readonly summary: {

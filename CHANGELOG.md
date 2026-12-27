@@ -4173,6 +4173,8 @@
 
 - Read binary property lists with the `bplist01` header that CoreFoundation accepts, so such an Info.plist decodes as binary instead of failing as XML. Thanks @mvanhorn.
 
+- Stop validating and counting retained PE resources when MCP cancels a summary. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Count the printed output, including the `--full-output` envelope, when `--token-count` reports an argument error. Thanks @mvanhorn.
 
 - Treat an Android boot image AVB footer with a major version newer than 1 as unparsed, as libavb does, instead of reporting its offsets and complete coverage. Thanks @mvanhorn.
