@@ -812,8 +812,7 @@ export const systemUninstallHost = (
               return item(client.name, "failed", homeImported.error.detail);
             const exposed = [imported.value, homeImported.value].find(
               (candidate) =>
-                candidate !== undefined &&
-                enabledRegistration(candidate.entry),
+                candidate !== undefined && enabledRegistration(candidate.entry),
             );
             if (exposed !== undefined)
               return item(
