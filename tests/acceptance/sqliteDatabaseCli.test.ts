@@ -144,6 +144,60 @@ cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
 );
 
 cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
+  "reports index terms on request through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-sqlite-index-terms-");
+    const path = join(root, "indexed.db");
+    writeDatabaseFixture(
+      path,
+      "CREATE TABLE items (team TEXT, item_key TEXT, UNIQUE (team, item_key))",
+    );
+    const byDefault = await cli.run(
+      sqliteCliInput(path, "--schema-scope", "database", "--json"),
+    );
+    expect(byDefault.exitCode, byDefault.stderr).toBe(0);
+    const [defaultIndex] = sqliteDatabaseSchema.parse(
+      parseEvidence(byDefault.json).normalized_result,
+    ).schema.indexes;
+    expect(defaultIndex).toMatchObject({ name: "sqlite_autoindex_items_1" });
+    expect(defaultIndex).not.toHaveProperty("terms");
+
+    const selected = await cli.run(
+      sqliteCliInput(
+        path,
+        "--schema-scope",
+        "database",
+        "--include-index-terms",
+        "--json",
+      ),
+    );
+    expect(selected.exitCode, selected.stderr).toBe(0);
+    expect(
+      sqliteDatabaseSchema.parse(parseEvidence(selected.json).normalized_result)
+        .schema.indexes,
+    ).toMatchObject([
+      {
+        name: "sqlite_autoindex_items_1",
+        sql: null,
+        terms: [
+          { seqno: 0, cid: 0, name: "team", key: true },
+          { seqno: 1, cid: 1, name: "item_key", key: true },
+          { seqno: 2, cid: -1, name: null, key: false },
+        ],
+      },
+    ]);
+    const call = await parityMcp.session.call();
+    const response = await call("inspect_sqlite_database", {
+      path,
+      schema_scope: "database",
+      include_index_terms: true,
+    });
+    expect(response.isError, JSON.stringify(response)).not.toBe(true);
+    expectCliMcpEvidenceParity(selected.json, response.structuredContent, path);
+  },
+);
+
+cliTest.runIf(SQLITE_NATIVE_LIMITS_AVAILABLE)(
   "unions SQLite cell slices with numeric cell paths",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-sqlite-mixed-filter-");

@@ -142,7 +142,7 @@ export const sqliteValueSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("blob"), hex }),
 ]);
 
-export const sqliteIndexTermSchema = z.strictObject({
+const sqliteIndexTermSchema = z.strictObject({
   seqno: nonnegative,
   cid: z
     .int()
