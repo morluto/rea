@@ -2055,6 +2055,12 @@ it("packs branch hit pairs without changing mixed rows", async () => {
     4: [24, 27],
   };
   expect(totals).toEqual(Array(3).fill(expected));
+  for (const invalid of [null, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const malformed = withRows([0, 4, [2], 3, 0, [5, 6, invalid], 8, 9]);
+    await expect(
+      provider.mergeReports([single, single, malformed]),
+    ).rejects.toThrow("Invalid coverage counters");
+  }
   for (const invalid of [[1], [2, [3]], [null, 4], [5, 1.5]])
     await expect(provider.mergeReports([withRows(invalid)])).rejects.toThrow(
       "Invalid coverage counters",
