@@ -15,6 +15,7 @@ import {
   type QtFixtureFile,
 } from "../../tests/fixtures/qtResources.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
+import { artifactFormatMetadataSchema } from "../domain/artifactFormatMetadata.js";
 import {
   DEFAULT_QT_RESOURCE_READER_LIMITS,
   resolveArtifactReaderLimits,
@@ -125,6 +126,33 @@ describe("Qt resource files", () => {
           ],
         },
       });
+    },
+  );
+
+  it.each([1, 2, 3] as const)(
+    "retains signed modification times only when representable in version %i",
+    async (version) => {
+      const times = [-86_400_000n, -1n, 0n, -(2n ** 53n), 2n ** 53n];
+      const bytes = buildRcc(
+        times.map((modifiedMs, index) => ({
+          path: `file-${String(index)}`,
+          data: "abc",
+          modifiedMs,
+        })),
+        { version },
+      );
+      const entries = await withReader(bytes, collectEntries);
+      const expected =
+        version === 1
+          ? [null, null, null, null, null]
+          : [-86_400_000, -1, 0, null, null];
+      expect(
+        entries.map((entry) =>
+          artifactFormatMetadataSchema.parse(entry.formatMetadata),
+        ),
+      ).toMatchObject(
+        expected.map((modified_ms) => ({ kind: "qt-rcc-entry", modified_ms })),
+      );
     },
   );
 
