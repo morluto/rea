@@ -376,6 +376,8 @@
 - Read ZIP, JAR and APK members that follow each other in larger blocks, which cuts file operations by about 60% on archives with many small members. [#14276](https://github.com/morluto/rea/issues/14276).
 
 - Stop `cluster_artifacts` before computing a result when the client cancels during inventory selection or source-link collection. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop building the member index when a clustering request is cancelled. The original inventory reports remain available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Stop walking large retained Evidence source graphs when a `cluster_artifacts` client cancels. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating comparison rows when an MCP client cancels an explicit `compare_artifacts` summary. The complete comparison stays available in retained Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
 
