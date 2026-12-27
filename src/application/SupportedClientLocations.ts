@@ -599,7 +599,7 @@ export const clineSettingsDirectory =
     );
   };
 
-const ZED_FLATPAK_CONFIG = [".var", "app", "dev.zed.Zed", "config"] as const;
+const ZED_FLATPAK_CONFIG = ".var/app/dev.zed.Zed/config/zed";
 
 const clientPathPresent = (
   path: string,
@@ -644,13 +644,12 @@ export const zedLocation = ({
   platform,
   env,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
-  const pathApi = platform === "win32" ? win32 : posix;
   const at = (directory: string): ClientLocation => ({
-    configPath: pathApi.join(directory, "settings.json"),
+    configPath: appendCallerPath(directory, "settings.json", platform),
     markerPath: directory,
   });
   if (platform === "darwin")
-    return ok(at(pathApi.join(home, ".config", "zed")));
+    return ok(at(appendCallerPath(home, ".config/zed", platform)));
   if (platform === "win32")
     return ok(at(join(windowsAppDataRoots(home, env).roaming, "Zed")));
   const flatpakOverride = env.FLATPAK_XDG_CONFIG_HOME;
@@ -661,10 +660,16 @@ export const zedLocation = ({
       "Zed",
       platform,
     );
-    return selected.ok ? ok(at(pathApi.join(selected.value, "zed"))) : selected;
+    return selected.ok
+      ? ok(at(appendCallerPath(selected.value, "zed", platform)))
+      : selected;
   }
-  const native = pathApi.join(absoluteXdgConfigHome({ home, env }), "zed");
-  const sandboxed = pathApi.join(home, ...ZED_FLATPAK_CONFIG, "zed");
+  const native = appendCallerPath(
+    absoluteXdgConfigHome({ home, env }),
+    "zed",
+    platform,
+  );
+  const sandboxed = appendCallerPath(home, ZED_FLATPAK_CONFIG, platform);
   const flatpak = clientPathPresent(sandboxed, "Zed");
   if (!flatpak.ok) return flatpak;
   if (!flatpak.value) return ok(at(native));
