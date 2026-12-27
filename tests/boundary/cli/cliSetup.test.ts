@@ -1126,9 +1126,7 @@ describe("interactive setup completion", () => {
     );
     expect(binaryNinja).toContain("Deep analysis: Binary Ninja");
     expect(binaryNinja).not.toContain("rea.tools/get-started");
-    expect(binaryNinja).toContain(
-      "Next: Open Codex and ask it to use REA.",
-    );
+    expect(binaryNinja).toContain("Next: Open Codex and ask it to use REA.");
   });
 
   it("tells a person to open an agent that was already connected", () => {

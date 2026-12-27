@@ -538,7 +538,8 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       viewType: analysis.viewType,
       active,
       previousOpen:
-        previous == null || inventory.some((row) => row.binaryView === previous),
+        previous == null ||
+        inventory.some((row) => row.binaryView === previous),
     };
   }
 

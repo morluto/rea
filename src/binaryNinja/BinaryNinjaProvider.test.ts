@@ -218,8 +218,21 @@ describe("Binary Ninja provider", () => {
         });
         const dossier = await analyze("analyze_function");
         const xrefs = await analyze("xrefs");
+        const prefix = [
+          {
+            address: "0x402000",
+            value: "REA_UTF8_",
+            string: {
+              encoding: "ASCII",
+              encoding_status: "observed",
+              byte_length: 9,
+              termination: "unknown",
+            },
+          },
+        ];
         for (const [operation, input, expected] of [
-          ["list_strings", {}, [{ address: "0x402000", value: "REA_UTF8_" }]],
+          ["list_strings", {}, prefix],
+          ["search_strings", { pattern: "UTF8" }, prefix],
           ["search_strings", { pattern: "é" }, []],
         ] as const) {
           const response = await session.execute(operation, input);
