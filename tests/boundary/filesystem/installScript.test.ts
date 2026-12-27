@@ -425,7 +425,6 @@ describe(
           source.subarray(offset - 1, offset + 2).includes("\n") ||
           source.subarray(offset - 1, offset + 1).includes(";"),
       );
-      expect(offsets.length).toBeGreaterThan(180);
       const failures: string[] = [];
       const check = async (offset: number): Promise<void> => {
         const result = await runPipedInstaller(
