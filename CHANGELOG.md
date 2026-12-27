@@ -2458,6 +2458,8 @@
 - Include the selected Mach-O function-start or data-in-code table’s continuation offset in CSV and TSV exports. A null offset marks the last page. [#25574](https://github.com/morluto/rea/pull/25574). Thanks @2SinceJuly.
 - Include the continuation offset and matching record count in CSV and TSV exports of paged Evidence summaries. A null offset marks the last page. [#25499](https://github.com/morluto/rea/pull/25499). Thanks @ShuaixinHuang.
 
+- Return promptly when a Mach-O function-start inspection is cancelled while waiting for an earlier file to close. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Preserve the CLI update refusal and its recovery instructions when CSV or TSV is requested. [#21409](https://github.com/morluto/rea/pull/21409). Thanks @Jackzigen.
 
 - Skip portable test report processing after CI setup fails and keep reports from tests that ran.
