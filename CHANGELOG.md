@@ -4200,6 +4200,8 @@
 - Run real Android CLI and MCP verification when the host-platform code used by its verifiers changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Count the zero mip padding before ASTC SFLOAT (HDR) KTX2 levels, Vulkan formats `1000066000` through `1000066013`, as 16-byte block alignment instead of unexplained bytes that left coverage `unknown`, matching ASTC UNORM and sRGB levels. Thanks @mvanhorn.
+- Include record cursors only on the paginated record table when exporting an asset catalog as CSV or TSV. [#25688](https://github.com/morluto/rea/pull/25688). Thanks @ShuaixinHuang.
+
 - Keep `yr` help suggestions and their `N -` / `N +` patch lines inside the warning or error they belong to, instead of reporting them as separate unrecognized stderr lines. Thanks @mvanhorn.
 
 - Draft a check that requires a cleared JSON array to remain present and empty, including arrays in JSON files inside ZIP archives. [#25683](https://github.com/morluto/rea/pull/25683). Thanks @ShuaixinHuang.
