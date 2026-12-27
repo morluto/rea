@@ -115,8 +115,11 @@ the header and `packed_epilog_code_index` is its first unwind code.
 `handler_rva` is the exception handler and `handler_data_rva` is where its
 language-specific data starts; that data is not decoded.
 
-The issue `unwind_form_unknown` marks the reserved low bits 3, and
-`range_overflow` an entry whose length runs past the 32-bit RVA space.
+The issue `unwind_form_unknown` marks a `.pdata` link record (low bits 3).
+REA keeps the raw word and reports `arm64.form` as `undecoded`.
+[Microsoft's ARM64 format reference](https://learn.microsoft.com/en-us/cpp/build/arm64-exception-handling#pdata-record-links)
+
+The issue `range_overflow` marks an entry whose length runs past the 32-bit RVA space.
 `unwind_version_unknown` marks a record whose version is not 0; its other fields
 and `end_rva` are not reported.
 
