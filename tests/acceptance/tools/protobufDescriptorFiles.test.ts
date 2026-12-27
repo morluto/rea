@@ -22,18 +22,27 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-const file = (name: string, ...messages: string[]) => ({
+const file = (
+  name: string,
+  messages: readonly string[],
+  fields: readonly (readonly [name: string, number: number])[] = [["value", 1]],
+) => ({
   name,
   package: "capture",
   syntax: "proto3",
   messageType: messages.map((message) => ({
     name: message,
-    field: [{ name: "value", number: 1, type: 5 as const, label: 1 as const }],
+    field: fields.map(([name, number]) => ({
+      name,
+      number,
+      type: 5 as const,
+      label: 1 as const,
+    })),
   })),
 });
 
 cliTest(
-  "refuses ambiguous descriptor files and type names through CLI/MCP and retains the capture",
+  "refuses ambiguous descriptor files, types and fields through CLI/MCP and retains the capture",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-protobuf-ambiguous-");
     const capture = join(root, "capture.har");
@@ -43,11 +52,41 @@ cliTest(
     for (const [diagnostic, files] of [
       [
         "Conflicting file identity",
-        [file("shared.proto", "Message"), file("shared.proto", "Other")],
+        [file("shared.proto", ["Message"]), file("shared.proto", ["Other"])],
       ],
       [
         "Duplicate fully qualified type name",
-        [file("identity.proto", "Message", "Message")],
+        [file("identity.proto", ["Message", "Message"])],
+      ],
+      [
+        "Duplicate field number 1",
+        [
+          file(
+            "number.proto",
+            ["Message"],
+            [
+              ["a", 1],
+              ["b", 1],
+            ],
+          ),
+        ],
+      ],
+      [
+        "Duplicate field name a",
+        [
+          file(
+            "name.proto",
+            ["Message"],
+            [
+              ["a", 1],
+              ["a", 2],
+            ],
+          ),
+        ],
+      ],
+      [
+        "Invalid field number 19000",
+        [file("invalid.proto", ["Message"], [["a", 19000]])],
       ],
     ] as const) {
       const bytes = toBinary(
