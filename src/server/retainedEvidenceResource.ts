@@ -16,6 +16,7 @@ import { isImmutableJsonSnapshot } from "../domain/immutableJson.js";
 import { jsonParts } from "../domain/jsonSerialization.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "../domain/analysisView/analysisViewErrors.js";
 import { MAXIMUM_EVIDENCE_JSON_PAGE_CODE_UNITS } from "../domain/analysisView/evidenceJsonView.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import type { RequestTrackingMcpServer } from "./RequestTrackingMcpServer.js";
 import { fitsMcpInputLimit } from "./mcpRecoveryAdmission.js";
 import {
@@ -145,6 +146,7 @@ function* measureRetainedEvidenceRead(
 const finishCooperatively = async <T>(
   measurement: Generator<void, T | undefined>,
   signal?: AbortSignal,
+  { checkCancellationOnCompletion = false } = {},
 ): Promise<T | undefined> => {
   signal?.throwIfAborted();
   let step = measurement.next();
@@ -153,6 +155,10 @@ const finishCooperatively = async <T>(
       await setImmediate();
       signal?.throwIfAborted();
       step = measurement.next();
+    }
+    if (checkCancellationOnCompletion && signal !== undefined) {
+      await dispatchQueuedInterrupts();
+      signal.throwIfAborted();
     }
     return step.value;
   } finally {
@@ -197,6 +203,7 @@ export const readRetainedEvidenceResource = async (
   const measured = await finishCooperatively(
     measureRetainedEvidenceRead(evidence, budgetBytes, stringLimit, parts),
     signal,
+    { checkCancellationOnCompletion: true },
   );
   if (typeof measured === "string") {
     const { next, guidance } = recovery(evidenceId);

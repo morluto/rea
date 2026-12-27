@@ -127,7 +127,6 @@ export const createFunctionAddressProjection = (
         ? null
         : observedAddress(address),
     maskTextAddress: (address, location) => {
-      if (location.isAddressSpaceQualified) return null;
       if (
         location.isInstructionAddress &&
         location.instructionAddress === address

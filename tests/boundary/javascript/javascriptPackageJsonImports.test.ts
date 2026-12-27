@@ -1,0 +1,71 @@
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+
+import { expect, it } from "vitest";
+
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
+
+it("reports JSON availability for imported package manifests", async () => {
+  const root = await createTestTempDirectory("rea-package-json-imports-");
+  const files = {
+    "main.cjs": [
+      'const version = require("./package.json").version;',
+      'const data = require("./data.json");',
+      'const helper = require("./helper.cjs");',
+      'const broken = require("./broken/package.json");',
+      'const nonObject = require("./non-object/package.json");',
+      'const unavailable = require("./unavailable/package.json");',
+    ].join("\n"),
+    "package.json": '{"name":"app","version":"1.0.0"}',
+    "data.json": "[]",
+    "helper.cjs": "module.exports = 1;",
+    "broken/package.json": "{",
+    "non-object/package.json": "[]",
+    "unavailable/package.json": Buffer.from([0xff]),
+  };
+  await writeFixtureFiles(root, files);
+  const nativeRequire = createRequire(join(root, "main.cjs"));
+  expect(nativeRequire("./package.json").version).toBe("1.0.0");
+  expect(nativeRequire("./non-object/package.json")).toEqual([]);
+  expect(nativeRequire("./data.json")).toEqual([]);
+
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  const imports = graph.edges.filter(
+    ({ properties }) => properties.module_link_kind === "require",
+  );
+  for (const [path, kind, status, metadataStatus] of [
+    ["package.json", "package-json", "included", "included"],
+    ["data.json", "json", "included", null],
+    ["helper.cjs", "javascript", null, null],
+    ["broken/package.json", "package-json", "invalid", "invalid"],
+    ["non-object/package.json", "package-json", "included", "invalid"],
+    ["unavailable/package.json", "package-json", "unavailable", "unavailable"],
+  ]) {
+    expect(imports).toContainEqual(
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          specifier: `./${path}`,
+          resolved_path: path,
+          resolution_status: "resolved",
+          target_file_kind: kind,
+          target_json_status: status,
+        }),
+      }),
+    );
+    if (kind === "package-json")
+      expect(
+        graph.nodes
+          .filter(({ kind }) => kind === "package")
+          .flatMap(({ observations }) => observations),
+      ).toContainEqual(
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            path,
+            parse_status: metadataStatus,
+          }),
+        }),
+      );
+  }
+});

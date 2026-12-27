@@ -2,7 +2,6 @@ import type { ArtifactResourceScope } from "../resources/index.js";
 import { openCodeLayeredLocation } from "./OpenCodeSystemLocation.js";
 import type { ClaudeCodeManagedPaths } from "./ClaudeCodeMcpPolicy.js";
 import type { QwenMcpPaths } from "./QwenMcpSettings.js";
-import { isEnoentError } from "./ClientConfigPath.js";
 import type {
   ClientRegistrationConnectionProfile,
   ClientRegistrationProfile,
@@ -12,7 +11,14 @@ import type {
   ClientInlineConfiguration,
 } from "./ClientConfigurationDocument.js";
 import { dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import {
+  constants,
+  existsSync,
+  lstatSync,
+  readFileSync,
+  statSync,
+} from "node:fs";
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   HermesClientPathError,
@@ -308,8 +314,12 @@ const claudeCodeManagedPaths = ({
 const claudeCodeConfigDirectory = ({ home, env }: ClientPathContext): string =>
   env.CLAUDE_CONFIG_DIR || home;
 
-const claudeCodeMarkerDirectory = ({ home, env }: ClientPathContext): string =>
-  env.CLAUDE_CONFIG_DIR || join(home, ".claude");
+const claudeCodeMarkerDirectory = ({
+  home,
+  env,
+  platform,
+}: ClientPathContext): string =>
+  env.CLAUDE_CONFIG_DIR || joinClientPath(home, platform, ".claude");
 
 const codexDirectory = ({ home, env }: ClientPathContext): string =>
   env.CODEX_HOME || join(home, ".codex");
@@ -317,19 +327,35 @@ const codexDirectory = ({ home, env }: ClientPathContext): string =>
 const kimiDirectory = ({ home, env }: ClientPathContext): string =>
   env.KIMI_CODE_HOME || join(home, ".kimi-code");
 
+const readLmStudioHome = (pointerPath: string): string | undefined => {
+  const entry = lstatSync(pointerPath, { throwIfNoEntry: false });
+  if (entry === undefined) return undefined;
+  const target = entry.isSymbolicLink() ? statSync(pointerPath) : entry;
+  if (!target.isFile())
+    throw new TypeError("LM Studio home pointer must be a regular file");
+  const bytes = readFileSync(pointerPath, {
+    flag: constants.O_RDONLY | (constants.O_NONBLOCK ?? 0),
+  });
+  const directory = decodeUtf8PreservingBomOrNull(bytes);
+  if (directory === null)
+    throw new TypeError("LM Studio home pointer must contain valid UTF-8");
+  return directory.trim();
+};
+
 const lmStudioLocation = ({
   home,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
   const pointerPath = join(home, ".lmstudio-home-pointer");
-  let directory: string;
+  let directory: string | undefined;
   try {
-    directory = readFileSync(pointerPath, "utf8").trim();
+    directory = readLmStudioHome(pointerPath);
   } catch (cause: unknown) {
-    if (!isEnoentError(cause))
-      return err({
-        path: pointerPath,
-        message: `${pointerPath} could not be read, so REA cannot establish which LM Studio home holds mcp.json: ${errorMessage(cause)}. Repair access to that file, then rerun.`,
-      });
+    return err({
+      path: pointerPath,
+      message: `${pointerPath} could not be read, so REA cannot establish which LM Studio home holds mcp.json: ${errorMessage(cause)}. Repair access to that file, then rerun.`,
+    });
+  }
+  if (directory === undefined) {
     const cache = join(home, ".cache", "lm-studio");
     directory = existsSync(cache) ? cache : join(home, ".lmstudio");
   }
@@ -598,7 +624,11 @@ export const SUPPORTED_CLIENT_DEFINITIONS = [
     registrationConnection: typeAndUrlMcpConnection,
     displayName: "Claude Code",
     skillPath: (context: ClientPathContext) =>
-      join(claudeCodeMarkerDirectory(context), "skills"),
+      joinClientPath(
+        claudeCodeMarkerDirectory(context),
+        context.platform,
+        "skills",
+      ),
     configPath: (context: ClientPathContext) =>
       join(claudeCodeConfigDirectory(context), ".claude.json"),
     markerPath: claudeCodeMarkerDirectory,

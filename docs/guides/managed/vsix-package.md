@@ -66,6 +66,11 @@ manifests.
 
 `engine` reports the `Microsoft.VisualStudio.Code.Engine` property and
 `engines.vscode` range, with `disagreement` when both are present and differ.
+For the engine, extension dependencies, extension pack and extension kind,
+REA uses the first nonempty value of each XML property. If a later nonempty
+value differs, `limitations` names the conflicting property even when the
+first value agrees with `package.json`.
+
 `target_platform` is the vsixmanifest Identity `TargetPlatform`.
 `entry_points.main` and `entry_points.browser` report the lookup results
 under `extension/`. When `present` is true, find every row in `contents` with
@@ -90,6 +95,11 @@ the nested declaration to `"main": "./missing.js"` with no such file and
 REA falls back to `extension/out/index.js`. Both results have
 `present: true`. Compare the returned path with the nested declaration
 before concluding that the packaged entry matches the intended file.
+
+For `browser`, the web extension host keeps a trailing slash when it joins
+the path. With no filename extension, it appends `.js` to that path.
+For example, `"./out/web"` selects `extension/out/web.js`, while
+`"./out/web/"` looks for `extension/out/web/.js`.
 
 `activation_events` keeps the first occurrence of each nonempty string
 in `activationEvents`, preserving whitespace. Only the exact strings
@@ -222,6 +232,11 @@ already exceeds the maximum, select a smaller package. A title catalog or
 directory entry point over budget leaves the inventory available with a
 limitation. REA preserves untranslated titles and leaves a directory entry
 point unresolved without guessing an index file.
+
+When the same key appears twice in one JSON object, REA uses its last
+value. For each inspected `package.json`, `limitations` identifies the
+first repeated key by the zero-based UTF-16 offset of its opening quote in
+the decoded text. This includes nested objects and directory entry points.
 
 Missing, malformed, path-traversal, or duplicate-name members succeed with
 the ZIP inventory and explicit limitations. A vsixmanifest DOCTYPE is

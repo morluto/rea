@@ -18,7 +18,7 @@ import {
 } from "../../domain/apple/privacyManifestReport.js";
 import {
   invalidPropertyList,
-  validatePrivacyManifest,
+  validatePrivacyManifestSteps,
 } from "../../domain/apple/privacyManifestValidation.js";
 import { isMachOFormat } from "../../domain/binaryTargetTypes.js";
 import { PRIVACY_MANIFEST_PROVIDER } from "../../domain/investigationProviders.js";
@@ -39,6 +39,7 @@ import {
   ArtifactResourceScope,
   assertArtifactReadActive,
   closeArtifactScope,
+  yieldArtifactRead,
 } from "../../resources/index.js";
 import { decodeApplePropertyList } from "./ApplePropertyList.js";
 import { readRequiredReasonImports } from "./MachoRequiredReasonImports.js";
@@ -104,33 +105,31 @@ export class PrivacyManifestProvider implements PrivacyManifestPort {
     input: InspectPrivacyManifestsInput,
     options?: ExecutionOptions,
   ) {
+    const signal = options?.signal;
     let selected: SelectedFile | undefined;
     try {
       return ok(
-        await this.#resources.run(() =>
-          this.readInventory(
-            input.path,
-            {
-              acquisitionLimits: {
-                maximumEntries: input.max_entries,
-                maximumBytes: input.max_total_bytes,
-                whenExceeded: "fail",
+        await this.#resources.run(
+          () =>
+            this.readInventory(
+              input.path,
+              {
+                acquisitionLimits: {
+                  maximumEntries: input.max_entries,
+                  maximumBytes: input.max_total_bytes,
+                  whenExceeded: "fail",
+                },
+                integrity: "record-and-continue",
+                resourceScope: this.#resources,
+                signal,
+                selectedPath: input.path,
               },
-              integrity: "record-and-continue",
-              resourceScope: this.#resources,
-              signal: options?.signal,
-              selectedPath: input.path,
-            },
-            (inventory, access) => {
-              selected = selectedFile(inventory);
-              return inspectInventory(
-                input,
-                inventory,
-                access,
-                options?.signal,
-              );
-            },
-          ),
+              (inventory, access) => {
+                selected = selectedFile(inventory);
+                return inspectInventory(input, inventory, access, signal);
+              },
+            ),
+          signal,
         ),
       );
     } catch (cause: unknown) {
@@ -213,7 +212,10 @@ const inspectInventory = async (
       manifests.push({
         path,
         sha256: member.sha256,
-        ...manifestFacts(await read(member, "max_manifest_bytes")),
+        ...(await manifestFacts(
+          await read(member, "max_manifest_bytes"),
+          signal,
+        )),
       });
     else if (isMachOFormat(member.format))
       images.push({
@@ -284,16 +286,30 @@ const applicationFormat = (
     : "zip";
 };
 
-const manifestFacts = (content: Buffer | string): PrivacyManifestContent => {
+const manifestFacts = async (
+  content: Buffer | string,
+  signal: AbortSignal | undefined,
+): Promise<PrivacyManifestContent> => {
+  assertArtifactReadActive(signal);
   if (typeof content === "string") return { issue: content };
   try {
     const { values, limitations, repeatedKeys } =
       decodeApplePropertyList(content);
-    return {
-      facts: validatePrivacyManifest(values),
-      limitations,
-      ambiguous: repeatedKeys !== null,
-    };
+    const steps = validatePrivacyManifestSteps(values);
+    try {
+      for (;;) {
+        const step = steps.next();
+        if (signal !== undefined) await yieldArtifactRead(signal);
+        if (step.done)
+          return {
+            facts: step.value,
+            limitations,
+            ambiguous: repeatedKeys !== null,
+          };
+      }
+    } finally {
+      steps.return(undefined as never);
+    }
   } catch (cause: unknown) {
     if (!(cause instanceof ParseFailureError)) throw cause;
     return cause.kind === "limit" || cause.kind === "unsupported"

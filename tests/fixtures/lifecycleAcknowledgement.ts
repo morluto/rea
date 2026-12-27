@@ -1,3 +1,5 @@
+import { clearTimeout, setTimeout } from "node:timers";
+
 import { testWaitDeadline } from "../support/testWait.js";
 
 export const awaitAcknowledgement = async (

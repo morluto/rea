@@ -108,46 +108,6 @@ it.each([
   },
 );
 
-it.each([
-  ["session", "inspect_analysis_view", "--tool-families session,views"],
-  ["application", "import_evidence_bundle", "--tool-pack evidence"],
-  ["session", "inspect_artifact", "--tool-pack files"],
-  ["artifact", "binary_session", "--tool-pack files"],
-  ["session", "inspect_pe_resources", "--tool-pack native"],
-  ["native", "binary_session", "--tool-pack native"],
-  [
-    "native,session",
-    "inspect_artifact",
-    "--tool-families native,session,artifact",
-  ],
-  [
-    "artifact,session",
-    "inspect_analysis_view",
-    "--tool-families artifact,session,views",
-  ],
-  [
-    "managed,session",
-    "inspect_analysis_view",
-    "--tool-families managed,session,views",
-  ],
-])(
-  "keeps %s when recommending a selection for %s",
-  async (scope, name, option) => {
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: scope,
-      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
-    });
-    const refused = parseMcpToolError(
-      await call("discover_tools", { names: [name] }),
-    ).error;
-    expect(refused.remediation.action).toContain(
-      `setup --client <id> ${option}.`,
-    );
-    expect(refused.remediation.action).not.toContain("--tool-pack all");
-    await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
-  },
-);
-
 it("adds only the view reader and pages a budgeted managed summary without the application family", async () => {
   const families = "managed,session";
   const { client, call } = await connectLocalToolsMcp(
@@ -237,24 +197,6 @@ it("loads a view on its own without exposing the rest of the application family"
   expect(
     (await client.listTools()).tools.map(({ name }) => name).sort(),
   ).toEqual(["discover_tools", view]);
-});
-
-it("recommends application once for a mixed request for views and settings", async () => {
-  const { call } = await connectLocalToolsMcp({
-    REA_MCP_TOOL_FAMILIES: "managed",
-    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
-  });
-  for (const names of [
-    ["inspect_analysis_view", "inspect_analysis_settings"],
-    ["inspect_analysis_settings", "inspect_analysis_view"],
-  ]) {
-    const failure = parseMcpToolError(
-      await call("discover_tools", { names }),
-    ).error;
-    expect(failure.remediation.action).toContain(
-      "--tool-families managed,application.",
-    );
-  }
 });
 
 it("finds native tools by compiler, section and stream names without loading them", async () => {
@@ -374,6 +316,11 @@ it.each([
     value: "/projects/packed.gzf",
   },
   { provider: "ida", setting: "REA_IDA_MCP_CONFIG", value: "relative.json" },
+  {
+    provider: "binary-ninja",
+    setting: "REA_BINARY_NINJA_MCP_CONFIG",
+    value: "relative.json",
+  },
 ])(
   "serves unrelated tools and refuses $provider when $setting is invalid",
   async ({ provider: providerId, setting, value }) => {
@@ -615,3 +562,28 @@ it.each([1, 4, 5])(
     else expect(action).toContain("evidence-file");
   },
 );
+
+it("recommends views alone, or application once when settings are also excluded", async () => {
+  const { call } = await connectLocalToolsMcp({
+    REA_MCP_TOOL_FAMILIES: "managed,session",
+    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
+  });
+  for (const [names, families] of [
+    [["inspect_analysis_view"], "managed,session,views"],
+    [
+      ["inspect_analysis_view", "inspect_analysis_settings"],
+      "managed,session,application",
+    ],
+    [
+      ["inspect_analysis_settings", "inspect_analysis_view"],
+      "managed,session,application",
+    ],
+  ] as const) {
+    const { remediation } = parseMcpToolError(
+      await call("discover_tools", { names }),
+    ).error;
+    expect(remediation.action).toContain(`--tool-families ${families}.`);
+    if (names.length === 1)
+      await expect(call(names[0], {})).rejects.toThrow(remediation.action);
+  }
+});

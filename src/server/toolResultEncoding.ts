@@ -237,9 +237,10 @@ export const encodeToolResultCooperatively = async (
   try {
     while (true) {
       const step = steps.next();
-      if (step.done) return step.value;
+      if (step.done && !step.value.ok) return step.value;
       await dispatchQueuedInterrupts();
       if (signal.aborted) return undefined;
+      if (step.done) return step.value;
     }
   } finally {
     steps.return(undefined as never);
@@ -269,18 +270,29 @@ export const encodeSuccessToolResult = async (
   return encoded;
 };
 
-export const errorTextWireBytes = (
+export const errorTextWireBytes = async (
   value: JsonValue,
   budgetBytes: number,
-): number => {
+  signal?: AbortSignal,
+): Promise<number | undefined> => {
+  if (signal !== undefined) {
+    await dispatchQueuedInterrupts();
+    if (signal.aborted) return undefined;
+  }
   let bytes = ERROR_RESULT_ENVELOPE_BYTES;
   let codeUnits = bytes;
+  let nextCheckpoint = bytes + ENCODING_CHECKPOINT_BYTES;
   for (const part of bufferedJsonParts(jsonParts(value))) {
     const measured = measureSerializedJsonPart(part);
     bytes += measured.escapedBytes;
     codeUnits += measured.escapedCodeUnits;
     if (bytes > budgetBytes || codeUnits > MCP_RESULT_STRING_LIMIT)
       return bytes;
+    if (signal !== undefined && bytes >= nextCheckpoint) {
+      await dispatchQueuedInterrupts();
+      if (signal.aborted) return undefined;
+      nextCheckpoint = bytes + ENCODING_CHECKPOINT_BYTES;
+    }
   }
   return bytes;
 };

@@ -74,9 +74,10 @@ established; an access's basis follows from its `region_kind` and whether
   array (`<dim>` and `<dimIncrement>`) expands to one peripheral per instance,
   such as `UART[0]` and `UART[1]` for `UART[%s]`. `peripheral_name`,
   `peripheral_base` and `register_offset` are set; split-immediate
-  architectures also bind the exact `<register>` name. A register inside a
-  `<cluster>` carries the cluster path, such as `SEQ[0].PTR`; cluster arrays
-  and nested clusters expand, and registers that a cluster inherits with
+  architectures also bind the exact `<register>` name, including each
+  instance of a register array, such as `CH0` and `CH1` for `CH%s`. A register
+  inside a `<cluster>` carries the cluster path, such as `SEQ[0].PTR`; cluster
+  arrays and nested clusters expand, and registers that a cluster inherits with
   `derivedFrom` are reported as not named. Evidence records
   `parameters.svd_xml_sha256` instead of the XML text. Competing declarations
   that cover the same address leave the name `null` and add an anomaly.

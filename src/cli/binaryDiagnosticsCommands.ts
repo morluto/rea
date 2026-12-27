@@ -89,7 +89,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_delphi_map"),
     callerPathHelp(
-      "Inspect recorded symbols, source lines, or detailed segments in a local Delphi MAP",
+      "Inspect recorded symbols, source lines, or segment tables in a local Delphi MAP",
       "Local UTF-8 MAP file",
     ),
     inspectWithService(
@@ -192,7 +192,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_pe_unwind_ranges"),
     callerPathHelp(
-      "Inspect x64 PE exception-directory function ranges without executing the image",
+      "Inspect x64 or ARM64 PE exception-directory function ranges without executing the image",
       "Local PE32+ image",
     ),
     inspectWithService(

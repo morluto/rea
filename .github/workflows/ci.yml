@@ -392,7 +392,8 @@ jobs:
         run: npm run ci:static-context
       - name: Run deep static checks
         env:
-          GOMEMLIMIT: "3GiB"
+          GOMAXPROCS: "2"
+          GOMEMLIMIT: "9GiB"
         run: npm run check:ci:deep:job
       - name: Save validated deep static task cache
         if: >-
@@ -430,7 +431,7 @@ jobs:
       - run: npm ci
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
-      - run: npm run test:prepare
+      - run: node --run test:prepare
       - run: npm run test:python
 
   test-source:
@@ -661,7 +662,7 @@ jobs:
         uses: ./.github/actions/portable-build-cache
         with:
           save: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-      - run: npm run test:prepare
+      - run: node --run test:prepare
       - name: Check unused files, exports and dependencies
         if: needs.changes.outputs.code == 'true'
         run: node scripts/run-turbo.mjs run knip
@@ -1018,7 +1019,7 @@ jobs:
         uses: ./.github/actions/windows-cross-compiler
       - if: steps.windows-native-cache.outputs.cache-hit != 'true'
         run: npm run build:windows-native
-      - run: npm run verify:windows-native:artifact
+      - run: node --run verify:windows-native:artifact
       - if: steps.windows-native-cache.outputs.cache-hit != 'true'
         run: node scripts/build-windows-native.mjs --inspection-fixture
       - name: Build Windows process boundary fixture
@@ -1110,7 +1111,7 @@ jobs:
         with:
           name: windows-native-controls
           path: native/windows/build/
-      - run: npm run verify:windows-native:artifact
+      - run: node --run verify:windows-native:artifact
       - name: Verify NativeAOT diagnostic applicability on this host
         run: npm run test:focused -- tests/evaluation/package/nativeAotDiagnostics.test.ts
       - run: node --run verify:package
@@ -1168,7 +1169,7 @@ jobs:
         env:
           REA_ARTIFACT_NODE_COMPILE_CACHE: ${{ runner.temp }}/rea-artifact-node-cache
         run: |
-          npm run build:cached
+          node --run build:cached
           node scripts/verify/apple/keyed-archive.mjs
           node scripts/verify/apple/asset-catalog.mjs
           node scripts/verify/apple/macos-bundle.mjs
@@ -1286,9 +1287,9 @@ jobs:
           name: windows-native-controls
           path: native/windows/build/
       - if: matrix.suite != 'typecheck'
-        run: npm run verify:windows-native:artifact
+        run: node --run verify:windows-native:artifact
       - if: matrix.suite != 'typecheck'
-        run: npm run build:cached
+        run: node --run build:cached
       - name: Record named Windows host capabilities
         if: matrix.suite == 'capabilities'
         run: node scripts/windows-capabilities.mjs | Out-File -Encoding utf8NoBOM windows-capabilities.json

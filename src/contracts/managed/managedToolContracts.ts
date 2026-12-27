@@ -29,7 +29,7 @@ export const managedTargetInputSchema = z.strictObject({
     .optional(),
 });
 
-export const managedArtifactInputSchema = managedTargetInputSchema.extend({
+const managedArtifactInputSchema = managedTargetInputSchema.extend({
   detail: analysisDetailSchema,
 });
 
@@ -147,6 +147,12 @@ export const MANAGED_TOOL_CONTRACTS = [
 ] as const satisfies readonly ToolContract[];
 
 export type ManagedToolName = (typeof MANAGED_TOOL_CONTRACTS)[number]["name"];
+
+export const managedProviderInputSchemas = {
+  inspect_managed_artifact: managedTargetInputSchema,
+  inspect_managed_members: managedMembersInputSchema.omit({ detail: true }),
+  inspect_managed_native_boundaries: managedTargetInputSchema,
+} as const satisfies Record<ManagedToolName, z.ZodObject>;
 
 export const isManagedToolName = (name: string): name is ManagedToolName =>
   MANAGED_TOOL_CONTRACTS.some((contract) => contract.name === name);

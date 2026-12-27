@@ -7,8 +7,10 @@ import { expect } from "vitest";
 
 import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import { callOk } from "../../support/mcp/toolResult.js";
 
 const readKeyedArchiveCli = async (
   cli: TestCli,
@@ -166,5 +168,38 @@ cliTest.for(["xml", "binary"] as const)(
       }),
     ]);
     expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
+  },
+);
+
+cliTest(
+  "reports a keyed archive without roots through CLI and MCP",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-keyed-no-roots-");
+    const path = join(root, "archive.plist");
+    await writeFile(
+      path,
+      build({
+        $archiver: "NSKeyedArchiver",
+        $version: 100000,
+        $objects: ["$null"],
+        $top: new Uint8Array([0]),
+      }),
+    );
+    const refusal = {
+      code: "unsupported_target",
+      details: {
+        failure_kind: "malformed",
+        reason: expect.stringContaining("Keyed archive has no $top roots"),
+      },
+    };
+    const output = await cli.run({
+      arguments: ["inspect-keyed-archive", path, "--json"],
+    });
+    expect(output.exitCode).toBe(1);
+    expect(output.json).toMatchObject(refusal);
+    const call = await cli.sharedMcpCall!();
+    await callOk(call, "open_binary", { path });
+    const reply = await call("inspect_keyed_archive", {});
+    expect(parseMcpToolError(reply).error).toMatchObject(refusal);
   },
 );

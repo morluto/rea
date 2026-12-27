@@ -672,7 +672,7 @@ const machOClaims = async (
     abortIfNeeded(signal);
     const read = cursor.read(commands.subarray(cursor.nextOffset));
     if (!read.ok) {
-      framingFailure = read.error;
+      framingFailure = read.error.message;
       break;
     }
     const { command: cmd, offset, size } = read.value;
