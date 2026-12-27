@@ -184,14 +184,40 @@ cliTest(
 );
 
 cliTest(
+  "a timing flag between --agent and amp leaves Amp settings untouched",
+  async ({ cli }) => {
+    const f = await fixture(original);
+    for (const arguments_ of [
+      ["mcp", "add", "--agent", "--no-timings", "amp", "--json"],
+      ["mcp", "add", "--agent", "--timings=false", "amp"],
+    ]) {
+      const result = await cli.run({
+        arguments: arguments_,
+        cwd: f.home,
+        environment: f.environment,
+      });
+      expect(result.exitCode, result.stdout).toBe(1);
+      expect(
+        arguments_.includes("--json") ? result.json : decode(result.stdout),
+      ).toMatchObject({
+        code: "VALIDATION_ERROR",
+        fieldErrors: [{ code: "invalid_value", path: "agent" }],
+      });
+      expect(await readFile(f.settings, "utf8")).toBe(original);
+      expect(await readdir(f.directory)).toEqual(["settings.json"]);
+    }
+  },
+);
+
+cliTest(
   "timing globals retain registration and owned-document failure semantics",
   async ({ cli }) => {
     for (const arguments_ of [
       ["--no-timings", "mcp", "add"],
       ["--timings=false", "mcp", "add", "--json"],
       ["mcp", "--timings=true", "add"],
-      ["mcp", "add", "--agent", "--no-timings", "amp", "--json"],
-      ["mcp", "add", "--agent", "--timings=false", "amp"],
+      ["mcp", "add", "--no-timings", "--agent", "amp", "--json"],
+      ["mcp", "add", "--agent", "amp", "--timings=false"],
     ]) {
       const f = await fixture(original);
       const run = () =>
