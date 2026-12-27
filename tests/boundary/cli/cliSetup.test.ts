@@ -932,7 +932,6 @@ it("shows how to recover each client setup cannot configure", async () => {
   );
   const result = await runJourney(
     [
-      step("Which agents should use REA?", ""),
       ...rows.map(([, , , , hint], index) =>
         step(hint, index < rows.length - 1 ? "\u001b[B" : "\r"),
       ),
