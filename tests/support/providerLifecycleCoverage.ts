@@ -1567,7 +1567,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       ),
       test(
         "src/firmware/mmio/FirmwareMmioProvider.test.ts",
-        "returns typed resource, integrity, and cancellation failures",
+        "returns the caller's reason when a read is cancelled",
       ),
       test(
         "src/application/binaryDiagnostics/FirmwareMmioService.test.ts",
@@ -1585,7 +1585,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/firmware/vectorTable/FirmwareVectorTableProvider.test.ts",
-        "returns typed resource, integrity, and cancellation failures",
+        "returns the caller's reason when a read is cancelled",
       ),
       SHARED_INSPECTION_CANCEL_TEST,
     ),
