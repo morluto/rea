@@ -51,6 +51,16 @@ import {
   isBinaryStringReadLimit,
   NATIVE_STRUCTURE_LIMIT,
 } from "../domain/binaryContainer.js";
+import { readMachoHeaderPrefixFacts } from "../domain/apple/machoContainer.js";
+import { readMachoImageFromReader } from "../domain/apple/machoImage.js";
+import { Budget } from "../domain/budget.js";
+import { isElfReadOnlyData } from "../domain/elfSectionHeader.js";
+import { isPeReadOnlyData } from "../domain/peSectionHeader.js";
+import {
+  SHADER_HEADER_OVERLAP,
+  shaderCandidates,
+  type ShaderSection,
+} from "./ShaderCandidates.js";
 import { hasDosMzMagic } from "../domain/dosMz.js";
 import {
   readElfSectionDirectory,
@@ -167,6 +177,8 @@ export class GpuInventory {
   unknown_section_names = 0;
   #factBytes = 0;
   #workBytes = 0;
+  readonly #shaderVisits: Budget;
+  #shaderScanStopped = false;
   readonly #outerTargets = new WeakMap<
     GpuObject,
     string | AmdGpuTargetIdentity | null
@@ -180,6 +192,7 @@ export class GpuInventory {
     readonly signal?: AbortSignal,
   ) {
     this.#budgets = resolveGpuCodeObjectsBudgets(input);
+    this.#shaderVisits = new Budget(this.#budgets.maxParserVisits);
     this.#selectedObjects =
       input.object_ids === undefined ? undefined : new Set(input.object_ids);
     this.#selectedTargets =
@@ -304,6 +317,56 @@ export class GpuInventory {
         (row.target !== null && this.#selectedTargets.has(row.target)))
     );
   }
+  #stopShaderScan(parameter: string, limit: number): void {
+    const message = `Shader candidate discovery stopped at ${parameter} (${String(limit)}). Inspect a smaller host or raise ${parameter} within its supported range.`;
+    this.#retain(message);
+    this.limitations.push(message);
+    this.discovery = "partial";
+    this.#shaderScanStopped = true;
+  }
+  async #shaders(
+    source: MeteredGpuSource,
+    section: ShaderSection,
+  ): Promise<void> {
+    if (this.#shaderScanStopped) return;
+    for (let position = 0; position < section.size;) {
+      await yieldArtifactRead(this.signal);
+      const length = Math.min(
+        CONTAINER_SCAN_CHUNK_BYTES,
+        section.size - position,
+      );
+      if (length > this.#budgets.maxWorkBytes - this.#workBytes)
+        return this.#stopShaderScan(
+          "max_work_bytes",
+          this.#budgets.maxWorkBytes,
+        );
+      if (!this.#meteredSources.has(source)) this.#reserveWork(length);
+      const bytes = await this.#readRecognitionChunk(
+        source,
+        section.offset + position,
+        length,
+        CONTAINER_SCAN_CHUNK_BYTES,
+      );
+      const starts =
+        position + length === section.size
+          ? length
+          : length - SHADER_HEADER_OVERLAP;
+      for (const row of shaderCandidates(
+        source,
+        section,
+        { position, bytes, starts },
+        this.#shaderVisits,
+      )) {
+        if (row === null)
+          return this.#stopShaderScan(
+            "max_parser_visits",
+            this.#shaderVisits.maximum,
+          );
+        this.#add(row);
+      }
+      position += starts;
+    }
+  }
   async inspect(
     source: MeteredGpuSource,
     depth = 0,
@@ -349,6 +412,33 @@ export class GpuInventory {
         availableBytes: prefix.length,
         requiredBytes: cut.headerBytes,
       });
+    if (readMachoHeaderPrefixFacts(prefix).format !== null) {
+      const image = await readMachoImageFromReader(
+        {
+          size: source.size,
+          prefix,
+          readRange: (offset, length) =>
+            source.readBounded?.(
+              offset,
+              length,
+              length,
+              NATIVE_STRUCTURE_LIMIT,
+            ) ?? source.read(offset, length),
+        },
+        this.#budgets.maxStructureBytes,
+      );
+      for (const [index, section] of image.sections.entries()) {
+        this.examined_sections++;
+        if (section.format === "macho" && section.read_only)
+          await this.#shaders(source, {
+            index,
+            name: section.section_name,
+            offset: section.offset,
+            size: section.size,
+          });
+      }
+      return "macho";
+    }
     if (hasElfMagic(prefix) || hasDosMzMagic(prefix)) {
       const elf = prefix[0] === 0x7f;
       const directory = await readGpuNativeDirectory(
@@ -468,6 +558,28 @@ export class GpuInventory {
             this.#retainFailure(row, cause);
             this.discovery = "partial";
           }
+        }
+        for (const section of directory.sections) {
+          if (section.name !== null && isGpuSection(section.name)) continue;
+          if (
+            !(elf
+              ? isElfReadOnlyData(section)
+              : isPeReadOnlyData(Number(section.flags)))
+          )
+            continue;
+          if (!section.file_backed || section.compressed) {
+            this.discovery = "partial";
+            const message = `Read-only section ${String(section.index)} has no uncompressed file range for shader discovery.`;
+            this.#retain(message);
+            this.limitations.push(message);
+            continue;
+          }
+          await this.#shaders(source, {
+            index: section.index,
+            name: section.name,
+            offset: gpuCount(section.offset),
+            size: gpuCount(section.size),
+          });
         }
       }
       return directory.format;

@@ -91,6 +91,8 @@ import { ErofsArtifactReader } from "./ErofsArtifactReader.js";
 import { RomfsArtifactReader } from "./RomfsArtifactReader.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
 import { AmigaHunkArtifactReader } from "./AmigaHunkArtifactReader.js";
+import { DxbcArtifactReader } from "./DxbcArtifactReader.js";
+import { SpirvArtifactReader } from "./SpirvArtifactReader.js";
 import { BfltArtifactReader } from "./BfltArtifactReader.js";
 import { SwitchExecutableArtifactReader } from "./SwitchExecutableArtifactReader.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
@@ -928,6 +930,20 @@ const NON_ZIP_FORMATS = {
       "Amiga Hunk inventory lists hunks, memory flags, relocation counts, symbol names and debug presence, and serves each stored code and data hunk at its file range. Relocations are not applied, the executable is not run, and the container does not name a CPU.",
     createReader: (path, options) =>
       new AmigaHunkArtifactReader(path, sourceOf(options)),
+  }),
+  dxbc: container("dxbc", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "DXBC inventory lists stored part payloads and reads DXIL program headers, root signature versions and debug names. The digest and bitcode are unverified.",
+    createReader: (path, options) =>
+      new DxbcArtifactReader(path, sourceOf(options)),
+  }),
+  spirv: container("spirv", {
+    ...EXTRACTABLE_ROLE_CONTAINER,
+    readerLimitation:
+      "SPIR-V inventory reads the header, capabilities, extensions and entry points and serves the stored instruction stream. It does not validate or decompile the module.",
+    createReader: (path, options) =>
+      new SpirvArtifactReader(path, sourceOf(options)),
   }),
   bflt: container("bflt", {
     ...EXTRACTABLE_ROLE_CONTAINER,

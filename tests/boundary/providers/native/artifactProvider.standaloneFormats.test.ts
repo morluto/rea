@@ -8,6 +8,8 @@ import { expect, it } from "vitest";
 
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
 
+import { dxbcFixture } from "../../../../src/domain/dxbc.fixture.js";
+import { spirvFixture } from "../../../../src/domain/spirv.fixture.js";
 import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
 import { PYTHON_RENPY_ARCHIVES } from "../../../../src/domain/renpyArchive.fixture.js";
 import { anvilRegionFixture } from "../../../../src/domain/anvilRegion.fixture.js";
@@ -298,6 +300,8 @@ it.each([
     "r.0.0.mca",
     () => anvilRegionFixture([{ x: 0, z: 0, sector: 2 }]),
   ],
+  ["dxbc", "shader.dat", dxbcFixture],
+  ["spirv", "module.dat", () => spirvFixture()],
   ["mega-drive-rom", "game.bin", () => megaDriveRom()],
   ["renpy-archive", "archive.rpa", () => PYTHON_RENPY_ARCHIVES[0]!.bytes],
 ] as const)(

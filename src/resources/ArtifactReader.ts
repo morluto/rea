@@ -286,6 +286,8 @@ export interface ArtifactReader {
     | "uf2"
     | "dfuse"
     | "amiga-hunk"
+    | "dxbc"
+    | "spirv"
     | "bflt"
     | "esp-flash-image"
     | "fit"

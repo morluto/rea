@@ -69,6 +69,8 @@ import {
 } from "./qualcommMbnImage.js";
 import { hasUImageMagic } from "./uimageFormat.js";
 import { amigaHunkPrefixDecision } from "./amigaHunk.js";
+import { hasDxbcMagic } from "./dxbc.js";
+import { hasSpirvMagic } from "./spirv.js";
 import { hasBfltMagic } from "./bfltExecutable.js";
 import { hasMqlProgramMagic } from "./mqlProgram.js";
 import {
@@ -416,6 +418,12 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
           neededPrefixBytes: claim.bytes,
         };
   },
+  ({ prefix }) =>
+    hasDxbcMagic(prefix) ? { state: "recognized", format: "dxbc" } : undefined,
+  ({ prefix }) =>
+    hasSpirvMagic(prefix)
+      ? { state: "recognized", format: "spirv" }
+      : undefined,
   ({ prefix, fileSize }) =>
     hasBfltMagic(prefix, fileSize)
       ? { state: "recognized", format: "bflt" }

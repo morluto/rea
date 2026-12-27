@@ -14,7 +14,7 @@ export const registerGpuCommands = (cli: CliInstance, logger: Logger): void => {
     contractNamed(GPU_TOOL_CONTRACTS, "inspect_gpu_code_objects"),
     {
       description:
-        "Inspect embedded CUDA/HIP targets and selected static kernel metadata",
+        "Inspect embedded shader candidates, CUDA/HIP targets and selected static kernel metadata",
       ...pathWithEvidence,
       viewDelivery: {
         invalidJson: "view must be valid JSON",
@@ -26,7 +26,8 @@ export const registerGpuCommands = (cli: CliInstance, logger: Logger): void => {
       },
       fields: {
         path: {
-          description: "Local ELF/PE, CUDA fatbin, CUBIN, PTX or HIP bundle",
+          description:
+            "Local ELF/PE, thin Mach-O, CUDA fatbin, CUBIN, PTX or HIP bundle",
         },
         analysis: {
           description:
@@ -70,7 +71,7 @@ export const registerGpuCommands = (cli: CliInstance, logger: Logger): void => {
         },
         max_parser_visits: {
           description:
-            "Maximum aggregate CUDA record/symbol visits or AMDGPU MessagePack values per code object (default and maximum 262144)",
+            "Maximum shader header probes per inspection, or CUDA record/symbol visits or AMDGPU MessagePack values per code object (default and maximum 262144)",
         },
         max_token_bytes: {
           description:

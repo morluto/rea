@@ -392,6 +392,14 @@ rea inspect-artifact ./app.jar --detail summary --evidence_output inventory.json
 rea extract-artifact ./app.jar --output-root /absolute/new-directory --json
 ```
 
+To list [shader declarations](../guides/native/shader-bytecode.md) or save
+the original DXBC part payloads, run
+
+```sh
+rea inspect-artifact ./lighting.spv --detail complete --json
+rea extract-artifact ./pixel.dxbc --output-root ./shader-parts --json
+```
+
 Supply a new output directory when you set `--output-root`. See the
 [package and metadata guides](../README.md#packages-and-metadata) and the
 [firmware guides](../README.md#firmware) for format-specific inputs, limitations,

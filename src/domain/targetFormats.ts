@@ -69,6 +69,8 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   uf2: "archive",
   dfuse: "archive",
   "amiga-hunk": "archive",
+  dxbc: "archive",
+  spirv: "archive",
   bflt: "archive",
   "esp-flash-image": "archive",
   fit: "archive",

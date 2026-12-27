@@ -280,6 +280,16 @@ Counts cover every entry. A stripped image can still carry these tables. The
 reader does not disassemble. See
 [Mach-O function starts and data in code](https://github.com/morluto/rea/blob/main/docs/guides/native/macho-function-starts.md).
 
+## Shader bytecode
+
+Use `inspect_artifact` for a standalone DXBC or SPIR-V file. Read root
+`format_metadata` for the DXBC part table and shader model or the SPIR-V
+capabilities, extensions and entry points. `extract_artifact` serves stored
+DXBC payloads and the SPIR-V instruction stream without its header. For
+embedded shaders, inspect the `objects` page of `inspect_gpu_code_objects`.
+A SPIR-V candidate identifies only the header. Do not infer its length
+from the rest of the host section.
+
 ## PE overlay
 
 Use `inspect_pe_overlay` for an explicit local PE32/PE32+ image when the
@@ -1294,6 +1304,7 @@ command. It explains supported inputs, recoverable fields, and coverage limits.
 ### Executable formats
 
 - [uClinux bFLT flat executables](https://github.com/morluto/rea/blob/main/docs/bflt-executables.md)
+- [DXBC and SPIR-V shader bytecode](https://github.com/morluto/rea/blob/main/docs/guides/native/shader-bytecode.md)
 - [Amiga Hunk executables](https://github.com/morluto/rea/blob/main/docs/guides/native/amiga-hunk-executables.md)
 - [Lua precompiled chunks](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/lua-bytecode.md)
 - [Minecraft region files](https://github.com/morluto/rea/blob/main/docs/guides/artifacts/anvil-regions.md)

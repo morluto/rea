@@ -2,6 +2,7 @@ import type { FileMapping, ZeroFillMapping } from "../virtualFileMapping.js";
 import { readPeCoffHeader } from "../peCoffHeader.js";
 import { readPeOptionalHeader } from "../peMachine.js";
 import {
+  isPeReadOnlyData,
   observePeHeaderExtent,
   PE_SECTION_HEADER_BYTES,
   readPeSectionHeader,
@@ -461,12 +462,7 @@ const peImageSection = ({
   readonly fileAlignment: number;
 }): PeImageSection => {
   const range = declaredFileRange(fileSize, BigInt(offset), BigInt(size));
-  const readOnly =
-    range.file_backed &&
-    (characteristics & 0x40000000) !== 0 &&
-    (characteristics & 0x80000000) === 0 &&
-    (characteristics & 0x20000000) === 0 &&
-    (characteristics & 0x40) !== 0;
+  const readOnly = range.file_backed && isPeReadOnlyData(characteristics);
   return {
     format: "pe",
     name,

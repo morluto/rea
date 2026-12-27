@@ -59,6 +59,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [C++ and MFC classes in programs and libraries](guides/native/cpp-classes.md)
 - [PE overlay](guides/native/pe-overlay.md)
 - [Qt resources](guides/native/qt-resources.md)
+- [DXBC and SPIR-V shader bytecode](guides/native/shader-bytecode.md)
 - [Amiga Hunk executables](guides/native/amiga-hunk-executables.md)
 - [Match native functions across builds](native-function-matching.md)
 - [Rust binary dependency metadata](rust-binaries.md)

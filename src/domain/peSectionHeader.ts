@@ -2,6 +2,12 @@ import { BinaryReader } from "./binaryContainer.js";
 import { truncatedInput } from "./parseFailure.js";
 import { err, ok } from "./result.js";
 
+export const isPeReadOnlyData = (characteristics: number): boolean =>
+  (characteristics & 0x40000000) !== 0 &&
+  (characteristics & 0x80000000) === 0 &&
+  (characteristics & 0x20000000) === 0 &&
+  (characteristics & 0x40) !== 0;
+
 export const PE_SECTION_HEADER_BYTES = 40;
 
 export const peSectionVirtualExtent = (

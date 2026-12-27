@@ -142,6 +142,8 @@ const buildGpuFacts = (report: GpuCodeObjects): CheckedGpu => {
       object.kind === "cuda-fatbin" ||
       object.kind === "hip-bundle" ||
       object.kind === "native-section" ||
+      object.kind === "dxbc-candidate" ||
+      object.kind === "spirv-candidate" ||
       object.kind === "host"
     )
       continue;

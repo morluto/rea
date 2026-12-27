@@ -5,6 +5,11 @@ export type ElfSectionHeader = Extract<
   ReturnType<typeof readElfSectionHeader>,
   { readonly ok: true }
 >["value"];
+export const isElfReadOnlyData = (section: {
+  readonly type: number;
+  readonly flags: bigint;
+}): boolean => section.type === 1 && (section.flags & 7n) === 2n;
+
 export const elfSectionHeaderWidth = (bits: 32 | 64): 40 | 64 =>
   bits === 64 ? 64 : 40;
 

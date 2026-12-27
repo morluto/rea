@@ -420,6 +420,8 @@ function* projectArtifactInventoryViewSteps(
     inventory.manifest.root_format === "uf2" ||
     inventory.manifest.root_format === "dfuse" ||
     inventory.manifest.root_format === "amiga-hunk" ||
+    inventory.manifest.root_format === "dxbc" ||
+    inventory.manifest.root_format === "spirv" ||
     inventory.manifest.root_format === "bflt" ||
     inventory.manifest.root_format === "esp-flash-image" ||
     inventory.manifest.root_format === "fit" ||

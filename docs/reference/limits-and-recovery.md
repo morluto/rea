@@ -844,6 +844,13 @@ JSON values stop at `MAX_JSON_DEPTH` (1000) in
 "JSON value exceeds maximum nesting depth of 1000. This release has no runtime
 override."
 
+[Shader bytecode](../guides/native/shader-bytecode.md) inspection buffers up to
+16 MiB per file and retains up to 4096 DXBC parts or SPIR-V reflection records
+and 1 MiB of UTF-8 names. These fixed allowances bound the input buffer,
+inventory rows and decoded text. This release has no runtime override.
+For a host executable, use `inspect_gpu_code_objects` to locate candidates
+without buffering the entire host as a shader.
+
 Amiga Hunk inventory stops at fixed allowances: 64 MiB for the file, 1024
 hunks (and 1024 object units), 65536 relocations in one hunk, 65536 relocation records (distinct kind and target pairs) across the file (a separate relocation-record allowance), and 65536 bytes of resident-library,
 hunk, symbol and object-file unit names. A larger table is a fixed ceiling, not a partial
