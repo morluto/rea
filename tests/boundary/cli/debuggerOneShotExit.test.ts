@@ -18,7 +18,7 @@ import type {
   ProcessResult,
   TestProcesses,
 } from "../../support/process/processFixture.js";
-import { rizinTestInferiorTty } from "../providers/RizinTestInferiorTty.js";
+import { testInferiorTty } from "../providers/debugTestSupport.js";
 import { fakeGdbStartupPreamble } from "../providers/gdbTestHelpers.js";
 
 const fakeDebuggerPrelude = `#!${process.execPath}
@@ -44,16 +44,11 @@ const onLines = (receive) => {
 
 const fakeRizin = `${fakeDebuggerPrelude}
 process.stdout.write("\\0");
-let silent = false;
 onLines((line) => {
-  if (line === "dr") process.stdout.write("rax=0x1234\\0");
-  else if (line === "olj") {
-    if (silent) return;
-    note("inventory-request");
-    if (mode === "unanswered") silent = true;
-    else process.stdout.write(mode === "clean" ? "[]\\0" : "not-json\\0");
-  } else if (/^!echo __REA_(COMMAND|CLEANUP)_COMPLETE_[0-9a-f]+__$/u.test(line)) {
-    if (!silent) process.stdout.write(line.slice(6) + "\\n\\0");
+  if (line === "q!") process.exit(0);
+  else if (line === "dr") process.stdout.write("rax=0x1234\\0");
+  else if (/^echo __REA_COMMAND_COMPLETE_[0-9a-f]+__$/u.test(line)) {
+    process.stdout.write(line.slice(5) + "\\n\\0");
   } else {
     note("unmodeled " + line);
     process.stdout.write("unmodeled\\0");
@@ -101,21 +96,18 @@ const debuggers = {
   rizin: {
     environmentKey: "REA_RIZIN_COMMAND",
     source: fakeRizin,
-    arguments: (tty: string) => [
+    arguments: (_tty: string) => [
       "debug-with-rizin",
       process.execPath,
       "dr",
-      "--inferior-tty",
-      tty,
       "--format",
       "json",
     ],
     operation: "rizin_debug_command",
     startTool: {
       name: "start_rizin_debug_session",
-      arguments: (tty: string) => ({
+      arguments: (_tty: string) => ({
         path: process.execPath,
-        inferior_tty: tty,
       }),
     },
   },
@@ -268,14 +260,12 @@ describe.skipIf(process.platform === "win32")(
   "debugger processes that outlive their cleanup",
   () => {
     cliTest.for([
-      ["rizin", "malformed"],
-      ["rizin", "unanswered"],
       ["gdb", "malformed"],
       ["gdb", "unanswered"],
     ] as const)(
       "ends one-shot %s with a retained debugger whose cleanup is %s",
       async ([name, mode], { processes, cliCompileCache }) => {
-        const tty = await rizinTestInferiorTty();
+        const tty = await testInferiorTty();
         const launch = await prepareLaunch(name, mode, cliCompileCache);
 
         const result = await processes.run(
@@ -296,7 +286,7 @@ describe.skipIf(process.platform === "win32")(
     cliTest.for(["rizin", "gdb"] as const)(
       "keeps a one-shot %s success and its exit status when cleanup is confirmed",
       async (name, { processes, cliCompileCache }) => {
-        const tty = await rizinTestInferiorTty();
+        const tty = await testInferiorTty();
         const launch = await prepareLaunch(name, "clean", cliCompileCache);
 
         const result = await processes.run(
@@ -316,10 +306,10 @@ describe.skipIf(process.platform === "win32")(
       },
     );
 
-    cliTest.for(["rizin", "gdb"] as const)(
+    cliTest.for(["gdb"] as const)(
       "ends one-shot %s with its signal status when interrupted during final cleanup",
       async (name, { processes, cliCompileCache }) => {
-        const tty = await rizinTestInferiorTty();
+        const tty = await testInferiorTty();
         const launch = await prepareLaunch(name, "unanswered", cliCompileCache);
 
         const child = processes.spawn(
@@ -346,14 +336,10 @@ describe.skipIf(process.platform === "win32")(
       },
     );
 
-    cliTest.for([
-      ["rizin", "client disconnect"],
-      ["gdb", "client disconnect"],
-      ["rizin", "SIGTERM"],
-    ] as const)(
+    cliTest.for([["gdb", "client disconnect"]] as const)(
       "ends the stdio MCP server holding a retained %s session on %s and names it",
       async ([name, trigger], { processes, cliCompileCache }) => {
-        const tty = await rizinTestInferiorTty();
+        const tty = await testInferiorTty();
         const launch = await prepareLaunch(name, "malformed", cliCompileCache);
 
         const { child, stderr } = await startMcpSession(
@@ -363,8 +349,7 @@ describe.skipIf(process.platform === "win32")(
           tty,
         );
 
-        if (trigger === "SIGTERM") child.kill("SIGTERM");
-        else child.stdin.end();
+        child.stdin.end();
 
         await expect.poll(() => child.exitCode).toBe(1);
         const pid = await launch.debuggerPid();

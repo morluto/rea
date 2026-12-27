@@ -41,13 +41,6 @@ export type OwnedDebuggerStopResult =
     }
   | ({ readonly status: "incomplete" } & DebuggerCleanupIncomplete);
 
-export const inferiorUnknownReason = (
-  stopped: OwnedDebuggerStopResult,
-): string | undefined =>
-  stopped.status !== "incomplete" && stopped.inferior.state === "unknown"
-    ? stopped.inferior.reason
-    : undefined;
-
 export class OwnedDebuggerDetachFailure extends Error {
   constructor(
     readonly code: Extract<

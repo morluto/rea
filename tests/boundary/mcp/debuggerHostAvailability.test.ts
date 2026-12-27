@@ -23,30 +23,37 @@ it("reports debugger start host restrictions without requiring an analysis targe
     expect(parsed.open).toBe(false);
     return expandToolAvailability(parsed.tool_availability);
   };
+  const gdbSupported = process.platform === "linux";
   for (const detail of ["summary", "complete"] as const) {
     const tools = await entries(detail);
-    for (const name of ["start_gdb_session", "start_rizin_debug_session"]) {
-      expect(tools.find((tool) => tool.name === name)).toMatchObject(
-        process.platform === "linux"
-          ? { available: true, reason: "available" }
-          : {
-              available: false,
-              reason: "unsupported_host",
-              remediation: expect.stringContaining("Linux"),
-            },
-      );
-    }
+    expect(
+      tools.find((tool) => tool.name === "start_gdb_session"),
+    ).toMatchObject(
+      gdbSupported
+        ? { available: true, reason: "available" }
+        : {
+            available: false,
+            reason: "unsupported_host",
+            remediation: expect.stringContaining("Linux"),
+          },
+    );
+    expect(
+      tools.find((tool) => tool.name === "start_rizin_debug_session"),
+    ).toMatchObject(
+      ["linux", "darwin", "win32"].includes(process.platform)
+        ? { available: true, reason: "available" }
+        : {
+            available: false,
+            reason: "unsupported_host",
+          },
+    );
     expect(
       tools.find((tool) => tool.name === "gdb_session_status"),
     ).toMatchObject({ available: true });
   }
   if (process.platform !== "linux") {
     for (const [name, args] of [
-      ["start_gdb_session", {}],
-      [
-        "start_rizin_debug_session",
-        { path: "/absent.bin", inferior_tty: "/dev/null" },
-      ],
+      ...(gdbSupported ? [] : ([["start_gdb_session", {}]] as const)),
     ] as const) {
       const response = await client.callTool({ name, arguments: args });
       expect(response.isError).toBe(true);
@@ -55,8 +62,10 @@ it("reports debugger start host restrictions without requiring an analysis targe
       });
     }
     const after = await entries("complete");
-    for (const name of ["start_gdb_session", "start_rizin_debug_session"])
-      expect(after.find((tool) => tool.name === name)).toMatchObject({
+    if (!gdbSupported)
+      expect(
+        after.find((tool) => tool.name === "start_gdb_session"),
+      ).toMatchObject({
         available: false,
         reason: "unsupported_host",
       });

@@ -1,5 +1,9 @@
 import { GdbSessionManager } from "../gdb/GdbSessionManager.js";
-import { RizinDebugSessionManager } from "../rizin/RizinDebugSessionManager.js";
+import {
+  RIZIN_DEBUG_PLATFORMS,
+  RizinDebugSessionManager,
+} from "../rizin/RizinDebugSessionManager.js";
+import { RizinAnalysisSessionManager } from "../rizin/RizinAnalysisSessionManager.js";
 
 export const createGdbSessionManager = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
@@ -16,3 +20,15 @@ export const createRizinDebugSessionManager = (
   > = {},
 ): RizinDebugSessionManager =>
   new RizinDebugSessionManager(environment, options);
+
+export const createRizinAnalysisSessionManager = (
+  environment: Readonly<NodeJS.ProcessEnv> = process.env,
+  options: NonNullable<
+    ConstructorParameters<typeof RizinAnalysisSessionManager>[1]
+  > = {},
+): RizinAnalysisSessionManager =>
+  new RizinAnalysisSessionManager(environment, options);
+
+export const rizinDebugSessionPlatformSupported = (
+  platform: NodeJS.Platform,
+): boolean => RIZIN_DEBUG_PLATFORMS.includes(platform);

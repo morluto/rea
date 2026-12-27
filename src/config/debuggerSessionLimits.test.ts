@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
+import { createInjectedProcess } from "../../tests/boundary/providers/RizinDebugSessionCoverage.fixtures.js";
 
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -201,18 +202,19 @@ it("keeps the command-output maximum inside one Evidence hash string", () => {
 
 it("enforces each Rizin manager's cap and reports which setting refused a start", async () => {
   const root = await createTestTempDirectory("rea-rizin-capacity-");
+  const heldProcess = createInjectedProcess({ startup: () => undefined });
+  const failedSpawn = createInjectedProcess({
+    spawnError: new Error("spawn rizin ENOENT"),
+  });
   const first = new RizinDebugSessionManager(
     { [DEBUGGER_MAX_SESSIONS_SETTING]: "1" },
-    { platform: "linux" },
+    { platform: "linux", spawnProcess: heldProcess.spawnProcess },
   );
   const second = new RizinDebugSessionManager(
     { [DEBUGGER_MAX_SESSIONS_SETTING]: "1" },
-    { platform: "linux" },
+    { platform: "linux", spawnProcess: failedSpawn.spawnProcess },
   );
-  const input = {
-    path: join(root, "selected"),
-    inferior_tty: join(root, "missing-tty"),
-  };
+  const input = { path: join(root, "selected") };
   const held = first.start(input);
   const independent = second.start(input);
   const blocked = first.start({
@@ -222,11 +224,12 @@ it("enforces each Rizin manager's cap and reports which setting refused a start"
   try {
     const independentResult = await independent;
     if (independentResult.ok)
-      throw new Error("expected the missing terminal to fail");
+      throw new Error("expected the spawn failure to fail the start");
     expect(projectAnalysisError(independentResult.error)).toMatchObject({
-      code: "invalid_request",
+      code: "capability_unavailable",
       details: {
-        issues: [{ path: ["inferior_tty"], reason: "invalid_value" }],
+        operation: "start_rizin_debug_session",
+        provider_id: "rizin",
       },
     });
     const blockedResult = await blocked;
@@ -251,8 +254,11 @@ it("enforces each Rizin manager's cap and reports which setting refused a start"
       },
     });
   } finally {
+    heldProcess.control.output(Buffer.from([0]));
     await held;
     await independent;
     await blocked;
+    await first.closeAll();
+    await second.closeAll();
   }
 });

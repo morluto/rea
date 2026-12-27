@@ -103,6 +103,7 @@ export const waitForCommandFrames = async (
   timeoutMs: number,
   commandOutput: DebuggerAdmissionLimit,
   signal?: AbortSignal,
+  operation = "rizin_debug_command",
 ): Promise<Result<RizinCommandCapture, RizinCommandInterruption>> => {
   const maxCommandOutputBytes = commandOutput.value;
   const deadline = Deadline.after(timeoutMs);
@@ -189,7 +190,7 @@ export const waitForCommandFrames = async (
       });
     let received: RizinFrame;
     try {
-      received = await waitForFrame(session, remaining, signal);
+      received = await waitForFrame(session, remaining, signal, operation);
     } catch (cause) {
       let drained = true;
       if (cause instanceof RizinProcessExitError) {
@@ -251,9 +252,9 @@ export const waitForFrame = (
   >,
   timeoutMs: number,
   signal?: AbortSignal,
+  operation = "rizin_debug_command",
 ): Promise<RizinFrame> => {
-  if (isAborted(signal))
-    return Promise.reject(cancelledBy("rizin_debug_command", signal));
+  if (isAborted(signal)) return Promise.reject(cancelledBy(operation, signal));
   const queued = session.frames.shift();
   if (queued !== undefined) {
     session.queuedFrameBytes -= queued.queueChargeBytes;

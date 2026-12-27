@@ -109,7 +109,10 @@ const RIZIN: Debugger = {
             : executed;
         },
         status: () => undefined,
-        close: () => operations.close(),
+        close: async () => {
+          const closed = await operations.close();
+          return closed.ok ? ok({ closed: true as const }) : closed;
+        },
         retryCleanupFailures: () => operations.retryCleanup(),
       },
       session,
@@ -122,7 +125,7 @@ const RIZIN: Debugger = {
   next: {
     call: {
       name: "start_rizin_debug_session",
-      arguments: { path: "/fixture/target", inferior_tty: "/dev/null" },
+      arguments: { path: "/fixture/target" },
     },
     runs: "start",
   },

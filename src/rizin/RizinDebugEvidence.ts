@@ -1,7 +1,7 @@
 import type { DebuggerAdmissionLimit } from "../config/debuggerSessionLimits.js";
 import { createEvidence, type Evidence } from "../domain/evidence.js";
-import type { DebuggerLaunchFileObservation } from "../process/DebuggerLaunchFile.js";
 import { debuggerAdmissionRecovery } from "../process/ownedDebuggerSession.js";
+import { unknownTarget } from "../domain/targetIdentity.js";
 import { RIZIN_DEBUGGER_PROVIDER_IDENTITY } from "./RizinDebuggerProviderIdentity.js";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -44,21 +44,13 @@ export interface RizinCommandInterruption {
 }
 
 export const RIZIN_SESSION_TARGET_LIMITATION =
-  "The session target is the launch file hashed at session start; later debugger commands do not rebind it.";
-
-export const RIZIN_LAUNCH_PROVENANCE_LIMITATION =
-  "Launch provenance records the original and resolved startup paths; it does not establish the current target after unrestricted debugger commands.";
-
-export const RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION =
-  "The owned Rizin process was terminated without a verified inferior detach because its command transport could not be resynchronized; the target may continue running and its state and output route are unknown.";
+  "The debug session target identity is unknown; launch provenance records the original and resolved startup paths, and unrestricted debugger commands do not rebind any target.";
 
 export interface RizinCommandEvidenceInput {
   readonly sessionId: string;
   readonly command: string;
   readonly result: RizinDebugCommandResult;
-  readonly inferiorTty: string;
   readonly launchProvenance: RizinLaunchProvenance;
-  readonly launchTarget: DebuggerLaunchFileObservation;
   readonly limitations: readonly string[];
 }
 
@@ -66,9 +58,7 @@ export const createRizinCommandEvidence = ({
   sessionId,
   command,
   result,
-  inferiorTty,
   launchProvenance,
-  launchTarget,
   limitations,
 }: RizinCommandEvidenceInput): Evidence =>
   createEvidence(
@@ -76,7 +66,7 @@ export const createRizinCommandEvidence = ({
       kind: "session",
       session_kind: "rizin",
       id: sessionId,
-      target: launchTarget.identity,
+      target: unknownTarget("not-observed"),
     },
     RIZIN_DEBUGGER_PROVIDER_IDENTITY,
     {
@@ -85,18 +75,12 @@ export const createRizinCommandEvidence = ({
       parameters: {
         session_id: sessionId,
         command,
-        inferior_tty: inferiorTty,
         launch_provenance: { ...launchProvenance },
       },
       result: { ...result },
       authority: "controlled-replay",
       limitations: [
         RIZIN_SESSION_TARGET_LIMITATION,
-        ...(launchTarget.unobservedReason === undefined
-          ? []
-          : [
-              `The launch file could not be hashed at session start, so the session target is unknown: ${launchTarget.unobservedReason}`,
-            ]),
         ...limitations,
         ...(result.completion_status === "unknown"
           ? [
@@ -108,7 +92,6 @@ export const createRizinCommandEvidence = ({
               "Collected command frames contained invalid UTF-8 bytes; decoded text may contain replacement characters.",
             ]
           : []),
-        RIZIN_LAUNCH_PROVENANCE_LIMITATION,
       ],
     },
   );
@@ -117,11 +100,8 @@ export interface RizinCommandTimeoutEvidenceInput {
   readonly sessionId: string;
   readonly command: string;
   readonly result: RizinDebugCommandResult;
-  readonly inferiorTty: string;
   readonly cleanupFailure: string | undefined;
-  readonly inferiorDetachUnverified: boolean;
   readonly launchProvenance: RizinLaunchProvenance;
-  readonly launchTarget: DebuggerLaunchFileObservation;
   readonly deadline: DebuggerAdmissionLimit;
 }
 
@@ -134,20 +114,15 @@ export const createRizinCommandTimeoutEvidence = ({
   sessionId,
   command,
   result,
-  inferiorTty,
   cleanupFailure,
-  inferiorDetachUnverified,
   launchProvenance,
-  launchTarget,
   deadline,
 }: RizinCommandTimeoutEvidenceInput): Evidence =>
   createRizinCommandEvidence({
     sessionId,
     command,
     result,
-    inferiorTty,
     launchProvenance,
-    launchTarget,
     limitations: [
       rizinCommandTimeoutLimitation(deadline),
       ...(result.output_invalid_utf8
@@ -159,11 +134,9 @@ export const createRizinCommandTimeoutEvidence = ({
         ? [
             `The owned debugger session remains retained because cleanup could not be verified: ${cleanupFailure}`,
           ]
-        : inferiorDetachUnverified
-          ? [RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION]
-          : [
-              "The owned debugger session was stopped because output correlation could no longer be guaranteed.",
-            ]),
+        : [
+            "The owned debugger session was stopped because output correlation could no longer be guaranteed.",
+          ]),
       "The command is unrestricted and may access local files, the shell, network, or mutate the target.",
     ],
   });
@@ -172,7 +145,6 @@ export const rizinCaptureStoppedSentence = (
   limit: RizinOutputLimit | undefined,
   output: DebuggerAdmissionLimit,
   cleanupFailure: string | undefined,
-  inferiorDetachUnverified: boolean,
 ): string => {
   const cap =
     limit === "command_frames"
@@ -187,49 +159,10 @@ export const rizinCaptureStoppedSentence = (
   const cleanup =
     cleanupFailure !== undefined
       ? ` The owned debugger session remains retained because cleanup could not be verified: ${cleanupFailure}`
-      : inferiorDetachUnverified
-        ? ` ${RIZIN_TERMINATED_WITHOUT_VERIFIED_DETACH_LIMITATION}`
-        : " The owned debugger session was stopped.";
+      : " The owned debugger session was stopped.";
   const recovery =
     limit === "command_output_bytes"
       ? ` ${debuggerAdmissionRecovery(output)}`
       : " This release has no runtime override.";
   return `The Rizin command exceeded ${cap}.${recovery} Retained output is partial and command completion is unknown.${cleanup}`;
-};
-
-export const parseRizinPtraceRows = (
-  output: string,
-): Array<[string, string]> => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(output);
-  } catch (cause) {
-    throw new Error("Rizin returned malformed JSON for `olj`.", { cause });
-  }
-  if (!Array.isArray(parsed))
-    throw new Error("Rizin `olj` response is not an array.");
-  const rows: Array<[string, string]> = [];
-  for (const row of parsed) {
-    if (
-      typeof row !== "object" ||
-      row === null ||
-      typeof (row as { fd?: unknown }).fd !== "number" ||
-      !Number.isSafeInteger((row as { fd: number }).fd) ||
-      (row as { fd: number }).fd < 0 ||
-      typeof (row as { raised?: unknown }).raised !== "boolean" ||
-      typeof (row as { uri?: unknown }).uri !== "string"
-    )
-      throw new Error(
-        "Rizin `olj` response contains a malformed descriptor row.",
-      );
-    const uri = (row as { uri: string }).uri;
-    const match = /^ptrace:\/\/(\d+)$/u.exec(uri);
-    if (match !== null) {
-      if ((row as { raised: boolean }).raised !== true)
-        throw new Error("Rizin `olj` ptrace descriptor is not active.");
-      rows.push([String((row as { fd: number }).fd), match[1]!]);
-    } else if (uri.startsWith("ptrace://"))
-      throw new Error("Rizin `olj` returned a malformed ptrace URI.");
-  }
-  return rows;
 };

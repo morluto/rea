@@ -1,17 +1,17 @@
 import { onTestFinished } from "vitest";
 import { spawn } from "@lydell/node-pty";
 import { RizinDebugSessionManager } from "../../../src/rizin/RizinDebugSessionManager.js";
-import { stopOwnedDebuggerProcess } from "../../../src/process/ownedDebuggerSession.js";
+import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 
 let ttyPathPromise: Promise<string> | undefined;
 
-export const rizinTestTtyPathPattern =
+const ttyPathPattern =
   process.platform === "darwin" ? /\/dev\/ttys[0-9a-z]+/u : /\/dev\/pts\/\d+/u;
 
-export const rizinTestInferiorTty = (): Promise<string> => {
+export const testInferiorTty = (): Promise<string> => {
   if (process.platform === "win32")
     return Promise.reject(
-      new Error("The Rizin test TTY requires a POSIX host."),
+      new Error("A test inferior TTY requires a POSIX host."),
     );
   ttyPathPromise ??= new Promise<string>((resolve, reject) => {
     const terminal = spawn("sh", ["-c", "tty; exec sleep 600"], {
@@ -40,7 +40,7 @@ export const rizinTestInferiorTty = (): Promise<string> => {
     });
     terminal.onData((chunk) => {
       output += chunk;
-      const match = rizinTestTtyPathPattern.exec(output);
+      const match = ttyPathPattern.exec(output);
       if (match !== null) {
         clearTimeout(timer);
         resolve(match[0]);
@@ -50,21 +50,6 @@ export const rizinTestInferiorTty = (): Promise<string> => {
   return ttyPathPromise;
 };
 
-export const stopFakeNoInferior = async (
-  session: Parameters<typeof stopOwnedDebuggerProcess>[0],
-  debuggerName: string,
-  options?: Parameters<typeof stopOwnedDebuggerProcess>[2],
-) =>
-  stopOwnedDebuggerProcess(
-    {
-      ...session,
-      verifiedInferior: () => "none_observed" as const,
-      detachInferior: async () => ({ status: "no-inferior" }),
-    },
-    debuggerName,
-    options,
-  );
-
 export const createRizinTestManager = (
   environment: Readonly<NodeJS.ProcessEnv> = process.env,
   options: ConstructorParameters<typeof RizinDebugSessionManager>[1] = {},
@@ -73,7 +58,18 @@ export const createRizinTestManager = (
     { ...process.env, ...environment },
     {
       platform: "linux",
-      stopProcess: stopFakeNoInferior,
+      spawnProcess: async (spawnOptions) => {
+        const launched = await spawnOwnedProviderProcess(spawnOptions);
+        return {
+          ...launched,
+          cleanup: async () =>
+            launched.process.exitCode !== null ||
+            launched.process.signalCode !== null
+              ? { cleaned: true, signaled: false }
+              : (launched.process.kill("SIGKILL"),
+                { cleaned: true, signaled: true }),
+        };
+      },
       ...options,
     },
   );

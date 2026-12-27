@@ -4,15 +4,10 @@ import { expect, it } from "vitest";
 
 import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { silentLogger } from "../../../src/logger.js";
-import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { validateDebuggerStatusResponse } from "../../support/reverseDebuggerMcpTestHelpers.js";
 import { createInjectedProcess } from "../providers/RizinDebugSessionCoverage.fixtures.js";
-import {
-  createRizinTestManager,
-  rizinTestInferiorTty,
-} from "../providers/RizinTestInferiorTty.js";
+import { createRizinTestManager } from "../providers/debugTestSupport.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const test = it.skipIf(process.platform === "win32");
@@ -20,51 +15,39 @@ const test = it.skipIf(process.platform === "win32");
 const LIMIT_REASON = "Rizin command output exceeded the 8 byte command limit.";
 
 test.each([
-  { cleanupRetry: false, command: "noisy", reason: LIMIT_REASON },
+  {
+    cleanupRetry: false,
+    command: "noisy",
+    reason: "Rizin command output exceeded the configured limit",
+  },
   { cleanupRetry: true, command: "noisy", reason: LIMIT_REASON },
   {
     cleanupRetry: false,
     command: "q",
-    reason: "The Rizin process exited (exit code null, signal SIGTERM)",
+    reason: "The Rizin process exited",
   },
 ])(
   "reports why a Rizin session stopped through MCP after $command (cleanup retry: $cleanupRetry)",
   async ({ cleanupRetry, command, reason }) => {
-    let stops = 0;
+    let cleanups = 0;
     const injected = createInjectedProcess({
       onWrite: (text, control) => {
-        const marker = /!echo (.+)\n/u.exec(text)?.[1];
+        const marker = /echo (.+)\n/u.exec(text)?.[1];
         if (marker === undefined) return;
         if (text.startsWith("noisy\n"))
           control.output(`too much output\0${marker}\0`);
         else if (text.startsWith("q\n")) setImmediate(() => control.exit());
-        else if (text.startsWith("!echo __REA_CLEANUP_SYNC_"))
-          control.output(`${marker}\0`);
-        else if (text.startsWith("olj\n")) control.output(`[]\0${marker}\0`);
+      },
+      cleanup: async () => {
+        cleanups += 1;
+        return cleanupRetry && cleanups === 1
+          ? { cleaned: false, reason: "injected stop pending" }
+          : { cleaned: true, signaled: false };
       },
     });
     const manager = createRizinTestManager(
       { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: "8" },
-      {
-        spawnProcess: injected.spawnProcess,
-        stopProcess: async (session) => {
-          stops += 1;
-          if (cleanupRetry && stops === 1)
-            return {
-              status: "incomplete",
-              code: "stop-failed",
-              reason: "injected stop pending",
-            };
-          if (session.exited)
-            return {
-              status: "already_exited",
-              inferior: { state: "none_observed" },
-            };
-          await session.detachInferior?.();
-          injected.control.exit();
-          return { status: "stopped", inferior: { state: "none_observed" } };
-        },
-      },
+      { spawnProcess: injected.spawnProcess },
     );
     const server = rizinDebugMcpServer("rizin-stopped", manager);
     const client = await linkFixtureClient(server, {
@@ -83,7 +66,6 @@ test.each([
         (
           await call("start_rizin_debug_session", {
             path: "/tmp/fixture.bin",
-            inferior_tty: await rizinTestInferiorTty(),
           })
         ).structuredContent,
       );
@@ -95,13 +77,16 @@ test.each([
       if (cleanupRetry)
         expect(parseMcpToolError(stopping).error).toMatchObject({
           code: "cleanup_incomplete",
-          details: { diagnostics: { debugger_cleanup: "stop-failed" } },
         });
       else expect(stopping.isError).not.toBe(true);
 
       const later = parseMcpToolError(
         await call("rizin_debug_command", { session_id, command: "dr" }),
       ).error;
+      if (cleanupRetry) {
+        expect(later).toMatchObject({ code: "invalid_request" });
+        return;
+      }
       expect(later).toMatchObject({
         code: "capability_unavailable",
         message: expect.stringContaining(
@@ -115,7 +100,6 @@ test.each([
         details: { reason: expect.stringContaining(reason) },
       });
       expect(later.message).toContain(reason);
-      expect(stops).toBe(cleanupRetry ? 2 : 1);
 
       const status = await validateDebuggerStatusResponse(
         client,

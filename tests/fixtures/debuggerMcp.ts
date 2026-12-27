@@ -5,6 +5,7 @@ import type { ExternalMutationAdmission } from "../../src/server/externalMutatio
 import type {
   CutterToolOptions,
   GdbToolOptions,
+  RizinAnalysisToolOptions,
   RizinDebugToolOptions,
 } from "../../src/server/debuggerToolBindings.js";
 import {
@@ -49,6 +50,18 @@ export const rizinDebugMcpServer = (
   debuggerMcpServer(
     name,
     { rizinDebug: { manager, session } },
+    { recordEvidence },
+  );
+
+export const rizinAnalysisMcpServer = (
+  name: string,
+  manager: RizinAnalysisToolOptions["manager"],
+  session?: ExternalMutationAdmission,
+  recordEvidence?: RecordEvidence,
+): EvidenceMcpServer =>
+  debuggerMcpServer(
+    name,
+    { rizinAnalysis: { manager, session } },
     { recordEvidence },
   );
 
