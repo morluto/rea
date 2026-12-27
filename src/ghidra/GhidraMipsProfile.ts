@@ -406,6 +406,9 @@ const isaBeforeMips32 = (target: BinaryTarget): MipsIsa | undefined => {
   return isa !== undefined && isa.level < 32 ? isa : undefined;
 };
 
+const MIPS1_LOAD_DELAY =
+  "MIPS-I loads take effect one instruction late, and Ghidra's MIPS32 languages do not model that. Where the instruction after a load reads the loaded register, pseudocode shows the new value, but the processor can still use the old one.";
+
 export const ghidraMipsEarlierIsaLimitations = (
   target: BinaryTarget,
   importLanguage?: GhidraLanguageOverride,
@@ -415,14 +418,17 @@ export const ghidraMipsEarlierIsaLimitations = (
   if (isa === undefined) return [];
   const declaration = `The ELF header declares the ${isa.name} ISA.`;
   const consequence = `conformance to the ${isa.name} subset is not established from the header alone.`;
+  const loadDelay = isMips1Header(target) ? [MIPS1_LOAD_DELAY] : [];
   if (providerPinned)
     return [
       `${declaration} REA pins the generic 32-bit MIPS language, which also decodes later MIPS32 instructions; ${consequence}`,
+      ...loadDelay,
     ];
   return [
     importLanguage === undefined
       ? `${declaration} No import language is committed to the profile, so the decoder's ${isa.name} conformance is not established from the header alone.`
       : `${declaration} REA imports it with the caller-selected ${importLanguage.languageId} language, which may decode instructions outside the ${isa.name} subset; ${consequence}`,
+    ...loadDelay,
   ];
 };
 

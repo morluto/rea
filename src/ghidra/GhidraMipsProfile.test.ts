@@ -572,6 +572,7 @@ describe("recordless legacy MIPS admission", () => {
       expect.arrayContaining([
         expect.stringContaining("declares the MIPS-I ISA"),
         expect.stringContaining("generic 32-bit MIPS language"),
+        expect.stringContaining("loads take effect one instruction late"),
       ]),
     );
   });
@@ -1468,6 +1469,9 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
       );
       if (earlierIsa !== null)
         expect(limitations).toContain(`declares the ${earlierIsa} ISA`);
+      expect(
+        limitations.includes("loads take effect one instruction late"),
+      ).toBe(earlierIsa === "MIPS-I");
     },
   );
 

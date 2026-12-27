@@ -30,7 +30,9 @@ fields. REA pins the endian-matched 32-bit language and requires complete
 inspection of ABI declarations. An ABI flags record, when present, must agree
 with the ISA that the header declares. The pinned language also decodes later
 MIPS32 instructions, so Evidence states that conformance to the MIPS-I or MIPS-II
-subset is not established. Relocatable objects are limited to MIPS32 Release 1
+subset is not established. A MIPS-I load takes effect one instruction late, which
+Ghidra's MIPS32 languages don't model. For MIPS-I files, Evidence says that pseudocode
+can be wrong where the next instruction reads the loaded register. Relocatable objects are limited to MIPS32 Release 1
 and 2; Release 1 objects have the separate GNU soft-float admission described
 below.
 

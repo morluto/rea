@@ -391,6 +391,13 @@ try {
             name === earlierIsa,
             `Evidence is wrong about the ${name} ISA`,
           );
+        assert.equal(
+          limitations.some((item) =>
+            item.includes("loads take effect one instruction late"),
+          ),
+          earlierIsa === "MIPS-I",
+          "Evidence must name the MIPS-I load delay for MIPS-I programs only",
+        );
         await assertReplay(call, fixture.path, snapshotPath, procedures);
       } catch (cause) {
         throw new Error(
