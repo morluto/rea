@@ -172,8 +172,10 @@ describe("Qt resource files", () => {
       aliased.copyWithin(12, field, field + 4);
       return aliased;
     });
+    const beyond = Buffer.from(bytes);
+    beyond.writeUInt32BE(0xffff, beyond.readUInt32BE(8) + 22 + 10);
     bytes.writeUInt32BE(5, 24);
-    for (const image of [bytes, ...aliases])
+    for (const image of [bytes, beyond, ...aliases])
       await withReader(image, async (reader) => {
         const [entry] = await collectEntries(reader);
         expect(entry!.declaredSize).toBeNull();
