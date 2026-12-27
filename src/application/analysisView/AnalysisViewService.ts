@@ -421,11 +421,13 @@ const projectInterruptibleResolvedView = async (
     view.kind === "summary" &&
     (parent.operation === "compare_bundles" ||
       parent.operation === "inspect_nuget_nupkg" ||
+      parent.operation === "inspect_oci_image_layout" ||
       parent.operation === "inspect_desktop_application" ||
       parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "inspect_python_wheel" ||
       parent.operation === "compare_source_to_bundle" ||
       parent.operation === "inspect_baml" ||
+      parent.operation === "inspect_vsix_package" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);
   const artifactInventorySummary =
     view.kind === "summary" &&

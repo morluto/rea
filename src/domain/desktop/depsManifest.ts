@@ -180,6 +180,12 @@ const recordSectionEntry = (
   }
   const fileName = fileNameOf(entry.assetPath);
   if (fileName.length === 0) return undefined;
+  if (
+    ctx.assetKind === "runtimeTargets" &&
+    fileName === "_._" &&
+    (entry.kind === "runtime" || entry.kind === "native")
+  )
+    return undefined;
   const growth = estimateAssetBytes({
     target: ctx.targetName,
     library: ctx.libraryKey,

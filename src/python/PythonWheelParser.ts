@@ -92,6 +92,8 @@ export const WHEEL_LIMITATIONS = {
     "No nonempty Tag field was read from WHEEL. The file name's compatibility tags could not be checked.",
   distributionMismatch:
     "The distribution name in the wheel file name differs from the Name field in METADATA after normalization.",
+  buildMismatch:
+    "The build tag in the file name differs from the Build field in WHEEL.",
   tagMismatch:
     "The compatibility tags in the file name differ from the Tag fields in WHEEL.",
   noRecord:
@@ -146,6 +148,9 @@ const RECORD_STATE_COUNTS: Readonly<
 
 const normalizedDistribution = (name: string): string =>
   name.toLowerCase().replace(/[-_.]+/gu, "-");
+
+const normalizedBuild = (build: string): string =>
+  build.replace(/^0+(?=\d)/u, "");
 
 const compatibilityTagSet = (tags: readonly string[]): Set<string> => {
   const identities = new Set<string>();
@@ -447,6 +452,13 @@ export const parsePythonWheel = async (
         tags: pythonWheelHeaderValues(fields, "tag"),
       };
       noteRepeated(wheelText.path, repeated);
+      if (
+        filename !== null &&
+        filename.build !== null &&
+        wheel.build !== null &&
+        normalizedBuild(filename.build) !== normalizedBuild(wheel.build)
+      )
+        limitations.push(WHEEL_LIMITATIONS.buildMismatch);
       if (wheel.tags.length === 0) limitations.push(WHEEL_LIMITATIONS.noTags);
       else if (filename !== null) {
         const named = compatibilityTagSet(

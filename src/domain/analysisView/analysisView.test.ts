@@ -1,4 +1,5 @@
 import {
+  boundedViewLimitationsSteps,
   boundedViewMessages,
   completeWithinViewCoverage,
   pageViewCoverage,
@@ -1752,6 +1753,32 @@ it("prioritizes required messages before sorting the retained view", () => {
   );
   expect(projected.slice(0, -1)).toEqual(["b", required]);
   expect(projected.at(-1)).toContain("2 additional unknowns omitted");
+});
+
+it("keeps bounded limitation order and priorities across checkpoints", () => {
+  const evidenceId = `ev_${"a".repeat(64)}`;
+  const required = ["Inspect the original record."];
+  const messages = Array.from(
+    { length: 900 },
+    (_, index) => `${index % 2 === 0 ? "🦊" : "Ｚ"} ${index} ${"a".repeat(20)}`,
+  ).reverse();
+  const steps = boundedViewLimitationsSteps(
+    { evidenceId, limitations: messages.slice(0, 300) },
+    messages.slice(250),
+    required,
+  );
+  let checkpoints = 0;
+  let step = steps.next();
+  while (!step.done) {
+    checkpoints++;
+    step = steps.next();
+  }
+  expect(checkpoints).toBeGreaterThan(1);
+  expect(step.value).toEqual(
+    boundedViewMessages(messages, evidenceId, "limitations", required),
+  );
+  expect(step.value).toContain(required[0]);
+  expect(step.value.at(-1)).toContain("additional limitations omitted");
 });
 
 it("preserves selected native facet unavailability instead of an exhausted empty page", () => {

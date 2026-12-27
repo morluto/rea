@@ -134,7 +134,8 @@ const readMemberBytes = async (
 
 const resolvePackageTarget = (target: string): string | undefined => {
   const segments: string[] = [];
-  for (const segment of target.replaceAll("\\", "/").split("/")) {
+  const parts = target.replaceAll("\\", "/").split("/");
+  for (const segment of parts) {
     if (segment === "" || segment === ".") continue;
     if (segment === "..") {
       if (segments.pop() === undefined) return undefined;
@@ -142,7 +143,10 @@ const resolvePackageTarget = (target: string): string | undefined => {
     }
     segments.push(segment);
   }
-  return segments.length === 0 ? undefined : segments.join("/");
+  if (segments.length === 0) return undefined;
+  const last = parts.at(-1);
+  if (last === "" || last === "." || last === "..") segments.push("");
+  return segments.join("/");
 };
 
 interface OpcManifestTarget {

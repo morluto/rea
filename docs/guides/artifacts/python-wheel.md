@@ -97,6 +97,13 @@ label appears, but two combinations are missing. The inventory flags the
 disagreement. Check which combinations the publisher intended before
 using the file name to select a wheel.
 
+When the file name and a single nonempty `Build` field both give a build
+tag, REA reports a limitation if they disagree. It compares the initial
+digits as a number and the suffix as case-sensitive text, following the
+[wheel build tag rules](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#file-name-convention).
+For example, `007a` matches `7a` but differs from `7A`. The original values
+remain in `filename.build` and `wheel.build`.
+
 `entry_points` lists each `name = value` line of `entry_points.txt` with its
 `[group]`. Values are the declared object references as text; nothing is
 resolved or imported.
