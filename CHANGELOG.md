@@ -78,6 +78,8 @@
 
 - Run hosted checks that use the checkout CLI when its launcher changes, including Go, browser and packet capture verification. [#2190](https://github.com/morluto/rea/issues/2190).
 
+- Stop projecting JVM debug tables when MCP cancels `inspect_jvm_debug_metadata`, including during the local-variable scan of one method. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Apply the configured archive member limit when inspecting JVM debug metadata from a JAR. The error identifies `artifact.member_count` and how to raise it.
 
 - Report partial coverage for truncated JVM debug tables while retaining readable rows. Report unmatched type entries only when the local-variable table is complete. [#12709](https://github.com/morluto/rea/issues/12709).
