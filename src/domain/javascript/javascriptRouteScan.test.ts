@@ -2899,6 +2899,31 @@ it("still emits app routes when namespace imports only use helpers alongside def
 });
 
 it.each([
+  {
+    source: `import * as ns from "express"; const r = ns.default.Router(); r.get("/health", h);`,
+    expected: ["/health"],
+  },
+  {
+    source: `import * as ns from "express"; const app = ns.default(); app.get("/health", h);`,
+    expected: ["/health"],
+  },
+  {
+    source: `import * as ns from "express"; const r = ns.Router(); r.get("/ns-health", h);`,
+    expected: ["/ns-health"],
+  },
+])(
+  "still emits routes on direct namespace default and named Router/app calls: %s",
+  ({ source, expected }) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(expected);
+  },
+);
+
+it.each([
   `import e from "express"; import other from "express"; unknown(other); const r = e.Router(); r.get("/fake", h);`,
   `import e from "express"; import other from "express"; doSomething(other.Router); const r = e.Router(); r.get("/fake", h);`,
   `import e from "express"; import other from "express"; other.mount("/x", evil); const r = e.Router(); r.get("/fake", h);`,

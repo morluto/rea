@@ -647,15 +647,25 @@ const prototypeSlotEffectAffects = (
   slotPaths: readonly (readonly string[])[],
   creationNode: t.Node,
   index: JavaScriptBindingIndex,
-  rootExportsPath: readonly string[] = [],
 ): boolean => {
   if (effectPath === undefined) return false;
   for (const slotPath of slotPaths) {
     if (!isPropertyPathPrefix(effectPath, slotPath)) continue;
     if (effectPath.length === slotPath.length || effectKind === "escape")
       return true;
-    const relativeEffectPath = effectPath.slice(rootExportsPath.length);
-    if (relativeEffectPath.length === 1 && relativeEffectPath[0] === "Router")
+    if (
+      slotPath[0] === "Router" &&
+      effectPath.length === 1 &&
+      effectPath[0] === "Router"
+    )
+      continue;
+    if (
+      slotPath[0] === "default" &&
+      slotPath[1] === "Router" &&
+      effectPath.length === 2 &&
+      effectPath[0] === "default" &&
+      effectPath[1] === "Router"
+    )
       continue;
     if (semanticEffectMayPrecede(index.bindings, creationNode, effectNode))
       return true;
@@ -855,7 +865,6 @@ const bindingPrototypeSlotsUnmodified = (
   creationNode: t.Node,
   index: JavaScriptBindingIndex,
   helpers: ExpressHelperContext,
-  rootExportsPath: readonly string[] = [],
 ): boolean => {
   const state = index.bindings;
   if (!state.memberMutationFactsComplete) return false;
@@ -872,7 +881,6 @@ const bindingPrototypeSlotsUnmodified = (
         relativeSlotPaths,
         creationNode,
         index,
-        rootExportsPath,
       )
     )
       return false;
@@ -1040,13 +1048,20 @@ const expressPrototypeMethodUnmodified = (
         : expressModuleObjectKind(rootOrigin, index);
     const rootModulePath =
       rootOrigin === undefined ? [] : expressFactoryImportedPath(rootOrigin);
-    const relativeSlotPaths = slotPaths
+    const baseSlotPaths = slotPaths
       .filter(
         (slotPath) =>
           rootModulePath.length <= slotPath.length &&
           rootModulePath.every((key, i) => slotPath[i] === key),
       )
       .map((slotPath) => slotPath.slice(rootModulePath.length));
+    const relativeSlotPaths =
+      rootObjectKind === "namespace"
+        ? [
+            ...baseSlotPaths,
+            ...slotPaths.map((slotPath) => ["default", ...slotPath]),
+          ]
+        : baseSlotPaths;
     if (
       relativeSlotPaths.length > 0 &&
       !bindingPrototypeSlotsUnmodified(
@@ -1057,20 +1072,6 @@ const expressPrototypeMethodUnmodified = (
         receiver.creationNode,
         index,
         helpers,
-      )
-    )
-      return false;
-    if (
-      rootObjectKind === "namespace" &&
-      !bindingPrototypeSlotsUnmodified(
-        current,
-        binding,
-        site,
-        slotPaths.map((slotPath) => ["default", ...slotPath]),
-        receiver.creationNode,
-        index,
-        helpers,
-        ["default"],
       )
     )
       return false;
