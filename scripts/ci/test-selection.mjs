@@ -221,6 +221,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/acceptance/targetFailureConformance.test.ts",
   ],
   [
+    "src/artifacts/KubernetesAuditLogArtifactReader.ts",
+    "tests/acceptance/kubernetesAuditLogCli.test.ts",
+  ],
+  [
     "src/domain/firmware/devicetreeParser.ts",
     "tests/acceptance/devicetreeCli.test.ts",
   ],
