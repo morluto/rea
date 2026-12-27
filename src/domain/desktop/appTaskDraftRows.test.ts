@@ -18,6 +18,59 @@ const database = (tables: JsonValue, tables_truncated = false) => ({
 const draft = (before: JsonValue, after: JsonValue) =>
   draftOf({ [FILE]: statePath("document", "sqlite", before, after) })[0];
 
+describe("clearing a SQLite table", () => {
+  it.each([1, 24])(
+    "requires the empty table after clearing %i rows",
+    (count) => {
+      const name = "saved/notes~1";
+      const sibling = table("kept", true);
+      const notes = (rows: JsonValue[][]) =>
+        database({
+          [name]: {
+            ...table(""),
+            rows,
+            primary_key: count === 1 ? ["id"] : [],
+          },
+          sibling,
+        });
+      const before = notes(
+        Array.from({ length: count }, (_, id) => [id, "old"]),
+      );
+      const after = notes([]);
+      const checks = draft(before, after)?.suggested ?? [];
+      const passes = (view: JsonValue) =>
+        passing(FILE, view, checks, "sqlite").every(Boolean);
+      expect(passes(after)).toBe(true);
+      expect(passes(before)).toBe(false);
+      expect.soft(passes(database({ sibling }))).toBe(false);
+      expect.soft(passes(notes([[99, "unrelated"]]))).toBe(false);
+      expect(passes(database({ [name]: table("partial", true) }))).toBe(false);
+      expect(checks).toHaveLength(2);
+    },
+  );
+
+  it("never sends just one half of a clear when one suggestion slot remains", () => {
+    const state = (saved: boolean) =>
+      database({
+        first: {
+          ...table(""),
+          rows: Array.from({ length: 9 }, (_, id) => [
+            id,
+            saved ? "new" : "old",
+          ]),
+        },
+        notes: { ...table(""), rows: saved ? [] : [[1, "old"]] },
+        last: table(saved ? "changed" : "old"),
+      });
+    const checks = draft(state(false), state(true))?.suggested;
+    expect(checks).toHaveLength(10);
+    expect(checks?.at(-1)).toMatchObject({
+      kind: "row_present",
+      table: "last",
+    });
+  });
+});
+
 describe("SQLite draft row boundaries", () => {
   it.each([
     database({ notes: table("kept", true) }),
