@@ -620,6 +620,29 @@ describe("Qt resources inside a program", () => {
     expect(largest).toBeLessThanOrEqual(100_000);
   });
 
+  it("keeps a valid collection when the other node width exceeds a limit", async () => {
+    const tables = buildQtTables([
+      { path: "a", data: "x", language: 82 },
+      { path: "b", data: "y", language: 82 },
+    ]);
+    const source = bufferByteSource(
+      embedQtTables(carrier, tables, { order: "tree-first", alignment: 1 }),
+    );
+    const bytes = tables.tree.length + tables.names.length;
+    const [collection] = await locateEmbeddedQtResources(source, {
+      ...LIMITS,
+      directory_bytes: bytes,
+    });
+    expect(bytes).toBe(82);
+    expect(collection!.names.size).toBe(2);
+    await expect(
+      locateEmbeddedQtResources(source, {
+        ...LIMITS,
+        directory_bytes: bytes - 1,
+      }),
+    ).rejects.toMatchObject({ reason: "limit" });
+  });
+
   it.each(["zlib", "zstd"] as const)(
     "lists the names when %s data is cut inside its header",
     async (compression) => {
