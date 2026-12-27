@@ -12,7 +12,8 @@ import type {
   ClientInlineConfiguration,
 } from "./ClientConfigurationDocument.js";
 import { dirname, isAbsolute, join, posix, resolve, win32 } from "node:path";
-import { existsSync, readFileSync } from "node:fs";
+import { constants, existsSync, readFileSync, statSync } from "node:fs";
+import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   HermesClientPathError,
@@ -321,13 +322,25 @@ const codexDirectory = ({ home, env }: ClientPathContext): string =>
 const kimiDirectory = ({ home, env }: ClientPathContext): string =>
   env.KIMI_CODE_HOME || join(home, ".kimi-code");
 
+const readLmStudioHome = (pointerPath: string): string => {
+  if (!statSync(pointerPath).isFile())
+    throw new TypeError("LM Studio home pointer must be a regular file");
+  const bytes = readFileSync(pointerPath, {
+    flag: constants.O_RDONLY | (constants.O_NONBLOCK ?? 0),
+  });
+  const directory = decodeUtf8PreservingBomOrNull(bytes);
+  if (directory === null)
+    throw new TypeError("LM Studio home pointer must contain valid UTF-8");
+  return directory.trim();
+};
+
 const lmStudioLocation = ({
   home,
 }: ClientPathContext): Result<ClientLocation, ClientPathFailure> => {
   const pointerPath = join(home, ".lmstudio-home-pointer");
   let directory: string;
   try {
-    directory = readFileSync(pointerPath, "utf8").trim();
+    directory = readLmStudioHome(pointerPath);
   } catch (cause: unknown) {
     if (!isEnoentError(cause))
       return err({

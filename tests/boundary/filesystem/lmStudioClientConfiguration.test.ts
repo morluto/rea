@@ -1,5 +1,7 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -69,6 +71,65 @@ describe("LM Studio home resolution", () => {
     await mkdir(join(home, ".cache", "lm-studio"), { recursive: true });
     expect(lmStudioClient(home)?.markerPath).toBe(directory);
   });
+
+  it("refuses invalid UTF-8 instead of redirecting setup to a replacement-character directory", async () => {
+    const home = await createTestTempDirectory("rea-lm-studio-invalid-");
+    const pointer = join(home, ".lmstudio-home-pointer");
+    const other = join(home, "profile-\uFFFD");
+    const config = join(other, "mcp.json");
+    const original = '{"mcpServers":{"peer":{"command":"keep"}}}';
+    await mkdir(other);
+    await writeFile(config, original);
+    await writeFile(
+      pointer,
+      Buffer.concat([
+        Buffer.from(join(home, "profile-")),
+        Buffer.from([0xff, 10]),
+      ]),
+    );
+    const client = lmStudioClient(home);
+    if (!client) throw new Error("missing LM Studio client");
+    const file = clientConfigurationFile(home, client, command);
+    expect(await file.setup()).toEqual({ status: "failed", reason: "path" });
+    expect(client).toMatchObject({
+      configPath: pointer,
+      configPathError: expect.stringContaining("UTF-8"),
+    });
+    expect(await readFile(config, "utf8")).toBe(original);
+    expect(await readdir(other)).toEqual(["mcp.json"]);
+    await writeFile(pointer, `\uFEFF${other}\r\n`);
+    expect(lmStudioClient(home)).toMatchObject({
+      configPath: config,
+      markerPath: other,
+    });
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "rejects a FIFO pointer without waiting for a writer",
+    async () => {
+      const home = await createTestTempDirectory("rea-lm-studio-pipe-");
+      const pointer = join(home, ".lmstudio-home-pointer");
+      await promisify(execFile)("mkfifo", [pointer]);
+      expect(lmStudioClient(home)).toMatchObject({
+        configPath: pointer,
+        configPathError: expect.stringContaining("regular file"),
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "follows a pointer link to a regular file",
+    async () => {
+      const home = await createTestTempDirectory("rea-lm-studio-link-");
+      const target = join(home, "selected");
+      await writeFile(join(home, "location"), `${target}\n`);
+      await symlink("location", join(home, ".lmstudio-home-pointer"));
+      expect(lmStudioClient(home)).toMatchObject({
+        configPath: join(target, "mcp.json"),
+        markerPath: target,
+      });
+    },
+  );
 
   it("reports a relative home pointer instead of guessing a home", async () => {
     const home = await createTestTempDirectory("rea-lm-studio-relative-");
