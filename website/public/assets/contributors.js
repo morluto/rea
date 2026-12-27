@@ -1,5 +1,13 @@
 let t = (message, { count }) => message.replace("{count}", () => count);
 
+const updated = document.querySelector("time[data-contributors-updated]");
+if (updated) {
+  updated.textContent = new Intl.DateTimeFormat(
+    document.documentElement.lang || undefined,
+    { dateStyle: "medium", timeZone: "UTC" },
+  ).format(new Date(updated.dateTime));
+}
+
 const search = document.querySelector("[data-contributors-search]");
 const input = document.getElementById("contributor-search");
 const status = document.querySelector("[data-contributors-status]");
