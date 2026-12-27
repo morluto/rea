@@ -26,6 +26,7 @@ import {
   isTarDirectoryHeader,
   isZeroBlock,
   parseTarNumber,
+  sparsePaxDialect,
   TAR_BLOCK_BYTES,
   TAR_TYPEFLAGS,
   tarHeaderChecksumMatches,
@@ -381,10 +382,14 @@ const PAX_KEY_SET: ReadonlySet<string> = new Set(PAX_KEYS);
 
 const isPaxKey = (key: string): key is PaxKey => PAX_KEY_SET.has(key);
 
-const sparseTarFailure = (memberName: string, offset: number) =>
+const sparseTarFailure = (
+  memberName: string,
+  offset: number,
+  dialect = "GNU",
+) =>
   debFormatFailure(
     "unsupported",
-    `${memberName} has a GNU sparse entry at offset ${String(offset)}; this reader does not expand sparse files.`,
+    `${memberName} has a ${dialect} sparse entry at offset ${String(offset)}; this reader does not expand sparse files.`,
   );
 
 const parseTar = (
@@ -559,10 +564,10 @@ const parseTar = (
     ) {
       const fields: Partial<Record<PaxKey, string>> = {};
       const undecodable = new Set<string>();
-      let sparse = false;
+      let sparse: ReturnType<typeof sparsePaxDialect>;
       const paxError = walkPaxRecords(payload, (keyBytes, valueBytes) => {
         const key = Buffer.from(keyBytes).toString("utf8");
-        if (key.startsWith("GNU.sparse.")) sparse = true;
+        if (valueBytes.length > 0) sparse ??= sparsePaxDialect(key);
         if (!isPaxKey(key)) return;
         const decoded = tarValueText(valueBytes);
         fields[key] = decoded.text;
@@ -577,10 +582,10 @@ const parseTar = (
             `PAX extended header in ${memberName} at offset ${String(offset)} has an unreadable record at byte ${String(paxError.offset)}.`,
           ),
         };
-      if (sparse)
+      if (sparse !== undefined)
         return {
           ...result,
-          error: sparseTarFailure(memberName, offset),
+          error: sparseTarFailure(memberName, offset, sparse),
         };
       const isGlobal = typeFlag === TAR_TYPEFLAGS.paxGlobal;
       const target = isGlobal ? globalPax : pax;

@@ -1046,6 +1046,38 @@ it("refuses a GNU PAX sparse entry instead of reporting its stored name and size
   expect(error.message).toMatch(/GNU sparse entry/u);
 });
 
+it.each([
+  ["SCHILY.realsize", "4097"],
+  ["SUN.holesdata", " 2 4"],
+] as const)("refuses a sparse PAX payload marked by %s", async (key, value) => {
+  const error = await expectFailure(
+    () =>
+      parseDataEntries([
+        {
+          name: "./PaxHeaders/image",
+          type: "x",
+          content: paxRecord(key, value),
+        },
+        { name: "./usr/share/image", content: "abcd" },
+      ]),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("unsupported");
+  expect(error.message).toContain(`${key.split(".")[0]} sparse entry`);
+});
+
+it("keeps ordinary files after an empty sparse PAX deletion", async () => {
+  const report = await parseDataEntries([
+    {
+      name: "./PaxHeaders/image",
+      type: "x",
+      content: paxRecord("SUN.holesdata", ""),
+    },
+    { name: "./usr/share/image", content: "abcd" },
+  ]);
+  expect(report.data_entries.at(-1)?.path).toBe("usr/share/image");
+});
+
 it("refuses an old GNU sparse entry", async () => {
   const error = await expectFailure(
     () =>
