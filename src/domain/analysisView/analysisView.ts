@@ -118,7 +118,10 @@ import { projectNativeFunctionView } from "./nativeFunctionView.js";
 import { projectEvmInterfaceView } from "./evmInterfaceView.js";
 import { projectArtifactInventoryView } from "./artifactInventoryView.js";
 import { projectManagedArtifactView } from "./managedArtifactView.js";
-import { projectManagedMemberView } from "./managedMemberView.js";
+import {
+  prepareManagedMemberProjector,
+  projectManagedMemberView,
+} from "./managedMemberView.js";
 import { projectWasmArtifactView } from "./wasmArtifactView.js";
 import { projectMachoView } from "./machoView.js";
 import { projectInterfaceBuilderView } from "./interfaceBuilderView.js";
@@ -141,7 +144,10 @@ import { projectAndroidSymbolSummary } from "./androidSymbolView.js";
 import { projectAndroidClassView } from "./androidClassView.js";
 import { projectAndroidJniView } from "./androidJniView.js";
 import { projectDartAotView } from "./dartAotView.js";
-import { projectIl2cppMetadataView } from "./il2cppMetadataView.js";
+import {
+  prepareIl2cppMetadataProjector,
+  projectIl2cppMetadataView,
+} from "./il2cppMetadataView.js";
 
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import type { AnalysisViewRequest } from "./analysisViewRequest.js";
@@ -213,10 +219,12 @@ export function* prepareReportArrayProjector(
     AnalysisViewRequest,
     {
       readonly kind:
+        | "il2cpp-metadata"
         | "artifact-comparison"
         | "artifact-extraction"
         | "bundle-comparison"
         | "file-strings"
+        | "managed-members"
         | "source-to-bundle"
         | "summary";
     }
@@ -229,6 +237,11 @@ export function* prepareReportArrayProjector(
     const result = yield* projectBundleComparisonViewSteps(parent, view);
     return () => result;
   }
+  if (
+    view.kind === "il2cpp-metadata" ||
+    (view.kind === "summary" && parent.operation === "inspect_il2cpp_metadata")
+  )
+    return yield* prepareIl2cppMetadataProjector(parent, view);
   switch (view.kind) {
     case "artifact-comparison":
       return yield* prepareArtifactComparisonProjector(parent, view);
@@ -244,6 +257,9 @@ export function* prepareReportArrayProjector(
       const result = yield* projectFileStringsViewSteps(parent, view);
       return () => result;
     }
+    case "managed-members":
+      if (parent.operation !== "inspect_managed_members") return undefined;
+      return yield* prepareManagedMemberProjector(parent, view);
     case "source-to-bundle":
     case "summary": {
       if (

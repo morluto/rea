@@ -163,7 +163,7 @@ export const parseMachoLayout = (
   while (framing.nextOffset !== null) {
     const cursor = slice + table.headerSize + framing.nextOffset;
     const frame = framing.read(bytes.subarray(cursor, cursor + 8));
-    if (!frame.ok) throw malformedInput("macho", frame.error);
+    if (!frame.ok) throw malformedInput("macho", frame.error.message);
     const command = {
       cursor,
       kind: frame.value.command,

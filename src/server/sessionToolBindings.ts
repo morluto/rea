@@ -686,7 +686,7 @@ export const bindSessionRecordTools = ({
       await dispatchQueuedInterrupts();
       if (isAborted(signal))
         return err(cancelledBy("import_evidence_bundle", signal));
-      const imported = session.importEvidenceBundle(loaded.value);
+      const imported = await session.importEvidenceBundle(loaded.value, signal);
       return imported.ok
         ? ok({
             imported: imported.value.recordsAdded,

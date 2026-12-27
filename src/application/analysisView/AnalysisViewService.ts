@@ -47,6 +47,10 @@ import {
   formatRecordPageSource,
   prepareArtifactInventoryProjector,
 } from "../../domain/analysisView/artifactInventoryView.js";
+import {
+  isWasmTextFacet,
+  prepareWasmTextProjector,
+} from "../../domain/analysisView/wasmArtifactView.js";
 import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -397,30 +401,41 @@ const projectInterruptibleResolvedView = async (
     view.kind === "item";
   const artifactComparisonSummary =
     view.kind === "summary" && parent.operation === "compare_artifacts";
+  const managedMemberPage =
+    view.kind === "managed-members" &&
+    parent.operation === "inspect_managed_members";
   const fileStringsSummary =
     view.kind === "summary" && parent.operation === "inspect_file_strings";
   const reportArraySummary =
     view.kind === "summary" &&
     (parent.operation === "compare_bundles" ||
+      parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "compare_source_to_bundle" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);
   const artifactInventorySummary =
     view.kind === "summary" &&
     (parent.operation === "inventory_artifact" ||
       parent.operation === "inspect_artifact");
+  const wasmTextView =
+    view.kind === "wasm" &&
+    parent.operation === "inspect_wasm_artifact" &&
+    isWasmTextFacet(view.facet);
   if (
     signal === undefined ||
     ((view.kind === "page" || view.kind === "item") &&
       view.collection !== "modules") ||
     (!fileStringsSummary &&
+      !managedMemberPage &&
       !reportArraySummary &&
       view.kind !== "evidence-json" &&
       !javascriptApplicationView &&
       view.kind !== "bundle-comparison" &&
       view.kind !== "file-strings" &&
+      view.kind !== "il2cpp-metadata" &&
       view.kind !== "source-to-bundle" &&
       view.kind !== "inventory" &&
       !artifactInventorySummary &&
+      !wasmTextView &&
       view.kind !== "artifact-extraction" &&
       view.kind !== "artifact-comparison" &&
       !artifactComparisonSummary)
@@ -454,7 +469,9 @@ const projectInterruptibleResolvedView = async (
         ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
         : javascriptApplicationView
           ? prepareJavaScriptApplicationProjector(viewParent, view)
-          : prepareReportArrayProjector(viewParent, view);
+          : view.kind === "wasm"
+            ? prepareWasmTextProjector(viewParent, view)
+            : prepareReportArrayProjector(viewParent, view);
   try {
     const readySteps = comparisonSteps ?? steps;
     let step = readySteps.next();
