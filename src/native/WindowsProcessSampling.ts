@@ -10,9 +10,9 @@ import {
   isAborted,
 } from "../domain/analysisErrorCore.js";
 import { isPeFormat, type BinaryTarget } from "../domain/binaryTargetTypes.js";
-import { fixedNativeAllowance } from "../domain/native/nativeDeadlines.js";
 import {
   aggregateWindowsProcessSamples,
+  WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES,
   WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
   windowsProcessCpuTimesSchema,
   windowsProcessMemoryCountersSchema,
@@ -23,6 +23,7 @@ import {
   type WindowsProcessSamplingInput,
   type WindowsProcessSamplingResult,
 } from "../domain/native/windowsProcessSampling.js";
+import { producerLimitControl } from "../domain/producerResourceLimits.js";
 import { decodeLimit } from "../domain/parseFailure.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -152,25 +153,36 @@ const validateSnapshotIdentity = (
 
 const createOutputBudgetError = (
   requiredBytes: number,
+  effectiveBudgetBytes: number,
 ): AnalysisResourceConstraintError =>
   parseLimitConstraint(
     OPERATION,
     "memory",
     decodeLimit(
       "windows-process-sample",
-      `Windows process samples exceeded the fixed 64 MiB output budget (${String(WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES)} bytes). Reduce max_samples, max_threads, or max_modules, or disable include_threads / include_modules. This release has no runtime override.`,
+      `Windows process samples exceeded the output budget of ${String(effectiveBudgetBytes)} bytes. Reduce max_samples, max_threads, or max_modules or disable include_threads / include_modules${
+        effectiveBudgetBytes < WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES
+          ? `, or raise producer_limits.output_bytes (up to ${String(WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES)} bytes)`
+          : ""
+      }.`,
       {
         name: "sample_windows_process_output_bytes",
-        maximum: WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
+        maximum: effectiveBudgetBytes,
         required: requiredBytes,
       },
     ),
-    fixedNativeAllowance(
-      "The Windows process sampling output allowance",
-      "capture",
-      WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
-      "bytes",
-    ),
+    {
+      retryable: false,
+      limit: {
+        ...producerLimitControl(
+          "output_bytes",
+          effectiveBudgetBytes,
+          WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
+          WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES,
+        ),
+        required_value: requiredBytes,
+      },
+    },
   );
 
 export const finalizeWindowsProcessSampling = (
@@ -248,6 +260,9 @@ export const sampleWindowsProcess = async (
   let launchTime: number | undefined;
   let mappedNtPath: string | undefined;
   let accumulatedBytes = 0;
+  const outputBudgetBytes =
+    input.producer_limits?.output_bytes ??
+    WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES;
   let exitedDuringSampling = false;
   const extraGaps: string[] = [];
   let extraTruncated = false;
@@ -338,12 +353,12 @@ export const sampleWindowsProcess = async (
       const sampleBytes =
         OUTPUT_BUDGET_WEIGHT *
         Buffer.byteLength(JSON.stringify(response.result));
-      if (
-        accumulatedBytes + sampleBytes >
-        WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES
-      )
+      if (accumulatedBytes + sampleBytes > outputBudgetBytes)
         return err({
-          error: createOutputBudgetError(accumulatedBytes + sampleBytes),
+          error: createOutputBudgetError(
+            accumulatedBytes + sampleBytes,
+            outputBudgetBytes,
+          ),
         });
       accumulatedBytes += sampleBytes;
       launchTime ??= response.result.launch_time;

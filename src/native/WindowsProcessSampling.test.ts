@@ -18,11 +18,9 @@ import {
   AnalysisInputError,
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
+import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
-import {
-  classifyWindowsModule,
-  WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
-} from "../domain/native/windowsProcessSampling.js";
+import { classifyWindowsModule } from "../domain/native/windowsProcessSampling.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { ExecFileOutputCancelledError } from "../process/ExecFileOutput.js";
 import type { WindowsNativeAuthority } from "../windows/WindowsNativeLoader.js";
@@ -536,16 +534,112 @@ describe("Windows read-only process sampling", () => {
     expect(value.coverage).toBe("partial");
   });
 
-  it("attaches fixedAllowance metadata when accumulated samples exceed the 64 MiB output budget", async () => {
+  it("reports default-budget exhaustion as an adjustable producer_limits.output_bytes budget", async () => {
     const gaps = ["x".repeat(20_000_000)];
+    const oneSampleBytes =
+      2 * Buffer.byteLength(JSON.stringify(makeSnapshot({ gaps })));
+    expect(oneSampleBytes).toBeLessThan(67_108_864);
+    expect(2 * oneSampleBytes).toBeGreaterThan(67_108_864);
+
     const error = expectResultError(await sample(() => ({ gaps })));
-    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
-    expect(error).toHaveProperty("fixedAllowance", {
-      name: "The Windows process sampling output allowance",
-      kind: "capture",
-      limit: WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
+    if (!(error instanceof AnalysisResourceConstraintError))
+      throw new Error("Expected an AnalysisResourceConstraintError");
+    expect(error.fixedAllowance).toBeUndefined();
+    expect(error.retryable).toBe(false);
+    expect(error.limit).toEqual({
+      control_kind: "parameter",
+      parameter: "producer_limits.output_bytes",
+      effective_value: 67_108_864,
       unit: "bytes",
+      minimum: 1,
+      maximum: 268_435_456,
+      default_value: 67_108_864,
+      applies_at: "next_call",
+      required_value: 2 * oneSampleBytes,
     });
+
+    const projected = projectAnalysisError(error);
+    expect(projected.details?.limit).toEqual(error.limit);
+    expect(projected.details?.refusal).toEqual({
+      kind: "adjustable_budget",
+      operation: "sample_windows_process",
+      control: "producer_limits.output_bytes",
+      effective_value: 67_108_864,
+      unit: "bytes",
+      range: { minimum: 1, maximum: 268_435_456 },
+      default_value: 67_108_864,
+      required_value: 2 * oneSampleBytes,
+    });
+    expect(projected.details?.reported_limits).toMatchObject({
+      maximum: 67_108_864,
+    });
+    expect(projected.remediation.action).toContain(
+      "producer_limits.output_bytes",
+    );
+    expect(error.partialObservation).toBeDefined();
+  });
+
+  it("applies a lower producer_limits.output_bytes budget to the initial snapshot", async () => {
+    const gaps = ["x".repeat(20_000_000)];
+    const oneSampleBytes =
+      2 * Buffer.byteLength(JSON.stringify(makeSnapshot({ gaps })));
+    expect(oneSampleBytes).toBeGreaterThan(39_000_000);
+
+    const error = expectResultError(
+      await sample(() => ({ gaps }), {
+        duration_ms: 0,
+        producer_limits: { output_bytes: 39_000_000 },
+      }),
+    );
+    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
+    expect(error.limit).toMatchObject({
+      control_kind: "parameter",
+      parameter: "producer_limits.output_bytes",
+      effective_value: 39_000_000,
+      default_value: 67_108_864,
+      maximum: 268_435_456,
+      required_value: oneSampleBytes,
+    });
+  });
+
+  it("admits accumulated samples above 64 MiB when producer_limits.output_bytes raises the budget", async () => {
+    const gaps = ["x".repeat(20_000_000)];
+    const value = expectResultValue(
+      await sample(() => ({ gaps }), {
+        producer_limits: { output_bytes: 150_000_000 },
+      }),
+    );
+    expect(value.sampling.sample_count).toBe(3);
+    expect(value.limitations.at(-1)).toContain("150000000");
+    expect(value.limitations.at(-1)).toContain("producer_limits.output_bytes");
+  });
+
+  it("keeps default limitations text unchanged and validates output_bytes bounds", async () => {
+    const defaulted = expectResultValue(await sample(() => ({})));
+    expect(defaulted.limitations.at(-1)).toBe(
+      "Sampling is bounded by caller-selected duration_ms (500 ms), interval_ms (250 ms), max_samples (100), max_threads (256), max_modules (512), and the fixed 64 MiB output budget.",
+    );
+
+    const atMaximum = expectResultValue(
+      await sample(() => ({}), {
+        duration_ms: 0,
+        producer_limits: { output_bytes: 268_435_456 },
+      }),
+    );
+    expect(atMaximum.sampling.sample_count).toBe(1);
+
+    for (const producer_limits of [
+      { output_bytes: 0 },
+      { output_bytes: -1 },
+      { output_bytes: 1.5 },
+      { output_bytes: 268_435_457 },
+      { output_bytes: 67_108_864, extra: true },
+    ]) {
+      const error = expectResultError(
+        await sample(() => ({}), { duration_ms: 0, producer_limits }),
+      );
+      expect(error).toBeInstanceOf(AnalysisInputError);
+    }
   });
 
   it("preserves collected partial samples when cancelled mid-window", async () => {

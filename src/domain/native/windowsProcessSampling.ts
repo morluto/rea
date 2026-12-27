@@ -10,6 +10,7 @@ export const WINDOWS_PROCESS_SAMPLE_MAX_SAMPLES = 1_000;
 export const WINDOWS_PROCESS_SAMPLE_MAX_THREADS = 4_096;
 export const WINDOWS_PROCESS_SAMPLE_MAX_MODULES = 4_096;
 export const WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES = 64 * 1024 * 1024;
+export const WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES = 256 * 1024 * 1024;
 
 export const windowsProcessSamplingInputSchema = z.strictObject({
   pid: z
@@ -68,6 +69,18 @@ export const windowsProcessSamplingInputSchema = z.strictObject({
     .default(true)
     .describe(
       "Enumerate loaded modules and their backing-file paths at start and end to classify system vs third-party DLLs and load/unload deltas.",
+    ),
+  producer_limits: z
+    .strictObject({
+      output_bytes: z
+        .int()
+        .positive()
+        .max(WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES)
+        .optional(),
+    })
+    .optional()
+    .describe(
+      "Per-call cumulative sampling output budget. output_bytes bounds the weighted sum of collected sample snapshots (default 64 MiB, maximum 256 MiB); omitted fields keep defaults and changes apply on this call. It does not raise the fixed 64 MiB per-reply worker protocol limit or transport limits.",
     ),
 });
 
@@ -658,12 +671,16 @@ export const aggregateWindowsProcessSamples = (args: {
     coverageAccumulator.recordOmission("sampling reached a configured bound");
   for (const gap of gaps) coverageAccumulator.recordOmission(gap);
   const coverage = coverageAccumulator.finalizeKnown();
+  const outputBudgetText =
+    input.producer_limits?.output_bytes === undefined
+      ? "the fixed 64 MiB output budget"
+      : `a caller-selected ${String(input.producer_limits.output_bytes)} byte output budget via producer_limits.output_bytes`;
   const limitations = [
     "Read-only observation of one explicitly selected already-running Windows process bound to the active PE executable target; REA starts no target process, injects no DLL or code, and requests no elevation.",
     "Initial target binding verifies exact PID, process creation time, live MEM_IMAGE backing file identity (NT object path, volume/file ID, PE header metadata), and SHA-256; subsequent samples re-verify PID liveness, creation time, and mapped backing path. Native probes run inside a Job-Object-owned worker process so cancellation stops even stalled file reads.",
     "Per-thread CPU deltas attribute time only across intervals where a thread was observed in both snapshots (keyed by TID and creation time). Short-lived threads that start and exit between intervals are not captured.",
     "Module classification marks paths under Windows (%SystemRoot%) as system, paths under the target executable directory as target-directory, and other loaded modules as third-party; module deltas compare the first and last snapshots.",
-    `Sampling is bounded by caller-selected duration_ms (${String(input.duration_ms)} ms), interval_ms (${String(input.interval_ms)} ms), max_samples (${String(input.max_samples)}), max_threads (${String(input.max_threads)}), max_modules (${String(input.max_modules)}), and the fixed 64 MiB output budget.`,
+    `Sampling is bounded by caller-selected duration_ms (${String(input.duration_ms)} ms), interval_ms (${String(input.interval_ms)} ms), max_samples (${String(input.max_samples)}), max_threads (${String(input.max_threads)}), max_modules (${String(input.max_modules)}), and ${outputBudgetText}.`,
   ];
 
   return windowsProcessSamplingResultSchema.parse({

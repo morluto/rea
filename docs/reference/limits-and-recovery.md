@@ -386,6 +386,7 @@ rejected.
 | `decode_android_resources`                                   | `output_bytes` 4 MiB of retained `apktool d` stdout and stderr, at most the JavaScript string limit                                                                                           |
 | `decompile_jvm_artifact`                                     | `diagnostic_bytes` 4 MiB of retained Vineflower stdout and stderr, at most 64 MiB                                                                                                             |
 | `inspect_asset_catalog`                                      | `output_bytes` 64 MiB for each assetutil stream and the JSON retained across all catalogs, at most 128 MiB (the in-process decode bound)                                                      |
+| `sample_windows_process`                                     | `output_bytes` 64 MiB of cumulative weighted sample output, at most 256 MiB (does not raise the fixed 64 MiB per-reply worker limit)                                                          |
 
 #### Session default for producer output
 

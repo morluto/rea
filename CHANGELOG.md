@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Breaking** `sample_windows_process` accepts `producer_limits.output_bytes` to override its cumulative 64 MiB output budget per call up to 256 MiB; budget refusals now report `adjustable_budget` with `details.limit` for `producer_limits.output_bytes` instead of `fixed_ceiling` allowance metadata. [#14237](https://github.com/morluto/rea/issues/14237).
+
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
 - Stop validating and summarizing a retained OCI image layout when MCP cancels the request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).

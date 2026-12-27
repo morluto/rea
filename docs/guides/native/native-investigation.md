@@ -1706,7 +1706,10 @@ Caller controls bound every dimension: `duration_ms` (`0` for a single
 snapshot, up to 180000 ms, default 2000), `interval_ms` (50..60000, default
 250), `max_samples` (1..1000, default 100), `max_threads` (1..4096, default
 256), `max_modules` (1..4096, default 512), `include_threads`, and
-`include_modules`, alongside the fixed 64 MiB output budget. Cancelling
+`include_modules`, alongside a cumulative output budget (default 64 MiB,
+overridable on this call with `producer_limits.output_bytes` / CLI
+`--producer-limits` up to 256 MiB; budget refusals report `adjustable_budget`
+and do not raise the fixed 64 MiB per-reply worker protocol limit). Cancelling
 mid-window returns `AnalysisCancelledError` with all already-collected samples
 in `partial_observation`; if the target exits mid-window, collected samples are
 returned cleanly with `exited_during_sampling: true` and `coverage: "partial"`.
