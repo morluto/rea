@@ -565,10 +565,20 @@ it.each([
   ["01.002.0.0", "1.2", false],
   ["0", "00.0", false],
   ["1.2", "1.3rc1", false],
-  ["1.3+local", "1.2", false],
+  ["1.3+local", "1.2", true],
+  ["1.2+cpu", "1.2", true],
+  ["1.2", "1.2+cpu", true],
+  ["1.2+cpu", "1.2+cu124", true],
+  ["1.2+cpu", "1.2+cpu.0", true],
+  ["1.2+01a", "1.2+1a", true],
+  ["1.2+9007199254740992", "1.2+9007199254740993", true],
+  ["1.2.0+CPU.01.x", "1.02+cpu-1_X", false],
+  ["1.2+cpu", "1.3+cpu..1", false],
+  ["1.2+cpu", "1.3+", false],
+  ["1.2+cpu", "1.3rc1+cpu", false],
   ["1.3", "1..2", false],
 ] as const)(
-  "compares plain wheel release %s with METADATA Version %s",
+  "compares wheel version %s with METADATA Version %s",
   async (named, declared, mismatch) => {
     const bytes = await pythonWheelFixture({
       members: {
@@ -584,7 +594,10 @@ it.each([
       mismatch,
     );
     expect(report.coverage.status).toBe("complete");
-    expect(report.record_states.hash_mismatch).toBe(0);
+    expect(report.record_states).toMatchObject({
+      verified: 6,
+      hash_mismatch: 0,
+    });
   },
 );
 

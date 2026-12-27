@@ -99,7 +99,7 @@ export const WHEEL_LIMITATIONS = {
   distributionMismatch:
     "The distribution name in the wheel file name differs from the Name field in METADATA after normalization.",
   versionMismatch:
-    "The numeric release in the wheel file name differs from the Version field in METADATA.",
+    "The version in the wheel file name differs from the Version field in METADATA.",
   buildMismatch:
     "The build tag in the file name differs from the Build field in WHEEL.",
   tagMismatch:
@@ -167,23 +167,43 @@ const normalizedDistribution = (name: string): string =>
 const normalizeLeadingDigits = (value: string): string =>
   value.replace(/^0+(?=\d)/u, "");
 
-const plainRelease = (version: string): boolean =>
-  /^\d[\d.]*$/u.test(version) &&
-  !version.endsWith(".") &&
-  !version.includes("..");
+const numericVersion = (version: string) => {
+  if (/[._+-](?:[._+-]|$)/u.test(version)) return undefined;
+  const match = /^(\d[\d.]*)(?:\+([a-zA-Z0-9._-]+))?$/u.exec(version);
+  if (match === null) return undefined;
+  return { release: match[1]!, local: match[2] ?? "" };
+};
 
-const differentReleases = (named: string, declared: string): boolean => {
-  if (named === declared || !plainRelease(named) || !plainRelease(declared))
-    return false;
-  const left = named.matchAll(/\d+/gu);
-  const right = declared.matchAll(/\d+/gu);
+const normalizedSegment = (value: string): string =>
+  /^\d+$/u.test(value) ? normalizeLeadingDigits(value) : value.toLowerCase();
+
+const differentSegments = (
+  named: string,
+  declared: string,
+  part: "release" | "local",
+): boolean => {
+  if (named === declared) return false;
+  const padding = part === "release" ? "0" : "";
+  const left = named.matchAll(/[a-zA-Z0-9]+/gu);
+  const right = declared.matchAll(/[a-zA-Z0-9]+/gu);
   for (;;) {
     const a = left.next().value?.[0];
     const b = right.next().value?.[0];
     if (a === undefined && b === undefined) return false;
-    if (normalizeLeadingDigits(a ?? "0") !== normalizeLeadingDigits(b ?? "0"))
+    if (normalizedSegment(a ?? padding) !== normalizedSegment(b ?? padding))
       return true;
   }
+};
+
+const differentVersions = (named: string, declared: string): boolean => {
+  if (named === declared) return false;
+  const left = numericVersion(named);
+  const right = numericVersion(declared);
+  if (left === undefined || right === undefined) return false;
+  return (
+    differentSegments(left.release, right.release, "release") ||
+    differentSegments(left.local, right.local, "local")
+  );
 };
 
 const compatibilityTagSet = (tags: readonly string[]): Set<string> => {
@@ -480,7 +500,7 @@ export const parsePythonWheel = async (
       if (
         filename !== null &&
         metadata.version !== null &&
-        differentReleases(filename.version, metadata.version)
+        differentVersions(filename.version, metadata.version)
       )
         limitations.push(WHEEL_LIMITATIONS.versionMismatch);
       if (
