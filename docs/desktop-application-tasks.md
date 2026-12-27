@@ -166,6 +166,11 @@ operation `describe_desktop_application_task` and predicate type
   text changed, then elements added or removed whole, then values changed,
   added and removed, an entry or a JSON value added whole through its
   members, and an empty array or object as it is.
+  For JSON entries and for removals inside any structured entry the draft
+  includes the saved format in the selector, as in
+  `/entries/[name=state.json][format=json]/view/obsolete`. If an incomplete
+  save leaves only text, its missing keys and its own `line_count` cannot
+  stand in for the document's values.
   - A selector names a member by its tag, then by its identifiers (`name`,
     `id`, `xid`, `xml:id`), then by one other attribute, a name-like key such
     as Scribus's `ANNAME` or `inkscape:label`, a worded value or an integer of
@@ -793,7 +798,9 @@ is cut. A position is decided on what the view holds. Like a file, an entry
 that has no view (binary, not read, or a database or archive inside the
 archive) fails every check into its `view`; its `null` there is no value, while
 an entry holding the JSON document `null` reads as `null`. Checks on its `name`,
-`size`, `sha256` and `format` still read.
+`size`, `sha256` and `format` still read. When a pointer into an entry's
+`view` selects it by name and format together, the name must also be unique.
+Two copies of `state.json` fail that check even if only one parses as JSON.
 
 XML that uses namespaces is named as the document spells it, in both
 evaluators: an element or attribute by its prefixed name, such as `text:p`
