@@ -81,6 +81,8 @@ describe("MCP runtime errors", () => {
     ["http", "REA_GHIDRA_PROJECT_PATH", resolve("packed.gzf")],
     [undefined, "REA_IDA_MCP_CONFIG", "relative.json"],
     ["http", "REA_IDA_MCP_CONFIG", "relative.json"],
+    [undefined, "REA_BINARY_NINJA_MCP_CONFIG", "relative.json"],
+    ["http", "REA_BINARY_NINJA_MCP_CONFIG", "relative.json"],
   ] as const)(
     "starts with a warning over %s transport when only %s is invalid",
     async (transport, setting, value) => {

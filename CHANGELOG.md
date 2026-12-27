@@ -4,8 +4,12 @@
 
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
+- Stop validating and summarizing a retained OCI image layout when MCP cancels the request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Stop validating and counting the files in a retained desktop directory when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Read the ARM64 PE exception directory in `inspect_pe_unwind_ranges`, with the packed or `.xdata` unwind fields of each entry. Packed entries have no unwind record, so `unwind_rva` can now be `null`, as can `end_rva` when an entry cannot be decoded. [#25011](https://github.com/morluto/rea/issues/25011).
+
+- Identify the application and its state directories in desktop entries that use a qualified Flatpak reference. [#25651](https://github.com/morluto/rea/pull/25651). Thanks @2SinceJuly.
 
 - Report the saved snapshot path when a batch is cancelled after publication.
 
@@ -13,17 +17,27 @@
 
 - Avoid reporting a possible continuation in `inspect-file-strings` when the visible byte of a split UTF-16 code unit rules out a printable character.
 
+- Read positive zero-padded PAX record lengths in TAR and Debian packages, including archives written by OCaml tar. [#25657](https://github.com/morluto/rea/pull/25657). Thanks @2SinceJuly.
+
 - Recognize sparse TAR members marked by `SCHILY.realsize` or `SUN.holesdata` so archive and Debian package inspection avoid reporting their stored bytes as complete files. [#25613](https://github.com/morluto/rea/pull/25613). Thanks @ShuaixinHuang.
 
 - Honor cancellation while Go binary and PE resource inspections wait for an earlier file handle to close. The existing cleanup continues.
+
+- Omit empty .NET runtime and native group markers from desktop file inventories. [#25638](https://github.com/morluto/rea/pull/25638). Thanks @ShuaixinHuang.
+
+- Preserve pre-1970 modification times in Qt resource inventories for standalone and embedded resources. [#25675](https://github.com/morluto/rea/pull/25675). Thanks @2SinceJuly.
 
 - Compare non-interlaced 8-bit grayscale PNGs with RGB screenshots while preserving alpha and grayscale transparency keys. [#25607](https://github.com/morluto/rea/pull/25607). Thanks @ShuaixinHuang.
 
 - Resolve local Electron renderer URLs with backslashes in the query or fragment while keeping the original URL in the report. [#829](https://github.com/morluto/rea/issues/829).
 
+- Preserve the exclusive upper OS version in macOS installer package reports when a Distribution declares `before`. [#25674](https://github.com/morluto/rea/pull/25674). Thanks @2SinceJuly.
+
 - Protect duplicate settings in `rea.json` from being dropped during an edit. Keep one declaration of the named setting, then retry the original `rea config` command. [#25585](https://github.com/morluto/rea/pull/25585). Thanks @ShuaixinHuang.
 
 - **Breaking** `rea config --set` refuses conflicting values for the same setting before writing `rea.json`. Pass one intended value per setting. [#25619](https://github.com/morluto/rea/pull/25619). Thanks @ShuaixinHuang.
+
+- Report Maven POM dependency versions written as `LATEST` or `RELEASE` as dynamic selectors, preserving the authored values. [#25667](https://github.com/morluto/rea/pull/25667). Thanks @2SinceJuly.
 
 - Report a WebAssembly module-name subsection with a missing length as uninterpretable while retaining the core inspection and WAT.
 - Report WebAssembly debug-name maps with a missing entry count as uninterpretable while retaining decoded module names, core inspection, and WAT.
@@ -37,6 +51,8 @@
 - Run real Chrome source-map verification when a source-map parser changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run native MCP registration and JVM source verification when the Windows cross-compiler action changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Run the CLI and MCP inspection tests when the VSIX parser changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
 - Run CLI and MCP acceptance tests for saved Kubernetes audit logs when their reader changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
@@ -70,6 +86,8 @@
 - Read Git path inventories larger than the default Node.js subprocess buffer when planning CI. [#24326](https://github.com/morluto/rea/pull/24326). Thanks @MalikAhed.
 
 - Run real Android CLI and MCP verification on Linux and Windows x64 when Android provider or verifier inputs change. [#740](https://github.com/morluto/rea/issues/740).
+- Use `binary-ninja` to inspect a file already open in the Binary Ninja GUI. REA checks the file identity, reads code across page boundaries and restores the previous view when the session closes. [GUI provider](https://github.com/morluto/rea/pull/5794). Thanks @ewrogers, @BigLongs0 and @coygeek.
+
 - Set `REA_GHIDRA_DIAGNOSTICS_DIR` to keep Ghidra logs after a session closes. A manifest records which logs were saved, incomplete or unavailable. [#8199](https://github.com/morluto/rea/pull/8199).
 - Report optional Cargo development dependencies as invalid declarations. Keep the dependency and its source location in the manifest report. [#25573](https://github.com/morluto/rea/pull/25573). Thanks @ShuaixinHuang.
 
@@ -100,6 +118,8 @@
 
 - Open MIPS32 debug files in `inspect-artifact` when `objcopy --only-keep-debug` removed the bytes of their ABI flags record. The flags stay unknown. [#25284](https://github.com/morluto/rea/pull/25284). Thanks @Plastic-time.
 
+- Analyze more MIPS router and camera programs with Ghidra: executables and shared libraries that declare the o32 ABI for MIPS-I, MIPS-II or MIPS32 Release 1. For these ISAs and Release 2, also open files that don't say how they pass floating-point values. [#25526](https://github.com/morluto/rea/pull/25526). Thanks @Entrpi.
+
 - Load only the managed commands needed for inspection or Evidence workflows. Schema requests and missing-input errors now skip unrelated output schemas. [#15080](https://github.com/morluto/rea/issues/15080).
 
 - Give IL2CPP metadata and companion binaries their own file-size ceilings. Report the observed size and offer an exact retry when the selected file fits within its ceiling. [#25492](https://github.com/morluto/rea/pull/25492). Thanks @2SinceJuly.
@@ -125,6 +145,8 @@
 - Honor MCP cancellation that arrives while sizing the final part of a retained Evidence read. The retained record stays available for another request. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop indexing retained Evidence when an operation-filtered MCP summary or record request is cancelled. A retry rebuilds the index and returns the complete counts. [#1065](https://github.com/morluto/rea/issues/1065).
 - Honor MCP cancellation queued during the last encoding chunk of an immutable tool reply or a typed error. Saved Evidence remains available on retry. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop validating and ranking a retained managed-feature inventory when MCP cancels the summary. The original Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Stop scanning retained Python wheel contents when an MCP summary is cancelled. Retrying returns the complete counts for the same Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Report the file offset and command-local byte counts for incomplete Mach-O segment headers and section tables during Apple metadata selection.
@@ -973,6 +995,8 @@
 
 - Explain when Python wheel inspection cannot compare compatibility tags because the decoded WHEEL file has no nonempty Tag field. [#23424](https://github.com/morluto/rea/pull/23424). Thanks @2SinceJuly.
 
+- Report when the build tag in a Python wheel filename conflicts with the Build field in WHEEL, retaining both original values. [#25661](https://github.com/morluto/rea/pull/25661). Thanks @2SinceJuly.
+
 - Report a limitation when the distribution in a Python wheel filename disagrees with the name in METADATA. Coverage stays unchanged. Equivalent spellings still match. [#25594](https://github.com/morluto/rea/pull/25594). Thanks @ShuaixinHuang.
 
 - Keep Python wheel members with an empty first path component in the inventory and omit that component from `top_level`. [#25640](https://github.com/morluto/rea/pull/25640). Thanks @2SinceJuly.
@@ -1383,6 +1407,8 @@
 
 - Report a plain Mega Drive ROM cut inside its four-byte `SEGA` magic as truncated. [#22121](https://github.com/morluto/rea/pull/22121). Thanks @XiaoBinGan.
 
+- Stop validating and summarizing a retained VSIX package when MCP cancels the request. The original inspection remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Report a VS Code extension (.vsix) cut inside its four-byte ZIP signature as truncated.
 
 - Distinguish Java classes from universal Mach-O binaries in VSIX inventories and recognize FAT64 Mach-O members in both byte orders. [#25328](https://github.com/morluto/rea/pull/25328). Thanks @ShuaixinHuang.
@@ -1392,6 +1418,8 @@
 - Read optional ZIP64 archives even when the archive comment ends with bytes that resemble another directory footer. [#23766](https://github.com/morluto/rea/pull/23766). Thanks @XiaoBinGan.
 
 - Report truncated ZIP archives whose entry sizes follow the data, with an undetermined entry boundary when the descriptor cannot be established. [#23477](https://github.com/morluto/rea/pull/23477). Thanks @Febrianggi.
+
+- Report invalid UTF-8 in Ogg Opus user comments, including comments split across pages. Vendor metadata and audio remain available. [#25637](https://github.com/morluto/rea/pull/25637). Thanks @ShuaixinHuang.
 
 - Report an Ogg Opus file whose OpusTags packet ends inside its vendor or comment list as truncated, instead of listing the bytes after it as complete audio. [#22565](https://github.com/morluto/rea/pull/22565). Thanks @Plastic-time.
 
@@ -2656,6 +2684,8 @@
 
 - Report the inventoried log total in EVTX `summary.events` instead of the listed page size, so paging past the end no longer claims an empty log and logs larger than one page are not under-counted. [#19863](https://github.com/morluto/rea/issues/19863).
 
+- Preserve directory suffixes in NuGet manifest relationships so directory references cannot select similarly named files. [#25659](https://github.com/morluto/rea/pull/25659). Thanks @2SinceJuly.
+
 - Report each missing NuGet manifest target even when another relationship points to a valid manifest. [#20648](https://github.com/morluto/rea/pull/20648).
 
 - Inspect OCI images with a null runtime config without marking the image malformed. [#20339](https://github.com/morluto/rea/pull/20339). Thanks @mvanhorn.
@@ -2889,6 +2919,8 @@
 - Keep authenticated Evidence when a target snapshot includes the entire retained bundle, saving repeated validation during export.
 
 - Read tar and ZIP files whose member names contain `//` or `/./`, such as those `tar -cf x.tar src/.` writes, instead of refusing the whole archive. `source_path` keeps the recorded name. PyTorch checkpoint inspection reports when more than one scalar or storage member shares a logical path. [#24733](https://github.com/morluto/rea/pull/24733). Thanks @Plastic-time.
+
+- Report replaced directories and directory permission changes in desktop checkpoints. [#25641](https://github.com/morluto/rea/pull/25641). Thanks @ShuaixinHuang.
 
 - Keep original file digests when retrying a desktop checkpoint after a write failure. [#19844](https://github.com/morluto/rea/pull/19844). Thanks @ShuaixinHuang.
 
@@ -3488,6 +3520,8 @@
 - Reuse the validated inventory when building an artifact inspection from the same authenticated Evidence payload.
 
 - Avoid keeping an index of file bodies during Debian package data inventory. [#19868](https://github.com/morluto/rea/pull/19868). Thanks @ShuaixinHuang01.
+
+- Report unreadable PAX owner IDs as unknown in Debian package inventories, keeping the file and its other metadata. [#25664](https://github.com/morluto/rea/pull/25664). Thanks @2SinceJuly.
 
 - Preserve UTF-8 user and group names in Debian package reports, including fixed tar headers and PAX overrides. [#20079](https://github.com/morluto/rea/pull/20079). Thanks @xu91102.
 

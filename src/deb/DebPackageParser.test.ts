@@ -37,9 +37,13 @@ import {
   XZ_DICTIONARY_MAX_BYTES,
 } from "./xzDecoder.js";
 import { zstandardWindowFrameFixture } from "../../tests/fixtures/zipZstandard.js";
-import { collectEntriesWithCoverage } from "../../tests/fixtures/artifactEntries.js";
+import {
+  collectEntriesWithCoverage,
+  readArtifactEntries,
+} from "../../tests/fixtures/artifactEntries.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { ArArtifactReader } from "../artifacts/ArArtifactReader.js";
+import { TarArtifactReader } from "../artifacts/tar/TarArtifactReader.js";
 
 const artifact = (bytes: Uint8Array) => ({
   path: "/artifacts/hello.deb",
@@ -976,7 +980,7 @@ it("counts a hardlinked md5sums path as present in the inventory", async () => {
 });
 
 it.each(["x", "X"])(
-  "reads PAX records in %s headers by byte length, so a UTF-8 path keeps the next field",
+  "reads the zero-padded PAX record after a UTF-8 path in %s headers",
   async (type) => {
     const report = await parseDataEntries([
       { name: "./", type: "5", mode: 0o755, content: "" },
@@ -985,7 +989,7 @@ it.each(["x", "X"])(
         type,
         content: Buffer.concat([
           paxRecord("path", "./usr/share/café"),
-          paxRecord("linkpath", "target"),
+          Buffer.from("00000025 linkpath=target\n"),
         ]),
       },
       { name: "./usr/share/cafe", type: "2", linkname: "ignored" },
@@ -1910,6 +1914,50 @@ it("parses a long global PAX owner once rather than per entry", async () => {
   );
   expect(docs).toHaveLength(2048);
   expect(docs.every((entry) => entry.uid === 7 && entry.gid === 7)).toBe(true);
+});
+
+it("agrees with standalone tar on PAX owner IDs beyond the safe integer range", async () => {
+  const owners = (uid: string, gid: string) =>
+    Buffer.concat([paxRecord("uid", uid), paxRecord("gid", gid)]);
+  const large = "9007199254740992";
+  const header = { uid: 501, gid: 20 };
+  const data = tarArchive([
+    globalPaxHeader(owners(large, large)),
+    { name: "inherited", ...header },
+    {
+      name: "pax",
+      type: "x",
+      content: owners("", String(Number.MAX_SAFE_INTEGER)),
+    },
+    { name: "overridden", ...header },
+    { name: "restored", ...header },
+    globalPaxHeader(owners("", "")),
+    { name: "pax", type: "x", content: owners(large, large) },
+    { name: "local", ...header },
+    { name: "cleared", ...header },
+  ]);
+  const expected = [
+    { uid: null, gid: null },
+    { uid: 501, gid: Number.MAX_SAFE_INTEGER },
+    { uid: null, gid: null },
+    { uid: null, gid: null },
+    header,
+  ];
+  const path = await createTestTempFile("rea-deb-tar-", "data.tar", data);
+  const { entries } = await readArtifactEntries(new TarArtifactReader(path));
+  expect(entries.map((entry) => entry.formatMetadata)).toMatchObject(expected);
+  expect((await parseDataTar(data)).data_entries).toMatchObject(expected);
+});
+
+it("keeps unreadable PAX owner IDs unknown without dropping the file", async () => {
+  const data = tarArchive([
+    globalPaxHeader(paxRecord("uid", "bad")),
+    { name: "pax", type: "x", content: paxRecord("gid", "-1") },
+    { name: "file", uid: 501, gid: 20, content: "x" },
+  ]);
+  expect((await parseDataTar(data)).data_entries).toMatchObject([
+    { path: "file", uid: null, gid: null, size: 1 },
+  ]);
 });
 
 it("decodes fixed-width tar owners as UTF-8 and still honors PAX overrides", async () => {

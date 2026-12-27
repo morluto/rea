@@ -245,6 +245,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/acceptance/arArchiveExtraction.test.ts",
   ],
   ...[
+    "tests/acceptance/vsixPackageCli.test.ts",
+    "tests/boundary/mcp/vsixPackageMcp.test.ts",
+  ].map((owner) => ["src/vsix/VsixPackageParser.ts", owner]),
+  ...[
     "tests/acceptance/tarArchiveCli.test.ts",
     "tests/boundary/mcp/tarArchiveMcp.test.ts",
   ].map((owner) => ["src/artifacts/tar/TarArtifactReader.ts", owner]),

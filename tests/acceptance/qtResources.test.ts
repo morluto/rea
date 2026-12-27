@@ -16,7 +16,12 @@ import { readArtifactExtraction } from "../support/cli/artifactExtraction.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 const files = [
-  { path: "app/Main.qml", data: "Item {}\n", compression: "zstd" as const },
+  {
+    path: "app/Main.qml",
+    data: "Item {}\n",
+    compression: "zstd" as const,
+    modifiedMs: -1n,
+  },
   { path: "app/qmldir", data: "module App\n" },
 ];
 
@@ -52,6 +57,11 @@ cliTest.for(["resource file", "program"] as const)(
     expect(
       graph.occurrences.map(({ logical_path: path }) => path).sort(),
     ).toEqual([".", "app/Main.qml", "app/qmldir"]);
+    expect(
+      graph.occurrences.find(
+        ({ logical_path }) => logical_path === "app/Main.qml",
+      )?.format_metadata,
+    ).toMatchObject({ kind: "qt-rcc-entry", modified_ms: -1 });
 
     const extracted = readArtifactExtraction(
       await cli.run({

@@ -218,10 +218,14 @@ export const parseDistributionXml = (
     version: attributeOf(element, "version"),
     install_kbytes: uint32Attribute(element, "installKBytes"),
   }));
-  const allowedOsVersions = osVersionElements.map((element) => ({
-    min: attributeOf(element, "min"),
-    max: attributeOf(element, "max"),
-  }));
+  const allowedOsVersions = osVersionElements.map((element) => {
+    const before = attributeOf(element, "before");
+    return {
+      min: attributeOf(element, "min"),
+      max: attributeOf(element, "max"),
+      ...(before === null ? {} : { before }),
+    };
+  });
   return ok({
     title,
     pkg_refs: pkgRefs,

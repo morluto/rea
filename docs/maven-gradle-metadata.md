@@ -95,8 +95,11 @@ with `field` `optional`.
 For Gradle, a trailing `+` marks a dynamic selector. For example,
 `1.+` reports `dynamic`, while `+1` reports `literal`. A selector starting
 with `latest.` such as `latest.release` also reports `dynamic`. In a Maven
-POM, both `1.+` and `latest.release` report `literal`. Property references
-take precedence in both formats, so `${major}.+` reports `property`.
+POM, both `1.+` and `latest.release` report `literal`. The exact uppercase
+[Maven selectors](https://maven.apache.org/ref/3.9.11/maven-resolver-provider/xref/org/apache/maven/repository/internal/DefaultVersionResolver.html#L156)
+`LATEST` and `RELEASE` report `dynamic` in a POM and `literal` in Gradle
+module metadata. A version such as `1.2.RELEASE` remains `literal`. Property
+references take precedence in both formats, so `${major}.+` reports `property`.
 
 For Gradle module metadata, `gradle` records `format_version`,
 `created_by_gradle`, and each variant's name, `org.gradle.category`,

@@ -14,7 +14,11 @@ import type {
   VulkanPipelineCacheMetadata,
 } from "../../domain/formatMetadata/mediaAssetMetadata.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
-import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
+import {
+  decodeUtf8PreservingBomOrNull,
+  isStrictUtf8,
+  strictUtf8Decoder,
+} from "../../domain/strictUtf8.js";
 import type { MediaAssetReaderLimits } from "../../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "../../resources/index.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
@@ -265,6 +269,23 @@ const opusTagsFraming = () => {
   let word = 0;
   let wordBytes = 0;
   let comments = 0;
+  let commentNumber = 1;
+  let invalidComment: number | undefined;
+  let decoder: TextDecoder | undefined;
+  const checkComment = (part: Buffer): void => {
+    if (invalidComment !== undefined) return;
+    if (decoder === undefined && remaining === 0) {
+      if (!isStrictUtf8(part)) invalidComment = commentNumber;
+      return;
+    }
+    decoder ??= strictUtf8Decoder("preserve");
+    try {
+      decoder.decode(part, { stream: remaining !== 0 });
+    } catch {
+      invalidComment = commentNumber;
+    }
+    if (remaining === 0 || invalidComment !== undefined) decoder = undefined;
+  };
   let vendorLength: number | undefined;
   const vendorChunks: Buffer[] = [];
   const enter = (next: OpusTagsField | undefined, length = 4): void => {
@@ -286,6 +307,7 @@ const opusTagsFraming = () => {
       } else if (field === "commentLength") enter("comment", value);
       else {
         comments -= 1;
+        commentNumber += 1;
         enter(comments > 0 ? "commentLength" : undefined);
       }
     }
@@ -303,7 +325,8 @@ const opusTagsFraming = () => {
         if (field === "vendor") {
           if (vendorLength! <= MAX_VENDOR_BYTES)
             vendorChunks.push(Buffer.from(part));
-        } else if (field !== "comment")
+        } else if (field === "comment") checkComment(part);
+        else
           for (const byte of part) {
             word += byte * 2 ** (8 * wordBytes);
             wordBytes += 1;
@@ -314,6 +337,7 @@ const opusTagsFraming = () => {
     missing: (): string | undefined =>
       field === undefined ? undefined : OPUS_TAGS_FIELD_NAMES[field],
     vendorLength: (): number | undefined => vendorLength,
+    invalidComment: (): number | undefined => invalidComment,
     vendor: (): Buffer | undefined =>
       vendorLength !== undefined &&
       vendorLength <= MAX_VENDOR_BYTES &&
@@ -582,6 +606,12 @@ export const oggOpusLayout = async (
         "The OpusTags vendor string is not valid UTF-8, which RFC 7845 requires; the vendor fact was omitted.",
       );
   }
+
+  const invalidComment = tagsFraming.invalidComment();
+  if (invalidComment !== undefined)
+    limitations.push(
+      `OpusTags user comment ${String(invalidComment)} is not valid UTF-8, which RFC 7845 requires.`,
+    );
 
   const pageEnd = at;
   let declaredEnd = pageEnd;
