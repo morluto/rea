@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
-import type { Evidence } from "../../src/domain/evidence.js";
-import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
-import { buildGodotPck, type GodotPckMember } from "../fixtures/godotPck.js";
+import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
+import type { Evidence } from "../../../src/domain/evidence.js";
+import { createArtifactFixtureComparison } from "../../fixtures/artifactComparison.js";
+import { buildGodotPck, type GodotPckMember } from "../../fixtures/godotPck.js";
 
 const connectPackComparison = () =>
-  connectArtifactFixtureComparison(
+  createArtifactFixtureComparison(
     "rea-pck-comparison-",
     (member: GodotPckMember) => buildGodotPck(2, [member]),
   );

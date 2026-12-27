@@ -103,6 +103,7 @@
     },
     "format:check": {},
     "knip": {
+      "passThroughEnv": ["GITHUB_ACTIONS"],
       "dependsOn": ["compile"],
       "inputs": [
         ".gitignore",

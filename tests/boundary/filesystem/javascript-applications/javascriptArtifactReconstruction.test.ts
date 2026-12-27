@@ -63,6 +63,58 @@ import {
 } from "../../../fixtures/javascriptArtifactApplication.js";
 import { writeFixtureFiles } from "../../../support/javascriptApplicationFixture.js";
 
+type ArtifactFiles = Awaited<ReturnType<typeof readJavaScriptArtifactFiles>>;
+
+const openArtifact = async (root: string) => {
+  const snapshot = await scanCanonicalArtifactInventory(root, {});
+  const reader = closedAfterTest(
+    createJavaScriptArtifactReader(root, "directory"),
+  );
+  return {
+    snapshot,
+    read: (paths?: readonly string[]) =>
+      readJavaScriptArtifactFiles(reader, snapshot, undefined, paths),
+    build: (
+      files: ArtifactFiles,
+      analysis: Parameters<
+        typeof buildImmutableJavaScriptArtifactGraphSteps
+      >[2],
+      inventory = snapshot,
+    ) =>
+      completeJavaScriptAnalysisSteps(
+        buildImmutableJavaScriptArtifactGraphSteps(inventory, files, analysis),
+      ),
+  };
+};
+
+const withoutBytes = (
+  files: ArtifactFiles,
+  {
+    path,
+    container_sha256,
+    inventory_artifact_id,
+    kind,
+  }: JavaScriptArtifactFile,
+  known?: { readonly sha256: string; readonly bytes: number },
+): ArtifactFiles => ({
+  ...files,
+  files: files.files.filter((file) => file.path !== path),
+  unavailable_relevant_files: [
+    ...files.unavailable_relevant_files,
+    {
+      path,
+      container_sha256,
+      inventory_artifact_id,
+      kind,
+      ...(known ?? {
+        sha256: null,
+        bytes: null,
+        hash_status: "unavailable" as const,
+      }),
+    },
+  ],
+});
+
 it("does not let a known-absent optional import erase another application's page", async () => {
   const root = await createTestTempDirectory("rea-absent-optional-owner-");
   await writeFixtureFiles(root, {
@@ -326,14 +378,8 @@ it.each([
       "b/index.html": "competing owner",
       "index.html": "root decoy",
     });
-    const snapshot = await scanCanonicalArtifactInventory(root, {});
-    const reader = closedAfterTest(
-      createJavaScriptArtifactReader(root, "directory"),
-    );
-    const files = await readJavaScriptArtifactFiles(
-      reader,
-      snapshot,
-      undefined,
+    const { snapshot, read } = await openArtifact(root);
+    const files = await read(
       omission === "unselected"
         ? [
             "a/package.json",
@@ -348,22 +394,7 @@ it.each([
     if (bridge === undefined) throw new Error("Missing bridge");
     const partial = !omission.startsWith("unavailable")
       ? files
-      : {
-          ...files,
-          files: files.files.filter(({ path }) => path !== bridge.path),
-          unavailable_relevant_files: [
-            ...files.unavailable_relevant_files,
-            {
-              path: bridge.path,
-              container_sha256: bridge.container_sha256,
-              sha256: null,
-              bytes: null,
-              inventory_artifact_id: bridge.inventory_artifact_id,
-              kind: bridge.kind,
-              hash_status: "unavailable" as const,
-            },
-          ],
-        };
+      : withoutBytes(files, bridge);
     const graph = await immutableArtifactGraph(
       snapshot,
       partial,
@@ -404,14 +435,8 @@ it.each(["unselected", "unavailable"] as const)(
       "index.html": "artifact-root decoy",
       "app/index.html": "unproven application page",
     });
-    const snapshot = await scanCanonicalArtifactInventory(root, {});
-    const reader = closedAfterTest(
-      createJavaScriptArtifactReader(root, "directory"),
-    );
-    const files = await readJavaScriptArtifactFiles(
-      reader,
-      snapshot,
-      undefined,
+    const { snapshot, read } = await openArtifact(root);
+    const files = await read(
       omission === "unselected"
         ? ["app/package.json", "shared/window.cjs"]
         : undefined,
@@ -419,24 +444,7 @@ it.each(["unselected", "unavailable"] as const)(
     const entry = files.files.find(({ path }) => path === "shared/main.cjs");
     if (entry === undefined) throw new Error("Missing inventoried entry");
     const partial =
-      omission === "unselected"
-        ? files
-        : {
-            ...files,
-            files: files.files.filter(({ path }) => path !== entry.path),
-            unavailable_relevant_files: [
-              ...files.unavailable_relevant_files,
-              {
-                path: entry.path,
-                container_sha256: entry.container_sha256,
-                sha256: null,
-                bytes: null,
-                inventory_artifact_id: entry.inventory_artifact_id,
-                kind: entry.kind,
-                hash_status: "unavailable" as const,
-              },
-            ],
-          };
+      omission === "unselected" ? files : withoutBytes(files, entry);
     const graph = await immutableArtifactGraph(
       snapshot,
       partial,
@@ -456,11 +464,8 @@ it("keeps imported loadFile ownership unknown across an application projection o
     "index.html": "artifact-root decoy",
     "app/index.html": "unproven application page",
   });
-  const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = closedAfterTest(
-    createJavaScriptArtifactReader(root, "directory"),
-  );
-  const files = await readJavaScriptArtifactFiles(reader, snapshot);
+  const { snapshot, read } = await openArtifact(root);
+  const files = await read();
   const { analysis } = await analyzeArtifactFiles(files);
   const entry = analysis.files.find(
     ({ file }) => file.path === "shared/main.cjs",
@@ -504,58 +509,36 @@ it("keeps known IPC pairings when a different Electron value is dynamic", async 
       mappings: "",
     }),
   });
-  const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = closedAfterTest(
-    createJavaScriptArtifactReader(root, "directory"),
-  );
+  const { read, build } = await openArtifact(root);
   await withArtifactFileAnalyzer(async (analyze) => {
-    const files = await readJavaScriptArtifactFiles(reader, snapshot);
+    const files = await read();
     const { analysis } = await analyze(files);
     expect(
       analysis.files.find(({ file }) => file.path === "main.js")?.javascript,
     ).toMatchObject({ parse_status: "partial", parse_error_count: 0 });
-    const { graph, electronSummary } = await completeJavaScriptAnalysisSteps(
-      buildImmutableJavaScriptArtifactGraphSteps(snapshot, files, analysis),
-    );
+    const { graph, electronSummary } = await build(files, analysis);
     expect(graph.coverage.status).toBe("partial");
     expect(electronSummary.ipc).toMatchObject({
       paired_renderer_transmissions: 1,
       ambiguous_renderer_transmissions: 0,
     });
 
-    const withoutMap = await readJavaScriptArtifactFiles(
-      reader,
-      snapshot,
-      undefined,
-      ["package.json", "main.js", "preload.js", "hidden.js"],
-    );
+    const withoutMap = await read([
+      "package.json",
+      "main.js",
+      "preload.js",
+      "hidden.js",
+    ]);
     const withoutMapAnalysis = (await analyze(withoutMap)).analysis;
-    const nonJsResult = await completeJavaScriptAnalysisSteps(
-      buildImmutableJavaScriptArtifactGraphSteps(
-        snapshot,
-        withoutMap,
-        withoutMapAnalysis,
-      ),
-    );
+    const nonJsResult = await build(withoutMap, withoutMapAnalysis);
     expect(nonJsResult.graph.coverage.status).toBe("partial");
     expect(nonJsResult.electronSummary.ipc.paired_renderer_transmissions).toBe(
       1,
     );
 
-    const selected = await readJavaScriptArtifactFiles(
-      reader,
-      snapshot,
-      undefined,
-      ["package.json", "main.js", "preload.js"],
-    );
+    const selected = await read(["package.json", "main.js", "preload.js"]);
     const selectedAnalysis = (await analyze(selected)).analysis;
-    const selectionResult = await completeJavaScriptAnalysisSteps(
-      buildImmutableJavaScriptArtifactGraphSteps(
-        snapshot,
-        selected,
-        selectedAnalysis,
-      ),
-    );
+    const selectionResult = await build(selected, selectedAnalysis);
     expect(selectionResult.electronSummary.ipc).toMatchObject({
       paired_renderer_transmissions: 0,
       ambiguous_renderer_transmissions: 1,
@@ -563,32 +546,15 @@ it("keeps known IPC pairings when a different Electron value is dynamic", async 
 
     const hidden = files.files.find(({ path }) => path === "hidden.js");
     if (hidden === undefined) throw new Error("Missing hidden source fixture");
-    const unavailable = {
-      ...files,
-      files: files.files.filter(({ path }) => path !== hidden.path),
-      unavailable_relevant_files: [
-        ...files.unavailable_relevant_files,
-        {
-          path: hidden.path,
-          container_sha256: hidden.container_sha256,
-          sha256: hidden.sha256,
-          bytes: hidden.bytes,
-          inventory_artifact_id: hidden.inventory_artifact_id,
-          kind: hidden.kind,
-        },
-      ],
-    };
+    const unavailable = withoutBytes(files, hidden, {
+      sha256: hidden.sha256,
+      bytes: hidden.bytes,
+    });
     const unavailableAnalysis = {
       ...analysis,
       files: analysis.files.filter(({ file }) => file.path !== hidden.path),
     };
-    const unavailableResult = await completeJavaScriptAnalysisSteps(
-      buildImmutableJavaScriptArtifactGraphSteps(
-        snapshot,
-        unavailable,
-        unavailableAnalysis,
-      ),
-    );
+    const unavailableResult = await build(unavailable, unavailableAnalysis);
     expect(unavailableResult.electronSummary.ipc).toMatchObject({
       paired_renderer_transmissions: 0,
       ambiguous_renderer_transmissions: 1,
@@ -607,36 +573,20 @@ it("keeps IPC pairings uncertain when inline HTML scripts are not examined", asy
     "index.html":
       '<script>require("electron").ipcMain.handle("rea:ping", () => false)</script>',
   });
-  const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = closedAfterTest(
-    createJavaScriptArtifactReader(root, "directory"),
-  );
+  const { read, build } = await openArtifact(root);
   await withArtifactFileAnalyzer(async (analyze) => {
-    const files = await readJavaScriptArtifactFiles(reader, snapshot);
+    const files = await read();
     const { analysis } = await analyze(files);
     expect(analysis.html_inline_scripts.length).toBeGreaterThan(0);
-    const result = await completeJavaScriptAnalysisSteps(
-      buildImmutableJavaScriptArtifactGraphSteps(snapshot, files, analysis),
-    );
+    const result = await build(files, analysis);
     expect(result.electronSummary.ipc).toMatchObject({
       paired_renderer_transmissions: 0,
       ambiguous_renderer_transmissions: 1,
     });
 
-    const selected = await readJavaScriptArtifactFiles(
-      reader,
-      snapshot,
-      undefined,
-      ["package.json", "main.js", "preload.js"],
-    );
+    const selected = await read(["package.json", "main.js", "preload.js"]);
     const selectedAnalysis = (await analyze(selected)).analysis;
-    const selectedResult = await completeJavaScriptAnalysisSteps(
-      buildImmutableJavaScriptArtifactGraphSteps(
-        snapshot,
-        selected,
-        selectedAnalysis,
-      ),
-    );
+    const selectedResult = await build(selected, selectedAnalysis);
     expect(selectedResult.electronSummary.ipc).toMatchObject({
       paired_renderer_transmissions: 0,
       ambiguous_renderer_transmissions: 1,
@@ -654,15 +604,10 @@ it("keeps IPC pairings uncertain when source examination is incomplete", async (
       'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("rea:ping");',
     "hidden.js": "export const hidden = true;",
   });
-  const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = closedAfterTest(
-    createJavaScriptArtifactReader(root, "directory"),
-  );
-  const files = await readJavaScriptArtifactFiles(reader, snapshot);
+  const { snapshot, read, build } = await openArtifact(root);
+  const files = await read();
   const { analysis } = await analyzeArtifactFiles(files);
-  const complete = await completeJavaScriptAnalysisSteps(
-    buildImmutableJavaScriptArtifactGraphSteps(snapshot, files, analysis),
-  );
+  const complete = await build(files, analysis);
   expect(complete.electronSummary.ipc.paired_renderer_transmissions).toBe(1);
   const hidden = files.files.find(({ path }) => path === "hidden.js");
   if (hidden === undefined) throw new Error("Missing hidden source fixture");
@@ -701,13 +646,7 @@ it("keeps IPC pairings uncertain when source examination is incomplete", async (
         item.file.path === hidden.path ? { ...item, javascript } : item,
       ),
     };
-    const partialResult = await completeJavaScriptAnalysisSteps(
-      buildImmutableJavaScriptArtifactGraphSteps(
-        snapshot,
-        files,
-        partialAnalysis,
-      ),
-    );
+    const partialResult = await build(files, partialAnalysis);
     expect(partialResult.electronSummary.ipc).toMatchObject({
       paired_renderer_transmissions: 0,
       ambiguous_renderer_transmissions: 1,
@@ -749,13 +688,7 @@ it("keeps IPC pairings uncertain when source examination is incomplete", async (
         item.file.path === hidden.path ? failed : item,
       ),
     };
-    const partialResult = await completeJavaScriptAnalysisSteps(
-      buildImmutableJavaScriptArtifactGraphSteps(
-        snapshot,
-        files,
-        partialAnalysis,
-      ),
-    );
+    const partialResult = await build(files, partialAnalysis);
     expect(partialResult.electronSummary.ipc).toMatchObject({
       paired_renderer_transmissions: 0,
       ambiguous_renderer_transmissions: 1,
@@ -766,9 +699,7 @@ it("keeps IPC pairings uncertain when source examination is incomplete", async (
     ...snapshot,
     coverage: { ...snapshot.coverage, status: "unknown" as const },
   };
-  const inventoryResult = await completeJavaScriptAnalysisSteps(
-    buildImmutableJavaScriptArtifactGraphSteps(incomplete, files, analysis),
-  );
+  const inventoryResult = await build(files, analysis, incomplete);
   expect(inventoryResult.electronSummary.ipc).toMatchObject({
     paired_renderer_transmissions: 0,
     ambiguous_renderer_transmissions: 1,
@@ -802,11 +733,8 @@ it("does not pair IPC when the Electron wrapper walk hits its depth limit", asyn
       'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("rea:ping");',
     "limited.js": source(130),
   });
-  const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = closedAfterTest(
-    createJavaScriptArtifactReader(root, "directory"),
-  );
-  const files = await readJavaScriptArtifactFiles(reader, snapshot);
+  const { read, build } = await openArtifact(root);
+  const files = await read();
   const { analysis } = await analyzeArtifactFiles(files);
   const limited = analysis.files.find(({ file }) => file.path === "limited.js");
   expect(limited?.javascript?.analysis_coverage.examination).toMatchObject({
@@ -816,9 +744,7 @@ it("does not pair IPC when the Electron wrapper walk hits its depth limit", asyn
   expect(limited?.javascript?.electron.ipc).not.toEqual(
     expect.arrayContaining([expect.objectContaining({ channel: "rea:ping" })]),
   );
-  const { electronSummary } = await completeJavaScriptAnalysisSteps(
-    buildImmutableJavaScriptArtifactGraphSteps(snapshot, files, analysis),
-  );
+  const { electronSummary } = await build(files, analysis);
   expect(electronSummary.ipc).toMatchObject({
     paired_renderer_transmissions: 0,
   });
@@ -836,11 +762,8 @@ it("does not expand or pair IPC from a revoked application projection", async ()
     "preload.cjs":
       'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("ping");',
   });
-  const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = closedAfterTest(
-    createJavaScriptArtifactReader(root, "directory"),
-  );
-  const files = await readJavaScriptArtifactFiles(reader, snapshot);
+  const { read, build } = await openArtifact(root);
+  const files = await read();
   const { analysis } = await analyzeArtifactFiles(files);
   const handler = analysis.files.find(({ file }) => file.path === "main.cjs");
   expect(handler?.javascript?.electron.ipc).toHaveLength(1);
@@ -859,9 +782,7 @@ it("does not expand or pair IPC from a revoked application projection", async ()
         : file,
     ),
   };
-  const { graph, electronSummary } = await completeJavaScriptAnalysisSteps(
-    buildImmutableJavaScriptArtifactGraphSteps(snapshot, files, omitted),
-  );
+  const { graph, electronSummary } = await build(files, omitted);
   expect(graph.coverage.status).toBe("partial");
   expect(electronSummary.ipc).toMatchObject({
     operations: 1,
@@ -890,29 +811,11 @@ it("keeps a loadFile owner unknown when a sibling manifest is unavailable in the
     "index.html": "artifact-root decoy",
     "app/index.html": "unproven app page",
   });
-  const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = closedAfterTest(
-    createJavaScriptArtifactReader(root, "directory"),
-  );
-  const files = await readJavaScriptArtifactFiles(reader, snapshot);
+  const { snapshot, read } = await openArtifact(root);
+  const files = await read();
   const manifest = files.files.find(({ path }) => path === "app/package.json");
   if (manifest === undefined) throw new Error("Missing inventoried manifest");
-  const partial = {
-    ...files,
-    files: files.files.filter(({ path }) => path !== manifest.path),
-    unavailable_relevant_files: [
-      ...files.unavailable_relevant_files,
-      {
-        path: manifest.path,
-        container_sha256: manifest.container_sha256,
-        sha256: null,
-        bytes: null,
-        inventory_artifact_id: manifest.inventory_artifact_id,
-        kind: manifest.kind,
-        hash_status: "unavailable" as const,
-      },
-    ],
-  };
+  const partial = withoutBytes(files, manifest);
   const graph = await immutableArtifactGraph(
     snapshot,
     partial,
@@ -939,13 +842,8 @@ it("keeps excluded non-JavaScript files out of the semantic graph", async () => 
       ] as const
     ).map(([path, content]) => writeFile(join(root, path), content)),
   );
-  const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = closedAfterTest(
-    createJavaScriptArtifactReader(root, "directory"),
-  );
-  const files = await readJavaScriptArtifactFiles(reader, snapshot, undefined, [
-    "a.js",
-  ]);
+  const { read } = await openArtifact(root);
+  const files = await read(["a.js"]);
   expect(
     files.files.filter(({ text }) => !text.included).map(({ path }) => path),
   ).toEqual([
@@ -1021,11 +919,8 @@ it("preserves graph commitments and export shapes through worker adoption", asyn
     function unexported() { return "private"; }
   `,
   );
-  const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = closedAfterTest(
-    createJavaScriptArtifactReader(root, "directory"),
-  );
-  const files = await readJavaScriptArtifactFiles(reader, snapshot);
+  const { snapshot, read } = await openArtifact(root);
+  const files = await read();
   const projection = createJavaScriptSemanticGraphProjection();
   const sources = new Map<string, JavaScriptAnalyzedSource>();
   const outcome = await withArtifactResourceScope(async (scope) => {
@@ -1266,11 +1161,8 @@ it("reports semantic value resource limits in application graph coverage", async
     `const answer = { nested: ${primitiveCandidateExpansionExpression()} };`,
   );
   await writeFile(join(root, "growth.js"), primitiveByteExpansionSource());
-  const snapshot = await scanCanonicalArtifactInventory(root, {});
-  const reader = closedAfterTest(
-    createJavaScriptArtifactReader(root, "directory"),
-  );
-  const files = await readJavaScriptArtifactFiles(reader, snapshot);
+  const { snapshot, read } = await openArtifact(root);
+  const files = await read();
   const { analysis } = await analyzeArtifactFiles(files);
   const graph = await immutableArtifactGraph(snapshot, files, analysis);
 

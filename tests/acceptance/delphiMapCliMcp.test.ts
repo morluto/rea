@@ -173,11 +173,15 @@ it("exports matching Delphi MAP pages with their continuation offsets", async ()
 });
 
 fileInspectionTest(
-  "keeps the first conflicting MAP entry declaration and its physical line",
+  "keeps MAP entry declaration provenance separate from public table coverage",
   async ({ client }) => {
     const text = [
+      "Address Publics by Name",
+      "000A:000F UnitA.Run",
+      "Program entry point at 000A:GG",
       "Program entry point at 000A:000F",
       "program entry point at a:f",
+      "Program entry point at",
       "",
       "Program entry point at 000a:0010",
       "Program entry point at 000b:0100",
@@ -194,11 +198,15 @@ fileInspectionTest(
     expect(schema.parse(reply).normalized_result).toMatchObject({
       executable_association: "unverified",
       program_entry_point: {
-        first_declaration: { address: "000A:000F", map_line: 1 },
+        first_declaration: { address: "000A:000F", map_line: 4 },
         declarations: 4,
-        conflicting_declaration: { address: "000a:0010", map_line: 4 },
+        conflicting_declaration: { address: "000a:0010", map_line: 8 },
       },
-      page: { table_present: false },
+      tables: { by_name: { malformed_rows: 0, first_malformed_line: null } },
+      page: { status: "complete", table_present: true, observed_matches: 1 },
+      limitations: expect.arrayContaining([
+        "Skipped 2 malformed program entry point declarations. The first is at MAP line 3.",
+      ]),
     });
   },
 );
