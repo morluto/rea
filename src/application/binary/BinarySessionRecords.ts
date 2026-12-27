@@ -12,7 +12,11 @@ import type { Evidence } from "../../domain/evidence.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
 import { NoBinaryOpenError } from "../../domain/configurationErrors.js";
-import { evidenceBundleForTarget } from "../../domain/evidenceBundle.js";
+import {
+  evidenceBundleForTarget,
+  evidenceBundleForTargetSteps,
+} from "../../domain/evidenceBundle.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import {
   EvidenceIntegrityError,
   AnalysisSnapshotMismatchError,
@@ -281,11 +285,13 @@ export abstract class BinarySessionRecords {
   ): Result<AnalysisSnapshot, AnalysisError> {
     const binding = this.snapshotExportBinding();
     if (!binding.ok) return binding;
-    return this.#exportBoundSnapshot(
-      binding.value,
+    const { target, profile } = binding.value;
+    const evidence = evidenceBundleForTarget(
       this.immutableEvidenceBundle(),
-      ownership,
+      target.sha256,
+      "immutable",
     );
+    return this.#snapshot.export(target, profile, evidence, ownership);
   }
 
   async prepareAnalysisSnapshot(
@@ -296,12 +302,31 @@ export abstract class BinarySessionRecords {
     if (!binding.ok) return binding;
     const evidence = await this.snapshotEvidenceBundle(operation, signal);
     if (!evidence.ok) return evidence;
-    if (isAborted(signal)) return err(cancelledBy(operation, signal));
-    return this.#exportBoundSnapshot(
-      binding.value,
+    const { target, profile } = binding.value;
+    const steps = evidenceBundleForTargetSteps(
       evidence.value,
+      target.sha256,
       "immutable",
+      signal !== undefined,
     );
+    try {
+      while (!isAborted(signal)) {
+        const step = steps.next();
+        if (step.done) {
+          if (isAborted(signal)) break;
+          return this.#snapshot.export(
+            target,
+            profile,
+            step.value,
+            "immutable",
+          );
+        }
+        await dispatchQueuedInterrupts();
+      }
+      return err(cancelledBy(operation, signal));
+    } finally {
+      steps.return(undefined as never);
+    }
   }
 
   protected snapshotExportBinding(): Result<
@@ -343,19 +368,6 @@ export abstract class BinarySessionRecords {
     if (target === undefined || profile === undefined)
       return err(new NoBinaryOpenError());
     return ok({ target, profile });
-  }
-
-  #exportBoundSnapshot(
-    { target, profile }: SnapshotExportBinding,
-    evidence: EvidenceBundle,
-    ownership?: "immutable",
-  ): Result<AnalysisSnapshot, AnalysisError> {
-    return this.#snapshot.export(
-      target,
-      profile,
-      evidenceBundleForTarget(evidence, target.sha256, "immutable"),
-      ownership,
-    );
   }
 
   importAnalysisSnapshot(
