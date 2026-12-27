@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import {
@@ -73,7 +73,10 @@ const checkedFiles = [];
 // A file that could not be parsed contributes no imports, so the graph built
 // without it undercounts; it must never lower the recorded baseline.
 const uninspected = [];
-for (const file of new Set(files.filter((path) => path.endsWith(".ts")))) {
+const sourceFiles = files
+  .filter((path) => path.endsWith(".ts"))
+  .map((path) => path.split(sep).join("/"));
+for (const file of new Set(sourceFiles)) {
   let source;
   try {
     source = readFileSync(resolve(root, file), "utf8");
@@ -86,7 +89,7 @@ for (const file of new Set(files.filter((path) => path.endsWith(".ts")))) {
     throw cause;
   }
   checked += 1;
-  checkedFiles.push(file.replaceAll("\\", "/"));
+  checkedFiles.push(file);
   try {
     const imports = resolveModuleImports(file, source, root);
     resolvedImports.push(...imports);
