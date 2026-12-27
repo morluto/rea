@@ -64,6 +64,34 @@ it("retains the inventory when the first control paragraph lacks package identit
   expect(report.data_entries.length).toBeGreaterThan(0);
 });
 
+it.each(["not-a-field", "# comment"])(
+  "does not fill package identity from a paragraph after a fieldless stanza (%s)",
+  async (firstStanza) => {
+    const root = await createTestTempDirectory("rea-deb-identity-");
+    const path = join(root, "hello.deb");
+    const controlText = `${firstStanza}\n\nPackage: hello\nVersion: 1\nArchitecture: all\n`;
+    await writeFile(path, debPackageFixture({ controlText }));
+    const service = closedAfterTest(createDebPackageService());
+    const result = await service.inspect({ path });
+    if (!result.ok) throw result.error;
+    const report = debPackageSchema.parse(result.value.normalized_result);
+    expect(report.coverage.status).toBe("partial");
+    expect(report.control).toMatchObject({
+      package: null,
+      version: null,
+      architecture: null,
+    });
+    expect(report.issues).toMatchObject(
+      ["Package", "Version", "Architecture"].map((field) => ({
+        kind: "malformed",
+        member: "control.tar",
+        field,
+      })),
+    );
+    expect(report.data_entries.length).toBeGreaterThan(0);
+  },
+);
+
 it.each(["", "abc", "-1", "2147483648", "9007199254740993"])(
   "keeps the package report when the version epoch is invalid (%j)",
   async (epoch) => {

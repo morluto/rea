@@ -955,7 +955,9 @@ const parseControl = (
   const fields =
     text === null
       ? undefined
-      : deb822Paragraphs(text, 1, (name) => repeated.add(name))[0];
+      : deb822Paragraphs(text, 1, (name) => repeated.add(name), {
+          keepFieldless: true,
+        })[0];
   const fieldValue = (name: string): string | undefined =>
     repeated.has(name) ? undefined : fields?.get(name);
   const textField = (name: string): string | null => nonempty(fieldValue(name));
