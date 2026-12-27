@@ -8,7 +8,7 @@ import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { describeValidationFailure } from "../domain/validationFailure.js";
 import {
   safeParseEvidenceBundle,
-  safeParseOwnedEvidenceBundle,
+  safeParseOwnedEvidenceBundleSteps,
   isImmutableEvidenceBundle,
   type EvidenceBundle,
 } from "../domain/evidenceBundle.js";
@@ -167,7 +167,8 @@ export const authenticateOwnedEvidenceBundleValue = async (
     readonly signal?: AbortSignal | undefined;
   },
 ): Promise<Result<EvidenceBundle, EvidenceBundleFileFailure>> => {
-  const { operation } = options;
+  const { operation, signal } = options;
+  if (signal?.aborted) return err(cancelledBy(operation, signal));
   const headroom = requireAuthenticationHeadroom(value, {
     operation,
     path: absoluteCallerPath(path),
@@ -175,29 +176,42 @@ export const authenticateOwnedEvidenceBundleValue = async (
       "Insufficient heap headroom to authenticate the Evidence bundle",
   });
   if (!headroom.ok) return headroom;
-  const parsed = safeParseOwnedEvidenceBundle(
+  const steps = safeParseOwnedEvidenceBundleSteps(
     value,
     options.immutable === true,
+    signal !== undefined,
   );
-  if (!parsed.ok) {
-    const failure = parsed.error;
-    if (failure.kind === "single-record")
+  try {
+    let step = steps.next();
+    while (!step.done) {
+      await dispatchQueuedInterrupts();
+      if (signal?.aborted) return err(cancelledBy(operation, signal));
+      step = steps.next();
+    }
+    if (signal?.aborted) return err(cancelledBy(operation, signal));
+    const parsed = step.value;
+    if (!parsed.ok) {
+      const failure = parsed.error;
+      if (failure.kind === "single-record")
+        return err(
+          new EvidenceFileError("read", "wrong-kind", {
+            path: absoluteCallerPath(path),
+            cause: failure.cause,
+            detectedKind: "evidence-record",
+            userMessage: failure.message,
+          }),
+        );
       return err(
-        new EvidenceFileError("read", "wrong-kind", {
-          path: absoluteCallerPath(path),
+        new EvidenceIntegrityError("Evidence bundle validation failed", {
           cause: failure.cause,
-          detectedKind: "evidence-record",
           userMessage: failure.message,
         }),
       );
-    return err(
-      new EvidenceIntegrityError("Evidence bundle validation failed", {
-        cause: failure.cause,
-        userMessage: failure.message,
-      }),
-    );
+    }
+    return await validateBundlePayloads(parsed.value, path, operation, signal);
+  } finally {
+    steps.return(undefined as never);
   }
-  return validateBundlePayloads(parsed.value, path, operation, options.signal);
 };
 
 const validateBundlePayloads = async (
