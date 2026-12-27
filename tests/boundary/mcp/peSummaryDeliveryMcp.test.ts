@@ -1,7 +1,7 @@
 import { rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, onTestFinished } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 
@@ -33,9 +33,63 @@ const DEFAULT_BUDGET_BYTES = 32_768;
 const importsContract = toolContract("inspect_pe_imports");
 const resourcesContract = toolContract("inspect_pe_resources");
 
-mcpTest(
-  "stops scanning retained PE resource rows on MCP cancellation",
-  async ({ mcp }) => {
+const peCancellationCases = [
+  {
+    title: "import",
+    operation: "inspect_pe_imports",
+    image: kernel32LikeImportImage,
+    rows: (value: unknown) => peImportsSchema.parse(value).imports,
+    rowIdentity: (row: unknown) =>
+      isRecord(row) && typeof row.name === "string" ? row.name : undefined,
+    count: KERNEL32_LIKE_DLLS.length,
+    summary: {
+      coverage: { examined_dlls: 220 },
+      dlls: {
+        items: expect.arrayContaining([
+          {
+            name: KERNEL32_LIKE_DLLS[0],
+            delay_load: false,
+            function_count: KERNEL32_LIKE_FUNCTIONS_PER_DLL,
+          },
+        ]),
+      },
+    },
+  },
+  {
+    title: "resource",
+    operation: "inspect_pe_resources",
+    image: explorerLikeResourceImage,
+    rows: (value: unknown) => peResourcesSchema.parse(value).resources,
+    rowIdentity: (row: unknown) =>
+      isRecord(row) && typeof row.index === "number" && isRecord(row.payload)
+        ? row.index
+        : undefined,
+    count: 202,
+    summary: {
+      resource_count: 202,
+      types: {
+        items: [
+          { type: { kind: "id", id: 3 }, resource_count: 40 },
+          { type: { kind: "id", id: 6 }, resource_count: 160 },
+          { type: { kind: "id", id: 16 }, resource_count: 1 },
+          { type: { kind: "id", id: 24 }, resource_count: 1 },
+        ],
+        omitted: 0,
+      },
+      languages: {
+        items: [
+          { language: { kind: "id", id: 1033 }, resource_count: 122 },
+          { language: { kind: "id", id: 1041 }, resource_count: 80 },
+        ],
+        omitted: 0,
+      },
+    },
+  },
+] as const;
+
+mcpTest.for(peCancellationCases)(
+  "stops scanning retained PE $title rows on MCP cancellation",
+  async (fixture, { mcp }) => {
     const session = closedAfterTest(
       createTestBinarySession(() => {
         throw new Error("PE inspection must not start a deep provider");
@@ -46,17 +100,17 @@ mcpTest(
     );
     const path = join(
       await createTestTempDirectory("rea-pe-summary-cancel-"),
-      "resources.exe",
+      "fixture.exe",
     );
-    await writeFile(path, explorerLikeResourceImage());
+    await writeFile(path, fixture.image());
     const inspected = await client.callTool({
-      name: "inspect_pe_resources",
+      name: fixture.operation,
       arguments: { path, detail: "complete" },
     });
     expect(inspected.isError, JSON.stringify(inspected.content)).not.toBe(true);
     const parent = parseEvidence(inspected.structuredContent);
-    const { resources } = peResourcesSchema.parse(parent.normalized_result);
-    expect(resources).toHaveLength(202);
+    const reportRows = fixture.rows(parent.normalized_result);
+    expect(reportRows).toHaveLength(fixture.count);
     const recordIds = () =>
       session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
     const before = recordIds();
@@ -73,31 +127,47 @@ mcpTest(
     const queued = phaseArrival();
     const observed = observeToolCall(request.name, { kind: "none" });
     const iterator = Array.prototype[Symbol.iterator];
+    const map = Array.prototype.map;
+    const sample = [
+      0,
+      Math.floor(reportRows.length / 2),
+      reportRows.length - 1,
+    ];
+    const identities = sample.map((index) =>
+      fixture.rowIdentity(reportRows[index]),
+    );
+    expect(identities.every((identity) => identity !== undefined)).toBe(true);
+    const matches = (rows: readonly unknown[]) =>
+      rows.length === reportRows.length &&
+      sample.every(
+        (index, item) => fixture.rowIdentity(rows[index]) === identities[item],
+      );
     let visited = 0;
+    const visit = () => {
+      if (++visited !== 1) return;
+      setImmediate(() => controller.abort(reason));
+      queued.arrive();
+    };
+    const mapScan = vi
+      .spyOn(Array.prototype, "map")
+      .mockImplementation(function (this: unknown[], callback, receiver) {
+        if (!matches(this)) return map.call(this, callback, receiver);
+        return map.call(this, (row, index, rows) => {
+          visit();
+          return callback.call(receiver, row, index, rows);
+        });
+      });
     const restoreScan = () => {
+      mapScan.mockRestore();
       Array.prototype[Symbol.iterator] = iterator;
     };
     Array.prototype[Symbol.iterator] = function (this: unknown[]) {
       const rows = iterator.call(this);
-      const matches =
-        this.length === resources.length &&
-        [0, 100, 201].every((index) => {
-          const row = this[index];
-          return (
-            isRecord(row) &&
-            row.index === resources[index]?.index &&
-            isRecord(row.payload) &&
-            row.payload.sha256 === resources[index]?.payload.sha256
-          );
-        });
-      if (!matches) return rows;
+      if (!matches(this)) return rows;
       const next = rows.next.bind(rows);
       rows.next = () => {
         const step = next();
-        if (!step.done && ++visited === 1) {
-          setImmediate(() => controller.abort(reason));
-          queued.arrive();
-        }
+        if (!step.done) visit();
         return step;
       };
       return rows;
@@ -110,7 +180,7 @@ mcpTest(
     const pending = settledCause(
       client.callTool(request, { signal: controller.signal }),
     );
-    await queued.reached(pending, "PE resource row scan");
+    await queued.reached(pending, "PE summary row scan");
     expect(await pending).toMatchObject({
       code: "REQUEST_TIMEOUT",
       message: expect.stringContaining(reason.message),
@@ -121,7 +191,7 @@ mcpTest(
     );
     observed.restore();
     restoreScan();
-    expect.soft(visited).toBeLessThan(resources.length);
+    expect.soft(visited).toBeLessThan(reportRows.length);
     expect.soft(observed.replies).toEqual([]);
     expect(recordIds()).toEqual(before);
 
@@ -132,25 +202,7 @@ mcpTest(
       parseEvidence(retry.structuredContent).normalized_result,
     ).toMatchObject({
       parent_evidence_id: parent.evidence_id,
-      summary: {
-        resource_count: 202,
-        types: {
-          items: [
-            { type: { kind: "id", id: 3 }, resource_count: 40 },
-            { type: { kind: "id", id: 6 }, resource_count: 160 },
-            { type: { kind: "id", id: 16 }, resource_count: 1 },
-            { type: { kind: "id", id: 24 }, resource_count: 1 },
-          ],
-          omitted: 0,
-        },
-        languages: {
-          items: [
-            { language: { kind: "id", id: 1033 }, resource_count: 122 },
-            { language: { kind: "id", id: 1041 }, resource_count: 80 },
-          ],
-          omitted: 0,
-        },
-      },
+      summary: fixture.summary,
     });
   },
 );
@@ -235,6 +287,20 @@ mcpTest(
         },
         issue_count: 0,
       },
+    });
+    const explicitImports = await client.callTool({
+      name: "inspect_pe_imports",
+      arguments: { path: imports, detail: "summary" },
+    });
+    expect(
+      explicitImports.isError,
+      JSON.stringify(explicitImports.content),
+    ).not.toBe(true);
+    expect(
+      parseEvidence(explicitImports.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: importsView.parent_evidence_id,
+      summary: importsView.summary,
     });
     const dlls = importsView.summary.dlls as {
       readonly items: readonly {
