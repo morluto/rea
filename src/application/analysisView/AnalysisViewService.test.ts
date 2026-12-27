@@ -44,9 +44,11 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
-import * as queuedInterrupts from "../../process/queuedInterrupts.js";
 import * as jsonSerialization from "../../domain/jsonSerialization.js";
 import { createEvidenceBundle } from "../../domain/evidenceBundle.js";
+import * as evidenceValidation from "../../domain/evidenceValidation.js";
+import * as evidenceBundleFiles from "../EvidenceBundleFiles.js";
+import * as analysisViewEvidence from "./AnalysisViewEvidence.js";
 import * as evidenceFileSource from "./evidenceFileSource.js";
 
 const INLINE_VIEW_KINDS = [
@@ -1459,19 +1461,49 @@ const storedView = async (kind: "file" | "bundle", parent: Evidence) => {
   return { inspect, controller };
 };
 
-const abortAfter = (
-  stage: "admission" | "projection",
+const queueAbort = (controller: AbortController, reason: string) => {
+  setImmediate(() => setImmediate(() => controller.abort(reason)));
+};
+
+const abortAfterAuthentication = (
+  kind: "file" | "bundle",
   controller: AbortController,
   reason: string,
 ) => {
-  const dispatch = queuedInterrupts.dispatchQueuedInterrupts;
-  const interrupt = vi.spyOn(queuedInterrupts, "dispatchQueuedInterrupts");
-  onTestFinished(() => interrupt.mockRestore());
-  if (stage === "projection") interrupt.mockImplementationOnce(dispatch);
-  interrupt.mockImplementationOnce(async () => {
-    await dispatch();
-    controller.abort(reason);
-  });
+  if (kind === "file") {
+    const authenticate =
+      evidenceValidation.safeParseOwnedImmutableEvidenceSteps;
+    const source = vi
+      .spyOn(evidenceValidation, "safeParseOwnedImmutableEvidenceSteps")
+      .mockImplementationOnce(function* (input) {
+        const parsed = yield* authenticate(input);
+        queueAbort(controller, reason);
+        return parsed;
+      });
+    onTestFinished(() => source.mockRestore());
+    return;
+  }
+  const read = evidenceBundleFiles.readImmutableEvidenceBundle;
+  const source = vi
+    .spyOn(evidenceBundleFiles, "readImmutableEvidenceBundle")
+    .mockImplementationOnce(async (...args) => {
+      const loaded = await read(...args);
+      queueAbort(controller, reason);
+      return loaded;
+    });
+  onTestFinished(() => source.mockRestore());
+};
+
+const abortAfterProjection = (controller: AbortController, reason: string) => {
+  const project = analysisViewEvidence.projectResolvedAnalysisView;
+  const projection = vi
+    .spyOn(analysisViewEvidence, "projectResolvedAnalysisView")
+    .mockImplementationOnce((...args) => {
+      const projected = project(...args);
+      queueAbort(controller, reason);
+      return projected;
+    });
+  onTestFinished(() => projection.mockRestore());
 };
 
 it.each(["file", "bundle"] as const)(
@@ -1486,7 +1518,7 @@ it.each(["file", "bundle"] as const)(
         : {};
     const path = await writeEvidenceFile(invalid);
     const controller = new AbortController();
-    abortAfter("admission", controller, "after-authentication");
+    abortAfterAuthentication(kind, controller, "after-authentication");
     const result = await inspectAnalysisView(
       {
         source:
@@ -1504,11 +1536,16 @@ it.each(["file", "bundle"] as const)(
         ...(kind === "bundle" ? { evidenceBundlePath: path } : {}),
       },
     );
+    expect(controller.signal.aborted).toBe(true);
     expect(result).toMatchObject({
       ok: false,
       error:
         kind === "file"
-          ? { _tag: "AnalysisCancelledError", cause: "after-authentication" }
+          ? {
+              _tag: "AnalysisCancelledError",
+              cause: "after-authentication",
+              secondaryFailures: [{ _tag: "EvidenceFileError" }],
+            }
           : { _tag: "EvidenceIntegrityError" },
     });
   },
@@ -1519,7 +1556,7 @@ it.each(["file", "bundle"] as const)(
   async (kind) => {
     const parent = analysisViewCaptureEvidence();
     const { inspect, controller } = await storedView(kind, parent);
-    abortAfter("admission", controller, "after-source-admission");
+    abortAfterAuthentication(kind, controller, "after-source-admission");
     const result = await inspect(manifestView);
     if (result.ok) throw new Error("Expected cancellation before projection");
     expect(result.error).toMatchObject({
@@ -1616,11 +1653,12 @@ it.each(["file", "bundle"] as const)(
   async (kind) => {
     const parent = analysisViewCaptureEvidence();
     const { inspect, controller } = await storedView(kind, parent);
-    abortAfter("projection", controller, "after-projection");
+    abortAfterProjection(controller, "after-projection");
     const result = await inspect(manifestView);
     if (result.ok) throw new Error("Expected cancellation after projection");
     expect(result.error).toMatchObject({
       _tag: "AnalysisCancelledError",
+      cause: "after-projection",
       partialObservation: {
         operation: "inspect_analysis_view",
         evidence_links: [parent.evidence_id],
@@ -1642,7 +1680,7 @@ it.each(["file", "bundle"] as const)(
       },
     );
     const { inspect, controller } = await storedView(kind, parent);
-    abortAfter("projection", controller, "after-failure");
+    abortAfterProjection(controller, "after-failure");
     const result = await inspect({ kind: "summary" });
     expect(controller.signal.aborted).toBe(true);
     expect(result).toMatchObject({

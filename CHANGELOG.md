@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Honor cancellation while `inspect_keyed_archive` closes its bundle reader. Keep the decoded archive in the cancellation details and preserve pending cleanup if the close fails. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
 - Stop validating a retained Protobuf descriptor report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -69,6 +71,8 @@
 - Run real JVM source verification when its CLI launcher, fixture, cleanup, complete Evidence, or Windows process ownership code changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run hosted Ghidra checks when the Xtensa fixture toolchain or the ARM and Xtensa verifier interruption helper changes. [#740](https://github.com/morluto/rea/issues/740).
+
+- Stop walking Interface Builder hierarchy entries when an MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Run the hosted Apple formats checks when their keyed archive, asset catalog, dispatch, or Interface Builder fixtures change. [#740](https://github.com/morluto/rea/issues/740).
 
@@ -424,6 +428,8 @@
 - Cancel Evidence and captured web script exports waiting for earlier file cleanup. Cargo manifest, API contract, Windows event log, .NET trace, NTFS journal, byte entropy, and file string inspections can also stop waiting for cleanup. [#740](https://github.com/morluto/rea/issues/740).
 - Report incomplete Cargo manifest coverage when a dependency has an invalid version, path, Git URL type or workspace flag. Keep any usable source and identify the malformed field. [#25312](https://github.com/morluto/rea/pull/25312). Thanks @ShuaixinHuang.
 - Report conflicting Cargo Git selectors and selectors without a Git source. Keep readable dependencies and mark the source coverage partial. [#25503](https://github.com/morluto/rea/pull/25503). Thanks @ShuaixinHuang.
+- Preserve the reason an MCP open request was cancelled when an earlier binary or bundle close retry fails. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Retry cleanup only for bundle resource clients that still need it. Earlier unexpected close errors stop reporting pending cleanup after the retry succeeds. [#740](https://github.com/morluto/rea/issues/740).
 - Run AgentEnv verification when recorded HTTP body, media type, or route template handling changes. [#740](https://github.com/morluto/rea/issues/740).
 - Run AgentEnv verification when validation of portable environment bundle names changes. [#2190](https://github.com/morluto/rea/issues/2190).
@@ -607,6 +613,8 @@
 - Keep Electron findings in files that bundle a path setter such as `dot-prop` or `zod`, whose receiver loop previously cast doubt on every `require("electron")`. [#7253](https://github.com/morluto/rea/issues/7253).
 
 - Keep Electron windows, IPC handlers and preloads when `--source-path` / `source_paths` selects a `.js` file without its `package.json`. REA now reads the nearest one for the module type. [#7253](https://github.com/morluto/rea/issues/7253).
+
+- Keep raw ELF core note evidence when an NT_FILE mapping is empty or reversed. Later notes remain readable. [#25687](https://github.com/morluto/rea/pull/25687). Thanks @2SinceJuly.
 
 - Locate truncated Node SEA ELF descriptors and measure the shortfall inside the declared note table, excluding following file bytes.
 
@@ -1046,6 +1054,8 @@
 
 - Keep a matching word visible in long guidance search excerpts. [#23125](https://github.com/morluto/rea/pull/23125). Thanks @Plastic-time.
 
+- Stop waiting for earlier guide-file cleanup when an MCP guidance request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Stop ranking bundled guidance sections when an MCP client cancels a search. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Deny microphone and camera consent requests during active Electron capture on macOS. [#20587](https://github.com/morluto/rea/pull/20587). Thanks @pedrocormann.
@@ -1303,7 +1313,7 @@
 
 - Show only the Hopper resources that still need cleanup after a retry, including in earlier errors from the same session.
 
-- Report Hopper late-reply recovery only after observing the matching timed-out request drain on the same bridge. Bound the health probe so a stalled request still reaches cleanup. Publish the verification result after cleanup. [#340](https://github.com/morluto/rea/issues/340).
+- Report Hopper same-bridge recovery after matching the timed-out request, verifying bounded health, and observing an empty queue. The verifier publishes its observations after cleanup and reports late replies and native interruption as unobserved. [#340](https://github.com/morluto/rea/issues/340).
 
 - Share one shutdown attempt when cancellation triggers another close call, and allow a retry if cleanup fails. [#22964](https://github.com/morluto/rea/pull/22964). Thanks @MalikAhed.
 
@@ -4262,6 +4272,8 @@
 
 - Pull the Ubuntu and Debian recorded-crash CI job images from Google's Docker Hub mirror. [#20422](https://github.com/morluto/rea/issues/20422).
 - Report truncated payloads and trailing bytes in DDS textures using DXGI A4B4G4R4_UNORM. Thanks @mvanhorn.
+
+- Stop verifying a standalone Evidence file's identity when its analysis view is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Report invalid granule positions on unfinished Ogg OpusTags pages while preserving the vendor and audio data. Thanks @mvanhorn.
 
