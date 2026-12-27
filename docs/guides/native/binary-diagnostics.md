@@ -362,7 +362,11 @@ to 8 MiB (maximum 256 MiB). CLI options are `--max-file-bytes`,
 `--max-entries` and `--max-metadata-bytes`. Exceeding any budget fails without
 truncation.
 Parser refusals report the exhausted limit and enforced maximum in
-`details.reported_limits`.
+`details.reported_limits`. For `max_entries`, `lower_bound` counts entries
+already examined plus the current directory when later directories may add
+more. At the final language directory, the complete count is known and
+`details.limit.required_value` gives the retry value if it fits. A count
+above 65,536 reports `fixed_ceiling` and omits `details.limit`.
 Large Evidence envelopes may require a caller-configured MCP transport receive
 buffer because envelope copies add overhead. Requests honor cancellation during
 snapshot reading, directory traversal and payload hashing. The operation reads

@@ -625,6 +625,27 @@ helper = { version = "1", ${fields} }
     },
   );
 
+  it.each(["rev", "tag", "branch"])(
+    "diagnoses %s on a path dependency and leaves inherited sources undecided",
+    (selector) => {
+      const value = readDemo(`
+[dependencies]
+local = { path = "../local", ${selector} = "v1" }
+inherited = { workspace = true, ${selector} = "v1" }
+`);
+      expect(value.diagnostics).toMatchObject([
+        {
+          source_pointer: "/dependencies/local",
+          message: expect.stringContaining(`${selector} without git`),
+        },
+      ]);
+      expect(value.dependencies).toMatchObject([
+        { source: "path", source_detail: "../local" },
+        { source: "workspace", source_detail: null },
+      ]);
+    },
+  );
+
   it("accepts both registry keys beside workspace = true, as Cargo does", () => {
     const value = readDemo(`
 [dependencies]

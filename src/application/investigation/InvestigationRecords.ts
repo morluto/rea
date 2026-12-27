@@ -1,6 +1,7 @@
 import type {
   EvidenceInspectionRecords,
   EvidenceMembershipSnapshot,
+  EvidenceOperationInspection,
 } from "../../domain/evidenceRecordSummary.js";
 import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { Evidence } from "../../domain/evidence.js";
@@ -103,6 +104,26 @@ export class InvestigationRecords
     return this.#evidence.evidenceInspectionRecords(operation);
   }
 
+  evidenceInspectionRecordsSteps(
+    checkpoint: () => boolean,
+  ): Generator<void, EvidenceInspectionRecords> {
+    return this.#evidence.evidenceInspectionRecordsSteps(checkpoint);
+  }
+
+  evidenceOperationInspectionSteps(
+    operation: string,
+    checkpoint: () => boolean,
+  ): Generator<void, EvidenceOperationInspection> {
+    return this.#evidence.evidenceOperationInspectionSteps(
+      operation,
+      checkpoint,
+    );
+  }
+
+  ownsEvidenceMembership(records: readonly Evidence[]): boolean {
+    return this.#evidence.ownsEvidenceMembership(records);
+  }
+
   captureEvidenceMembership(): EvidenceMembershipSnapshot {
     return this.#evidence.captureEvidenceMembership();
   }
@@ -119,6 +140,12 @@ export class InvestigationRecords
     bundle: unknown,
   ): Result<EvidenceImportDelta, AnalysisError> {
     return this.#evidence.import(bundle);
+  }
+
+  mergeEvidenceBundleSteps(
+    bundle: unknown,
+  ): Generator<void, Result<EvidenceImportDelta, AnalysisError>> {
+    return this.#evidence.importSteps(bundle);
   }
 
   clear(): void {

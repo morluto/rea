@@ -1553,6 +1553,131 @@ it("reports safetensors tensor data that ends before its declared extent as trun
   });
 });
 
+it.each([
+  ["truncated", 4, 8, 6],
+  ["overlap", 0, 4, 8],
+  ["gap", 5, 9, 9],
+  ["trailing bytes", 4, 8, 9],
+] as const)(
+  "keeps safetensors declarations separate from verified ranges on %s",
+  async (reason, start, end, size) => {
+    const fixture = safetensorsFixture(
+      JSON.stringify({
+        __metadata__: { format: "pt" },
+        "b/weight~": { dtype: "F32", shape: [1], data_offsets: [start, end] },
+        a: { dtype: "F16", shape: [2], data_offsets: [0, 4] },
+      }),
+      Buffer.alloc(size),
+    );
+    const result = await inspectFixtureHeader(fixture.bytes);
+    if (result.ok) throw new Error("Invalid storage was accepted");
+    expect(result.error).toMatchObject({
+      ...MALFORMED_TARGET,
+      failure: { kind: reason === "truncated" ? "truncated" : "malformed" },
+    });
+    if (reason !== "truncated")
+      expect(result.error).toMatchObject({
+        failure: {
+          detail: expect.stringContaining(
+            reason === "trailing bytes" ? "unindexed trailing data" : reason,
+          ),
+        },
+      });
+    const evidence = parseEvidence(result.error.partialObservation);
+    expect(evidence.subject.identity.kind).toBe("unknown");
+    expect(evidence.normalized_result).toMatchObject({
+      format: "safetensors",
+      artifact: {
+        file_identity: "unverified",
+        header_sha256: null,
+        sha256: null,
+      },
+      declared_tensor_count: 2,
+      declared_metadata_count: 1,
+      metadata: [{ key: "format", value: "pt" }],
+      coverage: { header: "partial", metadata: "complete", tensors: "partial" },
+      tensors: [],
+      tensor_declarations: [
+        { name: "a", storage_validation: "not-established", shape: ["2"] },
+        {
+          name: "b/weight~",
+          json_pointer: "/b~1weight~0",
+          data_offset: start,
+          byte_length: 4,
+          file_offset:
+            reason === "truncated" ? null : fixture.dataOffset + start,
+          storage_validation: "not-established",
+        },
+      ],
+    });
+  },
+);
+
+it.each([
+  [1, true],
+  [180_000, false],
+] as const)(
+  "preserves safetensors truncation and bounds partial Evidence for %i metadata entries",
+  async (count, retained) => {
+    const entries = Array.from(
+      { length: count },
+      (_, index) => `"m${String(index)}":""`,
+    );
+    const fixture = safetensorsFixture(
+      `{"__metadata__":{${entries.join(",")}},"weight":{"dtype":"F32","shape":[2],"data_offsets":[0,8]}}`,
+      Buffer.alloc(2),
+    );
+    const result = await inspectFixtureHeader(fixture.bytes);
+    if (result.ok) throw new Error("Truncated tensor admitted");
+    expect(result.error).toMatchObject({
+      ...MALFORMED_TARGET,
+      failure: {
+        kind: "truncated",
+        field: "tensors.weight.data_offsets",
+        offset: fixture.dataOffset,
+        extent: { availableBytes: 2, requiredBytes: 8 },
+      },
+    });
+    expect(result.error.partialObservation !== undefined).toBe(retained);
+    if (retained)
+      expect(
+        parseEvidence(result.error.partialObservation).normalized_result,
+      ).toMatchObject({
+        metadata: [{ key: "m0", value: "" }],
+        tensor_declarations: [{ name: "weight", file_offset: null }],
+      });
+  },
+);
+
+it.each([1, 2])(
+  "preserves the first short range with a second defect (shape %i)",
+  async (dimension) => {
+    const fixture = safetensorsFixture(
+      JSON.stringify({
+        a: { dtype: "F32", shape: [dimension], data_offsets: [0, 8] },
+        b: { dtype: "F32", shape: [1] },
+      }),
+      Buffer.alloc(2),
+    );
+    const result = await inspectFixtureHeader(fixture.bytes);
+    if (result.ok) throw new Error("Truncated tensor admitted");
+    expect(result.error).toMatchObject({
+      failure: {
+        kind: "truncated",
+        field: "tensors.a.data_offsets",
+        extent: { availableBytes: 2, requiredBytes: 8 },
+      },
+    });
+    const partial = modelArtifactPartialSchema.parse(
+      parseEvidence(result.error.partialObservation).normalized_result,
+    );
+    expect(partial.declared_tensor_count).toBe(2);
+    expect(partial.tensor_declarations.map((row) => row.name)).toEqual(
+      dimension === 1 ? [] : ["a"],
+    );
+  },
+);
+
 it.each([1, 2, 3, 4, 5, 7, 8, 12, 16, 23])(
   "reports a GGUF file cut to %i bytes as a truncated header",
   async (length) => {

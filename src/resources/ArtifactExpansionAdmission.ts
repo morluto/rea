@@ -4,19 +4,21 @@ import type { ArtifactReaderFailure } from "./ArtifactReader.js";
 import { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
 
 type ExpansionBoundary = "capacity" | "memory";
-type ExpansionRequirement = "exact" | "lower-bound";
+type ExpansionRequirement = {
+  readonly bytes: number | bigint;
+  readonly precision: "exact" | "lower-bound";
+};
 
 const expansionRefusal = (
   maximum: number,
-  required: number | bigint,
   boundary: ExpansionBoundary,
-  requirement: ExpansionRequirement,
+  { bytes, precision }: ExpansionRequirement,
 ): ArtifactReaderFailure =>
   artifactReaderLimitFailure(
     "artifact_limits.expanded_bytes",
     maximum,
     "bytes",
-    requirement === "exact" ? required : { lowerBound: required },
+    precision === "exact" ? bytes : { lowerBound: bytes },
     boundary,
   );
 
@@ -30,15 +32,14 @@ export const chargeArtifactExpansion = (
   budget: Budget,
   bytes: number,
   boundary: ExpansionBoundary,
-  requirement: ExpansionRequirement,
+  requirement: ExpansionRequirement["precision"] | (() => ExpansionRequirement),
 ): ArtifactReaderFailure | undefined => {
   if (budget.tryCharge(bytes)) return undefined;
-  return expansionRefusal(
-    budget.maximum,
-    BigInt(budget.used) + BigInt(bytes),
-    boundary,
-    requirement,
-  );
+  const required =
+    typeof requirement === "function"
+      ? requirement()
+      : { bytes: BigInt(budget.used) + BigInt(bytes), precision: requirement };
+  return expansionRefusal(budget.maximum, boundary, required);
 };
 
 export const admitArtifactExpansion = (
@@ -49,6 +50,9 @@ export const admitArtifactExpansion = (
 ): number => {
   const budget = artifactExpansionBudgetBytes(encodedBytes, expandedBytes);
   if (declared > budget)
-    throw expansionRefusal(budget, declared, boundary, "exact");
+    throw expansionRefusal(budget, boundary, {
+      bytes: declared,
+      precision: "exact",
+    });
   return budget;
 };

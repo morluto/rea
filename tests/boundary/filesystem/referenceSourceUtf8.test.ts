@@ -8,84 +8,77 @@ import {
 } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { importReferenceSourceGraph } from "../../support/cli/referenceSource.js";
+import { referenceSourceGraph } from "../../support/referenceSourceResourceScope.js";
 
-cliTest(
-  "retains malformed source bytes without inventing decoded import targets",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-reference-utf8-");
-    const sources = new Map([
-      [
-        "invalid.mjs",
-        Buffer.concat([
-          Buffer.from('import "./caf'),
-          Buffer.from([0xff]),
-          Buffer.from('.js";\n'),
-        ]),
-      ],
-      [
-        "comment.ts",
-        Buffer.concat([
-          Buffer.from('import "./dep.js"; // '),
-          Buffer.from([0xc0, 0xaf]),
-        ]),
-      ],
-      ["valid.mjs", Buffer.from('import "./caf�.js";\n')],
-      ["caf�.js", Buffer.from("export const value = 1;\n")],
-      ["dep.js", Buffer.from("export const value = 2;\n")],
-    ]);
-    await Promise.all(
-      [...sources].map(([path, bytes]) => writeFile(join(root, path), bytes)),
+it("retains malformed source bytes without inventing decoded import targets", async () => {
+  const root = await createTestTempDirectory("rea-reference-utf8-");
+  const sources = new Map([
+    [
+      "invalid.mjs",
+      Buffer.concat([
+        Buffer.from('import "./caf'),
+        Buffer.from([0xff]),
+        Buffer.from('.js";\n'),
+      ]),
+    ],
+    [
+      "comment.ts",
+      Buffer.concat([
+        Buffer.from('import "./dep.js"; // '),
+        Buffer.from([0xc0, 0xaf]),
+      ]),
+    ],
+    ["valid.mjs", Buffer.from('import "./caf�.js";\n')],
+    ["caf�.js", Buffer.from("export const value = 1;\n")],
+    ["dep.js", Buffer.from("export const value = 2;\n")],
+  ]);
+  await Promise.all(
+    [...sources].map(([path, bytes]) => writeFile(join(root, path), bytes)),
+  );
+  const graph = await referenceSourceGraph(root);
+  expect(graph.parse_failures).toEqual([
+    {
+      path: "comment.ts",
+      parser: "utf-8",
+      reason: expect.stringMatching(
+        /not valid UTF-8.*import targets.*not parsed/i,
+      ),
+    },
+    {
+      path: "invalid.mjs",
+      parser: "utf-8",
+      reason: expect.stringMatching(
+        /not valid UTF-8.*import targets.*not parsed/i,
+      ),
+    },
+  ]);
+  expect(graph.relationships).toEqual([
+    {
+      from_path: "valid.mjs",
+      to: "caf�.js",
+      kind: "imports",
+      resolution: "internal",
+      parse_state: "parsed",
+    },
+  ]);
+  for (const [path, bytes] of sources)
+    expect(graph.entries).toContainEqual(
+      expect.objectContaining({
+        path,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        size: bytes.length,
+        content_state: "hashed",
+      }),
     );
-    const graph = await importReferenceSourceGraph(cli, root, root);
-    expect(graph.parse_failures).toEqual([
-      {
-        path: "comment.ts",
-        parser: "utf-8",
-        reason: expect.stringMatching(
-          /not valid UTF-8.*import targets.*not parsed/i,
-        ),
-      },
-      {
-        path: "invalid.mjs",
-        parser: "utf-8",
-        reason: expect.stringMatching(
-          /not valid UTF-8.*import targets.*not parsed/i,
-        ),
-      },
-    ]);
-    expect(graph.relationships).toEqual([
-      {
-        from_path: "valid.mjs",
-        to: "caf�.js",
-        kind: "imports",
-        resolution: "internal",
-        parse_state: "parsed",
-      },
-    ]);
-    for (const [path, bytes] of sources)
-      expect(graph.entries).toContainEqual(
-        expect.objectContaining({
-          path,
-          sha256: createHash("sha256").update(bytes).digest("hex"),
-          size: bytes.length,
-          content_state: "hashed",
-        }),
-      );
-  },
-);
+});
 
-cliTest.skipIf(process.platform !== "linux")(
+it.skipIf(process.platform !== "linux")(
   "reports unsupported raw POSIX filename bytes without substituting a Unicode sibling",
-  async ({ cli }) => {
+  async () => {
     const root = await createTestTempDirectory("rea-reference-raw-name-");
-    const config = await createTestTempDirectory(
-      "rea-reference-raw-name-config-",
-    );
     const rawName = Buffer.from([0x62, 0x61, 0x64, 0xff, 0x2e, 0x6a, 0x73]);
     const rawPath = Buffer.concat([Buffer.from(`${root}/`), rawName]);
     await Promise.all([
@@ -94,7 +87,7 @@ cliTest.skipIf(process.platform !== "linux")(
       writeFile(join(root, "good.js"), "GOOD_FILE"),
     ]);
 
-    const graph = await importReferenceSourceGraph(cli, root, config);
+    const graph = await referenceSourceGraph(root);
     expect(graph.inventory_state).toBe("partial");
     expect(graph.entries.map(({ path }) => path)).toEqual([
       "bad\ufffd.js",
@@ -117,13 +110,10 @@ cliTest.skipIf(process.platform !== "linux")(
   },
 );
 
-cliTest.skipIf(process.platform === "win32")(
+it.skipIf(process.platform === "win32")(
   "keeps raw symlink target identities distinct from UTF-8 replacement and BOM handling",
-  async ({ cli }) => {
+  async () => {
     const root = await createTestTempDirectory("rea-reference-link-bytes-");
-    const config = await createTestTempDirectory(
-      "rea-reference-link-bytes-config-",
-    );
     const rawTarget = Buffer.from([0x62, 0x61, 0x64, 0xff, 0x2e, 0x74, 0x73]);
     await Promise.all([
       writeFile(join(root, "bad\ufffd.ts"), "export const unicode = 1;\n"),
@@ -132,7 +122,7 @@ cliTest.skipIf(process.platform === "win32")(
       symlink("\ufefftarget.ts", join(root, "bom-alias.ts")),
     ]);
 
-    const graph = await importReferenceSourceGraph(cli, root, config);
+    const graph = await referenceSourceGraph(root);
     expect(graph.entries).toContainEqual(
       expect.objectContaining({
         kind: "symlink",
@@ -166,13 +156,10 @@ cliTest.skipIf(process.platform === "win32")(
   },
 );
 
-cliTest.skipIf(process.platform === "win32")(
+it.skipIf(process.platform === "win32")(
   "preserves historical literal-backslash entries and their exact owning import base",
-  async ({ cli }) => {
+  async () => {
     const root = await createTestTempDirectory("rea-reference-literal-paths-");
-    const config = await createTestTempDirectory(
-      "rea-reference-literal-config-",
-    );
     await mkdir(join(root, "literal"));
     await mkdir(join(root, "literal\\dir"));
     const sources = new Map([
@@ -183,7 +170,7 @@ cliTest.skipIf(process.platform === "win32")(
     ]);
     for (const [path, bytes] of sources)
       await writeFile(join(root, path), bytes);
-    const graph = await importReferenceSourceGraph(cli, root, config);
+    const graph = await referenceSourceGraph(root);
     for (const [path, bytes] of sources)
       expect(graph.entries).toContainEqual(
         expect.objectContaining({
@@ -204,19 +191,16 @@ cliTest.skipIf(process.platform === "win32")(
   },
 );
 
-cliTest.skipIf(process.platform === "win32")(
+it.skipIf(process.platform === "win32")(
   "preserves an observed historical symlink target with a literal backslash",
-  async ({ cli }) => {
+  async () => {
     const root = await createTestTempDirectory("rea-reference-literal-link-");
-    const config = await createTestTempDirectory(
-      "rea-reference-literal-link-config-",
-    );
     await writeFile(
       join(root, "literal\\name.js"),
       "export const value = 42;\n",
     );
     await symlink("literal\\name.js", join(root, "link.js"));
-    const graph = await importReferenceSourceGraph(cli, root, config);
+    const graph = await referenceSourceGraph(root);
     expect(await readlink(join(root, "link.js"))).toBe("literal\\name.js");
     expect(await readFile(join(root, "literal\\name.js"), "utf8")).toBe(
       "export const value = 42;\n",
@@ -232,11 +216,10 @@ cliTest.skipIf(process.platform === "win32")(
   },
 );
 
-cliTest.skipIf(process.platform === "win32")(
+it.skipIf(process.platform === "win32")(
   "imports an inventory-owned POSIX UNC-looking symlink target",
-  async ({ cli }) => {
+  async () => {
     const root = await createTestTempDirectory("rea-reference-unc-literal-");
-    const config = await createTestTempDirectory("rea-reference-unc-config-");
     const literal = "\\\\server\\share.js";
     const literalBytes = "export const value = 'literal';\n";
     const slashBytes = "export const value = 'slash';\n";
@@ -244,7 +227,7 @@ cliTest.skipIf(process.platform === "win32")(
     await writeFile(join(root, literal), literalBytes);
     await writeFile(join(root, "server", "share.js"), slashBytes);
     await symlink(literal, join(root, "link.js"));
-    const graph = await importReferenceSourceGraph(cli, root, config);
+    const graph = await referenceSourceGraph(root);
     expect(graph.entries).toContainEqual(
       expect.objectContaining({
         kind: "symlink",

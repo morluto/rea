@@ -1,5 +1,3 @@
-import { decodeLimit } from "../../domain/parseFailure.js";
-import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import {
   ArtifactResourceScope,
   artifactFilePrimaryFacts,
@@ -19,7 +17,10 @@ import { scanFirmwareArchitectureCandidates } from "../../domain/firmware/firmwa
 import { FIRMWARE_ARCHITECTURE_CANDIDATES_PROVIDER } from "../../domain/investigationProviders.js";
 import { err, ok } from "../../domain/result.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraintFor,
+  offlineArtifactFailureDialect,
+} from "../../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_firmware_architecture_candidates";
 
@@ -96,11 +97,6 @@ export class FirmwareArchitectureCandidatesProvider implements FirmwareArchitect
   }
 }
 
-const observedSafeBytes = (observed: bigint | undefined): number | undefined =>
-  observed !== undefined && observed <= BigInt(Number.MAX_SAFE_INTEGER)
-    ? Number(observed)
-    : undefined;
-
 const candidateScanFailure = (
   cause: unknown,
   input: InspectFirmwareArchitectureCandidatesInput,
@@ -117,31 +113,11 @@ const candidateScanFailure = (
       path: input.path,
       description: "firmware blob",
       fallbackMessage: "Firmware architecture candidate inspection failed.",
-      fileSize: (failure) =>
-        parseLimitConstraint(
-          OPERATION,
-          "file-size",
-          decodeLimit(
-            "firmware-architecture-candidates",
-            failure.message,
-            {
-              name: "max_file_bytes",
-              maximum: input.max_file_bytes,
-              ...(failure.observedBytes === undefined
-                ? {}
-                : { required: failure.observedBytes }),
-            },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: firmwareArchBudgetLimit(
-              "max_file_bytes",
-              input.max_file_bytes,
-              observedSafeBytes(failure.observedBytes),
-            ),
-          },
-        ),
+      fileSize: artifactFileSizeConstraintFor(
+        OPERATION,
+        "firmware-architecture-candidates",
+        () => firmwareArchBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
     }),
   );
   const retained =

@@ -19,8 +19,8 @@ import {
   javascriptModuleReferencesRequestSchema,
 } from "./javascriptModuleReferences.js";
 import {
-  javascriptApplicationSourceCoverage,
-  javascriptStaticSourceCoverageSummary,
+  javascriptApplicationSourceCoverageSteps,
+  javascriptStaticSourceCoverageSummarySteps,
   type JavaScriptApplicationSourceCoverage,
 } from "./javascriptApplicationCoverage.js";
 import { PLACEHOLDER_COVERAGE } from "./byteBoundedViewRows.js";
@@ -589,7 +589,11 @@ export function* projectJavaScriptApplicationViewSteps(
     return invalidAnalysisView(
       "JavaScript application Evidence supports summary, module item/page, typed module references, selected JavaScript facts or JavaScript fact groups.",
     );
-  const sourceCoverage = javascriptApplicationSourceCoverage(analysis);
+  const coverageCheckpoint = moduleScanCheckpoint(cooperative);
+  const sourceCoverage = yield* javascriptApplicationSourceCoverageSteps(
+    analysis,
+    coverageCheckpoint,
+  );
   const { fields: shared, limitations } = parentFields(
     parent,
     analysis,
@@ -664,13 +668,12 @@ export function* projectJavaScriptApplicationViewSteps(
     const cachedIndex = isImmutableJsonSnapshot(analysis)
       ? moduleIndexes.get(analysis)
       : undefined;
-    const moduleCount =
-      cachedIndex !== undefined
-        ? cachedIndex.moduleEntries.length
-        : analysis.graph.nodes.reduce(
-            (count, node) => count + Number(isJavaScriptModuleUnit(node)),
-            0,
-          );
+    const { moduleCount, staticSources } =
+      yield* javascriptStaticSourceCoverageSummarySteps(
+        analysis,
+        cachedIndex?.moduleEntries.length,
+        coverageCheckpoint,
+      );
     return ok({
       kind: "summary" as const,
       view,
@@ -686,7 +689,7 @@ export function* projectJavaScriptApplicationViewSteps(
         statistics: jsonObjectSchema.parse(analysis.statistics),
         electron: jsonObjectSchema.parse(analysis.summary),
         coverage: jsonObjectSchema.parse({
-          static_sources: javascriptStaticSourceCoverageSummary(analysis),
+          static_sources: staticSources,
           application: analysis.graph.coverage,
           semantic: {
             ...analysis.semantic_graph.coverage,

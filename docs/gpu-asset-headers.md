@@ -25,11 +25,12 @@ Detection reads the bytes, so the file name does not matter:
   `payload.bin`. For block-compressed formats (BC1–BC7, DXT1–DXT5, ATI1/ATI2),
   DXGI formats with a fixed number of bytes per texel, legacy uncompressed
   formats, `R1_UNORM`, packed RGB pairs (`R8G8_B8G8`, `G8R8_G8B8`, and
-  their legacy FourCCs `RGBG` and `GRGB`), and packed YUV FourCCs
-  `UYVY` and `YUY2`, `expected_payload_bytes` is derived
-  from the dimensions, mips, cube faces, array layers and volume depth. Each
-  packed mip row rounds up to a whole byte for `R1_UNORM` or to a whole
-  four-byte pair for packed pairs. The size stays null for formats without
+  their legacy FourCCs `RGBG` and `GRGB`), and packed 4:2:2 YUV formats,
+  `expected_payload_bytes` is derived from the dimensions, mips, cube faces,
+  array layers and volume depth. Each mip row rounds up to a whole
+  byte for `R1_UNORM` or a whole pixel pair for packed RGB and YUV. Packed RGB,
+  legacy `UYVY` and `YUY2`, and DXGI `YUY2` use four bytes per pair.
+  DXGI `Y210` and `Y216` use eight. The size stays null for formats without
   a derived layout, including planar video, and for rows with a declared
   padded pitch. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16 bytes per
   4×4 block, respectively. Files written for Direct3D 9 can store a D3DFORMAT
@@ -50,6 +51,9 @@ Detection reads the bytes, so the file name does not matter:
   If `buffers[0]` declares a byte length and omits `uri`, a missing or
   shorter BIN chunk makes coverage `unknown` even for models without images.
   The inventory still lists readable chunks and images that fit.
+  When an image declares both `uri` and `bufferView`, its source is ambiguous.
+  Coverage becomes `unknown`. The reader skips that image without counting it
+  as external and preserves the indices of other images.
   `external_images` counts images stored outside the GLB, either named by a
   non-`data:` URI or held in a buffer with a non-`data:` URI. These are not
   regions of the file and do not make coverage unknown. An image whose `uri`
@@ -86,6 +90,10 @@ disagreement is reported as a fact, not a refusal:
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.
+- KTX and KTX2 declare one face or six square cubemap faces with zero
+  pixel depth. Paletted KTX 1.1 textures allow only one face. Conflicting
+  declarations make coverage `unknown`. The reader preserves the header
+  fields and readable level bytes. The byte extent can still be consistent.
 - KTX 1.1 pads each mip level to a four-byte boundary with zeros. Nonzero
   padding bytes are counted in a limitation with the first offset, and make
   coverage `unknown`. The level region still ends at its stored size.

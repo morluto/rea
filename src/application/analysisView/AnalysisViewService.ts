@@ -32,6 +32,7 @@ import {
 } from "../../domain/analysisView/analysisViewRequest.js";
 import {
   prepareAnalysisViewProjection,
+  prepareBinaryLayoutItemProjector,
   prepareJavaScriptApplicationProjector,
   prepareReportArrayProjector,
 } from "../../domain/analysisView/analysisView.js";
@@ -47,6 +48,10 @@ import {
   formatRecordPageSource,
   prepareArtifactInventoryProjector,
 } from "../../domain/analysisView/artifactInventoryView.js";
+import {
+  isWasmTextFacet,
+  prepareWasmTextProjector,
+} from "../../domain/analysisView/wasmArtifactView.js";
 import { readFormatRecordHeaderPage } from "../../artifacts/formatRecordHeaderPage.js";
 import { translateArtifactFailure } from "../../resources/index.js";
 import { err, ok, type Result } from "../../domain/result.js";
@@ -388,37 +393,57 @@ const projectInterruptibleResolvedView = async (
 ): Promise<Result<Evidence, AnalysisError>> => {
   const view = input.view;
   const javascriptApplicationView =
+    (view.kind === "summary" &&
+      parent.operation === "analyze_javascript_application") ||
     view.kind === "javascript" ||
     view.kind === "javascript-facts" ||
     view.kind === "javascript-fact-groups" ||
     view.kind === "page" ||
     view.kind === "item";
+  const binaryLayoutNameItem =
+    parent.operation === "inspect_binary_layout" &&
+    view.kind === "item" &&
+    view.collection !== "modules" &&
+    "name" in view.selector;
   const artifactComparisonSummary =
     view.kind === "summary" && parent.operation === "compare_artifacts";
+  const managedMemberPage =
+    view.kind === "managed-members" &&
+    parent.operation === "inspect_managed_members";
   const fileStringsSummary =
     view.kind === "summary" && parent.operation === "inspect_file_strings";
   const reportArraySummary =
     view.kind === "summary" &&
     (parent.operation === "compare_bundles" ||
+      parent.operation === "inspect_desktop_application" ||
+      parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "compare_source_to_bundle" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);
   const artifactInventorySummary =
     view.kind === "summary" &&
     (parent.operation === "inventory_artifact" ||
       parent.operation === "inspect_artifact");
+  const wasmTextView =
+    view.kind === "wasm" &&
+    parent.operation === "inspect_wasm_artifact" &&
+    isWasmTextFacet(view.facet);
   if (
     signal === undefined ||
     ((view.kind === "page" || view.kind === "item") &&
-      view.collection !== "modules") ||
+      view.collection !== "modules" &&
+      !binaryLayoutNameItem) ||
     (!fileStringsSummary &&
+      !managedMemberPage &&
       !reportArraySummary &&
       view.kind !== "evidence-json" &&
       !javascriptApplicationView &&
       view.kind !== "bundle-comparison" &&
       view.kind !== "file-strings" &&
+      view.kind !== "il2cpp-metadata" &&
       view.kind !== "source-to-bundle" &&
       view.kind !== "inventory" &&
       !artifactInventorySummary &&
+      !wasmTextView &&
       view.kind !== "artifact-extraction" &&
       view.kind !== "artifact-comparison" &&
       !artifactComparisonSummary)
@@ -444,15 +469,19 @@ const projectInterruptibleResolvedView = async (
     ? prepareArtifactComparisonProjector(viewParent, view)
     : undefined;
   if (signal.aborted) return cancelled();
-  const steps = fileStringsSummary
-    ? prepareFileStringsSummaryProjector(viewParent, view)
-    : view.kind === "inventory" || artifactInventorySummary
-      ? prepareArtifactInventoryProjector(viewParent, view)
-      : view.kind === "evidence-json"
-        ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
-        : javascriptApplicationView
-          ? prepareJavaScriptApplicationProjector(viewParent, view)
-          : prepareReportArrayProjector(viewParent, view);
+  const steps = binaryLayoutNameItem
+    ? prepareBinaryLayoutItemProjector(viewParent, view)
+    : fileStringsSummary
+      ? prepareFileStringsSummaryProjector(viewParent, view)
+      : view.kind === "inventory" || artifactInventorySummary
+        ? prepareArtifactInventoryProjector(viewParent, view)
+        : view.kind === "evidence-json"
+          ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
+          : javascriptApplicationView
+            ? prepareJavaScriptApplicationProjector(viewParent, view)
+            : view.kind === "wasm"
+              ? prepareWasmTextProjector(viewParent, view)
+              : prepareReportArrayProjector(viewParent, view);
   try {
     const readySteps = comparisonSteps ?? steps;
     let step = readySteps.next();

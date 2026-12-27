@@ -654,6 +654,38 @@ const fixtureLifecycleLanes = {
 };
 
 it.each([
+  "scripts/rea.mjs",
+  "scripts/lib/cli-compiled-runtime.mjs",
+  "scripts/lib/cli-process-environment.mjs",
+  "scripts/lib/runtime-admission.mjs",
+  "scripts/lib/runtime-admission.d.mts",
+])("routes hosted source-launcher consumers for %s", async (path) => {
+  expect(await classifyPaths([path])).toMatchObject({
+    code: true,
+    runtime: true,
+    package: true,
+    readiness: true,
+    agentenv: true,
+    android_cli_mcp: true,
+    apple: true,
+    appleSuites: expect.arrayContaining(["formats"]),
+    apk_signature: true,
+    binary_layout: true,
+    browser: true,
+    evm: true,
+    ghidra_bridge: true,
+    go_binary: true,
+    javascript_recovery: true,
+    packet_capture: true,
+    recorded_crash: false,
+    signal_recording: true,
+    web_network: true,
+    web_runtime: true,
+    web_source_map: true,
+  });
+});
+
+it.each([
   ["scripts/fixtures/apple/macos-bundle.mjs", { apple: true }],
   ["scripts/lib/verifier-artifact-scope.mjs", { apple: true }],
   [
@@ -1169,6 +1201,25 @@ it("traces an exact template import alongside an unrelated changed test", async 
 
 it.for([
   [
+    "src/application/binaryDiagnostics/ElfDebugLinkService.ts",
+    ["tests/acceptance/elfDebugLinkCli.test.ts"],
+  ],
+  [
+    "src/domain/il2cpp/il2cppMetadata.ts",
+    ["tests/boundary/cli/artifactInputLimits.test.ts"],
+  ],
+  [
+    "src/il2cpp/Il2cppMetadataProvider.ts",
+    ["tests/boundary/cli/artifactInputLimits.test.ts"],
+  ],
+  [
+    "src/artifacts/tar/TarArtifactReader.ts",
+    [
+      "tests/acceptance/tarArchiveCli.test.ts",
+      "tests/boundary/mcp/tarArchiveMcp.test.ts",
+    ],
+  ],
+  [
     "src/domain/zipPackageFormat.ts",
     [
       "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
@@ -1186,6 +1237,14 @@ it.for([
   [
     "src/domain/firmware/devicetreeParser.ts",
     ["tests/acceptance/devicetreeCli.test.ts"],
+  ],
+  [
+    "src/native/debugMap/DelphiMapParser.ts",
+    ["tests/acceptance/delphiMapCliMcp.test.ts"],
+  ],
+  [
+    "src/application/wasm/WasmInterfaceComparisonService.ts",
+    ["tests/acceptance/wasmInterfaceComparison.test.ts"],
   ],
 ] as const)(
   "keeps explicit runtime consumers selected when %s changes",
@@ -1891,6 +1950,7 @@ it.each([
     browser: shared,
     web_source_map: shared,
     agentenv: shared,
+    go_binary: false,
   });
 });
 
@@ -2539,6 +2599,7 @@ it.each([
   ],
   ...scopeCases(
     { javascript_recovery: true },
+    "scripts/lib/verifier-source-loader.mjs",
     "src/application/javascript/JavaScriptApplicationService.ts",
     "src/application/javascript/JavaScriptArtifactAnalysis.ts",
     "src/application/javascript/JavaScriptArtifactReconstruction.ts",
@@ -3047,15 +3108,10 @@ it.each([
     "scripts/verify-reconstruction-readiness.mjs",
     "tests/conformance/readiness/report/reconstructionReadiness.ts",
   ),
-  ...scopeCases(
-    { code: true, readiness: true, runtime: true, package: true },
-    "scripts/rea.mjs",
-    "scripts/lib/cli-compiled-runtime.mjs",
-    "scripts/lib/cli-process-environment.mjs",
-    "scripts/lib/runtime-admission.mjs",
-    "scripts/lib/runtime-admission.d.mts",
+  [
     "scripts/lib/verifier-cleanup.mjs",
-  ),
+    { code: true, readiness: true, runtime: true, package: true },
+  ],
   [
     "scripts/lib/owned-mcp-stdio.mjs",
     {
@@ -3241,6 +3297,28 @@ it.each([
   },
 );
 
+it.each([
+  ["src/cli/artifactCommands.ts", true],
+  ["src/contracts/artifactToolContracts.ts", true],
+  ["src/artifacts/JvmMemberReader.ts", true],
+  [".github/workflows/real-jvm-class-identity.yml", true],
+  ["src/cli/artifactComparisonCommand.ts", false],
+] as const)(
+  "checks the JVM class identity workflow trigger for %s",
+  async (file, selected) => {
+    const workflow = z
+      .object({
+        on: z.object({
+          pull_request: z.object({ paths: z.array(z.string()) }),
+        }),
+      })
+      .parse(await workflowFile("real-jvm-class-identity.yml"));
+    expect(
+      workflow.on.pull_request.paths.some((path) => matchesGlob(file, path)),
+    ).toBe(selected);
+  },
+);
+
 it("selects native MCP registration for Windows build and production entry point changes", async () => {
   const workflow = stepRuns.parse(
     await workflowFile("real-client-registration.yml"),
@@ -3250,6 +3328,10 @@ it("selects native MCP registration for Windows build and production entry point
     .parse(workflow.on);
   for (const [path, expected] of [
     [".github/actions/windows-cross-compiler/action.yml", true],
+    ["scripts/build-windows-native.mjs", true],
+    ["scripts/verify-windows-native-artifact.mjs", true],
+    ["native/windows/src/process.cc", true],
+    ["native/windows/README.md", false],
     ["src/cli.ts", true],
     ["src/cliOneShot.ts", true],
     ["src/main.ts", true],

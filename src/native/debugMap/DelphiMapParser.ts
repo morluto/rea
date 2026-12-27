@@ -13,7 +13,7 @@ import {
 
 const PUBLIC_SEPARATOR = /[ \t]+/u;
 const SYMBOL_LINE_BREAK = /[\r\n\u2028\u2029]/u;
-const SOURCE_PAIR = /^[0-9]+$/u;
+const SOURCE_LINE_NUMBER = /^[0-9]+$/u;
 const COORDINATE = /^[0-9a-f]+:[0-9a-f]+$/iu;
 const COORDINATE_FIELDS = /^[^:\s]+:[^:\s]+$/u;
 const SEGMENT_COLUMNS =
@@ -25,6 +25,7 @@ type Row = DelphiMapReport["rows"][number];
 type SymbolRow = Extract<Row, { kind: "public" }>;
 type SegmentRow = Extract<Row, { kind: "segment" }>;
 type SourceTable = DelphiMapReport["source_tables"][number];
+type ProgramEntryPoint = NonNullable<DelphiMapReport["program_entry_point"]>;
 
 const table = () => ({
   first_header_line: null as number | null,
@@ -34,6 +35,22 @@ const table = () => ({
 
 const addressKey = (address: string): string =>
   address.toLowerCase().replace(/(^|:)0+(?=[0-9a-f])/gu, "$1");
+
+const recordProgramEntryPoint = (
+  entry: ProgramEntryPoint | null,
+  declaration: ProgramEntryPoint["first_declaration"],
+): ProgramEntryPoint => {
+  if (entry === null)
+    return { first_declaration: declaration, declarations: 1 };
+  entry.declarations += 1;
+  if (
+    entry.conflicting_declaration === undefined &&
+    addressKey(declaration.address) !==
+      addressKey(entry.first_declaration.address)
+  )
+    entry.conflicting_declaration = declaration;
+  return entry;
+};
 
 const readSegmentRow = (
   line: string,
@@ -101,6 +118,7 @@ export const parseDelphiMap = async (
     input.address === undefined ? undefined : addressKey(input.address);
   let active: keyof typeof tables | undefined;
   let sourceTable: SourceTable | undefined;
+  let programEntryPoint: ProgramEntryPoint | null = null;
   let recognized = false;
   let observedMatches = 0;
   let mapLine = 0;
@@ -128,7 +146,17 @@ export const parseDelphiMap = async (
     if (line.length === 0) continue;
     const header = parseDelphiMapHeader(line);
     if (header !== undefined) {
-      if (header.kind === "structure" || header.kind === "resource-end") {
+      if (header.kind === "entry-point") {
+        recognized = true;
+        active = undefined;
+        programEntryPoint = recordProgramEntryPoint(programEntryPoint, {
+          address: header.address,
+          map_line: mapLine,
+        });
+      } else if (
+        header.kind === "structure" ||
+        header.kind === "resource-end"
+      ) {
         recognized ||= header.kind === "structure";
         active = undefined;
       } else if (header.kind === "malformed-lines") {
@@ -199,16 +227,20 @@ export const parseDelphiMap = async (
         if (++scanSteps % MAP_SCAN_YIELD_INTERVAL === 0)
           await yieldArtifactRead(signal);
         const address = fields.next().value?.[0];
-        const hasSourceLineAndAddress =
-          address !== undefined && SOURCE_PAIR.test(sourceLine);
-        const validPair = hasSourceLineAndAddress && COORDINATE.test(address);
-        malformedLine ||= !validPair;
-        if (
-          !hasSourceLineAndAddress ||
-          (!validPair && !COORDINATE_FIELDS.test(address))
-        )
+        if (address === undefined) {
+          malformedLine = true;
           break;
-        if (!validPair) continue;
+        }
+        const validLineNumber = SOURCE_LINE_NUMBER.test(sourceLine);
+        const validAddress = COORDINATE.test(address);
+        if (!validLineNumber || !validAddress) {
+          malformedLine = true;
+          const delimited =
+            validAddress ||
+            (validLineNumber && COORDINATE_FIELDS.test(address));
+          if (!delimited) break;
+          continue;
+        }
         if (
           input.collection === "lines" &&
           matchesAddress(addressKey(address)) &&
@@ -245,6 +277,7 @@ export const parseDelphiMap = async (
     format: "rad-studio-style-map",
     compiler: null,
     executable_association: "unverified",
+    program_entry_point: programEntryPoint,
     collection: input.collection,
     tables:
       input.collection === "segments"
