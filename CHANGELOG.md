@@ -1447,6 +1447,8 @@
 
 - Raise limits per call for web projections, audit logs, Android mappings and Vineflower output. Clients should read `details.limit` or `details.reader_limit` when a refusal reports `adjustable_budget` in place of `fixed_ceiling`. [#24293](https://github.com/morluto/rea/pull/24293). Thanks @gaurav-d03.
 
+- Report partial coverage for Cargo manifests with conflicting workspace declarations or a non-string package workspace path. [#25697](https://github.com/morluto/rea/pull/25697). Thanks @ShuaixinHuang.
+
 - Set separate file and retained fact limits for `inspect_cargo_manifest`. On refusal, clients should read `details.limit` in place of `fixed_ceiling`. [#21928](https://github.com/morluto/rea/pull/21928). Thanks @dark13b.
 
 - Report an Electron executable that ends inside its fuse sentinel as a truncated fuse wire.
