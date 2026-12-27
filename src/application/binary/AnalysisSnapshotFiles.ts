@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import {
   prepareOwnedSnapshotEntry,
-  parsePreparedAnalysisSnapshot,
+  parsePreparedAnalysisSnapshotSteps,
   type PreparedSnapshotEntry,
   serializeAnalysisSnapshotParts,
   type AnalysisSnapshot,
@@ -22,6 +22,7 @@ import {
   AnalysisCancelledError,
   cancelledBy,
 } from "../../domain/analysisErrorCore.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import { readJsonObjectMembersFile } from "../JsonFiles.js";
 import {
   writeTextParts,
@@ -80,14 +81,25 @@ export const readAnalysisSnapshot = async (
     );
     if (!loaded.ok) return loaded;
     signal?.throwIfAborted();
-    const snapshot = parsePreparedAnalysisSnapshot(
+    const steps = parsePreparedAnalysisSnapshotSteps(
       header,
       entries.finish(),
       workflows.finish(),
+      signal !== undefined,
     );
-    await setImmediate();
-    signal?.throwIfAborted();
-    return ok(snapshot);
+    try {
+      let step = steps.next();
+      while (!step.done) {
+        await dispatchQueuedInterrupts();
+        signal?.throwIfAborted();
+        step = steps.next();
+      }
+      await setImmediate();
+      signal?.throwIfAborted();
+      return ok(step.value);
+    } finally {
+      steps.return(undefined as never);
+    }
   } catch (cause: unknown) {
     if (signal?.aborted === true) return err(cancelledBy(operation, signal));
     return err(snapshotValidationError(cause));
