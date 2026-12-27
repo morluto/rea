@@ -14,7 +14,7 @@ import { projectManagedApplicationGraphExecution } from "../application/managed/
 import { compareManagedMembersExecution } from "../application/managed/ManagedMemberComparisonService.js";
 import { verifyManagedNativeBoundariesExecution } from "../application/managed/ManagedNativeVerificationService.js";
 import { importManagedReconstructionExecution } from "../application/managed/ManagedReconstructionService.js";
-import { compareFunctionEvidence } from "../application/investigation/FunctionComparisonEvidence.js";
+import { compareFunctionEvidenceForRequest } from "../application/investigation/FunctionComparisonEvidence.js";
 import { acquireProcessComparisonEvidence } from "../application/process/ProcessComparisonService.js";
 import {
   buildCallPathEvidence,
@@ -188,7 +188,7 @@ export const bindSessionDerivedTools = ({
     admission: "sdk",
     session,
     derive: (input, evidenceForAnalysis, signal) =>
-      compareFunctionEvidence(input, evidenceForAnalysis, signal),
+      compareFunctionEvidenceForRequest(input, evidenceForAnalysis, signal),
   },
   compare_process_captures: {
     admission: "sdk",
