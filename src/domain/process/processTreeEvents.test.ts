@@ -691,6 +691,42 @@ describe("validation", () => {
     ).toEqual([expect.objectContaining({ path: "process_tree" })]);
   });
 
+  it("rejects a spawn after its creator's exit", () => {
+    const descendant = { ...spawn, process: 3, creator: 2 };
+    expect(
+      processCaptureIssues(
+        capture({
+          coverage: observed,
+          events: [spawn, exit, { ...descendant, sequence: 2, at_ms: 25 }],
+        }),
+      ),
+    ).toEqual([
+      {
+        path: "process_tree",
+        message: "a process instance cannot create a child after its exit",
+      },
+    ]);
+    expect(
+      processCaptureIssues(
+        capture({
+          coverage: observed,
+          events: [
+            spawn,
+            { ...descendant, sequence: 1, at_ms: 15 },
+            { ...exit, sequence: 2 },
+            {
+              ...exit,
+              process: 3,
+              sequence: 3,
+              at_ms: 30,
+              parent_endpoint_difference: { basis: "derived", creator: 2 },
+            },
+          ],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
   it.each<[string, ProcessTreeEvent[]]>([
     ["creator", [{ ...spawn, creator: "unknown" }, exit]],
     ["exit parent", [spawn, { ...exit, parent: "unknown" }]],

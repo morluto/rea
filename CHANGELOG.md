@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Reject saved process captures that report an unknown creator or exit parent without marking parent endpoints unresolved. [#333](https://github.com/morluto/rea/issues/333).
+- Reject saved process captures that leave unknown parent endpoints unmarked or attribute a child spawn to an already-exited process instance. [#333](https://github.com/morluto/rea/issues/333).
 
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 

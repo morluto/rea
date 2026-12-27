@@ -190,6 +190,8 @@ export const processTreeIssue = (
     if (event.kind === "spawn") {
       if (seen.has(event.process))
         return "a process instance can be spawned only once";
+      if (typeof event.creator === "number" && exited.has(event.creator))
+        return "a process instance cannot create a child after its exit";
       if (pidsNormalized !== undefined && pidsNormalized === "pid" in event)
         return "spawn PIDs must be withheld exactly when PID normalization is selected";
       spawned.add(event.process);
