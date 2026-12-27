@@ -287,7 +287,7 @@ explicit path or endpoint and do not need it.
     [Maven and Gradle guide](https://github.com/morluto/rea/blob/main/docs/maven-gradle-metadata.md).
   - PE tables and PE or ELF exports. `inspect_pe_certificates`, `inspect_pe_imports`, `inspect_pe_load_config`, `inspect_pe_resources`, `inspect_native_exports`.
     [certificates](https://github.com/morluto/rea/blob/main/docs/pe-certificates.md), [imports](https://github.com/morluto/rea/blob/main/docs/pe-imports.md), [load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md).
-  - C++ classes and vftables in PE files, and MFC file formats. `inspect_cpp_classes`.
+  - C++ classes and vftables in PE and ELF files, and MFC file formats. `inspect_cpp_classes`.
     [C++ class guide](https://github.com/morluto/rea/blob/main/docs/guides/native/cpp-classes.md).
   - Windows shortcuts. `inspect_windows_shortcut`.
     [shortcut guide](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).

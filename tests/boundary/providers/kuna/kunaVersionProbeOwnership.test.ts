@@ -328,6 +328,7 @@ it.skipIf(process.platform === "win32")(
         signal: controller.signal,
       });
       await waitForFile(parentExited);
+      await launcher.exits[0];
       controller.abort();
       const first = await pending;
       expect(first.ok).toBe(false);

@@ -30,8 +30,9 @@ import {
   projectCliInputFields,
 } from "../../../src/cli/projectCliAnalysisResult.js";
 
+const cli = createCli();
+
 const commandProjectionContext = (name: string) => {
-  const cli = createCli();
   const entry = cliCommand(cli, name);
   if (entry === undefined) throw new Error(`Expected ${name}`);
   return { operations: entry.operations, commands: cliCommands(cli) };
@@ -293,7 +294,6 @@ it("spells an input refusal with the CLI command and drops the MCP catalog claus
 });
 
 it("renders related_cli_flags and related_cli_commands from the CLI command registry across command shapes", () => {
-  const cli = createCli();
   const entries = cliCommands(cli);
   const inspectEntry = cliCommand(cli, "inspect");
   const compareEntry = cliCommand(cli, "compare");
@@ -385,7 +385,6 @@ it("renders related_cli_flags and related_cli_commands from the CLI command regi
 });
 
 it("names a flattened member flag or the JSON flag for its containing group", () => {
-  const cli = createCli();
   const commands = cliCommands(cli);
   const project = (command: string, limit: Record<string, string>) => {
     const entry = cliCommand(cli, command);

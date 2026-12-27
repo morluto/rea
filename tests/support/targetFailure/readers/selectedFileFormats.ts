@@ -337,11 +337,19 @@ export default targetFailureReaders([
     "inspect_pe_load_config",
     "inspect_pe_resources",
     "inspect_pe_unwind_ranges",
-    "inspect_cpp_classes",
   ].map((operation) => ({
     operation,
     cases: [truncatedMzHeader, foreignElfHeader, machoObject],
   })),
+  {
+    operation: "inspect_cpp_classes",
+    cases: [
+      truncatedMzHeader,
+      truncatedElfHeader,
+      shortElfMismatch,
+      machoObject,
+    ],
+  },
   {
     operation: "inspect_pe_overlay",
     cases: [

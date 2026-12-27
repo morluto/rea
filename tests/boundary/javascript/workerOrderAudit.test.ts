@@ -282,65 +282,42 @@ it("retains coalesced static evidence when abort follows a resource frame", asyn
   expect(failure.javascript?.parse_status).toBe("complete");
 });
 
-it("selects output EOF before a later abort when the current job has no terminal frame", async () => {
-  const controller = new AbortController();
-  const failure = await analysisFailure(
-    `${ready} process.stdin.once("data", () => process.exit(0));`,
-    ({ process }) => {
-      process.once("close", () => {
-        queueMicrotask(() =>
-          controller.abort({ requested: "abort after EOF" }),
-        );
-      });
-    },
-    controller.signal,
-  );
-  expect(controller.signal.aborted).toBe(true);
-  expect(failure.error).toMatchObject({
-    _tag: "AnalysisOutputError",
+it.each([
+  {
+    outcome: "output EOF without a terminal frame",
+    script: `${ready} process.stdin.once("data", () => process.exit(0));`,
     reason: expect.stringMatching(/worker closed output.*terminal response/i),
-  });
-});
-
-it("selects startup EOF before an abort queued by the same close event", async () => {
-  const controller = new AbortController();
-  const failure = await analysisFailure(
-    "process.exit(0);",
-    ({ process }) => {
-      process.once("close", () => {
-        queueMicrotask(() =>
-          controller.abort({ requested: "abort after startup EOF" }),
-        );
-      });
-    },
-    controller.signal,
-  );
-  expect(controller.signal.aborted).toBe(true);
-  expect(failure.error).toMatchObject({
-    _tag: "AnalysisOutputError",
+  },
+  {
+    outcome: "startup EOF",
+    script: "process.exit(0);",
     reason: expect.stringMatching(/worker closed output.*terminal response/i),
-  });
-});
-
-it("keeps a parsed terminal failure primary over startup-close abort", async () => {
-  const controller = new AbortController();
-  const failure = await analysisFailure(
-    `${ready} process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; process.stdout.write(JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"terminal failure before EOF"})+"\\n",()=>process.exit(0)); });`,
-    ({ process }) => {
-      process.once("close", () => {
-        queueMicrotask(() =>
-          controller.abort({ requested: "abort after terminal EOF" }),
-        );
-      });
-    },
-    controller.signal,
-  );
-  expect(controller.signal.aborted).toBe(true);
-  expect(failure.error).toMatchObject({
-    _tag: "AnalysisOutputError",
+  },
+  {
+    outcome: "a parsed terminal failure",
+    script: `${ready} process.stdin.once("data", chunk => { const id=JSON.parse(String(chunk)).id; process.stdout.write(JSON.stringify({kind:"failure",id,reason:"output",resource:null,limits:null,message:"terminal failure before EOF"})+"\\n",()=>process.exit(0)); });`,
     reason: "app.mjs during source-transfer: terminal failure before EOF",
-  });
-});
+  },
+])(
+  "selects $outcome before an abort queued by the same close event",
+  async ({ script, reason }) => {
+    const controller = new AbortController();
+    const failure = await analysisFailure(
+      script,
+      ({ process }) => {
+        process.once("close", () => {
+          queueMicrotask(() => controller.abort({ requested: "late abort" }));
+        });
+      },
+      controller.signal,
+    );
+    expect(controller.signal.aborted).toBe(true);
+    expect(failure.error).toMatchObject({
+      _tag: "AnalysisOutputError",
+      reason,
+    });
+  },
+);
 
 it.each([false, true])(
   "admits valid static facts and honors cancellation before terminal admission (%s)",

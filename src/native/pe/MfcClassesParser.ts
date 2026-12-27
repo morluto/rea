@@ -11,7 +11,7 @@ import {
 } from "../../domain/native/mfcClasses.js";
 import type { InspectCppClassesInput } from "../../domain/native/cppClasses.js";
 import { resolvePeCodeStub, type PeCodeStub } from "./PeCodeStub.js";
-import { cppRecordBudget } from "./CppRecordBudget.js";
+import { cppRecordBudget } from "../cpp/CppRecordBudget.js";
 import { readRttiLocator, readRttiTypeName } from "./MsvcRtti.js";
 import {
   isPeImportSlot,
