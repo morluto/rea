@@ -940,6 +940,8 @@
 
 - Deny microphone and camera consent requests during active Electron capture on macOS. [#20587](https://github.com/morluto/rea/pull/20587). Thanks @pedrocormann.
 
+- Report missing or blank required headers in Python wheel METADATA and WHEEL files even when their RECORD entries verify. [#25626](https://github.com/morluto/rea/pull/25626). Thanks [@ShuaixinHuang](https://github.com/ShuaixinHuang).
+
 - Compare Python wheel compatibility tags without regard to case while preserving their original spelling. [#23308](https://github.com/morluto/rea/pull/23308). Thanks @2SinceJuly.
 
 - Explain when Python wheel inspection cannot compare compatibility tags because the decoded WHEEL file has no nonempty Tag field. [#23424](https://github.com/morluto/rea/pull/23424). Thanks @2SinceJuly.
