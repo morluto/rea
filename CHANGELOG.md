@@ -2714,6 +2714,8 @@
 
 - Report nonzero unaccounted bytes and overlapping ranges inside the Android vbmeta auxiliary block as unknown coverage while preserving verified NUL padding, parsed descriptors, and stored children. [#20363](https://github.com/morluto/rea/pull/20363). Thanks @PCTEJA.
 
+- Use `--include-index-terms` with SQLite inspection to see the ordered columns and expression positions of indexes, including automatic indexes for unique constraints. [#24980](https://github.com/morluto/rea/pull/24980). Thanks @princeyadav27.
+
 - Speed up desktop task suggestions when SQLite tables have many columns. [#19846](https://github.com/morluto/rea/pull/19846). Thanks @ShuaixinHuang.
 
 - Retry MinGW downloads against the canonical Ubuntu archive after a timeout on the Azure mirror.
