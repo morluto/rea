@@ -293,12 +293,25 @@ export const readMachoCommandNames = async (
     return retain(bytes.subarray(0, end));
   };
   const commands: MachoCommandNames["commands"][number][] = [];
+  let dylinkerCommands = 0;
   while (cursor.nextOffset !== null) {
     const at = table.headerSize + cursor.nextOffset;
     const row = cursor.read(await exact(at, 8));
     if (!row.ok)
       throw malformedCommand(at, "load command header", row.error.message);
     const frame = row.value;
+    if (
+      frame.command === LC.LOAD_DYLINKER ||
+      frame.command === LC.ID_DYLINKER
+    ) {
+      dylinkerCommands += 1;
+      if (dylinkerCommands > 1)
+        throw malformedCommand(
+          at,
+          "dylinker command",
+          "Mach-O slice declares more than one dynamic linker command",
+        );
+    }
     const fixedNames = machoFixedWordFieldNames(frame.command);
     let fixedFields: Readonly<Record<string, number>> | undefined;
     if (fixedNames !== undefined) {
