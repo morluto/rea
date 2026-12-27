@@ -2626,8 +2626,8 @@ it("walks a shared dynamic path initializer tree only once across repeated regis
       .map(([root]) => root)
       .filter(
         (root) =>
-          root.start !== undefined &&
-          root.end !== undefined &&
+          typeof root.start === "number" &&
+          typeof root.end === "number" &&
           root.start >= initStart &&
           root.end <= initEnd,
       );
