@@ -79,8 +79,10 @@ afterEach(async () => {
 });
 
 describe("MCP snapshot lifecycle ordering", () => {
-  it("can cancel cold Evidence assembly before saving and closing a snapshot", async () => {
-    directory = await createTestTempDirectory("rea-mcp-cold-snapshot-cancel-");
+  async function cancelSnapshotEvidence(cache: "cold" | "warm") {
+    directory = await createTestTempDirectory(
+      "rea-mcp-snapshot-evidence-cancel-",
+    );
     const { mcp, session, first, closed } = await createSessionMcpHarness(
       directory,
       provider,
@@ -90,8 +92,9 @@ describe("MCP snapshot lifecycle ordering", () => {
     const target = session.activeTarget();
     if (target === undefined) throw new Error("Missing fixture target");
     const fixtureProvider = createFixtureProviderIdentity();
+    const unrelated = unknownTarget("not-observed");
     const records = Array.from({ length: 768 }, (_, index) =>
-      createEvidence(target, fixtureProvider, {
+      createEvidence(cache === "cold" ? target : unrelated, fixtureProvider, {
         operation: "fixture_observation",
         parameters: { index },
         result: { index },
@@ -99,6 +102,30 @@ describe("MCP snapshot lifecycle ordering", () => {
     );
     for (const record of records)
       expect(session.recordEvidence(record).ok).toBe(true);
+    if (cache === "warm") {
+      const source = createEvidence(unrelated, fixtureProvider, {
+        operation: "fixture_linked_source",
+        parameters: {},
+        result: "source",
+      });
+      const intermediate = createEvidence(unrelated, fixtureProvider, {
+        operation: "fixture_linked_intermediate",
+        parameters: {},
+        result: "intermediate",
+        evidenceLinks: [source.evidence_id],
+      });
+      const root = createEvidence(target, fixtureProvider, {
+        operation: "fixture_linked_root",
+        parameters: {},
+        result: "root",
+        evidenceLinks: [intermediate.evidence_id],
+      });
+      for (const record of [source, intermediate, root])
+        expect(session.recordEvidence(record).ok).toBe(true);
+      expect(session.immutableEvidenceBundle()).toBe(
+        session.immutableEvidenceBundle(),
+      );
+    }
     const ids = records.map(({ evidence_id }) => evidence_id).sort();
     const [early] = ids;
     const late = ids.at(-1);
@@ -119,7 +146,7 @@ describe("MCP snapshot lifecycle ordering", () => {
         if (!queued && id === early) {
           queued = true;
           setImmediate(() =>
-            controller.abort(new Error("cancel cold snapshot assembly")),
+            controller.abort(new Error("cancel snapshot Evidence preparation")),
           );
         }
         if (id === late) readLate();
@@ -132,7 +159,7 @@ describe("MCP snapshot lifecycle ordering", () => {
 
     await expect(
       mcp.callTool(request, { signal: controller.signal }),
-    ).rejects.toThrow("cancel cold snapshot assembly");
+    ).rejects.toThrow("cancel snapshot Evidence preparation");
     const activeDocument = await mcp.callTool({
       name: "current_document",
       arguments: {},
@@ -158,9 +185,18 @@ describe("MCP snapshot lifecycle ordering", () => {
     );
     expect(
       snapshot.evidence_bundle.records.map(({ evidence_id }) => evidence_id),
-    ).toEqual(retainedIds);
+    ).toEqual(
+      cache === "cold"
+        ? retainedIds
+        : retainedIds.filter((id) => !ids.includes(id)),
+    );
     expect(closed).toEqual([await realpath(first)]);
-  });
+  }
+
+  it.for(["cold", "warm"] as const)(
+    "cancels %s snapshot Evidence before close",
+    cancelSnapshotEvidence,
+  );
 
   it("keeps the destination and active document when a snapshot close is cancelled before publication", async () => {
     directory = await createTestTempDirectory("rea-mcp-cancel-snapshot-");
