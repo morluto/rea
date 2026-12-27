@@ -271,6 +271,17 @@ it("marks coverage unknown while preserving unmapped trailing-byte limitations o
   ]);
 });
 
+it("marks coverage unknown when the reserved header filler is nonzero", () => {
+  const bytes = bfltFile({ text: TEXT, data: DATA });
+  bytes.writeUInt32BE(0x01020304, 44);
+  bytes[63] = 0xff;
+  const image = parsed(bytes);
+  expect(image.complete).toBe(false);
+  expect(image.limitations).toEqual([
+    "bFLT header reserved filler contains 5 nonzero byte(s), the first at header offset 0x2c; flat.h requires the filler to be zero and these bytes were not interpreted.",
+  ]);
+});
+
 it("measures revision 4 relocations from the byte after the header through the end of bss", () => {
   const inBss = parsed(
     bfltFile({

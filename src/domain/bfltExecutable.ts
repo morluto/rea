@@ -189,6 +189,18 @@ export const parseBflt = (
   const buildDate = readUint32At(bytes, 40, false);
   const limitations: string[] = [];
   let complete = true;
+  const reservedOffset = 44;
+  let reservedNonzero = 0;
+  let firstReservedNonzero: number | undefined;
+  for (let offset = reservedOffset; offset < BFLT_HEADER_SIZE; offset += 1) {
+    if (bytes[offset] === 0) continue;
+    reservedNonzero += 1;
+    firstReservedNonzero ??= offset;
+  }
+  if (firstReservedNonzero !== undefined)
+    limitations.push(
+      `bFLT header reserved filler contains ${String(reservedNonzero)} nonzero byte(s), the first at header offset ${hex(firstReservedNonzero)}; flat.h requires the filler to be zero and these bytes were not interpreted.`,
+    );
 
   const recognizedRevision = KNOWN_REVISIONS.has(revision);
   if (!recognizedRevision)
@@ -379,7 +391,11 @@ export const parseBflt = (
     reportUnmapped(tableRead ? relocEnd : dataEnd, image.length, source);
   }
   reportUnmapped(storedEnd, bytes.length, "file");
-  if (!recognizedRevision || (!oldFormat && unknownFlags !== 0))
+  if (
+    !recognizedRevision ||
+    (!oldFormat && unknownFlags !== 0) ||
+    firstReservedNonzero !== undefined
+  )
     complete = false;
   const truncated = relocations.length < relocCount && tableRead;
   if (truncated)
