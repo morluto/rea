@@ -112,6 +112,16 @@ const stringRecordsOf = (
   };
 };
 
+const missingPlatformFields = (platform: Record<string, unknown>) =>
+  ["os", "architecture"].filter((name) => {
+    const value = platform[name];
+    return (
+      value === undefined ||
+      value === null ||
+      (typeof value === "string" && nonempty(value) === null)
+    );
+  });
+
 const platformOf = (
   value: unknown,
 ): OciImageLayoutIndex["entries"][number]["platform"] => {
@@ -244,9 +254,7 @@ const descriptorMetadataDefects = (
           `platform ${bad.join(", ")} ${bad.length === 1 ? "is" : "are"} not a string; ${bad.length === 1 ? "it is" : "they are"} omitted`,
         );
       if (isIndexEntry) {
-        const missing = ["os", "architecture"].filter(
-          (name) => !bad.includes(name) && nonempty(platform[name]) === null,
-        );
+        const missing = missingPlatformFields(platform);
         if (missing.length > 0)
           defects.push(`platform lacks nonempty ${missing.join(", ")}`);
       }
@@ -790,6 +798,8 @@ const parseConfig = (
   };
   charge(CONFIG_FACTS_BASE_BYTES);
   const defects: string[] = [];
+  const missing = missingPlatformFields(value);
+  if (missing.length > 0) defects.push(`lacks nonempty ${missing.join(", ")}`);
   const config = configSubobject(
     value.config ?? undefined,
     "config is not a JSON object; its runtime facts are not modeled",
