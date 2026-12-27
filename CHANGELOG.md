@@ -14,7 +14,7 @@
 
 - Stop validating and counting the files in a retained desktop directory when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
-- Stop validating and counting Android manifest declarations when MCP cancels a retained package summary. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+- Return promptly when a desktop directory inspection is cancelled while waiting for an earlier inspection to finish cleanup. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
 - Report malformed PE export directories when a required address, name, or ordinal table has a zero RVA. The failure names the field and its file offset. [#25678](https://github.com/morluto/rea/pull/25678). Thanks @2SinceJuly.
 
 - Read the ARM64 PE exception directory in `inspect_pe_unwind_ranges`, with the packed or `.xdata` unwind fields of each entry. Packed entries have no unwind record, so `unwind_rva` can now be `null`, as can `end_rva` when an entry cannot be decoded. [#25011](https://github.com/morluto/rea/issues/25011).
@@ -140,6 +140,8 @@
 
 - Report the fixed 4 GiB input ceiling for Electron fuse inspection when the file exceeds it. Give the exact retry size for files within the ceiling. [#25591](https://github.com/morluto/rea/pull/25591). Thanks @2SinceJuly.
 
+- Return promptly when an offline Electron fuse inspection is cancelled while waiting for an earlier file to close. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Report when ELF, DWARF, native toolchain and package readers can retry with an exact file size. Inputs above a reader’s maximum get a fixed limit, including Windows minidumps. [#11456](https://github.com/morluto/rea/issues/11456).
 
 - Stop reading devicetree structure and deriving references when MCP cancels `inspect_devicetree`. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -225,6 +227,7 @@
 - Keep completed MCP comparison Evidence recoverable after cancellation and report any failed source retention separately. [#1065](https://github.com/morluto/rea/issues/1065).
 - Report complete initializer coverage for ELF object files built with compressed debug sections (`gcc -g -gz`). `inspect-native-initializers` checked debug relocations against the compressed size and could report `unknown`. [#25297](https://github.com/morluto/rea/pull/25297). Thanks @Plastic-time.
 - Read BEAM modules that Erlang stores compressed with gzip, as in stripped releases. `inspect-erlang-beam` called these files malformed. Reports give the decompressed module's offsets, size and SHA-256. Errors identify any offset measured in decompressed bytes. [#25426](https://github.com/morluto/rea/pull/25426). Thanks @Plastic-time.
+- Return promptly when a BEAM inspection is cancelled while waiting for an earlier file to close. REA continues the earlier cleanup. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Keep Unicode characters intact when shortening an MCP error preview, including when only a smaller preview fits the response budget. [#18939](https://github.com/morluto/rea/issues/18939).
 - List both leaves when a PE file repeats a resource language, as in Microsoft's signed `System.ValueTuple.dll`. `inspect-pe-resources` refused the whole file. [#25299](https://github.com/morluto/rea/pull/25299). Thanks @Plastic-time.
@@ -2470,6 +2473,8 @@
 
 - Add opt-in address-normalized pseudocode and assembly views to function comparisons. Each view reports its masking rules and unresolved calls. [#6970](https://github.com/morluto/rea/pull/6970). Thanks @Zburgers, @pablodiazjorge, @morluto, and @N0zoM1z0.
 
+- Keep generated assembly labels with explicit address-space qualifiers visible in normalized function comparisons. [#1947](https://github.com/morluto/rea/issues/1947).
+
 - Report a short Game Boy Advance header with a complete matching boot logo as truncated. [#21178](https://github.com/morluto/rea/pull/21178). Thanks @XiaoBinGan.
 
 - Report the available and required bytes when a recognizable ESP-IDF NVS page ends early. [#21211](https://github.com/morluto/rea/pull/21211). Thanks @XiaoBinGan.
@@ -4064,6 +4069,8 @@
 - Keep oversized decoded Android strings available through retained pages, including the final selected string, with accurate byte-limit and continuation facts. [#18609](https://github.com/morluto/rea/pull/18609). Thanks @ShuaixinHuang01.
 
 - Check complete Android reference Evidence through the CLI and MCP when the default result budget would return a summary.
+
+- Stop validating and counting Android manifest declarations when MCP cancels a retained package summary. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Resolve TypeScript ambient namespace and global declarations, and preserve writes through qualified import aliases in JavaScript application analysis. [#19012](https://github.com/morluto/rea/pull/19012). Thanks @rekcilyssup.
 
