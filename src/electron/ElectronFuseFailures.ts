@@ -20,6 +20,7 @@ import {
   AnalysisOutputError,
   cancelledBy,
   carriedReason,
+  parameterFileSizeConstraint,
 } from "../domain/analysisErrorCore.js";
 import { electronFuseBudgetLimit } from "../domain/electron/electronFuses.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -89,30 +90,29 @@ export const electronFuseFailure = (
     return selection(cause.reason, cause.message, cause);
   if (cause instanceof ElectronFuseResourceFailure) {
     const { name, maximum, required } = cause.limit;
-    const fileSize = name === "maximum_input_bytes";
-    const requiredBytes =
-      typeof required === "bigint"
-        ? required <= BigInt(Number.MAX_SAFE_INTEGER)
-          ? Number(required)
-          : undefined
-        : typeof required === "number" && Number.isSafeInteger(required)
-          ? required
-          : undefined;
-    const limit = fileSize
-      ? electronFuseBudgetLimit("max_file_bytes", maximum, requiredBytes)
-      : name === "maximum_fuses"
-        ? electronFuseBudgetLimit("max_fuses", maximum)
-        : electronFuseBudgetLimit("max_sentinels_per_slice", maximum);
-    return parseLimitConstraint(
-      operation,
-      fileSize ? "file-size" : "capacity",
-      cause,
-      {
-        legacyMaximumKey: name,
-        limit,
-        retryable: false,
-      },
-    );
+    if (name === "maximum_input_bytes") {
+      const observedBytes =
+        typeof required === "number"
+          ? Number.isSafeInteger(required)
+            ? BigInt(required)
+            : undefined
+          : required;
+      return parameterFileSizeConstraint(
+        operation,
+        cause.failure.detail,
+        electronFuseBudgetLimit("max_file_bytes", maximum),
+        observedBytes,
+        { cause, reportedLimitContext: { [name]: maximum } },
+      );
+    }
+    return parseLimitConstraint(operation, "capacity", cause, {
+      legacyMaximumKey: name,
+      limit: electronFuseBudgetLimit(
+        name === "maximum_fuses" ? "max_fuses" : "max_sentinels_per_slice",
+        maximum,
+      ),
+      retryable: false,
+    });
   }
   const formatFailure = parseFailureAnalysisError(operation, path, cause);
   if (formatFailure !== undefined) return formatFailure;
