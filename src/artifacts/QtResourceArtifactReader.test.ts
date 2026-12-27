@@ -177,6 +177,26 @@ describe("Qt resource files", () => {
     });
   });
 
+  it("does not read the header as a table", async () => {
+    const image = buildRcc([{ path: "a", data: "x" }]);
+    const data = Buffer.from(image);
+    data.writeUInt32BE(4, 12);
+    await withReader(data, async (reader) => {
+      const [entry] = await collectEntries(reader);
+      expect(entry!.declaredSize).toBeNull();
+      await expect(reader.open(entry!)).rejects.toMatchObject({
+        limitation: expect.stringContaining("data table"),
+      });
+    });
+    for (const field of [8, 16]) {
+      const table = Buffer.from(image);
+      table.writeUInt32BE(4, field);
+      expect(await refusal(table)).toMatchObject({
+        message: expect.stringContaining("inside the header"),
+      });
+    }
+  });
+
   it("keeps the other files when one lies outside the file", async () => {
     const bytes = buildRcc([
       { path: "a", data: "first" },
@@ -562,6 +582,34 @@ describe("Qt resources inside a program", () => {
     expect(
       await locateEmbeddedQtResources(source, { ...LIMITS, entry_count: 16 }),
     ).toHaveLength(2);
+  });
+
+  it("stops reading a tree at the directory allowance", async () => {
+    const tables = buildQtTables(
+      Array.from({ length: 10_000 }, (_, index) => ({
+        path: `f${String(index)}`,
+        data: "",
+      })),
+    );
+    const source = bufferByteSource(
+      embedQtTables(carrier, tables, { order: "tree-first", alignment: 1 }),
+    );
+    let largest = 0;
+    await expect(
+      locateEmbeddedQtResources(
+        {
+          size: source.size,
+          readRange: (offset, length, destination) => {
+            if (length !== source.size) largest = Math.max(largest, length);
+            return source.readRange(offset, length, destination);
+          },
+        },
+        { ...LIMITS, directory_bytes: 100_000 },
+      ),
+    ).rejects.toMatchObject({
+      readerLimit: { parameter: "artifact_limits.qt_rcc.directory_bytes" },
+    });
+    expect(largest).toBeLessThanOrEqual(100_000);
   });
 
   it("reads packed tables at any offset", async () => {
