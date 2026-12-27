@@ -1,6 +1,8 @@
 import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { devicetreeFixture } from "../../src/domain/firmware/devicetree.fixture.js";
+import { MAX_DEVICETREE_FILE_BYTES } from "../../src/domain/firmware/devicetree.js";
 import { MAX_INSPECT_WINDOWS_SHORTCUT_FILE_BYTES } from "../../src/domain/native/windowsShortcut.js";
 import { PYTHON_PYC_READ_BUDGETS } from "../../src/domain/python/pythonPyc.js";
 import { pythonPycFixture } from "../../src/python/PythonPyc.fixture.js";
@@ -21,6 +23,12 @@ cliTest.for([
     filename: "sample.pyc",
     create: () => pythonPycFixture(),
     maximum: PYTHON_PYC_READ_BUDGETS.max_file_bytes.maximum,
+  },
+  {
+    operation: "inspect_devicetree",
+    filename: "board.dtb",
+    create: () => devicetreeFixture(),
+    maximum: MAX_DEVICETREE_FILE_BYTES,
   },
 ] as const)(
   "$operation distinguishes exact file retries from inputs beyond the parameter range",
