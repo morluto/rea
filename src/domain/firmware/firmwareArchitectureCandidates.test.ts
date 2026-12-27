@@ -1297,6 +1297,57 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     expect(vtCandidate?.omitted_locations).toBe(2);
   });
 
+  it("ranks the uImage architecture with more CRC-verified headers ahead of one that only appears first", async () => {
+    const armUImage = buildUImage({
+      arch: 2,
+      compression: 0,
+      loadAddress: 0x80008000,
+      entryPoint: 0x80008000,
+      payload: Buffer.alloc(0),
+    });
+    const mipsUImage = buildUImage({
+      arch: 5,
+      compression: 0,
+      loadAddress: 0x80010000,
+      entryPoint: 0x80010000,
+      payload: Buffer.alloc(0),
+    });
+    const uimageFamilies = (report: Awaited<ReturnType<typeof scanFixture>>) =>
+      report.candidates
+        .filter((c) => c.detector === "uimage-header")
+        .map((c) => c.cpu_family);
+
+    const mipsFirst = await scanFixture(
+      "/tmp/uimage-count-rank.bin",
+      "a",
+      Buffer.concat([mipsUImage, armUImage, armUImage, armUImage, armUImage]),
+    );
+    expect(uimageFamilies(mipsFirst)).toEqual(["arm", "mips"]);
+    expect(mipsFirst.uimage_headers.total).toBe(5);
+    expect(mipsFirst.uimage_headers.items[0]?.ih_arch_name).toBe("mips");
+
+    const armFirst = await scanFixture(
+      "/tmp/uimage-count-rank-reversed.bin",
+      "b",
+      Buffer.concat([armUImage, armUImage, armUImage, armUImage, mipsUImage]),
+    );
+    expect(uimageFamilies(armFirst)).toEqual(["arm", "mips"]);
+
+    const tiedMipsFirst = await scanFixture(
+      "/tmp/uimage-count-tie.bin",
+      "c",
+      Buffer.concat([mipsUImage, mipsUImage, armUImage, armUImage]),
+    );
+    expect(uimageFamilies(tiedMipsFirst)).toEqual(["mips", "arm"]);
+
+    const tiedArmFirst = await scanFixture(
+      "/tmp/uimage-count-tie-reversed.bin",
+      "d",
+      Buffer.concat([armUImage, armUImage, mipsUImage, mipsUImage]),
+    );
+    expect(uimageFamilies(tiedArmFirst)).toEqual(["arm", "mips"]);
+  });
+
   it("recognizes x86_64 leave;ret functions, keeps uImage ppc width unknown, and preserves MIPS n32 ELF declarations", async () => {
     const x64LeaveBlob = Buffer.alloc(128, 0x90);
     for (let i = 0; i < 5; i += 1) {
