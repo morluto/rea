@@ -1200,6 +1200,7 @@ jobs:
         if: matrix.suite == 'tests'
         env:
           TEST_FILES: ${{ steps.apple-inventory.outputs.compiler }}
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
         run: &apple-focused-tests |
           read -r -a tests <<< "${TEST_FILES:?}"
           node --run test:focused -- "${tests[@]}"
@@ -1210,6 +1211,7 @@ jobs:
         if: matrix.suite == 'tests'
         env:
           TEST_FILES: ${{ steps.apple-inventory.outputs.packaged }}
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
         run: *apple-focused-tests
 
   reconstruction-readiness:
