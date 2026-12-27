@@ -207,14 +207,19 @@ Express `app` and `Router` verb calls (`get`, `post`, `put`, `patch`, `delete`,
 initializers to an `express` factory (`express()` or `express.Router()` imported
 from `"express"` or loaded through an unmodified `require("express")`) and neither
 the receiver binding nor that method property can have been reassigned before the
-call. Supported literal paths are normalized as `/...`; non-literal paths on
-proven Express receivers remain explicit `router-call` unknowns. Settings getters
-such as `app.get("title")`, single-argument calls such as `app.get("/x")`,
-`axios.get("/x")`, unproven receivers, `app.use` mount prefixes, and
-`__importDefault(require("express"))` interop wrappers do not produce these
-routes. `app.route('/x')` keeps its name-based `router-call` behavior rather than
-being emitted a second time by verb matching; separate registration statements at
-the same path stay separate occurrences of one route pattern.
+call. Factory provenance requires a single module or `require` origin: factories
+whose `Router` export can have been rewritten before the factory call, or whose
+factory binding has local or conditional alternatives alongside a candidate
+`require`, remain unproven. Supported literal paths are normalized as `/...`;
+non-literal paths on proven Express receivers remain explicit `router-call`
+unknowns and own their nested literal fragments so those fragments do not also
+surface as generic route constants. Settings getters such as `app.get("title")`,
+single-argument calls such as `app.get("/x")`, `axios.get("/x")`, unproven
+receivers, `app.use` mount prefixes, and `__importDefault(require("express"))`
+interop wrappers do not produce these routes. `app.route('/x')` keeps its
+name-based `router-call` behavior rather than being emitted a second time by verb
+matching; separate registration statements at the same path stay separate
+occurrences of one route pattern.
 
 Next page-source segments keep their filename spelling when converted to route
 patterns. Next's [page-path conversion](https://github.com/vercel/next.js/blob/v16.4.2/packages/next/src/shared/lib/page-path/absolute-path-to-page.ts#L21-L39)

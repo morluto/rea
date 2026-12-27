@@ -1741,3 +1741,65 @@ it("reports dynamic paths only when the Express verb receiver is proven", () => 
   expect(unproven.candidates).toEqual([]);
   expect(unproven.unresolved).toEqual([]);
 });
+
+it.each([
+  `import express from "express"; express.Router = () => ({ get() {} }); const router = express.Router(); router.get("/fake", h);`,
+  `const express = require("express"); express.Router = () => ({ get() {} }); const router = express.Router(); router.get("/fake", h);`,
+])(
+  "does not emit Express routes from a factory replaced before calling it: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.cjs");
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it("keeps routes from a factory called before later rewrites to its exports", () => {
+  const facts = analyze(
+    `import express from "express"; const router = express.Router(); express.Router = other; router.get("/real", h);`,
+    undefined,
+    "server.cjs",
+  );
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/real"]);
+});
+
+it.each([
+  `const createApp = flag ? require("express") : () => ({ get() {} }); const app = createApp(); app.get("/fake", h);`,
+  `const createApp = require("express") || (() => ({ get() {} })); const app = createApp(); app.get("/fake", h);`,
+])(
+  "does not treat candidate require mixed with local alternatives as an Express factory: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.ts");
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it("does not emit path pieces of a dynamic Express path argument as standalone routes", () => {
+  const facts = analyze(
+    `import express from "express"; const app = express(); app.get((archived ? "/users/archive/" : "/users/") + id, h); app.get("/users", h);`,
+  );
+  expect(
+    facts.candidates.map(({ mechanism, path }) => ({ mechanism, path })),
+  ).toEqual([{ mechanism: "router-call", path: "/users" }]);
+  expect(facts.unresolved).toEqual([
+    expect.objectContaining({
+      mechanism: "router-call",
+      reason: "The registered path is not a supported literal.",
+    }),
+  ]);
+});
+
+it("does not claim path pieces for unproven verb receivers", () => {
+  const facts = analyze(
+    `import express from "express"; makeApp().get((archived ? "/users/archive/" : "/users/") + id, h); const app = express(); app.get("/users", h);`,
+  );
+  const stringPaths = facts.candidates
+    .filter(({ mechanism }) => mechanism === "route-string-constant")
+    .map(({ path }) => path);
+  expect(stringPaths.length).toBeGreaterThan(0);
+});

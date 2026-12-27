@@ -34,7 +34,11 @@ import {
 } from "./javascriptSemanticAliasSelections.js";
 import { semanticProjectedSourcesAtRead } from "./javascriptSemanticProjectedSources.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
-import { semanticMemberWriteNodes } from "./javascriptSemanticEffectLog.js";
+import {
+  opaqueCodeMayRebindBinding,
+  semanticMemberWriteNodes,
+} from "./javascriptSemanticEffectLog.js";
+import { semanticRequireOriginCandidate } from "./javascriptSemanticRequireOrigin.js";
 import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
 import {
   semanticObjectPropertyReferences,
@@ -182,28 +186,72 @@ const expressFactoryOriginKind = (
   if (path.length === 1 && path[0] === "Router") return "router";
   return undefined;
 };
+const candidateRequireModuleOrigin = (
+  node: t.Node,
+  index: JavaScriptBindingIndex,
+  depth: number,
+  seen: ReadonlySet<string>,
+): JavaScriptModuleOrigin | undefined => {
+  if (depth >= EXPRESS_PROVENANCE_MAX_DEPTH) return undefined;
+  const current = unwrapJavaScriptExpression(node).node;
+  const required = semanticRequireOriginCandidate(current, index.bindings);
+  if (required !== undefined) return required.origin;
+  if (t.isIdentifier(current)) {
+    const binding = index.bindingForReferenceAt(current);
+    if (binding === undefined || seen.has(binding.bindingId)) return undefined;
+    const read = semanticBindingAtRead(binding, current, index.bindings);
+    if (
+      !read.hasDefiniteInitializer ||
+      opaqueCodeMayRebindBinding(binding, index.bindings, current)
+    )
+      return undefined;
+    const initializer = semanticStableInitializer(read.binding, index.bindings);
+    if (
+      initializer === undefined ||
+      !initializer.projection.every(
+        (entry): entry is string => typeof entry === "string",
+      )
+    )
+      return undefined;
+    const nextSeen = new Set(seen);
+    nextSeen.add(binding.bindingId);
+    const base = candidateRequireModuleOrigin(
+      initializer.node,
+      index,
+      depth + 1,
+      nextSeen,
+    );
+    return base === undefined
+      ? undefined
+      : {
+          ...base,
+          importedPath: [...base.importedPath, ...initializer.projection],
+        };
+  }
+  if (t.isMemberExpression(current)) {
+    const key = semanticStaticPropertyKey(current.property, current.computed);
+    if (key === null) return undefined;
+    const base = candidateRequireModuleOrigin(
+      current.object,
+      index,
+      depth + 1,
+      seen,
+    );
+    if (base === undefined) return undefined;
+    return { ...base, importedPath: [...base.importedPath, key] };
+  }
+  return undefined;
+};
 const expressFactoryKind = (
   node: t.Node,
   index: JavaScriptBindingIndex,
 ): "app" | "router" | undefined => {
   const provenance = evaluateSemanticExpressionProvenance(node, index.bindings);
-  let origins: readonly JavaScriptModuleOrigin[];
-  if (provenance.status === "module") origins = provenance.origins;
-  else if (
-    provenance.status === "ambiguous" &&
-    provenance.origins.length > 0 &&
-    provenance.origins.every((origin) => origin.loaderAuthority === "candidate")
-  )
-    origins = provenance.origins;
-  else return undefined;
-  let selected: "app" | "router" | undefined;
-  for (const origin of origins) {
-    const kind = expressFactoryOriginKind(origin);
-    if (kind === undefined || (selected !== undefined && selected !== kind))
-      return undefined;
-    selected = kind;
-  }
-  return selected;
+  const origin =
+    provenance.status === "module"
+      ? provenance.origins[0]
+      : candidateRequireModuleOrigin(node, index, 0, new Set());
+  return origin === undefined ? undefined : expressFactoryOriginKind(origin);
 };
 const isExpressRouteReceiver = (
   node: t.Node,
@@ -213,13 +261,13 @@ const isExpressRouteReceiver = (
 ): boolean => {
   if (depth >= EXPRESS_PROVENANCE_MAX_DEPTH) return false;
   const value = unwrapJavaScriptExpression(node).node;
-  if (t.isCallExpression(value))
+  if (t.isCallExpression(value)) {
+    const callee = unwrapJavaScriptExpression(value.callee).node;
     return (
-      expressFactoryKind(
-        unwrapJavaScriptExpression(value.callee).node,
-        index,
-      ) !== undefined
+      expressFactoryKind(callee, index) !== undefined &&
+      !index.mayObserve(value, callee)
     );
+  }
   if (!t.isIdentifier(value)) return false;
   const binding = index.bindingForReferenceAt(value);
   if (binding === undefined || seen.has(binding.bindingId)) return false;
@@ -829,6 +877,18 @@ export class JavaScriptRouteScan {
       const first = call.node.arguments[0]!;
       const value = stringValue(first);
       this.#propertyValues.add(unwrapJavaScriptExpression(first).node);
+      yield* traverseJavaScriptValueAstSteps(
+        first,
+        index.bindings.erasedSyntaxNodes,
+        {
+          skip: (node) =>
+            this.#result.capacity !== null ||
+            (node !== first && isRouteValueBoundary(node, false)),
+          enter: (node) => {
+            this.#propertyValues.add(node);
+          },
+        },
+      );
       const path =
         value === undefined ? undefined : routePath(value, { relative: true });
       if (value === undefined || path === undefined) {
@@ -895,9 +955,18 @@ export class JavaScriptRouteScan {
   *finishSteps(): Generator<void, JavaScriptRouteSourceFacts> {
     const index = this.index;
     if (this.#result.capacity !== null) return this.#result;
+    if (
+      this.#calls.length > 0 ||
+      this.#automaticRoots.size > 0 ||
+      this.#routeChildren.length > 0 ||
+      this.#expressCalls.length > 0
+    )
+      yield* index.indexMemberMutationFactsSteps();
+    yield* this.#finishExpressRouteCallsSteps(index);
     for (const { value, node, computed } of this.#nextPaths) {
       yield;
       if (this.#result.capacity !== null) return this.#result;
+      if (this.#propertyValues.has(node)) continue;
       const next = classifyNextAppRoutePath(value, {
         kind: "source-literal",
         runtime: this.#nextRuntime ? "next" : "unknown",
@@ -923,14 +992,6 @@ export class JavaScriptRouteScan {
       if (this.#result.capacity !== null) return this.#result;
       yield* this.#expoRouterContextSteps(map);
     }
-    if (
-      this.#calls.length > 0 ||
-      this.#automaticRoots.size > 0 ||
-      this.#routeChildren.length > 0 ||
-      this.#expressCalls.length > 0
-    )
-      yield* index.indexMemberMutationFactsSteps();
-    yield* this.#finishExpressRouteCallsSteps(index);
     yield* this.#indexRouteParents(index);
     for (const call of this.#calls) {
       if (this.#result.capacity !== null) break;
