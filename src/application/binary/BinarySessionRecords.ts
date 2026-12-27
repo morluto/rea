@@ -55,6 +55,7 @@ import {
   ArtifactReaderFailure,
   type TextWriteCancellation,
 } from "../../resources/index.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import { bindRegularFileCleanup } from "../../process/RegularFileRead.js";
 import {
   writeAnalysisSnapshot as writeSnapshotFile,
@@ -258,12 +259,53 @@ export abstract class BinarySessionRecords {
 
   importEvidenceBundle(
     bundle: unknown,
-  ): Result<EvidenceImportReceipt, AnalysisError> {
+  ): Result<EvidenceImportReceipt, AnalysisError>;
+  importEvidenceBundle(
+    bundle: unknown,
+    signal: AbortSignal | undefined,
+  ):
+    | Result<EvidenceImportReceipt, AnalysisError>
+    | Promise<Result<EvidenceImportReceipt, AnalysisError>>;
+  importEvidenceBundle(
+    bundle: unknown,
+    signal?: AbortSignal,
+  ):
+    | Result<EvidenceImportReceipt, AnalysisError>
+    | Promise<Result<EvidenceImportReceipt, AnalysisError>> {
     if (this.#investigationDisposed)
       return err(
         cancelledBy("import_evidence_bundle", OwnerCancellation.ownerClosed),
       );
-    const imported = this.#records.mergeEvidenceBundle(bundle);
+    return signal === undefined
+      ? this.#completeEvidenceImport(this.#records.mergeEvidenceBundle(bundle))
+      : this.#importEvidenceBundleForRequest(bundle, signal);
+  }
+
+  async #importEvidenceBundleForRequest(
+    bundle: unknown,
+    signal: AbortSignal,
+  ): Promise<Result<EvidenceImportReceipt, AnalysisError>> {
+    const steps = this.#records.mergeEvidenceBundleSteps(bundle);
+    try {
+      while (!signal.aborted && !this.#investigationDisposed) {
+        const step = steps.next();
+        if (step.done) return this.#completeEvidenceImport(step.value);
+        await dispatchQueuedInterrupts();
+      }
+      return err(
+        cancelledBy(
+          "import_evidence_bundle",
+          signal.aborted ? signal : OwnerCancellation.ownerClosed,
+        ),
+      );
+    } finally {
+      steps.return(undefined as never);
+    }
+  }
+
+  #completeEvidenceImport(
+    imported: ReturnType<InvestigationRecords["mergeEvidenceBundle"]>,
+  ): Result<EvidenceImportReceipt, AnalysisError> {
     if (!imported.ok) return imported;
     this.#snapshot.refreshEvidenceMetadata(imported.value.replacements);
     if (imported.value.changed) this.#emitSnapshotChanged();

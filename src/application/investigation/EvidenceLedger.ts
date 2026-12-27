@@ -119,6 +119,7 @@ const compareUnknownIds = (
 ): number => compareUnicodeCodePoints(left.unknown_id, right.unknown_id);
 
 const UNKNOWN_READ_BATCH_ROWS = 512;
+const IMPORT_BATCH_ROWS = 128;
 
 function* sortUnknownHeads(
   rows: ResidualUnknown[],
@@ -159,7 +160,7 @@ function* sortUnknownHeads(
   return ordered;
 }
 
-const finishUnknownSteps = <Value>(steps: Generator<void, Value>): Value => {
+const finishLedgerSteps = <Value>(steps: Generator<void, Value>): Value => {
   let step = steps.next();
   while (!step.done) step = steps.next();
   return step.value;
@@ -268,6 +269,29 @@ export class EvidenceLedger {
   }
 
   import(input: unknown): ImportResult {
+    return finishLedgerSteps(this.#importSteps(input, false));
+  }
+
+  *importSteps(input: unknown): Generator<void, ImportResult> {
+    for (;;) {
+      const revision = this.#bundleRevision;
+      const attempt = this.#importSteps(input, true);
+      try {
+        while (revision === this.#bundleRevision) {
+          const step = attempt.next();
+          if (step.done) return step.value;
+          yield;
+        }
+      } finally {
+        attempt.return(undefined as never);
+      }
+    }
+  }
+
+  *#importSteps(
+    input: unknown,
+    cooperative: boolean,
+  ): Generator<void, ImportResult> {
     if (!isImmutableEvidenceBundle(input)) {
       const headroom = admitInvestigationAuthentication(
         input,
@@ -295,10 +319,15 @@ export class EvidenceLedger {
       );
     }
     const bundle = parsed.value;
+    let examined = 0;
+    const checkpoint = cooperative
+      ? () => ++examined % IMPORT_BATCH_ROWS === 0
+      : undefined;
     const recordChanges = new Map<string, Evidence>();
     let recordsAdded = 0;
     const replacements: EvidenceMetadataReplacement[] = [];
     for (const evidence of bundle.records) {
+      if (checkpoint?.()) yield;
       const existing = this.#records.get(evidence.evidence_id);
       if (existing === undefined) {
         recordChanges.set(evidence.evidence_id, evidence);
@@ -317,11 +346,14 @@ export class EvidenceLedger {
     }
     if (bundle.unknowns.length === 0) {
       if (recordChanges.size > 0) {
-        const admitted = this.#admitChanges(
+        const admitted = yield* this.#admitChangesSteps(
           "import_evidence_bundle",
           recordChanges,
+          [],
+          checkpoint,
         );
         if (!admitted.ok) return admitted;
+        if (cooperative) yield;
         for (const evidence of recordChanges.values())
           this.#records.set(evidence.evidence_id, evidence);
         this.#commitAccounting(admitted.value);
@@ -336,6 +368,7 @@ export class EvidenceLedger {
     const unknownChanges = new Map<string, ResidualUnknown>();
     let unknownsAdded = 0;
     for (const unknown of bundle.unknowns) {
+      if (checkpoint?.()) yield;
       const key = unknownRevisionKey(unknown);
       const existing = this.#unknownRevisions.get(key);
       if (
@@ -364,16 +397,21 @@ export class EvidenceLedger {
         changed: false,
         replacements: [],
       });
-    const admitted = this.#admitChanges(
+    const admitted = yield* this.#admitChangesSteps(
       "import_evidence_bundle",
       recordChanges,
       [...unknownChanges.values()],
+      checkpoint,
     );
     if (!admitted.ok) return admitted;
     const checked =
       this.#records.size === 0 && this.#unknownRevisions.size === 0
         ? ok(bundle)
-        : this.#validateImportCandidate(recordChanges, unknownChanges);
+        : yield* this.#validateImportCandidateSteps(
+            recordChanges,
+            unknownChanges,
+            cooperative,
+          );
     if (!checked.ok) {
       if (!(checked.error instanceof UnknownRegistryError)) return checked;
       return err(
@@ -382,6 +420,7 @@ export class EvidenceLedger {
         }),
       );
     }
+    if (cooperative) yield;
     this.#commit(checked.value);
     this.#commitAccounting(admitted.value, checked.value);
     return ok({
@@ -785,7 +824,7 @@ export class EvidenceLedger {
   }
 
   listUnknownsPage(query: UnknownQuery = {}): UnknownPage {
-    return finishUnknownSteps(this.#unknownPage(query, false));
+    return finishLedgerSteps(this.#unknownPage(query, false));
   }
 
   async listUnknownsPageForRequest(
@@ -825,7 +864,7 @@ export class EvidenceLedger {
   ): Promise<string[]> {
     const steps = this.#unresolvedUnknownIds(prefix, signal !== undefined);
     return signal === undefined
-      ? finishUnknownSteps(steps)
+      ? finishLedgerSteps(steps)
       : ((await finishUnknownRequestSteps(steps, signal)) ?? []);
   }
 
@@ -912,10 +951,11 @@ export class EvidenceLedger {
     return ok(undefined);
   }
 
-  #validateImportCandidate(
+  *#validateImportCandidateSteps(
     recordChanges: ReadonlyMap<string, Evidence>,
     unknownChanges: ReadonlyMap<string, ResidualUnknown>,
-  ): Result<EvidenceBundle, AnalysisError> {
+    cooperative: boolean,
+  ): Generator<void, Result<EvidenceBundle, AnalysisError>> {
     const pending = new Map(this.#records);
     for (const evidence of recordChanges.values())
       pending.set(evidence.evidence_id, evidence);
@@ -931,7 +971,11 @@ export class EvidenceLedger {
     if (!headroom.ok) return headroom;
     try {
       return ok(
-        createImmutableEvidenceBundle([...pending.values()], revisions),
+        yield* createImmutableEvidenceBundleSteps(
+          [...pending.values()],
+          revisions,
+          cooperative,
+        ),
       );
     } catch (cause: unknown) {
       if (
@@ -988,11 +1032,27 @@ export class EvidenceLedger {
     records: ReadonlyMap<string, Evidence>,
     unknowns: readonly ResidualUnknown[] = [],
   ): Result<RetentionChanges, AnalysisError> {
-    const changes = measureRetentionChanges(records, unknowns, {
-      remainingBytes: this.#retained.remaining,
-      previousRecordBytes: (id) => this.#recordBytes.get(id),
-      hasUnknownHead: (id) => this.#unknownHeads.has(id),
-    });
+    return finishLedgerSteps(
+      this.#admitChangesSteps(operation, records, unknowns),
+    );
+  }
+
+  *#admitChangesSteps(
+    operation: string,
+    records: ReadonlyMap<string, Evidence>,
+    unknowns: readonly ResidualUnknown[],
+    checkpoint?: () => boolean,
+  ): Generator<void, Result<RetentionChanges, AnalysisError>> {
+    const changes = yield* measureRetentionChangesSteps(
+      records,
+      unknowns,
+      {
+        remainingBytes: this.#retained.remaining,
+        previousRecordBytes: (id) => this.#recordBytes.get(id),
+        hasUnknownHead: (id) => this.#unknownHeads.has(id),
+      },
+      checkpoint,
+    );
     if (changes.fits)
       return ok({
         deltaBytes: changes.deltaBytes,
@@ -1005,11 +1065,16 @@ export class EvidenceLedger {
         maximumBytes: this.#retained.maximum,
         fitsEmptyInvestigation:
           this.#retained.used > 0 &&
-          measureRetentionChanges(records, unknowns, {
-            remainingBytes: this.#retained.maximum,
-            previousRecordBytes: () => undefined,
-            hasUnknownHead: () => false,
-          }).fits,
+          (yield* measureRetentionChangesSteps(
+            records,
+            unknowns,
+            {
+              remainingBytes: this.#retained.maximum,
+              previousRecordBytes: () => undefined,
+              hasUnknownHead: () => false,
+            },
+            checkpoint,
+          )).fits,
       }),
     );
   }
@@ -1056,19 +1121,22 @@ type MeasuredRetentionChanges =
   | (RetentionChanges & { readonly fits: true })
   | { readonly fits: false; readonly deltaBytes: number };
 
-const measureRetentionChanges = (
+function* measureRetentionChangesSteps(
   records: ReadonlyMap<string, Evidence>,
   unknowns: readonly ResidualUnknown[],
   baseline: RetentionBaseline,
-): MeasuredRetentionChanges => {
+  checkpoint?: () => boolean,
+): Generator<void, MeasuredRetentionChanges> {
   let delta = 0;
   const recordBytes = new Map<string, number>();
   for (const id of records.keys()) {
+    if (checkpoint?.()) yield;
     const previousBytes = baseline.previousRecordBytes(id);
     if (previousBytes !== undefined)
       delta -= LEDGER_ENTRY_BYTES + previousBytes;
   }
   for (const record of records.values()) {
+    if (checkpoint?.()) yield;
     const bytes = investigationValueBytes(
       record,
       baseline.remainingBytes - delta - LEDGER_ENTRY_BYTES,
@@ -1080,6 +1148,7 @@ const measureRetentionChanges = (
   }
   const newHeads = new Set<string>();
   for (const unknown of unknowns) {
+    if (checkpoint?.()) yield;
     const key = unknownRevisionKey(unknown);
     const indexBytes = LEDGER_ENTRY_BYTES + 64 + key.length * 2;
     const headBytes =
@@ -1099,7 +1168,7 @@ const measureRetentionChanges = (
       return { fits: false, deltaBytes: delta };
   }
   return { fits: true, deltaBytes: delta, recordBytes };
-};
+}
 
 const mutationOperation = (unknown: ResidualUnknown): string =>
   unknown.revision === 1 ? "record_unknown" : "update_unknown";

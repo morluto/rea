@@ -510,56 +510,78 @@ describe("residual unknown registry resolution and history", () => {
     );
   });
 
-  it("merges independent histories commutatively and rejects divergent heads atomically", () => {
-    const left = new EvidenceLedger();
-    const right = new EvidenceLedger();
-    expect(left.recordUnknown(input("Left?"), mutation("left")).ok).toBe(true);
-    expect(right.recordUnknown(input("Right?"), mutation("right")).ok).toBe(
-      true,
-    );
-    const leftThenRight = new EvidenceLedger();
-    const rightThenLeft = new EvidenceLedger();
-    expect(leftThenRight.import(left.export()).ok).toBe(true);
-    expect(leftThenRight.import(right.export()).ok).toBe(true);
-    expect(rightThenLeft.import(right.export()).ok).toBe(true);
-    expect(rightThenLeft.import(left.export()).ok).toBe(true);
-    expect(serializeEvidenceBundle(leftThenRight.export())).toBe(
-      serializeEvidenceBundle(rightThenLeft.export()),
-    );
+  it.each(["synchronous", "cooperative"] as const)(
+    "merges independent histories and rejects divergent heads atomically during %s import",
+    (mode) => {
+      const merge = (
+        ledger: EvidenceLedger,
+        bundle: ReturnType<EvidenceLedger["export"]>,
+      ) => {
+        if (mode === "synchronous") return ledger.import(bundle);
+        const before = ledger.export();
+        const steps = ledger.importSteps(bundle);
+        let step = steps.next();
+        while (!step.done) {
+          expect(ledger.export()).toEqual(before);
+          step = steps.next();
+        }
+        return step.value;
+      };
+      const left = new EvidenceLedger();
+      const right = new EvidenceLedger();
+      expect(left.recordUnknown(input("Left?"), mutation("left")).ok).toBe(
+        true,
+      );
+      expect(right.recordUnknown(input("Right?"), mutation("right")).ok).toBe(
+        true,
+      );
+      const leftThenRight = new EvidenceLedger();
+      const rightThenLeft = new EvidenceLedger();
+      expect(merge(leftThenRight, left.export()).ok).toBe(true);
+      expect(merge(leftThenRight, right.export()).ok).toBe(true);
+      expect(merge(rightThenLeft, right.export()).ok).toBe(true);
+      expect(merge(rightThenLeft, left.export()).ok).toBe(true);
+      expect(serializeEvidenceBundle(leftThenRight.export())).toBe(
+        serializeEvidenceBundle(rightThenLeft.export()),
+      );
 
-    const base = new EvidenceLedger();
-    const created = base.recordUnknown(input("Divergent?"), mutation("base"));
-    if (!created.ok) throw created.error;
-    const source = withEvidenceCallerInputPath(
-      evidence("shared-source"),
-      "./original",
-    );
-    expect(base.record(source).ok).toBe(true);
-    const branch = new EvidenceLedger();
-    expect(branch.import(base.export()).ok).toBe(true);
-    expect(
-      branch.import(
-        createEvidenceBundle([
-          withEvidenceCallerInputPath(source, "./relocated"),
-        ]),
-      ).ok,
-    ).toBe(true);
-    expect(
-      base.updateUnknown(update(created.value), mutation("branch-left")).ok,
-    ).toBe(true);
-    expect(
-      branch.updateUnknown(
-        update(created.value, { severity: "critical" }),
-        mutation("branch-right"),
-      ).ok,
-    ).toBe(true);
-    const before = serializeEvidenceBundle(base.export());
-    const conflict = base.import(branch.export());
-    if (conflict.ok) throw new Error("Expected divergent history refusal");
-    expectHistoryConflict(conflict.error, created.value.unknown_id);
-    expect(base.get(source.evidence_id)?.caller_input_path).toBe("./original");
-    expect(serializeEvidenceBundle(base.export())).toBe(before);
-  });
+      const base = new EvidenceLedger();
+      const created = base.recordUnknown(input("Divergent?"), mutation("base"));
+      if (!created.ok) throw created.error;
+      const source = withEvidenceCallerInputPath(
+        evidence("shared-source"),
+        "./original",
+      );
+      expect(base.record(source).ok).toBe(true);
+      const branch = new EvidenceLedger();
+      expect(merge(branch, base.export()).ok).toBe(true);
+      expect(
+        merge(
+          branch,
+          createEvidenceBundle([
+            withEvidenceCallerInputPath(source, "./relocated"),
+          ]),
+        ).ok,
+      ).toBe(true);
+      expect(
+        base.updateUnknown(update(created.value), mutation("branch-left")).ok,
+      ).toBe(true);
+      expect(
+        branch.updateUnknown(
+          update(created.value, { severity: "critical" }),
+          mutation("branch-right"),
+        ).ok,
+      ).toBe(true);
+      const before = serializeEvidenceBundle(base.export());
+      const conflict = merge(base, branch.export());
+      if (conflict.ok) throw new Error("Expected divergent history refusal");
+      expectHistoryConflict(conflict.error, created.value.unknown_id);
+      expect(base.get(source.evidence_id)?.caller_input_path).toBe(
+        "./original",
+      );
+      expect(serializeEvidenceBundle(base.export())).toBe(before);
+    },
+  );
 });
 
 describe("residual unknown imported identity", () => {
