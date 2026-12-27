@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reject Gradle module metadata when a variant declares dependencies, dependency constraints or files beside an `available-at` redirect. The redirect and those declarations cannot coexist, so the reader no longer reports both as valid.
+
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Honor cancellation while `inspect_keyed_archive` closes its bundle reader. Keep the decoded archive in the cancellation details and preserve pending cleanup if the close fails. [#1065](https://github.com/morluto/rea/issues/1065).

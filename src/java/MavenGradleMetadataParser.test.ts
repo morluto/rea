@@ -16,6 +16,7 @@ import {
 import {
   gradleArtifactSelectorFixtures,
   gradleModuleFixture,
+  gradleRedirectVariantFixture,
   mavenPomFixture,
   mavenPropertyValuesFixture,
   qualifiedMavenPropertiesFixture,
@@ -964,6 +965,46 @@ ${indent}    <artifactId>${artifactId}</artifactId>
 ${indent}    <version>${version}</version>
 ${indent}  </dependency>
 ${indent}</dependencies>`;
+
+it("refuses variant declarations beside a Gradle available-at redirect", () => {
+  const valid = parse(gradleRedirectVariantFixture({}));
+  expect(valid.gradle?.variants[0]?.available_at?.artifact_id).toBe(
+    "demo-runtime",
+  );
+  for (const declarations of [
+    { dependencies: [] },
+    { dependencyConstraints: [] },
+    { files: [] },
+    {
+      dependencies: [
+        { group: "com.example", module: "runtime", version: "2.0" },
+      ],
+    },
+    {
+      dependencyConstraints: [
+        { group: "com.example", module: "runtime", version: "2.0" },
+      ],
+    },
+    {
+      files: [
+        {
+          name: "demo-runtime.jar",
+          url: "demo-runtime.jar",
+          size: 1,
+          sha1: "a".repeat(40),
+          sha256: "b".repeat(64),
+        },
+      ],
+    },
+  ]) {
+    const failure = expectFailure(
+      gradleRedirectVariantFixture(declarations),
+      "malformed",
+    );
+    expect(failure.message).toContain("available-at");
+    expect(failure.message).toContain(Object.keys(declarations)[0]);
+  }
+});
 
 it("refuses a POM with two top-level dependencies blocks", () => {
   expectFailure(

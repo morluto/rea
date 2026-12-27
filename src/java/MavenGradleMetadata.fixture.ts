@@ -293,3 +293,31 @@ export const gradleArtifactSelectorFixtures = {
 </project>
 `,
 } as const;
+
+export const gradleRedirectVariantFixture = (
+  declarations: Readonly<Record<string, unknown>>,
+): string =>
+  JSON.stringify({
+    formatVersion: "1.1",
+    component: {
+      group: "com.example",
+      module: "demo",
+      version: "1.0.0",
+    },
+    variants: [
+      {
+        name: "runtimeElements",
+        attributes: {
+          "org.gradle.category": "library",
+          "org.gradle.usage": "java-runtime",
+        },
+        "available-at": {
+          group: "com.example",
+          module: "demo-runtime",
+          version: "1.0.0",
+          url: "../../demo-runtime/1.0.0/demo-runtime-1.0.0.module",
+        },
+        ...declarations,
+      },
+    ],
+  });
