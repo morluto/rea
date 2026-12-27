@@ -76,8 +76,12 @@ shown byte by byte as Latin-1 characters, and `limitations` says so.
 ## RTTI classes in ELF files
 
 - `name` is the readable name, such as `(anonymous namespace)::Worker` or
-  `std::vector<int>`. `type_name` is the encoded name. A name that contains a
-  lambda or a class local to a function is not decoded, so `name` is encoded too.
+  `std::vector<int>`. `type_name` is the encoded name.
+  - A class local to a function follows the function: `app::run(int)::Local`.
+  - A lambda shows its parameters and its number in the function, such as
+    `main::{lambda(int)#1}`. A parameter declared `auto` shows as `auto:1`.
+  - A name that contains an expression or the address of a function is not decoded,
+    so `name` is encoded too. So is a name longer than 4,096 characters.
 - `bases` lists the direct base classes only. Follow `index` to find the bases of a
   base.
   - `index` is `null` for a class from another library, such as
@@ -204,8 +208,11 @@ Android C++ runtime for four processors, every exported class was found with the
 right name and bases. Every exported vftable with type information was found, and
 nearly all have the exact number of slots. The others miss empty slots at the end,
 or have extra slots from function pointers that follow. Of 67,539 class names in
-421 programs and libraries, 56,587 were decoded and match `llvm-cxxfilt`. The rest
-contain lambdas or local classes. RISC-V files were not available as real samples.
+421 programs and libraries, the 56,587 without lambdas or local classes match
+`llvm-cxxfilt`. Of 4,603 other names from Linux libraries, nearly all with
+lambdas or local classes, 4,480 are decoded. They match `c++filt`, except for 10
+where `c++filt` repeats a type from an earlier function. RISC-V files were not
+available as real samples.
 
 For MFC records, WinMerge 2.16.60.2 for x86, x64 and ARM64, which links MFC statically, was
 compared with its published PDB files: every class, vftable, `CreateObject` and
