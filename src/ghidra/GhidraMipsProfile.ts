@@ -238,7 +238,9 @@ export const ghidraMipsGnuAttributesUnsupportedReason = (
     )
       return `GNU floating-point ABI attribute value ${fpAbi} is unsupported without a MIPS ABI flags record.`;
     if (fpAbi === MIPS_FP_ABI_FPXX && !supportsFpxx(metadata))
-      return FPXX_ON_MIPS1;
+      return headerIsa(metadata) === undefined
+        ? "The ELF header declares an ISA revision without verified GNU FPXX support."
+        : FPXX_ON_MIPS1;
     if (fpAbi === MIPS_FP_ABI_SOFT && !declaresStandardO32(metadata))
       return "A GNU soft-float declaration without a MIPS ABI flags record is supported only for standard instructions under a header that declares o32.";
   }

@@ -151,6 +151,10 @@ describe("bounded Ghidra MIPS admission", () => {
       { flags: 0x7, gnuAttributes: { fpAbi: 5, msa: null } },
       "needs MIPS-II or later",
     ],
+    [
+      { flags: 0x60001001, gnuAttributes: { fpAbi: 5, msa: null } },
+      "ISA revision without verified GNU FPXX support",
+    ],
     [{ flags: 0x50001807 }, "option bits 0x800"],
     [{ flags: 0x50001107 }, "option bits 0x100"],
     [{ flags: 0x50001047 }, "option bits 0x40"],
