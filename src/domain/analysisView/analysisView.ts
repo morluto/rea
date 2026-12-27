@@ -118,7 +118,10 @@ import { projectNativeFunctionView } from "./nativeFunctionView.js";
 import { projectEvmInterfaceView } from "./evmInterfaceView.js";
 import { projectArtifactInventoryView } from "./artifactInventoryView.js";
 import { projectManagedArtifactView } from "./managedArtifactView.js";
-import { projectManagedMemberView } from "./managedMemberView.js";
+import {
+  prepareManagedMemberProjector,
+  projectManagedMemberView,
+} from "./managedMemberView.js";
 import { projectWasmArtifactView } from "./wasmArtifactView.js";
 import { projectMachoView } from "./machoView.js";
 import { projectInterfaceBuilderView } from "./interfaceBuilderView.js";
@@ -216,6 +219,7 @@ export function* prepareReportArrayProjector(
         | "artifact-extraction"
         | "bundle-comparison"
         | "file-strings"
+        | "managed-members"
         | "source-to-bundle"
         | "summary";
     }
@@ -243,6 +247,9 @@ export function* prepareReportArrayProjector(
       const result = yield* projectFileStringsViewSteps(parent, view);
       return () => result;
     }
+    case "managed-members":
+      if (parent.operation !== "inspect_managed_members") return undefined;
+      return yield* prepareManagedMemberProjector(parent, view);
     case "source-to-bundle":
     case "summary": {
       if (
