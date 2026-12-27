@@ -159,6 +159,16 @@ const node = (byte: string, to?: string, block = 100, codeBytes = 1) => ({
   ),
 });
 
+const clone = (byte: string, to: string, block = 100) => ({
+  bytecode: { bytes: 45 },
+  ...deriveProxyFacts(bytes(PREFIX + to.repeat(20) + SUFFIX), {
+    chain_id: 1,
+    block,
+    account: account(byte),
+    slots: {},
+  }),
+});
+
 describe("proxy chains", () => {
   const summary = (...args: Parameters<typeof followProxyChain>) =>
     followProxyChain(...args).chain.map(({ source, to, status }) => [
@@ -168,7 +178,7 @@ describe("proxy chains", () => {
     ]);
 
   it("follows supplied accounts to a missing target", () => {
-    expect(summary(node("aa", "bb"), [node("bb", "cc")])).toEqual([
+    expect(summary(node("aa", "bb"), [clone("bb", "cc")])).toEqual([
       [account("aa"), account("bb"), "supplied"],
       [account("bb"), account("cc"), "not_supplied"],
     ]);
@@ -182,9 +192,48 @@ describe("proxy chains", () => {
 
   it.each([
     ["itself", node("aa", "aa"), []],
-    ["an earlier account", node("aa", "bb"), [node("bb", "aa")]],
+    ["an earlier account", node("aa", "bb"), [clone("bb", "aa")]],
   ])("stops at a cycle back to %s", (_, root, related) => {
     expect(summary(root, related).at(-1)?.[2]).toBe("cycle");
+  });
+
+  it("does not follow the slots of an account reached by delegation", () => {
+    expect(summary(node("aa", "bb"), [node("bb", "cc"), node("cc")])).toEqual([
+      [account("aa"), account("bb"), "supplied"],
+    ]);
+  });
+
+  it("keeps ignoring slots further down a delegated path", () => {
+    expect(
+      summary(node("aa", "bb"), [clone("bb", "cc"), node("cc", "dd")]),
+    ).toEqual([
+      [account("aa"), account("bb"), "supplied"],
+      [account("bb"), account("cc"), "supplied"],
+    ]);
+  });
+
+  const beaconRoot = (code: string) =>
+    deriveProxyFacts(bytes(code), {
+      chain_id: 1,
+      block: 100,
+      account: account("aa"),
+      slots: { beacon: word(account("bb")) },
+    });
+
+  it("follows the slots of a beacon, which is called rather than delegated to", () => {
+    expect(summary(beaconRoot(""), [node("bb", "cc")])).toEqual([
+      [account("aa"), account("bb"), "supplied"],
+      [account("bb"), account("cc"), "not_supplied"],
+    ]);
+  });
+
+  it("lists each step once when an account is both delegated to and a beacon", () => {
+    const root = beaconRoot(PREFIX + "bb".repeat(20) + SUFFIX);
+    expect(summary(root, [clone("bb", "cc")])).toEqual([
+      [account("aa"), account("bb"), "supplied"],
+      [account("bb"), account("cc"), "not_supplied"],
+      [account("aa"), account("bb"), "supplied"],
+    ]);
   });
 
   it("does not join snapshots from another block", () => {
@@ -202,7 +251,7 @@ describe("proxy chains", () => {
       account: account("aa"),
       slots: { implementation: word(account("bb")) },
     });
-    expect(summary(root, [node("bb", "cc")]).map((row) => row[2])).toEqual([
+    expect(summary(root, [clone("bb", "cc")]).map((row) => row[2])).toEqual([
       "supplied",
       "not_supplied",
       "supplied",
@@ -212,12 +261,12 @@ describe("proxy chains", () => {
   it("walks a long chain without recursion limits", () => {
     const id = (index: number) => `0x${index.toString(16).padStart(40, "0")}`;
     const facts = (index: number) => ({
-      bytecode: { bytes: 1 },
-      ...deriveProxyFacts(bytes(""), {
+      bytecode: { bytes: 45 },
+      ...deriveProxyFacts(bytes(PREFIX + id(index + 1).slice(2) + SUFFIX), {
         chain_id: 1,
         block: 100,
         account: id(index),
-        slots: { implementation: word(id(index + 1)) },
+        slots: {},
       }),
     });
     const related = Array.from({ length: 20_000 }, (_, i) => facts(i + 2));

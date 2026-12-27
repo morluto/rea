@@ -38,6 +38,7 @@ const EVM_PROXY_LIMITATIONS = [
   "Only the exact 45-byte ERC-1167 runtime is recognized; shortened-address clones and other proxy patterns are not, so none_recognized does not show the code is not a proxy.",
   "Edges are inferred from the selected bytes and caller-supplied slot words. Deployment, snapshot authenticity, whether bytecode belongs to its snapshot account and any executed delegatecall are not established.",
   "A supplied chain step means the caller provided an artifact for that account, chain and block; it does not verify the relationship on chain.",
+  "A delegated account runs with its caller's storage, so only its bytecode edge is followed from there, not the slot words recorded for it.",
   "A beacon's implementation is not resolved; implementation() is never called.",
 ] as const;
 

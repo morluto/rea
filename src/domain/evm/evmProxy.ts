@@ -326,7 +326,8 @@ export const followProxyChain = (
     if (sameMoment(origin, snapshot)) usable.set(snapshot.account, index);
   }
   const open = new Set([origin.account]);
-  const expanded = new Set([origin.account]);
+  const expanded = new Set([`${origin.account}:own`]);
+  const listed = new Set<string>();
   const stack = [{ account: origin.account, edges: root.edges, next: 0 }];
   for (let frame = stack.at(-1); frame !== undefined; frame = stack.at(-1)) {
     const edge = frame.edges[frame.next++];
@@ -336,26 +337,31 @@ export const followProxyChain = (
       continue;
     }
     const { relation, evidence, to } = edge;
+    const key = `${frame.account}:${relation}:${evidence}:${to}`;
+    const repeated = listed.has(key);
+    listed.add(key);
     const step = { source: frame.account, relation, evidence, to };
     const index = usable.get(to);
-    if (open.has(to)) chain.push({ ...step, status: "cycle" });
+    const add = (status: EvmProxyChainStep["status"]) => {
+      if (!repeated) chain.push({ ...step, status });
+    };
+    if (open.has(to)) add("cycle");
     else if (index === undefined && to !== origin.account)
-      chain.push({
-        ...step,
-        status: known.has(to) ? "snapshot_mismatch" : "not_supplied",
-      });
+      add(known.has(to) ? "snapshot_mismatch" : "not_supplied");
     else {
       const target = index === undefined ? undefined : related[index];
-      chain.push({
-        ...step,
-        status: target?.bytecode.bytes === 0 ? "no_code" : "supplied",
-      });
-      if (index === undefined || target === undefined || expanded.has(to))
+      add(target?.bytecode.bytes === 0 ? "no_code" : "supplied");
+      const delegated = relation === "implementation";
+      const context = `${to}:${delegated ? "delegated" : "own"}`;
+      if (index === undefined || target === undefined || expanded.has(context))
         continue;
       reached[index] = true;
-      expanded.add(to);
+      expanded.add(context);
       open.add(to);
-      stack.push({ account: to, edges: target.edges, next: 0 });
+      const edges = delegated
+        ? target.edges.filter(({ from }) => from === null)
+        : target.edges;
+      stack.push({ account: to, edges, next: 0 });
     }
   }
   return { chain, reached };
