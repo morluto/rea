@@ -1923,7 +1923,26 @@ describe("Mach-O load command reader failures", () => {
     const invalid = rpathCommand("ab");
     invalid[12] = 0xff;
     const atEnd = rpathCommand("ab");
+    const buildVersion = (tools: number, size = 24) => {
+      const command = new Uint8Array(size);
+      command.set(buildVersionCommand(1).subarray(0, size));
+      const view = new DataView(command.buffer);
+      view.setUint32(4, size, true);
+      if (size > 16) view.setUint32(20, tools, true);
+      return command;
+    };
+    const oversizedMinimum = new Uint8Array(24);
+    oversizedMinimum.set(versionMinCommand(LC.VERSION_MIN_IPHONEOS));
+    new DataView(oversizedMinimum.buffer).setUint32(4, 24, true);
+    expect(
+      await read(machoImage({ commands: [buildVersion(1, 32)] })),
+    ).toMatchObject({ status: "parsed" });
     for (const [command, issue] of [
+      [buildVersion(1), /LC_BUILD_VERSION/u],
+      [buildVersion(0xffffffff), /LC_BUILD_VERSION/u],
+      [buildVersion(2, 32), /LC_BUILD_VERSION/u],
+      [buildVersion(0, 16), /LC_BUILD_VERSION/u],
+      [oversizedMinimum, /version-min/u],
       [short, /too short.*LC_CODE_SIGNATURE/iu],
       [shortRpath, /too short.*string offset/iu],
       [unterminated, /unterminated/iu],

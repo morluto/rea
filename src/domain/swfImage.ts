@@ -70,10 +70,12 @@ export interface SwfImageRecord {
 
 const minimumVersion = { 6: 1, 21: 2, 35: 3, 90: 10 } as const;
 
+export type SwfJpegTables = Buffer | "missing" | "malformed";
+
 export const readSwfImage = (
   { code, bytes, tagOffset, payloadOffset }: SwfImageRecord,
   version: number,
-  tables: Buffer | null | undefined,
+  tables: SwfJpegTables,
   budgets: SwfMediaBudgets,
 ): SwfImage => {
   const reader = new BinaryReader(bytes, true, "swf");
@@ -117,7 +119,8 @@ export const readSwfImage = (
   const { strayMarkersAt, ...dimensions } = size;
   const parts: Buffer[] = [];
   if (code === 6) {
-    if (!tables) return raw(tables === undefined ? "unsupported" : "malformed");
+    if (tables === "missing") return raw("unsupported");
+    if (tables === "malformed") return raw("malformed");
     parts.push(tables);
   }
   if (strayMarkersAt !== undefined) {

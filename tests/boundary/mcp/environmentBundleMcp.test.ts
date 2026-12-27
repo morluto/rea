@@ -290,6 +290,38 @@ it("refuses an existing or parentless output directory and leaves it as it was",
   });
 });
 
+it("names the projection budget a bundle refusal can raise", async () => {
+  const { client, session } = await connect();
+  const root = await createTestTempDirectory("rea-bundle-mcp-budget-");
+  const capture = analysisViewCaptureEvidence(
+    environmentManifestCaptureFixture(),
+  );
+  expect(session.recordEvidence(capture).ok).toBe(true);
+  const plan = (max_projection_bytes: number) =>
+    client.callTool({
+      name: TOOL,
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: capture.evidence_id },
+        output_directory: join(root, "env"),
+        dry_run: true,
+        max_projection_bytes,
+      },
+    });
+  expect(parseMcpToolError(await plan(4096)).error).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: {
+        control_kind: "parameter",
+        parameter: "max_projection_bytes",
+        effective_value: 4096,
+      },
+    },
+  });
+  expect((await plan(100_663_296)).structuredContent).toMatchObject({
+    status: "planned",
+  });
+});
+
 it("refuses unknown and unnamed loopback Evidence, and repeated rules", async () => {
   const { client, session } = await connect();
   const root = await createTestTempDirectory("rea-bundle-mcp-refuse-");

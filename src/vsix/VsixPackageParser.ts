@@ -43,6 +43,10 @@ import {
   xmlTrimmedAttribute,
   xmlTrimmedDirectText,
 } from "../domain/xmlDocument.js";
+import {
+  findDuplicateJsonMember,
+  parseJsonWithDuplicatePolicy,
+} from "../domain/jsonDuplicateMember.js";
 import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
@@ -82,6 +86,8 @@ export const VSIX_LIMITATIONS = {
   noPackageJson: "No extension/package.json was selected.",
   malformedPackageJson:
     "The selected extension/package.json is not well-formed JSON.",
+  repeatedJsonKey: (path: string, offset: number): string =>
+    `Member ${JSON.stringify(path)} has a repeated JSON key at UTF-16 offset ${String(offset)}. REA uses the last value of each repeated key.`,
   oversizedMainDirectoryPackageJson: (path: string, limit: number): string =>
     `Member ${JSON.stringify(path)} exceeds the ${String(limit)}-byte manifest budget and was not read, so the directory main is unresolved; its index files were not used.`,
   unreadMainDirectoryPackageJson: (path: string): string =>
@@ -336,7 +342,10 @@ type PackageJsonEntry =
   | { readonly kind: "resolved"; readonly path: string }
   | { readonly kind: "escaped"; readonly path: string };
 
-const packageJsonEntryPath = (value: unknown): PackageJsonEntry | null => {
+const packageJsonEntryPath = (
+  field: "main" | "browser",
+  value: unknown,
+): PackageJsonEntry | null => {
   if (typeof value !== "string" || value === "") return null;
   const relative = value.replace(/^\/+/u, "");
   const segments: string[] = [];
@@ -346,10 +355,11 @@ const packageJsonEntryPath = (value: unknown): PackageJsonEntry | null => {
     else if (segments.pop() === undefined)
       return { kind: "escaped", path: `extension/${relative}` };
   }
+  const path =
+    segments.length === 0 ? "extension" : `extension/${segments.join("/")}`;
   return {
     kind: "resolved",
-    path:
-      segments.length === 0 ? "extension" : `extension/${segments.join("/")}`,
+    path: field === "browser" && value.endsWith("/") ? `${path}/` : path,
   };
 };
 
@@ -398,20 +408,35 @@ type DirectoryManifestMain =
 const directoryMainStopsLookup = (main: DirectoryManifestMain): boolean =>
   main.kind === "malformed" || main.kind === "unread";
 
+const parsePackageObject = (
+  text: string,
+  path: string,
+  limitations: string[],
+): Record<string, unknown> | undefined => {
+  const parsed = parseJsonWithDuplicatePolicy(text, "last-wins");
+  if (!parsed.ok || !isRecord(parsed.value)) return undefined;
+  const duplicate = findDuplicateJsonMember(text);
+  if (duplicate !== undefined) {
+    const warning = VSIX_LIMITATIONS.repeatedJsonKey(path, duplicate.offset);
+    if (!limitations.includes(warning)) limitations.push(warning);
+  }
+  return parsed.value;
+};
+
 const directoryManifestMain = (
   directory: string,
   text: string,
   maximumValues: number,
+  limitations: string[],
 ): DirectoryManifestMain => {
   if (countJsonValues(text, maximumValues) > maximumValues)
     return { kind: "unread" };
-  let record: unknown;
-  try {
-    record = JSON.parse(text);
-  } catch {
-    return { kind: "malformed" };
-  }
-  if (!isRecord(record)) return { kind: "malformed" };
+  const record = parsePackageObject(
+    text,
+    `${directory}/package.json`,
+    limitations,
+  );
+  if (record === undefined) return { kind: "malformed" };
   const main = record.main;
   if (typeof main !== "string" || main === "") return { kind: "none" };
   if (main.startsWith("/")) return { kind: "none" };
@@ -622,14 +647,12 @@ const parsePackageJsonDocument = (
   text: string,
   limitations: string[],
 ): ParsedPackageJson | undefined => {
-  let record: unknown;
-  try {
-    record = JSON.parse(text) as unknown;
-  } catch {
-    limitations.push(VSIX_LIMITATIONS.malformedPackageJson);
-    return undefined;
-  }
-  if (!isRecord(record)) {
+  const record = parsePackageObject(
+    text,
+    "extension/package.json",
+    limitations,
+  );
+  if (record === undefined) {
     limitations.push(VSIX_LIMITATIONS.malformedPackageJson);
     return undefined;
   }
@@ -667,10 +690,10 @@ const parsePackageJsonDocument = (
       version: nonempty(record.version),
     },
     engine,
-    main: packageJsonEntryPath(record.main),
+    main: packageJsonEntryPath("main", record.main),
     mainDirectoryOnly:
       typeof record.main === "string" && isDirectoryPathForm(record.main),
-    browser: packageJsonEntryPath(record.browser),
+    browser: packageJsonEntryPath("browser", record.browser),
     activationEvents: asLiteralStringArray(record.activationEvents),
     contributes: {
       keys,
@@ -1133,7 +1156,12 @@ export const parseVsixPackage = async (
         mainDirectoryMain =
           text === undefined
             ? { kind: "malformed" }
-            : directoryManifestMain(mainPath, text, input.max_json_values);
+            : directoryManifestMain(
+                mainPath,
+                text,
+                input.max_json_values,
+                limitations,
+              );
         if (mainDirectoryMain.kind === "unread")
           limitations.push(
             VSIX_LIMITATIONS.overgrownMainDirectoryPackageJson(
@@ -1213,7 +1241,7 @@ export const parseVsixPackage = async (
     const browserEntry =
       browserDeclared === null
         ? null
-        : browserPath === null
+        : browserPath === null || browserPath === "extension"
           ? { path: browserDeclared.path, present: false }
           : resolve(browserPath, [[browserPath, [browserSuffix]]]);
     const signatures = {

@@ -221,6 +221,7 @@ describe("recorded datetime facts", () => {
     "2026-10-20T09:00:00+01",
     "2026-10-20T09:00.1Z",
     "2026-10-20t09:00:00Z",
+    " 2026-10-20 09:00:00 ",
     "2026-10-20T09:00:00z",
     "2026-10-20",
     "Tue, 20 Oct 2026 09:00:00 GMT",
@@ -256,6 +257,7 @@ it.each([
 
 it.each([
   "2026-02-30T09:00:00Z",
+  " 2026-02-30 09:00:00 ",
   "1900-02-29 09:00:00",
   "2026-10-20T24:00:00Z",
   "2026-10-20T09:00:00+24:00",
@@ -264,14 +266,20 @@ it.each([
   expect(readRecordedStart(value)).toBeUndefined();
 });
 
-it("keeps every ISO start fraction digit and treats its absent zone as UTC", () => {
-  const value = "2026-10-20 09:00:00.000000000123";
-  expect(readRecordedStart(value)).toEqual({
-    instant: readRecordedDateTime(`${value}Z`)!.instant,
-    interpretation: "recorded-iso",
-  });
-  expect(readRecordedStart(value)?.instant.fraction).toBe("000000000123");
-});
+it.each([
+  "2026-10-20 09:00:00.000000000123",
+  " \t2026-10-20 09:00:00.000000000123\r\n",
+])(
+  "keeps every ISO start fraction digit and treats an absent zone as UTC for %j",
+  (value) => {
+    expect(readRecordedStart(value)).toEqual({
+      instant: readRecordedDateTime("2026-10-20T09:00:00.000000000123Z")!
+        .instant,
+      interpretation: "recorded-iso",
+    });
+    expect(readRecordedStart(value)?.instant.fraction).toBe("000000000123");
+  },
+);
 
 it.each([
   [1700000000123.456, 1700000000, "123456"],

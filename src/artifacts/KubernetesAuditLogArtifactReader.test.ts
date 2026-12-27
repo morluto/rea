@@ -715,16 +715,39 @@ it("skips an ignored body and still reads fields written after it", async () => 
   });
 });
 
+it("uses the last audit ID when an over-budget string is replaced", async () => {
+  const long = "x".repeat(128 * 1024 + 1);
+  const metadata = await metadataOf(
+    [
+      `{"auditID":"${long}","auditID":"kept","stage":"ResponseComplete"}`,
+      `{"auditID":"${long}","auditID":null,"stage":"Panic"}`,
+      `{"auditID":"replaced","auditID":"${long}","stage":"RequestReceived"}`,
+    ].join("\n") + "\n",
+  );
+  expect(metadata).toMatchObject({
+    event_count: 2,
+    malformed_line_count: 1,
+    unsampled_event_line_count: 1,
+    events: [{ audit_id: "kept" }],
+  });
+});
+
 it("keeps owned fields when an ignored body exceeds the nesting bound", async () => {
   const nest = `${"[".repeat(KUBERNETES_AUDIT_JSON_DEPTH)}1${"]".repeat(KUBERNETES_AUDIT_JSON_DEPTH)}`;
-  const deep = `{"apiVersion":"audit.k8s.io/v1","auditID":"deep","stage":"RequestReceived","requestURI":"/api/v1/pods","verb":"get","requestObject":${nest}}`;
+  const deep = (id: string) =>
+    `{"apiVersion":"audit.k8s.io/v1","auditID":${JSON.stringify(id)},"stage":"RequestReceived","requestURI":"/api/v1/pods","verb":"get","requestObject":${nest}}`;
   const hidden = `{"requestObject":${nest},"auditID":"hidden","stage":"RequestReceived","requestURI":"/hidden"}`;
   const metadata = await metadataOf(
-    `${deep}\n${hidden}\n${auditEvent({
-      auditID: "after",
-      stage: "ResponseComplete",
-      responseCode: 200,
-    })}\n`,
+    [
+      deep("deep"),
+      hidden,
+      deep("x".repeat(128 * 1024 + 1)),
+      auditEvent({
+        auditID: "after",
+        stage: "ResponseComplete",
+        responseCode: 200,
+      }),
+    ].join("\n") + "\n",
   );
   expect(metadata.events.map((event) => event.audit_id)).toEqual([
     "deep",
@@ -738,8 +761,9 @@ it("keeps owned fields when an ignored body exceeds the nesting bound", async ()
   });
   expect(metadata.events[1]?.depth_limited).toBe(false);
   expect(metadata.malformed_line_count).toBe(0);
-  expect(metadata.depth_limited_line_count).toBe(2);
-  expect(metadata.event_count).toBe(2);
+  expect(metadata.depth_limited_line_count).toBe(3);
+  expect(metadata.event_count).toBe(3);
+  expect(metadata.unsampled_event_line_count).toBe(1);
 });
 
 it("leaves a wrong-shaped version or address list unknown", async () => {
@@ -1466,4 +1490,35 @@ it("keeps kubernetesAuditLogMetadataSchema compatible with saved metadata lackin
     trailing_bytes: 0,
   };
   expect(kubernetesAuditLogMetadataSchema.parse(legacy)).toEqual(legacy);
+});
+
+it("refuses a log above the selected file size and reads it at the measured size", async () => {
+  const text = `${auditEvent()}\n`;
+  const path = await writeLog("audit.log", text);
+  const size = Buffer.byteLength(text);
+  const inspect = async (file_bytes: number) => {
+    const reader = new KubernetesAuditLogArtifactReader(path, undefined, {
+      file_bytes,
+      line_bytes: 4 * 1024 * 1024,
+    });
+    try {
+      await collectEntriesWithCoverage(reader);
+      return reader.formatMetadata();
+    } finally {
+      await reader.close();
+    }
+  };
+  await expect(inspect(size - 1)).rejects.toMatchObject({
+    reason: "limit",
+    boundary: "file-size",
+    readerLimit: {
+      parameter: "artifact_limits.kubernetes_audit_log.file_bytes",
+      effective_value: size - 1,
+      required_value: size,
+      maximum: Number.MAX_SAFE_INTEGER,
+      applies_at: "next_operation",
+      can_increase: true,
+    },
+  });
+  expect(await inspect(size)).toMatchObject({ line_count: 1 });
 });

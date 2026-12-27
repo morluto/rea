@@ -28,11 +28,12 @@ it("recovers the same complete Rust image after input and report budget changes"
   expect(projectedInput).toMatchObject({
     code: "resource_constraint",
     details: {
-      reported_limits: { maximum_input_bytes: 4095 },
+      reported_limits: { maximum_input_bytes: 4095, observed_file_bytes: 4096 },
       limit: {
         control_kind: "parameter",
         parameter: "producer_limits.input_bytes",
         effective_value: 4095,
+        required_value: 4096,
       },
     },
   });

@@ -272,6 +272,9 @@ it("preserves an oversized lower bound without suggesting an impossible increase
     },
   });
   expect(projected).not.toHaveProperty("details.reader_limit.required_value");
+  expect(projected.remediation.action).not.toContain(projected.message);
+  expect(projected.remediation.action).toContain("No supported increase");
+  expect(projected.message).not.toContain("No supported increase");
   expect(failure.message).toContain(
     "at least " + lowerBound.toString() + " bytes",
   );
@@ -306,6 +309,8 @@ it("preserves adjustable reader admission facts and gives cleanup priority", () 
   expect(adjustable.remediation.action).toContain(
     "retry the same complete artifact",
   );
+  expect(adjustable.remediation.action).not.toContain(adjustable.message);
+  expect(adjustable.message).not.toContain("retry");
   const wrapped = ArtifactReaderFailure.withCleanup(failure, {
     reason: "Reader descriptor release failed",
     resources: ["owned input descriptor"],

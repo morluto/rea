@@ -415,6 +415,62 @@ it.each([16, 17] as const)(
     expect(() => parse(bytes)).toThrow("FDT block outside totalsize");
   },
 );
+it("counts nonzero structure padding after names and property values", () => {
+  const bytes = devicetreeFixture({
+    name: "",
+    properties: { model: Buffer.from([0x78, 0]) },
+    children: [{ name: "a" }],
+  });
+  const clean = parse(bytes);
+  expect(clean.limitations.join("\n")).not.toContain("structure padding");
+  const start = bytes.readUInt32BE(8);
+  bytes[start + 22] = 1;
+  bytes[start + 30] = 0x63;
+  const padded = parse(bytes);
+  expect(padded.limitations).toContain(
+    `FDT structure padding contains 2 nonzero bytes. The first is at file offset ${String(start + 22)}.`,
+  );
+  expect({ ...padded, limitations: [], artifact: clean.artifact }).toEqual({
+    ...clean,
+    limitations: [],
+  });
+});
+
+it.each([
+  {
+    name: "a node path repeated later",
+    change: ({ nodes, coverage }: Devicetree) => {
+      nodes.push({ ...nodes[1]!, properties: [] });
+      coverage.examined_nodes = nodes.length;
+    },
+    path: ({ nodes }: Devicetree) => ["nodes", nodes.length, "path"],
+    message: "Duplicate Devicetree node path.",
+  },
+  {
+    name: "a property outside the declared extent",
+    change: ({ nodes, header }: Devicetree) => {
+      nodes[0]!.properties[0]!.offset = header.totalsize;
+    },
+    path: () => ["nodes", 0, "properties", 0, "offset"],
+    message: "The property range exceeds the declared Devicetree extent.",
+  },
+  {
+    name: "an examined node count that disagrees with the nodes",
+    change: ({ coverage }: Devicetree) => {
+      coverage.examined_nodes++;
+    },
+    path: () => ["coverage", "examined_nodes"],
+    message: "Examined node count disagrees with the listed nodes.",
+  },
+])("rejects a report with $name", ({ change, path, message }) => {
+  const report = devicetreeSchema.parse(parse(devicetreeFixture()));
+  const changed = structuredClone(report);
+  change(changed);
+  expect(devicetreeSchema.safeParse(changed).error?.issues).toMatchObject([
+    { path: path(report), message },
+  ]);
+});
+
 it("reads a later version only when it is backwards compatible with v17", () => {
   const bytes = devicetreeFixture(undefined, 18);
   expect(parse(bytes)).toMatchObject({
@@ -630,6 +686,91 @@ it("keeps complete coverage when nothing was left undecoded", () => {
     examined_properties: 4,
   });
   expect(report.limitations).toHaveLength(CAPABILITY_NOTES);
+});
+
+it.each([
+  ["interrupt-parent", cells(7, 8)],
+  ["remote-endpoint", Buffer.from([0, 7])],
+  ["interrupt-parent", Buffer.alloc(0)],
+])("reports partial coverage for an undecoded %s (%j)", (name, raw) => {
+  const report = parseTreeWithChildren([
+    { name: "provider", properties: { phandle: cells(7) } },
+    { name: "consumer", properties: { [name]: raw, "msi-parent": cells(7) } },
+  ]);
+  expect(propertyAt(report, "/consumer", name)).toMatchObject({
+    bytes: raw.length,
+    hex: raw.toString("hex"),
+    derived: { cells: null },
+  });
+  expect(report.references).toMatchObject([
+    { property: "msi-parent", phandle: 7, target: "/provider" },
+  ]);
+  expect(report.coverage.status).toBe("partial");
+  expect(report.limitations).toContainEqual(
+    expect.stringContaining(`${name} at /consumer is not a single cell`),
+  );
+});
+
+it("keeps multi-cell MSI specifiers and alias paths out of single-phandle diagnostics", () => {
+  const report = parseTreeWithChildren([
+    {
+      name: "aliases",
+      properties: {
+        "interrupt-parent": dtString("/provider"),
+        "remote-endpoint": dtString("/ep"),
+      },
+    },
+    {
+      name: "provider",
+      properties: { phandle: cells(7), "#msi-cells": cells(1) },
+    },
+    { name: "ep" },
+    { name: "consumer", properties: { "msi-parent": cells(7, 8) } },
+  ]);
+  expect(report.summary.aliases).toEqual([
+    { name: "interrupt-parent", path: "/provider" },
+    { name: "remote-endpoint", path: "/ep" },
+  ]);
+  expect(propertyAt(report, "/aliases", "remote-endpoint")).toMatchObject({
+    hex: dtString("/ep").toString("hex"),
+    derived: { strings: ["/ep"], cells: null },
+  });
+  expect(report.references).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+  expect(report.limitations).toHaveLength(CAPABILITY_NOTES);
+});
+
+it("does not treat overlay metadata as references", () => {
+  const report = parseTreeWithChildren([
+    { name: "__symbols__", properties: { "remote-endpoint": dtString("/ep") } },
+    {
+      name: "__fixups__",
+      properties: {
+        "interrupt-parent": dtString("/consumer:interrupt-parent:0"),
+      },
+    },
+    {
+      name: "__local_fixups__",
+      children: [
+        {
+          name: "consumer",
+          properties: {
+            "interrupt-parent": cells(0),
+            "remote-endpoint": cells(0, 4),
+          },
+        },
+      ],
+    },
+  ]);
+  expect(propertyAt(report, "/__symbols__", "remote-endpoint")).toMatchObject({
+    hex: dtString("/ep").toString("hex"),
+    derived: { cells: null },
+  });
+  expect(
+    propertyAt(report, "/__local_fixups__/consumer", "interrupt-parent"),
+  ).toMatchObject({ hex: "00000000", derived: { cells: null } });
+  expect(report.references).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
 });
 
 it("reports partial coverage when a phandle is not a single cell", () => {

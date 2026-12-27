@@ -1,4 +1,10 @@
 import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
+import {
+  CPU,
+  fatImage,
+  machoImage,
+} from "../artifacts/apple/MachoImage.fixture.js";
+import { javaClassFile } from "../../tests/fixtures/javaClassFile.js";
 import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnumerationEntryLimit.js";
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
@@ -157,6 +163,35 @@ it("hashes bundled shared libraries without execute bits", async () => {
     ]),
   );
   expect(report.member_kind_counts.executable).toBe(2);
+});
+
+it("distinguishes JVM bytecode from universal Mach-O members", async () => {
+  const slices = [CPU.arm64, CPU.x86_64].map((cpu) => ({
+    cpu,
+    bytes: machoImage({ cpu }),
+  }));
+  const report = await inspect({
+    extraBinaryMembers: {
+      "extension/Hello.class": javaClassFile(),
+      "extension/universal.node": fatImage(slices),
+      "extension/wide.node": fatImage(slices, true),
+      "extension/swapped.node": fatImage(slices, true, true),
+    },
+    binaryMemberModes: { "extension/Hello.class": 0o100755 },
+  });
+  expect(
+    Object.fromEntries(
+      report.interesting_members.map((member) => [
+        member.path,
+        member.classification,
+      ]),
+    ),
+  ).toEqual({
+    "extension/Hello.class": "inferred",
+    "extension/universal.node": "observed",
+    "extension/wide.node": "observed",
+    "extension/swapped.node": "observed",
+  });
 });
 
 it("reads identity from both manifests, activation, contributes and hashed members", async () => {
@@ -763,6 +798,46 @@ it("inventories a package whose package.json is not well-formed JSON", async () 
   expect(report.extension_pack.disagreement).toBe(false);
 });
 
+it("flags the first repeated JSON key once when main points back to the extension root", async () => {
+  const packageJson =
+    '{"name":"📦","main":"./old.js","ma\\u0069n":".","name":"hello"}';
+  const report = await inspect({
+    packageJson,
+    extraMembers: { "extension/index.js": "exports.activate = () => {};" },
+  });
+  expect(report.package_identity?.name).toBe("hello");
+  expect(report.entry_points.main).toEqual({
+    path: "extension/index.js",
+    present: true,
+  });
+  expect(
+    report.limitations.filter((line) => line.includes("repeated JSON key")),
+  ).toEqual([
+    `Member "extension/package.json" has a repeated JSON key at UTF-16 offset ${String(packageJson.indexOf('"ma\\u0069n"'))}. REA uses the last value of each repeated key.`,
+  ]);
+});
+
+it("reports repeated JSON keys inside contributions and keeps the last commands", async () => {
+  const packageJson =
+    '{"contributes":{"commands":[{"command":"old"}],"commands":[{"command":"new"}]}}';
+  const report = await inspect({ packageJson });
+  expect(report.contributes.commands).toEqual([
+    { command: "new", title: null },
+  ]);
+  expect(report.limitations).toContain(
+    `Member "extension/package.json" has a repeated JSON key at UTF-16 offset ${String(packageJson.lastIndexOf('"commands"'))}. REA uses the last value of each repeated key.`,
+  );
+});
+
+it("keeps equal JSON keys in separate command objects independent", async () => {
+  const report = await inspect({
+    packageJson:
+      '{"contributes":{"commands":[{"command":"first"},{"command":"second"}]}}',
+  });
+  expect(report.contributes.commands_total).toBe(2);
+  expect(report.limitations.join("\n")).not.toContain("repeated JSON key");
+});
+
 it("counts selected manifest bytes even when text decoding fails", async () => {
   const bytes = await vsixPackageFixture({
     includeManifest: false,
@@ -913,6 +988,41 @@ it("stops ZIP enumeration at the entry budget and reports the declared total", a
       max_entries: maximum,
     }),
   );
+});
+
+it("applies the metadata byte budget separately to each manifest", async () => {
+  const maximum = 2048;
+  const packageJson = JSON.stringify({
+    ...basePackageJsonFields(),
+    main: "./out",
+    description: "p".repeat(1500),
+  });
+  const directoryManifest = JSON.stringify({
+    main: "./start.js",
+    padding: "q".repeat(1500),
+  });
+  const sizes = [defaultVsixManifest, packageJson, directoryManifest].map(
+    (text) => Buffer.byteLength(text),
+  );
+  const total = sizes.reduce((sum, size) => sum + size, 0);
+  expect(Math.max(...sizes)).toBeLessThanOrEqual(maximum);
+  expect(total).toBeGreaterThan(maximum);
+  const report = await inspect(
+    {
+      packageJson,
+      includeMain: false,
+      extraMembers: {
+        "extension/out/package.json": directoryManifest,
+        "extension/out/start.js": "exports.activate = () => {};",
+      },
+    },
+    { max_manifest_bytes: maximum },
+  );
+  expect(report.entry_points.main).toEqual({
+    path: "extension/out/start.js",
+    present: true,
+  });
+  expect(report.coverage.examined_manifest_bytes).toBe(total);
 });
 
 it("refuses a vsixmanifest larger than the metadata budget before reading it", async () => {
@@ -1377,6 +1487,13 @@ interface MainCase {
 
 const mainCases: readonly MainCase[] = [
   {
+    name: "the last main in a directory package with a repeated JSON key",
+    manifest: '{"main":"./old.js","main":"./start.js"}',
+    scripts: ["out/old.js", "out/start.js", "out/index.js"],
+    resolved: "out/start.js",
+    limitation: `Member "${DIRECTORY_MANIFEST}" has a repeated JSON key at UTF-16 offset 19. REA uses the last value of each repeated key.`,
+  },
+  {
     name: "a directory through its package.json",
     manifest: mainOf("./start.js"),
     scripts: ["out/start.js", "out/index.js"],
@@ -1576,6 +1693,54 @@ it.each(mainCases)(
       expect(
         report.limitations.filter((line) => line.startsWith("Entry point ")),
       ).toEqual([]);
+  },
+);
+
+it.each([
+  { browser: "web", members: ["web", "web.js"], selected: "web.js" },
+  { browser: "web", members: ["web"], selected: null },
+  { browser: "web/", members: ["web.js"], selected: null },
+  { browser: "web/", members: ["web.js", "web/.js"], selected: "web/.js" },
+  { browser: "web.mjs/", members: ["web.mjs"], selected: null },
+  { browser: "web.mjs", members: ["web.mjs.js"], selected: null },
+  { browser: "web.mjs", members: ["web.mjs"], selected: "web.mjs" },
+])(
+  "selects the exact web extension host entry point for $browser among $members",
+  async ({ browser, members, selected }) => {
+    const report = await inspect({
+      packageJson: JSON.stringify({
+        ...basePackageJsonFields(),
+        browser: `./out/${browser}`,
+      }),
+      extraMembers: Object.fromEntries(
+        members.map((member) => [`extension/out/${member}`, "/* fixture */"]),
+      ),
+    });
+    expect(report.entry_points.browser).toEqual({
+      path: `extension/out/${selected ?? browser}`,
+      present: selected !== null,
+    });
+  },
+);
+
+it.each([
+  { browser: ".", path: "extension", present: false },
+  { browser: "./out/..", path: "extension", present: false },
+  { browser: "./", path: "extension/.js", present: true },
+])(
+  "resolves browser $browser within the extension directory",
+  async ({ browser, path, present }) => {
+    const report = await inspect({
+      packageJson: JSON.stringify({ ...basePackageJsonFields(), browser }),
+      extraMembers: {
+        "extension.js": "/* fixture */",
+        "extension/.js": "/* fixture */",
+      },
+    });
+    expect(report.entry_points.browser).toEqual({
+      path,
+      present,
+    });
   },
 );
 

@@ -462,6 +462,48 @@ it.each(["0", "07", "07070"] as const)(
   },
 );
 
+it("reports odc truncation extents for a header, member name and member body", () => {
+  const header = inventoryCompressedArchive(Buffer.from("07070", "latin1"));
+  expect(header).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "cpio",
+        offset: 0,
+        extent: { availableBytes: 5, requiredBytes: CPIO_ODC_HEADER_BYTES },
+      },
+    },
+  });
+  const archive = buildCpioOdc([
+    { name: "a", mode: 0o100644, data: Buffer.from("hello") },
+  ]);
+  const cutName = archive.subarray(0, CPIO_ODC_HEADER_BYTES + 1);
+  expect(inventoryCompressedArchive(cutName)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "name",
+        offset: CPIO_ODC_HEADER_BYTES,
+        extent: { availableBytes: 1, requiredBytes: 2 },
+      },
+    },
+  });
+  const cutBody = archive.subarray(0, CPIO_ODC_HEADER_BYTES + 2 + 3);
+  expect(inventoryCompressedArchive(cutBody)).toMatchObject({
+    ok: false,
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "filesize",
+        offset: CPIO_ODC_HEADER_BYTES + 2,
+        extent: { availableBytes: 3, requiredBytes: 5 },
+      },
+    },
+  });
+});
+
 it("keeps a short non-matching odc prefix unsupported", () => {
   expect(detectPayloadCompression(Buffer.from("0707x", "latin1"))).toBe(
     "unsupported",
@@ -551,6 +593,36 @@ it("retains known files and reports ambiguous reused-inode aliases as unavailabl
   }
 });
 
+it("drops empty and dot folders inside cpio member names and their sidecars", async () => {
+  const linked = { mode: 0o100644, device: 7, inode: 12, links: 2 };
+  const { reader, entries } = await entriesOf(
+    buildXar({
+      files: [
+        {
+          path: "Payload",
+          bytes: gzipCpio([
+            { ...linked, name: "./usr//bin/./tool", data: Buffer.from("T") },
+            { ...linked, name: "./usr/bin/alias" },
+            {
+              ...linked,
+              name: "./usr/bin/._tool",
+              data: appleDoubleResourceFork(),
+            },
+          ]),
+        },
+      ],
+    }),
+  );
+  try {
+    for (const path of ["usr/bin/tool", "usr/bin/alias"]) {
+      const entry = entries.find((item) => item.path === `Payload/${path}`)!;
+      expect((await buffer(await reader.open(entry))).toString()).toBe("T");
+    }
+  } finally {
+    await reader.close();
+  }
+});
+
 it("withholds ambiguous contents for duplicate and orphan AppleDouble records", () => {
   const link = { mode: 0o100644, inode: 12, links: 2 };
   const meta = Buffer.from("0005160700020000" + "00".repeat(18), "hex");
@@ -626,6 +698,33 @@ it("reports an Apple bundle's release version separately from its build version"
       cf_bundle_identifier: null,
       cf_bundle_version: "14",
     },
+  ]);
+});
+
+it("keeps exclusive OS version bounds in a product Distribution", async () => {
+  const { reader } = await entriesOf(
+    buildXar({
+      files: [
+        {
+          path: "Distribution",
+          bytes: Buffer.from(`<installer-gui-script minSpecVersion="2">
+  <allowed-os-versions><os-version min="11.0" max="12.0"/></allowed-os-versions>
+  <volume-check>
+    <allowed-os-versions>
+      <os-version min="13.0" before="14.2"/>
+      <os-version min="15.0"/>
+    </allowed-os-versions>
+  </volume-check>
+</installer-gui-script>`),
+        },
+      ],
+    }),
+  );
+  const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
+  expect(metadata.distribution?.allowed_os_versions).toEqual([
+    { min: "11.0", max: "12.0" },
+    { min: "13.0", max: null, before: "14.2" },
+    { min: "15.0", max: null },
   ]);
 });
 
@@ -814,16 +913,43 @@ it("keeps a truncated xar header as a typed refusal", async () => {
   );
   expect(entries).toEqual([]);
   expect(reader.formatMetadata()?.refusals).toEqual([
-    expect.objectContaining({ code: "truncated-header" }),
+    expect.objectContaining({
+      code: "truncated-header",
+      path: null,
+      offset: 0,
+      extent: {
+        availableBytes: truncatedPkgHeader().length,
+        requiredBytes: 28,
+      },
+    }),
   ]);
   expect(coverage).toEqual(unknownCoverage());
+});
+
+it("locates a cut extended header before measuring the TOC", async () => {
+  const bytes = buildTocPastEofPackage();
+  bytes.writeUInt16BE(40, 4);
+  const { reader } = await entriesOf(bytes, "extended.pkg");
+  expect(reader.formatMetadata()?.refusals).toMatchObject([
+    {
+      code: "truncated-header",
+      offset: 0,
+      extent: { availableBytes: 33, requiredBytes: 40 },
+    },
+  ]);
 });
 
 it("keeps the header when the TOC length extends past EOF", async () => {
   const { reader } = await entriesOf(buildTocPastEofPackage(), "past-eof.pkg");
   expect(reader.formatMetadata()).toMatchObject({
     xar: { header_size: 28, toc_compressed_length: 1024 },
-    refusals: [expect.objectContaining({ code: "toc-past-eof" })],
+    refusals: [
+      expect.objectContaining({
+        code: "toc-past-eof",
+        offset: 28,
+        extent: { availableBytes: 5, requiredBytes: 1024 },
+      }),
+    ],
   });
 });
 
@@ -837,7 +963,7 @@ it("keeps the header when TOC inflate fails", async () => {
   ]);
 });
 
-it("keeps other members when a heap range is out of bounds", async () => {
+it("keeps a member starting beyond EOF out of the inventory", async () => {
   const { reader, entries, coverage } = await entriesOf(
     buildHeapOutOfBoundsPackage(),
     "heap-oob.pkg",
@@ -845,11 +971,41 @@ it("keeps other members when a heap range is out of bounds", async () => {
   expect(coverage).toEqual(unknownCoverage());
   expect(reader.formatMetadata()?.refusals).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ code: "heap-out-of-bounds" }),
+      expect.objectContaining({
+        code: "heap-out-of-bounds",
+        extent: expect.objectContaining({ availableBytes: 0 }),
+      }),
     ]),
   );
   expect(entries.find((entry) => entry.path === "PackageInfo")).toBeUndefined();
 });
+
+it.each([0, 3])(
+  "measures %i remaining XAR member bytes without losing earlier files",
+  async (availableBytes) => {
+    const full = buildXar({
+      files: [
+        { path: "kept", bytes: Buffer.from("ok") },
+        { path: "cut", bytes: Buffer.from("12345") },
+      ],
+    });
+    const offset = full.length - 5;
+    const { reader, entries, coverage } = await entriesOf(
+      full.subarray(0, offset + availableBytes),
+      "heap-oob.pkg",
+    );
+    expect(coverage).toEqual(unknownCoverage());
+    expect(reader.formatMetadata()?.refusals).toContainEqual(
+      expect.objectContaining({
+        code: "heap-out-of-bounds",
+        path: "cut",
+        offset,
+        extent: { availableBytes, requiredBytes: 5 },
+      }),
+    );
+    expect(entries.map((entry) => entry.path)).toEqual(["kept"]);
+  },
+);
 
 it("keeps PackageInfo when Payload cpio headers are garbage", async () => {
   const { reader, entries, coverage } = await entriesOf(
@@ -945,6 +1101,117 @@ it.each([
       }),
     ]);
     expect(coverage).toEqual(unknownCoverage());
+  },
+);
+
+it.each([
+  { gap: "zero padding", padding: Buffer.alloc(512) },
+  { gap: "no padding", padding: Buffer.alloc(0) },
+])(
+  "keeps package members and reports bytes after a gzip stream with $gap",
+  async ({ padding }) => {
+    const archive = gzipSync(
+      buildCpioOdc([
+        { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+      ]),
+    );
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [
+          { path: "Payload", bytes: Buffer.concat([archive, padding]) },
+          {
+            path: "Scripts",
+            bytes: Buffer.concat([archive, padding, Buffer.from("tail")]),
+          },
+        ],
+      }),
+      "gzip-tail.pkg",
+    );
+    try {
+      expect(entries.map((entry) => entry.path)).toEqual(
+        expect.arrayContaining(["Payload/preinstall", "Scripts/preinstall"]),
+      );
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        {
+          code: "gzip-inflate",
+          path: "Scripts",
+          message: `gzip payload has non-zero data at offset ${String(archive.length + padding.length)} after its gzip stream; remaining bytes were not inventoried`,
+        },
+      ]);
+      expect(coverage).toEqual(unknownCoverage());
+    } finally {
+      await reader.close();
+    }
+  },
+);
+
+it("reads a Payload split across concatenated gzip members", () => {
+  const archive = buildCpioOdc([
+    { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+  ]);
+  const split = Buffer.concat([
+    gzipSync(archive.subarray(0, 90)),
+    gzipSync(archive.subarray(90)),
+  ]);
+  const parsed = inventoryCompressedArchive(split);
+  expect(parsed.ok && parsed.value).toMatchObject({
+    members: [{ name: "preinstall" }],
+    decodedBytes: archive.length,
+  });
+});
+
+it("names an empty gzip cpio archive by its contents", async () => {
+  const { reader, coverage, entries } = await entriesOf(
+    buildXar({
+      files: [{ path: "Scripts", bytes: gzipSync(buildCpioOdc([])) }],
+    }),
+    "gzip-empty.pkg",
+  );
+  try {
+    expect(entries.map((entry) => entry.path)).toEqual(["Scripts.cpio.gz"]);
+    expect(reader.formatMetadata()?.refusals).toEqual([]);
+    expect(coverage).toMatchObject([{ status: "complete" }]);
+  } finally {
+    await reader.close();
+  }
+});
+
+it.each([
+  {
+    cut: "after a member",
+    at: (archive: Buffer) => archive.indexOf("070707", 1),
+    paths: ["Scripts.cpio.gz", "Scripts/preinstall"],
+  },
+  { cut: "inside the first member", at: () => 40, paths: ["Scripts"] },
+])(
+  "reports a damaged second gzip member with the cpio cut $cut",
+  async ({ at, paths }) => {
+    const archive = buildCpioOdc([
+      { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
+    ]);
+    const first = gzipSync(archive.subarray(0, at(archive)));
+    const second = gzipSync(archive.subarray(at(archive)));
+    second[1] = 0x8a;
+    const { reader, coverage, entries } = await entriesOf(
+      buildXar({
+        files: [{ path: "Scripts", bytes: Buffer.concat([first, second]) }],
+      }),
+      "gzip-second-member.pkg",
+    );
+    try {
+      expect(entries.map((entry) => entry.path)).toEqual(paths);
+      expect(reader.formatMetadata()?.refusals).toEqual([
+        expect.objectContaining({ code: "cpio-malformed", path: "Scripts" }),
+        {
+          code: "gzip-inflate",
+          path: "Scripts",
+          message: `gzip payload has non-zero data at offset ${String(first.length)} after its gzip stream; remaining bytes were not inventoried`,
+        },
+      ]);
+      expect(coverage).toEqual(unknownCoverage());
+    } finally {
+      await reader.close();
+    }
   },
 );
 
@@ -1116,6 +1383,22 @@ it("keeps a size-mismatched member unavailable through shared inspection", async
   ).toMatchObject({ hash_status: "unavailable" });
 });
 
+it("keeps a decoder error separate from a measured XAR expansion refusal", async () => {
+  const inflate = createBoundedXarInflate(16, "hello.txt", 8);
+  const cause = Object.assign(new Error("window too small"), {
+    code: "Z_DATA_ERROR",
+  });
+  const failed = once(inflate, "error");
+  inflate.destroy(cause);
+  const [failure] = await failed;
+  expect(failure).toMatchObject({
+    reason: "malformed",
+    parseFailure: { kind: "malformed", format: "macos-pkg", field: "gzip" },
+    cause,
+  });
+  expect(failure).not.toHaveProperty("readerLimit.parameter");
+});
+
 it("stops a streamed XAR inflate before it emits past its allowance", async () => {
   const compressed = deflateSync(Buffer.alloc(1024 * 1024));
   const inflate = createBoundedXarInflate(16, "PackageInfo", compressed.length);
@@ -1134,7 +1417,9 @@ it("stops a streamed XAR inflate before it emits past its allowance", async () =
     readerLimit: {
       parameter: "artifact_limits.expanded_bytes",
       effective_value: 16,
-      lower_bound: expect.any(Number),
+      lower_bound: expect.toSatisfy(
+        (bound: unknown) => typeof bound === "number" && bound > 16,
+      ),
     },
   });
   await expect(done).rejects.not.toHaveProperty("readerLimit.required_value");
@@ -3103,7 +3388,7 @@ it("accounts for the XAR header and TOC extents before the heap", async () => {
           status: "unknown",
           limitations: [
             "36 XAR header byte(s) past the 28-byte header contain nonzero data, the first at file offset 28, and were not interpreted or exposed as entries.",
-            `XAR TOC compressed length ${String(tocCompressedLength)} extends past the 64-byte file`,
+            "XAR header declares 256 bytes but the file holds 64.",
           ],
         },
       ],

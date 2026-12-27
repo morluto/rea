@@ -6,9 +6,13 @@ on:
   pull_request:
     paths:
       - ".github/workflows/real-client-registration.yml"
+      - ".github/actions/windows-cross-compiler/action.yml"
       - ".nvmrc"
       - ".npmrc"
       - "package*.json"
+      - "native/windows/src/**"
+      - "scripts/build-windows-native.mjs"
+      - "scripts/verify-windows-native-artifact.mjs"
       - "scripts/rea.mjs"
       - "scripts/verify-*-client.mjs"
       - "scripts/verify/clients/**"

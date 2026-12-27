@@ -33,7 +33,7 @@ import {
   evidenceBundleForTarget,
   evidenceBundleSchema,
   parseEvidenceBundle,
-  parseImmutableEvidenceBundle,
+  parseImmutableEvidenceBundleSteps,
 } from "./evidenceBundle.js";
 import {
   evidenceFileTarget,
@@ -313,6 +313,16 @@ const snapshotFileHeaderSchema = z.object({
   evidence_bundle: z.unknown(),
 });
 
+const snapshotBundleFailure = (cause: unknown): never => {
+  if (!(cause instanceof z.ZodError)) throw cause;
+  throw new z.ZodError(
+    cause.issues.map((issue) => ({
+      ...issue,
+      path: ["evidence_bundle", ...issue.path],
+    })),
+  );
+};
+
 const parseSnapshotBundle = <Bundle>(
   value: unknown,
   parse: (value: unknown) => Bundle,
@@ -320,13 +330,7 @@ const parseSnapshotBundle = <Bundle>(
   try {
     return parse(value);
   } catch (cause: unknown) {
-    if (!(cause instanceof z.ZodError)) throw cause;
-    throw new z.ZodError(
-      cause.issues.map((issue) => ({
-        ...issue,
-        path: ["evidence_bundle", ...issue.path],
-      })),
-    );
+    return snapshotBundleFailure(cause);
   }
 };
 
@@ -335,11 +339,33 @@ export const parsePreparedAnalysisSnapshot = (
   entries: readonly PreparedSnapshotEntry[],
   workflowEntries: readonly PreparedSnapshotEntry[],
 ): AnalysisSnapshot => {
-  const header = snapshotFileHeaderSchema.parse(input);
-  const bundle = parseSnapshotBundle(
-    header.evidence_bundle,
-    parseImmutableEvidenceBundle,
+  const steps = parsePreparedAnalysisSnapshotSteps(
+    input,
+    entries,
+    workflowEntries,
+    false,
   );
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+export function* parsePreparedAnalysisSnapshotSteps(
+  input: unknown,
+  entries: readonly PreparedSnapshotEntry[],
+  workflowEntries: readonly PreparedSnapshotEntry[],
+  cooperative = true,
+): Generator<void, AnalysisSnapshot> {
+  const header = snapshotFileHeaderSchema.parse(input);
+  let bundle: EvidenceBundle;
+  try {
+    bundle = yield* parseImmutableEvidenceBundleSteps(
+      header.evidence_bundle,
+      cooperative,
+    );
+  } catch (cause: unknown) {
+    return snapshotBundleFailure(cause);
+  }
   const providerRows = entries.map((handle) => {
     const row = preparedEntries.get(handle);
     if (row?.kind !== "provider")
@@ -362,7 +388,7 @@ export const parsePreparedAnalysisSnapshot = (
   for (const handle of [...entries, ...workflowEntries])
     preparedEntries.delete(handle);
   return restored;
-};
+}
 
 const contentDigest = (value: JsonValue): string => {
   const steps = canonicalJsonDigestSteps(value);

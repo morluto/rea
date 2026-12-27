@@ -333,12 +333,12 @@ See [Android analysis](guides/android/android-analysis.md) for boundaries and re
 
 The **Real Android metadata bridge** workflow compiles the Java bridge and runs
 its metadata regressions against the same checksum-pinned engine and public APK.
-CI selects it for changes to the bridge, fixtures, engine pin or workflow.
-It can also be dispatched manually. The matrix checks the architecture of Node
-and JDK 21 on Linux x64 and arm64, macOS arm64, Windows Server x64 and
-Windows 11 arm64. Each job uses two active processors and a 512 MiB heap
+CI selects the bridge checks for changes to the bridge, fixtures, engine pin,
+workflow, or fixture download helpers. The matrix checks the architecture of
+Node and JDK 21 on Linux x64 and arm64, macOS arm64, Windows Server x64 and
+Windows 11 arm64. The bridge checks use two active processors and a 512 MiB heap
 without installing npm dependencies. A passing Windows arm64 bridge test
-covers the Java bridge alone. REA's Windows process controls still require x64.
+covers the Java bridge alone. REA's Windows process controls require x64.
 The tests check raw and displayed class selectors, raw member names, field
 DEX types used by mapping lookups and metadata before code generation.
 Use `verify:android` for CLI/MCP parity. Both lanes read the APK as data.
@@ -349,10 +349,11 @@ For a native arm64 check, manually run **Real Android metadata bridge** with
 arm64 runs the built-in APK signature inspection tests through the CLI and
 MCP. Those tests exercise a portable reader without starting a JADX process.
 
-For x64, select `verify_x64` in the same workflow. Linux and Windows Server
-run `npm run verify:android` against the pinned APK and engine. The Windows
-job uses the matching native controls built and verified from the same
-revision on Linux.
+CI also selects the x64 CLI and MCP checks when an Android provider or verifier
+input changes. To run them manually, select `verify_x64` in the same workflow.
+Linux and Windows Server run `npm run verify:android` against the pinned APK and
+engine. The Windows job uses the matching native controls built and verified
+from the same revision on Linux.
 
 For Intel macOS and Windows 11 Arm with x64 Node, select
 `verify_additional_x64`. The Windows runner uses its native arm64 JDK 21
@@ -362,7 +363,7 @@ Selecting this option alone runs just these two hosts and the Windows
 cross-build.
 
 The workflow installs locked npm dependencies only for selected application
-checks. Leave all options off for the original five metadata checks alone.
+checks. For a manual run of the five bridge checks alone, leave all options off.
 
 `verify:jeb` requires a caller-started JEB client serving MCP at
 `REA_JEB_MCP_URL` (default `http://127.0.0.1:8425/mcp`) with a project
@@ -573,6 +574,29 @@ remain unverified; see the
 Native IDA MCP verification uses `"protocol": "native"` with an already-running native plugin and requires `--second-procedure other_function --second-marker unique_second_body_text` to exercise GUI function switching and a return to the first function. These options remain optional for other profiles. The literal marker must appear in the second function's pseudocode and be absent from the first. Native cloud/widget failures are reported without hidden retries.
 
 The initial Linux x64 IDA Free 9.4 run used native MCP 1.1.2 with a local navigation correction. Windows x64 verification uses **IDA Pro 9.3**, the two-function public fixture, and the shipped Windows `whoami.exe` application. The native plugin was built from upstream `c9d15d98e8a143fc74f6e14037c48f63889b6d6c`, including the merged navigation fix, with a local loopback-listener change. Production CLI/MCP parity, switching, identity and cleanup passed. Correctness and performance measurements are recorded in the [Windows native verification notes](https://github.com/morluto/rea/blob/a2e2c29b59e8775b0e6aedb09a9eb16adf32646b/experiments/analysis-efficiency/ida-native-windows.md). Stock 1.1.2 switching, native macOS, and Windows IDA Free remain unverified. See the [native bridge prerequisites](providers/ida-provider.md#native-ida-mcp-bridge).
+
+## Binary Ninja lane
+
+`npm run verify:binary-ninja -- --target /absolute/path/to/program --procedure NAME`
+uses the existing `REA_BINARY_NINJA_MCP_CONFIG` registration and a running
+Binary Ninja 6.0+ GUI MCP server with the target already open. The verifier
+compares the procedure identity, Pseudo C and assembly in the CLI and MCP
+function dossiers. Through MCP it also checks inventories, search, instructions,
+callers, callees, xrefs, invalid input and close. It checks the input digest and
+restoration of a previously selected shared view. `--second-procedure` with
+`--second-marker`, `--expected-string`, and `--expected-xref` add switching and
+independent oracles; without them those behaviors are listed in `unverified`.
+
+Adapter tests replay the observed Binary Ninja 6.0 protocol through a recording
+fixture and a loopback HTTP server. They do not establish real engine behavior.
+The initial real workflow used Binary Ninja Personal 6.0.10601 on Windows 10 x64
+with the shipped `notepad.exe`. The upstream port was additionally verified on
+macOS ARM64 with Personal 6.0.10905 using the repository's C fixture in debug,
+optimized, and stripped builds, including an independently checked tail-call
+reference and selection restoration across open files. Binary Ninja Free
+6.0.10905 on Ubuntu arm64 passed the GUI lane with token authentication,
+ELF, Mach-O and PE files, and two large paginated functions. See the
+[provider guide](providers/binary-ninja.md) for exact oracles and remaining coverage gaps.
 
 ## Kuna lane
 
@@ -919,10 +943,12 @@ build outputs or dependencies are copied into Android.
 `scripts/verify/termux/emulator.sh` sends a `RUN_COMMAND` intent to Termux's app
 service. Root access is limited to staging files, sending the intent, and reading
 diagnostics; installation, compilation, Node, and Chromium run as Termux's app
-UID. The in-app script installs Termux's Android-linked Node distribution,
-checks its version against `.nvmrc`, pins npm from `packageManager`, runs
-`npm ci`, and builds with `build:termux`. Termux repository packages, including
-Chromium, are resolved at run time; their installed versions are logged.
+UID. On the disposable emulator, the in-app script accepts package maintainers'
+configuration files during upgrades, then reopens the Termux login shell.
+It checks Termux's Android build of Node.js against REA's `engines.node`
+range. Desktop development still uses `.nvmrc`. The script verifies the
+pinned npm package, logs the installed versions of Node.js, npm and Chromium,
+runs `npm ci`, and builds with `build:termux`.
 
 The verifier leaves Playwright's cache environment overrides unset, requires
 a healthy public MCP doctor result, and captures URL plus DOM from a loopback

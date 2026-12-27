@@ -137,14 +137,22 @@ export const renderCliCommandFailure = (
   },
 ): string => {
   const { controls, stdoutIsTerminal, cta } = input;
-  const human = stdoutIsTerminal && !structuredOutputRequested(controls);
+  const format =
+    input.entry.definition.outputPolicy === "jsonl-stream" &&
+    !controls.formatExplicit
+      ? "jsonl"
+      : controls.format;
+  const human =
+    stdoutIsTerminal &&
+    format !== "jsonl" &&
+    !structuredOutputRequested(controls);
   if (human && failure.fieldErrors !== undefined)
     return `${validationUsage(input.cli, input.entry, failure.fieldErrors)}\n`;
   return renderFailure(
     failure,
     { command: input.entry.name, duration: input.duration },
     cta,
-    cliFailurePresentation(controls, human),
+    cliFailurePresentation(controls, human, format),
     stdoutIsTerminal,
   );
 };

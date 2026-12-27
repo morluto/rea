@@ -697,12 +697,9 @@ it.each([
           ? {}
           : { REA_MCP_MAX_INPUT_ELEMENTS: inputLimit }),
       },
-      new ToolResultDelivery(
-        12_288,
-        undefined,
-        undefined,
-        String(MINIMUM_AGENT_RESULT_BUDGET_BYTES),
-      ),
+      new ToolResultDelivery(12_288, {
+        agentBudgetSeed: String(MINIMUM_AGENT_RESULT_BUDGET_BYTES),
+      }),
       evidence,
     );
     const { tools } = await client.listTools();

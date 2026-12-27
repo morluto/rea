@@ -1,13 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { PickleWalker, PickleWork } from "../../../src/model/PickleWalker.js";
+import {
+  PickleWalker,
+  PickleWork,
+} from "../../../src/domain/pickle/PickleWalker.js";
+import {
+  MODEL_FORMAT,
+  ModelReportBudget,
+} from "../../../src/model/ModelFormat.js";
 
 const walker = () =>
   new PickleWalker(
     { fileOffset: 0, member: null },
-    new PickleWork({
-      max_pickle_opcodes: 10000,
-      max_pickle_memo_entries: 10000,
-    }),
+    new PickleWork(
+      {
+        max_pickle_opcodes: 10000,
+        max_pickle_memo_entries: 10000,
+      },
+      MODEL_FORMAT,
+      new ModelReportBudget(),
+    ),
   );
 
 const walk = (bytes: string) => {

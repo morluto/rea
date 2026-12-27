@@ -25,6 +25,8 @@ import {
 import { functionDossierSchema } from "../../../src/domain/native/functionDossier.js";
 import { functionCfgDossier } from "../../fixtures/functionCfgDossier.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { observeOutcome } from "../../support/lifecycleHarness.js";
+import * as comparisonTextParsing from "../../../src/domain/functionComparisonTextParsing.js";
 
 it.each([
   { entryOffset: 0n, status: "unchanged" },
@@ -852,6 +854,109 @@ describe("opt-in function comparison normalized views", () => {
     expect(
       (evidence.normalized_result as { dimensions: unknown }).dimensions,
     ).toEqual(exactResult.dimensions);
+  });
+
+  it("stops scanning normalized pseudocode after SDK cancellation", async () => {
+    const tokenCount = 520;
+    const addresses = Array.from(
+      { length: tokenCount },
+      (_, index) => `0x${(0x500000 + index).toString(16)}`,
+    );
+    const literals = new Set(addresses);
+    const pseudocode = addresses
+      .map((address) => `sum += ${address};`)
+      .join("\n");
+    const example = FUNCTION_COMPARISON_EXAMPLE.left;
+    const dossier = functionDossierSchema.parse(example.normalized_result);
+    const makeSource = (side: "a" | "b") =>
+      createEvidence(
+        {
+          path: `/fixture/normalized-${side}.bin`,
+          sha256: side.repeat(64),
+          format: "mach-o",
+        },
+        example.provider,
+        {
+          operation: example.operation,
+          parameters: example.parameters,
+          result: { ...dossier, pseudocode },
+          confidence: example.confidence,
+          authority: example.authority,
+        },
+      );
+    const left = makeSource("a");
+    const right = makeSource("b");
+    const { client, session } = await createApplicationMcpHarness();
+    expect(session.recordEvidence(left).ok).toBe(true);
+    expect(session.recordEvidence(right).ok).toBe(true);
+
+    const request = {
+      name: "compare_functions",
+      arguments: {
+        left: { kind: "retained-evidence", evidence_id: left.evidence_id },
+        right: { kind: "retained-evidence", evidence_id: right.evidence_id },
+        include_normalized_views: true,
+      },
+    };
+    const controller = new AbortController();
+    const parseAddress = comparisonTextParsing.parseAddress;
+    let visited = 0;
+    const parser = vi
+      .spyOn(comparisonTextParsing, "parseAddress")
+      .mockImplementation((address) => {
+        if (literals.has(address)) {
+          visited++;
+          if (visited === 1) setImmediate(() => controller.abort());
+        }
+        return parseAddress(address);
+      });
+    const observed = observeToolCall(request.name, { kind: "none" });
+    const serverSettlement = new Promise<never>(() => undefined);
+    try {
+      const outcome = await observeOutcome(
+        client.callTool(request, { signal: controller.signal }),
+      );
+      await observed.settled(serverSettlement, "cancelled text normalization");
+      expect(visited).toBeGreaterThan(0);
+      expect(visited).toBeLessThan(tokenCount);
+      expect(outcome.ok).toBe(false);
+      await observed.cancelled(
+        serverSettlement,
+        "SDK normalization cancellation",
+      );
+      expect(observed.replies).toEqual([]);
+      expect(session.recordsForAnalysis()).toEqual([left, right]);
+      expect(session.listUnknowns({})).toEqual([]);
+    } finally {
+      controller.abort();
+      observed.restore();
+      parser.mockRestore();
+    }
+
+    await expect(client.ping()).resolves.toEqual({});
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    expect(parseEvidence(retry.structuredContent)).toMatchObject({
+      evidence_links: [left.evidence_id, right.evidence_id],
+      normalized_result: {
+        normalized_views: {
+          views: expect.arrayContaining([
+            expect.objectContaining({
+              dimension: "pseudocode_normalized",
+              status: "unchanged",
+              masking: expect.objectContaining({
+                left: expect.objectContaining({
+                  visible_addresses: tokenCount,
+                }),
+                right: expect.objectContaining({
+                  visible_addresses: tokenCount,
+                }),
+              }),
+            }),
+          ]),
+        },
+      },
+    });
   });
 
   it("records a caller-set named-symbol allowance and requires the views for it", async () => {

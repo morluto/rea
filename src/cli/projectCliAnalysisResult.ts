@@ -3,6 +3,7 @@ import { directAnalysisOutcome } from "./directAnalysisFailure.js";
 import type { z } from "zod";
 
 import { recordedControlSchemas } from "../domain/analysisSettingDefinitions.js";
+import type { AnalysisErrorProjection } from "../domain/analysisErrorProjection.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import {
   MCP_TARGET_FAILURE_SPELLING,
@@ -68,37 +69,30 @@ const orderedOperations = (
   ];
 };
 
-const withProjectedErrorDetails = (
-  error: Record<string, JsonValue>,
+type CliErrorPatch = Partial<
+  Pick<AnalysisErrorProjection, "details" | "remediation">
+>;
+
+const projectedErrorDetails = (
+  details: Readonly<Record<string, JsonValue>>,
   fields: Record<string, JsonValue | undefined>,
-  remediation: Record<string, JsonValue> | undefined,
-  details?: Record<string, JsonValue>,
-): Record<string, JsonValue> => {
+  remediation: AnalysisErrorProjection["remediation"] | undefined,
+): CliErrorPatch | undefined => {
   let patch: Record<string, JsonValue> | undefined;
   for (const [name, value] of Object.entries(fields))
     if (value !== undefined) (patch ??= {})[name] = value;
-  if (patch === undefined && remediation === undefined) return error;
+  if (patch === undefined && remediation === undefined) return undefined;
   return {
-    ...error,
     ...(remediation === undefined ? {} : { remediation }),
-    details: {
-      ...(details ?? (error.details as Record<string, JsonValue>)),
-      ...patch,
-    },
+    details: { ...details, ...patch },
   };
 };
 
-export const projectCliInputFields = <Output>(
-  output: Output,
+export const projectCliInputFields = (
+  error: AnalysisErrorProjection,
   binding: CliInputFieldBinding,
-): Output => {
-  const error = output as JsonValue;
-  if (
-    !isRecord(error) ||
-    typeof error.code !== "string" ||
-    !isRecord(error.details)
-  )
-    return output;
+): AnalysisErrorProjection => {
+  if (error.details === undefined) return error;
   const operations =
     binding.operations === undefined
       ? [{ name: binding.operation, flags: binding.flags }]
@@ -112,29 +106,28 @@ export const projectCliInputFields = <Output>(
     error.details.operation !== binding.operation
       ? undefined
       : relatedCliFlagsFromOperations(error.details, operations);
-  return withProjectedErrorDetails(
-    error,
+  const patch = projectedErrorDetails(
+    error.details,
     { issues, inputs, limit, related_cli_flags: relatedFlags },
     remediation,
-  ) as Output;
+  );
+  return patch === undefined ? error : { ...error, ...patch };
 };
 
-export const projectCliCommandOutput = <Output>(
-  output: Output,
+export const projectCliCommandOutput = (
+  error: AnalysisErrorProjection,
   context: CliCommandOutputProjectionContext,
-): Output => {
-  const candidate = output as JsonValue;
-  return isRecord(candidate) && typeof candidate.code === "string"
-    ? (projectErrorRecord(candidate, context) as Output)
-    : output;
+): AnalysisErrorProjection => {
+  if (error.details === undefined) return error;
+  const patch = commandErrorPatch(error, error.details, context);
+  return patch === undefined ? error : { ...error, ...patch };
 };
 
-const projectErrorRecord = (
-  error: Record<string, JsonValue>,
+const commandErrorPatch = (
+  error: Readonly<Record<string, JsonValue>>,
+  details: Readonly<Record<string, JsonValue>>,
   context: CliCommandOutputProjectionContext,
-): Record<string, JsonValue> => {
-  const { details } = error;
-  if (!isRecord(details)) return error;
+): CliErrorPatch | undefined => {
   const operations = orderedOperations(context.operations, details.operation);
   const limit =
     isRecord(details.limit) && Object.hasOwn(details.limit, "cli_flag")
@@ -153,8 +146,8 @@ const projectErrorRecord = (
   const remediation =
     cliTargetFailureRemediation(error, details, context) ??
     cliInputSchemaRemediation(error, details, context);
-  return withProjectedErrorDetails(
-    error,
+  return projectedErrorDetails(
+    details,
     {
       limit,
       related_cli_flags: relatedFlags,
@@ -162,7 +155,6 @@ const projectErrorRecord = (
       secondary_failures: secondaryFailures,
     },
     remediation,
-    details,
   );
 };
 
@@ -185,17 +177,15 @@ const targetInputFields = (details: Record<string, JsonValue>): string[] =>
     : [];
 
 const cliConflictRemediation = (
-  error: Record<string, JsonValue>,
+  error: AnalysisErrorProjection,
   details: Record<string, JsonValue>,
   binding: CliInputFieldBinding,
-): Record<string, JsonValue> | undefined => {
+): AnalysisErrorProjection["remediation"] | undefined => {
   const { remediation } = error;
   if (
     details.operation !== binding.operation ||
     details.failure_kind !== "conflict" ||
-    typeof details.format !== "string" ||
-    !isRecord(remediation) ||
-    typeof remediation.action !== "string"
+    typeof details.format !== "string"
   )
     return undefined;
   const inputFields = targetInputFields(details);
@@ -234,7 +224,7 @@ const cliTargetFailureRemediation = (
   error: Record<string, JsonValue>,
   details: Record<string, JsonValue>,
   context: CliCommandOutputProjectionContext,
-): Record<string, JsonValue> | undefined => {
+): AnalysisErrorProjection["remediation"] | undefined => {
   const { remediation, retry_class: retryClass } = error;
   if (
     !isRecord(remediation) ||
@@ -293,7 +283,7 @@ const cliInputSchemaRemediation = (
   error: Record<string, JsonValue>,
   details: Record<string, JsonValue>,
   context: CliCommandOutputProjectionContext,
-): Record<string, JsonValue> | undefined => {
+): AnalysisErrorProjection["remediation"] | undefined => {
   const { remediation } = error;
   if (
     typeof details.operation !== "string" ||
@@ -330,10 +320,16 @@ const projectedSecondaryFailures = (
   if (!Array.isArray(secondary) || secondary.length === 0) return undefined;
   let changed = false;
   const mapped = secondary.map((item) => {
-    if (!isRecord(item) || typeof item.code !== "string") return item;
-    const next = projectErrorRecord(item, context);
-    if (next !== item) changed = true;
-    return next;
+    if (
+      !isRecord(item) ||
+      typeof item.code !== "string" ||
+      !isRecord(item.details)
+    )
+      return item;
+    const patch = commandErrorPatch(item, item.details, context);
+    if (patch === undefined) return item;
+    changed = true;
+    return { ...item, ...patch };
   });
   return changed ? mapped : undefined;
 };
@@ -618,18 +614,6 @@ const recordedControlValues = (
     }
   }
   return found;
-};
-
-export const failurePartialObservation = (
-  output: unknown,
-  operation: string,
-): Record<string, JsonValue> | undefined => {
-  const failure = output as JsonValue;
-  if (!isRecord(failure) || !isRecord(failure.details)) return undefined;
-  const partial = failure.details.partial_observation;
-  return isRecord(partial) && partial.operation === operation
-    ? partial
-    : undefined;
 };
 
 export const cliResultControlsIn = (

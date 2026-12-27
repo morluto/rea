@@ -91,6 +91,11 @@ REA falls back to `extension/out/index.js`. Both results have
 `present: true`. Compare the returned path with the nested declaration
 before concluding that the packaged entry matches the intended file.
 
+For `browser`, the web extension host keeps a trailing slash when it joins
+the path. With no filename extension, it appends `.js` to that path.
+For example, `"./out/web"` selects `extension/out/web.js`, while
+`"./out/web/"` looks for `extension/out/web/.js`.
+
 `activation_events` keeps the first occurrence of each nonempty string
 in `activationEvents`, preserving whitespace. Only the exact strings
 `*` and `onStartupFinished` have `eager: true`.
@@ -222,6 +227,11 @@ already exceeds the maximum, select a smaller package. A title catalog or
 directory entry point over budget leaves the inventory available with a
 limitation. REA preserves untranslated titles and leaves a directory entry
 point unresolved without guessing an index file.
+
+When the same key appears twice in one JSON object, REA uses its last
+value. For each inspected `package.json`, `limitations` identifies the
+first repeated key by the zero-based UTF-16 offset of its opening quote in
+the decoded text. This includes nested objects and directory entry points.
 
 Missing, malformed, path-traversal, or duplicate-name members succeed with
 the ZIP inventory and explicit limitations. A vsixmanifest DOCTYPE is

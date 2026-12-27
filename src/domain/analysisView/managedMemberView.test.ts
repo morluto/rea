@@ -1,4 +1,5 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import * as valueCounts from "../valueCounts.js";
 import type { z } from "zod";
 import { MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE } from "../../contracts/managed/managedWorkflowExamples.js";
 import { freezeOwnedJsonTreeSnapshot } from "../immutableJson.js";
@@ -7,6 +8,7 @@ import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   managedMembersViewRequestSchema,
   managedMembersViewPageSchema,
+  type ManagedCountCollection,
 } from "./managedMemberViewSchemas.js";
 import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectManagedMemberView } from "./managedMemberView.js";
@@ -125,6 +127,316 @@ const methodFacts = () => {
   return report;
 };
 
+const typeFacts = (namespaces: readonly string[]) => {
+  const report = managedMemberInspectionSchema.parse(
+    MANAGED_RECONSTRUCTION_IMPORT_EXAMPLE.static_members.normalized_result,
+  );
+  const emptyList = { first_row: null, last_row: null, count: 0 };
+  report.types = namespaces.map((namespace, index) => ({
+    namespace,
+    token: `0x02${(index + 1).toString(16).padStart(6, "0")}`,
+    row_offset: 64 + index * 14,
+    name: "Item",
+    full_name: namespace === "" ? "Item" : `${namespace}.Item`,
+    name_sha256: null,
+    flags: 0,
+    extends_token: null,
+    enclosing_type_token: null,
+    field_list: { ...emptyList },
+    method_list: { ...emptyList },
+  }));
+  return report;
+};
+
+const countPage = (
+  report: unknown,
+  collection: ManagedCountCollection,
+  offset = 0,
+  limit = 2,
+) => {
+  const result = projectManagedMemberView(
+    parent(report),
+    managedMembersViewRequestSchema.parse({
+      kind: "managed-members",
+      collection,
+      offset,
+      limit,
+    }),
+  );
+  if (!result.ok) throw result.error;
+  if (!("page" in result.value)) throw new Error("Wrong view");
+  return result.value;
+};
+
+it("pages exact recorded namespaces by frequency, keeping first-seen ties and the empty namespace", () => {
+  const report = freezeOwnedJsonTreeSnapshot(
+    typeFacts(["Z", "demo", "Demo", "", "Demo", "demo", "Demo", ""]),
+  );
+  const first = countPage(report, "namespace_counts");
+  expect(first.coverage).toMatchObject({
+    total: 4,
+    examined: 2,
+    next_offset: 2,
+  });
+  expect(managedMembersViewPageSchema.parse(first.page)).toEqual({
+    collection: "namespace_counts",
+    source_count: 8,
+    rows: [
+      { namespace: "Demo", type_count: 3 },
+      { namespace: "demo", type_count: 2 },
+    ],
+  });
+  expect(countPage(report, "namespace_counts", 2)).toMatchObject({
+    coverage: { total: 4, examined: 2, next_offset: null },
+    page: {
+      source_count: 8,
+      rows: [
+        { namespace: "", type_count: 2 },
+        { namespace: "Z", type_count: 1 },
+      ],
+    },
+  });
+  expect(countPage(report, "namespace_counts")).toEqual(first);
+});
+
+const stringFacts = (values: readonly string[]) => ({
+  state: "partial" as const,
+  issues: [],
+  literals: values.map((value, index) => ({
+    token: `0x7000000${index + 1}`,
+    offset: index * 10,
+    value,
+  })),
+});
+
+it.each(["namespace_counts", "user_string_lengths"] as const)(
+  "builds %s once across pages of an immutable report",
+  (collection) => {
+    const report = typeFacts(["A", "B"]);
+    report.user_strings = stringFacts(["a", "bb"]);
+    const sealed = freezeOwnedJsonTreeSnapshot(report);
+    const increments = vi.spyOn(valueCounts, "incrementCount");
+    try {
+      const first = countPage(sealed, collection, 0, 1);
+      expect(first.coverage.next_offset).toBe(1);
+      expect(increments).toHaveBeenCalledTimes(2);
+      increments.mockClear();
+      const second = countPage(sealed, collection, 1, 1);
+      expect(second.coverage.next_offset).toBeNull();
+      expect(second.page.rows).not.toEqual(first.page.rows);
+      expect(increments).not.toHaveBeenCalled();
+    } finally {
+      increments.mockRestore();
+    }
+  },
+);
+
+it("recounts mutable reports and keeps an empty inventory distinct from the empty namespace", () => {
+  const report = typeFacts([""]);
+  expect(countPage(report, "namespace_counts").page.rows).toEqual([
+    { namespace: "", type_count: 1 },
+  ]);
+  report.types.length = 0;
+  expect(countPage(report, "namespace_counts")).toMatchObject({
+    page: { source_count: 0, rows: [] },
+    coverage: { total: 0, examined: 0, next_offset: null },
+  });
+});
+
+it("ranks only returned members by owner token and reports unresolved ownership separately", () => {
+  const report = typeFacts(["Demo", "Demo", "Other"]);
+  const template = methodFacts().methods[0];
+  if (template === undefined) throw new Error("Method fixture is missing");
+  report.methods = [
+    "0x02000002",
+    "0x02000001",
+    "0x02000002",
+    null,
+    "0x02000004",
+  ].map((declaring_type_token, index) => ({
+    ...template,
+    token: `0x0600000${index + 1}`,
+    declaring_type_token,
+    declaring_type: "Demo.Item",
+  }));
+  const sealed = freezeOwnedJsonTreeSnapshot(report);
+  const first = countPage(sealed, "type_member_counts", 0, 1);
+  expect(first.coverage).toMatchObject({
+    total: 3,
+    examined: 1,
+    next_offset: 1,
+  });
+  expect(managedMembersViewPageSchema.parse(first.page)).toEqual({
+    collection: "type_member_counts",
+    source_count: 3,
+    unassigned_fields: 0,
+    unassigned_methods: 2,
+    rows: [
+      {
+        token: "0x02000002",
+        row_offset: 78,
+        full_name: "Demo.Item",
+        field_count: 0,
+        method_count: 2,
+        member_count: 2,
+      },
+    ],
+  });
+  expect(countPage(sealed, "type_member_counts", 1)).toMatchObject({
+    coverage: { total: 3, examined: 2, next_offset: null },
+    page: {
+      unassigned_methods: 2,
+      rows: [
+        { token: "0x02000001", member_count: 1 },
+        { token: "0x02000003", member_count: 0 },
+      ],
+    },
+  });
+});
+
+it("does not assign the same member to multiple retained types with a repeated token", () => {
+  const report = typeFacts(["First", "Second"]);
+  const first = report.types[0];
+  if (first === undefined) throw new Error("Missing type fixture");
+  report.types.push({ ...first, row_offset: 200 });
+  report.methods = report.methods.map((row) => ({
+    ...row,
+    declaring_type_token: first.token,
+  }));
+  expect(report.methods).toHaveLength(1);
+  expect(countPage(report, "type_member_counts", 0, 3).page).toMatchObject({
+    unassigned_methods: 1,
+    rows: [{ member_count: 0 }, { member_count: 0 }, { member_count: 0 }],
+  });
+});
+
+it("counts UTF-16 code units without copying literal text or claiming member coverage for strings", () => {
+  const report = typeFacts([]);
+  report.user_strings = stringFacts(["aa", "😀", "", "\ud800", "aa"]);
+  const sealed = freezeOwnedJsonTreeSnapshot(report);
+  const first = countPage(sealed, "user_string_lengths");
+  expect(first).toMatchObject({
+    source_coverage: { state: "partial", issues: [] },
+    coverage: { total: 3, examined: 2, next_offset: 2 },
+  });
+  expect(managedMembersViewPageSchema.parse(first.page)).toEqual({
+    collection: "user_string_lengths",
+    source_count: 5,
+    rows: [
+      { utf16_code_units: 0, literal_count: 1 },
+      { utf16_code_units: 1, literal_count: 1 },
+    ],
+  });
+  expect(countPage(sealed, "user_string_lengths", 2).page.rows).toEqual([
+    { utf16_code_units: 2, literal_count: 3 },
+  ]);
+});
+
+it("matches recorded namespaces before projecting repeated names and paging", () => {
+  const report = typeFacts(["Lab", "", "Lab.More", "lab", "Lab", ""]);
+  const saved = parent(freezeOwnedJsonTreeSnapshot(report));
+  const read = (namespaces: string[], name_contains?: string, offset = 0) => {
+    const result = projectManagedMemberView(
+      saved,
+      managedMembersViewRequestSchema.parse({
+        kind: "managed-members",
+        collection: "types",
+        namespaces,
+        ...(name_contains === undefined ? {} : { name_contains }),
+        fields: ["namespace"],
+        offset,
+        limit: 1,
+      }),
+    );
+    if (!result.ok) throw result.error;
+    return result.value;
+  };
+  expect(read(["Lab"])).toMatchObject({
+    coverage: { total: 2, next_offset: 1 },
+    page: { source_count: 6, rows: [{ namespace: "Lab", source_index: 0 }] },
+  });
+  expect(read(["Lab", "Lab", ""], "te", 2)).toMatchObject({
+    coverage: { total: 4, next_offset: 3 },
+    page: {
+      rows: [{ namespace: "Lab", source_index: 4, token: "0x02000005" }],
+    },
+  });
+  expect(read([""])).toMatchObject({
+    coverage: { total: 2 },
+    page: { rows: [{ namespace: "", source_index: 1 }] },
+  });
+  expect(read([])).toMatchObject({
+    coverage: { total: 0 },
+    page: { rows: [] },
+  });
+  expect(read(["Lab"], "TE")).toMatchObject({ coverage: { total: 0 } });
+  expect(read(["Lab"], "Lab")).toMatchObject({ coverage: { total: 0 } });
+});
+it("filters exported types by their own namespace even with no matching local TypeDef", () => {
+  const report = typeFacts(["Local"]);
+  report.exported_types = ["Other", "External"].map((namespace, index) => ({
+    token: index === 0 ? "0x27000001" : "0x27000002",
+    row_offset: 160 + index * 14,
+    namespace,
+    name: "Item",
+    flags: 0,
+    forwarder: false,
+    type_def_id: 1,
+    implementation_token: null,
+  }));
+  const request = managedMembersViewRequestSchema.parse({
+    kind: "managed-members",
+    collection: "exported_types",
+    namespaces: ["External"],
+    name_contains: "te",
+    fields: [],
+  });
+  expect(projectManagedMemberView(parent(report), request)).toMatchObject({
+    ok: true,
+    value: {
+      coverage: { total: 1 },
+      page: {
+        source_count: 2,
+        rows: [{ source_index: 1, token: "0x27000002", row_offset: 174 }],
+      },
+    },
+  });
+  expect(
+    projectManagedMemberView(
+      parent({ ...report, exported_types: null }),
+      request,
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisInputError" },
+  });
+});
+
+it("intersects a name fragment with exact names without using a weaker cached match", () => {
+  const report = freezeOwnedJsonTreeSnapshot(methodFacts());
+  const find = (options: MethodRequestOptions) => {
+    const result = projectMethodPage(report, options);
+    if (!result.ok) throw result.error;
+    return result.value;
+  };
+  expect(find({ names: ["Keep"] })).toMatchObject({ coverage: { total: 3 } });
+  expect(find({ names: ["Keep"], name_contains: "kip" })).toMatchObject({
+    coverage: { total: 0 },
+  });
+  expect(
+    find({
+      name_contains: "ee",
+      declaring_types: ["Exact.Type"],
+      fields: [],
+      offset: 1,
+      limit: 1,
+    }),
+  ).toMatchObject({
+    coverage: { total: 2, examined: 1 },
+    page: { source_count: 4, rows: [{ source_index: 3, token: "0x06000004" }] },
+  });
+  expect(find({ names: ["Keep"] })).toMatchObject({ coverage: { total: 3 } });
+});
 it("intersects exact filters before paging and preserves identity while omitting IL", () => {
   const report = methodFacts();
   const before = JSON.stringify(report);
@@ -167,41 +479,44 @@ it("intersects exact filters before paging and preserves identity while omitting
   expect(JSON.stringify(report)).toBe(before);
 });
 
-it("keeps unresolved exact-filter candidates unknown under complete and partial coverage", () => {
-  for (const state of ["complete", "partial"] as const) {
-    const report = methodFacts();
-    report.coverage = { state, issues: [] };
-    const method = report.methods[1];
-    if (method === undefined) throw new Error("Method fixture is missing");
-    report.methods = [
-      method,
-      {
-        ...method,
-        token: "0x06000005",
-        declaring_type: null,
-        declaring_type_token: null,
-      },
-      { ...method, name: "Mismatch", declaring_type: null },
-    ];
-    const result = projectMethodPage(report, {
-      names: ["Keep"],
-      declaring_types: ["Exact.Type"],
-      fields: [],
-    });
-    if (!result.ok) throw result.error;
-    if (!("page" in result.value)) throw new Error("Wrong view");
-    expect(result.value).toMatchObject({
-      source_coverage: { state },
-      coverage: { total: 1 },
-      page: {
-        source_count: 3,
-        unresolved_filter_rows: 1,
-        rows: [{ token: "0x06000002", source_index: 0 }],
-      },
-    });
-    expect(result.value.page.rows[0]).not.toHaveProperty("body");
-  }
-});
+it.each([{ names: ["Keep"] }, { name_contains: "eep" }])(
+  "keeps unresolved declaring types unknown for matching names %j",
+  (selector) => {
+    for (const state of ["complete", "partial"] as const) {
+      const report = methodFacts();
+      report.coverage = { state, issues: [] };
+      const method = report.methods[1];
+      if (method === undefined) throw new Error("Method fixture is missing");
+      report.methods = [
+        method,
+        {
+          ...method,
+          token: "0x06000005",
+          declaring_type: null,
+          declaring_type_token: null,
+        },
+        { ...method, name: "Mismatch", declaring_type: null },
+      ];
+      const result = projectMethodPage(report, {
+        ...selector,
+        declaring_types: ["Exact.Type"],
+        fields: [],
+      });
+      if (!result.ok) throw result.error;
+      if (!("page" in result.value)) throw new Error("Wrong view");
+      expect(result.value).toMatchObject({
+        source_coverage: { state },
+        coverage: { total: 1 },
+        page: {
+          source_count: 3,
+          unresolved_filter_rows: 1,
+          rows: [{ token: "0x06000002", source_index: 0 }],
+        },
+      });
+      expect(result.value.page.rows[0]).not.toHaveProperty("body");
+    }
+  },
+);
 
 it("distinguishes empty selectors from omitted selectors and pages projections without filtering", () => {
   const report = methodFacts();
@@ -232,7 +547,15 @@ it("rejects unsupported selectors and fields instead of silently ignoring caller
   for (const view of [
     { collection: "methods", fields: ["target_name"] },
     { collection: "user_strings", names: ["text"] },
+    { collection: "user_strings", name_contains: "name" },
+    { collection: "methods", name_contains: "" },
+    { collection: "methods", namespaces: ["Lab"] },
+    { collection: "namespace_counts", namespaces: ["Lab"] },
     { collection: "types", declaring_types: ["Outer"] },
+    { collection: "namespace_counts", fields: [] },
+    { collection: "user_string_lengths", fields: ["value"] },
+    { collection: "type_member_counts", declaring_types: ["Demo.Item"] },
+    { collection: "namespace_counts", names: ["Fixture"] },
   ])
     expect(
       managedMembersViewRequestSchema.safeParse({
@@ -351,6 +674,7 @@ it("filters relationship endpoints from recorded facts rather than caller displa
         kind: "managed-members",
         collection,
         names: ["Target"],
+        name_contains: "arg",
         declaring_types: ["Exact.Type"],
         fields: [],
       }),

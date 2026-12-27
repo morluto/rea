@@ -16,33 +16,39 @@ import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { mcpTest } from "../../support/mcp/mcpFixture.js";
-import { phaseGate } from "../../support/lifecycleHarness.js";
+import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { observeOutcome, phaseGate } from "../../support/lifecycleHarness.js";
 import * as guidanceAccess from "../../../src/application/GuidanceAccess.js";
 import { MANAGED_SKILL_FILES } from "../../../src/application/SetupSkill.js";
 
 afterAll(async () => closeCliResources());
 
+const connectGuidance = async (mcp: TestMcp) => {
+  const server = new EvidenceMcpServer(
+    { name: "guidance-cancellation", version: "1" },
+    { capabilities: { tools: { listChanged: true } } },
+    undefined,
+    new ToolResultDelivery(1024 * 1024),
+  );
+  const resources = new ArtifactResourceScope();
+  registerServiceTools(
+    server,
+    { guidance: resources },
+    {
+      logger: silentLogger,
+      withAdmittedAnalysis: () =>
+        Promise.reject(new Error("guidance entered analysis admission")),
+    },
+  );
+  const client = await mcp.connect(server);
+  return { client, resources };
+};
+
 mcpTest(
   "stops a cold guidance search when the MCP client cancels",
   async ({ mcp }) => {
-    const server = new EvidenceMcpServer(
-      { name: "guidance-cancellation", version: "1" },
-      { capabilities: { tools: { listChanged: true } } },
-      undefined,
-      new ToolResultDelivery(1024 * 1024),
-    );
-    const resources = new ArtifactResourceScope();
-    registerServiceTools(
-      server,
-      { guidance: resources },
-      {
-        logger: silentLogger,
-        withAdmittedAnalysis: () =>
-          Promise.reject(new Error("guidance entered analysis admission")),
-      },
-    );
-    const client = await mcp.connect(server);
+    const { client, resources } = await connectGuidance(mcp);
     const gate = phaseGate();
     const controller = new AbortController();
     const reason = new Error("cancel cold guidance search");
@@ -92,6 +98,103 @@ mcpTest(
     expect(paths).toEqual(MANAGED_SKILL_FILES.slice(0, 2));
     expect(resources.hasPending).toBe(false);
     await expect(client.ping()).resolves.toEqual({});
+  },
+);
+
+mcpTest(
+  "stops ranking guide sections when the MCP client cancels",
+  async ({ mcp }) => {
+    const { client, resources } = await connectGuidance(mcp);
+    const count = 520;
+    const query = "rankneedle";
+    const marker = "rankfixturemarker";
+    const guide = Array.from(
+      { length: count },
+      (_, index) =>
+        `## Rank section ${String(index).padStart(3, "0")}\n\n${query} ${marker}\n`,
+    ).join("\n");
+    const search = vi
+      .spyOn(guidanceAccess, "searchGuidance")
+      .mockImplementation((input, owner, signal) =>
+        guidanceAccess.searchGuidanceWithReader(
+          input,
+          async (path) => (path === MANAGED_SKILL_FILES[0] ? guide : "# Empty"),
+          owner,
+          signal,
+        ),
+      );
+    onTestFinished(async () => {
+      search.mockRestore();
+      await resources.close();
+    });
+
+    const controller = new AbortController();
+    const descriptor = Object.getOwnPropertyDescriptor(Set.prototype, "has")!;
+    const has = Set.prototype.has;
+    let visited = 0;
+    Object.defineProperty(Set.prototype, "has", {
+      ...descriptor,
+      value(this: Set<unknown>, value: unknown) {
+        if (value === query && has.call(this, marker)) {
+          visited++;
+          if (visited === 1) setImmediate(() => controller.abort());
+        }
+        return has.call(this, value);
+      },
+    });
+    const request = { name: "search_guidance", arguments: { query, limit: 1 } };
+    const observed = observeToolCall(request.name, { kind: "none" });
+    const serverSettlement = new Promise<never>(() => undefined);
+    try {
+      const outcome = await observeOutcome(
+        client.callTool(request, { signal: controller.signal }),
+      );
+      await observed.settled(serverSettlement, "cancelled guidance ranking");
+      expect(visited).toBeGreaterThan(0);
+      expect(visited).toBeLessThan(count);
+      expect(outcome.ok).toBe(false);
+      await observed.cancelled(
+        serverSettlement,
+        "SDK guidance ranking cancellation",
+      );
+      expect(observed.replies).toEqual([]);
+      const completed = search.mock.results[0];
+      if (completed?.type !== "return")
+        throw new Error("Expected a search result");
+      await expect(completed.value).resolves.toMatchObject({
+        ok: false,
+        error: { _tag: "AnalysisCancelledError", operation: "search_guidance" },
+      });
+      expect(resources.hasPending).toBe(false);
+    } finally {
+      Object.defineProperty(Set.prototype, "has", descriptor);
+      controller.abort();
+      observed.restore();
+    }
+
+    await expect(client.ping()).resolves.toEqual({});
+    const retry = await client.callTool(request);
+    const first = searchGuidanceOutputSchema.parse(retry.structuredContent);
+    expect(first).toMatchObject({
+      status: "matches",
+      total_matches: count,
+      offset: 0,
+      matches: [{ heading: "Rank section 000" }],
+    });
+    if (first.status !== "matches" || first.next_cursor === undefined)
+      throw new Error("Expected a guidance continuation");
+    const next = await client.callTool({
+      ...request,
+      arguments: { ...request.arguments, cursor: first.next_cursor },
+    });
+    expect(
+      searchGuidanceOutputSchema.parse(next.structuredContent),
+    ).toMatchObject({
+      status: "matches",
+      total_matches: count,
+      offset: 1,
+      matches: [{ heading: "Rank section 001" }],
+    });
   },
 );
 

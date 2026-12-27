@@ -92,13 +92,22 @@ size, platform (`os`, `architecture`, `variant`, `os_version`), annotations
 such as `org.opencontainers.image.ref.name`, and `artifact_type` when the
 descriptor declares one.
 
+An entry can omit its platform. When it declares a platform, the
+[OCI image index specification](https://github.com/opencontainers/image-spec/blob/main/image-index.md#image-index-property-descriptions)
+requires both `os` and `architecture`. If either is absent, null or blank,
+REA reports the incomplete platform, keeps the readable fields and marks
+coverage partial. The image remains in the inventory.
+
 `images` lists each image manifest with its `digest`, `media_type` and
 `config_digest`, and the config's `architecture`, `os`, `variant`, `created`,
 `author`, `user`, `env` names and values (set `include_env_values` to false to
 leave the values `null`), `entrypoint`, `cmd`, `working_dir`, `exposed_ports`,
 `volumes`, `labels`, `stop_signal` and `rootfs_diff_ids`. Each entry also
-carries `history` (`created`, `created_by`, `empty_layer`, `comment`) and
-`layers` (media type, compressed size, digest, whether the blob is present).
+carries `history` (`created`, `created_by`, optional `author`, `empty_layer`,
+`comment`) and `layers` (media type, compressed size, digest, whether the blob
+is present). The [OCI config](https://github.com/opencontainers/image-spec/blob/v1.1.1/config.md#properties)
+can name a different author for each build step. A step without an author
+omits `history[].author`, even when the image has an `author`.
 
 Signatures, SBOMs and other files attached to an image are stored as
 manifests too, so they also appear in `images`, usually with an empty config

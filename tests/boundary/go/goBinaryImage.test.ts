@@ -16,6 +16,10 @@ import {
   createGoSplitElfFixture,
   createGoOverlappingElfFixture,
   GO_MODULE_TEXT,
+  setGoElfLoadFileSize,
+  setGoMachOSectionSize,
+  setGoMachOSegmentFileSize,
+  setGoPeVirtualSize,
 } from "../../fixtures/go/image.js";
 
 const readBuildInfo = async (bytes: Buffer) =>
@@ -251,6 +255,49 @@ it("reads inline build strings past the ELF build-info discovery section", async
     header_offset: fixture.headerOffset,
     encoding: "inline",
     go_version: "go1.26.0",
+    module_text: GO_MODULE_TEXT,
+    ...expectedBuildStringLocations(fixture),
+  });
+});
+
+it("reads inline build strings past the Mach-O build-info section but not past its segment", async () => {
+  const fixture = createGoBinaryFixture({ format: "macho" });
+  setGoMachOSectionSize(fixture.bytes, 32);
+  expect(await readBuildInfo(fixture.bytes)).toMatchObject({
+    header_offset: fixture.headerOffset,
+    module_text: GO_MODULE_TEXT,
+    ...expectedBuildStringLocations(fixture),
+  });
+  setGoMachOSegmentFileSize(
+    fixture.bytes,
+    fixture.moduleOffset + fixture.moduleBytes.length - 1,
+  );
+  await expect(readBuildInfo(fixture.bytes)).rejects.toThrow(
+    /range is truncated/u,
+  );
+});
+
+it("does not read an inline build string past its ELF load", async () => {
+  const fixture = createGoBinaryFixture();
+  setGoElfLoadFileSize(
+    fixture.bytes,
+    fixture.moduleOffset + fixture.moduleBytes.length - 1,
+  );
+  await expect(readBuildInfo(fixture.bytes)).rejects.toThrow(
+    /string range is not file mapped/u,
+  );
+});
+
+it("reads PE32 pointer metadata from a section with zero VirtualSize", async () => {
+  const fixture = createGoBinaryFixture({
+    format: "pe",
+    bits: 32,
+    encoding: "pointer",
+  });
+  setGoPeVirtualSize(fixture.bytes, 0);
+  expect(await readBuildInfo(fixture.bytes)).toMatchObject({
+    header_offset: fixture.headerOffset,
+    encoding: "pointer",
     module_text: GO_MODULE_TEXT,
     ...expectedBuildStringLocations(fixture),
   });
@@ -1118,3 +1165,39 @@ it.each(["search", "header", "version", "module"] as const)(
     });
   },
 );
+
+it.each([
+  ["elf", 256 + 2 * 64 + 32, "ELF build-info section"],
+  ["macho", 32 + 72 + 40, "Mach-O build-info section"],
+] as const)(
+  "measures the declared %s build-info section past EOF",
+  async (format, sizeAt, field) => {
+    const { bytes, headerOffset } = createGoBinaryFixture({ format });
+    const availableBytes = bytes.length - headerOffset;
+    const requiredBytes = availableBytes + 1;
+    bytes.writeBigUInt64LE(BigInt(requiredBytes), sizeAt);
+    await expect(readGoFixture(bytes)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format,
+        field,
+        offset: headerOffset,
+        extent: { availableBytes, requiredBytes },
+      },
+    });
+  },
+);
+
+it("omits a build-info section width that would round during projection", async () => {
+  const { bytes, headerOffset } = createGoBinaryFixture();
+  bytes.writeBigUInt64LE((1n << 53n) + 1n, 256 + 2 * 64 + 32);
+  const result = readGoFixture(bytes);
+  await expect(result).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      field: "ELF build-info section",
+      offset: headerOffset,
+    },
+  });
+  await expect(result).rejects.not.toHaveProperty("failure.extent");
+});
