@@ -33,7 +33,10 @@ import {
   workflowGit as git,
   workflowFixtureEnvironment,
 } from "../../support/workflowGit.js";
-import { packageScriptNames } from "../../support/workflowSteps.js";
+import {
+  packageScriptNames,
+  packageVerificationCommand,
+} from "../../support/workflowSteps.js";
 
 async function commit(directory: string) {
   await git(directory, ["add", "."]);
@@ -2027,7 +2030,7 @@ it("retains native Inspector verification on every documented package host", asy
   const inspector = "node scripts/verify/inspector/runtime-observation.mjs";
   const packageSteps = workflow.jobs["package-e2e"].steps;
   const verifyPackage = packageSteps.findIndex(
-    ({ run }) => run === "node --run verify:package",
+    ({ run }) => run === packageVerificationCommand,
   );
   expect(verifyPackage).toBeGreaterThanOrEqual(0);
   expect(packageSteps[verifyPackage]?.if).toBeUndefined();

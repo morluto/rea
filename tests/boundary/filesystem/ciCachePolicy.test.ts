@@ -18,6 +18,7 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   packageScriptNames,
+  packageVerificationCommand,
   stepConditionValue,
 } from "../../support/workflowSteps.js";
 
@@ -1265,7 +1266,7 @@ it("passes the npm cache owner's selected path to package installation", async (
   );
   expect(steps[cacheIndex]?.id).toBe("npm-cache");
   const consumerIndex = steps.findIndex(
-    (step) => step.run === "node --run verify:package",
+    (step) => step.run === packageVerificationCommand,
   );
   expect(consumerIndex).toBeGreaterThan(cacheIndex);
   expect(
@@ -1298,6 +1299,10 @@ it("requires an explicit cache policy wherever a workflow runs Turbo", async () 
     }
   }
   expect(runsTurboCommand("node --run verify:package")).toBe(true);
+  expect(runsTurboCommand(packageVerificationCommand)).toBe(true);
+  expect(packageScripts["verify:package"]).toBe(
+    packageVerificationCommand.replace("node --run", "npm run"),
+  );
   const checkedPolicies = new Set<string>();
   const explicitGrant = z.object({
     workflow_call: z.object({
