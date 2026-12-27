@@ -762,6 +762,17 @@ const readOpenedBinaryTarget = async (
       }),
     );
   }
+  if (pdbPath !== undefined && dsymPath !== undefined)
+    return rejectDebugCompanion(
+      path,
+      "pdb_path and dsym_path select different companion formats; only one can be admitted",
+      {
+        pdb_path: pdbPath,
+        dsym_path: dsymPath,
+        rejection: "conflicting_companions",
+      },
+      "pdb_path",
+    );
   if (pdbPath !== undefined) {
     if (detected.value.format !== "pe")
       return rejectDebugCompanion(
@@ -851,6 +862,12 @@ const rejectDebugCompanion = (
       constraint: "debug_companion_rejected",
       related: { parameters: [parameter] },
       diagnostics,
+      ...(parameter === "pdb_path"
+        ? {
+            remediationAction:
+              "Pass pdb_path only for a PE image and without dsym_path, or omit pdb_path to analyze without it.",
+          }
+        : {}),
     }),
   );
 

@@ -77,7 +77,7 @@ const storedName = (bytes: Buffer): PdbStoredName => {
   return text === null ? { text, bytes_hex: bytes.toString("hex") } : { text };
 };
 
-const readStream = async (
+export const readStream = async (
   handle: StableArtifactHandle,
   { blockSize }: MsfSuperblock,
   stream: MsfStream,
@@ -108,7 +108,7 @@ const readStream = async (
   return joined;
 };
 
-const readContainer = async (handle: StableArtifactHandle) => {
+export const readContainer = async (handle: StableArtifactHandle) => {
   const superblock = parseMsfSuperblock(handle.prefix, handle.size);
   const claims = new MsfBlockClaims(superblock);
   const mapRange = msfBlockMapRange(superblock, claims);

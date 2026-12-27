@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { resolveSessionTarget } from "../../../src/application/binary/BinarySessionOpen.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { stagedPdbFileName } from "../../../src/application/PdbCompanionAdmission.js";
 import { openBinaryInputSchema } from "../../../src/contracts/sessionLifecycleInputs.js";
@@ -262,5 +263,62 @@ describe("PDB limitations", () => {
     expect(text).toContain("admitted the caller-selected PDB");
     expect(text).toContain("not evidence that Ghidra applied");
     expect(text).not.toContain("does not admit");
+  });
+});
+
+describe("pdb_path refusals", () => {
+  const refusal = async (image: string, pdbPath: string, dsymPath?: string) => {
+    const result = await parseBinaryTarget(image, {
+      pdbPath,
+      ...(dsymPath === undefined ? {} : { dsymPath }),
+    });
+    if (result.ok) throw new Error("Expected a refusal");
+    return result.error;
+  };
+
+  it("returns a refusal for a pdb_path that is a directory", async () => {
+    const { root, image } = await files(matching);
+    expect(await refusal(image, root)).toMatchObject({
+      constraint: "debug_companion_rejected",
+      diagnostics: { rejection: "unreadable_pdb" },
+    });
+  });
+
+  it("refuses pdb_path together with dsym_path", async () => {
+    const { root, image, pdbPath } = await files(matching);
+    expect(await refusal(image, pdbPath, root)).toMatchObject({
+      diagnostics: { rejection: "conflicting_companions" },
+    });
+  });
+
+  it("refuses a CodeView name that could replace a runtime entry", async () => {
+    const { image, pdbPath } = await files({ ...matching, pdbPath: "project" });
+    expect(await refusal(image, pdbPath)).toMatchObject({
+      diagnostics: { rejection: "unusable_pdb_name" },
+    });
+  });
+});
+
+describe("reopening with a changed pdb_path", () => {
+  it("resolves a provider again instead of reusing the current session", async () => {
+    const { image, pdbPath } = await files(matching);
+    const plain = await parseBinaryTarget(image);
+    const selected = await parseBinaryTarget(image, { pdbPath });
+    if (!plain.ok || !selected.ok) throw new Error("Expected both targets");
+    let resolutions = 0;
+    const input = {
+      current: { target: plain.value },
+      target: selected.value,
+      options: {},
+      router: {
+        resolve: () => {
+          resolutions += 1;
+          return Promise.resolve({ ok: false, error: new Error("routed") });
+        },
+      },
+      stagedSnapshotMismatch: () => undefined,
+    } as unknown as Parameters<typeof resolveSessionTarget>[0];
+    await resolveSessionTarget(input);
+    expect(resolutions).toBe(1);
   });
 });

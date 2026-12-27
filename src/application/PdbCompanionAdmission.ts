@@ -9,14 +9,14 @@ import type {
 import type { JsonValue } from "../domain/jsonValue.js";
 import {
   comparePdbIdentity,
-  inspectPdbInputSchema,
   PDB_FILE_CEILING_BYTES,
   MAX_INSPECT_PDB_READ_BYTES,
 } from "../domain/native/pdb.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { err, ok, type Result } from "../domain/result.js";
-import { parsePdbFromHandle } from "../native/pdb/PdbParser.js";
+import { readPdbIdentity } from "../native/pdb/PdbIdentityReader.js";
 import {
+  ArtifactReaderFailure,
   ArtifactResourceScope,
   withStableArtifactHandle,
 } from "../resources/index.js";
@@ -44,6 +44,7 @@ export const stagedPdbFileName = (record: PeCodeViewRecord): string | null => {
     name === "." ||
     name === ".." ||
     name.includes("\0") ||
+    !name.toLowerCase().endsWith(".pdb") ||
     Buffer.byteLength(name) > PDB_FILE_NAME_BYTES
     ? null
     : name;
@@ -71,7 +72,7 @@ export const admitPdbCompanion = async (input: {
   const stagedName = stagedPdbFileName(codeView);
   if (stagedName === null)
     return reject(
-      "The PE CodeView record names a PDB file that cannot be staged as a plain file name",
+      "The PE CodeView record does not name a .pdb file that can be staged as a plain file name",
       "unusable_pdb_name",
       { pdb_path: pdbPath },
     );
@@ -91,18 +92,13 @@ export const admitPdbCompanion = async (input: {
           resourceScope: resources,
         },
         async (handle) => ({
-          report: await parsePdbFromHandle(
-            handle,
-            { path: pdbPath, sha256: handle.sha256, bytes: handle.size },
-            inspectPdbInputSchema.parse({ path: pdbPath, limit: 0 }),
-            signal,
-          ),
+          identity: await readPdbIdentity(handle),
           sha256: handle.sha256,
           bytes: handle.size,
         }),
       ),
     );
-    const { identity } = pdb.report;
+    const { identity } = pdb;
     const comparison = comparePdbIdentity(
       { guid: identity.guid, age: identity.age, dbi_age: null },
       {
@@ -138,6 +134,17 @@ export const admitPdbCompanion = async (input: {
         `pdb_path is not a readable MSF 7.00 PDB: ${cause.failure.detail}`,
         "unreadable_pdb",
         { pdb_path: pdbPath, failure_kind: cause.failure.kind },
+      );
+    if (
+      cause instanceof ArtifactReaderFailure &&
+      cause.cancellation === undefined &&
+      cause.cleanup === undefined &&
+      signal?.aborted !== true
+    )
+      return reject(
+        `pdb_path could not be read: ${cause.message}`,
+        "unreadable_pdb",
+        { pdb_path: pdbPath, failure_kind: cause.reason },
       );
     throw cause;
   }

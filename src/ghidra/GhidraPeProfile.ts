@@ -10,9 +10,11 @@ import {
 } from "./GhidraSessionValues.js";
 
 const PDB_LOCATOR_INLINE_BYTE_BUDGET = 1024;
+const NOT_ADMITTED_SUFFIX =
+  " REA does not admit a caller-selected PDB companion.";
 
 const admittedPdbSentence = (companion: PdbCompanion): string =>
-  `REA admitted the caller-selected PDB ${companion.sourcePath} (sha256 ${companion.sha256}; GUID ${companion.guid} and age ${String(companion.age)} equal the CodeView record) and staged a copy beside the private import as ${companion.stagedFileName}. Admission is not evidence that Ghidra applied its symbols or types; read Ghidra's reported load state.`;
+  `REA admitted the caller-selected PDB ${companion.sourcePath} (sha256 ${companion.sha256}; GUID ${companion.guid} and age ${String(companion.age)} equal the CodeView record). REA stages a copy named ${companion.stagedFileName} beside the private import when it imports the program; a restored project is not staged again. Admission is not evidence that Ghidra applied its symbols or types; read Ghidra's reported load state.`;
 
 const reportedPdbMatchesDeclaration = (
   declared: PeCodeViewRecord,
@@ -75,14 +77,12 @@ export const ghidraPePdbLimitations = (
 ): readonly string[] => {
   if (target.format !== "pe") return [];
   const admitted = target.pdbCompanion;
-  const reported = ghidraPdbLimitations(pdb).map((line) =>
-    admitted === undefined
-      ? line
-      : line.replace(
-          "REA does not admit a caller-selected PDB companion.",
-          admittedPdbSentence(admitted),
-        ),
-  );
+  const withoutRefusal = (line: string): string =>
+    admitted === undefined ? line : line.replace(NOT_ADMITTED_SUFFIX, "");
+  const reported = [
+    ...ghidraPdbLimitations(pdb).map(withoutRefusal),
+    ...(admitted === undefined ? [] : [admittedPdbSentence(admitted)]),
+  ];
   if (admitted !== undefined && target.codeView === undefined) return reported;
   if (
     target.codeView === undefined ||
@@ -108,13 +108,10 @@ export const ghidraPePdbLimitations = (
     [pdb.file, pdb.guid, pdb.age].some((value) => value !== null)
       ? " Reported and declared PDB observations are retained separately; equivalence is not established."
       : "";
-  const declared = `The PE CodeView record references PDB ${locator} (${identity}); ${state}.${comparison} Original PDB names and types may be missing. Use list_procedures and address-based analysis to inspect recovered functions. REA does not admit a caller-selected PDB companion.`;
-  const final =
-    admitted === undefined
-      ? declared
-      : declared.replace(
-          "REA does not admit a caller-selected PDB companion.",
-          admittedPdbSentence(admitted),
-        );
-  return pdb === undefined ? [final] : [...reported, final];
+  const declared = `The PE CodeView record references PDB ${locator} (${identity}); ${state}.${comparison} Original PDB names and types may be missing. Use list_procedures and address-based analysis to inspect recovered functions.${NOT_ADMITTED_SUFFIX}`;
+  const final = withoutRefusal(declared);
+  if (pdb !== undefined) return [...reported, final];
+  return admitted === undefined
+    ? [final]
+    : [final, admittedPdbSentence(admitted)];
 };
