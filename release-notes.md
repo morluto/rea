@@ -3571,6 +3571,7 @@
 * **ci:** skip tokenization for impossible record predicate matches ([#24170](https://github.com/morluto/rea/issues/24170)) ([9c5e344](https://github.com/morluto/rea/commit/9c5e34437f2e270fff07e4067c3fdee9f834b606))
 * **ci:** skip unrelated files in the fixed ceiling guard ([#22225](https://github.com/morluto/rea/issues/22225)) ([d1e7f87](https://github.com/morluto/rea/commit/d1e7f87f023f43148d0c89fa479671589dfb3384))
 * **ci:** skip unrelated source files in numeric limit discovery ([#22176](https://github.com/morluto/rea/issues/22176)) ([29f0299](https://github.com/morluto/rea/commit/29f02993ff765b62c74ab5823c0dc8353442cea4))
+* **ci:** skip unrelated syntax walks in the limit class guard ([#25980](https://github.com/morluto/rea/issues/25980)) ([cd68f2c](https://github.com/morluto/rea/commit/cd68f2ce20d5c41ede1ec4b0549d92b21b882a59))
 * **ci:** skip unrelated TypeScript parses in lint guards ([#23939](https://github.com/morluto/rea/issues/23939)) ([278fef0](https://github.com/morluto/rea/commit/278fef0c2e4fad6a32d88cce239ad10dce76d7f9))
 * **ci:** skip unrelated TypeScript work in the named enum guard ([#22122](https://github.com/morluto/rea/issues/22122)) ([2c525ce](https://github.com/morluto/rea/commit/2c525ce83c06132f82341e55de8b33374039a0bf))
 * **ci:** speed up repository skill snapshots ([#21195](https://github.com/morluto/rea/issues/21195)) ([7156f54](https://github.com/morluto/rea/commit/7156f54931c18d961a1e4dd915053de389e212c4))
