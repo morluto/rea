@@ -7,6 +7,11 @@ import {
 } from "../domain/engineCloseReport.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import {
+  cancelledBy,
+  isAborted,
+  type AnalysisCancelledError,
+} from "../domain/analysisErrorCore.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import type { AnalysisCleanupRetry } from "../domain/analysisErrorRecovery.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
@@ -100,10 +105,21 @@ export const sessionResourceCleanupRetry =
       "artifactResources" | "closeProcessResources"
     >,
     operation: "close_binary" | "reset_investigation",
+    signal?: AbortSignal,
   ) =>
   async (): Promise<Result<null, AnalysisError>> => {
+    let firstFailure:
+      | { readonly cancellation?: AnalysisCancelledError }
+      | undefined;
+    const observe = (result: Result<null, AnalysisError>) => {
+      if (!result.ok)
+        firstFailure ??= isAborted(signal)
+          ? { cancellation: cancelledBy(operation, signal) }
+          : {};
+      return result;
+    };
     const [process, artifacts] = await Promise.all([
-      closeProcessResources(),
+      closeProcessResources().then(observe),
       artifactResources.retryCleanup().then(
         () => ok(null),
         (cause: unknown) => {
@@ -118,17 +134,30 @@ export const sessionResourceCleanupRetry =
             { cause, operation },
           );
           bindArtifactFileCleanup(cause, error);
-          return err(error);
+          return observe(err(error));
         },
       ),
     ]);
-    if (!process.ok && !artifacts.ok)
-      return err(
-        analysisErrorWithCleanupDependencies(
-          process.error,
-          artifacts.error,
-          operation,
-        ),
-      );
-    return process.ok ? artifacts : process;
+    const cleanup =
+      !process.ok && !artifacts.ok
+        ? err(
+            analysisErrorWithCleanupDependencies(
+              process.error,
+              artifacts.error,
+              operation,
+            ),
+          )
+        : process.ok
+          ? artifacts
+          : process;
+    const cancellation = firstFailure?.cancellation;
+    return cleanup.ok || cancellation === undefined
+      ? cleanup
+      : err(
+          analysisErrorWithCleanupDependencies(
+            cancellation,
+            cleanup.error,
+            operation,
+          ),
+        );
   };

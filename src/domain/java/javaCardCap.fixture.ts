@@ -28,6 +28,33 @@ export const javaCardHeader = ({
     ]),
   );
 
+export const extendedJavaCardComponents = () => {
+  const packageInfo = Buffer.concat([
+    Buffer.from([5, 1]),
+    sized(Buffer.from(PACKAGE_AID, "hex")),
+  ]);
+  return {
+    header: component(
+      1,
+      Buffer.concat([
+        Buffer.from([0xde, 0xca, 0xff, 0xed, 3, 2, 0x0c]),
+        packageInfo,
+        Buffer.from([1]),
+        packageInfo,
+        Buffer.from([0]),
+      ]),
+    ),
+    applet: component(
+      3,
+      Buffer.concat([
+        Buffer.from([1]),
+        sized(Buffer.from(APPLET_AID, "hex")),
+        Buffer.from([0, 0, 0x10]),
+      ]),
+    ),
+  };
+};
+
 export const javaCardApplets = (
   aids: readonly string[] = [APPLET_AID],
 ): Buffer =>

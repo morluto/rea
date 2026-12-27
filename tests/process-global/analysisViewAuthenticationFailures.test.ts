@@ -16,8 +16,6 @@ const manifestView = {
   template_rules: ["opaque-token", "sibling-pair-variance"],
 } as const;
 
-const authenticationEntries = ["parseEvidence", "immutableEvidence"] as const;
-
 const createOwnedHarness = async () => {
   const harness = await createApplicationMcpHarness({
     session: createTestBinarySession(() => {
@@ -39,7 +37,7 @@ it.each([
   },
   {
     sourceKind: "evidence-file",
-    authenticate: "immutableEvidence",
+    authenticate: "parseOwnedImmutableEvidenceSteps",
     failure: new Error("file parser failed unexpectedly"),
   },
 ] as const)(
@@ -94,19 +92,11 @@ it("uses retained Evidence without reparsing its parent", async () => {
   expect(harness.session.recordEvidence(parent).ok).toBe(true);
 
   const evidenceModule = await import("../../src/domain/evidence.js");
-  for (const name of authenticationEntries) {
-    const originalParse = evidenceModule[name];
-    vi.spyOn(evidenceModule, name).mockImplementation((input) => {
-      if (
-        typeof input === "object" &&
-        input !== null &&
-        "evidence_id" in input &&
-        input.evidence_id === parent.evidence_id
-      )
-        throw new TypeError("retained source parent was reparsed");
-      return originalParse(input);
-    });
-  }
+  const parsers = [
+    vi.spyOn(evidenceModule, "parseEvidence"),
+    vi.spyOn(evidenceModule, "immutableEvidence"),
+    vi.spyOn(evidenceModule, "parseOwnedImmutableEvidenceSteps"),
+  ];
 
   const response = await harness.client.callTool({
     name: "inspect_analysis_view",
@@ -118,5 +108,10 @@ it("uses retained Evidence without reparsing its parent", async () => {
 
   expect(response.isError).not.toBe(true);
   expect(response.structuredContent).toBeDefined();
+  for (const parse of parsers) {
+    expect(parse).not.toHaveBeenCalledWith(
+      expect.objectContaining({ evidence_id: parent.evidence_id }),
+    );
+  }
   expect(harness.session.exportEvidenceBundle().records).toHaveLength(2);
 });

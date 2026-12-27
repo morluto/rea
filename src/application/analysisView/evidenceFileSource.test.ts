@@ -1,4 +1,5 @@
 import { unknownTarget } from "../../domain/targetIdentity.js";
+import { createHash, type Hash } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -26,6 +27,78 @@ import {
 import { EvidenceFileError } from "../../domain/evidenceErrors.js";
 
 describe("evidence-file source reads", () => {
+  it("stops authenticating a standalone Evidence file on cancellation", async () => {
+    const path = join(
+      await createTestTempDirectory("rea-evidence-file-auth-cancel-"),
+      "evidence.json",
+    );
+    const marker = "standalone-evidence-row-";
+    const source = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "inspect_fixture",
+        parameters: {},
+        result: {
+          rows: Array.from(
+            { length: 2048 },
+            (_, index) => `${marker}${String(index)}-${"x".repeat(512)}`,
+          ),
+        },
+      },
+    );
+    await writeFile(path, JSON.stringify(source));
+    const reason = new Error("cancel during standalone Evidence verification");
+    const readAndMeasure = async (cancel: boolean) => {
+      const controller = new AbortController();
+      const prototype = Object.getPrototypeOf(createHash("sha256")) as Hash;
+      const update = prototype.update;
+      let authentication: Hash | undefined;
+      let interrupt: ReturnType<typeof setImmediate> | undefined;
+      let bytes = 0;
+      const scan = vi.spyOn(prototype, "update").mockImplementation(function (
+        this: Hash,
+        data,
+        encoding,
+      ) {
+        if (
+          authentication === undefined &&
+          typeof data === "string" &&
+          data.includes(marker)
+        ) {
+          authentication = this;
+          if (cancel) interrupt = setImmediate(() => controller.abort(reason));
+        }
+        if (this === authentication && typeof data === "string")
+          bytes += Buffer.byteLength(data);
+        return update.call(this, data, encoding);
+      });
+      try {
+        const result = await readEvidenceFileSource(path, {
+          signal: controller.signal,
+        });
+        return { result, bytes };
+      } finally {
+        scan.mockRestore();
+        if (interrupt !== undefined) clearImmediate(interrupt);
+      }
+    };
+    const interrupted = await readAndMeasure(true);
+    const retry = await readAndMeasure(false);
+    expect.soft(interrupted.result).toMatchObject({
+      ok: false,
+      error: { _tag: "AnalysisCancelledError", cause: reason },
+    });
+    expect(interrupted.bytes).toBeGreaterThan(0);
+    expect(interrupted.bytes).toBeLessThan(retry.bytes);
+    expect(retry.result).toMatchObject({
+      ok: true,
+      value: { evidence_id: source.evidence_id },
+    });
+    if (retry.result.ok)
+      expect(isImmutableJsonSnapshot(retry.result.value)).toBe(true);
+  });
+
   it("uses one authenticated bundle for a pair of selections and reads again for a new request", async () => {
     const root = await createTestTempDirectory("rea-shared-evidence-file-");
     const path = join(root, "bundle.json");

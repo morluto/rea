@@ -58,21 +58,76 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { inspectDelphiMapInputSchema } from "../../../src/domain/native/delphiMap.js";
+import { inspectPythonPycInputSchema } from "../../../src/domain/python/pythonPyc.js";
+import { DelphiMapProvider } from "../../../src/native/debugMap/DelphiMapProvider.js";
+import type { ExecutionOptions } from "../../../src/ports/AnalysisProvider.js";
+import { pythonPycFixture } from "../../../src/python/PythonPyc.fixture.js";
+import { PythonPycProvider } from "../../../src/python/PythonPycProvider.js";
 import { GoBinaryProvider } from "../../../src/go/GoBinaryProvider.js";
 import { PeResourcesProvider } from "../../../src/native/pe/PeResourcesProvider.js";
 import { createGoBinaryFixture } from "../../fixtures/go/image.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
 
-it.each(["go", "pe"] as const)(
-  "%s provider honors cancellation while retrying a retained descriptor close",
-  async (kind) => {
+const bindInspection = <Input, Report>(
+  provider: {
+    inspect(input: Input, options?: ExecutionOptions): Promise<Report>;
+    close(): Promise<void>;
+  },
+  input: Input,
+) => ({
+  inspect: (options?: ExecutionOptions) => provider.inspect(input, options),
+  close: () => provider.close(),
+});
+
+const fileLimits = {
+  max_file_bytes: 8 * 1024 * 1024,
+  max_metadata_bytes: 16 * 1024 * 1024,
+  max_entries: 4096,
+};
+
+it.each([
+  {
+    name: "Go binary",
+    filename: "program.elf",
+    bytes: () => createGoBinaryFixture().bytes,
+    create: (path: string) =>
+      bindInspection(new GoBinaryProvider(), { path, ...fileLimits }),
+  },
+  {
+    name: "PE resource",
+    filename: "program.exe",
+    bytes: () => peResourceFixture().bytes,
+    create: (path: string) =>
+      bindInspection(new PeResourcesProvider(), { path, ...fileLimits }),
+  },
+  {
+    name: "Delphi MAP",
+    filename: "program.map",
+    bytes: () => " Address Publics by Name\n 0001:0020 Fixture.Symbol\n",
+    create: (path: string) =>
+      bindInspection(
+        new DelphiMapProvider(),
+        inspectDelphiMapInputSchema.parse({ path }),
+      ),
+  },
+  {
+    name: "Python bytecode",
+    filename: "program.pyc",
+    bytes: () => pythonPycFixture(),
+    create: (path: string) =>
+      bindInspection(
+        new PythonPycProvider(),
+        inspectPythonPycInputSchema.parse({ path }),
+      ),
+  },
+])(
+  "$name provider honors cancellation while retrying a retained descriptor close",
+  async ({ filename, bytes, create }) => {
     const root = await createTestTempDirectory("rea-read-cleanup-");
-    const path = join(root, kind === "go" ? "program.elf" : "program.exe");
-    const bytes =
-      kind === "go" ? createGoBinaryFixture().bytes : peResourceFixture().bytes;
-    await writeFile(path, bytes);
-    const provider =
-      kind === "go" ? new GoBinaryProvider() : new PeResourcesProvider();
+    const path = join(root, filename);
+    await writeFile(path, bytes());
+    const provider = create(path);
     cleanupState.failFirstClose = true;
     const controller = new AbortController();
     cleanupState.abortController = controller;
@@ -80,13 +135,7 @@ it.each(["go", "pe"] as const)(
     cleanupState.firstHandleCloseAttempts = 0;
     cleanupState.openAttempts = 0;
     try {
-      const input = {
-        path,
-        max_file_bytes: 8 * 1024 * 1024,
-        max_metadata_bytes: 16 * 1024 * 1024,
-        max_entries: 4096,
-      };
-      const first = await provider.inspect(input, {
+      const first = await provider.inspect({
         signal: controller.signal,
       });
       if (first.ok) throw new Error("Injected close failure was not returned");
@@ -107,7 +156,7 @@ it.each(["go", "pe"] as const)(
       const gate = phaseGate();
       cleanupState.retryGate = gate;
       const waiting = new AbortController();
-      const inspection = provider.inspect(input, { signal: waiting.signal });
+      const inspection = provider.inspect({ signal: waiting.signal });
       try {
         await gate.reached(inspection, "retained descriptor close retry");
         waiting.abort();
@@ -128,7 +177,7 @@ it.each(["go", "pe"] as const)(
         await inspection;
       }
 
-      const retry = await provider.inspect(input);
+      const retry = await provider.inspect();
       expect(retry.ok).toBe(true);
       expect(cleanupState.openAttempts).toBe(2);
       expect(cleanupState.firstHandleCloseAttempts).toBe(2);

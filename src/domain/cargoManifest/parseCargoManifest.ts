@@ -595,6 +595,20 @@ export function* parseCargoManifestSteps(
         artifact.path,
         `[${packageKey}].name is absent or is not a string.`,
       );
+    const workspacePath = packageTable.workspace;
+    if (
+      workspacePath !== undefined &&
+      (typeof workspacePath !== "string" || workspace !== undefined)
+    ) {
+      const recorded = inventory.diagnostic(
+        "invalid-package-table",
+        `/${packageKey}/workspace`,
+        typeof workspacePath !== "string"
+          ? `[${packageKey}].workspace must be a string path to a workspace root.`
+          : `[${packageKey}].workspace cannot be declared alongside [workspace].`,
+      );
+      if (!recorded.ok) return recorded;
+    }
     const inheritedSetting = (value: unknown): "inherited" | string | null => {
       if (typeof value === "string") return value;
       const nested = record(value);
