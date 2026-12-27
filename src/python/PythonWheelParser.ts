@@ -609,6 +609,7 @@ export const parsePythonWheel = async (
       ...new Set(
         files.flatMap(({ path }) => {
           const slash = path.indexOf("/");
+          if (slash === 0) return [];
           const head = slash === -1 ? path : path.slice(0, slash);
           return slash !== -1 &&
             (head.endsWith(".dist-info") || head.endsWith(".data"))
