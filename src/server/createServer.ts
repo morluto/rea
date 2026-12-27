@@ -269,6 +269,7 @@ export const createServer = (
     firmwareAnalysis,
     gdbSessions,
     rizinDebugSessions,
+    rizinAnalysisSessions,
     android,
     pcap,
     flutter,
@@ -428,6 +429,7 @@ export const createServer = (
           cutter: { service: cutter, session },
           gdb: { manager: gdbSessions, session },
           rizinDebug: { manager: rizinDebugSessions, session },
+          rizinAnalysis: { manager: rizinAnalysisSessions, session },
         },
         { logger: toolLogger, recordEvidence, evidenceById },
       );

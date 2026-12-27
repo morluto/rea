@@ -1036,20 +1036,44 @@ it.each(["darwin", "linux", "win32"] as const)(
         persistentDebugger: !persistentDebuggerHostSupported(platform),
       },
     });
-    for (const name of ["start_gdb_session", "start_rizin_debug_session"])
-      expect(entries.find((entry) => entry.name === name)).toMatchObject(
-        platform === "linux"
-          ? { available: true, reason: "available" }
-          : {
-              available: false,
-              reason: "unsupported_host",
-              remediation: expect.stringContaining("Linux"),
-            },
-      );
-    for (const name of ["gdb_session_status", "close_rizin_debug_session"])
+    expect(
+      entries.find((entry) => entry.name === "start_gdb_session"),
+    ).toMatchObject(
+      platform === "linux"
+        ? { available: true, reason: "available" }
+        : {
+            available: false,
+            reason: "unsupported_host",
+            remediation: expect.stringContaining("Linux"),
+          },
+    );
+    for (const name of ["gdb_session_status", "start_rizin_debug_session"])
       expect(entries.find((entry) => entry.name === name)).toMatchObject({
         available: true,
       });
+  },
+);
+
+it.each(["darwin", "linux", "win32", "freebsd"] as const)(
+  "reports the rizin debug platform start host restriction on %s",
+  (platform) => {
+    const entries = buildCapabilityInventory(status(), {
+      ...enabledPolicy,
+      hostUnsupported: {
+        rizinDebugPlatform: !["linux", "darwin", "win32"].includes(platform),
+      },
+    });
+    expect(
+      entries.find((entry) => entry.name === "start_rizin_debug_session"),
+    ).toMatchObject(
+      ["linux", "darwin", "win32"].includes(platform)
+        ? { available: true, reason: "available" }
+        : {
+            available: false,
+            reason: "unsupported_host",
+            remediation: expect.stringContaining("Linux, macOS or Windows"),
+          },
+    );
   },
 );
 

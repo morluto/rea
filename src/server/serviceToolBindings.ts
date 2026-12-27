@@ -65,9 +65,11 @@ import {
   bindFridaTools,
   bindGdbTools,
   bindRizinDebugTools,
+  bindRizinAnalysisTools,
   type CutterToolOptions,
   type GdbToolOptions,
   type RizinDebugToolOptions,
+  type RizinAnalysisToolOptions,
 } from "./debuggerToolBindings.js";
 import {
   bindBrowserObservationTools,
@@ -152,7 +154,21 @@ export interface AnalysisSettingsToolOptions {
 export interface ReverseEngineeringToolOptions {
   readonly service: Pick<
     ReverseEngineeringService,
-    "inspectWithObjdump" | "executeRizinCommandValidated" | "retryCleanup"
+    | "inspectWithObjdump"
+    | "executeRizinCommandValidated"
+    | "inspectWithRzBin"
+    | "executeRzAsm"
+    | "executeRzHash"
+    | "inspectWithRzFind"
+    | "compareWithRzDiff"
+    | "inspectWithRzSign"
+    | "convertWithRzAx"
+    | "generateWithRzGg"
+    | "runWithRzRun"
+    | "archiveWithRzAr"
+    | "inspectWithRizin"
+    | "analyzeFunctionWithRizin"
+    | "retryCleanup"
   >;
   readonly session: ExternalMutationAdmission | undefined;
 }
@@ -507,8 +523,82 @@ const SERVICE_TOOL_BINDINGS = {
         prepare: prepareRizinCommand(service),
       },
     },
+    inspect_with_rz_bin: {
+      admission: "sdk",
+      run: (input, options) => service.inspectWithRzBin(input, options),
+    },
+    execute_rz_asm: {
+      admission: "sdk",
+      run: (input, options) => service.executeRzAsm(input, options),
+    },
+    execute_rz_hash: {
+      admission: "sdk",
+      run: (input, options) => service.executeRzHash(input, options),
+    },
+    inspect_with_rz_find: {
+      admission: "sdk",
+      run: (input, options) => service.inspectWithRzFind(input, options),
+    },
+    compare_with_rz_diff: {
+      admission: "sdk",
+      session,
+      mutation: {
+        kind: "evidence",
+        retryCleanup: () => service.retryCleanup("compare_with_rz_diff"),
+        prepare: async (input) =>
+          ok((signal) => service.compareWithRzDiff(input, { signal })),
+      },
+    },
+    inspect_with_rz_sign: {
+      admission: "sdk",
+      session,
+      mutation: {
+        kind: "evidence",
+        retryCleanup: () => service.retryCleanup("inspect_with_rz_sign"),
+        prepare: async (input) =>
+          ok((signal) => service.inspectWithRzSign(input, { signal })),
+      },
+    },
+    convert_with_rz_ax: {
+      admission: "sdk",
+      run: (input, options) => service.convertWithRzAx(input, options),
+    },
+    generate_with_rz_gg: {
+      admission: "sdk",
+      run: (input, options) => service.generateWithRzGg(input, options),
+    },
+    run_with_rz_run: {
+      admission: "sdk",
+      session,
+      mutation: {
+        kind: "evidence",
+        retryCleanup: () => service.retryCleanup("run_with_rz_run"),
+        prepare: async (input) =>
+          ok((signal) => service.runWithRzRun(input, { signal })),
+      },
+    },
+    archive_with_rz_ar: {
+      admission: "sdk",
+      session,
+      mutation: {
+        kind: "evidence",
+        retryCleanup: () => service.retryCleanup("archive_with_rz_ar"),
+        prepare: async (input) =>
+          ok((signal) => service.archiveWithRzAr(input, { signal })),
+      },
+    },
+    inspect_with_rizin: {
+      admission: "sdk",
+      run: (input, options) => service.inspectWithRizin(input, options),
+    },
+    analyze_function_with_rizin: {
+      admission: "sdk",
+      run: (input, options) => service.analyzeFunctionWithRizin(input, options),
+    },
   })) satisfies Bind<ReverseEngineeringToolOptions>,
   rizinDebug: bindRizinDebugTools satisfies Bind<RizinDebugToolOptions>,
+  rizinAnalysis:
+    bindRizinAnalysisTools satisfies Bind<RizinAnalysisToolOptions>,
   gdb: bindGdbTools satisfies Bind<GdbToolOptions>,
   browserObservation:
     bindBrowserObservationTools satisfies Bind<BrowserObservationToolOptions>,

@@ -9,6 +9,7 @@ export const HOST_RESTRICTED_FEATURES = [
   "firmwareExtraction",
   "javascriptRecovery",
   "persistentDebugger",
+  "rizinDebugPlatform",
 ] as const;
 export type HostRestrictedFeature = (typeof HOST_RESTRICTED_FEATURES)[number];
 

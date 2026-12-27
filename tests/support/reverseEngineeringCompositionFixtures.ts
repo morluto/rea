@@ -78,4 +78,11 @@ export const unusedReverseEngineeringCommands = (
       repair: fixtureCommandRepair,
       identity: { id: "test.rizin", name: "Test Rizin", version: null },
     }),
+  rizinSuite: () =>
+    ok({
+      executable: "unused-rizin",
+      arguments: [],
+      repair: fixtureCommandRepair,
+      identity: { id: "test.rizin", name: "Test Rizin", version: null },
+    }),
 });

@@ -138,6 +138,7 @@ import { PROTOBUF_DESCRIPTORS_PROVIDER_IDENTITY } from "../dotnet/protobuf/Proto
 import { MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY } from "../dotnet/features/ManagedFeatureInventoryProviderIdentity.js";
 import { DEB_PACKAGE_PROVIDER_IDENTITY } from "../deb/DebPackageProviderIdentity.js";
 import { RIZIN_DEBUGGER_PROVIDER_IDENTITY } from "../rizin/RizinDebuggerProviderIdentity.js";
+import { RIZIN_ANALYSIS_PROVIDER_IDENTITY } from "../rizin/RizinAnalysisProviderMetadata.js";
 import { RIZIN_PROVIDER_IDENTITY } from "../rizin/RizinProviderIdentity.js";
 import { RUST_BINARY_PROVIDER_IDENTITY } from "../rust/RustBinaryProviderIdentity.js";
 import { SIGROK_PROVIDER_IDENTITY } from "../signals/SigrokProviderIdentity.js";
@@ -688,13 +689,34 @@ export const CAPABILITY_DECLARATIONS = {
   reverseEngineering: {
     providers: [
       providerBinding(OBJDUMP_PROVIDER_IDENTITY, ["inspect_with_objdump"]),
-      providerBinding(RIZIN_PROVIDER_IDENTITY, ["execute_rizin_command"]),
+      providerBinding(RIZIN_PROVIDER_IDENTITY, [
+        "execute_rizin_command",
+        "inspect_with_rz_bin",
+        "execute_rz_asm",
+        "execute_rz_hash",
+        "inspect_with_rz_find",
+        "compare_with_rz_diff",
+        "inspect_with_rz_sign",
+        "convert_with_rz_ax",
+        "generate_with_rz_gg",
+        "run_with_rz_run",
+        "archive_with_rz_ar",
+        "inspect_with_rizin",
+        "analyze_function_with_rizin",
+      ]),
     ],
   },
   rizinDebugSessions: {
     providers: [
       providerBinding(RIZIN_DEBUGGER_PROVIDER_IDENTITY, {
         group: "RIZIN_DEBUG_TOOL_CONTRACTS",
+      }),
+    ],
+  },
+  rizinAnalysisSessions: {
+    providers: [
+      providerBinding(RIZIN_ANALYSIS_PROVIDER_IDENTITY, {
+        group: "RIZIN_SESSION_TOOL_CONTRACTS",
       }),
     ],
   },
