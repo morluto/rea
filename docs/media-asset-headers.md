@@ -110,8 +110,10 @@ header before identifying the codec.
   coverage is unknown. More than 256 audio tracks refuses as malformed, as in
   both demuxers. Coverage is unknown if the frame count, width, height,
   frame-rate numerator or denominator is zero, or if the largest frame
-  exceeds the declared file size. The reader retains the header values
-  and any frame regions it can locate.
+  exceeds the declared file size. When the frame-offset table fits within
+  that size, the largest frame must also fit in the declared bytes after
+  the table. Trailing bytes outside the declared file do not count. The
+  reader retains the header values and any frame regions it can locate.
 - **Vulkan pipeline cache**: VersionOne `headerSize`, `headerVersion`,
   `vendorID`, `deviceID` and `pipelineCacheUUID`. A cache that ends at the
   32-byte header lists only `header.bin`. In that case `opaque_bytes` is 0,
