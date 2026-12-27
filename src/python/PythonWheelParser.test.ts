@@ -385,6 +385,50 @@ it.each(["", "Tag:  \t\n"])(
   },
 );
 
+it("flags a renamed distribution even when the tags and RECORD still match", async () => {
+  const bytes = await pythonWheelFixture();
+  const report = await parse(bytes, {
+    path: `/artifacts/${PYTHON_WHEEL_FIXTURE_NAME.replace("demo_pkg", "demopkg")}`,
+  });
+  expect(report.filename?.distribution).toBe("demopkg");
+  expect(report.metadata?.name).toBe("demo-pkg");
+  expect(report.limitations).toContain(WHEEL_LIMITATIONS.distributionMismatch);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+  expect(report.coverage.status).toBe("complete");
+  expect(report.record_states.hash_mismatch).toBe(0);
+});
+
+it("compares distribution names after folding case and runs of separators", async () => {
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/METADATA`]:
+        "Metadata-Version: 2.1\nName: Demo.-_Pkg\nVersion: 1.2.3\n",
+    },
+  });
+  const report = await parse(bytes, {
+    path: `/artifacts/${PYTHON_WHEEL_FIXTURE_NAME.replace("demo_pkg", "DEMO.pkg")}`,
+  });
+  expect(report.filename?.distribution).toBe("DEMO.pkg");
+  expect(report.metadata?.name).toBe("Demo.-_Pkg");
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.distributionMismatch,
+  );
+});
+
+it("does not guess a distribution when the Name header is ambiguous", async () => {
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/METADATA`]:
+        "Metadata-Version: 2.1\nName: one\nName: two\nVersion: 1.2.3\n",
+    },
+  });
+  const report = await parse(bytes);
+  expect(report.metadata?.name).toBeNull();
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.distributionMismatch,
+  );
+});
+
 it("compares expanded wheel tags without losing their original spelling", async () => {
   const tags = ["py2-NONE-Any", "Py3-none-ANY", "py3-none-any"];
   const bytes = await pythonWheelFixture({
