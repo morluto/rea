@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
 
 import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
+import { PYTHON_RENPY_ARCHIVES } from "../../../../src/domain/renpyArchive.fixture.js";
 import { anvilRegionFixture } from "../../../../src/domain/anvilRegion.fixture.js";
 import { im4p } from "../../../../src/domain/apple/image4.fixture.js";
 import { applePefContainer } from "../../../../src/domain/apple/pef.fixture.js";
@@ -17,7 +18,10 @@ import {
   gameBoyRom,
   gbaRom,
 } from "../../../../src/domain/handheldRom.fixture.js";
-import { luaBytecodeChunk } from "../../../../src/domain/luaBytecode.fixture.js";
+import {
+  luaBytecodeChunk,
+  luajitBytecodeChunk,
+} from "../../../../src/domain/luaBytecode.fixture.js";
 import { megaDriveRom } from "../../../../src/domain/megaDriveRom.fixture.js";
 import { mqlProgram } from "../../../../src/domain/mqlProgram.fixture.js";
 import { n64RomImage } from "../../../../src/domain/n64Rom.fixture.js";
@@ -295,6 +299,7 @@ it.each([
     () => anvilRegionFixture([{ x: 0, z: 0, sector: 2 }]),
   ],
   ["mega-drive-rom", "game.bin", () => megaDriveRom()],
+  ["renpy-archive", "archive.rpa", () => PYTHON_RENPY_ARCHIVES[0]!.bytes],
 ] as const)(
   "inventories %s without a follow-up probe",
   async (format, file, bytes) => {
@@ -402,6 +407,49 @@ it.each([
         prototype: 1,
         parent: 0,
         depth: 1,
+        instructions: 1,
+        parameters: 1,
+      },
+    },
+  },
+  {
+    name: "a precompiled LuaJIT chunk",
+    file: "game.ljc",
+    bytes: () =>
+      luajitBytecodeChunk({
+        version: "2.1",
+        flags: 0x08,
+        source: "@game.lua",
+        prototypes: [
+          { instructions: [0x0000_004b], parameters: 1, framesize: 3 },
+          { instructions: [0x0000_0034, 0x0000_004b], framesize: 2 },
+        ],
+      }),
+    format: "lua-bytecode",
+    members: {
+      ".": {
+        kind: "lua-bytecode",
+        version: "luajit-2.1",
+        format_byte: null,
+        endianness: "little",
+        prototype_count: 2,
+        max_depth: null,
+        source: "@game.lua",
+        trailing_bytes: 0,
+        luajit: {
+          flags: 0x08,
+          big_endian: false,
+          stripped: false,
+          ffi: false,
+          fr2: true,
+        },
+      },
+      "prototypes/0000/code.bin": {
+        kind: "lua-bytecode-entry",
+        prototype: 0,
+        parent: null,
+        depth: null,
+        children: null,
         instructions: 1,
         parameters: 1,
       },

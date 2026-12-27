@@ -200,6 +200,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/boundary/filesystem/ciRequiredLanes.test.ts",
     "tests/boundary/filesystem/workflowActionPinning.test.ts",
   ].map((owner) => [".github/workflows/pr-title.yml", owner]),
+  ...[
+    "tests/boundary/pcap/pcapProviderCrossPlatform.test.ts",
+    "tests/boundary/pcap/pcapProviderWindowsStubs.test.ts",
+  ].map((owner) => ["tests/fixtures/pcap/{tshark,capinfos}-stub.cmd", owner]),
   [
     "tests/fixtures/cli-parity/*.txt",
     "tests/boundary/cli/cliParityGoldens.test.ts",
@@ -211,6 +215,10 @@ const EXPLICIT_TEST_OWNERS = [
   [
     "tests/support/targetFailure/readers/*.ts",
     "tests/acceptance/targetFailureConformance.test.ts",
+  ],
+  [
+    "src/domain/firmware/devicetreeParser.ts",
+    "tests/acceptance/devicetreeCli.test.ts",
   ],
   [
     "src/domain/managed/managedMemberPointers.ts",
@@ -227,6 +235,26 @@ const EXPLICIT_TEST_OWNERS = [
   [
     "src/resources/ZipArtifactReader.ts",
     "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
+  ],
+  ...[
+    "src/artifacts/Zip64TailCompatibility.test.ts",
+    "src/artifacts/ZipArtifactReader.test.ts",
+    "src/artifacts/ZipMemberRegion.test.ts",
+    "tests/acceptance/artifactZipLeadingBytes.test.ts",
+    "tests/acceptance/artifactZipOptionalZip64.test.ts",
+    "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
+    "tests/boundary/filesystem/zip64LeadingBytes.test.ts",
+    "tests/boundary/providers/desktopEmptyZip.test.ts",
+    "tests/boundary/providers/desktopZipComments.test.ts",
+    "tests/boundary/providers/desktopZipPython.test.ts",
+  ].map((owner) => ["src/resources/Zip64TailReader.ts", owner]),
+  [
+    "src/domain/il2cpp/il2cppMetadata.ts",
+    "tests/boundary/cli/artifactInputLimits.test.ts",
+  ],
+  [
+    "src/il2cpp/Il2cppMetadataProvider.ts",
+    "tests/boundary/cli/artifactInputLimits.test.ts",
   ],
   [
     "src/resources/AsarHeader.ts",

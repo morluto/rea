@@ -168,9 +168,9 @@ explicit path or endpoint and do not need it.
   `inspect_firmware_regions` or `extract_firmware` with caller-supplied
   Binwalk or Unblob. Extraction needs a caller-selected new absolute output
   directory. See the [firmware guide](https://github.com/morluto/rea/blob/main/docs/guides/firmware/firmware-analysis.md).
-- ESP32-family app or bootloader image (`0xE9` magic): `inspect_artifact`
-  without a provider. An ESP8266 image shares the magic: open it with
-  `format: "esp8266-image"`. See the ESP section of
+- ESP32-family app or bootloader image (`0xE9` magic): `open_binary` with no
+  `provider_id`, then `inspect_artifact`. An ESP8266 image shares the magic:
+  open it with `format: "esp8266-image"`. See the ESP section of
   `references/native-and-artifacts.md`.
 - .NET NativeAOT PE/ELF: native Ghidra analysis. Native code can yield pseudocode;
   consult the NativeAOT workflow in `references/native-and-artifacts.md` for
@@ -287,6 +287,8 @@ explicit path or endpoint and do not need it.
     [Maven and Gradle guide](https://github.com/morluto/rea/blob/main/docs/maven-gradle-metadata.md).
   - PE tables and PE or ELF exports. `inspect_pe_certificates`, `inspect_pe_imports`, `inspect_pe_load_config`, `inspect_pe_resources`, `inspect_native_exports`.
     [certificates](https://github.com/morluto/rea/blob/main/docs/pe-certificates.md), [imports](https://github.com/morluto/rea/blob/main/docs/pe-imports.md), [load configuration](https://github.com/morluto/rea/blob/main/docs/pe-load-config.md).
+  - MFC classes and the code that saves their files. `inspect_mfc_classes`.
+    [MFC guide](https://github.com/morluto/rea/blob/main/docs/guides/native/mfc-classes.md).
   - Windows shortcuts. `inspect_windows_shortcut`.
     [shortcut guide](https://github.com/morluto/rea/blob/main/docs/guides/native/windows-shortcut.md).
   - ELF, PE or Mach-O hardening. `inspect_binary_hardening`. Use
@@ -300,6 +302,8 @@ explicit path or endpoint and do not need it.
     [initializer guide](https://github.com/morluto/rea/blob/main/docs/guides/native/native-initializers.md).
   - Apple crash reports. `inspect_apple_ips`.
     [Apple IPS guide](https://github.com/morluto/rea/blob/main/docs/apple-ips.md).
+  - Apple privacy manifests and required-reason APIs. `inspect_privacy_manifests`.
+    [privacy manifests](https://github.com/morluto/rea/blob/main/docs/guides/apple/privacy-manifests.md).
   - Apple provisioning profiles and signed entitlements. `inspect_provisioning_profile`.
     [provisioning profiles](https://github.com/morluto/rea/blob/main/docs/guides/apple/provisioning-profiles.md).
   - Linux kernel modules and build configuration. `inspect_kernel_module`, `inspect_kernel_build_config`.

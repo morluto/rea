@@ -6,6 +6,12 @@ import { expect, it } from "vitest";
 import { RequestTrackingMcpServer } from "../../../src/server/RequestTrackingMcpServer.js";
 import { runOrderedBatchCalls } from "../../../src/cli/batchSession.js";
 import { createDeferred } from "../../fixtures/binarySession.js";
+import { OwnerCancellation } from "../../../src/domain/analysisErrorCore.js";
+import {
+  McpToolRequest,
+  runMcpToolRequest,
+} from "../../../src/server/McpToolRequest.js";
+import { parseCancelledMcpDelivery } from "../../fixtures/mcpToolError.js";
 
 it("waits for a timed-out handler's finalization before continuing", async () => {
   const finalizing = createDeferred<void>();
@@ -130,4 +136,30 @@ it("keeps local successes whole through scoped delivery while the wire still enf
     forwarded,
   );
   expect(combined).toEqual({ ...local, content: forwarded });
+});
+
+it("observes queued cancellation while measuring a forwarded screenshot", async () => {
+  const contract = toolContract("start_build_computer");
+  const delivery = createToolResultDelivery(1024 * 1024);
+  const request = new McpToolRequest(1, contract.name);
+  const dispatched = new Promise<void>((resolve) => {
+    setImmediate(() => {
+      request.cancel(OwnerCancellation.ownerClosed);
+      resolve();
+    });
+  });
+  try {
+    const result = await runMcpToolRequest(request, () =>
+      delivery.toForwardedToolResult(ok({ computer_id: "fixture" }), contract, [
+        {
+          type: "image",
+          mimeType: "image/png",
+          data: "A".repeat(768 * 1024),
+        },
+      ]),
+    );
+    parseCancelledMcpDelivery(result);
+  } finally {
+    await dispatched;
+  }
 });

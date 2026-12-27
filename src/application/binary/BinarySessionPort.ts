@@ -117,7 +117,7 @@ export interface BinarySessionPort
   closeWithSnapshot(
     path: string,
     overwrite: boolean,
-    options?: Pick<ExecutionOptions, "progress"> & {
+    options?: Pick<ExecutionOptions, "progress" | "signal"> & {
       readonly cleanupRetry?: AnalysisCleanupRetry;
     },
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>>;

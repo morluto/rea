@@ -119,6 +119,7 @@ jobs:
       go_binary: ${{ steps.plan.outputs.go_binary }}
       rizin_provider: ${{ steps.plan.outputs.rizin_provider }}
       android_metadata: ${{ steps.plan.outputs.android_metadata }}
+      android_cli_mcp: ${{ steps.plan.outputs.android_cli_mcp }}
       website: ${{ steps.plan.outputs.website }}
       matrix: ${{ steps.plan.outputs.matrix }}
       test_selection: ${{ steps.plan.outputs.test_selection }}
@@ -1689,8 +1690,10 @@ jobs:
 
   android_metadata:
     needs: [changes, static]
-    if: needs.changes.outputs.android_metadata == 'true'
+    if: needs.changes.outputs.android_metadata == 'true' || needs.changes.outputs.android_cli_mcp == 'true'
     uses: ./.github/workflows/real-android-metadata.yml
+    with:
+      verify_x64: ${{ needs.changes.outputs.android_cli_mcp == 'true' }}
 
   website:
     needs: [changes, static]

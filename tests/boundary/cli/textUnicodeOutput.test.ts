@@ -162,6 +162,38 @@ it.each(["\ud800", "\u0000"])(
   },
 );
 
+it.each([
+  {
+    value: { rows: [{ name: "a\u0000b" }] },
+    flags: ["--filter-output", "rows[].name"],
+  },
+  { value: { ["bad\ud800"]: "value" }, flags: ["--full-output"] },
+])(
+  "refuses to count unrenderable Markdown with $flags",
+  async ({ value, flags }) => {
+    const { output, capturedText } = await writeCaptured(
+      "md",
+      value,
+      ...flags,
+      "--token-count",
+    );
+    expect(output.error).toMatchObject({ code: "invalid_request" });
+    expect(capturedText()).toContain("Markdown cannot preserve NUL");
+  },
+);
+
+it("counts only the selected Markdown when an omitted field cannot be rendered", async () => {
+  const value = { kept: "😀�", omitted: "\u0000\ud800" };
+  const flags = ["--filter-output", "kept"];
+  const rendered = await writeCaptured("md", value, ...flags);
+  const counted = await writeCaptured("md", value, ...flags, "--token-count");
+  expect(rendered.output.error).toBeUndefined();
+  expect(counted.output.error).toBeUndefined();
+  expect(Number(counted.capturedText())).toBe(
+    estimateTokenCount(rendered.capturedText()),
+  );
+});
+
 it("refuses unrepresentable delimited cells and column names before output", () => {
   for (const [rows, fields] of [
     [[{ x: "\ud800" }], ["x"]],

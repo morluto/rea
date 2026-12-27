@@ -199,9 +199,14 @@ Evidence is attached.
 
 ## Resource bounds and verification
 
-The file-byte allowance and conservative expanded-facts allowance are each
-32 MiB resource policies, not OpenAPI format limits. `max_file_bytes` can lower
-the input allowance. `max_alias_expansions` bounds YAML alias expansion for an
+The input file allowance defaults to 32 MiB and `max_file_bytes` can lower it.
+OpenAPI and GraphQL share a per-call `max_fact_bytes` allowance for estimated
+retained facts. It defaults to 32 MiB and accepts 1 byte through 128 MiB.
+The CLI spelling is `--max-fact-bytes`. On refusal, read `details.limit` and
+raise this allowance for the next call if needed. Collection stops at the
+first excess, so a complete required total is unavailable.
+
+`max_alias_expansions` bounds YAML alias expansion for an
 OpenAPI YAML document (default 100, up to 1,000,000); a document that shares an
 anchor across more nodes than the budget admits is refused with `details.limit`
 naming the parameter, so raise it rather than editing the anchors. Native JSON
@@ -305,9 +310,9 @@ failure retains known source identities and available interpreted Evidence;
 syntax diagnostics do not quote source text. Complete Evidence contains facts,
 not original document bytes. An exhausted page never upgrades source coverage.
 
-Each file has the same configurable maximum of 32 MiB. Conservatively charged
-facts share a 32 MiB allowance; text/AST allocation is admitted against available
-heap. The parser admits at most 262,144 lexical tokens and 65,536 comments per
+Each file has the same configurable maximum of 32 MiB. Facts from both files
+share the call's `max_fact_bytes` allowance. Text and AST allocation are admitted
+against available heap. The parser admits at most 262,144 lexical tokens and 65,536 comments per
 document; subsequent iterative AST admission limits traversal depth to 128.
 These are REA resource policies, not GraphQL language limits. Very deep input can
 be refused by the parser before AST admission. Selected replies reduce transport

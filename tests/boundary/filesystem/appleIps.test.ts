@@ -12,11 +12,20 @@ describe("Apple IPS stable filesystem boundary", () => {
   it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-apple-ips-budget-");
     const path = join(root, "report.ips");
-    await writeFile(path, appleIpsBytes());
+    const bytes = appleIpsBytes();
+    await writeFile(path, bytes);
     const service = createAppleIpsService();
     const tooSmall = await service.inspect({ path, max_file_bytes: 64 });
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
-    expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
+    expect(tooSmall.error).toMatchObject({
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: {
+        max_file_bytes: 64,
+        observed_file_bytes: bytes.length,
+        selected_input: "path",
+      },
+      limit: { parameter: "max_file_bytes", required_value: bytes.length },
+    });
   });
 
   it("maps register, fixed structural and UTF-8 refusals to typed errors", async () => {

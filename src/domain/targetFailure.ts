@@ -37,6 +37,7 @@ export interface TargetFailureFacts {
   readonly format: string;
   readonly detail: string;
   readonly offset?: number;
+  readonly offsetSpace?: "decompressed";
   readonly field?: string;
 }
 
@@ -230,6 +231,9 @@ export const targetFailureDetails = (
     failure_kind: failure.kind,
     format: failure.format,
     ...(failure.offset === undefined ? {} : { offset: failure.offset }),
+    ...(failure.offsetSpace === undefined
+      ? {}
+      : { offset_space: failure.offsetSpace }),
     ...(failure.field === undefined ? {} : { field: failure.field }),
   };
   switch (failure.kind) {

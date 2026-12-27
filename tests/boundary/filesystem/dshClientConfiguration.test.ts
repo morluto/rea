@@ -200,11 +200,17 @@ describe("DeepSeek Harness Cordis patch registration", () => {
       config:
         - id: caller-peer
           name: caller-plugin
+          config:
+            prompt: |- # optional prompt
+            template: "Always answer in Chinese.\\n \\nPreserve user preferences."
+            expression: !!js >- # optional expression
 `;
     await write(initial);
     expect(await setup()).toBe("configured");
     const text = await read();
     expect(text).toContain("# Harness home patch");
+    expect(text).toContain("# optional prompt");
+    expect(text).toContain("# optional expression");
     const callerPatches = cordisPatches(initial);
     expect(cordisPatches(text)).toEqual([
       ...callerPatches,
@@ -416,6 +422,59 @@ describe("DeepSeek Harness repair boundaries", () => {
       expect(await read()).toBe(initial);
     },
   );
+
+  it.each(["null", "caller-value", "[caller-value]"])(
+    "refuses to edit REA config %s but removes the owned row",
+    async (config) => {
+      const {
+        write,
+        read,
+        inspect,
+        setup,
+        uninstall,
+        readBackup,
+        expectNoBackup,
+      } = await harnessClient();
+      const initial = `# caller patch
+- insert:
+    - id: other
+      name: caller-plugin
+    - id: rea-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config: ${config}
+`;
+      await write(initial);
+      expect(await inspect()).toMatchObject({
+        status: "invalid",
+        remediation: expect.stringContaining("config: Use a literal mapping"),
+      });
+      expect(await setup()).toBe("failed");
+      expect(await read()).toBe(initial);
+      await expectNoBackup();
+      expect(await uninstall()).toBe("removed");
+      expect(await read()).toContain("# caller patch");
+      expect(parseYaml(await read())).toEqual([
+        { insert: [{ id: "other", name: "caller-plugin" }] },
+      ]);
+      expect(await readBackup()).toBe(initial);
+    },
+  );
+
+  it("refuses a multi-document patch without losing caller content", async () => {
+    const { write, read, setup, uninstall, expectNoBackup } =
+      await harnessClient();
+    const initial = `${staleRegistrationYaml()}---
+# preserve the second document and its comment
+- insert:
+    - id: caller
+      name: caller-plugin
+`;
+    await write(initial);
+    expect(await setup()).toBe("failed");
+    expect(await uninstall()).toBe("failed");
+    expect(await read()).toBe(initial);
+    await expectNoBackup();
+  });
 
   it("keeps Harness's null insert no-op editable", async () => {
     const { write, setup } = await harnessClient();

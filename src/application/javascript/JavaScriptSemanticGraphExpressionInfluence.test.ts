@@ -2,23 +2,31 @@ import { expect, it } from "vitest";
 import { graphForJavaScript } from "../../../tests/fixtures/javascriptSemanticGraph.js";
 import { queryJavaScriptSemanticGraph } from "../../domain/javascript/javascriptSemanticQuery.js";
 import { resolveJavaScriptSemanticQuerySeeds } from "../../domain/javascript/javascriptSemanticQueryIdentity.js";
-import { javaScriptSemanticQueryInputSchema } from "../../domain/javascript/javascriptSemanticQuerySchemas.js";
+import {
+  javaScriptSemanticQueryInputSchema,
+  type JavaScriptSemanticQueryInput,
+} from "../../domain/javascript/javascriptSemanticQuerySchemas.js";
 import { parseJavaScriptSource } from "../../domain/javascript/javascriptSourceParser.js";
 import { analyzeParsedJavaScriptSemanticsSteps } from "../../domain/javascript/javascriptSemanticAnalysis.js";
 import { completeSemanticSteps } from "../../domain/javascript/javascriptSemanticTraversal.js";
 
-const trace = (body: string) => {
-  const graph = graphForJavaScript(
-    `const base = "https://example.test"; ${body}`,
-  );
-  return queryJavaScriptSemanticGraph(
+const base = "https://example.test";
+const withBase = (body: string) =>
+  graphForJavaScript(`const base = "${base}"; ${body}`);
+const forwardFrom = (
+  graph: ReturnType<typeof graphForJavaScript>,
+  seed: JavaScriptSemanticQueryInput["seed"],
+) =>
+  queryJavaScriptSemanticGraph(
     graph,
     javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "literal", value: "https://example.test" },
+      seed,
       direction: "forward-influence",
     }),
   );
-};
+
+const trace = (body: string) =>
+  forwardFrom(withBase(body), { kind: "literal", value: base });
 
 it.each([
   ["declaration", 'const url = base + "/x"; fetch(url);'],
@@ -34,42 +42,25 @@ it.each([
   );
 });
 
-it("explains an unmodeled dynamic call result at the reached argument", () => {
-  const result = trace('const url = wrap(base + "/x"); fetch(url);');
-  expect(result.unknowns).toContainEqual(
-    expect.objectContaining({
-      reason: "dynamic-call",
-      family: "data-flow",
-      relation_kinds: ["influences"],
-    }),
-  );
+const dynamicCall = expect.objectContaining({
+  reason: "dynamic-call",
+  family: "data-flow",
+  relation_kinds: ["influences"],
 });
-
 it.each([
+  'const url = wrap(base + "/x"); fetch(url);',
   'const obj = { url: wrap(base + "/x") }; fetch(obj.url);',
   'function address() { return wrap(base + "/x"); }',
   'consume(wrap(base + "/x"));',
-])("keeps nested dynamic call return influence unknown: %s", (body) => {
+])("keeps dynamic call return influence unknown: %s", (body) => {
   const result = trace(body);
   expect(result.status).not.toBe("found");
-  expect(result.unknowns).toContainEqual(
-    expect.objectContaining({
-      reason: "dynamic-call",
-      family: "data-flow",
-      relation_kinds: ["influences"],
-    }),
-  );
+  expect(result.unknowns).toContainEqual(dynamicCall);
 });
 
 it("does not report an unused dynamic call result as a missing value", () => {
   const result = trace('consume(base + "/x");');
-  expect(result.unknowns).not.toContainEqual(
-    expect.objectContaining({
-      reason: "dynamic-call",
-      family: "data-flow",
-      relation_kinds: ["influences"],
-    }),
-  );
+  expect(result.unknowns).not.toContainEqual(dynamicCall);
 });
 
 it("bounds operator production before graph admission and reports truncation", () => {
@@ -125,13 +116,7 @@ it.each(['"/unique"', "`/unique`"])(
     const graph = graphForJavaScript(
       `const prefix = "root"; const path = prefix + ${operand}; fetch(path);`,
     );
-    const result = queryJavaScriptSemanticGraph(
-      graph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "literal", value: "/unique" },
-        direction: "forward-influence",
-      }),
-    );
+    const result = forwardFrom(graph, { kind: "literal", value: "/unique" });
     expect(result.nodes.map((node) => node.label)).toContain("argument 0");
   },
 );
@@ -151,28 +136,28 @@ it("marks a short-circuited operand as conditional without claiming alias identi
   ).toBe("base");
 });
 
-it("reports uncertainty on a read inside an unsupported operand", () => {
-  const result = trace('const url = format(base) + "/x"; fetch(url);');
-  expect(result.status).toBe("partial");
-  expect(
-    result.unknowns.some((unknown) =>
-      unknown.detail.includes("unmodeled operator operand"),
-    ),
-  ).toBe(true);
-});
+it.each([
+  'const url = format(base) + "/x"; fetch(url);',
+  'const url = (touch(base), "fixed"); fetch(url);',
+])(
+  "reports uncertainty on a read inside an unsupported operand: %s",
+  (body) => {
+    const result = trace(body);
+    expect(result.status).toBe("partial");
+    expect(
+      result.unknowns.some((unknown) =>
+        unknown.detail.includes("unmodeled operator operand"),
+      ),
+    ).toBe(true);
+  },
+);
 
 it.each([
   'function answer() { return "return-only"; }',
   'const answer = () => "return-only";',
 ])("seeds a literal returned directly: %s", (source) => {
   const graph = graphForJavaScript(source);
-  const result = queryJavaScriptSemanticGraph(
-    graph,
-    javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "literal", value: "return-only" },
-      direction: "forward-influence",
-    }),
-  );
+  const result = forwardFrom(graph, { kind: "literal", value: "return-only" });
   expect(result.summary.total_seed_matches).toBeGreaterThan(0);
   expect(result.nodes.map((node) => node.label)).toContain("return");
 });
@@ -189,16 +174,6 @@ it("marks a logical assignment's transformed input conditional", () => {
         ?.label === "value",
   );
   expect(conditional).toBeDefined();
-});
-
-it("keeps sequence side effects unknown instead of attributing earlier values directly", () => {
-  const result = trace('const url = (touch(base), "fixed"); fetch(url);');
-  expect(result.status).toBe("partial");
-  expect(
-    result.unknowns.some((unknown) =>
-      unknown.detail.includes("unmodeled operator operand"),
-    ),
-  ).toBe(true);
 });
 
 it.each([
@@ -228,9 +203,7 @@ it.each([
 ])(
   "resolves identifier alias and reaches default forward influence across %s sequence argument",
   (_label, body) => {
-    const graph = graphForJavaScript(
-      `const base = "https://example.test"; ${body}`,
-    );
+    const graph = withBase(body);
     const argumentNode = graph.nodes.find(
       (node) => node.label === "argument 0",
     );
@@ -246,16 +219,14 @@ it.each([
     );
     expect(sourceNode?.label).toBe("base");
     expect(aliasEdges[0]?.resolution).toBe("resolved");
-    const forward = trace(body);
+    const forward = forwardFrom(graph, { kind: "literal", value: base });
     expect(forward.nodes.map((node) => node.label)).toContain("argument 0");
     expect(forward.unknowns).toEqual([]);
   },
 );
 
 it("keeps impure sequence call arguments conservative without resolved alias shortcuts", () => {
-  const graph = graphForJavaScript(
-    'const base = "https://example.test"; fetch((sideEffect(), base));',
-  );
+  const graph = withBase("fetch((sideEffect(), base));");
   const argumentNode = graph.nodes.find((node) => node.label === "argument 0");
   if (argumentNode === undefined) throw new Error("Expected argument 0 node");
   expect(
@@ -266,7 +237,7 @@ it("keeps impure sequence call arguments conservative without resolved alias sho
         edge.resolution === "resolved",
     ),
   ).toBe(false);
-  const forward = trace("fetch((sideEffect(), base));");
+  const forward = forwardFrom(graph, { kind: "literal", value: base });
   expect(forward.status).toBe("partial");
   expect(
     forward.unknowns.some(
@@ -345,13 +316,10 @@ it.each([
         (node) => node.node_id === aliasInputs[0]?.source_node_id,
       )?.label,
     ).toBe("base");
-    const fromBase = queryJavaScriptSemanticGraph(
-      graph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "semantic-node", node_id: baseNode.node_id },
-        direction: "forward-influence",
-      }),
-    );
+    const fromBase = forwardFrom(graph, {
+      kind: "semantic-node",
+      node_id: baseNode.node_id,
+    });
     expect(fromBase.status).toBe("found");
     expect(fromBase.unknowns).toEqual([]);
     expect(fromBase.nodes.map((node) => node.label)).toEqual(
@@ -360,13 +328,10 @@ it.each([
     expect(fromBase.nodes.some((node) => node.label === "undefined")).toBe(
       false,
     );
-    const fromLiteral = queryJavaScriptSemanticGraph(
-      graph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "literal", value: "unique" },
-        direction: "forward-influence",
-      }),
-    );
+    const fromLiteral = forwardFrom(graph, {
+      kind: "literal",
+      value: "unique",
+    });
     expect(fromLiteral.unknowns).toEqual([]);
     expect(fromLiteral.nodes.map((node) => node.label)).toEqual(
       expect.arrayContaining(["alias", "argument 0"]),
@@ -378,13 +343,10 @@ it.each([
       (node) => node.kind === "parameter" && node.label === "base",
     );
     if (paramNode === undefined) throw new Error("Expected base parameter");
-    const fromParam = queryJavaScriptSemanticGraph(
-      dynamicGraph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "semantic-node", node_id: paramNode.node_id },
-        direction: "forward-influence",
-      }),
-    );
+    const fromParam = forwardFrom(dynamicGraph, {
+      kind: "semantic-node",
+      node_id: paramNode.node_id,
+    });
     expect(fromParam.nodes.map((node) => node.label)).toEqual(
       expect.arrayContaining(["alias", "argument 0"]),
     );
@@ -419,13 +381,10 @@ it.each([
           edge.target_node_id === aliasNode.node_id,
       ),
     ).toBe(false);
-    const fromBase = queryJavaScriptSemanticGraph(
-      graph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "semantic-node", node_id: baseNode.node_id },
-        direction: "forward-influence",
-      }),
-    );
+    const fromBase = forwardFrom(graph, {
+      kind: "semantic-node",
+      node_id: baseNode.node_id,
+    });
     expect(fromBase.status).toBe("partial");
     expect(
       fromBase.unknowns.some((unknown) => unknown.reason === "unknown-value"),
@@ -458,13 +417,7 @@ it("does not treat literals inside a spread or deferred callback as direct argum
     'consume(...["spread-only"], () => "deferred-only");',
   );
   for (const value of ["spread-only", "deferred-only"]) {
-    const result = queryJavaScriptSemanticGraph(
-      graph,
-      javaScriptSemanticQueryInputSchema.parse({
-        seed: { kind: "literal", value },
-        direction: "forward-influence",
-      }),
-    );
+    const result = forwardFrom(graph, { kind: "literal", value });
     expect(
       result.nodes.filter(
         (node) =>
@@ -477,7 +430,6 @@ it("does not treat literals inside a spread or deferred callback as direct argum
 it.each([
   'const obj = { url: base + "/x" }; fetch(obj.url);',
   'const values = [base + "/x"]; fetch(values[0]);',
-  'const url = wrap(base + "/x"); fetch(url);',
 ])("reports unknown when a consumer boundary is unmodeled: %s", (body) => {
   const result = trace(body);
   expect(result.status).not.toBe("found");
@@ -497,13 +449,10 @@ it("does not reuse an outer literal for the same text in a nested function", () 
   if (inner === undefined || outer === undefined)
     throw new Error("Expected separate outer and nested token literals");
   expect(inner.identity.source_range).not.toEqual(outer.identity.source_range);
-  const traced = queryJavaScriptSemanticGraph(
-    graph,
-    javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "semantic-node", node_id: outer.node_id },
-      direction: "forward-influence",
-    }),
-  );
+  const traced = forwardFrom(graph, {
+    kind: "semantic-node",
+    node_id: outer.node_id,
+  });
   expect(traced.nodes.map((node) => node.node_id)).not.toContain(inner.node_id);
 });
 
@@ -515,13 +464,7 @@ it("does not send an ignored literal argument to the call result", () => {
     (node) => node.kind === "binding" && node.label === "result",
   );
   if (resultBinding === undefined) throw new Error("Expected result binding");
-  const forward = queryJavaScriptSemanticGraph(
-    graph,
-    javaScriptSemanticQueryInputSchema.parse({
-      seed: { kind: "literal", value: "token" },
-      direction: "forward-influence",
-    }),
-  );
+  const forward = forwardFrom(graph, { kind: "literal", value: "token" });
   expect(forward.nodes.some((node) => node.kind === "call-site")).toBe(true);
   expect(forward.nodes.map((node) => node.node_id)).not.toContain(
     resultBinding.node_id,
@@ -562,7 +505,7 @@ it("keeps conditional binding candidates distinct from operand occurrences", () 
   ).toBe(4);
 });
 
-it("projects repeated operator literals with indexed lookup", () => {
+it("links each repeated operator literal to its own expression", () => {
   const count = 1_200;
   const declarations = Array.from(
     { length: count },
@@ -571,9 +514,30 @@ it("projects repeated operator literals with indexed lookup", () => {
   const graph = graphForJavaScript(
     `const input = "root";\n${declarations.join("\n")}`,
   );
+  const literals = new Map(
+    graph.nodes
+      .filter(
+        (node) => node.kind === "literal" && node.properties.value === "/item",
+      )
+      .map((node) => [node.node_id, node.identity.source_range?.start.line]),
+  );
+  expect(literals.size).toBe(count);
+  const operators = new Map(
+    graph.nodes
+      .filter((node) => node.properties.operator === "+")
+      .map((node) => [node.node_id, node.identity.source_range?.start.line]),
+  );
+  const links = graph.relations.filter(
+    (edge) =>
+      edge.relation === "influences" && literals.has(edge.source_node_id),
+  );
+  expect(links).toHaveLength(count);
+  expect(new Set(links.map((edge) => edge.source_node_id)).size).toBe(count);
   expect(
-    graph.nodes.filter(
-      (node) => node.kind === "literal" && node.properties.value === "/item",
+    links.every(
+      (edge) =>
+        operators.get(edge.target_node_id) ===
+        literals.get(edge.source_node_id),
     ),
-  ).toHaveLength(count);
+  ).toBe(true);
 });

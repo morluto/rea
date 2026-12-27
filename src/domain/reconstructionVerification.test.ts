@@ -19,7 +19,9 @@ import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "./process/processCaptureExample.j
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../contracts/artifactComparisonExample.js";
 import { createResidualUnknown } from "./residualUnknown.js";
 
-import { verifyReconstruction } from "./reconstructionVerification.js";
+import { completeSteps } from "../../tests/support/completeSteps.js";
+import { verifyReconstructionSteps } from "./reconstructionVerification.js";
+import { verifyReconstruction } from "../../tests/support/verifyReconstruction.js";
 const environment = {
   id: "fixture-linux",
   platform: "linux",
@@ -590,10 +592,13 @@ describe("reconstruction verification integrity", () => {
       behavioralSpec(comparison).claims[0],
     ];
     const bundle = createEvidenceBundle([right, comparison, left]);
-    const first = verifyReconstruction(
+    const steps = verifyReconstructionSteps(
       { name: "Compatibility", claims },
       bundle,
     );
+    for (let i = 0; i < claims.length; i += 1)
+      expect(steps.next().done).toBe(false);
+    const first = completeSteps(steps);
     const repeated = verifyReconstruction(
       {
         name: "Compatibility",

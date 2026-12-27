@@ -184,6 +184,16 @@ replaces the previous set. For a mix of tasks, use
 instead. If your app refreshes its tool list during a task, you can also use
 a [hot/cold catalog](#hotcold-catalogs).
 
+To look through large saved results during a .NET investigation, you can
+add just the tool for reading them a page at a time. For Cursor, run
+
+```sh
+npx rea-agents@latest setup --client cursor --tool-families managed,session,views
+```
+
+You can also ask your agent to run it. Review the changes and restart Cursor.
+For a different set of tools, add `views` to the list you want to keep.
+
 <a id="hotcold-catalogs"></a>
 
 ## Hot/cold catalogs

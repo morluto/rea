@@ -283,6 +283,11 @@ it("aligns the GGUF data section after an empty tensor directory", async () => {
   expect(report.tensors).toEqual([]);
   expect(report.tensor_data_offset).toBe(dataOffset);
   expect(report.artifact.header_length).toBe(base.header.length);
+  expect(await readFixtureHeader(base.header)).toMatchObject({
+    tensors: [],
+    tensor_data_offset: base.header.length,
+    artifact: { header_length: base.header.length },
+  });
 });
 
 it.each([0, 1, 2, 4, 12])(
@@ -326,19 +331,17 @@ it.each([
   },
 );
 
-it("accepts standardized GGUF metadata keys containing numeric hierarchy components", async () => {
-  const base = ggufFixture();
-  const fixture = ggufFixture({
-    metadata: [
-      { key: "general.base_model.0.name", type: 8, value: base.text("parent") },
-    ],
-  });
-  const report = await readFixtureHeader(fixture.bytes);
-  expect(report.metadata[0]).toMatchObject({
-    key: "general.base_model.0.name",
-    value: "parent",
-  });
-});
+it.each(["general.base_model.0.name", "gpt-oss.name", "wavtokenizer-dec.name"])(
+  "accepts standardized GGUF metadata key %s",
+  async (key) => {
+    const { text } = ggufFixture();
+    const fixture = ggufFixture({
+      metadata: [{ key, type: 8, value: text("parent") }],
+    });
+    const report = await readFixtureHeader(fixture.bytes);
+    expect(report.metadata[0]).toMatchObject({ key, value: "parent" });
+  },
+);
 
 it.each([67_324_752, 67_324_760, 99_999_993, 100_000_000])(
   "admits safetensors declared header length %s before its independent representation limit",
@@ -484,15 +487,25 @@ it("preserves safetensors scalar, empty and packed tensor declarations and raw s
     JSON.stringify({
       scalar: { dtype: "F4", shape: [2], data_offsets: [0, 1] },
       empty: { dtype: "F32", shape: [0], data_offsets: [0, 0] },
-    }),
+    }).replace(
+      '"shape":[0]',
+      '"shape":[18446744073709551615,0,9007199254740992]',
+    ),
     Buffer.alloc(1),
   );
   await writeFile(path, packed.bytes);
   const checked = await provider.inspect({ path, hash: "full" });
   if (!checked.ok) throw checked.error;
-  expect(checked.value.totals).toMatchObject({
-    parameter_count: "2",
-    tensor_bytes: 1,
+  expect(checked.value).toMatchObject({
+    tensors: expect.arrayContaining([
+      expect.objectContaining({
+        name: "empty",
+        shape: ["18446744073709551615", "0", "9007199254740992"],
+        parameter_count: "0",
+        storage_validation: "consistent",
+      }),
+    ]),
+    totals: { parameter_count: "2", tensor_bytes: 1 },
   });
 });
 
@@ -509,6 +522,33 @@ it("returns unknown lengths for unknown GGUF types without inventing storage siz
   });
   expect(report.coverage.tensor_ranges).toBe("partial");
   expect(report.totals.tensor_bytes).toBeNull();
+});
+
+it("reads GGUF tensor names longer than the specified 64 bytes", async () => {
+  const longName =
+    "model.diffusion_model.output_blocks.11.1.transformer_blocks.0.attn2.to_out.0.weight";
+  const namesOf = async (name: string) => {
+    const report = await readFixtureHeader(
+      ggufFixture({
+        tensors: [{ name, type: 0, shape: [2n], offset: 0n, bytes: 8 }],
+      }).bytes,
+    );
+    return {
+      name: report.tensors[0]?.name,
+      ranges: report.coverage.tensor_ranges,
+      noted: report.limitations.filter((line) =>
+        line.includes("longer than the 64 bytes"),
+      ).length,
+    };
+  };
+  expect(await namesOf(longName)).toEqual({
+    name: longName,
+    ranges: "complete",
+    noted: 1,
+  });
+  expect(await namesOf("n".repeat(65))).toMatchObject({ noted: 1 });
+  expect(await namesOf("n".repeat(64))).toMatchObject({ noted: 0 });
+  expect(await namesOf("é".repeat(33))).toMatchObject({ noted: 1 });
 });
 
 it("keeps a GGUF with no unindexed tail at complete tensor ranges", async () => {
@@ -1786,6 +1826,31 @@ it("reports a GGUF tensor whose derived byte length alone exceeds the file as tr
       extent: { availableBytes: 4, requiredBytes: 400 },
     },
   });
+});
+
+it("uses the declaration index in long-name GGUF extent errors and retains the name", async () => {
+  const name = "layer.".repeat(512);
+  const fixture = ggufFixture({
+    metadata: [],
+    tensors: [{ name, type: 0, shape: [4n], offset: 0n, bytes: 12 }],
+  });
+  const result = await inspectFixtureHeader(fixture.bytes);
+  if (result.ok) throw new Error("Truncated GGUF tensor data was accepted");
+  const error = projectAnalysisError(result.error);
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      failure_kind: "truncated",
+      field: "tensors[0].data_offset",
+      available_bytes: 12,
+      required_bytes: 16,
+    },
+  });
+  expect(error.message).toContain("tensors[0].data_offset");
+  expect(error.message.length).toBeLessThan(name.length);
+  expect(
+    parseEvidence(result.error.partialObservation).normalized_result,
+  ).toMatchObject({ tensor_declarations: [{ index: 0, name }] });
 });
 
 it("retains GGUF representation capacity when declared string bytes can fit", async () => {

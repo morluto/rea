@@ -29,6 +29,8 @@ const fixture = async () => {
     client,
     configPath,
     systemPath: join(home, "system.json"),
+    defaultsPath: join(home, "defaults.json"),
+    trustedFoldersPath: join(home, "trust.json"),
     enablementPath: join(home, ".gemini", "mcp-server-enablement.json"),
   };
 };
@@ -165,4 +167,85 @@ it("accepts a system registration whose Windows environment names differ only in
   expect(
     await readClientPolicyBlock(client, undefined, entry({ PATH: "C:\\bin" })),
   ).toMatchObject({ ok: true, value: expect.stringContaining("overrides") });
+});
+
+it.each([
+  {
+    system: { allowed: ["rea", "other"] },
+    defaults: { allowed: ["other"] },
+    user: { allowed: ["rea", "other"] },
+    block: "mcp.allowed",
+  },
+  {
+    system: { allowed: ["rea", "other"] },
+    defaults: { allowed: ["rea"] },
+    user: { allowed: ["rea", "other"] },
+  },
+  {
+    system: { allowed: ["rea", "other"] },
+    defaults: { allowed: [] },
+    user: { allowed: ["rea", "other"] },
+  },
+  {
+    system: { allowed: ["REA", "other"] },
+    defaults: { allowed: ["rea", "other"] },
+  },
+  {
+    system: { allowed: ["rea", "other"] },
+    defaults: { allowed: ["REA", "other"] },
+  },
+  { system: { allowed: [" REA "] }, defaults: {} },
+  { system: { excluded: [" REA "] }, defaults: {}, block: "mcp.excluded" },
+])(
+  "combines normalized names across system $system, default $defaults and user $user policy",
+  async ({ system, defaults, user, block }) => {
+    const { client, configPath, systemPath, defaultsPath } = await fixture();
+    await writeFile(systemPath, JSON.stringify({ mcp: system }));
+    await writeFile(defaultsPath, JSON.stringify({ mcp: defaults }));
+    if (user !== undefined)
+      await writeFile(configPath, JSON.stringify({ mcp: user }));
+    const document = await readConfigurationFile(configPath, "json");
+    if (!document.ok) throw document.error;
+
+    expect(await readClientPolicyBlock(client, document.value)).toEqual({
+      ok: true,
+      value: block === undefined ? undefined : expect.stringContaining(block),
+    });
+  },
+);
+
+it("reads workspace policy only with valid trust rules or folder trust disabled", async () => {
+  const { client, configPath, trustedFoldersPath } = await fixture();
+  const settings = client.geminiSettings;
+  if (settings === undefined) throw new Error("Gemini settings are missing");
+  const project = join(settings.workspaceDirectory, "project");
+  const inProject: SetupClient = {
+    ...client,
+    geminiSettings: { ...settings, workspaceDirectory: project },
+  };
+  await mkdir(join(project, ".gemini"), { recursive: true });
+  await writeFile(
+    join(project, ".gemini/settings.json"),
+    JSON.stringify({ mcp: { excluded: ["rea"] } }),
+  );
+  expect(await readClientPolicyBlock(inProject, undefined)).toEqual({
+    ok: true,
+    value: undefined,
+  });
+  await writeFile(trustedFoldersPath, JSON.stringify({ [project]: "INVALID" }));
+  expect(await readClientPolicyBlock(inProject, undefined)).toMatchObject({
+    ok: false,
+    error: { kind: "malformed", path: trustedFoldersPath },
+  });
+
+  await writeFile(
+    configPath,
+    JSON.stringify({ security: { folderTrust: { enabled: false } } }),
+  );
+  const user = await readConfigurationFile(configPath, "json");
+  if (!user.ok) throw user.error;
+  expect(await readClientPolicyBlock(inProject, user.value)).toMatchObject({
+    ok: true,
+    value: expect.stringContaining("mcp.excluded"),
+  });
 });

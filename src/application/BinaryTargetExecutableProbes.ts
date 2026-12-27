@@ -313,7 +313,10 @@ const readElfMetadata = async (
     const admitsTruncatedSectionTable =
       sectionTruncation.kind === "truncated_section_table" &&
       isRecordlessLegacyMipsExecHeader(parsed.value.mips) &&
-      declarations.value.abiFlags === null;
+      declarations.value.abiFlags === null &&
+      declarations.value.limitations.every(
+        ({ kind }) => kind === "truncated_section_table",
+      );
     if (!admitsTruncatedSectionTable) return err(sectionTruncation.reason);
   }
   return ok({

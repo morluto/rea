@@ -74,14 +74,12 @@ type Il2cppMetadataBudgetParameter = keyof typeof IL2CPP_METADATA_BUDGETS;
 export const il2cppBudgetLimit = (
   parameter: Il2cppMetadataBudgetParameter,
   effectiveValue: number,
-  requiredValue?: number,
 ): AnalysisParameterLimit => ({
   control_kind: "parameter",
   parameter,
   effective_value: effectiveValue,
   ...IL2CPP_METADATA_BUDGETS[parameter],
   applies_at: "next_call",
-  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
 });
 
 export const il2cppNativeIndexLimit = (

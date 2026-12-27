@@ -471,6 +471,17 @@ export const parseEvidenceBundle = (input: unknown): EvidenceBundle => {
 export const parseImmutableEvidenceBundle = (input: unknown): EvidenceBundle =>
   parseBundle(input, true);
 
+export function* parseImmutableEvidenceBundleSteps(
+  input: unknown,
+  cooperative = true,
+): Generator<void, EvidenceBundle> {
+  let examined = 0;
+  const checkpoint = cooperative
+    ? () => ++examined % BUNDLE_BATCH_SIZE === 0
+    : undefined;
+  return yield* parseBundleSteps(input, true, evidenceBundleSchema, checkpoint);
+}
+
 export const safeParseEvidenceBundle = (
   input: unknown,
 ): Result<EvidenceBundle, EvidenceBundleFailure> => readBundle(input, false);
@@ -489,14 +500,21 @@ const parseBundle = (
   input: unknown,
   seal: boolean,
   schema: z.ZodType<EvidenceBundle> = evidenceBundleSchema,
-): EvidenceBundle => {
+): EvidenceBundle => completeBundleSteps(parseBundleSteps(input, seal, schema));
+
+function* parseBundleSteps(
+  input: unknown,
+  seal: boolean,
+  schema: z.ZodType<EvidenceBundle>,
+  checkpoint?: BundleCheckpoint,
+): Generator<void, EvidenceBundle> {
   if (typeof input === "object" && input !== null) {
     const owned = immutableBundles.get(input);
     if (owned !== undefined) return owned;
   }
   admitEvidenceBundleFormat(input);
-  return authenticateBundle(schema.parse(input), seal);
-};
+  return yield* authenticateBundleSteps(schema.parse(input), seal, checkpoint);
+}
 
 export const singleEvidenceRecordIssue = (
   path: readonly (string | number)[],
@@ -556,69 +574,81 @@ const readBundle = (
 
 export const authenticateParsedEvidenceBundle = (
   parsed: EvidenceBundle,
-): EvidenceBundle => authenticateBundle(parsed, false);
+): EvidenceBundle =>
+  completeBundleSteps(authenticateBundleSteps(parsed, false));
 
-const authenticateBundle = (
+function* authenticateBundleSteps(
   parsed: EvidenceBundle,
   seal: boolean,
-): EvidenceBundle => {
-  const recordIds = parsed.records.map(({ evidence_id: id }) => id);
-  if (new Set(recordIds).size !== recordIds.length)
+  checkpoint?: BundleCheckpoint,
+): Generator<void, EvidenceBundle> {
+  const evidenceById = new Map<string, Evidence>();
+  for (const record of parsed.records) {
+    if (checkpoint?.()) yield;
+    evidenceById.set(record.evidence_id, record);
+  }
+  if (evidenceById.size !== parsed.records.length)
     throw new DuplicateEvidenceRecordError();
-  validateUnknownGraph(parsed.unknowns, parsed.records);
+  yield* validateUnknownGraphSteps(parsed.unknowns, evidenceById, checkpoint);
   const keys =
     parsed.records.length > 1 ? createCanonicalKeyEncoder() : undefined;
-  const canonical = createEvidenceBundle(
-    parsed.records.map((record, index) => {
-      try {
-        return authenticateParsedEvidence(record, seal, keys);
-      } catch (cause: unknown) {
-        if (cause instanceof z.ZodError)
-          throw new z.ZodError(
-            cause.issues.map((issue) => ({
-              ...issue,
-              path: ["records", index, ...issue.path],
-            })),
-          );
-        throw cause;
-      }
-    }),
-    parsed.unknowns,
+  const authenticated: Evidence[] = [];
+  for (const [index, record] of parsed.records.entries()) {
+    if (checkpoint?.()) yield;
+    try {
+      authenticated.push(authenticateParsedEvidence(record, seal, keys));
+    } catch (cause: unknown) {
+      if (cause instanceof z.ZodError)
+        throw new z.ZodError(
+          cause.issues.map((issue) => ({
+            ...issue,
+            path: ["records", index, ...issue.path],
+          })),
+        );
+      throw cause;
+    }
+  }
+  const canonical = yield* assembleEvidenceBundle(
+    authenticated,
+    [...parsed.unknowns],
+    checkpoint,
   );
   const differingSections: (keyof EvidenceBundle)[] = [];
   for (const section of Object.keys(canonical) as (keyof EvidenceBundle)[]) {
-    if (section === "records") {
-      let sameOrder = parsed.records.length === canonical.records.length;
-      if (sameOrder) {
-        for (let index = 0; index < parsed.records.length; index += 1) {
-          if (parsed.records[index] !== canonical.records[index]) {
-            sameOrder = false;
-            break;
-          }
-        }
-      }
-      if (!sameOrder && !equalJsonText(parsed.records, canonical.records))
-        differingSections.push("records");
-    } else if (!equalJsonText(parsed[section], canonical[section])) {
+    if (
+      section === "records" &&
+      (yield* sameEvidenceRecordOrder(
+        parsed.records,
+        canonical.records,
+        checkpoint,
+      ))
+    )
+      continue;
+    if (!equalJsonText(parsed[section], canonical[section]))
       differingSections.push(section);
-    }
   }
   if (differingSections.length > 0)
     throw new NonCanonicalEvidenceBundleError(differingSections);
   if (seal) {
-    freezeJsonSnapshot(canonical);
+    if (checkpoint === undefined) freezeJsonSnapshot(canonical);
+    else yield* freezeOwnedJsonSnapshotSteps(canonical);
     immutableBundles.set(canonical, canonical);
   }
   return canonical;
-};
+}
 
-const validateUnknownGraph = (
-  unknowns: readonly ResidualUnknown[],
+function* sameEvidenceRecordOrder(
   records: readonly Evidence[],
-): void =>
-  completeBundleSteps(
-    validateUnknownGraphSteps(unknowns, indexEvidenceById(records)),
-  );
+  canonical: readonly Evidence[],
+  checkpoint?: BundleCheckpoint,
+): Generator<void, boolean> {
+  if (records.length !== canonical.length) return false;
+  for (const [index, record] of records.entries()) {
+    if (checkpoint?.()) yield;
+    if (record !== canonical[index]) return false;
+  }
+  return true;
+}
 
 function* validateUnknownGraphSteps(
   unknowns: readonly ResidualUnknown[],

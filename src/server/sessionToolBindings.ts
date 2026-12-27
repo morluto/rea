@@ -63,7 +63,7 @@ import { PlaywrightTraceService } from "../application/playwrightTrace/Playwrigh
 import { PlaywrightTraceDecoder } from "../browser/history/playwrightTrace/PlaywrightTraceDecoder.js";
 import {
   evidenceBundleExportResult,
-  readImmutableEvidenceBundle,
+  readEvidenceImport,
   writeEvidenceBundle,
 } from "../application/EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "../application/investigation/InspectEvidenceBundle.js";
@@ -676,11 +676,11 @@ export const bindSessionRecordTools = ({
     admission: "sdk",
     admitted: true,
     value: async (input, { signal }) => {
-      const loaded = await readImmutableEvidenceBundle(
+      const loaded = await readEvidenceImport(
         input.path,
+        { snapshot: input.snapshot === true, immutable: true },
         signal,
         resources,
-        "import_evidence_bundle",
       );
       if (!loaded.ok) return loaded;
       await dispatchQueuedInterrupts();

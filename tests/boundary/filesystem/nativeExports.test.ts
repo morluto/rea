@@ -363,6 +363,12 @@ describe("native export entry allowance", () => {
           category: "unsupported_target",
           details: {
             path,
+            failure_kind: "truncated",
+            format: "elf",
+            field: "ELF dynamic symbols",
+            offset: bytes.length,
+            available_bytes: 0,
+            required_bytes: size,
             reason: expect.stringContaining(
               "ELF dynamic symbols range is outside the file",
             ),

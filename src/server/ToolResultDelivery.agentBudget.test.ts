@@ -578,6 +578,71 @@ it("links the complete record only when one read can fit the frame, and refuses 
   );
 });
 
+it.each([
+  { outcome: "a successful read", budgetBytes: 64 * 1024 },
+  { outcome: "a budget refusal", budgetBytes: 2048 },
+])(
+  "honors cancellation queued before delivering $outcome",
+  async ({ budgetBytes }) => {
+    const evidence = createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: contract.name,
+        parameters: {},
+        result: { text: "reading ".repeat(1024) },
+      },
+    );
+    const ledger = new EvidenceLedger();
+    expect(ledger.record(evidence).ok).toBe(true);
+    const lookup = (id: string) => ledger.forAnalysis(id);
+    const retained = lookup(evidence.evidence_id);
+    if (retained === undefined)
+      throw new Error("The fixture was not retained.");
+    const uri = new URL(retainedEvidenceUri(evidence.evidence_id));
+    const controller = new AbortController();
+    const reason = new Error("cancelled before resource delivery");
+    const jsonParts = jsonSerialization.jsonParts;
+    let cancellation: ReturnType<typeof setImmediate> | undefined;
+    const serialize = vi
+      .spyOn(jsonSerialization, "jsonParts")
+      .mockImplementation(function* (value, pretty) {
+        if (value !== retained) {
+          yield* jsonParts(value, pretty);
+          return;
+        }
+        try {
+          yield* jsonParts(value, pretty);
+        } finally {
+          cancellation = setImmediate(() => controller.abort(reason));
+        }
+      });
+    try {
+      await expect(
+        readRetainedEvidenceResource(
+          uri,
+          evidence.evidence_id,
+          { lookup, budgetBytes },
+          controller.signal,
+        ),
+      ).rejects.toBe(reason);
+    } finally {
+      if (cancellation !== undefined) clearImmediate(cancellation);
+      serialize.mockRestore();
+    }
+    await expect(
+      readRetainedEvidenceResource(
+        uri,
+        evidence.evidence_id,
+        { lookup, budgetBytes: 64 * 1024 },
+        new AbortController().signal,
+      ),
+    ).resolves.toMatchObject({
+      contents: [{ text: JSON.stringify(retained) }],
+    });
+  },
+);
+
 it("charges escaped fragments identically for retained links and reads", async () => {
   const evidence = createEvidence(
     unknownTarget("not-observed"),
@@ -1034,12 +1099,13 @@ it.each(["before sizing", "during sizing", "before publication"] as const)(
         }
       });
     const cancel = () => request.cancel(OwnerCancellation.ownerClosed);
-    const boundedFailureSummary = agentBudgetFailure.boundedFailureSummary;
+    const boundedFailureSummarySteps =
+      agentBudgetFailure.boundedFailureSummarySteps;
     const summarize = vi
-      .spyOn(agentBudgetFailure, "boundedFailureSummary")
+      .spyOn(agentBudgetFailure, "boundedFailureSummarySteps")
       .mockImplementation((...args) => {
         if (when === "before publication") setImmediate(cancel);
-        return boundedFailureSummary(...args);
+        return boundedFailureSummarySteps(...args);
       });
     if (when === "before sizing") cancel();
     const dispatched =
@@ -1076,6 +1142,164 @@ it.each(["before sizing", "during sizing", "before publication"] as const)(
       await dispatched;
       serialize.mockRestore();
       summarize.mockRestore();
+    }
+  },
+);
+
+it("stops sizing diagnostic details before the next field when a failure summary is cancelled", async () => {
+  const budget = 128 * 1024;
+  const ledger = new EvidenceLedger();
+  const request = new McpToolRequest(1, contract.name);
+  request.deliverySelection = {
+    detail: undefined,
+    pageable: true,
+    record: (value) => ledger.record(value),
+  };
+  const failure = new AnalysisResourceConstraintError(
+    contract.name,
+    "capacity",
+    "The fixture stopped with large diagnostics.",
+    {
+      fixture: "rows",
+      rows: Array.from({ length: 6000 }, (_, offset) => ({
+        offset,
+        name: `budget-row-${String(offset)}`,
+      })),
+    },
+  ).retainDiagnostics({ fixture: "next" });
+  expect(
+    Buffer.byteLength(JSON.stringify(failure.reportedLimits)),
+  ).toBeGreaterThan(budget);
+  const nextField = vi.fn();
+  let scannedBytes = 0;
+  let cancellation: NodeJS.Immediate | undefined;
+  const watchField = (value: unknown): boolean => {
+    if (!isRecord(value)) return false;
+    if (value.fixture === "next") nextField();
+    if (value.fixture !== "rows") return false;
+    cancellation ??= setImmediate(() =>
+      request.cancel(OwnerCancellation.ownerClosed),
+    );
+    return true;
+  };
+  const size = jsonValueSizing.jsonValueByteLength;
+  const measure = vi
+    .spyOn(jsonValueSizing, "jsonValueByteLength")
+    .mockImplementation((value, limit) => {
+      const watched = watchField(value);
+      const bytes = size(value, limit);
+      if (watched) scannedBytes += bytes;
+      return bytes;
+    });
+  const jsonParts = jsonSerialization.jsonParts;
+  const serialize = vi
+    .spyOn(jsonSerialization, "jsonParts")
+    .mockImplementation(function* (value, pretty) {
+      const watched = watchField(value);
+      for (const part of jsonParts(value, pretty)) {
+        if (watched) scannedBytes += Buffer.byteLength(part);
+        yield part;
+      }
+    });
+  try {
+    const result = await runMcpToolRequest(request, () =>
+      createToolResultDelivery(64 * 1024 * 1024, {
+        [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(budget),
+      }).toErrorToolResult(failure, false),
+    );
+    expect(result.content).toEqual([]);
+    expect(ledger.statistics().evidenceRecords).toBe(0);
+    expect(scannedBytes).toBeGreaterThan(0);
+    expect(scannedBytes).toBeLessThan(budget - 1024);
+    expect(nextField).not.toHaveBeenCalled();
+  } finally {
+    if (cancellation !== undefined) clearImmediate(cancellation);
+    serialize.mockRestore();
+    measure.mockRestore();
+  }
+});
+
+it.each([false, true])(
+  "sizes a retained MCP failure link with cancellation %s",
+  async (cancelDuringSizing) => {
+    const ledger = new EvidenceLedger();
+    const request = new McpToolRequest(1, contract.name);
+    let retained: Evidence | undefined;
+    let cancellation: Promise<void> | undefined;
+    request.deliverySelection = {
+      detail: undefined,
+      pageable: true,
+      record: (value) => {
+        const result = ledger.record(value);
+        if (!result.ok) return result;
+        retained = value;
+        if (cancelDuringSizing) {
+          cancellation = new Promise<void>((resolve) => {
+            setImmediate(() => {
+              request.cancel(OwnerCancellation.ownerClosed);
+              resolve();
+            });
+          });
+        }
+        return result;
+      },
+    };
+    const started = vi.fn();
+    const exhausted = vi.fn();
+    const closed = vi.fn();
+    const jsonParts = jsonSerialization.jsonParts;
+    const serialize = vi
+      .spyOn(jsonSerialization, "jsonParts")
+      .mockImplementation(function* (value, pretty) {
+        if (retained === undefined || value !== retained) {
+          yield* jsonParts(value, pretty);
+          return;
+        }
+        started();
+        try {
+          yield* jsonParts(value, pretty);
+          exhausted();
+        } finally {
+          closed();
+        }
+      });
+    try {
+      const result = await runMcpToolRequest(request, () =>
+        createToolResultDelivery(8 * 1024 * 1024, {
+          [AGENT_RESULT_BUDGET_ENVIRONMENT]: String(
+            MINIMUM_AGENT_RESULT_BUDGET_BYTES,
+          ),
+        }).toErrorToolResult(
+          new AnalysisResourceConstraintError(
+            contract.name,
+            "capacity",
+            "The fixture stopped with a large diagnostic.",
+            { diagnostic: "details ".repeat(32_768) },
+          ),
+          false,
+        ),
+      );
+      await cancellation;
+      if (retained === undefined)
+        throw new Error("The failure was not retained.");
+      expect(retained.operation).toBe("mcp_tool_error");
+      expect(ledger.forAnalysis(retained.evidence_id)).toEqual(retained);
+      expect(result.isError).toBe(true);
+      const link = result.content.find(({ type }) => type === "resource_link");
+      if (cancelDuringSizing) {
+        expect(link).toBeUndefined();
+        expect(started).toHaveBeenCalledOnce();
+        expect(exhausted).not.toHaveBeenCalled();
+        expect(closed).toHaveBeenCalledOnce();
+      } else {
+        expect(link).toMatchObject({
+          uri: retainedEvidenceUri(retained.evidence_id),
+          size: Buffer.byteLength(JSON.stringify(retained), "utf8"),
+        });
+      }
+    } finally {
+      await cancellation;
+      serialize.mockRestore();
     }
   },
 );

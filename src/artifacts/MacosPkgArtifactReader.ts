@@ -44,7 +44,6 @@ import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
   artifactFormatFailure,
-  artifactReaderLimitFailure,
   assertArtifactReadActive,
   assertProducedEntry,
   copyArtifactEntry,
@@ -65,7 +64,6 @@ import {
 } from "./macosPkg/CpioOdc.js";
 import {
   createBoundedXarInflate,
-  extractedSizeExceedsBudget,
   extractedSizeLimitError,
   extractedSizeMismatchError,
   inflateXarMemberBytes,
@@ -395,16 +393,6 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           cancellationFailure,
         });
       else if (isXarZlibEncoding(stored.origin.encoding)) {
-        const budget = this.#expansionBudgetBytes;
-        const declared = stored.declaredSize;
-        if (declared !== null && extractedSizeExceedsBudget(declared, budget))
-          throw artifactReaderLimitFailure(
-            "artifact_limits.expanded_bytes",
-            budget,
-            "bytes",
-            declared,
-            "memory",
-          );
         source = readFileHandleChunks(handle, {
           start: stored.origin.heapOffset,
           end: stored.origin.heapOffset + stored.origin.archivedLength - 1,
@@ -412,7 +400,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           cancellationFailure,
         });
         decode = createBoundedXarInflate(
-          budget,
+          this.#expansionBudgetBytes,
           stored.path,
           stored.origin.archivedLength,
         );
@@ -545,9 +533,28 @@ export class MacosPkgArtifactReader implements ArtifactReader {
           `${String(extra.length)} XAR header byte(s) past the ${String(XAR_HEADER_MIN_BYTES)}-byte header contain nonzero data, the first at file offset ${String(XAR_HEADER_MIN_BYTES + nonzero)}, and were not interpreted or exposed as entries.`,
         );
     }
+    if (header.headerSize > initial.size) {
+      const message = `XAR header declares ${String(header.headerSize)} bytes but the file holds ${String(initial.size)}.`;
+      metadata.refusals.push({
+        code: "truncated-header",
+        offset: 0,
+        extent: {
+          availableBytes: initial.size,
+          requiredBytes: header.headerSize,
+        },
+        message,
+        path: null,
+      });
+      return finishUnknown(message);
+    }
     if (header.heapOffset > initial.size) {
       metadata.refusals.push({
         code: "toc-past-eof",
+        offset: header.headerSize,
+        extent: {
+          availableBytes: initial.size - header.headerSize,
+          requiredBytes: header.tocCompressedLength,
+        },
         message: `XAR TOC compressed length ${String(header.tocCompressedLength)} extends past the ${String(initial.size)}-byte file`,
         path: null,
       });
@@ -651,13 +658,9 @@ export class MacosPkgArtifactReader implements ArtifactReader {
     for (const [index, file] of toc.value.files.entries()) {
       if (index % 256 === 0) await setImmediate();
       this.#assertOpen(signal);
-      const rangeError = heapRangeRefusal(file, heapLength);
+      const rangeError = heapRangeRefusal(file, heapLength, header.heapOffset);
       if (rangeError !== undefined) {
-        metadata.refusals.push({
-          code: "heap-out-of-bounds",
-          message: rangeError.message,
-          path: file.path,
-        });
+        metadata.refusals.push(refusalFromParse(rangeError, file.path));
         limitations.push(rangeError.message);
         continue;
       }
@@ -1260,7 +1263,7 @@ export class MacosPkgArtifactReader implements ArtifactReader {
       );
     };
     const declared = entry.declaredSize;
-    if (declared !== null && extractedSizeExceedsBudget(declared, maxBytes)) {
+    if (declared !== null && declared > maxBytes) {
       recordRefusal(
         refusalFromParse(
           extractedSizeLimitError(entry.path, declared, maxBytes),
