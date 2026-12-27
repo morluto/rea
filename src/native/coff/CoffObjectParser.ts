@@ -12,7 +12,7 @@ import {
   coffCharacteristicFlags,
   coffMachineFacts,
   coffReader,
-  isCoffPairRelocation,
+  coffRelocationIgnoresSymbol,
   coffRelocationName,
   coffSectionAlignment,
   coffSectionFlags,
@@ -294,7 +294,7 @@ const requireRelocationSymbols = async (
         const symbolIndex = reader.u32(base + 4);
         if (
           symbolIndex >= symbolCount &&
-          !isCoffPairRelocation(machine, reader.u16(base + 8))
+          !coffRelocationIgnoresSymbol(machine, reader.u16(base + 8))
         )
           throw malformedRelocation(run, at + record, symbolIndex, symbolCount);
       }
@@ -588,7 +588,10 @@ const relocationRows = async (
     for (let at = 0; at < count; at += 1) {
       const symbolIndex = reader.u32(at * COFF_RELOCATION_BYTES + 4);
       const type = reader.u16(at * COFF_RELOCATION_BYTES + 8);
-      if (symbolIndex >= symbolCount && !isCoffPairRelocation(machine, type))
+      if (
+        symbolIndex >= symbolCount &&
+        !coffRelocationIgnoresSymbol(machine, type)
+      )
         throw malformedRelocation(run, start + at, symbolIndex, symbolCount);
       rows.push({
         section_index: run.section.index,

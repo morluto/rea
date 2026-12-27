@@ -511,6 +511,11 @@ it.each([
   ],
   ["inspect_dwarf_units", "units", {}],
   [
+    "inspect_coff_object",
+    "symbols",
+    { view: "symbols", returned: 1, total: 2 },
+  ],
+  [
     "inspect_delphi_map",
     "rows",
     { status: "partial", table_present: true, observed_matches: 2 },

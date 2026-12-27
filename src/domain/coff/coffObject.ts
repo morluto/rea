@@ -253,8 +253,15 @@ export const coffReader = (bytes: Buffer): BinaryReader => {
   return reader;
 };
 
-export const isCoffPairRelocation = (machine: number, type: number): boolean =>
-  coffRelocationName(machine, type)?.endsWith("_PAIR") === true;
+export const coffRelocationIgnoresSymbol = (
+  machine: number,
+  type: number,
+): boolean => {
+  const name = coffRelocationName(machine, type);
+  return (
+    name?.endsWith("_PAIR") === true || name?.endsWith("_ABSOLUTE") === true
+  );
+};
 
 export const coffMachineFacts = (machine: number) => COFF_MACHINES.get(machine);
 

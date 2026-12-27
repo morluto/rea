@@ -364,3 +364,22 @@ describe("COFF legacy alignment", () => {
     expect(value.sections).toMatchObject([{ alignment: 1 }]);
   });
 });
+
+describe("COFF no-op relocations", () => {
+  it("accepts an ABSOLUTE relocation in an object with no symbols", async () => {
+    const value = await report(
+      coffFile({
+        sections: [
+          {
+            data: Buffer.alloc(8),
+            relocations: [{ address: 0, symbol: 0, type: 0 }],
+          },
+        ],
+      }),
+      { view: "relocations" },
+    );
+    expect(value.relocations).toMatchObject([
+      { type_name: "IMAGE_REL_AMD64_ABSOLUTE" },
+    ]);
+  });
+});
