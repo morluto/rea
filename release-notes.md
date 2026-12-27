@@ -5750,6 +5750,7 @@
 * **browser:** own the screenshot verifier MCP process ([#19567](https://github.com/morluto/rea/issues/19567)) ([f005404](https://github.com/morluto/rea/commit/f0054043ff4ef751eaa91c56e8d383cb3fd471ee))
 * **browser:** preserve URL separators in redaction expectations ([#19489](https://github.com/morluto/rea/issues/19489)) ([6729131](https://github.com/morluto/rea/commit/672913135963f2da2c16c18eadf4b88254ce6fd1))
 * **browser:** prove startup commands stay queued until release ([#25302](https://github.com/morluto/rea/issues/25302)) ([9e1ec36](https://github.com/morluto/rea/commit/9e1ec36de2c9c83dc834e75bb7e05cedc6ed425b))
+* **browser:** read SAZ cases through the shared MCP session ([#25937](https://github.com/morluto/rea/issues/25937)) ([48f740f](https://github.com/morluto/rea/commit/48f740f6064c77f3bee26fbc71a62e53743db2f3))
 * **browser:** remove an unused worker-test import ([#19627](https://github.com/morluto/rea/issues/19627)) ([3b846cd](https://github.com/morluto/rea/commit/3b846cddfb7ba02906520b9c82f8713639c4331f))
 * **browser:** retain source map cancellation cases across CLI and MCP ([#20121](https://github.com/morluto/rea/issues/20121)) ([22f1f93](https://github.com/morluto/rea/commit/22f1f934a7a83e983a3f24f8399831bb1e163e4e))
 * **browser:** share capture decoder setup ([#25088](https://github.com/morluto/rea/issues/25088)) ([02e30c3](https://github.com/morluto/rea/commit/02e30c3153459d76c38daa1195cbef1936f88d42))
