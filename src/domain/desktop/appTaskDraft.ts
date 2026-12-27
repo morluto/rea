@@ -4,6 +4,7 @@ import { ellipsisExcerpt } from "../excerpt.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import { passesWithoutFile } from "./appTaskChecks.js";
+import { withMemberCounts } from "./appTaskDraftCounts.js";
 import {
   decisive,
   generatedValue,
@@ -327,16 +328,16 @@ const valueSuggestions = (
   if (format === "keyfile")
     return { suggested: suggestions, values, valuesCut: cut, guards: [] };
   const counts = jsonCounts(file, change, ends);
-  const suggested = [...suggestions, ...counts.checks];
+  const suggested = withMemberCounts(
+    suggestions,
+    counts.checks,
+    options.limit.suggestions,
+  );
   return {
     suggested,
     values,
     valuesCut: cut,
-    guards: [
-      // generation-cap: suggested checks an author picks among
-      ...recordGuards(file, suggested.slice(0, MAX_SUGGESTIONS), ends, added),
-      ...counts.guards,
-    ],
+    guards: [...recordGuards(file, suggested, ends, added), ...counts.guards],
     notes: [
       ...positionalNotes(file, suggested, final.view),
       ...generatedReferenceNotes(file, generatedReferences),

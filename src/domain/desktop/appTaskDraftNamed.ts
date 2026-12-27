@@ -12,7 +12,7 @@ import {
   readsText,
   textAttributes,
 } from "./appTaskDraftAttributeText.js";
-import { draftCounts } from "./appTaskDraftCounts.js";
+import { draftCounts, withMemberCounts } from "./appTaskDraftCounts.js";
 import { nestedRecordChecks } from "./appTaskDraftNested.js";
 import { type generatedValue, jsonRemovals } from "./appTaskDraftJson.js";
 import {
@@ -553,12 +553,15 @@ const namedDraftWithin = (
     },
     xmlChange(change, ends, tree),
   );
-  const clean = [
-    ...texts.suggestions.filter((check) => !noisy(check)),
-    ...checks.elements,
-    ...checks.values,
-    ...counts.checks,
-  ];
+  const clean = withMemberCounts(
+    [
+      ...texts.suggestions.filter((check) => !noisy(check)),
+      ...checks.elements,
+      ...checks.values,
+    ],
+    counts.checks,
+    options.limit.suggestions,
+  );
   const flaggable = [
     ...texts.suggestions.filter(noisy),
     ...checks.noise.elements,

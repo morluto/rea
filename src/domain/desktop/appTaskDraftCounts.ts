@@ -1,3 +1,4 @@
+import { boundedList } from "../boundedList.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
 import type { DesktopStateDifference } from "./stateChanges.js";
@@ -9,6 +10,15 @@ type Suggestion = DesktopTaskCheckInput;
 
 const MAX_COUNTS = 2;
 const MAX_COUNT_GUARDS = 1;
+
+export const withMemberCounts = (
+  details: readonly Suggestion[],
+  counts: readonly Suggestion[],
+  limit: number,
+): Suggestion[] => [
+  ...boundedList(details, limit - counts.length).items,
+  ...counts,
+];
 
 const KIND_KEY = /^(?:[^:]*:)?(?:type|kind|shape)$/iu;
 

@@ -1,6 +1,54 @@
 import { describe, expect, it } from "vitest";
 
-import { passing, pointerOf, xml, xmlDraft } from "./appTaskDraft.fixture.js";
+import {
+  draftFile,
+  passing,
+  pointerOf,
+  xml,
+  xmlDraft,
+} from "./appTaskDraft.fixture.js";
+
+describe("bulk edits beyond the draft's suggestion limit", () => {
+  it.each([
+    ["json", 1, 16, 15],
+    ["json", 16, 1, 0],
+    ["xml", 1, 16, 15],
+    ["xml", 16, 1, 0],
+  ] as const)(
+    "checks a %s list edited from %i to %i notes against a replay with %i",
+    (format, seed, end, wrong) => {
+      const file = `Documents/notes.${format}`;
+      const notes = (length: number) => {
+        const records = Array.from({ length }, (_, i) => ({
+          id: `note-${String(i)}`,
+          title: `Note ${String(i)}`,
+        }));
+        return format === "json"
+          ? { notes: records }
+          : xml(
+              `<notes>${records.map(({ id, title }) => `<note id="${id}" title="${title}"/>`).join("")}</notes>`,
+            );
+      };
+      const { suggested, guards } = draftFile(
+        file,
+        format,
+        notes(seed),
+        notes(end),
+      );
+      const accepts = (n: number) =>
+        passing(file, notes(n), [...suggested, ...guards], format).every(
+          Boolean,
+        );
+      expect(accepts(end)).toBe(true);
+      expect(accepts(seed)).toBe(false);
+      expect(accepts(wrong)).toBe(false);
+      expect(suggested).toHaveLength(10);
+      expect(suggested).toContainEqual(
+        expect.objectContaining({ kind: "member_count", equals: end }),
+      );
+    },
+  );
+});
 
 const flowchart = (
   checked: { text: string; corner: string; width: string },
