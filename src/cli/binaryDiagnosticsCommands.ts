@@ -206,17 +206,17 @@ export const registerBinaryDiagnosticsCommands = (
   registerContractCommand(
     cli,
     logger,
-    contract("inspect_mfc_classes"),
+    contract("inspect_cpp_classes"),
     callerPathHelp(
-      "List the MFC runtime classes in a Windows program and where each one is serialized",
+      "List the C++ classes, base classes and virtual functions in a Windows program",
       "Local x86, x64 or ARM64 PE image",
     ),
     inspectWithService(
       async () =>
         (
-          await import("../composition/binaryDiagnostics/mfcClasses.js")
-        ).createMfcClassesService(),
-      "rea-mfc-classes",
+          await import("../composition/binaryDiagnostics/cppClasses.js")
+        ).createCppClassesService(),
+      "rea-cpp-classes",
     ),
   );
   registerContractCommand(

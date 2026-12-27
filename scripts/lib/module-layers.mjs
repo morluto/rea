@@ -380,7 +380,7 @@ export const ENTRY_FILES = Object.freeze(
         "pe/PeCertificatesProvider.ts",
         "pe/PeImportsProvider.ts",
         "pe/PeLoadConfigProvider.ts",
-        "pe/MfcClassesProvider.ts",
+        "pe/CppClassesProvider.ts",
         "pe/PeUnwindRangesProvider.ts",
         "pe/PeOverlayProvider.ts",
         "pe/PeResourcesProvider.ts",
