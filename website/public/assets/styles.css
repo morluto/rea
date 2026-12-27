@@ -1956,9 +1956,7 @@ main:has(.home-art) {
   text-underline-offset: 0.2em;
 }
 :root[data-theme="dark"] .home-announcement a {
-  border-color: rgb(255 255 255 / 70%);
   background: rgb(0 0 0 / 45%);
-  color: rgb(236 240 244 / 88%);
   text-shadow: 0 1px 12px rgb(0 0 0 / 70%);
 }
 :root[data-theme="dark"] .home-announcement a:hover,
@@ -3327,6 +3325,7 @@ html[dir="rtl"] .scroll-progress {
   }
   .footer-column a,
   .footer-legal a {
+    min-width: 44px;
     min-height: 44px;
   }
 }

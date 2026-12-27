@@ -5151,7 +5151,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             path.write_text(json.dumps([{**item, "name": "English (US)"}]))
             selector, _ = language_markup(root, "index.html")
             self.assertIn('<span>English (US)</span>', selector)
-            self.assertIn('aria-label="Languages"', selector)
+            self.assertIn('aria-label="English (US)"', selector)
 
     def test_language_inventory_keeps_root_readme_with_english(self):
         with tempfile.TemporaryDirectory() as directory:

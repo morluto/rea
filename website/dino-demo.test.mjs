@@ -469,4 +469,64 @@ await test("a canceled speed-check click leaves the replay unchanged", async (t)
     .waitFor({ timeout: 5000 });
 });
 
+await test("the dinosaur demo caches its palette until the theme changes", async (t) => {
+  const page = await dinoPage(t, (route) => route.abort());
+  await page.addInitScript(() => {
+    window.__dinoStyleReads = 0;
+    window.__dinoPlayerFills = [];
+    const originalGetComputedStyle = window.getComputedStyle;
+    window.getComputedStyle = function (element, pseudoElement) {
+      if (element?.tagName === "CANVAS") window.__dinoStyleReads += 1;
+      return originalGetComputedStyle.call(this, element, pseudoElement);
+    };
+    const originalFill = CanvasRenderingContext2D.prototype.fill;
+    CanvasRenderingContext2D.prototype.fill = function (...args) {
+      window.__dinoPlayerFills.push(this.fillStyle);
+      return originalFill.apply(this, args);
+    };
+  });
+  await page.goto(origin + "/");
+  await page
+    .locator(".dino-controls")
+    .waitFor({ state: "visible", timeout: 5000 });
+  const start = page.locator("[data-dino-start]");
+  const initial = await page.evaluate(() => ({
+    reads: window.__dinoStyleReads,
+    fills: window.__dinoPlayerFills.length,
+    lastFill: window.__dinoPlayerFills.at(-1),
+  }));
+  assert.equal(initial.reads, 1);
+  assert.equal(initial.lastFill, "#294f82");
+
+  await start.click();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await start.click();
+  const afterRun = await page.evaluate(() => ({
+    reads: window.__dinoStyleReads,
+    fills: window.__dinoPlayerFills.length,
+  }));
+  assert.equal(afterRun.reads, 1);
+  assert.ok(afterRun.fills > initial.fills);
+
+  await page.evaluate(() => {
+    document
+      .querySelector("[data-dino-demo] canvas")
+      .style.setProperty("--dino-player", "#123456");
+    window.dispatchEvent(new Event("website-theme-change"));
+  });
+  const afterThemeChange = await page.evaluate(() => ({
+    reads: window.__dinoStyleReads,
+    fills: window.__dinoPlayerFills.length,
+    lastFill: window.__dinoPlayerFills.at(-1),
+  }));
+  assert.equal(afterThemeChange.reads, 2);
+  assert.ok(afterThemeChange.fills > afterRun.fills);
+  assert.equal(afterThemeChange.lastFill, "#123456");
+});
+
 await browser.close();
