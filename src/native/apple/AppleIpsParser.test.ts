@@ -964,6 +964,7 @@ it.each(["thread", "frame", "image"] as const)(
         image: report.images[0],
       }[kind]?.unlisted_keys,
     ).toEqual(keys);
+    expect(report.coverage.status).toBe("complete");
     expect(() => row(`${members}"last":null,`)).toThrow(
       parserLimit("unlisted_keys", 1024),
     );
