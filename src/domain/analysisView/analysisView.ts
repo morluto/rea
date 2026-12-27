@@ -180,11 +180,18 @@ const readJavaScriptParent = createAnalysisViewResultReader({
   safeParse: safeParseJavaScriptParent,
 });
 
-export function* prepareJavaScriptFactsProjector(
+export function* prepareJavaScriptApplicationProjector(
   parent: AnalysisViewParent,
   view: Extract<
     AnalysisViewRequest,
-    { readonly kind: "javascript-facts" | "javascript-fact-groups" }
+    {
+      readonly kind:
+        | "item"
+        | "page"
+        | "javascript"
+        | "javascript-facts"
+        | "javascript-fact-groups";
+    }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
   if (parent.operation !== "analyze_javascript_application") return undefined;
