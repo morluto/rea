@@ -25,11 +25,12 @@ Detection reads the bytes, so the file name does not matter:
   `payload.bin`. For block-compressed formats (BC1–BC7, DXT1–DXT5, ATI1/ATI2),
   DXGI formats with a fixed number of bytes per texel, legacy uncompressed
   formats, `R1_UNORM`, packed RGB pairs (`R8G8_B8G8`, `G8R8_G8B8`, and
-  their legacy FourCCs `RGBG` and `GRGB`), and packed YUV FourCCs
-  `UYVY` and `YUY2`, `expected_payload_bytes` is derived
-  from the dimensions, mips, cube faces, array layers and volume depth. Each
-  packed mip row rounds up to a whole byte for `R1_UNORM` or to a whole
-  four-byte pair for packed pairs. The size stays null for formats without
+  their legacy FourCCs `RGBG` and `GRGB`), and packed 4:2:2 YUV formats,
+  `expected_payload_bytes` is derived from the dimensions, mips, cube faces,
+  array layers and volume depth. Each mip row rounds up to a whole
+  byte for `R1_UNORM` or a whole pixel pair for packed RGB and YUV. Packed RGB,
+  legacy `UYVY` and `YUY2`, and DXGI `YUY2` use four bytes per pair.
+  DXGI `Y210` and `Y216` use eight. The size stays null for formats without
   a derived layout, including planar video, and for rows with a declared
   padded pitch. Legacy signed FourCCs `BC4S` and `BC5S` use 8 and 16 bytes per
   4×4 block, respectively. Files written for Direct3D 9 can store a D3DFORMAT

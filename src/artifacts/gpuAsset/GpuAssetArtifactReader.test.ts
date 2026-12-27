@@ -240,25 +240,31 @@ describe("DDS headers", () => {
   );
 
   it.each([
-    { dxgiFormat: 66, width: 9, pitch: 2, layers: 2, expected: 14 },
-    { dxgiFormat: 68, width: 6, pitch: 12, layers: 1, expected: 44 },
-    { dxgiFormat: 69, width: 6, pitch: 12, layers: 1, expected: 44 },
+    { dxgiFormat: 66, width: 9, pitch: 2, mips: 2, layers: 2, expected: 14 },
+    { dxgiFormat: 68, width: 6, pitch: 12, mips: 2, layers: 1, expected: 44 },
+    { dxgiFormat: 69, width: 6, pitch: 12, mips: 2, layers: 1, expected: 44 },
+    { dxgiFormat: 107, width: 6, pitch: 12, mips: 1, layers: 1, expected: 36 },
+    { dxgiFormat: 108, width: 6, pitch: 24, mips: 1, layers: 1, expected: 72 },
+    { dxgiFormat: 109, width: 6, pitch: 24, mips: 1, layers: 1, expected: 72 },
   ])(
     "rounds each mip row of packed DXGI format $dxgiFormat before sizing the payload",
-    async ({ dxgiFormat, width, pitch, layers, expected }) => {
+    async ({ dxgiFormat, width, pitch, mips, layers, expected }) => {
       for (const [delta, extent] of [
-        [0, "consistent"],
         [-1, "truncated"],
+        [0, "consistent"],
         [1, "trailing-bytes"],
       ] as const) {
         const bytes = ddsDx10Fixture(dxgiFormat, expected + delta, {
           width,
           height: 3,
           pitch,
-          mips: 2,
+          mips,
           layers,
         });
         const result = await read("dds", bytes);
+        expect(result.coverage[0]?.status).toBe(
+          delta === 0 ? "complete" : "unknown",
+        );
         expect(result.metadata).toMatchObject({
           dx10: { dxgi_format: dxgiFormat, array_size: layers },
           expected_payload_bytes: expected,
@@ -376,18 +382,28 @@ describe("DDS headers", () => {
     });
   });
 
-  it("leaves a padded packed DDS pitch unresolved", async () => {
-    const bytes = ddsDx10Fixture(66, 12, { width: 9, height: 3, pitch: 4 });
-    const result = await read("dds", bytes);
-    expect(result.metadata).toMatchObject({
-      expected_payload_bytes: null,
-      payload_bytes: 12,
-      extent_check: "consistent",
-    });
-    expect(result.coverage[0]?.limitations).toContain(
-      "The DDS rows are padded to a declared pitch; the payload size was not derived.",
-    );
-  });
+  it.each([
+    { dxgiFormat: 66, width: 9, pitch: 4, payload: 12 },
+    { dxgiFormat: 108, width: 6, pitch: 32, payload: 96 },
+  ])(
+    "leaves a padded pitch for packed DXGI format $dxgiFormat unresolved",
+    async ({ dxgiFormat, width, pitch, payload }) => {
+      const bytes = ddsDx10Fixture(dxgiFormat, payload, {
+        width,
+        height: 3,
+        pitch,
+      });
+      const result = await read("dds", bytes);
+      expect(result.metadata).toMatchObject({
+        expected_payload_bytes: null,
+        payload_bytes: payload,
+        extent_check: "consistent",
+      });
+      expect(result.coverage[0]?.limitations).toContain(
+        "The DDS rows are padded to a declared pitch; the payload size was not derived.",
+      );
+    },
+  );
 
   it.each([
     [100, 17, "consistent"],
