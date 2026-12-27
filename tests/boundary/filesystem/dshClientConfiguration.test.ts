@@ -2376,11 +2376,13 @@ ${row("second-launcher")}`,
 it.each([{ CALLER: "callerValue\0value" }, { "CALLER\0NAME": "callerValue" }])(
   "refuses a NUL environment entry without repeating its value: %j",
   async (env) => {
-    const { writeRows, inspect, setup, expectNoBackup } = await harnessClient();
+    const { writeRows, read, inspect, setup, expectNoBackup } =
+      await harnessClient();
     const entry = canonicalEntry();
     await writeRows([
       { insert: [{ ...entry, config: { ...entry.config, env } }] },
     ]);
+    const original = await read();
     const inspected = await inspect();
     expect(inspected).toMatchObject({
       status: "invalid",
@@ -2388,6 +2390,7 @@ it.each([{ CALLER: "callerValue\0value" }, { "CALLER\0NAME": "callerValue" }])(
     });
     expect(JSON.stringify(inspected)).not.toContain("callerValue");
     expect(await setup()).toBe("failed");
+    expect(await read()).toBe(original);
     await expectNoBackup();
   },
 );
