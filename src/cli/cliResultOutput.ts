@@ -871,6 +871,7 @@ const countedPageRows = new Map([
   ["inspect_pe_unwind_ranges", "entries"],
   ["inspect_mfc_classes", "classes"],
   ["inspect_dwarf_units", "units"],
+  ["inspect_kernel_symbols", "symbols"],
 ]);
 
 const delimitedPage = ({

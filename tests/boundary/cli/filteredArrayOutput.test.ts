@@ -510,6 +510,7 @@ it.each([
     { kind: "serializable", returned: 1, total: 2 },
   ],
   ["inspect_dwarf_units", "units", {}],
+  ["inspect_kernel_symbols", "symbols", { returned: 1, total: 2 }],
   [
     "inspect_delphi_map",
     "rows",
