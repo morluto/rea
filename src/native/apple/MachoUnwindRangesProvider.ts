@@ -89,7 +89,7 @@ export class MachoUnwindRangesProvider implements MachoUnwindRangesPort {
           },
         );
         return ok(report);
-      });
+      }, options?.signal);
     } catch (cause) {
       return err(machoUnwindRangesFailure(cause, input, snapshot, completed));
     }

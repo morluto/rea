@@ -371,7 +371,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_elf_unwind_ranges", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect ELF32/64 .eh_frame and .eh_frame_hdr for paged FDE function ranges, associated CIE facts, LSDA/personality pointers, symbol matches and search-table agreement. No execution or disassembler. Missing unwind declarations do not prove no functions; truncated records remain incomplete. .debug_frame is detected but not decoded, CFA instructions are not evaluated, and indirect EH pointers are not dereferenced. Malformed headers or exhausted CIE/FDE budgets fail without partial success.",
+      "Inspect ELF32/64 .eh_frame and .eh_frame_hdr for paged FDE function ranges, associated CIE facts, LSDA/personality pointers, symbol matches and search-table agreement. Missing unwind declarations do not prove no functions; truncated records remain incomplete. .debug_frame is detected but not decoded, CFA instructions are not evaluated, and indirect EH pointers are not dereferenced. Malformed headers or exhausted CIE/FDE budgets fail without partial success.",
     inputSchema: inspectElfUnwindRangesInputSchema,
     outputSchema: evidenceResultOf(elfUnwindRangesSchema),
     examples: [
@@ -443,7 +443,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_macho_unwind_ranges", evidenceEffects),
     kind: "native-provider",
     description:
-      "List function ranges from the compact unwind table (__TEXT,__unwind_info) of one thin Mach-O or one selected universal slice: paged image offsets, VM addresses, derived lengths, raw encodings and modes, personality and LSDA offsets, and DWARF fallbacks into __eh_frame. x86_64 and arm64 only; other architectures report unsupported_architecture. Unsorted, overlapping or unknown pages and inconsistent entries are flagged. One range can cover several neighbouring functions. __eh_frame is not decoded. No execution or disassembler. A universal file requires architecture. A malformed table or one larger than max_entries fails without partial success.",
+      "List function ranges from compact unwind (__TEXT,__unwind_info) of a thin Mach-O or one universal slice (architecture required): paged ranges with encodings, personality, LSDA and DWARF fallbacks. x86_64 and arm64 only. One range can cover several functions. No execution or disassembler. Malformed tables fail.",
     inputSchema: inspectMachoUnwindRangesInputSchema,
     outputSchema: evidenceResultOf(machoUnwindRangesSchema),
     examples: [

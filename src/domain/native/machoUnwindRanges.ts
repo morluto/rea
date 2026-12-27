@@ -70,7 +70,7 @@ const selectionKindSchema = z.enum([
 
 export const inspectMachoUnwindRangesInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
-    "Absolute filesystem path to a thin or universal Mach-O image",
+    "Absolute path to a Mach-O image",
   ),
   architecture: machoSliceArchitectureSchema.optional(),
   max_file_bytes: z
@@ -79,18 +79,14 @@ export const inspectMachoUnwindRangesInputSchema = z.strictObject({
     .min(64)
     .max(MAX_INSPECT_MACHO_UNWIND_FILE_BYTES)
     .default(67108864)
-    .describe(
-      "Maximum bytes this reader reads from the artifact: headers, load commands and the __unwind_info section (default 64 MiB). The file may be larger; its one hashing pass is not counted",
-    ),
+    .describe("Maximum bytes read (default 64 MiB), excluding hashing"),
   max_structure_bytes: maxStructureBytesSchema,
   max_entries: parameterBudgetSchema(MACHO_UNWIND_ENTRY_BUDGET).describe(
-    "Maximum function, first-level index and LSDA entries to decode in total (default 2097152); a larger table fails without partial success",
+    "Maximum entries decoded in total (default 2097152)",
   ),
   kind: selectionKindSchema
     .default("functions")
-    .describe(
-      "Return every function entry, only DWARF-mode entries, only entries with an LSDA, only entries with issues, or the first-level index pages with the common encodings; counts always cover every entry",
-    ),
+    .describe("Which entries to page"),
   offset: z
     .number()
     .int()
