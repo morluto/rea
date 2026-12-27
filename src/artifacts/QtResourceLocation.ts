@@ -16,6 +16,7 @@ import {
 } from "../domain/qtResourceFormat.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
+  ArtifactReaderFailure,
   artifactReaderLimitFailure,
   assertArtifactReadActive,
 } from "../resources/index.js";
@@ -88,9 +89,6 @@ const directoryLimit = (directory: Budget, bytes: number) =>
     "capacity",
   );
 
-const chargeDirectory = (directory: Budget, bytes: number): void =>
-  directory.charge(bytes, () => directoryLimit(directory, bytes));
-
 const locateNames = async (
   source: ByteSource,
   tree: TableRange,
@@ -107,7 +105,8 @@ const locateNames = async (
     )
   )
     return undefined;
-  chargeDirectory(directory, tree.end - tree.start + last);
+  const required = tree.end - tree.start + last;
+  if (required > directory.remaining) throw directoryLimit(directory, required);
   const longest = MAXIMUM_GAP_BYTES + last + LONGEST_NAME_BYTES;
   const after = await readByteSourceSlice(source, tree.end, longest);
   for (let gap = 0; gap <= MAXIMUM_GAP_BYTES; gap++) {
@@ -322,74 +321,96 @@ const treeAt = async (
   }
 };
 
+interface CollectionReading {
+  readonly collection: QtResourceCollection;
+  readonly tableBytes: number;
+  readonly end: number;
+}
+
+const readingAt = async (
+  source: ByteSource,
+  offset: number,
+  nodeBytes: QtResourceNodeBytes,
+  floor: number,
+  budgets: SearchBudgets,
+): Promise<CollectionReading | undefined> => {
+  const { directory } = budgets;
+  const nodes = await treeAt(source, offset, nodeBytes, budgets);
+  if (nodes === undefined) return undefined;
+  const tree = { start: offset, end: offset + nodes.length * nodeBytes };
+  const names = await locateNames(
+    source,
+    tree,
+    qtResourceNameOffsets(nodes),
+    directory,
+  );
+  if (names === undefined) return undefined;
+  const tableBytes = tree.end - tree.start + names.end - names.start;
+  if (tableBytes > directory.remaining)
+    throw directoryLimit(directory, tableBytes);
+  const entries = storedEntries(nodes);
+  const dataOffset =
+    entries[0]?.offset !== 0
+      ? null
+      : names.side === "after"
+        ? await dataAfterNames(source, tree, names, entries)
+        : await dataBeforeNames(source, tree, names, entries, floor);
+  return {
+    collection: {
+      nodeBytes,
+      treeOffset: tree.start,
+      namesOffset: names.start,
+      dataOffset,
+      nodes,
+      names: names.names,
+    },
+    tableBytes,
+    end: Math.max(tree.end, names.end),
+  };
+};
+
 const verifiedSignatures = ({
-  nodes,
-  dataOffset,
-}: QtResourceCollection): number =>
+  collection: { nodes, dataOffset },
+}: CollectionReading): number =>
   dataOffset === null
     ? -1
     : nodes.filter(
         (node) => node.kind === "file" && node.compression !== "none",
       ).length;
 
-const selectReading = <T extends { readonly collection: QtResourceCollection }>(
-  readings: readonly T[],
-): T | undefined => {
-  let selected = readings[0];
-  for (const reading of readings)
-    if (
-      verifiedSignatures(reading.collection) >
-      verifiedSignatures(selected!.collection)
-    )
-      selected = reading;
-  return selected;
-};
-
 const collectionAt = async (
   source: ByteSource,
   offset: number,
   floor: number,
   budgets: SearchBudgets,
-): Promise<{ collection: QtResourceCollection; end: number } | undefined> => {
-  const { directory } = budgets;
-  const readings: { collection: QtResourceCollection; end: number }[] = [];
-  let charge = 0;
-  for (const nodeBytes of QT_RESOURCE_NODE_BYTES) {
-    const nodes = await treeAt(source, offset, nodeBytes, budgets);
-    if (nodes === undefined) continue;
-    const tree = { start: offset, end: offset + nodes.length * nodeBytes };
-    const mark = directory.used;
-    const names = await locateNames(
-      source,
-      tree,
-      qtResourceNameOffsets(nodes),
-      directory,
-    );
-    directory.restore(mark);
-    if (names === undefined) continue;
-    charge = Math.max(charge, tree.end - tree.start + names.end - names.start);
-    const entries = storedEntries(nodes);
-    const dataOffset =
-      entries[0]?.offset !== 0
-        ? null
-        : names.side === "after"
-          ? await dataAfterNames(source, tree, names, entries)
-          : await dataBeforeNames(source, tree, names, entries, floor);
-    readings.push({
-      collection: {
+): Promise<CollectionReading | undefined> => {
+  let selected: CollectionReading | undefined;
+  let stopped: ArtifactReaderFailure | undefined;
+  for (const nodeBytes of QT_RESOURCE_NODE_BYTES)
+    try {
+      const reading = await readingAt(
+        source,
+        offset,
         nodeBytes,
-        treeOffset: tree.start,
-        namesOffset: names.start,
-        dataOffset,
-        nodes,
-        names: names.names,
-      },
-      end: Math.max(tree.end, names.end),
-    });
+        floor,
+        budgets,
+      );
+      if (
+        reading !== undefined &&
+        (selected === undefined ||
+          verifiedSignatures(reading) > verifiedSignatures(selected))
+      )
+        selected = reading;
+    } catch (cause: unknown) {
+      if (!(cause instanceof ArtifactReaderFailure) || cause.reason !== "limit")
+        throw cause;
+      stopped ??= cause;
+    }
+  if (selected === undefined) {
+    if (stopped !== undefined) throw stopped;
+    return undefined;
   }
-  const selected = selectReading(readings);
-  if (selected === undefined) return undefined;
-  chargeDirectory(directory, charge);
+  budgets.directory.tryCharge(selected.tableBytes);
   budgets.entries.tryCharge(selected.collection.nodes.length);
   return selected;
 };
