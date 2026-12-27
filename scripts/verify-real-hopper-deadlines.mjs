@@ -171,11 +171,13 @@ async function verifyActiveDeadline(client, address) {
       : notDispatched
         ? "not_dispatched"
         : "caller_timed_out",
-    nativeWorkRetained: retainedRequest
+    timedOutRequestRetained: retainedRequest
       ? true
       : active.ok || notDispatched
         ? false
         : null,
-    lateReplyRecovery: retainedRequest ? "passed" : "not_observed",
+    sameBridgeRecovery: retainedRequest ? "passed" : "not_observed",
+    lateReplyRecovery: "not_observed",
+    nativeInterruption: "not_observed",
   };
 }

@@ -17,21 +17,21 @@ const hitMaps = [
   ["b", "branchMap"],
 ];
 
-function matchingBranchCounts(left, right) {
-  if (
-    !Array.isArray(left) ||
-    !Array.isArray(right) ||
-    left.length !== right.length
-  )
-    return false;
-  for (let i = 0; i < left.length; i++) {
-    if (
-      (!Number.isSafeInteger(left[i]) && i in left) ||
-      (!Number.isSafeInteger(right[i]) && i in right)
-    )
-      return false;
+function validBranchCounts(counts) {
+  for (let i = 0; i < counts.length; i++) {
+    if (!Number.isSafeInteger(counts[i]) && i in counts) return false;
   }
   return true;
+}
+
+function matchingBranchCounts(left, right, packed) {
+  return (
+    Array.isArray(left) &&
+    Array.isArray(right) &&
+    left.length === right.length &&
+    validBranchCounts(left) &&
+    (packed || validBranchCounts(right))
+  );
 }
 
 function recordRange(range, seen) {
@@ -119,7 +119,7 @@ function alignedIds(merged, map, counters, { firstPair, packed, counterIds }) {
     if (hits === "b") {
       for (let i = 0; i < table.size; i++) {
         const key = counterId(table, i);
-        if (!matchingBranchCounts(current[key], next[key])) return;
+        if (!matchingBranchCounts(current[key], next[key], packed)) return;
       }
     } else {
       for (let i = 0; i < table.size; i++) {
@@ -230,7 +230,7 @@ function unpackBranchHits(values, branchPairs, reuse) {
   for (let i = 0; i < values.length; i++) {
     const left = values[i];
     if (Array.isArray(left)) {
-      if (left.some((value) => !Number.isSafeInteger(value)))
+      if (!validBranchCounts(left))
         throw new Error("Invalid coverage counters");
       values[written++] = left;
       continue;

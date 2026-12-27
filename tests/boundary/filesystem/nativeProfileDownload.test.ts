@@ -98,6 +98,7 @@ async function fixture(
     );
   const environment = join(directory, "github-env");
   await writeFile(environment, "");
+  await writeFile(join(directory, ".curlrc"), "retry-delay = 1\n");
   return {
     get requests() {
       return requests;
