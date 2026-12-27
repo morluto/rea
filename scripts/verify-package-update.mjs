@@ -7,6 +7,7 @@ import { pathToFileURL } from "node:url";
 import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
 import {
   packageInstallEnvironment,
+  runInstalledProbes,
   tarballEnvironment,
 } from "./verify-package-install.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
@@ -38,6 +39,23 @@ async function archiveIntegrity(tarball) {
     }
     return `sha512-${hash.digest("base64")}`;
   }, [() => file.close()]);
+}
+
+function verifyUpdatedCli(runInstalledCli, version) {
+  return runInstalledProbes(
+    async () => {
+      const current = (await runInstalledCli("--version")).trim();
+      if (current !== version)
+        throw new Error(`Updated executable reported ${current}`);
+    },
+    async () => {
+      const help = await runInstalledCli("--help");
+      if (!/^\s{2}update\s/mu.test(help) || /^\s{2}upgrade\s/mu.test(help))
+        throw new Error(
+          "Updated CLI did not expose update as its sole maintenance command",
+        );
+    },
+  );
 }
 
 export async function verifyPackageUpdate({
@@ -214,14 +232,7 @@ if (result.status === "failed") process.exitCode = 1;
         throw new Error(
           "Update applied integration maintenance without approval",
         );
-      const current = (await runInstalledCli("--version")).trim();
-      if (current !== metadata.version)
-        throw new Error(`Updated executable reported ${current}`);
-      const help = await runInstalledCli("--help");
-      if (!/^\s{2}update\s/mu.test(help) || /^\s{2}upgrade\s/mu.test(help))
-        throw new Error(
-          "Updated CLI did not expose update as its sole maintenance command",
-        );
+      await verifyUpdatedCli(runInstalledCli, metadata.version);
       if (fixtureFailure !== undefined) throw fixtureFailure.cause;
       return {
         installed_version: result.installedVersion,
