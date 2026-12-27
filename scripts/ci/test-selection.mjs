@@ -265,6 +265,7 @@ const EXPLICIT_TEST_OWNERS = [
     "src/artifacts/ZipArtifactReader.test.ts",
     "src/artifacts/ZipMemberRegion.test.ts",
     "tests/acceptance/artifactZipLeadingBytes.test.ts",
+    "tests/acceptance/artifactZipOptionalZip64.test.ts",
     "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
     "tests/boundary/filesystem/zip64LeadingBytes.test.ts",
     "tests/boundary/providers/desktopEmptyZip.test.ts",
