@@ -1184,6 +1184,7 @@ const readPackageScripts = async () =>
 it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async () => {
   const scripts = await readPackageScripts();
   for (const command of [
+    "build:cached",
     "check:ci:deep:tasks",
     "check:ci:fast:tasks",
     "knip:production",
