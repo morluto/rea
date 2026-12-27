@@ -117,16 +117,25 @@ const recordSize = (text: string): PythonWheelRecordRow["size"] => {
 
 /** Fields a RECORD row has; a row keeps no more than these while it is read. */
 const RECORD_FIELDS = 3;
+const RECORD_SCAN_BATCH_LENGTH = 4_096;
+export const PYTHON_WHEEL_RECORD_CHECKPOINT = Symbol(
+  "Python wheel RECORD checkpoint",
+);
 
 function* csvRows(
   text: string,
-): Generator<{ readonly fields: string[]; readonly count: number }, void> {
+): Generator<
+  | { readonly fields: string[]; readonly count: number }
+  | typeof PYTHON_WHEEL_RECORD_CHECKPOINT,
+  void
+> {
   let fields: string[] = [];
   let count = 0;
   let field = "";
   let quoted = false;
   let fieldStarted = false;
   let rowStarted = false;
+  let nextCheckpoint = RECORD_SCAN_BATCH_LENGTH;
   const endField = () => {
     if (count < RECORD_FIELDS) fields.push(field);
     count += 1;
@@ -134,6 +143,10 @@ function* csvRows(
     fieldStarted = false;
   };
   for (let index = 0; index < text.length; index += 1) {
+    if (index >= nextCheckpoint) {
+      nextCheckpoint += RECORD_SCAN_BATCH_LENGTH;
+      yield PYTHON_WHEEL_RECORD_CHECKPOINT;
+    }
     const char = text[index]!;
     if (quoted) {
       if (char !== '"') field += char;
@@ -170,10 +183,18 @@ function* csvRows(
   }
 }
 
-export function* pythonWheelRecordRows(
+export function* pythonWheelRecordSteps(
   text: string,
-): Generator<PythonWheelRecordRow | undefined, void> {
-  for (const { fields, count } of csvRows(text)) {
+): Generator<
+  PythonWheelRecordRow | undefined | typeof PYTHON_WHEEL_RECORD_CHECKPOINT,
+  void
+> {
+  for (const row of csvRows(text)) {
+    if (row === PYTHON_WHEEL_RECORD_CHECKPOINT) {
+      yield row;
+      continue;
+    }
+    const { fields, count } = row;
     const [path, hash, size] = fields;
     const equals = hash?.indexOf("=") ?? -1;
     if (
