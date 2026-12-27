@@ -30,4 +30,10 @@ attribute, and the line in the MAP file. Keep rows with the same start
 coordinate separate so you can see every contributing module.
 `--address` matches the recorded start exactly. [RAD Studio detailed segment table](https://docwiki.embarcadero.com/RADStudio/Athens/en/Detailed-Segments_Map_File)
 
+Use `--collection segment_summary` (MCP `collection: "segment_summary"`) for
+the linker's `Start Length Name Class` table. Each row preserves the
+printed start, hexadecimal length, segment name, class, and line in the
+MAP. Filter by the start exactly as printed. Its address space remains
+unverified against an executable. [RAD Studio MAP format](https://docwiki.embarcadero.com/RADStudio/Alexandria/en/Map_Debug_File#Map_Debug_File_Content_and_Format)
+
 The reader accepts the documented RAD Studio-style table syntax in UTF-8 text, with or without a BOM. Source paths are recorded metadata. An executable association stays unverified. Converting a MAP coordinate to a file offset, relative virtual address, or loaded address requires independent mapping evidence. [RAD Studio MAP format](https://docwiki.embarcadero.com/RADStudio/Alexandria/en/Map_Debug_File)

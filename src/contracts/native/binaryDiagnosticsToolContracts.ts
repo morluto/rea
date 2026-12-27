@@ -309,7 +309,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata(DELPHI_MAP_OPERATION, evidenceEffects),
     kind: "native-provider",
     description:
-      "Read UTF-8 RAD Studio MAP publics (default), lines or segments. Use exact hexadecimal segment:offset or case-sensitive public symbol. Preserves aliases, source tables, segment sizes and attributes. Malformed rows give partial coverage. Missing tables set page.table_present=false. Confirm the executable and address conversion separately.",
+      "Read UTF-8 RAD Studio MAP publics (default), lines, segments or segment_summary. Match an exact coordinate from the selected table or a case-sensitive public symbol. Preserves aliases, source tables and segment metadata. Malformed rows give partial coverage. Missing tables set page.table_present=false. Confirm the executable and address conversion separately.",
     inputSchema: inspectDelphiMapInputSchema,
     outputSchema: evidenceResultOf(delphiMapSchema),
     examples: [
