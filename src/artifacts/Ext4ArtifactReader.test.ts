@@ -109,6 +109,35 @@ it.each(layouts)("lists and reads files stored with $name", async (options) => {
   });
 });
 
+it.each([
+  { size: 24, expected: [] },
+  { size: 35, expected: [] },
+  { size: 36, expected: ["bin/tool"] },
+])(
+  "lists only complete records within a $size-byte directory",
+  async ({ size, expected }) => {
+    const { bytes, inodes, inodeOffset } = buildExt4Image(tree);
+    bytes.writeUInt32LE(size, inodeOffset(inodes.get("bin")!) + 4);
+    const image = await listing(bytes);
+    expect([...image.entries.keys()]).toEqual([
+      "build.prop",
+      "bin",
+      "empty",
+      ...expected,
+    ]);
+    expect(image.omissions).toEqual([]);
+    expect(image.coverage).toEqual({
+      status: "unknown",
+      limitations: [
+        expect.stringMatching(
+          /1 ext4 directory listing\(s\) are incomplete.*bin: /u,
+        ),
+      ],
+    });
+    expectImageContent(image.contents.get("build.prop"), text);
+  },
+);
+
 const block = (value: number) => Buffer.alloc(1024, value);
 
 it.each([
