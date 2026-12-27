@@ -434,7 +434,16 @@ const locateThinMachO = async (
   while (cursor.nextOffset !== null) {
     abortIfNeeded(carrier.signal);
     const read = cursor.read(commands.subarray(cursor.nextOffset));
-    if (!read.ok) break;
+    if (!read.ok) {
+      if (found.length === 0) break;
+      if (read.error.kind === "truncated")
+        throw truncatedArtifact("node-sea", NODE_SEA_MACHO_COMMANDS_TRUNCATED, {
+          field: "load_command",
+          offset: base + headerSize + read.error.offset,
+          ...read.error.extent,
+        });
+      throw formatFailure(`Mach-O Node SEA ${read.error.message}`);
+    }
     const { command: cmd, offset, size } = read.value;
     if (cmd === LC.SEGMENT || cmd === LC.SEGMENT_64) {
       const segment64 = cmd === LC.SEGMENT_64;
@@ -502,8 +511,10 @@ const locateThinMachO = async (
       }
     }
   }
-  if (found.length > 0 && !cursor.finish().ok)
-    throw truncatedFailure(NODE_SEA_MACHO_COMMANDS_TRUNCATED);
+  if (found.length > 0) {
+    const complete = cursor.finish();
+    if (!complete.ok) throw formatFailure(`Mach-O Node SEA ${complete.error}`);
+  }
   return { ranges: found };
 };
 

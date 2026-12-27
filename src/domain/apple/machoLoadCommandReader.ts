@@ -485,7 +485,10 @@ export const frameLoadCommands = (
       bytes.subarray(cursor.nextOffset, cursor.nextOffset + 8),
     );
     if (!frame.ok)
-      return { status: "failed", failure: machoFailure.malformed(frame.error) };
+      return {
+        status: "failed",
+        failure: machoFailure.malformed(frame.error.message),
+      };
     const { index, command, offset, size } = frame.value;
     visit({
       index,
