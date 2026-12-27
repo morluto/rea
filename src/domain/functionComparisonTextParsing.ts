@@ -134,6 +134,7 @@ export const createTextAddressLocator = (
 ): ((tokenOffset: number) => TextAddressLocation) => {
   const empty = emptyAddressLocation();
   if (!assembly) return () => empty;
+  const qualified = { ...empty, isAddressSpaceQualified: true };
   let lineStart = -1;
   let lineEnd = -1;
   let locations = new Map<number, TextAddressLocation>();
@@ -148,7 +149,12 @@ export const createTextAddressLocator = (
         architecture,
       );
     }
-    return locations.get(tokenOffset) ?? empty;
+    return (
+      locations.get(tokenOffset) ??
+      (hasAddressSpaceQualifier(text, lineStart, tokenOffset)
+        ? qualified
+        : empty)
+    );
   };
 };
 

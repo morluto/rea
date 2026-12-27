@@ -180,14 +180,16 @@ export class LabviewArtifactProvider implements LabviewArtifactPort {
 
     let snapshot: { readonly bytes: Buffer; readonly sha256: string };
     try {
-      snapshot = await this.#resources.run(() =>
-        readStableArtifact(
-          input.path,
-          MAX_BYTES,
-          signal,
-          undefined,
-          this.#resources,
-        ),
+      snapshot = await this.#resources.run(
+        () =>
+          readStableArtifact(
+            input.path,
+            MAX_BYTES,
+            signal,
+            undefined,
+            this.#resources,
+          ),
+        signal,
       );
     } catch (cause) {
       return err(

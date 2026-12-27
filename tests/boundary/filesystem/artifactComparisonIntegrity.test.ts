@@ -1,14 +1,14 @@
-import { observedFileInventoryEvidence } from "../fixtures/artifactComparisonInventory.js";
+import { observedFileInventoryEvidence } from "../../fixtures/artifactComparisonInventory.js";
 import { expect, it } from "vitest";
-import { ARTIFACT_COMPARISON_EXAMPLE } from "../../src/contracts/artifactComparisonExample.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
+import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
+import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
 import {
   artifactContradictionId,
   artifactGraphDigest,
   artifactManifestId,
   occurrenceIdForLocation,
-} from "../../src/domain/artifactIdentity.js";
-import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
+} from "../../../src/domain/artifactIdentity.js";
+import { compareArtifactInventories as compare } from "../../fixtures/artifactComparison.js";
 
 const duplicateInventory = (mismatched: boolean) => {
   const inventory = artifactInventoryResultSchema.parse(
@@ -80,7 +80,6 @@ const duplicateInventory = (mismatched: boolean) => {
 it("retains an integrity contradiction when duplicate paths cannot be paired", async () => {
   const mismatch = duplicateInventory(true);
   const clean = duplicateInventory(false);
-  const { compare } = await connectArtifactComparisonMcp();
   for (const [left, right] of [
     [mismatch, clean],
     [clean, mismatch],

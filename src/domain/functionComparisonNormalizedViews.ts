@@ -5,6 +5,7 @@ import {
   createFunctionAddressProjection,
   DEFAULT_NAMED_SYMBOL_CODE_UNITS,
   hasFunctionBodyExtent,
+  type AddressMask,
   type AddressProjection,
 } from "./functionComparisonAddressProjection.js";
 import type { FunctionSnapshot } from "./functionDossierEvidence.js";
@@ -37,7 +38,7 @@ const RULES = [
   {
     rule: "address_derived_identifier",
     description:
-      "Recognized provider address-derived identifiers whose embedded address this dossier corroborates are replaced by provider-label-preserving ordinals; identifiers inside strings and comments, and names the dossier reports with a named symbol origin, stay visible. Function-local labels retain their explicit entry-relative offset.",
+      "Recognized provider address-derived identifiers whose embedded address this dossier corroborates are replaced by provider-label-preserving ordinals; identifiers inside strings and comments, and names the dossier reports with a named symbol origin, stay visible. Function-local labels retain their explicit entry-relative offset. Assembly labels with an explicit address-space qualifier stay visible.",
   },
   {
     rule: "function_relative_address",
@@ -124,15 +125,14 @@ function* normalizeTextSteps(
           ? `${groups.identifier_prefix ?? "0x"}${groups.identifier_address ?? ""}`
           : (groups.address ?? match);
         const address = parseAddress(addressText.toLowerCase());
-        const mask =
-          address === null
-            ? null
-            : isIdentifier
+        let mask: AddressMask | null = null;
+        if (address !== null) {
+          const location = addressLocation(codeStart + index);
+          if (!location.isAddressSpaceQualified)
+            mask = isIdentifier
               ? projection.maskIdentifier(address, { code, index, match })
-              : projection.maskTextAddress(
-                  address,
-                  addressLocation(codeStart + index),
-                );
+              : projection.maskTextAddress(address, location);
+        }
         if (mask === null) {
           if (isIdentifier) unmaskedIdentifiers += 1;
           else visibleAddresses += 1;

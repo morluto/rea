@@ -3,11 +3,14 @@ import { join } from "node:path";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it } from "vitest";
 
-import type { ArtifactComparisonResult } from "../../src/domain/artifactComparison.js";
-import type { Evidence } from "../../src/domain/evidence.js";
-import { occurrenceAt } from "../fixtures/artifactEvidence.js";
-import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import type { ArtifactComparisonResult } from "../../../src/domain/artifactComparison.js";
+import type { Evidence } from "../../../src/domain/evidence.js";
+import { occurrenceAt } from "../../fixtures/artifactEvidence.js";
+import {
+  compareArtifactInventories,
+  observeArtifact,
+} from "../../fixtures/artifactComparison.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 interface ZipMember {
   readonly name: string;
@@ -16,10 +19,8 @@ interface ZipMember {
   readonly password?: string;
 }
 
-const connectZipComparison = async () => {
+const createZipComparison = async () => {
   const root = await createTestTempDirectory("rea-zip-comparison-");
-  const { inspect: inspectFile, compare } =
-    await connectArtifactComparisonMcp();
   const inspect = async (
     name: string,
     members: readonly ZipMember[],
@@ -34,16 +35,16 @@ const connectZipComparison = async () => {
       });
     const file = join(root, name);
     await writeFile(file, await writer.close());
-    return inspectFile(file);
+    return observeArtifact(file);
   };
-  return { inspect, compare };
+  return { inspect, compare: compareArtifactInventories };
 };
 
 const memberChanges = (result: ArtifactComparisonResult) =>
   result.changes.filter(({ logical_path }) => logical_path !== ".");
 
 it("reports a ZIP member that becomes a symlink", async () => {
-  const { inspect, compare } = await connectZipComparison();
+  const { inspect, compare } = await createZipComparison();
   const file = await inspect("file.zip", [
     { name: "current", data: "target.txt", mode: 0o100644 },
   ]);
@@ -81,7 +82,7 @@ it("reports a ZIP member that becomes a symlink", async () => {
 });
 
 it("reports an executable mode change on an encrypted ZIP member", async () => {
-  const { inspect, compare } = await connectZipComparison();
+  const { inspect, compare } = await createZipComparison();
   const tool = { name: "tool", data: "#!/bin/sh\n", password: "fixture" };
   const plain = await inspect("plain.zip", [{ ...tool, mode: 0o100644 }]);
   const marked = await inspect("marked.zip", [{ ...tool, mode: 0o100755 }]);
