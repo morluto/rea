@@ -11,6 +11,10 @@ import {
   isCoreWasmModule,
   readWasmPreamble,
 } from "../domain/wasm/wasmPreamble.js";
+import {
+  assertArtifactReadActive,
+  yieldArtifactRead,
+} from "../resources/index.js";
 import { decodeCanon } from "./WasmComponentCanons.js";
 import { ComponentIndexSpaces } from "./WasmComponentIndexSpaces.js";
 import {
@@ -223,12 +227,11 @@ export const decodeWasmComponent = async (
 };
 
 const checkpoint = async (state: DecodeState): Promise<void> => {
-  state.signal?.throwIfAborted();
+  assertArtifactReadActive(state.signal);
   state.sectionsSinceYield += 1;
   if (state.sectionsSinceYield < SECTIONS_PER_YIELD) return;
   state.sectionsSinceYield = 0;
-  await new Promise((resolve) => setImmediate(resolve));
-  state.signal?.throwIfAborted();
+  await yieldArtifactRead(state.signal);
 };
 
 const decodeComponentAt = async (

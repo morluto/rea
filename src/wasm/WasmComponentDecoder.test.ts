@@ -901,6 +901,9 @@ describe("decodeWasmComponent rejections", () => {
     controller.abort();
     await expect(
       decodeWasmComponent(representativeComponent(), controller.signal),
-    ).rejects.toBe(controller.signal.reason);
+    ).rejects.toMatchObject({
+      reason: "cancelled",
+      cause: controller.signal.reason,
+    });
   });
 });

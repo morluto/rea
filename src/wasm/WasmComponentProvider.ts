@@ -13,9 +13,7 @@ import type { WasmComponentPort } from "../ports/wasm/WasmComponentPort.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
-  cancelledBy,
   fixedCeilingConstraint,
-  isAborted,
   unsupportedTarget,
   type AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
@@ -91,7 +89,6 @@ const failureFor = (
   cause: unknown,
   path: string,
   snapshot: CompletedIdentity | undefined,
-  signal?: AbortSignal,
 ) => {
   const facts = artifactFilePrimaryFacts(cause);
   const primary = classifyProviderFailure(
@@ -102,8 +99,6 @@ const failureFor = (
       path,
       description: "WebAssembly component",
       recognise: (failure) => {
-        if (isAborted(signal) && failure === signal.reason)
-          return cancelledBy(OPERATION, signal);
         if (isParseLimit(failure, WASM_COMPONENT_FORMAT))
           return limitConstraint(failure, path);
         if (
@@ -187,7 +182,7 @@ export class WasmComponentProvider implements WasmComponentPort {
         return ok(await this.#decode(input.path, snapshot, options?.signal));
       }, options?.signal);
     } catch (cause: unknown) {
-      return err(failureFor(cause, input.path, completed, options?.signal));
+      return err(failureFor(cause, input.path, completed));
     }
   }
 
