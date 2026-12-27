@@ -2152,6 +2152,8 @@
 
 - Report unknown GLB image coverage for competing URI and buffer-view declarations while retaining unambiguous sibling images. [#25546](https://github.com/morluto/rea/pull/25546). Thanks @2SinceJuly.
 
+- Report unknown GLB region coverage when a BIN chunk exceeds its embedded buffer by more than three bytes, while retaining the raw chunk and readable images. [#25647](https://github.com/morluto/rea/pull/25647). Thanks @2SinceJuly.
+
 - Report a binary glTF model cut inside its four-byte `glTF` magic as truncated.
 
 - Use plain decimal slice bounds in `--filter-output`. Replace hexadecimal, exponent, and plus-signed bounds with decimal equivalents. Omit the end bound instead of writing `Infinity`. [#19715](https://github.com/morluto/rea/pull/19715). Thanks @SwintexD.
