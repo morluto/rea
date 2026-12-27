@@ -766,6 +766,27 @@ describe("DS ROM layout", () => {
     );
   });
 
+  it("checks a nested FNT directory against its immediate parent", () => {
+    const rom = ndsRomFixture();
+    const fnt = ndsDirectoryChainFnt(2);
+    const layout = () =>
+      parseNdsLayout(
+        parseNdsHeader(rom),
+        { ...tablesOf(rom), fnt },
+        rom.length,
+      );
+    expect(layout().complete).toBe(true);
+
+    fnt.writeUInt16LE(0xf000, 2 * 8 + 6);
+    expect(layout()).toMatchObject({
+      complete: false,
+      metadata: { directory_count: 3 },
+      limitations: [
+        "DS FNT directory 61442 declares parent 61440 but was reached from directory 61441.",
+      ],
+    });
+  });
+
   it("refuses FNT directory chains deeper than the directory-depth allowance", () => {
     const rom = ndsRomFixture();
     const depth = NDS_MAX_DIRECTORY_DEPTH + 1;
