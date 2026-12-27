@@ -494,13 +494,10 @@ export const safeParseOwnedEvidenceBundle = (
   input: unknown,
   seal: boolean,
 ): Result<EvidenceBundle, EvidenceBundleFailure> =>
-  readBundle(input, seal, ownedEvidenceBundleSchema);
+  completeBundleSteps(safeParseOwnedEvidenceBundleSteps(input, seal, false));
 
-const parseBundle = (
-  input: unknown,
-  seal: boolean,
-  schema: z.ZodType<EvidenceBundle> = evidenceBundleSchema,
-): EvidenceBundle => completeBundleSteps(parseBundleSteps(input, seal, schema));
+const parseBundle = (input: unknown, seal: boolean): EvidenceBundle =>
+  completeBundleSteps(parseBundleSteps(input, seal, evidenceBundleSchema));
 
 function* parseBundleSteps(
   input: unknown,
@@ -555,10 +552,34 @@ export const readEvidenceBundle = (
 const readBundle = (
   input: unknown,
   seal: boolean,
-  schema: z.ZodType<EvidenceBundle> = evidenceBundleSchema,
-): Result<EvidenceBundle, EvidenceBundleFailure> => {
+): Result<EvidenceBundle, EvidenceBundleFailure> =>
+  completeBundleSteps(readBundleSteps(input, seal, evidenceBundleSchema));
+
+export function* safeParseOwnedEvidenceBundleSteps(
+  input: unknown,
+  seal: boolean,
+  cooperative = true,
+): Generator<void, Result<EvidenceBundle, EvidenceBundleFailure>> {
+  let examined = 0;
+  const checkpoint = cooperative
+    ? () => ++examined % BUNDLE_BATCH_SIZE === 0
+    : undefined;
+  return yield* readBundleSteps(
+    input,
+    seal,
+    ownedEvidenceBundleSchema,
+    checkpoint,
+  );
+}
+
+function* readBundleSteps(
+  input: unknown,
+  seal: boolean,
+  schema: z.ZodType<EvidenceBundle>,
+  checkpoint?: BundleCheckpoint,
+): Generator<void, Result<EvidenceBundle, EvidenceBundleFailure>> {
   try {
-    return ok(parseBundle(input, seal, schema));
+    return ok(yield* parseBundleSteps(input, seal, schema, checkpoint));
   } catch (cause: unknown) {
     if (
       !isUnsupportedEvidenceFormat(cause) &&
@@ -570,7 +591,7 @@ const readBundle = (
       throw cause;
     return err(describeEvidenceBundleFailure(input, cause));
   }
-};
+}
 
 export const authenticateParsedEvidenceBundle = (
   parsed: EvidenceBundle,

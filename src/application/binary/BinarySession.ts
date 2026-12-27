@@ -910,7 +910,10 @@ export class BinarySession
       await this.#drainCalls(admittedThrough);
       const { signal } = options;
       if (isAborted(signal)) return err(cancelledBy("close_binary", signal));
-      const snapshot = this.exportAnalysisSnapshot("immutable");
+      const snapshot = await this.prepareAnalysisSnapshot(
+        "close_binary",
+        signal,
+      );
       if (!snapshot.ok) return snapshot;
       const written = await this.writeAnalysisSnapshot(
         snapshot.value,
@@ -1361,10 +1364,10 @@ export class BinarySession
       : structuredClone(this.#active.target);
   }
 
-  override exportAnalysisSnapshot(ownership?: "immutable") {
+  protected override snapshotExportBinding() {
     if (this.#activeBundleResources !== undefined)
       return err(new ResourceSnapshotMismatchError("export"));
-    return super.exportAnalysisSnapshot(ownership);
+    return super.snapshotExportBinding();
   }
 
   override importAnalysisSnapshot(snapshot: AnalysisSnapshot) {

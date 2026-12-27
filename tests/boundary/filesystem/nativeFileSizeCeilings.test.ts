@@ -4,6 +4,9 @@ import { expect, it } from "vitest";
 
 import { createAppleIpsService } from "../../../src/composition/binaryDiagnostics/appleIps.js";
 import { createElfUnwindRangesService } from "../../../src/composition/binaryDiagnostics/elfUnwindRanges.js";
+import { createFirmwareArchitectureCandidatesService } from "../../../src/composition/binaryDiagnostics/firmwareArchitectureCandidates.js";
+import { createFirmwareMmioService } from "../../../src/composition/binaryDiagnostics/firmwareMmio.js";
+import { createFirmwareVectorTableService } from "../../../src/composition/binaryDiagnostics/firmwareVectorTable.js";
 import { createKernelBuildConfigService } from "../../../src/composition/binaryDiagnostics/kernelBuildConfig.js";
 import { createKernelModuleService } from "../../../src/composition/binaryDiagnostics/kernelModule.js";
 import { createNativeInitializersService } from "../../../src/composition/binaryDiagnostics/nativeInitializers.js";
@@ -113,3 +116,46 @@ it("retains the crash report when the join input exceeds its fixed ceiling", asy
     },
   });
 });
+
+it.each([
+  [
+    "architecture candidates",
+    256 * 1024 * 1024,
+    createFirmwareArchitectureCandidatesService,
+    {},
+  ],
+  [
+    "MMIO",
+    64 * 1024 * 1024,
+    createFirmwareMmioService,
+    { architecture: "riscv32", base_address: "0x08000000" },
+  ],
+  [
+    "vector table",
+    64 * 1024 * 1024,
+    createFirmwareVectorTableService,
+    { architecture: "armv7-m", base_address: "0x08000000" },
+  ],
+] as const)(
+  "distinguishes the firmware %s file ceiling from a selected budget",
+  async (_name, maximum, create, options) => {
+    const path = await oversizedArtifact(maximum);
+    const result = await closedAfterTest(create()).inspect({
+      path,
+      max_file_bytes: 64,
+      ...options,
+    });
+    if (result.ok) throw new Error("Expected a file-size refusal");
+    const projected = projectAnalysisError(result.error);
+    expect(projected.details).not.toHaveProperty("limit");
+    expect(projected.details).toMatchObject({
+      resource: "file-size",
+      reported_limits: {
+        boundary: "max_file_bytes",
+        maximum: 64,
+        required: String(maximum + 1),
+      },
+      refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
+    });
+  },
+);

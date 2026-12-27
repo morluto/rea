@@ -7,6 +7,8 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { phaseArrival } from "../../support/lifecycleHarness.js";
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
+import * as evidenceModule from "../../../src/domain/evidence.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import {
   createEvidenceBundle,
   type EvidenceBundle,
@@ -244,6 +246,86 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
     expect.arrayContaining([...before.records, imported]),
   );
   await client.ping();
+});
+
+it("interrupts authentication of a plain bundle before committing imported Evidence", async () => {
+  const root = await createTestTempDirectory(
+    "rea-mcp-import-authentication-cancel-",
+  );
+  const path = join(root, "bundle.json");
+  const session = createTestBinarySession(() => {
+    throw new Error("Evidence import must not start a binary provider");
+  });
+  const provider = { id: "fixture", name: "Fixture", version: "1" };
+  const record = (index: number) =>
+    createEvidence(unknownTarget("not-observed"), provider, {
+      operation: "fixture_observation",
+      parameters: { index },
+      result: { index },
+    });
+  const records = Array.from({ length: 520 }, (_, index) => record(index));
+  const ids = new Set(records.map(({ evidence_id }) => evidence_id));
+  const existing = record(records.length);
+  expect(session.recordEvidence(existing).ok).toBe(true);
+  await writeFile(path, JSON.stringify(createEvidenceBundle(records)));
+
+  const server = createServer({ kind: "session", session });
+  server.enableRequestTracking();
+  const client = await linkFixtureClient(server, {
+    name: "evidence-import-authentication-cancellation",
+    version: "1",
+  });
+  const controller = new AbortController();
+  const original = evidenceModule.authenticateParsedEvidence;
+  const visited = vi.fn();
+  const authenticate = vi
+    .spyOn(evidenceModule, "authenticateParsedEvidence")
+    .mockImplementation((record, ...args) => {
+      if (ids.has(record.evidence_id)) {
+        visited(record.evidence_id);
+        if (visited.mock.calls.length === 1)
+          setImmediate(() =>
+            controller.abort(new Error("cancel bundle authentication")),
+          );
+      }
+      return original(record, ...args);
+    });
+  const commit = vi.spyOn(session, "importEvidenceBundle");
+  const observed = observeToolCall("import_evidence_bundle", { kind: "none" });
+  const request = { name: "import_evidence_bundle", arguments: { path } };
+  try {
+    await expect(
+      client.callTool(request, { signal: controller.signal }),
+    ).rejects.toThrow("cancel bundle authentication");
+    await observed.settled(
+      server.drainRequests(),
+      "cancelled bundle authentication",
+    );
+    expect(visited.mock.calls.length).toBeGreaterThan(0);
+    expect.soft(visited.mock.calls.length).toBeLessThan(records.length);
+    expect(observed.replies).toEqual([]);
+    expect(commit).not.toHaveBeenCalled();
+    expect(session.recordsForAnalysis()).toEqual([existing]);
+
+    authenticate.mockRestore();
+    const retry = await client.callTool(request);
+    expect(retry.isError, JSON.stringify(retry)).not.toBe(true);
+    expect(retry.structuredContent).toMatchObject({
+      result: { imported: records.length, total: records.length + 1 },
+    });
+    expect(commit).toHaveBeenCalledOnce();
+    expect(session.exportEvidenceBundle()).toEqual(
+      createEvidenceBundle([existing, ...records]),
+    );
+  } finally {
+    controller.abort();
+    observed.restore();
+    commit.mockRestore();
+    authenticate.mockRestore();
+    await client.close();
+    await server.close();
+    await session.close();
+  }
 });
 
 it.each([false, true])(
