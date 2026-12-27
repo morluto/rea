@@ -1,7 +1,10 @@
 import type { Device } from "frida";
 import { z } from "zod";
 
+import { errorMessage } from "../kernel/errorMessage.js";
 import type { FridaSystemParameters } from "../ports/frida/FridaInstrumentationPort.js";
+
+const DEBUG_STUB_DEVICE_ID = "barebone";
 
 const reportedParametersSchema = z.object({
   os: z.object({
@@ -16,8 +19,14 @@ const reportedParametersSchema = z.object({
 
 export const queryFridaSystemParameters = async (
   device: Device,
-  describeFailure: (cause: unknown) => string,
+  redact: (text: string) => string,
 ): Promise<FridaSystemParameters> => {
+  if (device.id === DEBUG_STUB_DEVICE_ID)
+    return {
+      status: "unavailable",
+      reason:
+        "REA does not query a debug stub, because connecting can pause its target.",
+    };
   try {
     const reported = reportedParametersSchema.safeParse(
       await device.querySystemParameters(),
@@ -30,12 +39,16 @@ export const queryFridaSystemParameters = async (
     const { os, platform, arch, access } = reported.data;
     return {
       status: "observed",
-      os: { id: os.id, name: os.name, version: os.version ?? null },
-      platform,
-      arch,
-      access,
+      os: {
+        id: redact(os.id),
+        name: redact(os.name),
+        version: os.version === undefined ? null : redact(os.version),
+      },
+      platform: redact(platform),
+      arch: redact(arch),
+      access: redact(access),
     };
   } catch (cause: unknown) {
-    return { status: "unavailable", reason: describeFailure(cause) };
+    return { status: "unavailable", reason: redact(errorMessage(cause)) };
   }
 };

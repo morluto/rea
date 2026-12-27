@@ -12,15 +12,17 @@ package version, or `null` when it cannot be read. Each device has
 
 - `observed`: the device reported its OS, `platform`, `arch` and `access`
   (`full` or `jailed`). A missing OS version is `null`.
-- `unavailable`: the query failed. `reason` says why, and the other devices are
-  still listed.
+- `unavailable`: the selected device gave no answer. `reason` says why, and the
+  other devices are still listed.
 - `not_queried`: REA did not contact the device.
 
 REA queries this computer and the one device you select with `device_id` or
-`remote`. Querying connects to the device, and connecting to a debug stub can
-pause its target, so REA leaves the others alone. The query attaches to no
-process and loads no script. REA does not return the device's own name, serial
-identifiers or network interfaces.
+`remote`. Querying connects to the device, so REA leaves the others alone. It
+never queries Frida's `barebone` debug-stub device, even when selected, because
+connecting can pause its target. The query attaches to no process and loads no
+script. `system_parameters` omits the system name, serial identifiers and
+network interfaces that Frida reports; `device_id` and `name` can still identify
+a device.
 
 Use `list_frida_processes` with an optional positive integer `limit` and a
 zero-based `offset`. The CLI accepts `--limit` and `--offset`. REA enumerates

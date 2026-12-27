@@ -1374,7 +1374,8 @@ it("queries system parameters only for the local and selected devices", async ()
   const usb = new FakeDevice("usb-phone", "usb");
   const stub = new FakeDevice("barebone", "remote");
   bindings.enumerateDevices = async () => [bindings.device, usb, stub];
-  bindings.getDeviceById = async () => usb;
+  let selection = usb;
+  bindings.getDeviceById = async () => selection;
   usb.systemParameters = async () => ({
     ...FIXTURE_PARAMETERS,
     os: { id: "android", name: "Android" },
@@ -1407,6 +1408,14 @@ it("queries system parameters only for the local and selected devices", async ()
     arch: "arm64",
   });
   expect(usb.systemParameterQueries).toBe(1);
+
+  selection = stub;
+  const debugStub = await manager.listDevices({ deviceId: "barebone" });
+  if (!debugStub.ok) throw debugStub.error;
+  expect(debugStub.value.devices[2]?.systemParameters).toEqual({
+    status: "unavailable",
+    reason: expect.stringContaining("can pause its target"),
+  });
   expect(stub.systemParameterQueries).toBe(0);
   expect(JSON.stringify(selected.value)).not.toContain("private-");
 });
@@ -1439,6 +1448,30 @@ it("lists every device when a selected endpoint cannot report system parameters"
   expect(listed.value.cleanupError).toBeNull();
   expect(removedWhenQueried).toEqual([0]);
   expect(bindings.removedRemote).toEqual(["host"]);
+});
+
+it("redacts remote credentials echoed in reported system parameters", async () => {
+  const bindings = new FakeDeviceManager();
+  const token = "synthetic-secret-token";
+  const certificate = "synthetic-certificate";
+  bindings.device.systemParameters = async () => ({
+    os: { id: token, name: `Linux ${certificate}`, version: token },
+    platform: token,
+    arch: token,
+    access: token,
+  });
+  const manager = new FridaInstrumentationManager({ deviceManager: bindings });
+  const listed = await manager.listDevices({
+    remote: { address: "host", token, certificate },
+  });
+  if (!listed.ok) throw listed.error;
+  expect(listed.value.devices[0]?.systemParameters).toEqual({
+    status: "observed",
+    os: { id: "[redacted]", name: "Linux [redacted]", version: "[redacted]" },
+    platform: "[redacted]",
+    arch: "[redacted]",
+    access: "[redacted]",
+  });
 });
 
 it("reports a missing selected device instead of an incomplete listing", async () => {

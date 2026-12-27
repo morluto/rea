@@ -202,8 +202,8 @@ export class FridaInstrumentationManager implements FridaInstrumentationPort {
           type: device.type,
           systemParameters:
             device.type === "local" || device.id === selected?.id
-              ? await queryFridaSystemParameters(device, (cause) =>
-                  sanitizeError(cause, remote),
+              ? await queryFridaSystemParameters(device, (text) =>
+                  sanitizeError(text, remote),
                 )
               : ({ status: "not_queried" } as const),
         })),
