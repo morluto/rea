@@ -61,11 +61,16 @@ const acceptSelected = async (
     selections.map((selection) => [selection.path, selection]),
   );
   const directories = ancestorsOf(wanted.keys());
+  const omittedDirectories = new Set<string>();
   const entries =
     reader instanceof DirectoryArtifactReader
-      ? reader.entries(signal, (path) =>
-          directories.has(normalizeArtifactPath(path)),
-        )
+      ? reader.entries(signal, {
+          descendInto: (path) => directories.has(normalizeArtifactPath(path)),
+          onOmission: ({ path, kind }) => {
+            if (kind === "directory-descendants")
+              omittedDirectories.add(normalizeArtifactPath(path));
+          },
+        })
       : reader instanceof ZipArtifactReader
         ? reader.entriesForMemberSelection(signal)
         : reader.entries(signal);
@@ -75,6 +80,22 @@ const acceptSelected = async (
     const selection = wanted.get(path);
     if (selection !== undefined && outcomes.get(path)?.kind !== "read")
       outcomes.set(path, await acceptMember(reader, entry, selection, signal));
+  }
+  if (omittedDirectories.size === 0) return outcomes;
+  for (const [path, outcome] of outcomes) {
+    if (outcome.kind !== "missing") continue;
+    for (
+      let directory = parentPath(path);
+      directory !== "";
+      directory = parentPath(directory)
+    ) {
+      if (!omittedDirectories.has(directory)) continue;
+      outcomes.set(path, {
+        kind: "unreadable",
+        reason: `The directory at ${directory} in artifact_path could not be inspected.`,
+      });
+      break;
+    }
   }
   return outcomes;
 };

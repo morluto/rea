@@ -1,4 +1,5 @@
 import {
+  chmod,
   cp,
   mkdir,
   readFile,
@@ -697,6 +698,56 @@ describe("Apple background relationships", () => {
     expect(JSON.stringify(result)).not.toContain("com.example.changed");
     expect(result.coverage.status).toBe("partial");
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "distinguishes an unreadable declaration directory from a missing file",
+    async () => {
+      const application = await writeHostApplication(
+        await createTestTempDirectory("rea-apple-edges-"),
+      );
+      const inventory = await inventoryApplicationPackage(
+        application,
+        "inspect_artifact",
+      );
+      const agentDirectory = dirname(join(application, AGENT_PLIST));
+      await rename(
+        join(application, HELPER),
+        join(application, "Contents/Resources/moved-helper"),
+      );
+      await chmod(agentDirectory, 0o000);
+      try {
+        const result = appleApplicationProjectionResultSchema.parse(
+          requireSuccessfulProjection(
+            await projectAppleApplication({
+              inventory_evidence: [inventory],
+              artifact_path: application,
+            }),
+          ).normalized_result,
+        );
+        expect(edges(result, "launchd-job")).toEqual([
+          expect.objectContaining({
+            status: "unknown",
+            label: null,
+            problems: [
+              `${AGENT_PLIST}: The directory at Contents/Library/LaunchAgents in artifact_path could not be inspected.`,
+            ],
+          }),
+        ]);
+        expect(edges(result, "privileged-helper")).toEqual([
+          expect.objectContaining({
+            status: "unknown",
+            problems: [`${HELPER}: artifact_path has no file at this path.`],
+          }),
+        ]);
+        expect(edges(result, "xpc-service")).toEqual([
+          expect.objectContaining({ status: "declared" }),
+        ]);
+        expect(result.coverage.status).toBe("partial");
+      } finally {
+        await chmod(agentDirectory, 0o700);
+      }
+    },
+  );
 
   it("reads the same relationships from a ZIP", async () => {
     const files = hostApplicationFiles();
