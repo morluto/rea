@@ -43,6 +43,30 @@ it("reads header fields up to the description body and folds continuations", () 
   expect(repeated).toEqual([]);
 });
 
+it("keeps the whitespace on both sides of a folded license path", () => {
+  const { fields } = parsePythonWheelHeaders(
+    "License-File: vendor/first \n second\n\tcopy.txt\n\nLicense-File: ignored",
+  );
+  expect(pythonWheelHeaderValues(fields, "license-file")).toEqual([
+    "vendor/first  second\tcopy.txt",
+  ]);
+});
+
+it("preserves edge whitespace in a license path after removing the header separator", () => {
+  const path = "\u00a0vendor/COPYING \u00a0";
+  const { fields } = parsePythonWheelHeaders(`License-File:\t ${path}\r\n`);
+  expect(pythonWheelHeaderValues(fields, "license-file")).toEqual([path]);
+});
+
+it("removes a folded separator before the first license path character", () => {
+  const { fields } = parsePythonWheelHeaders(
+    "License-File: \r\n\tvendor/COPYING \r\nLicense-File:\n \t\n\n",
+  );
+  expect(pythonWheelHeaderValues(fields, "license-file")).toEqual([
+    "vendor/COPYING ",
+  ]);
+});
+
 it("leaves a repeated single-use field unread and names it", () => {
   const { fields } = parsePythonWheelHeaders("Name: one\nName: two\n");
   const repeated: string[] = [];

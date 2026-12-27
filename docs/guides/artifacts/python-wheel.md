@@ -65,6 +65,15 @@ or periods do not distinguish projects. For example, `Demo.Pkg` matches
 both spellings. Renaming a wheel can leave every recorded file digest
 intact, so the comparison is independent of `RECORD` verification.
 
+For metadata version 2.4 and later, the [wheel format](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#the-dist-info-licenses-directory)
+places each `License-File` under `.dist-info/licenses/`, preserving its relative
+path. REA unfolds continued lines before removing the spaces and tabs
+between the colon and the path. It preserves whitespace within the path
+and at its end.
+REA lists missing files in one limitation, even if every file in `RECORD`
+is accounted for. The check uses the ZIP inventory alone and does not
+interpret license text.
+
 Check the line before an indented continuation when a field looks short.
 For example, these lines give `summary: "first\nsecond"` and `version: "1"`.
 

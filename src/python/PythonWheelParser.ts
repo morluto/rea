@@ -70,6 +70,8 @@ export const WHEEL_LIMITATIONS = {
     `More than one .dist-info directory is present (${directories.map((name) => JSON.stringify(name)).join(", ")}); wheel metadata was not decoded.`,
   missingMember: (path: string): string =>
     `${JSON.stringify(path)} is not present.`,
+  missingLicenses: (root: string, missing: readonly string[]): string =>
+    `License-File entries missing from ${JSON.stringify(root)}: ${missing.map((path) => JSON.stringify(path)).join(", ")}.`,
   duplicateMember: (path: string): string =>
     `More than one ZIP member is named ${JSON.stringify(path)}; it was not decoded.`,
   encryptedMember: (path: string): string =>
@@ -111,6 +113,13 @@ export const WHEEL_LIMITATIONS = {
   signatures: (members: readonly string[]): string =>
     `RECORD signature member(s) ${members.map((name) => JSON.stringify(name)).join(", ")} are present and were not verified.`,
 } as const;
+
+const requiresLicenseFiles = (version: string | null): boolean => {
+  const parts = /^(\d+)\.(\d+)$/u.exec(version ?? "");
+  if (parts === null) return false;
+  const major = Number(parts[1]);
+  return major > 2 || (major === 2 && Number(parts[2]) >= 4);
+};
 
 const BASE_LIMITATIONS = [
   "This workflow reads the wheel ZIP and its .dist-info metadata without installing, importing, or executing the package, resolving dependencies, or contacting an index.",
@@ -445,6 +454,23 @@ export const parsePythonWheel = async (
           normalizedDistribution(metadata.name)
       )
         limitations.push(WHEEL_LIMITATIONS.distributionMismatch);
+      if (
+        distInfo !== null &&
+        requiresLicenseFiles(metadata.metadata_version)
+      ) {
+        const missing = new Set(
+          pythonWheelHeaderValues(fields, "license-file"),
+        );
+        if (missing.size > 0) {
+          const root = `${distInfo}/licenses/`;
+          for (const path of membersByPath.keys())
+            if (path.startsWith(root)) missing.delete(path.slice(root.length));
+          if (missing.size > 0)
+            limitations.push(
+              WHEEL_LIMITATIONS.missingLicenses(root, [...missing]),
+            );
+        }
+      }
     }
 
     let wheel: PythonWheel["wheel"] = null;

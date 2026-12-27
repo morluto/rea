@@ -1034,6 +1034,8 @@
 
 - Report a limitation when the distribution in a Python wheel filename disagrees with the name in METADATA. Coverage stays unchanged. Equivalent spellings still match. [#25594](https://github.com/morluto/rea/pull/25594). Thanks @ShuaixinHuang.
 
+- Report missing license files declared in Python wheel metadata, preserving whitespace in the paths. [#25703](https://github.com/morluto/rea/pull/25703). Thanks [@ShuaixinHuang](https://github.com/ShuaixinHuang).
+
 - Keep Python wheel members with an empty first path component in the inventory and omit that component from `top_level`. [#25640](https://github.com/morluto/rea/pull/25640). Thanks @2SinceJuly.
 
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
