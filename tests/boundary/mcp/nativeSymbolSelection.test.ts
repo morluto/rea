@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   AnalysisCancelledError,
+  AnalysisCapabilityUnavailableError,
   AnalysisInputError,
 } from "../../../src/domain/analysisErrorCore.js";
 import type { AnalysisError } from "../../../src/domain/analysisErrorBase.js";
@@ -186,6 +187,32 @@ const call = async (
   );
 
 describe("one name selector resolves the same way for every native operation", () => {
+  it("refuses an unavailable procedure operation without reading provider symbols", async () => {
+    const calls: Call[] = [];
+    const analysis: AnalysisOperationPort = {
+      isOperationAvailable: (operation) => operation !== "procedure_references",
+      execute: async (operation, parameters) => {
+        calls.push({ operation, parameters });
+        return operation === "procedure_references"
+          ? err(
+              new AnalysisCapabilityUnavailableError(
+                "fixture",
+                operation,
+                "unsupported",
+              ),
+            )
+          : observed([]);
+      },
+    };
+    const input = { procedure: "puts", direction: "incoming" };
+    expect(await call(analysis, "procedure_references", input)).toMatchObject({
+      error: { code: "capability_unavailable" },
+    });
+    expect(calls).toEqual([
+      { operation: "procedure_references", parameters: input },
+    ]);
+  });
+
   it("resolves a bare import name to the Ghidra library-qualified import", async () => {
     const calls: Call[] = [];
     const analysis = ghidraShaped(calls);

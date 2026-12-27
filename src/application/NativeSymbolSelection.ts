@@ -344,7 +344,11 @@ export const executeWithNativeSymbolSelection = async (
   options?: NativeSymbolExecutionOptions,
 ): Promise<Result<AnalysisExecution, AnalysisError>> => {
   const named = nameSelector(operation, parameters);
-  if (named === undefined) return execute(parameters);
+  if (
+    named === undefined ||
+    analysis.isOperationAvailable?.(operation) === false
+  )
+    return execute(parameters);
   return named.operation === "xrefs"
     ? executeXrefs(analysis, parameters, execute, named.selector, options)
     : executeProcedure(analysis, parameters, execute, named, options);

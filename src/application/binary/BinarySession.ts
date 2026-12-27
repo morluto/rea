@@ -1509,7 +1509,7 @@ export class BinarySession
       return ok(
         await operation({
           resourceScope: this.resourceScope,
-          isOperationAvailable: (name) => this.#currentlyAvailable(name),
+          isOperationAvailable: this.isOperationAvailable,
           execute: (name, arguments_, options) =>
             this.#execute(name, arguments_, options, Promise.resolve(), {
               callerOperation: operationName,
@@ -1570,7 +1570,7 @@ export class BinarySession
       parameters: arguments_,
       snapshotContext: options?.snapshotContext,
       nativeSourceAdmitted: sessionBinding?.nativeSourceAdmitted === true,
-      isOperationAvailable: (operation) => this.#currentlyAvailable(operation),
+      isOperationAvailable: this.isOperationAvailable,
       isOperationAdvertised: options?.isOperationAdvertised,
       unboundOperationError: (operation, route) =>
         this.#providerRouter.unboundOperationError(operation, route),
@@ -1929,7 +1929,7 @@ export class BinarySession
     return ok(retained);
   }
 
-  #currentlyAvailable(operation: string): boolean {
+  readonly isOperationAvailable = (operation: string): boolean => {
     const active = this.#active;
     const descriptor = active?.route.capabilities.get(operation);
     return (
@@ -1940,7 +1940,7 @@ export class BinarySession
         this.#runtimeAvailability.entries,
       ).available
     );
-  }
+  };
 
   #clearRuntimeAvailability(): void {
     if (this.#runtimeAvailability.clear()) this.#emitAvailabilityChanged();

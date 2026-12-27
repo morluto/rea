@@ -550,19 +550,21 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       signal,
     );
     const views = await this.#targetViews(item.openItem, signal);
-    if (
-      this.#previousActiveView === undefined ||
-      !views.previousOpen ||
-      (bound === undefined && !views.active)
-    ) {
-      this.#previousActiveView =
-        (await this.#activeView(signal))?.handle ?? null;
-      this.#confirmSelection(undefined);
-    } else if (views.active) {
-      if (this.#selectedBySession(views.active))
-        this.#confirmSelection(views.active);
+    const capturePrevious =
+      this.#previousActiveView === undefined || !views.previousOpen;
+    const active =
+      capturePrevious || (bound === undefined && !views.active)
+        ? ((await this.#activeView(signal))?.handle ?? null)
+        : views.active;
+    if (active !== undefined) {
+      if (
+        !capturePrevious &&
+        active !== null &&
+        this.#selectedBySession(active)
+      )
+        this.#confirmSelection(active);
       else {
-        this.#previousActiveView = views.active;
+        this.#previousActiveView = active;
         this.#confirmSelection(undefined);
       }
     }
@@ -642,10 +644,16 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
         "binary_ninja_identity",
         "file-size",
         `The attached input has ${length.toString()} bytes, above maxInputBytes ${String(this.config.maxInputBytes)}; REA cannot verify its identity within that bound.`,
-        { max_input_bytes: this.config.maxInputBytes },
+        {
+          max_input_bytes: this.config.maxInputBytes,
+          required_value:
+            length <= BigInt(Number.MAX_SAFE_INTEGER)
+              ? Number(length)
+              : length.toString(),
+        },
         {
           remediationAction:
-            "Raise maxInputBytes in REA_BINARY_NINJA_MCP_CONFIG to admit larger targets.",
+            "Raise maxInputBytes in the file named by REA_BINARY_NINJA_MCP_CONFIG, then reopen the target.",
         },
       );
     const hash = createHash("sha256");

@@ -4,7 +4,6 @@ import {
   AnalysisCancelledError,
   AnalysisInputError,
   AnalysisProtocolError,
-  AnalysisResourceConstraintError,
   AnalysisTimeoutError,
 } from "../domain/analysisErrorCore.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -226,7 +225,7 @@ describe("Binary Ninja target binding", () => {
     }
   });
 
-  it.each(["unchanged", "switched", "closed"] as const)(
+  it.each(["unchanged", "switched", "closed", "active lookup"] as const)(
     "restores only a live analyst selection after reconnecting (%s)",
     async (change) => {
       const { client, producer } = await fixture();
@@ -241,6 +240,15 @@ describe("Binary Ninja target binding", () => {
         expect(producer.active).toBe("view_1");
         producer.connected = false;
         if (change === "switched") producer.active = "view_2";
+        if (change === "active lookup") {
+          producer.beforeCall = (name) => {
+            if (name === "bn_binary_view_list") producer.active = null;
+            if (name === "bn_binary_view_get_active") {
+              producer.active = "view_1";
+              delete producer.beforeCall;
+            }
+          };
+        }
         if (change === "closed") producer.views.pop();
         await value(client, "list_procedures");
         expect(producer.active).toBe("view_1");
@@ -719,11 +727,19 @@ describe("Binary Ninja startup and lifecycle", () => {
   });
 
   it("bounds identity hashing by maxInputBytes", async () => {
-    const { client } = await fixture({ maxInputBytes: 8 });
+    const { client, producer } = await fixture({ maxInputBytes: 8 });
     const result = await client.execute("list_procedures", {});
-    expect(result.ok).toBe(false);
-    if (!result.ok)
-      expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        reportedLimits: {
+          max_input_bytes: 8,
+          required_value: producer.rawBytes.length,
+        },
+      },
+    });
+    expect((await client.close()).ok).toBe(true);
   });
 
   it("requires settled analysis", async () => {
