@@ -420,8 +420,15 @@ describe("DeepSeek Harness repair boundaries", () => {
   it.each(["null", "caller-value", "[caller-value]"])(
     "refuses to edit REA config %s but removes the owned row",
     async (config) => {
-      const { write, read, inspect, setup, uninstall, readBackup } =
-        await harnessClient();
+      const {
+        write,
+        read,
+        inspect,
+        setup,
+        uninstall,
+        readBackup,
+        expectNoBackup,
+      } = await harnessClient();
       const initial = `# caller patch
 - insert:
     - id: other
@@ -437,6 +444,7 @@ describe("DeepSeek Harness repair boundaries", () => {
       });
       expect(await setup()).toBe("failed");
       expect(await read()).toBe(initial);
+      await expectNoBackup();
       expect(await uninstall()).toBe("removed");
       expect(await read()).toContain("# caller patch");
       expect(parseYaml(await read())).toEqual([
