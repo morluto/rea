@@ -3589,6 +3589,7 @@
 * **ci:** use the runner temp directory for Windows package verification ([#20945](https://github.com/morluto/rea/issues/20945)) ([98bd3a3](https://github.com/morluto/rea/commit/98bd3a392708ed987244bc16cff627e49fb06210))
 * **ci:** use two Go workers for full typed lint ([#25680](https://github.com/morluto/rea/issues/25680)) ([e0a5fcb](https://github.com/morluto/rea/commit/e0a5fcbcd3bb519f5131a2c5022f16bc16b78c9e))
 * **ci:** validate dense coverage IDs once per table ([#23565](https://github.com/morluto/rea/issues/23565)) ([4d80c04](https://github.com/morluto/rea/commit/4d80c045cc4829b1024a781b282aa8b7a6c2c570))
+* **ci:** validate packed branch hits once during coverage merge ([#25967](https://github.com/morluto/rea/issues/25967)) ([d40c6bb](https://github.com/morluto/rea/commit/d40c6bb00fd6ba25dd2decbf6529a25c1e3e5b94))
 * **ci:** validate pull request titles on Linux ARM64 ([#20192](https://github.com/morluto/rea/issues/20192)) ([6b6e3e4](https://github.com/morluto/rea/commit/6b6e3e4d991fc4f35dce8af112c19fca2ebc8ac5))
 * **ci:** validate scalar and branch coverage counters in separate loops ([#24041](https://github.com/morluto/rea/issues/24041)) ([584c84f](https://github.com/morluto/rea/commit/584c84fb347135f407624f9b71343d72b71e5c0a))
 * **ci:** verify conformance fixtures once in readiness ([#20357](https://github.com/morluto/rea/issues/20357)) ([73fe26d](https://github.com/morluto/rea/commit/73fe26d921cea05ac377c127a2004ca86daa689d))
