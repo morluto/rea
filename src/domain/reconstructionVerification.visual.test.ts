@@ -81,6 +81,7 @@ const comparison = (
   spatial?: {
     readonly regions?: readonly WebScreenshotRegion[];
     readonly max_region_pixel_visits?: number;
+    readonly max_working_memory_bytes?: number;
     readonly result?: Partial<WebScreenshotDiff>;
   },
 ): Evidence =>
@@ -100,6 +101,9 @@ const comparison = (
         : {
             max_region_pixel_visits: spatial.max_region_pixel_visits,
           }),
+      ...(spatial?.max_working_memory_bytes === undefined
+        ? {}
+        : { max_working_memory_bytes: spatial.max_working_memory_bytes }),
     },
     result: {
       before: { width: 1, height: 1 },
@@ -307,6 +311,7 @@ describe("spatial reconstruction evidence", () => {
         comparison(before, after, "different", 0, {
           regions: [region],
           max_region_pixel_visits: 2,
+          max_working_memory_bytes: 1024 * 1024,
           result,
         }),
         [before, after],

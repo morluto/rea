@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Compare long or high-density screenshots with `compare_web_screenshots` by raising `max_working_memory_bytes` up to 2 GiB. The refusal at the 256 MiB default now names this option and the bytes the pair needs. [#14234](https://github.com/morluto/rea/issues/14234).
+
 - Stop validating and counting the files in a retained desktop directory when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Report the saved snapshot path when a batch is cancelled after publication.

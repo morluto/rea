@@ -275,21 +275,44 @@ describe("PNG comparison memory budget", () => {
       if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
       const projected = projectAnalysisError(cause);
       expect(projected.retryable).toBe(false);
-      expect(projected.details?.refusal).toEqual({
-        kind: "fixed_ceiling",
-        operation: "compare_web_screenshots",
-        allowance: "The screenshot comparison working-memory allowance",
-        allowance_kind: "bytes",
-        limit: 256 * 1024 * 1024,
-        unit: "bytes",
-        narrowing:
-          "Capture smaller screenshots or reduce their viewport dimensions.",
+      expect(projected.details?.limit).toMatchObject({
+        parameter: "max_working_memory_bytes",
+        effective_value: 256 * 1024 * 1024,
+        required_value: 25769803902,
       });
-      expect(projected.remediation.action).toContain("fixed byte allowance");
-      expect(projected.remediation.action).toContain(
-        "Capture smaller screenshots",
-      );
     }
+  });
+});
+
+it("admits a pair at exactly the reported memory requirement", () => {
+  const pixels = Array.from({ length: 512 * 512 }, () => [0, 0, 0, 255]).flat();
+  const before = createWebScreenshotArtifact(png(512, 512, pixels));
+  const after = createWebScreenshotArtifact(
+    png(512, 512, [255, ...pixels.slice(1)]),
+  );
+  const compare = (max_working_memory_bytes: number) =>
+    compareFixture({ before, after, max_working_memory_bytes });
+  const refusal = (maximum: number) => {
+    try {
+      compare(maximum);
+    } catch (cause: unknown) {
+      if (cause instanceof AnalysisResourceConstraintError) return cause;
+      throw cause;
+    }
+    throw new Error("expected PNG working-memory rejection");
+  };
+  const required = Number(
+    refusal(1024 * 1024).reportedLimits?.estimated_working_memory_bytes,
+  );
+  expect(refusal(required - 1).limit).toMatchObject({
+    parameter: "max_working_memory_bytes",
+    effective_value: required - 1,
+    required_value: required,
+    default_value: 256 * 1024 * 1024,
+  });
+  expect(compare(required)).toMatchObject({
+    status: "different",
+    changed_pixels: 1,
   });
 });
 

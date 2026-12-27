@@ -1,6 +1,7 @@
 import {
   webScreenshotRegionsSchema,
   screenshotRegionPixelVisitBudgetSchema,
+  screenshotWorkingMemoryBudgetSchema,
 } from "./screenshotRegion.js";
 import { appendToMapList } from "./appendToMapList.js";
 import { isDeepStrictEqual } from "node:util";
@@ -308,6 +309,7 @@ const screenshotComparisonParametersSchema = z.strictObject({
   include_diff_image: z.boolean().optional(),
   regions: webScreenshotRegionsSchema.optional(),
   max_region_pixel_visits: screenshotRegionPixelVisitBudgetSchema,
+  max_working_memory_bytes: screenshotWorkingMemoryBudgetSchema,
   comparison_input_sha256: z
     .string()
     .regex(/^[a-f0-9]{64}$/u)
@@ -427,8 +429,13 @@ const assessScreenshotComparison = (
     replayBlockers.set(comparison.evidence_id, replayBlocker);
   }
   if (replayBlocker === undefined) {
+    const memory =
+      parsed.value.max_working_memory_bytes === undefined
+        ? {}
+        : { max_working_memory_bytes: parsed.value.max_working_memory_bytes };
     try {
       const replayedResult = comparePngScreenshots({
+        ...memory,
         before: before.screenshot.artifact,
         after: after.screenshot.artifact,
         channel_threshold: parsed.value.channel_threshold,
@@ -481,6 +488,7 @@ const assessScreenshotComparison = (
           recordedImage.sha256 !== expectedImage.sha256
         ) {
           const imageReplay = comparePngScreenshots({
+            ...memory,
             before: expectedImage,
             after: recordedImage,
             channel_threshold: 0,
