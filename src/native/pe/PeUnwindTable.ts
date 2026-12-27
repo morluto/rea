@@ -44,6 +44,13 @@ export interface UnwindSource {
   readonly read: (offset: number, length: number) => Promise<Buffer | null>;
 }
 
+export const unwindFileOffset = (
+  { base, lookup }: Pick<UnwindSource, "base" | "lookup">,
+  rva: number,
+  bytes: number,
+): number | undefined =>
+  rva === 0 ? undefined : lookup.tryOffset(base + BigInt(rva), bytes);
+
 export interface UnwindEntries {
   readonly count: number;
   readonly kind: Uint8Array;

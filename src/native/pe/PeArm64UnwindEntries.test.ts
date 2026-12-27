@@ -289,6 +289,20 @@ describe("ARM64 PE exception directory", () => {
     ]);
   });
 
+  it("does not read the DOS header for an entry without an unwind RVA", async () => {
+    const { entries, coverage } = await report([[0, 0]]);
+    expect(coverage).toMatchObject({ status: "partial", unknown_entries: 1 });
+    expect(entries).toMatchObject([
+      {
+        kind: "unknown",
+        end_rva: null,
+        unwind_version: null,
+        issues: ["unwind_unmapped"],
+        arm64: { form: "undecoded", unwind_word: "0x0" },
+      },
+    ]);
+  });
+
   it("flags a range that leaves the 32-bit address space", async () => {
     const value = await report(
       [

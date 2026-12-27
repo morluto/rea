@@ -13,6 +13,7 @@ import {
   KIND_PRIMARY,
   KIND_UNKNOWN,
   rangeIssues,
+  unwindFileOffset,
   yieldBetweenEntries,
   type UnwindEntries,
   type UnwindSource,
@@ -241,7 +242,7 @@ class Arm64Entries implements UnwindEntries {
   }
 
   #offset(rva: number, bytes: number): number | undefined {
-    return this.source.lookup.tryOffset(this.source.base + BigInt(rva), bytes);
+    return unwindFileOffset(this.source, rva, bytes);
   }
 
   async #u32(rva: number): Promise<number | undefined> {

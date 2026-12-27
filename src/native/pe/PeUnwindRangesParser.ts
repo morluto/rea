@@ -37,6 +37,7 @@ import {
   KIND_PRIMARY,
   KIND_UNKNOWN,
   rangeIssues,
+  unwindFileOffset,
   windowedReader,
   yieldBetweenEntries,
   type UnwindEntries,
@@ -108,7 +109,7 @@ const decodeUnwind = async (
 ): Promise<void> => {
   const rva = table.unwind[index]!;
   const fileOffset = (target: number, bytes: number): number | undefined =>
-    lookup.tryOffset(base + BigInt(target), bytes);
+    unwindFileOffset({ base, lookup }, target, bytes);
   const setParent = (bytes: Buffer): void => {
     const record = new BinaryReader(bytes, true, "pe");
     table.hasParent[index] = 1;

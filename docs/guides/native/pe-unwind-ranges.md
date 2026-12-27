@@ -39,14 +39,19 @@ relative to the current directory; MCP paths must be absolute.
     its table index, and `primary_index` is the entry the chain reaches. Hot and
     cold splitting produces these fragments, and they are not separate
     functions.
-  - `unknown` means that the unwind information is not file-backed, declares an
-    unknown version, or has a declared code array that leaves the file-backed
-    bytes.
+  - `unknown` means that the entry has no unwind RVA, or that the unwind
+    information is not file-backed, declares an unknown version, or has a
+    declared code array that leaves the file-backed bytes.
 - `issues` flags `empty_range`, `unsorted`, `overlaps_previous`,
   `unwind_unmapped`, `unwind_form_unknown` (ARM64), `unwind_version_unknown`, `unwind_codes_unmapped`
   (the declared code array leaves the file-backed bytes), `chain_parent_missing`,
   `chain_parent_mismatch` (an entry begins where the chain names but its end or
   unwind RVA differs) and `chain_cycle`. Flagged entries stay in the table and are not dropped.
+
+The Microsoft linker can leave all-zero entries at the start of the table in
+an incrementally linked build, such as a Visual Studio Debug build. They
+describe no function. On x64 each one has the issues `empty_range` and
+`unwind_unmapped`, and it counts in `unknown_entries`.
 
 Select entries with `kind` (`all`, `primary`, `chained`, `issues`) and page
 them with `offset` and `limit`. `limit: 0` returns counts only.
