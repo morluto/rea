@@ -1859,12 +1859,37 @@ it("refuses a PAX extended header whose record cannot be read", async () => {
   expect(error.message).toMatch(/unreadable record/u);
 });
 
+const excessiveDependencies = `${"a|".repeat(65_536)}a`;
+
+it("keeps data coverage when a discarded duplicate exceeds the relationship allowance", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText: `${DEFAULT_CONTROL_TEXT}dEpEnDs: ${excessiveDependencies}\n`,
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control).toMatchObject({
+    package: "hello",
+    relationships: { depends: null },
+  });
+  expect(report.control?.relationships.pre_depends).toHaveLength(1);
+  expect(report.data_entries.some(({ path }) => path === "usr/bin/hello")).toBe(
+    true,
+  );
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", member: "control.tar", field: "control" },
+  ]);
+});
+
 it("refuses relationship fields past the alternatives allowance before building them", async () => {
   const error = await expectFailure(
     () =>
       parse(
         debPackageFixture({
-          controlText: `${DEFAULT_CONTROL_TEXT}Depends: ${Array(65_537).fill("a").join("|")}\n`,
+          controlText: DEFAULT_CONTROL_TEXT.replace(
+            /^Depends:.*$/mu,
+            `Depends: ${excessiveDependencies}`,
+          ),
         }),
       ),
     DebPackageAllowanceFailure,
@@ -2063,7 +2088,10 @@ it.for([
       () =>
         parse(
           debPackageFixture({
-            controlText: `${DEFAULT_CONTROL_TEXT}Depends: ${spec}\n`,
+            controlText: DEFAULT_CONTROL_TEXT.replace(
+              /^Depends:.*$/mu,
+              `Depends: ${spec}`,
+            ),
           }),
         ),
       DebPackageAllowanceFailure,

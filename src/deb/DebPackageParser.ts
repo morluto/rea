@@ -985,11 +985,12 @@ const parseControl = (
           ? description
           : description.slice(0, descriptionNewline)
         ).trim();
+  const relationshipInputs = DEB_RELATIONSHIP_FIELDS.map((field) => {
+    const name = DEB_CONTROL_RELATIONSHIP_NAMES[field];
+    return { field, name, raw: fieldValue(name.toLowerCase()) };
+  });
   let alternatives = 0;
-  for (const field of DEB_RELATIONSHIP_FIELDS) {
-    const raw = fields?.get(
-      DEB_CONTROL_RELATIONSHIP_NAMES[field].toLowerCase(),
-    );
+  for (const { raw } of relationshipInputs) {
     if (raw === undefined) continue;
     alternatives += countDebianRelationshipItems(
       raw,
@@ -1003,14 +1004,10 @@ const parseControl = (
       );
   }
   const relationships = Object.fromEntries(
-    DEB_RELATIONSHIP_FIELDS.map((field) => {
-      const raw = fieldValue(
-        DEB_CONTROL_RELATIONSHIP_NAMES[field].toLowerCase(),
-      );
+    relationshipInputs.map(({ field, name, raw }) => {
       if (raw === undefined) return [field, null];
       const parsed = parseDebianRelationshipField(raw);
       if (parsed.firstUnread !== null) {
-        const name = DEB_CONTROL_RELATIONSHIP_NAMES[field];
         const first = ellipsisExcerpt(parsed.firstUnread, 120);
         addControlIssue(
           name,
