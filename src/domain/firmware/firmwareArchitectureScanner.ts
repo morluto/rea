@@ -187,6 +187,7 @@ const appendInferredCodeCandidates = (
   vectorScan: CortexMVectorScanResult,
   census: InstructionCensusOutcome,
   examined: number,
+  limitations: string[],
 ): void => {
   const firstVt = vectorScan.items[0];
   if (firstVt !== undefined) {
@@ -217,6 +218,10 @@ const appendInferredCodeCandidates = (
       }),
     });
   }
+  if (vectorScan.unplaced > 0)
+    limitations.push(
+      `${String(vectorScan.unplaced)} ARM M-profile vector table(s) were read but could not be placed at a load base, so they propose no candidate.`,
+    );
 
   if (census.leader !== null) {
     const leader = census.leader;
@@ -311,8 +316,10 @@ const summarizeDetectors = (options: {
           status: vectorScan.total > 0 ? "matched" : "no_match",
           detail:
             vectorScan.total > 0
-              ? `Found ${String(vectorScan.total)} candidate ARM M-profile vector table(s)${vectorScan.omitted > 0 ? ` (${String(vectorScan.items.length)} retained, ${String(vectorScan.omitted)} omitted)` : ""}.`
-              : "No qualifying Cortex-M vector table found.",
+              ? `Found ${String(vectorScan.total)} candidate ARM M-profile vector table(s)${vectorScan.omitted > 0 ? ` (${String(vectorScan.items.length)} retained, ${String(vectorScan.omitted)} omitted)` : ""}${vectorScan.unplaced > 0 ? `; ${String(vectorScan.unplaced)} more could not be placed at a load base` : ""}.`
+              : vectorScan.unplaced > 0
+                ? `Read ${String(vectorScan.unplaced)} ARM M-profile vector table(s) that could not be placed at a load base.`
+                : "No qualifying Cortex-M vector table found.",
         },
     census === undefined
       ? {
@@ -361,6 +368,7 @@ const EMPTY_VECTOR_SCAN: CortexMVectorScanResult = {
   examined_bytes: 0,
   total: 0,
   omitted: 0,
+  unplaced: 0,
   items: [],
   pointer_comparisons: { needed: 0, allowed: 0 },
 };
@@ -416,6 +424,7 @@ const buildCandidateSnapshot = (options: {
     vectorScan ?? EMPTY_VECTOR_SCAN,
     census ?? EMPTY_INSTRUCTION_CENSUS,
     examined,
+    limitations,
   );
   const candidates = unranked.map((item, idx) => ({ rank: idx + 1, ...item }));
   const { needed, allowed } = (vectorScan ?? EMPTY_VECTOR_SCAN)
