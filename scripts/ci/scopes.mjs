@@ -145,6 +145,7 @@ const PATH_SCOPES = {
     "scripts/run-python-tests.py",
   ],
   packet_capture: [
+    ...CLI_LAUNCHER_INPUTS,
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
@@ -182,6 +183,7 @@ const PATH_SCOPES = {
     ".github/workflows/real-packet-capture.yml",
   ],
   signal_recording: [
+    ...CLI_LAUNCHER_INPUTS,
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
@@ -280,6 +282,7 @@ const PATH_SCOPES = {
     "scripts/lib/reverse-tools-mutation-targets.mjs",
   ],
   apple: [
+    ...CLI_LAUNCHER_INPUTS,
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     MCP_VERIFIER_RESULTS,
@@ -669,6 +672,7 @@ const PATH_SCOPES = {
     ".github/workflows/sqlite-runtime.yml",
   ],
   browser: [
+    ...CLI_LAUNCHER_INPUTS,
     VERIFIER_CLEANUP,
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
@@ -733,6 +737,7 @@ const PATH_SCOPES = {
     "src/contracts/toolEffects.ts",
   ],
   binary_layout: [
+    ...CLI_LAUNCHER_INPUTS,
     ...VERIFIER_FIXTURE_LIFECYCLE_INPUTS,
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
@@ -774,6 +779,7 @@ const PATH_SCOPES = {
     "scripts/fixtures/binary-layout*",
   ],
   evm: [
+    ...CLI_LAUNCHER_INPUTS,
     ...VERIFIER_FIXTURE_LIFECYCLE_INPUTS,
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
@@ -821,6 +827,7 @@ const PATH_SCOPES = {
     "third_party/evmole/**",
   ],
   apk_signature: [
+    ...CLI_LAUNCHER_INPUTS,
     ...VERIFIER_FIXTURE_LIFECYCLE_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
@@ -914,6 +921,7 @@ const PATH_SCOPES = {
     "third_party/pwndbg/**",
   ],
   web_network: [
+    ...CLI_LAUNCHER_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
     ...VERIFIER_FIXTURE_LIFECYCLE_INPUTS,
@@ -954,6 +962,7 @@ const PATH_SCOPES = {
     "scripts/fixtures/generate-mitmproxy-capture.py",
   ],
   web_runtime: [
+    ...CLI_LAUNCHER_INPUTS,
     VERIFIER_CLEANUP,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
@@ -1003,6 +1012,7 @@ const PATH_SCOPES = {
     "src/cli.ts",
   ],
   web_source_map: [
+    ...CLI_LAUNCHER_INPUTS,
     VERIFIER_CLEANUP,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
@@ -1044,6 +1054,7 @@ const PATH_SCOPES = {
     "src/resources/readStableArtifact.ts",
   ],
   agentenv: [
+    ...CLI_LAUNCHER_INPUTS,
     VERIFIER_RUN,
     ".github/workflows/real-agentenv.yml",
     PROVIDER_VERIFICATION_PREPARE_ACTION,
@@ -1076,6 +1087,7 @@ const PATH_SCOPES = {
     ".github/workflows/nativeaot-fixtures.yml",
   ],
   ghidra_bridge: [
+    ...CLI_LAUNCHER_INPUTS,
     ...VERIFIER_FIXTURE_LIFECYCLE_INPUTS,
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
@@ -1106,6 +1118,7 @@ const PATH_SCOPES = {
     ".github/workflows/ghidra-bridge-sources.yml",
   ],
   go_binary: [
+    ...CLI_LAUNCHER_INPUTS,
     ...VERIFIER_COMMAND_INPUTS,
     COMPLETE_EVIDENCE_VERIFIER,
     VERIFIER_RUN,
