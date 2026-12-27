@@ -418,6 +418,7 @@ const projectInterruptibleResolvedView = async (
       parent.operation === "inspect_desktop_application" ||
       parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "compare_source_to_bundle" ||
+      parent.operation === "inspect_baml" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);
   const artifactInventorySummary =
     view.kind === "summary" &&
