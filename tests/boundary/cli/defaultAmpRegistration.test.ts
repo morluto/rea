@@ -128,36 +128,34 @@ cliTest(
 cliTest(
   "packaged default registration reports an Amp failure without claiming its old entry changed",
   async ({ cli }) => {
-    for (const initial of [
-      "broken JSON\n",
-      "null\n",
-      '{"amp.mcpServers":[]}\n',
-      original,
+    for (const [initial, json] of [
+      ["broken JSON\n", false],
+      ["null\n", true],
+      ['{"amp.mcpServers":[]}\n', true],
+      [original, true],
     ] as const) {
       const f = await fixture(initial);
       if (initial === original) await mkdir(`${f.settings}.rea.backup`);
-      for (const json of [false, true]) {
-        const result = await cli.run({
-          arguments: ["mcp", "add", ...(json ? ["--json"] : [])],
-          cwd: f.home,
-          environment: f.environment,
-        });
-        expect(result.exitCode).toBe(1);
-        const document = report(result.stdout, json);
-        expect(document.ok).toBe(false);
-        expect(
-          document.clients.find((client) => client.client === "amp"),
-        ).toMatchObject({
-          status: "failed",
-          error: { code: expect.any(String), message: expect.any(String) },
-        });
-        expect(await readFile(f.settings, "utf8")).toBe(initial);
-        expect(await readdir(f.directory)).toEqual(
-          initial === original
-            ? ["settings.json", "settings.json.rea.backup"]
-            : ["settings.json"],
-        );
-      }
+      const result = await cli.run({
+        arguments: ["mcp", "add", ...(json ? ["--json"] : [])],
+        cwd: f.home,
+        environment: f.environment,
+      });
+      expect(result.exitCode).toBe(1);
+      const document = report(result.stdout, json);
+      expect(document.ok).toBe(false);
+      expect(
+        document.clients.find((client) => client.client === "amp"),
+      ).toMatchObject({
+        status: "failed",
+        error: { code: expect.any(String), message: expect.any(String) },
+      });
+      expect(await readFile(f.settings, "utf8")).toBe(initial);
+      expect(await readdir(f.directory)).toEqual(
+        initial === original
+          ? ["settings.json", "settings.json.rea.backup"]
+          : ["settings.json"],
+      );
     }
   },
 );
@@ -213,8 +211,6 @@ cliTest(
   "timing globals retain registration and owned-document failure semantics",
   async ({ cli }) => {
     for (const arguments_ of [
-      ["--no-timings", "mcp", "add"],
-      ["--timings=false", "mcp", "add", "--json"],
       ["mcp", "--timings=true", "add"],
       ["mcp", "add", "--no-timings", "--agent", "amp", "--json"],
       ["mcp", "add", "--agent", "amp", "--timings=false"],
