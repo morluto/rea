@@ -850,6 +850,7 @@ const PATH_SCOPES = {
     COMPLETE_EVIDENCE_VERIFIER,
     MCP_VERIFIER_RESULTS,
     OWNED_MCP_STDIO,
+    VERIFIER_SOURCE_LOADER,
     ".github/workflows/real-javascript-recovery.yml",
     "src/javascript/recovery/**",
     "src/domain/javascript/**",

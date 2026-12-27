@@ -2539,6 +2539,7 @@ it.each([
   ],
   ...scopeCases(
     { javascript_recovery: true },
+    "scripts/lib/verifier-source-loader.mjs",
     "src/application/javascript/JavaScriptApplicationService.ts",
     "src/application/javascript/JavaScriptArtifactAnalysis.ts",
     "src/application/javascript/JavaScriptArtifactReconstruction.ts",
