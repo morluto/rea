@@ -31,6 +31,8 @@
 
 - Compare non-interlaced 8-bit grayscale PNGs with RGB screenshots while preserving alpha and grayscale transparency keys. [#25607](https://github.com/morluto/rea/pull/25607). Thanks @ShuaixinHuang.
 
+- Keep a Copilot project server visible beside invalid entries. Update owned registrations in place and remove only REA-owned entries when a file uses both top-level and wrapped servers. [#25635](https://github.com/morluto/rea/pull/25635).
+
 - Resolve local Electron renderer URLs with backslashes in the query or fragment while keeping the original URL in the report. [#829](https://github.com/morluto/rea/issues/829).
 
 - Preserve the exclusive upper OS version in macOS installer package reports when a Distribution declares `before`. [#25674](https://github.com/morluto/rea/pull/25674). Thanks @2SinceJuly.
