@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   draftFile,
+  jsonStateArchive,
   passing,
   pointerOf,
   xml,
@@ -9,6 +10,30 @@ import {
 } from "./appTaskDraft.fixture.js";
 
 describe("bulk edits beyond the draft's suggestion limit", () => {
+  it("checks a cleared list inside a ZIP even when ten fields change", () => {
+    const file = "Documents/notes.zip";
+    const archive = (value: string, inbox: string[]) =>
+      jsonStateArchive({
+        ...Object.fromEntries(
+          Array.from({ length: 10 }, (_, i) => [`field${String(i)}`, value]),
+        ),
+        inbox,
+      });
+    const after = archive("new", []);
+    const { suggested, guards } = draftFile(
+      file,
+      "zip",
+      archive("old", ["a"]),
+      after,
+    );
+    const accepts = (view: typeof after) =>
+      passing(file, view, [...suggested, ...guards], "zip").every(Boolean);
+    expect(accepts(after)).toBe(true);
+    expect(accepts(archive("new", ["a"]))).toBe(false);
+    expect(accepts(archive("old", []))).toBe(false);
+    expect(suggested).toHaveLength(10);
+  });
+
   it("keeps the count of a cleared list when another list grows", () => {
     const file = "Documents/notes.json";
     const fields = (value: string) =>

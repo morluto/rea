@@ -156,14 +156,15 @@ interface CollectContext {
 const isNoisy = (noise: CollectContext["noise"], check: Suggestion): boolean =>
   "pointer" in check && noise(check.pointer) !== undefined;
 
-interface Collected {
-  readonly context: CollectContext;
+interface CheckLists {
   readonly elements: Suggestion[];
   readonly values: Suggestion[];
-  readonly noise: {
-    readonly elements: Suggestion[];
-    readonly values: Suggestion[];
-  };
+  readonly cleared: Suggestion[];
+}
+
+interface Collected extends CheckLists {
+  readonly context: CollectContext;
+  readonly noise: CheckLists;
   readonly positional: {
     count: number;
     real: number;
@@ -204,7 +205,7 @@ const room = ({ context }: Collected, list: readonly Suggestion[]) =>
 
 const take = (
   collected: Collected,
-  kind: "elements" | "values",
+  kind: keyof CheckLists,
   checks: readonly Suggestion[],
 ) => {
   for (const check of checks) {
@@ -421,7 +422,8 @@ const collectChecks = (
     context,
     elements: [],
     values: [],
-    noise: { elements: [], values: [] },
+    cleared: [],
+    noise: { elements: [], values: [], cleared: [] },
     positional: { count: 0, real: 0, tags: new Set() },
     fieldLong: [],
   };
@@ -453,7 +455,7 @@ const collectChecks = (
             readableJson(ends.baseline, list) && readableJson(ends.final, list),
         )
       : { checks: [], remaining: removed };
-  take(collected, "values", removals.checks);
+  take(collected, "cleared", removals.checks);
   for (const pointer of removals.remaining) removedCheck(collected, pointer);
   return { ...collected, runs };
 };
@@ -559,13 +561,14 @@ const namedDraftWithin = (
       ...checks.elements,
       ...checks.values,
     ],
-    counts.checks,
+    [...checks.cleared, ...counts.checks],
     options.limit.suggestions,
   );
   const flaggable = [
     ...texts.suggestions.filter(noisy),
     ...checks.noise.elements,
     ...checks.noise.values,
+    ...checks.noise.cleared,
   ];
   const edited = clean.length > 0 || checks.positional.real > 0;
   const suggested = (
