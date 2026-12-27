@@ -2,8 +2,10 @@ import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { join, resolve } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { createCli, closeCliResources } from "../../../src/cli.js";
+import { AnalysisCleanupLease } from "../../../src/resources/AnalysisCleanupLease.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import {
   readGuidanceSectionOutputSchema,
@@ -18,7 +20,11 @@ import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
-import { observeOutcome, phaseGate } from "../../support/lifecycleHarness.js";
+import {
+  observeOutcome,
+  phaseGate,
+  settledCause,
+} from "../../support/lifecycleHarness.js";
 import * as guidanceAccess from "../../../src/application/GuidanceAccess.js";
 import { MANAGED_SKILL_FILES } from "../../../src/application/SetupSkill.js";
 
@@ -44,6 +50,124 @@ const connectGuidance = async (mcp: TestMcp) => {
   const client = await mcp.connect(server);
   return { client, resources };
 };
+
+for (const name of ["search_guidance", "read_guidance_section"] as const) {
+  mcpTest(
+    `cancels ${name} while an earlier guide close is retried`,
+    async ({ mcp }) => {
+      const { client, resources } = await connectGuidance(mcp);
+      const reader = vi.fn(async () => "# Needle\nFixture guidance.\n");
+      const query = { query: "needle", limit: 1 };
+      let args: Record<string, unknown> = query;
+      if (name === "read_guidance_section") {
+        const seeded = await guidanceAccess.searchGuidanceWithReader(
+          query,
+          reader,
+          resources,
+        );
+        if (
+          !seeded.ok ||
+          seeded.value.status !== "matches" ||
+          seeded.value.matches[0] === undefined
+        )
+          throw new Error("Expected a fixture guidance locator");
+        args = { locator: seeded.value.matches[0].locator };
+        reader.mockClear();
+      }
+      const operation =
+        name === "search_guidance"
+          ? vi
+              .spyOn(guidanceAccess, "searchGuidance")
+              .mockImplementation((input, owner, signal) =>
+                guidanceAccess.searchGuidanceWithReader(
+                  input,
+                  reader,
+                  owner,
+                  signal,
+                ),
+              )
+          : vi
+              .spyOn(guidanceAccess, "readGuidanceSection")
+              .mockImplementation((input, owner, signal) =>
+                guidanceAccess.readGuidanceSectionWithReader(
+                  input,
+                  reader,
+                  owner,
+                  signal,
+                ),
+              );
+
+      const retry = phaseGate();
+      const close = vi.fn(() => retry.hold());
+      const lease = new AnalysisCleanupLease(close, [
+        "fixture guide descriptor",
+      ]);
+      resources.retain({
+        kind: "lease",
+        resource: "fixture guide descriptor",
+        lease,
+      });
+      const controller = new AbortController();
+      const reason = new Error("cancel while waiting for guidance cleanup");
+      const request = { name, arguments: args };
+      const observed = observeToolCall(name, { kind: "none" });
+      onTestFinished(async () => {
+        controller.abort();
+        retry.release();
+        operation.mockRestore();
+        observed.restore();
+        await resources.close();
+      });
+
+      const pending = settledCause(
+        client.callTool(request, { signal: controller.signal }),
+      );
+      await retry.reached(pending, "earlier guidance close retry");
+      const signal = operation.mock.calls[0]?.[2];
+      if (signal === undefined) throw new Error("Expected the server signal");
+      const notified = new Promise<void>((resolve) => {
+        signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      controller.abort(reason);
+      await notified;
+      expect(await pending).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      const completed = operation.mock.results[0];
+      if (completed?.type !== "return")
+        throw new Error("Expected the guidance result");
+      const outcome = await Promise.race([
+        completed.value,
+        nextTurn("still waiting for guidance cleanup" as const),
+      ]);
+      if (typeof outcome === "string") throw new Error(outcome);
+      if (outcome.ok) throw new Error("Expected guidance cancellation");
+      expect(outcome.error).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        operation: name,
+      });
+      expect(outcome.error.cause).toBe(signal.reason);
+      await observed.settled(new Promise<never>(() => undefined), name);
+      expect(observed.replies).toEqual([]);
+      expect(reader).not.toHaveBeenCalled();
+      expect(lease.released).toBe(false);
+      expect(resources.cleanupResources).toEqual(["fixture guide descriptor"]);
+      expect(close).toHaveBeenCalledTimes(1);
+      observed.restore();
+      retry.release();
+      const recovered = await client.callTool(request);
+      expect(recovered.isError).not.toBe(true);
+      expect(recovered.structuredContent).toMatchObject({
+        status: name === "search_guidance" ? "matches" : "section",
+      });
+      expect(reader).toHaveBeenCalled();
+      expect(lease.released).toBe(true);
+      expect(close).toHaveBeenCalledTimes(1);
+      expect(resources.hasPending).toBe(false);
+    },
+  );
+}
 
 mcpTest(
   "stops a cold guidance search when the MCP client cancels",
