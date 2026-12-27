@@ -339,7 +339,11 @@ For IDA, use `provider_id: "ida"` and check the
 for database admission, profile selection, and legacy migration. For Kuna,
 set `REA_KUNA_COMMAND` and select `provider_id: "kuna"`. See the
 [Kuna provider guide](https://github.com/morluto/rea/blob/main/docs/kuna-provider.md)
-for cold and cached results and supported operations.
+for cold and cached results and supported operations. For Rizin, set
+`REA_RIZIN_COMMAND` and select `provider_id: "rizin"`. See the
+[Rizin provider guide](https://github.com/morluto/rea/blob/main/docs/providers/rizin-provider.md)
+for supported operations, import-stub and operand limits, and RzIL
+pseudocode when no decompiler plugin is installed.
 
 If the user says only "my app" without a name, path, or target already selected
 for this task, ask which app before searching for artifacts. Paths in unrelated

@@ -689,6 +689,7 @@ export const documentationSections = [
       ),
       guideAtRoute("IDA provider", "/ida-provider", "providers/"),
       guideAtRoute("Binary Ninja provider", "/binary-ninja", "providers/"),
+      guideAtRoute("Rizin provider", "/rizin-provider", "providers/"),
       guideAtRoute(
         "JEB instrumentation and analysis",
         "/jeb-analysis",

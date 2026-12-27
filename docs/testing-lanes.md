@@ -4,18 +4,13 @@ For test design and developer commands, see [Testing REA](development/testing.md
 
 ## Real-toolchain verification lanes
 
-Linux Rizin debugger ownership changes require a separate real-provider gate on
-Rizin 0.7.4. Run
-`npm run test:focused -- tests/boundary/providers/RizinInferiorTty.test.ts`.
-This test verifies the caller-selected TTY against the actual inferior's file
-descriptors, confirms `dbg.exitkills=false`, detaches through the `olj`/`o-`
-protocol, and checks that the target survives debugger close and writes to the
-selected TTY. The suite is included in the reverse-tools Vitest and mutation
-typecheck selections; its real-provider assertions skip when Rizin 0.7.4 is
-unavailable. Run the focused command above on a host with that provider for the
-explicit real-provider verification gate. With `REA_REQUIRE_RIZIN=0.7.4`, the
-suite fails instead of skipping when the host is not Linux or the Rizin on
-`PATH` is missing or is not 0.7.4.
+Rizin debugger ownership changes require the reverse-tools lane. Run
+`npm run test:focused -- tests/boundary/providers/RizinDebugSession.test.ts tests/boundary/providers/RizinDebugSessionProtocol.test.ts tests/boundary/providers/RizinDebugSessionCleanup.test.ts`.
+The suite drives a scripted Rizin debugger to verify launch arguments, command
+marker correlation, bounded output, kill-on-close termination (`dbg.exitkills=true`
+with `q!`), and cleanup retention and retry. Rizin debug sessions are supported
+on Linux, macOS and Windows and refused on other hosts; real debugger behaviour
+on those three platforms was verified manually with Rizin 0.9.1.
 
 The decoder and map inputs of `execute_rizin_command` have their own
 real-provider gate. Run
@@ -36,7 +31,15 @@ Rizin on `PATH` that reports another version, fail the suite instead of
 skipping it. It has passed with Rizin 0.9.1 (Homebrew, macOS arm64) and Rizin
 0.7.4 (official static build, Linux x86_64).
 
-`.github/workflows/real-rizin.yml` runs both gates on `ubuntu-24.04`
+The Rizin 0.9.1 deep-analysis gate runs
+`npm run test:focused -- tests/boundary/providers/RizinAnalysisProvider.test.ts tests/boundary/providers/RizinAnalysisSessionManager.test.ts tests/boundary/mcp/rizinAnalysisSessionMcp.test.ts`.
+It exercises the deep provider against the running Node executable, a compiled
+`add`/`twice`/`main` probe plus raw x86-64 and arm64 byte probes, checks procedure
+inventory, byte reads, instruction flow, call-target resolution, procedure
+references and dossier facets, and drives the four analysis-session MCP tools
+through start, command, status and close.
+
+`.github/workflows/real-rizin.yml` runs all gates on `ubuntu-24.04`
 (x86_64). It runs on manual dispatch, and CI calls it when the change plan
 selects the `rizin_provider` scope in `scripts/ci/scopes.mjs`: `src/rizin/**`,
 the Rizin contracts and CLI command, the workflow, these tests and every file
@@ -46,7 +49,7 @@ the workflow runs and fails when one of their imports does not select the
 scope. Its matrix installs the official static
 Linux x86_64 release of each version the docs make claims about, and sets
 `REA_REQUIRE_RIZIN` to that version. The decoder and map input gate runs on
-both legs; the inferior TTY gate runs on the 0.7.4 leg only. The job summary
+both legs; the deep-analysis gate runs on the 0.9.1 leg. The job summary
 records the Rizin binary, its version banner and the archive hash. Each leg
 downloads its archive (more than 100 MB) on every run.
 

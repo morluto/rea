@@ -570,7 +570,7 @@ command's own process. GDB's optional `--executable ./program` hashes and loads
 that initial file before running the caller's console command, without starting
 the inferior automatically. The Evidence target retains this initial file
 selection; later console loads do not rebind it. Without the option, the session
-target remains unknown. `--inferior-tty` still selects the durable output terminal.
+target remains unknown. GDB's `--inferior-tty` still selects the durable output terminal.
 
 If cleanup cannot confirm the debugger stopped, they print
 `cleanup_incomplete` and exit nonzero without stopping it. `remediation.action`
