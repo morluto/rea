@@ -24,9 +24,10 @@ import { V8CodeCacheProvider } from "./V8CodeCacheProvider.js";
 
 it.each([
   { boundary: "capacity", resource: "capacity" },
+  { boundary: "memory", resource: "memory" },
   { boundary: undefined, resource: "memory" },
 ] as const)(
-  "preserves a generic reader refusal as $resource without retry guidance",
+  "keeps reader exhaustion with boundary $boundary separate from budget retries",
   async ({ boundary, resource }) => {
     const provider = closedAfterTest(new V8CodeCacheProvider());
     const input = inspectV8CodeCacheInputSchema.parse({
@@ -47,6 +48,7 @@ it.each([
       const failure = result.error;
       if (!(failure instanceof AnalysisResourceConstraintError)) throw failure;
       expect(failure.resource).toBe(resource);
+      expect(failure.recovery).toEqual({ measuredExhaustion: true });
       expect(failure.reportedLimits).toEqual({
         max_file_bytes: input.max_file_bytes,
         max_strings: input.max_strings,

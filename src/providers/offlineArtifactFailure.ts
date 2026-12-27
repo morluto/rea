@@ -11,7 +11,7 @@ import type {
   AnalysisErrorOptions,
 } from "../domain/analysisErrorBase.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
-import { unattributedResourceConstraint } from "../domain/analysisErrorCore.js";
+import { measuredReaderConstraint } from "../domain/analysisErrorCore.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import {
@@ -46,26 +46,18 @@ export type OfflineArtifactDialectOptions = {
   | { readonly operation: string; readonly fallbackMessage?: never }
 );
 
-const recogniseReaderLimit = (
-  failure: unknown,
-  origin: ArtifactFilePrimaryFacts["origin"],
+const readerLimitConstraint = (
+  failure: ArtifactReaderFailure,
   { operation, fileSize, reportedReaderLimits }: OfflineArtifactDialectOptions,
 ): AnalysisError | undefined => {
-  if (
-    origin !== "owned-or-classified" ||
-    !(failure instanceof ArtifactReaderFailure) ||
-    failure.reason !== "limit"
-  )
-    return undefined;
   if (failure.boundary === "file-size") return fileSize?.(failure);
   if (reportedReaderLimits === undefined)
     return failure.boundary === undefined ? fileSize?.(failure) : undefined;
-  return unattributedResourceConstraint(
+  return measuredReaderConstraint(
     operation,
     failure.boundary ?? "memory",
-    failure.message,
-    reportedReaderLimits,
     failure,
+    reportedReaderLimits,
   );
 };
 
@@ -80,7 +72,11 @@ export const offlineArtifactFailureDialect = (
     operation,
     recognise: (failure) =>
       options.recognise?.(failure, origin) ??
-      recogniseReaderLimit(failure, origin, options) ??
+      (origin === "owned-or-classified" &&
+      failure instanceof ArtifactReaderFailure &&
+      failure.reason === "limit"
+        ? readerLimitConstraint(failure, options)
+        : undefined) ??
       parseFailureAnalysisError(operation, path, failure) ??
       projectOwnedArtifactInputFailure(facts, operation, path, field),
     file: {
