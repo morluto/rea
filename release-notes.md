@@ -2,7 +2,7 @@
 ---
 
 
-## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-26)
+## [7.2.0](https://github.com/morluto/rea/compare/rea-agents-7.1.0...rea-agents-7.2.0) (2026-12-27)
 
 
 ### ⚠ BREAKING CHANGES
@@ -1707,6 +1707,7 @@
 * **mcp:** respect input limits in retained Evidence recovery ([#24660](https://github.com/morluto/rea/issues/24660)) ([f491f3e](https://github.com/morluto/rea/commit/f491f3e83c416fffd7f0e6da6cbf0592419dd8a8))
 * **mcp:** retain completed artifact inventory after cleanup fails ([#24627](https://github.com/morluto/rea/issues/24627)) ([ee4ed02](https://github.com/morluto/rea/commit/ee4ed0277e9578e1a257aba3b168f2f593be7c7a))
 * **mcp:** retire pending responses when stdout closes silently ([#19837](https://github.com/morluto/rea/issues/19837)) ([c5ba298](https://github.com/morluto/rea/commit/c5ba2983ebd3ab270d439c222494b764a9d4671d))
+* **mcp:** retry artifact cleanup on session close ([#25489](https://github.com/morluto/rea/issues/25489)) ([6bcce8f](https://github.com/morluto/rea/commit/6bcce8f33201667cef89d132625dad451aecf334))
 * **mcp:** share SDK shutdown across direct and runtime close calls ([#19824](https://github.com/morluto/rea/issues/19824)) ([615efe6](https://github.com/morluto/rea/commit/615efe671501e2884c6a2a34e029fcac88644eed))
 * **mcp:** show process startup recovery in doctor ([#20661](https://github.com/morluto/rea/issues/20661)) ([d89b073](https://github.com/morluto/rea/commit/d89b0736cff3da95e4f25cf3095f505c47e753f5))
 * **mcp:** skip abandoned HTTP initialization ([#24255](https://github.com/morluto/rea/issues/24255)) ([25612f1](https://github.com/morluto/rea/commit/25612f1d089662357493095014e03f427bd8b212))
@@ -2073,6 +2074,7 @@
 * **server:** honor HTTP listen cancellation when abort propagation is stopped ([#19505](https://github.com/morluto/rea/issues/19505)) ([95ec931](https://github.com/morluto/rea/commit/95ec931ce630e23e32e98b400c60b731356e3202))
 * **server:** release timed-out MCP request drain waiters ([#19620](https://github.com/morluto/rea/issues/19620)) ([d92afc0](https://github.com/morluto/rea/commit/d92afc05c0b088ac480dd02360077bec12eefa49))
 * **server:** return a tagged AnalysisError from admitted work as a Result ([#23490](https://github.com/morluto/rea/issues/23490)) ([c4bc696](https://github.com/morluto/rea/commit/c4bc696d13765bde311bcefc9215c4a8f5774fb8))
+* **session:** honor cancellation before saving snapshots ([#25480](https://github.com/morluto/rea/issues/25480)) ([3d7988b](https://github.com/morluto/rea/commit/3d7988b773e02fecb23427563bdf785455dc9193))
 * **session:** report unconfirmed Kuna command stops before closing ([#23705](https://github.com/morluto/rea/issues/23705)) ([abb87fd](https://github.com/morluto/rea/commit/abb87fd32939644bd149130b256b7d0961fdc926))
 * **session:** retry only unfinished bundle resource cleanup ([#24553](https://github.com/morluto/rea/issues/24553)) ([ce68d75](https://github.com/morluto/rea/commit/ce68d75430fe62b4d455b31ac11ba71e52d708ae))
 * **session:** withhold cleanup retries that would discard unsaved checkpoint edits ([#20739](https://github.com/morluto/rea/issues/20739)) ([72c420d](https://github.com/morluto/rea/commit/72c420da49b0ee8c22a8d228343d70c62d57ff0d))
