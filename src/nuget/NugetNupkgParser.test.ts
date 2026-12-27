@@ -9,6 +9,7 @@ import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  type Entry,
   TextReader,
   Uint8ArrayReader,
   Uint8ArrayWriter,
@@ -54,6 +55,15 @@ const packageWithRelatedNuspec = (relationships: string, memberPath: string) =>
 
 const parseFixtureReport = async (bytes: Uint8Array) =>
   nugetNupkgSchema.parse(await parseFixture(bytes));
+
+const trackMemberReads = (entry: Entry, reads: string[]): void => {
+  if (entry.directory) return;
+  const read = entry.getData.bind(entry);
+  entry.getData = (writer, options) => {
+    reads.push(entry.filename);
+    return read(writer, options);
+  };
+};
 
 it("redacts an unfollowed authority manifest target before package-path normalization", async () => {
   const bytes = await nugetNupkgFixture({
@@ -252,15 +262,28 @@ it.for([
   "checks a file license against $members without reading its contents",
   async ({ members, issue }) => {
     const value = ".\\docs\\LICENSE.txt";
-    const report = await parseFixtureReport(
-      await nugetNupkgFixture({
-        nuspec: ungroupedNuspec.replace(
-          "</metadata>",
-          `<license type="FILE">${value}</license></metadata>`,
-        ),
-        extraMembers: Object.fromEntries(members.map((name) => [name, "text"])),
-      }),
+    const bytes = await nugetNupkgFixture({
+      nuspec: ungroupedNuspec.replace(
+        "</metadata>",
+        `<license type="FILE">${value}</license></metadata>`,
+      ),
+      extraMembers: Object.fromEntries(members.map((name) => [name, "text"])),
+    });
+    const reads: string[] = [];
+    const original = ZipReader.prototype.getEntriesGenerator;
+    const enumeration = vi
+      .spyOn(ZipReader.prototype, "getEntriesGenerator")
+      .mockImplementation(async function* (this: ZipReader<unknown>, options) {
+        for await (const entry of original.call(this, options)) {
+          trackMemberReads(entry, reads);
+          yield entry;
+        }
+        return true;
+      });
+    const report = await parseFixtureReport(bytes).finally(() =>
+      enumeration.mockRestore(),
     );
+    expect(reads).toEqual(["_rels/.rels", "Demo.Package.nuspec"]);
     expect(report.license).toEqual({ type: "file", value });
     expect(report.identity?.id).toBe("Ungrouped.Package");
     const warnings = report.limitations.filter((line) =>
@@ -483,13 +506,7 @@ it.each(["before a visible row", "at enumeration completion"] as const)(
       .mockImplementation(async function* (this: ZipReader<unknown>, options) {
         for await (const entry of original.call(this, options)) {
           listed.push(entry.filename);
-          if (!entry.directory) {
-            const read = entry.getData.bind(entry);
-            entry.getData = (writer, readOptions) => {
-              reads.push(entry.filename);
-              return read(writer, readOptions);
-            };
-          }
+          trackMemberReads(entry, reads);
           if (phase === "before a visible row") controller.abort(reason);
           yield entry;
         }
