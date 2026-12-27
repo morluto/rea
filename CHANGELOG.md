@@ -2183,6 +2183,8 @@
 
 - Refuse a request that cannot fit the whole investigation retention allowance, even in an empty investigation, as not retryable (`change_first`), naming smaller requests (such as `semantic_analysis` `structure-only`) or a larger process heap, instead of offering a same-call retry that cannot succeed.
 
+- Honor cancellation while `reset_investigation` prepares its Evidence checkpoint. A cancelled checkpoint leaves the investigation available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Explain the investigation retention allowance when it is exhausted: how it is sized from the REA process heap at session start, that `reset_investigation` keeps it and runtime settings such as `delivery.cli_retained_evidence_bytes` do not change it, where `binary_session` reports it, and how a larger heap at the next start raises it.
 - Include the continuation offset and matching record count in CSV and TSV exports of paged Evidence summaries. A null offset marks the last page. [#25499](https://github.com/morluto/rea/pull/25499). Thanks @ShuaixinHuang.
 
