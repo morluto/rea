@@ -1,8 +1,9 @@
 import { metroContext } from "../../../tests/fixtures/javascriptMetroContext.js";
 import * as t from "@babel/types";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { indexJavaScriptBindingsWithReceiversSteps } from "./javascriptSemanticAnalysis.js";
+import * as semanticTraversal from "./javascriptSemanticTraversal.js";
 import {
   completeSemanticSteps as complete,
   traverseJavaScriptAst,
@@ -2557,5 +2558,115 @@ it.each([
         .filter(({ mechanism }) => mechanism === "router-call")
         .map(({ path }) => path),
     ).toEqual(["/x"]);
+  },
+);
+
+it.each([
+  {
+    source: `import e from "express"; import other from "express"; const app=e(); other.application={get:custom}; other.application.get=fake; app.get("/real",h);`,
+    file: "server.mjs",
+    expected: "/real",
+  },
+  {
+    source: `const e = require("express"); const other = require("express"); const app = e(); other.application = { get: custom }; other.application.get = fake; app.get("/real", h);`,
+    file: "server.cjs",
+    expected: "/real",
+  },
+])(
+  "still emits routes on an instance when a sibling replaces the prototype container after creation and writes to the replacement: %s",
+  ({ source, file, expected }) => {
+    const facts = analyze(source, undefined, file);
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([expected]);
+  },
+);
+
+it.each([
+  {
+    source: `import e from "express"; import other from "express"; other.application = { get: custom }; other.application.get = fake; const app = e(); app.get("/fake", h);`,
+    file: "server.mjs",
+  },
+  {
+    source: `const e = require("express"); const other = require("express"); other.application = { get: custom }; other.application.get = fake; const app = e(); app.get("/fake", h);`,
+    file: "server.cjs",
+  },
+])(
+  "still suppresses routes when the prototype container and slot are replaced before creation: %s",
+  ({ source, file }) => {
+    const facts = analyze(source, undefined, file);
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it("walks a shared dynamic path initializer tree only once across repeated registrations", () => {
+  const source = `import express from "express"; const app = express(); let path = flag ? "/api/ghost" : "/api/old"; app.get(path, h1); app.get(path, h2); app.get(path, h3); app.get("/api/known", h4);`;
+  const file = parseJavaScriptSource(source, "server.mjs");
+  if (file === null) throw new Error("fixture must parse");
+  const declaration = file.program.body.find(
+    (node) =>
+      t.isVariableDeclaration(node) &&
+      node.declarations.some((declarator) =>
+        t.isIdentifier(declarator.id, { name: "path" }),
+      ),
+  );
+  if (!t.isVariableDeclaration(declaration))
+    throw new Error("fixture must declare path");
+  const init = declaration.declarations[0]!.init!;
+  const initStart = init.start!;
+  const initEnd = init.end!;
+  const spy = vi.spyOn(semanticTraversal, "traverseJavaScriptValueAstSteps");
+  try {
+    const facts = analyze(source, undefined, "server.mjs");
+    const walkedInsideInit = spy.mock.calls
+      .map(([root]) => root)
+      .filter(
+        (root) =>
+          root.start !== undefined &&
+          root.end !== undefined &&
+          root.start >= initStart &&
+          root.end <= initEnd,
+      );
+    expect(walkedInsideInit.length).toBeGreaterThan(0);
+    expect(
+      new Set(walkedInsideInit.map((node) => `${node.start}:${node.end}`)).size,
+    ).toBe(walkedInsideInit.length);
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(["/api/known"]);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it.each([
+  `import express from "express"; import other from "express"; other.Router = fakeRouter; const r = express.Router(); r.get("/fake", h);`,
+  `import express from "express"; import other from "express"; other.Router = fakeRouter; const R = express.Router; const r = new R(); r.get("/fake", h);`,
+])(
+  "does not emit routes from a Router factory slot replaced through a sibling module import: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each([
+  `import * as ns from "express"; import other from "express"; other.Router = fakeRouter; const r = ns.Router(); r.get("/ok", h);`,
+  `import express from "express"; import other from "express"; const r = express.Router(); other.Router = fakeRouter; r.get("/ok", h);`,
+])(
+  "still emits routes when a sibling Router replacement does not affect the namespace snapshot or precedes nothing: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(["/ok"]);
   },
 );

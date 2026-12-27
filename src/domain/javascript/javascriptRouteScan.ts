@@ -33,12 +33,16 @@ import {
   semanticAliasSelectionChoices,
   type SemanticAliasSelectionPath,
 } from "./javascriptSemanticAliasSelections.js";
-import { semanticProjectedSourcesAtRead } from "./javascriptSemanticProjectedSources.js";
+import {
+  hasFreshProjectedReceiver,
+  semanticProjectedSourcesAtRead,
+} from "./javascriptSemanticProjectedSources.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 import {
   opaqueCodeMayRebindBinding,
   semanticBindingEscapesMayPrecede,
   semanticBindingMemberWritesMayPrecede,
+  semanticBindingMemberWritesObservedAt,
   semanticEffectMayPrecede,
   semanticMemberWriteNodes,
 } from "./javascriptSemanticEffectLog.js";
@@ -358,6 +362,26 @@ const modulePathsUnmodified = (
       semanticEffectMayPrecede(state, site, effect.node),
   );
 };
+const siblingModuleExportsSlotUnmodified = (
+  targetPath: readonly string[],
+  site: t.Node,
+  index: JavaScriptBindingIndex,
+): boolean => {
+  const state = index.bindings;
+  for (const { binding, objectKind } of expressHelperContextFor(index)
+    .moduleBindings) {
+    if (objectKind !== "exports") continue;
+    for (const write of semanticBindingMemberWritesMayPrecede(
+      state,
+      binding,
+      site,
+    )) {
+      if (isPropertyPathPrefix(write.path, targetPath)) return false;
+    }
+  }
+  return true;
+};
+
 const moduleSlotReferenceUnmodified = (
   current: t.Node,
   origin: JavaScriptModuleOrigin,
@@ -389,10 +413,14 @@ const moduleSlotReferenceUnmodified = (
     !rootPath.every((key, i) => targetPath[i] === key)
   )
     return false;
+  const mutableExportsRoot =
+    rootOrigin === undefined ||
+    expressModuleObjectKind(rootOrigin, index) !== "namespace";
   if (
-    (rootOrigin === undefined ||
-      expressModuleObjectKind(rootOrigin, index) !== "namespace") &&
-    !modulePathsUnmodified(origin.specifier, [targetPath], site, index)
+    mutableExportsRoot &&
+    (!modulePathsUnmodified(origin.specifier, [targetPath], site, index) ||
+      (targetPath.length > 0 &&
+        !siblingModuleExportsSlotUnmodified(targetPath, site, index)))
   )
     return false;
   const relativePath = targetPath.slice(rootPath.length);
@@ -783,24 +811,40 @@ const moduleBindingsPrototypeSlotsUnmodified = (
   index: JavaScriptBindingIndex,
 ): boolean => {
   const state = index.bindings;
-  for (const { binding, objectKind } of moduleBindings) {
-    for (const write of semanticBindingMemberWritesMayPrecede(
-      state,
-      binding,
+  for (const { binding: moduleBinding, objectKind } of moduleBindings) {
+    const { binding: observed } = semanticBindingAtRead(
+      moduleBinding,
       site,
-    )) {
-      if (objectKind === "namespace" && write.path.length < 2) continue;
-      if (
-        prototypeSlotEffectAffects(
-          "member-write",
-          write.path,
-          write.node,
-          slotPaths,
-          creationNode,
-          index,
-        )
-      )
+      state,
+    );
+    for (const slotPath of slotPaths) {
+      const { writes, superseded } = semanticBindingMemberWritesObservedAt(
+        state,
+        moduleBinding,
+        slotPath,
+        {
+          at: () => site,
+          capturedAt: () => creationNode,
+          captured: [
+            ...observed.initializers,
+            ...observed.referenceInitializers,
+          ],
+        },
+        hasFreshProjectedReceiver,
+      );
+      for (const write of writes) {
+        if (superseded(write)) continue;
+        if (write.path.length < slotPath.length) {
+          if (
+            objectKind === "exports" &&
+            !(write.path.length === 1 && write.path[0] === "Router") &&
+            semanticEffectMayPrecede(state, creationNode, write.node)
+          )
+            return false;
+          continue;
+        }
         return false;
+      }
     }
   }
   return true;
@@ -1013,6 +1057,7 @@ export class JavaScriptRouteScan {
   readonly #literalPaths: { value: string; node: t.Node }[] = [];
   readonly #contextMaps: t.ObjectExpression[] = [];
   readonly #propertyValues = new WeakSet<t.Node>();
+  readonly #walkedPathTrees = new WeakSet<t.Node>();
   readonly #dynamicValues = new WeakMap<t.Node, DynamicRouteValueOwner>();
   readonly #expressionParents = new WeakMap<t.Node, t.Node>();
   readonly #fieldsCache = new WeakMap<t.ObjectExpression, Fields>();
@@ -1566,6 +1611,8 @@ export class JavaScriptRouteScan {
           "router-call",
         )) {
           pending.push(selected);
+          if (this.#walkedPathTrees.has(selected)) continue;
+          this.#walkedPathTrees.add(selected);
           yield* traverseJavaScriptValueAstSteps(
             selected,
             this.index.bindings.erasedSyntaxNodes,
