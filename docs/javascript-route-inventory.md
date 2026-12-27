@@ -210,7 +210,12 @@ the receiver binding nor that method property can have been reassigned before th
 call. Factory provenance requires a single module or `require` origin: factories
 whose `Router` export can have been rewritten before the factory call, or whose
 factory binding has local or conditional alternatives alongside a candidate
-`require`, remain unproven. Supported literal paths are normalized as `/...`;
+`require`, remain unproven. Factories whose `Router` export can have been
+rewritten before capture or call — directly, through another alias, through a
+shared `require("express")` cache reference, or after an earlier escape of the
+export object to unknown code — also remain unproven, while escapes from prior
+unmodified Express factory calls and writes to unrelated export properties do
+not disqualify them. Supported literal paths are normalized as `/...`;
 non-literal paths on proven Express receivers remain explicit `router-call`
 unknowns and own their nested literal fragments so those fragments do not also
 surface as generic route constants. Settings getters such as `app.get("title")`,

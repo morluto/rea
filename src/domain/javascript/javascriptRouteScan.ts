@@ -18,7 +18,10 @@ import {
   range as sourceRange,
   STATIC_ROUTE_CALL_NAMES,
 } from "./javascriptStaticAnalysisHelpers.js";
-import { traverseJavaScriptValueAstSteps } from "./javascriptSemanticTraversal.js";
+import {
+  traverseJavaScriptAst,
+  traverseJavaScriptValueAstSteps,
+} from "./javascriptSemanticTraversal.js";
 import {
   semanticStableInitializer,
   type JavaScriptBindingIndex,
@@ -33,11 +36,18 @@ import {
   type SemanticAliasSelectionPath,
 } from "./javascriptSemanticAliasSelections.js";
 import { semanticProjectedSourcesAtRead } from "./javascriptSemanticProjectedSources.js";
-import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
+import {
+  semanticBindingAtRead,
+  semanticEffectTiming,
+} from "./javascriptSemanticMutationInitializers.js";
 import {
   opaqueCodeMayRebindBinding,
   semanticMemberWriteNodes,
 } from "./javascriptSemanticEffectLog.js";
+import {
+  semanticPropertyPathKeyMatches,
+  type JavaScriptSemanticPropertyPath,
+} from "./javascriptSemanticPropertyPaths.js";
 import { semanticRequireOriginCandidate } from "./javascriptSemanticRequireOrigin.js";
 import { javaScriptRuntimeContext } from "./javascriptSourceParser.js";
 import {
@@ -174,14 +184,17 @@ const EXPRESS_ROUTE_METHODS: ReadonlySet<string> = new Set([
   "all",
 ]);
 const EXPRESS_PROVENANCE_MAX_DEPTH = 16;
+const expressFactoryImportedPath = (
+  origin: JavaScriptModuleOrigin,
+): readonly string[] =>
+  origin.resolutionMode !== "require" && origin.importedPath[0] === "default"
+    ? origin.importedPath.slice(1)
+    : origin.importedPath;
 const expressFactoryOriginKind = (
   origin: JavaScriptModuleOrigin,
 ): "app" | "router" | undefined => {
   if (origin.specifier !== "express") return undefined;
-  const path =
-    origin.resolutionMode !== "require" && origin.importedPath[0] === "default"
-      ? origin.importedPath.slice(1)
-      : origin.importedPath;
+  const path = expressFactoryImportedPath(origin);
   if (path.length === 0) return "app";
   if (path.length === 1 && path[0] === "Router") return "router";
   return undefined;
@@ -242,29 +255,162 @@ const candidateRequireModuleOrigin = (
   }
   return undefined;
 };
+const expressFactoryOrigin = (
+  node: t.Node,
+  index: JavaScriptBindingIndex,
+): JavaScriptModuleOrigin | undefined => {
+  const provenance = evaluateSemanticExpressionProvenance(node, index.bindings);
+  return provenance.status === "module"
+    ? provenance.origins[0]
+    : candidateRequireModuleOrigin(node, index, 0, new Set());
+};
 const expressFactoryKind = (
   node: t.Node,
   index: JavaScriptBindingIndex,
 ): "app" | "router" | undefined => {
-  const provenance = evaluateSemanticExpressionProvenance(node, index.bindings);
-  const origin =
-    provenance.status === "module"
-      ? provenance.origins[0]
-      : candidateRequireModuleOrigin(node, index, 0, new Set());
+  const origin = expressFactoryOrigin(node, index);
   return origin === undefined ? undefined : expressFactoryOriginKind(origin);
 };
-const hasPriorFactoryWrite = (
-  index: JavaScriptBindingIndex,
-  site: t.Node,
-  target: t.Node,
+const isPropertyPathPrefix = (
+  path: JavaScriptSemanticPropertyPath,
+  selected: readonly string[],
 ): boolean =>
-  index
-    .effectsForReferenceAt(site, target)
-    .effects.some(
-      (effect) =>
-        (effect.kind === "binding-write" || effect.kind === "member-write") &&
-        effect.timing !== "after",
-    );
+  path.length <= selected.length &&
+  path.every((key, index) =>
+    semanticPropertyPathKeyMatches(key, selected[index]!),
+  );
+interface ModuleOriginWrite {
+  readonly node: t.Node;
+  readonly specifier: string;
+  readonly path: readonly string[];
+}
+const moduleOriginWriteCache = new WeakMap<
+  JavaScriptBindingIndex,
+  readonly ModuleOriginWrite[]
+>();
+const moduleOriginWrites = (
+  index: JavaScriptBindingIndex,
+  from: t.Node,
+): readonly ModuleOriginWrite[] => {
+  const cached = moduleOriginWriteCache.get(index);
+  if (cached !== undefined) return cached;
+  let root: t.Node = from;
+  for (
+    let parent = index.bindings.parentsByNode.get(root);
+    parent !== undefined;
+    parent = index.bindings.parentsByNode.get(root)
+  )
+    root = parent;
+  const writes: ModuleOriginWrite[] = [];
+  const pushMemberTarget = (node: t.Node, target: t.Node): void => {
+    const unwrapped = unwrapJavaScriptExpression(target).node;
+    if (
+      !t.isMemberExpression(unwrapped) &&
+      !t.isOptionalMemberExpression(unwrapped)
+    )
+      return;
+    const origin = candidateRequireModuleOrigin(unwrapped, index, 0, new Set());
+    if (origin === undefined) return;
+    writes.push({
+      node,
+      specifier: origin.specifier,
+      path: expressFactoryImportedPath(origin),
+    });
+  };
+  traverseJavaScriptAst(root, {
+    enter: (node) => {
+      if (t.isAssignmentExpression(node)) pushMemberTarget(node, node.left);
+      else if (t.isUpdateExpression(node))
+        pushMemberTarget(node, node.argument);
+      else if (t.isUnaryExpression(node) && node.operator === "delete")
+        pushMemberTarget(node, node.argument);
+      else if (
+        t.isCallExpression(node) &&
+        t.isMemberExpression(node.callee) &&
+        t.isIdentifier(node.callee.object) &&
+        node.callee.object.name === "Object" &&
+        semanticStaticPropertyKey(
+          node.callee.property,
+          node.callee.computed,
+        ) === "defineProperty"
+      ) {
+        const target = node.arguments[0];
+        const prop = node.arguments[1];
+        if (target !== undefined && t.isExpression(target)) {
+          const origin = candidateRequireModuleOrigin(
+            target,
+            index,
+            0,
+            new Set(),
+          );
+          if (origin !== undefined) {
+            const key = t.isStringLiteral(prop) ? prop.value : undefined;
+            const base = expressFactoryImportedPath(origin);
+            writes.push({
+              node,
+              specifier: origin.specifier,
+              path: key === undefined ? base : [...base, key],
+            });
+          }
+        }
+      }
+    },
+  });
+  moduleOriginWriteCache.set(index, writes);
+  return writes;
+};
+const escapeEffectKey = (
+  timing: string,
+  path: JavaScriptSemanticPropertyPath | undefined,
+): string => `${timing}:${JSON.stringify(path ?? [])}`;
+const bindingEffectsUnmodifiedAt = (
+  id: t.Identifier,
+  binding: JavaScriptSemanticBindingState,
+  site: t.Node,
+  propertyPath: readonly string[],
+  factoryKind: "app" | "router",
+  index: JavaScriptBindingIndex,
+): boolean => {
+  const state = index.bindings;
+  if (!state.memberMutationFactsComplete) return false;
+  const allowedEscapes = new Map<string, number>();
+  for (const entry of binding.escapedPaths) {
+    const timing = semanticEffectTiming(site, entry.node, state);
+    if (
+      timing === "after" ||
+      entry.receiverEscape !== true ||
+      !isPropertyPathPrefix(entry.path, propertyPath) ||
+      entry.node === undefined ||
+      (!t.isCallExpression(entry.node) &&
+        !t.isOptionalCallExpression(entry.node))
+    )
+      continue;
+    const callee = unwrapJavaScriptExpression(entry.node.callee).node;
+    const calleeKind = expressFactoryKind(callee, index);
+    if (
+      calleeKind === undefined ||
+      (propertyPath.length > 0 && calleeKind !== factoryKind)
+    )
+      continue;
+    const key = escapeEffectKey(timing, entry.path);
+    allowedEscapes.set(key, (allowedEscapes.get(key) ?? 0) + 1);
+  }
+  for (const effect of index.effectsForReferenceAt(site, id).effects) {
+    if (effect.timing === "after") continue;
+    if (effect.kind === "escape") {
+      const key = escapeEffectKey(effect.timing, effect.path);
+      const count = allowedEscapes.get(key) ?? 0;
+      if (count === 0) return false;
+      allowedEscapes.set(key, count - 1);
+      continue;
+    }
+    if (effect.kind === "member-write" && effect.path !== undefined) {
+      if (!isPropertyPathPrefix(effect.path, propertyPath)) continue;
+    }
+    return false;
+  }
+  return true;
+};
 const expressFactoryReferenceUnmodified = (
   node: t.Node,
   site: t.Node,
@@ -274,18 +420,57 @@ const expressFactoryReferenceUnmodified = (
 ): boolean => {
   if (depth >= EXPRESS_PROVENANCE_MAX_DEPTH) return false;
   const current = unwrapJavaScriptExpression(node).node;
-  if (!t.isIdentifier(current) && !t.isMemberExpression(current)) return true;
-  if (hasPriorFactoryWrite(index, site, current)) return false;
-  if (t.isMemberExpression(current))
-    return expressFactoryReferenceUnmodified(
-      current.object,
-      current,
+  if (
+    !t.isIdentifier(current) &&
+    !t.isMemberExpression(current) &&
+    !t.isOptionalMemberExpression(current)
+  )
+    return true;
+  const origin = expressFactoryOrigin(current, index);
+  const factoryKind =
+    origin === undefined ? undefined : expressFactoryOriginKind(origin);
+  if (origin === undefined || factoryKind === undefined) return false;
+  const targetPath = expressFactoryImportedPath(origin);
+  const modified = moduleOriginWrites(index, current).some(
+    (write) =>
+      write.specifier === origin.specifier &&
+      isPropertyPathPrefix(write.path, targetPath) &&
+      semanticEffectTiming(site, write.node, index.bindings) !== "after",
+  );
+  if (modified) return false;
+  if (t.isMemberExpression(current) || t.isOptionalMemberExpression(current)) {
+    let rootNode: t.Node = current;
+    while (
+      t.isMemberExpression(rootNode) ||
+      t.isOptionalMemberExpression(rootNode)
+    )
+      rootNode = unwrapJavaScriptExpression(rootNode.object).node;
+    if (!t.isIdentifier(rootNode)) return true;
+    const binding = index.bindingForReferenceAt(rootNode);
+    if (binding === undefined || seen.has(binding.bindingId)) return false;
+    const rootOrigin = expressFactoryOrigin(rootNode, index);
+    const rootPath =
+      rootOrigin === undefined ? [] : expressFactoryImportedPath(rootOrigin);
+    const relativePath =
+      rootPath.length <= targetPath.length &&
+      rootPath.every((key, i) => targetPath[i] === key)
+        ? targetPath.slice(rootPath.length)
+        : targetPath;
+    return bindingEffectsUnmodifiedAt(
+      rootNode,
+      binding,
+      site,
+      relativePath,
+      factoryKind,
       index,
-      depth + 1,
-      seen,
     );
+  }
   const binding = index.bindingForReferenceAt(current);
   if (binding === undefined || seen.has(binding.bindingId)) return false;
+  if (
+    !bindingEffectsUnmodifiedAt(current, binding, site, [], factoryKind, index)
+  )
+    return false;
   if (binding.definitions.some(({ kind }) => kind === "import")) return true;
   const read = semanticBindingAtRead(binding, current, index.bindings);
   if (!read.hasDefiniteInitializer) return false;

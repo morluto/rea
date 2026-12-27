@@ -1823,6 +1823,127 @@ it("keeps later routers and apps when multiple factories are called", () => {
 });
 
 it.each([
+  `import express from "express"; Object.defineProperty(express, "Router", { value: () => ({ get() {} }) }); const r = express.Router(); r.get("/fake", h);`,
+  `const express = require("express"); Object.defineProperty(express, "Router", { value: () => ({ get() {} }) }); const r = express.Router(); r.get("/fake", h);`,
+])(
+  "does not emit Express routes after Object.defineProperty replaces Router: %s",
+  (source) => {
+    const facts = analyze(
+      source,
+      undefined,
+      source.includes("require(") ? "server.cjs" : undefined,
+    );
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each([
+  `import express from "express"; const touch = (e) => { e.Router = () => ({ get() {} }); }; touch(express); const r = express.Router(); r.get("/fake", h);`,
+  `const express = require("express"); cb(express); const r = express.Router(); r.get("/fake", h);`,
+  `import express from "express"; export function mount(touch) { touch(express); const r = express.Router(); r.get("/fake", h); return r; }`,
+])(
+  "does not emit Express routes after the module export object escapes before factory use: %s",
+  (source) => {
+    const facts = analyze(
+      source,
+      undefined,
+      source.includes("require(") ? "server.cjs" : undefined,
+    );
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each([
+  `import express from "express"; express.response.sendJson = sendJson; const r = express.Router(); r.get("/health", h);`,
+  `const express = require("express"); express.response.sendJson = sendJson; const r = express.Router(); r.get("/health", h);`,
+  `import express from "express"; const e = express; e.response.sendJson = sendJson; const r = express.Router(); r.get("/health", h);`,
+  `import express from "express"; express.Router.extend = extend; const r = express.Router(); r.get("/health", h);`,
+])(
+  "keeps Express routes when unrelated module members are written: %s",
+  (source) => {
+    const facts = analyze(
+      source,
+      undefined,
+      source.includes("require(") ? "server.cjs" : undefined,
+    );
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(["/health"]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each([
+  `require("express").Router = () => ({ get() {} }); const r = require("express").Router(); r.get("/fake", h);`,
+  `const e = require("express"); e.Router = () => ({ get() {} }); const r = require("express").Router(); r.get("/fake", h);`,
+  `const express = require("express"); require("express").Router = () => ({ get() {} }); const r = express.Router(); r.get("/fake", h);`,
+])(
+  "does not emit Express routes when the shared require cache export is rewritten: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.cjs");
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each([
+  `const express = require("express"); const e = express; e.Router = () => ({ get() {} }); const r = express.Router(); r.get("/fake", h);`,
+])(
+  "does not emit Express routes when another alias rewrites Router: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.cjs");
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it("keeps repeated router factory calls through a module alias", () => {
+  const facts = analyze(
+    `import express from "express"; const e = express; const first = e.Router(); const second = e.Router(); first.get("/one", h); second.get("/two", h);`,
+  );
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/one", "/two"]);
+});
+
+it("keeps repeated inline require router calls and writes that follow the factory call", () => {
+  const clean = analyze(
+    `const a = require("express").Router(); const b = require("express").Router(); a.get("/one", h); b.get("/two", h);`,
+    undefined,
+    "server.cjs",
+  );
+  expect(
+    clean.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/one", "/two"]);
+  const afterWrites = analyze(
+    `import express from "express"; const r = express.Router(); Object.defineProperty(express, "Router", { value: 1 }); cb(express); r.get("/real", h);`,
+  );
+  expect(
+    afterWrites.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/real"]);
+  const afterRequireWrite = analyze(
+    `const r = require("express").Router(); require("express").Router = () => ({}); r.get("/real", h);`,
+    undefined,
+    "server.cjs",
+  );
+  expect(
+    afterRequireWrite.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/real"]);
+});
+
+it.each([
   `const createApp = flag ? require("express") : () => ({ get() {} }); const app = createApp(); app.get("/fake", h);`,
   `const createApp = require("express") || (() => ({ get() {} })); const app = createApp(); app.get("/fake", h);`,
 ])(
