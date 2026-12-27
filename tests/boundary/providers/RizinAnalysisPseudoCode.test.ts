@@ -292,6 +292,38 @@ describe.skipIf(process.platform === "win32")(
       );
     });
 
+    it("re-analyzes the target when the decompiler terminates the session before RzIL fallback", async () => {
+      const { executable, logPath } = await makeScriptedProvider(`
+const handle = (line) => {
+  if (line === "Lc")
+    return {
+      output:
+        "ghidra: Ghidra integration (Made by thestr4ng3r, LGPL-3.0-only)",
+    };
+  if (line.startsWith("pdg ")) process.exit(1);
+  if (line.startsWith("plf @ "))
+    return { output: "0x1000 (set sp (- (var sp) (bv 64 0x40)))" };
+  return {};
+};
+`);
+      const result = await executePseudoCode(executable);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.result).toBe(
+        "0x1000 (set sp (- (var sp) (bv 64 0x40)))",
+      );
+      expect(result.value.pseudocodeRepresentation).toEqual({
+        language: "rzil",
+        representation: "rzil-lifted-ir",
+      });
+      expect(result.value.limitations.join(" ")).toContain(
+        "`pdg` command failed",
+      );
+      expect(
+        (await commandLog(logPath)).filter((line) => line === "aaa"),
+      ).toHaveLength(2);
+    });
+
     it("reports provider-failure absence when neither representation yields text", async () => {
       const executable = await makeProvider({
         Lc: { output: "dex: Suite of dex commands" },
@@ -611,6 +643,247 @@ const handle = (line) => {
         const log = await commandLog(logPath);
         expect(log).not.toContain("pdfj @ 0x2000");
         expect(log).not.toContain("pdfj @ 0x10000");
+      } finally {
+        const closed = await client.close();
+        expect(closed.ok).toBe(true);
+      }
+    });
+
+    it("maps instructions before a function entry to that function's bounds", async () => {
+      const executable = await makeProvider({
+        aaa: { output: "" },
+        iSSj: {
+          output: '[{"name":"text","vaddr":4096,"vsize":36864,"perm":"r-x"}]',
+        },
+        omlj: { output: "[]" },
+        aflj: {
+          output:
+            '[{"name":"fnEarlier","offset":8192,"size":4112,"minbound":4096,"maxbound":8208}]',
+        },
+        "pdfj @ 0x2000": {
+          output: '{"ops":[{"addr":4096,"opcode":"nop","size":4}]}',
+        },
+        "p8 4 @ 0x1000": { output: "90909090" },
+      });
+      const provider = new RizinAnalysisProvider({
+        ...process.env,
+        REA_RIZIN_COMMAND: executable,
+      });
+      const client = provider.createClient(await hostTarget());
+      try {
+        const result = await client.execute("search_instructions", {
+          mnemonic: "nop",
+          start: "0x1000",
+          end: "0x1010",
+        });
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(result.value.result).toMatchObject({
+          matches: [
+            {
+              address: "0x1000",
+              procedure: { address: "0x2000", name: "fnEarlier" },
+            },
+          ],
+          complete: true,
+        });
+      } finally {
+        const closed = await client.close();
+        expect(closed.ok).toBe(true);
+      }
+    });
+  },
+);
+
+describe.skipIf(process.platform === "win32")(
+  "rizin search_bytes paging",
+  () => {
+    it("binds continuation cursors to the complete target identity", async () => {
+      const { executable } = await makeScriptedProvider(`
+const base = Number(process.argv[process.argv.indexOf("-m") + 1]);
+const handle = (line) => {
+  if (line === "iSSj")
+    return {
+      output: JSON.stringify([
+        { name: "raw", vaddr: base, vsize: 8192, perm: "r-x" },
+      ]),
+    };
+  if (line === "omlj") return { output: "[]" };
+  if (line.startsWith("/xj "))
+    return {
+      output: JSON.stringify([{ offset: base + 16 }, { offset: base + 32 }]),
+    };
+  return {};
+};
+`);
+      const host = await hostTarget();
+      const raw = (baseAddress: string) => ({
+        ...host,
+        format: "raw-binary" as const,
+        rawLoad: {
+          baseAddress,
+          entryPoint: baseAddress,
+          entrySource: { kind: "caller" as const },
+        },
+      });
+      const provider = new RizinAnalysisProvider({
+        ...process.env,
+        REA_RIZIN_COMMAND: executable,
+      });
+      const first = provider.createClient(raw("0x1000"));
+      const second = provider.createClient(raw("0x1008"));
+      try {
+        const initial = await first.execute("search_bytes", {
+          pattern: "9090",
+          limit: 1,
+        });
+        if (!initial.ok)
+          throw new Error(
+            JSON.stringify(initial.error, (_key, value) =>
+              value instanceof Error
+                ? { name: value.name, message: value.message }
+                : value,
+            ),
+          );
+        const initialResult = initial.value.result as {
+          matches: Array<{ address: string }>;
+          next_cursor: string | null;
+        };
+        expect(initialResult.matches.map((match) => match.address)).toEqual([
+          "0x1010",
+        ]);
+        expect(initialResult.next_cursor).not.toBeNull();
+
+        const continued = await second.execute("search_bytes", {
+          pattern: "9090",
+          limit: 1,
+          cursor: initialResult.next_cursor,
+        });
+        expect(continued.ok).toBe(false);
+        if (continued.ok) return;
+        expect(continued.error.userMessage).toContain("continuation cursor");
+      } finally {
+        expect((await first.close()).ok).toBe(true);
+        expect((await second.close()).ok).toBe(true);
+      }
+    });
+
+    it("pages a full limit when more than one thousand matches exist", async () => {
+      const { executable } = await makeScriptedProvider(`
+const handle = (line) => {
+  if (line === "iSSj")
+    return {
+      output: JSON.stringify([
+        { name: "text", vaddr: 4096, vsize: 8192, perm: "r-x" },
+      ]),
+    };
+  if (line === "omlj") return { output: "[]" };
+  if (line.startsWith("/xj "))
+    return {
+      output: JSON.stringify(
+        Array.from({ length: 1001 }, (_, index) => ({
+          offset: 4096 + index * 4,
+        })),
+      ),
+    };
+  return {};
+};
+`);
+      const provider = new RizinAnalysisProvider({
+        ...process.env,
+        REA_RIZIN_COMMAND: executable,
+      });
+      const client = provider.createClient(await hostTarget());
+      try {
+        const result = await client.execute("search_bytes", {
+          pattern: "9090",
+          limit: 1000,
+        });
+        if (!result.ok)
+          throw new Error(
+            JSON.stringify(result.error, (_key, value) =>
+              value instanceof Error
+                ? { name: value.name, message: value.message }
+                : value,
+            ),
+          );
+        expect(result.value.result).toMatchObject({
+          complete: false,
+        });
+        const value = result.value.result as {
+          matches: unknown[];
+          next_cursor: string | null;
+        };
+        expect(value.matches).toHaveLength(1000);
+        expect(value.next_cursor).not.toBeNull();
+      } finally {
+        const closed = await client.close();
+        expect(closed.ok).toBe(true);
+      }
+    });
+  },
+);
+
+describe.skipIf(process.platform === "win32")(
+  "rizin analyze_function session recovery",
+  () => {
+    it("recovers an analyzed session before continuing dossier reads after pdg crashes", async () => {
+      const { executable, logPath } = await makeScriptedProvider(`
+const handle = (line) => {
+  if (line === "iij") return { output: "[]" };
+  if (line === "Lc")
+    return {
+      output:
+        "ghidra: Ghidra integration (Made by thestr4ng3r, LGPL-3.0-only)",
+    };
+  if (line === "afij @ main")
+    return {
+      output: JSON.stringify([
+        {
+          name: "main",
+          offset: 4096,
+          size: 32,
+          signature: "int main(void)",
+          calltype: "c",
+          linear: true,
+          realsz: 32,
+          minbound: 4096,
+        },
+      ]),
+    };
+  if (line === "pdfj @ 0x1000") return { output: '{"ops":[]}' };
+  if (line.startsWith("pdg ")) process.exit(1);
+  if (line.startsWith("plf @ "))
+    return { output: "0x1000 (set sp (- (var sp) (bv 64 0x40)))" };
+  if (line === "axtj @ 0x1000" || line === "afxj @ 0x1000" || line === "afbj @ 0x1000")
+    return { output: "[]" };
+  return {};
+};
+`);
+      const provider = new RizinAnalysisProvider({
+        ...process.env,
+        REA_RIZIN_COMMAND: executable,
+      });
+      const client = provider.createClient(await hostTarget());
+      try {
+        const result = await client.execute("analyze_function", {
+          procedure: "main",
+        });
+        if (!result.ok)
+          throw new Error(
+            JSON.stringify(result.error, (_key, value) =>
+              value instanceof Error
+                ? { name: value.name, message: value.message }
+                : value,
+            ),
+          );
+        expect(result.value.result).toMatchObject({
+          pseudocode: "0x1000 (set sp (- (var sp) (bv 64 0x40)))",
+          facet_availability: { pseudocode: { available: true } },
+        });
+        const log = await commandLog(logPath);
+        expect(log.filter((line) => line === "aaa")).toHaveLength(2);
+        expect(log).toContain("afbj @ 0x1000");
       } finally {
         const closed = await client.close();
         expect(closed.ok).toBe(true);

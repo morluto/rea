@@ -45,7 +45,11 @@ import {
 import { err, ok, type Result } from "../domain/result.js";
 import type { EngineCloseReport } from "../domain/engineCloseReport.js";
 import type { EvidenceSubjectTarget } from "../domain/evidence.js";
-import { binaryTargetSelection } from "../domain/targetIdentity.js";
+import {
+  binaryTargetIdentity,
+  binaryTargetSelection,
+  targetIdentityKey,
+} from "../domain/targetIdentity.js";
 import {
   MAX_BYTE_SEARCH_MATCHES,
   validateBytePatternValue,
@@ -1729,9 +1733,11 @@ class RizinAnalysisClient implements AnalysisClient {
     operation: AnalysisOperation,
     queryParts: readonly string[],
   ): string {
-    const identity = [this.#target.sha256, operation, ...queryParts].join(
-      "\u0000",
-    );
+    const identity = [
+      targetIdentityKey(binaryTargetIdentity(this.#target)),
+      operation,
+      ...queryParts,
+    ].join("\u0000");
     return sha256Hex(identity);
   }
 
@@ -3467,6 +3473,7 @@ class RizinAnalysisClient implements AnalysisClient {
         tolerant
           ? this.#readDecompilerOutput(operation, command, options)
           : this.#run(operation, command, options),
+      () => this.#ensureAnalyzed(operation, options),
     );
     if (!pseudo.ok) return pseudo;
     return ok(
@@ -3493,6 +3500,7 @@ class RizinAnalysisClient implements AnalysisClient {
       command: string,
       tolerant?: boolean,
     ) => Promise<Result<string, AnalysisError>>,
+    recover?: () => Promise<Result<true, AnalysisError>>,
   ): Promise<Result<RizinPseudocodeObservation, AnalysisError>> {
     const plugins = await read("Lc");
     if (!plugins.ok) return plugins;
@@ -3523,6 +3531,10 @@ class RizinAnalysisClient implements AnalysisClient {
           ? `The \`${decompiler.command}\` command returned no decompiled text`
           : `The \`${decompiler.command}\` command failed (${errorMessage(decompiled.error)})`,
       );
+      if (recover !== undefined) {
+        const recovered = await recover();
+        if (!recovered.ok) return recovered;
+      }
     }
     const limitations = failures.map(
       (failure) => `${failure}; REA fell back to \`plf\` RzIL output.`,
@@ -4248,6 +4260,19 @@ class RizinAnalysisClient implements AnalysisClient {
       tolerant
         ? this.#readDecompilerOutput(operation, command, options, bound)
         : read(command);
+    const recover = async (): Promise<Result<true, AnalysisError>> => {
+      if (
+        bound !== undefined &&
+        bound.manager.status(bound.id)?.state === "ready"
+      )
+        return ok(true);
+      const ready = await this.#ensureAnalyzed(operation, options);
+      if (!ready.ok) return ready;
+      const fresh = await this.#session(operation, options.signal);
+      if (!fresh.ok) return fresh;
+      bound = fresh.value;
+      return ok(true);
+    };
     if (bound === undefined) {
       const ready = await this.#ensureAnalyzed(operation, options);
       if (!ready.ok) return ready;
@@ -4267,6 +4292,7 @@ class RizinAnalysisClient implements AnalysisClient {
       resolved,
       options,
       readPseudo,
+      recover,
     );
     if (!pseudo.ok) return pseudo;
     const stored =
@@ -5542,9 +5568,6 @@ class RizinAnalysisClient implements AnalysisClient {
         }
       }
     }
-    const oversized =
-      budget === MAX_BYTE_SEARCH_MATCHES &&
-      found.size > MAX_BYTE_SEARCH_MATCHES;
     if (stray !== undefined)
       return err(
         new AnalysisOutputError(
@@ -5554,10 +5577,6 @@ class RizinAnalysisClient implements AnalysisClient {
         ),
       );
     const parsed = this.#project(operation, () => {
-      if (oversized)
-        throw new TypeError(
-          `byte search returned more than ${String(MAX_BYTE_SEARCH_MATCHES)} matches; narrow the pattern`,
-        );
       const matches = [...found]
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
         .map(([address, segment]) => ({
@@ -6259,11 +6278,24 @@ class RizinAnalysisClient implements AnalysisClient {
             );
             if (size <= 0) return [];
             const minBoundField = field(row, "minbound");
+            const maxBoundField = field(row, "maxbound");
             const minBound =
               typeof minBoundField === "number" &&
               Number.isFinite(minBoundField)
                 ? BigInt(Math.trunc(minBoundField))
                 : start;
+            const maxBound =
+              typeof maxBoundField === "number" &&
+              Number.isFinite(maxBoundField)
+                ? BigInt(Math.trunc(maxBoundField))
+                : typeof maxBoundField === "bigint"
+                  ? maxBoundField
+                  : undefined;
+            const lowerBound = minBound < start ? minBound : start;
+            const end =
+              maxBound !== undefined && maxBound > lowerBound
+                ? maxBound
+                : lowerBound + BigInt(size);
             return [
               {
                 name:
@@ -6272,8 +6304,8 @@ class RizinAnalysisClient implements AnalysisClient {
                     : "",
                 address: hex(start),
                 start,
-                end: start + BigInt(size),
-                lowerBound: minBound < start ? minBound : start,
+                end,
+                lowerBound,
               },
             ];
           } catch {
@@ -6307,7 +6339,7 @@ class RizinAnalysisClient implements AnalysisClient {
       if (seenFunctions.has(row.start)) continue;
       if (
         !scanRanges.some(
-          (range) => row.start < range.end && row.end > range.start,
+          (range) => row.lowerBound < range.end && row.end > range.start,
         )
       )
         continue;
@@ -6563,7 +6595,7 @@ class RizinAnalysisClient implements AnalysisClient {
         const operandParts = rizinOperandTexts(opcode, decodedMnemonic);
         const containing = procedureRows.find(
           (row) =>
-            row.start <= parseHex(address) && parseHex(address) < row.end,
+            row.lowerBound <= parseHex(address) && parseHex(address) < row.end,
         );
         const bytesOutput =
           size > 0

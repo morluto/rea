@@ -33,7 +33,8 @@ skipping it. It has passed with Rizin 0.9.1 (Homebrew, macOS arm64) and Rizin
 
 The Rizin 0.9.1 deep-analysis gate runs
 `npm run test:focused -- tests/boundary/providers/RizinAnalysisProvider.test.ts tests/boundary/providers/RizinAnalysisSessionManager.test.ts tests/boundary/mcp/rizinAnalysisSessionMcp.test.ts`.
-It exercises the deep provider against the running Node executable, a compiled
+It exercises the deep provider against a copy of a host executable under
+20 MiB (Bash on Linux and macOS, `cmd.exe` on Windows), a compiled
 `add`/`twice`/`main` probe plus raw x86-64 and arm64 byte probes, checks procedure
 inventory, byte reads, instruction flow, call-target resolution, procedure
 references and dossier facets, and drives the four analysis-session MCP tools

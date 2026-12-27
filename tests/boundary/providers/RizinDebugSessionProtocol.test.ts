@@ -1,5 +1,9 @@
+import { access, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { afterEach, expect, it } from "vitest";
 
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   createInjectedProcess,
   createRizinCoverageHarness,
@@ -7,7 +11,7 @@ import {
 } from "./RizinDebugSessionCoverage.fixtures.js";
 import { passthroughExecutableResolver } from "./debugTestSupport.js";
 
-const { cleanup, createManager, makeProvider, start } =
+const { cleanup, createManager, makeProvider, start, startInjected } =
   createRizinCoverageHarness();
 afterEach(cleanup);
 
@@ -169,7 +173,7 @@ it.skipIf(process.platform === "win32")(
 );
 
 it.skipIf(process.platform === "win32")(
-  "reports cancellation and stops the session when a queued command is aborted",
+  "reports cancellation and stops the session when the active command is aborted",
   async () => {
     const provider = await makeProvider(
       rizinCommandLoop(
@@ -191,6 +195,96 @@ it.skipIf(process.platform === "win32")(
         _tag: "AnalysisCancelledError",
         operation: "rizin_debug_command",
       });
+    expect(manager.status(sessionId)).toMatchObject({ state: "closed" });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "does not send a cancelled queued command or stop its healthy predecessor",
+  async () => {
+    const directory = await createTestTempDirectory("rea-rizin-queued-");
+    const release = join(directory, "release");
+    const unexpected = join(directory, "unexpected");
+    const provider =
+      await makeProvider(`import { existsSync, writeFileSync } from "node:fs";
+${rizinCommandLoop(`if (line === "first") process.stdout.write("first-started\\0");
+else if (line === "second") writeFileSync(${JSON.stringify(unexpected)}, "sent");
+else if (line.startsWith("echo ")) {
+  const marker = line.slice(5);
+  const wait = setInterval(() => {
+    if (existsSync(${JSON.stringify(release)})) {
+      clearInterval(wait);
+      process.stdout.write(marker + "\\0");
+    }
+  }, 5);
+}`)}`);
+    const { manager, sessionId } = await start(
+      provider,
+      {},
+      { REA_DEBUGGER_COMMAND_DEADLINE_MS: "5000" },
+    );
+    const first = manager.execute(sessionId, "first");
+    await expect
+      .poll(() => manager.status(sessionId)?.recent_output.join("\n"))
+      .toContain("first-started");
+    const controller = new AbortController();
+    const reason = { stage: "queued command" };
+    const queued = manager.execute(sessionId, "second", controller.signal);
+    controller.abort(reason);
+    const cancelled = await queued;
+    expect(cancelled.ok).toBe(false);
+    if (!cancelled.ok) {
+      expect(cancelled.error).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        operation: "rizin_debug_command",
+      });
+      expect(cancelled.error.cause).toBe(reason);
+    }
+    await writeFile(release, "release");
+    expect((await first).ok).toBe(true);
+    await expect(access(unexpected)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(manager.status(sessionId)).toMatchObject({ state: "ready" });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "preserves captured output when cancellation arrives after the completion frame",
+  async () => {
+    const controller = new AbortController();
+    const reason = { stage: "completion frame captured" };
+    const injected = createInjectedProcess({
+      onWrite: (text, control) => {
+        const marker = /echo (\S+)\n/u.exec(text)?.[1];
+        if (marker === undefined) return;
+        control.output(`registers${marker}\0`);
+        controller.abort(reason);
+      },
+    });
+    const { manager, started } = await startInjected(injected.spawnProcess);
+    if (!started.ok) throw started.error;
+    const sessionId = started.value.session_id;
+    const executed = await manager.execute(sessionId, "dr", controller.signal);
+    expect(executed.ok).toBe(false);
+    if (!executed.ok) {
+      expect(executed.error).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        operation: "rizin_debug_command",
+      });
+      expect(executed.error.cause).toBe(reason);
+      expect(executed.error.capturedOutput).toEqual({
+        stdout: "registers",
+        stderr: "",
+        truncated: false,
+      });
+      expect(executed.error.partialObservation).toMatchObject({
+        parameters: { session_id: sessionId, command: "dr" },
+        normalized_result: {
+          output: "registers",
+          completion_status: "unknown",
+        },
+        raw_result: null,
+      });
+    }
     expect(manager.status(sessionId)).toMatchObject({ state: "closed" });
   },
 );

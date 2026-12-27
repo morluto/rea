@@ -6,7 +6,8 @@ import {
 } from "./RizinDebugSessionCoverage.fixtures.js";
 import { passthroughExecutableResolver } from "./debugTestSupport.js";
 
-const { cleanup, createManager, makeProvider } = createRizinCoverageHarness();
+const { cleanup, createManager, makeProvider, startInjected } =
+  createRizinCoverageHarness();
 afterEach(cleanup);
 
 it.skipIf(process.platform === "win32")(
@@ -88,6 +89,64 @@ it.skipIf(process.platform === "win32")(
     }
     expect(aggregate).toBeDefined();
 
+    expect((await manager.retryCleanupFailures()).ok).toBe(true);
+    expect(cleanups).toBe(2);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "keeps cleanup ownership when a cancelled command cannot confirm process stop",
+  async () => {
+    let cleanups = 0;
+    const controller = new AbortController();
+    const reason = { stage: "running command cancelled" };
+    const injected = createInjectedProcess({
+      onWrite: (text, control) => {
+        if (!text.startsWith("slow\n")) return;
+        control.output("slow-started\0");
+        controller.abort(reason);
+      },
+      cleanup: async () => {
+        cleanups += 1;
+        return cleanups === 1
+          ? { cleaned: false, reason: "injected stop uncertainty" }
+          : { cleaned: true, signaled: false };
+      },
+    });
+    const { manager, started } = await startInjected(injected.spawnProcess);
+    if (!started.ok) throw started.error;
+    const sessionId = started.value.session_id;
+    const executed = await manager.execute(
+      sessionId,
+      "slow",
+      controller.signal,
+    );
+    expect(executed.ok).toBe(false);
+    if (!executed.ok) {
+      expect(executed.error.cleanupIncomplete).toBe(true);
+      expect(executed.error.cleanupResources).toContain(sessionId);
+      expect(executed.error.cleanup?.reason).toContain(
+        "injected stop uncertainty",
+      );
+      expect(executed.error.capturedOutput).toMatchObject({
+        stdout: "slow-started",
+        stderr: "",
+      });
+      expect(executed.error.partialObservation).toMatchObject({
+        normalized_result: {
+          output: "slow-started",
+          completion_status: "unknown",
+        },
+      });
+      expect(executed.error.cause).toBeInstanceOf(AggregateError);
+      const primary = (executed.error.cause as AggregateError).errors[0];
+      expect(primary).toMatchObject({
+        _tag: "AnalysisCancelledError",
+        operation: "rizin_debug_command",
+      });
+      expect(primary.cause).toBe(reason);
+    }
+    expect(manager.status(sessionId)).toMatchObject({ state: "closed" });
     expect((await manager.retryCleanupFailures()).ok).toBe(true);
     expect(cleanups).toBe(2);
   },
