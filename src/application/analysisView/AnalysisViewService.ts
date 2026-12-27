@@ -169,20 +169,20 @@ const inspectFormatRecordPage = async (
     );
     projected = project(items);
   } catch (cause: unknown) {
-    return err(
+    const failure = err(
       translateArtifactFailure(
         INSPECT_ANALYSIS_VIEW_OPERATION,
         view.artifact_path,
         cause,
       ),
     );
+    return projected?.ok
+      ? cancelledFileViewResult(failure, signal, projected.value)
+      : failure;
   }
-  if (!projected.ok || !signal?.aborted) return projected;
-  return err(
-    cancelledBy(INSPECT_ANALYSIS_VIEW_OPERATION, signal, {
-      partialObservation: projected.value,
-    }),
-  );
+  return projected.ok
+    ? cancelledFileViewResult(projected, signal, projected.value)
+    : projected;
 };
 
 const inspectFileView = async (
