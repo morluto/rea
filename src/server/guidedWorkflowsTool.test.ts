@@ -25,24 +25,20 @@ it("lists and renders without acquiring analysis while native completion can que
     { logger: silentLogger },
   );
   const client = await mcp.connect(server);
-  const listed = await client.callTool({
-    name: "guided_workflows",
-    arguments: { action: "list" },
-  });
+  const workflow = (args: Record<string, unknown>) =>
+    client.callTool({ name: "guided_workflows", arguments: args });
+  const listed = await workflow({ action: "list" });
   expect(listed.structuredContent).toMatchObject({ action: "list" });
-  const rendered = await client.callTool({
-    name: "guided_workflows",
-    arguments: {
-      action: "render",
-      workflow_id: "investigate_feature",
-      arguments: { feature: "offline search" },
-    },
+  const rendered = await workflow({
+    action: "render",
+    workflow_id: "investigate_feature",
+    arguments: { feature: "offline search" },
   });
-  expect(rendered.structuredContent).toMatchObject({ action: "render" });
-  const refused = await client.callTool({
-    name: "guided_workflows",
-    arguments: { action: "list", extra: true },
+  expect(rendered.structuredContent).toMatchObject({
+    action: "render",
+    rendered_prompt: expect.stringContaining("offline search"),
   });
+  const refused = await workflow({ action: "list", extra: true });
   expect(refused.isError).toBe(true);
   expect(execute).not.toHaveBeenCalled();
 

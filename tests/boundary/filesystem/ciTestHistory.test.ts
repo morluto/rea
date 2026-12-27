@@ -419,18 +419,39 @@ it("keeps concurrent attempt proofs but starts no further lookups after a rate l
   expect(calls).not.toContain("actions/runs/15");
 });
 
-it("stops at a rate-limited schedule listing", async () => {
+it.each(["artifacts", "workflows/ci.yml/runs"])(
+  "starts both complete-suite listings but no further reads when %s is rate limited",
+  async (endpoint) => {
+    const { result, calls } = await invoke(
+      [54, 53, 52].map((id) => artifact(id)),
+      { 54: run(54) },
+      {
+        tier: "full",
+        limitedEndpoint: `repos/example/rea/actions/${endpoint}`,
+      },
+    );
+    expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
+    expect(calls.trim().split("\n")).toHaveLength(2);
+    expect(calls).toContain("name=test-timings-full");
+    expect(calls).toContain("event=schedule");
+  },
+);
+
+it("uses the schedule listing even when only one complete-suite sample exists", async () => {
   const { result, calls } = await invoke(
-    [54, 53, 52].map((id) => artifact(id)),
-    { 54: run(54) },
+    [artifact(54)],
+    {},
     {
       tier: "full",
-      limitedEndpoint: "repos/example/rea/actions/workflows/ci.yml/runs",
+      scheduledRuns: [run(54)],
     },
   );
-  expect(JSON.parse(result.stdout)).toEqual(noHistorySelection);
+  expect(JSON.parse(result.stdout)).toEqual({
+    run_ids: ["54"],
+    artifact_name: "test-timings-full",
+  });
   expect(calls.trim().split("\n")).toHaveLength(2);
-  expect(calls).toContain("event=schedule");
+  expect(calls).not.toContain("actions/runs/54");
 });
 
 it("uses the newest three distinct trusted full runs", async () => {

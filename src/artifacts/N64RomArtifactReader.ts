@@ -1,7 +1,6 @@
 import { isAborted } from "../domain/analysisErrorCore.js";
 import type { Readable } from "node:stream";
 
-import { admitArtifactExpansion } from "./artifactExpansionAdmission.js";
 import {
   N64_CHECKSUM_END,
   N64_FORMAT,
@@ -18,6 +17,7 @@ import {
 import { ParseFailureError } from "../domain/parseFailure.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import {
+  admitArtifactExpansion,
   artifactFixedLimitFailure,
   artifactParseFailure,
   artifactReadCancelledBy,

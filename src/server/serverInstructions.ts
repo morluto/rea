@@ -19,12 +19,22 @@ const EVIDENCE_INTERPRETATION_INSTRUCTIONS =
 const NATIVE_WORKFLOW_FAMILIES =
   " Native options include session (open binaries), enhanced (function analysis, value tracing), application (result pages) and direct (search, pseudocode).";
 
+const SCOPED_RECORD_WARNING =
+  " This scope cannot list Unknowns or export an Evidence bundle. If you need either, ask the user to include session before starting work. Restarting loses unsaved Evidence and Unknown history.";
+
 const familyScopeInstructions = (
   hasSession: boolean,
   families: ReadonlySet<string> | undefined,
+  advertisesTool: (tool: string) => boolean,
 ): string => {
   if (families === undefined) return "";
-  return `REA_MCP_TOOL_FAMILIES=${[...families].join(",")} limits this catalog.${hasSession ? NATIVE_WORKFLOW_FAMILIES : ""} If needed, ask the user to add families from the [workflow guide](https://github.com/morluto/rea/blob/main/docs/reference/mcp-contracts.md#choosing-families-for-common-workflows) and restart REA. `;
+  const recordWarning =
+    hasSession &&
+    !advertisesTool("list_unknowns") &&
+    !advertisesTool("export_evidence_bundle")
+      ? SCOPED_RECORD_WARNING
+      : "";
+  return `REA_MCP_TOOL_FAMILIES=${[...families].join(",")} limits this catalog.${hasSession ? NATIVE_WORKFLOW_FAMILIES : ""}${recordWarning} If needed, ask the user to add families from the [workflow guide](https://github.com/morluto/rea/blob/main/docs/reference/mcp-contracts.md#choosing-families-for-common-workflows) and restart REA. `;
 };
 
 export const serverInstructions = (
@@ -42,5 +52,5 @@ export const serverInstructions = (
       guidance("close_binary", SESSION_LIFECYCLE_INSTRUCTIONS)
     : ACTIVE_TARGET_INSTRUCTIONS +
       guidance("analyze_function", FUNCTION_DOSSIER_INSTRUCTIONS);
-  return `${familyScopeInstructions(hasSession, families)}${introduction} ${EVIDENCE_INTERPRETATION_INSTRUCTIONS} ${recovery} ${UNTRUSTED_CONTENT_INSTRUCTIONS}`;
+  return `${familyScopeInstructions(hasSession, families, advertisesTool)}${introduction} ${EVIDENCE_INTERPRETATION_INSTRUCTIONS} ${recovery} ${UNTRUSTED_CONTENT_INSTRUCTIONS}`;
 };

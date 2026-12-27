@@ -71,6 +71,12 @@ registerHooks({ load(url, context, next) {
     await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
     const index = await run(["completions", "--llms"]);
     expect(index.exitCode, index.stderr).toBe(0);
+    expect(index.stdout).toContain("`rea analyze <path>`");
+    expect(cliCommandSession.processId()).toBe(worker);
+    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    const manifest = await run(["completions", "--llms-full"]);
+    expect(manifest.exitCode, manifest.stderr).toBe(0);
+    expect(manifest.stdout).toContain("# rea analyze\n");
     expect(cliCommandSession.processId()).toBe(worker);
     expect(await readFile(marker, "utf8")).toBe("loaded");
   },

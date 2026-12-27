@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../support/cli/serveInProcessCli.js";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createCommandCli } from "../support/cli/commandCli.js";
 import { registerDesktopCaptureCommands } from "../../src/cli/desktopCaptureCommands.js";
@@ -132,22 +133,12 @@ it("keeps every state-reader close failure in the export's cleanup composite", a
   );
   const cli = createCommandCli();
   registerDesktopCaptureCommands(cli, silentLogger, {});
-  let stdout = "";
-  await cli.serve(
-    [
-      "export-desktop-application",
-      "/capture-fixture",
-      "/bundle-fixture",
-      "--json",
-    ],
-    {
-      env: {},
-      stdout: (text) => {
-        stdout += text;
-      },
-      exit: () => {},
-    },
-  );
+  const { stdout } = await serveInProcessCli(cli, [
+    "export-desktop-application",
+    "/capture-fixture",
+    "/bundle-fixture",
+    "--json",
+  ]);
   const output: unknown = JSON.parse(stdout);
   expect(output).toMatchObject({
     code: "cleanup_incomplete",

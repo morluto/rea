@@ -36,6 +36,7 @@ import type { HopperSetupSupport } from "./LinuxHopper.js";
 import { settleConcurrent } from "./settleConcurrent.js";
 
 export interface DoctorDiagnostics {
+  readonly nativeConfiguration?: DoctorProviderProbeHost["nativeConfiguration"];
   readonly checks: readonly DoctorCheck[];
   readonly hopperPath?: string;
   readonly configuredHopperPath?: string;
@@ -128,7 +129,7 @@ const collectProviderDiagnostics = async (
     configuration,
   );
   if (timeout !== undefined) checks.push(timeout);
-  checks.push(...runtimeConfigurationChecks(host));
+  checks.push(...runtimeConfigurationChecks(providerHost));
   if (hopperVersionCheck !== undefined) checks.push(hopperVersionCheck);
   if (providerInspections !== undefined)
     checks.push(...providerInspections.flatMap(providerDoctorChecks));
@@ -159,6 +160,7 @@ const collectProviderDiagnostics = async (
         };
   return {
     checks,
+    nativeConfiguration: providerHost.nativeConfiguration,
     ...(hopperPath === undefined ? {} : { hopperPath }),
     ...(configuredHopperPath === undefined ? {} : { configuredHopperPath }),
     ...(Object.keys(settings).length === 0
@@ -262,7 +264,9 @@ const observeHost = async (host: DoctorHost): Promise<HostObservation> => {
   const macosVersion =
     host.platform === "darwin" ? await host.macosVersion() : undefined;
   const linuxDistribution =
-    host.platform === "linux" ? await host.linuxDistribution() : undefined;
+    host.platform === "linux" || host.platform === "android"
+      ? await host.linuxDistribution()
+      : undefined;
   const hopper = hopperSetupSupport(host, macosVersion, linuxDistribution);
   const macosMajor = macosMajorVersion(macosVersion);
   if (host.platform === "darwin" && macosMajor === undefined)
@@ -283,7 +287,9 @@ const observeHost = async (host: DoctorHost): Promise<HostObservation> => {
     (host.platform === "darwin" &&
       macosMajor !== undefined &&
       macosMajor >= 12) ||
-    (host.platform === "linux" && supportsReaHost(linuxDistribution)) ||
+    ((host.platform === "linux" ||
+      (host.platform === "android" && linuxDistribution?.id === "termux")) &&
+      supportsReaHost(linuxDistribution)) ||
     windowsNativeHostSupported(host);
   const detail =
     macosVersion ??
@@ -403,7 +409,7 @@ const optionalHopperStartupTimeoutCheck = (
 };
 
 const runtimeConfigurationChecks = (
-  host: DoctorHost,
+  host: DoctorProviderProbeHost,
 ): readonly DoctorCheck[] => {
   const issues = host.nativeConfiguration?.issues;
   if (issues === undefined || issues.length === 0) return [];

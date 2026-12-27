@@ -128,9 +128,7 @@ it("distinguishes unrequested maps, map exclusions, and usable map evidence", as
   trackBrowser(browser);
   const provider = new CdpBrowserProvider();
   const input = {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
   };
   const originalSource = `${browser.allowedOrigin}/src/main.ts`;

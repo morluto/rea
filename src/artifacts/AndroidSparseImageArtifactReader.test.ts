@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ANDROID_SPARSE_IMAGE_LIMITATIONS } from "../domain/firmware/androidSparseImage.js";
@@ -63,6 +65,24 @@ it("classifies sparse image bytes as a container by magic, not by suffix", () =>
   ).toEqual({ kind: "resource", format: "file" });
 });
 
+it("keeps coverage unknown when the sparse minor version is newer than the decoded layout", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier(
+      "system.img",
+      buildAndroidSparseImage({
+        blockSize: 4,
+        minorVersion: 1,
+        chunks: [{ type: "raw", data: Buffer.from("WXYZ") }],
+      }),
+    ),
+  );
+  expect(snapshot.manifest.root_format).toBe("android-sparse-image");
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "Minor version 1 is newer than 0; only the version 1.0 header and chunk fields were decoded.",
+  );
+});
+
 it("inventories header facts and chunk counts and hashes the expanded image", async () => {
   const snapshot = await scanCanonicalArtifactInventory(
     await writeCarrier("system.img", mixedAndroidSparseImage()),
@@ -113,22 +133,18 @@ it("inventories header facts and chunk counts and hashes the expanded image", as
 
 it("extracts the expanded partition image", async () => {
   const path = await writeCarrier("system.img", mixedAndroidSparseImage());
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: "android-sparse-image",
-      outputRoot: join(path, "..", "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    expect(extracted.containment_verified).toBe(true);
-    const image = await readFile(join(extracted.output_root, "image.raw"));
-    expect(image.equals(MIXED_ANDROID_SPARSE_EXPANDED)).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: path,
+    inputFormat: "android-sparse-image",
+    outputRoot: join(path, "..", "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  expect(extracted.containment_verified).toBe(true);
+  const image = await readFile(join(extracted.output_root, "image.raw"));
+  expect(image.equals(MIXED_ANDROID_SPARSE_EXPANDED)).toBe(true);
 });
 
 it("classifies an expanded boot image child as android-boot-image", async () => {

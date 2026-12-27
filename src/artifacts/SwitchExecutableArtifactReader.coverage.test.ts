@@ -181,6 +181,42 @@ it.each([
   },
 );
 
+it.each([0x64, 0x67])(
+  "reports a nonzero byte at %i in the reserved NRO header range",
+  async (nonzeroOffset) => {
+    const image = buildNro();
+    image[nonzeroOffset] = 0xa5;
+    expect(await imageCoverage("reserved.nro", image)).toEqual({
+      status: "unknown",
+      limitations: [
+        "NRO reserved header range at byte offset 100 (4 bytes) contains nonzero data with unknown meaning.",
+      ],
+    });
+  },
+);
+
+it("reports an NRO additional header that it does not interpret", async () => {
+  const image = buildNro();
+  image.writeUInt32LE(0x80, 0x3c);
+  expect(await imageCoverage("additional.nro", image)).toEqual({
+    status: "unknown",
+    limitations: [
+      "The NRO header records an additional header at byte offset 128; REA does not interpret it or any compression it describes.",
+    ],
+  });
+});
+
+it("keeps an NRO with an entry branch, HOMEBREW tag and DSO handle complete", async () => {
+  const image = buildNro();
+  image.writeUInt32LE(0x14000020, 0);
+  image.write("HOMEBREW", 0x08, "latin1");
+  image.writeUInt32LE(0x1000, 0x60);
+  expect(await imageCoverage("homebrew.nro", image)).toEqual({
+    status: "complete",
+    limitations: [],
+  });
+});
+
 it("reports bytes between NSO stored segments as unknown coverage", async () => {
   const image = buildNso({ compress: [false, false, false] });
   const gapOffset = image.readUInt32LE(0x10) + image.readUInt32LE(0x60);

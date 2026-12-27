@@ -29,7 +29,6 @@ import {
 import {
   MODEL_FORMAT,
   MODEL_HEADER_BYTES,
-  MODEL_REPORT_BYTES,
   modelCapacityFailure,
   ModelReportBudget,
   rejectForeignZip,
@@ -53,7 +52,7 @@ import {
   PickleWork,
   type PickleBudgets,
   type PickleNode,
-} from "./PickleWalker.js";
+} from "../domain/pickle/PickleWalker.js";
 
 export interface PickleArtifact {
   readonly format: "pytorch-zip" | "pytorch-legacy" | "pickle";
@@ -242,12 +241,12 @@ export const readPickleFile = async (
   size: number,
   full: boolean,
   budgets: PickleBudgets,
+  budget: ModelReportBudget,
   signal: AbortSignal | undefined,
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
-  const budget = new ModelReportBudget();
   const prefix = new FilePrefix(file, size, signal);
-  const work = new PickleWork(budgets, budget);
+  const work = new PickleWork(budgets, MODEL_FORMAT, budget);
   const streams: WalkedStream[] = [];
   const walk = async (start: number, role: WalkedStream["role"]) => {
     const walker = new PickleWalker({ fileOffset: start, member: null }, work);
@@ -513,12 +512,13 @@ export const readPytorchZip = async (
   size: number,
   full: boolean,
   budgets: PickleBudgets,
+  budget: ModelReportBudget,
   signal: AbortSignal | undefined,
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
   const memberCount = operationZipMemberCount(process.env);
   const reader = new ZipArtifactReader(path, "zip", {
-    maximumMetadataReadBytes: MODEL_REPORT_BYTES,
+    maximumMetadataReadBytes: budget.maximum,
     admitted: source,
     memberCount: memberCount.value,
   });
@@ -529,6 +529,7 @@ export const readPytorchZip = async (
       size,
       full,
       budgets,
+      budget,
       signal,
       retain,
     );
@@ -544,21 +545,10 @@ export const readPytorchZip = async (
         ).fixedAllowance,
       );
       if (refusal !== undefined) throw refusal;
-      throw fixedCeilingConstraint(
-        MODEL_OPERATION,
-        "memory",
-        cause.message,
-        fixedAllowanceOptions(
-          "The PyTorch ZIP metadata read allowance",
-          "parser",
-          {
-            limit: MODEL_REPORT_BYTES,
-            unit: "bytes",
-          },
-        ).fixedAllowance,
+      throw budget.exceeded(
+        "The PyTorch ZIP directory needs more memory than",
         {
           cause,
-          reportedLimits: { max_metadata_read_bytes: MODEL_REPORT_BYTES },
         },
       );
     }
@@ -577,16 +567,30 @@ export const readPytorchZip = async (
   }
 };
 
+const addUniqueModelMember = (
+  entries: Map<string, ArtifactEntry>,
+  key: string,
+  entry: ArtifactEntry,
+): void => {
+  const previous = entries.get(key);
+  if (previous !== undefined)
+    rejectModel(
+      `PyTorch archive records ${JSON.stringify(previous.sourcePath ?? previous.path)} and ${JSON.stringify(entry.sourcePath ?? entry.path)} share the logical path ${JSON.stringify(entry.path)}`,
+      { field: entry.path },
+    );
+  entries.set(key, entry);
+};
+
 const readPytorchArchive = async (
   reader: ZipArtifactReader,
   source: StableRegularFileDescriptor,
   size: number,
   full: boolean,
   budgets: PickleBudgets,
+  budget: ModelReportBudget,
   signal: AbortSignal | undefined,
   retain: RetainPickleFacts,
 ): Promise<PickleArtifact> => {
-  const budget = new ModelReportBudget();
   const files: ArtifactEntry[] = [];
   const dataEntries: ArtifactEntry[] = [];
   for await (const entry of reader.entries(signal))
@@ -614,6 +618,7 @@ const readPytorchArchive = async (
   ) =>
     records.push({ name: entry.path, role, bytes: entry.declaredSize, value });
   const storageEntries = new Map<string, ArtifactEntry>();
+  const scalarEntries = new Map<string, ArtifactEntry>();
   const values = new Map<RecordRole, string | null>();
   let bytesRead = 0;
   for (const entry of files) {
@@ -622,11 +627,16 @@ const readPytorchArchive = async (
       : undefined;
     const role = relative === undefined ? "other" : recordRole(relative);
     if (role === "storage") {
-      storageEntries.set(relative!.slice("data/".length), entry);
+      addUniqueModelMember(
+        storageEntries,
+        relative!.slice("data/".length),
+        entry,
+      );
       continue;
     }
     let value: string | null = null;
     if (role !== "data-pickle" && role !== "other") {
+      addUniqueModelMember(scalarEntries, entry.path, entry);
       if ((entry.declaredSize ?? Infinity) <= RECORD_TEXT_BYTES) {
         const bytes = await readMember(
           reader,
@@ -657,7 +667,7 @@ const readPytorchArchive = async (
     signal,
   );
   bytesRead += dataEntry.compressedSize ?? pickleBytes.length;
-  const work = new PickleWork(budgets, budget);
+  const work = new PickleWork(budgets, MODEL_FORMAT, budget);
   const data = new PickleWalker(
     { fileOffset: null, member: dataEntry.path },
     work,

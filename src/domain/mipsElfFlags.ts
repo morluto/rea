@@ -18,6 +18,7 @@ export const EF_MIPS_ARCH_ASE_M16 = 0x04000000;
 
 export const EF_MIPS_ARCH = 0xf0000000;
 export const EF_MIPS_ARCH_1 = 0x00000000;
+export const EF_MIPS_ARCH_2 = 0x10000000;
 export const EF_MIPS_ARCH_32 = 0x50000000;
 export const EF_MIPS_ARCH_32R2 = 0x70000000;
 

@@ -240,7 +240,7 @@ describe("expandDesktopExec", () => {
           "100%",
           "/home/ada/notes.txt",
         ],
-        fileArgument: { kind: "standalone" },
+        fileArgument: { kind: "standalone", index: 1 },
       },
     });
   });
@@ -288,12 +288,14 @@ describe("expandDesktopExec", () => {
     });
   });
 
-  it("refuses an unlisted code", () => {
-    expect(expandDesktopExec(["editor", "--name=%q"], context, [])).toEqual({
-      ok: false,
-      error: { code: "%q" },
-    });
-  });
+  it.each(["%q", "%1", "%-", "%"])(
+    "refuses an invalid field code %j",
+    (field) => {
+      expect(
+        expandDesktopExec(["editor", `--name=${field}`], context, []),
+      ).toEqual({ ok: false, error: { code: field } });
+    },
+  );
 });
 
 describe("unwrapDesktopCommand", () => {
@@ -379,6 +381,8 @@ describe("unwrapDesktopCommand", () => {
     [["--filesystem", "home", "-d", "--command", "notes", "org.example.Notes"]],
     [["--user", "org.example.Notes//beta", "--new"]],
     [["--", "org.example.Notes/x86_64/stable"]],
+    [["--", "app/org.example.Notes/x86_64/stable", "--new"]],
+    [["--user", "app/org.example.Notes//beta"]],
   ])(
     "reads the flatpak application id after option values: %j",
     (arguments_) => {
@@ -390,6 +394,20 @@ describe("unwrapDesktopCommand", () => {
       );
     },
   );
+
+  it.each([
+    "runtime/org.example.Sdk/x86_64/stable",
+    "app/",
+    "app//x86_64/stable",
+    "app/./x86_64/stable",
+    "app/../x86_64/stable",
+  ])("leaves the Flatpak application id unknown for %s", (ref) => {
+    expect(unwrapDesktopCommand(["flatpak", "run", ref, "arg"])).toMatchObject({
+      kind: "flatpak",
+      application_id: null,
+      argumentIndex: 3,
+    });
+  });
 
   it("leaves the flatpak application id unknown when no operand names one", () => {
     expect(

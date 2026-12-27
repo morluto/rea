@@ -309,20 +309,24 @@ export class ShapePath {
     let x = this.#x,
       y = this.#y;
     const from = `${x} ${y}`;
-    const straight = input.bits(1);
+    const straight = input.bits(1) === 1;
     const width = input.bits(4) + 2;
     let control: string | undefined;
     if (!straight) {
       x += input.signed(width);
       y += input.signed(width);
       control = `${x} ${y}`;
+    }
+    const bothAxes = !straight || input.bits(1) === 1;
+    if (bothAxes) {
       x += input.signed(width);
       y += input.signed(width);
-    } else if (input.bits(1)) {
-      x += input.signed(width);
-      y += input.signed(width);
-    } else if (input.bits(1)) y += input.signed(width);
-    else x += input.signed(width);
+    } else {
+      const vertical = input.bits(1) === 1;
+      const delta = input.signed(width);
+      if (vertical) y += delta;
+      else x += delta;
+    }
     const to = `${x} ${y}`;
     this.#x = x;
     this.#y = y;

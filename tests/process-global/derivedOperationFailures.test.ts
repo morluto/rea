@@ -110,12 +110,12 @@ describe.each([
   },
   {
     name: "compare_application_versions",
-    input: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
+    input: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input,
     result: ownedApplicationVersionComparisonResultSchema,
   },
   {
     name: "compare_javascript_export_shapes",
-    input: JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE,
+    input: JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.input,
     result: javaScriptExportShapeComparisonResultSchema,
   },
   {

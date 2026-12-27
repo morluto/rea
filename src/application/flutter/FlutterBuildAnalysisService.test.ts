@@ -1,4 +1,3 @@
-import { availableFixtureProvider } from "../../../tests/fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../ports/AnalysisProvider.js";
 import type { FlutterRequest } from "../../domain/flutter/flutterBuildAnalysis.js";
 import { expect, it } from "vitest";
@@ -35,59 +34,50 @@ const refusing: RequestAnalysisPort<FlutterRequest> = {
   },
 };
 
-const malformedSelections: readonly unknown[] = [
-  { path: "/targets/app.apk", extra: true },
+const operation = "identify_flutter_build";
+const input = { path: "/targets/app.apk" };
+const service = createFlutterBuildAnalysisService(refusing);
+
+it.each([
+  { ...input, extra: true },
   { path: 7 },
   {},
-  { path: "/targets/app.apk", abi: "not a locale" },
-];
-it.each(malformedSelections)("refuses %j at admission", async (input) => {
-  const settled = await createFlutterBuildAnalysisService(refusing).execute(
-    "identify_flutter_build",
-    input,
-  );
-  expect(settled.ok).toBe(false);
-  if (settled.ok) return;
-  expect(settled.error._tag).toBe("AnalysisInputError");
+  { ...input, abi: "arm64-v8a" },
+])("refuses %j at admission", async (invalid) => {
+  expect(await service.execute(operation, invalid)).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisInputError" },
+  });
 });
 
-it("passes the validated request to the provider and seals Evidence", async () => {
-  const seen: unknown[] = [];
-  const recording: RequestAnalysisPort<FlutterRequest> = {
-    inspectAvailability: async () => availableFixtureProvider(),
-    async close() {},
+it("forwards the selected APK and seals observed evidence", async () => {
+  const seen: FlutterRequest[] = [];
+  const recording = createFlutterBuildAnalysisService({
+    ...refusing,
     async execute(request) {
       seen.push(request);
       return ok(execution);
     },
-  };
-  const result = await createFlutterBuildAnalysisService(recording).execute(
-    "identify_flutter_build",
-    { path: "/targets/app.apk" },
-  );
-  expect(seen).toEqual([
-    {
-      operation: "identify_flutter_build",
-      input: { path: "/targets/app.apk" },
-    },
-  ]);
-  if (!result.ok) throw new Error(result.error.message);
+  });
+  const result = await recording.execute(operation, { ...input });
+  expect(seen).toEqual([{ operation, input }]);
+  if (!result.ok) throw result.error;
   const evidence = parseEvidence(result.value);
   expect(evidence.provider).toEqual(identity);
-  expect(evidence.confidence).toBe("observed");
+  expect(evidence).toMatchObject({
+    confidence: "observed",
+    operation,
+    parameters: input,
+    normalized_result: execution.result,
+  });
 });
 
-it("settles an already-aborted call as cancellation before execution", async () => {
-  const controller = new AbortController();
-  controller.abort();
-  const settled = await createFlutterBuildAnalysisService(refusing).execute(
-    "identify_flutter_build",
-    { path: "/targets/app.apk" },
-    {
-      signal: controller.signal,
-    },
-  );
-  expect(settled.ok).toBe(false);
-  if (settled.ok) return;
-  expect(settled.error).toBeInstanceOf(AnalysisCancelledError);
+it("cancels before execution", async () => {
+  const result = await service.execute(operation, input, {
+    signal: AbortSignal.abort(),
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    error: expect.any(AnalysisCancelledError),
+  });
 });

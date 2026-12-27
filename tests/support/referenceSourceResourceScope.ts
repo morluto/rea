@@ -12,3 +12,13 @@ export const readReferenceSource = (
   options: ReferenceSourceReaderOptions = {},
 ) =>
   withArtifactResourceScope((resources) => readOwned(root, resources, options));
+
+export const referenceSourceGraph = async (root: string) => {
+  const result = await importReferenceSource({
+    root,
+    caller: "reference-source-test",
+    policy: { secretPatterns: [] },
+  });
+  if (!result.ok) throw result.error;
+  return result.value;
+};

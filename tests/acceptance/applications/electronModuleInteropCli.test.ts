@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import {
   ESBUILD_MODULE_INTEROP,
@@ -12,6 +12,7 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptPath } from "../../support/cli/javascriptApplication.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const INTRINSIC_MUTATIONS = [
   ["poisoned.cjs", "({Object} = replacements);"],
@@ -63,20 +64,18 @@ const writePoisonedModules = async (root: string): Promise<void> => {
     );
 };
 
-cliTest(
-  "retains converted Electron windows and preload evidence",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-electron-interop-");
-    await writeFile(
-      join(root, "package.json"),
-      JSON.stringify({ main: "main.cjs" }),
-    );
-    await writeFile(
-      join(root, "preload.js"),
-      'throw new Error("must stay inert");',
-    );
-    await writePoisonedModules(root);
-    const source = `const metadata = {};
+it("retains converted Electron windows and preload evidence", async () => {
+  const root = await createTestTempDirectory("rea-electron-interop-");
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ main: "main.cjs" }),
+  );
+  await writeFile(
+    join(root, "preload.js"),
+    'throw new Error("must stay inert");',
+  );
+  await writePoisonedModules(root);
+  const source = `const metadata = {};
       Object.defineProperty(metadata,"x",{value:1});
       const decorateMetadata = Object.defineProperty.bind(null,metadata,"bound");
       decorateMetadata({value:1});
@@ -126,60 +125,59 @@ cliTest(
       require("./deep-apply.cjs");
       throw new Error("must not execute main");
     `;
-    await writeFile(join(root, "main.cjs"), source);
-    const result = await analyzeJavaScriptPath("stdio MCP", cli, root);
-    expect(result.summary).toMatchObject({
-      browser_windows: 7,
-      preload_entrypoints: 1,
-    });
-    expect(result.statistics.parse_failures).toBe(0);
-    expect(result.statistics.parsed_javascript_files).toBe(12);
-    const windows = result.graph.nodes.filter(
-      ({ kind }) => kind === "browser-window",
+  await writeFile(join(root, "main.cjs"), source);
+  const result = await analyzeJavaScriptFixtureResult(root);
+  expect(result.summary).toMatchObject({
+    browser_windows: 7,
+    preload_entrypoints: 1,
+  });
+  expect(result.statistics.parse_failures).toBe(0);
+  expect(result.statistics.parsed_javascript_files).toBe(12);
+  const windows = result.graph.nodes.filter(
+    ({ kind }) => kind === "browser-window",
+  );
+  expect(windows).toHaveLength(7);
+  const expectedLines = source
+    .split("\n")
+    .flatMap((line, index) =>
+      /^\s*new (?:(?:electron|direct|fresh|passthrough|nonNode)\.BrowserWindow|ProjectedWindow)\(/u.test(
+        line,
+      )
+        ? [index + 1]
+        : [],
     );
-    expect(windows).toHaveLength(7);
-    const expectedLines = source
-      .split("\n")
-      .flatMap((line, index) =>
-        /^\s*new (?:(?:electron|direct|fresh|passthrough|nonNode)\.BrowserWindow|ProjectedWindow)\(/u.test(
-          line,
-        )
-          ? [index + 1]
-          : [],
-      );
-    const observedLines = windows.flatMap((window) => {
-      const location = window.observations[0]?.evidence.location;
-      return location?.available && location.value.kind === "source-range"
-        ? [location.value.start.line]
-        : [];
+  const observedLines = windows.flatMap((window) => {
+    const location = window.observations[0]?.evidence.location;
+    return location?.available && location.value.kind === "source-range"
+      ? [location.value.start.line]
+      : [];
+  });
+  expect(observedLines.toSorted()).toEqual(expectedLines.toSorted());
+  for (const window of windows) {
+    expect(window.observations[0]?.evidence.location).toMatchObject({
+      available: true,
+      value: { kind: "source-range", source: "main.cjs" },
     });
-    expect(observedLines.toSorted()).toEqual(expectedLines.toSorted());
-    for (const window of windows) {
-      expect(window.observations[0]?.evidence.location).toMatchObject({
-        available: true,
-        value: { kind: "source-range", source: "main.cjs" },
-      });
-    }
-    expect(
-      windows.flatMap((window) =>
-        window.observations.map(({ properties }) => properties.web_preferences),
-      ),
-    ).toEqual(
+  }
+  expect(
+    windows.flatMap((window) =>
+      window.observations.map(({ properties }) => properties.web_preferences),
+    ),
+  ).toEqual(
+    expect.arrayContaining([
       expect.arrayContaining([
-        expect.arrayContaining([
-          expect.objectContaining({
-            name: "preload",
-            value: {
-              status: "dynamic",
-              value: null,
-              expression: "runtimePath",
-            },
-          }),
-        ]),
+        expect.objectContaining({
+          name: "preload",
+          value: {
+            status: "dynamic",
+            value: null,
+            expression: "runtimePath",
+          },
+        }),
       ]),
-    );
-  },
-);
+    ]),
+  );
+});
 
 cliTest.for([
   ["CLI", "__importStar", TYPESCRIPT_5_9_IMPORT_STAR, ""],

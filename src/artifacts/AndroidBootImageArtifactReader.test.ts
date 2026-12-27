@@ -3,6 +3,8 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { AndroidBootImageArtifactReader } from "./AndroidBootImageArtifactReader.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -20,17 +22,13 @@ const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-android-boot-", name, bytes);
 
 const openAll = async (path: string): Promise<ReadonlyMap<string, Buffer>> => {
-  const reader = new AndroidBootImageArtifactReader(path);
+  const reader = closedAfterTest(new AndroidBootImageArtifactReader(path));
   const out = new Map<string, Buffer>();
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    for (const entry of entries)
-      out.set(entry.path, await buffer(await reader.open(entry)));
-    return out;
-  } finally {
-    await reader.close();
-  }
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  for (const entry of entries)
+    out.set(entry.path, await buffer(await reader.open(entry)));
+  return out;
 };
 
 it("classifies boot and vendor_boot bytes by content, not by suffix", () => {

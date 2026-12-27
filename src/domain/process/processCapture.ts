@@ -3,6 +3,11 @@ import { observedSymlinkTarget } from "../symlinkTarget.js";
 import { utcDateTimeSchema } from "../offsetDateTime.js";
 import { jsonValueSchema } from "../jsonValue.js";
 
+import {
+  processTreeIssue,
+  processTreeObservationSchema,
+  type ProcessTreeObservation,
+} from "./processTreeEvents.js";
 import { normalizationSchema } from "./processScenario.js";
 import {
   collectProcessCaptureIssues,
@@ -158,6 +163,7 @@ export const PROCESS_CAPTURE_EVENT_COLLECTIONS = [
   "interaction_events",
   "lifecycle",
   "process_samples",
+  "process_tree_events",
   "filesystem_checkpoints",
 ] as const;
 
@@ -254,6 +260,7 @@ export interface UnverifiedProcessCapture {
   };
   readonly settlement: VerifiedProcessSettlement;
   readonly process_samples: readonly ProcessSample[];
+  readonly process_tree?: ProcessTreeObservation | undefined;
   readonly filesystem_checkpoints: readonly FilesystemCheckpoint[];
   readonly event_journal: readonly ProcessCaptureEventJournalEntry[];
   readonly files_before: readonly FileState[];
@@ -337,6 +344,9 @@ export interface IncompleteProcessCaptureObservations {
   readonly process_samples: PartialProcessObservationField<
     readonly ProcessSample[]
   >;
+  readonly process_tree?:
+    | PartialProcessObservationField<ProcessTreeObservation>
+    | undefined;
   readonly filesystem_snapshots: {
     readonly before: PartialProcessObservationField<ProcessFilesystemSnapshot>;
     readonly after: PartialProcessObservationField<ProcessFilesystemSnapshot>;
@@ -554,6 +564,7 @@ const processCaptureShapeSchema = z.strictObject({
       session_id: z.int().nonnegative().nullable(),
     }),
   ),
+  process_tree: processTreeObservationSchema.optional(),
   filesystem_checkpoints: z.array(
     z.object({
       name: z.enum(["before", "after_settlement"]),
@@ -641,6 +652,9 @@ const incompleteProcessCaptureObservationsSchema = z.strictObject({
   process_samples: partialObservationFieldSchema(
     processCaptureShapeSchema.shape.process_samples,
   ),
+  process_tree: partialObservationFieldSchema(
+    processTreeObservationSchema,
+  ).optional(),
   filesystem_snapshots: z.strictObject({
     before: partialObservationFieldSchema(processFilesystemSnapshotSchema),
     after: partialObservationFieldSchema(processFilesystemSnapshotSchema),
@@ -774,6 +788,16 @@ export const partialProcessCaptureObservationSchema = z
 
     if ("observations" in partial) {
       const { observations } = partial;
+      const treeIssue =
+        observations.process_tree?.state === "available"
+          ? processTreeIssue(observations.process_tree.value, undefined)
+          : undefined;
+      if (treeIssue !== undefined)
+        context.addIssue({
+          code: "custom",
+          path: ["observations", "process_tree"],
+          message: treeIssue,
+        });
       if (
         ![
           observations.frames,

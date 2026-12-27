@@ -5,6 +5,7 @@ import { err, ok, type Result } from "../result.js";
 export interface RegionDecodeFailure {
   readonly kind: "malformed" | "truncated" | "limit" | "unsupported";
   readonly message: string;
+  readonly offset?: number;
   readonly extent?: {
     readonly availableBytes: number;
     readonly requiredBytes: number;
