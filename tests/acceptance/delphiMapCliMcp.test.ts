@@ -47,7 +47,7 @@ const mapText = [
   "Line numbers for UnitA(VDisk\\Sample project (local)\\UnitA.pas) segment .text",
   " 0012 0001:0020 13 0001:0024",
   " 0012 0002:0020",
-  " 17 0001:NOTHEX 18 0001:0020 19 NOTHEX:0000 20 0001:0020",
+  " 16x 0001:0024 17 0001:NOTHEX 18 0001:0020 19 NOTHEX:0000 20 0001:0020",
   " 21 0001:0020 22 23 0001:0020",
   "Bound resource files",
   "UnitA.DFM",
@@ -254,7 +254,7 @@ fileInspectionTest(
 );
 
 fileInspectionTest(
-  "keeps delimited MAP source pairs after a malformed coordinate",
+  "keeps delimited MAP source pairs after malformed line numbers and coordinates",
   async ({ client }) => {
     const path = await createTestTempFile(
       "rea-delphi-lines-",
