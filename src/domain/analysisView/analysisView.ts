@@ -77,7 +77,10 @@ import {
   projectBamlDocumentView,
   projectBamlDocumentViewSteps,
 } from "./bamlDocumentView.js";
-import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
+import {
+  projectUniffiLibrarySummarySteps,
+  projectUniffiLibraryView,
+} from "./uniffiLibraryView.js";
 import { projectProtobufDescriptorsView } from "./protobufDescriptorsView.js";
 import {
   projectManagedFeatureInventoryView,
@@ -331,6 +334,13 @@ export function* prepareReportArrayProjector(
   }
   if (view.kind === "summary" && parent.operation === "inspect_baml") {
     const result = yield* projectBamlDocumentViewSteps(parent, view);
+    return () => result;
+  }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_uniffi_library"
+  ) {
+    const result = yield* projectUniffiLibrarySummarySteps(parent, view);
     return () => result;
   }
   if (
