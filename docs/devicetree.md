@@ -156,12 +156,19 @@ collection and parent Evidence; property indices are scoped to their node.
 `max_decoded_bytes` bounds the estimated decoded names, paths, values and row
 overhead, charged before expansion. Its minimum is 1,024 bytes.
 
-A budget refusal reports `details.limit` with `control_kind: "parameter"`, the
-field in `parameter`, its effective value, range and default, and
+A parser budget refusal reports `details.limit` with `control_kind: "parameter"`,
+the field in `parameter`, its effective value, range and default, and
 `applies_at: "next_call"`. `details.reported_limits` keeps the parser's
 `boundary` and `maximum`. For example, `--max-nodes 1` reports
 `{ "boundary": "max_nodes", "maximum": 1 }` and a `max_nodes` limit with
 effective value 1 if the blob contains more than one node.
+
+For a file-size refusal, `details.reported_limits` records `max_file_bytes`
+and the observed size in `observed_file_bytes` when known. If that size fits
+within the 16 MiB ceiling, retry with `details.limit.required_value` as
+`--max-file-bytes`. A larger file reports `details.refusal.kind: "fixed_ceiling"`
+with its byte ceiling in `details.refusal.limit`. Choose a DTB within that
+ceiling. See [per-call resource policies](reference/limits-and-recovery.md#per-call-resource-policies-and-selection).
 
 The reservation count also uses `max_properties`. CLI flags use kebab case,
 for example `--max-nodes 16384`. View pages contain at most 256 rows and may
