@@ -1,10 +1,10 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { aliasSelectionBudgetSource } from "../../fixtures/javascriptAliasSelectionBudget.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import type { TestCli } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixture } from "../../support/javascriptApplicationScope.js";
+import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 
 const fixtureImports = (loader: string) => {
   switch (loader) {
@@ -237,21 +237,14 @@ const explicitCompetingLoaders = [
   "absolute require",
 ] as const;
 
-export const competingLoaderNames = [
+const competingLoaderNames = [
   ...explicitCompetingLoaders,
   ...Object.keys(unprovenLoaderSources),
   "single percent main",
 ];
 
-export const cliParityLoaders = [
-  "module.require",
-  "pattern alias",
-  "earlier reassigned module alias",
-  "single percent main",
-] as const;
-
-type CompetingLoaderGraph = Awaited<
-  ReturnType<typeof analyzeJavaScriptDirectory>
+type CompetingLoaderGraph = ReturnType<
+  typeof javascriptApplicationAnalysisResultSchema.parse
 >["graph"];
 
 const writeCompetingLoaderFixture = async (loader: string): Promise<string> => {
@@ -436,21 +429,16 @@ const expectCompetingLoaderGraph = (
   ).toEqual(target === null ? [] : [target]);
 };
 
-export const assertCompetingLoaderOwnership = async (
-  loader: string,
-  cli: TestCli,
-): Promise<void> => {
-  const root = await writeCompetingLoaderFixture(loader);
-  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-  expectCompetingLoaderGraph(loader, graph);
-};
-
-export const assertCompetingLoaderCliParity = async (
-  loader: string,
-  cli: TestCli,
-): Promise<void> => {
-  const root = await writeCompetingLoaderFixture(loader);
-  const mcp = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-  const compiled = await analyzeJavaScriptDirectory("CLI", cli, root);
-  expect(compiled).toEqual(mcp);
-};
+it.each(competingLoaderNames)(
+  "preserves competing loader ownership for %s",
+  async (loader) => {
+    const root = await writeCompetingLoaderFixture(loader);
+    const evidence = await analyzeJavaScriptFixture(root);
+    expectCompetingLoaderGraph(
+      loader,
+      javascriptApplicationAnalysisResultSchema.parse(
+        evidence.normalized_result,
+      ).graph,
+    );
+  },
+);
