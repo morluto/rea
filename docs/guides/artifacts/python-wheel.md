@@ -81,10 +81,6 @@ A limitation reports differences between the two sets. If REA decodes
 `WHEEL` but finds no nonempty `Tag` field, it returns `wheel.tags: []` and
 reports that it could not check the file name's tags.
 
-A repair tool such as delocate adds its own `Generator` line to the one from
-the build tool. In that case `wheel.generator` is `null` and
-`wheel.generators` lists every value in file order.
-
 To investigate a mismatch, compare complete triples. Each Python tag
 combines with every ABI and platform tag in the file name. For example,
 `demo-1.0-py2.py3-none-linux_x86_64.win_amd64.whl` expands to four triples.
@@ -107,6 +103,10 @@ digits as a number and the suffix as case-sensitive text, following the
 [wheel build tag rules](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#file-name-convention).
 For example, `007a` matches `7a` but differs from `7A`. The original values
 remain in `filename.build` and `wheel.build`.
+
+A repair tool such as delocate adds its own `Generator` line to the one from
+the build tool. In that case `wheel.generator` is `null` and
+`wheel.generators` lists every value in file order.
 
 `entry_points` lists each `name = value` line of `entry_points.txt` with its
 `[group]`. Values are the declared object references as text; nothing is
