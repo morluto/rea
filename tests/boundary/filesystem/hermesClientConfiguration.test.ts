@@ -1,12 +1,13 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { currentClientRegistrationCommand } from "../../../src/application/ClientRegistrationIdentity.js";
-import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { userInfo } from "node:os";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isMap, parse as parseYaml, parseDocument } from "yaml";
 
+import { resolveHermesClientHome } from "../../../src/application/HermesClientHome.js";
 import { configureClientConfiguration } from "../../../src/application/SetupClientConfiguration.js";
 import {
   clientSkillDirectories,
@@ -402,6 +403,116 @@ describe("Hermes configuration paths", () => {
         "win32",
       )?.configPath,
     ).toBe(join("C:\\Users\\a\\AppData\\Local", "hermes-dev", "config.yaml"));
+  });
+});
+
+describe("Hermes sticky profile selection", () => {
+  const nativeHome = (home: string, suffix = "") =>
+    process.platform === "win32"
+      ? join(home, "AppData", "Local", `hermes${suffix}`)
+      : join(home, `.hermes${suffix}`);
+  const environment = (home: string, root?: string, suffix = "") => ({
+    LOCALAPPDATA: join(home, "AppData", "Local"),
+    HERMES_DATA_DIR_SUFFIX: suffix,
+    HERMES_HOME: root,
+  });
+  const writeProfile = async (root: string, name: string) => {
+    const directory = join(root, "profiles", name);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "config.yaml"), `model: ${name}\n`);
+    return directory;
+  };
+  const resolve = (home: string, root?: string, suffix?: string) =>
+    resolveHermesClientHome(
+      home,
+      process.platform,
+      environment(home, root, suffix),
+    );
+
+  it.each(["", "-dev"])(
+    "follows the native selection with suffix %j and leaves an explicit profile alone",
+    async (suffix) => {
+      const home = await createTestTempDirectory("rea-hermes-sticky-");
+      const native = nativeHome(home, suffix);
+      const coder = await writeProfile(native, "coder");
+      const other = await writeProfile(native, "other");
+      await writeFile(join(native, "active_profile"), "\uFEFFCoDeR\r\n");
+      expect(resolve(home, undefined, suffix)).toBe(coder);
+      expect(resolve(home, other, suffix)).toBe(other);
+    },
+  );
+
+  it.each([false, true])(
+    "selects from the override root, not the native home (native linked: %s)",
+    async (linked) => {
+      const home = await createTestTempDirectory("rea-hermes-nested-");
+      const native = nativeHome(home);
+      await mkdir(join(native, ".."), { recursive: true });
+      if (linked) {
+        const physical = join(home, "hermes-data");
+        await mkdir(physical);
+        await symlink(
+          physical,
+          native,
+          process.platform === "win32" ? "junction" : "dir",
+        );
+      }
+      const root = join(native, "sub");
+      const other = await writeProfile(root, "other");
+      await writeProfile(root, "coder");
+      expect(resolve(home, root)).toBe(root);
+      await writeFile(join(native, "active_profile"), "coder");
+      expect(() => resolve(home)).toThrow('Hermes profile "coder" is missing');
+      expect(resolve(home, root)).toBe(root);
+      await writeProfile(native, "coder");
+      await writeFile(join(root, "active_profile"), "other");
+      expect(resolve(home, root)).toBe(other);
+      await writeFile(join(root, "active_profile"), "ghost");
+      expect(() => resolve(home, root)).toThrow('Hermes profile "ghost"');
+    },
+  );
+
+  it.each(["default", "DEFAULT", ""])(
+    "keeps the root home for the saved name %j",
+    async (name) => {
+      const root = await createTestTempDirectory("rea-hermes-default-");
+      await writeFile(join(root, "active_profile"), name);
+      expect(resolve(root, root)).toBe(root);
+    },
+  );
+
+  it.each([
+    ["../escape", "Invalid saved"],
+    ["root", "Invalid saved"],
+    ["ghost", "no profile identity"],
+  ])("refuses the unusable saved profile %s", async (name, message) => {
+    const root = await createTestTempDirectory("rea-hermes-unusable-");
+    await mkdir(join(root, "profiles", "ghost"), { recursive: true });
+    await writeFile(join(root, "active_profile"), name);
+    expect(() => resolve(root, root)).toThrow(message);
+    expect((await readdir(root)).sort()).toEqual([
+      "active_profile",
+      "profiles",
+    ]);
+  });
+
+  it("keeps an absent override below a linked directory of the native home", async () => {
+    const home = await createTestTempDirectory("rea-hermes-ancestor-");
+    const native = nativeHome(home);
+    const physical = join(home, "hermes-data");
+    await writeProfile(native, "coder");
+    await writeFile(join(native, "active_profile"), "coder");
+    await mkdir(physical);
+    await symlink(
+      physical,
+      join(native, "link"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    for (const root of [join(native, "new"), join(native, "link", "new")]) {
+      expect(resolve(home, root)).toBe(root);
+      await mkdir(root);
+      expect(resolve(home, root)).toBe(root);
+    }
   });
 });
 

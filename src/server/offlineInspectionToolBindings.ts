@@ -2,6 +2,7 @@ import type { AnalysisViewRetention } from "../application/analysisView/Analysis
 import type { ApkSignatureService } from "../application/apkSignature/ApkSignatureService.js";
 import type { DesktopApplicationService } from "../application/artifacts/DesktopApplicationService.js";
 import type { AppleIpsService } from "../application/binaryDiagnostics/AppleIpsService.js";
+import type { PrivacyManifestService } from "../application/binaryDiagnostics/PrivacyManifestService.js";
 import type { ProvisioningProfileService } from "../application/binaryDiagnostics/ProvisioningProfileService.js";
 import type { BinaryHardeningService } from "../application/binaryDiagnostics/BinaryHardeningService.js";
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
@@ -27,6 +28,7 @@ import type { PeCertificatesService } from "../application/binaryDiagnostics/PeC
 import type { PeImportsService } from "../application/binaryDiagnostics/PeImportsService.js";
 import type { PeLoadConfigService } from "../application/binaryDiagnostics/PeLoadConfigService.js";
 import type { MachoFunctionStartsService } from "../application/binaryDiagnostics/MachoFunctionStartsService.js";
+import type { MfcClassesService } from "../application/binaryDiagnostics/MfcClassesService.js";
 import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeUnwindRangesService.js";
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
@@ -147,6 +149,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<ProvisioningProfileService>,
+  privacyManifest: ((service) => ({
+    inspect_privacy_manifests: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<PrivacyManifestService>,
   kernelModule: ((service) => ({
     inspect_kernel_module: {
       admission: "sdk",
@@ -165,6 +173,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeLoadConfigService>,
+  mfcClasses: ((service) => ({
+    inspect_mfc_classes: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<MfcClassesService>,
   peUnwindRanges: ((service) => ({
     inspect_pe_unwind_ranges: {
       admission: "sdk",

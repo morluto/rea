@@ -35,6 +35,16 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
     createElement: makeElement,
   };
   t.after(() => delete globalThis.document);
+  const numberedSteps = ["ar", "fa"].flatMap((lang) => {
+    const step = lang === "ar" ? "الخطوة" : "گام";
+    const format = new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "fa-IR");
+    return Array.from({ length: 10 }, (_, digit) => ({
+      lang,
+      heading: `${step} ${format.format(digit)}`,
+      query: `${step} ${digit}`,
+      id: `${lang}-${digit}`,
+    }));
+  });
   let attempts = 0;
   t.mock.method(globalThis, "fetch", async (url) => {
     if (++attempts <= 2) return { ok: false, statusText: "Offline" };
@@ -67,6 +77,9 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
               "Que se passe-t-il quand vous cliquez sur Exporter ?",
               "browser-fr",
             ],
+            ...numberedSteps.map(({ heading, id }) => [heading, id]),
+            ["3. REA را متصل کنید", "agent"],
+            ["2. اسأل أين يُكتب ملف CSV", "csv-ar"],
             ["پیکربندی", "setup"],
             ["كتاب", "book"],
             ["الإعداد والتحديثات", "arabic-setup"],
@@ -76,6 +89,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
             ["Año de publicación", "es-year"],
             ["Exécuter un aperçu", "fr-preview"],
             ["Pingüino", "es-penguin"],
+            ["Configuração e atualizações", "pt-setup"],
+            ["Solução de problemas", "pt-troubleshooting"],
           ],
         },
       ],
@@ -139,11 +154,16 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("ΧΡΗΣ"), ["#terminal"]);
   document.documentElement.lang = "bn";
   for (const step of ["2.", "২.", "２."]) {
-    assert.deepEqual(await lookup(step), ["#choose-agent", "#ask"]);
+    assert.deepEqual(await lookup(step), ["#choose-agent", "#ask", "#csv-ar"]);
   }
   assert.deepEqual(await lookup("2. কোডিং"), ["#choose-agent"]);
-  assert.deepEqual(await lookup("২. CSV"), ["#ask"]);
+  assert.deepEqual(await lookup("২. CSV"), ["#ask", "#csv-ar"]);
   assert.deepEqual(await lookup("৩. CSV"), []);
+  for (const { lang, heading, query, id } of numberedSteps) {
+    document.documentElement.lang = lang;
+    assert.deepEqual(await lookup(query), ["#" + id]);
+    assert.ok(list.children[0].children[0].textContent.startsWith(heading));
+  }
   document.documentElement.lang = "ml";
   assert.deepEqual(await lookup("ഡെസ്ക്ടോപ്പ്"), ["#desktop"]);
   assert.deepEqual(await lookup("ഡെസ്\u200cക്\u200cടോപ്പ്"), ["#desktop"]);
@@ -178,6 +198,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("پيكربندي"), []);
   document.documentElement.lang = "fa-IR";
   assert.deepEqual(await lookup("پيكربندي"), ["#setup"]);
+  assert.deepEqual(await lookup("۳. REA"), ["#agent"]);
+  assert.deepEqual(await lookup("۲. REA"), []);
   assert.deepEqual(await lookup("کتاب"), ["#book"]);
   document.documentElement.lang = "es-MX";
   assert.deepEqual(await lookup("CONFIGURACION"), ["#es-config"]);
@@ -186,7 +208,22 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("pinguino"), []);
   assert.deepEqual(await lookup("pingüino"), ["#es-penguin"]);
   assert.deepEqual(await lookup("executer apercu"), []);
+  assert.deepEqual(await lookup("solucao"), []);
+  document.documentElement.lang = "pt-BR";
+  for (const query of [
+    "CONFIGURACAO atualizacoes",
+    "configuração".normalize("NFD"),
+  ]) {
+    assert.deepEqual(await lookup(query), ["#pt-setup"]);
+    assert.ok(
+      list.children[0].children[0].textContent.startsWith(
+        "Configuração e atualizações",
+      ),
+    );
+  }
+  assert.deepEqual(await lookup("solucao problemas"), ["#pt-troubleshooting"]);
   document.documentElement.lang = "fr-CA";
+  assert.deepEqual(await lookup("solucao"), []);
   for (const query of [
     "exécuter aperçu",
     "EXECUTER APERCU",
@@ -198,6 +235,8 @@ await test("Guide search preserves locale casing, folds width, and reconciles re
   assert.deepEqual(await lookup("Exporter?"), ["#browser-fr"]);
   assert.deepEqual(await lookup("Exporter ?"), ["#browser-fr"]);
   document.documentElement.lang = "ar";
+  assert.deepEqual(await lookup("٢. ملف"), ["#csv-ar"]);
+  assert.deepEqual(await lookup("٣. ملف"), []);
   assert.deepEqual(await lookup("Export?"), ["#browser-ar"]);
   assert.deepEqual(await lookup("Export؟"), ["#browser-ar"]);
   assert.deepEqual(await lookup("Export!"), []);

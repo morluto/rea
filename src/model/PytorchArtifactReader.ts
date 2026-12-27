@@ -53,7 +53,7 @@ import {
   PickleWork,
   type PickleBudgets,
   type PickleNode,
-} from "./PickleWalker.js";
+} from "../domain/pickle/PickleWalker.js";
 
 export interface PickleArtifact {
   readonly format: "pytorch-zip" | "pytorch-legacy" | "pickle";
@@ -247,7 +247,7 @@ export const readPickleFile = async (
 ): Promise<PickleArtifact> => {
   const budget = new ModelReportBudget();
   const prefix = new FilePrefix(file, size, signal);
-  const work = new PickleWork(budgets, budget);
+  const work = new PickleWork(budgets, MODEL_FORMAT, budget);
   const streams: WalkedStream[] = [];
   const walk = async (start: number, role: WalkedStream["role"]) => {
     const walker = new PickleWalker({ fileOffset: start, member: null }, work);
@@ -677,7 +677,7 @@ const readPytorchArchive = async (
     signal,
   );
   bytesRead += dataEntry.compressedSize ?? pickleBytes.length;
-  const work = new PickleWork(budgets, budget);
+  const work = new PickleWork(budgets, MODEL_FORMAT, budget);
   const data = new PickleWalker(
     { fileOffset: null, member: dataEntry.path },
     work,

@@ -9,13 +9,20 @@ import {
   pickleSchema,
 } from "../../../src/domain/model/modelArtifact.js";
 import { ModelArtifactProvider } from "../../../src/model/ModelArtifactProvider.js";
+import {
+  PickleWalker,
+  PickleWork,
+} from "../../../src/domain/pickle/PickleWalker.js";
+import {
+  MODEL_FORMAT,
+  ModelReportBudget,
+} from "../../../src/model/ModelFormat.js";
 import * as expansion from "../../../src/domain/artifactExpansionBudget.js";
 import * as modelFormat from "../../../src/model/ModelFormat.js";
 import {
   zstandardWindowFrameFixture,
   zstandardZipFixture,
 } from "../../fixtures/zipZstandard.js";
-import { PickleWalker, PickleWork } from "../../../src/model/PickleWalker.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { ggufFixture } from "../../fixtures/model/model.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -310,10 +317,14 @@ it("reuses a failed constructor shape check without rescanning its pair list", (
   );
   const walker = new PickleWalker(
     { fileOffset: 0, member: null },
-    new PickleWork({
-      max_pickle_opcodes: 10000,
-      max_pickle_memo_entries: 10000,
-    }),
+    new PickleWork(
+      {
+        max_pickle_opcodes: 10000,
+        max_pickle_memo_entries: 10000,
+      },
+      MODEL_FORMAT,
+      new ModelReportBudget(),
+    ),
   );
   expect(walker.feed(prefix, false)).toBe(false);
   const id = walker.persistent[0];

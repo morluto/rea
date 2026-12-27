@@ -132,6 +132,19 @@ it.each([" \n", "  \n \n", " \t\n", " \n\t\n"])(
   },
 );
 
+it("keeps YAML path spellings and distinct keys in readers with implicit scalar types", async () => {
+  const rows = ["on", "off", "2026-02-23", "12:33", "1_000"].map(
+    (logical_path) => ({ logical_path, enabled: false, count: 2 }),
+  );
+  const names = { yes: "first", on: "second", no: "third", off: "fourth" };
+  const output = await runFilteredCli({ rows, names }, "yaml", "rows,names");
+  for (const version of ["1.1", "1.2"] as const) {
+    const documents = parseAllDocuments(output, { version });
+    expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+    expect(documents.map((doc) => doc.toJSON())).toEqual([{ rows, names }]);
+  }
+});
+
 it("round-trips YAML rows that share the same coverage object", async () => {
   const coverage = Object.freeze({ complete: true });
   const rows = Array.from({ length: 128 }, (_, id) => ({ id, coverage }));
@@ -149,6 +162,19 @@ it("preserves line breaks around long indented YAML fields", async () => {
   expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
   expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
 });
+
+it.each(["--- next section", "..."])(
+  "keeps %s inside a long YAML scalar after field selection",
+  async (suffix) => {
+    const text = `${"Sample report ".repeat(5)}truncated ${suffix}`;
+    const result = await runFilteredCli({ text }, "yaml", "text");
+    for (const yaml of [result, renderCliDocument(text, "yaml", false)]) {
+      const documents = parseAllDocuments(yaml);
+      expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+      expect(documents.map((doc) => doc.toJSON())).toEqual([text]);
+    }
+  },
+);
 
 it("preserves a leading byte order mark in the first YAML key", async () => {
   const value = { "\ufeffname": "file", name: "other" };
@@ -237,6 +263,11 @@ it.each([
   ["rows[1,].name", ["second", "third"]],
   ["rows[-1,].name", ["third"]],
   ["rows[,2].name", ["first", "second"]],
+  ["rows[0,1.99999999999999999].name", ["first"]],
+  ["rows[1.99999999999999999,].name", ["second", "third"]],
+  ["rows[-1.99999999999999999,].name", ["third"]],
+  ["rows[ -.99999999999999999 , 1. ].name", ["first"]],
+  ["rows[.9,-.9].name", []],
   ["rows[-9,2].name", ["first", "second"]],
   ["rows[2,1].name", []],
   ["rows[].name", ["first", "second", "third"]],
@@ -783,6 +814,16 @@ it("expires whole-row and field selections at shared boundaries and skips gaps",
       ],
     });
   }
+});
+
+it.each([
+  "values[0,1][0,1].value,values[0,1].1.value",
+  "values[0,1].1.value,values[0,1][0,1].value",
+])("unions a nested slice with a numeric cell path: %s", async (filter) => {
+  const values = [[{ value: "left", type: "text" }, { value: "right" }, {}]];
+  expect(JSON.parse(await runFilteredCli({ values }, "json", filter))).toEqual({
+    values: [[{ value: "left" }, { value: "right" }]],
+  });
 });
 
 it("reports conflicting nested properties in selector order even when their slices start later", async () => {

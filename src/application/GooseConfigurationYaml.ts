@@ -17,6 +17,8 @@ import {
 import {
   editYamlConfigurationMember,
   initializeEmptyYamlMapping,
+  yamlConfigurationStringOptions,
+  yamlConfigurationStringTag,
   yamlConfigurationValue,
   retainYamlScalarSource,
 } from "./YamlConfigurationSource.js";
@@ -97,11 +99,13 @@ const gooseScalarTags = (tags: Tags): Tags => {
     return { ...rest, default: false, resolve };
   };
   return [
-    ...tags.filter(
-      (tag) =>
-        typeof tag === "string" ||
-        (tag.tag !== integer.tag && tag.tag !== float.tag),
-    ),
+    ...tags
+      .filter(
+        (tag) =>
+          typeof tag === "string" ||
+          (tag.tag !== integer.tag && tag.tag !== float.tag),
+      )
+      .map(yamlConfigurationStringTag),
     retainYamlScalarSource({
       ...integer,
       test: nativeIntegerSyntax,
@@ -142,6 +146,7 @@ const gooseYamlOptions = {
   intAsBigInt: true,
   logLevel: "error",
   customTags: gooseScalarTags,
+  toStringDefaults: yamlConfigurationStringOptions,
 } as const;
 
 export class GooseConfigurationYamlError extends ConfigurationError {}
@@ -214,8 +219,7 @@ export const parseGooseConfigurationYaml = (text: string): unknown =>
 
 export const stringifyGooseConfigurationYaml = (
   document: Record<string, unknown>,
-): string =>
-  new Document(document, gooseYamlOptions).toString({ lineWidth: 0 });
+): string => new Document(document, gooseYamlOptions).toString();
 
 export const editGooseConfigurationYaml = (
   text: string,
@@ -246,5 +250,5 @@ export const editGooseConfigurationYaml = (
   }
   const sourcePath = resolveYamlEditPath(document, path);
   if (!editYamlConfigurationMember(document, sourcePath, value)) return text;
-  return document.toString({ lineWidth: 0 });
+  return document.toString();
 };

@@ -1,4 +1,4 @@
-import { expect, it, onTestFinished, vi } from "vitest";
+import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { access, chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
@@ -29,12 +29,11 @@ const refused = (reason: string, resource: string) => ({
   resources: [resource],
 });
 
-const restoredAfterTest = <Spy extends { mockRestore(): void }>(
-  spy: Spy,
-): Spy => {
-  onTestFinished(() => spy.mockRestore());
-  return spy;
-};
+beforeEach(({ onTestFinished }) => {
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+});
 
 const buildComputers = (environment: Readonly<Record<string, string>> = {}) => {
   const computers = new DesktopBuildComputers(
@@ -45,7 +44,7 @@ const buildComputers = (environment: Readonly<Record<string, string>> = {}) => {
     },
     readHostFile,
   );
-  onTestFinished(() => computers.closeAll().catch(() => computers.closeAll()));
+  onTestFinished(() => computers.closeAll());
   return computers;
 };
 
@@ -56,20 +55,16 @@ const startBundle = (computers: DesktopBuildComputers, path = "/bundle") =>
   );
 
 const failStart = (cause: Error, release: () => Promise<unknown>) => {
-  restoredAfterTest(vi.spyOn(ComputerHelper, "spawn")).mockResolvedValue({
+  vi.spyOn(ComputerHelper, "spawn").mockResolvedValue({
     release,
     output: () => undefined,
   } as never);
-  restoredAfterTest(vi.spyOn(AgentEnvComputer, "connect")).mockRejectedValue(
-    cause,
-  );
+  vi.spyOn(AgentEnvComputer, "connect").mockRejectedValue(cause);
 };
 
 const runningComputer = async (computer: object) => {
-  restoredAfterTest(vi.spyOn(ComputerHelper, "spawn")).mockResolvedValue(
-    {} as never,
-  );
-  restoredAfterTest(vi.spyOn(AgentEnvComputer, "connect")).mockResolvedValue({
+  vi.spyOn(ComputerHelper, "spawn").mockResolvedValue({} as never);
+  vi.spyOn(AgentEnvComputer, "connect").mockResolvedValue({
     computer: { sandboxId: "sandbox", ...computer },
     frame: { structured: null, content: [] },
   } as never);
@@ -128,16 +123,14 @@ it("retains a failed bundle workspace and its write error until shutdown retries
   const create = PrivateRuntimeRoot.create.bind(PrivateRuntimeRoot);
   let workspace: PrivateRuntimeRoot | undefined;
   onTestFinished(() => workspace?.close());
-  restoredAfterTest(vi.spyOn(PrivateRuntimeRoot, "create")).mockImplementation(
-    async (options) => {
-      workspace = await create(options);
-      await writeFile(join(workspace.path, "bundle"), "blocks bundle creation");
-      vi.spyOn(workspace, "close").mockRejectedValueOnce(
-        new Error("workspace removal failed"),
-      );
-      return workspace;
-    },
-  );
+  vi.spyOn(PrivateRuntimeRoot, "create").mockImplementation(async (options) => {
+    workspace = await create(options);
+    await writeFile(join(workspace.path, "bundle"), "blocks bundle creation");
+    vi.spyOn(workspace, "close").mockRejectedValueOnce(
+      new Error("workspace removal failed"),
+    );
+    return workspace;
+  });
   const computers = buildComputers({ REA_BUILD_COMPUTER_REA_ARCHIVE: payload });
   const error = expectResultError(
     await computers.start(
@@ -165,9 +158,8 @@ it("retains a failed bundle workspace and its write error until shutdown retries
 
 it("releases the computer even if judge cleanup fails", async () => {
   const close = vi.fn().mockResolvedValue(VERIFIED);
-  const judge = restoredAfterTest(
-    vi.spyOn(ScreenJudgeProcess.prototype, "close"),
-  )
+  const judge = vi
+    .spyOn(ScreenJudgeProcess.prototype, "close")
     .mockResolvedValueOnce(refused("judge failed", "judge"))
     .mockResolvedValue(VERIFIED);
   const { computers, id } = await runningComputer({ close });
@@ -186,9 +178,8 @@ it("retries only the owner that still fails when judge and computer cleanup both
     .fn()
     .mockResolvedValueOnce(refused("computer failed", "sandbox"))
     .mockResolvedValue(VERIFIED);
-  const judge = restoredAfterTest(
-    vi.spyOn(ScreenJudgeProcess.prototype, "close"),
-  )
+  const judge = vi
+    .spyOn(ScreenJudgeProcess.prototype, "close")
     .mockResolvedValueOnce(refused("judge failed", "judge"))
     .mockResolvedValueOnce(refused("judge still failed", "judge"))
     .mockResolvedValue(VERIFIED);
@@ -213,15 +204,13 @@ it("tears the computer down when a long run is unsettled, and resolves that run 
     .fn()
     .mockResolvedValueOnce(refused("container busy", "sandbox"))
     .mockResolvedValue(VERIFIED);
-  const resolve = restoredAfterTest(
-    vi.spyOn(
-      BuildComputerLongRuns.prototype,
-      "resolveAfterVerifiedComputerTeardown",
-    ),
+  const resolve = vi.spyOn(
+    BuildComputerLongRuns.prototype,
+    "resolveAfterVerifiedComputerTeardown",
   );
-  restoredAfterTest(
-    vi.spyOn(BuildComputerLongRuns.prototype, "release"),
-  ).mockResolvedValue(refused("command output is incomplete", "job"));
+  vi.spyOn(BuildComputerLongRuns.prototype, "release").mockResolvedValue(
+    refused("command output is incomplete", "job"),
+  );
   const { computers, id } = await runningComputer({ close });
   const error = expectResultError(await computers.close(id));
   expect(close).toHaveBeenCalledTimes(1);
@@ -239,15 +228,14 @@ it("tears the computer down when a long run is unsettled, and resolves that run 
 
 it("retains the computer while command and reader cleanup fail, but still releases the judge", async () => {
   const close = vi.fn().mockResolvedValue(VERIFIED);
-  restoredAfterTest(vi.spyOn(BuildComputerLongRuns.prototype, "release"))
+  vi.spyOn(BuildComputerLongRuns.prototype, "release")
     .mockResolvedValueOnce(refused("command failed", "job"))
     .mockResolvedValue(VERIFIED);
-  restoredAfterTest(vi.spyOn(DesktopRemoteTaskReaders.prototype, "release"))
+  vi.spyOn(DesktopRemoteTaskReaders.prototype, "release")
     .mockResolvedValueOnce(refused("reader failed", "reader"))
     .mockResolvedValue(VERIFIED);
-  const judge = restoredAfterTest(
-    vi.spyOn(ScreenJudgeProcess.prototype, "close"),
-  )
+  const judge = vi
+    .spyOn(ScreenJudgeProcess.prototype, "close")
     .mockResolvedValueOnce(refused("judge failed", "judge"))
     .mockResolvedValue(VERIFIED);
   const { computers, id } = await runningComputer({ close });
@@ -302,6 +290,12 @@ it("DesktopBuildCapture.start runs stop rollback with an un-aborted signal when 
       },
     }),
   );
+  const answer = (value: object) => ({
+    exit_code: 0,
+    timed_out: false,
+    stdout: JSON.stringify(value),
+    stderr: "",
+  });
   const capture = new DesktopBuildCapture(
     {
       exec: async (
@@ -311,16 +305,11 @@ it("DesktopBuildCapture.start runs stop rollback with an un-aborted signal when 
       ) => {
         const command = argv[4];
         if (command === "run") {
-          return {
+          return answer({
             exit_code: 0,
-            timed_out: false,
-            stdout: JSON.stringify({
-              exit_code: 0,
-              stdout_bytes: schemaBytes.length,
-              stderr: "",
-            }),
+            stdout_bytes: schemaBytes.length,
             stderr: "",
-          };
+          });
         }
         if (command === "start") {
           controller.abort("caller cancelled start");
@@ -328,19 +317,9 @@ it("DesktopBuildCapture.start runs stop rollback with an un-aborted signal when 
         }
         if (command === "stop") {
           stopSignalAborted = signal?.aborted ?? false;
-          return {
-            exit_code: 0,
-            timed_out: false,
-            stdout: JSON.stringify({ absent: true }),
-            stderr: "",
-          };
+          return answer({ absent: true });
         }
-        return {
-          exit_code: 0,
-          timed_out: false,
-          stdout: JSON.stringify({ ok: true }),
-          stderr: "",
-        };
+        return answer({ ok: true });
       },
       homeFiles: async (paths: readonly string[]) =>
         new Map(paths.map((p) => [p, schemaBytes])),
@@ -350,9 +329,7 @@ it("DesktopBuildCapture.start runs stop rollback with an un-aborted signal when 
     } as never,
     request({ kind: "archive", package: "mousepad", extra_packages: [] }),
   );
-  const captureStarted = await capture.start({}, controller.signal);
-  expect(captureStarted.ok).toBe(false);
+  const failure = expectResultError(await capture.start({}, controller.signal));
   expect(stopSignalAborted).toBe(false);
-  if (!captureStarted.ok)
-    expect(captureStarted.error._tag).toBe("AnalysisCancelledError");
+  expect(failure._tag).toBe("AnalysisCancelledError");
 });

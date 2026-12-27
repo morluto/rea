@@ -14,7 +14,7 @@ import { byteEntropySchema } from "../native/byteEntropy.js";
 import * as jsApplicationAnalysis from "../javascript/javascriptApplicationAnalysis.js";
 import {
   javascriptFactsViewRequestSchema,
-  projectJavaScriptFacts,
+  projectJavaScriptFactSteps,
 } from "./javascriptFactsView.js";
 import { functionDossierSchema } from "../native/functionDossier.js";
 import { ghidraFunctionDossier } from "../ghidraValues.fixture.js";
@@ -2037,6 +2037,10 @@ const multiModuleJavaScriptAnalysis = () => {
     },
   };
 };
+
+const projectJavaScriptFacts = (
+  ...args: Parameters<typeof projectJavaScriptFactSteps>
+) => completeSteps(projectJavaScriptFactSteps(...args));
 
 it("preserves exact parity and WeakMap reuse for indexed JavaScript module and fact views", () => {
   const { analysis, ids } = multiModuleJavaScriptAnalysis();

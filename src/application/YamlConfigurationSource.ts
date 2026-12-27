@@ -5,6 +5,7 @@ import {
   isScalar,
   isSeq,
   Pair,
+  Scalar,
   visit,
   YAMLMap,
   type Document,
@@ -19,6 +20,57 @@ import { ConfigurationError } from "../domain/configurationErrors.js";
 import { countValues } from "../domain/valueCounts.js";
 import { preserveYamlAliasValues } from "./YamlConfigurationAliases.js";
 import { retainYamlSequenceAnnotations } from "./YamlSequenceAnnotations.js";
+
+export const yamlConfigurationStringOptions = {
+  lineWidth: 0,
+  doubleQuotedAsJSON: true,
+};
+
+const yamlEscapes = /[\u007f-\u009f\u2028\u2029\ufffe\uffff]/gu;
+
+const escapeYamlCharacter = (character: string): string => {
+  if (character === "\u0085") return "\\N";
+  if (character === "\u2028") return "\\L";
+  if (character === "\u2029") return "\\P";
+  const code = character.charCodeAt(0);
+  return (code < 256 ? "\\x" : "\\u") + code.toString(16);
+};
+
+type Stringifier = NonNullable<ScalarTag["stringify"]>;
+
+export const preserveYamlString =
+  (stringify: Stringifier): Stringifier =>
+  (item, context, ...rest) => {
+    const { value, type } = item;
+    if (typeof value === "string") {
+      if (value.search(yamlEscapes) !== -1)
+        return JSON.stringify(value).replace(yamlEscapes, escapeYamlCharacter);
+      const block =
+        type === Scalar.BLOCK_LITERAL || type === Scalar.BLOCK_FOLDED;
+      if (
+        ((block || value.endsWith("\n")) && /^[ \t\n]*$/u.test(value)) ||
+        /^\n*\t/u.test(value)
+      )
+        return JSON.stringify(value);
+      if (type === Scalar.BLOCK_FOLDED && /(?:^|\n)[ \t]+\n/u.test(value))
+        return stringify(
+          item,
+          {
+            ...context,
+            options: { ...context.options, blockQuote: "literal" },
+          },
+          ...rest,
+        );
+    }
+    return stringify(item, context, ...rest);
+  };
+
+export const yamlConfigurationStringTag = (tag: Tags[number]): Tags[number] =>
+  typeof tag !== "string" &&
+  tag.tag === "tag:yaml.org,2002:str" &&
+  tag.stringify !== undefined
+    ? { ...tag, stringify: preserveYamlString(tag.stringify) }
+    : tag;
 
 export const yamlNumericValuesEqual = (
   left: bigint | number,

@@ -69,7 +69,10 @@ import {
   retainProcessInspectionCleanup,
 } from "../providers/OwnedCommandCleanup.js";
 import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraint,
+  offlineArtifactFailureDialect,
+} from "../providers/offlineArtifactFailure.js";
 import {
   AnalysisError,
   primaryAnalysisError,
@@ -84,8 +87,6 @@ import {
   carriedReason,
   isAborted,
 } from "../domain/analysisErrorCore.js";
-import { decodeLimit } from "../domain/parseFailure.js";
-import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { analysisSettingLimit } from "../domain/analysisSettingDefinitions.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
@@ -1222,26 +1223,12 @@ export class YaraMatchesProvider implements YaraMatchesPort {
         description: read.description,
         field: read.field,
         fileSize: (failure) =>
-          parseLimitConstraint(
+          artifactFileSizeConstraint(
             OPERATION,
-            "file-size",
-            decodeLimit(
-              YARA_SCAN_FORMAT,
-              failure.message,
-              { name: "max_file_bytes", maximum: maxFileBytes },
-              { cause: failure },
-            ),
-            {
-              path: read.path,
-              retryable: false,
-              limit: yaraFileBytesLimit(
-                maxFileBytes,
-                failure.observedBytes !== undefined &&
-                  failure.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-                  ? Number(failure.observedBytes)
-                  : undefined,
-              ),
-            },
+            YARA_SCAN_FORMAT,
+            failure,
+            yaraFileBytesLimit(maxFileBytes),
+            { path: read.path },
           ),
       }),
     );

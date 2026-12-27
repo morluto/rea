@@ -210,6 +210,7 @@ describe("DDS headers", () => {
     [115, 2],
     [191, 2],
     [60, 1],
+    [62, 1],
     [65, 1],
   ] as const)(
     "checks the payload extent of DXGI format %i at %i bytes per texel",
@@ -239,25 +240,31 @@ describe("DDS headers", () => {
   );
 
   it.each([
-    { dxgiFormat: 66, width: 9, pitch: 2, layers: 2, expected: 14 },
-    { dxgiFormat: 68, width: 6, pitch: 12, layers: 1, expected: 44 },
-    { dxgiFormat: 69, width: 6, pitch: 12, layers: 1, expected: 44 },
+    { dxgiFormat: 66, width: 9, pitch: 2, mips: 2, layers: 2, expected: 14 },
+    { dxgiFormat: 68, width: 6, pitch: 12, mips: 2, layers: 1, expected: 44 },
+    { dxgiFormat: 69, width: 6, pitch: 12, mips: 2, layers: 1, expected: 44 },
+    { dxgiFormat: 107, width: 6, pitch: 12, mips: 1, layers: 1, expected: 36 },
+    { dxgiFormat: 108, width: 6, pitch: 24, mips: 1, layers: 1, expected: 72 },
+    { dxgiFormat: 109, width: 6, pitch: 24, mips: 1, layers: 1, expected: 72 },
   ])(
     "rounds each mip row of packed DXGI format $dxgiFormat before sizing the payload",
-    async ({ dxgiFormat, width, pitch, layers, expected }) => {
+    async ({ dxgiFormat, width, pitch, mips, layers, expected }) => {
       for (const [delta, extent] of [
-        [0, "consistent"],
         [-1, "truncated"],
+        [0, "consistent"],
         [1, "trailing-bytes"],
       ] as const) {
         const bytes = ddsDx10Fixture(dxgiFormat, expected + delta, {
           width,
           height: 3,
           pitch,
-          mips: 2,
+          mips,
           layers,
         });
         const result = await read("dds", bytes);
+        expect(result.coverage[0]?.status).toBe(
+          delta === 0 ? "complete" : "unknown",
+        );
         expect(result.metadata).toMatchObject({
           dx10: { dxgi_format: dxgiFormat, array_size: layers },
           expected_payload_bytes: expected,
@@ -375,27 +382,41 @@ describe("DDS headers", () => {
     });
   });
 
-  it("leaves a padded packed DDS pitch unresolved", async () => {
-    const bytes = ddsDx10Fixture(66, 12, { width: 9, height: 3, pitch: 4 });
-    const result = await read("dds", bytes);
-    expect(result.metadata).toMatchObject({
-      expected_payload_bytes: null,
-      payload_bytes: 12,
-      extent_check: "consistent",
-    });
-    expect(result.coverage[0]?.limitations).toContain(
-      "The DDS rows are padded to a declared pitch; the payload size was not derived.",
-    );
-  });
-
-  it.each([100, 114])(
-    "does not derive a payload size for DXGI format %i",
-    async (dxgiFormat) => {
-      const result = await read("dds", ddsDx10Fixture(dxgiFormat, 17));
+  it.each([
+    { dxgiFormat: 66, width: 9, pitch: 4, payload: 12 },
+    { dxgiFormat: 108, width: 6, pitch: 32, payload: 96 },
+  ])(
+    "leaves a padded pitch for packed DXGI format $dxgiFormat unresolved",
+    async ({ dxgiFormat, width, pitch, payload }) => {
+      const bytes = ddsDx10Fixture(dxgiFormat, payload, {
+        width,
+        height: 3,
+        pitch,
+      });
+      const result = await read("dds", bytes);
       expect(result.metadata).toMatchObject({
         expected_payload_bytes: null,
-        payload_bytes: 17,
+        payload_bytes: payload,
         extent_check: "consistent",
+      });
+      expect(result.coverage[0]?.limitations).toContain(
+        "The DDS rows are padded to a declared pitch; the payload size was not derived.",
+      );
+    },
+  );
+
+  it.each([
+    [100, 17, "consistent"],
+    [114, 17, "consistent"],
+    [103, 0, "truncated"],
+  ] as const)(
+    "does not derive a payload size for DXGI format %i with %i payload bytes",
+    async (dxgiFormat, payloadBytes, extent) => {
+      const bytes = ddsDx10Fixture(dxgiFormat, payloadBytes);
+      expect((await read("dds", bytes)).metadata).toMatchObject({
+        expected_payload_bytes: null,
+        payload_bytes: payloadBytes,
+        extent_check: extent,
       });
     },
   );
@@ -595,6 +616,40 @@ describe("declared-extent edge cases", () => {
       expect(result.coverage[0]?.status).toBe("unknown");
     },
   );
+
+  it("omits GLB images with competing sources while preserving unambiguous siblings", async () => {
+    const embedded = { bufferView: 0, mimeType: "image/png" };
+    const json = JSON.stringify({
+      asset: { version: "2.0" },
+      buffers: [{ byteLength: GLB_IMAGE.length }],
+      bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
+      images: [
+        { ...embedded, uri: "other.png" },
+        { ...embedded, uri: "data:image/png;base64,AA==" },
+        embedded,
+        { uri: "external.png" },
+      ],
+    });
+    const result = await read("glb", glbWithJson(json));
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "chunks/0.json",
+      "chunks/1.bin",
+      "images/2.png",
+    ]);
+    expect(result.contents.get("images/2.png")).toEqual(GLB_IMAGE);
+    expect(result.metadata).toMatchObject({
+      counts: { images: 4 },
+      external_images: 1,
+    });
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "2 GLB image(s) declare both uri and bufferView. Their sources are ambiguous and were not listed.",
+        ],
+      },
+    ]);
+  });
 
   it("keeps coverage unknown when a GLB image does not resolve", async () => {
     const bytes = glbFixture();

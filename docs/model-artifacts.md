@@ -179,6 +179,15 @@ and [GPT_OSS](https://github.com/ggml-org/llama.cpp/blob/620d2225cc436ab0b001e32
 architecture names, [context-length key template](https://github.com/ggml-org/llama.cpp/blob/620d2225cc436ab0b001e3200e590e3b286ef9ab/gguf-py/gguf/constants.py#L110),
 and [writer method](https://github.com/ggml-org/llama.cpp/blob/620d2225cc436ab0b001e3200e590e3b286ef9ab/gguf-py/gguf/gguf_writer.py#L698-L699).
 
+The specification limits tensor names to 64 bytes. stable-diffusion.cpp
+[raises that limit](https://github.com/leejet/stable-diffusion.cpp/blob/master/CMakeLists.txt)
+and keeps names such as
+`model.diffusion_model.output_blocks.11.1.transformer_blocks.0.attn2.to_out.0.weight`
+when it converts a Stable Diffusion checkpoint. REA reads longer names within
+the existing header and report allowances. It adds a limitation when a name
+is longer than 64 bytes because programs that keep the default ggml limit
+cannot load the file.
+
 Scalar metadata is complete. Arrays have declared element types,
 counts and at most eight preview elements per array, with an explicit
 `preview_complete` flag. This includes tokenizer vocabularies: omitted values
@@ -281,6 +290,15 @@ set to `model`. Check `details.failure_kind` to decide how to recover.
 - `truncated` covers a recognized header or declared tensor range that extends
   beyond the file. Compare `details.available_bytes` with
   `details.required_bytes` and retrieve the complete file.
+
+When a complete safetensors directory points past EOF or its ranges overlap,
+leave gaps or miss trailing bytes, partial Evidence keeps the metadata and
+`tensor_declarations`. On truncation, only valid, representable declarations
+read through the first failing range are retained. These rows describe the
+header only. A null `file_offset` means the range has not been located in the
+file. Storage validation remains `not-established`, `tensors` stays empty and
+file identity is unverified. If the partial report exceeds the report size
+limit, the failure is returned without it.
 
 A form outside the reader's coverage, such as a ZIP archive without a
 `<name>/data.pkl` record or a pickle protocol above 5, is `unsupported_target`.

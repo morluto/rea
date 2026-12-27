@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -133,6 +133,102 @@ registry-index = "https://example.test/index"
       },
     ]);
     expect(report.diagnostics).toEqual([]);
+  },
+);
+
+cliTest(
+  "marks Cargo coverage partial when a path dependency has a malformed version",
+  async () => {
+    const root = await createTestTempDirectory("rea-cargo-source-");
+    const path = join(root, "Cargo.toml");
+    await writeFile(
+      path,
+      `[package]
+name = "demo"
+
+[target.'cfg(windows)'.dependencies]
+adapter = { path = "../adapter", version = 2 }
+other = { path = "../other", version = "2" }
+`,
+    );
+    const { call } = await sharedMcp();
+    const response = await call("inspect_cargo_manifest", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const report = cargoManifestSchema.parse(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+    expect(report.dependencies).toMatchObject([
+      {
+        name: "adapter",
+        source: "path",
+        source_detail: "../adapter",
+        requirement: null,
+      },
+      {
+        name: "other",
+        source: "path",
+        source_detail: "../other",
+        requirement: "2",
+      },
+    ]);
+    expect(report.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/target/cfg(windows)/dependencies/adapter",
+        message: expect.stringContaining("version is not a string"),
+      },
+    ]);
+    expect(report.source_coverage.status).toBe("partial");
+  },
+);
+
+cliTest(
+  "distinguishes conflicting Git pins and a revision without a Git source",
+  async () => {
+    const root = await createTestTempDirectory("rea-cargo-pins-");
+    const path = join(root, "Cargo.toml");
+    await writeFile(
+      path,
+      `[package]
+name = "demo"
+
+[workspace.dependencies]
+runner = { git = "https://example.test/runner", tag = "v2", rev = "abc" }
+
+[target.'cfg(windows)'.build-dependencies]
+tool = { version = "1", rev = "abc" }
+other = { git = "https://example.test/other", branch = "next" }
+`,
+    );
+    const { call } = await sharedMcp();
+    const response = await call("inspect_cargo_manifest", { path });
+    const report = cargoManifestSchema.parse(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+    expect(report.source_coverage.status).toBe("partial");
+    expect(report.dependencies).toMatchObject([
+      { name: "tool", source: "registry", requirement: "1" },
+      {
+        name: "other",
+        source_detail: "https://example.test/other branch=next",
+      },
+      {
+        name: "runner",
+        source_detail: "https://example.test/runner rev=abc tag=v2",
+      },
+    ]);
+    expect(report.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/target/cfg(windows)/build-dependencies/tool",
+        message: expect.stringContaining("rev without git"),
+      },
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/workspace/dependencies/runner",
+        message: expect.stringContaining("rev, tag"),
+      },
+    ]);
   },
 );
 
@@ -329,6 +425,10 @@ cliTest(
     const fileFailure = parseMcpToolError(
       await call("inspect_cargo_manifest", { path, max_file_bytes: 16 }),
     );
+    expect(fileFailure.error.details?.reported_limits).toMatchObject({
+      max_file_bytes: 16,
+      observed_file_bytes: fileBytes,
+    });
     expect(fileFailure.error.details?.limit).toEqual({
       control_kind: "parameter",
       parameter: "max_file_bytes",
@@ -385,6 +485,22 @@ cliTest(
     expect(defaulted.isError, JSON.stringify(defaulted.content)).not.toBe(true);
     expect(parseEvidence(defaulted.structuredContent).parameters).toEqual({
       path,
+    });
+
+    const maximum = CARGO_MANIFEST_BUDGETS.max_file_bytes.maximum;
+    await truncate(path, maximum + 1);
+    const oversized = parseMcpToolError(
+      await call("inspect_cargo_manifest", { path, max_file_bytes: 16 }),
+    );
+    expect(oversized.error.details).not.toHaveProperty("limit");
+    expect(oversized.error.details).toMatchObject({
+      resource: "file-size",
+      reported_limits: {
+        max_file_bytes: 16,
+        maximum_file_bytes: maximum,
+        observed_file_bytes: maximum + 1,
+      },
+      refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
     });
   },
 );
