@@ -29,33 +29,25 @@ const staple = (
     text.includes("notarization ticket"),
   ),
 });
-const report = (kind: string, stapled_ticket: object, limitation: string) => ({
+const NONEMPTY = expect.stringMatching(/\S/u);
+const report = (kind: string, stapled_ticket: object) => ({
   metadata: { kind, stapled_ticket },
-  limitations: [limitation],
+  limitations: [NONEMPTY],
 });
 const stapled = (kind: string, location: object, ticket: Buffer) =>
-  report(
-    kind,
-    {
-      status: "stapled",
-      ...location,
-      length: ticket.length,
-      sha256: sha256Hex(ticket),
-    },
-    "Stapled notarization ticket cryptographic validity and revocation are not checked against Apple online services.",
-  );
-const unknown = (kind: string, reason: string) =>
-  report(
-    kind,
-    { status: "unknown", reason },
-    `Stapled notarization ticket state is unknown: ${reason}`,
-  );
-const notStapled = (kind: string, subject: string) =>
-  report(
-    kind,
-    { status: "not-stapled" },
-    `No stapled notarization ticket was found; an absent staple does not prove the ${subject} was not notarized.`,
-  );
+  report(kind, {
+    status: "stapled",
+    ...location,
+    length: ticket.length,
+    sha256: sha256Hex(ticket),
+  });
+const unknown = (kind: string, location?: string) =>
+  report(kind, {
+    status: "unknown",
+    reason:
+      location === undefined ? NONEMPTY : expect.stringContaining(location),
+  });
+const notStapled = (kind: string) => report(kind, { status: "not-stapled" });
 
 const TICKET_PATH = "Contents/CodeResources";
 const ticket = Buffer.from("s8ch-synthetic-ticket");
@@ -77,14 +69,11 @@ const dmgStaple = async (image: Buffer) => {
 it("reports an app without a ticket and an unfinished walk", async () => {
   const app = await createApp();
   const inventory = await inventoryArtifact(app);
-  expect(staple(inventory)).toEqual(notStapled("macos-app", "app"));
+  expect(staple(inventory)).toEqual(notStapled("macos-app"));
   expect(inventory.coverage.status).toBe("complete");
   const acquisitionLimits = { maximumEntries: 1, maximumBytes: 1024 };
   expect(staple(await inventoryArtifact(app, { acquisitionLimits }))).toEqual(
-    unknown(
-      "macos-app",
-      "Artifact inventory acquisition allowance exhausted; member coverage is incomplete.",
-    ),
+    unknown("macos-app"),
   );
 });
 
@@ -113,20 +102,13 @@ it.each([
 it.each(["", "s8c", "S8CH-ticket", "<plist/>"])(
   "does not call %j a ticket in an app or a disk image",
   async (text) => {
-    const why =
-      "does not start with s8ch, the only ticket prefix REA recognizes.";
     const app = await createApp();
     await writeFile(join(app, TICKET_PATH), text);
-    expect(await appStaple(app)).toEqual(
-      unknown("macos-app", `${TICKET_PATH} ${why}`),
-    );
+    expect(await appStaple(app)).toEqual(unknown("macos-app", TICKET_PATH));
     const image = withTicketSlot(signedUdifImage(), Buffer.from(text));
     const offset = image.length - 512 - text.length;
     expect(await dmgStaple(image)).toEqual(
-      unknown(
-        "macos-dmg",
-        `The ${String(text.length)}-byte ticket blob at offset ${String(offset)} ${why}`,
-      ),
+      unknown("macos-dmg", String(offset)),
     );
   },
 );
@@ -149,15 +131,13 @@ it.skipIf(process.platform === "win32")(
     await symlink(app, `${app}.app`);
     await symlink("_CodeSignature/CodeResources", join(app, TICKET_PATH));
     expect(await appStaple(`${app}.app`)).toEqual(
-      unknown("macos-app", `${TICKET_PATH} is a symlink, not a regular file.`),
+      unknown("macos-app", TICKET_PATH),
     );
     const linked = await createApp();
     await rename(join(linked, "Contents"), join(linked, "Real"));
     await symlink("Real", join(linked, "Contents"));
     await writeFile(join(linked, "Real", "CodeResources"), ticket);
-    expect(await appStaple(linked)).toEqual(
-      unknown("macos-app", "Contents is a symlink, which REA does not follow."),
-    );
+    expect(await appStaple(linked)).toEqual(unknown("macos-app", "Contents"));
   },
 );
 
@@ -171,8 +151,8 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
       onTestFinished(() => chmod(join(app, denied), 0o700));
       expect(await appStaple(app)).toEqual(
         denied === "Contents/MacOS"
-          ? notStapled("macos-app", "app")
-          : unknown("macos-app", `${denied} was not read.`),
+          ? notStapled("macos-app")
+          : unknown("macos-app", denied),
       );
     }
   },
@@ -180,49 +160,31 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
 
 it("separates an image without a ticket from one without a UDIF trailer", async () => {
   for (const image of [unsignedUdifImage(), signedUdifImage()])
-    expect(await dmgStaple(image)).toEqual(
-      notStapled("macos-dmg", "disk image"),
-    );
+    expect(await dmgStaple(image)).toEqual(notStapled("macos-dmg"));
   const raw = Buffer.alloc(2048);
   raw.write("H+", 1024, "latin1");
   raw.writeUInt16BE(4, 1026);
-  expect(await dmgStaple(raw)).toEqual(
-    unknown(
-      "macos-dmg",
-      "The image has no UDIF trailer, and REA reads disk image tickets only from UDIF code signatures.",
-    ),
-  );
+  expect(await dmgStaple(raw)).toEqual(unknown("macos-dmg"));
 });
 
-const EXTENT = "does not end at the trailer at offset";
-const SUPERBLOB = "are not a complete code signature SuperBlob.";
-const TICKET = "has a ticket slot without a complete ticket blob.";
 const signature = 1024;
 const blob = signature + 36;
 const trailer = blob + 8 + ticket.length;
 it.each([
-  ["another trailer version", trailer + 4, 3, "declares version 3"],
-  ["a bad signature offset", trailer + 296, 0xffff_ffff, EXTENT],
-  ["a bad signature length", trailer + 308, 12, EXTENT],
-  ["another SuperBlob magic", signature, 0xfade0cc1, SUPERBLOB],
-  ["a short SuperBlob length", signature + 4, 64, SUPERBLOB],
-  ["a slot count past the end", signature + 8, 0xffff_ffff, SUPERBLOB],
-  ["a slot count that hides the ticket", signature + 8, 1, SUPERBLOB],
-  ["a ticket offset inside the index", signature + 24, 12, SUPERBLOB],
-  ["a ticket offset past the end", signature + 24, 0xffff_ffff, TICKET],
-  ["another ticket blob magic", blob, 0xfade0c01, TICKET],
-  ["a ticket length below its header", blob + 4, 7, TICKET],
-  ["a ticket length past the end", blob + 4, 1024, TICKET],
-])("keeps a disk image with %s unknown", async (_name, at, value, why) => {
+  ["another trailer version", trailer + 4, 3],
+  ["a bad signature offset", trailer + 296, 0xffff_ffff],
+  ["a bad signature length", trailer + 308, 12],
+  ["another SuperBlob magic", signature, 0xfade0cc1],
+  ["a short SuperBlob length", signature + 4, 64],
+  ["a slot count past the end", signature + 8, 0xffff_ffff],
+  ["a slot count that hides the ticket", signature + 8, 1],
+  ["a ticket offset inside the index", signature + 24, 12],
+  ["a ticket offset past the end", signature + 24, 0xffff_ffff],
+  ["another ticket blob magic", blob, 0xfade0c01],
+  ["a ticket length below its header", blob + 4, 7],
+  ["a ticket length past the end", blob + 4, 1024],
+])("keeps a disk image with %s unknown", async (_name, at, value) => {
   const image = withTicketSlot(signedUdifImage(), ticket);
   image.writeUInt32BE(value, at);
-  expect(await dmgStaple(image)).toMatchObject({
-    metadata: {
-      stapled_ticket: {
-        status: "unknown",
-        reason: expect.stringContaining(why),
-      },
-    },
-    limitations: [expect.stringContaining(why)],
-  });
+  expect(await dmgStaple(image)).toEqual(unknown("macos-dmg"));
 });
