@@ -181,6 +181,8 @@ it("keeps line coverage partial across a malformed source table header", async (
 
 it("recognizes complete MAP header lines in a bounded prefix", () => {
   const header = Buffer.from("Address Publics by Name");
+  const entry = Buffer.from("Program entry point at 0001:0010");
+  const malformedEntry = Buffer.from("Program entry point at 0001:GG");
   const text = Buffer.from(
     "\uFEFFAddress Publics by Name\n0001:0010 Unité.Foo",
   );
@@ -188,5 +190,7 @@ it("recognizes complete MAP header lines in a bounded prefix", () => {
 
   expect(hasDelphiMapHeader(header, header.length)).toBe(true);
   expect(hasDelphiMapHeader(header, header.length + 1)).toBe(false);
+  expect(hasDelphiMapHeader(entry, entry.length)).toBe(true);
+  expect(hasDelphiMapHeader(malformedEntry, malformedEntry.length)).toBe(false);
   expect(hasDelphiMapHeader(text.subarray(0, cut), text.length)).toBe(true);
 });

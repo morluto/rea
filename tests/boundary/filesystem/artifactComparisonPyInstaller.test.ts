@@ -5,12 +5,12 @@ import {
   cArchiveExecutable,
   storedPyzMember,
   type CArchiveFixtureMember,
-} from "../../src/artifacts/pyinstaller/CArchive.fixture.js";
-import { occurrenceAt } from "../fixtures/artifactEvidence.js";
-import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
+} from "../../../src/artifacts/pyinstaller/CArchive.fixture.js";
+import { occurrenceAt } from "../../fixtures/artifactEvidence.js";
+import { createArtifactFixtureComparison } from "../../fixtures/artifactComparison.js";
 
 const connectArchiveComparison = () =>
-  connectArtifactFixtureComparison(
+  createArtifactFixtureComparison(
     "rea-pyinstaller-comparison-",
     (members: readonly CArchiveFixtureMember[]) =>
       cArchiveExecutable({ layout: "2.1", pythonVersion: 309, members }),
