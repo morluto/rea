@@ -110,8 +110,14 @@ const credentialFree = (value: string): string => {
     : `${value.slice(0, credentials.start)}${value.slice(credentials.end)}`;
 };
 
+const GIT_SELECTORS = ["rev", "tag", "branch"] as const;
+type GitSelector = (typeof GIT_SELECTORS)[number];
+const gitSelectors = (declaration: Record<string, unknown>) =>
+  GIT_SELECTORS.filter((key) => typeof declaration[key] === "string");
+
 const classify = (
   declaration: Record<string, unknown>,
+  selectors: readonly GitSelector[],
 ):
   | {
       readonly source: CargoDependency["source"];
@@ -145,10 +151,9 @@ const classify = (
     };
   const git = declaration.git;
   if (typeof git === "string") {
-    const revision = ["rev", "tag", "branch"].flatMap((key) => {
-      const value = declaration[key];
-      return typeof value === "string" ? [`${key}=${value}`] : [];
-    });
+    const revision = selectors.map(
+      (key) => `${key}=${String(declaration[key])}`,
+    );
     return {
       source: "git",
       sourceDetail: [credentialFree(git), ...revision].join(" "),
@@ -188,6 +193,7 @@ const declarationProblems = (
   declaration: Record<string, unknown>,
   declaredBy: DependencyTable["declaredBy"],
   legacyStatus: "supported" | "unsupported" | "unknown",
+  selectors: readonly GitSelector[],
 ): string[] => {
   const problems: string[] = [];
   if (
@@ -230,9 +236,7 @@ const declarationProblems = (
     "git",
     "registry",
     "registry-index",
-    "rev",
-    "tag",
-    "branch",
+    ...GIT_SELECTORS,
   ]) {
     if (declaration[key] !== undefined && typeof declaration[key] !== "string")
       problems.push(`${key} is not a string`);
@@ -242,6 +246,12 @@ const declarationProblems = (
     typeof declaration.git === "string"
   )
     problems.push("path and git are both declared");
+  if (declaration.workspace !== true && selectors.length > 0) {
+    if (declaration.git === undefined)
+      problems.push(`${selectors.join(", ")} without git`);
+    else if (typeof declaration.git === "string" && selectors.length > 1)
+      problems.push(`conflicting Git selectors (${selectors.join(", ")})`);
+  }
   if (
     declaration.workspace !== true &&
     typeof declaration.registry === "string" &&
@@ -340,10 +350,16 @@ class CargoInventory {
         `Dependency "${key}" is neither a version requirement string nor a table.`,
       );
     }
-    const classified = classify(declaration);
+    const selectors = gitSelectors(declaration);
+    const classified = classify(declaration, selectors);
     const legacyStatus =
       declaredBy === "package" ? this.packageLegacyStatus : "supported";
-    const problems = declarationProblems(declaration, declaredBy, legacyStatus);
+    const problems = declarationProblems(
+      declaration,
+      declaredBy,
+      legacyStatus,
+      selectors,
+    );
     if (classified === undefined)
       problems.push("no usable version, path, git or workspace source");
     if (problems.length > 0) {

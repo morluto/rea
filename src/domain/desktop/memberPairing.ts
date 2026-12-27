@@ -430,7 +430,13 @@ const pairElements = (
   };
 };
 
-type PairedPair = { readonly newer: PairedSide; readonly older: PairedSide };
+type PairedPair = {
+  readonly newer: PairedSide;
+  readonly older: PairedSide;
+  readonly generatedIds?: NonNullable<
+    ReturnType<typeof pairRecordsById>
+  >["generatedIds"];
+};
 type PairingMemo = WeakMap<object, WeakMap<object, Map<string, PairedPair>>>;
 
 let activePairings: PairingMemo | undefined;

@@ -228,6 +228,10 @@ const EXPLICIT_TEST_OWNERS = [
     "src/domain/managed/managedMemberPointers.ts",
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
+  ...[
+    "tests/acceptance/tarArchiveCli.test.ts",
+    "tests/boundary/mcp/tarArchiveMcp.test.ts",
+  ].map((owner) => ["src/artifacts/tar/TarArtifactReader.ts", owner]),
   [
     "src/domain/zipPackageFormat.ts",
     "tests/boundary/filesystem/artifactZipIntegrity.test.ts",

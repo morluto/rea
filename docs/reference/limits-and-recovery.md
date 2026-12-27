@@ -125,12 +125,14 @@ page runs a fresh discovery on that device.
 
 [`inspect_cargo_manifest`](../guides/data/cargo-manifests.md) accepts
 `max_file_bytes` and `max_fact_bytes` per call. Each defaults to 32 MiB and
-accepts 1 byte through 256 MiB. On refusal, read `details.limit` and adjust
-the named parameter for the next call. The file limit reports the observed
-length as `required_value` when it is a safe integer. Fact collection stops
-at the first excess, so it omits `required_value`.
+accepts 1 byte through 256 MiB. Adjustable refusals name the parameter in
+`details.limit`. The file limit reports the observed length as `required_value`
+when it fits within the accepted range. Larger files report `fixed_ceiling`
+without a retry parameter. Fact collection stops at the first excess, so its
+refusals omit `required_value`.
 
-`inspect_api_contract` accepts `max_fact_bytes` for the estimated facts
+`inspect_api_contract` reports a fixed file-size ceiling above 32 MiB. It
+also accepts `max_fact_bytes` for the estimated facts
 retained by its OpenAPI or GraphQL inventory. It defaults to 32 MiB and
 accepts 1 byte through 128 MiB. On refusal, adjust `max_fact_bytes` for the next
 call. The full total is unknown because collection stops at the first excess.
@@ -173,11 +175,13 @@ reads), `max_report_bytes` (default and maximum 16 MiB), `max_metadata_bytes`
 (default and maximum 8 MiB), `max_structure_bytes` (default 16 MiB, up to
 512 MiB), `max_parser_entries` (default and maximum 65,536),
 `max_parser_visits` (default and maximum 262,144), and `max_token_bytes`
-(default and maximum 65,536). Top-level refusals report `details.limit`
-(`control_kind: "parameter"`), per-object payload/metadata/visit limits retain
-sibling observations with `inspection: "capacity"` naming the budget, and
-recursive container/AMDGPU MessagePack nesting caps and the 128-token PTX
-single-parameter syntax limit remain fixed ceilings; see
+(default and maximum 65,536). Adjustable top-level refusals report
+`details.limit` with `control_kind: "parameter"`. When a measured requirement
+exceeds the parameter maximum, `details.refusal.kind` is `fixed_ceiling` and
+the response omits `details.limit`. Per-object payload, metadata and visit
+limits retain sibling observations with `inspection: "capacity"` naming the
+budget. Recursive container and AMDGPU MessagePack nesting caps and the
+128-token PTX single-parameter syntax limit remain fixed. See
 [GPU code objects](../gpu-code-objects.md#work-and-limits).
 
 Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on

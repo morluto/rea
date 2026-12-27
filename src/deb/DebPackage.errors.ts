@@ -33,7 +33,10 @@ export const debFormatFailure = (
 
 export class DebPackageCapacityFailure extends ParseFailureError<"limit"> {
   constructor(
-    readonly resource: keyof typeof DEB_PACKAGE_LIMIT_MAXIMA,
+    readonly resource: Exclude<
+      keyof typeof DEB_PACKAGE_LIMIT_MAXIMA,
+      "max_file_bytes"
+    >,
     readonly maximum: number,
     message: string,
     readonly partial?: DebPackage,

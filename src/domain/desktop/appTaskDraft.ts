@@ -6,7 +6,7 @@ import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import { passesWithoutFile } from "./appTaskChecks.js";
 import {
   decisive,
-  generatedRecordId,
+  generatedValue,
   isLikeDefault,
   jsonCounts,
   ownNamesUnreadOtherwise,
@@ -21,7 +21,12 @@ import {
   type FileNote,
 } from "./appTaskDraftFileNotes.js";
 import { addedLineChecks, lineGuards } from "./appTaskDraftLineGuards.js";
-import { innermost, namedDraft, type NamedFacts } from "./appTaskDraftNamed.js";
+import {
+  innermost,
+  namedDraft,
+  type NamedFacts,
+  type NamedOptions,
+} from "./appTaskDraftNamed.js";
 import { ARCHIVE, presenceValues, XML_FILE } from "./appTaskDraftTree.js";
 import { rowSuggestions } from "./appTaskDraftRows.js";
 import {
@@ -39,6 +44,8 @@ import {
   diffNamedMembers,
   diffStateViews,
   keyEntryPointer,
+  type DesktopStateDifference,
+  type GeneratedRecordIds,
 } from "./stateChanges.js";
 import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
 import { withPairingCache } from "./memberPairing.js";
@@ -204,10 +211,12 @@ const plainChange = (
   format: "json" | "keyfile",
   baseline: Version,
   final: Version,
+  difference?: DesktopStateDifference,
 ) => {
   if (format === "json")
     return diffNamedMembers(baseline.view, final.view, "json");
-  const change = diffStateViews(format, baseline.view, final.view);
+  const change =
+    difference ?? diffStateViews(format, baseline.view, final.view);
   return {
     ...change,
     added: change.added.map(keyEntryPointer),
@@ -250,11 +259,16 @@ const presenceOnly = (
   return { values: listed.values, valuesCut: listed.cut };
 };
 
+const hasChildren = (value: JsonValue | undefined) =>
+  Array.isArray(value)
+    ? value.length > 0
+    : isRecord(value) && Object.keys(value).length > 0;
+
+type ChangedFile = ReturnType<typeof changedStateFiles>[number];
+
 const valueSuggestions = (
-  file: string,
-  baseline: Version,
-  final: Version,
-  document: boolean,
+  { home: file, baseline, final, change }: ChangedFile,
+  options: NamedOptions,
 ): FileDraft => {
   const format = final.format;
   if (format === "zip" || format === "xml") {
@@ -262,14 +276,11 @@ const valueSuggestions = (
       file,
       versions(baseline, final),
       format === "zip" ? ARCHIVE : XML_FILE,
-      { limit: LIMIT, document },
+      options,
     );
   }
-  if (format !== "json" && format !== "keyfile")
+  if ((format !== "json" && format !== "keyfile") || !("added" in change))
     return { suggested: [], ...NO_VALUES };
-  const change = diffStateViews(format, baseline.view, final.view, {
-    named: true,
-  });
   const pointer = (entry: string) =>
     format === "keyfile" ? keyEntryPointer(entry) : entry;
   const leaves = (entries: readonly string[]) =>
@@ -278,33 +289,19 @@ const valueSuggestions = (
     format === "keyfile" ? entries : outermostBy(entries, (pointer) => pointer);
   const edits: Suggestion[] = [];
   const ends = versions(baseline, final);
-  const generatedId =
-    format === "json" ? generatedRecordId(ends, "json") : () => false;
-  const newRecordIds = new Set(
-    change.added.flatMap((entry) => {
-      const at = pointer(entry);
-      const value = resolvePointer(final.view, at, format);
-      return generatedId(at) && typeof value === "string" ? [value] : [];
-    }),
-  );
   const added = new Set(change.added);
   const generatedReferences: string[] = [];
   for (const entry of leaves([...change.added, ...change.changed])) {
     const at = pointer(entry);
     const value = resolvePointer(final.view, at, format);
-    const generatedReference =
-      typeof value === "string" &&
-      newRecordIds.has(value) &&
-      Array.isArray(
-        resolvePointer(final.view, at.replace(/\/[^/]+$/u, ""), format),
-      );
-    if (generatedReference) generatedReferences.push(at);
+    const identity = options.generated(at, value);
+    if (identity === "reference") generatedReferences.push(at);
+    if (added.has(entry) && hasChildren(value)) continue;
     if (
       at !== "" &&
       value !== undefined &&
       !isTimestamp(value) &&
-      !generatedId(at) &&
-      !generatedReference &&
+      identity === undefined &&
       !isLikeDefault(ends, added, at, value)
     )
       edits.push({ kind: "value_equals", file, pointer: at, value });
@@ -316,7 +313,7 @@ const valueSuggestions = (
   }
   const suggestions = decisive(listed, ends);
   const { values, cut } = plainValues(
-    plainChange(format, baseline, final),
+    plainChange(format, baseline, final, change),
     ends,
   );
   if (format === "keyfile")
@@ -340,11 +337,10 @@ const valueSuggestions = (
 };
 
 const suggestedChecks = (
-  file: string,
-  baseline: Version,
-  final: Version,
-  document: boolean,
+  changed: ChangedFile,
+  options: NamedOptions,
 ): FileDraft => {
+  const { home: file, baseline, final } = changed;
   if (!final.present)
     return {
       suggested: [{ kind: "file_absent", file }],
@@ -361,7 +357,7 @@ const suggestedChecks = (
               suggested: rowSuggestions(file, baseline, final, MAX_SUGGESTIONS),
               ...NO_VALUES,
             }
-          : valueSuggestions(file, baseline, final, document);
+          : valueSuggestions(changed, options);
   // generation-cap: suggested checks an author picks among
   const suggested = content.suggested.slice(0, MAX_SUGGESTIONS);
   if (
@@ -374,7 +370,11 @@ const suggestedChecks = (
   return { ...content, suggested };
 };
 
-const netChange = (baseline: Version, final: Version) => {
+const netChange = (
+  baseline: Version,
+  final: Version,
+  generated: GeneratedRecordIds,
+) => {
   if (baseline.checkpoint_index === final.checkpoint_index) return undefined;
   if (!baseline.present && !final.present) return undefined;
   if (
@@ -398,6 +398,7 @@ const netChange = (baseline: Version, final: Version) => {
   if (final.format === "binary") return { kind: "content" };
   const difference = diffStateViews(final.format, baseline.view, final.view, {
     named: true,
+    generated,
   });
   const { added_count, removed_count, changed_count } = difference;
   if (added_count + removed_count + changed_count === 0)
@@ -438,10 +439,14 @@ export const changedStateFiles = (
       const baseline = versionAt(path, ends.seed);
       const final = versionAt(path, ends.end);
       if (baseline === undefined || final === undefined) return [];
-      const change = netChange(baseline, final);
+      const generated: GeneratedRecordIds = {
+        fields: new WeakMap(),
+        values: new Set(),
+      };
+      const change = netChange(baseline, final, generated);
       return change === undefined
         ? []
-        : [{ home, path, baseline, final, change }];
+        : [{ home, path, baseline, final, change, generated }];
     })
     .sort((left, right) => (left.home < right.home ? -1 : 1));
 
@@ -476,12 +481,17 @@ const draftTaskFilesWithin = (
     : "application_state";
   return withinDraftBudget(
     withPointerCache(() =>
-      changed.map(({ home, path, baseline, final, change }) => {
+      changed.map((item) => {
+        const { home, path, baseline, final, change, generated } = item;
         const drafted = path.role === role && !isLeftOut(home);
         const shape = changeShape(change, final);
         const draft: FileDraft =
           drafted && shape.kind !== "unreadable" && shape.kind !== "format"
-            ? suggestedChecks(home, baseline, final, role === "document")
+            ? suggestedChecks(item, {
+                limit: LIMIT,
+                document: role === "document",
+                generated: generatedValue(generated, final.view, final.format),
+              })
             : { suggested: [], ...NO_VALUES };
         return {
           file: home,
