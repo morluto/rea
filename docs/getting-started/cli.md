@@ -398,13 +398,17 @@ Supply a new output directory when you set `--output-root`. See the
 and member selection. If you only need one member, select its occurrence ID
 instead of extracting the whole archive.
 
-### JAR, WAR, and EAR archives
+### FAISS flat indexes
 
-Read the dimensions, vector count and metric of a [FAISS flat index](../guides/native/faiss-flat.md) from the root occurrence.
+Read the dimensions, vector count and metric of a
+[FAISS flat index](../guides/native/faiss-flat.md) from the root occurrence's
+`format_metadata`.
 
 ```sh
 rea inspect-artifact ./vectors.faiss --detail complete --json
 ```
+
+### JAR, WAR, and EAR archives
 
 List the stored entries in a JAR, WAR or EAR without starting Java:
 
