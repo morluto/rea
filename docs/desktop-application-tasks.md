@@ -156,8 +156,12 @@ operation `describe_desktop_application_task` and predicate type
   with `where: {"id":null,"body":"alpha"}` and `row_present` with
   `where: {"id":null,"body":"gamma"}`. Keep the body in both checks because
   the surviving `beta` row would match `{"id":null}` in either checkpoint.
-  For inserted rows the draft omits new primary key values that the app
-  may generate again. For a composite key it keeps each value already seen
+  When a rebuild changes which columns form the primary key, the draft
+  compares whole rows across both versions. For example, changing the key
+  from `id` to `rank` alone creates no row check. Editing a note at the same
+  time can produce checks for the full old and new rows, including both fields.
+  When the key columns stay the same, the draft omits new key values that
+  the app may regenerate for inserted rows. For a composite key it keeps each value already seen
   in the same key column at the seed. For example, adding a track used in
   another playlist to an existing playlist checks the new pair of playlist
   and track IDs, so adding the wrong track cannot pass on row count alone.
