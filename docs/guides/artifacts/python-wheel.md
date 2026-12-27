@@ -61,11 +61,11 @@ intact, so the comparison is independent of `RECORD` verification.
 
 For metadata version 2.4 and later, the [wheel format](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#the-dist-info-licenses-directory)
 places each `License-File` under `.dist-info/licenses/`, preserving its relative
-path. If a `License-File` header wraps across lines, REA removes the line
-break and keeps the spaces and tabs in the path. Two spaces in a file name
-are distinct from one. REA lists missing files in one limitation, even if every file in
-`RECORD` is accounted for. The check uses the ZIP inventory alone and does
-not interpret license text.
+path. REA removes the header separator whitespace and unfolds continued
+lines. It preserves whitespace in the path, including trailing spaces.
+REA lists missing files in one limitation, even if every file in `RECORD`
+is accounted for. The check uses the ZIP inventory alone and does not
+interpret license text.
 
 Check the line before an indented continuation when a field looks short.
 For example, these lines give `summary: "first\nsecond"` and `version: "1"`.

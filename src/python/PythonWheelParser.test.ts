@@ -365,16 +365,22 @@ it("unfolds License-File paths without collapsing spaces in the ZIP name", async
         "License-File: one",
         "  space.txt",
         "License-File: one  space.txt",
+        "License-File: vendor/PRESENT ",
+        "License-File: vendor/MISSING\u00a0",
       ].join("\r\n"),
       [`${root}vendor/Third Party.txt`]: "present",
       [`${root}two  spaces.txt`]: "present",
       [`${root}one space.txt`]: "different path",
+      [`${root}vendor/PRESENT `]: "matching path",
+      [`${root}vendor/MISSING`]: "different path",
     },
   });
   const report = await parse(bytes);
   expect(
     report.limitations.filter((line) => line.includes("License-File")),
-  ).toEqual([WHEEL_LIMITATIONS.missingLicenses(root, ["one  space.txt"])]);
+  ).toEqual([
+    `License-File entries missing from "${root}": "one  space.txt", "vendor/MISSING\u00a0".`,
+  ]);
 });
 
 it("decodes no metadata when more than one .dist-info directory is present", async () => {

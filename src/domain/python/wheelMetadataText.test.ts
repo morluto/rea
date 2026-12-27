@@ -45,6 +45,12 @@ it("keeps the whitespace on both sides of a folded license path", () => {
   ]);
 });
 
+it("preserves edge whitespace in a license path after removing the header separator", () => {
+  const path = "\u00a0vendor/COPYING \u00a0";
+  const { fields } = parsePythonWheelHeaders(`License-File:\t ${path}\r\n`);
+  expect(pythonWheelHeaderValues(fields, "license-file")).toEqual([path]);
+});
+
 it("leaves a repeated single-use field unread and names it", () => {
   const { fields } = parsePythonWheelHeaders("Name: one\nName: two\n");
   const repeated: string[] = [];

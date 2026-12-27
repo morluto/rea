@@ -33,14 +33,18 @@ export const parsePythonWheelHeaders = (
       unparsedLines += 1;
       continue;
     }
-    currentLines = [line.slice(colon + 1)];
-    folded.push({ name: name.toLowerCase(), lines: currentLines });
+    const field = name.toLowerCase();
+    const value = line.slice(colon + 1);
+    currentLines = [
+      field === "license-file" ? value.replace(/^[ \t]+/u, "") : value,
+    ];
+    folded.push({ name: field, lines: currentLines });
   }
   const fields = folded.map(({ name, lines }) => ({
     name,
     value:
       name === "license-file"
-        ? lines.join("").trim()
+        ? lines.join("")
         : lines
             .map((line) => line.trim())
             .join("\n")
