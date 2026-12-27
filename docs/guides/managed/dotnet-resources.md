@@ -157,4 +157,4 @@ rea inspect-artifact App.g.resources --artifact-limits '{"dotnet_resources":{"re
 The layout follows the .NET runtime's
 [ResourceReader](https://github.com/dotnet/runtime/blob/v9.0.0/src/libraries/System.Private.CoreLib/src/System/Resources/ResourceReader.cs)
 and
-[ResourceWriter](https://github.com/dotnet/runtime/blob/v9.0.0/src/libraries/System.Private.CoreLib/src/System/Resources/ResourceWriter.cs).
+[ResourceWriter](https://github.com/dotnet/runtime/blob/v9.0.0/src/libraries/Common/src/System/Resources/ResourceWriter.cs).
