@@ -2057,6 +2057,72 @@ it.each([
 );
 
 it.each([
+  `import * as ns from "express"; const r = ns.Router(); require("express").json = custom; ns.json(); r.get("/fake", h);`,
+  `import * as ns from "express"; const r = ns.Router(); const other = require("express"); other.json = custom; ns.json(); r.get("/fake", h);`,
+])(
+  "does not treat namespace imports in CommonJS loader context as native ESM namespace helpers: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.cts");
+    expect(
+      facts.candidates.filter(({ mechanism }) => mechanism === "router-call"),
+    ).toEqual([]);
+  },
+);
+
+it("keeps unchanged namespace helpers in CommonJS loader context allowing routes", () => {
+  const facts = analyze(
+    `import * as ns from "express"; const r = ns.Router(); ns.json(); r.get("/health", h);`,
+    undefined,
+    "server.cts",
+  );
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/health"]);
+  expect(facts.unresolved).toEqual([]);
+});
+
+it.each([
+  `import express from "express"; const app = express(); let path = "/api/ghost"; path = readPath(); app.get(path, h); app.get("/api/known", h);`,
+  `import express from "express"; const app = express(); const base = "/api/ghost"; let path = base; path = readPath(); app.get(path, h); app.get("/api/known", h);`,
+])(
+  "suppresses stale initializer literals of dynamic Express path arguments instead of emitting route constants: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(facts.candidates.map(({ path }) => path)).not.toContain(
+      "/api/ghost",
+    );
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(["/api/known"]);
+    expect(facts.unresolved).toEqual([
+      expect.objectContaining({
+        mechanism: "router-call",
+        reason: "The registered path is not a supported literal.",
+      }),
+    ]);
+  },
+);
+
+it("claims only the dynamic path argument sources and keeps unrelated literals under the same root", () => {
+  const facts = analyze(
+    `import express from "express"; const app = express(); let path = "/api/ghost"; path = readPath(); app.get(path, h); app.get("/api/known", h); const other = "/api/untouched";`,
+    undefined,
+    "server.mjs",
+  );
+  expect(facts.candidates.map(({ path }) => path)).not.toContain("/api/ghost");
+  expect(facts.candidates.map(({ path }) => path)).toContain("/api/untouched");
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/api/known"]);
+});
+
+it.each([
   `import e from "express"; import other from "express"; const app = e(); other.json = custom; e.json(); app.get("/fake", h);`,
   `import * as ns from "express"; import other from "express"; const app = ns(); other.json = custom; ns.json(); app.get("/fake", h);`,
   `import e from "express"; import other from "express"; const app = e(); cb(other); e.json(); app.get("/fake", h);`,

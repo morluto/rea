@@ -220,7 +220,9 @@ export object has rewritten or exposed the helper property to unknown code
 before that specific helper call. A native ESM namespace import (`import * as ns
 from "express"`) reads frozen namespace snapshot properties that writes or
 escapes of the default export object do not modify, so those checks apply to
-namespace imports separately.
+namespace imports separately when static imports use native ESM semantics. In
+CommonJS loader contexts (such as `.cts`) namespace imports resolve to the
+CommonJS export object and follow the mutable export object checks above.
 CommonJS-lowered imports (such as `import { Router } from "express"` in `.cts`)
 must still resolve to an unchanged `require("express")` slot at the factory call
 site. A namespace import (`import * as express from "express"`) supports
@@ -236,8 +238,9 @@ unmodified Express factory calls and writes to unrelated export properties do
 not disqualify them. Supported literal paths must start with `/` (slashless
 Express verb literals remain unknown rather than gaining a leading slash);
 non-literal paths on proven Express receivers remain explicit `router-call`
-unknowns and own their nested literal fragments so those fragments do not also
-surface as generic route constants. Settings getters such as `app.get("title")`,
+unknowns and own their nested literal fragments plus reaching literal
+initializer/reference sources of dynamic path identifiers so stale values from
+earlier assignments do not surface as generic route constants. Settings getters such as `app.get("title")`,
 single-argument calls such as `app.get("/x")`, `axios.get("/x")`, unproven
 receivers, `app.use` mount prefixes, and `__importDefault(require("express"))`
 interop wrappers do not produce these routes. `app.route('/x')` keeps its

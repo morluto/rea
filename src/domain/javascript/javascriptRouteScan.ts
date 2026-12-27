@@ -188,6 +188,9 @@ const expressFactoryImportedPath = (
   origin.resolutionMode !== "require" && origin.importedPath[0] === "default"
     ? origin.importedPath.slice(1)
     : origin.importedPath;
+const staticImportsUseCommonJs = (index: JavaScriptBindingIndex): boolean =>
+  javaScriptRuntimeContext(index.bindings.program) === "commonjs" ||
+  index.bindings.staticImportResolutionMode === "require";
 const expressFactoryOriginKind = (
   origin: JavaScriptModuleOrigin,
   index: JavaScriptBindingIndex,
@@ -198,8 +201,7 @@ const expressFactoryOriginKind = (
     if (
       origin.importedPath.length === 0 &&
       origin.resolutionMode !== "require" &&
-      javaScriptRuntimeContext(index.bindings.program) !== "commonjs" &&
-      index.bindings.staticImportResolutionMode !== "require"
+      !staticImportsUseCommonJs(index)
     )
       return undefined;
     return "app";
@@ -426,10 +428,7 @@ const expressFactoryReferenceUnmodified = (
   )
     return false;
   if (binding.definitions.some(({ kind }) => kind === "import")) {
-    const commonJsImport =
-      javaScriptRuntimeContext(index.bindings.program) === "commonjs" ||
-      index.bindings.staticImportResolutionMode === "require";
-    if (!commonJsImport) return true;
+    if (!staticImportsUseCommonJs(index)) return true;
     return moduleSlotReferenceUnmodified(
       current,
       origin,
@@ -561,8 +560,11 @@ const EXPRESS_MODULE_HELPERS: ReadonlySet<string> = new Set([
 ]);
 const expressModuleObjectKind = (
   origin: JavaScriptModuleOrigin,
+  index: JavaScriptBindingIndex,
 ): "namespace" | "exports" =>
-  origin.resolutionMode !== "require" && origin.importedPath.length === 0
+  !staticImportsUseCommonJs(index) &&
+  origin.resolutionMode !== "require" &&
+  origin.importedPath.length === 0
     ? "namespace"
     : "exports";
 interface ExpressHelperContext {
@@ -593,7 +595,7 @@ const createExpressHelperContext = (
         expressFactoryImportedPath(origin).length !== 0
       )
         continue;
-      const objectKind = expressModuleObjectKind(origin),
+      const objectKind = expressModuleObjectKind(origin, index),
         key = `${binding.bindingId}:${objectKind}`;
       if (seenModuleBindings.has(key)) continue;
       seenModuleBindings.add(key);
@@ -640,7 +642,7 @@ const computeUnmodifiedExpressHelperCall = (
   )
     return false;
   const state = index.bindings,
-    objectKind = expressModuleObjectKind(origin);
+    objectKind = expressModuleObjectKind(origin, index);
   if (objectKind === "exports")
     for (const effect of [
       ...(helpers.effectBuckets.get("") ?? []),
@@ -1443,6 +1445,8 @@ export class JavaScriptRouteScan {
       );
       const path = value === undefined ? undefined : routePath(value);
       if (value === undefined || path === undefined) {
+        if (value === undefined)
+          yield* this.#claimExpressDynamicPathSourcesSteps(first);
         this.#unknown(
           "router-call",
           first,
@@ -1457,6 +1461,50 @@ export class JavaScriptRouteScan {
         first,
         false,
       );
+    }
+  }
+
+  *#claimExpressDynamicPathSourcesSteps(first: t.Node): Generator<void> {
+    const pending: t.Node[] = [unwrapJavaScriptExpression(first).node],
+      seen = new WeakSet<t.Node>();
+    while (pending.length > 0 && this.#result.capacity === null) {
+      yield;
+      const node = unwrapJavaScriptExpression(pending.pop()!).node;
+      if (seen.has(node)) continue;
+      seen.add(node);
+      this.#propertyValues.add(node);
+      if (!t.isIdentifier(node)) continue;
+      const declared = this.index.bindingForReferenceAt(node);
+      if (declared === undefined) continue;
+      const binding = semanticBindingAtRead(
+          declared,
+          node,
+          this.index.bindings,
+        ).binding,
+        initializers = [
+          ...binding.initializers,
+          ...binding.referenceInitializers,
+          ...declared.initializers,
+          ...declared.referenceInitializers,
+        ],
+        seenInitializers = new WeakSet<t.Node>();
+      for (const initializer of initializers) {
+        const sourceNode = unwrapJavaScriptExpression(initializer.node).node;
+        if (
+          seenInitializers.has(sourceNode) ||
+          semanticReferenceSourcesInactive(initializer, this.index.bindings)
+        )
+          continue;
+        seenInitializers.add(sourceNode);
+        this.#propertyValues.add(sourceNode);
+        pending.push(sourceNode);
+        for (const selected of this.#initializerValues(
+          initializer,
+          "router-call",
+        )) {
+          this.#propertyValues.add(selected);
+        }
+      }
     }
   }
 
