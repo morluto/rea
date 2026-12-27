@@ -152,23 +152,35 @@ it("accepts a bare Copilot project server map", async () => {
   });
 });
 
-it("reports a mixed Copilot project map instead of falling back to the user launcher", async () => {
+it("keeps valid Copilot project servers and skips invalid siblings during lookup", async () => {
   const { clientFor, projectDirectory, read } = await layout();
+  const user = copilotServer("/user/node");
+  const peer = copilotServer("/user/peer");
   await writeJson(clientFor("copilot_cli").configPath, {
-    mcpServers: { rea: copilotServer("/user/node") },
+    mcpServers: { rea: user, peer },
   });
   const project = join(projectDirectory, ".mcp.json");
-  const metadata = { $schema: "project.json" };
-  const rea = copilotServer("/project/node");
-  await writeJson(project, { ...metadata, rea });
-  expect(await read("copilot_cli")).toMatchObject({
-    ok: false,
-    error: { detail: expect.stringContaining("mcpServers") },
-  });
-  await writeJson(project, { ...metadata, mcpServers: { rea } });
-  const repaired = await read("copilot_cli");
-  if (!repaired.ok) throw new Error(repaired.error.detail);
-  expect(reaServer(repaired.value.document, "rea")).toMatchObject(rea);
+  const bare = {
+    $schema: "project.json",
+    peer: null,
+    rea: copilotServer("/bare/node"),
+  };
+  const wrapped = copilotServer("/wrapped/node");
+  const effective = async (document: Record<string, unknown>) => {
+    await writeJson(project, document);
+    const result = await read("copilot_cli");
+    if (!result.ok) throw new Error(result.error.detail);
+    expect(reaServer(result.value.document, "peer")).toMatchObject(peer);
+    return reaServer(result.value.document, "rea");
+  };
+  expect(await effective(bare)).toMatchObject(bare.rea);
+  expect(await effective({ ...bare, peer: { type: "stdio" } })).toMatchObject(
+    bare.rea,
+  );
+  expect(
+    await effective({ ...bare, mcpServers: { rea: wrapped } }),
+  ).toMatchObject(wrapped);
+  expect(await effective({ ...bare, mcpServers: {} })).toMatchObject(user);
 });
 
 it("uses the nearest trusted Codex project file", async () => {
@@ -482,38 +494,64 @@ it("replaces overridden Kiro settings in user reads and inspects the winning age
   });
 });
 
-it("removes a bare Copilot project server map during project uninstall", async () => {
-  const { home, projectDirectory, clientFor } = await layout(false);
-  await writeJson(clientFor("copilot_cli").configPath, { mcpServers: {} });
-  const projectFile = join(projectDirectory, ".mcp.json");
-  await writeJson(projectFile, {
-    rea: copilotServer("npx", { args: ["-y", "rea-agents@5.0.0", "mcp"] }),
-    peer: copilotServer("keep"),
-  });
-
-  const host = systemUninstallHost(
-    home,
-    undefined,
-    {},
-    process.platform,
-    {},
-    projectDirectory,
-  );
-  const clients = await host.clients();
-  const copilotProject = clients.find(
-    (client) =>
-      client.name === "copilot_cli" && client.configPath === projectFile,
-  );
-  expect(copilotProject).toBeDefined();
-  if (copilotProject === undefined) return;
-  expect(await host.removeClient(copilotProject)).toMatchObject({
-    status: "removed",
-  });
-  const remaining: unknown = JSON.parse(await readFile(projectFile, "utf8"));
-  expect(remaining).toEqual({
-    peer: copilotServer("keep"),
-  });
+const oldCopilot = copilotServer("npx", {
+  args: ["-y", "rea-agents@5.0.0", "mcp"],
 });
+const foreignCopilot = copilotServer("other");
+it.each([
+  { form: "bare", entries: { rea: oldCopilot }, remaining: {} },
+  {
+    form: "both owned",
+    entries: { rea: oldCopilot, mcpServers: { rea: oldCopilot } },
+    remaining: { mcpServers: {} },
+  },
+  {
+    form: "foreign bare",
+    entries: { rea: foreignCopilot, mcpServers: { rea: oldCopilot } },
+    remaining: { rea: foreignCopilot, mcpServers: {} },
+  },
+  {
+    form: "foreign wrapped",
+    entries: { rea: oldCopilot, mcpServers: { rea: foreignCopilot } },
+    remaining: { mcpServers: { rea: foreignCopilot } },
+  },
+])(
+  "removes only owned Copilot project registrations with $form entries",
+  async ({ entries, remaining }) => {
+    const { home, projectDirectory, clientFor } = await layout(false);
+    await writeJson(clientFor("copilot_cli").configPath, { mcpServers: {} });
+    const projectFile = join(projectDirectory, ".mcp.json");
+    const siblings = {
+      $schema: "project.json",
+      invalid: null,
+      peer: copilotServer("keep"),
+    };
+    await writeJson(projectFile, { ...siblings, ...entries });
+
+    const host = systemUninstallHost(
+      home,
+      undefined,
+      {},
+      process.platform,
+      {},
+      projectDirectory,
+    );
+    const clients = await host.clients();
+    const copilotProject = clients.find(
+      (client) =>
+        client.name === "copilot_cli" && client.configPath === projectFile,
+    );
+    expect(copilotProject).toBeDefined();
+    if (copilotProject === undefined) return;
+    expect(await host.removeClient(copilotProject)).toMatchObject({
+      status: "removed",
+    });
+    expect(JSON.parse(await readFile(projectFile, "utf8"))).toEqual({
+      ...siblings,
+      ...remaining,
+    });
+  },
+);
 
 it("ignores an unrelated Codex trusted project behind a non-directory parent", async () => {
   const { root, clientFor, projectDirectory, read } = await layout();

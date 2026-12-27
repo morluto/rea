@@ -313,28 +313,107 @@ it.runIf(process.platform === "win32")(
   },
 );
 
+const copilotProject = (path: string, directory: string) => ({
+  ...globalClient(path, "copilot_cli_project", "github-copilot-cli"),
+  scope: "project" as const,
+  projectRoot: directory,
+  readOnlyConfigPaths: [],
+});
+const oldCopilotEntry = {
+  type: "stdio",
+  command: "npx",
+  args: ["-y", "rea-agents@5.0.0", "mcp"],
+  tools: ["keep"],
+};
+const newCopilotLauncher = {
+  command: "npx",
+  args: ["-y", "rea-agents@latest", "mcp"],
+};
+it.each([
+  { form: "bare", extra: {}, wrapped: false, tool: "bare" },
+  {
+    form: "inactive bare",
+    extra: { mcpServers: {} },
+    wrapped: true,
+    tool: "bare",
+  },
+  {
+    form: "both owned",
+    extra: { mcpServers: { rea: oldCopilotEntry } },
+    wrapped: true,
+    tool: "keep",
+  },
+])(
+  "keeps one owned registration in a mixed Copilot project with $form entries",
+  async ({ extra, wrapped, tool }) => {
+    const siblings = { peer: null, $schema: "project.json" };
+    const original = JSON.stringify({
+      ...siblings,
+      rea: { ...oldCopilotEntry, tools: ["bare"] },
+      ...extra,
+    });
+    const { path, directory } = await settingsFixture(original);
+    const register = () =>
+      registerMcpClientOnHost(
+        copilotProject(path, directory),
+        newCopilotLauncher,
+        undefined,
+        resources,
+      );
+    expect(await register()).toMatchObject({
+      ok: true,
+      value: { status: "configured" },
+    });
+    const rea = { ...oldCopilotEntry, ...newCopilotLauncher, tools: [tool] };
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+      ...siblings,
+      ...(wrapped ? { mcpServers: { rea } } : { rea }),
+    });
+    expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+    expect(await register()).toMatchObject({
+      ok: true,
+      value: { status: "unchanged" },
+    });
+  },
+);
+
+it("leaves a foreign duplicate behind an owned Copilot project entry untouched", async () => {
+  const owned = JSON.stringify(oldCopilotEntry);
+  const original = `{"rea":{"command":"foreign"},"rea":${owned},"mcpServers":{"rea":${owned}}}`;
+  const { path, directory } = await settingsFixture(original);
+  const result = await registerMcpClientOnHost(
+    copilotProject(path, directory),
+    newCopilotLauncher,
+    undefined,
+    resources,
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining("ownership") },
+  });
+  expect(await readFile(path, "utf8")).toBe(original);
+});
+
 it.each([
   { rea: { command: "old" }, peer: null },
   { $schema: "project.json", rea: { url: "https://fixture.invalid" } },
+  { rea: { command: "old" }, mcpServers: {} },
+  { rea: oldCopilotEntry, mcpServers: { rea: { command: "other" } } },
+  { rea: { command: "old" }, mcpServers: { rea: oldCopilotEntry } },
 ])(
-  "leaves an ambiguous bare Copilot registration untouched",
+  "leaves mixed Copilot entries with unverified ownership untouched",
   async (document) => {
     const original = JSON.stringify(document);
     const { path, directory } = await settingsFixture(original);
     const result = await registerMcpClientOnHost(
-      {
-        ...globalClient(path, "copilot_cli_project", "github-copilot-cli"),
-        scope: "project",
-        projectRoot: directory,
-        readOnlyConfigPaths: [],
-      },
+      copilotProject(path, directory),
       launcher,
       undefined,
       resources,
     );
     expect(result).toMatchObject({
       ok: false,
-      error: { message: expect.stringContaining("mcpServers") },
+      error: { message: expect.stringContaining("ownership") },
     });
     expect(await readFile(path, "utf8")).toBe(original);
     await expect(readFile(`${path}.rea.backup`)).rejects.toMatchObject({
