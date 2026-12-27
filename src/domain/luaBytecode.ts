@@ -1052,6 +1052,12 @@ export const parseLuaBytecode = (bytes: Uint8Array): LuaBytecodeLayout => {
       ? context.cursor.byte("main_upvalues")
       : null;
   const main = parsePrototype(context, null, 0, null);
+  const mainPrototype = context.regions[main]!.metadata;
+  if (mainUpvalues !== null && mainUpvalues !== mainPrototype.upvalues)
+    recordLimitation(
+      context,
+      `Lua main closure declares ${String(mainUpvalues)} upvalue(s) but the main prototype declares ${String(mainPrototype.upvalues)}.`,
+    );
   const trailing = bytes.length - context.cursor.at;
   if (trailing > 0)
     recordLimitation(
@@ -1075,7 +1081,7 @@ export const parseLuaBytecode = (bytes: Uint8Array): LuaBytecodeLayout => {
       main_upvalues: mainUpvalues,
       prototype_count: regions.length,
       max_depth: maxDepth,
-      source: regions[main]?.metadata.source ?? null,
+      source: mainPrototype.source,
       trailing_bytes: trailing,
     },
     regions,
