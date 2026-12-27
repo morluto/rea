@@ -7,6 +7,10 @@ import {
   AnalysisError,
   type AnalysisCleanupObservation,
 } from "../domain/analysisErrorBase.js";
+import {
+  withInheritedCleanupOwnership,
+  withSecondaryCleanupFailure,
+} from "../domain/analysisErrorCleanup.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { bindRegularFileCleanup } from "../process/RegularFileRead.js";
 
@@ -150,18 +154,20 @@ class SetupCleanupChild {
           !this.#failure.owner.cleanupIncomplete
         ) {
           this.#failure = {
-            owner: setupCleanupReport(
-              new AggregateError(
-                [dependency],
-                "Setup child cleanup authorities",
+            owner: withInheritedCleanupOwnership(
+              setupCleanupReport(
+                new AggregateError(
+                  [dependency],
+                  "Setup child cleanup authorities",
+                ),
+                { reason: this.#reason, resources: [] },
               ),
-              { reason: this.#reason, resources: [] },
+              dependency,
             ),
             cause: failure,
           };
           this.#reportedErrors = new WeakSet();
-        } else this.#failure.owner.retainSecondaryFailure(dependency);
-        this.#failure.owner.bindCleanupDependencies([dependency]);
+        } else withSecondaryCleanupFailure(this.#failure.owner, dependency);
         this.#reportedErrors.add(dependency);
       }
     }
@@ -211,28 +217,32 @@ export class SetupCleanupOwner {
       const failure = child.failure;
       return failure === undefined ? [] : [failure];
     });
-    if (failures.length === 0) return undefined;
+    const owners = failures.map(({ owner }) => owner);
+    const [first, ...others] = owners;
+    if (first === undefined) return undefined;
     const observation: AnalysisCleanupObservation = {
       reason: failures.map((failure) => failure.reason).join("; "),
       resources: [
-        ...new Set(
-          failures.flatMap((failure) => failure.owner.cleanupResources),
-        ),
+        ...new Set(owners.flatMap((owner) => owner.cleanupResources)),
       ],
     };
-    const error = setupCleanupReport(
-      new AggregateError(
-        failures.map((failure) => failure.cause),
-        "Setup child cleanup failures",
-        {
-          cause: new AggregateError(
-            failures.map((failure) => failure.owner),
-            "Setup cleanup ownership reports",
-          ),
-        },
+    const error = withInheritedCleanupOwnership(
+      setupCleanupReport(
+        new AggregateError(
+          failures.map((failure) => failure.cause),
+          "Setup child cleanup failures",
+          {
+            cause: new AggregateError(
+              owners,
+              "Setup cleanup ownership reports",
+            ),
+          },
+        ),
+        observation,
       ),
-      observation,
-    ).bindCleanupDependencies(failures.map((failure) => failure.owner));
+      first,
+      ...others,
+    );
     return error.cleanupIncomplete ? error : undefined;
   }
 }
