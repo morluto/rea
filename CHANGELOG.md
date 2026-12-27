@@ -133,8 +133,10 @@
 - Stop authenticating embedded Evidence records when opening a snapshot is cancelled. The prior target and investigation stay available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Honor cancellation while building the retained Evidence manifest for `close_binary` with a snapshot. A retry can save the full snapshot before closing the target. [#1065](https://github.com/morluto/rea/issues/1065).
+- Honor cancellation while selecting a target's Evidence for a saved snapshot, including when the session's Evidence manifest is already cached. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating bundle comparison summaries when an MCP caller cancels. The comparison stays available for a later read. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating file-string summaries when the MCP caller cancels. The completed string inventory remains available in the session. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop filtering retained managed member rows when an MCP request is cancelled. The original member Evidence stays available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop scanning filtered MCP inventory pages when the request is cancelled. The source Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building retained MCP inventory occurrence pages when the request is cancelled, including pages without a sort or filter. The original inventory stays available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop preparing filtered MCP extraction pages when the request is cancelled. The recorded extraction remains available. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -185,6 +187,8 @@
 
 - Keep the interrupt name in a firmware vector table when multiple CMSIS-SVD peripherals agree on it. Leave the peripheral unspecified and report conflicting names as ambiguous. [#24617](https://github.com/morluto/rea/issues/24617). Thanks @AryanGurav106.
 - Identify the PE signature and COFF header, section table or mapped section that exceeds the file, including its offset and byte counts.
+
+- Report lower bounds when a PE resource walk stops early, and give an exact entry-budget retry only when the full inventory count is known and fits the ceiling. [#25533](https://github.com/morluto/rea/pull/25533). Thanks @2SinceJuly.
 
 - Report unknown inventory coverage when a PS-X EXE has nonzero reserved header bytes. Available header and text members remain readable. [#24719](https://github.com/morluto/rea/pull/24719). Thanks @XiaoBinGan.
 
@@ -286,6 +290,7 @@
 
 - Cancel Evidence and captured web script exports waiting for earlier file cleanup. Cargo manifest, API contract, Windows event log, .NET trace, NTFS journal, byte entropy, and file string inspections can also stop waiting for cleanup. [#740](https://github.com/morluto/rea/issues/740).
 - Report incomplete Cargo manifest coverage when a dependency has an invalid version, path, Git URL type or workspace flag. Keep any usable source and identify the malformed field. [#25312](https://github.com/morluto/rea/pull/25312). Thanks @ShuaixinHuang.
+- Report conflicting Cargo Git selectors and selectors without a Git source. Keep readable dependencies and mark the source coverage partial. [#25503](https://github.com/morluto/rea/pull/25503). Thanks @ShuaixinHuang.
 - Retry cleanup only for bundle resource clients that still need it. Earlier unexpected close errors stop reporting pending cleanup after the retry succeeds. [#740](https://github.com/morluto/rea/issues/740).
 - Run AgentEnv verification when recorded HTTP body, media type, or route template handling changes. [#740](https://github.com/morluto/rea/issues/740).
 - Run AgentEnv verification when validation of portable environment bundle names changes. [#2190](https://github.com/morluto/rea/issues/2190).
@@ -858,6 +863,8 @@
 
 - Suggest static WebAssembly inspection for regular `.wasm` files in a directory. [#22056](https://github.com/morluto/rea/issues/22056).
 
+- Stop sizing a retained WebAssembly text page when its MCP request is cancelled. The original Evidence stays available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Read Mach-O files with zero-size virtual segments, including macOS kernels with a file-backed `__CTF` segment, without assigning unmapped bytes a virtual address. [#23488](https://github.com/morluto/rea/issues/23488).
 
 - Suggest the existing JVM class, SQLite, EVTX and Python bytecode readers when artifact inspection finds those files in a directory. [#22057](https://github.com/morluto/rea/issues/22057). Thanks @Zarl-prog.
@@ -1024,6 +1031,8 @@
 - Offer only available recovery tools when an MCP error is too large to send. A catalog with Evidence paging can now retrieve the complete retained error without exporting the session. [#18939](https://github.com/morluto/rea/issues/18939).
 
 - Stop sizing complete Evidence links when an MCP call is cancelled during summary or error delivery. Retained records stay available to other requests.
+
+- Stop counting direct links in a cancelled MCP Evidence summary. Retrying still counts each distinct link once per record. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Honor cancellation before projecting summaries from MCP file inspections, including saved .NET traces and Windows event logs. The completed inspection stays available. [#1065](https://github.com/morluto/rea/issues/1065).
 
@@ -1907,6 +1916,8 @@
 - Move keyboard focus to the home navigation summary when resizing closes the sidebar, and keep the page at its current scroll position. [#21547](https://github.com/morluto/rea/pull/21547). Thanks @2SinceJuly.
 
 - Require the edited file to remain when a desktop task draft checks only for removed lines, settings or database rows.
+
+- Allow generated record IDs to change when replaying desktop tasks that use JSON or ZIP state. Keep checks for independent values. [#25490](https://github.com/morluto/rea/pull/25490). Thanks @ShuaixinHuang.
 - Keep XML structure in desktop snapshots and exported Python checks when a document begins with comments or processing instructions. [#25258](https://github.com/morluto/rea/pull/25258). Thanks @ShuaixinHuang.
 - Require the expected number of matching SQLite rows when a desktop task adds identical rows without a usable primary key. [#25223](https://github.com/morluto/rea/pull/25223). Thanks @ShuaixinHuang.
 - Check that a desktop SQLite task adds a link to the expected existing row. Keep known parts of a composite key in the check while allowing newly generated IDs to vary. [#25479](https://github.com/morluto/rea/pull/25479). Thanks @ShuaixinHuang.

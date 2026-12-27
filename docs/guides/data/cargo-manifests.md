@@ -57,6 +57,13 @@ allows a member to inherit a dependency with `workspace = true, optional = true`
 but not to set `optional = true` in `[workspace.dependencies]` itself. REA keeps
 the declaration and reports `invalid-dependency-declaration` at its source pointer.
 
+For a direct dependency, `rev`, `tag` and `branch` require a `git` source.
+Only one may be set. For example, `tool = { version = "1", rev = "abc" }`
+keeps the registry requirement and reports `invalid-dependency-declaration`.
+A Git row with multiple selectors keeps them in `source_detail` and also
+reports a diagnostic. Both cases leave source coverage partial. An inherited
+`workspace = true` entry does not establish a local Git source.
+
 For editions through 2021, the legacy `[project]` table also declares a package.
 The source pointer stays `/project`. If both tables appear, `[package]` takes
 precedence. Edition 2024 and later reject the alias. When the edition is

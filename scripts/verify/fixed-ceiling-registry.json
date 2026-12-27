@@ -593,6 +593,12 @@
       "reason": "PE structural and retained-text allowances are resource policies (the PE file-size admission is #14167)."
     }
   },
+  "src/native/pe/PeResourcesProvider.ts": {
+    "\"max_entries maximum\"": {
+      "class": "forwarding",
+      "reason": "Reports the maximum and unit from the existing PE resource entry parameter when the next directory cannot fit the accepted range."
+    }
+  },
   "src/pcap/PcapCommand.ts": {
     "\"The packet-tool output capture allowance\"": {
       "class": "protocol",
