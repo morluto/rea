@@ -13,6 +13,7 @@ import type {
 
 const READ_WINDOW_BYTES = 65536;
 const YIELD_EVERY = 4096;
+const RVA_SPACE_BYTES = 2 ** 32;
 
 export const KIND_PRIMARY = 0;
 export const KIND_CHAINED = 1;
@@ -32,6 +33,7 @@ const ISSUES = [
   "chain_parent_mismatch",
   "chain_cycle",
   "unwind_form_unknown",
+  "range_overflow",
 ] as const satisfies readonly Issue[];
 
 export const issueBit = (issue: Issue): number => 1 << ISSUES.indexOf(issue);
@@ -87,6 +89,7 @@ export const rangeIssues = (
   previous: { readonly begin: number; readonly end: number } | undefined,
 ): number => {
   let issues = end <= begin ? issueBit("empty_range") : 0;
+  if (end > RVA_SPACE_BYTES) issues |= issueBit("range_overflow");
   if (previous === undefined) return issues;
   if (begin < previous.begin) issues |= issueBit("unsorted");
   if (begin < previous.end && end > previous.begin)

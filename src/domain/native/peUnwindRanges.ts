@@ -100,6 +100,7 @@ export const peUnwindIssueSchema = z.enum([
   "chain_parent_mismatch",
   "chain_cycle",
   "unwind_form_unknown",
+  "range_overflow",
 ]);
 
 const parentSchema = z.strictObject({

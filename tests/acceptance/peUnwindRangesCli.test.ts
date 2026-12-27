@@ -30,11 +30,13 @@ const image = () =>
 cliTest(
   "reads ARM64 exception-directory entries through the CLI",
   async ({ cli }) => {
-    const table = Buffer.alloc(16);
+    const table = Buffer.alloc(24);
     table.writeUInt32LE(0x1000, 0);
     table.writeUInt32LE(0x2000, 4);
     table.writeUInt32LE(0x1040, 8);
     table.writeUInt32LE((1 | (4 << 2)) >>> 0, 12);
+    table.writeUInt32LE(0x1050, 16);
+    table.writeUInt32LE((2 | (4 << 2)) >>> 0, 20);
     const record = Buffer.alloc(8);
     record.writeUInt32LE((0x10 | (1 << 27)) >>> 0, 0);
     record.writeUInt32LE(0xe3e3e3e4, 4);
@@ -59,6 +61,7 @@ cliTest(
     expect(report.entries).toMatchObject([
       { end_rva: "0x1040", unwind_rva: "0x2000", arm64: { form: "xdata" } },
       { end_rva: "0x1050", unwind_rva: null, arm64: { form: "packed" } },
+      { end_rva: "0x1060", kind: "chained", parent: null },
     ]);
   },
 );

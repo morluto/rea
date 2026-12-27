@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
 
 import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+import { createPeUnwindRangesService } from "../../composition/binaryDiagnostics/peUnwindRanges.js";
 import {
-  inspectPeUnwindRangesInputSchema,
   PE_UNWIND_LIMITATIONS,
+  peUnwindRangesSchema,
   type PeUnwindRanges,
 } from "../../domain/native/peUnwindRanges.js";
 import {
   peUnwindImage,
   type PeUnwindFixtureOptions,
 } from "./PeUnwindRanges.fixture.js";
-import { PeUnwindRangesProvider } from "./PeUnwindRangesProvider.js";
 
 const ARM64 = 0xaa64;
 const RECORD = 0x2000;
@@ -65,16 +66,10 @@ const report = async (
       ...image,
     }),
   );
-  const provider = new PeUnwindRangesProvider();
-  try {
-    const result = await provider.inspect(
-      inspectPeUnwindRangesInputSchema.parse({ path, limit: 64, kind }),
-    );
-    if (!result.ok) throw result.error;
-    return result.value;
-  } finally {
-    await provider.close();
-  }
+  const service = closedAfterTest(createPeUnwindRangesService());
+  const result = await service.inspect({ path, limit: 64, kind });
+  if (!result.ok) throw result.error;
+  return peUnwindRangesSchema.parse(result.value.normalized_result);
 };
 
 const recordEntry = async (record: Buffer) => {
@@ -291,6 +286,28 @@ describe("ARM64 PE exception directory", () => {
       [["unwind_version_unknown"], null, 1, "undecoded", "0x2000"],
       [["unwind_codes_unmapped"], "0x1070", 0, "undecoded", "0x3ffc"],
       [["unwind_codes_unmapped"], "0x10a0", 0, "xdata", "0x3ff8"],
+    ]);
+  });
+
+  it("flags a range that leaves the 32-bit address space", async () => {
+    const value = await report(
+      [
+        [0xffffffc0, packed(1, 0x40)],
+        [0xffffffd0, packed(2, 0x40)],
+        [0xfffffff0, RECORD],
+      ],
+      words(header(0x40)),
+      { kind: "issues" },
+    );
+    expect(
+      value.entries.map(({ index, issues, end_rva: end }) => [
+        index,
+        issues.at(-1),
+        end,
+      ]),
+    ).toEqual([
+      [1, "range_overflow", "0x100000010"],
+      [2, "range_overflow", "0x100000030"],
     ]);
   });
 
