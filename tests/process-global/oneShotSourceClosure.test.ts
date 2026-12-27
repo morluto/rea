@@ -98,11 +98,6 @@ const fixture = async (dependencyText = "Synthetic dependency") => {
   };
 };
 
-/**
- * Run the registered command, faulting only the close of the scope the command
- * gave to matching, after that matching completed. Another scope's close cannot
- * move the fault, and a command that stops reaching this close fails here.
- */
 const runMatching = async (
   input: Awaited<ReturnType<typeof fixture>>,
   finalClose: FinalClose,
@@ -184,7 +179,6 @@ const runMatching = async (
   }
 };
 
-/** Above V8's default call-argument limit of about 125,000 on a forked main thread. */
 const DATA_SIZED_LINKS = 200_000;
 
 const closureOf = (stdout: string) => {
@@ -240,7 +234,6 @@ it.each([
     expect(observation.evidence_links).toEqual(
       [input.left.evidence_id, input.right.evidence_id].sort(),
     );
-    // Sources are authentic originals, including the transitively linked one.
     expect(recordIds(closure)).toEqual(
       [
         input.dependency.evidence_id,
@@ -254,7 +247,6 @@ it.each([
       omitted_count: 0,
       omitted: [],
     });
-    // Late cancellation never turns into successful or silent publication.
     expect(await readdir(input.root)).not.toContain("evidence.json");
     expect(host.listeners.size).toBe(0);
   },
@@ -275,7 +267,6 @@ it("keeps the fault on the final close when another scope closes first", async (
 });
 
 it("keeps cancellation typed for a captured source with a data-sized link set", async () => {
-  // Repeated links are valid Evidence, and only one distinct record backs them.
   const ancestor = createEvidence(
     unknownTarget("not-observed"),
     nativeMatchingProvider,
@@ -322,7 +313,6 @@ it("keeps cancellation typed for a captured source with a data-sized link set", 
   expect(parseEvidence(failure.details?.partial_observation).operation).toBe(
     "match_native_functions",
   );
-  // The closure is deduplicated: each record is examined and reported once.
   expect(recordIds(closure)).toEqual(
     [ancestor.evidence_id, left.evidence_id, input.right.evidence_id].sort(),
   );
@@ -376,7 +366,6 @@ it("keeps an oversized source explicit instead of expanding the failure", async 
   });
   expect(jsonByteLength(closure)).toBeLessThan(64 * 1024);
 
-  // The omitted record stays reachable through ordinary delivery.
   const retried = await runMatching(input, "control");
   expect(retried.exitCode).toBeUndefined();
   const saved = parseEvidenceBundle(

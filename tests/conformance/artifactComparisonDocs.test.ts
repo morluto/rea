@@ -4,7 +4,6 @@ import { resolve } from "node:path";
 import { expect, it } from "vitest";
 import { COMPARED_FORMAT_METADATA_KINDS } from "../../src/domain/artifactFormatMetadata.js";
 
-// Markers, not the paragraph's wording, delimit the contract's compared kinds.
 const BEGIN = "<!-- BEGIN:compare-artifacts:compared-format-metadata-kinds -->";
 const END = "<!-- END:compare-artifacts:compared-format-metadata-kinds -->";
 

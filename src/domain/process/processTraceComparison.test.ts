@@ -144,9 +144,6 @@ describe("generic capture trace comparison", () => {
   });
 
   it("compares a declared identifier the comparison result can represent", () => {
-    // The specification owns the trace identifier vocabulary and the result
-    // echoes those identifiers verbatim, so both must accept the same values
-    // rather than handing the caller a raw schema error for its own input.
     const eventId = `e${"0".repeat(64)}`;
     const specification = finiteTraceSpecification(
       [
@@ -831,4 +828,30 @@ describe("partial-order dimension attribution", () => {
       process: "changed",
     });
   });
+});
+
+it("keeps every missing event in a wide finite trace in declaration order", () => {
+  const observed = capture({
+    frames: [terminal],
+    process_samples: [],
+    event_journal: [{ collection: "frames", index: 0 }],
+  });
+  const events = Array.from({ length: 512 }, (_, index) => ({
+    id: "e" + String(index),
+    source: "terminal_raw" as const,
+    exact: {
+      ...terminal,
+      data: index === 0 ? terminal.data : "missing" + String(index),
+    },
+    cardinality: { kind: "optional" as const },
+  }));
+  const ids = events.map((event) => event.id);
+  const specification = finiteTraceSpecification(events, [
+    { id: "all", trace: ids },
+  ]);
+  const result = compareProcessCaptures(observed, observed, {
+    traceSpecification: specification,
+  });
+  expect(result.trace?.verdict).toBe("nonconforming");
+  expect(result.trace?.diagnostic?.event_ids).toEqual(ids.slice(1));
 });

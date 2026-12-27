@@ -1,3 +1,4 @@
+import { evidenceResult } from "../../support/mcp/toolResult.js";
 import {
   canonicalOutputSchema,
   withCanonicalOutputSchema,
@@ -5,6 +6,8 @@ import {
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, expect } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import type { Client } from "@modelcontextprotocol/client";
 import {
   createEvidence,
@@ -12,10 +15,8 @@ import {
   type Evidence,
 } from "../../../src/domain/evidence.js";
 import { goBinarySchema } from "../../../src/domain/go/goBinary.js";
-import {
-  analysisViewResultSchema,
-  goBinarySummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { goBinarySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/goBinarySummarySchema.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import {
@@ -397,65 +398,58 @@ mcpTest(
     const root = await createTestTempDirectory("rea-go-absent-view-");
     const path = join(root, "application");
     await writeFile(path, createGoBinaryFixture({ omitBuildInfo: true }).bytes);
-    const session = createTestBinarySession(() => {
-      throw new Error("No deep provider");
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("No deep provider");
+      }),
+    );
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const reply = await client.callTool({
+      name: "inspect_go_binary",
+      arguments: { path, detail: "summary" },
     });
-    try {
-      const client = await mcp.connect(
-        createServer({ kind: "session", session }),
-      );
-      const reply = await client.callTool({
-        name: "inspect_go_binary",
-        arguments: { path, detail: "summary" },
-      });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      const summary = goBinarySummaryViewResultSchema.parse(
-        parseEvidence(reply.structuredContent).normalized_result,
-      );
-      const expectedSourceCoverage = {
-        build_info_available: false,
-        module_parse_complete: null,
-        runtime_dependencies: "unknown",
-      };
-      expect(summary).toMatchObject({
-        summary: { build_info: null },
-        source_coverage: expectedSourceCoverage,
-      });
-      const source = {
-        kind: "retained-evidence",
-        evidence_id: summary.parent_evidence_id,
-      };
-      const empty = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: {
-          source,
-          view: { kind: "go", collection: "dependencies", offset: 3, limit: 1 },
-        },
-      });
-      expect(empty.isError, JSON.stringify(empty)).not.toBe(true);
-      const page = goPage(parseEvidence(empty.structuredContent));
-      expect(page).toMatchObject({
-        page: { collection: "dependencies", rows: [] },
-        coverage: {
-          status: "unavailable",
-          examined: 0,
-          total: null,
-          next_offset: null,
-          exhausted: false,
-        },
-        source_coverage: expectedSourceCoverage,
-      });
-      expect(page.unknowns.join(" ")).toContain("remain unknown");
-      const incompatible = await client.callTool({
-        name: "inspect_analysis_view",
-        arguments: { source, view: { kind: "native", facet: "procedure" } },
-      });
-      expect(parseMcpToolError(incompatible).error.code).toBe(
-        "invalid_request",
-      );
-    } finally {
-      await session.close();
-    }
+    const summary = evidenceResult(reply, goBinarySummaryViewResultSchema);
+    const expectedSourceCoverage = {
+      build_info_available: false,
+      module_parse_complete: null,
+      runtime_dependencies: "unknown",
+    };
+    expect(summary).toMatchObject({
+      summary: { build_info: null },
+      source_coverage: expectedSourceCoverage,
+    });
+    const source = {
+      kind: "retained-evidence",
+      evidence_id: summary.parent_evidence_id,
+    };
+    const empty = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: {
+        source,
+        view: { kind: "go", collection: "dependencies", offset: 3, limit: 1 },
+      },
+    });
+    expect(empty.isError, JSON.stringify(empty)).not.toBe(true);
+    const page = goPage(parseEvidence(empty.structuredContent));
+    expect(page).toMatchObject({
+      page: { collection: "dependencies", rows: [] },
+      coverage: {
+        status: "unavailable",
+        examined: 0,
+        total: null,
+        next_offset: null,
+        exhausted: false,
+      },
+      source_coverage: expectedSourceCoverage,
+    });
+    expect(page.unknowns.join(" ")).toContain("remain unknown");
+    const incompatible = await client.callTool({
+      name: "inspect_analysis_view",
+      arguments: { source, view: { kind: "native", facet: "procedure" } },
+    });
+    expect(parseMcpToolError(incompatible).error.code).toBe("invalid_request");
   },
 );
 
@@ -478,16 +472,18 @@ goViewTest(
     });
     await writeFile(path, fixture.bytes);
 
-    const limited = goBinarySummaryViewResultSchema.parse(
-      (
-        await call("inspect_go_binary", {
-          path,
-          include_string_literals: true,
-          max_string_literals: 2,
-          detail: "summary",
-        })
-      ).normalized_result,
-    );
+    const inspect = async (limits: Record<string, number> = {}) =>
+      goBinarySummaryViewResultSchema.parse(
+        (
+          await call("inspect_go_binary", {
+            path,
+            include_string_literals: true,
+            detail: "summary",
+            ...limits,
+          })
+        ).normalized_result,
+      );
+    const limited = await inspect({ max_string_literals: 2 });
     expect(limited.source_coverage.string_literals).toBe("truncated");
     expect(limited.summary.string_literals).toMatchObject({
       evidence_kind: "inferred",
@@ -499,15 +495,7 @@ goViewTest(
       limits_reached: ["max_string_literals"],
     });
 
-    const summary = goBinarySummaryViewResultSchema.parse(
-      (
-        await call("inspect_go_binary", {
-          path,
-          include_string_literals: true,
-          detail: "summary",
-        })
-      ).normalized_result,
-    );
+    const summary = await inspect();
     expect(summary.source_coverage.string_literals).toBe("complete");
     expect(summary.summary.string_literals).toMatchObject({
       evidence_kind: "inferred",
@@ -516,9 +504,42 @@ goViewTest(
       truncated: false,
     });
 
-    expect(
-      limited.unknowns.filter((reason) => !summary.unknowns.includes(reason)),
-    ).toHaveLength(1);
+    const extraUnknowns = (view: typeof summary) =>
+      view.unknowns.filter((reason) => !summary.unknowns.includes(reason));
+    const outputLimit =
+      "The output limit omitted some discovered Go string literals.";
+    const discoveryLimit =
+      "Go string-literal discovery is incomplete because a collection limit was reached.";
+    expect(extraUnknowns(limited)).toEqual([outputLimit]);
+
+    const byteLimited = await inspect({ max_string_bytes: 26 });
+    expect(byteLimited.summary.string_literals).toMatchObject({
+      available_count: 2,
+      discovered_count: 3,
+      limits_reached: ["max_string_bytes"],
+    });
+    expect(extraUnknowns(byteLimited)).toEqual([outputLimit]);
+
+    const discoveryLimited = await inspect({ max_string_candidates: 2 });
+    expect(discoveryLimited.summary.string_literals).toMatchObject({
+      available_count: 2,
+      discovered_count: 2,
+      limits_reached: ["max_string_candidates"],
+    });
+    expect(extraUnknowns(discoveryLimited)).toEqual([discoveryLimit]);
+
+    const mixed = await inspect({
+      max_string_candidates: 2,
+      max_string_literals: 1,
+    });
+    expect(mixed.summary.string_literals).toMatchObject({
+      available_count: 1,
+      discovered_count: 2,
+      limits_reached: ["max_string_candidates", "max_string_literals"],
+    });
+    expect(extraUnknowns(mixed).sort()).toEqual(
+      [outputLimit, discoveryLimit].sort(),
+    );
 
     const source = {
       kind: "retained-evidence",
@@ -570,5 +591,169 @@ goViewTest(
         issues: [{ path: ["view", "collection"], reason: "invalid_value" }],
       },
     });
+  },
+);
+
+goViewTest(
+  "continues Go string_literals pages at the byte budget and delivers oversized rows alone through MCP",
+  async ({ goViews: { call } }) => {
+    const digest = "c".repeat(64);
+    const large = "é".repeat(40_000);
+    const items = Array.from({ length: 16 }, (_, index) => {
+      const value = `${String(index)}:${large}`;
+      return {
+        value,
+        location: { offset: 256 + index * 16, bytes: Buffer.byteLength(value) },
+        first_header_offset: 64 + index * 16,
+        reference_count: 1,
+      };
+    });
+    const evidence = createEvidence(
+      {
+        path: "/fixtures/go-large",
+        sha256: digest,
+        format: "elf",
+        architecture: "x86_64",
+      },
+      {
+        id: "go-build-info",
+        name: "REA Go build-information reader",
+        version: "1",
+      },
+      {
+        operation: "inspect_go_binary",
+        parameters: { path: "/fixtures/go-large" },
+        result: {
+          artifact: {
+            path: "/fixtures/go-large",
+            sha256: digest,
+            bytes: 10_000_000,
+          },
+          format: "elf",
+          architecture: "amd64",
+          bits: 64,
+          byte_order: "little",
+          build_info: null,
+          string_literals: {
+            evidence_kind: "inferred",
+            items,
+            discovered_count: items.length,
+            aggregate_bytes: items.reduce(
+              (total, item) => total + item.location.bytes,
+              0,
+            ),
+            max_items: items.length,
+            truncated: false,
+          },
+          limitations: [],
+        },
+        confidence: "observed",
+      },
+    );
+    const read = async (offset: number) => {
+      const view = goPage(
+        await call("inspect_analysis_view", {
+          source: { kind: "inline", evidence },
+          view: {
+            kind: "go",
+            collection: "string_literals",
+            offset,
+            limit: items.length,
+          },
+        }),
+      );
+      expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThanOrEqual(
+        1024 * 1024,
+      );
+      return view;
+    };
+    const first = await read(0);
+    expect(first.coverage.total).toBe(items.length);
+    const next = first.coverage.next_offset;
+    if (next === null) throw new Error("Expected a second Go page");
+    expect(next).toBe(first.page.rows.length);
+    const second = await read(next);
+    expect(second.coverage).toMatchObject({
+      total: items.length,
+      next_offset: null,
+    });
+    expect([...first.page.rows, ...second.page.rows]).toEqual(
+      items.map((item, index) => ({ index, ...item })),
+    );
+
+    const huge = "é".repeat(600_000);
+    const mixedItems = ["first", huge, "last"].map((value, index) => ({
+      value,
+      location: { offset: 256 + index * 16, bytes: Buffer.byteLength(value) },
+      first_header_offset: 64 + index * 16,
+      reference_count: 1,
+    }));
+    const mixedEvidence = createEvidence(
+      {
+        path: "/fixtures/go-huge-row",
+        sha256: digest,
+        format: "elf",
+        architecture: "x86_64",
+      },
+      {
+        id: "go-build-info",
+        name: "REA Go build-information reader",
+        version: "1",
+      },
+      {
+        operation: "inspect_go_binary",
+        parameters: { path: "/fixtures/go-huge-row" },
+        result: {
+          artifact: {
+            path: "/fixtures/go-huge-row",
+            sha256: digest,
+            bytes: 10_000_000,
+          },
+          format: "elf",
+          architecture: "amd64",
+          bits: 64,
+          byte_order: "little",
+          build_info: null,
+          string_literals: {
+            evidence_kind: "inferred",
+            items: mixedItems,
+            discovered_count: mixedItems.length,
+            aggregate_bytes: mixedItems.reduce(
+              (total, item) => total + item.location.bytes,
+              0,
+            ),
+            max_items: mixedItems.length,
+            truncated: false,
+          },
+          limitations: [],
+        },
+        confidence: "observed",
+      },
+    );
+    const readMixed = async (offset: number, limit = mixedItems.length) =>
+      goPage(
+        await call("inspect_analysis_view", {
+          source: { kind: "inline", evidence: mixedEvidence },
+          view: {
+            kind: "go",
+            collection: "string_literals",
+            offset,
+            limit,
+          },
+        }),
+      );
+    const mixedFirst = await readMixed(0);
+    expect(mixedFirst.page.rows).toEqual([{ index: 0, ...mixedItems[0]! }]);
+    expect(mixedFirst.coverage).toMatchObject({ total: 3, next_offset: 1 });
+    const mixedLarge = await readMixed(1);
+    expect(mixedLarge.page.rows).toEqual([{ index: 1, ...mixedItems[1]! }]);
+    expect(mixedLarge.coverage).toMatchObject({ total: 3, next_offset: 2 });
+    expect(Buffer.byteLength(JSON.stringify(mixedLarge))).toBeGreaterThan(
+      1024 * 1024,
+    );
+    expect((await readMixed(1, 1)).page.rows).toEqual(mixedLarge.page.rows);
+    const mixedLast = await readMixed(2);
+    expect(mixedLast.page.rows).toEqual([{ index: 2, ...mixedItems[2]! }]);
+    expect(mixedLast.coverage).toMatchObject({ total: 3, next_offset: null });
   },
 );

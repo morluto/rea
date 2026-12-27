@@ -1,9 +1,10 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TOOL_CONTRACTS } from "../dist/contracts/toolContracts.js";
+import { importSelectedRuntime } from "./verify/clients/selected-runtime.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { saveVerifierCommandOutput } from "./lib/verifier-command-output.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
@@ -34,6 +35,11 @@ assert(
 );
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const runtimeRoot = process.env.REA_VERIFY_RUNTIME_ROOT ?? repo;
+const { TOOL_CONTRACTS, toolContract } = await importSelectedRuntime(
+  runtimeRoot,
+  "contracts/toolContracts.js",
+  ["TOOL_CONTRACTS", "toolContract"],
+);
 const command =
   process.env[`REA_VERIFY_${client.toUpperCase()}_COMMAND`] ?? client;
 const { path: lab } = await VerifierFixture.keepArtifacts({
@@ -79,6 +85,7 @@ await withVerifierCleanup(async () => {
     ]);
     await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH ?? "",
       HOME: account,
       USERPROFILE: account,
@@ -167,7 +174,6 @@ await withVerifierCleanup(async () => {
         text.startsWith("<untrusted_tool_result ") &&
         text.endsWith("</untrusted_tool_result>")
       ) {
-        // Hermes wraps external MCP content with its own banner; retain original request artifacts.
         const start = text.indexOf("\n\n");
         if (start >= 0)
           return decodeNativeAgentResult(
@@ -182,6 +188,7 @@ await withVerifierCleanup(async () => {
       const { evidence } = await assertClientJavaScriptFixtureEvidence(
         value,
         target,
+        toolContract,
       );
       const serialized = JSON.stringify(evidence);
       await writeFile(join(lab, "evidence.json"), serialized);
@@ -242,7 +249,6 @@ await withVerifierCleanup(async () => {
             ...(search?.description ?? "").matchAll(/^- mcp__rea__(\w+):/gmu),
           ].map((m) => m[1]);
           const native = [...new Set([...exposed, ...deferred])];
-          // Hermes advertises MCP prompt utilities beside server tools.
           if (native.length)
             catalog = native.filter(
               (name) => !["get_prompt", "list_prompts"].includes(name),
@@ -386,7 +392,6 @@ await withVerifierCleanup(async () => {
           cwd: workspace,
           timeout: 120_000,
           maxBuffer: 10 * 1024 * 1024,
-          // Pi consumes piped input before its first prompt; an unused open pipe is not EOF.
           stdin: "closed-pipe",
         }),
       {

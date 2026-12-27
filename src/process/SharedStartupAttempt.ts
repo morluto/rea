@@ -1,7 +1,6 @@
 import { OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { AbortedWait, waitForAbortable } from "./AbortablePromise.js";
 
-/** The final departing caller retains the producer's complete cleanup result. */
 export type SharedStartupWait<Value> =
   | { readonly status: "completed"; readonly value: Value }
   | { readonly status: "cancelled"; readonly reason: unknown }
@@ -12,7 +11,6 @@ type StartupSettlement<Value> =
   | { readonly status: "completed"; readonly value: Value }
   | { readonly status: "rejected" };
 
-/** Own one startup operation while its callers wait independently. */
 export class SharedStartupAttempt<Value> {
   readonly #controller = new AbortController();
   readonly promise: Promise<Value>;
@@ -22,7 +20,6 @@ export class SharedStartupAttempt<Value> {
 
   constructor(
     start: (signal: AbortSignal) => Promise<Value>,
-    /** An owning operation's cancellation is independent of individual waiters. */
     ownerSignal?: AbortSignal,
   ) {
     this.#signal =
@@ -40,31 +37,23 @@ export class SharedStartupAttempt<Value> {
     );
   }
 
-  /** Signal consumed by the startup producer, never by an individual waiter. */
   get signal(): AbortSignal {
     return this.#signal;
   }
 
-  /** Completion includes the producer's final cleanup, not just its abort. */
   get settled(): boolean {
     return this.#settlement.status !== "pending";
   }
 
-  /** Parsed completion facts are owned here, rather than copied into adapters. */
   get settlement(): StartupSettlement<Value> {
     return this.#settlement;
   }
 
-  /**
-   * Stop startup when its owning provider closes, regardless of active waits.
-   * The reason is distinct from a caller's cancelling its wait.
-   */
   close(): void {
     if (!this.settled)
       this.#controller.abort(OwnerCancellation.startupOwnerClosed);
   }
 
-  /** A peer's departure leaves the producer running; final departure joins cleanup. */
   async wait(signal?: AbortSignal): Promise<SharedStartupWait<Value>> {
     this.#waiters += 1;
     try {

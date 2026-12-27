@@ -215,7 +215,6 @@ mcpTest(
           ]),
         });
     }
-    // A historical record can omit all fields introduced for exact byte names.
     const historicalSegment = {
       name: "__TEXT",
       vm_address: "0x0",
@@ -388,7 +387,6 @@ describe.skipIf(process.platform !== "darwin")(
         const full = evidenceOf(inspectMachoSchema).parse(
           complete.structuredContent,
         );
-        // Omitted detail keeps the default Evidence parameters unchanged.
         expect(full.parameters).toEqual({});
 
         const summarized = await client.callTool({
@@ -401,7 +399,6 @@ describe.skipIf(process.platform !== "darwin")(
         const summary = evidenceOf(summarySchema).parse(
           summarized.structuredContent,
         ).normalized_result;
-        // Delivery detail never reaches the tools or the source Evidence ID.
         expect(summary.parent_evidence_id).toBe(full.evidence_id);
         const report = full.normalized_result;
         expect(summary.summary.uuid).toBe(report.uuid);
@@ -421,7 +418,6 @@ describe.skipIf(process.platform !== "darwin")(
           report.imports.items[0]?.name ?? "_",
         );
 
-        // Every facet must reassemble the unparsed complete rows exactly.
         const raw = z
           .object({ normalized_result: z.record(z.string(), z.unknown()) })
           .parse(complete.structuredContent).normalized_result;
@@ -515,7 +511,6 @@ mcpTest(
       refused.push(
         await client.callTool({ name, arguments: { detail: "summary" } }),
       );
-    // Neither analysis ran only to be discarded by the delivery refusal.
     expect(executed.filter((operation) => operation !== "health")).toEqual([]);
     for (const result of refused)
       expect(parseMcpToolError(result)).toMatchObject({

@@ -11,7 +11,6 @@ import { draftWithheldField } from "./desktopBuildSecretsContract.js";
 
 const strings = z.array(z.string());
 
-/** The task the build tools' examples write. */
 export const EXAMPLE_TASK: Readonly<Record<string, JsonValue>> = {
   name: "add-eggs",
   prompt:
@@ -21,7 +20,6 @@ export const EXAMPLE_TASK: Readonly<Record<string, JsonValue>> = {
   ],
 };
 
-/** A later task of the examples, checked at its own end. */
 export const EXAMPLE_LATER_TASK: Readonly<Record<string, JsonValue>> = {
   task: {
     name: "add-bread",
@@ -34,7 +32,6 @@ export const EXAMPLE_LATER_TASK: Readonly<Record<string, JsonValue>> = {
   end_checkpoint: "end-add-bread",
 };
 
-/** The most tasks one export takes. */
 export const MAX_BUILD_TASKS = 8;
 export const draftSchema = z.strictObject({
   seed_checkpoint: z.string(),

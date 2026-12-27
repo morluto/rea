@@ -6,7 +6,6 @@ import {
   type BrowserDroppedEventKind,
 } from "../../src/domain/browserCompleteness.js";
 
-/** Owned normalized comparison input, not a claim about live CDP inventory coverage. */
 export const passiveNetworkCapture = (paths: readonly string[] = ["/a"]) => {
   const origin = "https://app.example.test";
   const timestamp = "2026-10-14T00:00:00.000Z";
@@ -62,7 +61,6 @@ export const passiveNetworkCapture = (paths: readonly string[] = ["/a"]) => {
   });
 };
 
-/** Declare policy omission so missing body shapes do not limit comparison. */
 export const unselectBodyShapes = (
   capture: WebPageInspection,
 ): WebPageInspection => {
@@ -76,7 +74,6 @@ export const unselectBodyShapes = (
   return capture;
 };
 
-/** Use the production completeness classifier without inventing section-list entries. */
 export const withPassiveDroppedEvents = (
   capture: WebPageInspection,
   dropped: Partial<Record<BrowserDroppedEventKind, number>>,

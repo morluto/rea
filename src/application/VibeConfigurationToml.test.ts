@@ -90,7 +90,6 @@ describe("Mistral Vibe TOML configuration", () => {
         "mistralai",
       ]);
 
-      // Add rea
       const addedText = serializeVibeServers(
         parsed,
         { ...parsed.servers, rea: REA_ENTRY },
@@ -112,7 +111,6 @@ describe("Mistral Vibe TOML configuration", () => {
       expect(afterAdd.document.active_model).toBe("devstral-2");
       expect(afterAdd.document.tools).toEqual({ auto_approve: ["read_file"] });
 
-      // Update rea in place
       const updatedEntry = {
         ...REA_ENTRY,
         command: "/opt/node24/bin/node",
@@ -128,7 +126,6 @@ describe("Mistral Vibe TOML configuration", () => {
       expect(afterUpdate.document.mcp_servers).toHaveLength(3);
       expect(afterUpdate.servers.rea).toEqual(updatedEntry);
 
-      // Remove rea
       const { rea: removed, ...remainingServers } = afterUpdate.servers;
       expect(removed).toBeDefined();
       const removedText = serializeVibeServers(
@@ -292,7 +289,6 @@ describe("Mistral Vibe TOML configuration", () => {
       parseClientConfiguration(separated, "vibe"),
     );
 
-    // Update rea in place (changes launcher and env)
     const updatedText = serializeVibeServers(
       parsed,
       { ...parsed.servers, rea: REA_ENTRY },
@@ -320,7 +316,6 @@ describe("Mistral Vibe TOML configuration", () => {
       },
     ]);
 
-    // Remove rea cleanly even when its [mcp_servers.env] is separated by [tools]
     const { rea: _removed, ...remaining } = parsed.servers;
     const removedText = serializeVibeServers(parsed, remaining, separated);
     for (const comment of [

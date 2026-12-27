@@ -6,7 +6,6 @@ import {
   readModelFixtureBody,
 } from "./model-fixture-server.mjs";
 
-/** Exercise native Anthropic adapters locally, without live-provider claims. */
 export const createAnthropicModelFixture = async ({ directory, onRequest }) => {
   const requests = [];
   const probes = [];
@@ -16,7 +15,6 @@ export const createAnthropicModelFixture = async ({ directory, onRequest }) => {
       try {
         const body = await readModelFixtureBody(request);
         const path = new URL(request.url, "http://localhost").pathname;
-        // Retain producer bodies and URLs, without transport authentication headers.
         await writeFile(
           join(directory, `claude-incoming-${++incoming}.json`),
           JSON.stringify({ method: request.method, path: request.url, body }),

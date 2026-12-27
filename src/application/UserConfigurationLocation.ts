@@ -36,7 +36,6 @@ const configFileAt = (root: string, platform: NodeJS.Platform): string =>
     platform,
   );
 
-/** Retain the caller's native traversal to the selected config file. */
 export const userConfigFilePath = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -47,7 +46,6 @@ export const userConfigFilePath = (
     platform,
   );
 
-/** Settings needed to select the saved file with the current literal values. */
 export const userConfigLocationSettings = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -60,7 +58,6 @@ export const userConfigLocationSettings = (
   ]);
 };
 
-/** A session-independent locator for clients that rely on saved defaults. */
 export const userConfigRegistrationFallback = (
   environment: Readonly<NodeJS.ProcessEnv>,
   platform: NodeJS.Platform,
@@ -73,7 +70,6 @@ export const userConfigRegistrationFallback = (
     : { XDG_CONFIG_HOME: selected };
 };
 
-/** The locator is a fallback. All other proposed settings are overrides. */
 export const registrationEnvironmentProposal = (
   proposed: Readonly<Record<string, string>>,
 ): {

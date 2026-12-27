@@ -12,8 +12,6 @@ import { mcpToolCatalogProfileSchema } from "../../../src/config/mcpToolCatalogP
 import { listServedTools } from "../../fixtures/servedToolCatalog.js";
 
 describe("portable regex grammar", () => {
-  // Each refused construct failed to compile in at least one of V8 (plain,
-  // `u`, `v`), Python `re`, Go `regexp`, Rust `regex` or `fancy-regex`.
   it.each([
     ["^[^\\0]*$", "octal-or-backreference"],
     ["^[^\\uD800-\\uDFFF]*$", "unicode-escape"],
@@ -146,8 +144,6 @@ it("advertises every profile within the portable dialect", async () => {
         REA_MCP_TOOL_CATALOG_PROFILE: catalog,
       });
       const combination = `${output}/${catalog}`;
-      // Every combination advertises local path patterns, so the grammar
-      // check is never vacuous.
       expect(
         tools.flatMap(({ inputSchema }) =>
           advertisedSchemaPatterns(inputSchema),
@@ -160,13 +156,10 @@ it("advertises every profile within the portable dialect", async () => {
           description: tool.description,
           inputSchema: tool.inputSchema,
         });
-        // SDK clients compile every listed output schema.
         for (const violation of advertisedOutputPatternViolations(tool))
           outputViolations.push(
             `${combination} ${tool.name} ${violation.path} ${violation.detail ?? ""}`,
           );
-        // The grammar was checked against seven engines offline; this keeps
-        // V8's own modes checked in CI.
         for (const schema of [tool.inputSchema, tool.outputSchema])
           for (const { path, pattern } of advertisedSchemaPatterns(schema))
             for (const flags of ["", "u", "v"])

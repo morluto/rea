@@ -268,7 +268,6 @@ describe("browser scenario MCP tool", () => {
         alignment: { status: "aligned", aligned_steps: 2 },
       },
     });
-    // The same capture named by its retained Evidence compares identically.
     const capturedId = Reflect.get(
       captured.structuredContent ?? {},
       "evidence_id",
@@ -408,7 +407,6 @@ test("delivers a retained summary and pages its exact steps", async () => {
     "scenario_start",
     "settle",
   ]);
-  // Delivery detail is neither sent to the provider nor recorded as a scenario parameter.
   expect(provider.scenarios[0]).not.toHaveProperty("detail");
   const parent = session.evidenceById(summary.parent_evidence_id);
   expect(parent?.operation).toBe("capture_browser_scenario");
@@ -449,4 +447,38 @@ test("delivers a retained summary and pages its exact steps", async () => {
     error: { code: "invalid_request" },
   });
   expect(provider.scenarios).toHaveLength(1);
+});
+
+test("admits a browser-socket connect scenario once and records its endpoint redacted", async () => {
+  const provider = new FakeBrowserScenarioProvider();
+  const session = createTestBinarySession(() => ({
+    execute: () => Promise.resolve(observed(null)),
+    close: () => Promise.resolve(ok(null)),
+  }));
+  const { client } = await createApplicationMcpHarness({
+    session,
+    clientIdentity: { name: "browser-scenario-socket", version: "1" },
+    serverOptions: { browserScenarioCapture: provider },
+  });
+  const socket = "ws://127.0.0.1:9222/devtools/browser/socket-id";
+  const redacted = "ws://127.0.0.1:9222/devtools/browser/[REDACTED]";
+  const captured = await client.callTool({
+    name: "capture_browser_scenario",
+    arguments: {
+      ...minimalScenario(),
+      browser: { mode: "connect", cdp_endpoint: socket, target_id: "page-1" },
+    },
+  });
+  expect(captured.isError, JSON.stringify(captured)).not.toBe(true);
+  expect(provider.scenarios[0]?.browser).toMatchObject({
+    mode: "connect",
+    cdp_endpoint: { transport: "browser_websocket", recorded: redacted },
+    target_id: "page-1",
+  });
+  expect(captured.structuredContent).toMatchObject({
+    parameters: {
+      browser: { mode: "connect", cdp_endpoint: redacted, target_id: "page-1" },
+    },
+  });
+  expect(JSON.stringify(captured.structuredContent)).not.toContain("socket-id");
 });

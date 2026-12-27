@@ -40,7 +40,6 @@ const cleanupOwner = (resource: string, close: () => Promise<void>) => {
   return { resource, lease };
 };
 
-/** Compose script and map scopes and retain their owners across cleanup retries. */
 export class WebArtifactCleanup {
   readonly resources: ArtifactResourceScope;
   readonly scripts: WebScriptArtifactPort;

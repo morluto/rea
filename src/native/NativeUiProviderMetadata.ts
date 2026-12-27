@@ -17,7 +17,6 @@ const WINDOWS_UI_TARGET_APPLICABILITY: TargetApplicability = Object.freeze({
     "Native UI observation on Windows requires an active PE executable target.",
 });
 
-/** Declare cross-platform native UI observation coverage without starting a helper. */
 export const nativeUiCapabilities = (
   platform: NodeJS.Platform,
 ): readonly CapabilityDescriptor[] => {

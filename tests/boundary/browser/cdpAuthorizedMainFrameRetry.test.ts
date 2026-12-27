@@ -220,8 +220,6 @@ it("withholds the final session URL when the proposed root has a parent", async 
   expect(frameReads(browser)).toHaveLength(2);
 });
 
-// Keep socket delivery real. Advance the clock only after the parsed reply
-// has placed the operation at the retry delay.
 const useAuthorizationClock = (advanceRetries: boolean) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const retry = phaseArrival();

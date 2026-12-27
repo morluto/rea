@@ -1,12 +1,18 @@
 # JavaScript and Electron application artifacts
 
-For captured or bundled JavaScript that needs readable source recovery, use
-`recover_javascript_sources` with an absolute `path` and absent
-`output_directory`. Supply related runtime/shared/lazy files in
-`additional_paths` when advertised, then analyze the returned `analysis_input`
-directory together. Each input retains its own snapshot, digest and byte-range
-provenance; inputs and recovered code are never executed. Recovery requires a
-caller-supplied Wakaru on Linux x64; see [the recovery guide](https://github.com/morluto/rea/blob/main/docs/guides/javascript/javascript-recovery.md).
+For captured or bundled JavaScript that needs readable source recovery, choose
+the workflow based on host support:
+
+- **Supported Linux x64 host (integrated recovery available):** use
+  `recover_javascript_sources` with an absolute `path` and absent
+  `output_directory`. Supply related runtime/shared/lazy files in
+  `additional_paths` when needed, then analyze the returned `analysis_input`
+  directory together. Each input retains its own snapshot, digest and byte-range
+  provenance; inputs and recovered code are never executed. Recovery requires a
+  caller-supplied Wakaru on Linux x64 and `prlimit`; see [the recovery guide](https://github.com/morluto/rea/blob/main/docs/guides/javascript/javascript-recovery.md).
+- **Unsupported host (for example, Windows):** when a recovery tool has
+  produced a modules directory, use `analyze_javascript_application` on that
+  directory. See [manual recovery on unsupported hosts](https://github.com/morluto/rea/blob/main/docs/guides/javascript/javascript-recovery.md#unsupported-hosts-and-manual-recovery-example-windows).
 
 Use `analyze_javascript_application` directly on the operator-supplied ASAR or
 extracted tree. When the question concerns known source paths and the connected
@@ -256,15 +262,11 @@ returned by the producer on the same MCP connection. Resolution does not run
 analysis or select a provider; findings remain inline. For summary or inspection
 replies, select the complete `normalized_result.parent_evidence_id`. Native
 observation arrays and runtime reconciliation's `static_layers[].analysis` and
-`runtime_observations[]` also accept exact references where advertised. Each
-source can independently be inline or retained, preserving identity, coverage
-and unknowns. CLI workflows advertising `--evidence-bundle` resolve these inputs
-from the explicitly selected bundle. `close_binary` releases the engine while
-retaining references and complete Unknown history on the same MCP connection.
-`reset_investigation` explicitly clears them; optional `save_path` checkpoints the
-complete bundle before clearing. Import that bundle in another connection to
-restore its original references. Retention is bounded, in-memory and never silently
-evicted; `binary_session.investigation` reports the budget. A missing reference
+`runtime_observations[]` also accept exact references where advertised. CLI
+workflows advertising `--evidence-bundle` resolve these inputs from the
+explicitly selected bundle. To end or checkpoint the investigation, follow
+[Finish the task](../SKILL.md#finish-the-task). Retention is bounded, in-memory
+and never silently evicted; `binary_session.investigation` reports the budget. A missing reference
 includes its ID and recovery guidance.
 
 For exact file/native metadata or processing gaps, use

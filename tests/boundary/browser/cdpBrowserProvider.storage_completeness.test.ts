@@ -14,9 +14,7 @@ const inspect = async (options: FakeOptions, includeFingerprints = true) => {
   const browser = await startFakeCdpBrowser(options);
   trackBrowser(browser);
   const input = inspectWebPageInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
     include_storage_keys: true,
     include_storage_fingerprints: includeFingerprints,
@@ -139,7 +137,6 @@ it.each(["unavailable", "malformed"] as const)(
       total_changes: 0,
     });
 
-    // Missing or invalid peer values establish neither removal nor addition.
     for (const partial of [[], [["shared-key", null]]]) {
       entries = partial;
       const incomplete = await capture();

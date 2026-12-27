@@ -10,7 +10,6 @@ const ENHANCED_OPERATIONS: ReadonlySet<string> = new Set(
   ENHANCED_TOOL_CONTRACTS.map(({ name }) => name),
 );
 
-/** Attribute preview and active operations to the same selected provider. */
 export const routeProviderIdentity = (
   route: SessionProviderRoute,
   operation?: string,
@@ -36,7 +35,6 @@ export const routeProviderIdentity = (
   return structuredClone(selected);
 };
 
-/** Route live-state admission; workflow and resource lifecycle guards belong to callers. */
 export const routeAllowsSnapshotReplay = (
   route: SessionProviderRoute | undefined,
   operation: string,

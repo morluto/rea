@@ -30,7 +30,6 @@ cliTest.skipIf(process.platform !== "linux")(
     const tools = await writeStubTools(root);
     const environment = pcapStubEnvironment(root, tools);
 
-    // The 18-byte capture exceeds an 8-byte snapshot budget before tshark runs.
     const input = await cli.run({
       arguments: [
         "inspect-pcap-capture",
@@ -65,7 +64,6 @@ cliTest.skipIf(process.platform !== "linux")(
       },
     });
 
-    // The stub's tshark JSON exceeds a 16-byte output budget.
     const output = await cli.run({
       arguments: [
         "inspect-pcap-capture",
@@ -88,7 +86,6 @@ cliTest.skipIf(process.platform !== "linux")(
       },
     });
 
-    // The same complete capture succeeds with the defaults.
     const admitted = await cli.run({
       arguments: ["inspect-pcap-capture", path, "--json"],
       environment,
@@ -116,7 +113,6 @@ cliTest.skipIf(process.platform !== "linux")(
   },
 );
 
-/** Valid TShark JSON padded with whitespace past the 8 MiB default. */
 const padded = (json: string) =>
   `[${" ".repeat(8 * 1024 * 1024 + 1024)}${json.slice(1)}`;
 const RAISED = { output_bytes: 9 * 1024 * 1024 };
@@ -142,7 +138,6 @@ cliTest.skipIf(process.platform !== "linux")(
     expect(refused.json).toMatchObject({
       details: { limit: parameterLimit("output_bytes", 8 * 1024 * 1024) },
     });
-    // Both passes, base and DNS, run within the raised budget.
     const admitted = await cli.run({
       arguments: [
         "inspect-pcap-capture",

@@ -1,17 +1,12 @@
 import type {
-  HardwareChannelCategory,
   HardwareChannelDirection,
   HardwareTargetBasis,
 } from "./hardwareInstructionChannels.js";
-
-export interface ClassifiedInstruction {
-  readonly mnemonic: string;
-  readonly category: HardwareChannelCategory;
-  readonly direction: HardwareChannelDirection;
-  readonly target: string | null;
-  readonly target_description: string | null;
-  readonly target_basis: HardwareTargetBasis;
-}
+import {
+  untargetedControl,
+  type ClassifiedInstruction,
+  type FixedInstructionTable,
+} from "./hardwareInstructionClassification.js";
 
 const RISCV_CSR_DESCRIPTIONS: Readonly<Record<string, string>> = {
   mstatus: "Machine Status Register",
@@ -97,15 +92,7 @@ const RISCV_PSEUDO_WRITE_SET_OPS: ReadonlySet<string> = new Set([
   "csrci",
 ]);
 
-const RISCV_CONTROL_OPS: Readonly<
-  Record<
-    string,
-    {
-      readonly category: HardwareChannelCategory;
-      readonly description: string;
-    }
-  >
-> = {
+const RISCV_CONTROL_OPS: FixedInstructionTable = {
   mret: {
     category: "privilege_or_trap",
     description: "Machine-mode Trap Return",
@@ -137,21 +124,26 @@ const RISCV_CONTROL_OPS: Readonly<
   },
 };
 
+const csrInstruction = (
+  mnemonic: string,
+  direction: HardwareChannelDirection,
+  csr: ReturnType<typeof describeRiscvCsr>,
+): ClassifiedInstruction => ({
+  mnemonic,
+  category: "csr",
+  direction,
+  target: csr.target,
+  target_description: csr.description,
+  target_basis: csr.basis,
+});
+
 export const classifyRiscvInstruction = (
   mnemonic: string,
   operands: readonly string[],
 ): ClassifiedInstruction | null => {
   const fixed = RISCV_CONTROL_OPS[mnemonic];
-  if (fixed !== undefined) {
-    return {
-      mnemonic,
-      category: fixed.category,
-      direction: "control",
-      target: null,
-      target_description: fixed.description,
-      target_basis: "not_applicable",
-    };
-  }
+  if (fixed !== undefined)
+    return untargetedControl(mnemonic, fixed.category, fixed.description);
 
   if (RISCV_EXPLICIT_CSR_OPS.has(mnemonic) && operands.length >= 3) {
     const csr = describeRiscvCsr(operands[1]!);
@@ -165,26 +157,12 @@ export const classifyRiscvInstruction = (
     ) {
       direction = "read";
     }
-    return {
-      mnemonic,
-      category: "csr",
-      direction,
-      target: csr.target,
-      target_description: csr.description,
-      target_basis: csr.basis,
-    };
+    return csrInstruction(mnemonic, direction, csr);
   }
 
   if (mnemonic === "csrr" && operands[1] !== undefined) {
     const csr = describeRiscvCsr(operands[1]);
-    return {
-      mnemonic,
-      category: "csr",
-      direction: "read",
-      target: csr.target,
-      target_description: csr.description,
-      target_basis: csr.basis,
-    };
+    return csrInstruction(mnemonic, "read", csr);
   }
 
   if (RISCV_PSEUDO_WRITE_SET_OPS.has(mnemonic) && operands.length >= 2) {
@@ -198,14 +176,7 @@ export const classifyRiscvInstruction = (
         : isZeroRegister(operands[1]);
       if (zeroSource) direction = "read";
     }
-    return {
-      mnemonic,
-      category: "csr",
-      direction,
-      target: csr.target,
-      target_description: csr.description,
-      target_basis: csr.basis,
-    };
+    return csrInstruction(mnemonic, direction, csr);
   }
 
   return null;

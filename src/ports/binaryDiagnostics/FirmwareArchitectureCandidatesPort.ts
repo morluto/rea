@@ -9,7 +9,6 @@ import type {
 } from "../../domain/firmware/firmwareArchitectureCandidates.js";
 import type { Result } from "../../domain/result.js";
 
-/** Stable read and firmware CPU/endianness/base candidate scanning, independent of a disassembler session. */
 export interface FirmwareArchitectureCandidatesPort {
   readonly identity: ProviderIdentity;
   close?(): Promise<void>;

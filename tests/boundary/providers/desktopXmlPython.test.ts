@@ -11,17 +11,14 @@ import {
   typescriptFileView,
 } from "../../support/desktopExportPython.js";
 
-/** Inkscape's saves of the poster, before and after the headline was changed. */
 const posters = () => savedEnds("inkscape", "poster.svg");
 
-/** LibreOffice Writer's saves of the flyer, before and after the date was changed, zipped with their mimetype. */
 const flyers = () =>
   savedEnds("libreoffice", "content.xml", "flyer.odt", odtOf);
 
 const POSTER = "Pictures/poster.svg";
 const FLYER = "Documents/flyer.odt";
 
-/** The poster's checks: its headline's text, then a setting Inkscape keeps in a namespaced attribute. */
 const POSTER_CHECKS: DesktopTaskCheck[] = [
   {
     id: "headline",

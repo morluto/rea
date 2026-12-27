@@ -58,7 +58,6 @@ export type FunctionRelationshipComparison = {
     }
 );
 
-/** Names observed at different procedure entries do not uniquely identify an overload. */
 const ambiguousProcedureNames = (
   snapshots: readonly FunctionSnapshot[],
 ): Set<string> => {
@@ -196,7 +195,6 @@ const project = (
   return facts;
 };
 
-/** Ambiguity blocks equality, but a known label can still contradict another label. */
 const endpointKey = (value: Endpoint | null): string | null => {
   if (value === null || value.kind === "unknown") return null;
   return canonicalJson(
@@ -216,7 +214,6 @@ const constraints = (
     kind: fact.kind === null ? null : canonicalJson(fact.kind),
   }));
 
-/** Compare parsed endpoint and kind facts without replacing partial knowledge with absence. */
 export const compareFunctionRelationships = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,
@@ -274,29 +271,24 @@ const compareRelationshipFacts = (
     limitations.push(
       "At least one provider did not expose reference kinds, so compatible endpoints do not prove equal edge semantics.",
     );
+  const compatible = referenceFactsCompatible(
+    constraints(leftFacts),
+    constraints(rightFacts),
+  );
+  if (!compatible)
+    limitations.unshift(
+      "Known relationship facts cannot be paired without contradicting an endpoint or reference kind.",
+    );
   const context = {
     leftCount: leftFacts.length,
     rightCount: rightFacts.length,
     limitations,
   };
-  if (
-    !referenceFactsCompatible(constraints(leftFacts), constraints(rightFacts))
-  )
-    return {
-      ...context,
-      status: "changed",
-      left: sorted(leftFacts),
-      right: sorted(rightFacts),
-      limitations: [
-        "Known relationship facts cannot be paired without contradicting an endpoint or reference kind.",
-        ...limitations,
-      ],
-    };
-  if (unknownIdentity || ambiguousIdentity || unknownKinds)
+  if (compatible && (unknownIdentity || ambiguousIdentity || unknownKinds))
     return { ...context, status: "unknown" };
   return {
     ...context,
-    status: "unchanged",
+    status: compatible ? "unchanged" : "changed",
     left: sorted(leftFacts),
     right: sorted(rightFacts),
   };

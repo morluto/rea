@@ -1,4 +1,3 @@
-/** Source-authored thin arm64 Mach-O with class, ordinary bind, and raw pointer slots. */
 export const nativeObjcClassImportMachO = (
   source: "bind" | "chained" = "bind",
 ) => {
@@ -6,16 +5,16 @@ export const nativeObjcClassImportMachO = (
   const nonClassAddress = "0x100001008";
   const unboundAddress = "0x100001010";
   const bindStream = Buffer.from([
-    0x11, // Set dylib ordinal 1.
+    0x11,
     0x40,
     ...Buffer.from("_OBJC_CLASS_$_Document\0"),
-    0x51, // Set pointer bind type.
+    0x51,
     0x71,
-    0x00, // Segment 1, offset 0.
-    0x90, // Bind class slot and advance.
+    0x00,
+    0x90,
     0x40,
     ...Buffer.from("_free\0"),
-    0x90, // Bind an ordinary symbol at the next slot.
+    0x90,
     0x00,
   ]);
   const bindOffset = 0x300;
@@ -73,26 +72,26 @@ export const nativeObjcClassImportMachO = (
   } else {
     const symbols = Buffer.from("_OBJC_CLASS_$_Document\0");
     const payload = Buffer.alloc(68 + symbols.length);
-    payload.writeUInt32LE(28, 4); // Starts table.
-    payload.writeUInt32LE(64, 8); // Imports table.
-    payload.writeUInt32LE(68, 12); // Symbol pool.
-    payload.writeUInt32LE(1, 16); // One import.
-    payload.writeUInt32LE(1, 20); // DYLD_CHAINED_IMPORT.
-    payload.writeUInt32LE(2, 28); // Two segments.
-    payload.writeUInt32LE(12, 36); // Only __DATA has starts.
+    payload.writeUInt32LE(28, 4);
+    payload.writeUInt32LE(64, 8);
+    payload.writeUInt32LE(68, 12);
+    payload.writeUInt32LE(1, 16);
+    payload.writeUInt32LE(1, 20);
+    payload.writeUInt32LE(2, 28);
+    payload.writeUInt32LE(12, 36);
     payload.writeUInt32LE(24, 40);
     payload.writeUInt16LE(0x1000, 44);
-    payload.writeUInt16LE(6, 46); // DYLD_CHAINED_PTR_64_OFFSET.
-    payload.writeBigUInt64LE(0x1000n, 48); // __DATA offset from image base.
-    payload.writeUInt16LE(1, 60); // One page starting at slot zero.
-    payload.writeUInt32LE(1, 64); // Dylib 1, symbol at pool offset zero.
+    payload.writeUInt16LE(6, 46);
+    payload.writeBigUInt64LE(0x1000n, 48);
+    payload.writeUInt16LE(1, 60);
+    payload.writeUInt32LE(1, 64);
     symbols.copy(payload, 68);
     view.setUint32(dyld, 0x80000034, true); // LC_DYLD_CHAINED_FIXUPS
     view.setUint32(dyld + 4, 16, true);
     view.setUint32(dyld + 8, bindOffset, true);
     view.setUint32(dyld + 12, payload.length, true);
     payload.copy(bytes, bindOffset);
-    view.setBigUint64(slotOffset, 1n << 63n, true); // Terminal bind to import 0.
+    view.setBigUint64(slotOffset, 1n << 63n, true);
   }
 
   return {

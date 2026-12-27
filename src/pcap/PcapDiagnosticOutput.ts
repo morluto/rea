@@ -7,21 +7,15 @@ import {
 import { jsonStringSourceSpans } from "../domain/jsonStringSourceSpans.js";
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 
-// These are protocol facts, not a heuristic for names or arbitrary text.
 const HTTP_URI_FIELDS = new Map<string, PcapHttpUriRole>(
   Object.entries(PCAP_HTTP_URI_FIELDS),
 );
 
 interface ProjectedJsonDiagnostic {
   readonly text: string;
-  /** Unclassified data was withheld; format validity is a separate fact. */
   readonly partial: boolean;
 }
 
-/** Preserve the source JSON spelling except for transport userinfo spans.
- * An invalid/unfinished token and its suffix are withheld, never guessed.
- * No object tree is assembled; input is already bounded by the command owner.
- */
 const projectHttpJsonDiagnostic = (text: string): ProjectedJsonDiagnostic => {
   if (text.length === 0) return { text, partial: false };
   const invalidJson = {};
@@ -99,7 +93,6 @@ const projectHttpJsonDiagnostic = (text: string): ProjectedJsonDiagnostic => {
   return { text: chunks.join(""), partial };
 };
 
-/** One command's lazy, single-entry diagnostic cache; no cross-capture state. */
 export const createPcapDiagnosticProjection = (httpJson: boolean) => {
   let cachedSource: string | undefined;
   let cached: ProjectedJsonDiagnostic | undefined;

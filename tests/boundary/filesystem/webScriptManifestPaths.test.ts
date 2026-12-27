@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { exportWebScripts } from "../../../src/application/WebScriptExportService.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { LocalWebScriptArtifacts } from "../../../src/browser/assets/LocalWebScriptArtifacts.js";
@@ -136,7 +138,6 @@ it("reads equivalent local manifest spellings without changing reported identity
     `${fixture.root}${sep}nested${sep}..${sep}manifest.json`,
   ]);
   const fromWorkingDirectory = relative(process.cwd(), fixture.manifestPath);
-  // A target on another Windows drive has no relative path from this cwd.
   if (!isAbsolute(fromWorkingDirectory))
     paths.add(`.${sep}${fromWorkingDirectory}`);
   for (const operation of [
@@ -208,7 +209,6 @@ it.each(["trace_web_module_imports", "trace_web_source_location"] as const)(
   "refuses Windows backslash source interpretation for %s",
   async (operation) => {
     const fixture = await literalManifest();
-    // Exercise the Windows admission branch; this is not native Windows IO.
     const artifacts = new LocalWebScriptArtifacts(
       operation,
       undefined,
@@ -247,19 +247,17 @@ it.skipIf(process.platform === "win32")(
   async () => {
     const fixture = await literalManifest();
     await writeFile(join(fixture.root, "sibling.js"), "wrong sibling source");
-    const artifacts = new LocalWebScriptArtifacts("trace_web_module_imports");
-    try {
-      const result = await artifacts.load({
-        manifest_path: fixture.manifestPath,
-        script_index: 0,
-      });
-      if (!result.ok) throw result.error;
-      expect(result.value.source).toBe(fixture.artifact.source);
-      expect(result.value.sourceFile.path).toBe(
-        join(fixture.root, "files", literalSourcePath),
-      );
-    } finally {
-      await artifacts.close();
-    }
+    const artifacts = closedAfterTest(
+      new LocalWebScriptArtifacts("trace_web_module_imports"),
+    );
+    const result = await artifacts.load({
+      manifest_path: fixture.manifestPath,
+      script_index: 0,
+    });
+    if (!result.ok) throw result.error;
+    expect(result.value.source).toBe(fixture.artifact.source);
+    expect(result.value.sourceFile.path).toBe(
+      join(fixture.root, "files", literalSourcePath),
+    );
   },
 );

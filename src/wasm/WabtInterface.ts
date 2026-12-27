@@ -1,3 +1,4 @@
+import { analysisErrorRemediationAction } from "../domain/analysisErrorPresentation.js";
 import { decodeStrictUtf8 } from "../domain/strictUtf8.js";
 import { WabtAdmissionError } from "./WabtAdmissionError.js";
 import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
@@ -72,7 +73,6 @@ const scanAtomEnd = (form: string, start: number): number => {
   return i;
 };
 
-/** Split direct WAT children only; function instruction bodies are never materialized. */
 const splitParts = (form: string, maximumBytes?: number): readonly string[] => {
   const limit = maximumBytes ?? DEFAULT_WASM_INTERFACE_REPRESENTATION_BYTES;
   if (!Number.isSafeInteger(limit) || limit < 0)
@@ -266,8 +266,6 @@ const parseFormSignature = (
 ): WasmInterfaceSignature | null => {
   const kind = parts[0];
   if (kind === "func" || kind === "tag") {
-    // Interpret group heads through the same comment/whitespace framing as
-    // their values; raw prefixes can mistake an explicit type for no type.
     const childGroups: (readonly string[] | undefined)[] = Array(parts.length);
     let typeUse: readonly string[] | undefined;
     for (let i = 1; i < parts.length; i++) {
@@ -418,7 +416,6 @@ const appendExportEntry = (ctx: DecoderContext, formIndex: number): void => {
   ctx.result.entries.push(entry);
 };
 
-/** Read only the leading WAT form keyword without splitting or retaining children. */
 const readFormHead = (form: string): string | undefined => {
   const last = form.length - 1;
   const i = skipWatTrivia(form, 1, last);
@@ -429,7 +426,6 @@ const readFormHead = (form: string): string | undefined => {
   return end > i ? form.slice(i, end) : undefined;
 };
 
-/** Resolve index spaces at the producer, not from retained raw WAT in consumers. */
 const decodeWabtInterface = (
   forms: readonly string[],
   result: WasmInterface,
@@ -494,12 +490,9 @@ const decodeWabtInterface = (
   for (const i of importIndices) appendImportEntry(ctx, i);
   for (const i of definitionIndices) addDefinition(ctx, getFormParts(i));
   for (const i of exportIndices) appendExportEntry(ctx, i);
-  // Unsupported signatures leave inventory completeness intact. A missing
-  // signature is unknown per entry, not proof that a name is absent.
   return result;
 };
 
-/** New typed coverage may be incomplete without discarding existing decoded WAT Evidence. */
 export const parseWabtInterface = (
   forms: readonly string[],
   maximumBytes?: number,
@@ -511,8 +504,8 @@ export const parseWabtInterface = (
     if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
     result.state = "partial";
     result.issues.push(cause.message);
-    if (cause.remediationAction !== undefined)
-      result.issues.push(cause.remediationAction);
+    const remediation = analysisErrorRemediationAction(cause);
+    if (remediation !== undefined) result.issues.push(remediation);
     return result;
   }
 };

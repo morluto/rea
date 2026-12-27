@@ -10,8 +10,7 @@ import {
   searchGuidanceInputSchema,
 } from "../contracts/guidanceContracts.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
-import { logCliCommand } from "../cliLogging.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
+import { logCliResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { registerCliCommand } from "./commandRegistry.js";
 import type { CliInstance } from "./types.js";
@@ -20,7 +19,6 @@ import { ownCliProcessResource } from "./cliResources.js";
 
 let retainedResources: ArtifactResourceScope | undefined;
 
-/** Release CLI-owned guidance descriptors, retaining failed cleanup for retry. */
 ownCliProcessResource("guidance", async () => {
   const resources = retainedResources;
   if (resources === undefined) return;
@@ -28,7 +26,6 @@ ownCliProcessResource("guidance", async () => {
   if (retainedResources === resources) retainedResources = undefined;
 });
 
-/** Register offline search and retrieval for the installed REA guide bundle. */
 export const registerGuidanceCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -55,7 +52,6 @@ export const registerGuidanceCommands = (
             .describe(
               "Required with --action read; locator returned by search",
             ),
-          // Decimal tokens only: numeric coercion would read "0x2" as 2.
           limit: cliDecimalField(searchGuidanceLimitSchema.optional()).describe(
             "Maximum search matches; search only, defaults to 8",
           ),
@@ -94,31 +90,29 @@ export const registerGuidanceCommands = (
           }
         }),
       run: ({ options }) =>
-        logCliCommand(logger, CLI_COMMANDS.guidance, async () => {
+        logCliResult(logger, CLI_COMMANDS.guidance, undefined, () => {
           const resources = (retainedResources ??= new ArtifactResourceScope());
-          const result =
-            options.action === "search"
-              ? await searchGuidance(
-                  {
-                    ...(options.query === undefined
-                      ? {}
-                      : { query: options.query }),
-                    ...(options.limit === undefined
-                      ? {}
-                      : { limit: options.limit }),
-                    ...(options.cursor === undefined
-                      ? {}
-                      : { cursor: options.cursor }),
-                  },
-                  resources,
-                )
-              : await readGuidanceSection(
-                  {
-                    locator: options.locator,
-                  },
-                  resources,
-                );
-          return result.ok ? result.value : projectAnalysisError(result.error);
+          return options.action === "search"
+            ? searchGuidance(
+                {
+                  ...(options.query === undefined
+                    ? {}
+                    : { query: options.query }),
+                  ...(options.limit === undefined
+                    ? {}
+                    : { limit: options.limit }),
+                  ...(options.cursor === undefined
+                    ? {}
+                    : { cursor: options.cursor }),
+                },
+                resources,
+              )
+            : readGuidanceSection(
+                {
+                  locator: options.locator,
+                },
+                resources,
+              );
         }),
     },
     {

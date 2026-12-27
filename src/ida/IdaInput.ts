@@ -7,7 +7,6 @@ import { idaAddressSchema } from "./IdaProtocolValues.js";
 import { analysisInputErrorFromIssues } from "../domain/inputIssueProjection.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** Apply the named public contract and IDA's explicit-address boundary before startup. */
 export const parseIdaInput = (
   operation: string,
   parameters: Readonly<Record<string, JsonValue>>,
@@ -20,7 +19,7 @@ export const parseIdaInput = (
         operation,
         parsed?.error.issues ?? [],
         parameters,
-        { cause: parsed?.error },
+        { cause: parsed?.error, schema: contract?.inputSchema },
       ),
     );
   if (operation === "xrefs" && typeof parameters.address !== "string")

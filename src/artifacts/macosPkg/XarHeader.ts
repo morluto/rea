@@ -1,4 +1,7 @@
-import { BinaryReader } from "../../domain/binaryContainer.js";
+import {
+  BinaryReader,
+  safeUnsignedBinaryNumber,
+} from "../../domain/binaryContainer.js";
 import {
   MACOS_PKG_FORMAT,
   MACOS_PKG_MAX_TOC_COMPRESSED_BYTES,
@@ -19,7 +22,8 @@ const asSafeLength = (
   value: bigint,
   field: string,
 ): Result<number, MacosPkgParseError> => {
-  if (value < 0n || value > BigInt(Number.MAX_SAFE_INTEGER))
+  const length = safeUnsignedBinaryNumber(value);
+  if (length === null)
     return err(
       malformedInput(
         MACOS_PKG_FORMAT,
@@ -27,7 +31,7 @@ const asSafeLength = (
         { field },
       ),
     );
-  return ok(Number(value));
+  return ok(length);
 };
 
 const tocLimitFailure = (
@@ -46,11 +50,6 @@ const tocLimitFailure = (
   );
 };
 
-/**
- * Parse the 28-byte xar header. Extra header bytes declared by `size` are not
- * interpreted; the TOC begins at that size. Fail-closed on a short buffer,
- * wrong magic, or a size that cannot hold this header.
- */
 export const parseXarHeader = (
   header: Buffer,
 ): Result<XarHeader, MacosPkgParseError> => {
@@ -59,7 +58,14 @@ export const parseXarHeader = (
       truncatedInput(
         MACOS_PKG_FORMAT,
         `XAR header is truncated: ${String(header.length)} bytes, expected ${String(XAR_HEADER_MIN_BYTES)}`,
-        { field: "header" },
+        {
+          offset: 0,
+          field: "header",
+          extent: {
+            availableBytes: header.length,
+            requiredBytes: XAR_HEADER_MIN_BYTES,
+          },
+        },
       ),
     );
   const reader = new BinaryReader(header, false, MACOS_PKG_FORMAT);

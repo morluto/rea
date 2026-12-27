@@ -181,7 +181,6 @@ it("retains selected target identity when cancellation arrives after its complet
   }
 });
 
-// Simulated decoder writes a reply; the selected object is never executed.
 it("retains admitted layout through reply close failure and cancellation, then resolves cleanup", async () => {
   await prepareProcessOwnershipInspection();
   const root = await createTestTempDirectory("rea-pwntools-reply-close-");

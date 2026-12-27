@@ -1,12 +1,6 @@
 import { toUSVString } from "node:util";
 
-/**
- * The one owner for redacting declared sensitive values: literals a caller
- * explicitly marked sensitive, and transport credentials REA minted itself.
- * Nothing here infers secrecy from names or text patterns; an undeclared value
- * is ordinary evidence. Producers choose what they declare, this module
- * decides how every declared value is found and replaced.
- */
+import { byteToHex } from "../kernel/byteToHex.js";
 
 /**
  * HTTP fields whose values are transport credentials by protocol definition
@@ -20,29 +14,18 @@ export const TRANSPORT_CREDENTIAL_HEADERS: ReadonlySet<string> = new Set([
   "set-cookie",
 ]);
 
-/** Whether an HTTP field name carries a transport credential. */
 export const isTransportCredentialHeader = (name: string): boolean =>
   TRANSPORT_CREDENTIAL_HEADERS.has(name.toLowerCase());
 
-/**
- * Distinct non-empty declarations. Their order does not matter: overlapping
- * occurrences merge into one span in {@link explicitValueSpans}.
- */
 const declaredLiterals = (values: readonly string[]): readonly string[] =>
   [...new Set(values)].filter((literal) => literal !== "");
 
-/** Whether any declared literal occurs in `value`. */
 export const explicitValuesOccurIn = (
   value: string,
   sensitiveValues: readonly string[],
 ): boolean =>
   sensitiveValues.some((literal) => literal !== "" && value.includes(literal));
 
-/**
- * UTF-8 spellings of the declared literals, for searching retained bytes. An
- * unpaired surrogate has no UTF-8 representation; encoding it would invent
- * replacement-character bytes and discard real evidence, so it is skipped.
- */
 export const explicitUtf8Spellings = (
   sensitiveValues: readonly string[],
 ): readonly Buffer[] =>
@@ -51,16 +34,8 @@ export const explicitUtf8Spellings = (
     return encoded.toString("utf8") === value ? [encoded] : [];
   });
 
-/** One occurrence of declared text, as a half-open UTF-16 range. */
 export type ExplicitValueSpan = Readonly<{ start: number; end: number }>;
 
-/**
- * Every occurrence of any declared literal in `value`, in order. Overlapping
- * occurrences (of one literal or of several) merge into one span, so no part
- * of an overlapping declaration survives between two replacements. Spans are
- * produced lazily with one cursor per literal, so a caller that stops at a
- * budget does no further matching work.
- */
 export function* explicitValueSpans(
   value: string,
   sensitiveValues: readonly string[],
@@ -69,8 +44,6 @@ export function* explicitValueSpans(
   const next = literals.map((literal) => value.indexOf(literal));
   let pending: ExplicitValueSpan | undefined;
   for (;;) {
-    // Earliest occurrence wins; matches that start inside the pending span,
-    // including at the same start, merge into it below.
     let selected = -1;
     for (let index = 0; index < literals.length; index += 1)
       if (next[index]! >= 0 && (selected < 0 || next[index]! < next[selected]!))
@@ -89,19 +62,6 @@ export function* explicitValueSpans(
   if (pending !== undefined) yield pending;
 }
 
-/**
- * Encoded spellings a declared value can take in retained evidence:
- * - `uri-component`: `encodeURIComponent`;
- * - `uri-query`: a WHATWG special-URL query, which also escapes `'`;
- * - `uri-plus-space`: a URI component whose spaces are written `+`;
- * - `form`: `application/x-www-form-urlencoded`;
- * - `json-escaped`: the body of a JSON string literal;
- * - `hex`: UTF-8 bytes in lower- and upper-case hex;
- * - `base64`: UTF-8 bytes in base64 and base64url at each of the three byte
- *   alignments inside a longer encoding (only the characters that depend on
- *   the value alone).
- * Percent escapes are upper case; see {@link lowercasePercentEscapes}.
- */
 export type ExplicitSpelling =
   | "uri-component"
   | "uri-query"
@@ -111,7 +71,6 @@ export type ExplicitSpelling =
   | "hex"
   | "base64";
 
-/** Characters of `bytes`' base64 that depend on them alone at a byte offset. */
 const base64Stable = (bytes: Buffer, offset: number): string => {
   const encoded = Buffer.concat([Buffer.alloc(offset), bytes]).toString(
     "base64",
@@ -122,14 +81,28 @@ const base64Stable = (bytes: Buffer, offset: number): string => {
   );
 };
 
+const whatwgQuery = (scalar: string): string => {
+  let encoded = "";
+  for (const byte of Buffer.from(scalar, "utf8")) {
+    const char = String.fromCharCode(byte);
+    encoded +=
+      byte < 0x21 || byte > 0x7e || `"#'<>`.includes(char)
+        ? `%${byteToHex(byte).toUpperCase()}`
+        : char;
+  }
+  return encoded;
+};
+
 const spellingsOf = (value: string, spelling: ExplicitSpelling): string[] => {
-  // URL and form serializers replace unpaired surrogates with U+FFFD.
   const scalar = toUSVString(value);
   switch (spelling) {
     case "uri-component":
       return [encodeURIComponent(scalar)];
     case "uri-query":
-      return [encodeURIComponent(scalar).replace(/'/gu, "%27")];
+      return [
+        encodeURIComponent(scalar).replace(/'/gu, "%27"),
+        whatwgQuery(scalar),
+      ];
     case "uri-plus-space":
       return [encodeURIComponent(scalar).replaceAll("%20", "+")];
     case "form":
@@ -157,10 +130,6 @@ const spellingsOf = (value: string, spelling: ExplicitSpelling): string[] => {
   }
 };
 
-/**
- * The selected encoded spellings of one declared value, distinct and
- * non-empty, excluding the value itself.
- */
 export const explicitTextSpellings = (
   value: string,
   spellings: readonly ExplicitSpelling[],
@@ -172,29 +141,31 @@ export const explicitTextSpellings = (
   ),
 ];
 
-/** The value in UTF-16 of both byte orders, for searching retained bytes. */
+export const browserQueryValueSpelling = (
+  value: string,
+): string | undefined => {
+  const scalar = toUSVString(value);
+  const stripped = scalar.replace(/[\t\n\r]/gu, "");
+  return stripped === scalar || stripped === ""
+    ? undefined
+    : whatwgQuery(stripped);
+};
+
 export const explicitUtf16Spellings = (value: string): readonly Buffer[] => {
   const little = Buffer.from(value, "utf16le");
   return [little, Buffer.from(little).swap16()];
 };
 
-/** Lower-case every percent escape, so spellings compare escape-case-insensitively. */
 export const lowercasePercentEscapes = (value: string): string =>
   value.includes("%")
     ? value.replace(/%[0-9a-f]{2}/giu, (escape) => escape.toLowerCase())
     : value;
 
 export type ExplicitRedactionOptions = Readonly<{
-  /** Preferred marker; a safe fallback is used when it contains a declaration. */
   replacement?: string;
-  /**
-   * The text was cut by an output budget, so its end may hold the start of a
-   * declared value. The longest such prefix is replaced as well.
-   */
   cutOff?: boolean;
 }>;
 
-/** Replace declared literal text values without guessing sensitivity from names. */
 export const redactExplicitText = (
   value: string,
   sensitiveValues: readonly string[],
@@ -223,15 +194,9 @@ export const redactExplicitText = (
     if (tail > 0)
       result = `${result.slice(0, result.length - tail)}${replacement}`;
   }
-  // Replacement boundaries can form another declaration; exclude that text.
   return literals.some((literal) => result.includes(literal)) ? "" : result;
 };
 
-/**
- * Redact declared values in retained output. Output whose observed length
- * exceeds the retained bytes was cut by its budget, so its end is checked for
- * the start of a declared value too.
- */
 export const redactExplicitOutput = (
   output: Readonly<{ text: string; bytes: number; observedBytes: number }>,
   sensitiveValues: readonly string[],
@@ -242,7 +207,6 @@ export const redactExplicitOutput = (
     ...(replacement === undefined ? {} : { replacement }),
   });
 
-/** Length of the longest proper prefix of a declaration that ends `text`. */
 const cutOffPrefixLength = (
   text: string,
   literals: readonly string[],

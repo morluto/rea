@@ -26,6 +26,9 @@ const emptyObjectMethod = (
 ) =>
   t.objectMethod(kind, t.identifier(name), [], t.blockStatement([]), computed);
 
+const objectSpread = (source: t.Expression) =>
+  t.objectExpression([t.spreadElement(source)]);
+
 const preloadProperty = () =>
   t.objectProperty(t.identifier("preload"), t.stringLiteral("./preload.js"));
 const frameOptions = () =>
@@ -51,8 +54,6 @@ it("keeps string spread indices separate from named descriptor fields", () => {
     expect(read("1").status).toBe(text.length > 1 ? "dynamic" : "missing");
     for (const key of ["00", "-0", "1.0", "length"])
       expect(read(key)).toEqual({ status: "missing" });
-    // Nonempty strings keep their indexed inventory partial without expanding
-    // it into character-sized AST nodes or a potentially huge key-name array.
     expect(staticObjectPropertyNames(object)).toEqual({
       status: text.length > 0 ? "partial" : "complete",
       names: ["value"],
@@ -134,7 +135,6 @@ it("preserves ordinary method data values without executing getter effects", () 
 it("leaves only the keys a conditional literal spread can copy unresolved", () => {
   const preload = preloadProperty();
   const flag = t.identifier("flag");
-  // A falsy comparison copies no keys; a string branch copies its indices.
   const comparison = t.binaryExpression("===", flag, t.stringLiteral("darwin"));
   for (const [argument, first, third] of [
     [
@@ -219,8 +219,6 @@ it("keeps fallback and unresolved conditional spreads unknown", () => {
     t.logicalExpression("||", flag, frame),
     t.logicalExpression("??", flag, frame),
     t.conditionalExpression(flag, t.identifier("input"), frame),
-    // A falsy `&&` operand is copied itself, and document.all, the only
-    // falsy object, can carry an expando with any key.
     t.logicalExpression("&&", flag, frame),
     t.logicalExpression(
       "&&",
@@ -234,11 +232,7 @@ it("keeps fallback and unresolved conditional spreads unknown", () => {
         t.objectProperty(t.identifier("key"), t.booleanLiteral(true), true),
       ]),
     ),
-    t.logicalExpression(
-      "&&",
-      comparison,
-      t.objectExpression([t.spreadElement(t.identifier("input"))]),
-    ),
+    t.logicalExpression("&&", comparison, objectSpread(t.identifier("input"))),
   ]) {
     const object = t.objectExpression([preload, t.spreadElement(argument)]);
     expect(staticObjectProperty(object, "preload")).toEqual({
@@ -265,8 +259,6 @@ it("reads nested conditional spreads beyond the former evaluator depth cap", () 
     for (let level = 0; level < levels; level++) argument = wrap(argument);
     return argument;
   };
-  // A left-deep chain nests one level per operand; a recursive reader
-  // overflows the stack at this length.
   let chain: t.Expression = negation();
   for (let operand = 0; operand < 20_000; operand++)
     chain = t.logicalExpression("&&", chain, negation());
@@ -309,13 +301,11 @@ it("reads an inline object nested in 1,024 spreads", () => {
   let object = t.objectExpression([
     t.objectProperty(t.identifier("stdio"), t.stringLiteral("inherit")),
   ]);
-  for (let depth = 0; depth < 1_024; depth++)
-    object = t.objectExpression([t.spreadElement(object)]);
+  for (let depth = 0; depth < 1_024; depth++) object = objectSpread(object);
   expect(staticObjectProperty(object, "stdio").status).toBe("explicit");
-  expect(
-    staticObjectProperty(t.objectExpression([t.spreadElement(object)]), "stdio")
-      .status,
-  ).toBe("explicit");
+  expect(staticObjectProperty(objectSpread(object), "stdio").status).toBe(
+    "explicit",
+  );
 });
 
 it("collects complete own-key sets through bounded literal spreads", () => {
@@ -377,13 +367,11 @@ it("keeps complete key sets across deeply nested finite inline spreads", () => {
   let object = t.objectExpression([
     t.objectProperty(t.identifier("query"), t.objectExpression([])),
   ]);
-  for (let depth = 0; depth < 1_024; depth++)
-    object = t.objectExpression([t.spreadElement(object)]);
+  for (let depth = 0; depth < 1_024; depth++) object = objectSpread(object);
   expect(staticObjectPropertyNames(object).status).toBe("complete");
-  expect(
-    staticObjectPropertyNames(t.objectExpression([t.spreadElement(object)]))
-      .status,
-  ).toBe("complete");
+  expect(staticObjectPropertyNames(objectSpread(object)).status).toBe(
+    "complete",
+  );
 });
 
 it("enumerates a wide inline spread without a variadic call overflow", () => {
@@ -391,7 +379,7 @@ it("enumerates a wide inline spread without a variadic call overflow", () => {
     t.objectProperty(t.identifier(`key${index}`), t.numericLiteral(index)),
   );
   const result = staticObjectPropertyNames(
-    t.objectExpression([t.spreadElement(t.objectExpression(properties))]),
+    objectSpread(t.objectExpression(properties)),
   );
   expect(result.status).toBe("complete");
   if (result.status === "complete") {
@@ -653,11 +641,9 @@ it("bounds conditional copy sources by the keys their branches may copy", () => 
     t.logicalExpression("&&", comparison, version()),
   ]) {
     const read = staticObjectCopyPropertyReader(source);
-    // A possibly copied key is unresolved; every other key is not copied.
     expect(read("minVersion")).toEqual({ status: "dynamic" });
     expect(read("maxVersion")).toEqual({ status: "missing" });
   }
-  // An unresolved `&&` operand is copied itself, so no key is bounded.
   const unresolved = staticObjectCopyPropertyReader(
     t.logicalExpression("&&", flag, version()),
   );

@@ -152,7 +152,7 @@ cliTest(
 );
 
 cliTest.skipIf(HOST_PLATFORM.platform === "win32")(
-  "terminal argument errors honor a requested count or full document",
+  "terminal argument errors preserve details for explicit output requests",
   async ({ cli }) => {
     const invalid = ["setup", "--dry-run", "--skill=maybe"];
     const usage = await cli.run({ arguments: invalid, terminal: true });
@@ -185,5 +185,40 @@ cliTest.skipIf(HOST_PLATFORM.platform === "win32")(
     });
     expect(jsonFull.exitCode).toBe(1);
     expect(JSON.parse(jsonFull.stdout)).toMatchObject(skillError);
+    const filtered = await cli.run({
+      arguments: [...invalid, "--filter-output", "status"],
+      terminal: true,
+    });
+    expect(filtered.exitCode).toBe(1);
+    expect(decode(filtered.stdout)).toMatchObject(skillError.error);
+  },
+);
+
+cliTest.skipIf(HOST_PLATFORM.platform === "win32")(
+  "writes only the selected setup status to a terminal",
+  async ({ cli }) => {
+    const result = await cli.run({
+      arguments: ["setup", "--dry-run", "--filter-output", "status"],
+      terminal: true,
+    });
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout.trim()).toBe("planned");
+  },
+);
+
+cliTest.skipIf(HOST_PLATFORM.platform === "win32").for([
+  { arguments_: ["missing-fixture"], code: "COMMAND_NOT_FOUND" },
+  { arguments_: ["missing-fixture", "--schema"], code: "COMMAND_NOT_FOUND" },
+  { arguments_: ["inspect-artifact", "--mcp"], code: "MCP_MODE_REMOVED" },
+  { arguments_: ["mcp", "missing-fixture"], code: "COMMAND_NOT_FOUND" },
+])(
+  "keeps a structured terminal diagnostic for filtered discovery ($arguments_)",
+  async ({ arguments_, code }, { cli }) => {
+    const result = await cli.run({
+      arguments: [...arguments_, "--filter-output", "status"],
+      terminal: true,
+    });
+    expect(result.exitCode).toBe(1);
+    expect(decode(result.stdout)).toMatchObject({ code });
   },
 );

@@ -1,3 +1,4 @@
+import { completeSummaryView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -8,11 +9,15 @@ import {
   type AndroidManifestComponent,
 } from "../android/androidManifestComponents.js";
 import type { JsonValue } from "../jsonValue.js";
-import { err, ok, type Result } from "../result.js";
+import { ok, type Result } from "../result.js";
 import { selectByteBoundedViewRows } from "./byteBoundedViewRows.js";
 import { filterSet, pickSourceOrderedFields } from "./selectViewRows.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  createAndroidComponentCounter,
+  readAndroidPackageSummary,
+} from "./androidPackageSummarySource.js";
 import { androidViewRequestSchema } from "../android/androidPackageQuery.js";
 import {
   ownedView,
@@ -28,7 +33,7 @@ import {
 import {
   ANALYSIS_VIEW_PAGE_BYTES as PAGE_BYTES,
   analysisViewPageTooLarge,
-  analysisViewInputError,
+  invalidAnalysisViewOperation,
   invalidAnalysisViewSubject,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
@@ -37,8 +42,8 @@ import {
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
 import {
-  analysisTextPage,
   analysisTextPageItemSchema,
+  byteBoundedAnalysisTextPage,
 } from "./analysisViewText.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 
@@ -50,7 +55,6 @@ export const androidManifestViewItemSchema = analysisTextPageItemSchema.extend({
   reported_total_bytes: packageSchema.shape.manifest.shape.reported_total_bytes,
 });
 
-/** Parent-array ordinal and declaration coverage survive every field selection. */
 export const androidComponentViewRowSchema = androidManifestComponentSchema
   .omit({ declaration_coverage: true })
   .partial()
@@ -63,74 +67,45 @@ export const androidComponentViewContextSchema = z.strictObject({
   source_status: androidManifestComponentsSchema.shape.status,
   source_components: z.int().nonnegative(),
 });
-const booleanCountsSchema = z.strictObject({
-  true: z.int().nonnegative(),
-  false: z.int().nonnegative(),
-  unknown: z.int().nonnegative(),
-});
-export const androidComponentSummarySchema = z.strictObject({
-  matching_components: z.int().nonnegative(),
-  by_kind: z.strictObject({
-    activity: z.int().nonnegative(),
-    "activity-alias": z.int().nonnegative(),
-    service: z.int().nonnegative(),
-    receiver: z.int().nonnegative(),
-    provider: z.int().nonnegative(),
-  }),
-  exported_declarations: booleanCountsSchema,
-  exported_defaults: booleanCountsSchema,
-  declaration_coverage: z.strictObject({
-    complete: z.int().nonnegative(),
-    partial: z.int().nonnegative(),
-  }),
-});
-
-/** Package declarations with component counts; components and manifest text page separately. */
-export const androidPackageSummarySchema = packageSchema.extend({
-  manifest: packageSchema.shape.manifest.omit({ text: true }).extend({
-    text_code_units: z.int().nonnegative(),
-    text_included: z.literal(false),
-  }),
-  components: androidManifestComponentsSchema
-    .omit({ items: true })
-    .extend(androidComponentSummarySchema.shape)
-    .describe(
-      "Component counts; page declarations with view facet components, or count a filtered set with component-summary",
-    ),
-});
-
-/** Count components that satisfy `matches`, by kind, export and coverage. */
-const countComponents = (
-  rows: readonly AndroidManifestComponent[],
-  matches: (row: AndroidManifestComponent) => boolean,
-): z.output<typeof androidComponentSummarySchema> => {
-  const summary: z.output<typeof androidComponentSummarySchema> = {
-    matching_components: 0,
-    by_kind: {
-      activity: 0,
-      "activity-alias": 0,
-      service: 0,
-      receiver: 0,
-      provider: 0,
-    },
-    exported_declarations: { true: 0, false: 0, unknown: 0 },
-    exported_defaults: { true: 0, false: 0, unknown: 0 },
-    declaration_coverage: { complete: 0, partial: 0 },
-  };
-  const state = (value: boolean | null) =>
-    value === null ? "unknown" : value ? "true" : "false";
-  for (const row of rows) {
-    if (!matches(row)) continue;
-    summary.matching_components++;
-    summary.by_kind[row.kind]++;
-    summary.exported_declarations[state(row.exported)]++;
-    summary.exported_defaults[state(row.exported_default)]++;
-    summary.declaration_coverage[row.declaration_coverage]++;
-  }
-  return summary;
+const androidPackageViewContext = (
+  parent: AnalysisViewParent,
+  manifestStatus: z.output<typeof packageSchema.shape.manifest.shape.status>,
+) => {
+  const subject = evidenceSubjectTarget(parent.subject);
+  if (subject === undefined)
+    return invalidAnalysisViewSubject(
+      "Android package views require the recorded APK subject identity.",
+    );
+  return ok({
+    ...viewParentIdentity(parent, "inspect_android_package"),
+    artifact: { path: subject.path, sha256: subject.sha256 },
+    limitations: [...parent.limitations],
+    unknowns: [
+      "APK signatures were not verified; package declarations do not establish authenticity or runtime behavior.",
+      ...(manifestStatus === "partial"
+        ? [
+            "The decoded manifest is partial; exhausting retained text does not establish complete manifest coverage.",
+          ]
+        : []),
+    ],
+  });
 };
 
-/** Project authenticated retained facts without reopening the APK or engine. */
+export function* projectAndroidPackageSummarySteps(
+  parent: AnalysisViewParent,
+  view: SummaryAnalysisView,
+) {
+  const parsed = yield* readAndroidPackageSummary(parent);
+  if (!parsed.ok) return parsed;
+  const context = androidPackageViewContext(
+    parent,
+    parsed.value.manifest.status,
+  );
+  return context.ok
+    ? completeSummaryView(context.value, view, parsed.value)
+    : context;
+}
+
 export const projectAndroidPackageView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -143,78 +118,49 @@ export const projectAndroidPackageView = (
       "Android package Evidence supports summary, manifest and component views.",
     );
   if (parent.operation !== "inspect_android_package")
-    return err(
-      analysisViewInputError([
-        {
-          path: ["source", "operation"],
-          reason: "invalid_value",
-          message:
-            "Android package views require inspect_android_package Evidence.",
-        },
-      ]),
+    return invalidAnalysisViewOperation(
+      "Android package views require inspect_android_package Evidence.",
     );
+  if (view.kind === "summary") {
+    const steps = projectAndroidPackageSummarySteps(parent, view);
+    let step = steps.next();
+    while (!step.done) step = steps.next();
+    return step.value;
+  }
   const parsed = readReport(parent);
   if (!parsed.ok) return parsed;
-  // The engine digest identifies the JAR, never the authenticated APK subject.
-  const subject = evidenceSubjectTarget(parent.subject);
-  if (subject === undefined)
-    return invalidAnalysisViewSubject(
-      "Android package views require the recorded APK subject identity.",
-    );
   const report = parsed.value;
-  const shared = {
-    ...viewParentIdentity(parent, "inspect_android_package"),
-    artifact: { path: subject.path, sha256: subject.sha256 },
-    limitations: [...parent.limitations],
-    unknowns: [
-      "APK signatures were not verified; package declarations do not establish authenticity or runtime behavior.",
-      ...(report.manifest.status === "partial"
-        ? [
-            "The decoded manifest is partial; exhausting retained text does not establish complete manifest coverage.",
-          ]
-        : []),
-    ],
-  };
-  if (view.kind === "summary") {
-    const { text, ...manifest } = report.manifest;
-    const { items, ...components } = report.components;
-    return ok({
-      kind: "summary" as const,
-      view,
-      ...shared,
-      summary: {
-        ...report,
-        manifest: {
-          ...manifest,
-          text_code_units: text.length,
-          text_included: false as const,
-        },
-        components: {
-          ...components,
-          ...countComponents(items, () => true),
-        },
-      },
-      coverage: completeWithinViewCoverage(1),
-    });
-  }
+  const contextResult = androidPackageViewContext(
+    parent,
+    report.manifest.status,
+  );
+  if (!contextResult.ok) return contextResult;
+  const shared = contextResult.value;
   if (view.facet === "manifest") {
-    const page = analysisTextPage(
-      report.manifest.text,
-      view.offset,
-      view.limit,
-      "Manifest",
-    );
-    if (!page.ok) return page;
-    return ok({
+    const itemMeta = {
+      source_status: report.manifest.status,
+      reported_total_bytes: report.manifest.reported_total_bytes,
+    };
+    const base = {
       kind: "android" as const,
       facet: "manifest" as const,
       view,
       ...shared,
-      item: {
-        ...page.value.item,
-        source_status: report.manifest.status,
-        reported_total_bytes: report.manifest.reported_total_bytes,
-      },
+    };
+    const page = byteBoundedAnalysisTextPage(
+      report.manifest.text,
+      view,
+      {
+        ...base,
+        item: { text: "", unit: "utf16-code-units" as const, ...itemMeta },
+        coverage: WIDEST_VIEW_PAGE_COVERAGE,
+      } as JsonValue,
+      "Manifest",
+    );
+    if (!page.ok) return page;
+    return ok({
+      ...base,
+      item: { ...page.value.item, ...itemMeta },
       coverage: page.value.coverage,
     });
   }
@@ -245,12 +191,11 @@ export const projectAndroidPackageView = (
       "The Android component view exceeds the analysis-view byte budget; select fewer fields or a smaller page. Complete parent Evidence remains retained.",
       { facet: view.facet },
     );
-  // Admit caller selections and provenance before building filter indexes or output rows.
-  if (
-    viewPageBytesWithDigest({ ...context, view } as unknown as JsonValue) >
-    PAGE_BYTES
-  )
-    return tooLarge();
+  const exceedsPageBytes = (value: object) =>
+    viewPageBytesWithDigest(value as JsonValue) > PAGE_BYTES;
+  const finish = <Page extends object>(result: Page) =>
+    exceedsPageBytes(result) ? tooLarge() : ok(result);
+  if (exceedsPageBytes({ ...context, view })) return tooLarge();
   const kinds = filterSet(view.kinds);
   const names = filterSet(view.names);
   const actions = filterSet(view.actions);
@@ -269,18 +214,16 @@ export const projectAndroidPackageView = (
     (view.exported === undefined || row.exported === view.exported);
 
   if (view.facet === "component-summary") {
-    const summary = countComponents(rows, matches);
-    const result = {
+    const counter = createAndroidComponentCounter();
+    for (const row of rows) if (matches(row)) counter.add(row);
+    return finish({
       ...context,
       kind: "android" as const,
       facet: "component-summary" as const,
       view,
-      summary,
+      summary: counter.counts,
       coverage: completeWithinViewCoverage(rows.length),
-    };
-    return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-      ? tooLarge()
-      : ok(result);
+    });
   }
 
   const envelope = {
@@ -312,8 +255,5 @@ export const projectAndroidPackageView = (
   );
   if (!selectedRows.ok) return tooLarge();
 
-  const result = byteBoundedItemsPage(envelope, selectedRows.value);
-  return viewPageBytesWithDigest(result as unknown as JsonValue) > PAGE_BYTES
-    ? tooLarge()
-    : ok(result);
+  return finish(byteBoundedItemsPage(envelope, selectedRows.value));
 };

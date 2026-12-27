@@ -57,7 +57,6 @@ it("looks up a concrete path without reinterpreting every retained write path", 
   const decoded = vi.spyOn(paths, "decodedSegment");
   try {
     expect(completion.runningAt("/api/books/64", 100)).toBe(true);
-    // Allow two spellings per read segment even with 128 retained write paths.
     expect(decoded.mock.calls.length).toBeLessThanOrEqual(6);
   } finally {
     decoded.mockRestore();
@@ -73,7 +72,6 @@ it("reserves retained prefix growth before publishing an unbudgeted edge", () =>
   });
   completion.write("/api/books/1", 10, -Infinity, 9);
   remaining = 0;
-  // Updating an indexed path retains no new keys or nodes.
   completion.write("/api/books/1", 20, -Infinity, 10);
   expect(completion.runningAt("/api/books/1", 19)).toBe(true);
   expect(() =>

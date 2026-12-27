@@ -2,29 +2,26 @@ import { z } from "zod";
 
 import type { AnalysisParameterLimit } from "../analysisSettings.js";
 import { coverageStatusSchema } from "../coverage.js";
+import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { digestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { parameterBudgetLimit } from "../parameterBudget.js";
 import { managedInspectionBudgetShape } from "./managedInspectionLimits.js";
 
-/** Format identity for typed descriptor recovery failures. */
 export const PROTOBUF_DESCRIPTORS_FORMAT = "managed-protobuf-descriptors";
 
-/** The decoded descriptor bytes one call may retain, with the set built from them. */
 export const PROTOBUF_DESCRIPTOR_BUDGET = {
   minimum: 1,
   maximum: 256 * 1024 * 1024,
   default_value: 64 * 1024 * 1024,
 } as const;
 
-/** How deeply one descriptor's messages may nest; protobuf-es decodes 100 by default. */
 export const PROTOBUF_DESCRIPTOR_DEPTH = {
   minimum: 1,
   maximum: 1000,
   default_value: 100,
 } as const;
 
-/** The per-call control that stopped recovery, with the bounds the next call accepts. */
 export const protobufDescriptorBudgetLimit = (
   effectiveValue: number,
 ): AnalysisParameterLimit =>
@@ -34,7 +31,6 @@ export const protobufDescriptorBudgetLimit = (
     effectiveValue,
   );
 
-/** The nesting control that stopped recovery. */
 export const protobufDescriptorDepthLimit = (
   effectiveValue: number,
 ): AnalysisParameterLimit =>
@@ -81,11 +77,8 @@ const methodSchema = z.strictObject({
 });
 
 const descriptorSchema = z.strictObject({
-  /** The type whose static constructor holds the descriptor. */
   type: z.string(),
-  /** That static constructor's MethodDef token. */
   method_token: z.string(),
-  /** `assembly` when recovered from the static constructor's literals; `well-known` when added from the bundled protobuf types. */
   source: z.enum(["assembly", "well-known"]),
   file: z.string(),
   package: z.string(),
@@ -101,16 +94,8 @@ const descriptorSchema = z.strictObject({
 });
 
 export const protobufDescriptorsSchema = z.strictObject({
-  artifact: z.strictObject({
-    path: z.string().min(1),
-    sha256: digestSchema,
-    bytes: count,
-  }),
+  artifact: artifactReportSourceSchema(count),
   descriptors: z.array(descriptorSchema),
-  /**
-   * A FileDescriptorSet of every recovered file, dependencies first, with
-   * the well-known protobuf files they import; null when none was recovered.
-   */
   descriptor_set: z
     .strictObject({
       bytes: count,
@@ -118,9 +103,7 @@ export const protobufDescriptorsSchema = z.strictObject({
       base64: z.string(),
     })
     .nullable(),
-  /** Imports neither recovered nor bundled; a registry built from the set lacks them. */
   missing_dependencies: z.array(z.string()),
-  /** `FromBase64String` sites whose concatenated literals are not a FileDescriptorProto. */
   rejected: z.array(
     z.strictObject({
       type: z.string(),

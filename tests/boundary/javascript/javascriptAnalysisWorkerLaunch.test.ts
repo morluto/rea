@@ -7,7 +7,6 @@ import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.
 const file = javaScriptWorkerSource("app.mjs", "export const observed = 1;");
 const budget = { nodes: 100, unknowns: 100 };
 
-// The relaunch runs the built worker entry, so this lives in a built project.
 it("reports a JavaScript worker that fails to launch and launches a fresh worker on the next analysis", async () => {
   let launches = 0;
   const launchFailure = Object.assign(new Error("spawn EAGAIN"), {

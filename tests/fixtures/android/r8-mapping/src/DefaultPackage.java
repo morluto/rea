@@ -1,6 +1,5 @@
 import fixture.mapping.Original;
 
-/** A real default-package original, independent of JADX's display package aliases. */
 public final class DefaultPackage {
   public Original original;
 

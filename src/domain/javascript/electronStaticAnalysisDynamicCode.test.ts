@@ -3,9 +3,6 @@ import { analyzeJavaScriptStaticSource } from "../../../tests/fixtures/javascrip
 
 import { analyzeCommonJsStaticFixture } from "../../../tests/fixtures/javascriptCommonJsAnalysis.js";
 
-// A `.js` fixture parses as ESM, and then every `require` call keeps only
-// candidate loader authority. These cases describe CommonJS packaging, so they
-// use the CommonJS fixture that the sibling Electron paths also rely on.
 const analyze = (source: string) => analyzeCommonJsStaticFixture(source);
 
 describe("node:vm bytecode cache boundaries", () => {
@@ -64,7 +61,6 @@ describe("node:vm bytecode cache boundaries", () => {
     ]);
   });
 
-  // A local object named `vm` is not the module, so its members name no VM API.
   it("ignores an unrelated local object that shares the module name", () => {
     const analysis = analyze(`
       const vm = { Script: class Script {} };

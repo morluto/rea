@@ -26,6 +26,9 @@ import {
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import { ArtifactReaderFailure, abortIfNeeded } from "../resources/index.js";
 import { locateGodotPck, type GodotPckLocation } from "./GodotPckLocation.js";
+import type { QtResourceCollection } from "../domain/qtResourceFormat.js";
+import { locateEmbeddedQtResources } from "./QtResourceLocation.js";
+import { artifactFileByteSource } from "./ArtifactFileRange.js";
 import {
   locateNodeSea,
   type NodeSeaLocation,
@@ -43,13 +46,14 @@ const NODE_SEA_ISOLATED_LIMIT_PARAMETERS = new Set([
   "artifact_limits.node_sea.blob_bytes",
 ]);
 
-/** Completed observations and explicit recognition limits; null alone is examined absence. */
 export interface ArtifactEmbeddedFormatProbeFacts {
   readonly sourceState: RegularFileState;
   readonly readerLimits?: ArtifactReaderLimits;
   readonly bunStandalone?: BunStandaloneProbe;
   readonly denoStandalone?: DenoStandaloneProbe;
   readonly godotPck?: GodotPckLocation | null;
+  readonly qtResources?: readonly QtResourceCollection[];
+  readonly qtResourceRecognitionFailure?: ArtifactReaderFailure;
   readonly nodeSea?: NodeSeaLocation | null;
   readonly nodeSeaRecognitionFailure?: ArtifactReaderFailure;
   readonly dotnetBundleHeaderOffset?: number | null;
@@ -57,7 +61,6 @@ export interface ArtifactEmbeddedFormatProbeFacts {
   readonly pyInstaller?: PyInstallerCookieObservation;
 }
 
-/** Share format observations only across admissions of the same unchanged regular file. */
 export class ArtifactEmbeddedFormatProbes {
   #facts: ArtifactEmbeddedFormatProbeFacts;
 
@@ -84,6 +87,8 @@ export class ArtifactEmbeddedFormatProbes {
     if (previous !== undefined && !reusable) {
       const {
         bunStandalone: _bun,
+        qtResources: _qt,
+        qtResourceRecognitionFailure: _qtLimit,
         nodeSea: _sea,
         nodeSeaRecognitionFailure: _seaLimit,
         ...facts
@@ -101,13 +106,47 @@ export class ArtifactEmbeddedFormatProbes {
     if (this.#facts.godotPck !== undefined)
       return this.#facts.godotPck ?? undefined;
     const location = await locateGodotPck(
-      this.source.handle,
-      this.source.initial.size,
+      artifactFileByteSource(
+        this.source.handle,
+        this.source.initial.size,
+        this.signal,
+        prefix,
+      ),
       this.signal,
-      prefix,
     );
     this.#facts = { ...this.#facts, godotPck: location ?? null };
     return location;
+  }
+
+  async qtResources(): Promise<readonly QtResourceCollection[]> {
+    abortIfNeeded(this.signal);
+    if (this.#facts.qtResources !== undefined) return this.#facts.qtResources;
+    try {
+      const qtResources = await locateEmbeddedQtResources(
+        artifactFileByteSource(
+          this.source.handle,
+          this.source.initial.size,
+          this.signal,
+        ),
+        this.limits.qt_rcc,
+        this.signal,
+      );
+      this.#facts = { ...this.#facts, qtResources };
+      return qtResources;
+    } catch (cause: unknown) {
+      if (
+        !(cause instanceof ArtifactReaderFailure) ||
+        cause.readerLimit === undefined
+      )
+        throw cause;
+      abortIfNeeded(this.signal);
+      this.#facts = {
+        ...this.#facts,
+        qtResources: [],
+        qtResourceRecognitionFailure: cause,
+      };
+      return [];
+    }
   }
 
   async nodeSea(): Promise<NodeSeaLocation | undefined> {
@@ -164,11 +203,13 @@ export class ArtifactEmbeddedFormatProbes {
     abortIfNeeded(this.signal);
     if (this.#facts.dotnetBundleHeaderOffset !== undefined)
       return this.#facts.dotnetBundleHeaderOffset ?? undefined;
-    // An apphost inside a recognized CArchive cannot claim its outer carrier.
     const packaged = await this.pyInstaller();
     const header = await findDotnetBundleHeader(
-      this.source.handle,
-      this.source.initial.size,
+      artifactFileByteSource(
+        this.source.handle,
+        this.source.initial.size,
+        this.signal,
+      ),
       this.signal,
       packaged?.archiveStart ?? this.source.initial.size,
     );
@@ -177,7 +218,6 @@ export class ArtifactEmbeddedFormatProbes {
     return header;
   }
 
-  /** Where a managed PE keeps its metadata and embedded resources. */
   async managedImage(): Promise<ManagedImageLocationResult> {
     abortIfNeeded(this.signal);
     if (this.#facts.managedImage !== undefined) return this.#facts.managedImage;
@@ -201,8 +241,11 @@ export class ArtifactEmbeddedFormatProbes {
     if (this.#facts.bunStandalone !== undefined)
       return this.#facts.bunStandalone;
     const observed = await probeBunStandaloneGraph(
-      this.source.handle,
-      this.source.initial.size,
+      artifactFileByteSource(
+        this.source.handle,
+        this.source.initial.size,
+        this.signal,
+      ),
       this.signal,
       this.limits.bun,
     );
@@ -233,7 +276,11 @@ export class ArtifactEmbeddedFormatProbes {
   }
 
   recognitionLimitations(): string[] {
-    const { bunStandalone, nodeSeaRecognitionFailure } = this.#facts;
+    const {
+      bunStandalone,
+      nodeSeaRecognitionFailure,
+      qtResourceRecognitionFailure,
+    } = this.#facts;
     return [
       ...(bunStandalone?.status === "limited"
         ? [
@@ -244,6 +291,11 @@ export class ArtifactEmbeddedFormatProbes {
         ? []
         : [
             `Node SEA recognition remains unknown: ${nodeSeaRecognitionFailure.message}`,
+          ]),
+      ...(qtResourceRecognitionFailure === undefined
+        ? []
+        : [
+            `Qt resource recognition remains unknown: ${qtResourceRecognitionFailure.message}`,
           ]),
     ];
   }

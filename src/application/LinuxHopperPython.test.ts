@@ -214,7 +214,6 @@ while True:
         await waitFor(() => access(stopping), {
           interval: 10,
         });
-        // The child cannot exit until released; early settlement loses ownership.
         expect(settled).toBe(false);
       } finally {
         try {

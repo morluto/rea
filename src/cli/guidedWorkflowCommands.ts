@@ -1,11 +1,10 @@
+import { cliOutcomeFromResult } from "../cliLogging.js";
 import type { Logger } from "pino";
 
 import { GUIDED_WORKFLOWS_TOOL_CONTRACT } from "../contracts/guidedWorkflowToolContract.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { registerContractCommand } from "./contractCommand.js";
 import type { CliInstance } from "./types.js";
 
-/** Register provider-free listing and rendering of existing guided prompts. */
 export const registerGuidedWorkflowCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -42,6 +41,6 @@ export const registerGuidedWorkflowCommands = (
         listRemediation:
           "Run `rea guided-workflows` to list workflow identifiers and their argument requirements.",
       });
-      return result.ok ? result.value : projectAnalysisError(result.error);
+      return cliOutcomeFromResult(result);
     },
   );

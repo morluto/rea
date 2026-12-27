@@ -410,7 +410,6 @@ it("leaves the heap unknown when --title overwrites the command line", async () 
 });
 
 it("stops a slow match at the configured deadline and names the setting", async () => {
-  // A fallback cancellation makes using the longer default deadline observable.
   const matched = await matchRegexValues({
     operation: "search_procedures",
     pattern: "^(a+)+$",
@@ -475,8 +474,6 @@ const runIsolatedRegexProbe = async (
   const matcher = pathToFileURL(
     join(repository, "src/process/RegexMatcher.ts"),
   ).href;
-  // Plain Node, with NODE_OPTIONS removed. Do not put `--import tsx` on this
-  // process: workers inherit execArgv, and that flag exhausts a floor-sized heap.
   writeFileSync(
     probe,
     `import { tsImport } from ${JSON.stringify(tsxApi)};

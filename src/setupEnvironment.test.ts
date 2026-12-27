@@ -184,6 +184,49 @@ it("preserves a validated selected JEB endpoint in setup registrations without c
   }
 });
 
+it("forwards selected REA_GHIDRA_DIAGNOSTICS_DIR into setup registrations instead of ambient environment", async () => {
+  const root = await createTestTempDirectory("rea-ghidra-diagnostics-setup-");
+  const diagnosticsDir = join(root, "diagnostics");
+  const ambientDiagnosticsDir = join(root, "ambient-diagnostics");
+  vi.stubEnv("REA_GHIDRA_DIAGNOSTICS_DIR", ambientDiagnosticsDir);
+  try {
+    const environment = {
+      HOME: root,
+      USERPROFILE: root,
+      CODEX_HOME: join(root, "codex"),
+      REA_GHIDRA_DIAGNOSTICS_DIR: diagnosticsDir,
+    };
+    const doctorHost = createSystemDoctorHost(environment);
+    const setupHost = systemSetupHost(doctorHost, environment);
+    try {
+      const state = await setupHost.initialSetupState();
+      expect(state.providerEnvironment).toHaveProperty(
+        "REA_GHIDRA_DIAGNOSTICS_DIR",
+        diagnosticsDir,
+      );
+      const planned = await runSetup(
+        {
+          ...options(false),
+          dryRun: true,
+          clientIds: ["codex"],
+          installSkill: false,
+        },
+        setupHost,
+      );
+      expect(planned.status).toBe("planned");
+      const serialized = JSON.stringify(planned.plannedActions);
+      expect(serialized).toContain(JSON.stringify(diagnosticsDir).slice(1, -1));
+      expect(serialized).not.toContain(
+        JSON.stringify(ambientDiagnosticsDir).slice(1, -1),
+      );
+    } finally {
+      await setupHost.close?.();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it.each([
   {
     name: "registration-only settings",
@@ -191,6 +234,7 @@ it.each([
       REA_ANALYSIS_PROVIDER: "auto",
       REA_BRIDGE_MAX_REQUEST_BYTES: "33554432",
       REA_GHIDRA_STARTUP_TIMEOUT_MS: "2700000",
+      REA_GHIDRA_DIAGNOSTICS_DIR: "/tmp/ghidra-diagnostics",
       REA_HOPPER_STARTUP_TIMEOUT_MS: "120000",
       REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
       REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
@@ -234,6 +278,7 @@ it.each([
           REA_ANALYSIS_PROVIDER: "auto",
           REA_BRIDGE_MAX_REQUEST_BYTES: "33554432",
           REA_GHIDRA_STARTUP_TIMEOUT_MS: "2700000",
+          REA_GHIDRA_DIAGNOSTICS_DIR: "/tmp/ghidra-diagnostics",
           REA_HOPPER_STARTUP_TIMEOUT_MS: "120000",
           REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
           REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
@@ -260,6 +305,9 @@ it.each([
         );
         expect(initial.providerEnvironment).not.toHaveProperty(
           "REA_MCP_INITIALIZE_BUDGET_MS",
+        );
+        expect(initial.providerEnvironment).not.toHaveProperty(
+          "REA_GHIDRA_DIAGNOSTICS_DIR",
         );
       }
       const discovery = await discoverSetupState({
@@ -295,7 +343,6 @@ it.each([
 ] as const)(
   "registers the $runner launcher from a Windows CLI environment snapshot",
   ({ userAgent, runner }) => {
-    // The CLI snapshot canonicalizes Windows variable names to upper case.
     const environment = snapshotEnvironment(
       { npm_command: "exec", npm_config_user_agent: userAgent },
       "win32",
@@ -329,9 +376,6 @@ it.each([
 ] as const)(
   "installs Linux Hopper from the selected doctor host's $architecture classification",
   async ({ architecture, hopperSetupSupported, code, downloads }) => {
-    // Installation must follow the doctor host's facts, never the ambient
-    // os-release and process.arch. A refused download keeps the supported case
-    // from writing or invoking a package manager.
     const fetch = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response(null, { status: 403 }));

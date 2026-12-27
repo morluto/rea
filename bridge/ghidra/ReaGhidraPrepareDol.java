@@ -12,13 +12,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/**
- * Rebuild a GameCube/Wii DOL memory map from the validated load ranges REA's TypeScript
- * admission wrote. BinaryLoader maps the whole file once at address 0; this
- * script replaces that block with text, data, and BSS blocks at their load addresses.
- */
 public final class ReaGhidraPrepareDol extends GhidraScript {
-    // Canonical v2 header, 18 section rows, 12 gap rows and entry, using uint32 hex.
     private static final int MAX_PLAN_BYTES = 13 + 18 * 49 + 12 * 30 + 17;
     private static final class Section {
         final String kind;
@@ -75,7 +69,6 @@ public final class ReaGhidraPrepareDol extends GhidraScript {
                     }
                     expectedSections = Integer.parseInt(fields[2]);
                     expectedGaps = Integer.parseInt(fields[3]);
-                    // A DOL has 18 slots, including at most 11 data slots and 12 BSS gaps.
                     if (expectedSections < 1 || expectedSections > 18 || expectedGaps < 0 || expectedGaps > 12) {
                         throw new IllegalArgumentException("GameCube DOL plan counts exceed the format's slot bounds");
                     }
@@ -124,7 +117,6 @@ public final class ReaGhidraPrepareDol extends GhidraScript {
         FileBytes fileBytes = files.get(0);
         AddressSpace space = currentProgram.getAddressFactory().getDefaultAddressSpace();
 
-        // Remove the whole-file block before creating section blocks, so no two blocks claim one address.
         for (MemoryBlock block : memory.getBlocks()) {
             for (MemoryBlockSourceInfo source : block.getSourceInfos()) {
                 if (source.getFileBytes().isPresent() && source.getFileBytes().get().equals(fileBytes)) {
@@ -157,7 +149,6 @@ public final class ReaGhidraPrepareDol extends GhidraScript {
             block.setExecute(text);
         }
 
-        // Apply the domain owner's exact uninitialized ranges; do not reinterpret BSS here.
         int gapIndex = 0;
         for (BssGap gap : bssGaps) {
             MemoryBlock block = memory.createUninitializedBlock(

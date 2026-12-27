@@ -35,11 +35,9 @@ export interface DenoRemoteFixture {
 export interface DenoSectionFixture {
   readonly metadata?: Record<string, unknown>;
   readonly metadataBytes?: Buffer;
-  /** When set, the u64 length is this value instead of the metadata byte length. */
   readonly metadataLength?: number;
   readonly npmSnapshot?: Buffer;
   readonly specifiers?: readonly DenoSpecifierFixture[];
-  /** Overrides the written specifier count and omits specifier records. */
   readonly specifierCount?: number;
   readonly redirects?: readonly {
     readonly from: number;
@@ -74,7 +72,6 @@ export const defaultDenoMetadata = (
   extra_ignored: contentsLength,
 });
 
-/** Build the documented `d3n0l4nd` section without a native carrier. */
 export const buildDenoSection = (options: DenoSectionFixture = {}): Buffer => {
   const metadataBytes =
     options.metadataBytes ??
@@ -149,7 +146,6 @@ export interface DenoMachOOptions {
   readonly littleEndian?: boolean;
 }
 
-/** Thin Mach-O with zero or more `__SUI,d3n0l4nd` sections. */
 export const denoMachO = (
   section: Buffer | readonly Buffer[] = buildDenoSection(),
   options: DenoMachOOptions = {},
@@ -169,7 +165,6 @@ export const denoMachO = (
   });
 };
 
-/** Wire parts of one libsui Intel trailer record. */
 const intelTrailerParts = (section: Buffer): Buffer[] => {
   const length = Buffer.alloc(8);
   length.writeBigUInt64LE(BigInt(section.length));
@@ -184,16 +179,11 @@ const intelTrailerParts = (section: Buffer): Buffer[] => {
 export const intelTrailerRecord = (section: Buffer): Buffer =>
   Buffer.concat(intelTrailerParts(section));
 
-/** x86_64 Mach-O with no `__SUI` section and a libsui Intel trailer. */
 export const denoIntelTrailer = (
   section: Buffer = buildDenoSection(),
 ): Buffer =>
   Buffer.concat([thinMachOWithoutDenoSection(), ...intelTrailerParts(section)]);
 
-/**
- * x86_64 Mach-O with one segment, named `segment`, whose file range is
- * exactly `contents`.
- */
 export const machOWithSegment = (segment: string, contents: Buffer): Buffer => {
   const little = true;
   const headerSize = 32;
@@ -215,7 +205,6 @@ export const machOWithSegment = (segment: string, contents: Buffer): Buffer => {
   return image;
 };
 
-/** One FAT slice around a thin arm64 Deno image. */
 export const denoUniversal = (
   slices: readonly Buffer[] = [denoMachO()],
 ): Buffer => {
@@ -279,7 +268,6 @@ const thinMachOWithoutDenoSection = (): Buffer => {
   const image = Buffer.alloc(headerSize + segmentHeader);
   write32(image, 0, 0xfeedfacf, little);
   write32(image, 4, 0x01000007, little);
-  // CPU_SUBTYPE_X86_64_ALL, so a FAT row can state this slice exactly.
   write32(image, 8, 3, little);
   write32(image, 12, 2, little);
   write32(image, 16, 1, little);

@@ -2,7 +2,6 @@ import { LabviewArtifactService } from "../application/labview/LabviewArtifactSe
 import { LabviewArtifactProvider } from "../labview/LabviewArtifactProvider.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 
-/** Compose bundled offline inspection without acquiring LabVIEW or starting a process. */
 export const createLabviewArtifactService = (
   resources?: ArtifactResourceScope,
 ): LabviewArtifactService =>

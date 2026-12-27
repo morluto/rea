@@ -5,11 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  cancelledBy,
-  carriedReason,
-} from "../../domain/analysisErrorCore.js";
+import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import type { DesktopTask } from "../../domain/desktop/appTask.js";
 import type { TaskCheckOutcome } from "../../domain/desktop/appTaskChecks.js";
 import {
@@ -28,8 +24,6 @@ import { ProviderAdapterError } from "../../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { safeParseUtf8Json } from "../../domain/safeJson.js";
 import {
-  guestFileAnswerCeiling,
-  guestFileAnswerWorkingBytes,
   readComputerScreenshotBytes,
   type AgentEnvComputer,
 } from "../../desktop/AgentEnvComputer.js";
@@ -37,34 +31,25 @@ import { AGENTENV_PROVIDER } from "../../desktop/AgentEnvProviderIdentity.js";
 import type { HostFileReader } from "../../ports/HostFileReader.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
+import { bundleTaskReader } from "./DesktopBundleTaskReader.js";
+
 const CHECK = "check_build_task";
 
-/** The bundle folder a witnessed computer was started from, and the judge that runs its screen judges. */
 export interface WitnessBundle {
   readonly path: string;
   readonly judge?: ScreenJudge;
 }
 
-/** A task's results on the app's state, whether its files had settled, and whether the bound cut a read. */
 export type Graded = {
   readonly results: TaskCheckOutcome[];
   readonly settled: boolean;
   readonly read_cut: boolean;
 };
 
-/**
- * The most bytes REA reads of each of the bundle's task files. A task the
- * export accepts has no smaller file cap, and the steps file holds the whole
- * prompt. The bound is the same working budget as a guest file answer: a
- * quarter of the heap, divided by the copies a read and a parse hold.
- */
-const bundleFileBytes = () =>
-  guestFileAnswerWorkingBytes(guestFileAnswerCeiling());
 const stepsSchema = z.array(
   z.looseObject({ type: z.string(), env_id: z.string().optional() }),
 );
 
-/** Why the bundle's steps and verifier for the task are not what the export writes for it; undefined when they are. */
 export const bundleTaskDifference = async (
   bundle: string,
   task: DesktopTask,
@@ -73,17 +58,9 @@ export const bundleTaskDifference = async (
 ): Promise<string | undefined> => {
   const stepsPath = `tasks/${task.name}.json`;
   const verifierPath = `artifacts/${taskVerifierArtifact(task)}/verify.py`;
-  const [steps, verifier] = await Promise.all(
-    [stepsPath, verifierPath].map((path) =>
-      readHostFile(
-        join(bundle, path),
-        bundleFileBytes(),
-        signal,
-        false,
-        (reason) => cancelledBy(CHECK, carriedReason(reason)),
-      ),
-    ),
-  );
+  const read = bundleTaskReader(readHostFile, signal, CHECK);
+  const steps = await read(join(bundle, stepsPath));
+  const verifier = await read(join(bundle, verifierPath));
   if (!Buffer.isBuffer(steps) || !Buffer.isBuffer(verifier))
     return `the bundle at ${bundle} has no readable ${Buffer.isBuffer(steps) ? verifierPath : stepsPath}.`;
   const parsed = safeParseUtf8Json(steps);
@@ -102,7 +79,6 @@ export const bundleTaskDifference = async (
     return sameTaskVerifier(renderTaskVerifier(task, app), source)
       ? undefined
       : differs;
-  // A screen judge's examples are the build's screenshots, which only the bundle holds.
   const examples = screenExamplesOf(source);
   if (examples === undefined)
     return `the bundle's ${verifierPath} holds no screen judge examples.`;
@@ -111,7 +87,6 @@ export const bundleTaskDifference = async (
     : differs;
 };
 
-/** A screen-judged task's checks on a fresh screenshot, each answered by the bundle's own judge. */
 export const judgeScreenTask = async (
   computer: Pick<AgentEnvComputer, "callTool">,
   bundle: WitnessBundle | undefined,

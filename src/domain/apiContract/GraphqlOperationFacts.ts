@@ -1,3 +1,4 @@
+import { prefixedCanonicalId } from "../canonicalDigest.js";
 import {
   Kind,
   TypeInfo,
@@ -16,11 +17,7 @@ import type {
   GraphqlSpread,
 } from "./graphqlContract.js";
 import type { GraphqlSourceDocument } from "./GraphqlDocuments.js";
-import {
-  GraphqlInventory,
-  graphqlIdentity,
-  graphqlSource,
-} from "./GraphqlInventory.js";
+import { GraphqlInventory, graphqlSource } from "./GraphqlInventory.js";
 
 interface DefinitionContext {
   readonly progress: { examined: number };
@@ -61,7 +58,7 @@ const reference = (
             ? "parent-type-unavailable"
             : "unknown-field";
   return {
-    reference_id: graphqlIdentity("graphql_reference", source),
+    reference_id: prefixedCanonicalId("graphql_reference", source),
     definition_id: definitionId,
     parent_reference_id: parentId,
     field_name: node.name.value,
@@ -83,7 +80,7 @@ const spread = (
   const candidates = fragments.get(node.name.value) ?? [];
   const source = graphqlSource(input.artifact, "operations", node);
   const row: GraphqlSpread = {
-    spread_id: graphqlIdentity("graphql_spread", source),
+    spread_id: prefixedCanonicalId("graphql_spread", source),
     definition_id: definitionId,
     parent_reference_id: parentId,
     name: node.name.value,
@@ -101,7 +98,6 @@ const spread = (
   inventory.retain(inventory.spreads, row);
 };
 
-/** Only output selections affect field binding; input values/directives remain outside this profile. */
 function* collectSelections(
   set: SelectionSetNode,
   context: DefinitionContext,
@@ -121,7 +117,6 @@ function* collectSelections(
         } else if (node.kind === Kind.FRAGMENT_SPREAD) {
           spread(node, parentId, context);
         }
-        // Bound hashing/binding work within one wide query or fragment, too.
         if (++context.progress.examined % 128 === 0) yield;
         if (
           node.kind !== Kind.FRAGMENT_SPREAD &&
@@ -137,7 +132,6 @@ function* collectSelections(
   }
 }
 
-/** Record each definition once; fragment edges never recursively expand its body. */
 export function* collectGraphqlOperationFacts(
   document: DocumentNode,
   input: GraphqlSourceDocument,
@@ -155,11 +149,12 @@ export function* collectGraphqlOperationFacts(
         "operations",
         graphqlSource(input.artifact, "operations", definition),
       );
+      yield;
       continue;
     }
     const source = graphqlSource(input.artifact, "operations", definition);
     const row: GraphqlDefinition = {
-      definition_id: graphqlIdentity("graphql_definition", source),
+      definition_id: prefixedCanonicalId("graphql_definition", source),
       kind:
         definition.kind === Kind.FRAGMENT_DEFINITION
           ? "fragment"

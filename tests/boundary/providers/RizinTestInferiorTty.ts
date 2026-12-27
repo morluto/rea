@@ -5,7 +5,6 @@ import { stopOwnedDebuggerProcess } from "../../../src/process/ownedDebuggerSess
 
 let ttyPathPromise: Promise<string> | undefined;
 
-/** Matches the terminal device a test shell prints from `tty` on this host. */
 export const rizinTestTtyPathPattern =
   process.platform === "darwin" ? /\/dev\/ttys[0-9a-z]+/u : /\/dev\/pts\/\d+/u;
 
@@ -33,8 +32,6 @@ export const rizinTestInferiorTty = (): Promise<string> => {
         resolveExit();
       }),
     );
-    // MCP workers reuse this module across files. A file-scoped afterAll would
-    // leave later files holding a cached path whose native TTY was destroyed.
     onTestFinished(async () => {
       clearTimeout(timer);
       ttyPathPromise = undefined;
@@ -53,7 +50,6 @@ export const rizinTestInferiorTty = (): Promise<string> => {
   return ttyPathPromise;
 };
 
-/** These fixture processes do not launch or attach an inferior. */
 export const stopFakeNoInferior = async (
   session: Parameters<typeof stopOwnedDebuggerProcess>[0],
   debuggerName: string,
@@ -76,8 +72,6 @@ export const createRizinTestManager = (
   new RizinDebugSessionManager(
     { ...process.env, ...environment },
     {
-      // These fake-provider tests model Linux protocol behavior independently of
-      // the host running the suite. Real-provider coverage checks the host platform.
       platform: "linux",
       stopProcess: stopFakeNoInferior,
       ...options,

@@ -1,3 +1,4 @@
+import { pathExists } from "../filesystem/pathExists.js";
 import type {
   DirectAnalysisTool,
   DirectEnhancedToolName,
@@ -10,6 +11,7 @@ import {
   selectedArtifactDirectory,
 } from "./artifacts/ArtifactPathInspection.js";
 import type { EspFlashSelection } from "../domain/firmware/espFlashLocation.js";
+import type { FunctionBoundsSelection } from "../domain/functionBounds.js";
 import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import type { NativeLoadSelection } from "../domain/rawBinary.js";
@@ -24,13 +26,13 @@ import {
 import type { ResolvedSessionOpen } from "./binary/BinarySessionOpen.js";
 import { silentLogger } from "../logger.js";
 import type { Logger } from "pino";
-import { withEvidenceCallerInputPath } from "../domain/evidence.js";
+import {
+  indexEvidenceById,
+  withEvidenceCallerInputPath,
+} from "../domain/evidence.js";
 import { createImmutableEvidenceBundle } from "../domain/evidenceBundle.js";
 import { recognizeEvidence } from "../domain/evidenceValidation.js";
-import {
-  retainAnalysisResultSources,
-  type AnalysisResultWithSources,
-} from "./investigation/recordEvidenceSources.js";
+import { retainAnalysisResultSources } from "./investigation/recordEvidenceSources.js";
 import {
   createInvestigationEvidenceClosureChecker,
   collectInvestigationEvidenceClosure,
@@ -44,6 +46,7 @@ import {
 } from "../contracts/artifactToolContracts.js";
 import {
   isManagedToolName,
+  managedProviderInputSchemas,
   type ManagedToolName,
 } from "../contracts/managed/managedToolContracts.js";
 import {
@@ -53,8 +56,11 @@ import {
 } from "../domain/evidenceErrors.js";
 import { analysisErrorWithCancellation } from "../domain/analysisErrorCancellation.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
-import { access, stat } from "node:fs/promises";
-import { absoluteCallerPath } from "../filesystem/callerPath.js";
+import { stat } from "node:fs/promises";
+import {
+  absoluteCallerPath,
+  windowsShellDrivePath,
+} from "../filesystem/callerPath.js";
 import {
   requestsStandaloneDecompile,
   requiresNativeSourceAdmissionBeforeReplay,
@@ -77,8 +83,8 @@ import { cancelledBy, CallerAbort } from "../domain/analysisErrorCore.js";
 import type { BinaryTargetError } from "../domain/configurationErrors.js";
 import {
   directAnalysisCleanupFailure,
-  projectDirectAnalysisFailure,
-  projectInvocationFailure,
+  directAnalysisFailure,
+  type DirectAnalysisResult,
   managedAnalysisCleanupFailure,
   withSessionCleanup,
 } from "./DirectAnalysisCleanup.js";
@@ -87,8 +93,6 @@ import type { ProgressReporter } from "../ports/ProgressReporter.js";
 import { BUNDLE_RESOURCE_OPERATIONS } from "../ports/BundleResourceOperations.js";
 import { classifyBinaryTargetFilesystemFailure } from "../domain/binaryTargetFilesystemFailure.js";
 
-// These one-shot CLI questions require native utilities, not a deep engine.
-// Runtime observation retains the ordinary session and authority checks.
 const NATIVE_INSPECTION_OPERATIONS: ReadonlySet<string> = new Set([
   "inspect_macho",
   "inspect_signature",
@@ -100,14 +104,6 @@ const NATIVE_INSPECTION_OPERATIONS: ReadonlySet<string> = new Set([
 const ARTIFACT_ANALYSIS_OPERATION_SET: ReadonlySet<string> = new Set(
   ARTIFACT_ANALYSIS_OPERATIONS,
 );
-/**
- * Open one binary, execute one tool, and always release provider resources.
- * Unlike MCP mode, every CLI invocation is intentionally isolated and does not
- * retain a target, provider session or runtime setting for a subsequent
- * command. Failures are projected for that invocation lifetime, so they never
- * offer same-session reuse or runtime updates; a new invocation's launch
- * environment or arguments carry any changed limit.
- */
 export const runDirectAnalysis = async (
   dependencies: DirectAnalysisDependencies,
   path: string,
@@ -119,17 +115,18 @@ export const runDirectAnalysis = async (
     readonly signal?: AbortSignal;
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
+    readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
+    readonly functionBounds?: FunctionBoundsSelection;
     readonly includeEvidenceSources?: boolean;
-    /** Receives a long workflow's own waiting reports; provider reads stay silent. */
     readonly progress?: ProgressReporter;
   } = {},
-): Promise<AnalysisResultWithSources<Evidence, JsonValue>> =>
+): Promise<DirectAnalysisResult<Evidence>> =>
   withProcessCancellation(options.signal, async (signal) => {
     const { admitOneShotOperation } =
       await import("./oneShotOperationInput.js");
     const admitted = admitOneShotOperation(tool, arguments_, signal);
-    if (!admitted.ok) return err(cliError(admitted.error, path));
+    if (!admitted.ok) return directAnalysisFailure(admitted.error, path);
     return runAnalysis(
       dependencies,
       path,
@@ -154,24 +151,28 @@ export const runDirectAnalysis = async (
     );
   });
 
-/** How the caller asks an artifact target to be read. */
 export interface ArtifactTargetSelection {
   readonly loadSelection?: NativeLoadSelection;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
 }
 
-/** The caller's target interpretation, forwarded unchanged to every open. */
 const targetSelection = (options: {
   readonly loadSelection?: NativeLoadSelection;
+  readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
 }) => ({
   ...(options.loadSelection === undefined
     ? {}
     : { loadSelection: options.loadSelection }),
+  ...(options.dsymPath === undefined ? {} : { dsymPath: options.dsymPath }),
   ...(options.espFlash === undefined ? {} : { espFlash: options.espFlash }),
+  ...(options.functionBounds === undefined
+    ? {}
+    : { functionBounds: options.functionBounds }),
 });
 
-/** Execute one provider-native semantic operation with atomic provenance. */
 export const runProviderAnalysis = async (
   dependencies: DirectAnalysisDependencies,
   ...[path, tool, arguments_, logger = silentLogger, signal, selection]:
@@ -190,9 +191,8 @@ export const runProviderAnalysis = async (
         signal: AbortSignal | undefined,
         selection: ArtifactTargetSelection,
       ]
-): Promise<Result<Evidence, JsonValue>> =>
+): Promise<DirectAnalysisResult<Evidence>> =>
   withProcessCancellation(signal, async (operationSignal) => {
-    // Preserve the selected path and original arguments as request facts.
     const evidenceParameters = { ...arguments_, input_path: path };
     if (isManagedToolName(tool)) {
       const evidence = await managedCallerEvidence(
@@ -202,11 +202,10 @@ export const runProviderAnalysis = async (
         arguments_,
         operationSignal,
       );
-      // Completed Evidence already carries the caller's path.
-      return evidence.ok ? evidence : err(cliError(evidence.error, path));
+      return evidence.ok
+        ? evidence
+        : directAnalysisFailure(evidence.error, path);
     }
-    // Inspection already has its canonical contract here. Loading the global
-    // admission table would also evaluate the native and composed contracts.
     const admitted =
       tool === "inspect_artifact"
         ? admitSelectedAnalysisInput(
@@ -220,7 +219,7 @@ export const runProviderAnalysis = async (
             arguments_,
             operationSignal,
           );
-    if (!admitted.ok) return err(cliError(admitted.error, path));
+    if (!admitted.ok) return directAnalysisFailure(admitted.error, path);
     return runAnalysis(
       dependencies,
       path,
@@ -241,10 +240,6 @@ export const runProviderAnalysis = async (
     );
   });
 
-/**
- * Run one managed operation on a caller-selected path, keeping its typed
- * failure so a composed command can retain earlier Evidence beside it.
- */
 export const runManagedProviderEvidence = (
   dependencies: Pick<DirectAnalysisDependencies, "createManagedBinarySession">,
   path: string,
@@ -262,7 +257,6 @@ export const runManagedProviderEvidence = (
     ),
   );
 
-/** Managed Evidence bound to the caller's path and its request facts. */
 const managedCallerEvidence = async (
   dependencies: Pick<DirectAnalysisDependencies, "createManagedBinarySession">,
   path: string,
@@ -270,7 +264,6 @@ const managedCallerEvidence = async (
   arguments_: Readonly<Record<string, JsonValue>>,
   operationSignal: AbortSignal,
 ): Promise<Result<Evidence, AnalysisError>> => {
-  // Preserve the selected path and original arguments as request facts.
   const original = await runManagedProviderAnalysis(
     dependencies,
     path,
@@ -292,7 +285,6 @@ const managedCallerEvidence = async (
   return ok(evidence);
 };
 
-/** Execute managed metadata inspection in an isolated managed-only session. */
 export const runManagedProviderExecution = async (
   dependencies: Pick<DirectAnalysisDependencies, "createManagedBinarySession">,
   path: string,
@@ -302,9 +294,12 @@ export const runManagedProviderExecution = async (
   recoveryParameters?: Readonly<Record<string, JsonValue>>,
 ): Promise<Result<AnalysisExecution, AnalysisError>> =>
   withProcessCancellation(signal, async (operationSignal) => {
-    const { admitOneShotOperation } =
-      await import("./oneShotOperationInput.js");
-    const admitted = admitOneShotOperation(tool, parameters, operationSignal);
+    const admitted = admitSelectedAnalysisInput(
+      tool,
+      parameters,
+      managedProviderInputSchemas[tool],
+      operationSignal,
+    );
     if (!admitted.ok) return admitted;
     const session = await dependencies.createManagedBinarySession();
     return withSessionCleanup(
@@ -328,7 +323,6 @@ export const runManagedProviderExecution = async (
     );
   });
 
-/** Preserve typed managed Evidence before selecting its CLI delivery. */
 const runManagedProviderAnalysis = async (
   dependencies: Pick<DirectAnalysisDependencies, "createManagedBinarySession">,
   path: string,
@@ -373,9 +367,11 @@ const runAnalysis = async (
     readonly progress?: ProgressReporter;
     readonly providerId?: AnalysisProviderSelector;
     readonly loadSelection?: NativeLoadSelection;
+    readonly dsymPath?: string;
     readonly espFlash?: EspFlashSelection;
+    readonly functionBounds?: FunctionBoundsSelection;
   },
-): Promise<AnalysisResultWithSources<Evidence, JsonValue>> => {
+): Promise<DirectAnalysisResult<Evidence>> => {
   const { logger, signal, snapshotPath } = options;
   const evidenceParameters = options.evidenceParameters ?? arguments_;
   let session: BinarySession;
@@ -383,7 +379,7 @@ const runAnalysis = async (
     session = await options.createSession();
   } else {
     const config = dependencies.readConfiguration();
-    if (!config.ok) return err(cliError(config.error));
+    if (!config.ok) return config;
     session = await (
       tool === "inspect_native_dispatch_metadata" && snapshotPath === undefined
         ? dependencies.createNativeDispatchBinarySession
@@ -397,9 +393,7 @@ const runAnalysis = async (
     supplied: readonly Evidence[] = [],
   ): Result<null, AnalysisError> => {
     if (!options.includeEvidenceSources) return ok(null);
-    const records = new Map(
-      supplied.map((record) => [record.evidence_id, record]),
-    );
+    const records = indexEvidenceById(supplied);
     const collected = collectInvestigationEvidenceClosure(
       {
         evidenceForAnalysis: (id) =>
@@ -411,14 +405,17 @@ const runAnalysis = async (
     return collected.result;
   };
   const execute = async (): Promise<Result<Evidence, AnalysisError>> => {
-    // A directory is inventoried as a tree, not opened as a session target.
-    const directory =
-      tool === "inspect_artifact" &&
-      dependencies.inspectArtifactDirectory !== undefined
-        ? await selectedArtifactDirectory(path)
+    const inspectDirectory =
+      tool === "inspect_artifact"
+        ? dependencies.inspectArtifactDirectory
         : undefined;
-    if (directory !== undefined && dependencies.inspectArtifactDirectory) {
-      const inspectDirectory = dependencies.inspectArtifactDirectory;
+    const selectedDirectory =
+      inspectDirectory !== undefined
+        ? await selectedArtifactDirectory(path, signal)
+        : ok(undefined);
+    if (!selectedDirectory.ok) return selectedDirectory;
+    const directory = selectedDirectory.value;
+    if (directory !== undefined && inspectDirectory !== undefined) {
       const execution = await runInRetainedArtifactScope(
         session.resourceScope,
         path,
@@ -493,8 +490,6 @@ const runAnalysis = async (
       const bindingProfile =
         route.profile ?? nativeDispatchBindingProfile(route, tool);
       const evidenceProfile = analysisProfileForRoute(route, tool);
-      // A parsed Windows path does not prove Ghidra's native snapshot owner
-      // admitted the selected source; CLI replay must wait for that client.
       if (
         bindingProfile !== undefined &&
         evidenceProfile !== undefined &&
@@ -578,9 +573,6 @@ const runAnalysis = async (
     }
     const { cachePolicy } = executed.value;
     const evidence = withEvidenceCallerInputPath(executed.value.evidence, path);
-    // Provider execution may have already recorded the same semantic Evidence
-    // without this invocation's request path. Import replaces that metadata
-    // while retaining the authenticated result and snapshot binding.
     const captured = captureSources(evidence);
     if (!captured.ok)
       return err(captured.error.retainPartialObservation(evidence));
@@ -590,14 +582,18 @@ const runAnalysis = async (
     if (!recorded.ok)
       return err(recorded.error.retainPartialObservation(evidence));
     if (isWorkflowEvidenceTool(tool)) {
-      const { recordWorkflowUnknowns } = await import("./WorkflowEvidence.js");
-      const unknowns = recordWorkflowUnknowns({
-        name: tool,
-        result: evidence.normalized_result,
-        evidenceId: evidence.evidence_id,
-        recordUnknown: (unknown) => session.recordUnknown(unknown),
-        evidenceRetained: true,
-      });
+      const { recordWorkflowUnknownsForRequest } =
+        await import("./WorkflowEvidence.js");
+      const unknowns = await recordWorkflowUnknownsForRequest(
+        {
+          name: tool,
+          result: evidence.normalized_result,
+          evidenceId: evidence.evidence_id,
+          recordUnknown: (unknown) => session.recordUnknown(unknown),
+          evidenceRetained: true,
+        },
+        signal,
+      );
       if (!unknowns.ok)
         return err(unknowns.error.retainPartialObservation(evidence));
     }
@@ -621,13 +617,14 @@ const runAnalysis = async (
       }
     }
     if (!SNAPSHOT_UNWRITTEN_TOOLS.has(tool) && snapshotPath !== undefined) {
-      const snapshot = session.exportAnalysisSnapshot();
+      const snapshot = await session.prepareAnalysisSnapshot(tool, signal);
       if (!snapshot.ok)
         return err(snapshot.error.retainPartialObservation(evidence));
       const written = await session.writeAnalysisSnapshot(
         snapshot.value,
         snapshotPath,
         true,
+        { signal, operation: tool },
       );
       if (written.ok) publishedSnapshot = written.value;
       else {
@@ -684,23 +681,21 @@ const runAnalysis = async (
       analysis_snapshot: { ...publishedSnapshot },
     });
   if (outcome.cleanupError !== undefined) {
-    // A committed snapshot remains published even when final close fails.
     if (result.ok && publishedSnapshot !== undefined)
       outcome.cleanupError.retainDiagnostics({
         analysis_snapshot: { ...publishedSnapshot },
       });
     return {
-      ...err(directAnalysisCleanupFailure(result, outcome.cleanupError, path)),
+      ...directAnalysisCleanupFailure(result, outcome.cleanupError, path),
       ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
     };
   }
   return {
-    ...(result.ok ? ok(result.value) : err(cliError(result.error, path))),
+    ...(result.ok ? result : directAnalysisFailure(result.error, path)),
     ...(sourceEvidence === undefined ? {} : { sourceEvidence }),
   };
 };
 
-/** Preserve an earlier failure and a cancellation observed during final cleanup. */
 const retainFinalCancellation = (
   failure: AnalysisError,
   tool: string,
@@ -710,16 +705,11 @@ const retainFinalCancellation = (
     ? analysisErrorWithCancellation(failure, cancelledBy(tool, signal))
     : failure;
 
-/** Composed commands whose one-shot call never writes the snapshot file. */
 const SNAPSHOT_UNWRITTEN_TOOLS: ReadonlySet<string> = new Set([
   "decompile_all",
   "trace_native_ui_action",
 ]);
 
-/**
- * A composed answer is rebuilt, not re-observed: its source reads that the
- * snapshot holds can still replay without starting the provider.
- */
 const workflowSnapshotNotSavedLimitation = (reason: string): string =>
   `Not saved for snapshot replay as a composed answer: ${reason}. The snapshot records this Evidence and the source reads it can replay; repeating the call composes the answer again, starting the provider only for reads the snapshot lacks.`;
 
@@ -752,7 +742,6 @@ const executeAnalysisTool = async (input: {
       input.openedTarget,
       {
         signal,
-        // The session reports when a saved one-shot answer cannot replay.
         ...(input.saveSnapshot
           ? { snapshotContext: "one-shot-target" as const }
           : {}),
@@ -805,7 +794,6 @@ const executeAnalysisTool = async (input: {
       result,
     );
     if (!result.ok) return result;
-    // Mirrors the workflow snapshot record DirectAnalysis keeps afterwards.
     const workflowReplayRefusal = !input.saveSnapshot
       ? undefined
       : SNAPSHOT_UNWRITTEN_TOOLS.has(tool)
@@ -840,7 +828,6 @@ const executeAnalysisTool = async (input: {
         : { cachePolicy: result.value.cachePolicy }),
     });
   }
-  // A saved one-shot snapshot binds every read to this call's own target.
   const executionOptions = {
     signal,
     ...(input.saveSnapshot
@@ -884,8 +871,6 @@ const withProcessCancellation = async <Value>(
     controller.abort(CallerAbort.forProcessSignal("SIGINT"));
   const terminate = (): void =>
     controller.abort(CallerAbort.forProcessSignal("SIGTERM"));
-  // Package runners can forward a terminal interrupt after REA already received
-  // it directly. Keep both guards installed until provider cleanup has settled.
   process.on("SIGINT", interrupt);
   process.on("SIGTERM", terminate);
   try {
@@ -903,7 +888,9 @@ const prepareSnapshot = async (options: {
   >;
   readonly path: string;
   readonly loadSelection?: NativeLoadSelection;
+  readonly dsymPath?: string;
   readonly espFlash?: EspFlashSelection;
+  readonly functionBounds?: FunctionBoundsSelection;
   readonly snapshotPath: string | undefined;
   readonly signal: AbortSignal;
 }): Promise<
@@ -913,7 +900,7 @@ const prepareSnapshot = async (options: {
   >
 > => {
   const { path, snapshotPath, session } = options;
-  if (snapshotPath === undefined || !(await fileExists(snapshotPath)))
+  if (snapshotPath === undefined || !(await pathExists(snapshotPath)))
     return ok({});
   const loaded = await session.readAnalysisSnapshot(
     snapshotPath,
@@ -947,7 +934,9 @@ const inspectBundleResourceInput = async (
   try {
     return ok((await stat(callerPath)).isDirectory());
   } catch (cause: unknown) {
-    const failure = classifyBinaryTargetFilesystemFailure(callerPath, cause);
+    const failure = classifyBinaryTargetFilesystemFailure(callerPath, cause, {
+      windowsDrivePath: windowsShellDrivePath(path),
+    });
     if (failure !== undefined) return err(failure);
     throw cause;
   }
@@ -1001,29 +990,3 @@ const isWorkflowEvidenceTool = (
   tool === "trace_native_values" ||
   tool === "trace_native_ui_action" ||
   tool === "decompile_all";
-
-const fileExists = async (path: string): Promise<boolean> => {
-  try {
-    await access(path);
-    return true;
-  } catch (cause: unknown) {
-    if (
-      typeof cause === "object" &&
-      cause !== null &&
-      "code" in cause &&
-      cause.code === "ENOENT"
-    )
-      return false;
-    throw cause;
-  }
-};
-
-const cliError = (
-  error: AnalysisError,
-  callerInputPath?: string,
-): JsonValue => ({
-  error: "Analysis failed",
-  ...(callerInputPath === undefined
-    ? projectInvocationFailure(error)
-    : projectDirectAnalysisFailure(error, callerInputPath)),
-});

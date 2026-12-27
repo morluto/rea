@@ -1,5 +1,6 @@
 import { createServer, type RequestListener, type Server } from "node:http";
 import { once } from "node:events";
+import type { Socket } from "node:net";
 
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
@@ -114,6 +115,22 @@ it("retains usable CDP sibling identities and reports malformed optional discove
       ),
     ]),
   );
+});
+
+it("reads the next discovery document when the peer resets a reused connection", async () => {
+  const retired = new WeakSet<Socket>();
+  const { endpoint } = await listen((request, response) => {
+    if (retired.has(request.socket)) {
+      request.socket.destroy();
+      return;
+    }
+    retired.add(request.socket);
+    response.end(JSON.stringify(request.url));
+  });
+  const read = (path: string) =>
+    readCdpJson(new URL(path, endpoint), "inspect_web_page");
+  await expect(read("/json/list")).resolves.toBe("/json/list");
+  await expect(read("/json/version")).resolves.toBe("/json/version");
 });
 
 describe("CDP discovery cancellation ownership", () => {
@@ -281,4 +298,38 @@ it("preserves an independent typed cancellation when the discovery deadline also
     1,
   ).catch((cause: unknown) => cause);
   expect(failure).toBe(primary);
+});
+
+it("forwards caller cancellation to active discovery work", async () => {
+  const caller = new AbortController();
+  const reason = new Error("cancelled");
+  caller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  const pending = withCdpDiscoveryDeadline(
+    "observe_web_session",
+    caller.signal,
+    async (active) => {
+      caller.abort(reason);
+      active.throwIfAborted();
+      return "late";
+    },
+    1000,
+  );
+  await expect(pending).rejects.toMatchObject({ cause: reason });
+});
+
+it("honors a stopped caller abort during the HTTP discovery response", async () => {
+  const caller = new AbortController();
+  const reason = new Error("cancelled HTTP discovery");
+  caller.signal.addEventListener("abort", (event) =>
+    event.stopImmediatePropagation(),
+  );
+  const { endpoint } = await listen((_request, response) => {
+    caller.abort(reason);
+    response.end(JSON.stringify({ observed: true }));
+  });
+  await expect(
+    readCdpJson(new URL(endpoint), "observe_web_session", caller.signal),
+  ).rejects.toMatchObject({ cause: reason });
 });

@@ -1,4 +1,8 @@
 import { API_SURFACE_EXAMPLE } from "./analysisViewApiSurfaceExample.js";
+import {
+  ipcChannelGroupsView,
+  packageFactsView,
+} from "./javascript/javascriptViewExamples.js";
 import { ENVIRONMENT_MANIFEST_EXAMPLE } from "./analysisViewEnvironmentManifestExample.js";
 import { inspectAnalysisViewInputSchema } from "../domain/analysisView/analysisViewRequest.js";
 import { analysisViewResultSchema } from "../domain/analysisView/analysisViewResult.js";
@@ -26,7 +30,6 @@ const retainedViewExample = <
     },
   }) as const;
 
-/** Selected views of completed layout, JavaScript, native, inventory, WASM, Mach-O, Interface Builder and web network Evidence. */
 export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
   {
     name: "inspect_analysis_view",
@@ -34,7 +37,7 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_analysis_view", evidenceEffects),
     kind: "application",
     description:
-      'Read summaries, selected facts, or pages from completed Evidence without rerunning analysis. Use the producing tool’s retained-view handoff for compatible selectors; the examples here are not exhaustive. Copy normalized_result.parent_evidence_id from a summary into source: {kind: "retained-evidence", evidence_id: "<parent_evidence_id>"}. Other sources are {kind: "inline", evidence: <complete Evidence>} or {kind: "evidence-file", path: "<absolute JSON path>", evidence_id?: "<record ID>"}; select an ID for a multi-record bundle. For native pseudocode use {source: {kind: "retained-evidence", evidence_id: "<parent_evidence_id>"}, view: {kind: "native", facet: "pseudocode", offset: 0, limit: 128}}; procedure_pseudo_code parents support this text facet, while other native function facets require analyze_function. Common views: {kind: "summary"} has no facet; {kind: "inventory", collection: "occurrences", logical_paths: ["package.json"], offset: 0, limit: 64} selects artifact paths, path_globs: ["lib/*/*.so"] selects by whole-path glob, artifact_kinds: ["native-addon"] selects recognized kinds, and order_by: {field: "declared_size", direction: "descending"} ranks rows by size before paging; {kind: "capture", detail: "preview", offset: 0, limit: 20} pages saved network records; {kind: "managed-members", collection: "methods", offset: 0, limit: 64} pages managed members. Use the producer’s named kind for other families; compact schemas may omit nested shapes, so do not invent selectors. For evidence-json on a retained source, set retain_page: false on every page to read without adding a page record to the investigation. Text offsets/limits use UTF-16 code units; row pages count the selected retained collection. Preserve parent identity, null/unavailable values, source coverage, limitations and unknowns; exhausting pages does not prove complete discovery, runtime use or absence. Smaller pages can resolve delivery limits without repeating analysis; complete parent Evidence remains available for export.',
+      'Read summaries, selected facts, or pages from completed Evidence without rerunning analysis. Use the producing tool’s retained-view handoff for compatible selectors; the examples here are not exhaustive. Copy normalized_result.parent_evidence_id from a summary into source: {kind: "retained-evidence", evidence_id: "<parent_evidence_id>"}. Other sources are {kind: "inline", evidence: <complete Evidence>} or {kind: "evidence-file", path: "<absolute JSON path>", evidence_id?: "<record ID>"}; select an ID for a multi-record bundle. For repeated MCP pages, use import_evidence_bundle once if available and the whole bundle belongs here, then page the same ID as retained-evidence. Otherwise use evidence-file. For native pseudocode use {source: {kind: "retained-evidence", evidence_id: "<parent_evidence_id>"}, view: {kind: "native", facet: "pseudocode", offset: 0, limit: 128}}; procedure_pseudo_code parents support this text facet, while other native function facets require analyze_function. Common views: {kind: "summary"} has no facet; {kind: "inventory", collection: "occurrences", logical_paths: ["package.json"], offset: 0, limit: 64} selects artifact paths, path_globs: ["lib/*/*.so"] selects by whole-path glob, artifact_kinds: ["native-addon"] selects recognized kinds, and order_by: {field: "declared_size", direction: "descending"} ranks rows by size before paging; {kind: "capture", detail: "preview", offset: 0, limit: 20} pages saved network records; {kind: "managed-members", collection: "methods", offset: 0, limit: 64} pages managed members. Use the producer’s named kind for other families; compact schemas may omit nested shapes, so do not invent selectors. javascript-facts requires property_keys: {kind: "javascript-facts", where: {kinds: ["javascript-module"]}, property_keys: [], include_available_property_keys: true, offset: 0, limit: 64} lists the property names of each observation; then read selected names with property_keys. For evidence-json on a retained source, set retain_page: false on every page to read without adding a page record to the investigation. Text offsets/limits use UTF-16 code units; row pages count the selected retained collection. Preserve parent identity, null/unavailable values, source coverage, limitations and unknowns; exhausting pages does not prove complete discovery, runtime use or absence. Smaller pages can resolve delivery limits without repeating analysis; complete parent Evidence remains available for export.',
     inputSchema: inspectAnalysisViewInputSchema,
     outputSchema: evidenceResultOf(analysisViewResultSchema),
     examples: [
@@ -141,14 +144,12 @@ export const ANALYSIS_VIEW_TOOL_CONTRACTS = [
         },
       ),
       retainedViewExample(
-        "Count distinct IPC channels per operation in one retained source",
-        {
-          kind: "javascript-fact-groups",
-          where: { paths: ["preload.js"], kinds: ["ipc-channel"] },
-          group_by: ["operation", "channel"],
-          offset: 0,
-          limit: 256,
-        },
+        "Read root package metadata from a retained JavaScript application",
+        packageFactsView,
+      ),
+      retainedViewExample(
+        "Count distinct IPC channels per operation across the retained application",
+        ipcChannelGroupsView,
       ),
       retainedViewExample(
         "Read typed module reference facts from retained application Evidence",

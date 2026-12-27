@@ -8,7 +8,8 @@ import { isEnoentError } from "./ClientConfigPath.js";
 import {
   clientServerPath,
   clientServerForEdit,
-  legacyClientServerPath,
+  legacyClientServer,
+  shadowedClientServers,
   effectiveClientServer,
   parseClientConfiguration,
   serializeClientConfiguration,
@@ -29,7 +30,10 @@ import {
   type ProjectConfigurationReadOptions,
   inlineCaution,
 } from "./ClientConfigurationFiles.js";
-import { replaceClientRegistrationLauncher } from "./ClientRegistration.js";
+import {
+  clientRegistrationOwnership,
+  replaceClientRegistrationLauncher,
+} from "./ClientRegistration.js";
 import { readClientPolicyBlock } from "./GeminiClientSettings.js";
 import { readOpenCodePolicyBlock } from "./OpenCodePolicy.js";
 import { admitClientStdioConnection } from "./ClientRegistrationConnection.js";
@@ -89,12 +93,50 @@ const registrationDocumentFailure = (
         ),
       );
 
-/**
- * Merge REA's entry into one selected client document. `platform` is the host
- * the catalog resolved the client for; it decides the document's environment
- * name rules. `launcherEnvironment` is the environment the client will start
- * in, which decides client-level MCP switches such as Mastra Code's.
- */
+const mixedCopilotBlocker = (
+  parsed: ClientConfigurationDocument,
+  client: McpRegistrationClient,
+  original: string,
+  legacy: ReturnType<typeof legacyClientServer>,
+): ConfigurationError | undefined => {
+  const name = PRODUCT_IDENTITY.mcpServerKey;
+  if (
+    parsed.dialect !== "copilot_cli_project" ||
+    !Object.hasOwn(parsed.document, name)
+  )
+    return undefined;
+  const mixedBare =
+    parsed.serversPath.length === 0 &&
+    (effectiveClientServer(parsed, name) === undefined ||
+      Object.keys(parsed.document).some(
+        (key) => !Object.hasOwn(parsed.servers, key),
+      ));
+  if (!mixedBare && legacy === undefined) return undefined;
+  const duplicates = shadowedClientServers(original, parsed, name);
+  const entries = [
+    parsed.document[name],
+    ...duplicates.servers,
+    ...duplicates.legacyServers,
+  ];
+  if (legacy !== undefined && Object.hasOwn(parsed.servers, name))
+    entries.push(parsed.servers[name]);
+  const copilot = {
+    name: "copilot_cli",
+    format: "copilot_cli",
+    registrationProfile: client.registrationProfile,
+    configPath: client.configPath,
+  } as const;
+  if (
+    entries.every(
+      (entry) => clientRegistrationOwnership(entry, copilot) === "owned",
+    )
+  )
+    return undefined;
+  return new ConfigurationError(
+    `Could not verify REA ownership of every "${name}" entry in ${client.configPath}. Review the project entries and keep one registration before running mcp add again. No settings were written.`,
+  );
+};
+
 export const prepareRegistration = async (
   path: string,
   client: McpRegistrationClient,
@@ -142,6 +184,10 @@ export const prepareRegistration = async (
   const writeDocument = clientConfigurationForWrite(target.value, layers);
   if (!writeDocument.ok) return writeDocument;
   const parsed = writeDocument.value;
+  const name = PRODUCT_IDENTITY.mcpServerKey;
+  const previous = legacyClientServer(parsed, name);
+  const blocker = mixedCopilotBlocker(parsed, client, original ?? "", previous);
+  if (blocker !== undefined) return err(blocker);
   const targetIndex = layers.findLastIndex(
     ({ sourcePath }) => sourcePath === client.configPath,
   );
@@ -152,13 +198,15 @@ export const prepareRegistration = async (
   const desired = replaceClientRegistrationLauncher(
     { dialect: parsed.dialect, profile: client.registrationProfile },
     [launcher.command, ...launcher.args],
-    clientServerForEdit(parsed, PRODUCT_IDENTITY.mcpServerKey),
+    parsed.dialect === "copilot_cli_project" &&
+      !Object.hasOwn(parsed.servers, name)
+      ? previous?.value
+      : clientServerForEdit(parsed, name),
     inherited === undefined
       ? undefined
       : effectiveClientServer(inherited, PRODUCT_IDENTITY.mcpServerKey),
   );
   if (!desired.ok) return desired;
-  // The client's own settings policy can exclude or override this entry.
   if (client.setupClient !== undefined) {
     const policy = await readClientPolicyBlock(
       client.setupClient,
@@ -183,7 +231,7 @@ export const prepareRegistration = async (
     platform,
     PRODUCT_IDENTITY.mcpServerKey,
   );
-  const legacy = legacyClientServerPath(parsed, PRODUCT_IDENTITY.mcpServerKey);
+  const legacy = previous?.path;
   const serialized = serializeClientConfiguration(
     updated,
     client.format,
@@ -191,6 +239,7 @@ export const prepareRegistration = async (
     [
       clientServerPath(parsed, PRODUCT_IDENTITY.mcpServerKey),
       ...(legacy === undefined ? [] : [legacy]),
+      ...(parsed.dialect === "muse" ? [["schema_version"]] : []),
     ],
     { removeShadowedMembersAt: legacy === undefined ? [] : [legacy] },
   );
@@ -334,7 +383,6 @@ export type PreparedRegistration = Extract<
   { readonly ok: true }
 >["value"];
 
-/** Re-admit native layers around the caller's identity-verified target snapshot. */
 export const verifyEffectiveRegistration = async (
   prepared: PreparedRegistration,
   targetText: string,

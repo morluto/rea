@@ -163,8 +163,6 @@ it("accepts sqlite_schema rows without requiring a fabricated declaration", asyn
     await foreignService.inspect(selectedTable("sqlite_schema")),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
 
-  // The documented `sqlite_master` alias reaches the same admission decision, so a caller that
-  // names the catalog that way is not refused at the result boundary.
   const aliasRows = {
     ...report,
     rows: { ...report.rows, table: "sqlite_master" },
@@ -187,8 +185,6 @@ it("accepts sqlite_schema rows without requiring a fabricated declaration", asyn
   });
 });
 
-// Evidence format 1 requires the reported worker deadline; a report from an
-// earlier format is refused rather than read as unknown.
 it("refuses a report without its worker deadline", () => {
   const { worker_timeout_ms: _default, ...historical } = fixture();
   expect(sqliteDatabaseSchema.safeParse(historical).success).toBe(false);
@@ -323,4 +319,71 @@ it("preserves the exact caller reason when inspection is already aborted", async
   expect(result.error._tag).toBe("AnalysisCancelledError");
   expect(result.error.cause).toBe(reason);
   expect(calls).toBe(0);
+});
+
+it("enforces include_index_terms presence on returned schema indexes", async () => {
+  const indexWithoutTerms = {
+    name: "idx_items",
+    table: "items",
+    sql: null,
+    root_page: 3,
+  };
+  const indexWithTerms = {
+    ...indexWithoutTerms,
+    terms: [
+      {
+        seqno: 0,
+        cid: 0,
+        name: "team",
+        desc: false,
+        collation: "BINARY",
+        key: true,
+      },
+    ],
+  };
+
+  const missingTerms = new SqliteDatabaseService({
+    inspect: async () =>
+      ok(
+        execution({
+          ...fixture(),
+          schema: { ...fixture().schema, indexes: [indexWithoutTerms] },
+        }),
+      ),
+  });
+  expect(
+    await missingTerms.inspect({
+      path: "/selected.db",
+      include_index_terms: true,
+    }),
+  ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+
+  const unexpectedTerms = new SqliteDatabaseService({
+    inspect: async () =>
+      ok(
+        execution({
+          ...fixture(),
+          schema: { ...fixture().schema, indexes: [indexWithTerms] },
+        }),
+      ),
+  });
+  expect(await unexpectedTerms.inspect({ path: "/selected.db" })).toMatchObject(
+    { ok: false, error: { _tag: "AnalysisOutputError" } },
+  );
+
+  const matched = new SqliteDatabaseService({
+    inspect: async () =>
+      ok(
+        execution({
+          ...fixture(),
+          schema: { ...fixture().schema, indexes: [indexWithTerms] },
+        }),
+      ),
+  });
+  expect(
+    await matched.inspect({
+      path: "/selected.db",
+      include_index_terms: true,
+    }),
+  ).toMatchObject({ ok: true });
 });

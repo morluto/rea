@@ -15,7 +15,6 @@ import { completeApplicationCoverage } from "../../domain/javascript/javascriptA
 import type { JavaScriptHtmlScriptObservation } from "./JavaScriptArtifactAnalysisTypes.js";
 import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution.js";
 
-/** Project HTML renderer entrypoints and their local script assets. */
 export const addJavaScriptHtmlRoles = (
   context: JavaScriptArtifactGraphContext,
 ): void => {
@@ -112,7 +111,6 @@ export const addJavaScriptHtmlRoles = (
   }
 };
 
-/** Project original source names and optional content digests from approved maps. */
 export const addJavaScriptSourceMapOriginals = (
   context: JavaScriptArtifactGraphContext,
 ): void => {

@@ -29,9 +29,7 @@ import {
   xtensa,
 } from "./esp-image-tools.mjs";
 
-// Refuse a host without the RISC-V toolchain before allocating anything.
 await requireLaneToolchain("esp");
-// The verifier's commands may use files under the workspace until they close.
 const fixture = await VerifierFixture.open({ prefix: "rea-esp-image-proof-" });
 fixture.releaseAfter(() => commands.close());
 const workspace = fixture.path;
@@ -84,9 +82,6 @@ const verify = async () => {
     esp8266,
   ]);
 
-  // Producer goldens: REA and esptool image-info agree field by field. Each
-  // class follows from the region app.ld or bootloader.ld places a section in;
-  // esptool adds the address-0 padding that aligns the flash text.
   const appClasses = ["mapped", "loaded", "loaded", "not-loaded", "mapped"];
   for (const [name, classes] of [
     ["app.bin", appClasses],
@@ -119,12 +114,9 @@ const verify = async () => {
     });
   }
   const padded = await inspect(path("app-pad.bin"));
-  // --secure-pad-v2 ends the digest on a 64 KiB boundary with an address-0
-  // padding segment, which ESP-IDF neither maps nor loads.
   assert.equal(padded.root.image_end % 0x1_0000, 0);
   assert.equal(padded.segments.at(-1).format_metadata.load_addr, 0);
 
-  // Signed: blocks are observed; espsecure is the oracle for their key digests.
   const generate = spell("generate_signing_key", "generate-signing-key");
   const sign = spell("sign_data", "sign-data");
   await tool("espsecure", [
@@ -154,7 +146,6 @@ const verify = async () => {
     path("signed-rsa.bin"),
     path("app-pad.bin"),
   ]);
-  // Append one ECDSA P-256 and one P-384 block after the RSA block.
   for (const [scheme, input, output] of [
     ["ecdsa256", "signed-rsa.bin", "signed-p256.bin"],
     ["ecdsa384", "signed-p256.bin", "signed.bin"],
@@ -207,9 +198,7 @@ const verify = async () => {
     ),
   });
 
-  // Extraction writes the producer's bytes and leaves the source unchanged.
   const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
-  // espsecure appends the signature sector to the --secure-pad-v2 image.
   const sectorOffset = (await readFile(path("app-pad.bin"))).length;
   for (const name of ["app.bin", "signed.bin"]) {
     const bytes = await readFile(path(name));
@@ -253,7 +242,6 @@ const verify = async () => {
     report.extractions.push({ name, entries: extraction.artifacts.length });
   }
 
-  // --ram-only-header counts only RAM segments; the rest is coverage.
   const ram = await inspect(path("app-ram.bin"));
   const ramOracle = await imageInfo(path("app-ram.bin"));
   assertAgrees("app-ram.bin", ramOracle, ram);
@@ -270,7 +258,6 @@ const verify = async () => {
     undescribed_trailing: ram.root.undescribed_trailing,
   });
 
-  // --pad-to-size fills to the size with 0xFF, which describes erased flash.
   const filled = await inspect(path("app-filled.bin"));
   assertAgrees(
     "app-filled.bin",
@@ -282,7 +269,6 @@ const verify = async () => {
   assert.equal(filled.inventory.coverage.status, "complete");
   report.images.push({ name: "app-filled.bin", coverage: "complete" });
 
-  // Malformed cases derived from producer output.
   const image = await readFile(path("app.bin"));
   const noDigest = await readFile(path("app-nodigest.bin"));
   const flipLast = (bytes) => {
@@ -383,7 +369,6 @@ const verify = async () => {
     });
   }
 
-  // ESP8266 v3 (RTOS SDK) images begin with their IROM segment.
   const esp8266App = await buildElf(
     "app.c",
     "esp8266-app.ld",
@@ -404,13 +389,10 @@ const verify = async () => {
   assert.ok((v3Oracle.segments[0]?.address ?? 0) >= 0x4020_0000);
   assert.match(await refusal(path("esp8266-v3.bin")), unnamed);
 
-  // ESP8266 v1: esptool falls back to ESP8266; REA refuses it by name.
   const esp8266Image = path("esp8266-0x00000.bin");
   assert.equal((await imageInfo(esp8266Image)).detected, "ESP8266");
   assert.match(await refusal(esp8266Image), unnamed);
 
-  // Named, REA reads both as esptool --chip esp8266 does. The version 3
-  // image's appended SHA-256 is not part of the version 1 layout.
   const v1 = await inspect(esp8266Image, ESP8266_SELECTION);
   assertEsp8266Agrees(
     "esp8266-0x00000.bin",
@@ -423,7 +405,6 @@ const verify = async () => {
   assertEsp8266Agrees("esp8266-v3.bin", v3Oracle, v3);
   const v3Bytes = await readFile(path("esp8266-v3.bin"));
   assert.equal(v3Bytes.length, v3.root.image_end + 32);
-  // Undescribed bytes start at the digest's first byte that is not erased.
   const digest = v3Bytes.subarray(v3.root.image_end);
   const unerased = digest.findIndex((byte) => byte !== 0xff);
   assert.deepEqual(
@@ -459,7 +440,6 @@ const verify = async () => {
       coverage: rea.inventory.coverage.status,
     });
 
-  // A flipped checksum stays readable; both tools report the computed value.
   const flippedV1 = Buffer.from(await readFile(esp8266Image));
   flippedV1[v1.root.checksum.offset] ^= 0xff;
   await writeFile(path("esp8266-bad-checksum.bin"), flippedV1);
@@ -475,7 +455,6 @@ const verify = async () => {
   assertEsp8266Agrees("esp8266-bad-checksum.bin", flippedOracle, flippedRea);
   assert.equal(flippedRea.root.checksum.status, "invalid");
 
-  // Extraction writes the bytes after each segment header esptool reports.
   const v1Source = await readFile(esp8266Image);
   const v1Expected = new Map(
     (await imageInfo(esp8266Image, "esp8266")).segments.map(

@@ -1,25 +1,20 @@
+import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
-  closeArtifactResources,
-  projectStableArtifactFailure,
-  ArtifactReaderFailure,
-  readStableArtifact,
-  artifactFilePrimaryFacts,
+  closeArtifactScope,
   assertArtifactReadActive,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import {
-  hasElfMagic,
+  claimsElfImage,
   BinaryFormatFailure,
-  isNativeStructureFailure,
 } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { parameterFileSizeConstraint } from "../../domain/analysisErrorCore.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   nativeInitializersFileLimit,
   type InspectNativeInitializersInput,
@@ -27,7 +22,6 @@ import {
   type NativeInitializers,
   type NativeInitializerSlice,
 } from "../../domain/native/nativeInitializers.js";
-import { err, ok } from "../../domain/result.js";
 import { NATIVE_INITIALIZERS_PROVIDER } from "../../domain/investigationProviders.js";
 import { hasMachoMagic } from "../../domain/apple/machoContainer.js";
 import { requireSelectedNativeImage } from "../../domain/apple/machoSliceSelection.js";
@@ -36,54 +30,39 @@ import { readMachoInitializers } from "./MachoInitializers.js";
 
 const OPERATION = "inspect_native_initializers";
 
-/** Portable ELF and Mach-O initializer reader over one stable regular file. */
 export class NativeInitializersProvider implements NativeInitializersPort {
   readonly identity = NATIVE_INITIALIZERS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NATIVE_INITIALIZERS_PROVIDER,
       OPERATION,
     );
   }
 
-  async inspect(
-    input: InspectNativeInitializersInput,
-    options?: ExecutionOptions,
-  ) {
-    let snapshot: StableArtifactSnapshot | undefined;
-    try {
-      return await this.#resources.run(async () => {
-        snapshot = await readStableArtifact(
-          input.path,
-          input.max_file_bytes,
-          options?.signal,
-          undefined,
-          this.#resources,
-        );
+  inspect(input: InspectNativeInitializersInput, options?: ExecutionOptions) {
+    return inspectScopedBufferedArtifact(
+      this.#resources,
+      input,
+      options,
+      async (bytes, artifact) => {
         assertArtifactReadActive(options?.signal);
         const report = await readNativeInitializers(
-          snapshot.bytes,
-          {
-            path: input.path,
-            sha256: snapshot.sha256,
-            bytes: snapshot.bytes.length,
-          },
+          bytes,
+          artifact,
           input,
           options?.signal,
         );
         assertArtifactReadActive(options?.signal);
-        return ok(report);
-      });
-    } catch (cause) {
-      return err(nativeInitializersFailure(cause, input, snapshot));
-    }
+        return report;
+      },
+      nativeInitializersFailure,
+    );
   }
 }
 
-/** Decode one stable buffer. ELF is read whole; Mach-O uses the selected slice. */
 export const readNativeInitializers = async (
   bytes: Buffer,
   artifact: NativeInitializers["artifact"],
@@ -122,7 +101,7 @@ const inspectSelected = async (
   signal: AbortSignal | undefined,
   structureBytes: number | undefined,
 ): Promise<NativeInitializerInspection> => {
-  if (hasElfMagic(selected.bytes)) {
+  if (claimsElfImage(selected.bytes, container.length)) {
     if (selected.selection !== null)
       throw new BinaryFormatFailure(
         "malformed",
@@ -174,43 +153,24 @@ const nativeInitializersFailure = (
   input: InspectNativeInitializersInput,
   snapshot?: StableArtifactSnapshot,
 ): AnalysisError => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: NATIVE_INITIALIZERS_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
       description: "image",
-      recognise: (failure, origin) => {
-        if (isNativeStructureFailure(failure))
-          return nativeStructureConstraint(OPERATION, failure, input.path);
-        if (
-          origin === "owned-or-classified" &&
-          failure instanceof ArtifactReaderFailure &&
-          failure.reason === "limit"
-        )
-          return new AnalysisResourceConstraintError(
-            OPERATION,
-            "file-size",
-            failure.message,
-            { max_file_bytes: input.max_file_bytes },
-            {
-              cause: failure,
-              retryable: false,
-              limit: nativeInitializersFileLimit(input.max_file_bytes),
-            },
-          );
-        return undefined;
-      },
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    NATIVE_INITIALIZERS_PROVIDER.id,
-    OPERATION,
+      recognise: (failure) =>
+        nativeStructureConstraint(OPERATION, failure, input.path),
+      fileSize: (failure) =>
+        parameterFileSizeConstraint(
+          OPERATION,
+          failure.message,
+          nativeInitializersFileLimit(input.max_file_bytes),
+          failure.observedBytes,
+          { cause: failure },
+        ),
+    },
     snapshot,
   );
 };

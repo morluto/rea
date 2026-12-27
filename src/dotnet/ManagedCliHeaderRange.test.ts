@@ -22,7 +22,6 @@ it.each([
   "admits the complete declared CLI header: $name",
   async ({ size, virtualSize, valid }) => {
     const bytes = buildManagedPeFixture({ virtualSectionSize: virtualSize });
-    // The authored PE32 fixture maps its CLI header to the start of .text.
     const headerOffset = 0x200;
     expect(bytes.readUInt32LE(headerOffset)).toBe(72);
     const directorySizeOffset = bytes.readUInt32LE(0x3c) + 24 + 96 + 14 * 8 + 4;

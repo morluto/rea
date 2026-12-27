@@ -47,7 +47,6 @@ workspaceCliTest(
       await run("inspect-devicetree", "--schema", "--token-limit", "1"),
     ).toMatch(/\[truncated: showing tokens 0–1 of \d+\]\n$/);
 
-    // Schema does not outrank help or plain version in CLI dispatch.
     expect(
       await run("inspect-devicetree", "--schema", "--help", "--token-count"),
     ).toBe(await run("inspect-devicetree", "--help"));
@@ -74,7 +73,7 @@ workspaceCliTest(
     expect(unknown.exitCode).toBe(1);
     expect(unknown.stdout).toContain("'no-such-command' is not a command");
     expect(unknownCount.exitCode).toBe(1);
-    expect(unknownCount.stdout).toBe(unknown.stdout);
+    expect(unknownCount.stdout).toMatch(/^[1-9]\d*\n$/u);
     const structuredWindow = await cli.run({
       arguments: ["--llms-full", "--format", "json", "--token-limit", "1"],
     });

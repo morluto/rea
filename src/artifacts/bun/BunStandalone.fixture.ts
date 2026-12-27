@@ -1,4 +1,9 @@
+import type { ByteSource } from "../../domain/byteSource.js";
 import type { FileHandle } from "node:fs/promises";
+import {
+  minimalElfImage,
+  writeMinimalElfHeader,
+} from "../../../tests/fixtures/nativeHeaders.js";
 import {
   loadBunStandaloneGraph,
   probeBunStandaloneGraph,
@@ -16,7 +21,6 @@ export const BUN_FIXTURE_TRAILER = Buffer.from("\n---- Bun! ----\n");
 export const BUN_FIXTURE_GRAPH_SUFFIX_BYTES =
   OFFSETS_BYTES + BUN_FIXTURE_TRAILER.length;
 
-/** Observe actual read bytes without taking ownership of the file handle. */
 export const observeBunFixtureReads = (
   handle: FileHandle,
   onRead: (bytesRead: number) => void,
@@ -34,14 +38,12 @@ export const observeBunFixtureReads = (
   });
 };
 
-/** Exercise the same two-stage probe and payload read as the artifact reader. */
 export const locateBunGraphFixture = async (
-  handle: FileHandle,
-  fileSize: number,
+  source: ByteSource,
 ): Promise<BunStandaloneRecognition> => {
-  const probed = await probeBunStandaloneGraph(handle, fileSize);
+  const probed = await probeBunStandaloneGraph(source);
   if (probed.status !== "present" || probed.claim === undefined) return probed;
-  return loadBunStandaloneGraph(handle, probed.claim);
+  return loadBunStandaloneGraph(source, probed.claim);
 };
 
 export interface BunFixtureModule {
@@ -56,9 +58,9 @@ export interface BunFixtureModule {
   readonly moduleFormat?: number;
   readonly side?: number;
   readonly contentsPointer?: BunStringPointer;
+  readonly bytecodeWithin?: { readonly module: number; readonly skip: number };
 }
 
-/** Build the graph payload: data, Offsets, and the Bun trailer. No length prefix. */
 export const bunModuleGraphPayload = (input: {
   readonly revision?: BunLayoutRevision;
   readonly modules?: readonly BunFixtureModule[];
@@ -106,10 +108,19 @@ export const bunModuleGraphPayload = (input: {
       (index + 1) * recordBytes,
     );
     const contents = row.module.contentsPointer ?? row.contents;
+    const within = row.module.bytecodeWithin;
+    const host = within === undefined ? undefined : placed[within.module];
+    const bytecode =
+      within === undefined || host === undefined
+        ? row.bytecode
+        : {
+            offset: host.bytecode.offset + within.skip,
+            length: host.bytecode.length - within.skip,
+          };
     writePointer(record, 0, row.name);
     writePointer(record, 8, contents);
     writePointer(record, 16, row.sourcemap);
-    writePointer(record, 24, row.bytecode);
+    writePointer(record, 24, bytecode);
     const metadataAt = recordBytes === RECORD_BYTES_1_3_9 ? 48 : 32;
     if (recordBytes === RECORD_BYTES_1_3_9) {
       writePointer(record, 32, row.moduleInfo);
@@ -132,7 +143,6 @@ export const bunModuleGraphPayload = (input: {
   return Buffer.concat([data, offsets, BUN_FIXTURE_TRAILER]);
 };
 
-/** Length prefix used by current Mach-O, PE, and ELF section writers. */
 export const bunPrefixedPayload = (payload: Buffer): Buffer => {
   const prefix = Buffer.alloc(8);
   prefix.writeBigUInt64LE(BigInt(payload.length), 0);
@@ -201,24 +211,11 @@ export const peBunSection = (section: Buffer): Buffer => {
   return bytes;
 };
 
-export const elfPrefix = (): Buffer => {
-  const bytes = Buffer.alloc(64);
-  bytes.writeUInt32LE(0x464c457f, 0);
-  bytes[4] = 2;
-  bytes[5] = 1;
-  bytes[6] = 1;
-  bytes.writeUInt16LE(2, 16);
-  bytes.writeUInt16LE(0x3e, 18);
-  bytes.writeUInt32LE(1, 20);
-  bytes.writeUInt16LE(64, 52);
-  return bytes;
-};
+export const elfPrefix = (): Buffer => minimalElfImage();
 
-/** ELF64 with e_shoff 0 so only an exact EOF trailer can carry the graph. */
 export const elfAppendedBunPayload = (payload: Buffer): Buffer =>
   Buffer.concat([elfPrefix(), payload]);
 
-/** ELF64 whose `.bun` section holds the length-prefixed graph. */
 export const elfBunSection = (section: Buffer, nameOffset = 11): Buffer => {
   const shstr = Buffer.alloc(nameOffset + 5);
   shstr.write("\0.shstrtab\0");
@@ -227,9 +224,8 @@ export const elfBunSection = (section: Buffer, nameOffset = 11): Buffer => {
   const sectionOffset = shstrOffset + shstr.length;
   const tableOffset = sectionOffset + section.length;
   const bytes = Buffer.alloc(tableOffset + 64 * 3);
-  elfPrefix().copy(bytes, 0);
+  writeMinimalElfHeader(bytes);
   bytes.writeBigUInt64LE(BigInt(tableOffset), 40);
-  bytes.writeUInt16LE(64, 52);
   bytes.writeUInt16LE(64, 58);
   bytes.writeUInt16LE(3, 60);
   bytes.writeUInt16LE(1, 62);

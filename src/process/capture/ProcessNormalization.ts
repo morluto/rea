@@ -10,6 +10,10 @@ import type {
   TerminalFrame,
   ProcessSample,
 } from "../../domain/process/processCapture.js";
+import {
+  isHighSurrogate,
+  isLowSurrogate,
+} from "../../kernel/hasUnpairedSurrogate.js";
 
 export type BoundedProcessTextNormalization =
   | {
@@ -77,11 +81,6 @@ const createUtf8ByteCounter = (maxBytes: number) => {
     },
   };
 };
-
-const isHighSurrogate = (code: number): boolean =>
-  code >= 0xd800 && code <= 0xdbff;
-const isLowSurrogate = (code: number): boolean =>
-  code >= 0xdc00 && code <= 0xdfff;
 
 const boundedRegexReplace = (
   value: string,
@@ -164,7 +163,6 @@ const boundedIdentity = (
     : { state: "unchanged", value };
 };
 
-/** Bucket one elapsed process-capture timestamp under scenario normalization. */
 export const normalizeProcessElapsedTime = (
   elapsedMs: number,
   timeBucketMs: number,
@@ -187,7 +185,6 @@ type ProcessIdentifierSource =
   | readonly number[]
   | (() => number | readonly number[]);
 
-/** Encounter order defines one shared identity set for text and sampled rows. */
 const processSampleIdentifiers = (
   samples: readonly ProcessSample[],
   rootPid: number,
@@ -204,26 +201,33 @@ const processSampleIdentifiers = (
     ]),
   ].filter((pid) => pid > 0);
 
-/** Reuse an immutable identifier snapshot until the root or retained samples change. */
 export const createProcessIdentifierLookup = (
   samples: readonly ProcessSample[],
   rootPid: () => number,
+  eventPids: readonly number[] = [],
 ): (() => readonly number[]) => {
   let count = -1;
+  let eventCount = -1;
   let root = -1;
   let identifiers: readonly number[] = [];
   return () => {
     const currentRoot = rootPid();
-    if (currentRoot !== root || count !== samples.length) {
+    if (
+      currentRoot !== root ||
+      count !== samples.length ||
+      eventCount !== eventPids.length
+    ) {
       root = currentRoot;
       count = samples.length;
-      identifiers = processSampleIdentifiers(samples, root);
+      eventCount = eventPids.length;
+      identifiers = [
+        ...new Set([...processSampleIdentifiers(samples, root), ...eventPids]),
+      ];
     }
     return identifiers;
   };
 };
 
-/** Compile one ordered policy for both bounded retention and unrestricted text. */
 const createProcessTextRules = (
   scenario: ProcessScenario,
   temporaryRoot: string | undefined,
@@ -270,8 +274,7 @@ const createProcessTextRules = (
   };
 };
 
-/** Prepare capture-local matchers while retaining a live terminal PID lookup. */
-const createProcessTextNormalizer = (
+export const createProcessTextNormalizer = (
   scenario: ProcessScenario,
   temporaryRoot: string | undefined,
   pid: ProcessIdentifierSource,
@@ -290,7 +293,6 @@ const createProcessTextNormalizer = (
   };
 };
 
-/** Normalize terminal text without materializing an intermediate over its byte budget. */
 export const createBoundedProcessTextNormalizer = (
   scenario: ProcessScenario,
   temporaryRoot: string | undefined,
@@ -330,7 +332,6 @@ export const createBoundedProcessTextNormalizer = (
   };
 };
 
-/** Normalize one payload when its caller does not retain a capture-local matcher. */
 export const normalizeProcessText = (
   value: string,
   scenario: ProcessScenario,
@@ -338,8 +339,6 @@ export const normalizeProcessText = (
   pid: number,
 ): string => createProcessTextNormalizer(scenario, temporaryRoot, pid)(value);
 
-// `/dir/` and `/dir/.` name the same directory as `/dir`. Keep one spelling so
-// descendants such as `/dir/file` still meet the path-delimiter lookahead.
 const directoryIdentity = (path: string): string => {
   let identity = path;
   while (identity.length > 1 && /\/\.?$/u.test(identity))
@@ -347,7 +346,6 @@ const directoryIdentity = (path: string): string => {
   return identity;
 };
 
-/** Match original paths once, preferring the most specific selected identity. */
 const createPathRule = (
   scenario: ProcessScenario,
   temporaryRoot: string | undefined,
@@ -380,9 +378,6 @@ const createPathRule = (
         : `${path.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?=$|/|[\\s"'])`,
     )
     .join("|");
-  // A selected path is an identity, not an arbitrary text prefix. Only match
-  // it at a clear text delimiter; keep the parent-directory case (`/root` in
-  // `/root/file`) while leaving punctuation-adjacent names untouched.
   const matcher = new RegExp(`(^|[\\s"'=:(\\[{<])(${pattern})`, "gu");
   return {
     matcher,
@@ -393,41 +388,39 @@ const createPathRule = (
   };
 };
 
-// A port may end a sentence, but a period followed by a letter, digit, or
-// underscore continues a decimal, version, or host name. A period ending a PTY
-// chunk stays unnormalized because its continuation may arrive in the next one.
 const PORT_ENDPOINT_MATCHER =
-  /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#"'<>]+|\blocalhost|\b(?:\d{1,3}\.){3}\d{1,3}|\[[\da-f:.%]+\]):(\d{1,5})(?![\p{L}\p{N}_@:]|\.(?:[\p{L}\p{N}_]|$))/giu;
+  /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/?#"'<>]+|\blocalhost|\b(?:\d{1,3}\.){3}\d{1,3}|\[[\da-f:.]+(?:%[\w.:-]+)?\]):(\d{1,5})(?![\p{L}\p{N}_@:]|\.(?:[\p{L}\p{N}_]|$))/giu;
+const IPV6_ZONE_MATCHER = /(\[[\da-f.]*:[\da-f:.]*)%[\w.:-]+(?=\]$)/iu;
 const PORT_FIELD_MATCHER =
   /(\b(?:port|tcp_port|udp_port|listen)\b["']?\s*[:=]\s*)(\d{1,5})(?![\p{L}\p{N}_]|\.(?:[\p{L}\p{N}_]|$))/giu;
 
 const portEndpointReplacement: RegexReplacement = (match, endpoint, port) => {
   if (Number(port) > 65_535) return match;
-  const isEndpoint = endpoint.includes("://")
-    ? URL.canParse(`${endpoint}:${port}`)
-    : endpoint.toLowerCase() === "localhost" ||
-      isIP(endpoint.replace(/^\[|\]$/gu, "")) !== 0;
+  const unscoped = endpoint.replace(IPV6_ZONE_MATCHER, "$1");
+  const isEndpoint = unscoped.includes("://")
+    ? URL.canParse(`${unscoped}:${port}`)
+    : unscoped.toLowerCase() === "localhost" ||
+      isIP(unscoped.replace(/^\[|\]$/gu, "")) !== 0;
   return isEndpoint ? `${endpoint}:<port>` : match;
 };
 
 const portFieldReplacement: RegexReplacement = (match, prefix, port) =>
   Number(port) <= 65_535 ? `${prefix}<port>` : match;
 
-/** Project sampled observations under the caller-selected normalization rules. */
 export const normalizeProcessSamples = (
   samples: readonly ProcessSample[],
   scenario: ProcessScenario,
   rootPid: number,
+  eventPids: readonly number[] = [],
 ): readonly ProcessSample[] => {
   const identifiers = processSampleIdentifiers(samples, rootPid);
   const mapping = new Map(
     identifiers.map((identifier, index) => [identifier, index + 1]),
   );
-  const normalizeText = createProcessTextNormalizer(
-    scenario,
-    undefined,
-    identifiers,
-  );
+  const normalizeText = createProcessTextNormalizer(scenario, undefined, [
+    ...identifiers,
+    ...eventPids,
+  ]);
   const normalizeCommand = (command: string): string =>
     normalizeText(command).trim();
   return samples.map((sample) => ({
@@ -464,7 +457,6 @@ const createPidMatcher = (
   return new RegExp(`(?<!\\d)(?:${tokens.join("|")})(?!\\d)`, "gu");
 };
 
-/** Reproject retained raw chunks atomically when later samples reveal more identifiers. */
 export const normalizeRetainedTerminalFrames = (
   frames: TerminalFrame[],
   normalize: (
@@ -493,7 +485,6 @@ export const normalizeRetainedTerminalFrames = (
               : "terminal-sensitive-input-normalization",
         },
         {
-          // Normalization stops at the remaining budget, so the need is unmeasured.
           limit: processOutputBytesLimit(maximumBytes),
           retryable: false,
         },

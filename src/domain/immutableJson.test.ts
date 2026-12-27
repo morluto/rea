@@ -1,7 +1,10 @@
+import assert from "node:assert/strict";
+
 import { describe, expect, it, vi } from "vitest";
 
 import type { JsonValue } from "./jsonValue.js";
 import {
+  cachedImmutableJsonIndex,
   freezeJsonSnapshot,
   freezeOwnedJsonTreeSnapshot,
   canBorrowParsedJsonSnapshot,
@@ -11,6 +14,26 @@ import {
 import { proxySnapshotFixture } from "./immutableJson.fixture.js";
 
 describe("owned immutable JSON snapshots", () => {
+  it("builds an index only for sealed snapshots and retries thrown builds", () => {
+    const failure = new Error("index build failed");
+    const build = vi.fn((snapshot: { value: number }) => ({ snapshot }));
+    build.mockImplementationOnce(() => {
+      throw failure;
+    });
+    const index = cachedImmutableJsonIndex(build);
+    expect(index(Object.freeze({ value: 1 }))).toBeUndefined();
+    expect(build).not.toHaveBeenCalled();
+    const first = freezeOwnedJsonTreeSnapshot({ value: 1 });
+    const second = freezeOwnedJsonTreeSnapshot({ value: 1 });
+    assert.throws(
+      () => index(first),
+      (cause) => cause === failure,
+    );
+    expect(index(first)).toBe(index(first));
+    expect(index(second)).not.toBe(index(first));
+    expect(build).toHaveBeenCalledTimes(3);
+  });
+
   it("never borrows a member that sealing did not visit", () => {
     const hidden = { mutable: true };
     const named = { mutable: true };
@@ -30,10 +53,6 @@ describe("owned immutable JSON snapshots", () => {
   });
 
   it("seals a shared subtree once rather than once per path", () => {
-    // Each level references the next twice: 2^60 paths and 61 objects. The
-    // seal is synchronous, so a lost visited set would expand those paths on
-    // this worker before Vitest can time the test out. The budget is one
-    // descriptor per owned edge of this call.
     const sharingDepth = 60;
     let level: JsonValue = { leaf: true };
     for (let depth = 0; depth < sharingDepth; depth += 1)
@@ -269,7 +288,6 @@ describe("borrowing a parsed JSON snapshot", () => {
     const observed = vi
       .spyOn(Reflect, "ownKeys")
       .mockImplementation((value) => {
-        // Fail deterministically instead of consuming exponential CPU on regressions.
         if (++inspections > 10_000)
           throw new Error("Shared JSON comparison exceeded inspection budget");
         return ownKeys(value);
@@ -322,4 +340,16 @@ describe("borrowing a parsed JSON snapshot", () => {
       canBorrowParsedJsonSnapshot(source, { left: shared, right: shared }),
     ).toBe(false);
   });
+});
+
+it("keeps a parsed object even if it inherits the array prototype and copies all descriptors", () => {
+  const source = freezeJsonSnapshot({ rows: [1, 2] });
+  const rows: unknown = Object.create(Array.prototype, {
+    0: { value: 1, enumerable: true },
+    1: { value: 2, enumerable: true },
+    length: { value: 2 },
+  });
+  expect(JSON.stringify(rows)).toBe('{"0":1,"1":2}');
+  expect(canBorrowParsedJsonSnapshot(source, { rows })).toBe(false);
+  expect(canBorrowParsedJsonSnapshot(source, { rows: [1, 2] })).toBe(true);
 });

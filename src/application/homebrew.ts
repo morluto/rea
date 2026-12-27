@@ -5,18 +5,12 @@ import { z } from "zod";
 
 import { appendCallerPath } from "../filesystem/callerPath.js";
 
-/** Standard executable names and locations used to discover Homebrew. */
 const HOMEBREW_COMMANDS = [
   "brew",
   "/opt/homebrew/bin/brew",
   "/usr/local/bin/brew",
 ] as const;
 
-/**
- * Return the first defined result from standard Homebrew executables.
- * A probe returning `undefined` means that location was unavailable or failed;
- * other falsy values are successful results and stop discovery.
- */
 export const probeHomebrew = async <T>(
   probe: (command: string) => Promise<T | undefined>,
 ): Promise<T | undefined> => {
@@ -38,12 +32,6 @@ const caskConfigSchema = z
   })
   .loose();
 
-/**
- * Read the application directory Homebrew recorded when it installed a cask,
- * in Homebrew's precedence: explicit option, then environment, then default.
- * Reading the Caskroom avoids `brew` cask commands, which refresh Homebrew's
- * API and bootsnap caches.
- */
 export const installedCaskAppdir = async (
   caskroom: string,
   token: string,
@@ -56,7 +44,6 @@ export const installedCaskAppdir = async (
       "utf8",
     );
   } catch (cause: unknown) {
-    // An absent or unreadable receipt means the cask is not installed here.
     void cause;
     return undefined;
   }
@@ -64,7 +51,6 @@ export const installedCaskAppdir = async (
   try {
     parsed = JSON.parse(text);
   } catch (cause: unknown) {
-    // A malformed receipt does not identify an application directory.
     void cause;
     return undefined;
   }

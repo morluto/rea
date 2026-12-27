@@ -71,7 +71,7 @@ it.skipIf(process.platform !== "linux" || process.getuid?.() === 0)(
         expect(await readFile(file.path, "utf8")).toBe("firmware=true\n");
         expect(extracted.error.cleanupResources).toContain(workspace);
         await access(workspace);
-        const delivered = createToolResultDelivery(
+        const delivered = await createToolResultDelivery(
           STDIO_DEFAULT_MAX_BUFFER_SIZE,
         ).toCallToolResult(extracted, toolContract("extract_firmware"));
         expect(delivered.isError).toBe(true);

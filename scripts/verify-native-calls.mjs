@@ -50,14 +50,12 @@ const INPUT = {
     { kind: "function", name: "rea_call_add" },
   ],
   environment: { REA_CALLS_MARKER: "observed" },
-  // Entry stops and Objective-C runtime reads slow the real target on busy hosts.
   duration_ms: 30_000,
   argument_registers: 4,
   backtrace_frames: 1,
 };
 const CLI_TIMEOUT_MS = 180_000;
 
-/** Pointer-free facts that two runs of the same scenario must share. */
 const stable = (result) =>
   result.events.map((event) => ({
     breakpoint_index: event.breakpoint_index,
@@ -129,7 +127,6 @@ const checkScenario = async (binary) => {
     assert.equal(event.registers[0].value, `0x${index}`);
     assert.equal(event.registers[1].value, "0x28");
   }
-  // Breakpoints stop at the symbol itself, which Apple's nm reports.
   assert.equal(
     add[0].file_address,
     await symbolAddress(binary, "_rea_call_add"),
@@ -210,7 +207,6 @@ const cliFailure = (binary) =>
     timeoutMs: CLI_TIMEOUT_MS,
   });
 
-/** Hardened runtime blocks the debugger unless get-task-allow is granted. */
 const checkHardenedRuntime = async (directory, binary) => {
   const blocked = join(directory, "hardened");
   await exec("/bin/cp", [binary, blocked]);
@@ -250,7 +246,6 @@ const checkHardenedRuntime = async (directory, binary) => {
     '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>',
   );
   await exec("/bin/cp", [binary, allowed]);
-  // The copy keeps its UUID, but LLDB finds its DWARF only in an adjacent dSYM.
   await exec("/bin/cp", ["-R", `${binary}.dSYM`, `${allowed}.dSYM`]);
   await exec("/usr/bin/xcrun", [
     "codesign",
@@ -300,8 +295,6 @@ await withVerifierFixture(directoryFixture, async () => {
     assert.deepEqual(stable(viaMcp), stable(viaCli));
     assert.equal(viaMcp.process.stdout.text, viaCli.process.stdout.text);
 
-    // Two caller selections may resolve to one address. Each must retain its
-    // own hit; consuming only the first stop-reason ID loses the second.
     const overlapping = {
       breakpoints: [
         { kind: "function", name: "rea_call_add" },

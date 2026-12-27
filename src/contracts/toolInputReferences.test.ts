@@ -35,7 +35,12 @@ const contractFrom = (family: readonly ToolContract[], name: string) => {
   return contract;
 };
 
-/** The input schema a client receives: presentation, then the portable dialect. */
+const draftUri = (target: (typeof drafts)[number]) =>
+  target === "draft-07"
+    ? "http://json-schema.org/draft-07/schema#"
+    : "https://json-schema.org/draft/2020-12/schema";
+
+const anonymous = validatorFor();
 const advertise = (canonical: Record<string, unknown>) =>
   advertiseToolInput(
     undefined,
@@ -91,7 +96,11 @@ it.each(drafts)(
     const schema = toolInputSchemaWithMetadata(
       contractFrom(ANALYSIS_VIEW_TOOL_CONTRACTS, "inspect_analysis_view"),
     )["~standard"].jsonSchema.input({ target });
-    const ajv = validatorFor(target, { validateFormats: false });
+    const ajv = validatorFor(target, {
+      validateFormats: false,
+      inlineRefs: false,
+      code: { optimize: false },
+    });
     expect(ajv.validateSchema(schema)).toBe(true);
     const validate = ajv.compile(schema);
     const input = {
@@ -137,8 +146,6 @@ it.each(drafts)(
       }
       expect(validate({ ...input, symbol: "a\u0000b" })).toBe(false);
     }
-    // Scalar Unicode engines cannot express unpaired UTF-16 surrogates. The
-    // registered canonical validator owns that runtime constraint.
     for (const symbol of [
       "\ud800",
       "\udc00",
@@ -158,10 +165,7 @@ describe("advertised object dependencies", () => {
     (dialect, dependencyKeyword) => {
       const canonical = presentInputJsonSchema(
         {
-          $schema:
-            dialect === "draft-07"
-              ? "http://json-schema.org/draft-07/schema#"
-              : "https://json-schema.org/draft/2020-12/schema",
+          $schema: draftUri(dialect),
           type: "object",
           properties: { url: { type: "string" }, body: { type: "string" } },
           required: ["body"],
@@ -169,8 +173,6 @@ describe("advertised object dependencies", () => {
         },
         () => undefined,
       );
-      // The registered schema keeps the canonical keyword; the listed schema
-      // states it in the tool guidance instead.
       expect(canonical).toHaveProperty([dependencyKeyword, "body"], ["url"]);
       const { schema, guidance } = presentAdvertisedInput(canonical, {
         budgetBytes: ADVERTISED_INPUT_SCHEMA_MAX_BYTES,
@@ -193,40 +195,29 @@ describe("advertised production selector contracts", () => {
       const advertised = toolInputSchemaWithMetadata(contract)[
         "~standard"
       ].jsonSchema.input({ target });
-      const ajv = validatorFor(target);
-      const validate = ajv.compile(advertised);
-      for (const [selector, accepted] of [
-        ["setFoo:", true],
-        ["dataTaskWithRequest:completionHandler:", true],
-        ["", false],
-        ["bad selector:", false],
-        ["bad[selector]:", false],
-        ["set\0Foo:", false],
-        ["setFoo:\n", false],
+      const validate = validatorFor(target).compile(advertised);
+      const breakpoint = {
+        kind: "objc-method",
+        class_name: "NSURLSession",
+        selector: "setFoo:",
+      };
+      for (const [change, accepted] of [
+        [{}, true],
+        [{ selector: "dataTaskWithRequest:completionHandler:" }, true],
+        [{ selector: "" }, false],
+        [{ selector: "bad selector:" }, false],
+        [{ selector: "bad[selector]:" }, false],
+        [{ selector: "set\0Foo:" }, false],
+        [{ selector: "setFoo:\n" }, false],
+        [{ unexpected: true }, false],
       ] as const) {
-        const sample = {
-          breakpoints: [
-            { kind: "objc-method", class_name: "NSURLSession", selector },
-          ],
-        };
+        const sample = { breakpoints: [{ ...breakpoint, ...change }] };
         expect(
           contract.inputSchema.safeParse(sample).success,
-          JSON.stringify(selector),
+          JSON.stringify(sample),
         ).toBe(accepted);
-        expect(validate(sample), JSON.stringify(selector)).toBe(accepted);
+        expect(validate(sample), JSON.stringify(sample)).toBe(accepted);
       }
-      const unexpected = {
-        breakpoints: [
-          {
-            kind: "objc-method",
-            class_name: "NSURLSession",
-            selector: "setFoo:",
-            unexpected: true,
-          },
-        ],
-      };
-      expect(contract.inputSchema.safeParse(unexpected).success).toBe(false);
-      expect(validate(unexpected)).toBe(false);
     },
   );
 });
@@ -269,7 +260,6 @@ describe("advertised schema metadata and validation", () => {
           metadata: { default: literal, examples: [literal] },
         },
       });
-      // Inherited object keys never supply a description.
       expect(inline).not.toHaveProperty([
         "properties",
         "constructor",
@@ -345,7 +335,6 @@ describe("root input presentation", () => {
         canonical,
         (property) => property,
       );
-      // Anthropic tool input schemas reject anyOf, oneOf, and allOf at the root.
       for (const combinator of ["anyOf", "oneOf", "allOf"])
         expect(advertised).not.toHaveProperty(combinator);
       expect(advertised.description).toBe(
@@ -370,25 +359,19 @@ describe("root input presentation", () => {
         expect(schema.safeParse(input).success).toBe(false);
         expect(validate(input)).toBe(false);
       }
-      // The vendor-safe advertisement uses group guidance instead of
-      // dependentRequired; the canonical runtime parser keeps exact unions.
-      expect(
-        schema.safeParse({ before_scenario: 1, normalization: true }).success,
-      ).toBe(false);
-      expect(validate({ before_scenario: 1, normalization: true })).toBe(true);
-      expect(
-        schema.safeParse({ after_scenario: 2, normalization: true }).success,
-      ).toBe(false);
-      expect(validate({ after_scenario: 2, normalization: true })).toBe(true);
-      // Cross-group exclusion is enforced only by the canonical runtime parser.
-      const mixed = {
-        before: "first",
-        after: "second",
-        before_scenario: 1,
-        after_scenario: 2,
-      };
-      expect(validate(mixed)).toBe(true);
-      expect(schema.safeParse(mixed).success).toBe(false);
+      for (const input of [
+        { before_scenario: 1, normalization: true },
+        { after_scenario: 2, normalization: true },
+        {
+          before: "first",
+          after: "second",
+          before_scenario: 1,
+          after_scenario: 2,
+        },
+      ]) {
+        expect(validate(input)).toBe(true);
+        expect(schema.safeParse(input).success).toBe(false);
+      }
     },
   );
 
@@ -402,9 +385,10 @@ describe("root input presentation", () => {
     };
     const presented = presentInputJsonSchema(root, (property) => property);
     expect(presented.anyOf).toEqual([branch]);
-    const ajv = validatorFor();
+    const original = anonymous.compile(root);
+    const validate = anonymous.compile(presented);
     for (const sample of [{}, { value: "value" }, { other: 1 }, null])
-      expect(ajv.compile(presented)(sample)).toBe(ajv.compile(root)(sample));
+      expect(validate(sample)).toBe(original(sample));
   });
 
   it("preserves specialized guidance across reference chains without following literal references", () => {
@@ -461,8 +445,8 @@ it("preserves canonical callers when Boolean literals and predicates widen", () 
     },
   };
   const advertised = advertise(canonical);
-  const original = validatorFor().compile(canonical);
-  const presented = validatorFor().compile(advertised);
+  const original = anonymous.compile(canonical);
+  const presented = anonymous.compile(advertised);
   const valid = { enabled: false, flag: true, choice: true, values: [true] };
   expect(original(valid)).toBe(true);
   expect(presented(valid)).toBe(true);
@@ -500,8 +484,8 @@ describe("advertised client-compatible literals", () => {
         },
       };
       const advertised = advertise(canonical);
-      expect(validatorFor().compile(canonical)({ value: "" })).toBe(true);
-      expect(validatorFor().compile(advertised)({ value: "" })).toBe(true);
+      expect(anonymous.compile(canonical)({ value: "" })).toBe(true);
+      expect(anonymous.compile(advertised)({ value: "" })).toBe(true);
       expect(advertised).toHaveProperty(["properties", "value"], {
         type: "string",
       });
@@ -521,8 +505,8 @@ describe("advertised client-compatible literals", () => {
       },
     };
     const advertised = advertise(canonical);
-    const original = validatorFor().compile(canonical);
-    const presented = validatorFor().compile(advertised);
+    const original = anonymous.compile(canonical);
+    const presented = anonymous.compile(advertised);
     for (const value of ["", "named"]) {
       expect(original({ value })).toBe(true);
       expect(presented({ value })).toBe(true);
@@ -543,12 +527,11 @@ describe("advertised Boolean schema composition", () => {
       },
     };
     const advertised = advertise(canonical);
-    const canonicalValidate = validatorFor().compile(canonical);
-    const advertisedValidate = validatorFor().compile(advertised);
+    const canonicalValidate = anonymous.compile(canonical);
+    const advertisedValidate = anonymous.compile(advertised);
     expect(canonicalValidate({ flag: true })).toBe(true);
     expect(canonicalValidate({ flag: false })).toBe(false);
     expect(advertisedValidate({ flag: true })).toBe(true);
-    // A union with an any-value branch accepts every value.
     expect(advertised).toHaveProperty(["properties", "flag"], {});
   });
 
@@ -577,8 +560,8 @@ describe("advertised Boolean schema composition", () => {
       },
     };
     const advertised = advertise(canonical);
-    const canonicalValidate = validatorFor().compile(canonical);
-    const advertisedValidate = validatorFor().compile(advertised);
+    const canonicalValidate = anonymous.compile(canonical);
+    const advertisedValidate = anonymous.compile(advertised);
     const example = { selection: { source: "capture.json", mode: false } };
     expect(canonicalValidate(example)).toBe(true);
     expect(advertisedValidate(example)).toBe(true);
@@ -600,10 +583,7 @@ it.each(drafts)(
   (dialect) => {
     const presented = presentInputJsonSchema(
       {
-        $schema:
-          dialect === "draft-07"
-            ? "http://json-schema.org/draft-07/schema#"
-            : "https://json-schema.org/draft/2020-12/schema",
+        $schema: draftUri(dialect),
         $id: "https://example.test/root.json",
         type: "object",
         definitions: { value: { type: "string", description: "Outer text." } },
@@ -632,10 +612,7 @@ it.each(drafts)(
   "keeps root union resource identities when lifting would change relative refs in %s",
   (dialect) => {
     const source = {
-      $schema:
-        dialect === "draft-07"
-          ? "http://json-schema.org/draft-07/schema#"
-          : "https://json-schema.org/draft/2020-12/schema",
+      $schema: draftUri(dialect),
       $id: "https://example.test/root.json",
       anyOf: ["first", "second"].map((kind) => ({
         $id: `https://example.test/${kind}/schema.json`,
@@ -682,8 +659,8 @@ it("does not lift properties that still refer to deleted root-union locations", 
     ],
   };
   const presented = presentInputJsonSchema(source, () => undefined);
-  const canonical = validatorFor().compile(source);
-  const advertised = validatorFor().compile(presented);
+  const canonical = anonymous.compile(source);
+  const advertised = anonymous.compile(presented);
   for (const value of [7, "seven", null])
     expect(advertised({ value })).toBe(canonical({ value }));
 });
@@ -699,8 +676,8 @@ it.each(["$ref", "$dynamicRef"])(
     };
     const presented = presentInputJsonSchema(source, () => undefined);
     expect(presented.anyOf).toBeDefined();
-    const canonical = validatorFor().compile(source);
-    const advertised = validatorFor().compile(presented);
+    const canonical = anonymous.compile(source);
+    const advertised = anonymous.compile(presented);
     for (const value of [
       { end: "done" },
       { next: { end: "done" } },
@@ -731,7 +708,6 @@ describe("root union default presentation", () => {
 
     expect(advertised).not.toHaveProperty("anyOf");
     const config = (advertised.properties as Record<string, unknown>)["config"];
-    // Client-facing JSON must carry the field as an own property.
     expect(JSON.parse(JSON.stringify(config))).toEqual({
       type: "object",
       properties: { ["__proto__"]: { type: "string" } },
@@ -789,24 +765,47 @@ describe("root union default presentation", () => {
     },
   );
 
-  it.each(drafts)(
-    "keeps a nested default targeted by a reference in its resource in %s",
-    (target) => {
+  it.each(
+    drafts.flatMap((target) =>
+      [false, true].flatMap((shared) =>
+        [false, true].map((relative) => ({ target, shared, relative })),
+      ),
+    ),
+  )(
+    "keeps a referenced default in $target with shared $shared and relative $relative",
+    ({ target, shared, relative }) => {
       const canonical = {
-        $schema:
-          target === "draft-07"
-            ? "http://json-schema.org/draft-07/schema#"
-            : "https://json-schema.org/draft/2020-12/schema",
+        $id: "https://example.test/root.json",
+        $schema: draftUri(target),
         anyOf: [
-          closedObjectSchema({ text: { type: "string" } }, ["text"]),
+          closedObjectSchema(
+            {
+              text: { type: "string" },
+              ...(shared
+                ? {
+                    normalization: closedObjectSchema(
+                      { enabled: { type: "boolean" } },
+                      ["enabled"],
+                    ),
+                  }
+                : {}),
+            },
+            ["text"],
+          ),
           closedObjectSchema(
             {
               normalization: {
-                $id: "https://example.test/normalization",
+                $id: relative
+                  ? "normalization.json"
+                  : "https://example.test/normalization.json",
                 type: "object",
                 properties: {
                   rules: { type: "object" },
-                  alias: { $ref: "#/default/rules" },
+                  alias: {
+                    $ref: relative
+                      ? "normalization.json#/default/rules"
+                      : "#/default/rules",
+                  },
                 },
                 default: { rules: { type: "string" } },
               },
@@ -844,8 +843,8 @@ describe("advertised empty-string literal edge cases", () => {
     );
     const advertised = advertise(canonical);
     expect(JSON.stringify(advertised)).not.toContain('"const":""');
-    const canonicalValidate = validatorFor().compile(canonical);
-    const advertisedValidate = validatorFor().compile(advertised);
+    const canonicalValidate = anonymous.compile(canonical);
+    const advertisedValidate = anonymous.compile(advertised);
     const emptyRoute = { kind: "route", value: "", match: "exact" };
     expect(canonicalValidate({ seed: emptyRoute })).toBe(true);
     expect(advertisedValidate({ seed: emptyRoute })).toBe(true);

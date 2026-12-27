@@ -2,11 +2,6 @@ import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
-/**
- * Node's own objects expose different teardown members per acquisition, so a
- * member call that Node rejects must not be reported as a release. Every row is
- * a pair that throws at the call site on Node 24.22.1.
- */
 const rejected = [
   [
     "a numeric descriptor from fs.openSync",
@@ -60,7 +55,6 @@ it.each(rejected)("emits no release for %s", (_name, source) => {
   ).toEqual([]);
 });
 
-/** The pairs Node does support stay complete, so the filter is pure narrowing. */
 const accepted = [
   [
     "a FileHandle closed",
@@ -96,11 +90,6 @@ it.each(accepted)("keeps %s complete", (_name, source, method) => {
   ).toEqual([{ method, resolution: "complete" }]);
 });
 
-/**
- * A binding that can hold more than one acquisition stays partial even when a
- * method is admissible for one of them: the release is only certain if the
- * binding held exactly one acquisition before the filter ran.
- */
 it.each([
   [
     "a FileHandle or a socket, released with close",

@@ -10,20 +10,15 @@ import {
   type AndroidManifestComponentInventory,
 } from "../domain/android/androidManifestComponents.js";
 
-/** Bounds keep a hostile manifest from exhausting the inspection. */
 export const ANDROID_MANIFEST_LIMITS = {
   components: 512,
   intentFilters: 32,
   intentValues: 64,
   authorities: 64,
-  /** Total bytes of resolved component names, bounding package amplification. */
   resolvedNameBytes: 1024 * 1024,
   authorityBytes: 1024 * 1024,
-  /** Total copied permission-value bytes, including inherited defaults. */
   permissionBytes: 1024 * 1024,
-  /** Total copied android:process bytes across projected declarations. */
   processBytes: 1024 * 1024,
-  /** Copied nested declaration values; complete text remains retained. */
   detailBytes: 1024 * 1024,
 } as const;
 
@@ -38,15 +33,11 @@ const unavailable = (
   limitations: [limitation],
 });
 
-/** Android application-ID grammar, with the platform package exception. */
 const hasSupportedAndroidPackageNameSyntax = (name: string): boolean =>
   name === "android" ||
   (name.length <= 223 &&
     /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/u.test(name));
 
-// DEX SimpleName permits digits at the start, '-', supplemental code points,
-// and (since format 040) spaces. A decoded manifest does not qualify DEX
-// version or class existence; accept the documented character union here.
 const dexSimpleNameCharacter =
   /^[A-Za-z0-9$_\- \u00a0-\u1fff\u2000-\u200a\u2010-\u2027\u202f-\ud7ff\ue000-\uffef\u{10000}-\u{10ffff}]$/u;
 
@@ -73,11 +64,6 @@ const hasSupportedDexBinaryClassNameSyntax = (name: string): boolean => {
 const containsUnresolvedToken = (value: string): boolean =>
   value.includes("@") || value.includes("?") || value.includes("${");
 
-/**
- * Android resolves a component name against the manifest package: a leading
- * dot or a name without any dot is relative to the package, while a dotted
- * name is already fully qualified.
- */
 const resolveAndroidComponentName = (
   packageName: string | null,
   declared: string,
@@ -92,8 +78,6 @@ const isComponentKind = (tag: string): tag is AndroidComponentKind =>
   (ANDROID_COMPONENT_KINDS as readonly string[]).includes(tag);
 
 const androidTargetSdkLevel = (targetSdk: string | null): number | null => {
-  // JADX prints TYPE_INT_HEX as 0x..., while TYPE_INT_DEC stays decimal.
-  // Both originate in an Android signed 32-bit resource integer.
   if (targetSdk === null || !/^(?:[0-9]+|0x[0-9a-f]+)$/iu.test(targetSdk))
     return null;
   const level = Number(targetSdk);
@@ -102,7 +86,6 @@ const androidTargetSdkLevel = (targetSdk: string | null): number | null => {
     : null;
 };
 
-/** Split a provider authorities declaration within its own bound. */
 const providerAuthorities = (
   declared: string,
   byteLimit: number,
@@ -138,12 +121,6 @@ const providerAuthorities = (
   return { authorities, truncated, bytes, malformed };
 };
 
-/**
- * Parse the decoded AndroidManifest XML text into a bounded, deterministic
- * component inventory. The projection is static: it reports declarations and
- * Android's documented export defaults, never merged-manifest or runtime
- * state.
- */
 export const parseAndroidManifestComponents = (
   manifestText: string,
   coverage: KnownCoverageStatus,
@@ -213,12 +190,9 @@ export const parseAndroidManifestComponents = (
   for (const child of children) {
     if (!isUnqualifiedXmlElement(child) || child.nodeName !== "uses-sdk")
       continue;
-    // Match the bridge's declaration owner: the last uses-sdk supplies values.
     targetSdkDeclared = androidAttribute(child, "targetSdkVersion") !== null;
     minimumSdkDeclared = androidAttribute(child, "minSdkVersion") !== null;
   }
-  // Empty protocol values can mean omission or an empty declared attribute.
-  // XML presence disambiguates them; an explicit unknown never becomes API 1.
   let effectiveTargetSdk = declaredTargetSdk;
   if (effectiveTargetSdk === null && !targetSdkDeclared) {
     effectiveTargetSdk = minimumSdk;
@@ -226,7 +200,6 @@ export const parseAndroidManifestComponents = (
       effectiveTargetSdk = "1";
   }
   const targetSdkLevel = androidTargetSdkLevel(effectiveTargetSdk);
-  // Parse the effective SDK once even when hundreds of providers share it.
   const providerDefault = targetSdkLevel === null ? null : targetSdkLevel <= 16;
   for (const node of children) {
     if (!isUnqualifiedXmlElement(node)) continue;
@@ -254,8 +227,6 @@ export const parseAndroidManifestComponents = (
       if (!isUnqualifiedXmlElement(child)) continue;
       const component = child;
       if (!isComponentKind(component.nodeName)) continue;
-      // Every declaration counts against the bound, named or not, so an
-      // unnamed flood cannot exceed it while still reporting complete.
       if (items.length + unnamed >= ANDROID_MANIFEST_LIMITS.components) {
         truncated = true;
         capacityTruncated = true;
@@ -287,8 +258,6 @@ export const parseAndroidManifestComponents = (
         truncated = true;
         capacityTruncated = true;
       }
-      // A huge manifest package would be copied into every resolved name;
-      // once the byte budget is spent, later names keep their declared form.
       const invalidDeclaredName =
         declared.length === 0 ||
         (!unresolvedName && !hasSupportedDexBinaryClassNameSyntax(declared));
@@ -392,9 +361,6 @@ export const parseAndroidManifestComponents = (
           effectivePermissionSource = "unknown";
           unresolvedPermissionTokens += 1;
         } else {
-          // Inherited application permission is the same string for every
-          // component. Measure it once at its owning boundary rather than
-          // rescanning a potentially large decoded value per inherited copy.
           const permissionBytes =
             declaredPermission === null
               ? (applicationPermissionBytes ?? 0)
@@ -448,9 +414,6 @@ export const parseAndroidManifestComponents = (
             : null;
       const exportedNonliteral =
         declaredExported !== null && exportedLiteral === null;
-      // Android discards an activity, alias or receiver filter that declares
-      // no action, while a service keeps it. Only kept filters select the
-      // export default and the API 31 explicit-export requirement.
       const keptFilters =
         component.nodeName === "service"
           ? details.filterCount > 0
@@ -472,7 +435,6 @@ export const parseAndroidManifestComponents = (
           component.nodeName === "activity-alias" ||
           component.nodeName === "service" ||
           component.nodeName === "receiver");
-      // The default only matters when android:exported is absent.
       if (
         component.nodeName === "provider" &&
         providerDefault === null &&
@@ -512,7 +474,6 @@ export const parseAndroidManifestComponents = (
     limitations.push(
       "The manifest declares no <application> element, so no components were projected.",
     );
-  // Dropped declarations mean the inventory is not the whole manifest.
   const addPartialLimitation = (message: string): void => {
     limitations.push(message);
     truncated = true;

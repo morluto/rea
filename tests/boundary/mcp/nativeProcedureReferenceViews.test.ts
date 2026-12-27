@@ -1,12 +1,15 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import { callStructured } from "../../support/mcp/mcpFixture.js";
 
 const selected = {
   address: "0x1000",
@@ -72,22 +75,13 @@ it.each(["compact"] as const)(
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,
     };
-    const invoke = async (
-      client: typeof first.client,
-      name: string,
-      args: Record<string, unknown>,
-    ) => {
-      const reply = await client.callTool({ name, arguments: args });
-      expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-      return reply.structuredContent;
-    };
     const view = async (
       client: typeof first.client,
       request: Record<string, unknown>,
     ) =>
       analysisViewResultSchema.parse(
         parseEvidence(
-          await invoke(client, "inspect_analysis_view", {
+          await callStructured(client, "inspect_analysis_view", {
             source,
             view: { kind: "native-procedure-references", ...request },
           }),
@@ -172,27 +166,23 @@ it.each(["compact"] as const)(
         },
       });
       expect(invalid.isError).toBe(true);
-      await invoke(first.client, "export_evidence_bundle", { path });
+      await callStructured(first.client, "export_evidence_bundle", { path });
     } finally {
       await first.close();
     }
-    const second = await setup(profile);
-    try {
-      await invoke(second.client, "import_evidence_bundle", { path });
-      expect(
-        await view(second.client, {
-          collection: "references",
-          offset: 1,
-          limit: 1,
-        }),
-      ).toMatchObject({
-        items: {
-          rows: [{ source_index: 1, target_procedure: { kind: "null" } }],
-        },
-      });
-    } finally {
-      await second.close();
-    }
+    const second = closedAfterTest(await setup(profile));
+    await callStructured(second.client, "import_evidence_bundle", { path });
+    expect(
+      await view(second.client, {
+        collection: "references",
+        offset: 1,
+        limit: 1,
+      }),
+    ).toMatchObject({
+      items: {
+        rows: [{ source_index: 1, target_procedure: { kind: "null" } }],
+      },
+    });
   },
 );
 

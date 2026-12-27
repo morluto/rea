@@ -1,3 +1,5 @@
+import { addAbortListener } from "node:events";
+import { isAborted } from "../domain/analysisErrorCore.js";
 import { lstat, type FileHandle } from "node:fs/promises";
 import { artifactIntegrityDetails } from "../domain/artifactIntegrity.js";
 import { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
@@ -21,7 +23,6 @@ import {
 } from "./StreamDigest.js";
 import { artifactFileAdmissionFailure } from "./ArtifactFileAdmission.js";
 
-/** Verify an admitted descriptor against the regular file still named by its path. */
 export const assertArtifactFileSelectedSource = async (
   path: string,
   source: StableRegularFileDescriptor,
@@ -30,8 +31,6 @@ export const assertArtifactFileSelectedSource = async (
   const [observed, selected] = await Promise.all([
     source.handle.stat(),
     lstat(path).catch((cause: unknown) => {
-      // Admission already established this selected name. Its disappearance
-      // or a replaced ancestor is a source change, not an unrelated I/O fault.
       if (artifactSelectedPathErrno(cause) !== undefined)
         throw new ArtifactReaderFailure(
           "integrity",
@@ -52,7 +51,8 @@ export const assertArtifactFileSelectedSource = async (
     );
 };
 
-/** One persistent descriptor and hash binding, borrowing caller-admitted sources. */
+const CANCELLED_ADMISSION_WAIT = Symbol("cancelled artifact admission wait");
+
 export class ArtifactFileSource {
   readonly #scope = new ArtifactResourceScope();
   #owner: OwnedFileHandle | undefined;
@@ -79,19 +79,14 @@ export class ArtifactFileSource {
     });
   }
 
-  /** Verify the admitted descriptor; the selected pathname is not reinterpreted. */
   read(signal?: AbortSignal): Promise<StableRegularFileDescriptor> {
     return this.#scope.run(() => this.#verify(signal));
   }
 
-  /** Verify both the descriptor and the file currently at the caller-selected path. */
   readSelectedPath(signal?: AbortSignal): Promise<StableRegularFileDescriptor> {
     return this.#scope.run(() => this.#verifySelectedPath(signal));
   }
 
-  /** Bind verified bytes to the inventory's expected whole-carrier identity.
-   * An observer receives provisional bytes. Publish its facts only after binding succeeds.
-   */
   bindSha256(
     expectedSha256: string,
     signal?: AbortSignal,
@@ -108,7 +103,6 @@ export class ArtifactFileSource {
     );
   }
 
-  /** Bind carrier bytes while the selected pathname continues to name the same source. */
   bindSelectedPathSha256(
     expectedSha256: string,
     signal?: AbortSignal,
@@ -123,16 +117,10 @@ export class ArtifactFileSource {
     );
   }
 
-  /** Join admitted operations before closing; failed descriptor ownership stays retained. */
   close(): Promise<void> {
     return this.#scope.close();
   }
 
-  /**
-   * Digest the bound descriptor's bytes; only the SHA-256 identity is used.
-   * A fully delivered digest is returned even when cancellation arrives
-   * after its last chunk, so the caller validates the source first.
-   */
   async #sha256(
     handle: FileHandle,
     signal: AbortSignal | undefined,
@@ -221,21 +209,41 @@ export class ArtifactFileSource {
         signal,
         promise: this.#admit(signal),
       });
+      let listener: ReturnType<typeof addAbortListener> | undefined;
       try {
-        return await pending.promise;
+        if (
+          signal === undefined ||
+          pending.signal === signal ||
+          this.#owner !== undefined ||
+          this.admitted !== undefined
+        )
+          return await pending.promise;
+        const cancellation = new Promise<typeof CANCELLED_ADMISSION_WAIT>(
+          (resolve) => {
+            listener = addAbortListener(signal, () =>
+              resolve(CANCELLED_ADMISSION_WAIT),
+            );
+          },
+        );
+        const observed = await Promise.race([pending.promise, cancellation]);
+        if (observed !== CANCELLED_ADMISSION_WAIT) return observed;
       } catch (cause: unknown) {
-        // A failed close still owns its descriptor until source shutdown.
         if (this.#owner === undefined && this.#opening === pending)
           this.#opening = undefined;
         if (
           this.#owner === undefined &&
           pending.signal !== signal &&
-          signal?.aborted !== true &&
+          !isAborted(signal) &&
           artifactReadCancelledBy(cause, pending.signal)
         )
           continue;
         throw cause;
+      } finally {
+        listener?.[Symbol.dispose]();
       }
+      throw new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
+        cause: signal.reason,
+      });
     }
   }
 

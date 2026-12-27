@@ -12,7 +12,6 @@ const unsignedHex = z
 const index = z.int().nonnegative();
 const scalar = z.union([z.string(), z.int()]);
 
-// ELF section and segment types may be retained as either names or numeric values.
 const sectionTypes = {
   SHT_NULL: 0,
   SHT_SYMTAB: 2,
@@ -38,7 +37,6 @@ const name = z.strictObject({
   unknown_reason: z.string().nullable(),
 });
 
-/** Explicit local object selection, independent of an active disassembler target. */
 export const inspectBinaryLayoutInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to the selected binary",
@@ -226,7 +224,6 @@ const binaryLayoutObjectSchema = z.strictObject({
   limitations: z.array(z.string()),
 });
 
-/** Decoder payload excludes the artifact identity observed by the owning process boundary. */
 export const binaryLayoutPayloadSchema = binaryLayoutObjectSchema.omit({
   artifact: true,
   diagnostics: true,
@@ -368,7 +365,6 @@ const validateBinaryLayoutInvariants = (
       checkName(reported, ["linkage", facet, index]);
 };
 
-/** Check source ranges again at the public boundary, independently of upstream parsing. */
 export const binaryLayoutSchema = binaryLayoutObjectSchema.superRefine(
   (value, context) => {
     validateBinaryLayoutInvariants(value, (issue) => context.addIssue(issue));
@@ -380,7 +376,6 @@ export type InspectBinaryLayoutInput = z.infer<
 >;
 export type BinaryLayout = z.infer<typeof binaryLayoutSchema>;
 
-/** Validate only the envelope and cross-field invariants for an already-parsed decoder payload. */
 export const safeParseProjectedBinaryLayout = (
   payload: z.output<typeof binaryLayoutPayloadSchema>,
   envelope: {
@@ -405,7 +400,6 @@ export const safeParseProjectedBinaryLayout = (
 
 const validatedImmutableLayouts = new WeakSet<object>();
 
-/** Validate once per exact immutable source; mutable inputs always revalidate. */
 export const safeParseOwnedBinaryLayout = (
   input: unknown,
 ): z.ZodSafeParseResult<BinaryLayout> => {
@@ -417,8 +411,6 @@ export const safeParseOwnedBinaryLayout = (
     return { success: true, data: input as BinaryLayout };
   const parsed = binaryLayoutSchema.safeParse(input);
   if (parsed.success && canBorrowParsedJsonSnapshot(input, parsed.data)) {
-    // Preserve normalization if the schema changes: only unchanged, completely
-    // validated data can be borrowed without retaining a duplicate layout.
     validatedImmutableLayouts.add(input);
     return { success: true, data: input };
   }
@@ -474,7 +466,6 @@ const validateRelocationReferences = (
     const positiveReferenceExists =
       tableExists &&
       table !== undefined &&
-      // Elf32_Sym is 16 bytes; Elf64_Sym is 24.
       BigInt(table.entry_size) >=
         (value.architecture.bits === 32 ? 16n : 24n) &&
       BigInt(relocation.symbol_index) <

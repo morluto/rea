@@ -470,11 +470,6 @@ describe("HarmonyOS partial inventory classification", () => {
     );
     const projection = projectHarmonyInventory(partial);
     expect(projection.unclassified_components).toEqual([]);
-    // Coverage is the structured fact a partial inventory reports, and the two
-    // independent causes of a partial projection stay empty, so `partial` is
-    // attributable to the missing occurrence alone. The prose limitation that
-    // accompanies it is explanatory wording, so it stays in review rather than
-    // in a substring assertion.
     expect(projection.coverage).toEqual({
       status: "partial",
       inventory_complete: false,
@@ -592,8 +587,6 @@ describe("HarmonyOS inventory coverage", () => {
 
 describe("HarmonyOS manifest path rules", () => {
   it("claims stage and FA models only from the exact manifest filenames", async () => {
-    // HAP/HSP/App Pack members are ZIP names. OpenHarmony's stage, FA, and
-    // app-pack manifests are module.json, config.json, and pack.info.
     const projection = await projectStageHap("rea-harmony-manifest-case-", [
       { path: "MODULE.JSON", content: "{}" },
       { path: "CONFIG.JSON", content: "{}" },
@@ -601,8 +594,6 @@ describe("HarmonyOS manifest path rules", () => {
     ]);
     expect(projection.packaging_model).toBe("unknown");
     expect(projection.components.manifests).toEqual([]);
-    // Exact-case manifest names only, so these members belong to no manifest
-    // category and are disclosed as unclassified rather than silently dropped.
     expect(
       projection.unclassified_components.map(({ path }) => path).sort(),
     ).toEqual(["CONFIG.JSON", "MODULE.JSON", "PACK.INFO"]);

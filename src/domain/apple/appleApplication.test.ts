@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -9,13 +10,15 @@ import type {
 
 import { parseArtifactInventoryEvidence } from "../artifactInventoryEvidence.js";
 import {
-  appleApplicationProjectionResultSchema,
   projectAppleInventory,
+  withAppleRelationships,
 } from "./appleApplication.js";
+import { markPlistDictionary } from "./plistUid.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { createEvidence, type Evidence } from "../evidence.js";
+import { projectAppleApplication } from "../../../tests/support/applicationSessionFixture.js";
 
 type EntryKind = "file" | "directory" | "symlink" | "slice";
 type RootFormat = "ipa" | "zip" | "dmg" | "directory" | "asar";
@@ -32,11 +35,6 @@ const sha = (text: string): string =>
 const artifactId = (sha256: string): string =>
   `art_${digestCanonicalValue({ sha256 }, "Artifact inventory")}`;
 
-/** Build one complete, content-addressed inventory page for pure projection tests. */
-/**
- * The next occurrence ID for a path. Repeated paths, as in archives with
- * duplicate members, carry the inventory's duplicate ordinal.
- */
 const fixtureOccurrenceId = (
   rootId: string,
   path: string,
@@ -342,8 +340,6 @@ describe("macOS application roots and bundle roles", () => {
 
 describe("Apple bundle directory identity", () => {
   it("does not read an archive whose members imply bundle anatomy as a bundle", () => {
-    // The inventory lists app.asar as a file; its members imply a directory
-    // at the same path, holding Info.plist and Contents/.
     const result = projectEvidence(
       inventoryEvidence("directory", "Fixture.app", [
         { path: "Contents/Info.plist", format: "plist" },
@@ -519,7 +515,6 @@ describe("Apple bundle layouts and containers", () => {
     expect(
       result.bundles.find(({ path }) => path === framework)?.info_plist_path,
     ).toBeNull();
-    // Files beside the only real version are not versions.
     const withFiles = project("zip", "Fixture.zip", [
       macho("Fixture.app/Contents/MacOS/Fixture"),
       { path: `${framework}/Versions/A/Resources/Info.plist` },
@@ -529,7 +524,6 @@ describe("Apple bundle layouts and containers", () => {
     expect(
       withFiles.bundles.find(({ path }) => path === framework)?.info_plist_path,
     ).toBe(`${framework}/Versions/A/Resources/Info.plist`);
-    // Only A has a plist, but Versions/Current may select B.
     const onlyA = project("zip", "Fixture.zip", [
       macho("Fixture.app/Contents/MacOS/Fixture"),
       { path: `${framework}/Versions/A/Resources/Info.plist` },
@@ -568,7 +562,6 @@ describe("Apple bundle layouts and containers", () => {
       macho("SwiftSupport/iphoneos/libswiftCore.dylib"),
     ]);
     expect(result.platforms).toEqual(["ios"]);
-    // IPA projection still lists archive components outside Payload/.
     expect(result.components.native_libraries.map(({ path }) => path)).toEqual([
       "SwiftSupport/iphoneos/libswiftCore.dylib",
     ]);
@@ -973,7 +966,6 @@ describe("Apple path conventions", () => {
   });
 
   it.each([
-    // U+10000 sorts before U+FFFD by UTF-16 code unit, after it by code point.
     ["an astral and a BMP name", "\uFFFD", "\u{10000}"],
     ["two BMP names", "\uE000", "\uFFFD"],
   ])(
@@ -1106,6 +1098,61 @@ it.each(["zip", "directory", "dmg"] as const)(
   },
 );
 
+it.each([
+  ["complete", "missing"],
+  ["unknown", "unknown"],
+] as const)(
+  "reports files absent from a scan with %s coverage as %s",
+  (status, expected) => {
+    const plist = "Contents/Library/LaunchAgents/a.plist";
+    const info = "Contents/Info.plist";
+    const source = parseArtifactInventoryEvidence([
+      inventoryEvidence(
+        "directory",
+        "Fixture.app",
+        [
+          { path: info, format: "plist" },
+          { path: plist, format: "plist" },
+        ],
+        { coverage: { scope: "container-entries", status }, limitations: [] },
+      ),
+    ]);
+    const projected = projectAppleInventory(source);
+    if (!projected.ok) throw projected.error;
+    const helpers = { helper: "" };
+    markPlistDictionary(helpers);
+    const { relationships } = withAppleRelationships(projected.value, source, {
+      plists: new Map([
+        [plist, { kind: "read", values: { BundleProgram: "Contents/agentd" } }],
+        [info, { kind: "read", values: { SMPrivilegedExecutables: helpers } }],
+      ]),
+      helpers: new Map(),
+    });
+    expect(relationships).toMatchObject([
+      { kind: "launchd-job", program_target: { resolution: expected } },
+      { kind: "privileged-helper", helper_file: expected },
+    ]);
+  },
+);
+
+it("asks for the mounted application instead of a disk image", async () => {
+  const result = await projectAppleApplication({
+    inventory_evidence: [inventoryEvidence("dmg", "Fixture.dmg", [])],
+    artifact_path: resolve("Fixture.dmg"),
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      issues: [
+        {
+          path: ["artifact_path"],
+          message: expect.stringContaining("Inspect the .app directory"),
+        },
+      ],
+    },
+  });
+});
+
 it.each(["ipa", "zip", "directory", "dmg"] as const)(
   "uses only the %s root convention in a mixed inventory",
   (format) => {
@@ -1148,12 +1195,10 @@ describe("Apple bundle placement findings", () => {
         macho("Contents/Resources/payload.dat"),
         macho("Contents/Resources/libextra.dylib"),
         { path: "Contents/Resources/run.sh" },
-        // A script renamed to .dylib is still a resource.
         { path: "Contents/Resources/helper.dylib" },
         macho("Contents/Resources/Nested.bundle/Contents/MacOS/Nested"),
         macho("Contents/Resources/Nested.bundle/Contents/MacOS/Tool"),
         { path: "Contents/Resources/Nested.bundle/Contents/Info.plist" },
-        // Archive members are not placed in the bundle.
         { path: "Contents/Resources/app.asar" },
         macho("Contents/Resources/app.asar/addon.node"),
         { path: `${framework}/Demo`, kind: "symlink" },
@@ -1167,7 +1212,6 @@ describe("Apple bundle placement findings", () => {
         macho("Contents/PlugIns/Waffles/Belgian.plugin/Contents/MacOS/Belgian"),
         { path: "Contents/PlugIns/Docs/readme.txt" },
         macho("Contents/PlugIns/Good.plugin/Contents/MacOS/Good"),
-        // A dotted directory with bundle anatomy is a bundle, evaluated as one.
         macho("Contents/Library/Automator/Act.action/Contents/MacOS/Act"),
       ]),
       true,
@@ -1251,7 +1295,6 @@ describe("Apple bundle placement findings", () => {
     });
     for (const { apple_rule: rule } of placement?.rules ?? [])
       expect(rule.length).toBeGreaterThan(0);
-    // Images outside every finding, such as the main executable, are not listed.
     expect(placement?.mach_o_images).toEqual([
       image(`${framework}/Versions/A/Resources/tool`),
       image(`${framework}/libstray.dylib`),
@@ -1414,8 +1457,6 @@ describe("Apple bundle placement coverage", () => {
   });
 
   it("does not place code below a path that partial inventory pages do not list", () => {
-    // These pages list the asar member but not app.asar itself, and a
-    // bundle's code but not the bundle directory.
     const evidence = inventoryEvidence("directory", "Fixture.app", [
       { path: "Contents", kind: "directory" },
       { path: "Contents/MacOS", kind: "directory" },
@@ -1448,7 +1489,6 @@ describe("Apple bundle placement coverage", () => {
     const resources = placement?.rules.find(
       ({ rule }) => rule === "code-in-resource-location",
     );
-    // Only the root bundle is evaluated; Inner.bundle is not listed.
     expect(resources?.evaluated_bundles).toBe(1);
     expect(resources?.limitations).toEqual([
       "Source inventory coverage is partial; absence is unknown.",
@@ -1576,7 +1616,6 @@ describe("Apple bundle placement ownership", () => {
           path: `${framework}/Versions/B/Resources/Info.plist`,
           format: "plist",
         },
-        // The named executable is not readable as Mach-O; only a helper is.
         { path: `${framework}/Versions/A/Core` },
         macho(`${framework}/Versions/A/helper`),
       ]),

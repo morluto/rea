@@ -11,7 +11,6 @@ import { createGoBinaryFixture } from "../../fixtures/go/image.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-// POSIX follows `link` before `..`, so `link/../sample` names target/sample.
 describe.skipIf(process.platform === "win32")(
   "caller paths through a directory symlink and ..",
   () => {
@@ -32,7 +31,6 @@ describe.skipIf(process.platform === "win32")(
           ["inspect-go-binary", "inspect_go_binary"],
           ["inspect-rust-binary", "inspect_rust_binary"],
         ] as const)
-          // Concatenate: path.join would collapse `link/..` itself.
           for (const path of ["link/../sample", `${root}/link/../sample`]) {
             const result = await cli.run({
               arguments: [command, path, "--json"],

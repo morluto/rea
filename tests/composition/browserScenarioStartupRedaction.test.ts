@@ -41,7 +41,6 @@ it.each([
       refused: true,
       failure: new Error(`startup cleanup failed ${diagnosticSecret}`),
     });
-    // An unusable launch reply fails before a PlaywrightScenarioSession exists.
     const context = {
       browser: () => null,
       close: cleanup.close,

@@ -26,8 +26,6 @@ it.each([
     );
     if (description === undefined)
       throw new Error(`Missing command ${command}`);
-    // These JSON strings are decoded when the command runs, after argv checks.
-    // Checking defaults must not reparse already-admitted option values.
     const limits = description.parameters.find(
       (parameter) => parameter.field === "producer_limits",
     );

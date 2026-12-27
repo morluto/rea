@@ -19,7 +19,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         const operation = selected.operation;
         selected.operation = undefined;
         if (operation === "ownership") {
-          // Make the staged group differ without requiring a privileged chown.
           const stat = handle.stat.bind(handle);
           vi.spyOn(handle, "stat").mockImplementationOnce(async () => {
             const state = await stat();
@@ -48,7 +47,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 import { configureClientConfiguration } from "../../src/application/SetupClientConfiguration.js";
 import { failedConfigurationMessage } from "../../src/application/SetupClients.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { supportedClientRegistrationProfile } from "../fixtures/clientRegistrationProfile.js";
+import { cursorJsonClient } from "../fixtures/clientRegistrationProfile.js";
 
 afterEach(() => {
   selected.operation = undefined;
@@ -66,12 +65,7 @@ it.each([
     const original = '{"caller":"retained"}\n';
     await writeFile(path, original);
     selected.operation = operation;
-    const result = await configureClientConfiguration({
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      configPath: path,
-      format: "json",
-    });
+    const result = await configureClientConfiguration(cursorJsonClient(path));
     expect(result).toMatchObject({
       status: "failed",
       reason: "write",

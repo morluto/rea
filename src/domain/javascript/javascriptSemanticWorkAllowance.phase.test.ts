@@ -6,7 +6,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** One member write after a few self-selections: one alias query. */
 const query = (name: string): string =>
   [
     `function ${name}(input, env) { var m; if (env.first) m = env.first.info;`,
@@ -21,7 +20,6 @@ const query = (name: string): string =>
 const source = (count: number): string =>
   `${Array.from({ length: count }, (_, index) => query(`probe${String(index)}`)).join("\n")}\nmodule.exports = probe0;`;
 
-/** The meters charged while analyzing each source, in order. */
 const chargedMeters = (sources: readonly string[]) => {
   const meters: JavaScriptSemanticWorkMeter[] = [];
   const charge = JavaScriptSemanticWorkMeter.prototype.charge;

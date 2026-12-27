@@ -12,7 +12,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
@@ -95,7 +95,6 @@ const verifiedDownload = async (name, path) => {
 
   const downloaded = await fetchBytes(name);
   if (digest(downloaded) !== expected) throw mismatch();
-  // Publish verified bytes in one rename, so readers never see a partial write.
   const staging = await mkdtemp(join(dirname(path), ".node-headers-"));
   try {
     const stagedArchive = join(staging, name);
@@ -120,10 +119,7 @@ if (!(await exists(join(headers, "node_api.h")))) {
   run("tar", ["xzf", archive, "-C", cache]);
   headers = join(cache, `node-v${nodeVersion}`, "include", "node");
 }
-const artifact = WINDOWS_NATIVE_ARTIFACT.artifact;
-// MSVC short-import libraries do not produce a correct Node import table with
-// GNU ld. Generate a GNU delay-import library for the exact stable Node-API
-// symbols; addon.cc binds it to the host executable, whatever its file name.
+const artifactPath = join(output, WINDOWS_NATIVE_ARTIFACT.artifact);
 const sources = [
   "addon.cc",
   "filesystem.cc",
@@ -153,7 +149,6 @@ try {
     definition,
     `LIBRARY node.exe\nEXPORTS\n${symbols.join("\n")}\n`,
   );
-  // dlltool derives PE symbols from the output operand, so pass its basename.
   run(
     "x86_64-w64-mingw32-dlltool",
     ["-d", "node-api.def", "-y", "libnode-api.a"],
@@ -187,7 +182,7 @@ try {
     "-luser32",
     "-lwindowscodecs",
     "-o",
-    join(output, artifact),
+    relative(root, artifactPath),
   ]);
 } finally {
   await rm(importDirectory, { recursive: true, force: true });
@@ -195,7 +190,7 @@ try {
 const packageJson = JSON.parse(
   await readFile(join(root, "package.json"), "utf8"),
 );
-const bytes = await readFile(join(output, artifact));
+const bytes = await readFile(artifactPath);
 const delayImports = validateWindowsNativeDelayImports(bytes);
 if (!delayImports.ok) throw delayImports.error;
 const created = createWindowsNativeManifest(packageJson.version, bytes);

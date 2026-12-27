@@ -1,31 +1,32 @@
 import { z } from "zod";
 
 import type { CliArgvSchemas } from "./argvParser.js";
+import { CLI_OUTPUT_FORMATS, isTableFormat } from "./cliOutput.js";
+import { reportFormatsFor, type CliCommandEntry } from "./commandRegistry.js";
 import { declaredOptionType, optionFlagName } from "./optionFields.js";
 
-/**
- * REA's help text. The layout is the one the CLI has always printed: a
- * `name — description` title, a usage line, aligned argument and option rows
- * with type placeholders and shown defaults, an optional hint, then the global
- * options the entry accepts.
- */
+export const CLI_CUSTOM_GLOBAL_OPTIONS = z.object({
+  timings: z
+    .boolean()
+    .default(false)
+    .optional()
+    .describe("Write measured command timing to stderr."),
+});
 
-/** A named entry in a command list. */
+export const commandGlobalOptions = {
+  formats: CLI_OUTPUT_FORMATS,
+  custom: CLI_CUSTOM_GLOBAL_OPTIONS,
+};
+
 export interface HelpCommandRow {
   readonly name: string;
   readonly description?: string | undefined;
 }
 
-/** The global options block of an entry that accepts them. */
 export interface GlobalOptionsHelp {
-  /** The `--format` values this entry accepts, in display order. */
   readonly formats: readonly string[];
-  /** Global options REA defines beyond the standard ones, such as `--timings`. */
+  readonly recordStream?: boolean;
   readonly custom?: z.ZodObject | undefined;
-  /**
-   * The root page also lists the integration commands and the flags that
-   * apply only before a command (`--mcp`, `--update`, `--version`).
-   */
   readonly root?:
     | { readonly integrations: readonly HelpCommandRow[] }
     | undefined;
@@ -33,15 +34,11 @@ export interface GlobalOptionsHelp {
 
 export interface CommandHelp extends CliArgvSchemas {
   readonly description?: string | undefined;
-  /** Printed as `name@version` in the title. */
   readonly version?: string | undefined;
-  /** A paragraph printed after the options. */
   readonly hint?: string | undefined;
-  /** Omitted for an entry that accepts only its own options. */
   readonly globalOptions?: GlobalOptionsHelp | undefined;
 }
 
-/** Two-column rows with the descriptions aligned after the longest name. */
 const alignedRows = (
   rows: readonly HelpCommandRow[],
   padEmptyDescriptions = true,
@@ -54,7 +51,6 @@ const alignedRows = (
   );
 };
 
-/** The placeholder shown after a value-taking flag. */
 const typeName = (field: z.ZodType): string => {
   const type = declaredOptionType(field);
   if (type instanceof z.ZodString) return "string";
@@ -71,7 +67,6 @@ const typeName = (field: z.ZodType): string => {
   return "value";
 };
 
-/** A shown default; empty arrays and a `false` boolean default are not shown. */
 const shownDefault = (field: z.ZodType, type: string): unknown => {
   const metadata = field.meta();
   const value =
@@ -122,7 +117,6 @@ const optionRows = (
     );
   });
 
-/** `<required>`, `[optional]` and `<variadic...>` placeholders, in argv order. */
 const synopsis = (name: string, args: ReturnType<typeof fields>): string =>
   [
     name,
@@ -133,37 +127,44 @@ const synopsis = (name: string, args: ReturnType<typeof fields>): string =>
     }),
   ].join(" ");
 
-/** The global options an entry accepts, sorted by flag. */
 const globalOptionRows = ({
   formats,
+  recordStream,
   root,
 }: GlobalOptionsHelp): HelpCommandRow[] =>
   [
-    optionRow(
-      "filter-output <keys>",
-      "Filter output by key paths (e.g. foo,bar.baz,a[0,3])",
-    ),
     optionRow(`format <${formats.join("|")}>`, "Output format"),
-    ...(formats.some((format) => format === "csv" || format === "tsv")
-      ? [
-          optionRow(
-            "columns <fields>",
-            "Comma-separated row fields for --format csv or tsv, in output order",
-          ),
-        ]
-      : []),
     optionRow("help", "Show help"),
-    optionRow("json", "Shorthand for --format json"),
     optionRow("llms, --llms-full", "Print LLM-readable manifest"),
     optionRow("schema", "Show JSON Schema for command"),
-    optionRow("token-count", "Print token count of output (instead of output)"),
-    optionRow("token-limit <n>", "Limit output to n tokens"),
-    optionRow("token-offset <n>", "Skip first n tokens of output"),
-    optionRow("full-output", "Show full output envelope"),
-    optionRow(
-      "no-retain",
-      "Write no over-budget result to the retained-Evidence cache",
-    ),
+    ...(recordStream
+      ? []
+      : [
+          optionRow(
+            "filter-output <keys>",
+            "Filter output by key paths (e.g. foo,bar.baz,a[0,3])",
+          ),
+          ...(formats.some(isTableFormat)
+            ? [
+                optionRow(
+                  "columns <fields>",
+                  "Comma-separated row fields for --format csv or tsv, in output order",
+                ),
+              ]
+            : []),
+          optionRow("json", "Shorthand for --format json"),
+          optionRow(
+            "token-count",
+            "Print token count of output (instead of output)",
+          ),
+          optionRow("token-limit <n>", "Limit output to n tokens"),
+          optionRow("token-offset <n>", "Skip first n tokens of output"),
+          optionRow("full-output", "Show full output envelope"),
+          optionRow(
+            "no-retain",
+            "Write no over-budget result to the retained-Evidence cache",
+          ),
+        ]),
     ...(root === undefined
       ? []
       : [
@@ -173,7 +174,6 @@ const globalOptionRows = ({
         ]),
   ].sort((left, right) => left.name.localeCompare(right.name));
 
-/** Integrations, custom global options and global options, in that order. */
 const globalOptionsLines = (help: GlobalOptionsHelp | undefined): string[] => {
   if (help === undefined) return [];
   const lines: string[] = [];
@@ -197,7 +197,6 @@ const title = (name: string, help: CommandHelp): string => {
     : `${heading} — ${help.description}`;
 };
 
-/** Render one command's help, without a trailing newline. */
 export const formatCommandHelp = (name: string, help: CommandHelp): string => {
   const args = fields(help.args);
   const lines = [
@@ -218,7 +217,22 @@ export const formatCommandHelp = (name: string, help: CommandHelp): string => {
   return lines.join("\n");
 };
 
-/** Render a page that lists commands (the root or a group), without a trailing newline. */
+export const formatRegisteredCommandHelp = (
+  cli: string,
+  { name, definition }: CliCommandEntry,
+): string =>
+  formatCommandHelp(`${cli} ${name}`, {
+    description: definition.description,
+    args: definition.args,
+    options: definition.options,
+    alias: definition.alias,
+    globalOptions: {
+      ...commandGlobalOptions,
+      recordStream: definition.outputPolicy === "jsonl-stream",
+      formats: reportFormatsFor(definition) ?? CLI_OUTPUT_FORMATS,
+    },
+  });
+
 export const formatCommandListHelp = (
   name: string,
   help: Pick<CommandHelp, "description" | "version" | "globalOptions"> & {

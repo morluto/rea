@@ -36,7 +36,6 @@ vi.mock("node:fs/promises", async (original) => {
 interface FakeProcess {
   readonly parentPid: number;
   readonly startTime: string;
-  /** Undefined models a zombie or a process whose environment is unreadable. */
   readonly runId?: string;
   readonly lifecycle?: ProcessLifecycle;
 }

@@ -1,10 +1,8 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { sha256File } from "./lib/verifier-file-sha256.mjs";
 import { parseBinaryTarget } from "../dist/application/BinaryTargetResolver.js";
 import { parseEvidence } from "../dist/domain/evidence.js";
@@ -17,23 +15,22 @@ import {
   inspectMipsSharedReadelf,
   mipsSharedPlacementDelta,
 } from "../tests/conformance/ghidra/mips-shared-checks.mjs";
+import {
+  assertReplay,
+  createGhidraVerifierMcpOperations,
+  createGhidraVerifierMcpSession,
+} from "./lib/ghidra-verifier-mcp.mjs";
 import { requireMcpOperationResult } from "./lib/mcp-verifier-results.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 import { bindVerifierCommandInterruption } from "./lib/verifier-command-interruption.mjs";
 import {
-  assertVerifierCleanupComplete,
   createVerifierRun,
-  completeVerifierRun,
+  finalizeVerifierFixtureRun,
 } from "./lib/verifier-run.mjs";
-import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { openGhidraVerifierWorkspace } from "./lib/ghidra-verifier-workspace.mjs";
 import { requireLaneToolchain } from "../tests/conformance/ghidra/fixture-toolchain.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "./lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "./lib/complete-evidence.mjs";
 
-// Optional cross-target lane for plain MIPS32 PIC shared libraries (ET_DYN).
-// No tool acquisition, no dynamic loading and no target execution.
 if (process.argv.length > 2)
   throw new Error("Usage: node scripts/verify-real-ghidra-mips32-shared.mjs");
 if (!["linux", "darwin"].includes(process.platform))
@@ -43,38 +40,17 @@ if (!["linux", "darwin"].includes(process.platform))
 const installation = await requireVerifierGhidraInstallation(process.env);
 const entrypoint = fileURLToPath(new URL("./rea.mjs", import.meta.url));
 const run = createVerifierRun();
-// Refuse a host without the fixture toolchain before allocating anything. The
-// fixtures need the same Clang/LLD and GNU readelf as the mips lane.
 await requireLaneToolchain("mips");
-const workspaceFixture = await VerifierFixture.open({
-  prefix: "rea-mips32-shared-proof-",
-  // Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
-  private: false,
-});
-const workspace = workspaceFixture.path;
-const runtime = join(workspace, "runtime");
-await mkdir(runtime);
-const env = {
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
-  TMPDIR: runtime,
-  REA_LOG_LEVEL: "silent",
-  REA_ANALYSIS_PROVIDER: "ghidra",
-  REA_PROCESS_RUN_ID: run.run_id,
-  GHIDRA_INSTALL_DIR: installation.installDir,
-  JAVA_HOME: installation.javaHome,
-  HOPPER_LAUNCHER_PATH: "/rea-unconfigured-deep-provider/hopper",
-};
-for (const setting of ["GHIDRA_HEADLESS_MAXMEM", "GHIDRA_MAXMEM"]) {
-  if (process.env[setting] !== undefined) env[setting] = process.env[setting];
-}
-// The public CLI launch uses this command owner. A timeout stops its process group.
+const { workspaceFixture, workspace, env } = await openGhidraVerifierWorkspace(
+  "rea-mips32-shared-proof-",
+  installation,
+  run.run_id,
+);
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
 const { untilInterrupted, throwIfInterrupted } = commandInterruption;
-const finishCommandInterruption = () => commandInterruption.finish();
 
-/** Read every word the oracle checks through the public read_bytes operation. */
 async function loadedWords(call, independent, delta, byteOrder) {
   const addresses = new Set();
   for (const relocation of independent.relocations)
@@ -136,7 +112,6 @@ async function verifyFixture(byteOrder, softFloat) {
     ).length,
     prelinkBase: null,
   });
-  // Every PT_LOAD, in header order; the fixture has fewer than 20 headers.
   assert.deepEqual(
     loadAddresses.map((load) => load.virtualAddress),
     independent.loads.map((load) => load.address),
@@ -146,32 +121,15 @@ async function verifyFixture(byteOrder, softFloat) {
   assert.equal(resolved.value.sha256, fixture.sha256);
   const label = `${byteOrder}${softFloat ? "-soft-float" : ""}`;
   const snapshotPath = join(workspace, `${label}.snapshot.json`);
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const { client, transport, readStderr } = createGhidraVerifierMcpSession(
+    entrypoint,
     env,
-    stderr: "pipe",
-  });
-  const client = completeEvidenceClient(
-    new Client({
-      name: "rea-real-mips32-shared-proof",
-      version: "1",
-    }),
+    "rea-real-mips32-shared-proof",
   );
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr = (stderr + chunk.toString()).slice(-65536);
-  });
-  const call = async (name, args = {}) => {
-    throwIfInterrupted();
-    return requireMcpOperationResult(
-      await client.callTool(
-        { name, arguments: args },
-        { timeout: 180000, signal: commandInterruption.signal },
-      ),
-      name,
-    );
-  };
+  const call = createGhidraVerifierMcpOperations(client, {
+    timeout: 180000,
+    signal: commandInterruption.signal,
+  }).decodedCall(requireMcpOperationResult, throwIfInterrupted);
   try {
     await untilInterrupted(
       client.connect(transport, { signal: commandInterruption.signal }),
@@ -192,7 +150,6 @@ async function verifyFixture(byteOrder, softFloat) {
     const names = await call("list_names");
     const fileBytes = await readFile(fixture.path);
     const delta = mipsSharedPlacementDelta(independent, image.mappings);
-    // The lane loads at the ELF link base: addresses equal readelf's.
     assert.equal(delta, 0n, "Placement at the ELF link addresses");
     const coverage = assertMipsSharedLoad({
       facts: independent,
@@ -203,11 +160,9 @@ async function verifyFixture(byteOrder, softFloat) {
       names,
       byteOrder,
     });
-    // The fixture's relocation and GOT shapes must all be exercised.
     assert.equal(coverage.rel32_local, 1, "Local REL32");
     assert.equal(coverage.rel32_defined, 1, "REL32 to an exported function");
     assert.equal(coverage.rel32_external, 1, "REL32 to an import");
-    // Each slot is checked UNSUPPORTED with unchanged bytes by the oracle.
     assert.equal(coverage.tls, 3, "TLS DTPMOD32/DTPREL32/TPREL32 slots");
     assert.deepEqual(
       [
@@ -222,7 +177,6 @@ async function verifyFixture(byteOrder, softFloat) {
     );
     assert.ok(coverage.got_defined > 0, "Global GOT entry for a definition");
     assert.ok(coverage.got_external >= 3, "Global GOT entries for imports");
-    // Page entries for .text (zero in the file) and for the data segment.
     assert.equal(coverage.got_local, 2, "Local GOT page entries");
     assert.ok(
       coverage.got_local_zero > 0,
@@ -238,20 +192,15 @@ async function verifyFixture(byteOrder, softFloat) {
     const dossier = functionDossierSchema.parse(
       await call("analyze_function", { procedure: entry, detail: "complete" }),
     );
-    // Calls through global GOT entries and the REL32 import pointer are named;
-    // TLS goes through __tls_get_addr with the unapplied DTPMOD32 slot.
     assert.equal(
       dossier.pseudocode.match(/\brea_mips_so_external\(/gu)?.length,
       2,
       "Calls to the import through the GOT and through its REL32 pointer",
     );
-    // The static call adds %lo to a zero-valued local GOT page entry.
     assert.match(dossier.pseudocode, /\brea_mips_so_local\(/u);
-    // Ghidra prefixes "_" to globals that overlap smaller symbols.
     assert.match(dossier.pseudocode, /\b_?rea_mips_so_external_data\b/u);
     assert.match(dossier.pseudocode, /\b__tls_get_addr\(/u);
     assert.doesNotMatch(dossier.pseudocode, /\(\*\(code \*\)PTR_/u);
-    // The pre-fix form: a call to the unrebased page entry plus %lo.
     assert.doesNotMatch(dossier.pseudocode, /\(\*\(code \*\)0x/u);
     assert.doesNotMatch(dossier.pseudocode, /\bin_f\d+\b/u);
     await call("close_binary", { snapshot_path: snapshotPath });
@@ -273,14 +222,7 @@ async function verifyFixture(byteOrder, softFloat) {
       parameters.mips_soft_float_storage,
       softFloat ? "o32-soft-float-prototype-v1" : undefined,
     );
-    await call("open_binary", {
-      path: fixture.path,
-      provider_id: "ghidra",
-      snapshot_path: snapshotPath,
-    });
-    assert.deepEqual(await call("list_procedures"), procedures);
-    await call("close_binary");
-    // Same public operation through CLI, not a private injected provider.
+    await assertReplay(call, fixture.path, snapshotPath, procedures);
     const cli = await execOwned(
       process.execPath,
       [
@@ -321,7 +263,7 @@ async function verifyFixture(byteOrder, softFloat) {
     };
   } catch (cause) {
     throw new Error(
-      `MIPS ${label} shared-library verification failed; MCP stderr: ${stderr}`,
+      `MIPS ${label} shared-library verification failed; MCP stderr: ${readStderr()}`,
       { cause },
     );
   } finally {
@@ -345,60 +287,13 @@ try {
 } catch (cause) {
   primaryFailure = cause;
 }
-// Close the command owner before the parent-tree check. A failed close stays
-// registered for retry and the diagnostic workspace is retained.
-let cleanupFailure;
-try {
-  await workspaceFixture.closeEarly([() => commands.close()]);
-} catch (cause) {
-  cleanupFailure = cause;
-}
-if (cleanupFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `MIPS32 shared command cleanup failed; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? cleanupFailure
-          : new AggregateError(
-              [primaryFailure, cleanupFailure],
-              "MIPS32 shared verification and command cleanup both failed",
-            ),
-    },
-  );
-const completed = await completeVerifierRun(run);
-let lineageFailure;
-try {
-  assertVerifierCleanupComplete(completed.process_lineage);
-} catch (cause) {
-  lineageFailure = cause;
-}
-if (lineageFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `Cleanup unverified; retained diagnostic workspace: ${workspace}`,
-    {
-      cause:
-        primaryFailure === undefined
-          ? lineageFailure
-          : new AggregateError(
-              [primaryFailure, lineageFailure],
-              "MIPS32 shared verification failed and cleanup was unverified",
-            ),
-    },
-  );
-if (primaryFailure !== undefined)
-  throw workspaceFixture.retainedError(
-    `MIPS32 shared-library verification failed; retained workspace: ${workspace}`,
-    { cause: primaryFailure },
-  );
-const interrupted = commandInterruption.reason();
-if (interrupted !== undefined)
-  throw workspaceFixture.retainedError(
-    `MIPS32 shared-library verification interrupted; retained diagnostic workspace: ${workspace}`,
-    { cause: interrupted },
-  );
-commandInterruption.retainWorkspaceIfInterrupted(workspaceFixture);
-await workspaceFixture.release();
-const releaseInterrupted = finishCommandInterruption();
-if (releaseInterrupted !== undefined) throw releaseInterrupted;
+const completed = await finalizeVerifierFixtureRun({
+  run,
+  workspaceFixture,
+  closeCommands: () => commands.close(),
+  commandInterruption,
+  primaryFailure,
+  label: "MIPS32 shared-library",
+  commandLabel: "MIPS32 shared",
+});
 console.log(JSON.stringify({ ...completed, fixtures: reports }, null, 2));

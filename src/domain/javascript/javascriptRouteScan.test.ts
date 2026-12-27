@@ -57,8 +57,6 @@ it("reads route-record keys at most once beyond inspecting each property", () =>
       if (!t.isObjectProperty(node)) return;
       propertyCount += 1;
       const key = node.key;
-      // Observe real parsed keys without changing their values. Count only
-      // owner work, excluding the AST walk's own reads and setup/indexing.
       Object.defineProperty(node, "key", {
         enumerable: true,
         configurable: true,
@@ -190,8 +188,6 @@ it("keeps a navigation data path out of the route candidates", () => {
 });
 
 it("keeps unrelated routes that share the unisolated data object", () => {
-  // Rejecting the runtime identity must not claim the whole source object:
-  // the sibling route property is independent data and stays reported.
   const facts = analyze(
     "var SHARED={query:{path:'/data',Component:View},route:{path:'/independent',Component:View}};const HOLD=SHARED;router.push({pathname:'/reports',query:HOLD.query});",
   );
@@ -202,9 +198,6 @@ it("keeps unrelated routes that share the unisolated data object", () => {
 });
 
 it("keeps literal child routes that an unisolated children array carries", () => {
-  // The parent proof is unknown, but the child records are still source-owned.
-  // Only the ancestry is in doubt, so the literal paths must stay reported next
-  // to the interpretation gap instead of disappearing with the parent.
   const facts = analyze(
     "var children=[{path:'/kept',Component:View}];const config={path:'/parent',children};",
   );
@@ -1612,7 +1605,6 @@ it("admits Expo Router context keys one at a time within the fact budget", () =>
     limit_bytes: 20_000,
   });
   expect(Buffer.byteLength(JSON.stringify(facts))).toBeLessThanOrEqual(20_000);
-  // Admitted routes are a prefix of the map, in key order.
   expect(facts.candidates.map(({ segments }) => segments[0]!.value)).toEqual(
     keys.slice(0, facts.candidates.length),
   );

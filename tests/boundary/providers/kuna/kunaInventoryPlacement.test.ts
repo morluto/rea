@@ -14,7 +14,6 @@ import {
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { machoInventoryImage } from "./kunaMachoFixture.js";
 
-/** One `__TEXT` segment holding `count` adjacent 16-byte sections. */
 const manySectionImage = (
   count: number,
   flagsOf: (index: number) => number,
@@ -56,7 +55,6 @@ const entry = (address: string) => ({
 });
 
 it("keeps load commands that span stream chunks from the hashed copy", async () => {
-  // 1000 sections need about 80 KB of commands, more than one 64 KiB read.
   const image = manySectionImage(1000, (index) =>
     index === 999 ? 0 : 0x80000400,
   );
@@ -85,8 +83,6 @@ it("keeps load commands that span stream chunks from the hashed copy", async () 
   );
   expect(placed.unplaced.size).toBe(0);
 
-  // Without a request nothing is kept, and a file shorter than the probe
-  // keeps what it has.
   expect(
     (
       await copyAndHash(source, join(root, "plain"), {
@@ -112,7 +108,6 @@ it("keeps load commands that span stream chunks from the hashed copy", async () 
 
 it("refuses overlapping sections and load commands above the limit as unclassifiable", async () => {
   const overlapping = manySectionImage(2, () => 0);
-  // Grow the first 16-byte section over the second.
   overlapping.writeBigUInt64LE(32n, 32 + 72 + 40);
   expect(
     await readKunaMachoLayout({

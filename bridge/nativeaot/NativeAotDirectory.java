@@ -10,7 +10,6 @@ import nativeaot.rtr.ReadyToRunSection;
 import nativeaot.rtr.SignatureReadyToRunLocator;
 import nativeaot.rtr.SymbolReadyToRunLocator;
 
-/** Validate the producer's NativeAOT row layout before database mutation. */
 final class NativeAotDirectory {
     record Located(Address address, ReadyToRunDirectory directory, String discovery) {}
 
@@ -44,8 +43,6 @@ final class NativeAotDirectory {
         for (ReadyToRunSection section : directory.getSections()) {
             monitor.checkCancelled();
             if (!types.add(section.getType())) throw new IllegalArgumentException("Duplicate NativeAOT section " + section.getType() + " at " + address);
-            // ModuleInfoRow flags bit 0 declares an end pointer. ThreadStaticIndex
-            // (204) is a single-address entry with flags=0 and an absent end.
             if (section.getFlags() != 0 && section.getFlags() != 1)
                 throw new UnsupportedOperationException("Unsupported NativeAOT section flags " + section.getFlags() + " for section " + section.getType());
             boolean hasEnd = section.getFlags() == 1;

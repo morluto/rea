@@ -28,10 +28,8 @@ const contextSchema = z.object({
   taskHashes: z.record(z.string(), taskHash),
 });
 
-/** Parse the producing check graph's receipt; incomplete provenance is unknown. */
 export const parseStaticTaskContext = (value) => contextSchema.parse(value);
 
-/** Retain only named task hashes and tool/source identity, never the environment. */
 export async function recordStaticTaskContext({
   root = process.cwd(),
   npmCli = process.env.npm_execpath,
@@ -53,11 +51,7 @@ export async function recordStaticTaskContext({
     maxBuffer: 32 * 1024 * 1024,
   };
   const [graph, source, status, npmVersion, turbo] = await Promise.all([
-    execute(
-      process.execPath,
-      [npmCli, "run", "--silent", script, "--", "--dry=json"],
-      options,
-    ),
+    execute(process.execPath, ["--run", script, "--", "--dry=json"], options),
     execute("git", ["rev-parse", "HEAD"], options),
     execute(
       "git",

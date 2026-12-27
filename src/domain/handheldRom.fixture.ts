@@ -5,16 +5,6 @@ import {
 } from "./gameBoyRomHeader.js";
 import { gbaComplementCheck, registerGbaTestLogo } from "./gbaRomHeader.js";
 
-/**
- * Synthetic Game Boy and GBA images. The logo areas carry test patterns, not
- * the boot logos; importing this module registers those patterns so the
- * parsers treat them as matching. Field offsets are written out from Pan Docs
- * and GBATEK rather than taken from the parsers, so a misplaced read in a
- * parser shows up as a wrong value. Checksums use the production functions;
- * the checksum vectors in handheldRom.test.ts pin those functions on their
- * own. No commercial ROM bytes are used.
- */
-
 const pattern = (length: number, seed: number): Buffer => {
   const bytes = Buffer.alloc(length);
   for (let index = 0; index < length; index++)
@@ -29,33 +19,26 @@ export const GBA_TEST_LOGO = pattern(156, 0x5a);
 registerGbaTestLogo(GBA_TEST_LOGO);
 
 export interface GameBoyRomFixtureOptions {
-  /** File length; defaults to the declared ROM size. */
   readonly length?: number;
   readonly romSizeCode?: number;
   readonly ramSizeCode?: number;
   readonly cartridgeType?: number;
   readonly cgbFlag?: number;
-  /** Bytes at 0x134..0x143, or 0x134..0x13F when a manufacturer code is set. */
   readonly title?: string;
   readonly manufacturerCode?: string;
   readonly sgbFlag?: number;
   readonly oldLicensee?: number;
   readonly newLicensee?: string;
-  /** Overwrite logo bytes from this index on (0..47) to break the match. */
   readonly breakLogoAt?: number;
-  /** Store a wrong header checksum. */
   readonly badHeaderChecksum?: boolean;
-  /** Store a wrong global checksum. */
   readonly badGlobalChecksum?: boolean;
 }
 
-/** A Game Boy image whose header and global checksums match unless told not to. */
 export const gameBoyRom = (options: GameBoyRomFixtureOptions = {}): Buffer => {
   const romSizeCode = options.romSizeCode ?? 0x00;
   const declared = romSizeCode <= 8 ? 0x8000 << romSizeCode : 0x8000;
   const length = options.length ?? declared;
   const rom = Buffer.alloc(Math.max(length, 0x150), 0xff);
-  // NOP; JP 0x0150
   rom.set([0x00, 0xc3, 0x50, 0x01], 0x100);
   GAME_BOY_TEST_LOGO.copy(rom, 0x104);
   if (options.breakLogoAt !== undefined)
@@ -65,7 +48,6 @@ export const gameBoyRom = (options: GameBoyRomFixtureOptions = {}): Buffer => {
   rom.write(options.title ?? "REA TEST", 0x134, "latin1");
   if (options.manufacturerCode !== undefined)
     rom.write(options.manufacturerCode, 0x13f, "latin1");
-  // A DMG title may use 0x143, so the flag is written only when given.
   if (options.cgbFlag !== undefined) rom[0x143] = options.cgbFlag;
   rom.write(options.newLicensee ?? "01", 0x144, "latin1");
   rom[0x146] = options.sgbFlag ?? 0x00;
@@ -88,7 +70,6 @@ export const gameBoyRom = (options: GameBoyRomFixtureOptions = {}): Buffer => {
 
 export interface GbaRomFixtureOptions {
   readonly length?: number;
-  /** ARM `B` offset in words from the entry word plus 8. */
   readonly entryWords?: number;
   readonly entryWord?: number;
   readonly title?: string;
@@ -97,11 +78,9 @@ export interface GbaRomFixtureOptions {
   readonly fixedValue?: number;
   readonly breakLogo?: boolean;
   readonly badComplement?: boolean;
-  /** Word stored at 0xC0; an ARM `B` by default. */
   readonly ramEntryWord?: number;
 }
 
-/** A GBA image whose complement check matches unless told not to. */
 export const gbaRom = (options: GbaRomFixtureOptions = {}): Buffer => {
   const length = options.length ?? 0x1000;
   const rom = Buffer.alloc(Math.max(length, 0xe4), 0x00);

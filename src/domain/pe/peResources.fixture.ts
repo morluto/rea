@@ -31,7 +31,6 @@ const iconGroup = (): Buffer => {
   return bytes;
 };
 
-/** Hand-authored PE resource bytes, independent of the production decoder. */
 export const peResourceFixture = (
   plus = false,
   resources: readonly (Resource | EmptyBranch)[] = [

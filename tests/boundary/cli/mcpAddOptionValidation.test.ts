@@ -58,6 +58,28 @@ cliTest(
 );
 
 cliTest(
+  "mcp add reports invalid options before deciding project scope",
+  async ({ cli }) => {
+    const { home, run, settingsPath } = await isolatedRegistration(cli);
+    const project = join(home, "project");
+    await mkdir(project);
+    for (const [options, field, flag] of [
+      [["--agent="], "agent", "--agent"],
+      [["--agents", "cursor"], "arguments", "--agents"],
+      [["--agent", "amp", "--command"], "command", "--command"],
+      [["--agent", "--timings", "amp"], "agent", "--agent"],
+    ] as const) {
+      const result = await run(["--no-global", ...options], project);
+      expect(result, options.join(" ")).toMatchObject(optionError(field, flag));
+      expect(await readdir(project)).toEqual([]);
+      await expect(access(settingsPath)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
+  },
+);
+
+cliTest(
   "mcp add leaves existing settings untouched on refusal and stores the exact valid launcher",
   async ({ cli }) => {
     const { run, settingsPath } = await isolatedRegistration(cli);
@@ -72,6 +94,7 @@ cliTest(
       [["--agent=amp", "extra"], "arguments", "extra"],
       [["--bogus", "--agent", "amp"], "arguments", "--bogus"],
       [["--agent", "amp", "--command"], "command", "--command"],
+      [["--agent", "--timings", "amp"], "agent", "--agent"],
     ] as const) {
       expect(await run(options), options.join(" ")).toMatchObject(
         optionError(field, subject),
@@ -96,6 +119,51 @@ cliTest(
       theme: "dark",
     });
     expect(await readFile(`${settingsPath}.rea.backup`, "utf8")).toBe(original);
+  },
+);
+
+cliTest(
+  "mcp add never takes a launcher or client from beyond a global output option",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-mcp-flag-gap-");
+    const environment = await registrationEnvironment(home);
+    const path = join(home, ".cursor", "mcp.json");
+    const original = '{"mcpServers":{"rea":{"command":"keep"}}}';
+    await mkdir(dirname(path));
+    await writeFile(path, original);
+    const run = (args: string[]) =>
+      cli.run({ arguments: ["mcp", "add", ...args], cwd: home, environment });
+
+    for (const [args, field, flag] of [
+      [["--agent", "--json", "cursor"], "agent", "--agent"],
+      [
+        ["--agent=cursor", "--command", "--format=json", "node --mcp"],
+        "command",
+        "--command",
+      ],
+      [
+        ["--agent", "cursor", "-c", "--timings", "node", "--json"],
+        "command",
+        "-c",
+      ],
+    ] as const) {
+      expect(await run([...args]), args.join(" ")).toMatchObject(
+        optionError(field, flag),
+      );
+      expect(await readFile(path, "utf8")).toBe(original);
+      expect(await readdir(dirname(path))).toEqual(["mcp.json"]);
+    }
+    expect(
+      await run(["--agent", "cursor", "--format", "json", "-c", "node --mcp"]),
+    ).toMatchObject({
+      exitCode: 0,
+      json: {
+        command: "node",
+        args: ["--mcp"],
+        clients: [{ client: "cursor", status: "configured" }],
+      },
+    });
+    expect(await readFile(path + ".rea.backup", "utf8")).toBe(original);
   },
 );
 

@@ -7,6 +7,8 @@ import {
   XML_ELEMENT_DEPTH_LIMIT,
 } from "../../domain/xmlDocument.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+import * as regions from "../../domain/firmware/firmwareLiteralPoolRegions.js";
 import * as scannerModule from "../../domain/firmware/firmwareLiteralPoolScanner.js";
 import { FIRMWARE_MMIO_BUDGETS } from "../../domain/firmware/firmwareMmio.js";
 import { FirmwareMmioProvider } from "./FirmwareMmioProvider.js";
@@ -25,7 +27,6 @@ const DEFAULTS = {
   max_file_bytes: FIRMWARE_MMIO_BUDGETS.max_file_bytes.default_value,
 } as const;
 
-/** Thumb-2 LDR.W R0,[PC,#imm12] loads with a peripheral pool word every 2 KiB. */
 const thumb2LiteralLoads = (loadCount: number): Buffer => {
   const poolOff = loadCount * 4;
   const image = Buffer.alloc(poolOff + 4, 0x00);
@@ -45,6 +46,21 @@ const thumb2LiteralLoads = (loadCount: number): Buffer => {
   for (let p = 2048; p <= poolOff; p += 2048)
     image.writeUInt32LE(0x4000_0004, p);
   return image;
+};
+
+const repeatedSvdLoads = async () => {
+  const dir = await createTestTempDirectory("rea-literal-pools-svd-");
+  const path = join(dir, "many_svd_loads.bin");
+  await writeFile(path, thumb2LiteralLoads(16_384));
+  const megaName = "S".repeat(1024 * 1024);
+  const svdXml = `<device><peripherals><peripheral><name>${megaName}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`;
+  return {
+    ...DEFAULTS,
+    path,
+    architecture: "arm-thumb" as const,
+    base_address: "0x08000000",
+    svd_xml: svdXml,
+  };
 };
 
 describe("FirmwareMmioProvider literal-pool architectures", () => {
@@ -196,8 +212,6 @@ describe("FirmwareMmioProvider literal-pool architectures", () => {
       required_value: 21 * 20,
     });
 
-    // Four 200-element clusters report the complete measured requirement (1600), which succeeds on retry;
-    // early XML node-limit stops omit required_value when the unparsed remainder is unknown.
     const fourClustersXml = `<device><peripherals>${Array.from(
       { length: 4 },
       (_, i) =>
@@ -323,65 +337,54 @@ describe("FirmwareMmioProvider literal-pool architectures", () => {
     await provider.close();
   });
 
-  it("cancels promptly on 16384 repeated 1 MiB SVD peripheral attributions without string-hash stalls", async () => {
-    const dir = await createTestTempDirectory("rea-literal-pools-svd-cancel-");
-    const provider = new FirmwareMmioProvider();
-    // 16384 Thumb-2 LDR.W literal loads (4 bytes each) and their pool words.
-    const image = thumb2LiteralLoads(16_384);
-    const binPath = join(dir, "many_svd_loads.bin");
-    await writeFile(binPath, image);
-
-    const megaName = "S".repeat(1024 * 1024);
-    const svdXml = `<device><peripherals><peripheral><name>${megaName}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`;
-
+  it("honors caller cancellation while attributing repeated loads to the same SVD peripheral", async () => {
+    const input = await repeatedSvdLoads();
+    const provider = closedAfterTest(new FirmwareMmioProvider());
     const controller = new AbortController();
-    const abortReason = { reason: "cancel-during-repeated-svd" };
-    const timer = setTimeout(() => controller.abort(abortReason), 10);
-    const started = performance.now();
-    const res = await provider.inspect(
-      {
-        ...DEFAULTS,
-        path: binPath,
-        architecture: "arm-thumb",
-        base_address: "0x08000000",
-        svd_xml: svdXml,
-      },
-      { signal: controller.signal },
-    );
-    clearTimeout(timer);
-    const elapsedMs = performance.now() - started;
-
-    expect(res.ok).toBe(false);
-    expect(elapsedMs).toBeLessThan(1500);
-    await provider.close();
+    const reason = new Error("cancel during repeated SVD attribution");
+    const createClassifier = regions.createConstantClassifier;
+    let matches = 0;
+    let abort: NodeJS.Immediate | undefined;
+    const classifier = vi
+      .spyOn(regions, "createConstantClassifier")
+      .mockImplementationOnce((context) => {
+        const classify = createClassifier(context);
+        return (value) => {
+          const match = classify(value);
+          if (match.svdPeripheral !== null) {
+            matches += 1;
+            if (matches === 2)
+              abort = setImmediate(() => controller.abort(reason));
+          }
+          return match;
+        };
+      });
+    try {
+      const result = await provider.inspect(input, {
+        signal: controller.signal,
+      });
+      if (result.ok) throw new Error("expected cancellation");
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe(reason);
+      expect(matches).toBe(2);
+    } finally {
+      clearImmediate(abort);
+      classifier.mockRestore();
+    }
   });
 
   it("refuses 16384 loads of one 1 MiB SVD peripheral name without rescanning the name per access", async () => {
-    const dir = await createTestTempDirectory("rea-literal-pools-svd-refuse-");
-    const provider = new FirmwareMmioProvider();
-    const binPath = join(dir, "many_svd_loads.bin");
-    await writeFile(binPath, thumb2LiteralLoads(16_384));
-    const megaName = "S".repeat(1024 * 1024);
-    const svdXml = `<device><peripherals><peripheral><name>${megaName}</name><baseAddress>0x40000000</baseAddress><addressBlock><offset>0x0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral></peripherals></device>`;
-
+    const input = await repeatedSvdLoads();
+    const provider = closedAfterTest(new FirmwareMmioProvider());
     const started = performance.now();
-    const res = await provider.inspect({
-      ...DEFAULTS,
-      path: binPath,
-      architecture: "arm-thumb",
-      base_address: "0x08000000",
-      svd_xml: svdXml,
-    });
+    const res = await provider.inspect(input);
     const elapsedMs = performance.now() - started;
-    await provider.close();
 
     if (res.ok) throw new Error("expected representation refusal");
     expect(res.error.limit).toMatchObject({
       parameter: "max_representation_bytes",
       effective_value: DEFAULTS.max_representation_bytes,
     });
-    // Measuring the name once per peripheral keeps refusal well under the
-    // seconds that per-access byte counting and key copying of 16 GiB took.
     expect(elapsedMs).toBeLessThan(3000);
   });
 });

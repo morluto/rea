@@ -1,12 +1,5 @@
 import type { CAPABILITY_DECLARATIONS } from "../../src/composition/capabilityDeclarations.js";
 
-/**
- * The public-workflow conformance case for each declared provider capability.
- * A case is a CLI, MCP or acceptance test that exercises one of the
- * capability's operations; an exemption must say why no such case exists.
- * `providerCapabilityConformance.test.ts` iterates the capability
- * declarations, so a newly declared capability fails until it is listed here.
- */
 export type ProviderCapabilityConformance =
   | { readonly cases: readonly [string, ...string[]] }
   | { readonly exempt: string };
@@ -31,15 +24,16 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   appleIps: { cases: ["tests/acceptance/appleIpsArmJoinCli.test.ts"] },
   applicationWorkflows: {
-    cases: [
-      "tests/acceptance/applications/applicationVersionMatchingCli.test.ts",
-    ],
+    cases: ["tests/acceptance/applications/applicationWorkflowCli.test.ts"],
   },
   artifactGraph: {
     cases: ["tests/acceptance/artifactAdmittedIdentityMcp.test.ts"],
   },
   binaryHardening: { cases: ["tests/acceptance/binaryHardeningCli.test.ts"] },
   binaryLayout: { cases: ["tests/boundary/mcp/binaryDiagnosticsMcp.test.ts"] },
+  binaryNinja: {
+    cases: ["tests/acceptance/providers/binaryNinjaVerifier.test.ts"],
+  },
   browserObservation: {
     cases: ["tests/acceptance/browser/observationDurationCli.test.ts"],
   },
@@ -55,17 +49,10 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     cases: ["tests/boundary/cli/desktopApplicationCli.test.ts"],
   },
   devicetree: { cases: ["tests/acceptance/devicetreeCli.test.ts"] },
-  dwarfUnits: {
-    cases: [
-      "tests/acceptance/dwarfUnitsCli.test.ts",
-      "tests/boundary/mcp/dwarfUnitsMcp.test.ts",
-    ],
-  },
+  dwarfUnits: { cases: ["tests/acceptance/dwarfUnitsCli.test.ts"] },
+  delphiMap: { cases: ["tests/acceptance/delphiMapCliMcp.test.ts"] },
   nativeToolchain: {
-    cases: [
-      "tests/acceptance/nativeToolchainCli.test.ts",
-      "tests/boundary/mcp/nativeToolchainMcp.test.ts",
-    ],
+    cases: ["tests/acceptance/nativeToolchainCli.test.ts"],
   },
   electronActiveObservation: {
     cases: ["tests/acceptance/applications/electronBlankPathCli.test.ts"],
@@ -89,6 +76,16 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   erlangBeam: { cases: ["tests/acceptance/erlangBeamCli.test.ts"] },
   espNvs: { cases: ["tests/boundary/mcp/espNvsMcpCli.test.ts"] },
   evmInterface: { cases: ["tests/boundary/mcp/evmInterfaceMcp.test.ts"] },
+  soliditySourceMap: {
+    cases: ["tests/boundary/mcp/soliditySourceMapMcpCli.test.ts"],
+  },
+  solidityAbiPayload: {
+    cases: ["tests/boundary/mcp/solidityAbiPayloadMcpCli.test.ts"],
+  },
+  solidityMetadata: {
+    cases: ["tests/boundary/mcp/solidityMetadataMcpCli.test.ts"],
+  },
+  fileStrings: { cases: ["tests/boundary/mcp/fileStringsMcp.test.ts"] },
   firmwareAnalysis: { cases: ["tests/boundary/mcp/firmwareMcp.test.ts"] },
   firmwareArchitectureCandidates: {
     cases: ["tests/boundary/mcp/firmwareArchitectureCandidatesMcpCli.test.ts"],
@@ -132,6 +129,15 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
     ],
   },
   jeb: { cases: ["tests/boundary/cli/jebCli.test.ts"] },
+  jvm: {
+    cases: [
+      "tests/acceptance/jvmCli.test.ts",
+      "tests/boundary/mcp/jvmMcp.test.ts",
+    ],
+  },
+  jvmDebugMetadata: {
+    cases: ["tests/acceptance/jvmDebugMetadataCli.test.ts"],
+  },
   kernelBuildConfig: {
     cases: ["tests/acceptance/kernelBuildConfigCli.test.ts"],
   },
@@ -147,9 +153,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   modelArtifact: { cases: ["tests/acceptance/modelArtifactCli.test.ts"] },
   nativeExports: {
-    cases: [
-      "tests/acceptance/applications/nativeExportsDynamicSegment.test.ts",
-    ],
+    cases: ["tests/acceptance/applications/nativeExportsViews.test.ts"],
   },
   nativeInitializers: {
     cases: ["tests/acceptance/nativeInitializersCli.test.ts"],
@@ -168,6 +172,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   peCertificates: { cases: ["tests/acceptance/peCertificatesCli.test.ts"] },
   peImports: { cases: ["tests/acceptance/peImportsCli.test.ts"] },
   peLoadConfig: { cases: ["tests/acceptance/peLoadConfigCli.test.ts"] },
+  cppClasses: { cases: ["tests/acceptance/cppClassesCli.test.ts"] },
   peUnwindRanges: { cases: ["tests/acceptance/peUnwindRangesCli.test.ts"] },
   machoFunctionStarts: {
     cases: ["tests/acceptance/machoFunctionStartsCli.test.ts"],
@@ -178,6 +183,13 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   vsixPackage: { cases: ["tests/acceptance/vsixPackageCli.test.ts"] },
   ociImageLayout: { cases: ["tests/acceptance/ociImageLayoutCli.test.ts"] },
   pythonPyc: { cases: ["tests/acceptance/pythonPycCli.test.ts"] },
+  privacyManifest: {
+    cases: ["tests/acceptance/privacyManifestCli.test.ts"],
+  },
+  provisioningProfile: {
+    cases: ["tests/acceptance/provisioningProfileCli.test.ts"],
+  },
+  pythonWheel: { cases: ["tests/acceptance/pythonWheelCli.test.ts"] },
   baml: { cases: ["tests/acceptance/bamlCli.test.ts"] },
   protobufDescriptors: {
     cases: ["tests/acceptance/protobufDescriptorsCli.test.ts"],
@@ -210,6 +222,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   webSourceLocation: {
     cases: ["tests/acceptance/webSourceLocationCli.test.ts"],
   },
+  windowsMinidump: { cases: ["tests/acceptance/windowsMinidumpCli.test.ts"] },
   windowsShortcut: { cases: ["tests/acceptance/windowsShortcutCli.test.ts"] },
   yaraMatches: {
     cases: [

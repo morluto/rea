@@ -1,4 +1,7 @@
-import type { CapabilityAvailabilityProbes } from "../application/CapabilityAvailability.js";
+import type {
+  AvailabilityPolicy,
+  CapabilityAvailabilityProbes,
+} from "../application/CapabilityAvailability.js";
 import { runtimeNativeMatchingAllowance } from "../config/runtimeAnalysisSettings.js";
 import type { EvidenceMcpServer } from "./EvidenceMcpServer.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
@@ -13,19 +16,14 @@ import { registerServiceTools } from "./serviceToolBindings.js";
 import type { SessionLifecycleOptions } from "./sessionLifecycle.js";
 import type { SessionStatusToolOptions } from "./sessionStatusTool.js";
 import { sessionAvailabilityPolicy } from "./sessionAvailabilityPolicy.js";
-import {
-  type AvailabilityPolicy,
-  UNCONFIGURED_JADX_REMEDIATION,
-} from "../application/CapabilityInventory.js";
+import { UNCONFIGURED_JADX_REMEDIATION } from "../application/CapabilityInventory.js";
 import { withAdmittedAnalysis } from "./analysisAdmission.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import type { ArtifactPathInspectionDependencies } from "../application/artifacts/ArtifactPathInspection.js";
 
-/** What the lifecycle and status tools of one session need. */
 interface LifecycleToolRegistration
   extends SessionStatusToolOptions, SessionLifecycleOptions {}
 
-/** Close, reset and status run outside analysis admission; the session orders them. */
 const registerLifecycleTools = (
   registration: LifecycleToolRegistration,
 ): void => {
@@ -36,16 +34,12 @@ const registerLifecycleTools = (
   );
 };
 
-/** Register MCP-only target lifecycle operations on a long-lived session. */
 export interface SessionToolOptions extends Partial<CapabilityAvailabilityProbes> {
   readonly artifactResources: ArtifactResourceScope;
-  /** Server environment snapshot that process capture resolves and inherits. */
   readonly environment: Readonly<NodeJS.ProcessEnv>;
-  /** The host process capture plans for and runs on. */
   readonly platform: NodeJS.Platform;
   readonly startedAt?: string;
   readonly availabilityPolicy?: () => AvailabilityPolicy;
-  /** Inventories compare_artifacts path sources. */
   readonly createArtifactPathInspection?: () => Promise<ArtifactPathInspectionDependencies>;
 }
 
@@ -127,11 +121,11 @@ export const registerSessionTools = (
     },
     {
       logger,
+      recordEvidence: (evidence) => session.recordEvidence(evidence),
+      evidenceById: (id) => session.evidenceById(id),
       withAdmittedAnalysis: withAdmittedAnalysis({ kind: "session", session }),
     },
   );
-  // Native matching records in the session itself and reads each accepted
-  // call's settings snapshot over the launch value.
   registerServiceTools(
     server,
     {

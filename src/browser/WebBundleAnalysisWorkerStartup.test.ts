@@ -15,7 +15,6 @@ import type {
 } from "../process/ProviderProcess.js";
 import { WebBundleAnalysisWorker } from "./WebBundleAnalysisWorker.js";
 
-/** Recording protocol handle: no child exists and any signaling is a test failure. */
 class RecordingWorker extends EventEmitter implements ProviderProcessHandle {
   readonly stdin = new PassThrough();
   readonly stdout = new PassThrough();
@@ -68,8 +67,6 @@ it.for([
       };
     };
     const worker = new WebBundleAnalysisWorker(128, launcher);
-    // A physical output event must settle the handshake while the clock is idle.
-    // The wall-clock watchdog only makes a lost wake fail without waiting for Vitest.
     const signal = AbortSignal.any([
       controller.signal,
       AbortSignal.timeout(2_000),

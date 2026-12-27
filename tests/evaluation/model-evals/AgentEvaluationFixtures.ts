@@ -32,7 +32,6 @@ export const completedMessage = (text: string) => ({
   item: { type: "agent_message", text },
 });
 
-/** Source-owned artifact paths used by the configured known-answer benchmarks. */
 export interface AgentEvaluationFixtureTargets {
   readonly javascript: string;
   readonly javascriptSha256: string;
@@ -53,7 +52,6 @@ const desktopFixtureFiles = {
   "renderer/app.js": 'globalThis.profileApi.read("fixture");\n',
 };
 
-/** Materialize the exact packaged and source-owned parser targets used by the runner. */
 export const createAgentEvaluationFixtures = async (
   root: string,
   repositoryRoot: string,
@@ -262,16 +260,12 @@ const notesClaims = (
     FixtureClaimExpectation["source"],
     "authority" | "confidence" | "linkedSubjects"
   >;
-  // Fixture source establishes bridge/module facts; the semantic claim checks
-  // the bounded static-query contract, not execution or CSV formatter behavior.
   return [
     ...bridgeClaims(subject, "notes", ["exportCsv"], "notes:export"),
     {
       id: "feature_modules",
       expectedValue: {
         paths: ["csv.js", "main.js", "preload.js", "renderer.js"],
-        // The renderer's unresolved Promise member cannot hide an Electron
-        // call path, so it does not make this feature trace partial.
         coverage: "complete-within-source",
       },
       source: {
@@ -528,7 +522,6 @@ const managedClaims = (
   ];
 };
 
-/** Return the closed known-answer rubric, or undefined for routing-only scenarios. */
 export const agentFixtureClaims = (
   scenarioId: string,
   targets: AgentEvaluationFixtureTargets,
@@ -565,7 +558,6 @@ const answerValueDescriptions: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** Describe the strict answer contract without revealing any golden fixture values. */
 export const agentFixtureAnswerInstructions = (scenarioId: string): string => {
   const descriptions = answerValueDescriptions[scenarioId];
   if (descriptions === undefined) return "";

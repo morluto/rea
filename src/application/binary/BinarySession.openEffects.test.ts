@@ -43,7 +43,6 @@ it.each([
           close: async () => {
             if (edits.length > 0) {
               retiredEdits = [...edits];
-              // Simulate the supported close contract, without running Ghidra.
               if (checkpoint)
                 await writeFile(checkpointPath, JSON.stringify(edits));
               edits.length = 0;

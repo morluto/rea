@@ -1,11 +1,6 @@
 import { countedFindings, readBaseline } from "./counted-findings.mjs";
 
-/**
- * `owners` hold the one shared raw-failure classifier. `counts` lists files
- * that predate the rule with their count of per-site classifier functions; a
- * count may only shrink: the rule reports a file above or below its entry.
- */
-const { owners, counts: baseline } = readBaseline(
+const { owners, counts } = readBaseline(
   "./provider-failure-classifier-baseline.json",
 );
 const ownerFiles = new Set(owners);
@@ -30,15 +25,11 @@ const namesAnalysisError = (type) => {
   );
 };
 
-/**
- * A per-site classifier takes an unexamined `unknown` failure and returns an
- * `AnalysisError`, re-deriving what kind of failure it was.
- */
 const isClassifier = (node) =>
   node.params.some(isUnknownParameter) &&
   namesAnalysisError(node.returnType?.typeAnnotation);
 
-export default {
+export const createRule = (baseline) => ({
   meta: {
     type: "problem",
     docs: {
@@ -66,4 +57,6 @@ export default {
       "Program:exit": findings.report,
     };
   },
-};
+});
+
+export default createRule(counts);

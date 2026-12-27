@@ -1,4 +1,3 @@
-/** Counts for the small JavaScript application Evidence examples. */
 export const javascriptApplicationExampleCounts = (
   textBytes: number,
   visitedNodes: number,

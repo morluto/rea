@@ -144,6 +144,17 @@ it("selects PR failures before the cap even after a day of scheduled main failur
 
 it("reuses five main job/artifact observations across twenty completed PR comparisons", async () => {
   const input = fixture([20, 21, 22, 23, 24], 20);
+  let comparisons = 0;
+  let sourceChecks = 0;
+  const compare = input.api.getAncestry;
+  input.api.getAncestry = async (...args) => {
+    comparisons++;
+    return compare(...args);
+  };
+  input.api.verifyExecutionSource = async () => {
+    sourceChecks++;
+    return true;
+  };
   const load = input.api.getStaticEvidence;
   input.api.getStaticEvidence = async (...args) => {
     const result = await load(...args);
@@ -156,7 +167,11 @@ it("reuses five main job/artifact observations across twenty completed PR compar
     "matching-main-diagnostics": 20,
     unknown: 0,
   });
-  expect(input.paths).toHaveLength(100);
+  expect(input.paths).toEqual(
+    Array.from({ length: 20 }, () => [diagnostic.path]),
+  );
+  expect(comparisons).toBe(20);
+  expect(sourceChecks).toBe(40);
   expect(input.jobs).toHaveLength(25);
   expect(input.artifacts).toHaveLength(25);
   for (const id of [20, 21, 22, 23, 24]) {
@@ -211,7 +226,7 @@ it.each([1, 2])(
   },
 );
 
-it.each([1, 51])(
+it.each([1, 50, 51])(
   "fetches only PR paths with %s PR diagnostics and noisy main evidence",
   async (count) => {
     const input = fixture([20], 1);
@@ -232,16 +247,17 @@ it.each([1, 51])(
       return evidence(args[1], [...noise, ...diagnostics]);
     };
     const result = await report(input);
-    expect(input.paths).toEqual([
-      diagnostics.slice(0, 50).map((item) => item.path),
-    ]);
-    expect(result.failures[0]!.classification).toBe(
-      count === 1 ? "matching-main-diagnostics" : "unknown",
+    const overLimit = count > 50;
+    expect(input.paths).toEqual(
+      overLimit ? [] : [diagnostics.map((item) => item.path)],
     );
-    if (count > 50)
-      expect(result.failures[0]!.reason).toBe(
-        "diagnostic_source_blob_identity_unavailable",
-      );
+    expect(result.failures[0]!.classification).toBe(
+      overLimit ? "unknown" : "matching-main-diagnostics",
+    );
+    if (overLimit) {
+      expect(input.jobs).toEqual([100]);
+      expect(result.failures[0]!.reason).toBe("diagnostic_path_limit_exceeded");
+    }
   },
 );
 
@@ -395,7 +411,8 @@ it.each([
       },
     });
     if (failure === "budget") {
-      for (let id = 1; id <= 250; id++) await contentApi.getRun(repository, id);
+      for (let id = 1; id <= 250; id++)
+        await contentApi.getRun(repository, id, 1);
     }
     input.api.getBlobIdentity = contentApi.getBlobIdentity;
     const result = await report(input);
@@ -428,3 +445,68 @@ it.each([true, false])(
     ).toEqual({ "src/example.ts": equal });
   },
 );
+
+it.each([20, 100])(
+  "does not assign a shared artifact to ambiguous job names on run %i",
+  async (id) => {
+    const input = fixture([20], 1);
+    const load = input.api.getJobs;
+    input.api.getJobs = async (...args) => {
+      const jobs = await load(...args);
+      return Number(args[1]) === id
+        ? [...jobs, ...jobs.map((job) => ({ ...job, conclusion: "success" }))]
+        : jobs;
+    };
+    const result = await report(input);
+    expect(result.counts.unknown).toBe(1);
+    expect(input.artifacts).not.toContain(id);
+  },
+);
+
+it.each([
+  { duplicateName: "Other checks", mainIds: [20], matchedRun: 20 },
+  { duplicateName: "Static checks", mainIds: [20, 21], matchedRun: 21 },
+])(
+  "keeps usable main evidence when $duplicateName is ambiguous",
+  async ({ duplicateName, mainIds, matchedRun }) => {
+    const input = fixture(mainIds, 1);
+    const load = input.api.getJobs;
+    input.api.getJobs = async (...args) => {
+      const jobs = await load(...args);
+      if (Number(args[1]) !== 20) return jobs;
+      const duplicates = jobs.map((job) => ({
+        ...job,
+        name: duplicateName,
+        conclusion: "success",
+      }));
+      return duplicateName === "Static checks"
+        ? [...jobs, ...duplicates]
+        : [...jobs, ...duplicates, ...duplicates];
+    };
+
+    const result = await report(input);
+    expect(result.failures).toMatchObject([
+      { runId: 100, classification: "matching-main-diagnostics" },
+    ]);
+    expect(input.artifacts).toEqual([100, matchedRun]);
+  },
+);
+
+it("skips main evidence requests when a PR artifact has no diagnostics", async () => {
+  const input = fixture([20, 21, 22, 23, 24], 1);
+  const load = input.api.getStaticEvidence;
+  input.api.getStaticEvidence = async (...args) => {
+    await load(...args);
+    return evidence(args[1], []);
+  };
+  const result = await report(input);
+  expect(result.failures).toMatchObject([
+    {
+      classification: "unknown",
+      reason: "structured_diagnostics_missing_or_invalid",
+    },
+  ]);
+  expect(input.jobs).toEqual([100]);
+  expect(input.artifacts).toEqual([100]);
+  expect(input.paths).toEqual([]);
+});

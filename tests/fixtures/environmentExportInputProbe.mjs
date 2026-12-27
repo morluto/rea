@@ -7,8 +7,6 @@ const action = process.env.REA_TEST_EXPORT_READ_ACTION;
 if (!path || !marker || !["append", "record", "fail-copy"].includes(action))
   throw new Error("Expected an explicit export input, read marker and action");
 
-// Instrument only the selected real descriptor in this disposable CLI process.
-// Reads and metadata checks remain the production filesystem operations.
 const open = fs.open;
 fs.open = async (...args) => {
   const handle = await open(...args);

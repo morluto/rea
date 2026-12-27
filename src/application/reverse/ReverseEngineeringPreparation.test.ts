@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { failedInspectionDescriptor } from "../../../tests/fixtures/processInspectionCleanup.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { TestReverseEngineeringService } from "../../../tests/support/reverseEngineeringService.js";
@@ -95,3 +95,28 @@ it.each(["cancelled", "timeout"] as const)(
     await service.close();
   },
 );
+
+it("shares the close attempt with synchronous cancellation listeners", async () => {
+  const root = await createTestTempDirectory("rea-close-reentry-");
+  const path = join(root, "artifact");
+  await writeFile(path, "inert artifact");
+  let nested: Promise<void> | undefined;
+  let outer: Promise<void> | undefined;
+  const service = new TestReverseEngineeringService({
+    run: async (_, __, { signal }) => {
+      signal?.addEventListener("abort", () => {
+        nested = service.close();
+      });
+      outer = service.close();
+      return { stdout: "", stderr: "" };
+    },
+  });
+  const cleanup = vi.spyOn(service, "retryCleanup");
+  await service.executeRizinCommand({ path, command: "iI" });
+  await Promise.all([outer, nested]);
+  expect(nested).toBeDefined();
+  expect(cleanup.mock.calls.filter((args) => args.length === 0)).toHaveLength(
+    1,
+  );
+  expect(nested).toBe(outer);
+});

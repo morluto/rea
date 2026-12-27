@@ -24,7 +24,6 @@ import { sha256Hex } from "../../kernel/sha256Hex.js";
 
 const MIB = 1024 * 1024;
 
-/** Largest retained file the state view reads. */
 const DEFAULT_MAX_BYTES = DESKTOP_VIEW_DEFAULTS.file_bytes;
 
 type FailedRelease = Extract<
@@ -32,10 +31,6 @@ type FailedRelease = Extract<
   { readonly kind: "failed" }
 >;
 
-/**
- * Reads retained content without following links and checks each digest.
- * A handle whose close failed is kept, with its path, for `release`.
- */
 export class RetainedContent {
   readonly #unclosed: {
     readonly path: string;
@@ -47,10 +42,6 @@ export class RetainedContent {
     readonly maxBytes: number = DEFAULT_MAX_BYTES,
   ) {}
 
-  /**
-   * The bytes stored under a digest, or why they cannot be used, worded to
-   * follow the name of what was read.
-   */
   async read(
     sha256: string,
     signal?: AbortSignal,
@@ -81,7 +72,6 @@ export class RetainedContent {
         );
       const outcome =
         cause instanceof RegularFileCleanupFailure ? cause.outcome : undefined;
-      // A read that finished keeps its bytes; its failed close is retried by `release`.
       if (outcome?.kind === "completed" && Buffer.isBuffer(outcome.value))
         bytes = outcome.value;
       else if (
@@ -99,7 +89,6 @@ export class RetainedContent {
       : err("does not match its digest");
   }
 
-  /** Close every kept handle; each close that fails again keeps its owner. */
   async release(resources: ArtifactResourceScope): Promise<FailedRelease[]> {
     const failures: FailedRelease[] = [];
     for (const { path, owner } of this.#unclosed.splice(0)) {
@@ -114,11 +103,6 @@ export class RetainedContent {
   }
 }
 
-/**
- * Run with a retained content reader whose handles are released on every
- * exit. A release that fails is reported with the run's own outcome and the
- * exact handle owners.
- */
 export const withRetainedContent = async <Value>(
   folder: string,
   run: (content: RetainedContent) => Promise<Value>,

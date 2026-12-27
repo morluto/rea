@@ -1,4 +1,6 @@
 import type { AnalysisSettings } from "../application/AnalysisSettings.js";
+import { optionalObservationOwners } from "../composition/optionalObservationProviders.js";
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import { createAndroidAnalysisProvider } from "../composition/android.js";
 import type { AndroidAnalysisPort } from "../ports/android/AndroidAnalysisPort.js";
 
@@ -28,11 +30,6 @@ interface ServerContext {
   readonly onTransportClose?: () => void;
 }
 
-type ClosableOptionalProvider = {
-  readonly close?: () => Promise<void>;
-};
-
-/** Start the injected transport (stdio or streamable HTTP) around one shared session. */
 export const startMcpTransport = async (
   dependencies: RuntimeDependencies,
   session: BinarySession,
@@ -64,8 +61,7 @@ export const startMcpTransport = async (
       "Optional MCP providers could not load; affected tools remain unavailable",
     );
   }
-  const { optionalProviderLoadFailures, ...observationProviders } =
-    optionalProviders;
+  const { optionalProviderLoadFailures } = optionalProviders;
   for (const failure of Object.values(optionalProviderLoadFailures ?? {})) {
     serverLogger.warn(
       { providerId: failure.providerId, error: failure.reason },
@@ -96,40 +92,28 @@ export const startMcpTransport = async (
     if (failures.length > 1)
       throw new AggregateError(failures, "Android provider cleanup failed");
   };
-  // Optional providers are shared by every server instance the SDK creates,
-  // including a discarded discovery probe, so only process shutdown closes them.
-  const optionalProvidersToClose = new Set<ClosableOptionalProvider>(
-    Object.values(observationProviders).filter(
-      (provider) => provider !== undefined,
-    ),
-  );
-  let optionalProviderClose: Promise<void> | undefined;
-  const closeOptionalProviders = async (): Promise<void> => {
-    optionalProviderClose ??= (async () => {
+  const pending = new Set(optionalObservationOwners(optionalProviders));
+  const observations = new RetryableClose();
+  const closeOptionalProviders = () =>
+    observations.run(async () => {
       const results = await Promise.allSettled(
-        [...optionalProvidersToClose].map(async (provider) => {
-          await provider.close?.();
-          optionalProvidersToClose.delete(provider);
+        [...pending].map(async (owner) => {
+          await owner.close();
+          pending.delete(owner);
         }),
       );
       const failures = results.flatMap((result) =>
-        result.status === "rejected" ? [result.reason] : [],
+        result.status === "rejected" ? [result.reason as unknown] : [],
       );
       if (failures.length > 0)
         throw new AggregateError(failures, "Optional provider cleanup failed");
-    })().catch((cause: unknown) => {
-      optionalProviderClose = undefined;
-      throw cause;
     });
-    await optionalProviderClose;
-  };
   let handle: McpServerHandle;
   try {
     if (serverContext.signal?.aborted) throw serverContext.signal.reason;
     handle = await dependencies.serve(
       () =>
         servers.create(() => {
-          // The SDK can discard a discovery probe and construct a replacement server.
           const android = createAndroidAnalysisProvider(
             serverContext.environment,
             undefined,
@@ -209,8 +193,6 @@ export const startMcpTransport = async (
         dependencies.writeStderr(`Provider cleanup failed: ${reason}\n`);
       }
     }
-    // Return the same partial owners for retry; the caller owns the binary
-    // session independently of transport admission.
     return {
       ok: false,
       cancelled,

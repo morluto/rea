@@ -18,7 +18,6 @@ const parsed = (source: string): t.Program => {
   return file.program;
 };
 
-/** Kinds per node type for every node in one parsed program. */
 const kindsByType = (source: string): Map<string, string[]> => {
   const kinds = new Map<string, string[]>();
   const pending: { node: t.Node; parent: t.Node | null }[] = [

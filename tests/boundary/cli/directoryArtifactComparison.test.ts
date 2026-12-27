@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect } from "vitest";
@@ -12,19 +12,14 @@ import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-/** A minimal PE-looking executable; only its bytes and name matter here. */
 const executable = (marker: number) =>
   Buffer.from([0x4d, 0x5a, 0x90, 0x00, marker, 0x00, 0x00, 0x00]);
 const spirv = (marker: number) =>
   Buffer.from([0x03, 0x02, 0x23, 0x07, 0x00, 0x00, 0x01, marker]);
 
-/**
- * The issue's scenario as two small CI build outputs. B drops one
- * executable, adds another, flips one byte of a SPIR-V module and adds a
- * data file.
- */
 const BUILD_A: Readonly<Record<string, Buffer>> = {
   "game.exe": executable(1),
   "tool.exe": executable(2),
@@ -43,29 +38,17 @@ const BUILD_B: Readonly<Record<string, Buffer>> = {
   "data.pak": Buffer.from("synthetic data pack"),
 };
 
-const writeTree = async (
-  root: string,
-  files: Readonly<Record<string, Buffer>>,
-): Promise<void> => {
-  for (const [path, bytes] of Object.entries(files)) {
-    await mkdir(join(root, path, ".."), { recursive: true });
-    await writeFile(join(root, path), bytes);
-  }
-};
-
 const writeZip = async (
   path: string,
   files: Readonly<Record<string, Buffer>>,
 ): Promise<void> => {
   const writer = new ZipWriter(new Uint8ArrayWriter());
-  // `zip -r` records each directory as an entry, as the issue's workaround did.
   await writer.add("shaders/", undefined, { directory: true });
   for (const [name, bytes] of Object.entries(files))
     await writer.add(name, new Uint8ArrayReader(bytes));
   await writeFile(path, await writer.close());
 };
 
-/** Each path's classification, the facts the comparison is judged by. */
 const classifications = (result: ArtifactComparisonResult) =>
   Object.fromEntries(
     result.changes.map(({ logical_path, classification }) => [
@@ -87,8 +70,8 @@ const builds = async (prefix: string) => {
   const root = await createTestTempDirectory(prefix);
   const left = join(root, "buildA");
   const right = join(root, "buildB");
-  await writeTree(left, BUILD_A);
-  await writeTree(right, BUILD_B);
+  await writeFixtureFiles(left, BUILD_A);
+  await writeFixtureFiles(right, BUILD_B);
   return { root, left, right };
 };
 
@@ -162,7 +145,6 @@ cliTest(
     for (const sourceId of comparedEvidence.evidence_links)
       expect(bundledIds.has(sourceId)).toBe(true);
 
-    // The zipped workaround classifies every member path the same way.
     await writeZip(join(root, "buildA.zip"), BUILD_A);
     await writeZip(join(root, "buildB.zip"), BUILD_B);
     const zipped = await cli.run({
@@ -285,7 +267,6 @@ cliTest(
     });
     expect(one.subject.identity).not.toEqual(two.subject.identity);
 
-    // The CLI names the same directory with the same identity.
     const fromCli = await cli.run({
       arguments: ["inspect-artifact", left, "--json"],
     });
@@ -308,7 +289,6 @@ cliTest(
       right: { kind: "retained-evidence", evidence_id: two.evidence_id },
     });
     expect(byEvidence.isError, JSON.stringify(byEvidence)).not.toBe(true);
-    // Path sources cite their inventories; retained inspections cite theirs.
     const withoutCitations = ({
       changes,
       ...rest
@@ -323,5 +303,98 @@ cliTest(
         ),
       ),
     ).toEqual(withoutCitations(pathComparison));
+  },
+);
+
+cliTest(
+  "exports artifact comparison changes as JSON Lines with source metadata",
+  async ({ cli }) => {
+    const { left, right } = await builds("rea-compare-jsonl-");
+    const compare = (a: string, b: string) => [
+      "compare-artifacts",
+      JSON.stringify({
+        left: { kind: "path", path: a },
+        right: { kind: "path", path: b },
+      }),
+    ];
+    const args = compare(left, right);
+    const json = await cli.run({ arguments: [...args, "--json"] });
+    expect(json.exitCode, json.stderr).toBe(0);
+    const evidence = parseEvidence(json.json);
+    const comparison = artifactComparisonResultSchema.parse(
+      evidence.normalized_result,
+    );
+    expect(classifications(comparison)).toEqual(EXPECTED_CHANGES);
+
+    const lines = async (arguments_: string[]) => {
+      const result = await cli.run({ arguments: arguments_ });
+      expect(result.exitCode, result.stdout).toBe(0);
+      return result.stdout
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+    };
+    const records = await lines([...args, "--format", "jsonl"]);
+    expect(records.slice(0, -1)).toEqual(comparison.changes);
+    expect(records.at(-1)).toMatchObject({
+      $rea: "jsonl/v1",
+      type: "metadata",
+      records: {
+        path: ["normalized_result", "changes"],
+        emitted: comparison.changes.length,
+        source: comparison.changes.length,
+      },
+      context: {
+        evidence_id: evidence.evidence_id,
+        evidence_links: evidence.evidence_links,
+        normalized_result: { status: "changed", summary: comparison.summary },
+      },
+    });
+    expect(records.at(-1)?.context.normalized_result).not.toHaveProperty(
+      "changes",
+    );
+
+    const filter = "normalized_result.changes[0,1]";
+    const filtered = await lines([
+      ...args,
+      "--format",
+      "jsonl",
+      "--full-output",
+      "--filter-output",
+      filter,
+    ]);
+    expect(filtered.slice(0, -1)).toEqual(comparison.changes.slice(0, 1));
+    expect(filtered[1]).toMatchObject({
+      type: "metadata",
+      records: {
+        path: ["data", "normalized_result", "changes"],
+        emitted: 1,
+        source: comparison.changes.length,
+        filter,
+      },
+      context: {
+        ok: true,
+        data: { evidence_id: evidence.evidence_id },
+      },
+    });
+    expect(filtered[1]?.context.data.normalized_result).not.toHaveProperty(
+      "changes",
+    );
+
+    const unchanged = await lines([
+      ...compare(left, left),
+      "--format",
+      "jsonl",
+    ]);
+    expect(unchanged).toHaveLength(1);
+    expect(unchanged[0]).toMatchObject({
+      type: "metadata",
+      records: {
+        path: ["normalized_result", "changes"],
+        emitted: 0,
+        source: 0,
+      },
+      context: { normalized_result: { status: "unchanged" } },
+    });
   },
 );

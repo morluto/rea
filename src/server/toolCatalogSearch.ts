@@ -1,54 +1,38 @@
-/** One currently advertised MCP tool that discovery or unknown-tool hints may examine. */
+import { cliCommandFor } from "../contracts/cliCommandNames.js";
+import { compareUtf16Strings } from "../domain/canonicalOrdering.js";
+
 export interface AdvertisedToolDescriptor {
   readonly name: string;
   readonly description?: string | undefined;
 }
 
-/** Live advertisement snapshot consulted when a tools/call names an unknown tool. */
 export interface AdvertisedToolCatalog {
   readonly tools: readonly AdvertisedToolDescriptor[];
   readonly discoveryAvailable: boolean;
-  /** In-scope tools discover_tools can load but this connection has not loaded. */
-  readonly unloadedTools?: ReadonlySet<string>;
 }
 
-/** Pre-normalized tool search text shared by discover_tools and unknown-tool hints. */
 export interface SearchableCatalogTool {
   readonly name: string;
-  readonly search: string;
-  readonly descriptionLead: string;
+  readonly spellings: readonly string[];
+  readonly description: string;
 }
 
-/** Fixed ceiling above the longest advertised tool name to bound unknown-tool tokenization work. */
 const MAX_UNKNOWN_TOOL_NAME_LENGTH = 128;
-/** Fixed display cap so -32602 remediation stays compact without re-sending the tool catalog. */
 const DEFAULT_MAX_SUGGESTIONS = 5;
 
-/** Build the normalized search text shared by discover_tools and unknown-tool remediation. */
 export const createSearchableCatalogTool = (
   name: string,
   description: string | undefined,
 ): SearchableCatalogTool => {
-  const descriptionLead = (description ?? "").trimStart().toLowerCase();
+  const normalized = name.toLowerCase();
+  const cli = cliCommandFor(normalized);
   return {
     name,
-    search:
-      `${name} ${name.replaceAll("_", " ")} ${descriptionLead}`.toLowerCase(),
-    descriptionLead,
+    spellings: cli === normalized ? [normalized] : [normalized, cli],
+    description: (description ?? "").trimStart().toLowerCase(),
   };
 };
 
-/**
- * Rank catalog tools against normalized lowercase query words.
- * - `mode: "all"` requires every word to match (empty words list every tool in alphabetical order,
- *   matching discover_tools browsing semantics).
- * - `mode: "any"` matches tools containing at least one word (callers pass distinct words),
- *   ranking by matched word count first.
- * Within equal match counts, name matches outrank description-only matches. When
- * `preferDescriptionLead` is true (used for compact unknown-tool suggestions, leaving
- * `discover_tools` ordering unchanged), description-only matches whose description starts with a
- * query word outrank mid-sentence mentions before breaking ties alphabetically by tool name.
- */
 export const rankCatalogToolMatches = (
   tools: Iterable<SearchableCatalogTool>,
   words: readonly string[],
@@ -59,46 +43,48 @@ export const rankCatalogToolMatches = (
     readonly name: string;
     readonly matchedWords: number;
     readonly nameScore: number;
+    readonly exactName: boolean;
     readonly leadMatch: number;
   }[] = [];
   for (const tool of tools) {
     let matchedWords = 0;
-    for (let i = 0; i < words.length; i += 1) {
-      if (tool.search.includes(words[i]!)) matchedWords += 1;
-    }
-    if (mode === "all") {
-      if (matchedWords !== words.length) continue;
-    } else if (matchedWords === 0) {
-      continue;
-    }
     let nameScore = 0;
-    for (let i = 0; i < words.length; i += 1) {
-      if (tool.name.includes(words[i]!)) nameScore += 1;
+    for (const word of words) {
+      if (tool.spellings.some((spelling) => spelling.includes(word))) {
+        nameScore += 1;
+        matchedWords += 1;
+      } else if (tool.description.includes(word)) {
+        matchedWords += 1;
+      }
     }
+    if (mode === "all" ? matchedWords !== words.length : matchedWords === 0)
+      continue;
+    const exactName = words.length === 1 && tool.spellings.includes(words[0]!);
     const leadMatch =
       preferDescriptionLead &&
       nameScore === 0 &&
-      words.some((word) => tool.descriptionLead.startsWith(word))
+      words.some((word) => tool.description.startsWith(word))
         ? 1
         : 0;
-    ranked.push({ name: tool.name, matchedWords, nameScore, leadMatch });
+    ranked.push({
+      name: tool.name,
+      matchedWords,
+      nameScore,
+      exactName,
+      leadMatch,
+    });
   }
   ranked.sort(
     (left, right) =>
       right.matchedWords - left.matchedWords ||
+      Number(right.exactName) - Number(left.exactName) ||
       right.nameScore - left.nameScore ||
       right.leadMatch - left.leadMatch ||
-      (left.name < right.name ? -1 : left.name > right.name ? 1 : 0),
+      compareUtf16Strings(left.name, right.name),
   );
   return ranked.map((entry) => entry.name);
 };
 
-/**
- * Suggest up to `limit` currently advertised MCP tools for an unknown requested
- * name by splitting on `_`, `-`, and whitespace and running the shared catalog
- * search: all-word matches first, falling back to any-word matches when none
- * match every word.
- */
 export const suggestAdvertisedTools = (
   requested: string,
   candidates: readonly AdvertisedToolDescriptor[],
@@ -108,25 +94,24 @@ export const suggestAdvertisedTools = (
   const trimmed = requested.trim();
   if (trimmed.length === 0 || trimmed.length > MAX_UNKNOWN_TOOL_NAME_LENGTH)
     return [];
-  const words = [
-    ...new Set(
-      trimmed
-        .toLowerCase()
-        .split(/[\s_-]+/u)
-        .filter(Boolean),
-    ),
-  ];
+  const normalized = trimmed.toLowerCase();
+  const words = [...new Set(normalized.split(/[\s_-]+/u).filter(Boolean))];
   if (words.length === 0) return [];
 
   const seen = new Set<string>();
   const searchable: SearchableCatalogTool[] = [];
+  const exact: string[] = [];
   for (const candidate of candidates) {
     if (seen.has(candidate.name)) continue;
     seen.add(candidate.name);
-    searchable.push(
-      createSearchableCatalogTool(candidate.name, candidate.description),
+    const tool = createSearchableCatalogTool(
+      candidate.name,
+      candidate.description,
     );
+    if (tool.spellings.includes(normalized)) exact.push(tool.name);
+    searchable.push(tool);
   }
+  if (exact.length > 0) return exact.sort(compareUtf16Strings).slice(0, limit);
 
   const allMatches = rankCatalogToolMatches(searchable, words, "all", true);
   if (allMatches.length > 0) return allMatches.slice(0, limit);
@@ -134,15 +119,6 @@ export const suggestAdvertisedTools = (
   return rankCatalogToolMatches(searchable, words, "any", true).slice(0, limit);
 };
 
-/**
- * Build the JSON-RPC -32602 error message for an in-scope tool that a dynamic
- * catalog has not loaded on this connection. The caller named a real tool, so
- * the recovery is the one call that loads it, not a search.
- */
-export const formatUnloadedMcpToolMessage = (requested: string): string =>
-  `MCP tool ${requested} is in scope but not loaded on this connection. Call discover_tools with names: [${JSON.stringify(requested)}] to load it and read its input schema, then call it again.`;
-
-/** Build the JSON-RPC -32602 error message for an unadvertised MCP tool name. */
 export const formatUnknownMcpToolMessage = (
   requested: string,
   catalog: AdvertisedToolCatalog,

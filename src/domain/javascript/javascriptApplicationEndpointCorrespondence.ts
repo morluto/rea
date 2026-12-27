@@ -3,14 +3,12 @@ import { canonicalJson } from "../comparisonSemantics.js";
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
 import type { ApplicationGraphEvidence } from "./javascriptApplicationEvidenceSchemas.js";
 
-/** Endpoint target identity stays distinct from correspondence of unresolved syntax. */
 export interface ApplicationEndpointCorrespondence {
   readonly endpointKind: string | null;
   readonly targetResolution: "exact" | "unresolved";
   readonly semanticKey: string | null;
 }
 
-/** Consume retained producer facts without treating expression text as a target. */
 export const applicationEndpointCorrespondence = (
   node: ApplicationNode,
 ): ApplicationEndpointCorrespondence => {

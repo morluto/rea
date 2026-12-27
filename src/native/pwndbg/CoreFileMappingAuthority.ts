@@ -6,7 +6,6 @@ import {
 } from "../../domain/native/recordedCrash.js";
 import { err, ok, type Result } from "../../domain/result.js";
 
-/** Interpret source-bound ELF64 NT_FILE paths once, before GDB can open them. */
 export function validateCoreFileMappingAuthority(
   report: RecordedCrash,
   snapshot: Buffer,
@@ -27,15 +26,12 @@ export function validateCoreFileMappingAuthority(
         ),
       );
     };
-    // The provider has already bound this range and note kind to the snapshot.
     const start = Number(BigInt(note.descriptor_location.offset));
     const bytes = snapshot.subarray(
       start,
       start + Number(BigInt(note.descriptor_location.bytes)),
     );
     if (bytes.length < 16) return refuse("missing mapping table header");
-    // The count is the table's first 64-bit word; the shared reader checks that the
-    // retained range still holds it before reading.
     const count = new BinaryReader(
       bytes,
       true,
@@ -48,8 +44,6 @@ export function validateCoreFileMappingAuthority(
       const end = bytes.indexOf(0, position);
       if (end < 0) return refuse("unterminated mapping pathname");
       const path = bytes.subarray(position, end);
-      // Inspect Unix path bytes without lossy UTF-8 decoding or host resolution.
-      // Relative paths bypass GDB's sysroot; dot segments can escape its prefix.
       if (path[0] !== 0x2f) return refuse("mapping pathname is not absolute");
       let component = 0;
       for (let cursor = 0; cursor <= path.length; cursor++) {

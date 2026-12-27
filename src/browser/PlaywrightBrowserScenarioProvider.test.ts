@@ -7,13 +7,13 @@ import type { BrowserContext, Page, Request, Response } from "playwright-core";
 import { capturePlaywrightStepArtifacts } from "./PlaywrightScenarioArtifacts.js";
 import { resolveScenarioSecrets } from "../../tests/fixtures/browserScenarioSecrets.js";
 import {
-  failBrowserScenarioOperation,
+  failBrowserOpen,
   PlaywrightScenarioBrowserCleanupOwner,
 } from "./PlaywrightScenarioBrowser.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
-// Fake-backed composition coverage; real browser verification lives in
-// `npm run verify:browser`.
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 
 import type { BrowserScenarioSessionPort } from "./BrowserScenarioSessionPort.js";
 import { PlaywrightBrowserScenarioProvider } from "./PlaywrightBrowserScenarioProvider.js";
@@ -816,48 +816,44 @@ describe("PlaywrightBrowserScenarioProvider request cancellation", () => {
           caller.abort(reason);
           throw refusal;
         });
-      const provider = new PlaywrightBrowserScenarioProvider(
-        async () => session,
+      const provider = closedAfterTest(
+        new PlaywrightBrowserScenarioProvider(async () => session),
       );
-      try {
-        const result = await provider.captureScenario(scenario(), {
-          signal: caller.signal,
-        });
-        if (result.ok) throw new Error("Expected final-close cancellation");
-        expect(result.error).toMatchObject({
-          cleanupIncomplete: refused,
-          cleanupResources: refused ? ["browser_transport"] : [],
-          partialObservation: {
-            kind: "browser-scenario-observation",
-            capture: {
-              browser: {
-                cleanup: refused ? "incomplete" : "terminated-owned-process",
-              },
-              steps: [{ status: "completed" }, { status: "completed" }],
+      const result = await provider.captureScenario(scenario(), {
+        signal: caller.signal,
+      });
+      if (result.ok) throw new Error("Expected final-close cancellation");
+      expect(result.error).toMatchObject({
+        cleanupIncomplete: refused,
+        cleanupResources: refused ? ["browser_transport"] : [],
+        partialObservation: {
+          kind: "browser-scenario-observation",
+          capture: {
+            browser: {
+              cleanup: refused ? "incomplete" : "terminated-owned-process",
             },
+            steps: [{ status: "completed" }, { status: "completed" }],
           },
+        },
+      });
+      expect(primaryAnalysisError(result.error)).toBeInstanceOf(
+        AnalysisCancelledError,
+      );
+      expect(primaryAnalysisError(result.error).cause).toBe(reason);
+      expect(close).toHaveBeenCalledOnce();
+      if (refused) {
+        close.mockRejectedValueOnce(refusal);
+        await expect(provider.close()).rejects.toMatchObject({
+          operation: "capture_browser_scenario",
+          cleanupIncomplete: true,
+          cleanupResources: ["browser_transport"],
         });
-        expect(primaryAnalysisError(result.error)).toBeInstanceOf(
-          AnalysisCancelledError,
-        );
-        expect(primaryAnalysisError(result.error).cause).toBe(reason);
-        expect(close).toHaveBeenCalledOnce();
-        if (refused) {
-          close.mockRejectedValueOnce(refusal);
-          await expect(provider.close()).rejects.toMatchObject({
-            operation: "capture_browser_scenario",
-            cleanupIncomplete: true,
-            cleanupResources: ["browser_transport"],
-          });
-          expect(result.error.cleanupIncomplete).toBe(true);
-        }
-        await provider.close();
-        expect(result.error.cleanupIncomplete).toBe(false);
-        expect(projectAnalysisError(result.error).code).toBe("cancelled");
-        expect(close).toHaveBeenCalledTimes(refused ? 3 : 1);
-      } finally {
-        await provider.close();
+        expect(result.error.cleanupIncomplete).toBe(true);
       }
+      await provider.close();
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(projectAnalysisError(result.error).code).toBe("cancelled");
+      expect(close).toHaveBeenCalledTimes(refused ? 3 : 1);
     },
   );
 });
@@ -1182,7 +1178,7 @@ it("retains a profile-only opening lease without adding transport labels or wait
   const provider = new PlaywrightBrowserScenarioProvider(
     async (_scenario, options) => {
       try {
-        return await failBrowserScenarioOperation(lease, primary);
+        return await failBrowserOpen(lease, primary);
       } catch (cause: unknown) {
         options.retainCleanup?.(lease);
         throw cause;
@@ -1384,7 +1380,6 @@ it("reports a browser open failure whose cleanup already released as that failur
   );
   const clean = await provider.captureScenario(scenario());
   expect(clean).toEqual({ ok: false, error: primary });
-  // Nothing was retained, so the next capture is admitted.
   release = false;
   const retained = await provider.captureScenario(scenario());
   if (retained.ok) throw new Error("Expected retained cleanup");

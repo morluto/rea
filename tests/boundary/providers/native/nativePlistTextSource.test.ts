@@ -168,8 +168,6 @@ it.for<TextSourceCase>([
     conversions: [{ format: "json", output: '{"name":"\\u0001"}' }],
   },
   {
-    // `file -b` reports `data` for this XML, as it does for some shipped
-    // macOS plists such as NeptuneOneWallpaper.appex's Info.plist.
     name: "XML control character that file calls data",
     bytes: Buffer.from(
       '<?xml version="1.0"?><plist><dict><key>name</key><string>\u0003</string></dict></plist>',

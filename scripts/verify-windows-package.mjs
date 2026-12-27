@@ -3,7 +3,9 @@
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
+import { currentClientRegistrationCommand } from "../dist/application/ClientRegistrationIdentity.js";
 import { supportedClients } from "../dist/application/SupportedClients.js";
+import { PRODUCT_IDENTITY } from "../dist/identity.js";
 import { GHIDRA_BRIDGE_SOURCES } from "../src/ghidra/GhidraBridgeSources.ts";
 
 import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
@@ -21,13 +23,11 @@ import { VerifierFixture } from "./lib/verifier-fixture.mjs";
 const verifierRun = createVerifierRun();
 const timings = createVerifierPhaseTimings();
 const root = process.cwd();
-// Windows children write beneath the root; a private root's DELETE handle would block them.
 const fixture = await VerifierFixture.open({
   prefix: "rea-windows-package-",
   private: false,
 });
 const workspace = fixture.path;
-// The package command owner releases the fixture after its commands close.
 const workspaceOwner = { path: workspace, close: () => fixture.release() };
 const prefix = join(workspace, "prefix");
 let commands;
@@ -68,6 +68,8 @@ try {
     throw new Error(
       `npm pack returned invalid metadata: ${JSON.stringify(packed)}`,
     );
+  if (packageResult.name !== PRODUCT_IDENTITY.packageName)
+    throw new Error("Packed package name differs from the product identity");
   const packagedPaths = new Set(packageResult.files.map(({ path }) => path));
   for (const required of [
     ...Object.values(GHIDRA_BRIDGE_SOURCES).map(
@@ -86,6 +88,7 @@ try {
 
   const tarball = join(workspace, packageResult.filename);
   await access(tarball);
+  const installSpec = `${packageResult.name}@${tarball}`;
   timings.begin("install");
   await commands.execNpm(
     [
@@ -96,14 +99,14 @@ try {
       "--no-fund",
       "--prefix",
       prefix,
-      tarball,
+      installSpec,
     ],
     { cwd: workspace, windowsHide: true },
   );
   const entry = join(
     prefix,
     "node_modules",
-    "rea-agents",
+    packageResult.name,
     "scripts",
     "rea.mjs",
   );
@@ -152,8 +155,7 @@ try {
   timings.begin("setup");
   const home = join(workspace, "home");
   const setupEnvironment = {
-    ...environment,
-    ...packageVerifierHomeEnvironment(home),
+    ...packageVerifierHomeEnvironment(home, environment),
     OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.jsonc"),
   };
   await mkdir(join(home, ".config", "opencode"), { recursive: true });
@@ -188,7 +190,13 @@ try {
   const expectedCommand =
     process.platform === "win32"
       ? [process.execPath, entry, "mcp"]
-      : [entry, "mcp"];
+      : currentClientRegistrationCommand({
+          entrypointPath: entry,
+          environment: setupEnvironment,
+          platform: process.platform,
+        });
+  if (expectedCommand.length !== 3 || expectedCommand[2] !== "mcp")
+    throw new Error("Packaged setup requires a runtime, entry script and mcp");
   const clients = supportedClients(home, process.platform, setupEnvironment);
   for (const id of ["opencode", "vscode", "copilot_cli"]) {
     const clientLocation = clients.find(({ name }) => name === id);
@@ -245,7 +253,14 @@ try {
   timings.begin("update");
   if (process.platform !== "win32")
     await commands.execNpm(
-      ["install", "--global", "--ignore-scripts", "--prefix", prefix, tarball],
+      [
+        "install",
+        "--global",
+        "--ignore-scripts",
+        "--prefix",
+        prefix,
+        installSpec,
+      ],
       { cwd: workspace, windowsHide: true },
     );
   const update = await verifyPackageUpdate({
@@ -253,8 +268,8 @@ try {
     prefix,
     packageRoot:
       process.platform === "win32"
-        ? join(prefix, "node_modules", "rea-agents")
-        : join(prefix, "lib", "node_modules", "rea-agents"),
+        ? join(prefix, "node_modules", packageResult.name)
+        : join(prefix, "lib", "node_modules", packageResult.name),
     tarball,
     workspace,
     environment,

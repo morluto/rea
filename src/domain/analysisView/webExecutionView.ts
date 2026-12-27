@@ -1,3 +1,9 @@
+import {
+  byteBoundedItemsPageOwner,
+  itemsPageOwner,
+  selectByteBoundedViewRowsWithSingleRowFallback,
+  selectByteBoundedViewRows,
+} from "./byteBoundedViewRows.js";
 import { completeSummaryView, selectedReportView } from "./analysisViewBase.js";
 import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
@@ -23,7 +29,7 @@ import {
   analysisTextPage,
   analysisTextPageItemSchema,
 } from "./analysisViewText.js";
-import { selectViewRows, filterSet } from "./selectViewRows.js";
+import { filterSet } from "./selectViewRows.js";
 
 export const WEB_EXECUTION_OPERATION = "observe_web_execution" as const;
 
@@ -40,19 +46,16 @@ const pageShape = {
 };
 const names = z.array(z.string().min(1)).max(64).optional();
 
-/** A function row with the coverage script that reported it. */
 const webExecutionFunctionRowSchema = functionSchema.extend({
   script_id: coverageScriptSchema.shape.script_id,
   reported_url: coverageScriptSchema.shape.reported_url,
   function_index: z.int().nonnegative(),
 });
 
-/** Source metadata without the captured text, which pages separately. */
 const webExecutionSourceRowSchema = sourceSchema.extend({
   source: webRuntimeSourceMetadataSchema,
 });
 
-/** The retained collection owns both its selector and its projected rows. */
 export const webExecutionCollections = {
   functions: {
     view: z.strictObject({
@@ -102,7 +105,6 @@ export const webExecutionCollections = {
   },
 };
 
-/** Pages of one retained observe_web_execution observation. */
 export const webExecutionViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -145,10 +147,6 @@ type Source = WebExecutionObservation["sources"][number];
 const executed = (row: { readonly ranges: readonly { count: number }[] }) =>
   row.ranges.some((range) => range.count > 0);
 
-/**
- * One page of function rows in coverage order, with the total that match.
- * Only returned rows are built, so a small page of a large capture stays small.
- */
 const selectFunctionRows = (
   report: WebExecutionObservation,
   view: Extract<WebExecutionView, { collection: "functions" }>,
@@ -229,10 +227,6 @@ const summarize = (
   };
 };
 
-/**
- * Context every page keeps: the coverage state and script inventory, so a
- * short page still says whether coverage or sources were available.
- */
 const pageContextOf = (report: WebExecutionObservation) => {
   const { scripts: _coverageScripts, ...coverageContext } = report.coverage;
   return {
@@ -246,7 +240,6 @@ const pageContextOf = (report: WebExecutionObservation) => {
   };
 };
 
-/** One UTF-16 page of a captured script source, or why it has none. */
 const sourceTextPage = (
   report: WebExecutionObservation,
   view: Extract<WebExecutionView, { collection: "source-text" }>,
@@ -264,7 +257,6 @@ const sourceTextPage = (
   return analysisTextPage(captured.text, view.offset, view.limit, "Source");
 };
 
-/** Project a retained execution observation's summary or one page. */
 export const projectWebExecutionView = (
   parent: AnalysisViewParent,
   request: AdmittedView,
@@ -295,19 +287,48 @@ export const projectWebExecutionView = (
     return completeSummaryView(shared, admitted, summarize(report));
   const view = admitted;
   const pageContext = { ...shared, ...pageContextOf(report) };
+  const selectMetadata = <Source, Row>(
+    rows: readonly Source[],
+    matches: ((row: Source) => boolean) | undefined,
+    project: (row: Source) => Row,
+  ) =>
+    selectByteBoundedViewRowsWithSingleRowFallback(
+      rows,
+      view,
+      { matches, project },
+      itemsPageOwner(parent.evidenceId, `web execution ${view.collection}`, {
+        ...pageContext,
+        kind: view.kind,
+        view,
+      }),
+    );
   switch (view.collection) {
-    case "functions":
+    case "functions": {
+      const { rows, total } = selectFunctionRows(report, view);
+      const selected = selectByteBoundedViewRows(
+        rows,
+        { offset: 0, limit: view.limit },
+        { matches: undefined, project: (row) => row },
+        byteBoundedItemsPageOwner(parent.evidenceId, "web execution function", {
+          ...pageContext,
+          kind: view.kind,
+          view,
+        }),
+      );
       return selectedReportView(
         pageContext,
         view,
         {},
-        selectFunctionRows(report, view),
+        {
+          rows: selected.ok ? selected.value.rows : rows.slice(0, 1),
+          total,
+        },
       );
+    }
     case "requests": {
       const methods = filterSet(view.methods);
-      const rows = selectViewRows(
+      const rows = selectMetadata(
         report.requests,
-        view,
         methods === undefined ? undefined : (row) => methods.has(row.method),
         (row) => row,
       );
@@ -315,9 +336,8 @@ export const projectWebExecutionView = (
     }
     case "sources": {
       const ids = filterSet(view.script_ids);
-      const rows = selectViewRows(
+      const rows = selectMetadata(
         report.sources,
-        view,
         ids === undefined ? undefined : (row) => ids.has(row.script_id),
         sourceRow,
       );

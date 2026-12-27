@@ -74,8 +74,6 @@ it.skipIf(process.platform === "win32")(
         import.meta.url,
       ),
     );
-    // This probe only enumerates directory entries and has no descendants.
-    // Wait for its actual exit and keep a timeout in case enumeration blocks.
     const { stdout } = await run(
       process.execPath,
       [probe, readerModule, root],

@@ -1,90 +1,82 @@
 import { readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
+import { StringDecoder } from "node:string_decoder";
 
-import { Client, SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { SdkError, SdkErrorCode } from "@modelcontextprotocol/client";
 import { mcpPhaseBudgetRecovery } from "../../dist/config/mcpStartupBudgets.js";
-import { completeEvidenceClient } from "./complete-evidence.mjs";
+import { withVerifierMcpClient } from "./verifier-mcp-owner.mjs";
 
 const RSS_SAMPLE_INTERVAL_MS = 10;
 const MAXIMUM_PROFILE_BUFFER_BYTES = 2 * 1_024 * 1_024;
 const MAXIMUM_PROFILE_MODULES = 10_000;
 
-/**
- * Measure the first usable MCP catalog through the installed process boundary.
- */
 export async function measureMcpStartup({
+  commands,
   command,
   args,
   environment,
   policy,
 }) {
-  const transport = new StdioClientTransport({
-    command,
-    args,
-    env: environment,
-    stderr: "pipe",
-  });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr = boundedAppend(stderr, chunk.toString());
-  });
-  const rss = createLinuxRssSampler(() => transport.pid);
-  const client = completeEvidenceClient(
-    new Client({
+  return withVerifierMcpClient(
+    {
       name: "package-startup-probe",
       version: "1.0.0",
-    }),
+      commands,
+      command,
+      args,
+      env: environment,
+    },
+    async (client, transport) => {
+      const rss = createLinuxRssSampler(() => transport.pid);
+      const startedAt = performance.now();
+      const firstCatalog = armFirstCatalogDeadline(
+        policy.firstCatalog,
+        startedAt,
+      );
+      try {
+        rss.start();
+        await awaitPhaseWithinFirstCatalog(
+          policy.initialize,
+          firstCatalog,
+          (timeout) => client.connect(transport, { timeout }),
+        );
+        const initializedAt = performance.now();
+        const tools = await awaitPhaseWithinFirstCatalog(
+          policy.toolsList,
+          firstCatalog,
+          (timeout) =>
+            client.listTools(undefined, {
+              timeout,
+            }),
+        );
+        const listedAt = performance.now();
+        rss.stop();
+        const measurement = {
+          process_started_to_initialized_ms: elapsed(startedAt, initializedAt),
+          initialized_to_tools_list_ms: elapsed(initializedAt, listedAt),
+          process_started_to_tools_list_ms: elapsed(startedAt, listedAt),
+          listed_tool_count: tools.tools.length,
+          rss: rss.result(),
+        };
+        assertStartupBudgets(measurement, policy);
+        return measurement;
+      } catch (cause) {
+        const detail = cause instanceof Error ? cause.message : String(cause);
+        const stderr = transport.diagnostics()?.stderr ?? "";
+        throw new Error(
+          `packaged MCP startup probe failed: ${detail}${stderr.length === 0 ? "" : `\n${stderr}`}`,
+          { cause },
+        );
+      } finally {
+        firstCatalog.clear();
+        rss.stop();
+      }
+    },
   );
-  const startedAt = performance.now();
-  // One deadline for both phases. Each request also uses the time still left,
-  // so a shorter first-catalog budget stops a pending initialize or tools/list
-  // instead of waiting out that phase's own budget.
-  const firstCatalog = armFirstCatalogDeadline(policy.firstCatalog, startedAt);
-  rss.start();
-  try {
-    await awaitPhaseWithinFirstCatalog(
-      policy.initialize,
-      firstCatalog,
-      (timeout) => client.connect(transport, { timeout }),
-    );
-    const initializedAt = performance.now();
-    const tools = await awaitPhaseWithinFirstCatalog(
-      policy.toolsList,
-      firstCatalog,
-      (timeout) =>
-        client.listTools(undefined, {
-          timeout,
-        }),
-    );
-    const listedAt = performance.now();
-    rss.stop();
-    const measurement = {
-      process_started_to_initialized_ms: elapsed(startedAt, initializedAt),
-      initialized_to_tools_list_ms: elapsed(initializedAt, listedAt),
-      process_started_to_tools_list_ms: elapsed(startedAt, listedAt),
-      listed_tool_count: tools.tools.length,
-      rss: rss.result(),
-    };
-    assertStartupBudgets(measurement, policy);
-    return measurement;
-  } catch (cause) {
-    const detail = cause instanceof Error ? cause.message : String(cause);
-    throw new Error(
-      `packaged MCP startup probe failed: ${detail}${stderr.length === 0 ? "" : `\n${stderr}`}`,
-      { cause },
-    );
-  } finally {
-    firstCatalog.clear();
-    rss.stop();
-    await Promise.allSettled([client.close(), transport.close()]);
-  }
 }
 
-/**
- * Profile ESM file loading in a separate diagnostic child.
- */
 export async function profileMcpModuleLoading({
+  commands,
   command,
   args,
   environment,
@@ -92,55 +84,52 @@ export async function profileMcpModuleLoading({
   packageName,
 }) {
   const profile = createEsmModuleProfileCollector(packageName);
-  const transport = new StdioClientTransport({
-    command,
-    args,
-    env: { ...environment, NODE_DEBUG: "esm" },
-    stderr: "pipe",
-  });
-  transport.stderr?.on("data", (chunk) => profile.append(chunk.toString()));
-  const client = completeEvidenceClient(
-    new Client({
+  const decoder = new StringDecoder("utf8");
+  return withVerifierMcpClient(
+    {
       name: "package-module-profile",
       version: "1.0.0",
-    }),
+      commands,
+      command,
+      args,
+      env: { ...environment, NODE_DEBUG: "esm" },
+      onStderr: (chunk) => profile.append(decoder.write(chunk)),
+    },
+    async (client, transport) => {
+      await withPhaseBudget(policy.doctor, () =>
+        client.connect(transport, {
+          timeout: policy.doctor.milliseconds,
+        }),
+      );
+      await withPhaseBudget(policy.toolsList, () =>
+        client.listTools(undefined, {
+          timeout: policy.toolsList.milliseconds,
+        }),
+      );
+      profile.append(decoder.end());
+      return profile.result();
+    },
   );
-  try {
-    await withPhaseBudget(policy.doctor, () =>
-      client.connect(transport, {
-        timeout: policy.doctor.milliseconds,
-      }),
-    );
-    await withPhaseBudget(policy.toolsList, () =>
-      client.listTools(undefined, {
-        timeout: policy.toolsList.milliseconds,
-      }),
-    );
-    return profile.result();
-  } finally {
-    await Promise.allSettled([client.close(), transport.close()]);
-  }
 }
 
-/**
- * Parse Linux procfs VmRSS text into bytes.
- */
 export const parseLinuxVmRssBytes = (status) => {
-  const match = /^VmRSS:\s+(\d+)\s+kB$/mu.exec(status);
-  return match === null ? null : Number(match[1]) * 1_024;
+  const match = /^VmRSS:[ \t]+(\d+)[ \t]+kB[ \t]*$/mu.exec(status);
+  if (match === null) return null;
+  const bytes = Number(match[1]) * 1_024;
+  return Number.isSafeInteger(bytes) ? bytes : null;
 };
 
-/**
- * Collect unique file-backed ESM module URLs from Node's diagnostic stream.
- */
 export const createEsmModuleProfileCollector = (packageName = "rea-agents") => {
   const modules = new Set();
   let buffer = "";
+  let skipping = false;
+  let bufferedBytes = 0;
   let debugLines = 0;
   let truncated = false;
   const consume = (line) => {
     if (line.startsWith("ESM ")) debugLines += 1;
     for (const match of line.matchAll(/file:\/\/\/[^\s'",}\])]+/gu)) {
+      if (modules.has(match[0])) continue;
       if (modules.size >= MAXIMUM_PROFILE_MODULES) {
         truncated = true;
         break;
@@ -150,17 +139,33 @@ export const createEsmModuleProfileCollector = (packageName = "rea-agents") => {
   };
   return {
     append(chunk) {
-      buffer += chunk;
-      if (Buffer.byteLength(buffer) > MAXIMUM_PROFILE_BUFFER_BYTES) {
-        buffer = buffer.slice(-MAXIMUM_PROFILE_BUFFER_BYTES);
-        truncated = true;
+      // Bound one unfinished diagnostic line, independent of transport chunking.
+      let start = 0;
+      while (start < chunk.length) {
+        const end = chunk.indexOf("\n", start);
+        if (!skipping) {
+          const part = chunk.slice(start, end < 0 ? chunk.length : end);
+          bufferedBytes += Buffer.byteLength(part);
+          if (bufferedBytes > MAXIMUM_PROFILE_BUFFER_BYTES) {
+            truncated = true;
+            skipping = true;
+            buffer = "";
+          } else buffer += part;
+        }
+        if (end < 0) break;
+        if (!skipping) consume(buffer);
+        buffer = "";
+        skipping = false;
+        bufferedBytes = 0;
+        start = end + 1;
       }
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      for (const line of lines) consume(line);
     },
     result() {
-      if (buffer.length > 0) consume(buffer);
+      if (buffer.length > 0) {
+        consume(buffer);
+        bufferedBytes = 0;
+        buffer = "";
+      }
       const values = [...modules];
       const packageSegment = `/node_modules/${packageName}/`;
       return {
@@ -245,11 +250,6 @@ const firstCatalogBudgetExceeded = (budget) =>
     `packaged MCP exceeded the first-catalog phase budget. ${mcpPhaseBudgetRecovery(budget)}`,
   );
 
-/**
- * Wall-clock end of the first-catalog budget, measured from the same instant
- * as the phase durations. The SDK timeout starts only once its request is
- * sent, so this timer still stops a child that has not reached that request.
- */
 const armFirstCatalogDeadline = (budget, startedAt) => {
   const deadline = startedAt + budget.milliseconds;
   let timer;
@@ -275,10 +275,6 @@ const phaseRequestTimeout = (phase, deadline) => {
   return Math.max(1, Math.min(phase.milliseconds, Math.ceil(remaining)));
 };
 
-/**
- * Bound one pending phase by its own budget and by the time left in the
- * first-catalog budget. The recovery names whichever bound is shorter.
- */
 const awaitPhaseWithinFirstCatalog = async (phase, firstCatalog, operation) => {
   const timeout = phaseRequestTimeout(phase, firstCatalog.deadline);
   if (timeout === 0) throw firstCatalogBudgetExceeded(firstCatalog.budget);
@@ -319,6 +315,3 @@ const assertStartupBudgets = (measurement, policy) => {
 
 const elapsed = (startedAt, completedAt) =>
   Math.round((completedAt - startedAt) * 100) / 100;
-
-const boundedAppend = (current, chunk) =>
-  `${current}${chunk}`.slice(-64 * 1_024);

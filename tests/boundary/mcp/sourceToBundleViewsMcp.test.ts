@@ -1,8 +1,13 @@
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { canonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
-import { mkdir, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect, it } from "vitest";
+import { afterAll, expect, it, onTestFinished, vi } from "vitest";
+import { readApplicationGraph } from "../../../src/application/javascript/JavaScriptApplicationEvidenceGraph.js";
+import * as sourceToBundleReference from "../../../src/application/javascript/SourceToBundleReference.js";
+import { compareSourceToBundle } from "../../support/sourceToBundle.js";
+import * as sourceToBundleSignals from "../../../src/domain/javascript/sourceToBundleSignals.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
@@ -10,6 +15,7 @@ import { sourceToBundleComparisonResultSchema } from "../../../src/domain/javasc
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 import { importReferenceSource } from "../../support/referenceSourceResourceScope.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 
@@ -26,7 +32,6 @@ it.each(["compact"] as const)(
       parent.normalized_result,
     );
     expect(full.summary).toMatchObject({ split: 1, unknown: 2 });
-    // Static source-to-bundle mappings are inferences; no view may strengthen them.
     expect(parent.confidence).toBe("inferred");
     const fileParent = await call("compare_source_to_bundle", {
       ...inputs,
@@ -133,55 +138,182 @@ it.each(["compact"] as const)(
   },
 );
 
+it("does not start comparison when cancelled after reading the saved reference", async () => {
+  const { path, session, client, inputs, call } =
+    await comparisonFixture("compact");
+  const controller = new AbortController();
+  let queuedCancellation: NodeJS.Immediate | undefined;
+  const resolveReference =
+    sourceToBundleReference.resolveSourceToBundleReference;
+  const resolved = vi
+    .spyOn(sourceToBundleReference, "resolveSourceToBundleReference")
+    .mockImplementationOnce(async (...args) => {
+      const result = await resolveReference(...args);
+      if (result.ok)
+        queuedCancellation = setImmediate(() =>
+          controller.abort(new Error("cancelled after loading the reference")),
+        );
+      return result;
+    });
+  const scored = vi.spyOn(
+    sourceToBundleSignals,
+    "scoreSourceToBundleCandidate",
+  );
+  const partial = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  onTestFinished(() => {
+    if (queuedCancellation !== undefined) clearImmediate(queuedCancellation);
+    controller.abort();
+    resolved.mockRestore();
+    scored.mockRestore();
+    partial.mockRestore();
+  });
+  const args = { ...inputs, reference: { kind: "file", path } };
+  const outcome = await client
+    .callTool(
+      { name: "compare_source_to_bundle", arguments: args },
+      { signal: controller.signal },
+    )
+    .then(
+      () => "fulfilled",
+      (error: unknown) => error,
+    );
+  expect(resolved).toHaveBeenCalledTimes(1);
+  expect(scored).not.toHaveBeenCalled();
+  expect(outcome).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining("cancelled after loading the reference"),
+  });
+  await expect
+    .poll(() => partial.mock.calls[0]?.[0])
+    .toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "compare_source_to_bundle",
+    });
+  expect(
+    session.evidenceInspectionRecords("compare_source_to_bundle").records,
+  ).toEqual([]);
+  expect(
+    session.evidenceForAnalysis(inputs.application.evidence_id),
+  ).toBeDefined();
+
+  await client.ping();
+  const retry = await call("compare_source_to_bundle", args);
+  expect(scored.mock.calls.length).toBeGreaterThan(0);
+  expect(
+    sourceToBundleComparisonResultSchema.parse(retry.normalized_result),
+  ).toMatchObject({ summary: { split: 1, unknown: 2 } });
+});
+
+it("stops scoring candidates when an in-progress comparison is cancelled", async () => {
+  const { session, client, inputs, call, reference } =
+    await comparisonFixture("compact");
+  const controller = new AbortController();
+  const reason = "cancelled during source-to-bundle scoring";
+  const score = sourceToBundleSignals.scoreSourceToBundleCandidate;
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const partial = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  let queuedCancellation: NodeJS.Immediate | undefined;
+  const scored = vi
+    .spyOn(sourceToBundleSignals, "scoreSourceToBundleCandidate")
+    .mockImplementationOnce((...args) => {
+      const candidate = score(...args);
+      clock.mockReturnValue(100);
+      queuedCancellation = setImmediate(() =>
+        controller.abort(new Error(reason)),
+      );
+      return candidate;
+    });
+  onTestFinished(() => {
+    if (queuedCancellation !== undefined) clearImmediate(queuedCancellation);
+    controller.abort();
+    clock.mockRestore();
+    scored.mockRestore();
+    partial.mockRestore();
+  });
+
+  const outcome = await client
+    .callTool(
+      { name: "compare_source_to_bundle", arguments: inputs },
+      { signal: controller.signal },
+    )
+    .then(
+      () => "fulfilled",
+      (error: unknown) => error,
+    );
+  expect(scored).toHaveBeenCalledTimes(1);
+  expect(outcome).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining(reason),
+  });
+  await expect
+    .poll(() => partial.mock.calls[0]?.[0])
+    .toMatchObject({
+      _tag: "AnalysisCancelledError",
+      operation: "compare_source_to_bundle",
+    });
+  expect(
+    session.evidenceInspectionRecords("compare_source_to_bundle").records,
+  ).toEqual([]);
+  const source = readApplicationGraph(
+    "compare_source_to_bundle",
+    session.evidenceForAnalysis(inputs.application.evidence_id),
+  );
+  if (!source.ok) throw source.error;
+
+  await client.ping();
+  const retry = await call("compare_source_to_bundle", inputs);
+  expect(scored.mock.calls.length).toBeGreaterThan(2);
+  const result = sourceToBundleComparisonResultSchema.parse(
+    retry.normalized_result,
+  );
+  expect(result).toMatchObject({ summary: { split: 1, unknown: 2 } });
+  const { evidence, graph, rootArtifactSha256 } = source.value;
+  expect(result).toEqual(
+    compareSourceToBundle({
+      reference: reference.value,
+      application: {
+        evidenceId: evidence.evidence_id,
+        graph,
+        rootArtifactSha256,
+      },
+    }),
+  );
+});
+
 const comparisonFixture = async (profile: "compact") => {
   const root = await createTestTempDirectory("rea-source-view-");
   const previous = join(root, "previous"),
     current = join(root, "current");
-  await mkdir(join(previous, "src"), { recursive: true });
-  await mkdir(join(previous, "src/other"), { recursive: true });
-  await writeFile(
-    join(previous, "src/other/a.js"),
-    "export const unrelated = 3;\n",
-  );
-  await mkdir(join(current, "dist"), { recursive: true });
-  await writeFile(join(previous, "src/a.js"), "export const value = 1;\n");
-  await writeFile(
-    join(previous, "src/unseen.js"),
-    "export const unseen = 1;\n",
-  );
-  for (const name of ["one", "two"]) {
-    await writeFile(
-      join(current, `dist/${name}.js`),
-      `var value = 2;\n//# sourceMappingURL=${name}.js.map\n`,
-    );
-    await writeFile(
-      join(current, `dist/${name}.js.map`),
-      JSON.stringify({
-        version: 3,
-        file: `${name}.js`,
-        sources: ["../src/a.js"],
-        sourcesContent: ["export const value = 2;\n"],
-        names: [],
-        mappings: "AAAA",
-      }),
-    );
-  }
-  await writeFile(join(previous, "src/b.js"), "export const other = 1;\n");
-  await writeFile(
-    join(current, "dist/three.js"),
-    "var other = 2;\n//# sourceMappingURL=three.js.map\n",
-  );
-  await writeFile(
-    join(current, "dist/three.js.map"),
-    JSON.stringify({
+  await writeFixtureFiles(previous, {
+    "src/other/a.js": "export const unrelated = 3;\n",
+    "src/a.js": "export const value = 1;\n",
+    "src/unseen.js": "export const unseen = 1;\n",
+    "src/b.js": "export const other = 1;\n",
+  });
+  const bundleFiles: Record<string, string> = {};
+  for (const [name, source, binding] of [
+    ["one", "a", "value"],
+    ["two", "a", "value"],
+    ["three", "b", "other"],
+  ] as const) {
+    bundleFiles[`dist/${name}.js`] =
+      `var ${binding} = 2;\n//# sourceMappingURL=${name}.js.map\n`;
+    bundleFiles[`dist/${name}.js.map`] = JSON.stringify({
       version: 3,
-      file: "three.js",
-      sources: ["../src/b.js"],
-      sourcesContent: ["export const other = 2;\n"],
+      file: `${name}.js`,
+      sources: [`../src/${source}.js`],
+      sourcesContent: [`export const ${binding} = 2;\n`],
       names: [],
       mappings: "AAAA",
-    }),
-  );
+    });
+  }
+  await writeFixtureFiles(current, bundleFiles);
   const reference = await importReferenceSource({
     root: previous,
     caller: "source-view-test",
@@ -366,7 +498,6 @@ const assertCandidateBoundaryPages = async (
   });
 };
 
-/** Each refused reference names its own field or file fact. */
 const expectReferenceRefusals = async ({
   client,
   inputs,
@@ -390,8 +521,6 @@ const expectReferenceRefusals = async ({
       reference: { kind: "file", path },
     }),
   ).toMatchObject({
-    // A well-formed graph whose entries disagree with its root commitment is
-    // an integrity failure of the selected file, not a request error.
     code: "evidence_integrity_mismatch",
     category: "integrity_mismatch",
     retry_class: "never",

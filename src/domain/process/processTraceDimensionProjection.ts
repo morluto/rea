@@ -3,7 +3,6 @@ import type { ProcessObservationSource } from "./processObservation.js";
 import type { ProcessComparisonDimension } from "./processComparison.js";
 import { processSourceTruncated } from "./processCaptureCoverage.js";
 
-/** Map declared trace sources to process-comparison dimensions. */
 export const dimensionsForTraceSources = (
   sources: ReadonlySet<ProcessObservationSource>,
 ): ReadonlySet<ProcessComparisonDimension> => {
@@ -14,11 +13,11 @@ export const dimensionsForTraceSources = (
     else if (source === "lifecycle") dimensions.add("exit");
     else if (source === "filesystem") dimensions.add("filesystem");
     else if (source === "process") dimensions.add("process");
+    else if (source === "process_events") dimensions.add("process_events");
   }
   return dimensions;
 };
 
-/** Whether a trace specification covers every observed source in a dimension. */
 export const traceCoversObservedDimension = (
   dimension: ProcessComparisonDimension,
   sources: ReadonlySet<ProcessObservationSource>,
@@ -48,6 +47,7 @@ export const traceCoversObservedDimension = (
     case "interaction":
     case "filesystem":
     case "process":
+    case "process_events":
       return sources.has(dimension);
   }
 };

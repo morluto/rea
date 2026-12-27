@@ -11,15 +11,12 @@ import { cArchiveExecutable } from "../../src/artifacts/pyinstaller/CArchive.fix
 import { artifactExtractionResultSchema } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
-import {
-  analysisViewResultSchema,
-  artifactInventorySummaryViewResultSchema,
-} from "../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { workspaceCliTest as test } from "../support/cli/workspaceCliFixture.js";
 import { createMcpSchemaValidation } from "../fixtures/mcpSchemaValidation.js";
 import { expectCarrierProbes } from "../fixtures/nativeCarrierProbes.js";
 
-// Compile SDK output validators for the tools a test calls, not the whole catalog.
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
@@ -170,7 +167,6 @@ for (const format of ["dotnet-bundle", "pyinstaller"] as const) {
         root_sha256: createHash("sha256").update(bytes).digest("hex"),
       });
       if (format === "dotnet-bundle") {
-        // The apphost carrier is a PE, so its readers follow the package's.
         expectCarrierProbes(inventory.next_probes, "pe", ["extract_artifact"]);
       }
       expect(
@@ -261,7 +257,6 @@ test("reports excessive bundle path depth as a public CLI limit", async ({
       },
     },
   });
-  // The path-depth count stops at the limit, so it knows only a lower bound.
   expect(result.json).not.toMatchObject({
     details: { reader_limit: { required_value: expect.anything() } },
   });

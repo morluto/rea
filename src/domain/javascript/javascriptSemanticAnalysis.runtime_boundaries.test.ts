@@ -233,7 +233,6 @@ describe("JavaScript semantic analysis: replaced built-in globals", () => {
       "WebSocket = local; new WebSocket('wss://example.test');",
       "request",
     ],
-    // A replaced JSON.parse keeps only the generic, partial `.parse` candidate.
     ["JSON.parse", "JSON.parse = local; JSON.parse('null');", "boundary"],
     ["JSON", "JSON = { parse: local }; JSON.parse('null');", "boundary"],
     ["String", "String = local; String(value);", "boundary"],

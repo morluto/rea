@@ -10,7 +10,6 @@ import {
 import type { ToolContract } from "../toolContractTypes.js";
 import { evidenceEffects, toolContractMetadata } from "../toolEffects.js";
 
-/** Static NuGet package inspection is independent of restore, feeds, and active native providers. */
 export const NUGET_NUPKG_TOOL_CONTRACTS = [
   {
     name: "inspect_nuget_nupkg",
@@ -19,7 +18,7 @@ export const NUGET_NUPKG_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_nuget_nupkg", evidenceEffects),
     kind: "artifact-provider",
     description:
-      "Inspect a local NuGet .nupkg ZIP without restoring, executing, or contacting a feed. Returns package identity (id, version, authors, description), license and repository fields as present in the .nuspec, dependency groups with target frameworks and version ranges, and a ZIP contents inventory (entry names, sizes, encrypted flag, path-derived folder roles). Missing, ambiguous, or malformed .nuspec members succeed with inventory and explicit limitations. Encrypted members are listed and not extracted. Invalid ZIP input fails without partial success. Member roles are folder conventions, not restore-time asset selection. Omitted detail returns complete Evidence within the agent result budget and otherwise the retained summary of identity, license, repository and dependency/content counts; inspect_analysis_view kind evidence-json pages the complete record.",
+      "Inspect a local NuGet .nupkg offline without restore or execution. Lists .nuspec id, version, authors, description, license, repository and dependency ranges by framework. ZIP entries include names, sizes, encryption and folder roles inferred from paths. Roles do not predict restore selection. Missing, ambiguous or malformed .nuspec limits the inventory. Encrypted entries stay packed. Invalid ZIP fails. Summary covers identity, license, repository and dependency/content counts. Page with kind evidence-json. See detail on resource_constraint. Over-budget CLI results include delivery facts and a summary if it fits. Follow delivery.next to page a saved inventory or rerun with --evidence_output if unsaved.",
     inputSchema: inspectNugetNupkgInputSchema.extend({
       detail: analysisDetailSchema,
     }),

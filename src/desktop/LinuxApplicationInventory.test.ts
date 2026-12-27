@@ -278,6 +278,23 @@ describe.skipIf(process.platform === "win32")(
       });
     });
 
+    it("refuses an invalid Hidden value during application ID lookup", async () => {
+      const { inspect, file } = await userOverride(
+        "[Desktop Entry]\nType=Application\nName=User notes\nExec=notes-app\nHidden=yes\n",
+      );
+      expect(await inspect()).toMatchObject({
+        ok: false,
+        error: {
+          reason: "desktop_entry_invalid",
+          detail: expect.stringContaining("line 5"),
+        },
+      });
+      expect(await inspect(file)).toMatchObject({
+        ok: true,
+        value: { inventory: { desktop_entry: { name: "User notes" } } },
+      });
+    });
+
     it.each([
       { before: "", extra: "this is not a key\n", invalidLine: 3 },
       { before: "[Other]\nName=Other\n", extra: "", invalidLine: 1 },
@@ -285,6 +302,7 @@ describe.skipIf(process.platform === "win32")(
       { header: "[Desktop Entry]\u00a0", invalidLine: 1 },
       { before: "", extra: "\u00a0Name=Injected\n", invalidLine: 3 },
       { before: "", extra: "\u00a0\n", invalidLine: 3 },
+      { trailing: "Terminal=yes\n", invalidLine: 6 },
       {
         before: "",
         extra: "",
@@ -385,7 +403,6 @@ describe.skipIf(process.platform === "win32")("inspectLinuxApplication", () => {
     const existing = inventory.state_directories
       .filter((entry) => entry.exists_at_start)
       .map((entry) => entry.path);
-    // Case-insensitive filesystems also report the lowercase variant.
     expect(existing).toContain(join(home, ".config/Notes"));
     expect(
       existing.every(
@@ -459,7 +476,7 @@ describe.skipIf(process.platform === "win32")("inspectLinuxApplication", () => {
         "[Desktop Entry]",
         "Type=Application",
         "Name=Notes",
-        "Exec=flatpak run --branch=stable --command=notes org.example.Notes @@u %U @@",
+        "Exec=flatpak run --command=notes app/org.example.Notes/x86_64/stable @@u %U @@",
       ].join("\n"),
     );
 
@@ -528,7 +545,6 @@ describe.skipIf(process.platform === "win32")(
         ),
         "[Desktop Entry]\nType=Application\nName=High\nExec=notes-app --high\n",
       );
-      // The spec's id for the nested entry above, installed at lower priority.
       await writeFile(
         join(share, "applications/vendor-org.example.nested.desktop"),
         "[Desktop Entry]\nType=Application\nName=Low\nExec=notes-app --low\n",
@@ -580,8 +596,6 @@ describe.skipIf(process.platform === "win32")(
         join(share, "applications/vendor-org.example.app.desktop"),
         "[Desktop Entry]\nType=Application\nName=Low\nExec=notes-app --low\n",
       );
-      // The exact higher-priority path cannot be examined without directory
-      // traversal permission; it must remain unknown rather than absent.
       await chmod(vendor, 0o000);
 
       try {
@@ -594,8 +608,6 @@ describe.skipIf(process.platform === "win32")(
           callerDirectory: home,
         });
 
-        // Root ignores the mode bits, so the directory stays listable and the
-        // scenario this asserts cannot be built.
         if (inspected.ok) expect(process.getuid?.()).toBe(0);
         else
           expect(inspected.error.reason).toBe(
@@ -691,8 +703,6 @@ describe.skipIf(process.platform === "win32")(
           environment,
         });
 
-        // This sibling cannot encode the requested ID and is irrelevant to
-        // selecting the known matching path.
         expect(inventory.desktop_entry).toMatchObject({
           id: "zz-vendor-org.example.app",
           name: "High",
@@ -830,7 +840,6 @@ describe.skipIf(process.platform === "win32")(
       const { home, environment } = await fixture();
       const share = environment.XDG_DATA_DIRS;
       const applications = join(home, ".local/share/applications");
-      // An unrelated deep tree cannot change the requested ID's applicability.
       for (let index = 0; index < 6; index += 1)
         await mkdir(
           join(applications, ...Array<string>(index + 1).fill("deep")),
@@ -862,7 +871,6 @@ describe.skipIf(process.platform === "win32")(
   },
 );
 
-/** The inventory of an installed desktop entry, launched with no arguments. */
 const inventoryOf = async (
   desktopEntry: string,
   {
@@ -1091,7 +1099,6 @@ describe.skipIf(process.platform === "win32")(
         `[Desktop Entry]\nType=Application\nName=Empty\nPath=${opt}\nExec=env PATH= notes\n`,
       );
 
-      // `..` after a link climbs from the link's target, so the lookup keeps it.
       const releases = join(home, "releases");
       await mkdir(join(releases, "v2"), { recursive: true });
       await mkdir(join(releases, "bin"));
@@ -1107,7 +1114,6 @@ describe.skipIf(process.platform === "win32")(
       const inventory = await inventoryOf("org.example.dot", installed);
       const viaEmpty = await inventoryOf("org.example.empty", installed);
       const viaLink = await inventoryOf("org.example.link", installed);
-      // The launch searches the host's relative entries too, but the export cannot.
       const hostRelative = await inspectLinuxApplication({
         desktopEntry: undefined,
         executable: "notes",

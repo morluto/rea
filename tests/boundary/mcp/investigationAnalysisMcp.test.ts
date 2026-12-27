@@ -3,7 +3,12 @@ import { parseEvidence, createEvidence } from "../../../src/domain/evidence.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it } from "vitest";
-import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
+import {
+  observeOutcome,
+  phaseArrival,
+  phaseGate,
+} from "../../support/lifecycleHarness.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 import {
   createBinarySessionTargets,
@@ -31,6 +36,7 @@ import {
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import type { RelationshipCoverage } from "../../../src/domain/relationshipCoverage.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("aggregates comparison Evidence and records an approved runtime gap", async () => {
   const { session, server, client } = await connected();
@@ -73,6 +79,68 @@ it("aggregates comparison Evidence and records an approved runtime gap", async (
       },
     ]);
   } finally {
+    await close(session, server, client);
+  }
+});
+
+it("preserves completed Evidence without publishing an Unknown after queued terminal cancellation", async () => {
+  const { session, server, client } = await connected();
+  const subject = FUNCTION_COMPARISON_EVIDENCE;
+  const sources = [
+    FUNCTION_COMPARISON_EXAMPLE.left,
+    FUNCTION_COMPARISON_EXAMPLE.right,
+    subject,
+  ];
+  for (const evidence of sources)
+    expect(session.recordEvidence(evidence).ok).toBe(true);
+
+  const controller = new AbortController();
+  const operation = "find_changed_behavior";
+  const request = {
+    name: operation,
+    arguments: { comparisons: [subject] },
+  };
+  const observed = observeToolCall(operation, { kind: "none" });
+  const serverSettlement = new Promise<never>(() => undefined);
+  try {
+    const outcome = await observeOutcome(
+      client.callTool(request, {
+        signal: controller.signal,
+        onprogress: ({ message }) => {
+          if (message === `complete: Completed ${operation}`)
+            setImmediate(() => controller.abort());
+        },
+      }),
+    );
+    await observed.settled(
+      serverSettlement,
+      "derived tool after terminal progress",
+    );
+
+    expect(controller.signal.aborted).toBe(true);
+    expect(session.listUnknowns({ domain: "changed-behavior" })).toEqual([]);
+    expect(outcome.ok).toBe(false);
+    await observed.cancelled(serverSettlement, "SDK terminal cancellation");
+    expect(observed.replies).toEqual([]);
+
+    const completedRecords = session
+      .recordsForAnalysis()
+      .filter((evidence) => evidence.operation === operation);
+    expect(completedRecords).toHaveLength(1);
+    const [completed] = completedRecords;
+    expect(completed).toMatchObject({
+      evidence_links: sources.map(({ evidence_id }) => evidence_id).sort(),
+      normalized_result: { behavior_status: "unknown" },
+    });
+    await expect(client.ping()).resolves.toEqual({});
+    const reply = await client.callTool(request);
+    expect(reply.isError).not.toBe(true);
+    expect(inlineEvidence(reply.structuredContent)).toEqual(completed);
+    expect(session.listUnknowns({ domain: "changed-behavior" })).toHaveLength(
+      1,
+    );
+  } finally {
+    observed.restore();
     await close(session, server, client);
   }
 });
@@ -161,7 +229,6 @@ it("keeps call-path publication ahead of close_binary record draining", async ()
         typeof message.params.progressToken === "number")
     ) {
       if (preparationToken === undefined) {
-        // The first request cannot advance until this notification is released.
         preparationToken = message.params.progressToken;
         await callPathPreparation.hold();
       } else if (message.params.progressToken !== preparationToken) {
@@ -638,14 +705,10 @@ const connected = async (analysis?: AnalysisOperationPort) => {
     close: () => Promise.resolve(resultOk(null)),
   }));
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    { name: "investigation-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
+  const client = await linkFixtureClient(server, {
+    name: "investigation-test",
+    version: "1",
+  });
   return { session, server, client };
 };
 

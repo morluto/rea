@@ -64,6 +64,24 @@ describe("detectStateFormat", () => {
     }
   });
 
+  it.each([
+    ["<!-- chart -->\n<mxfile><diagram/></mxfile>", "xml"],
+    ["<?layout compact?><map/>", "xml"],
+    ["<!DOCTYPE kmpdoc><!-- graph --><?print a?><kmpdoc/>", "xml"],
+    ['<?xml version="1.0"?><!-- layout --><map/>', "xml"],
+    ["<!-- note -->", "text"],
+    ["<?layout compact?> no document", "text"],
+    ["<!-- note --><map></node>", "text"],
+    ["<!-- note --><?layout compact?><!DOCTYPE map []><map/>", "text"],
+    ["< 5 and > 1", "text"],
+  ] as const)(
+    "recognises XML prologs only in complete documents: %s",
+    (text, format) => {
+      expect(detectStateFormat("diagram.dat", bytes(text))).toBe(format);
+      expect(textSyntaxFormat("diagram.dat", text)).toBe(format);
+    },
+  );
+
   it("tells JSON, XML, key files and plain text apart", () => {
     expect(detectStateFormat("/h/a.json", bytes('{"a":1}'))).toBe("json");
     expect(detectStateFormat("/h/notes", bytes("{not json"))).toBe("text");
@@ -237,7 +255,6 @@ describe("detectStateFormat with a DOCTYPE", () => {
         '<!DOCTYPE state SYSTEM "state[1].dtd"><state/>',
       ),
     ).toBe("xml");
-    // A DOCTYPE that can declare entities, or text that is not well formed, stays text.
     expect(
       detectStateFormat(
         "/h/Documents/lesson_plots.fkt",
@@ -352,7 +369,6 @@ it("keeps maximum-depth views encodable inside captured ZIP-member Evidence", ()
   if (!json.ok) throw new Error(json.error);
   expect(xml).toMatchObject({ truncated: false });
   for (const view of [xml, json.value]) {
-    // The real enclosing shape: complete Evidence -> captured path/version -> ZIP entry -> member view.
     const wrapped = {
       normalized_result: {
         paths: [{ versions: [{ view: { entries: [{ view }] } }] }],

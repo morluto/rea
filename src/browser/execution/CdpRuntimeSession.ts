@@ -13,6 +13,7 @@ import {
   cdpCommandDeadlineRecovery,
   selectedCdpCommandTimeoutMs,
 } from "../../domain/browserDeadline.js";
+import { isCdpSessionNotFoundRejection } from "../CdpCommandRejection.js";
 import { CdpTargetSessionOwner } from "../CdpTargetSessionOwner.js";
 import { classifyCdpFrameUrl } from "../CdpCaptureDocuments.js";
 import type { CdpFrameTree } from "../protocol/CdpFrameTree.js";
@@ -30,32 +31,30 @@ import type { z } from "zod";
 import { authorizeCdpTarget } from "../CdpAuthorizedTarget.js";
 import { authorizedMainFrame } from "../CdpAuthorizedMainFrame.js";
 import { cdpOriginScopeRefusal } from "../CdpOriginScopeError.js";
-import {
-  discoverCdpEndpoint,
-  type CdpEndpointDiscovery,
-} from "../CdpEndpoint.js";
+import type { CdpEndpointDiscovery } from "../CdpEndpoint.js";
 import {
   cdpRootDocument,
+  failCdpOpenAfterCleanup,
+  openCdpEndpoint,
   openCdpTargetSession,
+  type CdpOpenedEndpoint,
   type CdpTargetSession,
 } from "../CdpTargetSession.js";
+import type { BrowserObservationEndpoint } from "../../domain/browserObservation.js";
 import { CdpTargetDocument } from "../CdpTargetDocument.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
 
-/** A domain this session can both enable and, on cleanup, disable. */
 export type CdpRuntimeDomain = CdpDomainWith<"enable"> &
   CdpDomainWith<"disable">;
 
 type Scope = {
-  readonly cdp_endpoint: string;
+  readonly cdp_endpoint: BrowserObservationEndpoint;
   readonly target_id: string;
   readonly allowed_origins: readonly string[];
   readonly command_timeout_ms?: number | undefined;
 };
 
-/** Owned transport and instrumentation; the selected browser/page remain externally owned. */
 export class CdpRuntimeSession {
-  readonly enabledDomains: CdpRuntimeDomain[] = [];
   preciseCoverageMayBeActive = false;
   #completion: AbortController | undefined;
   #completionTimer: NodeJS.Timeout | undefined;
@@ -68,14 +67,9 @@ export class CdpRuntimeSession {
     readonly options: ExecutionOptions,
     readonly owner: CdpTargetSessionOwner,
     readonly commandTimeoutMs: number,
-    /**
-     * The target session's page generation from selection onward, checked
-     * before any live evidence is joined.
-     */
     readonly document: CdpTargetDocument,
   ) {}
 
-  /** Acquire a validated target; failed setup releases its owned socket. */
   static async open(
     input: Scope,
     operation: BrowserObservationOperation,
@@ -85,29 +79,16 @@ export class CdpRuntimeSession {
     const commandTimeoutMs = selectedCdpCommandTimeoutMs(
       input.command_timeout_ms,
     );
-    // HTTP discovery keeps its own fixed deadline. The WebSocket handshake
-    // and a browser-level Target.attachToTarget each get commandTimeoutMs.
-    // One deadline around both would expire a valid attach after a slow handshake.
-    const discovery = await discoverCdpEndpoint(
-      input.cdp_endpoint,
-      operation,
-      options.signal,
-    );
-    const { target, allowedOrigins } = authorizeCdpTarget(
-      discovery,
+    const endpoint = await openCdpEndpoint(input.cdp_endpoint, operation, {
+      signal: options.signal,
+      owner,
+      commandTimeoutMs,
+    });
+    const { transport, target, allowedOrigins } = await openRuntimeTarget(
+      endpoint,
       input,
       operation,
-    );
-    const transport = await openCdpTargetSession(
-      discovery,
-      target,
-      operation,
-      options.signal,
-      {
-        maxPayloadBytes: WEB_RUNTIME_LIMITS.protocolBytes,
-        commandTimeoutMs,
-      },
-      owner,
+      { signal: options.signal, owner, commandTimeoutMs },
     );
     try {
       const frame = runtimeMainFrame(
@@ -131,7 +112,7 @@ export class CdpRuntimeSession {
       const url = runtimeFrameUrl(frame, operation);
       return new CdpRuntimeSession(
         transport,
-        discovery,
+        endpoint.discovery,
         {
           target_id: target.id,
           initial_url: url.url,
@@ -165,7 +146,6 @@ export class CdpRuntimeSession {
     }
   }
 
-  /** Bound each command separately from the caller-selected observation duration. */
   async command<M extends CdpCommand>(
     method: M,
     params?: CdpCommandParams<M>,
@@ -204,7 +184,6 @@ export class CdpRuntimeSession {
     }
   }
 
-  /** Bound the complete inspection/source-join phase as well as each individual command. */
   beginCompletion(): void {
     if (this.#completion !== undefined) return;
     this.#completion = new AbortController();
@@ -214,21 +193,11 @@ export class CdpRuntimeSession {
     );
   }
 
-  /** Register cleanup before sending: cancellation can occur after producer acceptance. */
   async enable(domain: CdpRuntimeDomain): Promise<void> {
-    this.enabledDomains.push(domain);
     await this.command(`${domain}.enable` as const);
   }
 
-  /**
-   * Check document identity before joining any live node or final coverage
-   * evidence. A changed document is reported before scope; scope applies to
-   * the current document. Runtime evidence cannot carry limited coverage, so
-   * an unprovable document that moved or gained a loader stays a change.
-   */
   async assertDocument(): Promise<void> {
-    // Navigation events observed since selection are reported first, so a
-    // change between two reads is not hidden by a reply that looks unchanged.
     this.#assertObservedDocument();
     const frame = runtimeMainFrame(
       await this.command("Page.getFrameTree"),
@@ -265,7 +234,6 @@ export class CdpRuntimeSession {
     });
   }
 
-  /** Cleanup uses its own deadline after caller cancellation, then closes REA's transport. */
   async close(
     previousError: AnalysisError | undefined,
     objectGroup?: string,
@@ -278,17 +246,17 @@ export class CdpRuntimeSession {
       () => controller.abort(OwnerCancellation.deadlineElapsed),
       WEB_RUNTIME_LIMITS.cleanupTimeoutMs,
     );
-    // Switch before the first restoration send. A short command_timeout_ms
-    // would otherwise expire the connection timer and report cleanup_failed.
     this.transport.connection.beginCleanupGrace(
       WEB_RUNTIME_LIMITS.cleanupTimeoutMs,
     );
     const failures: string[] = [];
+    let sessionGone = false;
     let transportFailure: AnalysisError | undefined;
     const send = async (
       method: CdpCommand,
       params: Readonly<Record<string, unknown>> = {},
     ): Promise<void> => {
+      if (sessionGone) return;
       try {
         await this.transport.connection.send(
           method,
@@ -297,6 +265,11 @@ export class CdpRuntimeSession {
           controller.signal,
         );
       } catch (cause: unknown) {
+        if (
+          this.transport.sessionId !== undefined &&
+          isCdpSessionNotFoundRejection(cause)
+        )
+          sessionGone = true;
         failures.push(
           `${method}: ${cause instanceof AnalysisError ? (cause.userMessage ?? cause.message) : errorMessage(cause)}`,
         );
@@ -307,9 +280,9 @@ export class CdpRuntimeSession {
         await send("Profiler.stopPreciseCoverage");
       if (objectGroup !== undefined)
         await send("Runtime.releaseObjectGroup", { objectGroup });
-      for (const domain of [...this.enabledDomains].reverse())
-        await send(`${domain}.disable`);
-      if (this.transport.sessionId !== undefined) {
+      for (const command of [...this.transport.domainCleanup].reverse())
+        await send(command);
+      if (!sessionGone && this.transport.sessionId !== undefined) {
         try {
           await this.transport.connection.send(
             "Target.detachFromTarget",
@@ -318,9 +291,10 @@ export class CdpRuntimeSession {
             controller.signal,
           );
         } catch (cause: unknown) {
-          failures.push(
-            `Target.detachFromTarget: ${cause instanceof AnalysisError ? (cause.userMessage ?? cause.message) : errorMessage(cause)}`,
-          );
+          if (!isCdpSessionNotFoundRejection(cause))
+            failures.push(
+              `Target.detachFromTarget: ${cause instanceof AnalysisError ? (cause.userMessage ?? cause.message) : errorMessage(cause)}`,
+            );
         }
       }
     } finally {
@@ -366,7 +340,44 @@ export class CdpRuntimeSession {
   }
 }
 
-/** Runtime requires document IDs; the frame tree owner parsed them and the URL. */
+const openRuntimeTarget = async (
+  endpoint: CdpOpenedEndpoint,
+  input: Scope,
+  operation: BrowserObservationOperation,
+  setup: {
+    readonly signal: AbortSignal | undefined;
+    readonly owner: CdpTargetSessionOwner;
+    readonly commandTimeoutMs: number;
+  },
+): Promise<
+  ReturnType<typeof authorizeCdpTarget> & {
+    readonly transport: CdpTargetSession;
+  }
+> => {
+  const { discovery, connection } = endpoint;
+  const { signal, owner, commandTimeoutMs } = setup;
+  try {
+    const authorized = authorizeCdpTarget(discovery, input, operation);
+    return {
+      ...authorized,
+      transport: await openCdpTargetSession(
+        endpoint,
+        authorized.target,
+        operation,
+        {
+          signal,
+          owner,
+          commandTimeoutMs,
+          maxPayloadBytes: WEB_RUNTIME_LIMITS.protocolBytes,
+        },
+      ),
+    };
+  } catch (cause: unknown) {
+    if (connection === undefined) throw cause;
+    return await failCdpOpenAfterCleanup(connection, cause, operation, owner);
+  }
+};
+
 const runtimeMainFrame = (
   tree: CdpFrameTree,
   allowedOrigins: ReadonlySet<string>,
@@ -399,7 +410,6 @@ const runtimeFrameUrl = (
   return { url: frame.url, origin: frame.origin };
 };
 
-/** Apply a disposable command deadline without turning timeout into caller cancellation. */
 export const runtimeDeadline = async <T>(
   operation: BrowserObservationOperation,
   signal: AbortSignal | undefined,

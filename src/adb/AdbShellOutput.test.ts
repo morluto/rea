@@ -5,8 +5,11 @@ import {
   parsePackageChangeOutput,
   parseDumpsysPackageOutput,
   parseWmDensityOutput,
+  parseWmSizeOutput,
   parseWindowFocusOutput,
 } from "./AdbShellOutput.js";
+
+const UNSAFE = "9007199254740993";
 
 const packageDump = (installerLine: string | undefined): string =>
   [
@@ -56,6 +59,41 @@ describe("parseDumpsysPackageOutput", () => {
       total: 4,
     });
   });
+  it.each([
+    ["  appId=0 shared\n  userId=10001", 0, []],
+    ["  userId=9007199254740991 target", Number.MAX_SAFE_INTEGER, []],
+    [
+      ` \tappId=${UNSAFE}  \t\n  userId=10001\n  appId=20002\n \tappId=-1  \t`,
+      10001,
+      [
+        ["unsafe_integer", ` \tappId=${UNSAFE}  \t`],
+        ["invalid_format", " \tappId=-1  \t"],
+      ],
+    ],
+    [
+      `  userId=${"9".repeat(400)}`,
+      null,
+      [["unsafe_integer", `  userId=${"9".repeat(400)}`]],
+    ],
+    ["  userId=10123abc", null, [["invalid_format", "  userId=10123abc"]]],
+  ] as const)(
+    "admits the first safe user ID from %j",
+    (lines, userId, issues) => {
+      const parsed = parseDumpsysPackageOutput(
+        `${lines}\nHidden system packages:\n  userId=hidden\n  appId=777\n  versionCode=8`,
+      );
+      expect(parsed).toMatchObject({ userId, versionCode: null });
+      expect(parsed.numericIssues).toEqual({
+        sample: issues.map(([reason, raw_line]) => ({
+          command: "dumpsys package",
+          field: "user_id",
+          reason,
+          raw_line,
+        })),
+        total: issues.length,
+      });
+    },
+  );
   it.each(["userId", "appId"])(
     "retains the printed %s package identifier",
     (key) => {
@@ -84,8 +122,6 @@ describe("parseDumpsysPackageOutput", () => {
     ).toBe("com.android.vending");
   });
 
-  // Package Manager prints an absent String field as the text "null"; a
-  // missing or empty declaration means the same absence (morluto/rea#3943).
   it.each([
     ["the literal null sentinel", "installerPackageName=null"],
     ["an empty value", "installerPackageName="],
@@ -97,8 +133,6 @@ describe("parseDumpsysPackageOutput", () => {
     });
   });
 
-  // A manifest may declare the literal string "null" as its version name and
-  // dumpsys prints it the same way as an absent one, so the text is kept.
   it("keeps a version name printed as the text null", () => {
     expect(
       parseDumpsysPackageOutput(
@@ -319,19 +353,104 @@ describe("parseDumpsysPackageOutput", () => {
     ).toBe(1);
   });
 
-  it("counts permission names containing hyphens and dollar signs", () => {
+  it.each([
+    [
+      "hyphens and dollar signs",
+      2,
+      [
+        "    com.example.permission-Hyphen",
+        "    com.example.permission$Dollar",
+      ],
+    ],
+    [
+      "restricted markers before the next section",
+      2,
+      [
+        "    android.permission.WRITE_EXTERNAL_STORAGE: restricted=true",
+        "    android.permission.CAMERA",
+        "  install permissions:",
+        "    android.permission.CAMERA: granted=true",
+      ],
+    ],
+    [
+      "Unicode names with spaces",
+      2,
+      [
+        "    com.example.permission.\u00c9CRIRE WITH SPACE",
+        "    android.permission.CAMERA",
+      ],
+    ],
+    [
+      "a same-indent field that ends the section",
+      1,
+      [
+        "    android.permission.INTERNET",
+        "  gids=[1000]",
+        "    android.permission.CAMERA",
+      ],
+    ],
+  ])("counts requested permissions with %s", (_case, count, lines) => {
     expect(
       parseDumpsysPackageOutput(
         [
           "Package [com.example] (abcdef):",
           "  pkg=Package{abcdef com.example}",
           "  requested permissions:",
-          "    com.example.permission-Hyphen",
-          "    com.example.permission$Dollar",
+          ...lines,
         ].join("\n"),
       ).requestedPermissions,
-    ).toBe(2);
+    ).toBe(count);
   });
+});
+
+describe("parseWmSizeOutput", () => {
+  it("reads both declarations up to the largest safe integer", () => {
+    expect(
+      parseWmSizeOutput(
+        "Physical size: 9007199254740991x1\nOverride size: 1x9007199254740991\n",
+      ),
+    ).toEqual({
+      physical: { width: Number.MAX_SAFE_INTEGER, height: 1 },
+      override: { width: 1, height: Number.MAX_SAFE_INTEGER },
+      physicalDeclared: true,
+      numericIssues: { sample: [], total: 0 },
+    });
+  });
+
+  it.each([
+    ["portrait", "invalid_format"],
+    [`${UNSAFE}x2`, "unsafe_integer"],
+    [`2x${UNSAFE}`, "unsafe_integer"],
+    ["0x2", "nonpositive"],
+    ["2x0", "nonpositive"],
+  ])(
+    "uses the last declaration around the malformed size %s",
+    (value, reason) => {
+      const malformed = ` \tOverride size: ${value}  \t`;
+      const numericIssues = {
+        sample: [
+          {
+            command: "wm size",
+            field: "override_size",
+            reason,
+            raw_line: malformed,
+          },
+        ],
+        total: 1,
+      };
+      const physical = "Physical size: 1x2\nPhysical size: 1080x2340\n";
+      expect(
+        parseWmSizeOutput(`${physical}${malformed}\nOverride size: 640x480\n`),
+      ).toMatchObject({
+        physical: { width: 1080, height: 2340 },
+        override: { width: 640, height: 480 },
+        numericIssues,
+      });
+      expect(
+        parseWmSizeOutput(`${physical}Override size: 640x480\n${malformed}\n`),
+      ).toMatchObject({ override: null, numericIssues });
+    },
+  );
 });
 
 describe("parseWmDensityOutput", () => {
@@ -351,6 +470,9 @@ describe("parseWmDensityOutput", () => {
     expect(parseWmDensityOutput("Physical density: 420\n")).toEqual(
       expectedDensity(420, null),
     );
+    expect(
+      parseWmDensityOutput(`Physical density: ${Number.MAX_SAFE_INTEGER}\n`),
+    ).toEqual(expectedDensity(Number.MAX_SAFE_INTEGER, null));
   });
 
   // Older builds print the physical density as a bare number
@@ -364,6 +486,58 @@ describe("parseWmDensityOutput", () => {
     expect(parseWmDensityOutput("560\nPhysical density: 420\n")).toEqual(
       expectedDensity(420, null),
     );
+  });
+
+  it("uses the last labeled density and the first bare one, even when malformed", () => {
+    const issue = (field: string, reason: string, raw_line: string) => ({
+      command: "wm density",
+      field,
+      reason,
+      raw_line,
+    });
+    const unsafe = ` \tPhysical density: ${UNSAFE}  \t`;
+    const zero = " \tOverride density: 0  \t";
+    const word = " \tPhysical density: many  \t";
+    const bareZero = " \t0  \t";
+    const overflow = ` \tOverride density: ${"9".repeat(400)}  \t`;
+    expect(
+      parseWmDensityOutput(
+        `${unsafe}\nPhysical density: 320\n${zero}\nOverride density: 480\n`,
+      ),
+    ).toEqual({
+      physical: 320,
+      override: 480,
+      numericIssues: {
+        sample: [
+          issue("physical_density", "unsafe_integer", unsafe),
+          issue("override_density", "nonpositive", zero),
+        ],
+        total: 2,
+      },
+    });
+    expect(
+      parseWmDensityOutput(
+        `420\nPhysical density: 320\n${word}\n480\n${overflow}\n`,
+      ),
+    ).toEqual({
+      physical: null,
+      override: null,
+      numericIssues: {
+        sample: [
+          issue("physical_density", "invalid_format", word),
+          issue("override_density", "unsafe_integer", overflow),
+        ],
+        total: 2,
+      },
+    });
+    expect(parseWmDensityOutput(`${bareZero}\n420\n`)).toEqual({
+      physical: null,
+      override: null,
+      numericIssues: {
+        sample: [issue("physical_density", "nonpositive", bareZero)],
+        total: 1,
+      },
+    });
   });
 
   it("reports no density for unrecognized output", () => {

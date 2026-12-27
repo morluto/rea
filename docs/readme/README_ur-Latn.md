@@ -158,6 +158,9 @@ Android apps, firmware, aur record ki gayi runtime aur network activity cover
 karta hai. [Supported targets aur requirements](../reference/supported-targets.md)
 aur [guides](https://rea.tools/ur-Latn/guides/) dekhein.
 
+Aapka agent kisi program ke chalte waqt bhi uske andar dekh sakta hai, maslan
+uski memory parhne ke liye, Frida se, ya Linux par GDB ya Rizin se.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Native decompilation ke liye aisa provider chunein jo aapke target ka format aur

@@ -1,6 +1,5 @@
 let implementation;
 
-/** Load the source file owner only when a verifier needs snapshot facts. */
 const loadImplementation = () => {
   implementation ??= importVerifierSource(
     new URL("./verifier-file-snapshot-owner.mts", import.meta.url).href,

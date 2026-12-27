@@ -1,15 +1,8 @@
-import type { z } from "zod";
-import type { EvidenceRequestFrameInput } from "../domain/evidenceInputContract.js";
 import { unknownTarget } from "../domain/targetIdentity.js";
 import { projectAndroidInventory } from "../domain/android/androidApplication.js";
-import {
-  appleApplicationProjectionInputSchema,
-  projectAppleInventory,
-} from "../domain/apple/appleApplication.js";
 import { projectHarmonyInventory } from "../domain/harmony/harmonyApplication.js";
 import {
   ANDROID_APPLICATION_PROVIDER,
-  APPLE_APPLICATION_PROVIDER,
   HARMONY_APPLICATION_PROVIDER,
 } from "../domain/investigationProviders.js";
 import {
@@ -45,119 +38,111 @@ export interface InventoryProjectionEvidenceResult {
 }
 
 interface InventoryProjectionSpec<
-  Schema extends z.ZodType<{ inventory_evidence: unknown[] }>,
   Output extends InventoryProjectionResult & JsonValue,
 > {
-  readonly inputSchema: Schema;
   readonly project: (
-    inventory: ParsedInventorySet,
-    input: EvidenceRequestFrameInput<z.output<Schema>>,
+    input: ParsedInventorySet,
   ) => Result<Output, AnalysisInputError>;
-  readonly inputParameters?: (
-    input: EvidenceRequestFrameInput<z.output<Schema>>,
-  ) => Readonly<Record<string, JsonValue>>;
   readonly operation: string;
   readonly predicateType: string;
   readonly provider: EvidenceProvider;
 }
 
-/** Resolve source inventory once, then wrap its family projection in Evidence. */
+type ProjectionEvidenceSpec = Omit<
+  InventoryProjectionSpec<InventoryProjectionResult & JsonValue>,
+  "project"
+>;
+
+export const resolveApplicationProjection = <
+  Schema extends typeof applicationInventoryProjectionInputSchema,
+>(
+  operation: string,
+  schema: Schema,
+  rawInput: unknown,
+  lookup: EvidenceLookup | undefined,
+  signal: AbortSignal | undefined,
+) => {
+  const request = resolveEvidenceRequest(operation, rawInput, schema, lookup, {
+    ...(signal === undefined ? {} : { signal }),
+    completeProducers: ["inventory_artifact", "inspect_artifact"],
+  });
+  if (!request.ok) return request;
+  const { input } = request.value;
+  const source = readApplicationInventoryProjection(
+    { inventory_evidence: input.inventory_evidence },
+    operation,
+  );
+  return source.ok ? ok({ source: source.value, input }) : source;
+};
+
+export const applicationProjectionEvidence = <
+  Output extends InventoryProjectionResult & JsonValue,
+>(
+  { predicateType, operation, provider }: ProjectionEvidenceSpec,
+  source: ParsedInventorySet,
+  result: Output,
+  parameters: Readonly<Record<string, JsonValue>> = {},
+): InventoryProjectionEvidenceResult => {
+  const first = source.evidence[0];
+  return {
+    evidence: createEvidence(
+      first === undefined
+        ? unknownTarget("derived-from-linked-evidence")
+        : evidenceSubjectInput(first.subject),
+      provider,
+      {
+        predicateType,
+        operation,
+        parameters: {
+          inventory_evidence_ids: [...result.source_evidence_ids],
+          ...parameters,
+        },
+        result,
+        rawResult: null,
+        confidence: "inferred",
+        authority: "analyst-inference",
+        environment: null,
+        limitations: result.limitations,
+        evidenceLinks: result.source_evidence_ids,
+      },
+    ),
+    sources: source.evidence,
+  };
+};
+
 const createApplicationProjection =
-  <
-    Schema extends z.ZodType<{ inventory_evidence: unknown[] }>,
-    Output extends InventoryProjectionResult & JsonValue,
-  >(
-    spec: InventoryProjectionSpec<Schema, Output>,
+  <Output extends InventoryProjectionResult & JsonValue>(
+    spec: InventoryProjectionSpec<Output>,
   ) =>
   (
     rawInput: unknown,
     lookup?: EvidenceLookup,
     execution?: Pick<ExecutionOptions, "signal">,
   ): Result<InventoryProjectionEvidenceResult, AnalysisError> => {
-    const request = resolveEvidenceRequest(
+    const resolved = resolveApplicationProjection(
       spec.operation,
+      applicationInventoryProjectionInputSchema,
       rawInput,
-      spec.inputSchema,
       lookup,
-      execution,
+      execution?.signal,
     );
-    if (!request.ok) return request;
-    const source = readApplicationInventoryProjection(
-      request.value.input.inventory_evidence,
-      spec.operation,
-    );
-    if (!source.ok) return source;
-    const projected = spec.project(source.value, request.value.input);
-    if (!projected.ok) return projected;
-    const result = projected.value;
-    const first = source.value.evidence[0];
-    return ok({
-      evidence: createEvidence(
-        first === undefined
-          ? unknownTarget("derived-from-linked-evidence")
-          : evidenceSubjectInput(first.subject),
-        spec.provider,
-        {
-          predicateType: spec.predicateType,
-          operation: spec.operation,
-          parameters: {
-            inventory_evidence_ids: [...result.source_evidence_ids],
-            ...spec.inputParameters?.(request.value.input),
-          },
-          result,
-          rawResult: null,
-          confidence: "inferred",
-          authority: "analyst-inference",
-          environment: null,
-          limitations: result.limitations,
-          evidenceLinks: result.source_evidence_ids,
-        },
-      ),
-      sources: source.value.evidence,
-    });
+    if (!resolved.ok) return resolved;
+    const { source } = resolved.value;
+    const projected = spec.project(source);
+    return projected.ok
+      ? ok(applicationProjectionEvidence(spec, source, projected.value))
+      : projected;
   };
 
-export const projectInventoryEvidence = <
-  Schema extends z.ZodType<{ inventory_evidence: unknown[] }>,
-  Output extends InventoryProjectionResult & JsonValue,
->(
-  options: InventoryProjectionSpec<Schema, Output> & {
-    readonly rawInput: unknown;
-    readonly lookup?: EvidenceLookup;
-    readonly execution?: Pick<ExecutionOptions, "signal">;
-  },
-): Result<InventoryProjectionEvidenceResult, AnalysisError> =>
-  createApplicationProjection(options)(
-    options.rawInput,
-    options.lookup,
-    options.execution,
-  );
-
-/** Project authenticated APK inventory Evidence into Android application Evidence. */
 export const projectAndroidApplicationEvidence = createApplicationProjection({
-  inputSchema: applicationInventoryProjectionInputSchema,
-  project: (inventory) => projectAndroidInventory(inventory),
+  project: projectAndroidInventory,
   operation: "project_android_application_graph",
   predicateType: "rea.android-application-graph",
   provider: ANDROID_APPLICATION_PROVIDER,
 });
 
-/** Project authenticated IPA or macOS app inventory Evidence into Apple application evidence. */
-export const projectAppleApplicationEvidence = createApplicationProjection({
-  inputSchema: appleApplicationProjectionInputSchema,
-  project: (inventory, { include_bundle_placement }) =>
-    projectAppleInventory(inventory, include_bundle_placement),
-  inputParameters: ({ include_bundle_placement }) =>
-    include_bundle_placement === undefined ? {} : { include_bundle_placement },
-  operation: "project_apple_application_graph",
-  predicateType: "rea.apple-application-graph",
-  provider: APPLE_APPLICATION_PROVIDER,
-});
-
-/** Project authenticated HarmonyOS package inventory Evidence into application evidence. */
 export const projectHarmonyApplicationEvidence = createApplicationProjection({
-  inputSchema: applicationInventoryProjectionInputSchema,
-  project: (inventory) => projectHarmonyInventory(inventory),
+  project: projectHarmonyInventory,
   operation: "project_harmony_application_graph",
   predicateType: "rea.harmony-application-graph",
   provider: HARMONY_APPLICATION_PROVIDER,

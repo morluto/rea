@@ -10,6 +10,9 @@ and maintenance cost. Keep cosmetic polish with useful fixes; confusing or
 incorrect user instructions warrant standalone corrections. Collect other
 cosmetic-only suggestions in an issue rather than separate PRs.
 
+Finish or consolidate open work before starting more PRs. Agree on the scope
+and sequence with a maintainer before opening a large series.
+
 To fix a reproduced defect, use the [bug fix skill](.agents/skills/rea-bug-fix/SKILL.md)
 to trace it to the boundary that owns it, prove it with an independent
 regression, and remove what the fix supersedes.
@@ -80,10 +83,20 @@ gap. Clearly label source-only findings and proposed checks; do not claim runtim
 reproduction, measurements, or results you did not observe. A root-cause analysis or fix is not
 required to report a problem. Documentation reports should identify the relevant
 passage or missing guidance and explain the correction or confusion.
+Use one issue per underlying problem. Add related symptoms and follow-up
+evidence to the existing issue.
 
 Feature and design proposals can start with a problem and desired outcome.
 Examples, prior art, and measurements help when available; ideas without them
 are welcome. Maintainers can investigate reports and help resolve open questions.
+
+Issues receive routing labels from the selected area and recognized title prefix.
+PRs receive labels from the Conventional Commit title, changed paths, and area
+or provider labels on REA issues they close. The workflow adds matches on open,
+edit, reopen, and PR updates. Maintainers can remove obsolete labels after a scope
+change. Apply `needs fixture` when a sample or command is missing, and clear it
+once supplied. Apply `false completeness` when analysis claims complete coverage
+despite omitted input. Priority and CI controls stay with maintainers.
 
 ## Pull request ownership and readiness
 
@@ -138,10 +151,10 @@ it or require another human sign-off. AI agents must leave human declarations to
 the human owner and must not attest to a human review on their behalf.
 
 Maintainers review the **Author readiness** declaration in the PR body. PRs
-authored by @morluto, @kaoru0822-kitauji, @N0zoM1z0, @gensokyo-dev, or
-@vincentkoc are exempt from the declaration. Their human ownership, review,
-and evidence responsibilities above still apply. Existing PRs can copy the
-**Author readiness** section from the current template.
+authored by @morluto, @kaoru0822-kitauji, @N0zoM1z0, @gensokyo-dev,
+@vincentkoc, or @mvanhorn are exempt from the declaration. Their human
+ownership, review, and evidence responsibilities above still apply. Existing
+PRs can copy the **Author readiness** section from the current template.
 
 When an open PR may overlap another open change or a recently landed fix, note
 the related PR, issue, or commit in the description or a comment as soon as the
@@ -155,9 +168,12 @@ the description and validation. Maintainers may also note the expected
 disposition (rebase, narrow, or close) when they land or recognize an
 overlapping fix.
 
-Maintainers may return a PR to the author or close it when the problem is
-unsupported, validation is missing, or the owner cannot explain the change.
-Contributors are responsible for completing this work before requesting review.
+Maintainers review the final diff, scope, and evidence before merging an
+external contribution. For a fork PR, submit a GitHub approval on the current
+head commit. The required PR title check also checks for that approval and
+reruns when the PR is updated or its reviews change. Review each PR in a batch
+on its own merits. Keep review pending when scope or validation needs work.
+Close fully superseded PRs and link the replacement.
 
 ## Contribution scope
 
@@ -257,19 +273,113 @@ guarantee.
 ## Development setup
 
 Use the development toolchain pinned in `.nvmrc` and
-`package.json#packageManager`. Run `nvm use` before installing dependencies;
-installed-package runtime support is documented in
+`package.json#packageManager`. With POSIX `nvm`, run `nvm install` from the
+checkout root to install and select the Node.js version in `.nvmrc`. If that
+version is already installed, `nvm use` is enough.
+
+On x86_64 and aarch64 Linux with Nix flakes enabled, run `nix develop` in
+the checkout to select both pinned versions. Check the shell without changing
+your system packages with `nix flake check -L`. To check just the shell's
+tools and compile a native module against the pinned headers, run
+
+```sh
+system=$(nix eval --impure --raw --expr builtins.currentSystem)
+nix build --no-link -L ".#checks.$system.toolchain" ".#checks.$system.native-addon"
+```
+
+The [Nix workflow](.github/workflows/nix.yml) runs on x86_64 and aarch64
+Linux for pull requests that change the flake, its toolchain and dependency
+pins, or the profile launcher. After checking the flake, each runner uses
+`nix run .` and `nix run .#rea` offline. Both apps must report the package
+version, and repeating setup with the named app must preserve the client
+file written by the default app. The runner then boots the
+[NixOS guest](docs/getting-started/installation.md#declarative-nixos-installation).
+
+To check the Home Manager activation packages with REA disabled, enabled
+and overridden, run
+
+```sh
+nix build --no-link -L --file nix/test-home-manager.nix
+```
+
+This also checks setup through the default user profile and a profile
+under a custom `XDG_STATE_HOME`. Both launchers point to the same store
+package. The saved command must follow the selected profile even when
+setup runs again without `XDG_STATE_HOME`.
+
+Add `vm` at the end of the command to run the activation test in a separate
+offline NixOS guest. One user enables REA, runs
+setup, disables REA and reactivates the original generation. The user then
+switches to an override with different REA and Node store paths and back.
+Each active generation must run the saved MCP command without rewriting
+the client configuration.
+
+A second user gets REA through the NixOS Home Manager module with
+`home-manager.useUserPackages`. The saved MCP command must start REA
+from that user's profile without relying on `PATH`. If a system copy is
+also installed, the client must keep following the user's package.
+
+Both checks use the same Home Manager pin, independent of the user-facing
+flake. They leave your own Home Manager configuration untouched.
+
+For other changes, run the workflow manually on the branch you want to check.
+
+When updating Node.js, replace both Linux archive names and hashes in
+`nix/node-archives.json` using the
+release checksums for the version in `.nvmrc`. For each Linux arm64 and x64
+tarball, convert its SHA-256 digest with
+`nix hash convert --hash-algo sha256 --to sri <hex-digest>`. The portable
+tests check both filenames against the pin. The flake verifies the files
+when fetching them.
+When updating npm, refresh `scripts/ci/npm-toolchain-integrity.json` from
+the package's `dist.integrity`. Nix, web verification, and Termux use the
+same npm archive pin. Verify both architectures before advertising a new
+toolchain.
+
+Run `nix fmt -- flake.nix nix/*.nix` from the checkout root to format
+the Nix files with the version pinned by `flake.lock`. To check them
+without writing, use `nix fmt -- --check flake.nix nix/*.nix`.
+The same check runs in `nix flake check`.
+
+The `development` flake check installs the locked npm dependencies in a
+separate build directory. Once Nix has fetched the archives, npm runs
+offline. The check verifies the installation against the original manifest
+and lockfile, then runs Turbo, oxfmt, oxlint, tsrs and the Vitest test for
+the Node.js archive pins. It uses the shell tools before any package build
+can patch the native dependencies. To run just this check, use
+`nix build --no-link -L .#checks.x86_64-linux.development` or replace
+`x86_64-linux` with `aarch64-linux`.
+
+The Nix shell points `node-gyp` at the matching local headers through
+`npm_package_config_node_gyp_nodedir`. The `native-addon` flake check
+compiles and loads a small Node-API module. The lockfile hook uses the same
+headers and the pinned npm's `node-gyp`. When updating Nixpkgs, check the
+hook's Node.js substitutions and the npm configuration key in
+`nix/package.nix`. The installed REA package keeps the headers out of its
+runtime dependencies.
+
+Check `npm --version` against the `packageManager` pin. If the npm bundled with
+your active nvm-managed Node.js differs, install the pinned npm into that
+Node.js installation:
+
+```bash
+npm install --global "$(node -p 'require("./package.json").packageManager')"
+```
+
+If you use another version manager, select both pinned versions with that tool.
+Installed-package runtime support is documented in
 [installation](docs/getting-started/installation.md#start-setup).
 Use Node.js and npm for source builds and verifier scripts; the installed
 package's Bun runtime support does not extend to those development scripts.
 
 ```bash
-npm ci
+npm ci --include=dev
 npm run check:fast
 ```
 
-`npm ci` installs the exact dependencies and prepares the Husky hooks without
-building the project. Git hooks use the Node.js first on `PATH` where Git
+`npm ci --include=dev` installs the exact dependencies, including development
+dependencies even when npm would omit them, and prepares the Husky hooks
+without building the project. Git hooks use the Node.js first on `PATH` where Git
 runs, which `nvm use` in one terminal does not change for IDEs, Git clients or
 agents. If your default Node.js is outside `package.json#engines`, Husky reads
 `~/.config/husky/init.sh` before every hook in every repository that uses it,
@@ -330,8 +440,10 @@ build.
 
 Follow the [Windows native build guide](native/windows/README.md#build) before
 running those workflows from source. The artifact build requires Linux,
-MinGW-w64, and `tar`; the build script does not run on Windows. See that guide
-for the build and artifact-verification commands and the separate real Windows
+MinGW-w64, and `tar`. If the matching published addon supports the operations
+you need, you can
+[restore the verified artifact](native/windows/README.md#restore-the-artifact-in-a-source-checkout)
+from npm. See that guide for artifact verification and the separate real Windows
 verification prerequisites. Keep the generated addon and manifest uncommitted.
 
 The general source suite (`npm run test:fast`, `npm run test:changed`, and
@@ -362,7 +474,7 @@ scripts exit with an error unless `TURBO_BINARY_PATH` points to a local binary.
 Build from source without Turborepo using:
 
 ```bash
-npm ci
+npm ci --include=dev
 npm run build:direct
 node scripts/rea.mjs --help
 ```

@@ -4,7 +4,6 @@ import { cancelledBy, carriedReason } from "../../domain/analysisErrorCore.js";
 import { err, type Result } from "../../domain/result.js";
 import { API_CONTRACT_OPERATION as operation } from "../../domain/apiContract/apiContract.js";
 
-/** Let a producer retain already interpreted facts before releasing its provisional state. */
 const cancelSteps = <Value>(
   steps: Generator<void, Result<Value, AnalysisError>>,
   reason: unknown,
@@ -19,7 +18,6 @@ const cancelSteps = <Value>(
   return err(cancellation);
 };
 
-/** Cooperative traversals release their provisional state on cancellation. */
 export const completeApiContractSteps = async <Value>(
   steps: Generator<void, Result<Value, AnalysisError>>,
   signal?: AbortSignal,
@@ -32,7 +30,6 @@ export const completeApiContractSteps = async <Value>(
       if (next.done) {
         completed = true;
         if (!next.value.ok) return next.value;
-        // The Evidence owner classifies queued late cancellation with completed facts.
         await setImmediate();
         return next.value;
       }

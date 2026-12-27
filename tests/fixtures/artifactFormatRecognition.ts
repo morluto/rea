@@ -5,7 +5,6 @@ export const recognitionInput = (bytes: Buffer) => ({
   fileSize: bytes.length,
 });
 
-/** Run recognition with the complete fixture and no inferred ESP flash layout. */
 export const recognizeFullBuffer = (bytes: Buffer) =>
   recognizeArtifactFormat({
     prefix: bytes,

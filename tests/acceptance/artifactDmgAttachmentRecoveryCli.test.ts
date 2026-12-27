@@ -1,16 +1,17 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect } from "vitest";
 
-import { NativeDmgArtifactReader } from "../../src/artifacts/NativeDmgArtifactReader.js";
+import {
+  createNativeDmgSystemHost,
+  NativeDmgArtifactReader,
+} from "../../src/artifacts/NativeDmgArtifactReader.js";
 import { parseNativeDmgInfo } from "../../src/artifacts/NativeDmgOwnership.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-// Each command verifies the whole image before attaching; hosted macOS runners
-// take about three times as long as a local host. The project deadline bounds a
-// hang, so no step here hard-codes host speed.
 cliTest.skipIf(process.platform !== "darwin")(
   "DMG recovery preserves the caller's real attachment and succeeds after its owner releases it",
   async ({ cli, processes }) => {
@@ -37,7 +38,6 @@ cliTest.skipIf(process.platform !== "darwin")(
       .update(await readFile(image))
       .digest("hex");
     const resolvedImage = await realpath(image);
-    const owner = new NativeDmgArtifactReader(image, process.env);
     let mountRoot: string | undefined;
     const attachedImages = async () => {
       const info = await processes.run("/usr/bin/hdiutil", ["info", "-plist"]);
@@ -63,9 +63,8 @@ cliTest.skipIf(process.platform !== "darwin")(
         )
         .map((entry) => entry["dev-entry"])
         .sort();
+    const { owner, entries } = await attachFixture(image);
     try {
-      const entries: string[] = [];
-      for await (const entry of owner.entries()) entries.push(entry.path);
       expect(entries.some((path) => path.endsWith("/fixture.txt"))).toBe(true);
       const attach = owner
         .provenance()
@@ -79,7 +78,6 @@ cliTest.skipIf(process.platform !== "darwin")(
       expect(devices.length).toBeGreaterThan(0);
       expect(await attachedImagePaths(before)).toContain(resolvedImage);
       const busy = await cli.run({
-        // Each command must release its own attachment when its process ends.
         freshProcess: true,
         arguments: ["inspect-artifact", image, "--json"],
       });
@@ -152,3 +150,38 @@ cliTest.skipIf(process.platform !== "darwin")(
     );
   },
 );
+
+async function attachFixture(image: string) {
+  for (let attempt = 0; ; attempt += 1) {
+    const systemHost = createNativeDmgSystemHost(process.env);
+    let transientAttach = false;
+    const owner = new NativeDmgArtifactReader(image, process.env, {
+      ...systemHost,
+      async run(arguments_, signal, options) {
+        if (
+          arguments_.length === 2 &&
+          arguments_[0] === "verify" &&
+          arguments_[1] === image
+        )
+          return { exitCode: 0, stdout: "" };
+        const result = await systemHost.run(arguments_, signal, options);
+        if (arguments_[0] === "attach")
+          transientAttach =
+            result.exitCode === 1 &&
+            result.stdout === "" &&
+            result.stderr?.trim() ===
+              "hdiutil: attach failed - Resource temporarily unavailable";
+        return result;
+      },
+    });
+    try {
+      const entries: string[] = [];
+      for await (const entry of owner.entries()) entries.push(entry.path);
+      return { owner, entries };
+    } catch (cause) {
+      await owner.close();
+      if (attempt !== 0 || !transientAttach) throw cause;
+      await delay(500);
+    }
+  }
+}

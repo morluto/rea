@@ -76,7 +76,6 @@ it("reads regular expressions and template substitutions as code", () => {
   ).toBe(0);
   expect(count("const t = `${/* s.slice(0, MAX) */ 1}`;")).toBe(0);
   expect(count("const t = `${s.slice(0, MAX)}`;")).toBe(1);
-  // A regular expression opening a substitution does not hide later code.
   expect(
     count("const t = `${/[/*]/.test(v)}`;\nconst kept = items.slice(0, MAX);"),
   ).toBe(1);
@@ -89,10 +88,8 @@ it("reads a regular expression after a control head as a statement", () => {
         `${keyword} (ready) /[/*]/.test(value) && report(value);\nconst kept = items.slice(0, MAX);`,
       ),
     ).toBe(1);
-  // A call's closing parenthesis still ends an operand, so `/` divides.
   expect(count("const half = size(a) / 2; /* items.slice(0, MAX) */")).toBe(0);
   expect(count("const r = f(a) / g(b); items.slice(0, MAX);")).toBe(1);
-  // A keyword-named member call is a call: its `)` ends an operand.
   for (const call of ["policy.if(ready)", "policy?.for(ready)"])
     expect(count(`const r = ${call} / (w.n); /* items.slice(0, MAX) */`)).toBe(
       0,

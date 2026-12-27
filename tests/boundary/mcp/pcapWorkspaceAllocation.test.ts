@@ -1,5 +1,4 @@
 import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { chmod, mkdir, open, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, onTestFinished, test, vi } from "vitest";
@@ -14,9 +13,8 @@ import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
-// POSIX fixtures use real mkdtemp under caller-controlled temporary parents.
 const it = test.skipIf(process.platform === "win32");
 const nonRoot = process.getuid?.() !== 0;
 const stubs = join(import.meta.dirname, "../../fixtures/pcap");
@@ -26,7 +24,6 @@ type Allocate = (
   allocate: (options: PrivateRuntimeRootOptions) => Promise<PrivateRuntimeRoot>,
 ) => Promise<PrivateRuntimeRoot>;
 
-/** Inspect a capture through MCP while only the pcap workspace allocation is redirected. */
 const inspectWith = async (allocate: Allocate, path: string) => {
   const create = PrivateRuntimeRoot.create.bind(PrivateRuntimeRoot);
   vi.spyOn(PrivateRuntimeRoot, "create").mockImplementation((options = {}) =>
@@ -34,7 +31,6 @@ const inspectWith = async (allocate: Allocate, path: string) => {
       ? allocate(options, create)
       : create(options),
   );
-  // macOS has no native capture bound; admit it so allocation is reached.
   vi.spyOn(nativeBound, "preparePcapNativeBound").mockResolvedValue({
     nativeBound: {},
     limitations: ["Native resource admission simulated by this test"],
@@ -55,12 +51,10 @@ const inspectWith = async (allocate: Allocate, path: string) => {
     { kind: "session", session },
     { pcapAnalysis: provider },
   );
-  const client = new Client(
-    { name: "pcap-workspace-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "pcap-workspace-test",
+    version: "1",
+  });
   onTestFinished(() =>
     closeVerifierResources([
       () => client.close(),
@@ -72,8 +66,6 @@ const inspectWith = async (allocate: Allocate, path: string) => {
       },
     ]),
   );
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return parseMcpToolError(
     await client.callTool({
       name: "inspect_pcap_capture",
@@ -90,7 +82,6 @@ const systemError = (code: string, path: string) =>
 
 it.each<readonly [string, string]>([
   ["ENOTDIR", "a regular file"],
-  // Root bypasses directory permissions, so EACCES needs a non-root account.
   ...(nonRoot ? [["EACCES", "a mode-0500 directory"] as const] : []),
 ])(
   "reports real %s allocation under %s as an unusable workspace, not a size limit",
@@ -168,7 +159,6 @@ it.each([
     );
     expect(error).toMatchObject({
       code: expected,
-      // Descriptor pressure clears once other work releases descriptors.
       retryable: code === "EMFILE" || code === "ENFILE",
       remediation: { action: expect.stringContaining(recovery) as unknown },
     });
@@ -206,7 +196,6 @@ test.skipIf(process.platform === "win32" || !nonRoot)(
       async (options, create) => {
         const allocated = await create({ ...options, parent: root });
         workspace = allocated.path;
-        // The owner-only workspace exists, but its configuration directory cannot.
         await chmod(allocated.path, 0o500);
         return allocated;
       },
@@ -232,7 +221,6 @@ test.skipIf(process.platform === "win32" || !nonRoot)(
 it("still reports a capture over the snapshot budget as a file-size limit", async () => {
   const root = await createTestTempDirectory("rea-pcap-workspace-");
   const capture = join(root, "oversized.pcap");
-  // Sparse: one byte over the default producer_limits.input_bytes, no data blocks.
   const handle = await open(capture, "w");
   await handle.truncate(2 * 1024 ** 3 + 1);
   await handle.close();

@@ -1,5 +1,9 @@
 import { z } from "zod";
 import type { UnverifiedProcessCapture } from "./processCapture.js";
+import {
+  processTreeComplete,
+  processTreeLimitation,
+} from "./processTreeEvents.js";
 import type { ProcessObservationSource } from "./processObservation.js";
 
 const byteRetentionSchema = z.strictObject({
@@ -19,7 +23,6 @@ const enumerationOmissionReasonSchema = z.enum([
   "symlink_not_followed",
 ]);
 
-/** Filesystem enumeration and whole-file digest coverage for one checkpoint. */
 export const filesystemCoverageSchema = z.strictObject({
   files_limit: z.int().nonnegative(),
   depth_limit: z.int().nonnegative(),
@@ -73,7 +76,6 @@ export const filesystemCoverageSchema = z.strictObject({
 });
 export type FilesystemCoverage = z.infer<typeof filesystemCoverageSchema>;
 
-/** Actual budget accounting; rendered bytes count state and visible lines, not JSON. */
 export const processCaptureTruncationDetailsSchema = z.strictObject({
   raw_terminal: byteRetentionSchema
     .extend({
@@ -117,6 +119,33 @@ export type NormalizedTerminalRetention = NonNullable<
 export type ProcessSamplingCoverage =
   ProcessCaptureTruncationDetails["process"];
 
+export const PROCESS_TREE_COVERAGE_LIMITATIONS = {
+  sampled:
+    "Process-tree event coverage is unknown. Sampling may miss short-lived descendants.",
+} as const satisfies Record<ProcessSamplingCoverage["coverage"], string>;
+
+const SAMPLED_BESIDE_EVENTS_LIMITATION =
+  "Process samples may miss short-lived descendants. Process-tree events are recorded separately in process_tree.";
+
+export const processTreeCoverageLimitations = (
+  capture: Pick<UnverifiedProcessCapture, "process_tree"> & {
+    readonly truncation_details: Pick<
+      ProcessCaptureTruncationDetails,
+      "process"
+    >;
+  },
+): readonly string[] => {
+  const tree = capture.process_tree;
+  const sampled =
+    tree?.coverage.state === "observed"
+      ? SAMPLED_BESIDE_EVENTS_LIMITATION
+      : PROCESS_TREE_COVERAGE_LIMITATIONS[
+          capture.truncation_details.process.coverage
+        ];
+  const events = tree === undefined ? undefined : processTreeLimitation(tree);
+  return events === undefined ? [sampled] : [sampled, events];
+};
+
 const omitted = (retention: TerminalRetention): boolean =>
   retention.observed_frames > retention.retained_frames;
 const filesystemTruncated = (coverage: FilesystemCoverage): boolean =>
@@ -124,7 +153,6 @@ const filesystemTruncated = (coverage: FilesystemCoverage): boolean =>
   coverage.enumeration_omissions.length > 0 ||
   coverage.hash_omissions.length > 0;
 
-/** Derive the aggregate truncation flag from independent producer observations. */
 export const hasCaptureTruncation = (
   details: ProcessCaptureTruncationDetails,
 ): boolean =>
@@ -138,9 +166,11 @@ export const hasCaptureTruncation = (
   filesystemTruncated(details.filesystem_after) ||
   details.process.sampling_partial;
 
-/** Whether producer accounting reports a gap in the selected observation source. */
 export const processSourceTruncated = (
-  capture: Pick<UnverifiedProcessCapture, "truncation_details">,
+  capture: Pick<
+    UnverifiedProcessCapture,
+    "truncation_details" | "process_tree"
+  >,
   source: ProcessObservationSource,
 ): boolean => {
   const details = capture.truncation_details;
@@ -158,6 +188,8 @@ export const processSourceTruncated = (
       );
     case "process":
       return details.process.sampling_partial;
+    case "process_events":
+      return !processTreeComplete(capture.process_tree);
     case "interaction":
     case "lifecycle":
       return false;

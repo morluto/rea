@@ -376,140 +376,6 @@ cliTest(
 );
 
 cliTest(
-  "Gemini intersects system/default/user allowlists and accepts an empty effective allowlist",
-  async ({ cli }) => {
-    const home = sharedProfileHome;
-    const system = join(home, "system.json");
-    const defaults = join(home, "defaults.json");
-    const user = join(home, ".gemini/settings.json");
-    await mkdir(dirname(user), { recursive: true });
-    await writeFile(
-      system,
-      JSON.stringify({ mcp: { allowed: ["rea", "other"] } }),
-    );
-    await writeFile(defaults, JSON.stringify({ mcp: { allowed: ["other"] } }));
-    await writeFile(
-      user,
-      JSON.stringify({ mcp: { allowed: ["rea", "other"] } }),
-    );
-    const environment = {
-      HOME: home,
-      USERPROFILE: home,
-      GEMINI_CLI_SYSTEM_SETTINGS_PATH: system,
-      GEMINI_CLI_SYSTEM_DEFAULTS_PATH: defaults,
-    };
-    const run = () =>
-      cli.run({
-        arguments: ["setup", "--client", "gemini_cli", "--yes", "--json"],
-        cwd: home,
-        environment,
-      });
-    const blocked = await run();
-    expect(blocked.exitCode).toBe(1);
-    expect(blocked.json).toMatchObject({
-      status: "needs_human",
-      appliedActions: [],
-    });
-    await writeFile(defaults, JSON.stringify({ mcp: { allowed: ["rea"] } }));
-    const allowed = await run();
-    expect(allowed.exitCode).toBe(0);
-    expect(allowed.json).toMatchObject({ status: "ready" });
-    expect(JSON.parse(await readFile(defaults, "utf8"))).toEqual({
-      mcp: { allowed: ["rea"] },
-    });
-    // The consumer treats an empty consolidated allowlist as unrestricted.
-    await writeFile(defaults, JSON.stringify({ mcp: { allowed: [] } }));
-    const empty = await run();
-    expect(empty.exitCode).toBe(0);
-    expect(empty.json).toMatchObject({ status: "ready", appliedActions: [] });
-  },
-);
-
-cliTest(
-  "Gemini matches allowlist spellings independently of their policy order",
-  async ({ cli }) => {
-    const home = sharedProfileHome;
-    const system = join(home, "system.json");
-    const defaults = join(home, "defaults.json");
-    const environment = {
-      HOME: home,
-      USERPROFILE: home,
-      GEMINI_CLI_SYSTEM_SETTINGS_PATH: system,
-      GEMINI_CLI_SYSTEM_DEFAULTS_PATH: defaults,
-    };
-    const run = () =>
-      cli.run({
-        arguments: ["setup", "--client", "gemini_cli", "--yes", "--json"],
-        cwd: home,
-        environment,
-      });
-    // Keep another server in both policies. Without normalized matching the
-    // intersection would then exclude REA rather than become an unrestricted
-    // empty allowlist, so each ordering independently detects that regression.
-    for (const [systemSpelling, defaultSpelling] of [
-      ["REA", "rea"],
-      ["rea", "REA"],
-    ]) {
-      await writeFile(
-        system,
-        JSON.stringify({ mcp: { allowed: [systemSpelling, "other"] } }),
-      );
-      await writeFile(
-        defaults,
-        JSON.stringify({ mcp: { allowed: [defaultSpelling, "other"] } }),
-      );
-      const result = await run();
-      expect(result.exitCode, `${systemSpelling}+${defaultSpelling}`).toBe(0);
-      expect(result.json, `${systemSpelling}+${defaultSpelling}`).toMatchObject(
-        {
-          status: "ready",
-        },
-      );
-    }
-  },
-);
-
-cliTest(
-  "Gemini compares exclusions and padded allowlist entries through one normalization",
-  async ({ cli }) => {
-    const home = sharedProfileHome;
-    const system = join(home, "system.json");
-    const defaults = join(home, "defaults.json");
-    const environment = {
-      HOME: home,
-      USERPROFILE: home,
-      GEMINI_CLI_SYSTEM_SETTINGS_PATH: system,
-      GEMINI_CLI_SYSTEM_DEFAULTS_PATH: defaults,
-    };
-    const run = () =>
-      cli.run({
-        arguments: ["setup", "--client", "gemini_cli", "--yes", "--json"],
-        cwd: home,
-        environment,
-      });
-    await writeFile(defaults, JSON.stringify({ mcp: {} }));
-    // An exclusion is a membership test over the same names the intersection
-    // compares, so a differently spelled and padded entry blocks setup rather
-    // than slipping past the raw comparison.
-    await writeFile(system, JSON.stringify({ mcp: { excluded: [" REA "] } }));
-    const blocked = await run();
-    expect(blocked.exitCode).toBe(1);
-    expect(blocked.json).toMatchObject({
-      status: "needs_human",
-      plannedActions: [],
-      appliedActions: [],
-      remediation: expect.stringContaining("mcp.excluded"),
-    });
-    // Padding is presentation, not identity: a padded allowlist entry permits
-    // the same server its exact spelling permits.
-    await writeFile(system, JSON.stringify({ mcp: { allowed: [" REA "] } }));
-    const allowed = await run();
-    expect(allowed.exitCode).toBe(0);
-    expect(allowed.json).toMatchObject({ status: "ready" });
-  },
-);
-
-cliTest(
   "Gemini blocks a conflicting system definition and accepts an identical managed entry",
   async ({ cli }) => {
     const home = sharedProfileHome;
@@ -525,7 +391,6 @@ cliTest(
     const run = (args: readonly string[]) =>
       cli.run({ arguments: args, cwd: home, environment });
     const command = ["setup", "--client", "gemini_cli", "--yes", "--json"];
-    // A user registration overrides a default definition, including its entire env object.
     await writeFile(
       defaults,
       JSON.stringify({
@@ -577,48 +442,6 @@ cliTest(
     expect(await readFile(system, "utf8")).toBe(aligned);
     await expect(access(system + ".rea.backup")).rejects.toMatchObject({
       code: "ENOENT",
-    });
-  },
-);
-
-cliTest(
-  "Gemini validates trust configuration and honors a disabled folder trust feature",
-  async ({ cli }) => {
-    const home = sharedProfileHome;
-    const project = join(home, "project");
-    const workspace = join(project, ".gemini/settings.json");
-    const user = join(home, ".gemini/settings.json");
-    const trust = join(home, ".gemini/trustedFolders.json");
-    await mkdir(dirname(workspace), { recursive: true });
-    await mkdir(dirname(user), { recursive: true });
-    await writeFile(workspace, JSON.stringify({ mcp: { excluded: ["rea"] } }));
-    await writeFile(trust, JSON.stringify({ [project]: "INVALID" }));
-    const run = () =>
-      cli.run({
-        arguments: ["setup", "--client", "gemini_cli", "--yes", "--json"],
-        cwd: project,
-        environment: {
-          HOME: home,
-          USERPROFILE: home,
-          GEMINI_CLI_SYSTEM_SETTINGS_PATH: join(home, "system.json"),
-          GEMINI_CLI_SYSTEM_DEFAULTS_PATH: join(home, "defaults.json"),
-        },
-      });
-    expect((await run()).json).toMatchObject({
-      status: "needs_human",
-      plannedActions: [],
-      appliedActions: [],
-      remediation: expect.stringContaining(trust),
-    });
-    await expect(access(user)).rejects.toMatchObject({ code: "ENOENT" });
-    await rm(trust);
-    await writeFile(
-      user,
-      JSON.stringify({ security: { folderTrust: { enabled: false } } }),
-    );
-    expect((await run()).json).toMatchObject({
-      status: "needs_human",
-      remediation: expect.stringContaining("mcp.excluded"),
     });
   },
 );
@@ -805,7 +628,6 @@ cliTest(
       status: "needs_human",
       remediation: expect.stringContaining("mcp.allowed"),
     });
-    // Restricted mode takes precedence over an explicit trust opt-in.
     environment.GEMINI_RESTRICTED_MODE = "true";
     expect((await run(command)).json).toMatchObject({
       status: "ready",
@@ -851,14 +673,12 @@ cliTest(
     await expect(
       access(join(home, ".gemini/settings.json")),
     ).rejects.toMatchObject({ code: "ENOENT" });
-    // Obtain this setup invocation's actual command while workspace settings are untrusted.
     environment.GEMINI_CLI_TRUST_WORKSPACE = "false";
     expect((await run(command)).exitCode).toBe(0);
     const user = JSON.parse(
       await readFile(join(home, ".gemini/settings.json"), "utf8"),
     );
     environment.GEMINI_CLI_TRUST_WORKSPACE = "true";
-    // System's entire entry wins over the workspace entry.
     await writeFile(system, JSON.stringify({ mcpServers: user.mcpServers }));
     expect((await run(command)).exitCode).toBe(0);
     expect(

@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { AppleIpsPort } from "../../ports/binaryDiagnostics/AppleIpsPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -14,14 +15,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_apple_ips";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class AppleIpsService {
-  constructor(readonly provider: AppleIpsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class AppleIpsService extends BinaryDiagnosticService<AppleIpsPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -34,7 +28,6 @@ export class AppleIpsService {
         provider: this.provider,
         invalidOutputMessage:
           "Apple IPS provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedFileEvidence(

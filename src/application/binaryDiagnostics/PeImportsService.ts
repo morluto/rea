@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeImportsPort } from "../../ports/binaryDiagnostics/PeImportsPort.js";
@@ -12,23 +13,16 @@ import {
 import { peVa } from "../../domain/native/peAddressSpace.js";
 import { observedPeEvidence } from "./observedPeEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_imports";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class PeImportsService {
-  constructor(readonly provider: PeImportsPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class PeImportsService extends BinaryDiagnosticService<PeImportsPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectPeImportsInputSchema,
@@ -36,9 +30,7 @@ export class PeImportsService {
         provider: this.provider,
         invalidOutputMessage:
           "PE import provider returned malformed output or changed artifact identity.",
-        toParameters: (input) => input,
-        validateReport: (report, input) =>
-          report.artifact.path === input.path && validReport(report, input),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
           observedPeEvidence(
             value,
@@ -102,8 +94,6 @@ const validReport = (
   const descriptorsFit = (
     rows: readonly { location: { offset: number; bytes: number } }[],
   ) => rows.every((row) => inside(row.location));
-  // A slot VA is the image base plus its RVA; a report that disagrees
-  // cannot be cited as a provider address.
   const base = report.image_base;
   const vasAgree = (
     rows: readonly { functions: readonly PeImportFunction[] }[],

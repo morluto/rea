@@ -62,7 +62,6 @@ it.each([
   "requires the last ReadyToRun row to fit the file-backed section ($virtualSize bytes)",
   ({ virtualSize, admitted }) => {
     const bytes = nativeAotPeFixture();
-    // Move the two-row directory to the end of .rdata.
     bytes.copy(bytes, 0x9c0, 0x600, 0x640);
     bytes.fill(0, 0x600, 0x640);
     bytes.writeUInt32LE(virtualSize, 0x98 + 0xf0 + 40 + 8);

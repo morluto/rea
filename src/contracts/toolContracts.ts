@@ -6,6 +6,11 @@ import { SIGNAL_TOOL_CONTRACTS } from "./signals/signalToolContracts.js";
 import { WASM_TOOL_CONTRACTS } from "./wasm/wasmToolContracts.js";
 import { APK_SIGNATURE_TOOL_CONTRACTS } from "./apkSignature/apkSignatureToolContracts.js";
 import { EVM_TOOL_CONTRACTS } from "./evm/evmToolContracts.js";
+import { SOLIDITY_ABI_PAYLOAD_TOOL_CONTRACTS } from "./evm/solidityAbiPayloadToolContracts.js";
+import {
+  SOLIDITY_METADATA_TOOL_CONTRACTS,
+  SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS,
+} from "./evm/solidityMetadataToolContracts.js";
 import { DESKTOP_APPLICATION_TOOL_CONTRACTS } from "./desktopApplicationToolContracts.js";
 import { DESKTOP_BUILD_TOOL_CONTRACTS } from "./desktopBuildToolContracts.js";
 import { GO_TOOL_CONTRACTS } from "./go/goToolContracts.js";
@@ -19,11 +24,13 @@ import { PROTOBUF_DESCRIPTOR_TOOL_CONTRACTS } from "./managed/protobufDescriptor
 import { MANAGED_FEATURE_INVENTORY_TOOL_CONTRACTS } from "./managed/managedFeatureInventoryToolContracts.js";
 import { DEB_PACKAGE_TOOL_CONTRACTS } from "./deb/debPackageToolContracts.js";
 import { NUGET_NUPKG_TOOL_CONTRACTS } from "./nuget/nupkgToolContracts.js";
+import { PYTHON_WHEEL_TOOL_CONTRACTS } from "./python/pythonWheelToolContracts.js";
 import { VSIX_PACKAGE_TOOL_CONTRACTS } from "./vsix/vsixPackageToolContracts.js";
 import { OCI_IMAGE_LAYOUT_TOOL_CONTRACTS } from "./oci/ociImageLayoutToolContracts.js";
 import { YARA_TOOL_CONTRACTS } from "./yara/yaraToolContracts.js";
 import { ERLANG_BEAM_TOOL_CONTRACTS } from "./erlang/beamToolContracts.js";
 import { V8_CODE_CACHE_TOOL_CONTRACTS } from "./v8/v8CodeCacheToolContracts.js";
+import { JVM_DEBUG_METADATA_TOOL_CONTRACTS } from "./java/jvmDebugMetadataToolContracts.js";
 import { MAVEN_GRADLE_METADATA_TOOL_CONTRACTS } from "./java/mavenGradleMetadataToolContracts.js";
 import { SQLITE_TOOL_CONTRACTS } from "./sqlite/sqliteToolContracts.js";
 import { ANALYSIS_VIEW_TOOL_CONTRACTS } from "./analysisViewToolContracts.js";
@@ -37,6 +44,7 @@ import { ANDROID_TOOL_CONTRACTS } from "./android/androidToolContracts.js";
 import { APKTOOL_TOOL_CONTRACTS } from "./apktool/apktoolToolContracts.js";
 import { PCAP_TOOL_CONTRACTS } from "./pcap/pcapToolContracts.js";
 import { FLUTTER_TOOL_CONTRACTS } from "./flutter/flutterToolContracts.js";
+import { JVM_TOOL_CONTRACTS } from "./jvm/jvmToolContracts.js";
 import { JEB_TOOL_CONTRACTS } from "./jeb/jebToolContracts.js";
 import { ADB_TOOL_CONTRACTS } from "./adb/adbToolContracts.js";
 import { MANAGED_WORKFLOW_TOOL_CONTRACTS } from "./managed/managedWorkflowToolContracts.js";
@@ -60,10 +68,6 @@ import { ENVIRONMENT_TOOL_CONTRACTS } from "./environmentToolContracts.js";
 import { BROWSER_TOOL_CONTRACTS } from "./browserToolContracts.js";
 import { BROWSER_SCENARIO_TOOL_CONTRACTS } from "./browserScenarioToolContracts.js";
 
-/**
- * Canonical contract-array owners in public catalog order. Each public
- * contract belongs to exactly one of these groups.
- */
 const CATALOG_CONTRACT_GROUPS = {
   ANALYSIS_SETTINGS_TOOL_CONTRACTS,
   OFFICIAL_TOOL_CONTRACTS,
@@ -75,6 +79,9 @@ const CATALOG_CONTRACT_GROUPS = {
   RELEASE_EXPOSURE_TOOL_CONTRACTS,
   DESKTOP_APPLICATION_TOOL_CONTRACTS,
   EVM_TOOL_CONTRACTS,
+  SOLIDITY_METADATA_TOOL_CONTRACTS,
+  SOLIDITY_SOURCE_MAP_TOOL_CONTRACTS,
+  SOLIDITY_ABI_PAYLOAD_TOOL_CONTRACTS,
   GO_TOOL_CONTRACTS,
   IL2CPP_TOOL_CONTRACTS,
   MODEL_TOOL_CONTRACTS,
@@ -84,6 +91,7 @@ const CATALOG_CONTRACT_GROUPS = {
   PYTHON_PYC_TOOL_CONTRACTS,
   DEB_PACKAGE_TOOL_CONTRACTS,
   NUGET_NUPKG_TOOL_CONTRACTS,
+  PYTHON_WHEEL_TOOL_CONTRACTS,
   VSIX_PACKAGE_TOOL_CONTRACTS,
   BAML_TOOL_CONTRACTS,
   OCI_IMAGE_LAYOUT_TOOL_CONTRACTS,
@@ -91,6 +99,7 @@ const CATALOG_CONTRACT_GROUPS = {
   ERLANG_BEAM_TOOL_CONTRACTS,
   V8_CODE_CACHE_TOOL_CONTRACTS,
   MAVEN_GRADLE_METADATA_TOOL_CONTRACTS,
+  JVM_DEBUG_METADATA_TOOL_CONTRACTS,
   WASM_TOOL_CONTRACTS,
   APK_SIGNATURE_TOOL_CONTRACTS,
   SQLITE_TOOL_CONTRACTS,
@@ -103,6 +112,7 @@ const CATALOG_CONTRACT_GROUPS = {
   APKTOOL_TOOL_CONTRACTS,
   PCAP_TOOL_CONTRACTS,
   FLUTTER_TOOL_CONTRACTS,
+  JVM_TOOL_CONTRACTS,
   JEB_TOOL_CONTRACTS,
   ADB_TOOL_CONTRACTS,
   FIRMWARE_TOOL_CONTRACTS,
@@ -126,13 +136,8 @@ const CATALOG_CONTRACT_GROUPS = {
   FRIDA_TOOL_CONTRACTS,
 } as const;
 
-/**
- * Every named contract group: the catalog groups above plus provider-owned
- * subsets of one of them, which capability declarations may select whole.
- */
 export const TOOL_CONTRACT_GROUPS = {
   ...CATALOG_CONTRACT_GROUPS,
-  // Both are subsets of BROWSER_PROVIDER_TOOL_CONTRACTS.
   BROWSER_TOOL_CONTRACTS,
   BROWSER_SCENARIO_TOOL_CONTRACTS,
 } as const;
@@ -142,12 +147,10 @@ export type ToolContractGroupId = keyof typeof TOOL_CONTRACT_GROUPS;
 type CatalogContract =
   (typeof CATALOG_CONTRACT_GROUPS)[keyof typeof CATALOG_CONTRACT_GROUPS][number];
 
-/** Complete ordered public inventory used by registration and verification. */
 export const TOOL_CONTRACTS: readonly CatalogContract[] = Object.values(
   CATALOG_CONTRACT_GROUPS,
 ).flat();
 
-/** Public tool contract paired with its canonical catalog index. */
 export interface ToolContractEntry {
   readonly contract: CatalogContract;
   readonly index: number;
@@ -157,12 +160,10 @@ const TOOL_CONTRACTS_BY_NAME: ReadonlyMap<string, ToolContractEntry> = new Map(
   TOOL_CONTRACTS.map((contract, index) => [contract.name, { contract, index }]),
 );
 
-/** Resolve a public contract entry in catalog order in O(1). */
 export const toolContractEntry = (
   name: string,
 ): ToolContractEntry | undefined => TOOL_CONTRACTS_BY_NAME.get(name);
 
-/** Resolve a public contract by name while retaining its exact schema types. */
 export const toolContract = <
   Name extends (typeof TOOL_CONTRACTS)[number]["name"],
 >(

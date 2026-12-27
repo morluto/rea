@@ -17,7 +17,6 @@ import {
   type AppleBundleTree,
 } from "./appleBundleAnatomy.js";
 
-/** Apple's documented bundle layout that every placement rule cites. */
 const APPLE_BUNDLE_PLACEMENT_REFERENCE =
   "https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle";
 
@@ -46,7 +45,6 @@ const APPLE_RULES: Readonly<Record<PlacementRule, string>> = {
     "The code-signing machinery assumes that any directory with a name that contains a dot is a bundle.",
 };
 
-/** These rules need facts the inventory projection does not read. */
 const NOT_EVALUATED: Partial<Readonly<Record<PlacementRule, string>>> = {
   "standalone-dynamic-library":
     "Not evaluated: the bundle platform is not established from target content, such as the main executable's build-platform load command, and Mach-O file types are not read. A shallow layout does not tell iOS, tvOS, and watchOS from visionOS, which the rule does not name.",
@@ -67,11 +65,9 @@ const placementFindingSchema = z.strictObject({
   location: pathSchema,
   path: pathSchema,
   entry_kind: z.enum(["file", "directory", "symlink"]),
-  /** Placed Mach-O images at or below `path`; `mach_o_images` lists each once. */
   mach_o_image_count: z.int().min(0),
 });
 
-/** Static mismatches between observed placement and Apple's documented bundle layout. */
 export const appleBundlePlacementSchema = z.strictObject({
   reference: z.literal(APPLE_BUNDLE_PLACEMENT_REFERENCE),
   rules: z.array(
@@ -84,7 +80,6 @@ export const appleBundlePlacementSchema = z.strictObject({
     }),
   ),
   findings: z.array(placementFindingSchema),
-  /** Each Mach-O image under a finding's path, once, however many findings contain it. */
   mach_o_images: z.array(machOImageSchema),
 });
 
@@ -94,7 +89,6 @@ type Bundle = z.infer<typeof appleBundleSchema>;
 type EntryKind = Finding["entry_kind"];
 type Image = z.infer<typeof machOImageSchema>;
 
-/** Code locations from Apple's table, relative to a bundle's content directory. */
 const MACOS_CODE_LOCATIONS = [
   ["MacOS"],
   ["Frameworks"],
@@ -113,17 +107,8 @@ const FRAMEWORK_VERSION_CODE_LOCATIONS = [
   ["PlugIns"],
   ["Helpers"],
 ] as const;
-// AppClips/ and Watch/ are iOS-only; the layout does not establish iOS.
 const IOS_FAMILY_CODE_LOCATIONS = [["Frameworks"], ["PlugIns"]] as const;
 
-/**
- * Evaluate the placement rules whose facts the anatomy owns: observed layout,
- * entry kind, path, and Mach-O content format from magic. Archive members
- * (paths below another inventoried file, including an application found
- * inside an inventoried archive) are not placed in the bundle. Partial pages
- * can list an archive's members without the archive, so there a path is
- * placed only below listed directories; otherwise its membership is unknown.
- */
 export const projectAppleBundlePlacement = (
   anatomy: AppleBundleAnatomy,
   inventoryComplete: boolean,
@@ -204,17 +189,10 @@ export const projectAppleBundlePlacement = (
   };
 };
 
-/**
- * Proper ancestors, outermost first; null when the path is outside every
- * application root or below an inventoried file such as an archive; "unknown"
- * when partial pages leave an enclosing path unlisted.
- */
 type Placement = string[] | null | "unknown";
 
-/** Paths inside an application root, excluding members of inventoried files such as archives. */
 interface PlacementScope {
   readonly ancestors: (path: string) => Placement;
-  /** The same decision for a directory, such as a bundle, that must itself be listed. */
   readonly directory: (path: string) => Placement;
 }
 
@@ -224,14 +202,10 @@ const placementScope = (
 ): PlacementScope => {
   const files = new Set(fileEntries(tree).map(({ path }) => path));
   const rootSet = new Set(roots);
-  // Complete inventories list every enclosing entry, so an unlisted path there
-  // is an implied directory. Partial pages can omit an archive's own entry.
   const unlisted = (path: string): boolean =>
     !inventoryComplete && !tree.listedDirectories.has(path);
   const ancestors = (path: string): Placement => {
     if (!isWithinAnyRoot(path, rootSet)) return null;
-    // A selected archive is the inventory itself, not an entry, so only a
-    // file inside the inventory can make this path an archive member.
     const enclosing = ancestorsOf(path);
     if (enclosing.some((ancestor) => files.has(ancestor))) return null;
     return enclosing.some(unlisted) ? "unknown" : enclosing;
@@ -247,12 +221,6 @@ const placementScope = (
   };
 };
 
-/**
- * One pass over file entries: report each outermost Mach-O item under a
- * resource location, and count the Mach-O images under every finding. Nested
- * findings contain the same image, so the image record is retained once and
- * each containing finding only counts it.
- */
 const scanEntries = (
   tree: AppleBundleTree,
   placement: PlacementScope,
@@ -260,7 +228,6 @@ const scanEntries = (
   context: {
     readonly bundlePaths: ReadonlySet<string>;
     readonly targets: readonly Finding[];
-    /** Receives examined paths whose archive membership is unknown. */
     readonly unplaced: string[];
   },
 ): {
@@ -280,7 +247,6 @@ const scanEntries = (
   const resourceUnknown: string[] = [];
   const groupingUnknown: string[] = [];
   for (const entry of fileEntries(tree)) {
-    // The index keeps one occurrence of a repeated path, so its content is unknown.
     const content = tree.duplicateFiles.has(entry.path)
       ? "unknown"
       : contentOf(entry);
@@ -308,7 +274,6 @@ const scanEntries = (
       continue;
     }
     if (location !== undefined && owner !== undefined) {
-      // The outermost nested bundle is the misplaced item; otherwise the file is.
       const item =
         ancestors
           .slice(index + 1)
@@ -402,7 +367,6 @@ const contentOf = ({
   return "other";
 };
 
-/** Proper ancestor paths, outermost first. */
 const ancestorsOf = (path: string): string[] => {
   const ancestors: string[] = [];
   for (
@@ -433,7 +397,6 @@ const unplacedLimitation = (paths: readonly string[]): string[] => {
   ];
 };
 
-/** Resource locations of observed macOS layouts; shallow layouts mix code and resources. */
 const resourceDirectories = (bundle: Bundle, tree: AppleBundleTree): string[] =>
   bundle.layout === "shallow"
     ? []
@@ -442,7 +405,6 @@ const resourceDirectories = (bundle: Bundle, tree: AppleBundleTree): string[] =>
         return resources === null ? [] : [resources];
       });
 
-/** Child names with one kind each; a file wins over directories implied by its members. */
 const childKinds = (
   tree: AppleBundleTree,
   directory: string,
@@ -457,15 +419,9 @@ const childKinds = (
   return kinds;
 };
 
-/**
- * Framework-only rules need both facts: the anatomy derives the versioned
- * layout from an observed Versions/ directory, which any bundle can contain,
- * and the framework role from the bundle's extension.
- */
 const isVersionedFramework = ({ layout, role }: Bundle): boolean =>
   layout === "versioned-framework" && role === "framework";
 
-/** Root entries other than Versions and symlinks, and Versions entries other than versions and Current. */
 const frameworkRootContent = (
   bundle: Bundle,
   tree: AppleBundleTree,
@@ -510,7 +466,6 @@ const codeLocations = (bundle: Bundle, tree: AppleBundleTree): string[] =>
     }),
   );
 
-/** Directories directly in a code location that the anatomy does not identify as bundles. */
 const groupingDirectories = (
   bundle: Bundle,
   tree: AppleBundleTree,
@@ -522,7 +477,6 @@ const groupingDirectories = (
       const path = joinPath(location, name);
       if (kind !== "directory" || bundlePaths.has(path)) return [];
       const dotted = name.includes(".");
-      // A partial inventory can omit the anatomy of a dotted directory.
       if (dotted && !inventoryComplete) return [];
       const rules: Finding["rules"] = dotted
         ? ["grouping-directory-in-code-location", "dotted-directory-name"]

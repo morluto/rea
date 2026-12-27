@@ -164,8 +164,6 @@ describe("JSON shape completeness and ordering", () => {
     }
   });
 
-  // The caller's byte allowance is the only bound: a shape that fits exactly
-  // is complete, and one byte less is a capacity refusal naming both sizes.
   it("retains every parsed property within the byte allowance and refuses one byte less", () => {
     const source = JSON.stringify(
       Object.fromEntries(

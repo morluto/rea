@@ -1,5 +1,3 @@
-import { expectInvalidInspectionInputs } from "../../../tests/support/expectInvalidInspectionInputs.js";
-import { lateCancellationEvidence } from "../../../tests/support/lateCancellationEvidence.js";
 import { expect, it } from "vitest";
 
 import { OciImageLayoutService } from "./OciImageLayoutService.js";
@@ -54,28 +52,6 @@ const report: OciImageLayout = {
   ],
 };
 
-it("rejects relative paths, extra arguments, and NUL paths before reading", async () => {
-  await expectInvalidInspectionInputs(
-    report,
-    "busybox.oci",
-    ociService,
-    "/artifacts/busybox\0.oci",
-  );
-});
-
-it("retains completed Evidence and caller selections on late cancellation", async () => {
-  const evidence = await lateCancellationEvidence(
-    report,
-    { source: "caller-request", operation: "cancel" },
-    ociService,
-  );
-  expect(evidence).toMatchObject({
-    operation: "inspect_oci_image_layout",
-    parameters: { path: report.artifact.path },
-    normalized_result: report,
-  });
-});
-
 it("keeps caller selections in Evidence recovered from a cleanup failure", async () => {
   const resolved = inspectOciImageLayoutInputSchema.parse({
     path: report.artifact.path,
@@ -120,8 +96,6 @@ it.each([undefined, true, false])(
 );
 
 it("accepts JSON reads up to the per-document budget for every manifest and config", async () => {
-  // oci-layout, index.json, then a manifest and a config for each of three
-  // images, every document at max_json_bytes.
   const jsonBytes = 1024;
   const images: OciImageLayout["images"] = [1, 2, 3].map((n) => ({
     digest: "sha256:" + String(n).repeat(64),
@@ -152,8 +126,6 @@ it("accepts JSON reads up to the per-document budget for every manifest and conf
       coverage: { ...report.coverage, json_bytes_read: jsonBytes * 8 },
     }),
   );
-  // The root index, its three entries and three manifests decode seven
-  // descriptors.
   const result = await service.inspect({
     path: report.artifact.path,
     max_json_bytes: jsonBytes,

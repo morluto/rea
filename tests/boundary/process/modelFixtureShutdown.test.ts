@@ -122,8 +122,6 @@ const serverRequestSchema = z.object({
   server: z.instanceof(Server),
 });
 
-// This scoped Node diagnostic observes real HTTP resources; the producers keep
-// their existing public API, request parsers, callbacks and filesystem writes.
 for (const protocol of protocols)
   for (const outcome of ["success", "late-error"] as const)
     it(`${protocol.name} joins a disconnected request's ${outcome} finalization before fixture close`, async () => {
@@ -186,8 +184,6 @@ for (const protocol of protocols)
           agent: false,
           headers: { "content-type": "application/json" },
         });
-        // A peer disconnect is the authored stimulus, so observe its error and
-        // close independently rather than letting ECONNRESET escape the test.
         client.on("error", () => {});
         client.once("socket", (socket) => {
           socket.once("close", () => clientSocketClosed.resolve());
@@ -219,9 +215,6 @@ for (const protocol of protocols)
             cause,
           }),
         );
-        // Node emits server close and invokes close callbacks together. The
-        // following check-phase barrier lets those callbacks and their promise
-        // reactions settle; no elapsed duration decides whether work was joined.
         const transportClosed = serverClosed.promise.then(async () => {
           await setImmediate();
           return { kind: "transport-closed" as const };
@@ -268,8 +261,6 @@ for (const protocol of protocols)
             )
               throw cleanup.cause;
           }
-          // The baseline close does not join handlers. Let the released callback
-          // finish its producer catch before removing the test-owned directory.
           await setImmediate();
         } finally {
           diagnostic.unsubscribe(observeRequest);
@@ -378,8 +369,6 @@ for (const protocol of protocols)
           },
         ),
       );
-      // Admission is acknowledged and its live request still needs a response.
-      // Give both close calls a check-phase turn while that work remains gated.
       await setImmediate();
       expect(closedCalls).toBe(0);
       expect(callbackFinished).toBe(false);

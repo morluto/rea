@@ -1,8 +1,7 @@
 import { requireOutputSchema } from "./toolOutputSchemaPrimitives.js";
-import { jsonObjectSchema } from "../domain/jsonValue.js";
 import { analysisDetailSummaryDefaultSchema } from "./analysisDetail.js";
 import { enhancedInputSchemas } from "./enhancedInputs.js";
-import { TOOL_EXAMPLE_OVERRIDES } from "./toolContractExamples.js";
+import { examplesFor } from "./toolContractHelpers.js";
 import type { ToolContract } from "./toolContractTypes.js";
 import type { EffectAudit } from "./toolEffects.js";
 import {
@@ -19,11 +18,6 @@ type FunctionWorkflowName =
   | "inspect_native_api"
   | "inspect_procedure_hardware_instructions";
 
-/**
- * MCP inputs: the provider input plus analyze_function's delivery detail, which
- * the tool handler separates before any provider call. Composed workflows such
- * as inspect_native_api build provider inputs from enhancedInputSchemas alone.
- */
 export const functionWorkflowInputSchemas = {
   analyze_function: enhancedInputSchemas.analyze_function.extend({
     detail: analysisDetailSummaryDefaultSchema,
@@ -33,7 +27,6 @@ export const functionWorkflowInputSchemas = {
     enhancedInputSchemas.inspect_procedure_hardware_instructions,
 } as const;
 
-/** The contracts below that the CLI exposes as commands. */
 const FUNCTION_WORKFLOW_CLI_CONTRACTS: ReadonlySet<string> = new Set([
   "inspect_native_api",
   "inspect_procedure_hardware_instructions",
@@ -57,18 +50,10 @@ const functionWorkflow = <Name extends FunctionWorkflowName>(
     availability: "active-target",
     inputSchema,
     outputSchema,
-    examples: [
-      {
-        title: `Example ${name.replaceAll("_", " ")} request`,
-        input: jsonObjectSchema.parse(
-          inputSchema.parse(TOOL_EXAMPLE_OVERRIDES[name] ?? {}),
-        ),
-      },
-    ],
+    examples: examplesFor(name, inputSchema),
   } satisfies ToolContract<Name, typeof inputSchema, typeof outputSchema>;
 };
 
-/** Function dossier and native API reconstruction workflow contracts. */
 export const FUNCTION_WORKFLOW_TOOL_CONTRACTS = [
   functionWorkflow(
     "analyze_function",

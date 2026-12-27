@@ -23,12 +23,10 @@ interface ChangeGraphInput {
   readonly items: readonly ApplicationVersionComparisonItem[];
 }
 
-/** Complete cross-version graph projection. */
 export interface ApplicationChangeGraphProjection {
   readonly graph: JavaScriptApplicationGraph;
 }
 
-/** Merge compared nodes and add inferred right-to-left changed_from edges. */
 export const buildJavaScriptApplicationChangeGraph = (
   input: ChangeGraphInput,
 ): ApplicationChangeGraphProjection => {
@@ -38,7 +36,7 @@ export const buildJavaScriptApplicationChangeGraph = (
     compareUnicodeCodePoints(left.node_id, right.node_id),
   );
   const retained = new Set(mergedNodes.map(({ node_id }) => node_id));
-  const preferredRoots = uniqueSorted([
+  const rootNodeIds = uniqueSorted([
     ...input.right.root_node_ids,
     ...input.left.root_node_ids,
   ]).filter((nodeId) => retained.has(nodeId));
@@ -59,7 +57,6 @@ export const buildJavaScriptApplicationChangeGraph = (
     changedFromEdge(item, input, retained, leftById, rightById),
   );
   const candidateEdges = uniqueEdges([...sourceEdges, ...comparisonEdges]);
-  const rootNodeIds = preferredRoots.filter((nodeId) => retained.has(nodeId));
   const fallbackRoot = mergedNodes[0]?.node_id;
   const steps = createImmutableJavaScriptApplicationGraphSteps({
     schema: "JavaScriptApplicationGraph",
@@ -110,7 +107,6 @@ const changedFromEdge = (
   if (
     item.match.status !== "matched" ||
     item.status === "unchanged" ||
-    // Pairing and uncertainty remain in the item; neither establishes a change.
     (item.status === "unknown" &&
       !item.dimensions.some(
         (dimension) => dimension !== "location" && dimension !== "coverage",
@@ -182,10 +178,6 @@ const comparisonEvidence = (
   };
 };
 
-/**
- * The coverage both source graphs support, for the change graph and each
- * `changed_from` edge. A source that cannot tell makes it unknown.
- */
 const changeGraphCoverage = (
   input: ChangeGraphInput,
 ): JavaScriptApplicationGraph["coverage"] => {

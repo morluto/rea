@@ -14,24 +14,31 @@ import {
 } from "../domain/evidence.js";
 import { jsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 
-/** The own JSON capture and the facts admitted by its named output contract. */
 export interface BrowserScenarioEvidenceReport {
   readonly source: JsonValue;
   readonly facts: BrowserScenarioCapture;
 }
 
-/** Recorded parameters and their digest never contain redacted literal credentials. */
 const browserScenarioParameters = (
   scenario: BrowserScenario,
 ): EvidenceObservation["parameters"] => {
-  const recorded = scenarioWithRedactedLiteralCredentials(scenario);
+  const redacted = scenarioWithRedactedLiteralCredentials(scenario);
+  const recorded =
+    redacted.browser.mode === "connect"
+      ? {
+          ...redacted,
+          browser: {
+            ...redacted.browser,
+            cdp_endpoint: redacted.browser.cdp_endpoint.recorded,
+          },
+        }
+      : redacted;
   return {
     ...jsonObjectSchema.parse(recorded),
     scenario_sha256: digestCanonicalValue(recorded, "Browser scenario"),
   };
 };
 
-/** Create Evidence without retaining resolved scenario secret values. */
 export const createBrowserScenarioEvidence = (
   scenario: BrowserScenario,
   report: BrowserScenarioEvidenceReport,

@@ -1,6 +1,5 @@
 import { resolve } from "node:path";
 
-/** Inert inputs for reference validation; no browser or secret value is used. */
 export const browserScenarioReferences = (
   placement: "query" | "storage" | "session-storage" | "cookie",
   count: number,

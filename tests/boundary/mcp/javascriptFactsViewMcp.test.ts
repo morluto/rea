@@ -1,7 +1,7 @@
 import { withCanonicalOutputSchema } from "../../fixtures/canonicalOutputSchema.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { connectRetainedFacts } from "../../fixtures/applicationMcpHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
@@ -14,6 +14,16 @@ import {
   analysisViewBindJavaScriptGraphs,
 } from "../../fixtures/analysisView.js";
 import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
+import * as comparisonSemantics from "../../../src/domain/comparisonSemantics.js";
+import * as evidenceInputResolver from "../../../src/application/EvidenceInputResolver.js";
+import * as mapLists from "../../../src/domain/appendToMapList.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import { createServer } from "../../../src/server/createServer.js";
+import {
+  createDeferred,
+  createTestBinarySession,
+} from "../../fixtures/binarySession.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 import {
   analysisViewResultSchema,
   type AnalysisViewResult,
@@ -44,7 +54,6 @@ const facts = async (
   return { evidence, page, wire };
 };
 
-/** Summary counts and both Evidence lookup paths preserve selected/excluded source facts. */
 const expectSelectedSourceCoverage = async (
   harness: Awaited<ReturnType<typeof connectRetainedFacts>>,
   parent: Evidence,
@@ -391,3 +400,495 @@ it("uses exact evidence locations without normalizing display properties or drop
     next_offset: null,
   });
 });
+
+const connectWideFacts = async (indexState: "cold" | "warm") => {
+  const base = analysisViewJavaScriptAnalysis();
+  const template = base.graph.nodes[0]!;
+  const observation = template.observations[0]!;
+  const path = "wide.js";
+  const observationCount = 2_049;
+  const sha256 = "9".repeat(64);
+  const node = createJavaScriptApplicationNode({
+    kind: "javascript-asset",
+    identity: {
+      strategy: "content-digest",
+      stability: "global-exact",
+      sha256,
+    },
+    observations: Array.from({ length: observationCount }, (_, index) => ({
+      label: `Observation ${String(index)}`,
+      properties: {
+        groupTag: index % 2 === 0 ? "even" : "odd",
+        index,
+      },
+      evidence: {
+        ...observation.evidence,
+        artifact: { available: true, artifact_id: `art_${sha256}`, sha256 },
+        location: { available: true, value: { kind: "artifact-path", path } },
+      },
+    })),
+  });
+  const graph = createJavaScriptApplicationGraph({
+    schema: "JavaScriptApplicationGraph",
+    root_node_ids: [template.node_id],
+    nodes: [template, node],
+    edges: [],
+    coverage: base.graph.coverage,
+    limitations: [],
+  });
+  const parent = analysisViewJavaScriptEvidence(
+    analysisViewBindJavaScriptGraphs(base, graph),
+  );
+  const session = createTestBinarySession(() => {
+    throw new Error("Reading retained facts must not start a provider");
+  });
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const server = createServer(
+    { kind: "session", session },
+    { environment: {} },
+  );
+  const client = await linkFixtureClient(server, {
+    name: "wide-fact-cancellation",
+    version: "1",
+  });
+  const controller = new AbortController();
+  onTestFinished(async () => {
+    controller.abort();
+    await client.close();
+    await server.close();
+    await session.close();
+  });
+  const source = {
+    kind: "retained-evidence",
+    evidence_id: parent.evidence_id,
+  };
+  const where = { paths: [path] };
+  const name = "inspect_analysis_view";
+  if (indexState === "warm") {
+    const warm = await client.callTool({
+      name,
+      arguments: {
+        source,
+        view: {
+          kind: "javascript-facts",
+          where,
+          property_keys: [],
+          limit: 1,
+        },
+      },
+    });
+    expect(warm.isError).not.toBe(true);
+  }
+  const retainedBefore = session.investigationStatistics().evidence_records;
+  expect(retainedBefore).toBeGreaterThan(0);
+  return {
+    client,
+    session,
+    server,
+    controller,
+    source,
+    where,
+    name,
+    retainedBefore,
+    observationCount,
+    observations: node.observations,
+  };
+};
+
+it.each(["cold", "warm"] as const)(
+  "stops a cancelled MCP JavaScript facts page with a %s index",
+  async (indexState) => {
+    const {
+      client,
+      session,
+      server,
+      controller,
+      source,
+      where,
+      name,
+      retainedBefore,
+      observationCount,
+      observations,
+    } = await connectWideFacts(indexState);
+    const view = {
+      kind: "javascript-facts",
+      where: { ...where, properties: [{ key: "groupTag", values: ["even"] }] },
+      property_keys: ["index"],
+      limit: 1,
+    };
+    const request = { name, arguments: { source, view } };
+    const reachedCancellation = createDeferred<void>();
+    const reason = new Error("stop reading retained observations");
+    const originalResolve = evidenceInputResolver.resolveEvidenceInput;
+    const resolve = vi
+      .spyOn(evidenceInputResolver, "resolveEvidenceInput")
+      .mockImplementationOnce((...args) => {
+        const result = originalResolve(...args);
+        if (result.ok && result.value.evidence_id === source.evidence_id) {
+          setImmediate(() => {
+            controller.abort(reason);
+            reachedCancellation.resolve();
+          });
+        }
+        return result;
+      });
+    const indexing = vi.spyOn(mapLists, "appendToMapList");
+    const observed = observeToolCall(name, { kind: "none" });
+    try {
+      const call = client.callTool(request, { signal: controller.signal });
+      const outcome = await call.then(
+        () => ({ status: "fulfilled" as const }),
+        (error: unknown) => ({ status: "rejected" as const, error }),
+      );
+      expect(resolve.mock.results[0]?.value).toMatchObject({
+        ok: true,
+        value: { evidence_id: source.evidence_id },
+      });
+      await reachedCancellation.promise;
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        error: {
+          code: "REQUEST_TIMEOUT",
+          message: expect.stringContaining(reason.message),
+        },
+      });
+      await observed.cancelled(
+        new Promise<never>(() => undefined),
+        "retained facts scan",
+      );
+      expect(await server.drainRequests()).toBe(true);
+      expect(observed.replies).toEqual([]);
+      expect(session.investigationStatistics().evidence_records).toBe(
+        retainedBefore,
+      );
+      const pathWrites = indexing.mock.calls.filter(
+        ([, key]) => key === where.paths[0],
+      ).length;
+      if (indexState === "cold") {
+        expect(pathWrites).toBeGreaterThan(0);
+        expect(pathWrites).toBeLessThan(observationCount * 2);
+      } else {
+        expect(pathWrites).toBe(0);
+      }
+    } finally {
+      controller.abort();
+      observed.restore();
+      indexing.mockRestore();
+      resolve.mockRestore();
+    }
+
+    await expect(client.ping()).resolves.toEqual({});
+    const expected = observations.filter(
+      ({ properties }) => properties.groupTag === "even",
+    );
+    expect(expected).toHaveLength(1_025);
+    for (const offset of [0, expected.length - 1]) {
+      const reply = await client.callTool({
+        name,
+        arguments: { source, view: { ...view, offset } },
+      });
+      expect(
+        parseEvidence(reply.structuredContent).normalized_result,
+      ).toMatchObject({
+        rows: [
+          {
+            observation_id: expected[offset]?.observation_id,
+            properties: { index: expected[offset]?.properties.index },
+          },
+        ],
+        coverage: { total: 1_025, next_offset: offset === 0 ? 1 : null },
+      });
+    }
+  },
+);
+
+it.each(["cold", "warm"] as const)(
+  "stops a cancelled MCP JavaScript fact-group scan with a %s index",
+  async (indexState) => {
+    const {
+      client,
+      session,
+      server,
+      controller,
+      source,
+      where,
+      name,
+      retainedBefore,
+      observationCount,
+    } = await connectWideFacts(indexState);
+    const view = {
+      kind: "javascript-fact-groups",
+      where,
+      group_by: ["groupTag"],
+      limit: 1,
+    };
+    const request = { name, arguments: { source, view } };
+    const canonical = comparisonSemantics.canonicalJson;
+    const reason = new Error("stop grouping retained observations");
+    let grouped = 0;
+    let cancellation: NodeJS.Immediate | undefined;
+    const observe = vi
+      .spyOn(comparisonSemantics, "canonicalJson")
+      .mockImplementation((value, context) => {
+        if (context === "JavaScript fact group" && ++grouped === 1)
+          cancellation = setImmediate(() => controller.abort(reason));
+        return canonical(value, context);
+      });
+    onTestFinished(() => {
+      if (cancellation !== undefined) clearImmediate(cancellation);
+      observe.mockRestore();
+    });
+
+    await expect(
+      client.callTool(request, { signal: controller.signal }),
+    ).rejects.toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    expect(await server.drainRequests()).toBe(true);
+    expect(grouped).toBeGreaterThan(0);
+    expect(grouped).toBeLessThan(observationCount);
+    expect(session.investigationStatistics().evidence_records).toBe(
+      retainedBefore,
+    );
+    observe.mockRestore();
+    await expect(client.ping()).resolves.toEqual({});
+
+    const first = await client.callTool(request);
+    const second = await client.callTool({
+      name,
+      arguments: { source, view: { ...view, offset: 1 } },
+    });
+    expect(
+      parseEvidence(first.structuredContent).normalized_result,
+    ).toMatchObject({
+      rows: [
+        {
+          properties: { groupTag: "even" },
+          observation_count: 1_025,
+          node_count: 1,
+        },
+      ],
+      coverage: { total: 2, next_offset: 1 },
+    });
+    expect(
+      parseEvidence(second.structuredContent).normalized_result,
+    ).toMatchObject({
+      rows: [
+        {
+          properties: { groupTag: "odd" },
+          observation_count: 1_024,
+          node_count: 1,
+        },
+      ],
+      coverage: { total: 2, next_offset: null },
+    });
+  },
+);
+
+it.each(["ordinary", "oversized-singleton"] as const)(
+  "bounds javascript-facts and javascript-fact-groups MCP pages across %s rows",
+  async (mode) => {
+    const base = analysisViewJavaScriptAnalysis();
+    const template = base.graph.nodes[0]!;
+    const obs = template.observations[0]!;
+    const orderedDigests =
+      mode === "ordinary"
+        ? undefined
+        : Array.from({ length: 3 }, (_, index) => {
+            const sha256 =
+              String((index % 9) + 1).repeat(63) + String(index % 10);
+            const probe = createJavaScriptApplicationNode({
+              kind: "javascript-asset",
+              identity: {
+                strategy: "content-digest",
+                stability: "global-exact",
+                sha256,
+              },
+              observations: [
+                {
+                  label: "probe",
+                  properties: {},
+                  evidence: obs.evidence,
+                },
+              ],
+            });
+            return { sha256, node_id: probe.node_id };
+          })
+            .sort((left, right) =>
+              left.node_id < right.node_id
+                ? -1
+                : left.node_id > right.node_id
+                  ? 1
+                  : 0,
+            )
+            .map((entry) => entry.sha256);
+    const specs =
+      mode === "ordinary"
+        ? Array.from({ length: 16 }, (_, index) => ({
+            payload: `v${String(index)}:${"x".repeat(90_000)}`,
+            group: `g${String(index)}:${"y".repeat(90_000)}`,
+          }))
+        : [
+            { payload: "head", group: "ga" },
+            {
+              payload: "z".repeat(1_200_000),
+              group: `gb:${"w".repeat(1_200_000)}`,
+            },
+            { payload: "tail", group: "gc" },
+          ];
+    const extraNodes = specs.map((spec, index) => {
+      const sha256 =
+        orderedDigests?.[index] ??
+        String((index % 9) + 1).repeat(63) + String(index % 10);
+      const path = `src/mod-${String(index)}.js`;
+      return createJavaScriptApplicationNode({
+        kind: "javascript-asset",
+        identity: {
+          strategy: "content-digest",
+          stability: "global-exact",
+          sha256,
+        },
+        observations: [
+          {
+            label: path,
+            properties: { path, payload: spec.payload, groupTag: spec.group },
+            evidence: {
+              ...obs.evidence,
+              artifact: {
+                available: true,
+                artifact_id: `art_${sha256}`,
+                sha256,
+              },
+              location: {
+                available: true,
+                value: { kind: "artifact-path", path },
+              },
+            },
+          },
+        ],
+      });
+    });
+    const nodes = [template, ...extraNodes];
+    const graph = createJavaScriptApplicationGraph({
+      schema: "JavaScriptApplicationGraph",
+      root_node_ids: [template.node_id],
+      nodes,
+      edges: [],
+      coverage: base.graph.coverage,
+      limitations: [],
+    });
+    const bigIndex =
+      mode === "oversized-singleton"
+        ? graph.nodes.findIndex((node) =>
+            node.observations.some(
+              (o) =>
+                typeof o.properties.payload === "string" &&
+                o.properties.payload.length > 1_000_000,
+            ),
+          )
+        : -1;
+    if (mode === "oversized-singleton") {
+      expect(bigIndex).toBeGreaterThan(0);
+      expect(bigIndex).toBeLessThan(nodes.length - 1);
+    }
+    const parent = analysisViewJavaScriptEvidence(
+      analysisViewBindJavaScriptGraphs(base, graph),
+    );
+    const harness = await connectRetainedFacts();
+    expect(harness.session.recordEvidence(parent).ok).toBe(true);
+    const source = {
+      kind: "retained-evidence",
+      evidence_id: parent.evidence_id,
+    };
+
+    const collect = async (
+      kind: "javascript-facts" | "javascript-fact-groups",
+    ) => {
+      const collected: unknown[] = [];
+      const offsets: Array<number | null> = [];
+      const pageSizes: number[] = [];
+      const pageBytes: number[] = [];
+      let next: number | null = 0;
+      while (next !== null) {
+        const reply = await harness.client.callTool({
+          name: "inspect_analysis_view",
+          arguments: {
+            source,
+            view:
+              kind === "javascript-facts"
+                ? {
+                    kind,
+                    where: {},
+                    property_keys: ["payload"],
+                    offset: next,
+                    limit: 64,
+                  }
+                : {
+                    kind,
+                    where: {},
+                    group_by: ["groupTag"],
+                    offset: next,
+                    limit: 64,
+                  },
+          },
+        });
+        expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
+        const page = analysisViewResultSchema.parse(
+          parseEvidence(reply.structuredContent).normalized_result,
+        );
+        if (page.kind !== kind) throw new Error(`Expected ${kind}`);
+        const bytes = Buffer.byteLength(JSON.stringify(page));
+        if (mode === "ordinary") expect(bytes).toBeLessThanOrEqual(1_048_576);
+        expect(page.coverage.total).toBe(nodes.length);
+        expect(page.rows.length).toBeGreaterThan(0);
+        collected.push(...page.rows);
+        pageSizes.push(page.rows.length);
+        pageBytes.push(bytes);
+        next = page.coverage.next_offset;
+        offsets.push(next);
+        expect(offsets.length).toBeLessThanOrEqual(nodes.length);
+      }
+      return { collected, offsets, pageSizes, pageBytes };
+    };
+
+    const factsPages = await collect("javascript-facts");
+    const groupPages = await collect("javascript-fact-groups");
+    expect(factsPages.collected).toEqual(
+      graph.nodes.flatMap(({ node_id, observations }) =>
+        observations.map(({ observation_id }) =>
+          expect.objectContaining({ node_id, observation_id }),
+        ),
+      ),
+    );
+    const groupProperties = [
+      ...specs
+        .map(({ group }) => group)
+        .sort()
+        .map((groupTag) => ({ groupTag })),
+      {},
+    ];
+    expect(groupPages.collected).toEqual(
+      groupProperties.map((properties) => ({
+        properties,
+        observation_count: 1,
+        node_count: 1,
+      })),
+    );
+    if (mode === "oversized-singleton") {
+      expect(factsPages.offsets).toEqual([bigIndex, bigIndex + 1, null]);
+      expect(groupPages.offsets).toEqual([1, 2, null]);
+      expect(factsPages.pageSizes[1]).toBe(1);
+      expect(factsPages.pageBytes[1]).toBeGreaterThan(1_048_576);
+      expect(factsPages.pageBytes[0]).toBeLessThanOrEqual(1_048_576);
+      expect(factsPages.pageBytes[2]).toBeLessThanOrEqual(1_048_576);
+      expect(groupPages.pageSizes[1]).toBe(1);
+      expect(groupPages.pageBytes[1]).toBeGreaterThan(1_048_576);
+      expect(groupPages.pageBytes[0]).toBeLessThanOrEqual(1_048_576);
+      expect(groupPages.pageBytes[2]).toBeLessThanOrEqual(1_048_576);
+    } else {
+      expect(factsPages.offsets.length).toBeGreaterThan(1);
+      expect(groupPages.offsets.length).toBeGreaterThan(1);
+    }
+  },
+);

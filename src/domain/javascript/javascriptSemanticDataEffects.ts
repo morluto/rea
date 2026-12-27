@@ -1,3 +1,4 @@
+import { appendToMapList } from "../appendToMapList.js";
 import * as t from "@babel/types";
 import { knownCoverage } from "../coverageAccumulator.js";
 import {
@@ -47,6 +48,7 @@ import {
   semanticProjectedBindingFacts,
   traverseDataEffects as traverseWithContext,
   type DataEffectTraversalContext as TraversalContext,
+  createDataEffectTraversalContext,
 } from "./javascriptSemanticDataEffectHelpers.js";
 import {
   isIntrinsicGlobalReference,
@@ -74,19 +76,12 @@ interface RequestCandidate {
   readonly operation: JavaScriptSemanticRequestOperation;
 }
 
-/** Recover configuration, request, and boundary candidates from inert syntax. */
 export const collectJavaScriptSemanticDataEffects = (
   program: t.Program,
   state: JavaScriptSemanticAnalysisState,
   callables: readonly JavaScriptSemanticCallable[],
 ): DataEffectAnalysis => {
-  const context: TraversalContext = {
-    state,
-    callableIds: new Set(callables.map(({ callableId }) => callableId)),
-    callableStack: [],
-    ancestors: [],
-  };
-  // Candidates that depend on no other collector share one traversal.
+  const context = createDataEffectTraversalContext(state, callables);
   const configurations = collectConfigurations(context);
   const candidateRequests = collectRequests(context);
   const boundaries = collectBoundaries(context);
@@ -98,12 +93,10 @@ export const collectJavaScriptSemanticDataEffects = (
     boundaries.visit,
   );
   const configuration = configurations.output;
-  // A fetch or WebSocket the host refuses to construct sends nothing.
   const requests = candidateRequests.output.filter(
     ({ node, operation }) =>
       !hostRefusesJavaScriptRequest(node, operation.method),
   );
-  // Defaults and response consumers read the completed candidates above.
   const defaults = collectDefaults(context, configuration);
   const responseConsumers = collectResponseConsumers(context, requests);
   traverseWithContext(
@@ -125,7 +118,6 @@ export const collectJavaScriptSemanticDataEffects = (
   };
 };
 
-/** One collector's findings and the visitor that gathers them in source order. */
 interface DataEffectCollector<Item> {
   readonly output: Item[];
   readonly visit: (node: t.Node) => void;
@@ -220,7 +212,6 @@ const processConfigurationMember = (
     return null;
   const family = semanticStaticPropertyName(object.property, object.computed);
   if (family !== "env" && family !== "argv") return null;
-  // `process.env[""]` names an exact (empty) key; only a dynamic key is unknown.
   const key = semanticStaticPropertyKey(node.property, node.computed);
   if (family === "argv" && key !== null && !isArrayIndexKey(key)) return null;
   const processIdentity = semanticProcessObjectIdentity(
@@ -299,7 +290,6 @@ const collectDefaults = (
  */
 const HTTP_TOKEN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]*$/u;
 
-/** Reject only the method value Node can be shown to copy. */
 const rejectsHttpMethodLiteral = (
   options: HttpOptionsView | undefined,
 ): boolean => {
@@ -328,7 +318,6 @@ const collectRequests = (
     if (identity === null) return;
     const method = identity.method;
     const endpoint = requestEndpoint(node);
-    // An options object may replace both protocol and agent. A callback cannot.
     const options = node.arguments[1];
     if (
       endpoint !== null &&
@@ -342,23 +331,14 @@ const collectRequests = (
       if (protocol !== undefined && new URL(endpoint).protocol !== protocol)
         return;
     }
-    // `http.get`/`http.request` parse a string target with `new URL` before the
-    // request exists, so a literal that is not an absolute URL throws
-    // `ERR_INVALID_URL` synchronously — an options object cannot rescue it.
-    // `fetch` and `WebSocket` are host globals a browser resolves against the
-    // document URL, so their spellings stay as reported.
     if (
       endpoint !== null &&
       (method === "get" || method === "request") &&
       !URL.canParse(endpoint)
     )
       return;
-    // `http`/`https` validate `options.method` before the request exists, so a literal
-    // outside the token class throws from the call itself.
     const optionsView = httpRequestOptions(node, method, context.state);
     if (rejectsHttpMethodLiteral(optionsView)) return;
-    // The same call validates its path, so an unescaped character throws before any
-    // request exists.
     if (rejectsHttpPathLiteral(optionsView)) return;
     output.push({
       node,
@@ -392,11 +372,6 @@ const collectRequests = (
   return { output, visit };
 };
 
-/**
- * Any other write (assignment, update, loop or destructuring target) can
- * replace the response before this read. A sole write that can be skipped or
- * runs after the read leaves an incoming value possible.
- */
 const soleWriteReachesRead = (
   binding: JavaScriptSemanticBindingState | undefined,
   read: t.Node,
@@ -412,8 +387,6 @@ const soleWriteReachesRead = (
   );
   const [initializer] = initializers;
   if (initializers.length !== 1 || initializer === undefined) return false;
-  // The result itself must be this request. Containing a request in a branch
-  // or child allocation does not prove the entire initializer is its response.
   let source = unwrapJavaScriptExpression(initializer.node).node;
   while (t.isAwaitExpression(source))
     source = unwrapJavaScriptExpression(source.argument).node;
@@ -425,13 +398,6 @@ const soleWriteReachesRead = (
   );
 };
 
-/**
- * Only `fetch` resolves to a `Response`, and only once its promise settles.
- * `http.request`/`http.get` return a `ClientRequest` and `new WebSocket` a
- * socket, neither of which has `json`/`text`/`arrayBuffer`; an un-awaited
- * `fetch` returns a `Promise`. In all of those the call throws at the call site
- * instead of reading a body, so it is not a response consumer at all.
- */
 const settlesToResponse = (
   request: RequestCandidate,
   context: TraversalContext,
@@ -461,11 +427,8 @@ const collectResponseConsumers = (
         ({ bindingId }) => bindingId,
       ),
     ];
-    for (const bindingId of bindingIds) {
-      const existing = requestsByBinding.get(bindingId) ?? [];
-      existing.push(request);
-      requestsByBinding.set(bindingId, existing);
-    }
+    for (const bindingId of bindingIds)
+      appendToMapList(requestsByBinding, bindingId, request);
   }
   const output: JavaScriptSemanticRequestOperation[] = [];
   const visit = (node: t.Node): void => {
@@ -484,18 +447,11 @@ const collectResponseConsumers = (
       binding === undefined
         ? []
         : (requestsByBinding.get(binding.bindingId) ?? []);
-    // A body reader only exists on a settled fetch Response. Requests of any
-    // other kind throw at this call site instead, so they link nothing; if no
-    // candidate survives, the call is not a response consumer at all.
     const linked = candidates.filter((request) =>
       settlesToResponse(request, context),
     );
     if (linked.length === 0) return;
-    // A binding that also receives a request kind without a body reader leaves
-    // this reader a candidate, not a proven consumer of the fetch response.
     const otherKinds = candidates.length !== linked.length;
-    // A consumer of exactly one request through its own result binding
-    // reads that request's response, so it keeps the request's endpoint.
     const uniqueRequest =
       linked.length === 1 &&
       !linked[0]?.operation.projectedResultBindings.some(
@@ -647,8 +603,6 @@ const requestFields = (
   if (!t.isObjectExpression(candidate)) return [];
   return candidate.properties.flatMap((property) => {
     if (!t.isObjectProperty(property)) return [];
-    // `{[key]: 1}` sends no knowable field name; reporting `key` would invent
-    // a request field that may not exist.
     const name = semanticStaticPropertyKey(property.key, property.computed);
     if (name === null) return [];
     return [
@@ -666,13 +620,11 @@ const requestFields = (
   });
 };
 
-/** Node's ClientRequest accepts only U+0021 through U+00FF in a path. */
 const UNESCAPED_PATH_CHARACTER = /[^\u0021-\u00ff]/u;
 
 interface HttpOptionProperty {
   readonly position: number;
   readonly getter: boolean;
-  /** Undefined represents a getterless setter or its copied value. */
   readonly value: t.Node | undefined;
 }
 interface HttpOptionsView {
@@ -680,11 +632,6 @@ interface HttpOptionsView {
   readonly unknownPrototype: boolean;
 }
 
-/**
- * Read the options object's own descriptors once. The outer object and its
- * one-level literal spreads retain insertion order, but spread copies values
- * into data properties. Nested or unknown spreads stay unresolved.
- */
 const httpOptionsView = (
   object: t.ObjectExpression,
   inheritedReadsMayChange: boolean,
@@ -717,7 +664,6 @@ const httpOptionsView = (
       pending.pop();
       const parent = pending[pending.length - 1];
       if (parent === undefined) return current;
-      // Only an effective getter executes when the completed source is copied.
       if ([...current.properties.values()].some((entry) => entry.getter))
         return undefined;
       for (const [name, entry] of current.properties)
@@ -775,7 +721,6 @@ const httpOptionLiteral = (
     : { known: false };
 };
 
-/** Node probes href/protocol/auth/path before copying an object argument. */
 const httpObjectIsUrl = (options: HttpOptionsView): boolean | undefined => {
   for (const name of ["href", "protocol"]) {
     const value = httpOptionNode(options, name);
@@ -793,7 +738,6 @@ const httpObjectIsUrl = (options: HttpOptionsView): boolean | undefined => {
   return true;
 };
 
-/** Select the Node overload before either validator interprets its fields. */
 const httpRequestOptions = (
   node: t.CallExpression | t.OptionalCallExpression | t.NewExpression,
   method: JavaScriptSemanticRequestOperation["method"],
@@ -806,7 +750,6 @@ const httpRequestOptions = (
   const inheritedReadsMayChange =
     prototypeMutationMayPrecede(state, "Object", node) ||
     semanticOpaqueGlobalMayHaveChanged(node, state);
-  // HTTPS first copies into an ordinary object, then ClientRequest probes it.
   if (
     inheritedReadsMayChange &&
     semanticDefaultHttpProtocol(node.callee, state) !== "http:"
@@ -818,7 +761,6 @@ const httpRequestOptions = (
     const url = httpObjectIsUrl(view);
     if (url === undefined) return undefined;
     if (!url) return view;
-    // urlToHttpOptions reads more fields and copies the URL before argument 1.
     if (
       view.unknownPrototype ||
       [...view.properties.values()].some((p) => p.getter)
@@ -841,7 +783,6 @@ const httpRequestOptions = (
     : undefined;
 };
 
-/** A copied key keeps its insertion position; array indices enumerate first. */
 const optionGetterPrecedesMember = (
   options: HttpOptionsView,
   member: string,
@@ -868,7 +809,6 @@ const optionGetterPrecedesMember = (
   );
 };
 
-/** A known invalid copied path is refused before Node constructs a request. */
 const rejectsHttpPathLiteral = (
   options: HttpOptionsView | undefined,
 ): boolean => {

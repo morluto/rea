@@ -15,16 +15,10 @@ import {
 } from "./CaptureProviderIdentities.js";
 import { AnalysisCapabilityUnavailableError } from "../../domain/analysisErrorCore.js";
 
-/** Package-backed capture decoders share one bounded offline Node process profile. */
 export class NodeCaptureAdapter implements HistoricalCaptureFormatAdapter {
   readonly identity;
   readonly limitations;
   readonly heap: CaptureDecoderHeap;
-  /**
-   * `environment` is the selected startup environment. Omitted means the
-   * default heap, not ambient `process.env`. An invalid setting is refused.
-   * `heap` is an already parsed fact and is not read from `environment` again.
-   */
   constructor(
     readonly format: "har" | "saz" | "qlog",
     environment?: Readonly<Record<string, string | undefined>>,

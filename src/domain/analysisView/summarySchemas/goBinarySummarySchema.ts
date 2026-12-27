@@ -5,7 +5,6 @@ import {
   goBinaryViewContextSchema,
 } from "../goBinaryView.js";
 
-/** Opt-in Go delivery retains original bytes and exposes build identity/counts. */
 export const goBinarySummaryViewResultSchema = z.strictObject({
   ...summaryViewResultBase,
   ...goBinaryViewContextSchema.shape,

@@ -13,7 +13,6 @@ import {
 import { zipArchive } from "./zipArchive.fixture.js";
 
 const MIB = 1024 * 1024;
-/** A Gnumeric workbook's XML, which Gnumeric saves gzip-compressed as `.gnumeric`. */
 const GNUMERIC = `<?xml version="1.0" encoding="UTF-8"?>
 <gnm:Workbook xmlns:gnm="http://www.gnumeric.org/v10.dtd">
   <gnm:Sheets><gnm:Sheet><gnm:Name>Budget</gnm:Name><gnm:Cells>
@@ -22,7 +21,6 @@ const GNUMERIC = `<?xml version="1.0" encoding="UTF-8"?>
 </gnm:Workbook>
 `;
 
-/** What the state view reads from a file's bytes: its format, compression, and view or error. */
 const read = (
   name: string,
   bytes: Uint8Array,

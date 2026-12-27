@@ -228,6 +228,16 @@ describe("Electron privileged scheme spreads", () => {
       "{ secure: true, notAPrivilege: true }",
       ["secure"],
     ],
+    [
+      "minified booleans",
+      "{ standard: !0, secure: !0, stream: !1, codeCache: (!0) }",
+      ["codeCache", "secure", "standard"],
+    ],
+    [
+      "negated literals",
+      '{ secure: !"", bypassCSP: !null, stream: !true, standard: !!1 }',
+      ["bypassCSP", "secure", "standard"],
+    ],
   ])("reads %s", (_name, privileges, expected) => {
     expect(privilegesOf(privileges)).toEqual(expected);
   });
@@ -242,6 +252,8 @@ describe("Electron privileged scheme spreads", () => {
       "a spread containing a getter",
       "{ ...{ get secure() { return true; } } }",
     ],
+    ["a negated unknown value", "{ secure: !0, standard: !config.plain }"],
+    ["a truthy number that is not a boolean", "{ secure: !0, standard: 1 }"],
   ])("keeps %s unknown", (_name, privileges) => {
     expect(privilegesOf(privileges)).toBeNull();
   });
@@ -265,7 +277,6 @@ describe("Electron protocol registrations without a scheme", () => {
     ["an entry with a null scheme", "{ scheme: null },"],
     ["a string entry", '"other",'],
   ])("records nothing for a list with %s", (_name, invalid) => {
-    // Electron converts the whole list or throws before registering anything.
     expect(
       protocolsOf(`
         const { protocol } = require("electron");
@@ -306,6 +317,15 @@ describe("Electron protocol calls that register nothing", () => {
       'protocol.interceptHttpProtocol("https");',
     ],
     [
+      "a generic handler without a callback",
+      'protocol.registerProtocol("app");',
+    ],
+    [
+      "a generic interceptor with a null callback",
+      'protocol.interceptProtocol("https", null);',
+    ],
+    ["a generic interceptor removal", 'protocol.uninterceptProtocol("https");'],
+    [
       "a privileged scheme object outside an array",
       'protocol.registerSchemesAsPrivileged({ scheme: "app" });',
     ],
@@ -338,6 +358,49 @@ describe("Electron protocol calls that register nothing", () => {
       `),
     ).toMatchObject([
       { scheme: literal("app"), enabled_privileges: ["secure"] },
+    ]);
+  });
+});
+
+describe("Electron generic protocol registration APIs", () => {
+  it("records registerProtocol as a handler and interceptProtocol as an interceptor", () => {
+    const protocols = protocolsOf(`
+      const { protocol, session } = require("electron");
+      protocol.registerProtocol("app", (request, callback) => callback({ data: "ok" }));
+      session.defaultSession.protocol.interceptProtocol("https", forward);
+    `);
+    expect(
+      protocols.map(({ api, role, session, scheme }) => [
+        api,
+        role,
+        session,
+        scheme,
+      ]),
+    ).toEqual([
+      ["registerProtocol", "handler", "default-protocol", literal("app")],
+      ["interceptProtocol", "interceptor", "default-session", literal("https")],
+    ]);
+  });
+});
+
+describe("Electron protocol.handle on built-in schemes", () => {
+  it("records HTTP and HTTPS interception and keeps a generic role for file", () => {
+    const protocols = protocolsOf(`
+      const { net, protocol, session } = require("electron");
+      protocol.handle("https", (request) => net.fetch(request, { bypassCustomProtocolHandlers: true }));
+      session.defaultSession.protocol.handle("file", serve);
+      session.defaultSession.protocol.handle("http", serve);
+      protocol.handle("app", serve);
+      protocol.handle("HTTPS", serve);
+    `);
+    expect(
+      protocols.map(({ api, role, scheme }) => [api, role, scheme]),
+    ).toEqual([
+      ["handle", "interceptor", literal("https")],
+      ["handle", "handler", literal("file")],
+      ["handle", "interceptor", literal("http")],
+      ["handle", "handler", literal("app")],
+      ["handle", "handler", literal("HTTPS")],
     ]);
   });
 });

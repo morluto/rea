@@ -2,27 +2,6 @@ import { expect, it } from "vitest";
 
 import { analyzeJavaScriptSemantics } from "./javascriptSemanticAnalysis.js";
 
-/**
- * `fetch` and `new WebSocket` validate their arguments while the Request or the
- * socket object is constructed, before anything is sent. Node's undici follows
- * the Fetch and WebSockets standards that browsers implement.
- *
- * Measured on Node 24.22.1:
- *
- *   fetch("http://user@host/x") / "http://:pw@host/x"      -> TypeError
- *   fetch(url, { method: "G ET" | "" | "CONNECT" | "Track" }) -> TypeError
- *   fetch(url, { body: "x" }) / { method: "get", body: "" } -> TypeError
- *   fetch(url, { method: "head", body: 0 })                 -> TypeError
- *   fetch(url, { headers: { "a b": "1" } }) / "" / "x-é"     -> TypeError
- *   fetch(url, { method: "PATCH" | "M-SEARCH" })            -> sent
- *   fetch(url, { method: "GET", body: null | undefined })   -> sent
- *   fetch("http://:@host/x")                                -> sent
- *   new WebSocket("ws://host/x#a") / "ws://host/x#" / "/s#a" -> SyntaxError
- *   new WebSocket("ftp://host/x") / "file:///x" / "mailto:x" -> SyntaxError
- *   new WebSocket(url, "a b" | "" | "a/b" | ["a", "a"])     -> SyntaxError
- *   new WebSocket("http://host/x") / "WSS://host/x"         -> socket
- *   new WebSocket(url, null | 5 | ["a", null] | [])         -> socket
- */
 const requestsFor = (call: string) =>
   analyzeJavaScriptSemantics(`function g(url, init, list) { ${call}; }`)
     .requestOperations.filter(({ kind }) => kind === "request")
@@ -153,9 +132,6 @@ it.each([
 });
 
 it("keeps header enumeration with getters unknown across hosts", () => {
-  // Chromium 156 accepts this after WebIDL's per-key descriptor checks;
-  // Node 24.22.1 snapshots the invalid name and refuses it. Neither behavior
-  // establishes that every supported host refuses the request.
   expect(
     requestsFor(
       'fetch(url, { headers: { get x() { delete this["a b"]; return "1"; }, "a b": "1" } })',
