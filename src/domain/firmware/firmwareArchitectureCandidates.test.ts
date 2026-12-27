@@ -1297,6 +1297,84 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     expect(vtCandidate?.omitted_locations).toBe(2);
   });
 
+  it("states which CRC-verified uImage headers name an ih_arch it cannot map to a CPU family", async () => {
+    const armUImage = buildUImage({
+      arch: 2,
+      compression: 0,
+      loadAddress: 0x80008000,
+      entryPoint: 0x80008000,
+      payload: Buffer.alloc(0),
+    });
+    const unmappableUImage = buildUImage({
+      arch: 200,
+      compression: 0,
+      loadAddress: 0x80010000,
+      entryPoint: 0x80010000,
+      payload: Buffer.alloc(0),
+    });
+    const report = await scanFixture(
+      "/tmp/unmapped-ih-arch.bin",
+      "5",
+      Buffer.concat([unmappableUImage, unmappableUImage, armUImage]),
+    );
+
+    expect(report.uimage_headers.total).toBe(3);
+    expect(
+      report.uimage_headers.items.map((item) => item.ih_arch_name),
+    ).toEqual(["unknown", "unknown", "arm"]);
+    expect(
+      report.candidates.filter(
+        (candidate) => candidate.detector === "uimage-header",
+      ),
+    ).toHaveLength(1);
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining(
+        "2 of 3 CRC-verified U-Boot uImage headers declare an ih_arch with no CPU family mapping",
+      ),
+    );
+  });
+
+  it("does not promise a retained location for an unmapped header past the retained list", async () => {
+    const armUImage = buildUImage({
+      arch: 2,
+      compression: 0,
+      loadAddress: 0x80008000,
+      entryPoint: 0x80008000,
+      payload: Buffer.alloc(0),
+    });
+    const unmappableUImage = buildUImage({
+      arch: 200,
+      compression: 0,
+      loadAddress: 0x80010000,
+      entryPoint: 0x80010000,
+      payload: Buffer.alloc(0),
+    });
+    const parts: Buffer[] = [];
+    for (let i = 0; i < MAX_RETAINED_UIMAGE_HEADERS; i += 1) {
+      parts.push(armUImage);
+    }
+    parts.push(unmappableUImage);
+    const report = await scanFixture(
+      "/tmp/unmapped-past-retained.bin",
+      "4",
+      Buffer.concat(parts),
+    );
+
+    expect(report.uimage_headers.total).toBe(MAX_RETAINED_UIMAGE_HEADERS + 1);
+    expect(report.uimage_headers.items).toHaveLength(
+      MAX_RETAINED_UIMAGE_HEADERS,
+    );
+    expect(report.uimage_headers.omitted).toBe(1);
+    expect(
+      report.uimage_headers.items.some(
+        (item) => item.ih_arch_name === "unknown",
+      ),
+    ).toBe(false);
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("uimage_headers.omitted"),
+    );
+  });
+
   it("recognizes x86_64 leave;ret functions, keeps uImage ppc width unknown, and preserves MIPS n32 ELF declarations", async () => {
     const x64LeaveBlob = Buffer.alloc(128, 0x90);
     for (let i = 0; i < 5; i += 1) {
