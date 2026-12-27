@@ -430,7 +430,7 @@ jobs:
       - run: npm ci
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
-      - run: npm run test:prepare
+      - run: node --run test:prepare
       - run: npm run test:python
 
   test-source:
@@ -661,7 +661,7 @@ jobs:
         uses: ./.github/actions/portable-build-cache
         with:
           save: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-      - run: npm run test:prepare
+      - run: node --run test:prepare
       - name: Check unused files, exports and dependencies
         if: needs.changes.outputs.code == 'true'
         run: node scripts/run-turbo.mjs run knip
