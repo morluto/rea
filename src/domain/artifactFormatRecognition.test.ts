@@ -53,6 +53,7 @@ import {
   MCUBOOT_LEGACY_V1_MAGIC,
   MCUBOOT_V1_REFUSAL,
 } from "./firmware/mcuboot.js";
+import { bleWearablePacketLoggerFixture } from "../../tests/fixtures/packetLogger.js";
 import { buildMcubootImage } from "./firmware/mcuboot.fixture.js";
 import { buildRomfsImage } from "./firmware/romfs.fixture.js";
 import { inventoryRomfsImage } from "./firmware/romfs.js";
@@ -1329,6 +1330,16 @@ it("recognizes a .NET trace by its versioned header, not by its name in text", (
     Buffer.from("Nettrace files are recorded by dotnet-trace"),
   ])
     expect(recognize(bytes)?.format).not.toBe("nettrace");
+});
+
+it("recognizes big-endian and little-endian Apple PacketLogger captures without claiming arbitrary bytes", () => {
+  expect(recognize(bleWearablePacketLoggerFixture("big-endian"))).toMatchObject(
+    recognizedFormat("packetlogger"),
+  );
+  expect(
+    recognize(bleWearablePacketLoggerFixture("little-endian")),
+  ).toMatchObject(recognizedFormat("packetlogger"));
+  expect(recognize(Buffer.alloc(64))?.format).not.toBe("packetlogger");
 });
 
 it("recognizes an MCUboot 0x96f3b83d image prefix", () => {

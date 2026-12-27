@@ -33,6 +33,7 @@ import { createSqliteDatabaseFixture } from "../../../fixtures/sqlite/database.j
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 import { evtxLog } from "../../../fixtures/evtxLog.js";
 import { netTrace } from "../../../fixtures/netTrace.js";
+import { bleWearablePacketLoggerFixture } from "../../../fixtures/packetLogger.js";
 import { buildFv } from "../../../fixtures/uefiImage.js";
 import { createDirectAnalysis } from "../../../../src/composition/directAnalysis.js";
 import { debPackageFixture } from "../../../../src/deb/DebPackage.fixture.js";
@@ -200,6 +201,14 @@ it.each([
     create: writeBytes("capture.data", () => netTrace(1)),
     format: "nettrace",
     operation: "inspect_nettrace",
+  },
+  {
+    name: "an Apple PacketLogger capture under a misleading extension",
+    create: writeBytes("bluetooth.data", () =>
+      bleWearablePacketLoggerFixture("big-endian"),
+    ),
+    format: "packetlogger",
+    operation: "inspect_packetlogger",
   },
   {
     name: "a Windows shortcut",
