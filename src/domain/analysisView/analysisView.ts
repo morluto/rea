@@ -265,6 +265,13 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_wasm_component"
+  ) {
+    const result = yield* projectWasmComponentView.steps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_pe_imports") {
     const result = yield* projectPeImportsViewSteps(parent, view);
     return () => result;

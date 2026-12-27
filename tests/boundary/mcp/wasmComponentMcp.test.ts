@@ -1,20 +1,29 @@
 import type { Client } from "@modelcontextprotocol/client";
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { expect } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
+import { summarizeOverBudgetEvidenceCooperatively } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { expandToolAvailability } from "../../../src/contracts/toolOutputSchemaPrimitives.js";
 import { MINIMUM_RESPONSE_BYTES } from "../../../src/domain/analysisResourceLimits.js";
-import { agentBudgetDeliverySchema } from "../../../src/domain/agentResultBudget.js";
+import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { analysisViewResultInputError } from "../../../src/domain/analysisView/analysisViewParent.js";
+import {
+  AGENT_RESULT_BUDGET_SETTING,
+  agentBudgetDeliverySchema,
+} from "../../../src/domain/agentResultBudget.js";
 import { wasmComponentSchema } from "../../../src/domain/wasm/wasmComponent.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import {
   component,
   componentWithLargeRetainedName,
   externName,
+  name,
   representativeComponent,
   section,
   u32,
@@ -27,7 +36,10 @@ import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const componentMcpTest = mcpTest.extend<{
   wasm: {
@@ -241,6 +253,275 @@ componentMcpTest(
         },
       },
     });
+  },
+);
+
+componentMcpTest(
+  "reports the measured size of a component above the input ceiling",
+  async ({ wasm: { client } }) => {
+    const root = await createTestTempDirectory("rea-wasm-component-size-");
+    const path = join(root, "oversized.wasm");
+    const observedBytes = 8 * 1024 * 1024 + 1;
+    await writeFile(path, component());
+    await truncate(path, observedBytes);
+    const response = await client.callTool({
+      name: "inspect_wasm_component",
+      arguments: { path },
+    });
+    expect(parseMcpToolError(response).error).toMatchObject({
+      code: "resource_constraint",
+      retryable: false,
+      details: {
+        operation: "inspect_wasm_component",
+        resource: "file-size",
+        reported_limits: { observed_file_bytes: observedBytes },
+      },
+      remediation: { action: expect.stringContaining("8388608 bytes") },
+    });
+  },
+);
+
+mcpTest.for(["automatic", "retained"] as const)(
+  "stops nested component validation when MCP cancels the %s summary",
+  async (route, { mcp }) => {
+    const names = Array.from(
+      { length: 320 },
+      (_, index) => `fixture-section-${index}`,
+    );
+    const path = join(
+      await createTestTempDirectory("rea-component-summary-cancel-"),
+      "component.wasm",
+    );
+    await writeFile(
+      path,
+      component(...names.map((label) => section(0, name(label)))),
+    );
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("Component decoding must not start a deep provider");
+      }),
+    );
+    let projecting = false;
+    const delivery = new ToolResultDelivery(MINIMUM_RESPONSE_BYTES, {
+      summarizeEvidence: async (evidence, signal) => {
+        projecting = true;
+        try {
+          return await summarizeOverBudgetEvidenceCooperatively(
+            evidence,
+            signal,
+          );
+        } finally {
+          projecting = false;
+        }
+      },
+    });
+    const client = await mcp.connect(
+      createServer(
+        { kind: "session", session },
+        {
+          delivery,
+          environment: testDeliveryEnvironment(process.env, "budgeted"),
+        },
+      ),
+      undefined,
+      undefined,
+      "budgeted",
+    );
+    const settings = await client.callTool({
+      name: "update_analysis_settings",
+      arguments: {
+        changes: [
+          {
+            setting: AGENT_RESULT_BUDGET_SETTING,
+            action: "set",
+            value: 16 * 1024,
+          },
+        ],
+      },
+    });
+    expect(settings.isError).not.toBe(true);
+    const retained =
+      route === "retained"
+        ? parseEvidence(
+            (
+              await client.callTool({
+                name: "inspect_wasm_component",
+                arguments: { path, detail: "complete" },
+              })
+            ).structuredContent,
+          )
+        : undefined;
+    const recordIds = () =>
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+    const before = recordIds();
+    const request =
+      retained === undefined
+        ? { name: "inspect_wasm_component", arguments: { path } }
+        : {
+            name: "inspect_analysis_view",
+            arguments: {
+              source: {
+                kind: "retained-evidence",
+                evidence_id: retained.evidence_id,
+              },
+              view: { kind: "summary" },
+            },
+          };
+
+    const controller = new AbortController();
+    const reason = new Error("cancel component summary");
+    const observed = observeToolCall(request.name, { kind: "none" });
+    const queued = phaseArrival();
+    const markers = new Set(names);
+    const visited = new Set<string>();
+    let armed = true;
+    const visit = (value: unknown) => {
+      if (
+        !armed ||
+        (!projecting && route === "automatic") ||
+        !isRecord(value) ||
+        typeof value.name !== "string" ||
+        !markers.has(value.name)
+      )
+        return;
+      if (visited.size === 0) {
+        setImmediate(() => controller.abort(reason));
+        queued.arrive();
+      }
+      visited.add(value.name);
+    };
+    const row =
+      wasmComponentSchema.shape.components.element.shape.custom_sections
+        .element;
+    const parseRow = row._zod.run;
+    const scan = vi
+      .spyOn(row._zod, "run")
+      .mockImplementation((payload, context) => {
+        visit(payload.value);
+        return parseRow(payload, context);
+      });
+    const restore = () => {
+      armed = false;
+      scan.mockRestore();
+      observed.restore();
+    };
+    onTestFinished(() => {
+      controller.abort();
+      restore();
+    });
+
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await queued.reached(pending, "component custom section validation");
+    expect.soft(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(new Promise<never>(() => undefined), request.name);
+    restore();
+    expect(visited.size).toBeGreaterThan(0);
+    expect.soft(visited.size).toBeLessThan(names.length);
+    expect(observed.replies).toEqual([]);
+    const parent =
+      retained ??
+      session
+        .recordsForAnalysis()
+        .find(({ operation }) => operation === "inspect_wasm_component");
+    if (parent === undefined)
+      throw new Error("Cancelled summary lost its complete parent");
+    expect(
+      wasmComponentSchema
+        .parse(parent.normalized_result)
+        .components[0]?.custom_sections.map(({ name: label }) => label),
+    ).toEqual(names);
+    expect(recordIds()).toEqual(
+      retained === undefined ? [...before, parent.evidence_id] : before,
+    );
+    await expect(client.ping()).resolves.toEqual({});
+
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    const summary =
+      route === "retained"
+        ? retry.structuredContent
+        : z.object({ summary: z.unknown() }).parse(clientProjections(retry))
+            .summary;
+    expect(summary).toMatchObject({
+      normalized_result: {
+        kind: "summary",
+        parent_evidence_id: parent.evidence_id,
+        summary: { component_count: 1, coverage_status: "complete" },
+      },
+    });
+  },
+);
+
+componentMcpTest(
+  "retains canonical validation for malformed inline component summaries",
+  async ({ wasm: { client } }) => {
+    const path = join(
+      await createTestTempDirectory("rea-component-summary-shape-"),
+      "component.wasm",
+    );
+    await writeFile(path, representativeComponent());
+    const inspected = await client.callTool({
+      name: "inspect_wasm_component",
+      arguments: { path, detail: "complete" },
+    });
+    const parent = parseEvidence(inspected.structuredContent);
+    const report = wasmComponentSchema.parse(parent.normalized_result);
+    const componentReport = report.components[0];
+    if (componentReport === undefined) throw new Error("Expected a component");
+    const { start: _start, ...withoutStart } = componentReport;
+    for (const invalid of [
+      { ...report, components: [] },
+      { ...report, components: [withoutStart] },
+      {
+        ...report,
+        components: [
+          { ...componentReport, instances: [{ kind: "unknown-variant" }] },
+        ],
+      },
+      {
+        ...report,
+        components: [
+          {
+            ...componentReport,
+            custom_sections: [
+              { name: "fixture", range: { start: 8, end: 10 }, extra: 1 },
+            ],
+          },
+        ],
+      },
+    ]) {
+      const canonical = wasmComponentSchema.safeParse(invalid);
+      if (canonical.success) throw new Error("Expected malformed fixture");
+      const expected = projectAnalysisError(
+        analysisViewResultInputError(invalid, canonical.error),
+      );
+      const evidence = createEvidence(
+        { path, sha256: report.artifact.sha256, format: "file" },
+        parent.provider,
+        {
+          operation: "inspect_wasm_component",
+          parameters: { path },
+          result: invalid,
+          confidence: "observed",
+        },
+      );
+      const response = await client.callTool({
+        name: "inspect_analysis_view",
+        arguments: {
+          source: { kind: "inline", evidence },
+          view: { kind: "summary" },
+        },
+      });
+      expect(parseMcpToolError(response).error).toMatchObject({
+        code: "invalid_request",
+        details: { issues: expected.details?.issues },
+      });
+    }
   },
 );
 

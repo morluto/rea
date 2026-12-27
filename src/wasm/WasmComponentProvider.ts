@@ -1,11 +1,11 @@
 import {
   ArtifactResourceScope,
+  artifactFileCeilingConstraint,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
   closeArtifactScope,
   projectStableArtifactFailure,
   readStableArtifact,
-  type ArtifactReaderFailure,
   type StableArtifactSnapshot,
 } from "../resources/index.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
@@ -13,7 +13,6 @@ import type { WasmComponentPort } from "../ports/wasm/WasmComponentPort.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
-  fixedCeilingConstraint,
   unsupportedTarget,
   type AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
@@ -71,20 +70,6 @@ const limitConstraint = (
       });
 };
 
-const fileSizeConstraint = (
-  failure: ArtifactReaderFailure,
-): AnalysisResourceConstraintError =>
-  fixedCeilingConstraint(
-    OPERATION,
-    "file-size",
-    failure.message,
-    fixedAllowanceOptions("the component input allowance", "input", {
-      limit: INPUT_BYTES,
-      unit: "bytes",
-    }).fixedAllowance,
-    { cause: failure },
-  );
-
 const failureFor = (
   cause: unknown,
   path: string,
@@ -121,7 +106,13 @@ const failureFor = (
           );
         return undefined;
       },
-      fileSize: fileSizeConstraint,
+      fileSize: (failure) =>
+        artifactFileCeilingConstraint(
+          OPERATION,
+          failure,
+          { name: "the component input allowance", bytes: INPUT_BYTES },
+          {},
+        ),
       unclassified: (failure) =>
         new ProviderAdapterError(
           WASM_COMPONENT_PROVIDER_IDENTITY.id,
