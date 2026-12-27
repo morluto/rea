@@ -2057,6 +2057,7 @@ it.each([
   ),
   ...scopeCases(
     { runtime: true, android_cli_mcp: true, android_metadata: false },
+    "src/platform/HostPlatform.ts",
     "scripts/lib/verifier-source-loader.mjs",
     "scripts/lib/verify-commands.mjs",
     "scripts/lib/verifier-command-owner.mts",
