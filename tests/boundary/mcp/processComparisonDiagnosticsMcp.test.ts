@@ -11,7 +11,10 @@ import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { compareProcessCaptureFiles } from "../../support/cli/processComparisonCli.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
 import { EMPTY_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCaptureExample.js";
-import { FINALIZED_PROCESS_CAPTURE_EXAMPLE } from "../../../src/domain/process/processCapture.fixture.js";
+import {
+  FINALIZED_PROCESS_CAPTURE_EXAMPLE,
+  processTraceCaptureFixture,
+} from "../../../src/domain/process/processCapture.fixture.js";
 import {
   capture,
   partialSpecification,
@@ -724,6 +727,112 @@ it("names the side and constraint when Evidence is not a usable capture", async 
       },
     );
   }
+});
+
+it("rejects a saved journal that reports a child exit before its spawn", async () => {
+  const client = await connect();
+  const { capture: base } = processTraceCaptureFixture();
+  const [before, rootExit, settled, after] = base.event_journal;
+  const events = [
+    {
+      kind: "spawn",
+      sequence: 0,
+      at_ms: 10,
+      process: 2,
+      basis: "reported",
+      creator: 1,
+    },
+    {
+      kind: "exit",
+      sequence: 1,
+      at_ms: 20,
+      process: 2,
+      basis: "reported",
+      parent: 1,
+    },
+  ] as const;
+  const orderedJournal = [
+    before,
+    { collection: "process_tree_events", index: 0 },
+    rootExit,
+    settled,
+    { collection: "process_tree_events", index: 1 },
+    after,
+  ].map((entry, capture_order) => ({ ...entry, capture_order }));
+  const evidence = (event_journal: typeof orderedJournal) =>
+    createEvidence(unknownTarget("not-observed"), PROCESS_PROVIDER, {
+      predicateType: "rea.process-capture",
+      operation: "capture_process_scenario",
+      parameters: {},
+      result: {
+        ...base,
+        event_journal,
+        process_tree: {
+          coverage: {
+            state: "observed",
+            source: "linux_perf_task_events",
+            completeness: "complete",
+            observed_kinds: ["spawn", "exec", "exit"],
+            parent_history: {
+              scope: "endpoints_only",
+              unresolved_endpoints: false,
+            },
+            start_ms: 0,
+            end_ms: 50,
+            lost_records: 0,
+            omitted_records: 0,
+            gaps: [],
+          },
+          events,
+        },
+      },
+    });
+  const ordered = evidence(orderedJournal);
+  const trace_spec = {
+    events: events.map((exact) => ({
+      id: exact.kind,
+      source: "process_events",
+      exact,
+      cardinality: { kind: "required" },
+    })),
+    language: {
+      kind: "finite_traces",
+      variants: [{ id: "child", trace: ["spawn", "exit"] }],
+    },
+  };
+  const call = (right: ReturnType<typeof evidence>) =>
+    client.callTool({
+      name: "compare_process_captures",
+      arguments: { left: ordered, right, trace_spec },
+    });
+  const control = await call(ordered);
+  expect(control.isError).not.toBe(true);
+  expect(
+    parseEvidence(control.structuredContent).normalized_result,
+  ).toMatchObject({
+    trace: { verdict: "equivalent" },
+  });
+  const reversed = evidence(
+    orderedJournal.map((entry) =>
+      entry.collection === "process_tree_events"
+        ? { ...entry, index: 1 - entry.index }
+        : entry,
+    ),
+  );
+  const issuePath = ["normalized_result", "event_journal", "1", "index"];
+  const rejected = await call(reversed);
+  expect(rejected.isError).toBe(true);
+  expect(parseMcpToolError(rejected).error).toMatchObject({
+    code: "evidence_integrity_mismatch",
+    details: { side: "right", issue_path: issuePath },
+  });
+  expect(await compareViaCli(ordered, reversed)).toMatchObject({
+    code: "invalid_request",
+    category: "invalid_input",
+    details: {
+      issues: [{ path: ["right"], observed: { issue_path: issuePath } }],
+    },
+  });
 });
 
 it("keeps structural capture issues alongside semantic ones through MCP and the CLI", async () => {
