@@ -280,6 +280,16 @@ describe("androidDtboFormat", () => {
       expect(shortMagic.error.failure.format).toBe(ANDROID_DTBO_FORMAT);
     }
 
+    const shortWrongMagic = parseAndroidDtboHeader(
+      Buffer.from([0x00, 0x00]),
+      2,
+    );
+    expect(shortWrongMagic.ok).toBe(false);
+    if (!shortWrongMagic.ok) {
+      expect(shortWrongMagic.error.kind).toBe("malformed");
+      expect(shortWrongMagic.error.failure.field).toBe("magic");
+    }
+
     const wrongMagic = buildSyntheticAndroidDtbo({ magic: 0xdeadbeef });
     const badMagic = parseAndroidDtboHeader(wrongMagic, wrongMagic.length);
     expect(badMagic.ok).toBe(false);
