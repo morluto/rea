@@ -29,6 +29,10 @@ export interface AppConfig {
   readonly mcpToolCatalogProfile?: McpToolCatalogProfile;
   readonly analysisProvider: AnalysisProviderSelector;
   readonly idaMcpConfigPath?: string;
+  readonly idaConfigurationFailure?: ConfigurationError;
+  readonly binaryNinjaMcpConfigPath?: string;
+  readonly binaryNinjaConfigurationFailure?: ConfigurationError;
+  readonly ghidraConfigurationFailure?: ConfigurationError;
   readonly ghidraInstallDir: string | undefined;
   readonly ghidraJavaHome: string | undefined;
   readonly ghidraStartupTimeoutMs: number;
@@ -43,6 +47,7 @@ export interface AppConfig {
   readonly ghidraDisabledAnalyzers?: readonly string[];
   readonly ghidraAnalyzerOptions?: readonly GhidraAnalyzerOption[];
   readonly ghidraSeedFile?: string;
+  readonly ghidraDiagnosticsDir?: string;
   readonly ghidraExistingProject?: GhidraProjectSelection;
   readonly ghidraCheckpointDirectory?: string;
   readonly ghidraCheckpointSaveWait?: Result<

@@ -1,17 +1,6 @@
-// Hand-written signed halfword relative dispatch, modelled on the AOSP
-// RenderScript blend kernel shape reported in issue #487:
-//   adrp/add table; cmp; b.cs default; ldrsh; cbz null; adr base; add; br.
-// Entries are signed byte offsets from Lsigned_base (no scaling), so cases
-// before the base encode negative offsets. A zero entry means "no case body"
-// and is routed through the CBZ before the branch. The source labels and the
-// immediates below are the oracle; no REA or Ghidra result defines them.
-//   case 0 -> 200, 1 -> 201, 2 -> 202, 3 -> null path (250), 4 -> 204,
-//   selector >= 5 -> default (-1).
 #ifndef REA_SELECTOR_BIAS
 #define REA_SELECTOR_BIAS 0
 #endif
-// Nonzero variants switch on the original selector (bias .. bias+4),
-// while the guarded table index is selector - bias.
 #if defined(__APPLE__)
 .section __TEXT,__text,regular,pure_instructions
 .globl _rea_relative_switch_signed
@@ -50,7 +39,6 @@ Lsigned_case0:
   ret
 Lsigned_case1:
   mov w0, #201
-  // The base sits inside case 1 so that no real case has a zero offset.
 Lsigned_base:
   ret
 Lsigned_case2:

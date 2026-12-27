@@ -191,6 +191,10 @@ it("discovers stripped Hopper class labels through MCP with literal filtering", 
     },
   });
 
+  const catalog = await client.listTools();
+  const tool = catalog.tools.find(({ name }) => name === "get_objc_classes");
+  expect(tool?.description).toMatch(/case-sensitive literal substring/i);
+
   const all = jsonResult(
     await client.callTool({ name: "get_objc_classes", arguments: {} }),
   );
@@ -213,6 +217,15 @@ it("discovers stripped Hopper class labels through MCP with literal filtering", 
     count: 1,
     classes: [{ address: "0x1", name: "__objc_class_HuntRoot_class" }],
   });
+  for (const pattern of ["Hunt.*", "huntRoot"]) {
+    const absent = jsonResult(
+      await client.callTool({
+        name: "get_objc_classes",
+        arguments: { pattern },
+      }),
+    );
+    expect(absent).toMatchObject({ count: 0, classes: [] });
+  }
 });
 
 it.each(["aligned", "name", "version"] as const)(
@@ -268,6 +281,41 @@ it.each(["aligned", "name", "version"] as const)(
                 result: {
                   db_save_result: null,
                   target_selection: targetSelection,
+                  objc_classes: [false, true].map((meta) => {
+                    const location = {
+                      address: meta ? "0x100008028" : "0x100008000",
+                      file_offset: null,
+                    };
+                    return {
+                      name: "Viewer",
+                      super_class: null,
+                      is_meta_class: meta,
+                      is_root_class: false,
+                      ivar_count: 0,
+                      instance_size: 16,
+                      location,
+                      list_membership: "established",
+                      evidence: [
+                        {
+                          kind: "binary_metadata",
+                          description:
+                            "Objective-C class and class_ro_t records",
+                          location,
+                          artifact_path: subject.path,
+                          artifact_sha256: subject.sha256,
+                        },
+                      ],
+                    };
+                  }),
+                  coverage: [
+                    {
+                      facet: "objc_class_list",
+                      status: "partial",
+                      reason: "max_records_reached",
+                      examined: 2,
+                      decoded: 2,
+                    },
+                  ],
                   objc_class_import_bindings: [
                     {
                       requested_address: "0x1000",
@@ -311,6 +359,10 @@ it.each(["aligned", "name", "version"] as const)(
           status: "unknown",
           reason: expect.stringContaining("producer identity"),
         },
+        class_list_coverage: {
+          status: "unknown",
+          reason: expect.stringContaining("did not prove"),
+        },
       });
       return;
     }
@@ -330,6 +382,15 @@ it.each(["aligned", "name", "version"] as const)(
         { address: "0x2000", name: "OBJC_CLASS_$_Document" },
       ],
       identity_coverage: { status: "complete", reason: null },
+      class_list_coverage: {
+        status: "partial",
+        reason: "max_records_reached",
+        examined: 2,
+        decoded: 2,
+      },
+      file_declared_classes: [
+        { name: "Viewer", file_declared_address: "0x100008000" },
+      ],
     });
   },
 );

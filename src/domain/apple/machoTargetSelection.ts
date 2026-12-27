@@ -2,6 +2,7 @@ import { z } from "zod";
 import { binaryMetadataArchitecture } from "../binaryMetadataArchitecture.js";
 
 import type { AnalysisProfileCommitment } from "../analysisProfile.js";
+import type { FileTargetSelection } from "../targetIdentity.js";
 import type { BinaryArchitecture } from "../binaryTargetTypes.js";
 import {
   machoKnownArm64Subtype,
@@ -151,6 +152,20 @@ export const sameMachoTargetSelection = (
   left.cpu_type === right.cpu_type &&
   left.cpu_subtype === right.cpu_subtype &&
   left.container_table_sha256 === right.container_table_sha256;
+
+export const machoSelectionIsAdmittedSlice = (
+  selection: MachoTargetSelection | undefined,
+  admitted: FileTargetSelection | null | undefined,
+): boolean =>
+  selection !== undefined &&
+  admitted?.kind === "universal-slice" &&
+  selection.container === "fat" &&
+  selection.offset === admitted.offset &&
+  selection.byte_length === admitted.size &&
+  admitted.cpu_type !== null &&
+  selection.cpu_type === admitted.cpu_type &&
+  admitted.cpu_subtype !== null &&
+  selection.cpu_subtype === admitted.cpu_subtype;
 
 type MetadataReportContainer = {
   readonly format: "elf" | "pe" | "macho" | "wasm";

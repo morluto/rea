@@ -29,7 +29,7 @@ const workflowDocument = z
   .object({
     on: z.object({
       push: triggerPathsSchema,
-      pull_request: triggerPathsSchema,
+      pull_request: z.strictObject({ branches: z.array(z.string()) }),
       schedule: z.array(z.object({ cron: z.string() })),
       workflow_dispatch: z.unknown(),
     }),
@@ -42,7 +42,6 @@ const workflowDocument = z
       scope: z.object({
         if: z.string(),
         outputs: z.object({
-          run: z.string(),
           languages: z.string(),
         }),
         steps: z.array(
@@ -90,8 +89,7 @@ const excluded = (path: string): boolean =>
   matchesPatterns(path, configuration["paths-ignore"]);
 
 const triggerIgnored = (path: string): boolean =>
-  matchesPatterns(path, workflowDocument.on.push["paths-ignore"]) ||
-  matchesPatterns(path, workflowDocument.on.pull_request["paths-ignore"]);
+  matchesPatterns(path, workflowDocument.on.push["paths-ignore"]);
 
 it.each([
   "tests/fixtures/fakeHopper.mjs",
@@ -180,25 +178,12 @@ it("uses the scope in a bounded workflow gated on administrator activation", () 
   expect(workflowDocument.concurrency["cancel-in-progress"]).toBe(
     "${{ github.event_name == 'pull_request' }}",
   );
-  expect(workflowDocument.on.push["paths-ignore"]).toEqual(
-    workflowDocument.on.pull_request["paths-ignore"],
-  );
-  expect(workflowDocument.jobs.scope.if).toBe(
-    "vars.REA_CODEQL_ADVANCED == 'true'",
-  );
+  expect(workflowDocument.on.pull_request).toEqual({ branches: ["main"] });
   const scopeCheckout = workflowDocument.jobs.scope.steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   );
-  expect(scopeCheckout?.with?.["fetch-depth"]).toBe(
-    "${{ github.event_name != 'pull_request' && 1 || 0 }}",
-  );
+  expect(scopeCheckout?.with?.["fetch-depth"]).toBe(0);
   const job = workflowDocument.jobs.analyze;
-  expect(job.if).toBe(
-    "vars.REA_CODEQL_ADVANCED == 'true' && needs.scope.outputs.run == 'true'",
-  );
-  expect(job.strategy.matrix.language).toBe(
-    "${{ fromJSON(needs.scope.outputs.languages) }}",
-  );
   const init = job.steps.find((step) =>
     step.uses.startsWith("github/codeql-action/init@"),
   );
@@ -217,6 +202,72 @@ it("uses the scope in a bounded workflow gated on administrator activation", () 
     ram: 4096,
   });
   expect(analyze?.with).not.toHaveProperty("upload");
+});
+
+it("allocates a language selector only for active pull requests", () => {
+  const { scope, analyze } = workflowDocument.jobs;
+  const evaluate = (
+    event: string,
+    result: string,
+    languages: readonly string[],
+    {
+      enabled = "true",
+      cancelled = false,
+      repository = "morluto/rea",
+      fork = false,
+    } = {},
+  ) => {
+    const context = {
+      github: {
+        event_name: event,
+        repository,
+        event: { pull_request: { head: { repo: { fork } } } },
+      },
+      vars: { REA_CODEQL_ADVANCED: enabled },
+      cancelled: () => cancelled,
+      needs: {
+        scope: {
+          result,
+          outputs: { languages: JSON.stringify(languages) },
+        },
+      },
+      fromJSON: JSON.parse,
+    };
+    return [
+      conditionValue(scope.if, context),
+      conditionValue(analyze.if, context)
+        ? conditionValue(analyze.strategy.matrix.language, context)
+        : [],
+    ];
+  };
+
+  const disabled = { enabled: "false" };
+  const cancelled = { cancelled: true };
+  for (const event of ["push", "schedule", "workflow_dispatch"]) {
+    expect(evaluate(event, "skipped", [])).toEqual([false, CODEQL_LANGUAGES]);
+    expect(evaluate(event, "skipped", [], disabled)).toEqual([false, []]);
+    expect(evaluate(event, "skipped", [], cancelled)).toEqual([false, []]);
+  }
+  const pr = "pull_request";
+  expect(evaluate(pr, "success", ["python"])).toEqual([true, ["python"]]);
+  expect(evaluate(pr, "success", ["actions"])).toEqual([true, ["actions"]]);
+  expect(evaluate(pr, "failure", [])).toEqual([true, []]);
+  expect(evaluate(pr, "skipped", [], disabled)).toEqual([false, []]);
+  expect(evaluate(pr, "success", ["python"], cancelled)).toEqual([true, []]);
+
+  const fromFork = { enabled: "", fork: true };
+  expect(evaluate(pr, "success", ["javascript-typescript"], fromFork)).toEqual([
+    true,
+    ["javascript-typescript"],
+  ]);
+  expect(evaluate(pr, "failure", [], fromFork)).toEqual([true, []]);
+  for (const inactive of [
+    { enabled: "" },
+    { ...fromFork, repository: "other/rea" },
+    { ...disabled, fork: true },
+  ]) {
+    expect(evaluate(pr, "skipped", [], inactive)).toEqual([false, []]);
+  }
 });
 
 const SHA_BASE = "a".repeat(40);
@@ -239,7 +290,7 @@ it("selects affected CodeQL languages on pull requests and fails closed on share
           changedFiles: () => [],
         },
       ),
-    ).toMatchObject({ run: true, languages: CODEQL_LANGUAGES });
+    ).toMatchObject({ languages: CODEQL_LANGUAGES });
   }
   expect(
     selectPr([
@@ -251,7 +302,7 @@ it("selects affected CodeQL languages on pull requests and fails closed on share
       "scripts/verify-real-browser.mjs",
       "scripts/verify-qwen-client.mjs",
     ]),
-  ).toMatchObject({ run: false, languages: [] });
+  ).toMatchObject({ languages: ["actions"] });
   expect(
     selectPr([
       "src/process/ExecFileOutput.ts",
@@ -259,7 +310,6 @@ it("selects affected CodeQL languages on pull requests and fails closed on share
       "scripts/verify/advertised-schemas/engines.py",
     ]),
   ).toMatchObject({
-    run: true,
     languages: ["javascript-typescript"],
   });
   expect(
@@ -269,7 +319,6 @@ it("selects affected CodeQL languages on pull requests and fails closed on share
       "scripts/verify-qwen-client.mjs",
     ]),
   ).toMatchObject({
-    run: true,
     languages: ["python"],
   });
   expect(
@@ -278,7 +327,6 @@ it("selects affected CodeQL languages on pull requests and fails closed on share
       ".github/actions/publish-mcp/action.yml",
     ]),
   ).toMatchObject({
-    run: true,
     languages: ["actions"],
   });
   for (const broad of [
@@ -288,7 +336,6 @@ it("selects affected CodeQL languages on pull requests and fails closed on share
     "scripts/unknown-entrypoint",
   ]) {
     expect(selectPr([broad]), broad).toMatchObject({
-      run: true,
       languages: CODEQL_LANGUAGES,
     });
   }
@@ -297,5 +344,26 @@ it("selects affected CodeQL languages on pull requests and fails closed on share
       { event: "pull_request", base: "not-a-sha", head: SHA_HEAD },
       { mergeBase: (base) => base, changedFiles: () => [] },
     ),
-  ).toMatchObject({ run: true, languages: CODEQL_LANGUAGES });
+  ).toMatchObject({ languages: CODEQL_LANGUAGES });
+});
+
+it("excludes hidden-directory prose while retaining CodeQL coverage for code", () => {
+  expect(
+    selectPr([
+      ".agents/skills/reverse-engineer-anything/SKILL.md",
+      ".github/pull_request_template.md",
+      ".agents/notes/flow.mermaid",
+      ".agents/notes/values.csv",
+    ]),
+  ).toMatchObject({ languages: ["actions"] });
+  expect(
+    selectPr([
+      ".agents/helper.ts",
+      ".agents/helper.py",
+      ".github/workflows/check.yml",
+    ]),
+  ).toMatchObject({ languages: CODEQL_LANGUAGES });
+  expect(selectPr(["docs/.vitepress/README.md"])).toMatchObject({
+    languages: ["javascript-typescript"],
+  });
 });

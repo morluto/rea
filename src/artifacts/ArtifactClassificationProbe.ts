@@ -1,3 +1,7 @@
+import {
+  ArtifactDocumentProbe,
+  type ArtifactDocumentFormat,
+} from "../domain/artifactDocument.js";
 import type { AsarHeaderAdmission } from "../config/asarHeaderAdmission.js";
 import {
   createXmlPlistSignatureProbe,
@@ -6,9 +10,11 @@ import {
 import {
   readFatContainerHeader,
   readFatContainerTable,
+  readFatHeaderPrefix,
   readMachoHeaderPrefixFacts,
   type FatContainerHeader,
   type FatContainerTable,
+  type FatHeaderPrefix,
   type MachoHeaderPrefixFacts,
 } from "../domain/apple/machoContainer.js";
 import {
@@ -27,6 +33,10 @@ import {
   ISO9660_DESCRIPTOR_OFFSET,
   ISO9660_SIGNATURE_BYTES,
 } from "../domain/iso9660/iso9660Structures.js";
+import {
+  hasJvmClassHeader,
+  MAX_JVM_CLASS_IDENTITY_BYTES,
+} from "../domain/java/jvmClassFile.js";
 import { KubernetesAuditEventProbe } from "../domain/linux/kubernetesAuditEventProbe.js";
 import { gzipTarProbePrefixBytes } from "../domain/tarFormat.js";
 import {
@@ -47,17 +57,19 @@ export interface ArtifactClassificationEvidence {
   readonly suffix?: Buffer;
   /** The first ISO 9660 descriptor signature, when the stream reached it. */
   readonly iso9660Descriptor?: Buffer;
+  readonly documentFormat?: ArtifactDocumentFormat | null;
   readonly kubernetesAuditEvent?: boolean;
   readonly xmlPlistSignature: boolean;
   readonly asarHeader: FinalAsarHeaderProbeObservation;
   readonly fatHeader: FatContainerHeader;
+  readonly jvmClassScanLimited?: true;
   readonly fatSliceHeadersByOffset: ReadonlyMap<number, MachoHeaderPrefixFacts>;
   readonly mzWindowsHeaderSignature?: MzWindowsHeaderSignatureEvidence;
   readonly mzWindowsHeaderRecord?: MzWindowsHeaderRecordEvidence;
 }
 
 const observeFatSliceHeaders = (input: {
-  readonly table: FatContainerTable | undefined;
+  readonly table: Extract<FatContainerTable, { state: "parsed" }>;
   readonly observedHeaders: Map<number, MachoHeaderPrefixFacts>;
   readonly partialHeaders: Map<
     number,
@@ -67,7 +79,6 @@ const observeFatSliceHeaders = (input: {
   readonly bytes: Uint8Array;
 }): void => {
   const { table, observedHeaders, partialHeaders, streamOffset, bytes } = input;
-  if (table?.state !== "parsed") return;
   for (const slice of table.slices) {
     if (observedHeaders.has(slice.offset) && !partialHeaders.has(slice.offset))
       continue;
@@ -82,8 +93,8 @@ const observeFatSliceHeaders = (input: {
       pending = { bytes: Buffer.alloc(12), count: 0 };
       partialHeaders.set(slice.offset, pending);
     }
-    Buffer.from(bytes.subarray(start - streamOffset, end - streamOffset)).copy(
-      pending.bytes,
+    pending.bytes.set(
+      bytes.subarray(start - streamOffset, end - streamOffset),
       start - slice.offset,
     );
     pending.count += end - start;
@@ -107,15 +118,15 @@ const finishClassificationEvidence = (
   suffix: Buffer | undefined,
   iso9660Descriptor: Buffer | undefined,
   xmlPlistSignature: boolean,
-  archiveBytes: number,
-  finishAsar: (archiveBytes: number) => FinalAsarHeaderProbeObservation,
-  sliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts>,
+  finalHeader: FatContainerHeader,
+  asarHeader: FinalAsarHeaderProbeObservation,
+  sliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts> | undefined,
   mzWindowsHeaderSignature: MzWindowsHeaderSignatureEvidence | undefined,
   mzWindowsHeaderRecord: MzWindowsHeaderRecordEvidence | undefined,
   kubernetesAuditEvent: boolean | undefined,
 ): ArtifactClassificationEvidence => {
-  const finalHeader = readFatContainerHeader(prefix, archiveBytes);
   if (finalHeader.state === "parsed") {
+    sliceHeadersByOffset ??= new Map();
     for (let index = 0; index < finalHeader.slices.length; index += 1) {
       const slice = finalHeader.slices[index];
       if (slice === undefined || sliceHeadersByOffset.has(slice.offset))
@@ -139,11 +150,11 @@ const finishClassificationEvidence = (
     ...(iso9660Descriptor === undefined ? {} : { iso9660Descriptor }),
     xmlPlistSignature,
     ...(kubernetesAuditEvent === undefined ? {} : { kubernetesAuditEvent }),
-    asarHeader: finishAsar(archiveBytes),
+    asarHeader,
     fatHeader: finalHeader,
     fatSliceHeadersByOffset:
       finalHeader.state === "parsed"
-        ? sliceHeadersByOffset
+        ? (sliceHeadersByOffset ?? NO_FAT_SLICE_HEADERS)
         : NO_FAT_SLICE_HEADERS,
     ...(mzWindowsHeaderSignature === undefined
       ? {}
@@ -154,27 +165,31 @@ const finishClassificationEvidence = (
 
 export const createArtifactClassificationProbe = (
   asarHeaderAdmission?: AsarHeaderAdmission,
+  source: "root" | "member" | "digest" = "root",
+  fileSize?: number,
 ) => {
   const xml = createXmlPlistSignatureProbe();
   const asar = createAsarHeaderSignatureProbe(asarHeaderAdmission);
+  const document =
+    source === "digest" ? undefined : new ArtifactDocumentProbe(fileSize);
   const kubernetesAudit = new KubernetesAuditEventProbe();
   const blocks: Buffer[] = [];
   let retainedBytes = 0;
   let observedBytes = 0;
   let amigaPrefixLimit = ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
+  let fatPrefix: FatHeaderPrefix | undefined;
   let fatTable: FatContainerTable | undefined;
-  const fatSliceHeadersByOffset = new Map<number, MachoHeaderPrefixFacts>();
-  const partialFatHeaders = new Map<
-    number,
-    { readonly bytes: Buffer; count: number }
-  >();
+  let fatSliceHeadersByOffset: Map<number, MachoHeaderPrefixFacts> | undefined;
+  let partialFatHeaders:
+    | Map<number, { readonly bytes: Buffer; count: number }>
+    | undefined;
   let mzWindowsHeaderSignature: MzWindowsHeaderSignatureEvidence | undefined;
   let mzWindowsHeaderRecord: MzWindowsHeaderRecordEvidence | undefined;
   let mzWindowsHeaderOffset: number | undefined;
   let mzHeaderChecked = false;
   const suffixBuffer = Buffer.allocUnsafe(ARTIFACT_CLASSIFICATION_SUFFIX_BYTES);
   let suffixLength = 0;
-  const isoDescriptor = Buffer.alloc(ISO9660_SIGNATURE_BYTES);
+  let isoDescriptor: Buffer | undefined;
   let isoDescriptorBytes = 0;
   const observeIsoDescriptor = (
     sourceOffset: number,
@@ -189,7 +204,7 @@ export const createArtifactClassificationProbe = (
       sourceOffset + bytes.length,
     );
     if (start >= end) return;
-    isoDescriptor.set(
+    (isoDescriptor ??= Buffer.alloc(ISO9660_SIGNATURE_BYTES)).set(
       bytes.subarray(start - sourceOffset, end - sourceOffset),
       start - ISO9660_DESCRIPTOR_OFFSET,
     );
@@ -284,17 +299,12 @@ export const createArtifactClassificationProbe = (
       offset += count;
     }
   };
+  let jvmMember = false;
   const retainedPrefix = (): Buffer => {
     if (blocks.length === 0) return Buffer.alloc(0);
-    if (blocks.length === 1) return blocks[0]!.subarray(0, retainedBytes);
-    const prefix = Buffer.allocUnsafe(retainedBytes);
-    let copied = 0;
-    for (const block of blocks) {
-      const count = Math.min(block.length, retainedBytes - copied);
-      prefix.set(block.subarray(0, count), copied);
-      copied += count;
-    }
-    return prefix;
+    if (blocks.length === 1 || jvmMember)
+      return blocks[0]!.subarray(0, retainedBytes);
+    return Buffer.concat(blocks, retainedBytes);
   };
   let signatureLimit: number | undefined;
   const signaturePrefixLimit = (): number => {
@@ -308,13 +318,39 @@ export const createArtifactClassificationProbe = (
           ? amigaHunkPrefixGrowth(retainedBytes, decision.bytes, fileSize)
           : 0;
     }
-    return Math.max(
-      (signatureLimit ??= Math.max(
-        ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
-        gzipTarProbePrefixBytes(blocks[0]!),
-      )),
-      amigaPrefixLimit,
+    if (signatureLimit === undefined) {
+      jvmMember = source === "member" && hasJvmClassHeader(blocks[0]!);
+      signatureLimit = jvmMember
+        ? MAX_JVM_CLASS_IDENTITY_BYTES
+        : Math.max(
+            ARTIFACT_CLASSIFICATION_PREFIX_BYTES,
+            gzipTarProbePrefixBytes(blocks[0]!),
+          );
+    }
+    return Math.max(signatureLimit, amigaPrefixLimit);
+  };
+
+  const retainedPrefixLimit = (): number =>
+    Math.max(
+      signaturePrefixLimit(),
+      xml.state === "pending" &&
+        retainedBytes >= ARTIFACT_CLASSIFICATION_PREFIX_BYTES
+        ? MAX_XML_PLIST_PROBE_BYTES
+        : 0,
     );
+  const retainPrefix = (bytes: Uint8Array): void => {
+    let offset = 0;
+    while (offset < bytes.length) {
+      const limit = retainedPrefixLimit();
+      if (retainedBytes >= limit) break;
+      const selected = bytes.subarray(
+        offset,
+        offset + Math.min(limit - retainedBytes, bytes.length - offset),
+      );
+      retain(selected);
+      xml.write(selected);
+      offset += selected.length;
+    }
   };
 
   return {
@@ -325,46 +361,34 @@ export const createArtifactClassificationProbe = (
       if (observedBytes < ARTIFACT_CLASSIFICATION_PREFIX_BYTES)
         return ARTIFACT_CLASSIFICATION_PREFIX_BYTES;
       return Math.max(
-        signaturePrefixLimit(),
-        xml.state === "pending" ? MAX_XML_PLIST_PROBE_BYTES : 0,
+        retainedPrefixLimit(),
         asar.observation.state === "pending" ? asar.limit : 0,
+        document?.limit ?? 0,
         kubernetesAudit.limit,
       );
     },
     write(bytes: Uint8Array): void {
       const streamOffset = observedBytes;
       asar.write(bytes);
+      document?.write(bytes);
       kubernetesAudit.write(bytes);
-      let offset = 0;
-      while (offset < bytes.length) {
-        const limit = Math.max(
-          signaturePrefixLimit(),
-          xml.state === "pending" &&
-            retainedBytes >= ARTIFACT_CLASSIFICATION_PREFIX_BYTES
-            ? MAX_XML_PLIST_PROBE_BYTES
-            : 0,
-        );
-        if (retainedBytes >= limit) break;
-        const selected = bytes.subarray(
-          offset,
-          offset + Math.min(limit - retainedBytes, bytes.length - offset),
-        );
-        retain(selected);
-        xml.write(selected);
-        offset += selected.length;
-      }
+      retainPrefix(bytes);
+      if (fatPrefix === undefined && retainedBytes >= 8)
+        fatPrefix = readFatHeaderPrefix(retainedPrefix());
       if (
-        (fatTable === undefined || fatTable.state === "needs-data") &&
-        retainedBytes >= 8
+        fatTable === undefined &&
+        fatPrefix?.state === "parsed" &&
+        retainedBytes >= fatPrefix.tableEnd
       )
         fatTable = readFatContainerTable(retainedPrefix());
-      observeFatSliceHeaders({
-        table: fatTable,
-        observedHeaders: fatSliceHeadersByOffset,
-        partialHeaders: partialFatHeaders,
-        streamOffset,
-        bytes,
-      });
+      if (fatTable?.state === "parsed")
+        observeFatSliceHeaders({
+          table: fatTable,
+          observedHeaders: (fatSliceHeadersByOffset ??= new Map()),
+          partialHeaders: (partialFatHeaders ??= new Map()),
+          streamOffset,
+          bytes,
+        });
       if (!mzHeaderChecked && retainedBytes >= 64) {
         mzHeaderChecked = true;
         const prefix = retainedPrefix();
@@ -401,22 +425,38 @@ export const createArtifactClassificationProbe = (
       observedBytes += bytes.length;
     },
     finish(archiveBytes: number): ArtifactClassificationEvidence {
-      return finishClassificationEvidence(
-        retainedPrefix(),
+      const prefix = retainedPrefix();
+      const identityBytes =
+        jvmMember && blocks.length > 1 && retainedBytes === archiveBytes
+          ? Buffer.concat(blocks, retainedBytes)
+          : prefix;
+      const evidence = finishClassificationEvidence(
+        prefix,
         observedBytes === archiveBytes
           ? suffixBuffer.subarray(0, suffixLength)
           : undefined,
         isoDescriptorBytes === ISO9660_SIGNATURE_BYTES
-          ? Buffer.from(isoDescriptor)
+          ? Buffer.from(isoDescriptor!)
           : undefined,
         xml.state === "matched",
-        archiveBytes,
-        (bytes) => asar.finish(bytes),
+        fatPrefix?.state === "not-fat"
+          ? { state: "not-fat" }
+          : readFatContainerHeader(identityBytes, archiveBytes),
+        asar.finish(archiveBytes),
         fatSliceHeadersByOffset,
         mzWindowsHeaderSignature,
         mzWindowsHeaderRecord,
         kubernetesAudit.finish(archiveBytes),
       );
+      return {
+        ...evidence,
+        ...(document === undefined
+          ? {}
+          : { documentFormat: document.finish(archiveBytes) }),
+        ...(jvmMember && archiveBytes > MAX_JVM_CLASS_IDENTITY_BYTES
+          ? { jvmClassScanLimited: true }
+          : {}),
+      };
     },
   };
 };

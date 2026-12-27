@@ -569,6 +569,28 @@ describe("managed edge nominal identity", () => {
   });
 });
 
+it.each([
+  ["a decoded TypeSpec owner", 1, [0x1d, 8], true],
+  ["a missing row", 2, [0x1d, 8], false],
+  ["a malformed TypeSpec owner", 1, [0x7f], false],
+])(
+  "resolves a call target through %s only when its row decodes",
+  (_name, row, typeSpec, resolved) => {
+    const side = observeEdgeTarget({
+      memberRefParentRaw: 12,
+      typeSpecSignatures: [Buffer.from(typeSpec)],
+      ilBody: Buffer.from([0x1a, 0x28, row, 0, 0, 0x0a, 0x2a]),
+    });
+    expect(side.result.call_edges[0]).toMatchObject({
+      target_identity_sha256: null,
+      target_row_resolved: resolved,
+    });
+    expect(compareManagedMembers(side, side).methods[0]?.status).toBe(
+      resolved ? "unchanged" : "unknown",
+    );
+  },
+);
+
 describe("managed edge instruction sites", () => {
   it("joins repeated calls by IL offset even when edge arrays are reordered", () => {
     const source = observeEdgeTarget({

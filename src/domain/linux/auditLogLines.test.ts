@@ -14,7 +14,7 @@ it.each([
   {
     name: "Kubernetes",
     line: '{"auditID":"one","stage":"ResponseComplete","verb":"get"}',
-    create: (size: number) => createKubernetesAuditLogDecoder(size, limit),
+    create: () => createKubernetesAuditLogDecoder(limit),
     counts: {
       event_count: 2,
       oversized_line_count: 1,
@@ -40,15 +40,12 @@ it.each([
       Buffer.from("\r\n"),
       Buffer.from(line),
     ];
-    const decoder = create(
-      chunks.reduce((size, chunk) => size + chunk.length, 0),
-    );
-    if (!decoder.ok) throw new Error(decoder.error.message);
+    const decoder = create();
     for (const chunk of chunks) {
-      expect(decoder.value.write(chunk).ok).toBe(true);
+      decoder.write(chunk);
       chunk.fill(0);
     }
-    const image = structuredClone(decoder.value.finish());
+    const image = structuredClone(decoder.finish());
     expect(image).toMatchObject({
       ok: true,
       value: {
@@ -59,6 +56,6 @@ it.each([
         },
       },
     });
-    expect(decoder.value.finish()).toEqual(image);
+    expect(decoder.finish()).toEqual(image);
   },
 );

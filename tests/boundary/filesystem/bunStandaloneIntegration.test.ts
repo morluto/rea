@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { finished } from "node:stream/promises";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { artifactFileByteSource } from "../../../src/artifacts/ArtifactFileRange.js";
 import { BunStandaloneArtifactReader } from "../../../src/artifacts/BunStandaloneArtifactReader.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
@@ -32,24 +34,20 @@ it("reads bounded metadata instead of the stored Bun asset body", async () => {
   const path = join(root, "host.exe");
   const bytes = host(Buffer.alloc(8 * 1024 * 1024, 97));
   await writeFile(path, bytes);
-  const handle = await open(path, "r");
+  const handle = closedAfterTest(await open(path, "r"));
   let bytesRead = 0;
   const counted = observeBunFixtureReads(handle, (count) => {
     bytesRead += count;
   });
-  try {
-    const located = await locateBunGraphFixture(
-      artifactFileByteSource(counted, bytes.length),
-    );
-    if (located.status !== "present" || located.graph === undefined)
-      throw new Error("Missing graph");
-    const decoded = await decodeBunModuleGraph(located.graph);
-    expect(decoded.modules[0]?.contents.length).toBe(8 * 1024 * 1024);
-    expect(decoded.modules[0]?.nameText.text).toBe("/$bunfs/root/main.js");
-    expect(bytesRead).toBeLessThan(1024 * 1024);
-  } finally {
-    await handle.close();
-  }
+  const located = await locateBunGraphFixture(
+    artifactFileByteSource(counted, bytes.length),
+  );
+  if (located.status !== "present" || located.graph === undefined)
+    throw new Error("Missing graph");
+  const decoded = await decodeBunModuleGraph(located.graph);
+  expect(decoded.modules[0]?.contents.length).toBe(8 * 1024 * 1024);
+  expect(decoded.modules[0]?.nameText.text).toBe("/$bunfs/root/main.js");
+  expect(bytesRead).toBeLessThan(1024 * 1024);
 });
 
 it("shares the Bun probe across preflight, inventory and extraction", async () => {
@@ -129,19 +127,15 @@ it("rejects replacement of the selected parent while the old descriptor stays va
   const path = join(parent, "host.exe");
   const bytes = host(Buffer.from("owned source"));
   await writeFile(path, bytes);
-  const reader = new BunStandaloneArtifactReader(path);
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    await rename(parent, join(root, "previous"));
-    await mkdir(parent);
-    await writeFile(path, bytes);
-    await expect(reader.open(entries[0]!)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new BunStandaloneArtifactReader(path));
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  await rename(parent, join(root, "previous"));
+  await mkdir(parent);
+  await writeFile(path, bytes);
+  await expect(reader.open(entries[0]!)).rejects.toMatchObject({
+    reason: "integrity",
+  });
 });
 
 it("indexes a deep virtual name while retaining its exact source identity", async () => {
@@ -158,27 +152,23 @@ it("indexes a deep virtual name while retaining its exact source identity", asyn
       ),
     ),
   );
-  const reader = new BunStandaloneArtifactReader(path);
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({
-      path: "bun-modules/0",
-      sourcePath: name,
-      formatMetadata: {
-        kind: "bun-standalone-entry",
-        index: 0,
-        source_name: name,
-        entry_point: true,
-      },
-    });
-    expect(entries[0]?.limitations.length).toBeGreaterThan(0);
-    expect(reader.formatMetadata()).toMatchObject({
-      entry_point_logical_path: "bun-modules/0",
-      entry_point_source_name: name,
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new BunStandaloneArtifactReader(path));
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  expect(entries).toHaveLength(1);
+  expect(entries[0]).toMatchObject({
+    path: "bun-modules/0",
+    sourcePath: name,
+    formatMetadata: {
+      kind: "bun-standalone-entry",
+      index: 0,
+      source_name: name,
+      entry_point: true,
+    },
+  });
+  expect(entries[0]?.limitations.length).toBeGreaterThan(0);
+  expect(reader.formatMetadata()).toMatchObject({
+    entry_point_logical_path: "bun-modules/0",
+    entry_point_source_name: name,
+  });
 });

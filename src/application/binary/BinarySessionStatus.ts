@@ -13,6 +13,7 @@ import type { ProviderOperationHealth } from "../../domain/providerOperationHeal
 import type {
   CapabilityDescriptor,
   ProviderIdentity,
+  ProviderCommandCleanup,
   ProviderRequestActivitySnapshot,
   ProviderRuntimeLineageSnapshot,
 } from "../../ports/AnalysisProvider.js";
@@ -28,7 +29,10 @@ import type {
   SessionProviderRouter,
 } from "./SessionProviderRouter.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
-import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
+import type {
+  BinarySessionDetail,
+  ProviderSessionReset,
+} from "../../contracts/sessionStatusContract.js";
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
 import type { ProviderSelectionRejection } from "../../domain/providerSelectionError.js";
 
@@ -50,12 +54,48 @@ interface BinarySessionStatusInput extends BinarySessionStatusOptions {
     { readonly reason: string }
   >;
   readonly runId: string | undefined;
+  readonly sessionResets: readonly ProviderSessionReset[];
   readonly runtimeLineageSnapshots: readonly ProviderRuntimeLineageSnapshot[];
   readonly requestActivitySnapshots: readonly ProviderRequestActivitySnapshot[];
   readonly providerOperationHealth?: ProviderOperationHealth | null;
-  readonly cleanupPending?: boolean;
-  readonly cleanupRetry?: AnalysisCleanupRetry;
+  readonly cleanup: BinarySessionCleanup | undefined;
 }
+
+export type BinarySessionCleanup =
+  | {
+      readonly kind: "retained";
+      readonly retry: AnalysisCleanupRetry | undefined;
+    }
+  | {
+      readonly kind: "active_commands";
+      readonly providers: readonly ProviderCommandCleanup[];
+      readonly canOfferClose: boolean;
+    };
+
+const cleanupStatus = (cleanup: BinarySessionCleanup | undefined) => {
+  if (cleanup === undefined) return { cleanup_pending: false };
+  if (cleanup.kind === "retained")
+    return {
+      cleanup_pending: true,
+      ...(cleanup.retry === undefined
+        ? {}
+        : { cleanup_retry: { ...cleanup.retry } }),
+    };
+  return {
+    cleanup_pending: true,
+    active_command_cleanup: {
+      providers: cleanup.providers
+        .map(({ providerId, unconfirmedStops }) => ({
+          provider_id: providerId,
+          unconfirmed_stops: unconfirmedStops,
+        }))
+        .sort((left, right) =>
+          compareUnicodeCodePoints(left.provider_id, right.provider_id),
+        ),
+      ...(cleanup.canOfferClose ? { close_operation: "close_binary" } : {}),
+    },
+  };
+};
 
 export const currentRouteCapability = (
   descriptor: CapabilityDescriptor,
@@ -90,11 +130,11 @@ export const binarySessionStatus = async ({
   router,
   runtimeUnavailability,
   runId,
+  sessionResets,
   runtimeLineageSnapshots,
   requestActivitySnapshots,
   providerOperationHealth,
-  cleanupPending = false,
-  cleanupRetry,
+  cleanup,
   detail = "complete",
   signal,
   refreshCandidates = false,
@@ -169,10 +209,7 @@ export const binarySessionStatus = async ({
         );
   const common = {
     investigation,
-    cleanup_pending: cleanupPending,
-    ...(cleanupRetry === undefined
-      ? {}
-      : { cleanup_retry: { ...cleanupRetry } }),
+    ...cleanupStatus(cleanup),
     capabilities,
     analysis_provider_binding: analysisProviderBinding,
     analysis_provider_candidates: analysisProviderCandidates,
@@ -187,6 +224,9 @@ export const binarySessionStatus = async ({
         ? null
         : {
             run_id: runId,
+            ...(sessionResets.length === 0
+              ? {}
+              : { provider_session_resets: [...sessionResets] }),
             process_lineage: processLineageStatus(runtimeLineageSnapshots),
           },
     analysis_activity: requestActivityStatus(requestActivitySnapshots),

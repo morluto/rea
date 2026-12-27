@@ -280,6 +280,9 @@ describe("binary plist UID widths", () => {
         failure: expect.objectContaining({
           kind: "truncated",
           format: "plist",
+          offset: 8,
+          field: "uid",
+          extent: { availableBytes: 2, requiredBytes: 4 },
         }),
       }),
     );
@@ -288,7 +291,15 @@ describe("binary plist UID widths", () => {
     cutLength.set([0x5f, 0x13, 0, 0], 8);
     binaryPlistObjectTable(cutLength, [8], 12);
     expect(() => estimateBinaryPlistExpansion(cutLength, 1024)).toThrow(
-      expect.objectContaining({ kind: "truncated" }),
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "plist",
+          offset: 9,
+          field: "extended length",
+          extent: { availableBytes: 3, requiredBytes: 9 },
+        }),
+      }),
     );
 
     const inexact = binaryPlistWithUid(8, BigInt(Number.MAX_SAFE_INTEGER) + 1n);
@@ -306,6 +317,139 @@ describe("binary plist UID widths", () => {
     expect(() => estimateBinaryPlistExpansion(nonzeroHighByte, 1024)).toThrow(
       "binary plist UID value 18446744073709551616",
     );
+  });
+
+  it("reports offsets and byte extents across remaining binary plist truncation sites", () => {
+    for (const availableBytes of [31, 32, 39]) {
+      expect(() =>
+        estimateBinaryPlistExpansion(Buffer.alloc(availableBytes), 1024),
+      ).toThrow(
+        expect.objectContaining({
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "plist",
+            offset: 0,
+            field: "header and trailer",
+            extent: { availableBytes, requiredBytes: 40 },
+          }),
+        }),
+      );
+    }
+    expect(() => estimateBinaryPlistExpansion(Buffer.alloc(40), 1024)).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "malformed",
+          format: "plist",
+        }),
+      }),
+    );
+
+    const makeSingleObject = (payload: readonly number[]) => {
+      const bytes = Buffer.alloc(50);
+      bytes.set(payload, 8);
+      binaryPlistObjectTable(bytes, [8], 8 + payload.length);
+      return bytes;
+    };
+
+    const cases = [
+      {
+        name: "date",
+        bytes: makeSingleObject([0x33, 1, 2, 3]),
+        offset: 8,
+        field: "date",
+        extent: { availableBytes: 4, requiredBytes: 9 },
+      },
+      {
+        name: "integer",
+        bytes: makeSingleObject([0x12, 1, 2]),
+        offset: 8,
+        field: "integer",
+        extent: { availableBytes: 3, requiredBytes: 5 },
+      },
+      {
+        name: "real",
+        bytes: makeSingleObject([0x23, 1, 2, 3, 4]),
+        offset: 8,
+        field: "real",
+        extent: { availableBytes: 5, requiredBytes: 9 },
+      },
+      {
+        name: "data scalar",
+        bytes: makeSingleObject([0x45, 1, 2]),
+        offset: 9,
+        field: "data",
+        extent: { availableBytes: 2, requiredBytes: 5 },
+      },
+      {
+        name: "string scalar",
+        bytes: makeSingleObject([0x55, 0x61, 0x62]),
+        offset: 9,
+        field: "string",
+        extent: { availableBytes: 2, requiredBytes: 5 },
+      },
+      {
+        name: "array reference table",
+        bytes: makeSingleObject([0xa3, 0]),
+        offset: 9,
+        field: "reference table",
+        extent: { availableBytes: 1, requiredBytes: 3 },
+      },
+    ];
+
+    for (const testCase of cases) {
+      expect(() => estimateBinaryPlistExpansion(testCase.bytes, 1024)).toThrow(
+        expect.objectContaining({
+          failure: expect.objectContaining({
+            kind: "truncated",
+            format: "plist",
+            offset: testCase.offset,
+            field: testCase.field,
+            extent: testCase.extent,
+          }),
+        }),
+      );
+    }
+
+    const cutDictKey = Buffer.alloc(60);
+    cutDictKey[8] = 0xd1;
+    cutDictKey[9] = 1;
+    cutDictKey[10] = 0;
+    cutDictKey[11] = 0x55;
+    cutDictKey[12] = 0x61;
+    binaryPlistObjectTable(cutDictKey, [8, 11], 13);
+    expect(() => estimateBinaryPlistExpansion(cutDictKey, 1024)).toThrow(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          kind: "truncated",
+          format: "plist",
+          offset: 12,
+          field: "dictionary key",
+          extent: { availableBytes: 1, requiredBytes: 5 },
+        }),
+      }),
+    );
+
+    const overflowRefs = Buffer.alloc(64);
+    overflowRefs.set(
+      [0xdf, 0x13, 0x00, 0x1f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+      8,
+    );
+    binaryPlistObjectTable(overflowRefs, [8], 18);
+    let caught: unknown;
+    try {
+      estimateBinaryPlistExpansion(overflowRefs, 1024);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "plist",
+        offset: 18,
+        field: "reference table",
+      },
+    });
+    expect(caught).not.toHaveProperty("failure.extent");
   });
 });
 

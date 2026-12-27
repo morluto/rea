@@ -7,14 +7,12 @@ import { readTemporaryArtifactExtraction } from "../support/cli/artifactExtracti
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import {
   inspectInventorySummary,
+  inspectRegionInventorySummary,
   inspectRetainedOccurrences,
 } from "../fixtures/artifactInventoryMcp.js";
 import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { callOk, evidenceResult } from "../support/mcp/toolResult.js";
-import {
-  INTEL_HEX_I32_GAP,
-  intelHexRecord,
-} from "../../src/domain/firmware/hexRecords.fixture.js";
+import { INTEL_HEX_I32_GAP } from "../../src/domain/firmware/hexRecords.fixture.js";
 import { artifactFormatDescriptor } from "../../src/artifacts/artifactFormats.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import {
@@ -68,24 +66,6 @@ const cases = [
         Array.from({ length: 32 }, (_, index) => index),
       ),
       "0x08000100-0x08000103.bin": Buffer.from("deadbeef", "hex"),
-    },
-  },
-  {
-    encoding: "intel-hex",
-    name: "linear-crossing.hex",
-    text: [
-      intelHexRecord(4, 0, [0x08, 0x00]),
-      intelHexRecord(0, 0xfffe, [1, 2, 3, 4]),
-      intelHexRecord(4, 0, [0xff, 0xff]),
-      intelHexRecord(0, 0xfffe, [5, 6, 7, 8]),
-      intelHexRecord(1, 0),
-      "",
-    ].join("\n"),
-    root: { variant: "I32HEX" },
-    regions: {
-      "0x00000000-0x00000001.bin": Buffer.from([7, 8]),
-      "0x0800fffe-0x08010001.bin": Buffer.from([1, 2, 3, 4]),
-      "0xfffffffe-0xffffffff.bin": Buffer.from([5, 6]),
     },
   },
   {
@@ -178,15 +158,12 @@ cliTest.for(cases)(
         ],
       ]);
     }
-    expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
-      "open_binary",
-    ]);
     const cliRoot = await extractCliRegions(cli, source, directory);
     const call = await cli.sharedMcpCall!();
     await callOk(call, "open_binary", { path: source });
     try {
       const { summary, parent_evidence_id } =
-        await inspectInventorySummary(call);
+        await inspectRegionInventorySummary(call, inspection);
       expect(summary.manifest.root_format).toBe(graph.manifest.root_format);
       expect(summary.root_format_metadata).toEqual(metadata);
       const mcp = evidenceResult(

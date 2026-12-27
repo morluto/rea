@@ -17,6 +17,7 @@ import {
   electronCandidateAuthority,
   electronCalleePath,
   electronStaticValue,
+  readExactElectronLiteral,
 } from "./electronStaticAnalysisValues.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { addLocatedFinding } from "./javascriptStaticAnalysisFindings.js";
@@ -290,7 +291,7 @@ const collectWebPreferences = (
         : undefined;
     const value: ElectronStaticValue =
       path === undefined
-        ? electronStaticValue(source, property.value)
+        ? electronStaticValue(source, property.value, readExactElectronLiteral)
         : { status: "literal", value: path, expression: null };
     if (value.status === "dynamic") unknown += 1;
     preferences.push({ name, value });

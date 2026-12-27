@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { analyzeWebBundleInputSchema } from "./webBundleAnalysis.js";
 
 import {
-  browserEndpointSchema,
   browserObservationEndpointSchema,
   browserOriginSchema,
   recordedBrowserOriginSchema,
@@ -10,20 +10,43 @@ import {
   removeTransportCredentials,
   sanitizeEndpointCandidate,
   sanitizeBrowserUrl,
+  inspectWebPageInputSchema,
 } from "./browserObservation.js";
 import { unknownTarget, urlTargetIdentitySchema } from "./targetIdentity.js";
 import { webPageInspectionSchema } from "./browserObservationSchemas.js";
 import { createWebPageInspection } from "../../tests/support/browser/webPageInspection.js";
 
 describe("browser observation contracts", () => {
+  it("preserves opaque page and worker target identities", () => {
+    const input = inspectWebPageInputSchema.parse({
+      cdp_endpoint: "http://127.0.0.1:9222",
+      target_id: " page ",
+      worker_target_ids: [" worker ", "worker"],
+    });
+    expect(input.target_id).toBe(" page ");
+    expect(input.worker_target_ids).toEqual([" worker ", "worker"]);
+  });
+  it("rejects worker selection on page-only bundle analysis while accepting it for inspection", () => {
+    const input = {
+      cdp_endpoint: "http://127.0.0.1:9222",
+      target_id: "page",
+      worker_target_ids: ["shared"],
+      include_script_sources: true,
+    };
+    expect(inspectWebPageInputSchema.safeParse(input).success).toBe(true);
+    expect(analyzeWebBundleInputSchema.safeParse(input).success).toBe(false);
+    const { worker_target_ids: _workers, ...pageOnly } = input;
+    expect(analyzeWebBundleInputSchema.safeParse(pageOnly).success).toBe(true);
+  });
   it.each(["127.0.0.1", "[::1]"])(
     "preserves explicitly supplied default endpoint ports on %s",
     (host) => {
       const http = `http://${host}:80`;
-      expect(browserEndpointSchema.parse(http)).toBe(http);
-      expect(
-        browserEndpointSchema.parse(browserEndpointSchema.parse(http)),
-      ).toBe(http);
+      expect(browserObservationEndpointSchema.parse(http)).toEqual({
+        transport: "http_discovery",
+        url: http,
+        recorded: http,
+      });
       expect(recordedBrowserObservationEndpointSchema.parse(http)).toBe(http);
       const socket = `ws://${host}:80/devtools/browser/id`;
       expect(browserObservationEndpointSchema.parse(socket)).toEqual({
@@ -76,12 +99,8 @@ describe("browser observation contracts", () => {
   });
 
   it("accepts only literal loopback HTTP CDP endpoints", () => {
-    expect(browserEndpointSchema.parse("http://127.0.0.1:9222")).toBe(
-      "http://127.0.0.1:9222",
-    );
-    expect(browserEndpointSchema.parse("http://[::1]:9222")).toBe(
-      "http://[::1]:9222",
-    );
+    for (const value of ["http://127.0.0.1:9222", "http://[::1]:9222"])
+      expect(browserObservationEndpointSchema.parse(value).url).toBe(value);
     for (const value of [
       "http://localhost:9222",
       "http://192.168.1.2:9222",
@@ -91,7 +110,10 @@ describe("browser observation contracts", () => {
       "http://127.0.0.1:9222/#",
       "http://user:pass@127.0.0.1:9222",
     ])
-      expect(browserEndpointSchema.safeParse(value).success, value).toBe(false);
+      expect(
+        browserObservationEndpointSchema.safeParse(value).success,
+        value,
+      ).toBe(false);
   });
 
   it("accepts a loopback browser socket and records it without its identifier", () => {

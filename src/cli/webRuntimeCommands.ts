@@ -12,7 +12,7 @@ import {
   registerContractCommand,
 } from "./contractCommand.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
+import { cliOutcomeFromResult } from "../cliLogging.js";
 
 const targetFields = {
   ...browserTargetProjection.fields,
@@ -102,7 +102,7 @@ export const registerWebRuntimeCommands = (
         service.provider.identity().id,
         operation,
         signal,
-      ).then(projectCliAnalysisResult);
+      ).then(cliOutcomeFromResult);
     },
   );
 };

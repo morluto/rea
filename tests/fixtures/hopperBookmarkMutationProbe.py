@@ -45,7 +45,6 @@ class FakeDocument:
                 self.names[address] = "" if name == "" else name
         elif name is not None and name != "":
             self.names[address] = name
-        # The native API return is not authoritative; the bridge reads state back.
         return False
 
     def renameBookmarkAtAddress(self, address, name):

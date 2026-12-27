@@ -1,4 +1,5 @@
 import type { StateRecordFacts } from "../environment/StateRecordChronology.js";
+import { appendToMapList } from "../appendToMapList.js";
 import {
   compareUnicodeCodePoints as compare,
   compositeKey,
@@ -99,7 +100,7 @@ export const checkedLines = (input: {
       const key = record === undefined ? undefined : queryKey(record.query);
       if (!checked.has(ordinal) || key === undefined) continue;
       const line = lineOf(record!);
-      byQuery.set(key, [...(byQuery.get(key) ?? []), line]);
+      appendToMapList(byQuery, key, line);
       if (
         view.shape === "list" &&
         listsAll(view, ordinal) &&

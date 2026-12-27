@@ -17,10 +17,22 @@ import {
   CONFIRMED_RENAME_ROWS,
   UNPLACED_CREATE_ROWS,
 } from "../../../tests/fixtures/environmentStateFormWrites.js";
-import { planOf } from "../../../tests/fixtures/environmentStateWrites.js";
+import {
+  timedCaptureEvidence,
+  type TimedCaptureRow,
+} from "../../../tests/fixtures/analysisView.js";
+import {
+  environmentStateViewOf,
+  planOf,
+} from "../../../tests/fixtures/environmentStateWrites.js";
 import { mergedCreatePlan } from "./environmentStateWriteCreateCalls.js";
 import { resortedMembers } from "./environmentStateWriteExplain.js";
 import type { WriteBody } from "./environmentStateWriteRules.js";
+
+const plansFor = (rows: readonly TimedCaptureRow[]) => {
+  const { writes } = environmentStateViewOf(timedCaptureEvidence(rows));
+  return new Map(writes.map((plan) => [plan.tool, plan]));
+};
 
 const BY_NAME = {
   rule: "sorted",
@@ -81,51 +93,48 @@ describe("a create with only what a person must give", () => {
 });
 
 describe("collections kept sorted", () => {
-  it("learns the title order from a rename when the creates fit both id and title order", () => {
-    const byTitle = { rule: "sorted", field: "title", direction: "ascending" };
-    expect(planOf(ID_OR_TITLE_ROWS, "put_folders_by_id")).toMatchObject({
+  const byTitle = { rule: "sorted", field: "title", direction: "ascending" };
+  it("learns title order from a rename when creates fit both id and title order", () => {
+    const plans = plansFor(ID_OR_TITLE_ROWS);
+    expect(plans.get("put_folders_by_id")).toMatchObject({
       served: true,
       insert: byTitle,
     });
-    expect(planOf(ID_OR_TITLE_ROWS, "post_folders")).toMatchObject({
-      insert: byTitle,
-    });
+    expect(plans.get("post_folders")).toMatchObject({ insert: byTitle });
   });
 
-  it("learns no sort from a rename that an earlier read of the creates' order rules out", () => {
-    const byTitle = { rule: "sorted", field: "title", direction: "ascending" };
-    expect(planOf(CREATION_ORDER_ROWS, "post_folders").insert).not.toEqual(
-      byTitle,
-    );
-    expect(planOf(CREATION_ORDER_ROWS, "put_folders_by_id")).toMatchObject({
-      served: false,
-    });
+  it("rejects title order when an earlier read rules it out", () => {
+    const plans = plansFor(CREATION_ORDER_ROWS);
+    expect(plans.has("post_folders")).toBe(true);
+    expect(plans.get("post_folders")?.insert).not.toEqual(byTitle);
+    expect(plans.get("put_folders_by_id")).toMatchObject({ served: false });
   });
 
   it("learns the name order from a rename when a read sorted by its query placed the create", () => {
-    const byName = { rule: "sorted", field: "name", direction: "ascending" };
     expect(planOf(SHELF_SORTED_ROWS, "put_books_by_id")).toMatchObject({
       served: true,
-      insert: byName,
+      insert: BY_NAME,
     });
   });
 
-  it("learns no sort from a rename that moving the renamed entity alone cannot reach", () => {
-    const plan = planOf(UNSORTED_SEED_ROWS, "put_folders_by_id");
-    expect(plan.served).toBe(false);
-    expect(plan.insert).toBeNull();
+  it.each([
+    [
+      "moving only the renamed folder cannot explain the list",
+      UNSORTED_SEED_ROWS,
+    ],
+    ["a previous rename contradicts that order", CONFIRMED_RENAME_ROWS],
+    ["successive moves cannot reproduce the list", UNSORTED_PENDING_ROWS],
+  ] as const)("withholds folder rename when %s", (_reason, rows) => {
+    expect(planOf(rows, "put_folders_by_id")).toMatchObject({
+      served: false,
+      insert: null,
+    });
   });
 
   it("gives a rename no sort that only an unplaced create's guess shows", () => {
     expect(
       planOf(UNPLACED_CREATE_ROWS, "patch_labels_by_id").insert,
     ).toBeNull();
-  });
-
-  it("learns no sort from a rename when an earlier confirmed rename left its entity out of that order", () => {
-    const plan = planOf(CONFIRMED_RENAME_ROWS, "put_folders_by_id");
-    expect(plan.served).toBe(false);
-    expect(plan.insert).toBeNull();
   });
 
   it("learns no sort from a read its query sorts, whose ties need not follow the collection's order", () => {
@@ -136,21 +145,16 @@ describe("collections kept sorted", () => {
     expect(planOf(SHELF_GUESS_ROWS, "put_books_by_id").served).toBe(false);
   });
 
-  it("learns no sort from renames whose moves, made in turn as serving makes them, do not reach the list", () => {
-    const plan = planOf(UNSORTED_PENDING_ROWS, "put_folders_by_id");
-    expect(plan.served).toBe(false);
-    expect(plan.insert).toBeNull();
-  });
-
   it.each([
     ["Delta then Zulu", IN_PLACE_THEN_LAST_ROWS],
     ["Zulu then Delta", IN_PLACE_THEN_SORTED_ROWS],
   ])(
     "learns no sort that a list showing an earlier rename in place rules out (%s)",
     (_name, rows) => {
-      const plan = planOf(rows, "patch_labels_by_id");
-      expect(plan.served).toBe(false);
-      expect(plan.insert).toBeNull();
+      expect(planOf(rows, "patch_labels_by_id")).toMatchObject({
+        served: false,
+        insert: null,
+      });
     },
   );
 
@@ -189,11 +193,12 @@ describe("collections kept sorted", () => {
 
 describe("answers that show stored values otherwise than reads", () => {
   it("withholds a later create that stored an unruled field otherwise, without blocking checks of later writes", () => {
-    expect(planOf(DERIVED_TEXT_ROWS, "post_tags")).toMatchObject({
+    const plans = plansFor(DERIVED_TEXT_ROWS);
+    expect(plans.get("post_tags")).toMatchObject({
       served: false,
       reason: "unexplained-change",
     });
-    expect(planOf(DERIVED_TEXT_ROWS, "delete_tags_by_id")).toMatchObject({
+    expect(plans.get("delete_tags_by_id")).toMatchObject({
       served: true,
     });
   });

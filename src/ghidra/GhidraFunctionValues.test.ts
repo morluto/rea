@@ -9,6 +9,7 @@ import {
   compactCallTargets,
 } from "../domain/native/nativeInstruction.fixture.js";
 import {
+  parseGhidraFunctionInput,
   parseGhidraFunctionResult,
   type GhidraFunctionOperation,
 } from "./GhidraFunctionValues.js";
@@ -1581,6 +1582,63 @@ it("accepts an address outside every function as an incoming-reference target, w
       observation({ ...ghidraFunctionIdentity(), classification: null }),
     ),
   ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
+});
+
+describe("Ghidra references into a byte range", () => {
+  const observation = {
+    procedure: {
+      address: "0x2000",
+      name: "table",
+      symbol: null,
+      classification: null,
+      body: { available: false, reason: "a byte range was selected" },
+    },
+    direction: "incoming",
+    references: [{ ...ghidraReferenceEdge(), target_address: "0x200f" }],
+    reference_kinds_available: true,
+    unresolved_calls: [],
+    range: { start: "0x2000", end: "0x200f" },
+  };
+
+  it.each([
+    { name: "a target on the last byte", change: {}, accepted: true },
+    {
+      name: "a target after the range",
+      change: { range: { start: "0x2000", end: "0x200e" } },
+      accepted: false,
+    },
+    {
+      name: "a target in another address space",
+      change: { range: { start: "ram:0x2000", end: "ram:0x200f" } },
+      accepted: false,
+    },
+    {
+      name: "outgoing references",
+      change: { direction: "outgoing" },
+      accepted: false,
+    },
+  ])("checks $name", ({ change, accepted }) => {
+    expect(
+      parseFunctionValueFixture("procedure_references", {
+        ...observation,
+        ...change,
+      }).ok,
+    ).toBe(accepted);
+  });
+
+  it.each([
+    { input: { direction: "incoming", size: 64 }, accepted: true },
+    { input: { direction: "outgoing", size: 64 }, accepted: false },
+    { input: { size: 64 }, accepted: false },
+    { input: { direction: "incoming", size: 0 }, accepted: false },
+  ])("admits $input: $accepted", ({ input, accepted }) => {
+    expect(
+      parseGhidraFunctionInput("procedure_references", {
+        procedure: "0x2000",
+        ...input,
+      }).ok,
+    ).toBe(accepted);
+  });
 });
 
 describe("Ghidra instruction reference MMIO attribution", () => {

@@ -186,7 +186,7 @@ export class KunaSessionScan<Value> {
     private readonly work: KunaQueryWork,
     private readonly request: Pick<
       KunaTargetCommandRequest,
-      "operation" | "arguments"
+      "operation" | "arguments" | "functionBounds"
     > & {
       readonly reader: () => KunaJsonDocumentReader<Value>;
     },
@@ -218,6 +218,9 @@ export class KunaSessionScan<Value> {
               installation,
               operation: this.request.operation,
               arguments: this.request.arguments,
+              ...(this.request.functionBounds === undefined
+                ? {}
+                : { functionBounds: this.request.functionBounds }),
               deadline: deadline.value,
             },
             this.request.reader(),

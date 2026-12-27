@@ -6,9 +6,9 @@ import {
   findChunkNode,
   findGraphEdge,
   findModuleNodeByKey,
-  reconstructJavaScriptFixture,
   writeFixtureFiles,
 } from "../../../support/javascriptApplicationFixture.js";
+import { reconstructJavaScriptFixture } from "../../../support/javascriptApplicationScope.js";
 
 describe("Webpack and Rspack runtime adapters", () => {
   it("recovers runtime entry modules, async chunks, and factory require aliases", async () => {

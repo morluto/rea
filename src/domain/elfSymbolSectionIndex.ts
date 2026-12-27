@@ -1,7 +1,9 @@
 import { err, ok, type Result } from "./result.js";
 import { readUint32At } from "./binaryContainer.js";
+import { truncatedElfRecord } from "./elfRecord.js";
 
 export const ELF_SHN_XINDEX = 0xffff;
+const SECTION_INDEX_BYTES = 4;
 
 export type ElfSymbolSection =
   | { readonly kind: "section"; readonly index: number }
@@ -53,10 +55,11 @@ export class ElfSymbolSectionIndexTables<Section extends SectionIndexLayout> {
         kind: "unsupported",
         message: "extended symbol section-index table is compressed",
       });
+    const width = BigInt(SECTION_INDEX_BYTES);
     if (
       !section.file_backed ||
-      section.entry_size !== 4n ||
-      section.size !== symbolCount * 4n
+      section.entry_size !== width ||
+      section.size !== symbolCount * width
     )
       return err({
         kind: "malformed",
@@ -86,13 +89,6 @@ const EXTENDED_UNAVAILABLE_ERR: Result<ElfSymbolSection, SectionIndexFailure> =
       message: "extended symbol section-index table is unavailable",
     }),
   );
-const EXTENDED_TRUNCATED_ERR: Result<ElfSymbolSection, SectionIndexFailure> =
-  Object.freeze(
-    err<SectionIndexFailure>({
-      kind: "malformed",
-      message: "extended symbol section-index entry is truncated",
-    }),
-  );
 const EXTENDED_INVALID_ERR: Result<ElfSymbolSection, SectionIndexFailure> =
   Object.freeze(
     err<SectionIndexFailure>({
@@ -115,25 +111,37 @@ export const readElfSymbolSectionReference = (
   sectionCount: number,
   little: boolean,
   extended?: Uint8Array,
-): Result<ElfSymbolSection, SectionIndexFailure> => {
+) => {
   if (rawIndex === 0) return UNDEFINED_RESULT;
   if (rawIndex === 0xfff1) return ABSOLUTE_RESULT;
   if (rawIndex === 0xfff2) return COMMON_RESULT;
   if (rawIndex === ELF_SHN_XINDEX) {
     if (extended === undefined) return EXTENDED_UNAVAILABLE_ERR;
-    const offset = symbolIndex * 4;
+    const offset = symbolIndex * SECTION_INDEX_BYTES;
     if (
       !Number.isSafeInteger(symbolIndex) ||
       symbolIndex < 0 ||
-      !Number.isSafeInteger(offset) ||
-      offset > extended.byteLength - 4
+      !Number.isSafeInteger(offset)
     )
-      return EXTENDED_TRUNCATED_ERR;
+      return err({
+        kind: "malformed" as const,
+        message: "invalid symbol position in the extended section-index table",
+      });
+    const availableBytes = Math.max(0, extended.byteLength - offset);
+    if (availableBytes < SECTION_INDEX_BYTES)
+      return truncatedElfRecord(
+        "extended symbol section-index entry is truncated",
+        {
+          availableBytes,
+          requiredBytes: SECTION_INDEX_BYTES,
+        },
+      );
     const index = readUint32At(extended, offset, little);
     if (index === 0 || index >= sectionCount) return EXTENDED_INVALID_ERR;
-    return ok({ kind: "section", index });
+    return ok<ElfSymbolSection>({ kind: "section", index });
   }
-  if (rawIndex >= 0xff00) return ok({ kind: "reserved", index: rawIndex });
+  if (rawIndex >= 0xff00)
+    return ok<ElfSymbolSection>({ kind: "reserved", index: rawIndex });
   if (rawIndex >= sectionCount) return INVALID_SECTION_ERR;
-  return ok({ kind: "section", index: rawIndex });
+  return ok<ElfSymbolSection>({ kind: "section", index: rawIndex });
 };

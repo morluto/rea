@@ -28,14 +28,16 @@ import { elfObjectTypeName } from "../../domain/native/elfNotes.js";
 import {
   ELF_UNWIND_LIMITATIONS,
   elfEhPointerEncodingName,
-  MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
   MAX_ELF_UNWIND_SYMBOLS,
   type ElfUnwindLimitationCode,
   type ElfUnwindRanges,
   type elfUnwindRangesSchema,
   type InspectElfUnwindRangesInput,
 } from "../../domain/native/elfUnwindRanges.js";
-import { buildIntervalIndex } from "./ElfIntervalIndex.js";
+import {
+  buildIntervalIndex,
+  type IndexedInterval,
+} from "./ElfIntervalIndex.js";
 import {
   ELF_PT_GNU_EH_FRAME,
   readElfDirectoryFromReader,
@@ -43,7 +45,10 @@ import {
   type ElfSectionDirectory,
   type NativeSection,
 } from "../../domain/native/nativeSectionDirectory.js";
-import type { ByteSource } from "../../domain/byteSource.js";
+import {
+  byteSourcePrefixRange,
+  type ByteSource,
+} from "../../domain/byteSource.js";
 
 const DW_EH_PE_OMIT = 0xff;
 const AUG_Z = 0x7a;
@@ -52,6 +57,7 @@ const AUG_P = 0x50;
 const AUG_R = 0x52;
 const AUG_S = 0x53;
 const AUG_B = 0x42;
+const AUG_G = 0x47;
 const SHT_SYMTAB = 2;
 const SHT_STRTAB = 3;
 const SHT_DYNAMIC = 6;
@@ -247,9 +253,8 @@ export const parseElfUnwindRangesFromHandle = async (
     assertArtifactReadActive(signal);
     const { offset, length } = next.value;
     const slice =
-      source.prefix !== undefined && offset + length <= source.prefix.length
-        ? source.prefix.subarray(offset, offset + length)
-        : await source.readRange(offset, length);
+      byteSourcePrefixRange(source, offset, length) ??
+      (await source.readRange(offset, length));
     if (slice.length !== length)
       throw new ArtifactReaderFailure(
         "integrity",
@@ -1062,13 +1067,17 @@ function* elfUnwindRangesSteps(
     note,
   });
   if (relocatable) fail("Relocations are not applied.");
-  const containingSection = containingSectionIndex(directory.sections);
+  const pageRanges = ranges.slice(input.offset, input.offset + input.limit);
+  const containingSection = containingSectionIndex(
+    directory.sections,
+    pageRanges,
+  );
   let withSymbols = 0;
   for (const range of ranges)
     if (symbols.has(range.startValue)) withSymbols += 1;
-  const decodeName = symbolNameDecoder();
+  const decodeName = symbolNameDecoder(input.max_text_bytes, input.limit);
   const pageRows: ElfUnwindRanges["ranges"] = [];
-  for (const range of ranges.slice(input.offset, input.offset + input.limit)) {
+  for (const range of pageRanges) {
     const symbol = symbols.get(range.startValue)?.name;
     const section = containingSection(range.startValue) ?? null;
     const endValue = BigInt.asUintN(bits, range.startValue + range.sizeValue);
@@ -1099,8 +1108,10 @@ function* elfUnwindRangesSteps(
       location: range.location,
     });
   }
-  const pageCieIndexes = new Set(pageRows.map((range) => range.cie_index));
-  const pageCies = cies.filter((cie) => pageCieIndexes.has(cie.index));
+  const pageCieIndexes = [...new Set(pageRows.map((range) => range.cie_index))];
+  const pageCies = pageCieIndexes
+    .sort((left, right) => left - right)
+    .map((index) => cies[index]!);
   const agreement = headerAgreement(
     header,
     ranges,
@@ -1649,7 +1660,7 @@ const decodeCie = function* (args: {
       cursor += 1;
     } else if (letter === AUG_S) signal = true;
     else if (letter === AUG_B) bKey = true;
-    else {
+    else if (letter !== AUG_G) {
       fail(UNKNOWN_AUGMENTATION);
       return "unknown-augmentation";
     }
@@ -1987,22 +1998,23 @@ function* scanSymbols(
   return found;
 }
 
-const symbolNameDecoder = (): ((
-  name: SymbolName,
-) => Generator<ReadStep, string, Buffer>) => {
+const symbolNameDecoder = (
+  maxTextBytes: number,
+  pageLimit: number,
+): ((name: SymbolName) => Generator<ReadStep, string, Buffer>) => {
   const decoded = new Map<SymbolName, string>();
   let charged = 0;
   return function* (name) {
     const cached = decoded.get(name);
     if (cached !== undefined) return cached;
     charged += name.contentBytes;
-    if (charged > MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES)
+    if (charged > maxTextBytes)
       throw decodeLimit(
         ELF_UNWIND_FORMAT,
-        `ELF unwind symbol names on this page exceed the ${String(MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES)}-byte symbol-name text allowance.`,
+        `ELF unwind symbol names on this page exceed the ${String(maxTextBytes)}-byte max_text_bytes budget. Pass a higher max_text_bytes, or request a smaller limit than ${String(pageLimit)} or page with offset.`,
         {
           name: "symbol_name_text_bytes",
-          maximum: MAX_ELF_UNWIND_SYMBOL_TEXT_BYTES,
+          maximum: maxTextBytes,
         },
       );
     const bytes = yield* readSlice(name.offset, name.contentBytes);
@@ -2019,25 +2031,36 @@ const symbolNameDecoder = (): ((
 
 const containingSectionIndex = (
   sections: readonly NativeSection[],
-): ((address: bigint) => NativeSection | undefined) =>
-  buildIntervalIndex(
-    sections
-      .filter(
-        (section) => section.size > 0n && (section.flags & SHF_ALLOC) !== 0n,
-      )
-      .map((section) => ({
-        low: section.address,
-        high: section.address + section.size,
-        value: section,
-      })),
-    (left, right) => {
-      const leftExec = (left.flags & SHF_EXECINSTR) !== 0n;
-      const rightExec = (right.flags & SHF_EXECINSTR) !== 0n;
-      if (leftExec !== rightExec) return leftExec ? -1 : 1;
-      if (left.size !== right.size) return left.size < right.size ? -1 : 1;
-      return left.index - right.index;
-    },
-  );
+  pageRanges: readonly { readonly startValue: bigint }[],
+): ((address: bigint) => NativeSection | undefined) => {
+  const first = pageRanges[0];
+  if (first === undefined) return () => undefined;
+  let lowest = first.startValue;
+  let highest = lowest;
+  for (const { startValue } of pageRanges) {
+    if (startValue < lowest) lowest = startValue;
+    if (startValue > highest) highest = startValue;
+  }
+  const intervals: IndexedInterval<NativeSection>[] = [];
+  for (const section of sections) {
+    if (
+      section.address > highest ||
+      section.size <= 0n ||
+      (section.flags & SHF_ALLOC) === 0n
+    )
+      continue;
+    const end = section.address + section.size;
+    if (end > lowest)
+      intervals.push({ low: section.address, high: end, value: section });
+  }
+  return buildIntervalIndex(intervals, (left, right) => {
+    const leftExec = (left.flags & SHF_EXECINSTR) !== 0n;
+    const rightExec = (right.flags & SHF_EXECINSTR) !== 0n;
+    if (leftExec !== rightExec) return leftExec ? -1 : 1;
+    if (left.size !== right.size) return left.size < right.size ? -1 : 1;
+    return left.index - right.index;
+  });
+};
 
 const headerAgreement = (
   header: HeaderDecode,

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { expect, it } from "vitest";
 
 import { ParseFailureError } from "../parseFailure.js";
@@ -14,10 +16,13 @@ import {
   IMAGE4_MAX_STRING_BYTES,
   IMAGE4_PROPERTIES_LIMIT,
   IMAGE4_STRING_BYTES_LIMIT,
+  hasImage4Prefix,
+  image4PrefixMagic,
   inspectImage4,
   type Image4ByteSource,
   type Image4Inspection,
 } from "./image4.js";
+import { recognizeArtifactFormat } from "../artifactFormatRecognition.js";
 import {
   SAMPLE_CERT,
   SAMPLE_DIGEST,
@@ -50,11 +55,11 @@ import {
 
 const sourceOf = (
   bytes: Buffer,
-  onRead?: (length: number) => void,
+  onRead?: (length: number, offset: number) => void,
 ): Image4ByteSource => ({
   length: bytes.length,
   read: async (offset, length) => {
-    onRead?.(length);
+    onRead?.(length, offset);
     return bytes.subarray(offset, Math.min(bytes.length, offset + length));
   },
 });
@@ -338,6 +343,100 @@ it("exposes IMG4 payload, manifest and redacted restore info", async () => {
   ).toBe(true);
 });
 
+it("hashes the encoded Image4 payload in bounded positional reads", async () => {
+  const chunk = 64 * 1024;
+  const payload = Buffer.concat([
+    Buffer.alloc(chunk, 0x19),
+    Buffer.alloc(chunk, 0x2b),
+    Buffer.alloc(chunk, 0x37),
+    Buffer.alloc(chunk, 0x4d),
+    Buffer.from("tail"),
+  ]);
+  const element = im4p({ type: "ibot", payload });
+  const digest = createHash("sha384").update(element).digest();
+  const bytes = img4(element, im4m({ digest }));
+  const offset = bytes.indexOf(element);
+  expect(offset).toBeGreaterThanOrEqual(0);
+  const remainderOffset = offset + 4 * chunk;
+  const reads: Array<readonly [number, number]> = [];
+
+  const result = await inspectImage4(
+    sourceOf(bytes, (length, at) => reads.push([at, length])),
+  );
+
+  expect(result).toMatchObject({ kind: "image4", limitations: [] });
+  expect(
+    reads.filter(([at, length]) => length >= chunk || at === remainderOffset),
+  ).toEqual([
+    [offset, chunk],
+    [offset + chunk, chunk],
+    [offset + 2 * chunk, chunk],
+    [offset + 3 * chunk, chunk],
+    [remainderOffset, element.length - 4 * chunk],
+  ]);
+});
+
+it("compares the manifest DGST with the encoded IM4P digest", async () => {
+  const payload = Buffer.from("kernel-bytes");
+  const element = im4p({ type: "ibot", payload });
+  for (const [algorithm, label, length] of [
+    ["sha1", "SHA-1", 20],
+    ["sha384", "SHA-384", 48],
+  ] as const) {
+    const matching = await image4(
+      img4(
+        element,
+        im4m({ digest: createHash(algorithm).update(element).digest() }),
+      ),
+    );
+    expect(matching.limitations).toEqual([]);
+
+    const mismatched = await image4(
+      img4(element, im4m({ digest: Buffer.alloc(length, 0xab) })),
+    );
+    expect(mismatched.limitations).toEqual([
+      `Image4 manifest DGST does not match the ${label} digest of the encoded IM4P element.`,
+    ]);
+  }
+
+  const redescribed = await image4(
+    img4(
+      im4p({ type: "ibot", description: "Other", payload }),
+      im4m({ digest: createHash("sha384").update(element).digest() }),
+    ),
+  );
+  expect(redescribed.limitations).toEqual([
+    "Image4 manifest DGST does not match the SHA-384 digest of the encoded IM4P element.",
+  ]);
+
+  const unknownLength = await image4(
+    img4(element, im4m({ digest: Buffer.alloc(32, 0xab) })),
+  );
+  expect(unknownLength.limitations).toEqual([
+    "Image4 manifest DGST is 32 bytes; no known Image4 digest algorithm has that length, so it was not compared to the payload.",
+  ]);
+
+  const omitted = await image4(
+    img4(element, im4m({ digest: Buffer.alloc(65, 0xab) })),
+  );
+  expect(omitted.limitations).toContain(
+    "Image4 manifest DGST value was omitted; it was not compared to the payload.",
+  );
+
+  const compressed = im4p({
+    type: "ibot",
+    payload: Buffer.from("bvx2-stored-bytes"),
+  });
+  const storedMatch = await image4(
+    img4(
+      compressed,
+      im4m({ digest: createHash("sha384").update(compressed).digest() }),
+    ),
+  );
+  expect(storedMatch.facts.payload?.compression).toBe("bvx2");
+  expect(storedMatch.limitations).toEqual([]);
+});
+
 it("leaves a missing or non-decimal manifest version unknown", async () => {
   const absent = await image4(
     sequence(ia5("IM4M"), derSet(), octet(SAMPLE_SIGNATURE)),
@@ -463,6 +562,96 @@ it("rejects a truncated container and a high-tag form for a low tag number", asy
   await expect(
     inspect(sequence(ia5("IM4P"), Buffer.from([0x1f, 0x01, 0x00]))),
   ).rejects.toMatchObject({ failure: { kind: "malformed" } });
+});
+
+it("reports the offset, field and extent of a truncated container or value", async () => {
+  const full = im4p();
+  for (const available of [12, 20, full.length - 1]) {
+    await expect(inspect(full.subarray(0, available))).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "apple-img4",
+        offset: 0,
+        field: "value",
+        extent: { availableBytes: available, requiredBytes: full.length },
+      },
+    });
+  }
+  const value = sequence(
+    ia5("IM4P"),
+    sequence(octet(Buffer.alloc(2)), Buffer.from([0x04, 0x05, 0x01])),
+  );
+  await expect(inspect(value)).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 14,
+      field: "value",
+      extent: { availableBytes: 3, requiredBytes: 7 },
+    },
+  });
+  await expect(
+    inspect(sequence(ia5("IM4P"), Buffer.from([0x3f, 0x81]))),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 8,
+      field: "header",
+      extent: { availableBytes: 2, requiredBytes: 4 },
+    },
+  });
+  for (const markerBytes of [0, 1]) {
+    const indefinite = sequence(
+      ia5("IM4P"),
+      Buffer.from([
+        0x30,
+        0x80,
+        0x05,
+        0x00,
+        ...Array<number>(markerBytes).fill(0),
+      ]),
+    );
+    await expect(inspect(indefinite)).rejects.toMatchObject({
+      failure: {
+        kind: "truncated",
+        format: "apple-img4",
+        offset: 8,
+        field: "value",
+        extent: { availableBytes: 4 + markerBytes, requiredBytes: 6 },
+      },
+    });
+  }
+});
+
+it("reports a short read of an indefinite manifest as a value", async () => {
+  const manifest = Buffer.concat([
+    Buffer.from([0x30, 0x80]),
+    ia5("IM4M"),
+    sequence(octet(Buffer.alloc(20))),
+    Buffer.alloc(2),
+  ]);
+  await expect(
+    inspectImage4({
+      length: manifest.length,
+      read: async (offset, length) =>
+        manifest.subarray(
+          offset,
+          offset + length - (length === manifest.length ? 1 : 0),
+        ),
+    }),
+  ).rejects.toMatchObject({
+    failure: {
+      kind: "truncated",
+      format: "apple-img4",
+      offset: 0,
+      field: "value",
+      extent: {
+        availableBytes: manifest.length - 1,
+        requiredBytes: manifest.length,
+      },
+    },
+  });
 });
 
 it("ranges a payload larger than the nested parse without reading it", async () => {
@@ -1242,4 +1431,22 @@ it("keeps IMG4 restore info after an unsupported manifest slot", async () => {
   );
   expect(direct.facts.restore_info?.properties_present).toEqual(["BNCN"]);
   expect(direct.limitations).toEqual([]);
+});
+
+it("does not read Image4 magic past the outer SEQUENCE extent", () => {
+  const magic = Buffer.from("IMG4", "latin1");
+  const valid = Buffer.concat([Buffer.from([0x30, 0x06, 0x16, 0x04]), magic]);
+  expect(image4PrefixMagic(valid)).toBe("IMG4");
+  expect(hasImage4Prefix(valid)).toBe(true);
+  for (const outerLength of [0x00, 0x05]) {
+    const cut = Buffer.concat([
+      Buffer.from([0x30, outerLength, 0x16, 0x04]),
+      magic,
+    ]);
+    expect(image4PrefixMagic(cut)).toBeUndefined();
+    expect(hasImage4Prefix(cut)).toBe(false);
+    expect(
+      recognizeArtifactFormat({ prefix: cut, fileSize: cut.length })?.format,
+    ).not.toBe("apple-img4");
+  }
 });

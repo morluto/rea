@@ -41,16 +41,19 @@ export class RetainedRegularFileCleanupFailure<
   constructor(
     failure: RegularFileCleanupFailure<Value>,
     completionCancellation = failure.completionCancellation,
+    retained = failure instanceof RetainedRegularFileCleanupFailure
+      ? failure
+      : undefined,
   ) {
     super({ ...failure, completionCancellation });
     this.cleanupLease =
-      failure instanceof RetainedRegularFileCleanupFailure
-        ? failure.cleanupLease
-        : new AnalysisCleanupLease(() => failure.owner.close(), [failure.path]);
-    this.cleanupOwner =
-      failure instanceof RetainedRegularFileCleanupFailure
-        ? failure.cleanupOwner
-        : { kind: "lease", resource: failure.path, lease: this.cleanupLease };
+      retained?.cleanupLease ??
+      new AnalysisCleanupLease(() => failure.owner.close(), [failure.path]);
+    this.cleanupOwner = retained?.cleanupOwner ?? {
+      kind: "lease",
+      resource: failure.path,
+      lease: this.cleanupLease,
+    };
   }
 }
 

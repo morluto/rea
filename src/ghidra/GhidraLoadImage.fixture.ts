@@ -50,7 +50,7 @@ export const compareDosClientFixture = (
   return compared.ok
     ? compared
     : err(
-        new GhidraSessionError("protocol", compared.error, {
+        GhidraSessionError.create("protocol", compared.error, {
           reason: compared.error,
         }),
       );

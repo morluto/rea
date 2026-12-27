@@ -31,14 +31,6 @@ const documentType = (schema: z.ZodType): string => {
   }
 };
 
-/**
- * JSON Schema for one positional JSON document.
- *
- * `{}` is only returned for a document the handler parses as `unknown` or
- * `any`. Any other empty conversion is omitted: a custom or unrepresentable
- * document must not be advertised as accepting every value. Input mode keeps
- * the type a transform accepts, so a string transform stays a string.
- */
 export const jsonInputContentSchema = (
   schema: z.ZodType,
 ): Record<string, unknown> | undefined => {

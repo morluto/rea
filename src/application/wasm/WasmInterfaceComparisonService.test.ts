@@ -6,7 +6,8 @@ import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { wasmInterfaceComparisonSchema } from "../../contracts/wasm/wasmComparisonContracts.js";
 import { compareWasmInterfaces } from "./WasmInterfaceComparisonService.js";
 import { retainAnalysisResultSources } from "../investigation/recordEvidenceSources.js";
-import { ok } from "../../domain/result.js";
+import { err, ok } from "../../domain/result.js";
+import { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import type { WasmInterface } from "../../domain/wasm/wasmInterface.js";
 import {
   wasmArtifactFixture,
@@ -437,47 +438,71 @@ it("preserves the caller reason when comparison admission is already cancelled",
   expect(preAborted.error.cause).toBe(reason);
 });
 
-it("retains the complete comparison when cancelled at the final handoff", async () => {
-  const left = evidence(facts("changed"));
-  const right = evidence(facts("changed", "i64"));
-  const reason = { request: "cancel completed comparison" };
-  const controller = new AbortController();
-  const pending = compareWasmInterfaces(
-    { left, right, scope: "both" },
-    { signal: controller.signal },
-  );
-  await nextTurn();
-  controller.abort(reason);
-  const result = await pending;
-  if (result.ok) throw new Error("Expected cancellation during final handoff");
-  expect(result.error).toMatchObject({ _tag: "AnalysisCancelledError" });
-  expect(result.error.cause).toBe(reason);
-  expect(result.sourceEvidence).toEqual([left, right]);
-  const retainedSources: string[] = [];
-  const retained = retainAnalysisResultSources(
-    "compare_wasm_interfaces",
-    (source) => {
-      retainedSources.push(source.evidence_id);
-      return ok("added");
-    },
-    result,
-  );
-  expect(retained.ok).toBe(false);
-  expect(retainedSources).toEqual([left.evidence_id, right.evidence_id]);
-  const partial = parseEvidence(result.error.partialObservation);
-  expect(partial).toMatchObject({
-    operation: "compare_wasm_interfaces",
-    confidence: "derived",
-    authority: "analyst-inference",
-    evidence_links: [left.evidence_id, right.evidence_id],
-  });
-  expect(
-    wasmInterfaceComparisonSchema.parse(partial.normalized_result),
-  ).toMatchObject({
-    coverage: "complete-within-inputs",
-    summary: { changed: 1, added: 0, removed: 0, unchanged: 0, unknown: 0 },
-  });
-});
+it.each([false, true])(
+  "recovers the complete comparison when cancelled at the final handoff (source refusal=%s)",
+  async (refuseSource) => {
+    const left = evidence(facts("changed"));
+    const right = evidence(facts("changed", "i64"));
+    const reason = { request: "cancel completed comparison" };
+    const controller = new AbortController();
+    const pending = compareWasmInterfaces(
+      { left, right, scope: "both" },
+      { signal: controller.signal },
+    );
+    await nextTurn();
+    controller.abort(reason);
+    const result = await pending;
+    if (result.ok)
+      throw new Error("Expected cancellation during final handoff");
+    expect(result.error).toMatchObject({ _tag: "AnalysisCancelledError" });
+    expect(result.error.cause).toBe(reason);
+    expect(result.sourceEvidence).toEqual([left, right]);
+    const retainedSources: string[] = [];
+    const refused = new EvidenceIntegrityError(
+      "WASM inventory recording refused",
+    );
+    const retained = retainAnalysisResultSources(
+      "compare_wasm_interfaces",
+      (source) => {
+        retainedSources.push(source.evidence_id);
+        return refuseSource && source.evidence_id === right.evidence_id
+          ? err(refused)
+          : ok("added");
+      },
+      result,
+      { evidenceForAnalysis: () => undefined },
+    );
+    if (retained.ok) throw new Error("Expected cancellation");
+    expect(retained.error).toBe(result.error);
+    expect(retainedSources).toEqual([left.evidence_id, right.evidence_id]);
+    const completion = retained.error.sourcePublicationRecovery?.completed;
+    if (refuseSource) {
+      expect(retained.error.secondaryFailures).toEqual([refused]);
+      expect(retained.error.partialObservation).toBeUndefined();
+      expect(completion).toMatchObject({
+        kind: "unretained-evidence",
+        source_closure: "not-established",
+      });
+    }
+    const partial = parseEvidence(
+      completion?.kind === "unretained-evidence"
+        ? completion.evidence
+        : retained.error.partialObservation,
+    );
+    expect(partial).toMatchObject({
+      operation: "compare_wasm_interfaces",
+      confidence: "derived",
+      authority: "analyst-inference",
+      evidence_links: [left.evidence_id, right.evidence_id],
+    });
+    expect(
+      wasmInterfaceComparisonSchema.parse(partial.normalized_result),
+    ).toMatchObject({
+      coverage: "complete-within-inputs",
+      summary: { changed: 1, added: 0, removed: 0, unchanged: 0, unknown: 0 },
+    });
+  },
+);
 
 it("does not report unexpected output-construction failures as invalid caller Evidence", async () => {
   const failure = new Error("comparison output construction failed");

@@ -8,6 +8,10 @@ import { readPyInstallerBytes } from "./PyInstallerBytes.js";
 
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import {
+  unaccountedBytes,
+  type UnaccountedBytes,
+} from "../../domain/unaccountedBytes.js";
 import { readMarshalSubset, type MarshalValue } from "./MarshalSubset.js";
 import {
   pyInstallerFailure,
@@ -18,6 +22,7 @@ import { pythonVersionForMagic } from "./PythonBytecode.js";
 
 const PYZ_MAGIC = Buffer.from("PYZ\0");
 const PYZ_HEADER_BYTES = 12;
+const PYZ_RESERVED_HEADER_BYTES = 17;
 const PYZ_ENTRY_ROLES = ["module", "package", "data", "namespace"] as const;
 
 export interface PyzEntry {
@@ -37,6 +42,7 @@ export type PyzArchive =
       readonly pythonVersion: string;
       readonly sha256: string;
       readonly entries: readonly PyzEntry[];
+      readonly gaps: UnaccountedBytes;
     }
   | {
       readonly kind: "opaque";
@@ -62,8 +68,18 @@ const readPyzHeaderFacts = (
   header: Buffer,
   size: number,
 ): Result<PyzHeaderFacts, PyInstallerFailure> => {
-  if (!header.subarray(0, 4).equals(PYZ_MAGIC))
+  if (!header.subarray(0, PYZ_MAGIC.length).equals(PYZ_MAGIC))
     return malformedPyz("PYZ archive magic does not match");
+  if (header.length < PYZ_HEADER_BYTES)
+    return err({
+      reason: "truncated",
+      message: `PYZ header needs ${String(PYZ_HEADER_BYTES)} bytes; the archive has ${String(size)} bytes`,
+      site: {
+        field: "pyz_header",
+        availableBytes: size,
+        requiredBytes: PYZ_HEADER_BYTES,
+      },
+    });
   const pythonMagic = Buffer.from(header.subarray(4, 8));
   const tocOffset = new BinaryReader(header, false, "pyz").u32(8);
   return ok({
@@ -84,12 +100,12 @@ export const readPyzArchive = async (
   signal?: AbortSignal,
   measuredEnd?: number,
 ): Promise<Result<PyzArchive, PyInstallerFailure>> => {
-  if (size < PYZ_HEADER_BYTES)
+  if (size < PYZ_MAGIC.length)
     return malformedPyz("PYZ archive magic does not match");
   const headerRead = await readPyInstallerBytes(handle, {
     ...(measuredEnd === undefined ? {} : { measuredEnd }),
     position: start,
-    length: PYZ_HEADER_BYTES,
+    length: size < PYZ_HEADER_BYTES ? PYZ_MAGIC.length : PYZ_HEADER_BYTES,
     label: "PYZ header",
     signal,
   });
@@ -173,6 +189,11 @@ const parsePyzParts = (
     pythonVersion,
     sha256,
     entries: entries.value,
+    gaps: unaccountedBytes(
+      PYZ_RESERVED_HEADER_BYTES,
+      tocOffset,
+      entries.value.map(({ offset, length }) => ({ offset, size: length })),
+    ),
   });
 };
 

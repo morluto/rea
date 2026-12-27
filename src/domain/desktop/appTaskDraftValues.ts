@@ -14,7 +14,11 @@ import { isIdReference } from "./appTaskDraftMirrors.js";
 import { recordListsOf } from "./appTaskDraftNested.js";
 import { isFieldRecordList, isRecordAt } from "./appTaskDraftText.js";
 import { attributesOf, compactValue, previewWriter } from "./compactValue.js";
-import { pairMembers, pairedAtSeed } from "./memberPairing.js";
+import {
+  pairMembers,
+  pairedAtSeed,
+  withSeedPairingCache,
+} from "./memberPairing.js";
 import { isXmlElement, locatePointer, resolvePointer } from "./viewPointer.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
@@ -431,7 +435,7 @@ type DraftChange = Pick<
   DraftValue["kind"] | `${DraftValue["kind"]}_count`
 >;
 
-export const draftValues = (
+const draftValuesWithin = (
   change: DraftChange,
   context: ValueContext,
 ): { readonly values: DraftValue[]; readonly cut: boolean } => {
@@ -481,6 +485,12 @@ export const draftValues = (
     change.removed.length === change.removed_count;
   return { values, cut: values.length < entries.length || !listedAll };
 };
+
+export const draftValues = (
+  change: DraftChange,
+  context: ValueContext,
+): { readonly values: DraftValue[]; readonly cut: boolean } =>
+  withSeedPairingCache(() => draftValuesWithin(change, context));
 
 export const oneEnd = <Change extends DraftChange>(
   change: Change,

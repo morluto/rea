@@ -82,7 +82,11 @@ export const discoverCompatibleGhidraJavaCandidates = async (
   host: GhidraJavaCandidateHost = systemGhidraJavaCandidateHost(),
 ): Promise<readonly GhidraJavaCandidate[]> => {
   const { platform, architecture, javaRequirement } = installation;
-  if (javaRequirement.unresolved !== null) return [];
+  if (
+    javaRequirement.unresolved !== null ||
+    installation.javaProbeFailure?.timeoutMs !== undefined
+  )
+    return [];
   const path = platform === "win32" ? win32 : posix;
   const identity = (command: string) => path.normalize(host.realpath(command));
   const seen = new Set(

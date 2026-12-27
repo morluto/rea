@@ -1,11 +1,9 @@
 import { projectInputIssues } from "../domain/inputIssueProjection.js";
 import { redactExplicitText } from "../domain/explicitSensitiveValues.js";
 import {
-  renderCliDocument,
   structuredOutputRequested,
   type ParsedCliOutputArguments,
 } from "./cliOutput.js";
-import { estimateTokenCount } from "tokenx";
 import type { CliArgvFailure, CliFieldError } from "./argvParser.js";
 import type { CliCommandEntry } from "./commandRegistry.js";
 import { formatRegisteredCommandHelp } from "./help.js";
@@ -139,18 +137,22 @@ export const renderCliCommandFailure = (
   },
 ): string => {
   const { controls, stdoutIsTerminal, cta } = input;
-  const human = stdoutIsTerminal && !structuredOutputRequested(controls);
+  const format =
+    input.entry.definition.outputPolicy === "jsonl-stream" &&
+    !controls.formatExplicit
+      ? "jsonl"
+      : controls.format;
+  const human =
+    stdoutIsTerminal &&
+    format !== "jsonl" &&
+    !structuredOutputRequested(controls);
   if (human && failure.fieldErrors !== undefined)
     return `${validationUsage(input.cli, input.entry, failure.fieldErrors)}\n`;
-  const presentation = cliFailurePresentation(controls, human);
-  const { format } = presentation;
-  if (controls.tokenCount && format !== "jsonl")
-    return `${estimateTokenCount(renderCliDocument(failure, format, stdoutIsTerminal))}\n`;
   return renderFailure(
     failure,
     { command: input.entry.name, duration: input.duration },
     cta,
-    { ...presentation, tokenCount: false },
+    cliFailurePresentation(controls, human, format),
     stdoutIsTerminal,
   );
 };

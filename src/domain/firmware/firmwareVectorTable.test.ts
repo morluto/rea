@@ -15,6 +15,31 @@ const noSvdInput = () => ({
   svdSkipped: [],
 });
 
+type VectorTableInput = Parameters<typeof parseFirmwareVectorTable>[0];
+
+const parseTable = (
+  tableBytes: Buffer,
+  {
+    fileBytes = tableBytes.length,
+    ...input
+  }: Partial<Omit<VectorTableInput, "artifact" | "tableBytes">> &
+    Pick<VectorTableInput, "architecture" | "maxEntries"> & {
+      readonly fileBytes?: number;
+    },
+) =>
+  parseFirmwareVectorTable({
+    artifact: {
+      path: "/tmp/fw.bin",
+      sha256: "a".repeat(64),
+      bytes: fileBytes,
+    },
+    baseAddressHex: "0x00000000",
+    vectorTableOffset: 0,
+    ...noSvdInput(),
+    ...input,
+    tableBytes,
+  });
+
 const SAMPLE_SVD = `<?xml version="1.0" encoding="utf-8"?>
 <device>
   <name>STM32F405</name>
@@ -22,6 +47,14 @@ const SAMPLE_SVD = `<?xml version="1.0" encoding="utf-8"?>
     <peripheral>
       <name>TIM2</name>
       <interrupt><name>TIM2_IRQ</name><value>28</value></interrupt>
+    </peripheral>
+    <peripheral>
+      <name>TIM1</name>
+      <interrupt><name>TIM1_BRK_TIM9</name><value>24</value></interrupt>
+    </peripheral>
+    <peripheral>
+      <name>TIM9</name>
+      <interrupt><name>TIM1_BRK_TIM9</name><value>24</value></interrupt>
     </peripheral>
     <peripheral>
       <name>CAN1</name>
@@ -53,20 +86,14 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
     buf.writeUInt32LE(0xdeadbeef, 32);
     buf.writeUInt32LE(0x08000500, 15 * 4);
     buf.writeUInt32LE(0x08000601, (16 + 28) * 4); // IRQ 28 -> TIM2_IRQ
+    buf.writeUInt32LE(0x08000801, (16 + 24) * 4);
     buf.writeUInt32LE(0x08000701, (16 + 20) * 4); // IRQ 20 -> ambiguous in SVD
     buf.writeUInt32LE(0x08000301, (16 + 5) * 4); // IRQ 5 -> unmapped, shares Default_Handler
 
-    const parsed = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/fw.bin",
-        sha256: "a".repeat(64),
-        bytes: buf.length,
-      },
+    const parsed = parseTable(buf, {
       architecture: "armv8-m.main",
       baseAddressHex: "0x08000000",
-      vectorTableOffset: 0,
       maxEntries: 64,
-      tableBytes: buf,
       svdSupplied: true,
       svdMap: svd.value.byIrq,
       svdSkipped: svd.value.skipped,
@@ -102,6 +129,13 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
       peripheral_name: "TIM2",
       target_code_address: "0x8000600",
     });
+    expect(report.arm_entries[16 + 24]).toMatchObject({
+      irq_number: 24,
+      name: "TIM1_BRK_TIM9",
+      name_basis: "explicit_profile",
+      peripheral_name: null,
+      ambiguous_profile_names: [],
+    });
     expect(report.arm_entries[16 + 20]).toMatchObject({
       irq_number: 20,
       name: null,
@@ -118,7 +152,7 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
     });
     expect(report.svd_interrupts).toEqual({
       supplied: true,
-      mapped_irq_count: 1,
+      mapped_irq_count: 2,
       ambiguous_irq_count: 1,
       unmapped_active_irq_count: 1,
     });
@@ -136,18 +170,10 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
     buf.writeUInt32LE(0x08000401, 14 * 4);
     buf.writeUInt32LE(0x08000501, 15 * 4);
 
-    const parsed = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/cortex-m0.bin",
-        sha256: "d".repeat(64),
-        bytes: buf.length,
-      },
+    const parsed = parseTable(buf, {
       architecture: "armv6-m",
       baseAddressHex: "0x08000000",
-      vectorTableOffset: 0,
       maxEntries: 16,
-      tableBytes: buf,
-      ...noSvdInput(),
     });
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -182,14 +208,12 @@ describe("parseFirmwareVectorTable ARM M-profile", () => {
     const buf = Buffer.alloc(64, 0);
     buf.writeUInt32LE(0x20010000, 0x20);
     buf.writeUInt32LE(0x08000101, 0x24);
-    const parsed = parseFirmwareVectorTable({
-      artifact: { path: "/tmp/u.bin", sha256: "b".repeat(64), bytes: 64 },
+    const parsed = parseTable(buf.subarray(0x20), {
       architecture: "armv7-m",
       baseAddressHex: "0x08000000",
       vectorTableOffset: 0x20,
       maxEntries: 8,
-      tableBytes: buf.subarray(0x20),
-      ...noSvdInput(),
+      fileBytes: 64,
     });
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -281,18 +305,10 @@ describe("parseFirmwareVectorTable RISC-V mtvec", () => {
     buf.writeUInt32LE(0x00001297, 16 * 4);
     buf.writeUInt32LE((0x101 << 20) | (5 << 15) | 0x67, 17 * 4);
 
-    const parsed = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/rv.bin",
-        sha256: "c".repeat(64),
-        bytes: buf.length,
-      },
+    const parsed = parseTable(buf, {
       architecture: "riscv",
       baseAddressHex: "0x80000000",
-      vectorTableOffset: 0,
       maxEntries: 20,
-      tableBytes: buf,
-      ...noSvdInput(),
     });
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -334,18 +350,10 @@ describe("parseFirmwareVectorTable RISC-V mtvec", () => {
     const fitsBuf = Buffer.alloc(16, 0);
     fitsBuf.writeUInt32LE(auipcX5, 0);
     fitsBuf.writeUInt32LE(jalrX0X5, 4);
-    const fits = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/rv-top-fits.bin",
-        sha256: "f".repeat(64),
-        bytes: fitsBuf.length,
-      },
+    const fits = parseTable(fitsBuf, {
       architecture: "riscv",
       baseAddressHex: "0xfffffff8",
-      vectorTableOffset: 0,
       maxEntries: 8,
-      tableBytes: fitsBuf,
-      ...noSvdInput(),
     });
     expect(fits.ok).toBe(true);
     if (!fits.ok) return;
@@ -361,18 +369,10 @@ describe("parseFirmwareVectorTable RISC-V mtvec", () => {
     const wrapsBuf = Buffer.alloc(16, 0);
     wrapsBuf.writeUInt32LE(auipcX5, 0);
     wrapsBuf.writeUInt32LE(jalrX0X5, 4);
-    const wraps = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/rv-top-wraps.bin",
-        sha256: "e".repeat(64),
-        bytes: wrapsBuf.length,
-      },
+    const wraps = parseTable(wrapsBuf, {
       architecture: "riscv",
       baseAddressHex: "0xfffffffc",
-      vectorTableOffset: 0,
       maxEntries: 8,
-      tableBytes: wrapsBuf,
-      ...noSvdInput(),
     });
     expect(wraps.ok).toBe(true);
     if (!wraps.ok) return;
@@ -397,17 +397,10 @@ describe("parseFirmwareVectorTable variant rules", () => {
     baseAddressHex = "0x08000000",
     svd?: SvdInterruptMap,
   ) => {
-    const parsed = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/fw.bin",
-        sha256: "b".repeat(64),
-        bytes: tableBytes.length,
-      },
+    const parsed = parseTable(tableBytes, {
       architecture,
       baseAddressHex,
-      vectorTableOffset: 0,
       maxEntries: 256,
-      tableBytes,
       svdSupplied: svd !== undefined,
       svdMap: svd?.byIrq ?? new Map(),
       svdSkipped: svd?.skipped ?? [],
@@ -542,14 +535,12 @@ describe("vector table size and SVD duplicate rules", () => {
     const pair = Buffer.alloc(16);
     pair.writeUInt32LE(0x0000_1297, 4);
     pair.writeUInt32LE((0x20 << 20) | (5 << 15) | 0x67, 8);
-    const parsed = parseFirmwareVectorTable({
-      artifact: { path: "/tmp/pair.bin", sha256: "d".repeat(64), bytes: 12 },
+    const parsed = parseTable(pair.subarray(4, 12), {
       architecture: "riscv",
       baseAddressHex: "0x80000000",
       vectorTableOffset: 4,
       maxEntries: 1,
-      tableBytes: pair.subarray(4, 12),
-      ...noSvdInput(),
+      fileBytes: 12,
     });
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -581,18 +572,10 @@ describe("vector table size and SVD duplicate rules", () => {
 
 describe("stored vector-table slot counts", () => {
   const report = (architecture: "armv7-m" | "riscv", tableBytes: Buffer) => {
-    const parsed = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/counts.bin",
-        sha256: "e".repeat(64),
-        bytes: tableBytes.length,
-      },
+    const parsed = parseTable(tableBytes, {
       architecture,
       baseAddressHex: "0x08000000",
-      vectorTableOffset: 0,
       maxEntries: 64,
-      tableBytes,
-      ...noSvdInput(),
     });
     if (!parsed.ok) throw new Error(parsed.error.message);
     return parsed.value;
@@ -640,19 +623,7 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     buf.writeUInt32LE(0x0040_0201, 0x28);
     buf.writeUInt32LE(0x0040_0300, 0x2c);
 
-    const parsed = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/arm9.bin",
-        sha256: "b".repeat(64),
-        bytes: buf.length,
-      },
-      architecture: "arm-a-r",
-      baseAddressHex: "0x00000000",
-      vectorTableOffset: 0,
-      maxEntries: 16,
-      tableBytes: buf,
-      ...noSvdInput(),
-    });
+    const parsed = parseTable(buf, { architecture: "arm-a-r", maxEntries: 16 });
 
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -698,6 +669,89 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     ]);
   });
 
+  it.each([
+    ["ffcf", "0x7ffffe", 2, 1, 2, "0x7ffffe"],
+    ["ffcfffff0c940000", "0x7ffffe", 2, 1, 2, "0x7ffffe"],
+    ["ffcfffff0c940000", "0x7ffffc", null, 1, 4, "0x7ffffc"],
+    ["ffcfffff0c940000", "0x7ffff8", 4, 2, 8, "0x7ffff8"],
+    ["ffcfffff1234", "0x7fffff", null, 0, 0, null],
+  ] as const)(
+    "bounds AVR slot detection for %s at %s",
+    (hex, baseAddressHex, width, count, examined, reset) => {
+      const tableBytes = Buffer.from(hex, "hex");
+      const parsed = parseTable(tableBytes, {
+        architecture: "avr",
+        baseAddressHex: "0x" + (Number(baseAddressHex) - 2).toString(16),
+        vectorTableOffset: 2,
+        maxEntries: 4,
+        fileBytes: tableBytes.length + 2,
+      });
+      if (!parsed.ok) throw parsed.error;
+      expect(parsed.value).toMatchObject({
+        avr_slot_bytes: width,
+        examined_entries: count,
+        reset_code_address: reset,
+        table_file_range: { start: 2, end: 2 + examined },
+        coverage: {
+          status: examined === tableBytes.length ? "complete" : "partial",
+          examined_bytes: examined,
+          available_from_offset_bytes: tableBytes.length,
+        },
+      });
+    },
+  );
+
+  it.each([
+    ["0xffffffe0", 32, "0x1000"],
+    ["0xffffffe2", 28, null],
+  ] as const)(
+    "bounds ARM A/R vector literal reads at %s",
+    (baseAddressHex, examined, target) => {
+      const tableBytes = Buffer.alloc(32);
+      tableBytes.writeUInt32LE(0xe59f_f014, 0);
+      tableBytes.writeUInt32LE(0x1000, 28);
+      const parsed = parseTable(tableBytes, {
+        architecture: "arm-a-r",
+        baseAddressHex,
+        maxEntries: 16,
+      });
+      if (!parsed.ok) throw parsed.error;
+      expect(parsed.value.reset_code_address).toBe(target);
+      expect(parsed.value.arm_ar_slots[0]?.literal_word).toBe(target);
+      expect(parsed.value.coverage.examined_bytes).toBe(examined);
+    },
+  );
+
+  it.each([
+    ["01c00000", 4, "0x4"],
+    ["01c01124", 4, "0x4"],
+    ["01c0000011241fbe", 6, "0x4"],
+    ["01c00000112400c0", 6, "0x4"],
+    ["01c0000001c01fbe", 8, "0x4"],
+    ["01c0000001c000c0", 8, "0x4"],
+    ["01c0ffff01c001c0", 8, "0x4"],
+    ["03c0000001c0000011241fbe", 10, "0x8"],
+  ] as const)("keeps AVR slot width ambiguous with %s", (hex, end, reset) => {
+    const tableBytes = Buffer.from(hex, "hex");
+    const parsed = parseTable(tableBytes, {
+      architecture: "avr",
+      baseAddressHex: "0x0",
+      maxEntries: 4,
+    });
+    if (!parsed.ok) throw parsed.error;
+    expect(parsed.value).toMatchObject({
+      avr_slot_bytes: null,
+      examined_entries: 1,
+      reset_code_address: reset,
+      coverage: { status: "partial", examined_bytes: end },
+    });
+    for (const messages of [parsed.value.anomalies, parsed.value.limitations]) {
+      expect(messages).toContainEqual(
+        expect.stringMatching(/avr_slot_bytes.*max_entries/),
+      );
+    }
+  });
+
   it("disassembles AVR 4-byte JMP and 2-byte RJMP/RETI flash interrupt vectors", () => {
     const svd = parseSvdInterruptMap(
       "<device><peripherals><peripheral><name>EXT</name><interrupt><name>INT0</name><value>0</value></interrupt></peripheral></peripherals></device>",
@@ -714,17 +768,9 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     mega.writeUInt16LE(0x9518, 12);
     mega.writeUInt16LE(0x0000, 14);
 
-    const parsed = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/atmega328p.bin",
-        sha256: "c".repeat(64),
-        bytes: mega.length,
-      },
+    const parsed = parseTable(mega, {
       architecture: "avr",
-      baseAddressHex: "0x00000000",
-      vectorTableOffset: 0,
       maxEntries: 4,
-      tableBytes: mega,
       svdSupplied: true,
       svdMap: svd.value.byIrq,
       svdSkipped: [],
@@ -768,19 +814,7 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     buf.writeUInt32BE(0x0000_0800, 32 * 4);
     buf.writeUInt32BE(0x0000_0900, 64 * 4);
 
-    const parsed = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/m68k.bin",
-        sha256: "d".repeat(64),
-        bytes: buf.length,
-      },
-      architecture: "m68k",
-      baseAddressHex: "0x00000000",
-      vectorTableOffset: 0,
-      maxEntries: 68,
-      tableBytes: buf,
-      ...noSvdInput(),
-    });
+    const parsed = parseTable(buf, { architecture: "m68k", maxEntries: 68 });
 
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -925,14 +959,9 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     avrMixed.writeUInt16LE(0x0000, 6);
     avrMixed.writeUInt16LE(0x940c, 8);
     avrMixed.writeUInt16LE(0x0080, 10);
-    const avrMixedRes = parseFirmwareVectorTable({
-      artifact: { path: "/tmp/mixed.bin", sha256: "1".repeat(64), bytes: 12 },
+    const avrMixedRes = parseTable(avrMixed, {
       architecture: "avr",
-      baseAddressHex: "0x00000000",
-      vectorTableOffset: 0,
       maxEntries: 3,
-      tableBytes: avrMixed,
-      ...noSvdInput(),
     });
     expect(avrMixedRes.ok).toBe(true);
     if (avrMixedRes.ok) {
@@ -947,31 +976,25 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
 
     const avrAmb = Buffer.alloc(8, 0);
     avrAmb.writeUInt16LE(0xc000, 0); // RJMP .+0 at 0x7ffffe -> 0x800000 (wraps above 8 MiB!)
-    const ambRes = parseFirmwareVectorTable({
-      artifact: { path: "/tmp/amb.bin", sha256: "2".repeat(64), bytes: 8 },
+    const ambRes = parseTable(avrAmb, {
       architecture: "avr",
       baseAddressHex: "0x007ffffe",
-      vectorTableOffset: 0,
       maxEntries: 4,
-      tableBytes: avrAmb,
-      ...noSvdInput(),
     });
     expect(ambRes.ok).toBe(true);
     if (ambRes.ok) {
-      expect(ambRes.value.avr_slot_bytes).toBeNull();
-      expect(ambRes.value.coverage.status).toBe("partial");
+      expect(ambRes.value.avr_slot_bytes).toBe(2);
+      expect(ambRes.value.coverage).toMatchObject({
+        status: "partial",
+        examined_bytes: 2,
+      });
       expect(ambRes.value.avr_slots).toHaveLength(1);
       expect(ambRes.value.avr_slots[0]?.target_code_address).toBeNull();
     }
-    const explicit2 = parseFirmwareVectorTable({
-      artifact: { path: "/tmp/amb2.bin", sha256: "3".repeat(64), bytes: 8 },
+    const explicit2 = parseTable(avrAmb, {
       architecture: "avr",
-      baseAddressHex: "0x00000000",
-      vectorTableOffset: 0,
       avrSlotBytes: 2,
       maxEntries: 4,
-      tableBytes: avrAmb,
-      ...noSvdInput(),
     });
     expect(explicit2.ok && explicit2.value.avr_slot_bytes).toBe(2);
     if (explicit2.ok) expect(explicit2.value.avr_slots).toHaveLength(4);
@@ -980,14 +1003,9 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     armZero.writeUInt32LE(0xe59f_f018, 0);
     armZero.writeUInt32LE(0xe59f_f000, 0x18);
     armZero.writeUInt32LE(0x0000_0000, 0x20);
-    const armZeroRes = parseFirmwareVectorTable({
-      artifact: { path: "/tmp/arm0.bin", sha256: "4".repeat(64), bytes: 40 },
+    const armZeroRes = parseTable(armZero, {
       architecture: "arm-a-r",
-      baseAddressHex: "0x00000000",
-      vectorTableOffset: 0,
       maxEntries: 8,
-      tableBytes: armZero,
-      ...noSvdInput(),
     });
     expect(armZeroRes.ok).toBe(true);
     if (armZeroRes.ok) {
@@ -1001,14 +1019,9 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     const armOddMov = Buffer.alloc(32, 0xff);
     armOddMov.writeUInt32LE(0xe3a0_f081, 0);
     armOddMov.writeUInt32LE(0xe3a0_f080, 4);
-    const armOddRes = parseFirmwareVectorTable({
-      artifact: { path: "/tmp/armodd.bin", sha256: "5".repeat(64), bytes: 32 },
+    const armOddRes = parseTable(armOddMov, {
       architecture: "arm-a-r",
-      baseAddressHex: "0x00000000",
-      vectorTableOffset: 0,
       maxEntries: 8,
-      tableBytes: armOddMov,
-      ...noSvdInput(),
     });
     expect(armOddRes.ok).toBe(true);
     if (armOddRes.ok) {
@@ -1028,18 +1041,9 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     const avrLookahead = Buffer.alloc(4, 0);
     avrLookahead.writeUInt16LE(0xc004, 0);
     avrLookahead.writeUInt16LE(0x9518, 2);
-    const avrLookaheadRes = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/lookahead.bin",
-        sha256: "6".repeat(64),
-        bytes: 4,
-      },
+    const avrLookaheadRes = parseTable(avrLookahead, {
       architecture: "avr",
-      baseAddressHex: "0x00000000",
-      vectorTableOffset: 0,
       maxEntries: 1,
-      tableBytes: avrLookahead,
-      ...noSvdInput(),
     });
     expect(avrLookaheadRes.ok).toBe(true);
     if (avrLookaheadRes.ok) {
@@ -1058,18 +1062,9 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
 
     const avrTruncatedJmp = Buffer.alloc(2, 0);
     avrTruncatedJmp.writeUInt16LE(0x940c, 0);
-    const truncJmpRes = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/trunc-jmp.bin",
-        sha256: "7".repeat(64),
-        bytes: 2,
-      },
+    const truncJmpRes = parseTable(avrTruncatedJmp, {
       architecture: "avr",
-      baseAddressHex: "0x00000000",
-      vectorTableOffset: 0,
       maxEntries: 16,
-      tableBytes: avrTruncatedJmp,
-      ...noSvdInput(),
     });
     expect(truncJmpRes.ok).toBe(true);
     if (truncJmpRes.ok) {
@@ -1092,18 +1087,9 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     armUnalignedLdr.writeUInt32LE(0xe59f_f018, 0);
     armUnalignedLdr.writeUInt32LE(0xe59f_f000, 0x18); // IRQ -> [0x20] = 0x1002
     armUnalignedLdr.writeUInt32LE(0x0000_1002, 0x20);
-    const unalignedLdrRes = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/arm-unaligned-ldr.bin",
-        sha256: "8".repeat(64),
-        bytes: 36,
-      },
+    const unalignedLdrRes = parseTable(armUnalignedLdr, {
       architecture: "arm-a-r",
-      baseAddressHex: "0x00000000",
-      vectorTableOffset: 0,
       maxEntries: 8,
-      tableBytes: armUnalignedLdr,
-      ...noSvdInput(),
     });
     expect(unalignedLdrRes.ok).toBe(true);
     if (unalignedLdrRes.ok) {
@@ -1121,18 +1107,9 @@ describe("parseFirmwareVectorTable ARM A/R, AVR, and M68000", () => {
     const armPartial36 = Buffer.alloc(36, 0);
     armPartial36.writeUInt32LE(0xe59f_f018, 0);
     armPartial36.writeUInt32LE(0x0000_2000, 0x20);
-    const armPartial36Res = parseFirmwareVectorTable({
-      artifact: {
-        path: "/tmp/arm-max1-36.bin",
-        sha256: "9".repeat(64),
-        bytes: 36,
-      },
+    const armPartial36Res = parseTable(armPartial36, {
       architecture: "arm-a-r",
-      baseAddressHex: "0x00000000",
-      vectorTableOffset: 0,
       maxEntries: 1,
-      tableBytes: armPartial36,
-      ...noSvdInput(),
     });
     expect(armPartial36Res.ok).toBe(true);
     if (armPartial36Res.ok) {
