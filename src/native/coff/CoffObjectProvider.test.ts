@@ -165,10 +165,76 @@ describe("COFF object inspection", () => {
     const value = await report(bytes, { view: "relocations" });
     expect(value.coverage.relocations.total).toBe(3);
     expect(value.relocations).toHaveLength(3);
+    expect((await report(bytes)).sections[0]?.relocation_count).toBe(3);
   });
 });
 
 const CODE_OVERFLOW = 0x60000020 | 0x01000000;
+
+describe("COFF whole-object checks", () => {
+  const badRelocation = coffFile({
+    sections: [
+      {
+        data: Buffer.from([1]),
+        relocations: [{ address: 0, symbol: 40, type: 4 }],
+      },
+    ],
+    symbols: [{ name: "x", section: 1 }],
+  });
+  const badName = coffFile(linked);
+  badName.writeUInt32LE(9999, badName.readUInt32LE(8) + 4 * 18 + 4);
+
+  it.each([
+    ["a relocation outside the returned page", badRelocation],
+    ["a symbol name outside the returned page", badName],
+  ])("refuses %s", async (_name, bytes) => {
+    for (const input of [{ limit: 0 }, { view: "sections" }])
+      expect(await refusal(bytes, input)).toMatchObject({
+        failure: { kind: "malformed", format: "coff" },
+      });
+  });
+
+  it("refuses a relocation count with no table pointer", async () => {
+    const bytes = coffFile();
+    bytes.writeUInt16LE(1, 20 + 32);
+    expect(await refusal(bytes)).toMatchObject({
+      failure: { kind: "malformed", field: "relocation pointer" },
+    });
+  });
+
+  it("decodes a function symbol and its definition record", async () => {
+    const aux = Buffer.alloc(18);
+    aux.writeUInt32LE(7, 4);
+    const value = await report(
+      coffFile({
+        symbols: [{ name: "f", section: 1, type: 0x20, aux: [aux] }],
+      }),
+      { view: "symbols" },
+    );
+    expect(value.symbols[0]).toMatchObject({
+      base_type: 0,
+      derived_type: 2,
+      is_function: true,
+      aux: [{ kind: "function_definition", total_size: 7 }],
+    });
+  });
+
+  it("charges file-name records against the name allowance", async () => {
+    const bytes = coffFile({
+      symbols: [
+        {
+          name: ".file",
+          section: -2,
+          storageClass: 103,
+          aux: [Buffer.from("a_long_file_name.c")],
+        },
+      ],
+    });
+    expect(
+      await refusal(bytes, { view: "symbols", max_text_bytes: 6 }),
+    ).toMatchObject({ reportedLimits: { boundary: "max_text_bytes" } });
+  });
+});
 
 describe("COFF object refusals", () => {
   const cases: readonly [string, Buffer, string][] = [

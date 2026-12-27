@@ -24,6 +24,7 @@ import {
   hasRelocationOverflowFlag,
   isSectionDefinition,
   requireDisjointRanges,
+  requireTablePointers,
   sectionNameRef,
   sectionRanges,
   storedCoffName,
@@ -84,13 +85,31 @@ class NameBudget {
 
   refusal(): BinaryResourceFailure {
     const required = this.#budget.used;
+    return this.#failure(
+      `The selected names need at least ${String(required)} bytes`,
+      required,
+    );
+  }
+
+  unterminated(observed: number): BinaryResourceFailure {
+    const atLeast = this.#budget.used + observed;
+    return this.#failure(
+      `The selected names need more than ${String(this.maximum)} bytes, with ${String(observed)} of the current name read and no terminator yet`,
+      { lowerBound: atLeast },
+    );
+  }
+
+  #failure(
+    detail: string,
+    requirement: number | { readonly lowerBound: number },
+  ): BinaryResourceFailure {
     return new BinaryResourceFailure(
       "structure",
       this.maximum,
-      `The selected names need at least ${String(required)} bytes, above max_text_bytes (${String(this.maximum)})`,
+      `${detail}, above max_text_bytes (${String(this.maximum)})`,
       COFF_TEXT_LIMIT,
       "bytes",
-      required,
+      requirement,
     );
   }
 }
@@ -176,7 +195,7 @@ const readTableName = async (
   let cursor = offset;
   for (;;) {
     const room = budget.remaining() + 1 - length;
-    if (room <= 0) throw budget.refusal();
+    if (room <= 0) throw budget.unterminated(length);
     const size = Math.min(NAME_CHUNK_BYTES, stringBytes - cursor, room);
     if (size <= 0)
       throw malformedInput(
@@ -211,10 +230,78 @@ interface SymbolScan {
   readonly selected: readonly SelectedSymbol[];
 }
 
+const NUL_SEARCH_BYTES = 4096;
+const RELOCATION_CHUNK_RECORDS = 6000;
+
+const lastStringTerminator = async (
+  handle: StableArtifactHandle,
+  tables: Tables,
+): Promise<number> => {
+  const { stringBytes, stringOffset } = tables;
+  for (let end = stringBytes ?? 0; end > COFF_STRING_TABLE_SIZE_BYTES;) {
+    const start = Math.max(
+      COFF_STRING_TABLE_SIZE_BYTES,
+      end - NUL_SEARCH_BYTES,
+    );
+    const chunk = await readAdmittedRange(
+      NAME_FORMAT,
+      handle,
+      stringOffset + start,
+      end - start,
+    );
+    const at = chunk.lastIndexOf(0);
+    if (at !== -1) return start + at;
+    end = start;
+  }
+  return -1;
+};
+
+const stringReferences = async (
+  handle: StableArtifactHandle,
+  tables: Tables,
+) => {
+  const terminator = await lastStringTerminator(handle, tables);
+  return (offset: number, what: string): void => {
+    if (offset >= COFF_STRING_TABLE_SIZE_BYTES && offset <= terminator) return;
+    throw malformedInput(
+      COFF_FORMAT,
+      `COFF ${what} names string-table offset ${String(offset)}, which is outside the ${String(tables.stringBytes ?? 0)}-byte string table or has no terminator in it`,
+      { field: what },
+    );
+  };
+};
+
+const requireRelocationSymbols = async (
+  handle: StableArtifactHandle,
+  symbolCount: number,
+  runs: readonly RelocationRun[],
+  signal: AbortSignal | undefined,
+): Promise<void> => {
+  for (const run of runs)
+    for (let at = 0; at < run.entries; at += RELOCATION_CHUNK_RECORDS) {
+      assertArtifactReadActive(signal);
+      const count = Math.min(RELOCATION_CHUNK_RECORDS, run.entries - at);
+      const bytes = await readAdmittedRange(
+        NAME_FORMAT,
+        handle,
+        run.first + at * COFF_RELOCATION_BYTES,
+        count * COFF_RELOCATION_BYTES,
+      );
+      const reader = coffReader(bytes);
+      for (let record = 0; record < count; record += 1) {
+        const symbolIndex = reader.u32(record * COFF_RELOCATION_BYTES + 4);
+        if (symbolIndex >= symbolCount)
+          throw malformedRelocation(run, at + record, symbolIndex, symbolCount);
+      }
+      await setImmediate();
+    }
+};
+
 const scanSymbols = async (
   handle: StableArtifactHandle,
   tables: Tables,
   sectionCount: number,
+  requireName: (offset: number, what: string) => void,
   page: { readonly offset: number; readonly limit: number } | null,
   signal: AbortSignal | undefined,
 ): Promise<SymbolScan> => {
@@ -260,6 +347,9 @@ const scanSymbols = async (
         continue;
       }
       const primary = decodePrimarySymbol(bytes);
+      const reference = symbolNameRef(primary.nameField);
+      if (reference.kind === "table")
+        requireName(reference.offset, `symbol ${String(index)} name`);
       if (primary.sectionNumber < -2 || primary.sectionNumber > sectionCount)
         throw malformedInput(
           COFF_FORMAT,
@@ -318,9 +408,11 @@ const sectionTable = async (
     );
   if (bytes === 0) return [];
   const table = await readAdmittedRange(NAME_FORMAT, handle, offset, bytes);
-  return Array.from({ length: header.sectionCount }, (_, at) =>
-    decodeSectionHeader(table, at + 1),
-  );
+  return Array.from({ length: header.sectionCount }, (_, at) => {
+    const section = decodeSectionHeader(table, at + 1);
+    requireTablePointers(section);
+    return section;
+  });
 };
 
 interface RelocationRun {
@@ -405,7 +497,7 @@ const sectionRows = async (
       size_of_raw_data: section.rawDataSize,
       raw_data_offset: section.rawDataOffset,
       relocation_offset: section.relocationOffset,
-      relocation_count: runs[section.index - 1]?.declared ?? 0,
+      relocation_count: runs[section.index - 1]?.entries ?? 0,
       line_number_offset: section.lineNumberOffset,
       line_number_count: section.lineNumberCount,
       characteristics: section.characteristics,
@@ -436,10 +528,32 @@ const symbolRows = async (
             budget,
             `symbol ${String(index)} name`,
           );
-    rows.push(symbolRow(index, primary, name, decodeAux(primary, aux)));
+    rows.push(
+      symbolRow(
+        index,
+        primary,
+        name,
+        decodeAux(primary, aux, (bytes) => budget.charge(bytes)),
+      ),
+    );
   }
   return rows;
 };
+
+const malformedRelocation = (
+  run: RelocationRun,
+  ordinal: number,
+  symbolIndex: number,
+  symbolCount: number,
+) =>
+  malformedInput(
+    COFF_FORMAT,
+    `COFF relocation ${String(ordinal)} of section ${String(run.section.index)} names symbol ${String(symbolIndex)}, but the object has ${String(symbolCount)} symbol slots`,
+    {
+      offset: run.first + ordinal * COFF_RELOCATION_BYTES,
+      field: "relocation symbol index",
+    },
+  );
 
 const relocationRows = async (
   handle: StableArtifactHandle,
@@ -469,14 +583,7 @@ const relocationRows = async (
     for (let at = 0; at < count; at += 1) {
       const symbolIndex = reader.u32(at * COFF_RELOCATION_BYTES + 4);
       if (symbolIndex >= symbolCount)
-        throw malformedInput(
-          COFF_FORMAT,
-          `COFF relocation ${String(start + at)} of section ${String(run.section.index)} names symbol ${String(symbolIndex)}, but the object has ${String(symbolCount)} symbol slots`,
-          {
-            offset: run.first + (start + at) * COFF_RELOCATION_BYTES,
-            field: "relocation symbol index",
-          },
-        );
+        throw malformedRelocation(run, start + at, symbolIndex, symbolCount);
       const type = reader.u16(at * COFF_RELOCATION_BYTES + 8);
       rows.push({
         section_index: run.section.index,
@@ -533,10 +640,21 @@ export const parseCoffObjectFromHandle = async (
     input.view === "symbols"
       ? { offset: input.offset, limit: input.limit }
       : null;
+  const requireName = await stringReferences(handle, tables);
+  for (const section of sections) {
+    const reference = sectionNameRef(section.nameField);
+    if (reference.inline === null)
+      requireName(
+        reference.tableOffset ?? 0,
+        `section ${String(section.index)} name`,
+      );
+  }
+  await requireRelocationSymbols(handle, tables.symbolCount, runs, signal);
   const scan = await scanSymbols(
     handle,
     tables,
     sections.length,
+    requireName,
     symbolPage,
     signal,
   );

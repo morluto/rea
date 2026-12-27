@@ -353,6 +353,21 @@ export interface CoffRange {
   readonly label: string;
 }
 
+export const requireTablePointers = (section: CoffSectionHeader): void => {
+  const missing =
+    section.relocationCount > 0 && section.relocationOffset === 0
+      ? { field: "relocation pointer", count: section.relocationCount }
+      : section.lineNumberCount > 0 && section.lineNumberOffset === 0
+        ? { field: "line number pointer", count: section.lineNumberCount }
+        : undefined;
+  if (missing !== undefined)
+    throw malformedInput(
+      COFF_FORMAT,
+      `COFF section ${String(section.index)} counts ${String(missing.count)} records but its ${missing.field} is zero`,
+      { field: missing.field },
+    );
+};
+
 export const sectionRanges = (
   section: CoffSectionHeader,
   relocationCount: number,
@@ -514,24 +529,25 @@ export const comdatFor = (
         checksum: definition.checksum,
       };
 
+const derivedType = (symbol: PrimarySymbol): number =>
+  (symbol.type >>> 4) & 0x3;
+
 export const decodeAux = (
   primary: PrimarySymbol,
   slots: readonly Buffer[],
+  store: (bytes: Uint8Array) => CoffStoredName,
 ): CoffAux[] => {
   const [first] = slots;
   if (first === undefined) return [];
-  if (primary.storageClass === SYMBOL_CLASS_FILE)
+  if (primary.storageClass === SYMBOL_CLASS_FILE) {
+    const joined = Buffer.concat(slots);
     return [
       {
         kind: "file",
-        name: storedCoffName(
-          Buffer.concat(slots).subarray(
-            0,
-            terminatedLength(Buffer.concat(slots)),
-          ),
-        ),
+        name: store(joined.subarray(0, terminatedLength(joined))),
       },
     ];
+  }
   if (isSectionDefinition(primary)) {
     const definition = decodeSectionDefinition(first);
     return [
@@ -560,7 +576,10 @@ export const decodeAux = (
       },
       ...slots.slice(1).map(rawAux),
     ];
-  if (primary.sectionNumber > 0 && primary.type >>> 8 === DERIVED_TYPE_FUNCTION)
+  if (
+    primary.sectionNumber > 0 &&
+    derivedType(primary) === DERIVED_TYPE_FUNCTION
+  )
     return [
       {
         kind: "function_definition",
@@ -591,9 +610,9 @@ export const symbolRow = (
   section_number: primary.sectionNumber,
   storage_class: primary.storageClass,
   storage_class_name: coffStorageClassName(primary.storageClass),
-  base_type: primary.type & 0xff,
-  derived_type: primary.type >>> 8,
-  is_function: primary.type >>> 8 === DERIVED_TYPE_FUNCTION,
+  base_type: primary.type & 0xf,
+  derived_type: derivedType(primary),
+  is_function: derivedType(primary) === DERIVED_TYPE_FUNCTION,
   aux_count: primary.auxCount,
   aux,
 });
