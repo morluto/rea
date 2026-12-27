@@ -832,6 +832,44 @@ describe("KTX headers", () => {
     },
   );
 
+  describe.each([
+    { format: "ktx", fixture: ktxFixture, at: 36, start: 76 },
+    { format: "ktx2", fixture: ktx2Fixture, at: 20, start: 148 },
+  ] as const)(
+    "single-face $format dimensions",
+    ({ format, fixture, at, start }) => {
+      it.each([
+        [0, 4, 0, "unknown"],
+        [4, 0, 4, "unknown"],
+        [16, 0, 0, "complete"],
+        [4, 2, 2, "complete"],
+      ] as const)(
+        "keeps the readable level for %i by %i by %i",
+        async (width, height, depth, status) => {
+          const bytes = fixture();
+          bytes.writeUInt32LE(width, at);
+          bytes.writeUInt32LE(height, at + 4);
+          bytes.writeUInt32LE(depth, at + 8);
+          const result = await read(format, bytes);
+          expect(result.coverage[0]).toMatchObject({
+            status,
+            limitations:
+              status === "complete" ? [] : [expect.stringContaining("pixel")],
+          });
+          expect(result.metadata).toMatchObject({
+            pixel_width: width,
+            pixel_height: height,
+            pixel_depth: depth,
+            extent_check: "consistent",
+          });
+          expect(result.contents.get("levels/0.bin")).toEqual(
+            bytes.subarray(start),
+          );
+        },
+      );
+    },
+  );
+
   it.each([
     { format: "ktx", fixture: ktxFixture, at: 52, start: 76, faces: 2 },
     { format: "ktx2", fixture: ktx2Fixture, at: 36, start: 148, faces: 0 },

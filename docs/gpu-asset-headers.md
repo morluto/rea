@@ -94,7 +94,9 @@ disagreement is reported as a fact, not a refusal:
 - A GLB, KTX or KTX2 region that ends past the file is not listed. A region
   is never clipped. A limitation names the region and the file end.
 - Bytes after every declared region are counted in a limitation.
-- KTX and KTX2 declare one face or six square cubemap faces with zero
+- KTX and KTX2 require a nonzero width. A one-dimensional texture has
+  zero height and depth. A nonzero depth requires a nonzero height.
+  Textures declare one face or six square cubemap faces with zero
   pixel depth. Paletted KTX 1.1 textures allow only one face. Conflicting
   declarations make coverage `unknown`. The reader preserves the header
   fields and readable level bytes. The byte extent can still be consistent.

@@ -557,12 +557,24 @@ export const glbLayout = async (
   };
 };
 
-const ktxFaceLimitations = (
+const ktxDimensionLimitations = (
   faces: number,
   dimensions: Pick<KtxMetadata, "pixel_width" | "pixel_height" | "pixel_depth">,
   paletted = false,
 ): string[] => {
-  if (faces === 1) return [];
+  const {
+    pixel_width: width,
+    pixel_height: height,
+    pixel_depth: depth,
+  } = dimensions;
+  if (faces === 1) {
+    if (width === 0) return ["Texture pixel width must be greater than zero."];
+    if (depth > 0 && height === 0)
+      return [
+        "A texture with nonzero pixel depth must have a nonzero pixel height.",
+      ];
+    return [];
+  }
   if (paletted)
     return [
       `A paletted KTX texture must have one face but declares a face count of ${String(faces)}.`,
@@ -571,11 +583,6 @@ const ktxFaceLimitations = (
     return [
       `The declared face count is ${String(faces)}. Expected one face or six cubemap faces.`,
     ];
-  const {
-    pixel_width: width,
-    pixel_height: height,
-    pixel_depth: depth,
-  } = dimensions;
   if (width === 0 || width !== height || depth !== 0)
     return [
       `Cubemap faces must be square with zero pixel depth. The header declares ${String(width)} by ${String(height)} with depth ${String(depth)}.`,
@@ -665,7 +672,7 @@ export const ktxLayout = async (
     pixel_height: field(6),
     pixel_depth: field(7),
   };
-  const faceLimitations = ktxFaceLimitations(faces, dimensions, paletted);
+  const headerIssues = ktxDimensionLimitations(faces, dimensions, paletted);
   const extent: AssetExtent = missingLevels ? "truncated" : fit.extent;
   return {
     metadata: {
@@ -685,9 +692,9 @@ export const ktxLayout = async (
       extent_check: extent,
     },
     regions: fit.regions,
-    limitations: [...fit.limitations, ...faceLimitations],
+    limitations: [...fit.limitations, ...headerIssues],
     regionsExamined:
-      hasNonzeroPadding || faceLimitations.length > 0 ? "unknown" : "complete",
+      hasNonzeroPadding || headerIssues.length > 0 ? "unknown" : "complete",
   };
 };
 
@@ -942,7 +949,7 @@ export const ktx2Layout = async (
   };
   const faces = fields.u32(36);
   const headerLimitations = [
-    ...ktxFaceLimitations(faces, dimensions),
+    ...ktxDimensionLimitations(faces, dimensions),
     ...ktx2LevelLengthLimitations(scheme, levelRows),
   ];
   const extentLimitations = await ktx2ExtentLimitations(
