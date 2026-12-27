@@ -570,7 +570,7 @@ const declaredIdentity = (
           stamp: declaration.codeview.stamp,
           declared_path: declaration.codeview.declaredPath,
         },
-  embedded_portable_pdb: declaration.embeddedPortablePdb !== null,
+  embedded_portable_pdb: declaration.embeddedPortablePdb.state !== "absent",
 });
 
 export const buildPortablePdbDebugMap = ({
@@ -598,9 +598,13 @@ export const buildPortablePdbDebugMap = ({
   let pdbBytes: Buffer;
   let source: PortablePdbDebugMap["source"];
   if (selection.kind === "embedded") {
-    if (declaration.embeddedPortablePdb === null)
+    if (declaration.embeddedPortablePdb.state !== "located")
       return {
-        status: identityUnknown ? "malformed" : "absent",
+        status:
+          declaration.embeddedPortablePdb.state === "unresolved" ||
+          identityUnknown
+            ? "malformed"
+            : "absent",
         source: {
           kind: "embedded",
           path: null,
@@ -675,7 +679,9 @@ export const buildPortablePdbDebugMap = ({
   const { guid, stamp } = portablePdbIdParts(layout.pdbId);
   const checks: PortablePdbDebugMap["identity"]["checks"] = [];
   let identityStatus: PortablePdbDebugMap["identity"]["status"];
-  if (declared.codeview === null) {
+  if (declaration.codeViewIncomplete) {
+    identityStatus = "unverifiable";
+  } else if (declared.codeview === null) {
     identityStatus = identityUnknown ? "unverifiable" : "undeclared";
   } else if (declaration.codeview?.isPortable !== true) {
     identityStatus = "unverifiable";

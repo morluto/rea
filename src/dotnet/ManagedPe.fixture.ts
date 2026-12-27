@@ -31,6 +31,8 @@ interface ManagedPeFixtureOptions {
   readonly extraDebugEntries?: readonly {
     readonly type: number;
     readonly data: Buffer | null;
+    readonly stamp?: number;
+    readonly minorVersion?: number;
   }[];
   readonly extendsRaw?: number;
   readonly exportedTypes?: readonly {
@@ -1176,8 +1178,8 @@ const fixtureDebugSpecs = (
       ]),
   ...(options.extraDebugEntries ?? []).map((entry) => ({
     type: entry.type,
-    stamp: 0,
-    minorVersion: 0,
+    stamp: entry.stamp ?? 0,
+    minorVersion: entry.minorVersion ?? 0,
     data: entry.data,
   })),
 ];

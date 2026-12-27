@@ -337,6 +337,10 @@ export const inspectManagedMembersBytes = (
       )
         memberRefKinds.set(memberRef.token, memberRef.signature.kind);
     }
+    const debugSelection =
+      pdb === undefined
+        ? undefined
+        : { selection: pdb, methodRows: [] as number[] };
     const methods = parseMethods({
       bytes,
       layout,
@@ -350,6 +354,7 @@ export const inspectManagedMembersBytes = (
       selected,
       methodOffset,
       methodLimit,
+      selectedMethodRows: debugSelection?.methodRows,
     });
     appendManagedParseIssues(issues, fields.issues, methods.issues);
     const referenced = new Map<
@@ -542,16 +547,13 @@ export const inspectManagedMembersBytes = (
       }
     }
     const debugMap =
-      pdb === undefined
+      debugSelection === undefined
         ? null
         : buildPortablePdbDebugMap({
             bytes,
             pe,
             assemblyLayout: layout,
-            methodRows: resolvedMethods.map(
-              ({ token }) => Number.parseInt(token, 16) & 0xff_ffff,
-            ),
-            selection: pdb,
+            ...debugSelection,
             budget: budget.forRelatedMetadata(),
           });
     if (debugMap?.identity.status === "mismatched")

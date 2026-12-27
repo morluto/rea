@@ -1,8 +1,11 @@
+import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 
 import { managedMemberInspectionSchema } from "../domain/managed/managedArtifact.js";
+import { metadataRowOffset } from "../domain/managed/managedMetadataLayout.js";
 
 import { inspectManagedMembersBytes } from "./ManagedMemberInspector.js";
+import { readManagedFixtureMetadataLayout } from "./ManagedPeMetadata.fixture.js";
 import {
   buildManagedPeFixture,
   managedPeFixtureTarget,
@@ -151,6 +154,47 @@ describe("Portable PDB debug map binding", () => {
     expect(result.coverage.state).toBe("complete");
   });
 
+  it("uses checked MethodDef rows for PDB points even when a selected name is unreadable", () => {
+    const bytes = buildManagedPeFixture({
+      codeview: matchingCodeview,
+      methodRowCount: 3,
+    });
+    const layout = readManagedFixtureMetadataLayout(bytes);
+    for (const row of [1, 3])
+      bytes.writeUInt16LE(0, metadataRowOffset(layout, 6, row) + 8);
+    const pdb = buildPortablePdbFixture({
+      documents: [{ name: "/src/Program.cs" }],
+      methods: [10, 20, 30].map((startLine) => ({
+        document: 1,
+        points: [{ il: 0, startLine, startColumn: 1 }],
+      })),
+    });
+    const report = inspectManagedMembersBytes(
+      bytes,
+      managedPeFixtureTarget(bytes),
+      {
+        typeNames: ["Fixture.Program"],
+        methodOffset: 1,
+        methodLimit: 2,
+        pdb: externalPdb(pdb),
+      },
+    );
+    expect(report.methods.map(({ token }) => token)).toEqual(["0x06000002"]);
+    expect(report.unresolved_definitions).toMatchObject({
+      rows: [{ kind: "MethodDef", token: "0x06000003" }],
+    });
+    expect(report.coverage.state).toBe("partial");
+    expect(report.debug_map).toMatchObject({
+      identity: { status: "matched" },
+      coverage: { state: "complete" },
+      methods: [
+        { token: "0x06000002", sequence_points: [{ start_line: 20 }] },
+        { token: "0x06000003", sequence_points: [{ start_line: 30 }] },
+      ],
+      methods_without_debug_information: 0,
+    });
+  });
+
   it("tracks document switches inside a method spanning multiple documents", () => {
     const pdb = buildPortablePdbFixture({
       documents: [{ name: "/src/A.cs" }, { name: "/src/B.cs" }],
@@ -196,6 +240,156 @@ describe("Portable PDB debug map binding", () => {
 });
 
 describe("Portable PDB identity reporting", () => {
+  const codeviewEntry = (stamp: number, path = matchingCodeview.path) => ({
+    type: 2,
+    stamp,
+    minorVersion: 0x504d,
+    data: Buffer.concat([
+      Buffer.from("RSDS", "ascii"),
+      matchingCodeview.guid,
+      Buffer.from([1, 0, 0, 0]),
+      Buffer.from(`${path}\0`, "utf8"),
+    ]),
+  });
+
+  it.each([false, true])(
+    "keeps competing portable CodeView identities unverifiable (reverse order: %s)",
+    (reverse) => {
+      const matching = codeviewEntry(PORTABLE_PDB_FIXTURE_STAMP);
+      const conflicting = codeviewEntry(PORTABLE_PDB_FIXTURE_STAMP + 1);
+      const report = memberInspection(
+        buildManagedPeFixture({
+          extraDebugEntries: reverse
+            ? [conflicting, matching]
+            : [matching, conflicting],
+        }),
+        externalPdb(
+          buildPortablePdbFixture({
+            documents: [{ name: "/src/Program.cs" }],
+            methods: [
+              {
+                document: 1,
+                points: [{ il: 0, startLine: 7, startColumn: 1 }],
+              },
+            ],
+          }),
+        ),
+      );
+      expect(report.debug_map).toMatchObject({
+        status: "bound",
+        identity: { status: "unverifiable", declared: { codeview: null } },
+        methods: [
+          expect.objectContaining({ token: "0x06000001", state: "decoded" }),
+        ],
+        coverage: {
+          state: "partial",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              scope: "pe.debug-directory",
+              detail: expect.stringContaining("Competing CodeView identities"),
+            }),
+          ]),
+        },
+      });
+    },
+  );
+
+  it.each([false, true])(
+    "preserves a repeated CodeView identity without choosing a conflicting path (different path: %s)",
+    (differentPath) => {
+      const stamp = PORTABLE_PDB_FIXTURE_STAMP;
+      const report = memberInspection(
+        buildManagedPeFixture({
+          extraDebugEntries: [
+            codeviewEntry(stamp),
+            codeviewEntry(
+              stamp,
+              differentPath ? "/other/fixture.pdb" : matchingCodeview.path,
+            ),
+          ],
+        }),
+        externalPdb(buildPortablePdbFixture({})),
+      );
+      expect(report.debug_map).toMatchObject({
+        identity: {
+          status: "matched",
+          declared: {
+            codeview: {
+              guid: PORTABLE_PDB_FIXTURE_GUID,
+              stamp,
+              declared_path: differentPath ? null : matchingCodeview.path,
+            },
+          },
+        },
+        coverage: { state: differentPath ? "partial" : "complete" },
+      });
+    },
+  );
+
+  it.each(["competing", "unreadable"] as const)(
+    "refuses a %s embedded companion without affecting external association",
+    (companion) => {
+      const matching = buildPortablePdbFixture({});
+      const competing = buildPortablePdbFixture({
+        pdbId: portablePdbStamp(
+          PORTABLE_PDB_FIXTURE_GUID,
+          PORTABLE_PDB_FIXTURE_STAMP + 1,
+        ),
+      });
+      const size = Buffer.alloc(4);
+      size.writeUInt32LE(competing.length);
+      const pe = buildManagedPeFixture({
+        codeview: matchingCodeview,
+        embeddedPortablePdb: matching,
+        extraDebugEntries: [
+          {
+            type: 17,
+            data:
+              companion === "unreadable"
+                ? null
+                : Buffer.concat([
+                    Buffer.from("MPDB"),
+                    size,
+                    deflateRawSync(competing),
+                  ]),
+          },
+        ],
+      });
+      expect(
+        memberInspection(pe, { kind: "embedded" }).debug_map,
+      ).toMatchObject({
+        status: "malformed",
+        source: { kind: "embedded", sha256: null },
+        identity: {
+          status: "unverifiable",
+          declared: { embedded_portable_pdb: true },
+        },
+        coverage: {
+          state: "partial",
+          issues: expect.arrayContaining([
+            expect.objectContaining({
+              detail: expect.stringContaining(
+                companion === "unreadable"
+                  ? "data is not file-backed"
+                  : "Competing embedded Portable PDB ranges",
+              ),
+            }),
+          ]),
+        },
+      });
+      expect(
+        memberInspection(pe, externalPdb(matching)).debug_map,
+      ).toMatchObject({
+        status: "bound",
+        identity: {
+          status: "matched",
+          declared: { embedded_portable_pdb: true },
+        },
+        coverage: { state: "partial" },
+      });
+    },
+  );
+
   it("keeps a GUID/age mismatch explicit while still reporting PDB evidence", () => {
     const pdb = buildPortablePdbFixture({
       pdbId: portablePdbStamp("99999999-8888-7777-6666-555555555555", 3),
@@ -593,27 +787,37 @@ describe("Portable PDB declaration and boundary cases", () => {
     expect(result.coverage.state).toBe("complete");
   });
 
-  it("reports unverifiable identity when the declared CodeView entry cannot be read", () => {
-    const pdb = buildPortablePdbFixture({
-      documents: [{ name: "/src/Program.cs" }],
-      methods: [
-        { document: 1, points: [{ il: 0, startLine: 1, startColumn: 1 }] },
-      ],
-    });
-    const result = memberInspection(
-      buildManagedPeFixture({
-        extraDebugEntries: [{ type: 2, data: Buffer.from("RSDS") }],
-      }),
-      externalPdb(pdb),
-    );
-    expect(result.debug_map?.identity.status).toBe("unverifiable");
-    expect(result.debug_map?.identity.declared.codeview).toBeNull();
-    expect(
-      result.debug_map?.coverage.issues.some((issue) =>
-        issue.detail.includes("shorter than GUID + age"),
-      ),
-    ).toBe(true);
-  });
+  it.each([false, true])(
+    "reports unverifiable identity with an unreadable portable CodeView entry and a matching companion: %s",
+    (matching) => {
+      const pdb = buildPortablePdbFixture({
+        documents: [{ name: "/src/Program.cs" }],
+        methods: [
+          { document: 1, points: [{ il: 0, startLine: 1, startColumn: 1 }] },
+        ],
+      });
+      const result = memberInspection(
+        buildManagedPeFixture({
+          ...(matching ? { codeview: matchingCodeview } : {}),
+          extraDebugEntries: [
+            { type: 2, data: Buffer.from("RSDS"), minorVersion: 0x504d },
+          ],
+        }),
+        externalPdb(pdb),
+      );
+      expect(result.debug_map?.identity.status).toBe("unverifiable");
+      expect(result.debug_map?.identity.declared.codeview).toEqual(
+        matching
+          ? expect.objectContaining({ guid: PORTABLE_PDB_FIXTURE_GUID })
+          : null,
+      );
+      expect(
+        result.debug_map?.coverage.issues.some((issue) =>
+          issue.detail.includes("shorter than GUID + age"),
+        ),
+      ).toBe(true);
+    },
+  );
 
   it("reports malformed rather than absent when an embedded declaration cannot be read", () => {
     const result = memberInspection(
