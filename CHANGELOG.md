@@ -35,6 +35,8 @@
 
 - Warn MCP clients at startup when their scope prevents listing Unknowns and exporting Evidence bundles. Restarting to add `session` loses unsaved history. [#8682](https://github.com/morluto/rea/issues/8682).
 
+- Let setup and `rea mcp add` register REA in supported JSONC client files that contain only comments. Keep the notes, line endings and original backup. [#25570](https://github.com/morluto/rea/pull/25570). Thanks @ShuaixinHuang.
+
 - Preserve existing YAML prompt values when setting up or uninstalling REA in Hermes, Goose, and DeepSeek Harness. [#25391](https://github.com/morluto/rea/pull/25391). Thanks @ShuaixinHuang.
 
 - Distinguish Python framework availability from other Hopper script failures in macOS startup timeout guidance. [#7954](https://github.com/morluto/rea/issues/7954).
