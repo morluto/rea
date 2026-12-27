@@ -1,9 +1,8 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const MAIN = [
   'const path = require("node:path");',
@@ -20,7 +19,7 @@ const MAIN = [
 ];
 const INERT = "throw new Error('Static fixture must never execute');\n";
 
-cliTest("links constant Electron paths", async ({ cli }) => {
+it("links constant Electron paths", async () => {
   const root = await createTestTempDirectory("rea-electron-constant-paths-");
   await writeFixtureFiles(root, {
     "package.json": JSON.stringify({ main: "main.cjs" }),
@@ -31,11 +30,7 @@ cliTest("links constant Electron paths", async ({ cli }) => {
     "service.js": INERT,
     "page.html": "<!doctype html><title>page</title>\n",
   });
-  const { graph, statistics } = await analyzeJavaScriptDirectory(
-    "stdio MCP",
-    cli,
-    root,
-  );
+  const { graph, statistics } = await analyzeJavaScriptFixtureResult(root);
   expect(statistics.parse_failures).toBe(0);
 
   const preloads = graph.nodes

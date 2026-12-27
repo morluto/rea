@@ -1,12 +1,11 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import {
   findSourceModule,
   writeFixtureFiles,
 } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const writes = [
   {
@@ -19,7 +18,7 @@ const writes = [
   },
 ] as const;
 
-cliTest.for(
+it.for(
   writes.flatMap((write) =>
     ([false, true] as const).map((capturedBeforeWrite) => ({
       ...write,
@@ -28,7 +27,7 @@ cliTest.for(
   ),
 )(
   "preserves Electron capture ownership after $name with capturedBeforeWrite=$capturedBeforeWrite",
-  async ({ source, capturedBeforeWrite }, { cli }) => {
+  async ({ source, capturedBeforeWrite }) => {
     const root = await createTestTempDirectory("rea-wrapper-electron-capture-");
     const capture = 'const {BrowserWindow}=require("electron");';
     await writeFixtureFiles(root, {
@@ -42,7 +41,7 @@ cliTest.for(
       ].join("\n"),
       "bridge.cjs": 'throw new Error("Preload fixture must never execute");',
     });
-    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    const result = await analyzeJavaScriptFixtureResult(root);
     expect(result.statistics.parse_failures).toBe(0);
     const expectedRoles = capturedBeforeWrite ? 1 : 0;
     expect(result.summary).toMatchObject({

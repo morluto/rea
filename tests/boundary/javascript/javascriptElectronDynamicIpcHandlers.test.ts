@@ -1,9 +1,8 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const window = `const { app, BrowserWindow, ipcMain } = require("electron");
 const path = require("node:path");
@@ -70,9 +69,9 @@ ipcRenderer.send("app:log", 1);`,
   },
 ] as const;
 
-cliTest.for(cases)(
+it.for(cases)(
   "classifies literal sends beside $shape",
-  async ({ main, preload, pairing }, { cli }) => {
+  async ({ main, preload, pairing }) => {
     const root = await createTestTempDirectory("rea-electron-dynamic-ipc-");
     await writeFixtureFiles(root, {
       "package.json": JSON.stringify({
@@ -83,11 +82,7 @@ cliTest.for(cases)(
       "main.js": `${window}\n${main}`,
       "preload.js": preload,
     });
-    const { summary } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      root,
-    );
+    const { summary } = await analyzeJavaScriptFixtureResult(root);
     expect(summary.ipc).toMatchObject({
       paired_renderer_transmissions: pairing.paired,
       ambiguous_renderer_transmissions: pairing.ambiguous,
@@ -96,49 +91,42 @@ cliTest.for(cases)(
   },
 );
 
-cliTest(
-  "keeps a proven IPC match ambiguous when a candidate Electron handler competes",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-electron-candidate-ipc-");
-    await writeFixtureFiles(root, {
-      "package.json": JSON.stringify({
-        name: "candidate-ipc",
-        main: "main.js",
-      }),
-      "main.js": `${window}\nipcMain.handle("app:get", () => 1);`,
-      "preload.js":
-        'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("app:get");',
-    });
-    const known = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    expect(known.summary.ipc).toMatchObject({
-      paired_renderer_transmissions: 1,
-      ambiguous_renderer_transmissions: 0,
-    });
-    await writeFixtureFiles(root, {
-      "candidate.MJS":
-        'const { ipcMain } = require("electron"); ipcMain.handle("app:get", () => 2);',
-    });
-    const conditional = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      root,
-    );
-    expect(conditional.summary.ipc).toMatchObject({
-      paired_renderer_transmissions: 0,
-      ambiguous_renderer_transmissions: 1,
-    });
-    expect(conditional.graph.nodes).toContainEqual(
-      expect.objectContaining({
-        kind: "ipc-handler",
-        observations: expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              loader_authority: "candidate",
-            }),
-            evidence: expect.objectContaining({ confidence: "low" }),
+it("keeps a proven IPC match ambiguous when a candidate Electron handler competes", async () => {
+  const root = await createTestTempDirectory("rea-electron-candidate-ipc-");
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({
+      name: "candidate-ipc",
+      main: "main.js",
+    }),
+    "main.js": `${window}\nipcMain.handle("app:get", () => 1);`,
+    "preload.js":
+      'const { ipcRenderer } = require("electron"); ipcRenderer.invoke("app:get");',
+  });
+  const known = await analyzeJavaScriptFixtureResult(root);
+  expect(known.summary.ipc).toMatchObject({
+    paired_renderer_transmissions: 1,
+    ambiguous_renderer_transmissions: 0,
+  });
+  await writeFixtureFiles(root, {
+    "candidate.MJS":
+      'const { ipcMain } = require("electron"); ipcMain.handle("app:get", () => 2);',
+  });
+  const conditional = await analyzeJavaScriptFixtureResult(root);
+  expect(conditional.summary.ipc).toMatchObject({
+    paired_renderer_transmissions: 0,
+    ambiguous_renderer_transmissions: 1,
+  });
+  expect(conditional.graph.nodes).toContainEqual(
+    expect.objectContaining({
+      kind: "ipc-handler",
+      observations: expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            loader_authority: "candidate",
           }),
-        ]),
-      }),
-    );
-  },
-);
+          evidence: expect.objectContaining({ confidence: "low" }),
+        }),
+      ]),
+    }),
+  );
+});

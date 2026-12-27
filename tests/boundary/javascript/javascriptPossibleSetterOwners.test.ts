@@ -1,13 +1,12 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-cliTest.for([false, true].map((unknownLoader) => ({ unknownLoader })))(
+it.for([false, true].map((unknownLoader) => ({ unknownLoader })))(
   "retains possible application path setter owners (unknown loader: $unknownLoader)",
-  async ({ unknownLoader }, { cli }) => {
+  async ({ unknownLoader }) => {
     const root = await createTestTempDirectory("rea-possible-setter-owner-");
     await writeFixtureFiles(root, {
       "a/package.json": JSON.stringify({ main: "main.cjs" }),
@@ -22,7 +21,7 @@ cliTest.for([false, true].map((unknownLoader) => ({ unknownLoader })))(
       "shared/index.html": "setter-relative decoy",
       "index.html": "artifact-root decoy",
     });
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    const { graph } = await analyzeJavaScriptFixtureResult(root);
     const roles = graph.nodes.filter(
       ({ kind }) => kind === "electron-renderer",
     );

@@ -1,11 +1,10 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const cases = [
   "unselected",
@@ -16,9 +15,9 @@ const cases = [
   "unreferenced",
   "json",
 ] as const;
-cliTest.for(cases.map((gap) => ({ gap })))(
+it.for(cases.map((gap) => ({ gap })))(
   "retains possible app path changes from a reachable $gap module",
-  async ({ gap }, { cli }) => {
+  async ({ gap }) => {
     const root = await createTestTempDirectory("rea-unread-app-path-change-");
     const window =
       'const {BrowserWindow}=require("electron");new BrowserWindow().loadFile("index.html");';
@@ -56,8 +55,8 @@ cliTest.for(cases.map((gap) => ({ gap })))(
         : [`a/change.${gap === "json" ? "json" : "cjs"}`]),
       ...(gap === "transitive-unselected" ? ["a/middle.cjs"] : []),
     ];
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
-      sourcePaths,
+    const { graph } = await analyzeJavaScriptFixtureResult(root, {
+      source_paths: sourcePaths,
     });
     const roles = graph.nodes.filter(
       ({ kind }) => kind === "electron-renderer",

@@ -1,9 +1,8 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const cases = [
   ...(["ESM", "CommonJS", "Object.assign"] as const).flatMap((format) =>
@@ -13,9 +12,9 @@ const cases = [
   { format: "detached exports Object.assign", replaced: false },
 ] as const;
 
-cliTest.for(cases)(
+it.for(cases)(
   "retains $format exported app setter uncertainty (replaced=$replaced)",
-  async ({ format, replaced }, { cli }) => {
+  async ({ format, replaced }) => {
     const root = await createTestTempDirectory("rea-exported-app-path-");
     const connected =
       format !== "local exports Object.assign" &&
@@ -47,11 +46,7 @@ cliTest.for(cases)(
       "shared/index.html": "source-relative decoy",
       "index.html": "artifact-root decoy",
     });
-    const { graph, statistics } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      root,
-    );
+    const { graph, statistics } = await analyzeJavaScriptFixtureResult(root);
     expect(statistics.parse_failures).toBe(0);
     const roles = graph.nodes.filter(
       ({ kind }) => kind === "electron-renderer",
