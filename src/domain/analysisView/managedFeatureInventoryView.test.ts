@@ -138,3 +138,72 @@ it("counts distinct values for ranked groups and preserves the first tied groups
     ]),
   });
 });
+
+it("retains the first tied enum rows after a later higher-ranked row", () => {
+  const tied = Array.from({ length: 50 }, (_, index) =>
+    enumNamed(`App.Enum${String(index)}`, false, 5),
+  );
+  const report: ManagedFeatureInventory = {
+    artifact: { path: "/artifacts/App.exe", sha256: SHA, bytes: 4096 },
+    enums: [...tied, enumNamed("App.SelectedKind", true, 0)],
+    enum_arguments: [],
+    guid_literals: [],
+    coverage: { status: "complete", methods: 1, undecoded_methods: 0 },
+    limitations: [],
+  };
+  const result = projectAnalysisView(parentFor(report), { kind: "summary" });
+  expect(result).toMatchObject({
+    ok: true,
+    value: {
+      summary: {
+        enum_count: 51,
+        enums: [
+          { type: "App.SelectedKind" },
+          ...tied.slice(0, 47).map(({ type }) => ({ type })),
+        ],
+      },
+    },
+  });
+});
+
+it("keeps the validation path for malformed enum member values", () => {
+  const report: ManagedFeatureInventory = {
+    artifact: { path: "/artifacts/App.exe", sha256: SHA, bytes: 4096 },
+    enums: [enumNamed("App.Kind", true, 1)],
+    enum_arguments: [],
+    guid_literals: [],
+    coverage: { status: "complete", methods: 1, undecoded_methods: 0 },
+    limitations: [],
+  };
+  const parent = parentFor(report);
+  const result = projectAnalysisView(
+    {
+      ...parent,
+      normalizedResult: {
+        ...report,
+        enums: [
+          { ...report.enums[0], members: [{ name: "A", value: "invalid" }] },
+        ],
+      },
+    },
+    { kind: "summary" },
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: [
+            "source",
+            "normalized_result",
+            "enums",
+            0,
+            "members",
+            0,
+            "value",
+          ],
+        }),
+      ]),
+    },
+  });
+});

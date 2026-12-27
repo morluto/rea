@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, expect } from "vitest";
+import { afterAll, expect, onTestFinished, vi } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { managedFeatureInventorySchema } from "../../src/domain/managed/managedFeatureInventory.js";
 import { isRecord } from "../../src/kernel/isRecord.js";
@@ -13,7 +13,14 @@ import {
   expectInspectionHints,
   fileInspectionTest,
 } from "../support/mcp/fileInspection.js";
-import { callStructured } from "../support/mcp/mcpFixture.js";
+import { callStructured, mcpTest } from "../support/mcp/mcpFixture.js";
+import { createServer } from "../../src/server/createServer.js";
+import { createTestBinarySession } from "../fixtures/binarySession.js";
+import { closedAfterTest } from "../support/closedAfterTest.js";
+import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
+import { observeToolCall } from "../support/mcpToolCallObserver.js";
+import { parseEvidence } from "../../src/domain/evidence.js";
+import * as analysisViewBase from "../../src/domain/analysisView/analysisViewBase.js";
 
 const operation = "inventory_managed_features";
 const command = "inventory-managed-features";
@@ -99,5 +106,126 @@ fileInspectionTest(
     const exact = await inventory(6);
     expect(exact.parameters).toMatchObject({ max_entries: 6 });
     expect(exact.normalized_result).toEqual(report);
+  },
+);
+
+mcpTest.for(["validation", "publication"] as const)(
+  "stops retained managed summary publication after cancelling at %s",
+  async (phase, { mcp }) => {
+    const session = createTestBinarySession(() => {
+      throw new Error(
+        "Managed feature inspection must not start a deep provider",
+      );
+    });
+    closedAfterTest(session);
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const path = join(
+      await createTestTempDirectory("rea-managed-summary-cancel-"),
+      "Demo.dll",
+    );
+    await writeFile(path, featureAssembly({ extraEnumCalls: 520 }));
+    const inspected = await client.callTool({
+      name: operation,
+      arguments: { path, detail: "complete" },
+    });
+    expect(inspected.isError).not.toBe(true);
+    const parent = completeEvidenceSchema.parse(inspected.structuredContent);
+    const arguments_ = parent.normalized_result.enum_arguments;
+    expect(arguments_).toHaveLength(523);
+    const recordIds = () =>
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+    const before = recordIds();
+    expect(before).toContain(parent.evidence_id);
+
+    const request = {
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: { kind: "summary" },
+      },
+    };
+    const controller = new AbortController();
+    const reason = new Error("cancel retained managed feature summary");
+    const queued = phaseArrival();
+    const observed = observeToolCall(request.name, { kind: "none" });
+    let visited = 0;
+    const abort = () => {
+      setImmediate(() => controller.abort(reason));
+      queued.arrive();
+    };
+    const argumentSchema =
+      managedFeatureInventorySchema.shape.enum_arguments.element;
+    const parseArgument = argumentSchema.safeParse.bind(argumentSchema);
+    const argument = vi
+      .spyOn(argumentSchema, "safeParse")
+      .mockImplementation((value) => {
+        if (phase === "validation" && ++visited === 1) abort();
+        return parseArgument(value);
+      });
+    const summarize = analysisViewBase.artifactSummaryView;
+    const summary = vi
+      .spyOn(analysisViewBase, "artifactSummaryView")
+      .mockImplementation((source, view, options) => {
+        const result = summarize(source, view, options);
+        if (phase === "publication" && source.evidenceId === parent.evidence_id)
+          abort();
+        return result;
+      });
+    onTestFinished(() => {
+      controller.abort();
+      argument.mockRestore();
+      summary.mockRestore();
+      observed.restore();
+    });
+
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await queued.reached(pending, "cancel retained managed feature summary");
+    expect(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "managed summary cancellation",
+    );
+    observed.restore();
+    argument.mockRestore();
+    summary.mockRestore();
+    if (phase === "validation")
+      expect.soft(visited).toBeLessThan(arguments_.length);
+    expect.soft(observed.replies).toEqual([]);
+    expect(recordIds()).toEqual(before);
+
+    await expect(client.ping()).resolves.toEqual({});
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    expect(
+      parseEvidence(retry.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        enum_count: 1,
+        enum_argument_count: 523,
+        guid_literal_count: 1,
+        enum_argument_groups: [
+          {
+            enum: "Demo.Mode",
+            defined_here: true,
+            sites: 522,
+            distinct_values: 2,
+          },
+          {
+            enum: "External.Shade",
+            defined_here: false,
+            sites: 1,
+            distinct_values: 1,
+          },
+        ],
+      },
+    });
   },
 );
