@@ -13,6 +13,8 @@
 
 - Identify the application and its state directories in desktop entries that use a qualified Flatpak reference. [#25651](https://github.com/morluto/rea/pull/25651). Thanks @2SinceJuly.
 
+- Include event counts and continuation offsets in CSV and TSV output from EVTX and .NET trace inspection. [#25669](https://github.com/morluto/rea/pull/25669). Thanks @ShuaixinHuang.
+
 - Report the saved snapshot path when a batch is cancelled after publication.
 
 - Distinguish Go string literals omitted by an output limit from incomplete string discovery in retained Evidence views.
