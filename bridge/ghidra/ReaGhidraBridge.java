@@ -100,6 +100,7 @@ import ghidra.program.model.block.CodeBlockIterator;
 import ghidra.program.model.block.CodeBlockReference;
 import ghidra.program.model.block.CodeBlockReferenceIterator;
 import ghidra.program.model.data.StringDataInstance;
+import ghidra.program.model.data.AbstractComplexDataType;
 import ghidra.program.model.data.AbstractFloatDataType;
 import ghidra.program.model.data.Array;
 import ghidra.program.model.data.CategoryPath;
@@ -3433,10 +3434,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (!storage[index].hasStackStorage()) continue;
             DataType type = parameters[index].getDataType();
             int size = parameters[index].getLength();
-            DataType element = homogeneousFloat(type, floatMembers);
-            boolean slots = isAggregate(type) && element == null;
+            FloatMembers members = floatMembers(type, floatMembers);
+            boolean slots = isAggregate(type) && members == null;
             long alignment = slots ? Math.max(8, type.getAlignment()) :
-                Math.max(1, (element == null ? untypedef(type) : element).getLength());
+                Math.max(1, members == null ? untypedef(type).getLength() : members.size());
             long offset = Math.ceilDiv(next, alignment) * alignment;
             next = offset + (slots ? Math.ceilDiv(size, 8) * 8L : size);
             if (storage[index].isStackStorage() && storage[index].getStackOffset() == offset) continue;
@@ -3467,41 +3468,37 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return base instanceof Composite || base instanceof Array;
     }
 
-    private record FloatMembers(DataType element, long count) {}
-
-    private static DataType homogeneousFloat(DataType type, Map<DataType, Optional<FloatMembers>> known) {
-        FloatMembers members = floatMembers(type, known);
-        return members != null && members.count() * members.element().getLength() == type.getLength() ?
-            members.element() : null;
-    }
+    private record FloatMembers(int size, long count) {}
 
     private static FloatMembers floatMembers(DataType type, Map<DataType, Optional<FloatMembers>> known) {
         DataType base = untypedef(type);
         Optional<FloatMembers> found = known.get(base);
         if (found == null) {
             found = Optional.ofNullable(findFloatMembers(base, known))
-                .filter(members -> members.count() >= 1 && members.count() <= 4);
+                .filter(members -> members.count() >= 1 && members.count() <= 4 &&
+                    members.count() * members.size() == base.getLength());
             known.put(base, found);
         }
         return found.orElse(null);
     }
 
     private static FloatMembers findFloatMembers(DataType base, Map<DataType, Optional<FloatMembers>> known) {
-        if (base instanceof AbstractFloatDataType) return new FloatMembers(base, 1);
+        if (base instanceof AbstractFloatDataType) return new FloatMembers(base.getLength(), 1);
+        if (base instanceof AbstractComplexDataType) return new FloatMembers(base.getLength() / 2, 2);
         if (base instanceof Array array) {
             FloatMembers members = floatMembers(array.getDataType(), known);
-            return members == null ? null : new FloatMembers(members.element(), members.count() * array.getNumElements());
+            return members == null ? null : new FloatMembers(members.size(), members.count() * array.getNumElements());
         }
         if (!(base instanceof Composite composite)) return null;
-        DataType element = null;
+        int size = 0;
         long count = 0;
         for (DataTypeComponent component : composite.getDefinedComponents()) {
             FloatMembers members = floatMembers(component.getDataType(), known);
-            if (members == null || element != null && element.getLength() != members.element().getLength()) return null;
-            element = members.element();
+            if (members == null || size != 0 && size != members.size()) return null;
+            size = members.size();
             count = base instanceof Union ? Math.max(count, members.count()) : count + members.count();
         }
-        return element == null ? null : new FloatMembers(element, count);
+        return size == 0 ? null : new FloatMembers(size, count);
     }
 
     private static Map<String, DataType> mergeCallerTypeMaps(

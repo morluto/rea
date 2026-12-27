@@ -4,9 +4,12 @@ import ghidra.app.decompiler.DecompInterface;
 import ghidra.app.script.GhidraScript;
 import ghidra.app.script.GhidraScriptUtil;
 import ghidra.program.model.address.Address;
+import ghidra.program.model.data.ArrayDataType;
 import ghidra.program.model.data.BooleanDataType;
 import ghidra.program.model.data.CharDataType;
 import ghidra.program.model.data.DataType;
+import ghidra.program.model.data.DoubleComplexDataType;
+import ghidra.program.model.data.FloatComplexDataType;
 import ghidra.program.model.data.FloatDataType;
 import ghidra.program.model.data.FunctionDefinitionDataType;
 import ghidra.program.model.data.IntegerDataType;
@@ -30,6 +33,7 @@ public class ReaAppleStackArgumentProbe extends GhidraScript {
     private static final DataType INT = IntegerDataType.dataType, LONG = LongDataType.dataType,
         BOOL = BooleanDataType.dataType, SHORT = ShortDataType.dataType, CHAR = CharDataType.dataType,
         FLOAT = FloatDataType.dataType;
+    private static final DataType[] FLOAT_REGISTERS = {FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT};
     private GhidraScript bridge;
     private Method apply;
 
@@ -69,12 +73,22 @@ public class ReaAppleStackArgumentProbe extends GhidraScript {
         stack(whole, "0:16 16:4");
         sign(mixed, LONG, false, types(8, CHAR, triple, CHAR, SHORT));
         stack(mixed, "0:1 8:12 24:1 26:2");
-        DataType[] floatRegisters = {FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT};
-        sign(calls, LONG, false, types(8, append(floatRegisters, CHAR, aligned("padded", 8, FLOAT), CHAR)));
-        stack(calls, "0:1 8:8 16:1");
-        sign(calls, LONG, false, types(8, append(floatRegisters, CHAR,
-            aligned("vector", 16, FLOAT, FLOAT, FLOAT, FLOAT), CHAR)));
-        stack(calls, "0:1 4:16 20:1");
+        place(calls, aligned("padded", 8, FLOAT), "0:1 8:8 16:1");
+        place(calls, aligned("vector", 16, FLOAT, FLOAT, FLOAT, FLOAT), "0:1 4:16 20:1");
+        DataType complexFloat = FloatComplexDataType.dataType, complexDouble = DoubleComplexDataType.dataType,
+            padded = aligned("padded", 8, FLOAT), floatPair = new ArrayDataType(FLOAT, 2);
+        place(calls, complexDouble, "0:1 8:16 24:1");
+        place(calls, complexFloat, "0:1 4:8 12:1");
+        place(calls, structure("complexFloatMember", complexFloat), "0:1 4:8 12:1");
+        place(calls, structure("complexDoubleMember", complexDouble), "0:1 8:16 24:1");
+        StructureDataType complexAndFloat = new StructureDataType("complexAndFloat", 0);
+        complexAndFloat.add(complexFloat);
+        complexAndFloat.add(FLOAT);
+        place(calls, complexAndFloat, "0:1 4:12 16:1");
+        place(calls, union("complexOrFloats", complexFloat, floatPair), "0:1 4:8 12:1");
+        place(calls, union("paddedOrFloats", padded, floatPair), "0:1 8:8 16:1");
+        place(calls, structure("paddedAndFloats", padded, floatPair), "0:1 8:16 24:1");
+        place(calls, structure("paddedElement", new ArrayDataType(padded, 1)), "0:1 8:8 16:1");
         DataType shared = FLOAT;
         for (int level = 0; level < 16; level++) {
             Union union = (Union) currentProgram.getDataTypeManager().addDataType(
@@ -83,7 +97,7 @@ public class ReaAppleStackArgumentProbe extends GhidraScript {
             union.add(shared);
             shared = union;
         }
-        sign(calls, LONG, false, types(8, append(floatRegisters, shared, shared)));
+        sign(calls, LONG, false, types(8, append(FLOAT_REGISTERS, shared, shared)));
         stack(calls, "0:4 4:4");
         sign(calls, LONG, false, INT, BOOL);
         stack(calls, "");
@@ -125,6 +139,18 @@ public class ReaAppleStackArgumentProbe extends GhidraScript {
         StructureDataType structure = (StructureDataType) structure(name, fields);
         structure.setExplicitMinimumAlignment(alignment);
         return structure;
+    }
+
+    private static DataType union(String name, DataType... members) {
+        UnionDataType union = new UnionDataType(name);
+        union.setPackingEnabled(true);
+        for (DataType member : members) union.add(member);
+        return union;
+    }
+
+    private void place(Function function, DataType type, String expected) throws Exception {
+        sign(function, LONG, false, types(8, append(FLOAT_REGISTERS, CHAR, type, CHAR)));
+        stack(function, expected);
     }
 
     private static DataType[] append(DataType[] first, DataType... rest) {
