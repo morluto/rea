@@ -6218,6 +6218,7 @@
 * **managedmembersummary:** mark the CLI and MCP boundary suites as distinct adapters ([3596f3b](https://github.com/morluto/rea/commit/3596f3b98cd58f20c0ade7e78a1bd8f19a7feed5))
 * **managed:** remove CLI repeats of member comparison checks ([#25475](https://github.com/morluto/rea/issues/25475)) ([3efce8d](https://github.com/morluto/rea/commit/3efce8dd272d591608c07330c1e3a91e6c6f6f54))
 * **managed:** restore decoding assertions moved from CLI ([#25379](https://github.com/morluto/rea/issues/25379)) ([dbc04b2](https://github.com/morluto/rea/commit/dbc04b28e88e405f127e258d0a9210bb6cb5bc63))
+* **managed:** table the member contention cases ([#25979](https://github.com/morluto/rea/issues/25979)) ([7dc76f1](https://github.com/morluto/rea/commit/7dc76f1ca61840e126579eb1995cb98f014c34e9))
 * **mcp:** assert requested and remaining items after batch cleanup failure ([#22108](https://github.com/morluto/rea/issues/22108)) ([f8148f1](https://github.com/morluto/rea/commit/f8148f1b17c679281cd93e5b9d47da3d9e05eb46))
 * **mcp:** assert zero remaining items for a completed batch ([#22101](https://github.com/morluto/rea/issues/22101)) ([5e65a76](https://github.com/morluto/rea/commit/5e65a76a926b6f28c3da54c6f74544a8ef37b667))
 * **mcp:** check cancellation during Unknown sorting, paging and completion ([#24521](https://github.com/morluto/rea/issues/24521)) ([7034e2a](https://github.com/morluto/rea/commit/7034e2a13309982330055d2ae101749ac5bc659b))
