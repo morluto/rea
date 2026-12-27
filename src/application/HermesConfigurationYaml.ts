@@ -1,3 +1,4 @@
+import { yamlStringTag } from "../domain/yamlString.js";
 import { isGregorianCalendarDay } from "../domain/gregorianCalendar.js";
 import {
   isAlias,
@@ -23,7 +24,6 @@ import {
   editYamlConfigurationMember,
   initializeEmptyYamlMapping,
   yamlConfigurationStringOptions,
-  yamlConfigurationStringTag,
   yamlConfigurationValue,
   retainYamlScalarSource,
   yamlNumericValuesEqual,
@@ -229,7 +229,7 @@ const createHermesYamlOptions = () => {
       return withHermesTimestamp.map((tag) =>
         typeof tag !== "string" && SOURCE_SCALAR_TAGS.has(tag.tag)
           ? retainYamlScalarSource(tag)
-          : yamlConfigurationStringTag(tag),
+          : yamlStringTag(tag),
       );
     },
     uniqueKeys: hermesKeysEqual,
