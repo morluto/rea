@@ -6141,6 +6141,7 @@
 * **javascript:** distinguish Electron roots and consolidate observation fixtures ([#25173](https://github.com/morluto/rea/issues/25173)) ([13d6c27](https://github.com/morluto/rea/commit/13d6c277e75d8eb8e5a8fb5d944d95af5e9d57c9))
 * **javascript:** distinguish manifest precedence and simplify renderer gap cases ([#25187](https://github.com/morluto/rea/issues/25187)) ([8e831cb](https://github.com/morluto/rea/commit/8e831cbc656a1eb97526f12fa1be7eafc3937222))
 * **javascript:** isolate CLI Evidence comparisons from shared heap pressure ([#25385](https://github.com/morluto/rea/issues/25385)) ([ec163ac](https://github.com/morluto/rea/commit/ec163acb0e92d193e1bcf2eaae42923141f0ee0b))
+* **javascript:** keep one packaged promise-handle case ([#25970](https://github.com/morluto/rea/issues/25970)) ([394d73c](https://github.com/morluto/rea/commit/394d73ce4d759e4d86d71ecb11f9e3577a950913))
 * **javascript:** list path fixtures by file name ([#25104](https://github.com/morluto/rea/issues/25104)) ([49f4588](https://github.com/morluto/rea/commit/49f458804b1de4b5a19c6f51d58fdc58529fbe87))
 * **javascript:** mark the runtime observation CLI and MCP boundary suites as distinct adapters ([#20780](https://github.com/morluto/rea/issues/20780)) ([635b171](https://github.com/morluto/rea/commit/635b1713635234cdc26205b2707bd6e6cf623043))
 * **javascript:** match Node trailing-slash exports ([#18580](https://github.com/morluto/rea/issues/18580)) ([e13547d](https://github.com/morluto/rea/commit/e13547de9144ac8ca28ed183e914334ad0069bb3))
