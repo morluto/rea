@@ -233,6 +233,51 @@ other = { git = "https://example.test/other", branch = "next" }
 );
 
 cliTest(
+  "reports optional development dependencies inherited for a target",
+  async () => {
+    const root = await createTestTempDirectory("rea-cargo-dev-");
+    const path = join(root, "Cargo.toml");
+    await writeFile(
+      path,
+      `[package]
+name = "demo"
+version = "1.0.0"
+edition = "2024"
+
+[workspace.dependencies]
+helper = "1"
+
+[target.'cfg(windows)'.dev-dependencies]
+helper = { workspace = true, optional = true }
+`,
+    );
+    const { call } = await sharedMcp();
+    const response = await call("inspect_cargo_manifest", { path });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const report = cargoManifestSchema.parse(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+    const pointer = "/target/cfg(windows)/dev-dependencies/helper";
+    expect(report.dependencies).toContainEqual(
+      expect.objectContaining({
+        source_pointer: pointer,
+        source: "workspace",
+        optional: true,
+        target: "cfg(windows)",
+      }),
+    );
+    expect(report.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: pointer,
+        message: expect.stringContaining("optional = true"),
+      },
+    ]);
+    expect(report.source_coverage.status).toBe("partial");
+  },
+);
+
+cliTest(
   "reports optional workspace dependencies without rejecting member opt-ins",
   async () => {
     const root = await createTestTempDirectory("rea-cargo-optional-");
@@ -415,7 +460,7 @@ cliTest(
   async () => {
     const root = await createTestTempDirectory("rea-cargo-budgets-");
     const path = join(root, "Cargo.toml");
-    const text = `[package]\nname = "demo"\nversion = "0.1.0"\n`;
+    const text = `[workspace]\nresolver = "3"\n`;
     await writeFile(path, text);
     const fileBytes = Buffer.byteLength(text);
     const { call } = await connectLocalToolsMcp({
@@ -472,13 +517,17 @@ cliTest(
     const recovered = await call("inspect_cargo_manifest", {
       path,
       max_file_bytes: fileBytes,
-      max_fact_bytes: 4096,
+      max_fact_bytes: 2,
     });
     expect(recovered.isError, JSON.stringify(recovered.content)).not.toBe(true);
-    expect(parseEvidence(recovered.structuredContent).parameters).toEqual({
+    const evidence = parseEvidence(recovered.structuredContent);
+    expect(evidence.normalized_result).toMatchObject({
+      workspace: { resolver: "3" },
+    });
+    expect(evidence.parameters).toEqual({
       path,
       max_file_bytes: fileBytes,
-      max_fact_bytes: 4096,
+      max_fact_bytes: 2,
     });
 
     const defaulted = await call("inspect_cargo_manifest", { path });

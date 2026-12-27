@@ -4,6 +4,7 @@ import { registerApiContractCommand } from "./apiContractCommand.js";
 import { registerEvtxArchiveCommand } from "./evtxArchiveCommand.js";
 import { registerNetTraceCommand } from "./netTraceCommand.js";
 import { registerNtfsJournalCommand } from "./ntfsJournalCommand.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
 import type { CliInstance } from "./types.js";
 
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -107,8 +108,9 @@ export const registerApplicationCommands = (
     operation: "project_apple_application_graph",
     description:
       "Project authenticated IPA or macOS app inventory Evidence into an Apple application graph",
+    callerPaths: [["artifact_path"]],
     loadWorkflow: async () =>
-      (await import("../application/InventoryProjectionEvidence.js"))
+      (await import("../application/apple/AppleApplicationGraph.js"))
         .projectAppleApplicationEvidence,
   });
   registerEvidenceJsonCommand({
@@ -190,6 +192,7 @@ const registerEvidenceJsonCommand = ({
   operation,
   description,
   omit,
+  callerPaths,
   loadWorkflow,
 }: {
   readonly cli: CliInstance;
@@ -197,12 +200,18 @@ const registerEvidenceJsonCommand = ({
   readonly operation: EvidenceWorkflowOperation;
   readonly description: string;
   readonly omit?: Readonly<Record<string, string>>;
+  readonly callerPaths?: readonly (readonly string[])[];
   readonly loadWorkflow: () => Promise<
     (
       input: unknown,
       lookup: EvidenceLookup | undefined,
-      options: { readonly signal: AbortSignal },
-    ) => Result<{ readonly evidence: Evidence }, AnalysisError>
+      options: {
+        readonly signal: AbortSignal;
+        readonly resources: ArtifactResourceScope;
+      },
+    ) =>
+      | Result<{ readonly evidence: Evidence }, AnalysisError>
+      | Promise<Result<{ readonly evidence: Evidence }, AnalysisError>>
   >;
 }): void =>
   registerContractDocumentCommand(
@@ -213,15 +222,19 @@ const registerEvidenceJsonCommand = ({
       description,
       document: workflowJsonDescription,
       ...(omit === undefined ? {} : { omit }),
+      ...(callerPaths === undefined ? {} : { callerPaths }),
       cliOptions: { evidenceBundle: evidenceBundleOption },
     },
     (input, context) =>
       runEvidenceInputCommand(
         input,
         context,
-        async (lookup) => {
+        async (lookup, resources) => {
           const workflow = await loadWorkflow();
-          const selected = workflow(input, lookup, { signal: context.signal });
+          const selected = await workflow(input, lookup, {
+            signal: context.signal,
+            resources,
+          });
           return selected.ok
             ? { ok: true, value: selected.value.evidence }
             : selected;

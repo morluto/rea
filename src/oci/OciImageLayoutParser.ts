@@ -512,6 +512,7 @@ const HISTORY_FIELDS = [
   ["created", "string"],
   ["created_by", "string"],
   ["createdBy", "string"],
+  ["author", "string"],
   ["empty_layer", "boolean"],
   ["emptyLayer", "boolean"],
   ["comment", "string"],
@@ -521,6 +522,7 @@ const historyRecordOf = (
   item: Record<string, unknown>,
 ): OciImageLayoutImage["history"][number] => ({
   created: nonempty(item.created),
+  ...(typeof item.author === "string" ? { author: item.author } : {}),
   created_by:
     typeof item.created_by === "string"
       ? item.created_by
@@ -537,12 +539,16 @@ const historyRecordOf = (
 });
 
 const EMPTY_HISTORY_RECORD_BYTES = jsonByteLength(historyRecordOf({}));
+const HISTORY_AUTHOR_PREFIX_BYTES = Buffer.byteLength(',"author":');
 const historyRecordBytes = (
   record: OciImageLayoutImage["history"][number],
 ): number =>
   EMPTY_HISTORY_RECORD_BYTES +
   nullableStringBytesDelta(record.created) +
   nullableStringBytesDelta(record.created_by) +
+  (record.author === undefined
+    ? 0
+    : HISTORY_AUTHOR_PREFIX_BYTES + jsonByteLength(record.author)) +
   (record.empty_layer === false ? 1 : 0) +
   nullableStringBytesDelta(record.comment);
 

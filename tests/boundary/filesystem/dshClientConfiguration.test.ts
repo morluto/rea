@@ -2373,6 +2373,28 @@ ${row("second-launcher")}`,
   });
 });
 
+it.each([{ CALLER: "callerValue\0value" }, { "CALLER\0NAME": "callerValue" }])(
+  "refuses a NUL environment entry without repeating its value: %j",
+  async (env) => {
+    const { writeRows, read, inspect, setup, expectNoBackup } =
+      await harnessClient();
+    const entry = canonicalEntry();
+    await writeRows([
+      { insert: [{ ...entry, config: { ...entry.config, env } }] },
+    ]);
+    const original = await read();
+    const inspected = await inspect();
+    expect(inspected).toMatchObject({
+      status: "invalid",
+      remediation: expect.stringContaining("NUL"),
+    });
+    expect(JSON.stringify(inspected)).not.toContain("callerValue");
+    expect(await setup()).toBe("failed");
+    expect(await read()).toBe(original);
+    await expectNoBackup();
+  },
+);
+
 it("keeps Cordis YAML syntax failures distinct from unresolved ID ownership", async () => {
   const { home, client, write, read, expectNoBackup } = await harnessClient();
   const initial = "- insert: [{id: [unterminated\n";

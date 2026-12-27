@@ -145,6 +145,34 @@ it("keeps YAML path spellings and distinct keys in readers with implicit scalar 
   }
 });
 
+it("keeps Unicode line breaks distinct from spaces in YAML keys and paths", async () => {
+  const value = {
+    paths: {
+      "a\u0085b": "first\u2028file",
+      "a b": "second\u2029file",
+      "a\tb": "tab\tfile",
+      "a\u2028b": "third\u0085file",
+      "a\u2029b": "fourth\\Nfile",
+    },
+  };
+  const output = await runFilteredCli(value, "yaml", "paths");
+  for (const text of [output, renderCliDocument(value, "yaml", false)]) {
+    expect(text).not.toMatch(/[\t\u0085\u2028\u2029]/u);
+    const documents = parseAllDocuments(text);
+    expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+    expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
+  }
+});
+
+it("escapes controls in a selected YAML scalar without changing literal backslashes", async () => {
+  const text = "\\L\u0085\u009b31mabc\u2028def\u2029\ufffe\uffff";
+  const output = await runFilteredCli({ text }, "yaml", "text");
+  expect(output).not.toMatch(/[\u007f-\u009f\u2028\u2029\ufffe\uffff]/u);
+  const [document] = parseAllDocuments(output);
+  expect(document?.errors).toEqual([]);
+  expect(document?.toJSON()).toBe(text);
+});
+
 it("round-trips YAML rows that share the same coverage object", async () => {
   const coverage = Object.freeze({ complete: true });
   const rows = Array.from({ length: 128 }, (_, id) => ({ id, coverage }));
@@ -785,6 +813,20 @@ it("projects sibling fields over the same open slice without losing empty rows",
   expect(JSON.parse(output)).toEqual({
     rows: [{ left: 1, right: 2 }, {}, { left: 4 }],
   });
+});
+
+it("keeps whole fields and own prototype names in sorted multi-field rows", async () => {
+  const rows = freezeRecursively<unknown[]>([
+    { name: "a", ["__proto__"]: { id: 1, extra: true }, skip: 2 },
+    { name: "b", constructor: null },
+  ]);
+  const fields = ["name", "__proto__.id", "constructor", "__proto__", "name"];
+  for (const order of [fields, fields.toReversed()]) {
+    const filter = order.map((field) => `rows[].${field}`).join(",");
+    expect(await runFilteredCli({ rows }, "json", filter)).toBe(
+      '{"rows":[{"__proto__":{"id":1,"extra":true},"name":"a"},{"constructor":null,"name":"b"}]}\n',
+    );
+  }
 });
 
 it("expires whole-row and field selections at shared boundaries and skips gaps", async () => {

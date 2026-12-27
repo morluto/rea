@@ -1280,7 +1280,8 @@ shape; a final variadic argument continues to accept multiple values.
 backing up client settings or starting registration. Its `--agent` and
 `--command`/`-c` options accept spaced and equals forms. Values must be nonempty.
 If another flag follows a spaced option, registration stops and reports the
-missing value.
+missing value. Keep each option next to its value, even when using global
+flags. For example, use `rea mcp add --agent amp --no-timings --json`.
 
 For the registration schema, run `rea mcp add --schema --format json`.
 Registration reports and schemas are complete documents. Use `--format json`,
@@ -1456,6 +1457,11 @@ establish complete coverage. When exporting
 For paged `inspect-evidence-bundle` summary `records`, repeat the same request
 with `offset` set to `pagination.next_offset` until that field is `null`.
 `pagination.matching_records` counts records matching the filters across all pages.
+For `inspect-macho-function-starts`, the `pagination` fields `returned`, `total`
+and `next_offset` refer to the selected table, either `normalized_result.starts`
+or `normalized_result.data_in_code_entries`. Check `kind` to see which tables
+the command requested. With a positive limit, pass the selected table's
+`next_offset` to `--offset` until it is `null`. A zero limit returns counts only.
 The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.

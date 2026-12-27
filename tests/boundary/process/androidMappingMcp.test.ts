@@ -177,7 +177,7 @@ it("annotates class inspection with a caller-selected mapping and reuses one eng
       "    # An ordinary comment",
       "    void onCreate(android.os.Bundle) -> onCreate",
       "    void pick(java.lang.String) -> choose",
-      "    void pick(boolean) -> choose",
+      "    void pick ( boolean ) -> choose",
       '    # {"id":"com.android.tools.r8.residualsignature","signature":"(I)V"}',
     ].join("\n"),
   );

@@ -1248,7 +1248,7 @@ it("runs the existing onboarding and Python producer guards from their selected 
   );
   const install = jobs.python.steps.findIndex((step) => step.run === "npm ci");
   const prepare = jobs.python.steps.findIndex(
-    (step) => step.run === "npm run test:prepare",
+    (step) => step.run === "node --run test:prepare",
   );
   const suite = jobs.python.steps.findIndex(
     (step) => step.run === "npm run test:python",

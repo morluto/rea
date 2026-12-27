@@ -173,6 +173,45 @@ winapi = { version = "0.3", optional = true }
     });
   });
 
+  it.each(["dev-dependencies", "dev_dependencies"])(
+    "diagnoses optional development dependencies in [%s] only",
+    (name) => {
+      const value = readDemo(`edition = "2021"
+[dependencies]
+extras = { version = "1", optional = true }
+[build-dependencies]
+generator = { version = "1", optional = true }
+[${name}]
+driver = { version = "1", optional = false }
+helper = { version = "1", optional = true }
+`);
+      const pointer = `/${name}/helper`;
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-dependency-declaration",
+          source_pointer: pointer,
+          message: expect.stringContaining("optional = true"),
+        },
+      ]);
+      expect(keyedByPointer(value).get(pointer)).toMatchObject({
+        requirement: "1",
+        optional: true,
+      });
+      expect(value.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it("does not apply the development rule to a shadowed legacy table", () => {
+    const value = readDemo(`edition = "2021"
+[dev_dependencies]
+helper = { version = "1", optional = true }
+[dev-dependencies]
+driver = "1"
+`);
+    expect(value.diagnostics).toEqual([]);
+    expect(value.dependencies).toHaveLength(2);
+  });
+
   it("keeps a renamed dependency's manifest key apart from its package name", () => {
     const value = readDemo(`
 [target.x86_64-unknown-linux-gnu.dev-dependencies]
@@ -335,6 +374,28 @@ criterion = "0.5"
 });
 
 describe("parseCargoManifest retained-fact allowance", () => {
+  it.each([
+    ['[workspace]\nresolver = "3"', 2, "3"],
+    ['[package]\nname = "demo"\nresolver = "2"', 10, "2"],
+    ['[project]\nname = "demo"\nresolver = "1"', 10, "1"],
+    [
+      '[package]\nname = "demo"\nresolver = "2"\n[workspace]\nresolver = "3"',
+      10,
+      "3",
+    ],
+    ['[package]\nname = "demo"', 8, null],
+  ] as const)(
+    "charges only the emitted resolver in %s",
+    (toml, bytes, expected) => {
+      const document = parseToml(toml);
+      expectFactRefusal(document, bytes - 1);
+      const manifest = expectResultValue(
+        parseCargoManifest(document, artifact, bytes),
+      );
+      expect(manifest.workspace.resolver).toBe(expected);
+    },
+  );
+
   it.each([
     ["workspace members", { workspace: { members: [LONG, LONG] } }],
     [

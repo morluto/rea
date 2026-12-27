@@ -1,3 +1,4 @@
+import { escapeJsonPointerToken } from "../jsonPointer.js";
 import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import { countTaskRows } from "./appTaskChecks.js";
@@ -193,6 +194,16 @@ const insertedRowCounter = (
   };
 };
 
+const clearedTableChecks = (file: string, table: string): Suggestion[] => [
+  { kind: "row_count", file, table, equals: 0 },
+  {
+    kind: "value_equals",
+    file,
+    pointer: `/tables/${escapeJsonPointerToken(table)}/truncated`,
+    value: false,
+  },
+];
+
 export const rowSuggestions = (
   file: string,
   baseline: Version,
@@ -212,6 +223,13 @@ export const rowSuggestions = (
       continue;
     const old = previousTable ?? { ...table, rows: [] };
     const tableLocation = { file, table: name };
+    if (table.rows.length === 0) {
+      if (old.rows.length === 0) continue;
+      const checks = clearedTableChecks(file, name);
+      if (suggestions.length + checks.length <= limit)
+        suggestions.push(...checks);
+      continue;
+    }
     const push = (
       kind: "row_present" | "row_absent",
       where: Record<string, JsonValue>,

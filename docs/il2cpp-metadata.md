@@ -18,13 +18,17 @@ For version 108, a short header and an unsupported layout produce different
 the `unsupported-version` failure includes partial header facts and a bounded
 metadata string sample. REA does not decode type, method, literal or binary
 layouts, and the assumed layout has not been verified against a real producer file. Other
-versions are rejected as unsupported. Version 24 decoding covers the 264-byte header layout
-used by the cited Unity 2019.4 build; earlier 24.x layouts are not inferred from
-the version number and are refused when their header or records differ. The path
-must name a regular file; directories and symbolic links are rejected.
+versions are rejected as unsupported. Version 24 covers three record layouts:
+the 264-byte header used by the cited Unity 2019.4 build, and two older ones
+with a 272-byte header, reported as `version_layout` `24.0` (seen in a Unity
+2018.2.14f1 build) and `24.1` (Unity 2018.4.22f1). The record tables must
+fit exactly one of those layouts. Matching both or neither produces
+`unsupported-layout`. The path must name a regular file; directories and
+symbolic links are rejected.
 
 With `binary_path`, the tool reads the selected native binary and reports
 addresses for method slots resolved to executable code. See [Native method addresses](#native-method-addresses).
+The two older version 24 layouts have no `binary_path` support.
 
 ## MCP
 
@@ -197,6 +201,8 @@ The result contains:
 - `artifact`: path, SHA-256 and byte length;
 - `magic`: unsigned little-endian header signature (`0xFAB11BAF`, delivered as a JSON number);
 - `metadata_version`: `24`, `27`, `29`, `31` or `39`;
+- `version_layout`: `24.0` or `24.1` for a version 24 file with the older
+  272-byte header; absent for every other file;
 - `index_widths`: the serialized widths (1, 2 or 4 bytes) of
   `type_definition`, `generic_container`, `parameter` and `type` indices, and
   `type_width_source`. Version 39 derives the type index width from the
@@ -608,6 +614,14 @@ includes partial observations only when the assumed header and sections
 validate. Other unsupported versions return `unsupported-version` without
 partial observations.
 
+`unsupported-layout` means a version 24 file has a 272-byte header, but its
+record tables fit both or neither of `24.0` and `24.1`. The file may be intact.
+
+Giving `binary_path` with one of those two layouts is an `invalid_input` error
+on `binary_path`. Those builds keep one method pointer table for all images; REA
+links only the per-module tables of later builds. Omit `binary_path` to read the
+metadata tables.
+
 Damaged metadata is refused as a malformed target: an `unsupported_target`
 refusal whose `details.path` is the metadata file, `details.format` is
 `il2cpp-metadata`, `details.failure_kind` is `truncated` for
@@ -617,7 +631,7 @@ reason. The request is not at fault, so no input recovery is offered:
 | Reason                            | Meaning                                                                                                                                    |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `truncated-header`                | The file is shorter than the header.                                                                                                       |
-| `unexpected-header-size`          | `stringLiterals.offset` is not the header size: 264 bytes for version 24, 256 for 27, 29 and 31, 380 for 39.                               |
+| `unexpected-header-size`          | `stringLiterals.offset` is not the header size: 264 or 272 bytes for version 24, 256 for 27, 29 and 31, 380 for 39.                        |
 | `section-out-of-bounds`           | A section extends beyond the file, or a non-empty section starts inside the header.                                                        |
 | `section-overlap`                 | Two sections overlap. Zero-size sections are exempt and gaps are allowed.                                                                  |
 | `record-size-mismatch`            | A section size does not divide into its records, or the record size differs from the one the index widths imply.                           |
@@ -670,6 +684,7 @@ See [per-call resource policies](reference/limits-and-recovery.md#per-call-resou
   packed (APS1) relocations, and 32-bit images; adjustor thunks and invokers;
   generic method instances for metadata versions 24 and 39 or builds without a static
   CodeRegistration.
+- Linking a binary to version 24 metadata with the 272-byte header.
 - Full method signatures beyond the rendered field, parameter and return type
   names, and type names for metadata version 27.
 - Running Ghidra or another disassembler. `--ghidra-seeds` only writes a seed

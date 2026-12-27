@@ -53,9 +53,11 @@ keeps the name and reports `invalid-dependency-declaration` for the refused
 form.
 
 [Cargo](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-dependencies-table)
-allows a member to inherit a dependency with `workspace = true, optional = true`,
-but not to set `optional = true` in `[workspace.dependencies]` itself. REA keeps
-the declaration and reports `invalid-dependency-declaration` at its source pointer.
+allows a member to inherit a regular or build dependency with
+`workspace = true, optional = true`. Cargo rejects `optional = true` in
+`[workspace.dependencies]` and on development dependencies, including
+target-specific and inherited ones. REA keeps the declaration and reports
+`invalid-dependency-declaration` at its source pointer, leaving coverage partial.
 
 For a direct dependency, `rev`, `tag` and `branch` require a `git` source.
 Only one may be set. For example, `tool = { version = "1", rev = "abc" }`
@@ -190,7 +192,10 @@ The row at `/workspace/dependencies/serde` has `source: "registry"` and
 
 `max_file_bytes` and `max_fact_bytes` each default to 32 MiB and accept values
 from 1 byte up to 256 MiB. Raising `max_file_bytes` allows reading a larger
-manifest without raising `max_fact_bytes`. Retained facts are charged separately
+manifest without raising `max_fact_bytes`. A virtual workspace with only
+`resolver = "3"` needs two fact bytes for that string. If the manifest also
+declares a package resolver, only the reported workspace value counts.
+Retained facts are charged separately
 before they are stored, so a manifest small enough to read can still be refused
 with `details.limit` for `max_fact_bytes` rather than silently truncated;
 because parsing stops at the first excess inventory step, that refusal omits

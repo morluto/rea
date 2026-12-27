@@ -558,6 +558,67 @@ it("reports an unreadable tar mode as null with a malformed issue", async () => 
   expect(report.coverage.status).toBe("partial");
 });
 
+it("does not choose a package identity or dependencies from repeated control fields", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT + "pAcKaGe: other\ndepends: libother,\n liblast\n",
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control).toMatchObject({
+    package: null,
+    version: { raw: "1:2.03-1" },
+    relationships: { depends: null },
+  });
+  expect(report.control?.relationships.pre_depends).toHaveLength(1);
+  expect(report.data_entries.length).toBeGreaterThan(0);
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", member: "control.tar", field: "control" },
+  ]);
+  expect(debPackageSchema.parse(report)).toEqual(report);
+});
+
+it("bounds repeated field diagnostics and keeps duplicate values out of Evidence", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT +
+        "Homepage: https://user:discard@example.invalid\n" +
+        "X-Note: private\n".repeat(1_000),
+    }),
+  );
+  expect(report.control?.homepage).toBeNull();
+  expect(report.issues).toHaveLength(1);
+  expect(JSON.stringify(report)).not.toMatch(/discard|private/u);
+});
+
+it("flags repeated extension fields without including their names or values", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT + "X-My-Field: sample1\nx-my-field: sample2\n",
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control?.package).toBe("hello");
+  expect(report.issues).toHaveLength(1);
+  expect(JSON.stringify(report.issues)).not.toMatch(/my-field|sample/iu);
+});
+
+it("does not treat continuations or later paragraphs as repeated control fields", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT +
+        "Description-Extra: text\n Depends: example\n\nPackage: other\nDepends: other\n",
+    }),
+  );
+  expect(report.coverage.status).toBe("complete");
+  expect(report.control?.package).toBe("hello");
+  expect(report.control?.relationships.depends).toHaveLength(4);
+});
+
 it("keeps missing optional control fields null rather than empty", async () => {
   const report = await parse(
     debPackageFixture({
@@ -984,6 +1045,121 @@ it("refuses a GNU PAX sparse entry instead of reporting its stored name and size
   expect(error.kind).toBe("unsupported");
   expect(error.message).toMatch(/GNU sparse entry/u);
 });
+
+it.each([
+  ["SCHILY.realsize", "4097"],
+  ["SUN.holesdata", " 2 4"],
+] as const)("refuses a sparse PAX payload marked by %s", async (key, value) => {
+  const error = await expectFailure(
+    () =>
+      parseDataEntries([
+        {
+          name: "./PaxHeaders/image",
+          type: "x",
+          content: paxRecord(key, value),
+        },
+        { name: "./usr/share/image", content: "abcd" },
+      ]),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("unsupported");
+  expect(error.message).toContain(`${key.split(".")[0]} sparse entry`);
+});
+
+it.each([
+  ["SUN.holesdata", " 2 4"],
+  ["SCHILY.realsize", "4097"],
+  ["GNU.sparse.map", "0,4"],
+] as const)(
+  "honors a sparse PAX deletion after setting %s",
+  async (key, value) => {
+    const report = await parseDataEntries([
+      {
+        name: "./PaxHeaders/image",
+        type: "x",
+        content: Buffer.concat([paxRecord(key, value), paxRecord(key, "")]),
+      },
+      { name: "./usr/share/image", content: "abcd" },
+    ]);
+    expect(report.data_entries.at(-1)?.path).toBe("usr/share/image");
+  },
+);
+
+it("accepts a standalone GNU sparse map deletion", async () => {
+  const report = await parseDataEntries([
+    {
+      name: "./PaxHeaders/image",
+      type: "x",
+      content: paxRecord("GNU.sparse.map", ""),
+    },
+    { name: "./usr/share/image", content: "abcd" },
+  ]);
+  expect(report.data_entries.at(-1)?.path).toBe("usr/share/image");
+});
+
+it.each([
+  ["SCHILY.realsize", "4097", "SUN.holesdata", " 2 4"],
+  ["GNU.sparse.map", "0,4", "GNU.sparse.size", "4097"],
+] as const)(
+  "keeps other sparse PAX markers when clearing %s",
+  async (first, value, second, retained) => {
+    const error = await expectFailure(
+      () =>
+        parseDataEntries([
+          {
+            name: "./PaxHeaders/image",
+            type: "x",
+            content: Buffer.concat([
+              paxRecord(first, value),
+              paxRecord(second, retained),
+              paxRecord(first, ""),
+            ]),
+          },
+          { name: "./usr/share/image", content: "abcd" },
+        ]),
+      DebPackageFormatFailure,
+    );
+    expect(error.kind).toBe("unsupported");
+    expect(error.message).toContain(`${second.split(".")[0]} sparse entry`);
+  },
+);
+
+it.each([
+  ["SCHILY.realsize", "4097"],
+  ["SUN.holesdata", " 2 4"],
+  ["GNU.sparse.map", "0,4"],
+] as const)(
+  "applies global and local deletions of %s before reading the member",
+  async (key, value) => {
+    const set = globalPaxHeader(paxRecord(key, value));
+    const clear = globalPaxHeader(paxRecord(key, ""));
+    const localClear = {
+      name: "./PaxHeaders/a",
+      type: "x",
+      content: paxRecord(key, ""),
+    };
+    const first = { name: "./usr/share/a", content: "abcd" };
+    const second = { name: "./usr/share/b", content: "efgh" };
+    const report = await parseDataEntries([
+      set,
+      clear,
+      first,
+      set,
+      localClear,
+      second,
+    ]);
+    expect(report.data_entries.slice(-2).map(({ path }) => path)).toEqual([
+      "usr/share/a",
+      "usr/share/b",
+    ]);
+    const failure = await expectFailure(
+      () => parseDataEntries([set, localClear, first, second]),
+      DebPackageFormatFailure,
+    );
+    expect(failure.kind).toBe("unsupported");
+    expect(failure.partial?.data_entries.at(-1)?.path).toBe("usr/share/a");
+  },
+);
 
 it("refuses an old GNU sparse entry", async () => {
   const error = await expectFailure(
@@ -1798,12 +1974,37 @@ it("refuses a PAX extended header whose record cannot be read", async () => {
   expect(error.message).toMatch(/unreadable record/u);
 });
 
+const excessiveDependencies = `${"a|".repeat(65_536)}a`;
+
+it("keeps data coverage when a discarded duplicate exceeds the relationship allowance", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText: `${DEFAULT_CONTROL_TEXT}dEpEnDs: ${excessiveDependencies}\n`,
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control).toMatchObject({
+    package: "hello",
+    relationships: { depends: null },
+  });
+  expect(report.control?.relationships.pre_depends).toHaveLength(1);
+  expect(report.data_entries.some(({ path }) => path === "usr/bin/hello")).toBe(
+    true,
+  );
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", member: "control.tar", field: "control" },
+  ]);
+});
+
 it("refuses relationship fields past the alternatives allowance before building them", async () => {
   const error = await expectFailure(
     () =>
       parse(
         debPackageFixture({
-          controlText: `${DEFAULT_CONTROL_TEXT}Depends: ${Array(65_537).fill("a").join("|")}\n`,
+          controlText: DEFAULT_CONTROL_TEXT.replace(
+            /^Depends:.*$/mu,
+            `Depends: ${excessiveDependencies}`,
+          ),
         }),
       ),
     DebPackageAllowanceFailure,
@@ -2002,7 +2203,10 @@ it.for([
       () =>
         parse(
           debPackageFixture({
-            controlText: `${DEFAULT_CONTROL_TEXT}Depends: ${spec}\n`,
+            controlText: DEFAULT_CONTROL_TEXT.replace(
+              /^Depends:.*$/mu,
+              `Depends: ${spec}`,
+            ),
           }),
         ),
       DebPackageAllowanceFailure,

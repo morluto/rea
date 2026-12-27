@@ -543,10 +543,14 @@ reads as UTF-16BE one byte later.
 past EOF fail. A string that touches a window edge which is not a file edge
 carries `window_edge` (`start`, `end` or `both`) because it may continue
 outside the window. This includes a window edge that splits a UTF-8 character
-or a UTF-16 code unit next to the string. A `value` keeps at most 256 characters and then carries
-`value_truncated: true`; its `offset`, `byte_length` and `length` still cover
-the whole string. SHA-256 always covers the whole file. File identity, size and
-timestamps are checked across the read.
+or a UTF-16 code unit next to the string. A split UTF-16 unit counts only
+when the visible byte permits a printable Latin-1 character. A visible high
+byte must be zero. A visible low byte must be printable.
+
+A `value` keeps at most 256 characters and then carries `value_truncated: true`.
+Its `offset`, `byte_length` and `length` still cover the whole string. SHA-256
+always covers the whole file. File identity, size and timestamps are checked
+across the read.
 
 A window may retain at most 32,768 strings. A larger one fails with a capacity
 error whose `details.limit` names `length` and gives a known fitting window

@@ -1031,6 +1031,8 @@ it.each([
     { "CALLER=SETTING": "value" },
     "CALLER=SETTING",
   ],
+  ["NUL value", { CALLER_SETTING: "callerValue\0value" }, "NUL"],
+  ["NUL name", { "CALLER\0SETTING": "callerValue" }, "NUL"],
   ["array", [], "env"],
   [
     "invalid profile",
@@ -1077,6 +1079,7 @@ it.each([
       state: "invalid",
       remediation: expect.stringContaining(setting),
     });
+    expect(JSON.stringify(statuses)).not.toContain("callerValue");
     expect(await readFile(configPath, "utf8")).toBe(original);
     await expect(access(`${configPath}.rea.backup`)).rejects.toMatchObject({
       code: "ENOENT",

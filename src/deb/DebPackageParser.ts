@@ -26,6 +26,7 @@ import {
   isTarDirectoryHeader,
   isZeroBlock,
   parseTarNumber,
+  sparsePaxDialect,
   TAR_BLOCK_BYTES,
   TAR_TYPEFLAGS,
   tarHeaderChecksumMatches,
@@ -381,10 +382,23 @@ const PAX_KEY_SET: ReadonlySet<string> = new Set(PAX_KEYS);
 
 const isPaxKey = (key: string): key is PaxKey => PAX_KEY_SET.has(key);
 
-const sparseTarFailure = (memberName: string, offset: number) =>
+const effectiveSparseDialect = (
+  global: ReadonlySet<string>,
+  local: ReadonlyMap<string, boolean>,
+) => {
+  for (const [key, present] of local) if (present) return sparsePaxDialect(key);
+  for (const key of global) if (!local.has(key)) return sparsePaxDialect(key);
+  return undefined;
+};
+
+const sparseTarFailure = (
+  memberName: string,
+  offset: number,
+  dialect = "GNU",
+) =>
   debFormatFailure(
     "unsupported",
-    `${memberName} has a GNU sparse entry at offset ${String(offset)}; this reader does not expand sparse files.`,
+    `${memberName} has a ${dialect} sparse entry at offset ${String(offset)}; this reader does not expand sparse files.`,
   );
 
 const parseTar = (
@@ -423,6 +437,8 @@ const parseTar = (
   const paxUndecodable = new Set<string>();
   const globalPax: Partial<Record<(typeof PAX_KEYS)[number], string>> = {};
   const globalUndecodable = new Set<string>();
+  const globalSparse = new Set<string>();
+  const localSparse = new Map<string, boolean>();
   const paxText = (key: PaxKey): string | undefined => {
     const local = pax[key];
     return local === "" ? undefined : (local ?? globalPax[key]);
@@ -467,6 +483,14 @@ const parseTar = (
           `Tar per-file extension at offset ${String(offset)} in ${memberName} follows another of the same type before its member.`,
         ),
       };
+    if (!extension && (globalSparse.size > 0 || localSparse.size > 0)) {
+      const sparse = effectiveSparseDialect(globalSparse, localSparse);
+      if (sparse !== undefined)
+        return {
+          ...result,
+          error: sparseTarFailure(memberName, offset, sparse),
+        };
+    }
     const localSize = pax.size;
     let size: number | null;
     if (!extension && localSize !== undefined && localSize !== "") {
@@ -559,10 +583,15 @@ const parseTar = (
     ) {
       const fields: Partial<Record<PaxKey, string>> = {};
       const undecodable = new Set<string>();
-      let sparse = false;
+      const isGlobal = typeFlag === TAR_TYPEFLAGS.paxGlobal;
       const paxError = walkPaxRecords(payload, (keyBytes, valueBytes) => {
         const key = Buffer.from(keyBytes).toString("utf8");
-        if (key.startsWith("GNU.sparse.")) sparse = true;
+        if (sparsePaxDialect(key) !== undefined) {
+          if (!isGlobal) localSparse.set(key, valueBytes.length > 0);
+          else if (valueBytes.length === 0) globalSparse.delete(key);
+          else globalSparse.add(key);
+          return;
+        }
         if (!isPaxKey(key)) return;
         const decoded = tarValueText(valueBytes);
         fields[key] = decoded.text;
@@ -577,12 +606,6 @@ const parseTar = (
             `PAX extended header in ${memberName} at offset ${String(offset)} has an unreadable record at byte ${String(paxError.offset)}.`,
           ),
         };
-      if (sparse)
-        return {
-          ...result,
-          error: sparseTarFailure(memberName, offset),
-        };
-      const isGlobal = typeFlag === TAR_TYPEFLAGS.paxGlobal;
       const target = isGlobal ? globalPax : pax;
       const targetUndecodable = isGlobal ? globalUndecodable : paxUndecodable;
       for (const key of PAX_KEYS) {
@@ -689,6 +712,7 @@ const parseTar = (
     pendingMemberHeader = undefined;
     pendingExtensionTypes.clear();
     paxUndecodable.clear();
+    localSparse.clear();
     offset = dataStart + tarPaddedSize(storedSize);
   }
   if (offset !== bytes.length)
@@ -927,9 +951,14 @@ const parseControl = (
   const bytes = files.get("control");
   const text =
     bytes === undefined ? null : decodeUtf8PreservingBomOrNull(bytes);
-  const fields = text === null ? undefined : deb822Paragraphs(text, 1)[0];
-  const textField = (name: string): string | null =>
-    nonempty(fields?.get(name));
+  const repeated = new Set<string>();
+  const fields =
+    text === null
+      ? undefined
+      : deb822Paragraphs(text, 1, (name) => repeated.add(name))[0];
+  const fieldValue = (name: string): string | undefined =>
+    repeated.has(name) ? undefined : fields?.get(name);
+  const textField = (name: string): string | null => nonempty(fieldValue(name));
   const addControlIssue = (field: string, detail: string): void => {
     issues.push({
       kind: "malformed",
@@ -939,6 +968,11 @@ const parseControl = (
       offset: null,
     });
   };
+  if (repeated.size > 0)
+    addControlIssue(
+      "control",
+      `Repeated field names in the first control paragraph: ${String(repeated.size)}. Values for these fields were omitted.`,
+    );
   const versionText = textField("version");
   let version: DebControl["version"] = null;
   if (versionText !== null) {
@@ -975,11 +1009,12 @@ const parseControl = (
           ? description
           : description.slice(0, descriptionNewline)
         ).trim();
+  const relationshipInputs = DEB_RELATIONSHIP_FIELDS.map((field) => {
+    const name = DEB_CONTROL_RELATIONSHIP_NAMES[field];
+    return { field, name, raw: fieldValue(name.toLowerCase()) };
+  });
   let alternatives = 0;
-  for (const field of DEB_RELATIONSHIP_FIELDS) {
-    const raw = fields?.get(
-      DEB_CONTROL_RELATIONSHIP_NAMES[field].toLowerCase(),
-    );
+  for (const { raw } of relationshipInputs) {
     if (raw === undefined) continue;
     alternatives += countDebianRelationshipItems(
       raw,
@@ -993,14 +1028,10 @@ const parseControl = (
       );
   }
   const relationships = Object.fromEntries(
-    DEB_RELATIONSHIP_FIELDS.map((field) => {
-      const raw = fields?.get(
-        DEB_CONTROL_RELATIONSHIP_NAMES[field].toLowerCase(),
-      );
+    relationshipInputs.map(({ field, name, raw }) => {
       if (raw === undefined) return [field, null];
       const parsed = parseDebianRelationshipField(raw);
       if (parsed.firstUnread !== null) {
-        const name = DEB_CONTROL_RELATIONSHIP_NAMES[field];
         const first = ellipsisExcerpt(parsed.firstUnread, 120);
         addControlIssue(
           name,

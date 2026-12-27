@@ -42,7 +42,10 @@ import { projectDevicetreeView } from "./devicetreeView.js";
 import { projectEspNvsView } from "./espNvsView.js";
 import { projectFirmwareMmioView } from "./firmwareMmioView.js";
 import { projectFirmwareVectorTableView } from "./firmwareVectorTableView.js";
-import { projectLabviewArtifactView } from "./labviewArtifactView.js";
+import {
+  prepareLabviewSectionProjector,
+  projectLabviewArtifactView,
+} from "./labviewArtifactView.js";
 import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
@@ -56,9 +59,15 @@ import { projectPythonPycView } from "./pythonPycView.js";
 import { projectDebPackageView } from "./debPackageView.js";
 import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
-import { projectPythonWheelView } from "./pythonWheelView.js";
+import {
+  projectPythonWheelView,
+  projectPythonWheelViewSteps,
+} from "./pythonWheelView.js";
 import { projectVsixPackageView } from "./vsixPackageView.js";
-import { projectBamlDocumentView } from "./bamlDocumentView.js";
+import {
+  projectBamlDocumentView,
+  projectBamlDocumentViewSteps,
+} from "./bamlDocumentView.js";
 import { projectUniffiLibraryView } from "./uniffiLibraryView.js";
 import { projectProtobufDescriptorsView } from "./protobufDescriptorsView.js";
 import { projectManagedFeatureInventoryView } from "./managedFeatureInventoryView.js";
@@ -107,7 +116,10 @@ import {
   parseOwnedJavaScriptApplicationAnalysisSteps,
   type JavaScriptApplicationAnalysisResult,
 } from "../javascript/javascriptApplicationAnalysis.js";
-import { projectBinaryLayoutView } from "./binaryLayoutView.js";
+import {
+  projectBinaryLayoutView,
+  projectBinaryLayoutViewSteps,
+} from "./binaryLayoutView.js";
 import {
   projectJavaScriptApplicationView,
   projectJavaScriptApplicationViewSteps,
@@ -228,11 +240,16 @@ export function* prepareReportArrayProjector(
         | "bundle-comparison"
         | "file-strings"
         | "managed-members"
+        | "labview-artifact"
         | "source-to-bundle"
         | "summary";
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (view.kind === "summary" && parent.operation === "inspect_python_wheel") {
+    const result = yield* projectPythonWheelViewSteps(parent, view);
+    return () => result;
+  }
   if (
     parent.operation === "compare_bundles" &&
     (view.kind === "bundle-comparison" || view.kind === "summary")
@@ -240,11 +257,19 @@ export function* prepareReportArrayProjector(
     const result = yield* projectBundleComparisonViewSteps(parent, view);
     return () => result;
   }
+  if (view.kind === "summary" && parent.operation === "inspect_nuget_nupkg") {
+    const result = yield* projectNugetNupkgView.steps(parent, view);
+    return () => result;
+  }
   if (
     view.kind === "il2cpp-metadata" ||
     (view.kind === "summary" && parent.operation === "inspect_il2cpp_metadata")
   )
     return yield* prepareIl2cppMetadataProjector(parent, view);
+  if (view.kind === "summary" && parent.operation === "inspect_baml") {
+    const result = yield* projectBamlDocumentViewSteps(parent, view);
+    return () => result;
+  }
   switch (view.kind) {
     case "artifact-comparison":
       return yield* prepareArtifactComparisonProjector(parent, view);
@@ -263,6 +288,8 @@ export function* prepareReportArrayProjector(
     case "managed-members":
       if (parent.operation !== "inspect_managed_members") return undefined;
       return yield* prepareManagedMemberProjector(parent, view);
+    case "labview-artifact":
+      return yield* prepareLabviewSectionProjector(parent, view);
     case "source-to-bundle":
     case "summary": {
       if (
@@ -321,15 +348,35 @@ const parsed = <Value>(
   };
 };
 
+const readBinaryLayout = createAnalysisViewResultReader({
+  safeParse: safeParseOwnedBinaryLayout,
+});
+
+export function* prepareBinaryLayoutItemProjector(
+  parent: AnalysisViewParent,
+  view: Extract<AnalysisViewRequest, { readonly kind: "item" }>,
+): Generator<void, AnalysisViewProjection["project"]> {
+  const layout = readBinaryLayout(parent);
+  if (!layout.ok) return () => layout;
+  const result = yield* projectBinaryLayoutViewSteps(
+    parent,
+    layout.value,
+    view,
+  );
+  return () => result;
+}
+
 const retainedViewProjectors: {
   readonly [Operation in RetainedViewOperationName]: RetainedViewProjector;
 } = {
   inspect_byte_entropy: parsed(byteEntropySchema, projectByteEntropyView),
   inspect_file_strings: projectFileStringsView,
-  inspect_binary_layout: parsed(
-    { safeParse: safeParseOwnedBinaryLayout },
-    projectBinaryLayoutView,
-  ),
+  inspect_binary_layout(parent, view) {
+    const layout = readBinaryLayout(parent);
+    return layout.ok
+      ? projectBinaryLayoutView(parent, layout.value, view)
+      : layout;
+  },
   analyze_javascript_application(parent, view) {
     const analysis = readJavaScriptParent(parent);
     return analysis.ok

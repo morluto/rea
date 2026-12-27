@@ -481,12 +481,17 @@ describe.each([
         global({ "GNU.sparse.map": "", "GNU.sparse.size": "" }),
         { name: "globally-cleared" },
         { name: "local-sparse", pax: { "GNU.sparse.name": "sparse-file" } },
+        global({ "SCHILY.realsize": "4097" }),
+        { name: "vendor-cleared", pax: { "SCHILY.realsize": "" } },
+        { name: "vendor-inherited" },
+        global({ "SCHILY.realsize": "" }),
         { name: "ordinary" },
       ]),
     );
     expect(result.entries.map((entry) => entry.path)).toEqual([
       "locally-cleared",
       "globally-cleared",
+      "vendor-cleared",
       "ordinary",
     ]);
     expect(result.omissions).toEqual([
@@ -494,8 +499,24 @@ describe.each([
       { path: "partly-cleared", kind: "unsupported" },
       { path: "sparse-again", kind: "unsupported" },
       { path: "sparse-file", kind: "unsupported" },
+      { path: "vendor-inherited", kind: "unsupported" },
     ]);
     expect(result.coverage[0]?.status).toBe("complete");
+  });
+
+  it("omits vendor sparse payloads and reads the following file at its stored offset", async () => {
+    const result = await read(
+      build([
+        { name: "holes", pax: { "SUN.holesdata": " 2 4" }, data: "abcd" },
+        { name: "expanded", pax: { "SCHILY.realsize": "4097" }, data: "abcd" },
+        { name: "tail", pax: { "SCHILY.ino": "7" }, data: "intact" },
+      ]),
+    );
+    expect(result.omissions).toEqual([
+      { path: "holes", kind: "unsupported" },
+      { path: "expanded", kind: "unsupported" },
+    ]);
+    expect([...result.contents]).toEqual([["tail", "intact"]]);
   });
 
   it("names a sparse member by its recorded path, not its placeholder", async () => {

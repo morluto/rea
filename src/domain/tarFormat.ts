@@ -339,6 +339,15 @@ export const canonicalTarTypeflag = (flag: number): number =>
 
 export type TarPaxRecords = ReadonlyMap<string, string>;
 
+export const sparsePaxDialect = (
+  key: string,
+): "GNU" | "SCHILY" | "SUN" | undefined => {
+  if (key.startsWith("GNU.sparse.")) return "GNU";
+  if (key === "SCHILY.realsize") return "SCHILY";
+  if (key === "SUN.holesdata") return "SUN";
+  return undefined;
+};
+
 export interface TarPaxRecordError {
   readonly offset: number;
   readonly reason: string;

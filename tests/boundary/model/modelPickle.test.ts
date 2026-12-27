@@ -974,42 +974,227 @@ it("leaves a _rebuild_tensor_v3 tensor of an unknown dtype unchecked against its
   });
 });
 
-it("reports tensors PyTorch rebuilds with functions REA does not read, keeping tensors stored inside them", async () => {
+const quantizedRebuild = (
+  storageType: string,
+  elements = 6,
+  offset = 0,
+  quantizer?: Buffer,
+  shape = pickle(op.int(2), op.int(3), op.tuple2),
+) => {
   const binfloat = (value: number) => {
     const bytes = Buffer.alloc(9);
     bytes.write("G");
     bytes.writeDoubleBE(value, 1);
     return bytes;
   };
+  return pickle(
+    op.global("torch._utils", "_rebuild_qtensor"),
+    op.mark,
+    op.mark,
+    op.unicode("storage"),
+    op.global("torch", storageType),
+    op.unicode("0"),
+    op.unicode("cpu"),
+    op.int(elements),
+    op.tuple,
+    op.binpersid,
+    op.int(offset),
+    shape,
+    pickle(op.int(3), op.int(1), op.tuple2),
+    quantizer ??
+      pickle(
+        op.global("torch", "per_tensor_affine"),
+        binfloat(0.5),
+        op.int(1),
+        Buffer.of(0x87),
+      ),
+    op.newFalse,
+    op.global("collections", "OrderedDict"),
+    op.emptyTuple,
+    op.reduce,
+    op.tuple,
+    op.reduce,
+  );
+};
+
+const quantizedPickle = (tensor: Buffer) =>
+  pickle(
+    op.proto(2),
+    op.emptyDict,
+    op.unicode("weight"),
+    tensor,
+    op.setitem,
+    op.stop,
+  );
+
+it.each([
+  ["QInt8Storage", "qint8", 1],
+  ["QUInt8Storage", "quint8", 1],
+  ["QInt32Storage", "qint32", 4],
+] as const)(
+  "reads quantized tensor offsets and spans in %s",
+  async (storage, type, bytes) => {
+    const report = await inspected(
+      storedZip([
+        ["archive/data.pkl", quantizedPickle(quantizedRebuild(storage, 8, 2))],
+        ["archive/data/0", Buffer.alloc(8 * bytes)],
+        ["archive/version", Buffer.from("3\n")],
+      ]),
+    );
+    expect(report.tensors).toMatchObject([
+      {
+        name: "weight",
+        json_pointer: "/weight",
+        type,
+        shape: ["2", "3"],
+        data_offset: 2 * bytes,
+        byte_length: 6 * bytes,
+        parameter_count: "6",
+        storage_validation: "consistent",
+      },
+    ]);
+    expect(report.coverage.tensor_ranges).toBe("complete");
+  },
+);
+
+const perChannelQuantizer = () =>
+  pickle(
+    op.mark,
+    op.global("torch", "per_channel_affine"),
+    tensorRebuild({
+      name: "scales",
+      storage: "1",
+      storageType: "DoubleStorage",
+      elements: 2,
+      shape: [2],
+      stride: [1],
+    }),
+    tensorRebuild({
+      name: "zeros",
+      storage: "2",
+      storageType: "LongStorage",
+      elements: 2,
+      shape: [2],
+      stride: [1],
+    }),
+    op.int(0),
+    op.tuple,
+  );
+
+it("keeps scales and zero points inside a per-channel quantized tensor", async () => {
+  const report = await inspected(
+    quantizedPickle(
+      quantizedRebuild("QInt8Storage", 6, 0, perChannelQuantizer()),
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { type: "float64", json_pointer: null },
+    { type: "int64", json_pointer: null },
+    { name: "weight", type: "qint8", json_pointer: "/weight" },
+  ]);
+});
+
+const quantizedParameter = (tensor: Buffer) =>
+  pickle(
+    op.global("torch._utils", "_rebuild_parameter"),
+    op.mark,
+    tensor,
+    op.newFalse,
+    op.none,
+    op.tuple,
+    op.reduce,
+  );
+
+it.each([
+  ["direct tensor", (tensor: Buffer) => tensor],
+  ["parameter", quantizedParameter],
+] as const)(
+  "keeps readable quantizer tensors for an unreadable %s",
+  async (_, wrap) => {
+    const report = await inspected(
+      quantizedPickle(
+        wrap(
+          quantizedRebuild(
+            "QInt8Storage",
+            6,
+            0,
+            perChannelQuantizer(),
+            op.none,
+          ),
+        ),
+      ),
+    );
+    expect(report.tensors).toMatchObject([
+      { type: "float64", json_pointer: null },
+      { type: "int64", json_pointer: null },
+    ]);
+    expect(report.coverage.tensor_ranges).toBe("partial");
+  },
+);
+
+it("does not name quantizer tensors through a shared parameters tuple", async () => {
+  const report = await inspected(
+    pickle(
+      op.proto(2),
+      op.emptyDict,
+      op.mark,
+      op.unicode("params"),
+      perChannelQuantizer(),
+      op.binput(9),
+      op.unicode("weight"),
+      quantizedParameter(quantizedRebuild("QInt8Storage", 6, 0, op.binget(9))),
+      op.setitems,
+      op.stop,
+    ),
+  );
+  expect(report.tensors).toMatchObject([
+    { type: "float64", json_pointer: null },
+    { type: "int64", json_pointer: null },
+    { name: "weight", type: "qint8", json_pointer: "/weight" },
+  ]);
+});
+
+it("leaves an incomplete quantizer tuple unread", async () => {
+  const params = pickle(op.global("torch", "per_tensor_affine"), op.tuple1);
+  const report = await inspected(
+    quantizedPickle(quantizedRebuild("QInt8Storage", 6, 0, params)),
+  );
+  expect(report.tensors).toEqual([]);
+  expect(report.coverage.tensor_ranges).toBe("partial");
+});
+
+it("refuses a quantized tensor whose slice exceeds storage", async () => {
+  const error = await refusal(
+    quantizedPickle(quantizedRebuild("QInt32Storage", 6, 1)),
+  );
+  expect(error).toMatchObject({
+    details: {
+      failure_kind: "malformed",
+      reason: "PyTorch tensor weight extends past its 6-element storage 0",
+    },
+  });
+});
+
+it.each(["QUInt4x2Storage", "QUInt2x4Storage", "FloatStorage"])(
+  "leaves %s quantized tensor layout unknown",
+  async (storage) => {
+    const report = await inspected(quantizedPickle(quantizedRebuild(storage)));
+    expect(report.tensors).toEqual([]);
+    expect(report.coverage.tensor_ranges).toBe("partial");
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("_rebuild_qtensor"),
+    );
+  },
+);
+
+it("reports tensors PyTorch rebuilds with functions REA does not read, keeping tensors stored inside them", async () => {
   const report = await inspected(
     pickle(
       op.proto(2),
       op.emptyDict,
       op.mark,
       op.unicode("q"),
-      op.global("torch._utils", "_rebuild_qtensor"),
-      op.mark,
-      op.mark,
-      op.unicode("storage"),
-      op.global("torch", "QInt8Storage"),
-      op.unicode("0"),
-      op.unicode("cpu"),
-      op.int(6),
-      op.tuple,
-      op.binpersid,
-      op.int(0),
-      pickle(op.int(2), op.int(3), op.tuple2),
-      pickle(op.int(3), op.int(1), op.tuple2),
-      op.global("torch", "per_tensor_affine"),
-      binfloat(0.5),
-      op.int(1),
-      Buffer.of(0x87),
-      op.newFalse,
-      op.global("collections", "OrderedDict"),
-      op.emptyTuple,
-      op.reduce,
-      op.tuple,
-      op.reduce,
+      quantizedRebuild("QUInt4x2Storage"),
       op.unicode("s"),
       op.global("torch._utils", "_rebuild_sparse_tensor"),
       op.global("torch.serialization", "_get_layout"),

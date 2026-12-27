@@ -45,6 +45,7 @@ interface DependencyTable {
   readonly pointer: string;
   readonly target: string | null;
   readonly declaredBy: "package" | "workspace";
+  readonly development: boolean;
   readonly legacyName?: "dev_dependencies" | "build_dependencies";
   readonly entries: Record<string, unknown>;
 }
@@ -191,7 +192,7 @@ const defaultFeatures = (
 
 const declarationProblems = (
   declaration: Record<string, unknown>,
-  declaredBy: DependencyTable["declaredBy"],
+  table: DependencyTable,
   legacyStatus: "supported" | "unsupported" | "unknown",
   selectors: readonly GitSelector[],
 ): string[] => {
@@ -201,8 +202,12 @@ const declarationProblems = (
     typeof declaration.optional !== "boolean"
   )
     problems.push("optional is not a boolean");
-  else if (declaredBy === "workspace" && declaration.optional === true)
-    problems.push("optional = true in [workspace.dependencies]");
+  else if (declaration.optional === true) {
+    if (table.declaredBy === "workspace")
+      problems.push("optional = true in [workspace.dependencies]");
+    else if (table.development)
+      problems.push("optional = true on a development dependency");
+  }
   if (
     declaration["default-features"] !== undefined &&
     typeof declaration["default-features"] !== "boolean"
@@ -356,7 +361,7 @@ class CargoInventory {
       declaredBy === "package" ? this.packageLegacyStatus : "supported";
     const problems = declarationProblems(
       declaration,
-      declaredBy,
+      table,
       legacyStatus,
       selectors,
     );
@@ -462,7 +467,13 @@ export const parseCargoManifest = (
 
   const members = stringArray(workspace?.members) ?? [];
   const excludes = stringArray(workspace?.exclude) ?? [];
-  const workspaceAdmitted = inventory.retainSource(members, excludes);
+  const resolver =
+    typeof workspace?.resolver === "string"
+      ? workspace.resolver
+      : typeof packageTable?.resolver === "string"
+        ? packageTable.resolver
+        : null;
+  const workspaceAdmitted = inventory.retainSource(members, excludes, resolver);
   if (!workspaceAdmitted.ok) return workspaceAdmitted;
   for (const [field, present] of [
     ["members", workspace?.members],
@@ -498,6 +509,10 @@ export const parseCargoManifest = (
         pointer: `${prefix}${name}`,
         target,
         declaredBy: "package",
+        development:
+          name === "dev-dependencies" ||
+          (name === "dev_dependencies" &&
+            container["dev-dependencies"] === undefined),
         ...(name === "dev_dependencies" || name === "build_dependencies"
           ? { legacyName: name }
           : {}),
@@ -550,6 +565,7 @@ export const parseCargoManifest = (
         pointer: "/workspace/dependencies",
         target: null,
         declaredBy: "workspace",
+        development: false,
         entries: inherited,
       });
   }
@@ -709,12 +725,7 @@ export const parseCargoManifest = (
     workspace: {
       members,
       excludes,
-      resolver:
-        typeof workspace?.resolver === "string"
-          ? workspace.resolver
-          : typeof packageTable?.resolver === "string"
-            ? packageTable.resolver
-            : null,
+      resolver,
     },
     packages: inventory.packages,
     dependencies: inventory.dependencies,
