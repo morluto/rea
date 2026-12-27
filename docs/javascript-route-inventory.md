@@ -214,9 +214,13 @@ exposed to unknown code before the call. Reassigning an export property such as
 container such as `express.application` after the instance was created, changing
 an unrelated prototype method or method slot, or calling an unchanged Express
 middleware helper such as `express.json()` does not disqualify the call. A helper
-slot counts as unchanged only when no module import alias or other module-root
-binding has rewritten or exposed that helper property to unknown code before
-that specific helper call.
+slot on the mutable default / CommonJS export object (`import e from "express"`
+or `require("express")`) counts as unchanged only when no alias of that same
+export object has rewritten or exposed the helper property to unknown code
+before that specific helper call. A native ESM namespace import (`import * as ns
+from "express"`) reads frozen namespace snapshot properties that writes or
+escapes of the default export object do not modify, so those checks apply to
+namespace imports separately.
 CommonJS-lowered imports (such as `import { Router } from "express"` in `.cts`)
 must still resolve to an unchanged `require("express")` slot at the factory call
 site. A namespace import (`import * as express from "express"`) supports

@@ -559,9 +559,18 @@ const EXPRESS_MODULE_HELPERS: ReadonlySet<string> = new Set([
   "text",
   "urlencoded",
 ]);
+const expressModuleObjectKind = (
+  origin: JavaScriptModuleOrigin,
+): "namespace" | "exports" =>
+  origin.resolutionMode !== "require" && origin.importedPath.length === 0
+    ? "namespace"
+    : "exports";
 interface ExpressHelperContext {
   readonly cache: Map<t.Node, boolean>;
-  readonly moduleBindings: readonly JavaScriptSemanticBindingState[];
+  readonly moduleBindings: readonly {
+    readonly binding: JavaScriptSemanticBindingState;
+    readonly objectKind: "namespace" | "exports";
+  }[];
   readonly effectBuckets: ReadonlyMap<
     string,
     readonly JavaScriptSemanticRequiredModuleEffect[]
@@ -571,17 +580,25 @@ const createExpressHelperContext = (
   index: JavaScriptBindingIndex,
 ): ExpressHelperContext => {
   const state = index.bindings,
-    moduleBindings: JavaScriptSemanticBindingState[] = [],
+    moduleBindings: {
+      binding: JavaScriptSemanticBindingState;
+      objectKind: "namespace" | "exports";
+    }[] = [],
+    seenModuleBindings = new Set<string>(),
     effectBuckets = new Map<string, JavaScriptSemanticRequiredModuleEffect[]>();
   for (const binding of state.bindingsById.values())
-    if (
-      binding.directOrigins.some(
-        (origin) =>
-          origin.specifier === "express" &&
-          expressFactoryImportedPath(origin).length === 0,
+    for (const origin of binding.directOrigins) {
+      if (
+        origin.specifier !== "express" ||
+        expressFactoryImportedPath(origin).length !== 0
       )
-    )
-      moduleBindings.push(binding);
+        continue;
+      const objectKind = expressModuleObjectKind(origin),
+        key = `${binding.bindingId}:${objectKind}`;
+      if (seenModuleBindings.has(key)) continue;
+      seenModuleBindings.add(key);
+      moduleBindings.push({ binding, objectKind });
+    }
   for (const effect of state.requiredModuleEffects.get("express") ?? []) {
     const first = effect.path[0],
       key = effect.path.length > 0 && typeof first === "string" ? first : "",
@@ -622,20 +639,23 @@ const computeUnmodifiedExpressHelperCall = (
     expressFactoryImportedPath(origin).length !== 0
   )
     return false;
-  const state = index.bindings;
-  for (const effect of [
-    ...(helpers.effectBuckets.get("") ?? []),
-    ...(helpers.effectBuckets.get(method) ?? []),
-  ]) {
-    if (effect.kind === "escape" && effect.receiverEscape === true) continue;
-    if (
-      effect.node !== undefined &&
-      semanticEffectTiming(entryNode, effect.node, state) === "after"
-    )
-      continue;
-    if (isPropertyPathPrefix(effect.path, [method])) return false;
-  }
-  for (const binding of helpers.moduleBindings) {
+  const state = index.bindings,
+    objectKind = expressModuleObjectKind(origin);
+  if (objectKind === "exports")
+    for (const effect of [
+      ...(helpers.effectBuckets.get("") ?? []),
+      ...(helpers.effectBuckets.get(method) ?? []),
+    ]) {
+      if (effect.kind === "escape" && effect.receiverEscape === true) continue;
+      if (
+        effect.node !== undefined &&
+        semanticEffectTiming(entryNode, effect.node, state) === "after"
+      )
+        continue;
+      if (isPropertyPathPrefix(effect.path, [method])) return false;
+    }
+  for (const { binding, objectKind: bindingKind } of helpers.moduleBindings) {
+    if (bindingKind !== objectKind) continue;
     for (const write of binding.memberWrites) {
       if (
         write.node !== undefined &&
@@ -644,6 +664,7 @@ const computeUnmodifiedExpressHelperCall = (
         continue;
       if (isPropertyPathPrefix(write.path, [method])) return false;
     }
+    if (objectKind !== "exports") continue;
     for (const entry of binding.escapedPaths) {
       if (entry.receiverEscape === true) continue;
       if (

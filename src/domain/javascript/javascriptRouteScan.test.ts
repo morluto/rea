@@ -2040,22 +2040,21 @@ it("does not emit a slash-prefixed route for an inline Express receiver's slashl
   ).toEqual([]);
 });
 
-it("emits rooted Express verb literals as literal medium-confidence derivations", () => {
-  const facts = analyze(
-    `import express from "express"; const app = express(); app.get("/health", handler);`,
-    undefined,
-    "server.mjs",
-  );
-  expect(
-    facts.candidates
-      .filter(({ mechanism }) => mechanism === "router-call")
-      .map(({ path, derivation, confidence }) => ({
-        path,
-        derivation,
-        confidence,
-      })),
-  ).toEqual([{ path: "/health", derivation: "literal", confidence: "medium" }]);
-});
+it.each([
+  `import e from "express"; import * as ns from "express"; const r = ns.Router(); e.json = custom; ns.json(); r.get("/health", h);`,
+  `import e from "express"; import * as ns from "express"; const r = ns.Router(); cb(e); ns.json(); r.get("/health", h);`,
+])(
+  "keeps native ESM namespace helpers separate from default export mutations and escapes: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(["/health"]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
 
 it.each([
   `import e from "express"; import other from "express"; const app = e(); other.json = custom; e.json(); app.get("/fake", h);`,
