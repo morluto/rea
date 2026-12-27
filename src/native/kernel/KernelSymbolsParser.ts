@@ -43,7 +43,8 @@ const MARKER_BLOCK_BYTES = 65_536;
 const MAX_MARKERS = 1 << 20;
 const MAX_FULL_WALKS = 16;
 const CANDIDATES_PER_YIELD = 1_024;
-const NAMES_REGION_LIMIT = "kallsyms_names_region_bytes";
+const REPORTED_TOKEN_TABLES = 2;
+export const KERNEL_NAMES_REGION_LIMIT = "kallsyms_names_region_bytes";
 const READ_FORMAT = "kallsyms";
 
 interface TokenTableFound {
@@ -109,7 +110,7 @@ const tryTokenTable = async (
       region.subarray(start, terminator),
       ...backward,
       ...forward,
-    ];
+    ].map((token) => Buffer.from(token));
     const offsets = tokenOffsets(tokens);
     if (offsets[1] !== length + 1) continue;
     const variants: TokenTableFound[] = [];
@@ -144,7 +145,10 @@ const findTokenTables = async (
 ): Promise<TokenTableFound[][]> => {
   const found: TokenTableFound[][] = [];
   const overlap = DIGIT_TOKENS.length - 1;
-  for (let offset = 0; offset < handle.size;) {
+  for (
+    let offset = 0;
+    offset < handle.size && found.length < REPORTED_TOKEN_TABLES;
+  ) {
     assertArtifactReadActive(signal);
     const size = Math.min(SCAN_CHUNK_BYTES + overlap, handle.size - offset);
     const chunk = await readAdmittedRange(READ_FORMAT, handle, offset, size);
@@ -153,7 +157,8 @@ const findTokenTables = async (
       at !== -1;
       at = chunk.indexOf(DIGIT_TOKENS, at + 1)
     ) {
-      if (at >= SCAN_CHUNK_BYTES) break;
+      if (at >= SCAN_CHUNK_BYTES || found.length >= REPORTED_TOKEN_TABLES)
+        break;
       const table = await tryTokenTable(handle, offset + at);
       if (table.length > 0) found.push(table);
     }
@@ -262,7 +267,7 @@ const locateNames = async (
       "structure",
       MAX_NAMES_REGION_BYTES,
       `The kallsyms names region would span ${String(size)} bytes, above the ${String(MAX_NAMES_REGION_BYTES)}-byte limit`,
-      NAMES_REGION_LIMIT,
+      KERNEL_NAMES_REGION_LIMIT,
       "bytes",
       size,
     );
@@ -463,7 +468,7 @@ export const parseKernelSymbolsFromHandle = async (
     };
   if (others.length > 0)
     throw inconsistent(
-      `${String(tables.length)} kallsyms token tables were found, at offsets ${tables.map(([found]) => String(found?.start)).join(", ")}; one image is expected to carry one`,
+      `At least ${String(tables.length)} kallsyms token tables were found, at offsets ${tables.map(([found]) => String(found?.start)).join(", ")}; one image is expected to carry one`,
       variants[0]?.start ?? 0,
     );
   assertArtifactReadActive(signal);
