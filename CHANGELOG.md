@@ -1054,7 +1054,7 @@
 
 - Explain when Python wheel inspection cannot compare compatibility tags because the decoded WHEEL file has no nonempty Tag field. [#23424](https://github.com/morluto/rea/pull/23424). Thanks @2SinceJuly.
 
-- List every tool that a Python wheel names in its `Generator` lines. Wheels repaired with delocate, such as the macOS wheels of NumPy and pandas, name two. Thanks @Plastic-time.
+- List every tool that a Python wheel names in its `Generator` lines. Wheels repaired with delocate, such as the macOS wheels of NumPy and pandas, name two. [#25844](https://github.com/morluto/rea/pull/25844). Thanks @Plastic-time.
 
 - Report when the build tag in a Python wheel filename conflicts with the Build field in WHEEL, retaining both original values. [#25661](https://github.com/morluto/rea/pull/25661). Thanks @2SinceJuly.
 
