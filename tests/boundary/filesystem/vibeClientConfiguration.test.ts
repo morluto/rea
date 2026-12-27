@@ -143,21 +143,34 @@ describe("Mistral Vibe CLI configuration boundary", () => {
 
   it
     .skipIf(process.platform === "win32")
-    .each(["tilde", "trailing space"] as const)(
+    .each([
+      "tilde",
+      "trailing space",
+      "missing directory",
+      "missing after a symlink",
+    ] as const)(
     "uses the VIBE_HOME profile selected by a %s path throughout registration",
     async (kind) => {
       const home = await createTestTempDirectory("rea-vibe-selected-");
       const target =
-        kind === "tilde" ? join(home, "profiles", "vibe") : join(home, "vibe ");
+        kind === "trailing space"
+          ? join(home, "vibe ")
+          : join(home, "profiles", "vibe");
       const other = join(home, "vibe");
       await mkdir(target, { recursive: true });
       await mkdir(other);
-      if (kind === "tilde") {
+      if (kind === "tilde" || kind === "missing after a symlink") {
         const child = join(home, "profiles", "child");
         await mkdir(child);
         await symlink(child, join(home, "via"), "dir");
       }
-      const env = { VIBE_HOME: kind === "tilde" ? "~/via/../vibe" : target };
+      const overrides = {
+        tilde: "~/via/../vibe",
+        "trailing space": target,
+        "missing directory": "~/missing/../profiles/vibe",
+        "missing after a symlink": "~/via/missing/../../vibe",
+      };
+      const env = { VIBE_HOME: overrides[kind] };
       const selected = join(target, "config.toml");
       const unrelated = join(other, "config.toml");
       const original = '# selected\nactive_model = "devstral-2"\n';

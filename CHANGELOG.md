@@ -2693,6 +2693,7 @@
 - Avoid scanning the entire YAML mapping for each field when refreshing Goose and Hermes registrations. [#19960](https://github.com/morluto/rea/pull/19960). Thanks @Plastic-time.
 
 - Preserve the selected Zed and Goose configuration profiles when setup or uninstall follows a path through symlinked directories. [#25496](https://github.com/morluto/rea/pull/25496). Thanks @ShuaixinHuang.
+- Use the `VIBE_HOME` profile selected by Mistral Vibe CLI during setup, status checks, and uninstall. Keep spaces in directory names and resolve POSIX parent components after symlinks or missing directories. [#25596](https://github.com/morluto/rea/pull/25596). Thanks @ShuaixinHuang.
 
 - Remove authorized duplicate client registrations in JSON files faster while preserving unrelated settings. [#20274](https://github.com/morluto/rea/pull/20274). Thanks @ShuaixinHuang.
 

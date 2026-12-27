@@ -909,6 +909,46 @@ const expandVibeHome = (
   return value;
 };
 
+const resolveVibeParentTraversal = (
+  path: string,
+  platform: NodeJS.Platform,
+): ClientPathResult => {
+  if (
+    platform === "win32" ||
+    HOST_PLATFORM.platform === "win32" ||
+    !hasParentTraversal(path)
+  )
+    return ok(path);
+
+  let directory = "/";
+  try {
+    for (const segment of path.split("/")) {
+      if (segment === "" || segment === ".") continue;
+      if (segment === "..") {
+        directory = posix.dirname(directory);
+        continue;
+      }
+      const next = posix.join(directory, segment);
+      try {
+        directory = realpathSync.native(next);
+      } catch (cause: unknown) {
+        if (
+          !isEnoentError(cause) ||
+          lstatSync(next, { throwIfNoEntry: false }) !== undefined
+        )
+          throw cause;
+        directory = next;
+      }
+    }
+    return ok(directory);
+  } catch (cause: unknown) {
+    return err({
+      path,
+      message: `Could not resolve the VIBE_HOME profile directory: ${errorMessage(cause)}`,
+    });
+  }
+};
+
 export const vibeLocation = ({
   home,
   platform,
@@ -924,12 +964,14 @@ export const vibeLocation = ({
           platform,
         )
       : ok(appendCallerPath(home, ".vibe", platform));
-  return selected.ok
+  if (!selected.ok) return selected;
+  const directory = resolveVibeParentTraversal(selected.value, platform);
+  return directory.ok
     ? ok({
-        configPath: appendCallerPath(selected.value, "config.toml", platform),
-        markerPath: selected.value,
+        configPath: appendCallerPath(directory.value, "config.toml", platform),
+        markerPath: directory.value,
       })
-    : selected;
+    : directory;
 };
 
 export const junieLocation = ({
