@@ -1,9 +1,10 @@
 import { expect } from "vitest";
 
-import { aliasSelectionBudgetSource } from "../fixtures/javascriptAliasSelectionBudget.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { analyzeJavaScriptFixtureResult } from "./javascriptApplicationScope.js";
-import { writeFixtureFiles } from "./javascriptApplicationFixture.js";
+import { aliasSelectionBudgetSource } from "../../fixtures/javascriptAliasSelectionBudget.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import type { TestCli } from "../../support/cli/cliFixture.js";
+import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
+import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
 const fixtureImports = (loader: string) => {
   switch (loader) {
@@ -242,8 +243,15 @@ export const competingLoaderNames = [
   "single percent main",
 ];
 
+export const cliParityLoaders = [
+  "module.require",
+  "pattern alias",
+  "earlier reassigned module alias",
+  "single percent main",
+] as const;
+
 type CompetingLoaderGraph = Awaited<
-  ReturnType<typeof analyzeJavaScriptFixtureResult>
+  ReturnType<typeof analyzeJavaScriptDirectory>
 >["graph"];
 
 const writeCompetingLoaderFixture = async (loader: string): Promise<string> => {
@@ -430,8 +438,19 @@ const expectCompetingLoaderGraph = (
 
 export const assertCompetingLoaderOwnership = async (
   loader: string,
+  cli: TestCli,
 ): Promise<void> => {
   const root = await writeCompetingLoaderFixture(loader);
-  const { graph } = await analyzeJavaScriptFixtureResult(root);
+  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
   expectCompetingLoaderGraph(loader, graph);
+};
+
+export const assertCompetingLoaderCliParity = async (
+  loader: string,
+  cli: TestCli,
+): Promise<void> => {
+  const root = await writeCompetingLoaderFixture(loader);
+  const mcp = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const compiled = await analyzeJavaScriptDirectory("CLI", cli, root);
+  expect(compiled).toEqual(mcp);
 };
