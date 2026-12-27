@@ -7,6 +7,7 @@ import {
   artifactNameForClassification,
   namedArtifactFormat,
 } from "../domain/artifactNameSelection.js";
+import { mayHaveSourceMapPrefix } from "../domain/sourceMapPrefix.js";
 import { createCachedPrefixReader } from "../filesystem/readFileHandleRange.js";
 import { hasXarMagic } from "../domain/binaryContainer.js";
 import {
@@ -1325,7 +1326,11 @@ const detectArtifactFormat = async (
   if (isTruncatedQualcommMbnSelection(path, recognitionPrefix, initial.size))
     return "qualcomm-mbn";
   const named = namedArtifactFormat(lower);
-  if (named !== undefined && !claimsExecutableHeader(magic, initial.size))
+  if (
+    named !== undefined &&
+    !claimsExecutableHeader(magic, initial.size) &&
+    (named !== "source-map" || mayHaveSourceMapPrefix(magic))
+  )
     return named;
   if (isTruncatedRiffXma2Selection(path, recognitionPrefix, initial.size))
     return "riff-xma2";

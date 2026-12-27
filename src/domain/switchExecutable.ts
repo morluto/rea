@@ -12,6 +12,7 @@ export const SWITCH_SEGMENT_NAMES = ["text", "rodata", "data"] as const;
 export type SwitchSegmentName = (typeof SWITCH_SEGMENT_NAMES)[number];
 
 const NSO_KNOWN_FLAGS = 0xbf;
+const NRO_KNOWN_FLAGS = 0x03;
 const NSO_USE_ZBIC_COMPRESSION = 0x80;
 const NSO_RESERVED_HEADER_RANGES = [
   { offset: 0x08, size: 4 },
@@ -66,6 +67,7 @@ export interface NroSegment {
 
 export interface NroHeader extends SwitchModuleHeader<NroSegment> {
   readonly format: "nro";
+  readonly unknownFlags: number;
   readonly additionalHeaderOffset: number;
   readonly size: number;
   readonly mod0Offset: number;
@@ -261,7 +263,23 @@ export const parseNroHeader = (
     const at = 0x20 + index * 8;
     return nroFileRange(name, reader.u32(at), reader.u32(at + 4), fileSize);
   });
-  for (const [index, segment] of segments.entries())
+  for (const [index, segment] of segments.entries()) {
+    const includesHeader =
+      segment.name === "text" &&
+      segment.fileOffset === 0 &&
+      segment.size >= NRO_HEADER_SIZE;
+    if (
+      segment.size > 0 &&
+      segment.fileOffset < NRO_HEADER_SIZE &&
+      !includesHeader
+    )
+      return fail({
+        kind: "malformed",
+        format: "nro",
+        detail: `NRO ${segment.name} segment offset ${String(segment.fileOffset)} overlaps the header`,
+        offset: 0x20 + index * 8,
+        field: `${segment.name}_segment.file_offset`,
+      });
     if (segment.fileOffset + segment.size > size)
       return fail({
         kind: "malformed",
@@ -270,10 +288,13 @@ export const parseNroHeader = (
         offset: 0x20 + index * 8,
         field: `${segment.name}_segment`,
       });
+  }
+  const flags = reader.u32(0x1c);
   return ok({
     format: "nro",
     version: reader.u32(0x14),
-    flags: reader.u32(0x1c),
+    flags,
+    unknownFlags: (flags & ~NRO_KNOWN_FLAGS) >>> 0,
     size,
     mod0Offset: reader.u32(0x04),
     moduleId: bytes.toString("hex", 0x40, 0x60),

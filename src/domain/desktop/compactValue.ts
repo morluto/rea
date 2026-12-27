@@ -8,6 +8,17 @@ export const attributesOf = (element: Record<string, JsonValue>) => {
   return isRecord(attributes) ? attributes : {};
 };
 
+const xmlCharacter = (char: string, attribute: boolean): string => {
+  if (char === "&") return "&amp;";
+  if (char === "<") return "&lt;";
+  if (char === "\r") return "&#13;";
+  if (!attribute) return char === ">" ? "&gt;" : char;
+  if (char === '"') return "&quot;";
+  if (char === "\n") return "&#10;";
+  if (char === "\t") return "&#9;";
+  return char;
+};
+
 export const previewWriter = (max: number) => {
   const parts: string[] = [];
   let length = 0;
@@ -18,21 +29,8 @@ export const previewWriter = (max: number) => {
     return length <= max;
   };
   const escaped = (text: string, attribute = false): boolean => {
-    for (let index = 0; index < text.length; index += 1) {
-      const char = text[index] ?? "";
-      if (
-        !push(
-          char === "&"
-            ? "&amp;"
-            : char === "<"
-              ? "&lt;"
-              : attribute && char === '"'
-                ? "&quot;"
-                : char,
-        )
-      )
-        return false;
-    }
+    for (const char of text)
+      if (!push(xmlCharacter(char, attribute))) return false;
     return true;
   };
   const jsonString = (text: string): boolean => {

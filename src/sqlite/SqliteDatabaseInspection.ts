@@ -707,13 +707,16 @@ const readSchema = (
         };
       schema.tables.push(table);
     } else if (value.type === "index") {
-      const index = {
+      const index: SqliteDatabase["schema"]["indexes"][number] = {
         name: value.name,
         table: dependentTable(value.tbl_name, parsed.tbl_name),
         ...(scope === "inventory" ? {} : { sql: value.sql }),
         root_page: value.rootpage,
       };
       budget.retain(index);
+      if (input.include_index_terms === true) {
+        index.terms = readIndexTerms(db, parsed.name, { budget, encoding });
+      }
       schema.indexes.push(index);
     } else if (value.type === "view") {
       const view = {
@@ -871,6 +874,54 @@ const rowEvaluationFailure = (
 type RowOrder = {
   readonly order: "rowid" | "primary_key" | "unspecified";
   readonly clause: string;
+};
+
+const indexTermRow = z.object({
+  seqno: natural,
+  cid: z
+    .bigint()
+    .min(-2n)
+    .max(BigInt(Number.MAX_SAFE_INTEGER))
+    .transform(Number),
+  name: z.instanceof(Uint8Array).nullable(),
+  desc: z.union([z.bigint(), z.number()]),
+  coll: z.instanceof(Uint8Array),
+  key: z.union([z.bigint(), z.number()]),
+});
+
+const readIndexTerms = (
+  db: DatabaseSync,
+  indexName: Uint8Array,
+  context: {
+    readonly budget: OutputBudget;
+    readonly encoding: DatabaseEncoding;
+  },
+): NonNullable<SqliteDatabase["schema"]["indexes"][number]["terms"]> => {
+  const { budget, encoding } = context;
+  const terms: NonNullable<
+    SqliteDatabase["schema"]["indexes"][number]["terms"]
+  > = [];
+  for (const raw of db
+    .prepare(
+      'SELECT seqno, cid, CAST(name AS BLOB) AS name, "desc", CAST(coll AS BLOB) AS coll, "key" FROM temp.pragma_index_xinfo(CAST(? AS BLOB), \'main\') ORDER BY seqno',
+    )
+    .iterate(indexName)) {
+    const value = indexTermRow.parse(raw);
+    const term = {
+      seqno: value.seqno,
+      cid: value.cid,
+      name:
+        value.name === null
+          ? null
+          : decodeSchemaText(value.name, encoding, "index column"),
+      desc: value.desc === 1n || value.desc === 1,
+      collation: decodeSchemaText(value.coll, encoding, "collation"),
+      key: value.key === 1n || value.key === 1,
+    };
+    budget.retain(term);
+    terms.push(term);
+  }
+  return terms;
 };
 
 const indexKeyRow = z.object({

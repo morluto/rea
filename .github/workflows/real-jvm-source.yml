@@ -4,13 +4,26 @@ on:
   pull_request:
     paths:
       - .github/workflows/real-jvm-source.yml
+      - native/windows/src/process.cc
+      - scripts/lib/verifier-source-loader.mjs
       - scripts/verify-jvm.mjs
+      - scripts/rea.mjs
+      - .github/actions/windows-cross-compiler/action.yml
+      - scripts/lib/owned-mcp-stdio.mjs
       - scripts/lib/mcp-verifier-results.mjs
       - scripts/lib/verifier-run.mjs
+      - scripts/lib/verify-commands.mjs
+      - scripts/lib/verifier-command-owner.mts
+      - scripts/lib/windows-owned-command.mjs
       - scripts/verify/jvm/**
+      - scripts/lib/complete-evidence.mjs
+      - scripts/lib/verifier-cleanup.mjs
+      - scripts/lib/verifier-fixture.mjs
       - src/jvm/**
       - src/domain/jvm/**
       - src/contracts/jvm/**
+      - src/windows/WindowsNativeLoader.ts
+      - src/windows/WindowsOwnedProcess.ts
       - src/application/analysisView/AnalysisViewService.ts
       - src/cli/jvmCommands.ts
       - src/composition/jvm.ts

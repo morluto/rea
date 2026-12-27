@@ -102,9 +102,18 @@ const idaEnvironmentShape = {
     .optional(),
 };
 
+const binaryNinjaEnvironmentShape = {
+  REA_BINARY_NINJA_MCP_CONFIG: z
+    .string()
+    .min(1)
+    .refine(isAbsolute, "REA_BINARY_NINJA_MCP_CONFIG must be absolute")
+    .optional(),
+};
+
 const environmentSchema = z.object({
   ...ghidraEnvironmentShape,
   ...idaEnvironmentShape,
+  ...binaryNinjaEnvironmentShape,
   ...binaryNinjaHeadlessEnvironmentShape,
   ...debuggerSessionLimitEnvironmentShape,
   REA_ANALYSIS_PROVIDER: analysisProviderSelectorSchema.default("auto"),
@@ -335,12 +344,18 @@ export const parseEnvironment = (
   return parsed;
 };
 
-type ProviderEnvironmentId = "ghidra" | "ida" | "binary-ninja-headless";
+type ProviderEnvironmentId =
+  | "ghidra"
+  | "ida"
+  | "binary-ninja"
+  | "binary-ninja-headless";
 
 const providerOwningSetting = (
   setting: string,
 ): ProviderEnvironmentId | undefined => {
   if (Object.hasOwn(ghidraEnvironmentShape, setting)) return "ghidra";
+  if (Object.hasOwn(binaryNinjaEnvironmentShape, setting))
+    return "binary-ninja";
   if (Object.hasOwn(binaryNinjaHeadlessEnvironmentShape, setting))
     return "binary-ninja-headless";
   return Object.hasOwn(idaEnvironmentShape, setting) ? "ida" : undefined;

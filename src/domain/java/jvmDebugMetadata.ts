@@ -143,6 +143,7 @@ const readTable = <Row>(
 ): DebugTable<Row> => {
   let found = false;
   let malformed = false;
+  let countsReadable = true;
   let declared = 0;
   let available = 0;
   let pageFull = false;
@@ -154,6 +155,7 @@ const readTable = <Row>(
     const reader = new BinaryReader(bufferView(attribute.info), false, name);
     if (attribute.info.length < 2) {
       malformed = true;
+      countsReadable = false;
       continue;
     }
     const count = reader.u16(0);
@@ -189,7 +191,10 @@ const readTable = <Row>(
       rows.length > 0 && coveredThrough < available ? coveredThrough : null,
     report_budget_exhausted: reportBudgetExhausted,
     coverage: knownCoverage(
-      code.complete && options.rowOffset === 0 && rows.length === available,
+      code.complete &&
+        countsReadable &&
+        options.rowOffset === 0 &&
+        rows.length === declared,
     ),
     rows,
   };
@@ -233,6 +238,8 @@ const readDebugTables = (
   };
   const legalName = ({ name }: LocalRow): boolean =>
     name !== null && isLegalFieldName(name, major);
+  const legalScope = ({ scope }: LocalRow): boolean =>
+    scope === "aligned" || scope === "in-code";
   const localCost = (reader: BinaryReader, at: number): number =>
     192 +
     pool.debugUtf8MaxJsonBytes(reader.u16(at + 4)) +
@@ -269,7 +276,7 @@ const readDebugTables = (
       };
     },
     (row) =>
-      (row.scope === "aligned" || row.scope === "in-code") &&
+      legalScope(row) &&
       legalName(row) &&
       row.descriptor !== null &&
       isLegalFieldDescriptor(row.descriptor, major) &&
@@ -294,10 +301,9 @@ const readDebugTables = (
       };
     },
     (row) =>
+      legalScope(row) &&
       legalName(row) &&
       row.signature !== null &&
-      row.scope !== "out-of-range" &&
-      row.scope !== "unknown" &&
       row.slot < code.max_locals,
     localCost,
   );

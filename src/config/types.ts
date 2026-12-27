@@ -35,6 +35,8 @@ export interface AppConfig {
   readonly binaryNinjaStartupTimeoutMs: number;
   readonly binaryNinjaMaxReplyBytes: number;
   readonly idaConfigurationFailure?: ConfigurationError;
+  readonly binaryNinjaMcpConfigPath?: string;
+  readonly binaryNinjaConfigurationFailure?: ConfigurationError;
   readonly ghidraConfigurationFailure?: ConfigurationError;
   readonly ghidraInstallDir: string | undefined;
   readonly ghidraJavaHome: string | undefined;

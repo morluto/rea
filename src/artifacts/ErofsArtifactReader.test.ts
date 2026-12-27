@@ -584,6 +584,32 @@ describe("damaged and incomplete images", () => {
       stage: "listing",
     },
     {
+      name: "extent records with a high extent count",
+      node: compressed([{ plain: text, length: text.length }]),
+      damage: ({ bytes, inodeOffset }) => {
+        const header = Math.ceil((inodeOffset.get("file")! + 32) / 8) * 8;
+        bytes[header + 4]! |= 1;
+        bytes[header + 7]! = 0x10;
+      },
+      reason: /compressed data as extent records/u,
+      stage: "listing",
+    },
+    {
+      name: "a missing packed inode with a high fragment offset",
+      node: {
+        path: "file",
+        data: text,
+        storage: { kind: "packed", offset: 0 },
+      },
+      options: { incompatible: zeroPadding | fragments },
+      damage: ({ bytes, inodeOffset }) => {
+        const header = Math.ceil((inodeOffset.get("file")! + 32) / 8) * 8;
+        bytes[header + 7]! |= 0x10;
+      },
+      reason: /packed data that the image does not have/u,
+      stage: "listing",
+    },
+    {
       name: "a compact index whose clusters are larger than a block",
       node: compressed([{ encoded: Buffer.alloc(40, 1), length: 9000 }], {
         index: "compact",
@@ -641,6 +667,15 @@ describe("damaged and incomplete images", () => {
       limitation: /1 erofs directory listing\(s\) are incomplete/u,
     },
     {
+      name: "a directory entry with a nonzero reserved byte",
+      damage: ({ bytes, inodeOffset }) => {
+        const block = bytes.readUInt32LE(inodeOffset.get("bin")! + 16);
+        bytes[block * BLOCK + 11] = 1;
+      },
+      limitation:
+        /1 erofs directory listing\(s\) are incomplete.*bin: .*reserved/u,
+    },
+    {
       name: "bytes after the filesystem",
       damage: ({ bytes }) => Buffer.concat([bytes, Buffer.alloc(BLOCK)]),
       limitation: /4096 byte\(s\) after the EROFS filesystem/u,
@@ -653,6 +688,32 @@ describe("damaged and incomplete images", () => {
       limitations: [expect.stringMatching(limitation)],
     });
     expectImageContent(image.contents.get("build.prop"), text);
+  });
+
+  it("reports reserved compression cluster flags and keeps other files", async () => {
+    const data = repeated("a", 9000);
+    const fixture = buildErofsImage([
+      { path: "before", data: text },
+      {
+        path: "file",
+        data,
+        storage: {
+          kind: "compressed",
+          index: "full",
+          pieces: [lz4("a", data.length)],
+        },
+      },
+    ]);
+    const control = await listing(fixture.bytes);
+    expect(control.coverage?.status).toBe("complete");
+    const header = Math.ceil((fixture.inodeOffset.get("file")! + 32) / 8) * 8;
+    fixture.bytes[header + 7]! |= 0x10;
+    const image = await listing(fixture.bytes);
+    expect(image.contents.get("file")).toMatch(
+      /compression header sets reserved cluster flags 0x10/u,
+    );
+    expectImageContent(image.contents.get("before"), text);
+    expect(image.coverage?.status).toBe("unknown");
   });
 
   it("refuses features it cannot read and names them", async () => {

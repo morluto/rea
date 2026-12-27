@@ -173,6 +173,45 @@ winapi = { version = "0.3", optional = true }
     });
   });
 
+  it.each(["dev-dependencies", "dev_dependencies"])(
+    "diagnoses optional development dependencies in [%s] only",
+    (name) => {
+      const value = readDemo(`edition = "2021"
+[dependencies]
+extras = { version = "1", optional = true }
+[build-dependencies]
+generator = { version = "1", optional = true }
+[${name}]
+driver = { version = "1", optional = false }
+helper = { version = "1", optional = true }
+`);
+      const pointer = `/${name}/helper`;
+      expect(value.diagnostics).toMatchObject([
+        {
+          code: "invalid-dependency-declaration",
+          source_pointer: pointer,
+          message: expect.stringContaining("optional = true"),
+        },
+      ]);
+      expect(keyedByPointer(value).get(pointer)).toMatchObject({
+        requirement: "1",
+        optional: true,
+      });
+      expect(value.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it("does not apply the development rule to a shadowed legacy table", () => {
+    const value = readDemo(`edition = "2021"
+[dev_dependencies]
+helper = { version = "1", optional = true }
+[dev-dependencies]
+driver = "1"
+`);
+    expect(value.diagnostics).toEqual([]);
+    expect(value.dependencies).toHaveLength(2);
+  });
+
   it("keeps a renamed dependency's manifest key apart from its package name", () => {
     const value = readDemo(`
 [target.x86_64-unknown-linux-gnu.dev-dependencies]
@@ -295,6 +334,21 @@ serde = { version = "1", optional = "yes", features = 7 }
     ]);
   });
 
+  it("identifies invalid source fields even when no source can be retained", () => {
+    const value = readDemo(`[dependencies]
+helper = { version = 2, path = false }
+`);
+    expect(value.dependencies).toEqual([]);
+    expect(value.diagnostics).toMatchObject([
+      {
+        code: "invalid-dependency-declaration",
+        source_pointer: "/dependencies/helper",
+        message: expect.stringContaining("version is not a string"),
+      },
+    ]);
+    expect(value.diagnostics[0]?.message).toContain("path is not a string");
+  });
+
   it("records inherited package settings instead of dropping them", () => {
     const value = readDemo(`version.workspace = true
 edition.workspace = true
@@ -320,6 +374,28 @@ criterion = "0.5"
 });
 
 describe("parseCargoManifest retained-fact allowance", () => {
+  it.each([
+    ['[workspace]\nresolver = "3"', 2, "3"],
+    ['[package]\nname = "demo"\nresolver = "2"', 10, "2"],
+    ['[project]\nname = "demo"\nresolver = "1"', 10, "1"],
+    [
+      '[package]\nname = "demo"\nresolver = "2"\n[workspace]\nresolver = "3"',
+      10,
+      "3",
+    ],
+    ['[package]\nname = "demo"', 8, null],
+  ] as const)(
+    "charges only the emitted resolver in %s",
+    (toml, bytes, expected) => {
+      const document = parseToml(toml);
+      expectFactRefusal(document, bytes - 1);
+      const manifest = expectResultValue(
+        parseCargoManifest(document, artifact, bytes),
+      );
+      expect(manifest.workspace.resolver).toBe(expected);
+    },
+  );
+
   it.each([
     ["workspace members", { workspace: { members: [LONG, LONG] } }],
     [
@@ -569,13 +645,19 @@ version = "4"
     expect(value.diagnostics).toEqual([]);
     expect(value.source_coverage.status).toBe("complete-within-scope");
   });
+});
 
+describe("Cargo dependency source validation", () => {
   it.each([
     [
       'registry = "internal", registry-index = "https://example.test/index"',
       "internal",
       "registry and registry-index are both declared",
     ],
+    ["path = true", null, "path is not a string"],
+    ["git = 17", null, "git is not a string"],
+    ["workspace = false", null, "workspace must be true"],
+    ['workspace = "true"', null, "workspace must be true"],
     ["registry-index = 7", null, "registry-index is not a string"],
     ["registry = 7", null, "registry is not a string"],
     [
@@ -584,7 +666,7 @@ version = "4"
       "registry is not a string",
     ],
   ])(
-    "diagnoses a registry source Cargo refuses: %s",
+    "diagnoses invalid fields alongside a registry requirement: %s",
     (fields, registry, message) => {
       const value = readDemo(`
 [dependencies]
@@ -601,6 +683,27 @@ helper = { version = "1", ${fields} }
         },
       ]);
       expect(value.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it.each(["rev", "tag", "branch"])(
+    "diagnoses %s on a path dependency and leaves inherited sources undecided",
+    (selector) => {
+      const value = readDemo(`
+[dependencies]
+local = { path = "../local", ${selector} = "v1" }
+inherited = { workspace = true, ${selector} = "v1" }
+`);
+      expect(value.diagnostics).toMatchObject([
+        {
+          source_pointer: "/dependencies/local",
+          message: expect.stringContaining(`${selector} without git`),
+        },
+      ]);
+      expect(value.dependencies).toMatchObject([
+        { source: "path", source_detail: "../local" },
+        { source: "workspace", source_detail: null },
+      ]);
     },
   );
 

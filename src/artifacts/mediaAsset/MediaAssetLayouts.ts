@@ -14,13 +14,18 @@ import type {
   VulkanPipelineCacheMetadata,
 } from "../../domain/formatMetadata/mediaAssetMetadata.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
-import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
+import {
+  decodeUtf8PreservingBomOrNull,
+  isStrictUtf8,
+  strictUtf8Decoder,
+} from "../../domain/strictUtf8.js";
 import type { MediaAssetReaderLimits } from "../../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "../../resources/index.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { truncatedInput } from "../../domain/parseFailure.js";
 import {
   OPUS_HEAD,
+  readWaveChunkHeader,
   VK_PIPELINE_CACHE_HEADER_SIZE,
   VK_PIPELINE_CACHE_HEADER_VERSION_ONE,
   WAVE_FORMAT_XMA2,
@@ -264,6 +269,23 @@ const opusTagsFraming = () => {
   let word = 0;
   let wordBytes = 0;
   let comments = 0;
+  let commentNumber = 1;
+  let invalidComment: number | undefined;
+  let decoder: TextDecoder | undefined;
+  const checkComment = (part: Buffer): void => {
+    if (invalidComment !== undefined) return;
+    if (decoder === undefined && remaining === 0) {
+      if (!isStrictUtf8(part)) invalidComment = commentNumber;
+      return;
+    }
+    decoder ??= strictUtf8Decoder("preserve");
+    try {
+      decoder.decode(part, { stream: remaining !== 0 });
+    } catch {
+      invalidComment = commentNumber;
+    }
+    if (remaining === 0 || invalidComment !== undefined) decoder = undefined;
+  };
   let vendorLength: number | undefined;
   const vendorChunks: Buffer[] = [];
   const enter = (next: OpusTagsField | undefined, length = 4): void => {
@@ -285,6 +307,7 @@ const opusTagsFraming = () => {
       } else if (field === "commentLength") enter("comment", value);
       else {
         comments -= 1;
+        commentNumber += 1;
         enter(comments > 0 ? "commentLength" : undefined);
       }
     }
@@ -302,7 +325,8 @@ const opusTagsFraming = () => {
         if (field === "vendor") {
           if (vendorLength! <= MAX_VENDOR_BYTES)
             vendorChunks.push(Buffer.from(part));
-        } else if (field !== "comment")
+        } else if (field === "comment") checkComment(part);
+        else
           for (const byte of part) {
             word += byte * 2 ** (8 * wordBytes);
             wordBytes += 1;
@@ -313,6 +337,7 @@ const opusTagsFraming = () => {
     missing: (): string | undefined =>
       field === undefined ? undefined : OPUS_TAGS_FIELD_NAMES[field],
     vendorLength: (): number | undefined => vendorLength,
+    invalidComment: (): number | undefined => invalidComment,
     vendor: (): Buffer | undefined =>
       vendorLength !== undefined &&
       vendorLength <= MAX_VENDOR_BYTES &&
@@ -582,6 +607,12 @@ export const oggOpusLayout = async (
       );
   }
 
+  const invalidComment = tagsFraming.invalidComment();
+  if (invalidComment !== undefined)
+    limitations.push(
+      `OpusTags user comment ${String(invalidComment)} is not valid UTF-8, which RFC 7845 requires.`,
+    );
+
   const pageEnd = at;
   let declaredEnd = pageEnd;
   // RFC 7845 requires an OpusTags packet; a file that ends before it holds
@@ -719,6 +750,7 @@ export const riffXma2Layout = async (
   const containerEnd = Math.min(fileSize, declaredEnd);
   const chunks: RiffXma2Metadata["chunks"] = [];
   const regions: MediaAssetRegion[] = [];
+  let fmt: RiffXma2Metadata["chunks"][number] | undefined;
   let laterFmt = 0;
   let at = 12;
   let incompleteFraming = false;
@@ -732,13 +764,33 @@ export const riffXma2Layout = async (
       incompleteFraming = true;
       break;
     }
-    const id = headerBytes.toString("latin1", 0, 4);
-    const size = new BinaryReader(headerBytes, true, "riff-xma2").u32(4);
-    const dataAt = at + 8;
-    const payloadEnd = dataAt + size;
-    const alignedEnd = payloadEnd + (size & 1);
-    if (chunks.length > 0 && id === "fmt ") laterFmt++;
-    chunks.push({ id, offset: dataAt, length: size });
+    const { chunk, payloadEnd, alignedEnd, hasListType } = readWaveChunkHeader(
+      headerBytes,
+      at,
+    );
+    const { id, offset: dataAt, length: size } = chunk;
+    const listType =
+      fmt === undefined && hasListType && dataAt + 4 <= containerEnd
+        ? await readRange(dataAt, 4)
+        : undefined;
+    if (listType === "truncated") {
+      incompleteFraming = true;
+      break;
+    }
+    if (
+      fmt === undefined &&
+      (id === "data" || listType?.toString("latin1") === "wavl")
+    )
+      throw malformed(
+        "riff-xma2",
+        "WAVE audio data precedes the fmt chunk",
+        at,
+      );
+    if (id === "fmt ") {
+      if (fmt === undefined) fmt = chunk;
+      else laterFmt++;
+    }
+    chunks.push(chunk);
     if (payloadEnd > containerEnd) {
       incompleteFraming = true;
       limitations.push(
@@ -781,9 +833,8 @@ export const riffXma2Layout = async (
     );
   }
 
-  const fmt = chunks[0];
-  if (fmt?.id !== "fmt ")
-    throw malformed("riff-xma2", "the first WAVE chunk is not fmt", 12);
+  if (fmt === undefined)
+    throw malformed("riff-xma2", "WAVE fmt chunk is missing", 12);
   if (laterFmt > 0)
     limitations.push(
       `${String(laterFmt)} further fmt chunk(s) follow the first; only the first was interpreted.`,
@@ -910,11 +961,22 @@ const BINK2_UNSETTLED_VIDEO_FLAGS = 0x0000_0004 | 0x0001_0000;
 const bink2FrameLimitations = (
   header: Pick<
     Bink2Metadata,
-    "fps_numerator" | "fps_denominator" | "largest_frame_size"
+    | "frame_count"
+    | "width"
+    | "height"
+    | "fps_numerator"
+    | "fps_denominator"
+    | "largest_frame_size"
   >,
   declaredEnd: number,
 ): string[] => {
   const limitations: string[] = [];
+  if (header.frame_count === 0)
+    limitations.push("Bink 2 declares zero frames.");
+  if (header.width === 0 || header.height === 0)
+    limitations.push(
+      `Bink 2 declares frame dimensions of ${String(header.width)} by ${String(header.height)}. Both dimensions must be nonzero.`,
+    );
   if (header.fps_numerator === 0 || header.fps_denominator === 0)
     limitations.push(
       `Bink 2 declares frame rate ${String(header.fps_numerator)}/${String(header.fps_denominator)}. Both terms must be nonzero.`,

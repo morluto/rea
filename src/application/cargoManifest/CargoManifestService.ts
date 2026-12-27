@@ -9,19 +9,14 @@ import {
   readStableArtifact,
   stableArtifactInputOptions,
 } from "../../resources/index.js";
-import type {
-  AnalysisError,
-  AnalysisErrorOptions,
-} from "../../domain/analysisErrorBase.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
 import {
   AnalysisAccessDeniedError,
   AnalysisInputError,
-  type AnalysisResourceConstraintError,
+  parameterFileSizeConstraint,
   AnalysisTargetFailureError,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
-import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { strictUtf8Decoder } from "../../domain/strictUtf8.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
 import {
@@ -90,45 +85,6 @@ const decodeManifest = (
   }
 };
 
-const requiredFileBytes = (
-  observedBytes: bigint | undefined,
-): number | undefined =>
-  observedBytes !== undefined &&
-  observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-    ? Number(observedBytes)
-    : undefined;
-
-const manifestFileSizeRefusal = (
-  maxFileBytes: number,
-  cause: ArtifactReaderFailure,
-  details: AnalysisErrorOptions,
-): AnalysisResourceConstraintError => {
-  const { cause: _cause, ...errorDetails } = details;
-  return parseLimitConstraint(
-    operation,
-    "file-size",
-    decodeLimit(
-      "cargo-toml",
-      cause.message,
-      { name: "max_file_bytes", maximum: maxFileBytes },
-      { cause },
-    ),
-    {
-      ...errorDetails,
-      legacyMaximumKey: "max_file_bytes",
-      reportedLimitContext: {
-        maximum_file_bytes: CARGO_MANIFEST_BUDGETS.max_file_bytes.maximum,
-      },
-      retryable: false,
-      limit: cargoManifestBudgetLimit(
-        "max_file_bytes",
-        maxFileBytes,
-        requiredFileBytes(cause.observedBytes),
-      ),
-    },
-  );
-};
-
 const manifestReadRefusal = (cause: unknown, path: string) =>
   cause instanceof Error &&
   "code" in cause &&
@@ -172,7 +128,20 @@ const readManifest = async (
         path: input.path,
         description: "Cargo manifest",
         fileSize: (cause, details) =>
-          manifestFileSizeRefusal(input.max_file_bytes, cause, details),
+          parameterFileSizeConstraint(
+            operation,
+            cause.message,
+            cargoManifestBudgetLimit("max_file_bytes", input.max_file_bytes),
+            cause.observedBytes,
+            {
+              ...details,
+              cause,
+              reportedLimitContext: {
+                maximum_file_bytes:
+                  CARGO_MANIFEST_BUDGETS.max_file_bytes.maximum,
+              },
+            },
+          ),
       },
       unclassified: (cause) => manifestReadRefusal(cause, input.path),
     });

@@ -7,7 +7,7 @@ import {
 } from "../resources/index.js";
 import type { PythonPycPort } from "../ports/python/PythonPycPort.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import { parameterFileSizeConstraint } from "../domain/analysisErrorCore.js";
 import {
   PYTHON_PYC_READ_BUDGETS,
   pythonPycBudgetLimit,
@@ -82,15 +82,12 @@ const failureFor = (
         );
       },
       fileSize: (failure) =>
-        new AnalysisResourceConstraintError(
+        parameterFileSizeConstraint(
           OPERATION,
-          "file-size",
           failure.message,
-          { max_file_bytes: input.max_file_bytes },
-          {
-            cause: failure,
-            ...parserLimitRecovery(input, ["max_file_bytes"]),
-          },
+          pythonPycBudgetLimit("max_file_bytes", input.max_file_bytes),
+          failure.observedBytes,
+          { cause: failure },
         ),
     },
     snapshot,

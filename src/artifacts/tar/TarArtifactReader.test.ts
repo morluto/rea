@@ -390,6 +390,32 @@ describe.each([
     });
   });
 
+  it("applies a Solaris X header to just the following member and reads past its extended size", async () => {
+    const path = `docs/${"part-".repeat(21)}café.txt`;
+    const data = "a".repeat(513);
+    const result = await read(
+      build([
+        {
+          name: "XHeader",
+          type: "X",
+          data: paxRecords({ path, size: String(data.length) }),
+        },
+        { name: "short", size: 0, data },
+        { name: "after", data: "ok" },
+      ]),
+    );
+    expect([...result.contents]).toEqual([
+      [path, data],
+      ["after", "ok"],
+    ]);
+    expect(result.metadata).toMatchObject({
+      pax_headers: 1,
+      end_state: "end-marker",
+    });
+    expect(result.omissions).toEqual([]);
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
   it("applies local pax values without changing inherited metadata", async () => {
     const result = await read(
       build([
@@ -455,12 +481,17 @@ describe.each([
         global({ "GNU.sparse.map": "", "GNU.sparse.size": "" }),
         { name: "globally-cleared" },
         { name: "local-sparse", pax: { "GNU.sparse.name": "sparse-file" } },
+        global({ "SCHILY.realsize": "4097" }),
+        { name: "vendor-cleared", pax: { "SCHILY.realsize": "" } },
+        { name: "vendor-inherited" },
+        global({ "SCHILY.realsize": "" }),
         { name: "ordinary" },
       ]),
     );
     expect(result.entries.map((entry) => entry.path)).toEqual([
       "locally-cleared",
       "globally-cleared",
+      "vendor-cleared",
       "ordinary",
     ]);
     expect(result.omissions).toEqual([
@@ -468,8 +499,24 @@ describe.each([
       { path: "partly-cleared", kind: "unsupported" },
       { path: "sparse-again", kind: "unsupported" },
       { path: "sparse-file", kind: "unsupported" },
+      { path: "vendor-inherited", kind: "unsupported" },
     ]);
     expect(result.coverage[0]?.status).toBe("complete");
+  });
+
+  it("omits vendor sparse payloads and reads the following file at its stored offset", async () => {
+    const result = await read(
+      build([
+        { name: "holes", pax: { "SUN.holesdata": " 2 4" }, data: "abcd" },
+        { name: "expanded", pax: { "SCHILY.realsize": "4097" }, data: "abcd" },
+        { name: "tail", pax: { "SCHILY.ino": "7" }, data: "intact" },
+      ]),
+    );
+    expect(result.omissions).toEqual([
+      { path: "holes", kind: "unsupported" },
+      { path: "expanded", kind: "unsupported" },
+    ]);
+    expect([...result.contents]).toEqual([["tail", "intact"]]);
   });
 
   it("names a sparse member by its recorded path, not its placeholder", async () => {
@@ -556,6 +603,58 @@ describe.each([
       },
     ]);
   });
+
+  it("lists a POSIX incremental backup whose folder list holds a name that is not UTF-8", async () => {
+    const dumpList = Buffer.from("28 GNU.dumpdir=Ycafé\0Dsub\0\0\n", "latin1");
+    expect(dumpList).toHaveLength(28);
+    const result = await read(
+      build([
+        { name: "PaxHeader", type: "x", data: dumpList },
+        { name: "s/", type: "5" },
+        { name: "s/sub/", type: "5" },
+        { name: "s/sub/z.txt", data: "z" },
+      ]),
+    );
+    expect(result.entries.map(({ path }) => path)).toEqual([
+      "s/",
+      "s/sub/",
+      "s/sub/z.txt",
+    ]);
+    expect(result.contents.get("s/sub/z.txt")).toBe("z");
+    expect(result.metadata).toMatchObject({ end_state: "end-marker" });
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [expect.stringMatching(/^1 GNU incremental folder list/u)],
+      },
+    ]);
+  });
+
+  it.each([
+    { type: "g", record: "24 GNU.volume.label=été\n" },
+    { type: "x", record: "32 GNU.volume.filename=café.bin\n" },
+  ])(
+    "reads past a non-UTF-8 GNU volume record: $record",
+    async ({ type, record }) => {
+      const data = Buffer.from(record, "latin1");
+      expect(data).toHaveLength(Number.parseInt(record, 10));
+      const result = await read(
+        build([
+          { name: "PaxHeader", type, data },
+          { name: "first.txt", data: "a" },
+          { name: "second.txt", data: "b" },
+        ]),
+      );
+      expect(result.entries.map(({ path }) => path)).toEqual([
+        "first.txt",
+        "second.txt",
+      ]);
+      expect(result.metadata).toMatchObject({ end_state: "end-marker" });
+      expect(result.coverage).toEqual([
+        { status: "complete", limitations: [] },
+      ]);
+    },
+  );
 
   it("omits typeflag D as a vendor record outside GNU headers", async () => {
     const result = await read(
@@ -657,6 +756,7 @@ describe.each([
 
   it.each([
     { name: "PaxHeader", type: "x", data: paxRecords({ path: "missing" }) },
+    { name: "XHeader", type: "X", data: paxRecords({ path: "missing" }) },
     gnuLongNameMember("missing"),
     { name: "././@LongLink", type: "K", data: "missing\u0000" },
   ])(
@@ -683,6 +783,14 @@ describe.each([
       extension: (path: string): TarFixtureMember => ({
         name: "PaxHeader",
         type: "x",
+        data: paxRecords({ path }),
+      }),
+    },
+    {
+      type: "X then x",
+      extension: (path: string): TarFixtureMember => ({
+        name: "XHeader",
+        type: path === "first" ? "X" : "x",
         data: paxRecords({ path }),
       }),
     },

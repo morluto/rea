@@ -301,6 +301,16 @@ cliTest(
       expect(switched.exitCode, switched.stderr).toBe(0);
       expect(await read()).toMatchObject(registration(families));
     }
+    const narrow = "managed,session,views";
+    const scoped = await setup("--yes", "--tool-families", narrow);
+    expect(scoped.exitCode, scoped.stderr).toBe(0);
+    expect(await read()).toMatchObject(registration(narrow));
+    const repeated = await setup("--yes", "--tool-families", narrow);
+    expect(repeated.json).toMatchObject({
+      status: "ready",
+      appliedActions: [],
+      plannedActions: [],
+    });
     const reset = await setup("--yes", "--tool-pack", "all");
     expect(reset.exitCode, reset.stderr).toBe(0);
     expect(await read()).toMatchObject(registration(TOOL_FAMILY_IDS.join(",")));

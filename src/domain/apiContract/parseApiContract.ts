@@ -1,4 +1,4 @@
-import { contractFactAllowance } from "./contractFactAllowance.js";
+import { contractFactLimitFailure } from "./contractFactAllowance.js";
 import { Budget } from "../budget.js";
 import {
   escapeJsonPointerToken,
@@ -8,7 +8,6 @@ import {
 import {
   AnalysisCancelledError,
   AnalysisInputError,
-  AnalysisResourceConstraintError,
   unsupportedTarget,
 } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
@@ -90,20 +89,23 @@ class ContractInventory {
     ApiContractDiagnostic["code"],
     Set<string>
   >();
-  readonly #retainedBytes = new Budget(API_CONTRACT_FACT_BYTES);
+  readonly #retainedBytes: Budget;
 
-  constructor(readonly artifact: ApiContractArtifact) {}
+  constructor(
+    readonly artifact: ApiContractArtifact,
+    maxFactBytes: number,
+  ) {
+    this.#retainedBytes = new Budget(maxFactBytes);
+  }
 
   reserve(bytes: number): Result<void, AnalysisError> {
     return this.#retainedBytes.tryCharge(bytes)
       ? ok(undefined)
       : err(
-          new AnalysisResourceConstraintError(
-            API_CONTRACT_OPERATION,
-            "memory",
+          contractFactLimitFailure(
+            this.#retainedBytes.maximum,
             "API contract declarations exceed the retained-facts representation allowance.",
-            { representation_bytes: API_CONTRACT_FACT_BYTES },
-            contractFactAllowance,
+            "representation_bytes",
           ),
         );
   }
@@ -598,6 +600,7 @@ export function* parseApiContractSteps(
   value: unknown,
   artifact: ApiContractArtifact,
   sourceFormat: ApiContract["format"] = "openapi-json",
+  maxFactBytes = API_CONTRACT_FACT_BYTES,
 ): Generator<void, Result<ApiContract, AnalysisError>> {
   const root = asRecord(value);
   const documentKind = FORMAT_DOCUMENT_KIND[sourceFormat];
@@ -621,7 +624,7 @@ export function* parseApiContractSteps(
         `Only OpenAPI 3.0, 3.1 and 3.2 ${documentKind} documents are supported.`,
       ),
     );
-  const inventory = new ContractInventory(artifact);
+  const inventory = new ContractInventory(artifact, maxFactBytes);
   const versionAdmitted = inventory.reserve(root.openapi.length * 12);
   if (!versionAdmitted.ok) return versionAdmitted;
   const info = infoFacts(root, inventory);

@@ -611,6 +611,31 @@ describe("parseEvtxArchive chunk headers", () => {
     ]);
     expect(archive.source_coverage.status).toBe("partial");
   });
+  it("accepts the all-ones identifiers that Windows writes in a chunk without records", () => {
+    const states = (records: readonly Buffer[]) => {
+      const bytes = chunk(1, records);
+      bytes.fill(0xff, 0x10, 0x28);
+      bytes.writeUInt32LE(chunkCrc(bytes), 0x7c);
+      return parsed(evtx([bytes]));
+    };
+    const empty = states([]);
+    expect(empty.events).toEqual([]);
+    expect(empty.chunks[0]).toMatchObject({
+      events: 0,
+      first_event_record_id: null,
+      last_event_record_id: null,
+      checksum: "matched",
+    });
+    expect(empty.diagnostics).toEqual([]);
+    expect(empty.source_coverage.status).toBe("complete-within-scope");
+
+    const used = states([record(7)]);
+    expect(used.diagnostics.map((entry) => entry.code)).toEqual([
+      "first-record-id-mismatch",
+      "last-record-id-mismatch",
+    ]);
+    expect(used.source_coverage.status).toBe("partial");
+  });
   it("reports invalid and unreachable last-record offsets", () => {
     const invalid = chunk(1, [record(7)]);
     invalid.writeUInt32LE(100, 0x2c);

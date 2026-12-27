@@ -466,6 +466,14 @@ describe("CLI startup imports", () => {
       closed: "AnalysisProtocolError",
     },
     {
+      provider: "attached Binary Ninja",
+      setup: `import { BinaryNinjaSessionClient } from "./dist/binaryNinja/BinaryNinjaSessionClient.js";
+        const client = new BinaryNinjaSessionClient({}, {}, { close: async () => {} });`,
+      input: "/dist/binaryNinja/BinaryNinjaInput.js",
+      unsupported: "resolve_containing_procedure",
+      closed: "AnalysisProtocolError",
+    },
+    {
       provider: "headless Binary Ninja",
       setup: `import { BinaryNinjaHeadlessSessionClient } from "./dist/binaryNinjaHeadless/BinaryNinjaHeadlessSessionClient.js";
         const client = new BinaryNinjaHeadlessSessionClient({});`,
@@ -635,11 +643,12 @@ describe("CLI one-shot command imports", () => {
     ).resolves.toEqual(new Set(["inspect-byte-entropy"]));
   });
 
-  it("opens a managed target without loading desktop providers", async () => {
+  it("opens a managed target without loading desktop providers or the shared operation catalog", async () => {
     const dir = await createTestTempDirectory("rea-managed-startup-");
     const target = join(dir, "sample.dll");
     await writeFile(target, buildManagedPeFixture());
-    const providers = [
+    const modules = [
+      ...BUNDLED_WORKFLOWS,
       {
         name: "managed",
         path: "/dist/dotnet/ManagedStaticProvider.js",
@@ -667,7 +676,7 @@ describe("CLI one-shot command imports", () => {
           "--json",
           "--no-retain",
         ],
-        providers,
+        modules,
       ),
     ).resolves.toEqual(new Set(["managed"]));
   });
