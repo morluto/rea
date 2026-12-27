@@ -1745,6 +1745,56 @@ it.each([
   },
 );
 
+const lfsId = `sha256:${"a".repeat(64)}`;
+const lfsPointer = (version: string) =>
+  `version ${version}\noid ${lfsId}\nsize 9007199254740993\n`;
+
+it.each([
+  "https://git-lfs.github.com/spec/v1",
+  "https://hawser.github.com/spec/v1",
+  "http://git-media.io/v/2",
+])(
+  "identifies an unmaterialized Git LFS pointer for %s without relying on a file extension",
+  async (version) => {
+    const result = await inspectFixtureHeader(Buffer.from(lfsPointer(version)));
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        ...MALFORMED_TARGET,
+        failure: {
+          kind: "unsupported",
+          format: "model",
+          detail: `Git LFS pointer for ${lfsId} (9007199254740993 bytes). Materialize the model file and retry.`,
+        },
+      },
+    });
+  },
+);
+
+const currentPointer = lfsPointer("https://git-lfs.github.com/spec/v1");
+
+it.each([
+  ["unknown version", lfsPointer("https://example.test/spec/v1")],
+  ["incomplete object id", currentPointer.replace(lfsId, "sha256:abc")],
+  ["extra payload", currentPointer + "other data"],
+  [
+    "oversize",
+    currentPointer.replace("oid ", `ext-0-${"x".repeat(1024)} ${lfsId}\noid `),
+  ],
+] as const)(
+  "leaves a Git LFS lookalike with %s unrecognized",
+  async (_name, text) => {
+    const result = await inspectFixtureHeader(Buffer.from(text));
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        ...MALFORMED_TARGET,
+        failure: { kind: "unrecognized", format: "model" },
+      },
+    });
+  },
+);
+
 it("keeps a short GGUF version field unsupported before header truncation", async () => {
   const result = await inspectFixtureHeader(
     Buffer.from("47475546ffffffff", "hex"),

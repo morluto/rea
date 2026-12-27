@@ -558,6 +558,67 @@ it("reports an unreadable tar mode as null with a malformed issue", async () => 
   expect(report.coverage.status).toBe("partial");
 });
 
+it("does not choose a package identity or dependencies from repeated control fields", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT + "pAcKaGe: other\ndepends: libother,\n liblast\n",
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control).toMatchObject({
+    package: null,
+    version: { raw: "1:2.03-1" },
+    relationships: { depends: null },
+  });
+  expect(report.control?.relationships.pre_depends).toHaveLength(1);
+  expect(report.data_entries.length).toBeGreaterThan(0);
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", member: "control.tar", field: "control" },
+  ]);
+  expect(debPackageSchema.parse(report)).toEqual(report);
+});
+
+it("bounds repeated field diagnostics and keeps duplicate values out of Evidence", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT +
+        "Homepage: https://user:discard@example.invalid\n" +
+        "X-Note: private\n".repeat(1_000),
+    }),
+  );
+  expect(report.control?.homepage).toBeNull();
+  expect(report.issues).toHaveLength(1);
+  expect(JSON.stringify(report)).not.toMatch(/discard|private/u);
+});
+
+it("flags repeated extension fields without including their names or values", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT + "X-My-Field: sample1\nx-my-field: sample2\n",
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control?.package).toBe("hello");
+  expect(report.issues).toHaveLength(1);
+  expect(JSON.stringify(report.issues)).not.toMatch(/my-field|sample/iu);
+});
+
+it("does not treat continuations or later paragraphs as repeated control fields", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT +
+        "Description-Extra: text\n Depends: example\n\nPackage: other\nDepends: other\n",
+    }),
+  );
+  expect(report.coverage.status).toBe("complete");
+  expect(report.control?.package).toBe("hello");
+  expect(report.control?.relationships.depends).toHaveLength(4);
+});
+
 it("keeps missing optional control fields null rather than empty", async () => {
   const report = await parse(
     debPackageFixture({
@@ -1798,12 +1859,37 @@ it("refuses a PAX extended header whose record cannot be read", async () => {
   expect(error.message).toMatch(/unreadable record/u);
 });
 
+const excessiveDependencies = `${"a|".repeat(65_536)}a`;
+
+it("keeps data coverage when a discarded duplicate exceeds the relationship allowance", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText: `${DEFAULT_CONTROL_TEXT}dEpEnDs: ${excessiveDependencies}\n`,
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control).toMatchObject({
+    package: "hello",
+    relationships: { depends: null },
+  });
+  expect(report.control?.relationships.pre_depends).toHaveLength(1);
+  expect(report.data_entries.some(({ path }) => path === "usr/bin/hello")).toBe(
+    true,
+  );
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", member: "control.tar", field: "control" },
+  ]);
+});
+
 it("refuses relationship fields past the alternatives allowance before building them", async () => {
   const error = await expectFailure(
     () =>
       parse(
         debPackageFixture({
-          controlText: `${DEFAULT_CONTROL_TEXT}Depends: ${Array(65_537).fill("a").join("|")}\n`,
+          controlText: DEFAULT_CONTROL_TEXT.replace(
+            /^Depends:.*$/mu,
+            `Depends: ${excessiveDependencies}`,
+          ),
         }),
       ),
     DebPackageAllowanceFailure,
@@ -2002,7 +2088,10 @@ it.for([
       () =>
         parse(
           debPackageFixture({
-            controlText: `${DEFAULT_CONTROL_TEXT}Depends: ${spec}\n`,
+            controlText: DEFAULT_CONTROL_TEXT.replace(
+              /^Depends:.*$/mu,
+              `Depends: ${spec}`,
+            ),
           }),
         ),
       DebPackageAllowanceFailure,

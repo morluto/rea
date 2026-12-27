@@ -148,6 +148,23 @@ export const measuredResourceConstraint = (
     options,
   );
 
+export const measuredReaderConstraint = (
+  operation: string,
+  resource: "capacity" | "memory",
+  cause: Error,
+  reportedLimits: Readonly<Record<string, JsonValue>>,
+): AnalysisResourceConstraintError =>
+  measuredResourceConstraint(
+    operation,
+    resource,
+    cause.message,
+    reportedLimits,
+    {
+      cause,
+      measuredExhaustion: true,
+    },
+  );
+
 export const measuredHeapConstraint = (
   operation: string,
   reason: string,

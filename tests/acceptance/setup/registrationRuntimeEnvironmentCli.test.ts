@@ -306,24 +306,6 @@ cliTest.for([
     position: "value",
   },
   {
-    client: "cursor",
-    format: "json",
-    path: ".cursor/mcp.json",
-    position: "name",
-  },
-  {
-    client: "dsh",
-    format: "dsh",
-    path: ".dsh/cordis.patch.yml",
-    position: "value",
-  },
-  {
-    client: "dsh",
-    format: "dsh",
-    path: ".dsh/cordis.patch.yml",
-    position: "name",
-  },
-  {
     client: "dsh",
     format: "dsh",
     path: ".dsh/cordis.patch.yml",

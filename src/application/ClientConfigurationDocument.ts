@@ -232,10 +232,7 @@ const parseDocument = (
   if (reader.syntax === "toml")
     return { document: requireObject(parseClientToml(text), root) };
   const repair = reader.syntax === "json" && reader.repairsJsonc === true;
-  if (
-    (reader.syntax === "yaml" || reader.emptyFile === "no-settings") &&
-    isEmptyClientConfigurationText(text)
-  )
+  if (hasNoClientSettings(text, reader))
     return repair ? { document: {}, requiresRewrite: true } : { document: {} };
   if (reader.syntax === "yaml") {
     if (reader.parse === undefined)
@@ -1001,6 +998,42 @@ const JSON_CLOSE_BRACE = 2 satisfies SyntaxKind;
 const JSON_CLOSE_BRACKET = 4 satisfies SyntaxKind;
 const JSON_LINE_COMMENT = 12 satisfies SyntaxKind;
 const JSON_BLOCK_COMMENT = 13 satisfies SyntaxKind;
+const JSON_LINE_BREAK = 14 satisfies SyntaxKind;
+const JSON_WHITESPACE = 15 satisfies SyntaxKind;
+
+const hasNoClientSettings = (
+  text: string,
+  reader: ClientConfigurationReader,
+): boolean =>
+  ((reader.syntax === "yaml" ||
+    (reader.syntax === "json" && reader.emptyFile === "no-settings")) &&
+    isEmptyClientConfigurationText(text)) ||
+  isCommentOnlyJsonc(text, reader);
+
+const isCommentOnlyJsonc = (
+  text: string,
+  reader: ClientConfigurationReader,
+): boolean => {
+  if (
+    reader.syntax !== "json" ||
+    reader.native !== "jsonc" ||
+    reader.emptyFile !== "no-settings"
+  )
+    return false;
+  const scanner = createScanner(text, false);
+  if (text.startsWith("\uFEFF")) scanner.setPosition(1);
+  for (let token = scanner.scan(); token !== JSON_EOF; token = scanner.scan()) {
+    if (
+      scanner.getTokenError() !== 0 ||
+      (token !== JSON_LINE_COMMENT &&
+        token !== JSON_BLOCK_COMMENT &&
+        token !== JSON_LINE_BREAK &&
+        token !== JSON_WHITESPACE)
+    )
+      return false;
+  }
+  return true;
+};
 
 const strictJsonSyntax = (source: string): string => {
   const text = source.startsWith("\uFEFF") ? source.slice(1) : source;
@@ -1211,6 +1244,14 @@ const editClientDocument = (
       : originalText;
   if (text === undefined || isEmptyClientConfigurationText(text))
     return ok(`${JSON.stringify(document, null, 2)}\n`);
+  const reader = clientConfigurationReader(format);
+  if (isCommentOnlyJsonc(text, reader)) {
+    const eol = text.match(/\r\n|\r|\n/)?.[0] ?? "\n";
+    const prefix = /[\r\n]$/.test(text) ? text : text + eol;
+    return ok(
+      prefix + JSON.stringify(document, null, 2).replaceAll("\n", eol) + eol,
+    );
+  }
   if (editedPaths === undefined) {
     const root = parseTree(text, [], { allowTrailingComma: true });
     if (root === undefined) throw new TypeError("JSON document is missing");
@@ -1226,7 +1267,6 @@ const editClientDocument = (
     if (!edited.ok) return edited;
     text = edited.value;
   }
-  const reader = clientConfigurationReader(format);
   return ok(
     reader.syntax === "json" && reader.repairsJsonc === true
       ? strictJsonSyntax(text)

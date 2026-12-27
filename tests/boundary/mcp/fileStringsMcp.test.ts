@@ -423,6 +423,24 @@ it("lists strings of an unrecognized file with exact offsets and read-only effec
       window_edge: "both",
     },
   ]);
+  const terminated = await client.callTool({
+    name: "inspect_file_strings",
+    arguments: { path, offset: 30, length: 17, encodings: ["utf-16le"] },
+  });
+  expect(
+    fileStringsSchema.parse(
+      parseEvidence(terminated.structuredContent).normalized_result,
+    ).strings,
+  ).toEqual([
+    {
+      offset: 30,
+      byte_length: 16,
+      encoding: "utf-16le",
+      length: 8,
+      value: "Resource",
+      window_edge: "start",
+    },
+  ]);
   const beyond = await client.callTool({
     name: "inspect_file_strings",
     arguments: { path, offset: bytes.length + 1 },

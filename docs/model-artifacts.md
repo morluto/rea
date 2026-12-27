@@ -37,6 +37,12 @@ from that section start to the file end and `details.required_bytes` as its
 declared end relative to that section. Extents that exceed exact host offset
 precision remain `malformed`.
 
+If a checkout contains a Git LFS pointer in place of the model, inspection
+reports `failure_kind: "unsupported"`. The reason gives the object ID and
+declared size in bytes. Materialize the file in your checkout and retry.
+REA only reads the selected pointer file. It does not fetch the object or
+look in the local LFS cache.
+
 Once the opening JSON brace identifies a safetensors header, a declared header
 extent past the end of the file fails with `failure_kind: "truncated"`, `details.format: "model"`,
 `details.offset: 0`, `details.field: "header"`, `details.available_bytes`
@@ -47,9 +53,9 @@ tensor's declared `data_offsets` end extends past it fails the same way with
 `tensors.<name>.data_offsets`, `details.available_bytes` from that section start
 to the file end and `details.required_bytes` as the declared end offset. A
 declared length or offset that exceeds exact host offset precision remains
-`malformed`. A file that is not a GGUF, ZIP or pickle prefix, does not begin
-like a shard index and has no opening brace after the length prefix, including
-an empty file or one too short to hold that brace, fails as `unrecognized`.
+`malformed`. Otherwise, files with no recognized model prefix, shard index,
+Git LFS pointer or opening brace after the length prefix fail as
+`unrecognized`. This includes empty files and plain text notes.
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf --json
@@ -591,6 +597,15 @@ typed storage class, such as `float8_e4m3fn`, `uint16` and `complex32`, through
 `_rebuild_tensor_v3` call whose last argument is the dtype global. Such a row's
 `type` is that dtype, or its global name with unknown byte lengths when the
 dtype is unknown; its offset and stride count elements of that dtype.
+
+For `_rebuild_qtensor`, REA reads `qint8`, `quint8` and `qint32` storage with
+per-tensor or per-channel affine quantization. A slice retains its byte offset
+and the span implied by its shape and stride. For example, a contiguous
+two-by-three `qint32` weight at storage offset 2 starts at byte 8 and spans
+24 bytes. Per-channel scale and zero-point tensors keep their own rows.
+The checks cover storage ranges only. REA does not dequantize weights or
+validate the numerical calibration parameters.
+
 `byte_length` is the storage span the shape and stride cover, and an extent
 past the storage's declared size is malformed. A tensor is
 named by its key path from the pickled root, joined with `.`, when every step
@@ -601,10 +616,10 @@ collides with another row is treated the same way. A tensor found only in a
 mapping key also has a `null` pointer. A unique value path stays usable when its
 tensor also appears in a key. A rebuild call whose
 arguments cannot be read has no row; `coverage.storage_sizes` and
-`coverage.tensor_ranges` are then `partial`. The other PyTorch rebuild
-functions above, for quantized, sparse, nested, meta, subclass and device
-tensors, are not read either: a limitation names them and counts their calls,
-and both coverage fields are `partial`. Tensors stored inside them, such as a
+`coverage.tensor_ranges` are then `partial`. Packed or unrecognized quantized
+tensors, along with sparse, nested, meta, subclass and device tensors, remain
+unread. A limitation names the rebuild functions and counts their calls, and
+both coverage fields are `partial`. Tensors stored inside them, such as a
 sparse tensor's indices and values, keep their own rows. A protocol 0 integer longer than
 an exact 64-byte long is reported as unknown rather than converted. `pytorch.storages` lists every
 storage persistent ID in the data pickle, whether or not a tensor uses it, with

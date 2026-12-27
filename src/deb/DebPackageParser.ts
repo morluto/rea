@@ -927,9 +927,14 @@ const parseControl = (
   const bytes = files.get("control");
   const text =
     bytes === undefined ? null : decodeUtf8PreservingBomOrNull(bytes);
-  const fields = text === null ? undefined : deb822Paragraphs(text, 1)[0];
-  const textField = (name: string): string | null =>
-    nonempty(fields?.get(name));
+  const repeated = new Set<string>();
+  const fields =
+    text === null
+      ? undefined
+      : deb822Paragraphs(text, 1, (name) => repeated.add(name))[0];
+  const fieldValue = (name: string): string | undefined =>
+    repeated.has(name) ? undefined : fields?.get(name);
+  const textField = (name: string): string | null => nonempty(fieldValue(name));
   const addControlIssue = (field: string, detail: string): void => {
     issues.push({
       kind: "malformed",
@@ -939,6 +944,11 @@ const parseControl = (
       offset: null,
     });
   };
+  if (repeated.size > 0)
+    addControlIssue(
+      "control",
+      `Repeated field names in the first control paragraph: ${String(repeated.size)}. Values for these fields were omitted.`,
+    );
   const versionText = textField("version");
   let version: DebControl["version"] = null;
   if (versionText !== null) {
@@ -975,11 +985,12 @@ const parseControl = (
           ? description
           : description.slice(0, descriptionNewline)
         ).trim();
+  const relationshipInputs = DEB_RELATIONSHIP_FIELDS.map((field) => {
+    const name = DEB_CONTROL_RELATIONSHIP_NAMES[field];
+    return { field, name, raw: fieldValue(name.toLowerCase()) };
+  });
   let alternatives = 0;
-  for (const field of DEB_RELATIONSHIP_FIELDS) {
-    const raw = fields?.get(
-      DEB_CONTROL_RELATIONSHIP_NAMES[field].toLowerCase(),
-    );
+  for (const { raw } of relationshipInputs) {
     if (raw === undefined) continue;
     alternatives += countDebianRelationshipItems(
       raw,
@@ -993,14 +1004,10 @@ const parseControl = (
       );
   }
   const relationships = Object.fromEntries(
-    DEB_RELATIONSHIP_FIELDS.map((field) => {
-      const raw = fields?.get(
-        DEB_CONTROL_RELATIONSHIP_NAMES[field].toLowerCase(),
-      );
+    relationshipInputs.map(({ field, name, raw }) => {
       if (raw === undefined) return [field, null];
       const parsed = parseDebianRelationshipField(raw);
       if (parsed.firstUnread !== null) {
-        const name = DEB_CONTROL_RELATIONSHIP_NAMES[field];
         const first = ellipsisExcerpt(parsed.firstUnread, 120);
         addControlIssue(
           name,

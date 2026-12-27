@@ -550,6 +550,10 @@
     }
   },
   "src/native/apple/ProvisioningProfileProvider.ts": {
+    "`${name} maximum`": {
+      "class": "forwarding",
+      "reason": "Reports the existing provisioningProfileBudgetLimit maximum and unit when the known profile size or IPA entry count exceeds the accepted parameter range."
+    },
     "`The ${name.replaceAll(\"-\", \" \")} allowance`": {
       "class": "pending",
       "issue": 14235,
