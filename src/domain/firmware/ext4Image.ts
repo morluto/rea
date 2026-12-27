@@ -216,8 +216,8 @@ export const readExt4Superblock = async (
   const features = dynamic ? readFeatures(bytes) : new Set<string>();
   const reserved = new NonzeroByteCounts();
   for (const [start, end] of [
-    [0x176, 0x178],
-    [0x284, 0x3fc],
+    [0x177, 0x178],
+    [0x288, 0x3fc],
   ] as const)
     reserved.observe(
       bytes.bytes.subarray(start, end),

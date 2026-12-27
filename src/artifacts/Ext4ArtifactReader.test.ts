@@ -111,12 +111,12 @@ it.each(layouts)("lists and reads files stored with $name", async (options) => {
 
 it.each([
   [
-    [0x176, 0x285, 0x3fb],
-    "ext4 superblock reserved fields contain 3 nonzero byte(s), the first at offset 0x576. These bytes were not interpreted.",
+    [0x177, 0x289, 0x3fb],
+    "ext4 superblock reserved fields contain 3 nonzero byte(s), the first at offset 0x577. These bytes were not interpreted.",
   ],
   [
-    [0x284],
-    "ext4 superblock reserved fields contain 1 nonzero byte(s), the first at offset 0x684. These bytes were not interpreted.",
+    [0x288],
+    "ext4 superblock reserved fields contain 1 nonzero byte(s), the first at offset 0x688. These bytes were not interpreted.",
   ],
 ])(
   "reports nonzero ext4 superblock reserved bytes",
@@ -135,8 +135,11 @@ it.each([
 it("keeps neighboring ext4 superblock fields out of the reserved range", async () => {
   const { bytes } = buildExt4Image(tree);
   bytes[1024 + 0x175] = 1;
+  bytes[1024 + 0x176] = 1;
   bytes.writeUInt32LE(0x11223344, 1024 + 0x270);
   bytes.writeUInt32LE(0x55667788, 1024 + 0x280);
+  bytes.writeUInt16LE(1, 1024 + 0x284);
+  bytes.writeUInt16LE(2, 1024 + 0x286);
   bytes.writeUInt32LE(0x99aabbcc, 1024 + 0x3fc);
   const image = await listing(bytes);
   expect(image.coverage).toEqual({ status: "complete", limitations: [] });
