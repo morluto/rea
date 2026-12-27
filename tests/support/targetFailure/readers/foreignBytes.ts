@@ -40,7 +40,6 @@ export default targetFailureReaders([
     "unrecognized",
     "provisioning-profile",
   ),
-  foreign("inspect_kernel_symbols", "unrecognized", "kallsyms"),
   foreign("inspect_pe_load_config", "unrecognized", "native-binary"),
   foreign("inspect_pe_certificates", "unrecognized", "native-binary"),
   foreign("inspect_pe_resources", "unrecognized", "native-binary"),

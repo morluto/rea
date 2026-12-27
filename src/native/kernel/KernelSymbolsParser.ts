@@ -27,7 +27,10 @@ import {
   type KernelSymbol,
   type KernelSymbols,
 } from "../../domain/native/kernelSymbols.js";
-import { malformedInput } from "../../domain/parseFailure.js";
+import {
+  malformedInput,
+  ParseFailureError,
+} from "../../domain/parseFailure.js";
 import {
   assertArtifactReadActive,
   readAdmittedRange,
@@ -38,6 +41,9 @@ export const KERNEL_TEXT_LIMIT = "max_text_bytes";
 const SCAN_CHUNK_BYTES = 4_194_304;
 const MARKER_BLOCK_BYTES = 65_536;
 const MAX_MARKERS = 1 << 20;
+const MAX_FULL_WALKS = 16;
+const CANDIDATES_PER_YIELD = 1_024;
+const NAMES_REGION_LIMIT = "kallsyms_names_region_bytes";
 const READ_FORMAT = "kallsyms";
 
 interface TokenTableFound {
@@ -185,12 +191,12 @@ const readMarkers = async (
       let done = false;
       for (let at = size - 4; at >= 0; at -= 4) {
         const value = view.u32(at);
-        const next = values[0];
+        const next = values[values.length - 1];
         if (next !== undefined && value >= next) {
           done = true;
           break;
         }
-        values.unshift(value);
+        values.push(value);
         if (value === 0) {
           done = true;
           break;
@@ -199,7 +205,8 @@ const readMarkers = async (
       if (done) break;
       position -= size;
     }
-    if (values[0] === 0 && values.length >= 1)
+    values.reverse();
+    if (values[0] === 0)
       candidates.push({ start: end - values.length * 4, values });
   }
   if (candidates.length > 0) return candidates;
@@ -240,6 +247,7 @@ const locateNames = async (
   handle: StableArtifactHandle,
   table: TokenTableFound,
   markers: { readonly start: number; readonly values: number[] },
+  signal: AbortSignal | undefined,
 ): Promise<Names & { readonly numSymsOffset: number }> => {
   const { alignment, order } = table;
   const last = markers.values[markers.values.length - 1] ?? 0;
@@ -250,20 +258,31 @@ const locateNames = async (
   );
   const size = markers.start - (low - alignment);
   if (size > MAX_NAMES_REGION_BYTES)
-    throw inconsistent(
+    throw new BinaryResourceFailure(
+      "structure",
+      MAX_NAMES_REGION_BYTES,
       `The kallsyms names region would span ${String(size)} bytes, above the ${String(MAX_NAMES_REGION_BYTES)}-byte limit`,
-      markers.start,
+      NAMES_REGION_LIMIT,
+      "bytes",
+      size,
     );
   const base = low - alignment;
   const region = await readAdmittedRange(READ_FORMAT, handle, base, size);
   const view = readerFor(region, order);
   const minimum = (markers.values.length - 1) * SYMBOLS_PER_MARKER;
   const hits: (Names & { numSymsOffset: number })[] = [];
+  let candidates = 0;
+  let fullWalks = 0;
   for (
     let start = alignDown(high, alignment);
     start >= low;
     start -= alignment
   ) {
+    candidates += 1;
+    if (candidates % CANDIDATES_PER_YIELD === 0) {
+      await setImmediate();
+      assertArtifactReadActive(signal);
+    }
     const numSymsAt = start - alignment - base;
     if (numSymsAt < 0) break;
     const count = view.u32(numSymsAt);
@@ -271,6 +290,23 @@ const locateNames = async (
       continue;
     const padding = region.subarray(numSymsAt + 4, start - base);
     if (padding.some((byte) => byte !== 0)) continue;
+    const tail = walkNames(
+      region,
+      start - base + last,
+      markers.start - base,
+      count - minimum,
+      [0],
+    );
+    if (tail === null || alignUp(base + tail, alignment) !== markers.start)
+      continue;
+    fullWalks += 1;
+    if (fullWalks > MAX_FULL_WALKS)
+      throw inconsistent(
+        `More than ${String(MAX_FULL_WALKS)} num_syms placements agree with the last kallsyms marker block`,
+        markers.start,
+      );
+    await setImmediate();
+    assertArtifactReadActive(signal);
     const end = walkNames(
       region,
       start - base,
@@ -308,9 +344,14 @@ const locateNames = async (
 const locateVariants = async (
   handle: StableArtifactHandle,
   variants: readonly TokenTableFound[],
+  signal: AbortSignal | undefined,
 ) => {
-  let failure: unknown;
+  let failure: ParseFailureError | undefined;
   const located = [];
+  const remember = (cause: unknown): void => {
+    if (!(cause instanceof ParseFailureError)) throw cause;
+    failure ??= cause;
+  };
   for (const table of variants)
     try {
       for (const markers of await readMarkers(handle, table))
@@ -318,13 +359,13 @@ const locateVariants = async (
           located.push({
             table,
             markers,
-            names: await locateNames(handle, table, markers),
+            names: await locateNames(handle, table, markers, signal),
           });
         } catch (cause) {
-          failure ??= cause;
+          remember(cause);
         }
     } catch (cause) {
-      failure ??= cause;
+      remember(cause);
     }
   const [only, ...rest] = located;
   if (only === undefined) throw failure;
@@ -335,6 +376,22 @@ const locateVariants = async (
     );
   return only;
 };
+
+const expandedLength = (entry: Buffer, tokens: readonly Buffer[]): number =>
+  entry.reduce((total, id) => total + (tokens[id]?.length ?? 0), 0);
+
+const nameBudgetExceeded = (
+  input: InspectKernelSymbolsInput,
+  atLeast: number,
+) =>
+  new BinaryResourceFailure(
+    "structure",
+    input.max_text_bytes,
+    `The selected symbol names need at least ${String(atLeast)} bytes, above max_text_bytes (${String(input.max_text_bytes)})`,
+    KERNEL_TEXT_LIMIT,
+    "bytes",
+    atLeast,
+  );
 
 const decodePage = (
   names: Names,
@@ -357,17 +414,13 @@ const decodePage = (
     );
     cursor += header.header + header.length;
     if (symbol >= input.offset) {
+      const nameBytes = expandedLength(entry, tokens) - 1;
+      if (nameBytes > budget.remaining)
+        throw nameBudgetExceeded(input, budget.used + nameBytes);
       const expanded = expandName(entry, tokens);
       const name = expanded.subarray(1);
       if (budget.chargeOverCommitting(storedNameBytes(name)) > 0)
-        throw new BinaryResourceFailure(
-          "structure",
-          input.max_text_bytes,
-          `The selected symbol names need at least ${String(budget.used)} bytes, above max_text_bytes (${String(input.max_text_bytes)})`,
-          KERNEL_TEXT_LIMIT,
-          "bytes",
-          budget.used,
-        );
+        throw nameBudgetExceeded(input, budget.used);
       rows.push({
         index: symbol,
         type:
@@ -414,7 +467,7 @@ export const parseKernelSymbolsFromHandle = async (
       variants[0]?.start ?? 0,
     );
   assertArtifactReadActive(signal);
-  const located = await locateVariants(handle, variants);
+  const located = await locateVariants(handle, variants, signal);
   const { table, markers, names } = located;
   const rows = decodePage(names, table.tokens, markers.values, input);
   assertArtifactReadActive(signal);
