@@ -15,6 +15,8 @@ import ghidra.program.model.data.ParameterDefinition;
 import ghidra.program.model.data.ParameterDefinitionImpl;
 import ghidra.program.model.data.ShortDataType;
 import ghidra.program.model.data.StructureDataType;
+import ghidra.program.model.data.Union;
+import ghidra.program.model.data.UnionDataType;
 import ghidra.program.model.listing.Function;
 import ghidra.program.model.listing.Parameter;
 import ghidra.program.model.listing.VariableStorage;
@@ -67,6 +69,22 @@ public class ReaAppleStackArgumentProbe extends GhidraScript {
         stack(whole, "0:16 16:4");
         sign(mixed, LONG, false, types(8, CHAR, triple, CHAR, SHORT));
         stack(mixed, "0:1 8:12 24:1 26:2");
+        DataType[] floatRegisters = {FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT, FLOAT};
+        sign(calls, LONG, false, types(8, append(floatRegisters, CHAR, aligned("padded", 8, FLOAT), CHAR)));
+        stack(calls, "0:1 8:8 16:1");
+        sign(calls, LONG, false, types(8, append(floatRegisters, CHAR,
+            aligned("vector", 16, FLOAT, FLOAT, FLOAT, FLOAT), CHAR)));
+        stack(calls, "0:1 4:16 20:1");
+        DataType shared = FLOAT;
+        for (int level = 0; level < 16; level++) {
+            Union union = (Union) currentProgram.getDataTypeManager().addDataType(
+                new UnionDataType("shared" + level), null);
+            union.add(shared);
+            union.add(shared);
+            shared = union;
+        }
+        sign(calls, LONG, false, types(8, append(floatRegisters, shared, shared)));
+        stack(calls, "0:4 4:4");
         sign(calls, LONG, false, INT, BOOL);
         stack(calls, "");
         require(!calls.hasCustomVariableStorage(), "Register-only prototypes keep dynamic storage");
@@ -101,6 +119,18 @@ public class ReaAppleStackArgumentProbe extends GhidraScript {
         structure.setPackingEnabled(true);
         for (DataType field : fields) structure.add(field);
         return structure;
+    }
+
+    private static DataType aligned(String name, int alignment, DataType... fields) {
+        StructureDataType structure = (StructureDataType) structure(name, fields);
+        structure.setExplicitMinimumAlignment(alignment);
+        return structure;
+    }
+
+    private static DataType[] append(DataType[] first, DataType... rest) {
+        List<DataType> all = new ArrayList<>(List.of(first));
+        all.addAll(List.of(rest));
+        return all.toArray(DataType[]::new);
     }
 
     private Function function(Address entry, String name) throws Exception {

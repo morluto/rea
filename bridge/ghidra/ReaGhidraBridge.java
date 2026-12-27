@@ -44,6 +44,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -110,6 +111,7 @@ import ghidra.program.model.data.DataTypeManager;
 import ghidra.program.model.data.FunctionDefinitionDataType;
 import ghidra.program.model.data.ParameterDefinition;
 import ghidra.program.model.data.TypeDef;
+import ghidra.program.model.data.Union;
 import ghidra.program.model.data.MutabilitySettingsDefinition;
 import ghidra.program.model.data.Undefined;
 import ghidra.program.model.lang.OperandType;
@@ -3422,6 +3424,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
                 function.getCallingConventionName()) || function.hasVarArgs()) return;
         Parameter[] parameters = function.getParameters();
         VariableStorage[] storage = new VariableStorage[parameters.length];
+        Map<DataType, Optional<FloatMembers>> floatMembers = new HashMap<>();
         long next = 0;
         boolean moved = false;
         for (int index = 0; index < parameters.length; index++) {
@@ -3430,8 +3433,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
             if (!storage[index].hasStackStorage()) continue;
             DataType type = parameters[index].getDataType();
             int size = parameters[index].getLength();
-            boolean slots = isAggregate(type) && homogeneousFloat(type) == null;
-            long alignment = slots ? Math.max(8, type.getAlignment()) : naturalAlignment(type);
+            DataType element = homogeneousFloat(type, floatMembers);
+            boolean slots = isAggregate(type) && element == null;
+            long alignment = slots ? Math.max(8, type.getAlignment()) :
+                Math.max(1, (element == null ? untypedef(type) : element).getLength());
             long offset = Math.ceilDiv(next, alignment) * alignment;
             next = offset + (slots ? Math.ceilDiv(size, 8) * 8L : size);
             if (storage[index].isStackStorage() && storage[index].getStackOffset() == offset) continue;
@@ -3462,28 +3467,41 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return base instanceof Composite || base instanceof Array;
     }
 
-    private static long naturalAlignment(DataType type) {
-        DataType element = homogeneousFloat(type);
-        return Math.max(1, (element == null ? untypedef(type) : element).getLength());
+    private record FloatMembers(DataType element, long count) {}
+
+    private static DataType homogeneousFloat(DataType type, Map<DataType, Optional<FloatMembers>> known) {
+        FloatMembers members = floatMembers(type, known);
+        return members != null && members.count() * members.element().getLength() == type.getLength() ?
+            members.element() : null;
     }
 
-    private static DataType homogeneousFloat(DataType type) {
-        DataType element = floatElement(type);
-        return element != null && type.getLength() <= 4 * element.getLength() ? element : null;
-    }
-
-    private static DataType floatElement(DataType type) {
+    private static FloatMembers floatMembers(DataType type, Map<DataType, Optional<FloatMembers>> known) {
         DataType base = untypedef(type);
-        if (base instanceof AbstractFloatDataType) return base;
-        if (base instanceof Array array) return floatElement(array.getDataType());
-        if (!(base instanceof Composite composite)) return null;
-        DataType common = null;
-        for (DataTypeComponent component : composite.getDefinedComponents()) {
-            DataType element = floatElement(component.getDataType());
-            if (element == null || common != null && common.getLength() != element.getLength()) return null;
-            common = element;
+        Optional<FloatMembers> found = known.get(base);
+        if (found == null) {
+            found = Optional.ofNullable(findFloatMembers(base, known))
+                .filter(members -> members.count() >= 1 && members.count() <= 4);
+            known.put(base, found);
         }
-        return common;
+        return found.orElse(null);
+    }
+
+    private static FloatMembers findFloatMembers(DataType base, Map<DataType, Optional<FloatMembers>> known) {
+        if (base instanceof AbstractFloatDataType) return new FloatMembers(base, 1);
+        if (base instanceof Array array) {
+            FloatMembers members = floatMembers(array.getDataType(), known);
+            return members == null ? null : new FloatMembers(members.element(), members.count() * array.getNumElements());
+        }
+        if (!(base instanceof Composite composite)) return null;
+        DataType element = null;
+        long count = 0;
+        for (DataTypeComponent component : composite.getDefinedComponents()) {
+            FloatMembers members = floatMembers(component.getDataType(), known);
+            if (members == null || element != null && element.getLength() != members.element().getLength()) return null;
+            element = members.element();
+            count = base instanceof Union ? Math.max(count, members.count()) : count + members.count();
+        }
+        return element == null ? null : new FloatMembers(element, count);
     }
 
     private static Map<String, DataType> mergeCallerTypeMaps(

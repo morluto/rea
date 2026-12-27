@@ -86,7 +86,10 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   packed `int`, `int`, `_Bool`, `_Bool`, `short`, `long`; a `float` directly
   after a three-`float` structure; a 16-byte structure kept whole when one
   integer register is left; and a 12-byte integer structure in whole 8-byte
-  slots. It also checks the stack arguments a caller passes, that reapplying a
+  slots. Storage-only cases use offsets measured from the same compiler for a
+  padded one-`float` structure, which takes whole slots, a 16-byte-aligned
+  four-`float` structure, which stays packed, and unions that share member
+  types. It also checks the stack arguments a caller passes, that reapplying a
   signature replaces the earlier storage, and that variadic and register-only
   prototypes keep Ghidra's storage. The `ghidra-bridge-sources` CI job runs it.
   It does not cover signatures Ghidra recovers itself or imports from DWARF; the
