@@ -82,7 +82,10 @@ import {
   projectOciImageLayoutViewSteps,
 } from "./ociImageLayoutView.js";
 import { projectNativeExportsView } from "./nativeExportsView.js";
-import { projectPeImportsView } from "./peImportsView.js";
+import {
+  projectPeImportsView,
+  projectPeImportsViewSteps,
+} from "./peImportsView.js";
 import {
   projectPeResourcesView,
   projectPeResourcesViewSteps,
@@ -258,6 +261,10 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (view.kind === "summary" && parent.operation === "inspect_pe_imports") {
+    const result = yield* projectPeImportsViewSteps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_pe_resources") {
     const result = yield* projectPeResourcesViewSteps(parent, view);
     return () => result;
