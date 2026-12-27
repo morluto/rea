@@ -1457,6 +1457,7 @@
 - Report truncated ZIP archives whose entry sizes follow the data, with an undetermined entry boundary when the descriptor cannot be established. [#23477](https://github.com/morluto/rea/pull/23477). Thanks @Febrianggi.
 
 - Report invalid UTF-8 in Ogg Opus user comments, including comments split across pages. Vendor metadata and audio remain available. [#25637](https://github.com/morluto/rea/pull/25637). Thanks @ShuaixinHuang.
+- Report invalid UTF-8 in long Ogg Opus vendor strings, including strings split across pages. The vendor display limit and audio extraction stay unchanged. [#25700](https://github.com/morluto/rea/pull/25700). Thanks [@ShuaixinHuang](https://github.com/ShuaixinHuang).
 
 - Report an Ogg Opus file whose OpusTags packet ends inside its vendor or comment list as truncated, instead of listing the bytes after it as complete audio. [#22565](https://github.com/morluto/rea/pull/22565). Thanks @Plastic-time.
 
