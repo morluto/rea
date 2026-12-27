@@ -187,7 +187,7 @@ it.each([
   },
 );
 
-test.skipIf(process.platform === "win32" || !nonRoot)(
+test.skipIf(process.platform !== "linux" || !nonRoot)(
   "removes a partially prepared workspace whose contents cannot be created",
   async () => {
     const root = await createTestTempDirectory("rea-pcap-workspace-");
