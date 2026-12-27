@@ -64,3 +64,40 @@ cliTest(
     });
   },
 );
+
+cliTest.for([
+  {
+    rule: "a power-of-two block size",
+    field: "blockSize",
+    arguments: [
+      "inspect-byte-entropy",
+      "/nonexistent/sample.bin",
+      "--block-size=384",
+    ],
+  },
+  {
+    rule: "a one-based source line",
+    field: "line",
+    arguments: [
+      "trace-web-source-location",
+      "/nonexistent/manifest.json",
+      "0",
+      "/nonexistent/app.js.map",
+      "https://example.test/app.js.map",
+      "0",
+      "0",
+    ],
+  },
+])(
+  "requires $rule before reading files",
+  async ({ field, arguments: command }, { cli }) => {
+    const result = await cli.run({ arguments: [...command, "--json"] });
+    expect(result.exitCode).toBe(1);
+    expect(result.json).toMatchObject({
+      code: "VALIDATION_ERROR",
+      fieldErrors: [
+        expect.objectContaining({ path: expect.stringContaining(field) }),
+      ],
+    });
+  },
+);
