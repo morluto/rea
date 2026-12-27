@@ -7,6 +7,7 @@ import type {
 } from "./webScreenshot.js";
 import {
   AnalysisResourceConstraintError,
+  fixedCeilingConstraint,
   unsupportedTarget,
 } from "./analysisErrorCore.js";
 import {
@@ -478,35 +479,55 @@ const pngWorkingMemoryError = (
   before: Pick<ParsedPng, "width" | "height"> | null,
   after: Pick<ParsedPng, "width" | "height"> | null,
   regionMetadataBytes = 0n,
-) =>
-  new AnalysisResourceConstraintError(
+): AnalysisResourceConstraintError => {
+  const estimate = before === null ? "at least" : "an estimated";
+  const reason = `Screenshot comparison needs ${estimate} ${String(estimateBytes)} bytes of working memory, over the ${String(maximumBytes)}-byte budget.`;
+  const reportedLimits = {
+    boundary: "png-screenshot-comparison",
+    estimated_working_memory_bytes: estimateBytes.toString(),
+    maximum_working_memory_bytes: maximumBytes,
+    ...(regionMetadataBytes === 0n
+      ? {}
+      : { estimated_region_metadata_bytes: regionMetadataBytes.toString() }),
+    before_dimensions:
+      before === null ? null : { width: before.width, height: before.height },
+    after_dimensions:
+      after === null ? null : { width: after.width, height: after.height },
+  };
+  if (estimateBytes > BigInt(SCREENSHOT_WORKING_MEMORY_BUDGET.maximum))
+    return fixedCeilingConstraint(
+      "compare_web_screenshots",
+      "memory",
+      reason,
+      {
+        name: "The screenshot comparison working-memory ceiling",
+        kind: "bytes",
+        limit: SCREENSHOT_WORKING_MEMORY_BUDGET.maximum,
+        unit: "bytes",
+        narrowing:
+          regionMetadataBytes === 0n
+            ? "Capture smaller screenshots or reduce their viewport dimensions."
+            : "Capture smaller screenshots or compare fewer regions.",
+      },
+      { reportedLimits },
+    );
+
+  return new AnalysisResourceConstraintError(
     "compare_web_screenshots",
     "memory",
-    `Screenshot comparison needs an estimated ${String(estimateBytes)} bytes of working memory, over the ${String(maximumBytes)}-byte budget.`,
-    {
-      boundary: "png-screenshot-comparison",
-      estimated_working_memory_bytes: estimateBytes.toString(),
-      maximum_working_memory_bytes: maximumBytes,
-      ...(regionMetadataBytes === 0n
-        ? {}
-        : { estimated_region_metadata_bytes: regionMetadataBytes.toString() }),
-      before_dimensions:
-        before === null ? null : { width: before.width, height: before.height },
-      after_dimensions:
-        after === null ? null : { width: after.width, height: after.height },
-    },
+    reason,
+    reportedLimits,
     {
       retryable: false,
       limit: parameterBudgetLimit(
         "max_working_memory_bytes",
         SCREENSHOT_WORKING_MEMORY_BUDGET,
         maximumBytes,
-        estimateBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-          ? Number(estimateBytes)
-          : estimateBytes,
+        before === null ? undefined : Number(estimateBytes),
       ),
     },
   );
+};
 
 const inflatePng = (
   compressed: Buffer,

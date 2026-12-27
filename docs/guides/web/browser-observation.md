@@ -311,7 +311,8 @@ to compare as a static PNG.
 budget before inflating either image. The default is 256 MiB. Long pages at
 device scale 2 can need more: two 2880 × 14000 captures need about 540 MiB. Set
 `max_working_memory_bytes` (CLI `--max-working-memory-bytes`) up to 2 GiB for
-such a pair; the refusal reports the bytes this pair needs. This is a processing
+such a pair. The refusal reports the estimated bytes. Above 2 GiB, capture
+smaller screenshots or compare fewer regions. This is a processing
 buffer budget for this operation, not a PNG dimension limit, CDP transport
 limit, or process RSS guarantee. Header-valid dimensions that exceed the
 budget return `resource_constraint` with `details.resource: "memory"` and the
