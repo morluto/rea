@@ -141,6 +141,7 @@ export const COFF_MACHINES: ReadonlyMap<number, MachineFacts> = new Map([
 ]);
 
 const UNINITIALIZED_DATA = 0x80;
+const SECTION_TYPE_NO_PAD = 0x8;
 const FIRST_SPECIAL_SECTION_NUMBER = 0xfffe;
 
 const FILE_FLAGS: readonly (readonly [number, string])[] = [
@@ -282,7 +283,9 @@ export const coffSectionAlignment = (
 ): number | null => {
   const encoded =
     (characteristics & SECTION_ALIGN_MASK) >>> SECTION_ALIGN_SHIFT;
-  return encoded === 0 || encoded > 14 ? null : 1 << (encoded - 1);
+  if (encoded === 0)
+    return (characteristics & SECTION_TYPE_NO_PAD) !== 0 ? 1 : null;
+  return encoded > 14 ? null : 1 << (encoded - 1);
 };
 
 export const hasComdatFlag = (characteristics: number): boolean =>

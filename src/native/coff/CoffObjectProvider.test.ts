@@ -353,3 +353,14 @@ describe("COFF edge encodings", () => {
     expect(await refusal(bytes)).toBeInstanceOf(Error);
   });
 });
+
+describe("COFF legacy alignment", () => {
+  it("reads IMAGE_SCN_TYPE_NO_PAD as one-byte alignment", async () => {
+    const value = await report(
+      coffFile({
+        sections: [{ data: Buffer.alloc(4), characteristics: 0x48 }],
+      }),
+    );
+    expect(value.sections).toMatchObject([{ alignment: 1 }]);
+  });
+});
