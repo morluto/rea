@@ -518,7 +518,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
       cancel: covered(
         test(
           "src/binaryNinjaHeadless/BinaryNinjaHeadlessSessionClient.test.ts",
-          "stops the interpreter when the caller cancels during load, then recovers",
+          "keeps a typed abort reason separate from bridge cleanup and recovers (%s)",
         ),
       ),
       cleanup: covered(
