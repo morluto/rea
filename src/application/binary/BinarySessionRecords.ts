@@ -1,6 +1,7 @@
 import type {
   EvidenceInspectionRecords,
   EvidenceMembershipSnapshot,
+  EvidenceOperationInspection,
 } from "../../domain/evidenceRecordSummary.js";
 import { bindSnapshotReplayExecution } from "./SessionEvidenceReuse.js";
 import type { AnalysisProfileCommitment } from "../../domain/analysisProfile.js";
@@ -176,6 +177,16 @@ export abstract class BinarySessionRecords {
 
   evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
     return this.#records.evidenceInspectionRecords(operation);
+  }
+
+  evidenceOperationInspectionSteps(
+    operation: string,
+    checkpoint: () => boolean,
+  ): Generator<void, EvidenceOperationInspection> {
+    return this.#records.evidenceOperationInspectionSteps(
+      operation,
+      checkpoint,
+    );
   }
 
   captureEvidenceMembership(): EvidenceMembershipSnapshot {
