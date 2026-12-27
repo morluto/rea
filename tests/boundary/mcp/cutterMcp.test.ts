@@ -1,4 +1,4 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
+import type { Client } from "@modelcontextprotocol/client";
 import { chmod, writeFile } from "node:fs/promises";
 import { createServer as createNetServer } from "node:net";
 import { createHmac } from "node:crypto";
@@ -13,7 +13,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { silentLogger } from "../../../src/logger.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const assertUncertainEvidence = async (
   client: Client,
@@ -222,19 +222,15 @@ it("preserves live Cutter command Evidence and parity through the MCP boundary",
       providerEnvironment: { ...process.env, REA_CUTTER_BRIDGE_DIR: directory },
     },
   );
-  const client = new Client(
-    { name: "cutter-mcp-boundary", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "cutter-mcp-boundary",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
 
   const discovery = await client.callTool({
     name: "list_cutter_sessions",

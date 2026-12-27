@@ -15,13 +15,18 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
-  "preserves signed ar member timestamps through CLI and MCP inventories",
+  "preserves ar names containing NRO0 and signed timestamps through CLI and MCP inventories",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-ar-timestamps-");
     const source = join(root, "library.a");
-    const timestamps = [-86_400, -1, 0, 1_700_000_000];
-    const members = timestamps.map((timestamp, index) => {
-      const member = arMember(`member${String(index)}.o/`, "stored bytes");
+    const entries = [
+      ["member0-NRO0.o", -86_400],
+      ["member1.o", -1],
+      ["member2.o", 0],
+      ["member3.o", 1_700_000_000],
+    ] as const;
+    const members = entries.map(([name, timestamp]) => {
+      const member = arMember(`${name}/`, "stored bytes");
       member.write(String(timestamp).padEnd(12), 16, "ascii");
       return member;
     });
@@ -57,12 +62,7 @@ cliTest(
             logical_path,
             format_metadata?.kind === "ar-entry" ? format_metadata.mtime : null,
           ]),
-      ).toEqual(
-        timestamps.map((timestamp, index) => [
-          `member${String(index)}.o`,
-          timestamp,
-        ]),
-      );
+      ).toEqual(entries);
     }
   },
 );

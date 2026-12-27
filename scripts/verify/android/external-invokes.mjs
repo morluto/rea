@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { delimiter, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { artifactMcpCall } from "../../lib/artifact-e2e.mjs";
 import { withVerifierCleanup } from "../../lib/verifier-cleanup.mjs";
+import { registerVerifierMcpCleanup } from "../../lib/verifier-mcp-owner.mjs";
 import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../lib/mcp-verification-environment.mjs";
 import {
   requireMcpOutput,
@@ -16,6 +16,7 @@ import {
   completeEvidenceClient,
   completeEvidenceToolArguments,
 } from "../../lib/complete-evidence.mjs";
+import { createOwnedMcpStdioTransport } from "../../lib/owned-mcp-stdio.mjs";
 
 const operation = "trace_android_references";
 const className = "android.app.NotificationManager";
@@ -107,21 +108,27 @@ const verifyApk = async (options, path, dexEntry) => {
     cliResults.push(
       check(await cli(options, path, index), digest, index, dexEntry),
     );
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [options.entrypoint, "mcp"],
+    arguments: [options.entrypoint, "mcp"],
     cwd: options.repository,
-    env: {
+    hostEnvironment: {
       ...options.environment,
       ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
     },
-    stderr: "pipe",
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
   const client = completeEvidenceClient(
     new Client({
       name: "rea-real-external-references",
       version: "1",
     }),
+  );
+  const cleanup = registerVerifierMcpCleanup(
+    options.fixture,
+    client,
+    transport,
   );
   await withVerifierCleanup(async () => {
     await client.connect(transport, { timeout: 30_000 });
@@ -182,7 +189,7 @@ const verifyApk = async (options, path, dexEntry) => {
       dexEntry,
     );
     assert.deepEqual(replay.normalized_result, cliResults[0].normalized_result);
-  }, [() => client.close(), () => transport.close()]);
+  }, cleanup);
   assert.equal(
     await sha256File(path),
     digest,
@@ -261,18 +268,24 @@ const checkSiteBudget = (value, digest) => {
 const verifySiteBudget = async (options, path, control) => {
   const digest = await sha256File(path);
   const first = checkSiteBudget(await cli(options, path, 0), digest);
-  const transport = new StdioClientTransport({
+  const transport = await createOwnedMcpStdioTransport({
     command: process.execPath,
-    args: [options.entrypoint, "mcp"],
+    arguments: [options.entrypoint, "mcp"],
     cwd: options.repository,
-    env: {
+    hostEnvironment: {
       ...options.environment,
       ...INLINE_EVIDENCE_MCP_ENVIRONMENT,
     },
-    stderr: "pipe",
+    expectedCommand: null,
+    sweepTokenOwnedProcesses: true,
   });
   const client = completeEvidenceClient(
     new Client({ name: "rea-external-site-budget", version: "1" }),
+  );
+  const cleanup = registerVerifierMcpCleanup(
+    options.fixture,
+    client,
+    transport,
   );
   await withVerifierCleanup(async () => {
     await client.connect(transport, { timeout: 30_000 });
@@ -321,7 +334,7 @@ const verifySiteBudget = async (options, path, control) => {
       digest,
     );
     assert.deepEqual(replay.normalized_result, first.normalized_result);
-  }, [() => client.close(), () => transport.close()]);
+  }, cleanup);
   assert.equal(await sha256File(path), digest);
   console.log(
     "PASS site-heavy CLI/MCP complete11 callers, partial positions, bounded output, target replacement/recovery and awaited cleanup",

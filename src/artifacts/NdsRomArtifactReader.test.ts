@@ -178,6 +178,52 @@ describe("Nintendo DS ROM reader", () => {
     },
   );
 
+  it.each([
+    { unit: "DSi-enhanced", unitCode: 2, arm9i: 0x4000, arm7i: 0x7fff_0000 },
+    { unit: "DSi", unitCode: 3, arm9i: 0x7fff_0000, arm7i: 0x4000 },
+  ])(
+    "reports the ARM9i and ARM7i binaries of a $unit ROM as unknown coverage",
+    async ({ unitCode, arm9i, arm7i }) => {
+      const rom = ndsRomFixture();
+      rom[0x12] = unitCode;
+      rom.writeUInt32LE(arm9i, 0x1c0);
+      rom.writeUInt32LE(0x100, 0x1cc);
+      rom.writeUInt32LE(arm7i, 0x1d0);
+      rom.writeUInt32LE(0x80, 0x1dc);
+      const result = await read(resealNdsHeader(rom));
+      expect(result.coverage).toEqual([
+        {
+          status: "unknown",
+          limitations: [
+            `DS header declares a DSi ARM9i binary at ${String(arm9i)} (256 bytes); it is not listed.`,
+            `DS header declares a DSi ARM7i binary at ${String(arm7i)} (128 bytes); it is not listed.`,
+          ],
+        },
+      ]);
+      expect(result.entries.map((entry) => entry.path)).toEqual([
+        "arm9.bin",
+        "arm7.bin",
+        "overlays/arm9/overlay_0000.bin",
+        "data/readme.txt",
+        "data/data/a.bin",
+      ]);
+    },
+  );
+
+  it.each([
+    { name: "a DSi ROM with empty DSi binaries", unitCode: 3, size: 0 },
+    { name: "a DS ROM with bytes in the DSi fields", unitCode: 0, size: 0x100 },
+  ])("keeps $name complete", async ({ unitCode, size }) => {
+    const rom = ndsRomFixture();
+    rom[0x12] = unitCode;
+    for (const at of [0x1c0, 0x1d0]) {
+      rom.writeUInt32LE(0x4000, at);
+      rom.writeUInt32LE(size, at + 12);
+    }
+    const result = await read(resealNdsHeader(rom));
+    expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
+  });
+
   it("reports a payload appended past the cartridge capacity as unknown coverage", async () => {
     const base = ndsRomFixture();
     const capacity = 128 * 1024;
@@ -206,6 +252,27 @@ describe("Nintendo DS ROM reader", () => {
     expect(
       result.contents.get("data/readme.txt")?.equals(NDS_FIXTURE_FILES.readme),
     ).toBe(true);
+  });
+
+  it("reports nonzero bytes in the cartridge unreadable area as unknown coverage", async () => {
+    const rom = ndsRomFixture();
+    rom.write("HIDDEN", 0x1000, "latin1");
+    const result = await read(rom);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "6 nonzero byte(s) in the DS cartridge unreadable area, the first at offset 4096, were not exposed as entries.",
+        ],
+      },
+    ]);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "arm9.bin",
+      "arm7.bin",
+      "overlays/arm9/overlay_0000.bin",
+      "data/readme.txt",
+      "data/data/a.bin",
+    ]);
   });
 
   it("keeps an untrimmed dump padded to the cartridge capacity complete", async () => {

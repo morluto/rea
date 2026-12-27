@@ -226,7 +226,8 @@ describe("JavaScript application comparison workflows", () => {
 
 describe("JavaScript application workflow cancellation", () => {
   it("stops resolving retained version-comparison sources when the caller cancels mid-request", () => {
-    const { left, right } = JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE;
+    const { left, right } =
+      JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input;
     const sources = [left, right];
     const controller = new AbortController();
     const reason = { request: "cancel version comparison" };

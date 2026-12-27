@@ -5,6 +5,8 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { Image4ArtifactReader } from "./Image4ArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -56,24 +58,20 @@ it("inventories an IM4P payload and extracts the stored bytes", async () => {
     },
   });
   const directory = await createTestTempDirectory("rea-img4-extract-");
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: "apple-img4",
-      outputRoot: join(directory, "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    expect(
-      (await readFile(join(extracted.output_root, "payload"))).equals(
-        SAMPLE_PAYLOAD,
-      ),
-    ).toBe(true);
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: path,
+    inputFormat: "apple-img4",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  expect(
+    (await readFile(join(extracted.output_root, "payload"))).equals(
+      SAMPLE_PAYLOAD,
+    ),
+  ).toBe(true);
 });
 
 it("extracts an IMG4 manifest and restore info and refuses an encrypted payload", async () => {
@@ -86,40 +84,36 @@ it("extracts an IMG4 manifest and restore info and refuses an encrypted payload"
     im4m({ digest: Buffer.alloc(32, 0xab) }),
   );
   const path = await writeImage("firmware.img4", file);
-  const reader = new Image4ArtifactReader(path);
-  try {
-    const { entries, metadata } = await readAll(reader);
-    expect(entries.map((entry) => entry.path)).toEqual([
-      "payload",
-      "manifest.der",
-      "restore-info.der",
-    ]);
-    const payloadEntry = entries[0];
-    expect(payloadEntry).toMatchObject({
-      encrypted: true,
-      unpacked: false,
-      formatMetadata: {
-        kind: "apple-img4-entry",
-        decoded: false,
-        role: "payload",
-      },
-    });
-    await expect(reader.open(payloadEntry!)).rejects.toMatchObject({
-      reason: "unavailable",
-    });
-    const manifest = await buffer(await reader.open(entries[1]!));
-    expect(manifest[0]).toBe(0x30);
-    expect(manifest.includes(Buffer.from("IM4M"))).toBe(true);
-    const restore = await buffer(await reader.open(entries[2]!));
-    expect(restore[0]).toBe(0x30);
-    expect(restore.includes(Buffer.from("BNCN"))).toBe(true);
-    const json = JSON.stringify(metadata);
-    expect(json).not.toContain(SAMPLE_IV.toString("hex"));
-    expect(json).not.toContain(SAMPLE_KEY.toString("hex"));
-    expect(json).not.toContain("BOOTNONCE-SECRET-VALUE!!");
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new Image4ArtifactReader(path));
+  const { entries, metadata } = await readAll(reader);
+  expect(entries.map((entry) => entry.path)).toEqual([
+    "payload",
+    "manifest.der",
+    "restore-info.der",
+  ]);
+  const payloadEntry = entries[0];
+  expect(payloadEntry).toMatchObject({
+    encrypted: true,
+    unpacked: false,
+    formatMetadata: {
+      kind: "apple-img4-entry",
+      decoded: false,
+      role: "payload",
+    },
+  });
+  await expect(reader.open(payloadEntry!)).rejects.toMatchObject({
+    reason: "unavailable",
+  });
+  const manifest = await buffer(await reader.open(entries[1]!));
+  expect(manifest[0]).toBe(0x30);
+  expect(manifest.includes(Buffer.from("IM4M"))).toBe(true);
+  const restore = await buffer(await reader.open(entries[2]!));
+  expect(restore[0]).toBe(0x30);
+  expect(restore.includes(Buffer.from("BNCN"))).toBe(true);
+  const json = JSON.stringify(metadata);
+  expect(json).not.toContain(SAMPLE_IV.toString("hex"));
+  expect(json).not.toContain(SAMPLE_KEY.toString("hex"));
+  expect(json).not.toContain("BOOTNONCE-SECRET-VALUE!!");
 });
 
 it("marks coverage unknown when the manifest DGST does not match the payload", async () => {
@@ -127,78 +121,66 @@ it("marks coverage unknown when the manifest DGST does not match the payload", a
     im4p({ type: "ibot", payload: Buffer.from("kernel-bytes") }),
     im4m({ digest: Buffer.alloc(48, 0xab) }),
   );
-  const reader = new Image4ArtifactReader(
-    await writeImage("firmware.img4", file),
+  const reader = closedAfterTest(
+    new Image4ArtifactReader(await writeImage("firmware.img4", file)),
   );
-  try {
-    const { coverage } = await readAll(reader);
-    expect(coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [
-          "Image4 manifest DGST does not match the SHA-384 digest of the encoded IM4P element.",
-        ],
-      },
-    ]);
-  } finally {
-    await reader.close();
-  }
+  const { coverage } = await readAll(reader);
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "Image4 manifest DGST does not match the SHA-384 digest of the encoded IM4P element.",
+      ],
+    },
+  ]);
 });
 
 it("marks an LZVN bvxn payload compressed and returns the stored bytes", async () => {
   const payload = Buffer.from("bvxn-stored-bytes");
   const path = await writeImage("kernelcache-lzvn.im4p", im4p({ payload }));
-  const reader = new Image4ArtifactReader(path);
-  try {
-    const { entries, coverage, metadata } = await readAll(reader);
-    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
-    expect(entries[0]).toMatchObject({
-      encrypted: false,
-      unpacked: false,
-      declaredSize: payload.length,
-      compressedSize: payload.length,
-      formatMetadata: {
-        decoded: false,
-        compression: "bvxn",
-        encrypted: false,
-      },
-    });
-    expect(metadata?.payload).toMatchObject({
+  const reader = closedAfterTest(new Image4ArtifactReader(path));
+  const { entries, coverage, metadata } = await readAll(reader);
+  expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+  expect(entries[0]).toMatchObject({
+    encrypted: false,
+    unpacked: false,
+    declaredSize: payload.length,
+    compressedSize: payload.length,
+    formatMetadata: {
+      decoded: false,
       compression: "bvxn",
-      payload_magic: "bvxn",
-    });
-    expect((await buffer(await reader.open(entries[0]!))).equals(payload)).toBe(
-      true,
-    );
-  } finally {
-    await reader.close();
-  }
+      encrypted: false,
+    },
+  });
+  expect(metadata?.payload).toMatchObject({
+    compression: "bvxn",
+    payload_magic: "bvxn",
+  });
+  expect((await buffer(await reader.open(entries[0]!))).equals(payload)).toBe(
+    true,
+  );
 });
 
 it("returns stored bvx2 bytes and does not mark them decoded", async () => {
   const payload = Buffer.from("bvx2-stored-bytes");
   const path = await writeImage("kernelcache.im4p", im4p({ payload }));
-  const reader = new Image4ArtifactReader(path);
-  try {
-    const { entries, coverage } = await readAll(reader);
-    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
-    expect(entries[0]).toMatchObject({
+  const reader = closedAfterTest(new Image4ArtifactReader(path));
+  const { entries, coverage } = await readAll(reader);
+  expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+  expect(entries[0]).toMatchObject({
+    encrypted: false,
+    unpacked: false,
+    declaredSize: payload.length,
+    compressedSize: payload.length,
+    formatMetadata: {
+      decoded: false,
+      compression: "bvx2",
       encrypted: false,
-      unpacked: false,
-      declaredSize: payload.length,
-      compressedSize: payload.length,
-      formatMetadata: {
-        decoded: false,
-        compression: "bvx2",
-        encrypted: false,
-      },
-    });
-    expect((await buffer(await reader.open(entries[0]!))).equals(payload)).toBe(
-      true,
-    );
-  } finally {
-    await reader.close();
-  }
+    },
+  });
+  expect((await buffer(await reader.open(entries[0]!))).equals(payload)).toBe(
+    true,
+  );
 });
 
 it("lists only the manifest for IM4M and only the payload for IM4P", async () => {
@@ -227,15 +209,11 @@ it("refuses to open a payload whose keybag is a constructed OCTET STRING", async
     "constructed-keybag.im4p",
     im4p({ keybag: tlv(0x24, bag) }),
   );
-  const reader = new Image4ArtifactReader(path);
-  try {
-    const { entries, coverage } = await readAll(reader);
-    expect(entries[0]).toMatchObject({ path: "payload", encrypted: true });
-    await expect(reader.open(entries[0]!)).rejects.toMatchObject({
-      reason: "unavailable",
-    });
-    expect(JSON.stringify(coverage)).not.toContain('"complete"');
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new Image4ArtifactReader(path));
+  const { entries, coverage } = await readAll(reader);
+  expect(entries[0]).toMatchObject({ path: "payload", encrypted: true });
+  await expect(reader.open(entries[0]!)).rejects.toMatchObject({
+    reason: "unavailable",
+  });
+  expect(JSON.stringify(coverage)).not.toContain('"complete"');
 });

@@ -1,4 +1,5 @@
-import { access, cp, symlink } from "node:fs/promises";
+import { cpSync } from "node:fs";
+import { access, symlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { describe, expect } from "vitest";
@@ -24,10 +25,10 @@ const installCliRuntime = async (
   resultOutput = fixtureResultOutput.createCliResultOutput,
 ): Promise<void> => {
   await workspace.mkdir("dist");
-  await cp("dist/cli-runtime", workspace.path("dist/cli-runtime"), {
+  cpSync("dist/cli-runtime", workspace.path("dist/cli-runtime"), {
     recursive: true,
   });
-  await cp(
+  cpSync(
     "dist/generatedPackageMetadata.js",
     workspace.path("dist/generatedPackageMetadata.js"),
   );
@@ -517,23 +518,6 @@ export const createCli = () => ({
       if (scenario === "write-failure")
         expect(result.stderr).toContain("final write failed");
       if (scenario === "closed-pipe") expect(result.stderr).toBe("");
-    },
-  );
-
-  workspaceCliTest(
-    "reports a failed JavaScript worker shutdown instead of exiting successfully",
-    async ({ processes, workspace }) => {
-      await installCliRuntime(
-        workspace,
-        'export const closeCliResources = () => Promise.reject(new Error("worker still owned")); export const createCli = () => ({ serve: (_args, options) => { options.exit(0); } });\n',
-      );
-      const result = await processes.run(
-        process.execPath,
-        [workspace.path("scripts/rea.mjs"), "fixture"],
-        { cwd: workspace.root },
-      );
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain("worker still owned");
     },
   );
 

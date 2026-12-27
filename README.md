@@ -62,8 +62,8 @@ or the [rea-agents npm package](https://www.npmjs.com/package/rea-agents).
 Setup works with the [supported agents](docs/getting-started/installation.md#supported-agents);
 other agents that support local MCP servers can use
 [manual registration](docs/getting-started/installation.md#mcp-registry). The
-[installation guide](docs/getting-started/installation.md) also covers updates
-and troubleshooting.
+[installation guide](docs/getting-started/installation.md) also covers NixOS,
+updates and troubleshooting. The Nix package includes Node.js.
 
 ## Showcases
 

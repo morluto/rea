@@ -23,7 +23,7 @@ import { createEvidence, type Evidence } from "./evidence.js";
 import { unknownTarget } from "./targetIdentity.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import { findChangedBehavior } from "./changedBehavior.js";
-import { verifyReconstruction } from "./reconstructionVerification.js";
+import { verifyReconstruction } from "../../tests/support/verifyReconstruction.js";
 import { correlateStaticAndRuntime } from "./staticRuntimeCorrelation.js";
 import { functionDossierSchema } from "./native/functionDossier.js";
 import { enhancedInputSchemas } from "../contracts/enhancedInputs.js";
@@ -41,6 +41,9 @@ const compareFunctions = (
     request,
   );
 
+const compareNormalized = (left: Evidence, right: Evidence) =>
+  compareFunctions(left, right, { includeNormalizedViews: true });
+
 const G_HIDRA = {
   id: "ghidra",
   name: "Ghidra",
@@ -55,13 +58,15 @@ const observe = (
     readonly name: string;
     readonly version: string;
   } = G_HIDRA,
+  architecture: "x86" | "mips" = "x86",
+  relationshipCoverage?: { readonly status: "complete" },
 ): Evidence =>
   createEvidence(
     {
       path: `/tmp/wallace-${digest}`,
       sha256: digest.repeat(64),
-      format: "pe",
-      architecture: "x86",
+      format: architecture === "mips" ? "elf" : "pe",
+      architecture,
     },
     provider,
     {
@@ -72,8 +77,32 @@ const observe = (
       result: functionDossierSchema.parse(wallaceDossier(dossier)),
       confidence: "observed",
       authority: "shipped-artifact",
+      ...(relationshipCoverage === undefined ? {} : { relationshipCoverage }),
     },
   );
+
+const observeComplete = (digest: string, dossier: object): Evidence =>
+  observe(
+    digest,
+    {
+      ...dossier,
+      facet_availability: {
+        callers: { available: true },
+        callees: { available: true },
+      },
+    },
+    G_HIDRA,
+    "x86",
+    { status: "complete" },
+  );
+
+const NAMED_SYMBOL = {
+  primary: true,
+  dynamic: false,
+  external: false,
+  type: "function",
+  source: "user_defined" as const,
+};
 
 const capture = (digit: string): Evidence =>
   createEvidence(
@@ -115,9 +144,7 @@ describe("wallace relocation-only function pair", () => {
 
   it("keeps every exact dimension, count, and status unchanged by normalized views", () => {
     const exact = compareFunctions(left, right);
-    const normalized = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
+    const normalized = compareNormalized(left, right);
     expect(normalized.dimensions).toEqual(exact.dimensions);
     expect(normalized.changes).toEqual(exact.changes);
     expect(normalized.summary).toEqual(exact.summary);
@@ -139,9 +166,7 @@ describe("wallace relocation-only function pair", () => {
   });
 
   it("leaves relocation-only views unknown when masked callees cannot be matched", () => {
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
+    const result = compareNormalized(left, right);
     for (const name of ["pseudocode_normalized", "assembly_normalized"]) {
       const projection = view(result, name);
       expect(projection?.left_digest).toBe(projection?.right_digest);
@@ -171,9 +196,7 @@ describe("wallace relocation-only function pair", () => {
   });
 
   it("rejects duplicate normalized view dimensions", () => {
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
+    const result = compareNormalized(left, right);
     const views = result.normalized_views?.views;
     expect(views).toHaveLength(2);
     const duplicate = {
@@ -189,13 +212,7 @@ describe("wallace relocation-only function pair", () => {
   });
 
   it("masks a relocated function label while leaving equal uncorroborated constants visible", () => {
-    const [before, after] = syntheticPair(
-      addressRelocationText("0x411700"),
-      addressRelocationText("0x4116f0"),
-    );
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
+    const result = compareNormalized(...relocatedPair());
     const projection = view(result, "pseudocode_normalized");
     expect(projection?.masking?.left).toMatchObject({
       address_derived_identifiers: 1,
@@ -216,13 +233,7 @@ describe("wallace relocation-only function pair", () => {
 
 describe("normalized view projected facts and symbol names", () => {
   it("requires projected facts in known normalized views", () => {
-    const result = compareFunctions(
-      ...syntheticPair(
-        addressRelocationText("0x411700"),
-        addressRelocationText("0x4116f0"),
-      ),
-      { includeNormalizedViews: true },
-    );
+    const result = compareNormalized(...relocatedPair());
     const views = result.normalized_views!.views;
     expect(views[0]).toMatchObject({ status: "unchanged" });
     const withoutFacts = {
@@ -248,13 +259,7 @@ describe("normalized view projected facts and symbol names", () => {
   });
 
   it("ties known statuses to their projected facts", () => {
-    const result = compareFunctions(
-      ...syntheticPair(
-        addressRelocationText("0x411700"),
-        addressRelocationText("0x4116f0"),
-      ),
-      { includeNormalizedViews: true },
-    );
+    const result = compareNormalized(...relocatedPair());
     const [unchanged, other] = result.normalized_views!.views;
     expect(unchanged).toMatchObject({ status: "unchanged" });
     const withView = (view: object) => ({
@@ -298,27 +303,15 @@ describe("normalized view projected facts and symbol names", () => {
     "masks an address-shaped name only without a named symbol origin ($source, $qualifier)",
     ({ source, qualifier, masked, status }) => {
       const withSymbol = (address: string) => {
-        const dossier = addressRelocationText(address);
-        const name = `${qualifier}${dossier.procedure.name}`;
-        return {
-          ...dossier,
-          pseudocode: dossier.pseudocode.replace(dossier.procedure.name, name),
-          procedure: {
-            ...dossier.procedure,
-            name,
-            symbol: {
-              primary: true,
-              dynamic: false,
-              external: false,
-              type: "function",
-              source,
-            },
-          },
-        };
+        const { name } = addressRelocationText(address).procedure;
+        return withNamedSymbol(address, `${qualifier}${name}`, {
+          ...NAMED_SYMBOL,
+          source,
+        });
       };
-      const result = compareFunctions(
-        ...syntheticPair(withSymbol("0x411700"), withSymbol("0x4116f0")),
-        { includeNormalizedViews: true },
+      const result = compareSynthetic(
+        withSymbol("0x411700"),
+        withSymbol("0x4116f0"),
       );
       const projection = view(result, "pseudocode_normalized");
       for (const side of ["left", "right"] as const)
@@ -419,9 +412,7 @@ describe("wallace edited function pairs", () => {
     ["gadget function", gadgetPair],
   ] as const)("keeps %s changed in the normalized views", (_name, pair) => {
     const [before, after] = pair();
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
+    const result = compareNormalized(before, after);
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "changed",
     });
@@ -435,9 +426,7 @@ describe("wallace edited function pairs", () => {
 
   it("keeps uncorroborated constants visible in normalized pseudocode", () => {
     const [before, after] = initializePeoplePair();
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
+    const result = compareNormalized(before, after);
     const projection = view(result, "pseudocode_normalized");
     expect(projection?.left_digest).not.toBe(projection?.right_digest);
     expect(projection?.masking?.left.visible_addresses).toBe(3);
@@ -445,10 +434,12 @@ describe("wallace edited function pairs", () => {
   });
 });
 
+const defaultName = (address: string) => `FUN_${BigInt(address).toString(16)}`;
+
 const syntheticDossier = (input: {
   readonly base: string;
-  readonly name: string;
-  readonly pseudocode: string;
+  readonly name?: string;
+  readonly pseudocode?: string;
   readonly assembly: readonly string[];
   readonly body?: boolean;
   readonly procedureThunkTarget?: string;
@@ -472,10 +463,11 @@ const syntheticDossier = (input: {
     readonly value: string;
   }[];
   readonly basicBlockSuccessors?: readonly string[];
+  readonly symbol?: object;
 }) => ({
   procedure: {
     address: input.base,
-    name: input.name,
+    name: input.name ?? defaultName(input.base),
     classification:
       input.procedureThunkTarget === undefined
         ? null
@@ -505,7 +497,7 @@ const syntheticDossier = (input: {
     signature: "int helper(void)",
     locals: [],
   },
-  pseudocode: input.pseudocode,
+  pseudocode: input.pseudocode ?? "void f(void) {}",
   assembly: [...input.assembly],
   comments: [],
   callers: (input.callers ?? []).map(({ address, name }) => ({
@@ -513,6 +505,7 @@ const syntheticDossier = (input: {
     name,
     classification: null,
     body: { available: false as const, reason: "extent not observed" },
+    ...(input.symbol === undefined ? {} : { symbol: input.symbol }),
   })),
   callees: (input.callees ?? []).map(({ address, name, thunk_target }) => ({
     address,
@@ -527,6 +520,7 @@ const syntheticDossier = (input: {
             provenance: "fixture",
           },
     body: { available: false as const, reason: "extent not observed" },
+    ...(input.symbol === undefined ? {} : { symbol: input.symbol }),
   })),
   incoming_references: [],
   outgoing_references: (input.outgoingReferences ?? []).map(
@@ -569,6 +563,17 @@ const syntheticDossier = (input: {
   limitations: [],
 });
 
+const unprovenCallees = expect.arrayContaining([
+  expect.stringContaining("cannot establish callee identity or call order"),
+]);
+
+const unobservedProcedure = (address: string) => ({
+  address,
+  name: defaultName(address),
+  classification: null,
+  body: { available: false as const, reason: "extent not observed" },
+});
+
 const syntheticPair = (
   left: object,
   right: object,
@@ -578,6 +583,9 @@ const syntheticPair = (
     readonly version: string;
   } = G_HIDRA,
 ) => [observe("7", left), observe("8", right, rightProvider)] as const;
+
+const compareSynthetic = (...pair: Parameters<typeof syntheticPair>) =>
+  compareNormalized(...syntheticPair(...pair));
 
 const relocatedText = (
   address: string,
@@ -611,6 +619,40 @@ const addressRelocationText = (address: string) => {
   });
 };
 
+const relocatedPair = () =>
+  syntheticPair(
+    addressRelocationText("0x411700"),
+    addressRelocationText("0x4116f0"),
+  );
+
+const withNamedSymbol = (address: string, name: string, symbol: object) => {
+  const dossier = addressRelocationText(address);
+  return {
+    ...dossier,
+    pseudocode: dossier.pseudocode.replace(dossier.procedure.name, name),
+    procedure: { ...dossier.procedure, name, symbol },
+  };
+};
+
+const typedEdge = (
+  dossier: ReturnType<typeof syntheticDossier>,
+  type: "CALL" | "JUMP",
+) => {
+  const edge = dossier.outgoing_references[0]!;
+  return {
+    ...edge,
+    kind: {
+      ...edge.kind,
+      type: `UNCONDITIONAL_${type}`,
+      flow: true,
+      call: type === "CALL",
+      jump: type === "JUMP",
+      data: false,
+      read: false,
+    },
+  };
+};
+
 const relocatedPseudocode = (address: string, body: string) =>
   `void FUN_${BigInt(address).toString(16).padStart(8, "0")}(void) { ${body}; }`;
 
@@ -618,12 +660,9 @@ const unresolvedCallPair = () => {
   const make = (base: string, target: string) =>
     syntheticDossier({
       base,
-      name: `FUN_${BigInt(base).toString(16)}`,
-      pseudocode: `void f(void) { FUN_${BigInt(target).toString(16)}(); }`,
+      pseudocode: `void f(void) { ${defaultName(target)}(); }`,
       assembly: [`${base}: CALL ${target}`],
-      callees: [
-        { address: target, name: `FUN_${BigInt(target).toString(16)}` },
-      ],
+      callees: [{ address: target, name: defaultName(target) }],
     });
   return syntheticPair(
     make("0x411700", "0x411860"),
@@ -633,13 +672,7 @@ const unresolvedCallPair = () => {
 
 describe("normalized view edge cases", () => {
   it("reports a relocated pair as unchanged without touching exact statuses", () => {
-    const [left, right] = syntheticPair(
-      addressRelocationText("0x411700"),
-      addressRelocationText("0x4116f0"),
-    );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
+    const result = compareNormalized(...relocatedPair());
     expect(
       result.dimensions.map(({ dimension, status }) => [dimension, status]),
     ).toEqual(
@@ -669,7 +702,7 @@ describe("normalized view edge cases", () => {
     ["an uncorroborated address-derived label", "FUN_00411700", "FUN_00c0ffee"],
     ["a non-default address space", "stack:0xffff00", "stack:0xffff08"],
   ])("keeps a changed %s visible", (_name, from, to) => {
-    const [left, right] = syntheticPair(
+    const result = compareSynthetic(
       {
         ...relocatedText("0x411700"),
         pseudocode: relocatedPseudocode("0x411700", from),
@@ -679,9 +712,6 @@ describe("normalized view edge cases", () => {
         pseudocode: relocatedPseudocode("0x4116f0", to),
       },
     );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "changed",
     });
@@ -710,20 +740,17 @@ describe("normalized view operand address coverage", () => {
       const make = (base: string, target: string) =>
         syntheticDossier({
           base,
-          name: `FUN_${BigInt(base).toString(16)}`,
-          pseudocode: "void f(void) {}",
           assembly: [`${base}: MOV ${operands.replaceAll("{target}", target)}`],
           referencedNames: [
             { address: target, source_address: base, value: "name" },
           ],
         });
-      const [left, right] = syntheticPair(
-        make("0x411700", "0x9000"),
-        make("0x511700", "0xa000"),
-      );
       expect(
         view(
-          compareFunctions(left, right, { includeNormalizedViews: true }),
+          compareSynthetic(
+            make("0x411700", "0x9000"),
+            make("0x511700", "0xa000"),
+          ),
           "assembly_normalized",
         )?.status,
       ).toBe(status);
@@ -749,8 +776,6 @@ describe("normalized view long assembly lines", () => {
             : `[${constants.join(" + ")} + ${use}]`;
         return syntheticDossier({
           base,
-          name: `FUN_${BigInt(base).toString(16)}`,
-          pseudocode: "void f(void) {}",
           assembly: [`${base}: MOV EAX, ${operand} ; preserved comment`],
           outgoingReferences: [
             {
@@ -761,13 +786,10 @@ describe("normalized view long assembly lines", () => {
           ],
         });
       };
-      const [left, right] = syntheticPair(
+      const result = compareSynthetic(
         make("0x411700", "0x9000"),
         make("0x511700", "0xa000"),
       );
-      const result = compareFunctions(left, right, {
-        includeNormalizedViews: true,
-      });
       expect(view(result, "assembly_normalized")).toMatchObject({
         status: repeated ? "changed" : "unchanged",
       });
@@ -789,8 +811,6 @@ describe("normalized view references at one site", () => {
         );
         return syntheticDossier({
           base,
-          name: `FUN_${BigInt(base).toString(16)}`,
-          pseudocode: "void f(void) {}",
           assembly: [`${base}: MOV EAX, [${targets.join(" + ")}]`],
           outgoingReferences: targets.map((target, index) => ({
             source: base,
@@ -799,13 +819,12 @@ describe("normalized view references at one site", () => {
           })),
         });
       };
-      const [left, right] = syntheticPair(
-        make("0x411700", 0x900000n),
-        make("0x511700", 0xa00000n),
-      );
       expect(
         view(
-          compareFunctions(left, right, { includeNormalizedViews: true }),
+          compareSynthetic(
+            make("0x411700", 0x900000n),
+            make("0x511700", 0xa00000n),
+          ),
           "assembly_normalized",
         ),
       ).toMatchObject({
@@ -824,32 +843,27 @@ describe("normalized view placeholder collisions", () => {
     rightTargets: readonly (readonly [string, string])[],
   ) =>
     view(
-      compareFunctions(
-        ...syntheticPair(
-          syntheticDossier({
-            base: "0x401000",
-            name: "FUN_00401000",
-            pseudocode: "void f(void) {}",
-            assembly: leftLines,
-            outgoingReferences: leftTargets.map(([source, target]) => ({
-              source,
-              target,
-              operandIndex: 1,
-            })),
-          }),
-          syntheticDossier({
-            base: "0x501000",
-            name: "FUN_00501000",
-            pseudocode: "void f(void) {}",
-            assembly: rightLines,
-            outgoingReferences: rightTargets.map(([source, target]) => ({
-              source,
-              target,
-              operandIndex: 1,
-            })),
-          }),
-        ),
-        { includeNormalizedViews: true },
+      compareSynthetic(
+        syntheticDossier({
+          base: "0x401000",
+          name: "FUN_00401000",
+          assembly: leftLines,
+          outgoingReferences: leftTargets.map(([source, target]) => ({
+            source,
+            target,
+            operandIndex: 1,
+          })),
+        }),
+        syntheticDossier({
+          base: "0x501000",
+          name: "FUN_00501000",
+          assembly: rightLines,
+          outgoingReferences: rightTargets.map(([source, target]) => ({
+            source,
+            target,
+            operandIndex: 1,
+          })),
+        }),
       ),
       "assembly_normalized",
     );
@@ -908,30 +922,25 @@ describe("normalized view placeholder collisions", () => {
 
 describe("normalized view address projection", () => {
   it("keeps distinct in-body branch offsets distinct", () => {
-    const [left, right] = syntheticPair(
+    const result = compareSynthetic(
       syntheticDossier({
         base: "0x411700",
         name: "FUN_00411700",
-        pseudocode: "void f(void) {}",
         assembly: ["0x411700: JMP 0x411710"],
       }),
       syntheticDossier({
         base: "0x511700",
         name: "FUN_00511700",
-        pseudocode: "void f(void) {}",
         assembly: ["0x511700: JMP 0x511720"],
       }),
     );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
     expect(view(result, "assembly_normalized")).toMatchObject({
       status: "changed",
     });
   });
 
   it("does not mask a numeric constant just because the same value is a referenced name address", () => {
-    const [left, right] = syntheticPair(
+    const result = compareSynthetic(
       syntheticDossier({
         base: "0x411700",
         name: "FUN_00411700",
@@ -951,9 +960,6 @@ describe("normalized view address projection", () => {
         ],
       }),
     );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "changed",
     });
@@ -963,33 +969,53 @@ describe("normalized view address projection", () => {
     const make = (base: string, target: string, operandIndex: number) =>
       syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
-        pseudocode: "void f(void) {}",
         assembly: [`${base}: MOV EAX, [${target}]`],
         outgoingReferences: [{ source: base, target, operandIndex }],
       });
-    const [left, right] = syntheticPair(
+    const result = compareSynthetic(
       make("0x411700", "0x1000", 1),
       make("0x511700", "0x2000", 1),
     );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
     expect(view(result, "assembly_normalized")).toMatchObject({
       status: "unchanged",
     });
 
-    const [wrongOperandLeft, wrongOperandRight] = syntheticPair(
+    const wrongOperand = compareSynthetic(
       make("0x411700", "0x1000", 0),
       make("0x511700", "0x2000", 0),
     );
-    const wrongOperand = compareFunctions(wrongOperandLeft, wrongOperandRight, {
-      includeNormalizedViews: true,
-    });
     expect(view(wrongOperand, "assembly_normalized")).toMatchObject({
       status: "changed",
     });
   });
+
+  it.each([
+    ["mips", "li", "unchanged"],
+    ["mips", "_li", "unchanged"],
+    ["x86", "_li", "changed"],
+  ] as const)(
+    "reports a relocated %s operand after %s as %s",
+    (architecture, mnemonic, status) => {
+      const make = (digest: string, base: string, target: string) =>
+        observe(
+          digest,
+          syntheticDossier({
+            base,
+            name: "reset",
+            pseudocode: "void reset(void) {}",
+            assembly: [`${base}: ${mnemonic} a0, ${target}`],
+            outgoingReferences: [{ source: base, target, operandIndex: 1 }],
+          }),
+          G_HIDRA,
+          architecture,
+        );
+      const result = compareNormalized(
+        make("7", "0x1008", "0x1080"),
+        make("8", "0x3008", "0x3080"),
+      );
+      expect(view(result, "assembly_normalized")).toMatchObject({ status });
+    },
+  );
 
   it.each(["overlay:0x1010", "overlay: 0x1010"])(
     "keeps address-space-qualified targets visible (%s)",
@@ -998,17 +1024,12 @@ describe("normalized view address projection", () => {
       const make = (base: string, target: string) =>
         syntheticDossier({
           base,
-          name: `FUN_${BigInt(base).toString(16)}`,
-          pseudocode: "void f(void) {}",
           assembly: [`${base}: JMP ${target}`],
         });
-      const [left, right] = syntheticPair(
+      const result = compareSynthetic(
         make("0x1000", leftTarget),
         make("0x2000", rightTarget),
       );
-      const result = compareFunctions(left, right, {
-        includeNormalizedViews: true,
-      });
       expect(view(result, "assembly_normalized")).toMatchObject({
         status: "changed",
       });
@@ -1016,7 +1037,7 @@ describe("normalized view address projection", () => {
   );
 
   it("preserves each provider label when multiple forms share one address", () => {
-    const [left, right] = syntheticPair(
+    const result = compareSynthetic(
       syntheticDossier({
         base: "0x411700",
         name: "FUN_00411700",
@@ -1032,9 +1053,6 @@ describe("normalized view address projection", () => {
         callees: [{ address: "0x511860", name: "FUN_00511860" }],
       }),
     );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "changed",
     });
@@ -1055,7 +1073,7 @@ describe("normalized view lexical safety and callee identity", () => {
       "return 0; // 0x4116f0",
     ],
   ])("preserves %s text during normalization", (_name, from, to) => {
-    const [left, right] = syntheticPair(
+    const result = compareSynthetic(
       {
         ...relocatedText("0x411700"),
         pseudocode: relocatedPseudocode("0x411700", from),
@@ -1065,16 +1083,13 @@ describe("normalized view lexical safety and callee identity", () => {
         pseudocode: relocatedPseudocode("0x4116f0", to),
       },
     );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "changed",
     });
   });
 
   it("preserves address-looking assembly comments", () => {
-    const [left, right] = syntheticPair(
+    const result = compareSynthetic(
       {
         ...relocatedText("0x411700"),
         assembly: ["0x411700: NOP ; 0x411700"],
@@ -1084,9 +1099,6 @@ describe("normalized view lexical safety and callee identity", () => {
         assembly: ["0x4116f0: NOP ; 0x4116f0"],
       },
     );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
     expect(view(result, "assembly_normalized")).toMatchObject({
       status: "changed",
     });
@@ -1109,18 +1121,11 @@ describe("normalized view callee identity", () => {
       assembly: ["CALL 0x00511860"],
       callees: [{ address: "0x511860", name: "FUN_00511860" }],
     });
-    const [before, after] = syntheticPair(left, right);
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
+    const result = compareSynthetic(left, right);
     expect(dimension(result, "calls")).toMatchObject({ status: "unknown" });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "unknown",
-      limitations: expect.arrayContaining([
-        expect.stringContaining(
-          "cannot establish callee identity or call order",
-        ),
-      ]),
+      limitations: unprovenCallees,
     });
   });
 
@@ -1128,21 +1133,17 @@ describe("normalized view callee identity", () => {
     const make = (base: string, first: string, second: string) =>
       syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
-        pseudocode: `void f(void) { FUN_${BigInt(first).toString(16)}(); FUN_${BigInt(second).toString(16)}(); }`,
+        pseudocode: `void f(void) { ${defaultName(first)}(); ${defaultName(second)}(); }`,
         assembly: [`CALL ${first}`, `CALL ${second}`],
         callees: [
-          { address: first, name: `FUN_${BigInt(first).toString(16)}` },
-          { address: second, name: `FUN_${BigInt(second).toString(16)}` },
+          { address: first, name: defaultName(first) },
+          { address: second, name: defaultName(second) },
         ],
       });
-    const [before, after] = syntheticPair(
+    const result = compareSynthetic(
       make("0x411700", "0x411860", "0x4118a0"),
       make("0x511700", "0x5118a0", "0x511860"),
     );
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "unknown",
     });
@@ -1152,20 +1153,14 @@ describe("normalized view callee identity", () => {
     const make = (base: string, caller: string) =>
       syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
-        pseudocode: `void f(void) { register_handler(FUN_${BigInt(caller).toString(16)}); }`,
+        pseudocode: `void f(void) { register_handler(${defaultName(caller)}); }`,
         assembly: [`${base}: PUSH EBP`],
-        callers: [
-          { address: caller, name: `FUN_${BigInt(caller).toString(16)}` },
-        ],
+        callers: [{ address: caller, name: defaultName(caller) }],
       });
-    const [before, after] = syntheticPair(
+    const result = compareSynthetic(
       make("0x411700", "0x411860"),
       make("0x511700", "0x511860"),
     );
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
     expect(dimension(result, "calls")).toMatchObject({ status: "unknown" });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "unknown",
@@ -1184,9 +1179,7 @@ describe("normalized view callee identity", () => {
       assembly: ["0x411700: JMP 0x411860"],
     });
     const evidence = observe("7", dossier);
-    const result = compareFunctions(evidence, evidence, {
-      includeNormalizedViews: true,
-    });
+    const result = compareNormalized(evidence, evidence);
     expect(result.function_match).toMatchObject({ method: "same-evidence" });
     expect(view(result, "assembly_normalized")).toMatchObject({
       status: "unchanged",
@@ -1197,32 +1190,24 @@ describe("normalized view callee identity", () => {
     const make = (base: string, target: string, otherCallee: string) =>
       syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
         procedureThunkTarget: target,
         pseudocode: "void thunk(void) {}",
         assembly: [`${base}: JMP ${target}`],
         callers: [
           {
             address: otherCallee,
-            name: `FUN_${BigInt(otherCallee).toString(16)}`,
+            name: defaultName(otherCallee),
           },
         ],
       });
-    const [left, right] = syntheticPair(
+    const result = compareSynthetic(
       make("0x411700", "0x411860", "0x4118a0"),
       make("0x511700", "0x511860", "0x5118a0"),
     );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
     expect(dimension(result, "calls")).toMatchObject({ status: "unknown" });
     expect(view(result, "assembly_normalized")).toMatchObject({
       status: "unknown",
-      limitations: expect.arrayContaining([
-        expect.stringContaining(
-          "cannot establish callee identity or call order",
-        ),
-      ]),
+      limitations: unprovenCallees,
     });
   });
 });
@@ -1230,122 +1215,70 @@ describe("normalized view callee identity", () => {
 describe("normalized view incoming call facts", () => {
   it("treats the source of a typed incoming call missing from callers as an uncompared endpoint", () => {
     const make = (base: string, caller: string) => {
-      const name = `FUN_${BigInt(caller).toString(16)}`;
+      const name = defaultName(caller);
       const site = `0x${(BigInt(caller) + 0x10n).toString(16)}`;
       const dossier = syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
         pseudocode: `void f(void) { register_handler(${name}); }`,
         assembly: [`${base}: PUSH EBP`],
         outgoingReferences: [{ source: site, target: base, operandIndex: 0 }],
       });
-      const edge = dossier.outgoing_references[0]!;
       return {
         ...dossier,
         outgoing_references: [],
         incoming_references: [
           {
-            ...edge,
-            source_procedure: {
-              address: caller,
-              name,
-              classification: null,
-              body: {
-                available: false as const,
-                reason: "extent not observed",
-              },
-            },
-            kind: {
-              ...edge.kind,
-              type: "UNCONDITIONAL_CALL",
-              flow: true,
-              call: true,
-              jump: false,
-              data: false,
-              read: false,
-            },
+            ...typedEdge(dossier, "CALL"),
+            source_procedure: unobservedProcedure(caller),
           },
         ],
       };
     };
-    const [before, after] = syntheticPair(
+    const result = compareSynthetic(
       make("0x411700", "0x411860"),
       make("0x511700", "0x511860"),
     );
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "unknown",
-      limitations: expect.arrayContaining([
-        expect.stringContaining(
-          "cannot establish callee identity or call order",
-        ),
-      ]),
+      limitations: unprovenCallees,
     });
   });
 });
 
 describe("normalized view outgoing callee facts", () => {
   it.each([
-    { edge: "call", call: true, jump: false },
-    { edge: "tail jump", call: false, jump: true },
+    { edge: "call", call: true },
+    { edge: "tail jump", call: false },
   ] as const)(
     "treats a typed outgoing $edge target missing from callees as a masked callee",
-    ({ call, jump }) => {
+    ({ call }) => {
       const make = (base: string, target: string) => {
-        const name = `FUN_${BigInt(target).toString(16)}`;
+        const name = defaultName(target);
         const dossier = syntheticDossier({
           base,
-          name: `FUN_${BigInt(base).toString(16)}`,
           pseudocode: `void f(void) { ${name}(); }`,
           assembly: [`${base}: ${call ? "CALL" : "JMP"} ${target}`],
           outgoingReferences: [{ source: base, target, operandIndex: 0 }],
         });
-        const edge = dossier.outgoing_references[0]!;
         return {
           ...dossier,
           outgoing_references: [
             {
-              ...edge,
-              target_procedure: {
-                address: target,
-                name,
-                classification: null,
-                body: {
-                  available: false as const,
-                  reason: "extent not observed",
-                },
-              },
-              kind: {
-                ...edge.kind,
-                type: call ? "UNCONDITIONAL_CALL" : "UNCONDITIONAL_JUMP",
-                flow: true,
-                call,
-                jump,
-                data: false,
-                read: false,
-              },
+              ...typedEdge(dossier, call ? "CALL" : "JUMP"),
+              target_procedure: unobservedProcedure(target),
             },
           ],
         };
       };
-      const [before, after] = syntheticPair(
+      const result = compareSynthetic(
         make("0x411700", "0x411860"),
         make("0x511700", "0x511860"),
       );
-      const result = compareFunctions(before, after, {
-        includeNormalizedViews: true,
-      });
       expect(dimension(result, "calls")).toMatchObject({ status: "unknown" });
       for (const name of ["pseudocode_normalized", "assembly_normalized"])
         expect(view(result, name), name).toMatchObject({
           status: "unknown",
-          limitations: expect.arrayContaining([
-            expect.stringContaining(
-              "cannot establish callee identity or call order",
-            ),
-          ]),
+          limitations: unprovenCallees,
         });
     },
   );
@@ -1354,58 +1287,33 @@ describe("normalized view outgoing callee facts", () => {
 describe("normalized view callee facts beyond typed edges", () => {
   it("treats the containing procedure of an interior call target as a masked callee", () => {
     const make = (base: string, entry: string, interior: string) => {
-      const name = `FUN_${BigInt(entry).toString(16)}`;
+      const name = defaultName(entry);
       const dossier = syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
         pseudocode: `void f(void) { ${name}(); }`,
         assembly: [`${base}: CALL ${interior}`],
         outgoingReferences: [
           { source: base, target: interior, operandIndex: 0 },
         ],
       });
-      const edge = dossier.outgoing_references[0]!;
       return {
         ...dossier,
         outgoing_references: [
           {
-            ...edge,
-            target_procedure: {
-              address: entry,
-              name,
-              classification: null,
-              body: {
-                available: false as const,
-                reason: "extent not observed",
-              },
-            },
-            kind: {
-              ...edge.kind,
-              type: "UNCONDITIONAL_CALL",
-              flow: true,
-              call: true,
-              data: false,
-              read: false,
-            },
+            ...typedEdge(dossier, "CALL"),
+            target_procedure: unobservedProcedure(entry),
           },
         ],
       };
     };
-    const [before, after] = syntheticPair(
+    const result = compareSynthetic(
       make("0x411700", "0x411860", "0x411870"),
       make("0x511700", "0x511860", "0x511870"),
     );
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
     expect(dimension(result, "calls")).toMatchObject({ status: "unknown" });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "unknown",
-      limitations: expect.arrayContaining([
-        expect.stringContaining(
-          "cannot establish callee identity or call order",
-        ),
-      ]),
+      limitations: unprovenCallees,
     });
   });
 
@@ -1417,10 +1325,9 @@ describe("normalized view callee facts beyond typed edges", () => {
     "treats a Hopper call reference classified $classification without reference flags as a masked callee",
     ({ classification, providerType }) => {
       const make = (base: string, target: string) => {
-        const name = `FUN_${BigInt(target).toString(16)}`;
+        const name = defaultName(target);
         const dossier = syntheticDossier({
           base,
-          name: `FUN_${BigInt(base).toString(16)}`,
           pseudocode: `void f(void) { ${name}(); }`,
           assembly: [`${base}: CALL ${target}`],
         });
@@ -1445,22 +1352,15 @@ describe("normalized view callee facts beyond typed edges", () => {
           ],
         };
       };
-      const [before, after] = syntheticPair(
+      const result = compareSynthetic(
         make("0x411700", "0x411860"),
         make("0x511700", "0x511860"),
       );
-      const result = compareFunctions(before, after, {
-        includeNormalizedViews: true,
-      });
       expect(dimension(result, "calls")).toMatchObject({ status: "unknown" });
       for (const name of ["pseudocode_normalized", "assembly_normalized"])
         expect(view(result, name), name).toMatchObject({
           status: "unknown",
-          limitations: expect.arrayContaining([
-            expect.stringContaining(
-              "cannot establish callee identity or call order",
-            ),
-          ]),
+          limitations: unprovenCallees,
         });
     },
   );
@@ -1474,16 +1374,13 @@ describe("normalized view fail-closed parsing", () => {
     ["unsupported Rust raw string literal", 'puts(r#"0x411700"#)'],
     ["unsupported Rust raw string without hashes", 'puts(r"0x411700")'],
   ])("fails closed on %s", (_name, pseudocode) => {
-    const [left, right] = syntheticPair(
+    const result = compareSynthetic(
       {
         ...relocatedText("0x411700"),
         pseudocode: `void f(void) { ${pseudocode}; }`,
       },
       relocatedText("0x4116f0"),
     );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "unknown",
       masking: null,
@@ -1498,13 +1395,10 @@ describe("normalized view fail-closed parsing", () => {
 
 describe("normalized view edge cases", () => {
   it("leaves an unobserved function extent masked by ordinal and reports it", () => {
-    const [left, right] = syntheticPair(
+    const result = compareSynthetic(
       relocatedText("0x411700", { body: false }),
       relocatedText("0x4116f0"),
     );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "unknown",
       limitations: expect.arrayContaining([
@@ -1517,14 +1411,15 @@ describe("normalized view edge cases", () => {
   });
 
   it("leaves provider-specific text unresolved in both views", () => {
-    const [left, right] = syntheticPair(
+    const result = compareSynthetic(
       relocatedText("0x411700"),
       relocatedText("0x4116f0"),
-      { id: "ida", name: "IDA", version: "9.1" },
+      {
+        id: "ida",
+        name: "IDA",
+        version: "9.1",
+      },
     );
-    const result = compareFunctions(left, right, {
-      includeNormalizedViews: true,
-    });
     for (const name of ["pseudocode_normalized", "assembly_normalized"]) {
       expect(view(result, name)).toMatchObject({
         status: "unknown",
@@ -1553,6 +1448,7 @@ const comparisonEvidence = (
   left: Evidence,
   right: Evidence,
   includeNormalizedViews: boolean,
+  result: object = compareFunctions(left, right, { includeNormalizedViews }),
 ): Evidence =>
   createEvidence(
     unknownTarget("derived-from-linked-evidence"),
@@ -1569,7 +1465,7 @@ const comparisonEvidence = (
         right_evidence_id: right.evidence_id,
         ...(includeNormalizedViews ? { include_normalized_views: true } : {}),
       },
-      result: compareFunctions(left, right, { includeNormalizedViews }),
+      result,
       confidence: "derived",
       authority: "analyst-inference",
       evidenceLinks: [left.evidence_id, right.evidence_id],
@@ -1605,10 +1501,7 @@ describe("normalized view consumers", () => {
   const [editedLeft, editedRight] = initializePeoplePair();
 
   it("verifies a declared normalized claim from the requested view", () => {
-    const [before, after] = syntheticPair(
-      addressRelocationText("0x411700"),
-      addressRelocationText("0x4116f0"),
-    );
+    const [before, after] = relocatedPair();
     const evidence = comparisonEvidence(before, after, true);
     const bundle = createEvidenceBundle([before, after, evidence]);
     const result = verifyReconstruction(
@@ -1900,10 +1793,7 @@ it.each([
     if (left === undefined || right === undefined)
       throw new Error("Expected both function snapshots");
     expect(
-      view(
-        compareFunctions(left, right, { includeNormalizedViews: true }),
-        "assembly_normalized",
-      )?.status,
+      view(compareNormalized(left, right), "assembly_normalized")?.status,
     ).toBe(status);
   },
 );
@@ -1915,32 +1805,12 @@ describe("normalized view opt-in integrity", () => {
   ])(
     "rejects comparison Evidence whose views disagree with the recorded opt-in (recorded $recorded, produced $produced)",
     ({ recorded, produced }) => {
-      const [before, after] = syntheticPair(
-        addressRelocationText("0x411700"),
-        addressRelocationText("0x4116f0"),
-      );
-      const mismatched = createEvidence(
-        unknownTarget("derived-from-linked-evidence"),
-        {
-          id: "rea-function-comparison",
-          name: "REA function comparison",
-          version: "1",
-        },
-        {
-          predicateType: "rea.function-comparison",
-          operation: "compare_functions",
-          parameters: {
-            left_evidence_id: before.evidence_id,
-            right_evidence_id: after.evidence_id,
-            ...(recorded ? { include_normalized_views: true } : {}),
-          },
-          result: compareFunctions(before, after, {
-            includeNormalizedViews: produced,
-          }),
-          confidence: "derived",
-          authority: "analyst-inference",
-          evidenceLinks: [before.evidence_id, after.evidence_id],
-        },
+      const [before, after] = relocatedPair();
+      const mismatched = comparisonEvidence(
+        before,
+        after,
+        recorded,
+        compareFunctions(before, after, { includeNormalizedViews: produced }),
       );
       const read = readComparisonResult(mismatched, "compare_functions");
       expect(read.ok).toBe(false);
@@ -1977,32 +1847,16 @@ describe("normalized view named symbol index", () => {
   it("stops a repeated-qualifier chain at the default allowance and names its recovery", () => {
     const chain = `${"FUN_00009000::".repeat(8_000)}FUN_00009000`;
     const make = (base: string) => {
-      const dossier = syntheticDossier({
+      return syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
         pseudocode: `void f(void) { ${chain}(); }`,
         assembly: [`${base}: PUSH EBP`],
         callers: [{ address: "0x20000", name: chain }],
+        symbol: NAMED_SYMBOL,
       });
-      return {
-        ...dossier,
-        callers: dossier.callers.map((item) => ({
-          ...item,
-          symbol: {
-            primary: true,
-            dynamic: false,
-            external: false,
-            type: "function",
-            source: "user_defined" as const,
-          },
-        })),
-      };
     };
     const started = performance.now();
-    const [before, after] = syntheticPair(make("0x411700"), make("0x511700"));
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
+    const result = compareSynthetic(make("0x411700"), make("0x511700"));
     expect(performance.now() - started).toBeLessThan(4_000);
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "unknown",
@@ -2015,35 +1869,19 @@ describe("normalized view named symbol index", () => {
   it("checks many qualified names sharing one tail without scanning them per occurrence", () => {
     const count = 10_000;
     const make = (base: string) => {
-      const dossier = syntheticDossier({
+      return syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
         pseudocode: `void f(void) {\n${"  FUN_00009000();\n".repeat(count)}}`,
         assembly: [`${base}: PUSH EBP`],
         callers: Array.from({ length: count }, (_, index) => ({
           address: `0x${(0x20000 + index).toString(16)}`,
           name: `n${String(index)}::FUN_00009000`,
         })),
+        symbol: NAMED_SYMBOL,
       });
-      return {
-        ...dossier,
-        callers: dossier.callers.map((item) => ({
-          ...item,
-          symbol: {
-            primary: true,
-            dynamic: false,
-            external: false,
-            type: "function",
-            source: "user_defined" as const,
-          },
-        })),
-      };
     };
     const started = performance.now();
-    const [before, after] = syntheticPair(make("0x411700"), make("0x511700"));
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
+    const result = compareSynthetic(make("0x411700"), make("0x511700"));
     expect(view(result, "pseudocode_normalized")).toHaveProperty(
       "status",
       "unchanged",
@@ -2053,28 +1891,12 @@ describe("normalized view named symbol index", () => {
 
   it("recognizes a qualified named symbol whose tail contains punctuation", () => {
     const withSymbol = (address: string) => {
-      const dossier = addressRelocationText(address);
       const tail = `fcn.${BigInt(address).toString(16).padStart(8, "0")}`;
-      const name = `ns::${tail}`;
-      return {
-        ...dossier,
-        pseudocode: dossier.pseudocode.replace(dossier.procedure.name, name),
-        procedure: {
-          ...dossier.procedure,
-          name,
-          symbol: {
-            primary: true,
-            dynamic: false,
-            external: false,
-            type: "function",
-            source: "user_defined" as const,
-          },
-        },
-      };
+      return withNamedSymbol(address, `ns::${tail}`, NAMED_SYMBOL);
     };
-    const result = compareFunctions(
-      ...syntheticPair(withSymbol("0x411700"), withSymbol("0x4116f0")),
-      { includeNormalizedViews: true },
+    const result = compareSynthetic(
+      withSymbol("0x411700"),
+      withSymbol("0x4116f0"),
     );
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "changed",
@@ -2086,26 +1908,13 @@ describe("normalized view named symbol index", () => {
 describe("normalized view named symbol allowance", () => {
   it("names a caller-set allowance in the view and projects once it is raised", () => {
     const make = (base: string) => {
-      const dossier = syntheticDossier({
+      return syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
         pseudocode: "void f(void) { ns::FUN_00009000(); }",
         assembly: [`${base}: PUSH EBP`],
         callers: [{ address: "0x20000", name: "ns::FUN_00009000" }],
+        symbol: NAMED_SYMBOL,
       });
-      return {
-        ...dossier,
-        callers: dossier.callers.map((item) => ({
-          ...item,
-          symbol: {
-            primary: true,
-            dynamic: false,
-            external: false,
-            type: "function",
-            source: "user_defined" as const,
-          },
-        })),
-      };
     };
     const [before, after] = syntheticPair(make("0x411700"), make("0x511700"));
     const compare = (maxNamedSymbolCodeUnits?: number) =>
@@ -2132,70 +1941,26 @@ describe("normalized view named symbol allowance", () => {
 describe("normalized view targets outside the exact calls comparison", () => {
   it("keeps an uncompared tail-jump target unknown even when exact calls are unchanged", () => {
     const make = (base: string, target: string) => {
-      const name = `FUN_${BigInt(target).toString(16)}`;
+      const name = defaultName(target);
       const dossier = syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
         pseudocode: `void f(void) { ${name}(); }`,
         assembly: [`${base}: JMP ${target}`],
         outgoingReferences: [{ source: base, target, operandIndex: 0 }],
       });
-      const edge = dossier.outgoing_references[0]!;
       return {
         ...dossier,
-        facet_availability: {
-          callers: { available: true as const },
-          callees: { available: true as const },
-        },
         outgoing_references: [
           {
-            ...edge,
-            target_procedure: {
-              address: target,
-              name,
-              classification: null,
-              body: {
-                available: false as const,
-                reason: "extent not observed",
-              },
-            },
-            kind: {
-              ...edge.kind,
-              type: "UNCONDITIONAL_JUMP",
-              flow: true,
-              jump: true,
-              data: false,
-              read: false,
-            },
+            ...typedEdge(dossier, "JUMP"),
+            target_procedure: unobservedProcedure(target),
           },
         ],
       };
     };
-    const observeComplete = (digest: string, dossier: object): Evidence =>
-      createEvidence(
-        {
-          path: `/tmp/tail-${digest}`,
-          sha256: digest.repeat(64),
-          format: "pe",
-          architecture: "x86",
-        },
-        G_HIDRA,
-        {
-          operation: "analyze_function",
-          parameters: enhancedInputSchemas.analyze_function.parse({
-            procedure: "fixture",
-          }),
-          result: functionDossierSchema.parse(wallaceDossier(dossier)),
-          confidence: "observed",
-          authority: "shipped-artifact",
-          relationshipCoverage: { status: "complete" },
-        },
-      );
     const before = observeComplete("7", make("0x411700", "0x411860"));
     const after = observeComplete("8", make("0x511700", "0x5118a0"));
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
+    const result = compareNormalized(before, after);
     expect(dimension(result, "calls")).toMatchObject({ status: "unchanged" });
     for (const name of ["pseudocode_normalized", "assembly_normalized"])
       expect(view(result, name), name).toMatchObject({
@@ -2208,55 +1973,17 @@ describe("normalized view targets outside the exact calls comparison", () => {
 });
 
 describe("normalized view callee thunk targets", () => {
-  const namedSymbol = {
-    primary: true,
-    dynamic: false,
-    external: false,
-    type: "function",
-    source: "user_defined" as const,
-  };
-  const observeComplete = (digest: string, dossier: object): Evidence =>
-    createEvidence(
-      {
-        path: `/tmp/thunk-${digest}`,
-        sha256: digest.repeat(64),
-        format: "pe",
-        architecture: "x86",
-      },
-      G_HIDRA,
-      {
-        operation: "analyze_function",
-        parameters: enhancedInputSchemas.analyze_function.parse({
-          procedure: "fixture",
-        }),
-        result: functionDossierSchema.parse(wallaceDossier(dossier)),
-        confidence: "observed",
-        authority: "shipped-artifact",
-        relationshipCoverage: { status: "complete" },
-      },
-    );
   it("keeps a retargeted callee thunk unknown even when exact calls are unchanged", () => {
     const make = (base: string, callee: string, thunkTarget: string) => {
-      const dossier = syntheticDossier({
+      return syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
-        pseudocode: `void f(void) { FUN_${BigInt(thunkTarget).toString(16)}(); }`,
+        pseudocode: `void f(void) { ${defaultName(thunkTarget)}(); }`,
         assembly: [`${base}: PUSH EBP`],
         callees: [
           { address: callee, name: "helper", thunk_target: thunkTarget },
         ],
+        symbol: NAMED_SYMBOL,
       });
-      return {
-        ...dossier,
-        facet_availability: {
-          callers: { available: true as const },
-          callees: { available: true as const },
-        },
-        callees: dossier.callees.map((item) => ({
-          ...item,
-          symbol: namedSymbol,
-        })),
-      };
     };
     const before = observeComplete(
       "7",
@@ -2266,9 +1993,7 @@ describe("normalized view callee thunk targets", () => {
       "8",
       make("0x511700", "0x511800", "0x5118a0"),
     );
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
+    const result = compareNormalized(before, after);
     expect(dimension(result, "calls")).toMatchObject({ status: "unchanged" });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "unknown",
@@ -2281,30 +2006,18 @@ describe("normalized view callee thunk targets", () => {
   it("keeps a relocated thunk function unchanged when its own thunk target is its listed callee", () => {
     const make = (base: string) => {
       const target = `0x${(BigInt(base) + 0x160n).toString(16)}`;
-      const dossier = syntheticDossier({
+      return syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
         procedureThunkTarget: target,
         pseudocode: "void thunk(void) {}",
         assembly: [`${base}: JMP ${target}`],
         callees: [{ address: target, name: "real_target" }],
+        symbol: NAMED_SYMBOL,
       });
-      return {
-        ...dossier,
-        facet_availability: {
-          callers: { available: true as const },
-          callees: { available: true as const },
-        },
-        callees: dossier.callees.map((item) => ({
-          ...item,
-          symbol: namedSymbol,
-        })),
-      };
     };
-    const result = compareFunctions(
+    const result = compareNormalized(
       observeComplete("3", make("0x411700")),
       observeComplete("4", make("0x511700")),
-      { includeNormalizedViews: true },
     );
     expect(dimension(result, "calls")).toMatchObject({ status: "unchanged" });
     expect(view(result, "assembly_normalized")).toMatchObject({
@@ -2316,34 +2029,21 @@ describe("normalized view callee thunk targets", () => {
     const make = (base: string, thunkTarget: string) => {
       const at = (offset: bigint) =>
         `0x${(BigInt(base) + offset).toString(16)}`;
-      const dossier = syntheticDossier({
+      return syntheticDossier({
         base,
-        name: `FUN_${BigInt(base).toString(16)}`,
-        pseudocode: `void f(void) { FUN_${BigInt(thunkTarget).toString(16)}(); }`,
+        pseudocode: `void f(void) { ${defaultName(thunkTarget)}(); }`,
         assembly: [`${base}: PUSH EBP`],
         callees: [
           { address: at(0x100n), name: "helper", thunk_target: thunkTarget },
           { address: at(0x160n), name: "first_target" },
           { address: at(0x1a0n), name: "second_target" },
         ],
+        symbol: NAMED_SYMBOL,
       });
-      return {
-        ...dossier,
-        facet_availability: {
-          callers: { available: true as const },
-          callees: { available: true as const },
-        },
-        callees: dossier.callees.map((item) => ({
-          ...item,
-          symbol: namedSymbol,
-        })),
-      };
     };
     const before = observeComplete("5", make("0x411700", "0x411860"));
     const after = observeComplete("6", make("0x511700", "0x5118a0"));
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
+    const result = compareNormalized(before, after);
     expect(dimension(result, "calls")).toMatchObject({ status: "unchanged" });
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "unknown",
@@ -2356,47 +2056,22 @@ describe("normalized view callee thunk targets", () => {
 
 describe("normalized view source citations", () => {
   it("rejects a normalized view that does not cite both selected sources", () => {
-    const [before, after] = syntheticPair(
-      addressRelocationText("0x411700"),
-      addressRelocationText("0x4116f0"),
-    );
-    const result = compareFunctions(before, after, {
-      includeNormalizedViews: true,
-    });
+    const [before, after] = relocatedPair();
+    const result = compareNormalized(before, after);
     const [first, second] = result.normalized_views!.views;
-    const evidence = createEvidence(
-      unknownTarget("derived-from-linked-evidence"),
-      {
-        id: "rea-function-comparison",
-        name: "REA function comparison",
-        version: "1",
-      },
-      {
-        predicateType: "rea.function-comparison",
-        operation: "compare_functions",
-        parameters: {
-          left_evidence_id: before.evidence_id,
-          right_evidence_id: after.evidence_id,
-          include_normalized_views: true,
-        },
-        result: {
-          ...result,
-          normalized_views: {
-            ...result.normalized_views!,
-            views: [
-              {
-                ...first!,
-                evidence_links: [before.evidence_id, before.evidence_id],
-              },
-              second!,
-            ],
+    const evidence = comparisonEvidence(before, after, true, {
+      ...result,
+      normalized_views: {
+        ...result.normalized_views!,
+        views: [
+          {
+            ...first!,
+            evidence_links: [before.evidence_id, before.evidence_id],
           },
-        },
-        confidence: "derived",
-        authority: "analyst-inference",
-        evidenceLinks: [before.evidence_id, after.evidence_id],
+          second!,
+        ],
       },
-    );
+    });
     const read = readComparisonResult(evidence, "compare_functions");
     expect(read.ok).toBe(false);
     expect(read.ok ? undefined : read.error.message).toMatch(
@@ -2407,27 +2082,12 @@ describe("normalized view source citations", () => {
   it("recognizes a named symbol under a long nested template qualifier", () => {
     const qualifier = `${Array.from({ length: 400 }, (_, index) => `n${index}<t${index}>`).join("::")}::`;
     const withSymbol = (address: string) => {
-      const dossier = addressRelocationText(address);
-      const name = `${qualifier}${dossier.procedure.name}`;
-      return {
-        ...dossier,
-        pseudocode: dossier.pseudocode.replace(dossier.procedure.name, name),
-        procedure: {
-          ...dossier.procedure,
-          name,
-          symbol: {
-            primary: true,
-            dynamic: false,
-            external: false,
-            type: "function",
-            source: "user_defined" as const,
-          },
-        },
-      };
+      const { name } = addressRelocationText(address).procedure;
+      return withNamedSymbol(address, `${qualifier}${name}`, NAMED_SYMBOL);
     };
-    const result = compareFunctions(
-      ...syntheticPair(withSymbol("0x411700"), withSymbol("0x4116f0")),
-      { includeNormalizedViews: true },
+    const result = compareSynthetic(
+      withSymbol("0x411700"),
+      withSymbol("0x4116f0"),
     );
     expect(view(result, "pseudocode_normalized")).toMatchObject({
       status: "changed",

@@ -74,6 +74,7 @@ export const readAndroidJniLibraries = async (input: {
   readonly snapshot: string;
   readonly apkSha256: string;
   readonly selection: AndroidJniSelection;
+  readonly jnaSymbols?: ReadonlySet<string>;
   readonly resources: ArtifactResourceScope;
   readonly signal: AbortSignal;
   readonly interruption: (reason: unknown) => AnalysisError;
@@ -87,14 +88,10 @@ export const readAndroidJniLibraries = async (input: {
         input.environment ?? process.env,
         input.settings,
       );
-      const reader = new ZipArtifactReader(
-        input.snapshot,
-        "apk",
-        ANDROID_JNI_LIBRARY_LIMITS.factsBytes,
-        undefined,
-        undefined,
-        memberCount.value,
-      );
+      const reader = new ZipArtifactReader(input.snapshot, "apk", {
+        maximumMetadataReadBytes: ANDROID_JNI_LIBRARY_LIMITS.factsBytes,
+        memberCount: memberCount.value,
+      });
       const owner = {
         kind: "reader" as const,
         resource: input.snapshot,
@@ -221,6 +218,9 @@ export const readAndroidJniLibraries = async (input: {
               };
               const parsed = await inspectAndroidJniLibrary(bytes, {
                 signal: input.signal,
+                ...(input.jnaSymbols === undefined
+                  ? {}
+                  : { jnaSymbols: input.jnaSymbols }),
                 pause: () => yieldArtifactRead(input.signal),
               });
               throwIfJadxInterrupted(input.signal);

@@ -140,18 +140,22 @@ class HeaderCursor {
 
   #need(size: number, field: string): void {
     const end = this.offset + size;
-    if (end > this.bytes.length)
-      throw truncatedInput(
-        FORMAT,
-        end > this.fileSize
-          ? `${field} extends past the end of the resource set`
-          : `${field} extends past the bytes read`,
-        {
-          offset: this.offset,
-          field,
-          extent: { availableBytes: this.bytes.length, requiredBytes: end },
+    if (end <= this.bytes.length) return;
+    const pastEnd = end > this.fileSize;
+    throw truncatedInput(
+      FORMAT,
+      pastEnd
+        ? `${field} extends past the end of the resource set`
+        : `${field} extends past the bytes read`,
+      {
+        offset: this.offset,
+        field,
+        extent: {
+          availableBytes: pastEnd ? this.fileSize : this.bytes.length,
+          requiredBytes: end,
         },
-      );
+      },
+    );
   }
 
   i32(field: string): number {
@@ -404,6 +408,7 @@ const UTF16LE = new TextDecoder("utf-16le", { fatal: true, ignoreBOM: true });
 export interface DotnetResourceNameRecord {
   readonly nameBytes: Buffer;
   readonly dataOffset: number;
+  readonly recordBytes: number;
 }
 
 export const readDotnetResourceName = (
@@ -423,6 +428,7 @@ export const readDotnetResourceName = (
   return ok({
     nameBytes: bytes.subarray(start, end),
     dataOffset: nameSection.i32(end),
+    recordBytes: end + 4 - position,
   });
 };
 

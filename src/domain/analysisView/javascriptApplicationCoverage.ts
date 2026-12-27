@@ -3,6 +3,10 @@ import { applicationCoverageSchema } from "../javascript/javascriptApplicationEv
 import type { JavaScriptApplicationAnalysisResult } from "../javascript/javascriptApplicationAnalysis.js";
 import { javaScriptSemanticGraphInputSchema } from "../javascript/javascriptSemanticGraphSchemas.js";
 import { javaScriptSourceSelectionSchema } from "../javascript/javascriptSourceSelection.js";
+import {
+  isJavaScriptExportBinding,
+  isJavaScriptModuleKind,
+} from "../javascript/javascriptModuleUnits.js";
 import { javaScriptStaticCoverageSchema } from "../javascript/javascriptStaticCoverage.js";
 
 export const javascriptApplicationSourceCoverageSchema = z.strictObject({
@@ -19,27 +23,32 @@ export type JavaScriptApplicationSourceCoverage = z.infer<
   typeof javascriptApplicationSourceCoverageSchema
 >;
 
-export const javascriptApplicationSourceCoverage = (
+export function* javascriptApplicationSourceCoverageSteps(
   analysis: JavaScriptApplicationAnalysisResult,
-): JavaScriptApplicationSourceCoverage => {
+  checkpoint: () => boolean,
+): Generator<void, JavaScriptApplicationSourceCoverage> {
   const { families: _families, ...semantic } = analysis.semantic_graph.coverage;
+  let applicationUnknownCount = 0;
+  for (const node of analysis.graph.nodes) {
+    if (checkpoint()) yield;
+    if (node.kind === "unknown") applicationUnknownCount += 1;
+  }
   return {
     ...(analysis.source_selection === undefined
       ? {}
       : { source_selection: analysis.source_selection }),
     application: analysis.graph.coverage,
     semantic,
-    application_unknown_count: analysis.graph.nodes.reduce(
-      (count, node) => count + Number(node.kind === "unknown"),
-      0,
-    ),
+    application_unknown_count: applicationUnknownCount,
     semantic_unknown_count: analysis.semantic_graph.unknowns.length,
   };
-};
+}
 
-export const javascriptStaticSourceCoverageSummary = (
+export function* javascriptStaticSourceCoverageSummarySteps(
   analysis: JavaScriptApplicationAnalysisResult,
-) => {
+  cachedModuleCount: number | undefined,
+  checkpoint: () => boolean,
+) {
   const summary = {
     sources: 0,
     unmeasured_sources: 0,
@@ -48,8 +57,15 @@ export const javascriptStaticSourceCoverageSummary = (
     examination: { complete: 0, limited: 0, "not-examined": 0 },
     electron_applicability: { observed: 0, unknown: 0 },
   };
+  let moduleCount = cachedModuleCount ?? 0;
   for (const node of analysis.graph.nodes) {
+    if (checkpoint()) yield;
+    let moduleUnit =
+      cachedModuleCount === undefined && isJavaScriptModuleKind(node.kind);
     for (const observation of node.observations) {
+      if (checkpoint()) yield;
+      if (moduleUnit && isJavaScriptExportBinding(observation))
+        moduleUnit = false;
       if (observation.properties.file_kind !== "javascript") continue;
       summary.sources += 1;
       const parsed = javaScriptStaticCoverageSchema.safeParse(
@@ -68,6 +84,7 @@ export const javascriptStaticSourceCoverageSummary = (
       else if (coverage.semantics.uncertainty.length > 0)
         summary.semantics.unknown_sources += 1;
     }
+    if (moduleUnit) moduleCount += 1;
   }
-  return summary;
-};
+  return { moduleCount, staticSources: summary };
+}

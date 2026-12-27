@@ -2,6 +2,8 @@ import type { AnalysisViewRetention } from "../application/analysisView/Analysis
 import type { ApkSignatureService } from "../application/apkSignature/ApkSignatureService.js";
 import type { DesktopApplicationService } from "../application/artifacts/DesktopApplicationService.js";
 import type { AppleIpsService } from "../application/binaryDiagnostics/AppleIpsService.js";
+import type { PrivacyManifestService } from "../application/binaryDiagnostics/PrivacyManifestService.js";
+import type { ProvisioningProfileService } from "../application/binaryDiagnostics/ProvisioningProfileService.js";
 import type { BinaryHardeningService } from "../application/binaryDiagnostics/BinaryHardeningService.js";
 import type { ByteEntropyService } from "../application/binaryDiagnostics/ByteEntropyService.js";
 import type { FileStringsService } from "../application/binaryDiagnostics/FileStringsService.js";
@@ -9,6 +11,7 @@ import type { DevicetreeService } from "../application/binaryDiagnostics/Devicet
 import type { EspNvsService } from "../application/binaryDiagnostics/EspNvsService.js";
 import type { FirmwareMmioService } from "../application/binaryDiagnostics/FirmwareMmioService.js";
 import type { FirmwareVectorTableService } from "../application/binaryDiagnostics/FirmwareVectorTableService.js";
+import type { DelphiMapService } from "../application/binaryDiagnostics/DelphiMapService.js";
 import type { DwarfUnitsService } from "../application/binaryDiagnostics/DwarfUnitsService.js";
 import type { NativeToolchainService } from "../application/binaryDiagnostics/NativeToolchainService.js";
 import type { ElfDebugLinkService } from "../application/binaryDiagnostics/ElfDebugLinkService.js";
@@ -25,20 +28,25 @@ import type { PeCertificatesService } from "../application/binaryDiagnostics/PeC
 import type { PeImportsService } from "../application/binaryDiagnostics/PeImportsService.js";
 import type { PeLoadConfigService } from "../application/binaryDiagnostics/PeLoadConfigService.js";
 import type { MachoFunctionStartsService } from "../application/binaryDiagnostics/MachoFunctionStartsService.js";
+import type { MfcClassesService } from "../application/binaryDiagnostics/MfcClassesService.js";
 import type { PeUnwindRangesService } from "../application/binaryDiagnostics/PeUnwindRangesService.js";
 import type { PeOverlayService } from "../application/binaryDiagnostics/PeOverlayService.js";
 import type { PeResourcesService } from "../application/binaryDiagnostics/PeResourcesService.js";
 import type { RecordedCrashService } from "../application/binaryDiagnostics/RecordedCrashService.js";
 import type { UniffiLibraryService } from "../application/binaryDiagnostics/UniffiLibraryService.js";
+import type { WindowsMinidumpService } from "../application/binaryDiagnostics/WindowsMinidumpService.js";
 import type { WindowsShortcutService } from "../application/binaryDiagnostics/WindowsShortcutService.js";
 import type { DebPackageService } from "../application/deb/DebPackageService.js";
 import type { BeamService } from "../application/erlang/BeamService.js";
 import type { EvmInterfaceService } from "../application/evm/EvmInterfaceService.js";
+import type { SolidityAbiPayloadService } from "../application/evm/SolidityAbiPayloadService.js";
 import type { SolidityMetadataBindingService } from "../application/evm/SolidityMetadataBindingService.js";
+import type { SoliditySourceMapService } from "../application/evm/SoliditySourceMapService.js";
 import type { GoBinaryService } from "../application/go/GoBinaryService.js";
 import type { GpuCodeObjectsService } from "../application/gpu/GpuCodeObjectsService.js";
 import type { Il2cppMetadataService } from "../application/il2cpp/Il2cppMetadataService.js";
 import { retainAnalysisResultSources } from "../application/investigation/recordEvidenceSources.js";
+import type { JvmDebugMetadataService } from "../application/java/JvmDebugMetadataService.js";
 import type { MavenGradleMetadataService } from "../application/java/MavenGradleMetadataService.js";
 import type { ModelArtifactService } from "../application/model/ModelArtifactService.js";
 import type { NugetNupkgService } from "../application/nuget/NugetNupkgService.js";
@@ -135,6 +143,18 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<AppleIpsService>,
+  provisioningProfile: ((service) => ({
+    inspect_provisioning_profile: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<ProvisioningProfileService>,
+  privacyManifest: ((service) => ({
+    inspect_privacy_manifests: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<PrivacyManifestService>,
   kernelModule: ((service) => ({
     inspect_kernel_module: {
       admission: "sdk",
@@ -153,6 +173,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeLoadConfigService>,
+  mfcClasses: ((service) => ({
+    inspect_mfc_classes: {
+      admission: "sdk",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<MfcClassesService>,
   peUnwindRanges: ((service) => ({
     inspect_pe_unwind_ranges: {
       admission: "sdk",
@@ -195,6 +221,12 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       summary: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<PeImportsService>,
+  windowsMinidump: ((service) => ({
+    inspect_windows_minidump: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<WindowsMinidumpService>,
   windowsShortcut: ((service) => ({
     inspect_windows_shortcut: {
       admission: "sdk",
@@ -228,12 +260,24 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options, retention),
     },
   })) satisfies Bind<GpuCodeObjectsService>,
+  soliditySourceMap: ((service) => ({
+    map_solidity_source: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<SoliditySourceMapService>,
   solidityMetadata: ((service) => ({
     verify_solidity_metadata: {
       admission: "application",
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<SolidityMetadataBindingService>,
+  solidityAbiPayload: ((service) => ({
+    decode_solidity_abi_payload: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<SolidityAbiPayloadService>,
   evmInterface: ((service) => ({
     inspect_evm_interface: applicationSummary(service),
   })) satisfies Bind<EvmInterfaceService>,
@@ -309,7 +353,10 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
             options,
             retention.evidenceById,
           ),
-          { sourceOwner: "caller" },
+          {
+            sourceOwner: "caller",
+            evidenceForAnalysis: retention.evidenceById,
+          },
         );
         return result.ok ? ok(result.value.evidence) : result;
       },
@@ -318,7 +365,7 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
   })) satisfies Bind<Pick<WasmArtifactService, "inspect">>,
   apkSignature: ((service, retention) => ({
     inspect_apk_signature: {
-      admission: "sdk",
+      admission: "application",
       run: (input, options) => service.inspect(input, options, retention),
     },
   })) satisfies Bind<Pick<ApkSignatureService, "inspect">>,
@@ -331,12 +378,24 @@ export const OFFLINE_INSPECTION_TOOL_BINDINGS = {
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<MavenGradleMetadataService>,
+  jvmDebugMetadata: ((service) => ({
+    inspect_jvm_debug_metadata: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<JvmDebugMetadataService>,
   dwarfUnits: ((service) => ({
     inspect_dwarf_units: {
       admission: "application",
       run: (input, options) => service.inspect(input, options),
     },
   })) satisfies Bind<DwarfUnitsService>,
+  delphiMap: ((service) => ({
+    inspect_delphi_map: {
+      admission: "application",
+      run: (input, options) => service.inspect(input, options),
+    },
+  })) satisfies Bind<DelphiMapService>,
   nativeToolchain: ((service) => ({
     identify_native_toolchain: {
       admission: "application",

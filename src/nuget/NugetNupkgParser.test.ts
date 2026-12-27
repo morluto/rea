@@ -3,6 +3,8 @@ import { expectZipEnumerationEntryLimit } from "../../tests/support/expectZipEnu
 import { expectXmlElementDepthRefusal } from "../../tests/support/expectXmlElementDepthRefusal.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -354,16 +356,12 @@ it.each([
     const root = await createTestTempDirectory("rea-nupkg-depth-");
     const path = join(root, "Demo.Package.nupkg");
     await writeFile(path, await nugetNupkgFixture(fixture));
-    const provider = new NugetNupkgProvider();
-    try {
-      const result = await provider.inspect(
-        inspectNugetNupkgInputSchema.parse({ path }),
-      );
-      if (result.ok) throw new Error("expected the XML depth ceiling");
-      expectXmlElementDepthRefusal(result.error);
-    } finally {
-      await provider.close();
-    }
+    const provider = closedAfterTest(new NugetNupkgProvider());
+    const result = await provider.inspect(
+      inspectNugetNupkgInputSchema.parse({ path }),
+    );
+    if (result.ok) throw new Error("expected the XML depth ceiling");
+    expectXmlElementDepthRefusal(result.error);
   },
 );
 
@@ -736,6 +734,25 @@ it.for(["manifests/./Actual.nuspec", "/manifests/extra/../Actual.nuspec"])(
   },
 );
 
+it.for(["/", "/.", "/child/.."])(
+  "keeps a directory suffix %s from selecting a nested nuspec file",
+  async (suffix) => {
+    const path = "manifests/Actual.nuspec";
+    const target = path + suffix;
+    const report = await parseFixtureReport(
+      await packageWithRelatedNuspec(manifestRels(target), path),
+    );
+    expect(report.nuspec).toMatchObject({
+      path: "Demo.Package.nuspec",
+      source: "root-nuspec",
+    });
+    expect(report.identity?.id).toBe("Demo.Package");
+    expect(report.limitations).toContain(
+      `OPC manifest relationship Target "${target}" is missing from the package; identity was not decoded from that path.`,
+    );
+  },
+);
+
 it("does not follow a manifest relationship Target that resolves above the package root", async () => {
   const bytes = await nugetNupkgFixture({
     includeRels: false,
@@ -984,6 +1001,20 @@ it("reports unknown coverage when the central directory leaves bytes unaccounted
   ).toBe(true);
 });
 
+it("reports unknown coverage for bytes appended after the EOCD", async () => {
+  const packed = Buffer.from(await nugetNupkgFixture());
+  const bytes = Buffer.concat([packed, Buffer.alloc(64, 0xaa)]);
+  const report = await parseFixtureReport(bytes);
+  expect(report.coverage.status).toBe("unknown");
+  expect(report.identity?.id).toBe("Demo.Package");
+  expect(
+    report.limitations.some((line) =>
+      line.includes(
+        `does not account for 64 byte(s) in 1 range(s) after the central directory records, first at offset ${String(packed.length)}`,
+      ),
+    ),
+  ).toBe(true);
+});
 it.each([
   ["other.nuspec", "root-nuspec", 2],
   ["demo.package.nuspec", "opc-relationship", 1],
@@ -1028,22 +1059,37 @@ it("follows multiple relationship spellings of a single physical manifest", asyn
   );
 });
 
-it("keeps a foreign group from suppressing ungrouped NuGet dependencies", async () => {
+it("reads each nuspec field in the namespaces NuGet accepts for it", async () => {
   const bytes = await nugetNupkgFixture({
     nuspec: `<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd" xmlns:ext="urn:example">
-      <metadata>
-        <id>Demo.Package</id><version>1.0.0</version>
+      <ext:metadata>
+        <ext:id>Extension</ext:id><id>Demo.Package</id>
+        <ext:version>9.0.0</ext:version><version>1.2.3</version>
+        <ext:license type="expression">ISC</ext:license><license type="EXPRESSION">MIT</license>
+        <ext:repository type="git" url="https://example.invalid/extension" />
+        <repository type="git" url="https://example.invalid/declared" />
+        <ext:authors>Alice</ext:authors><authors>Second author</authors>
+        <ext:description>First description.</ext:description><description>Second description.</description>
         <dependencies>
           <ext:group targetFramework="net8.0"><ext:dependency id="Extension" /></ext:group>
           <dependency id="Declared" version="1.0" />
         </dependencies>
-      </metadata>
+      </ext:metadata>
     </package>`,
   });
-  const result = await parseFixture(bytes);
-  expect(result.dependency_groups).toMatchObject([
-    { target_framework: null, dependencies: [{ id: "Declared" }] },
-  ]);
+  expect(await parseFixture(bytes)).toMatchObject({
+    identity: {
+      id: "Demo.Package",
+      version: "1.2.3",
+      authors: "Alice",
+      description: "First description.",
+    },
+    license: { type: "expression", value: "MIT" },
+    repository: { url: "https://example.invalid/declared" },
+    dependency_groups: [
+      { target_framework: null, dependencies: [{ id: "Declared" }] },
+    ],
+  });
 });
 
 it("selects the first nonempty leaf for indexed publisher metadata", async () => {

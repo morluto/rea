@@ -1,6 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { AnalysisProviderRegistry } from "../../../src/application/binary/AnalysisProviderRegistry.js";
@@ -17,7 +16,7 @@ import { createServer } from "../../../src/server/createServer.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { nativeAotPeFixture } from "../../fixtures/nativeaotPe.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const fault = vi.hoisted(() => ({
   enabled: false,
@@ -121,20 +120,16 @@ it("retries the retained catalog close on later MCP admission and reopens the sa
       logger: silentLogger,
     },
   );
-  const client = new Client(
-    { name: "catalog-close-recovery", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "catalog-close-recovery",
+    version: "1",
+  });
   const call = (name: "open_binary" | "close_binary") =>
     client.callTool({
       name,
       arguments: name === "open_binary" ? { path, provider_id: "ghidra" } : {},
     });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     expect((await call("open_binary")).isError).not.toBe(true);
     expect((await call("close_binary")).isError).not.toBe(true);
 

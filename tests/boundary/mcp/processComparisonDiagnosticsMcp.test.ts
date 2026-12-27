@@ -3,8 +3,10 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import * as comparisonSemantics from "../../../src/domain/comparisonSemantics.js";
+import { observeOutcome } from "../../support/lifecycleHarness.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 import { compareProcessCaptureFiles } from "../../support/cli/processComparisonCli.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
@@ -31,7 +33,7 @@ import { digestProcessCommitment } from "../../../src/domain/process/processScen
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const captureEvidence = (
   side: "left" | "right",
@@ -79,17 +81,13 @@ const connect = async (
       },
     },
   );
-  const client = new Client(
-    { name: "process-comparison-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "process-comparison-test",
+    version: "1",
+  });
   onTestFinished(async () => {
     await Promise.allSettled([client.close(), server.close(), session.close()]);
   });
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return client;
 };
 
@@ -114,6 +112,102 @@ const compareViaCli = async (
     specification === undefined ? undefined : tracePath,
   );
 };
+
+it("stops scanning the terminal prefix after SDK cancellation", async () => {
+  const frameCount = 520;
+  const frameMarker = "comparison fixture frame ";
+  const makeEvidence = (side: "left" | "right") =>
+    captureEvidence(
+      side,
+      {},
+      PROCESS_PROVIDER,
+      capture({
+        frames: Array.from({ length: frameCount }, (_, sequence) => ({
+          sequence,
+          at_ms: Math.floor(sequence / 16),
+          data:
+            side === "right" && sequence === frameCount - 1
+              ? "different final frame"
+              : frameMarker + sequence,
+        })),
+        process_samples: [],
+        event_journal: Array.from({ length: frameCount }, (_, index) => ({
+          collection: "frames" as const,
+          index,
+        })),
+      }),
+    );
+  const leftCapture = makeEvidence("left");
+  const rightCapture = makeEvidence("right");
+  const session = createTestBinarySession(() => {
+    throw new Error("Process comparison must not launch a provider");
+  });
+  expect(session.recordEvidence(leftCapture).ok).toBe(true);
+  expect(session.recordEvidence(rightCapture).ok).toBe(true);
+  const client = await connect(session);
+  const request = {
+    name: "compare_process_captures",
+    arguments: {
+      left: { kind: "retained-evidence", evidence_id: leftCapture.evidence_id },
+      right: {
+        kind: "retained-evidence",
+        evidence_id: rightCapture.evidence_id,
+      },
+    },
+  };
+  const controller = new AbortController();
+  const compareValue = comparisonSemantics.sameJsonValue;
+  let compared = 0;
+  const comparisons = vi
+    .spyOn(comparisonSemantics, "sameJsonValue")
+    .mockImplementation((left, right) => {
+      if (
+        typeof left === "object" &&
+        left !== null &&
+        "kind" in left &&
+        left.kind === "raw" &&
+        "data" in left &&
+        typeof left.data === "string" &&
+        left.data.startsWith(frameMarker)
+      ) {
+        compared++;
+        if (compared === 1) setImmediate(() => controller.abort());
+      }
+      return compareValue(left, right);
+    });
+  const observed = observeToolCall(request.name, { kind: "none" });
+  const serverSettlement = new Promise<never>(() => undefined);
+  try {
+    const outcome = await observeOutcome(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await observed.settled(serverSettlement, "cancelled process comparison");
+    expect(compared).toBeGreaterThan(0);
+    expect(compared).toBeLessThan(frameCount);
+    expect(outcome.ok).toBe(false);
+    await observed.cancelled(
+      serverSettlement,
+      "SDK terminal comparison cancellation",
+    );
+    expect(observed.replies).toEqual([]);
+    expect(session.recordsForAnalysis()).toEqual([leftCapture, rightCapture]);
+    expect(session.listUnknowns({})).toEqual([]);
+  } finally {
+    controller.abort();
+    observed.restore();
+    comparisons.mockRestore();
+  }
+
+  await expect(client.ping()).resolves.toEqual({});
+  const retry = await client.callTool(request);
+  expect(retry.isError).not.toBe(true);
+  expect(parseEvidence(retry.structuredContent)).toMatchObject({
+    evidence_links: [leftCapture.evidence_id, rightCapture.evidence_id],
+    normalized_result: {
+      first_divergence: { status: "found", dimension: "terminal", index: 519 },
+    },
+  });
+});
 
 it.each([
   { missingWorker: "left", omittedRendered: "left" },
@@ -341,6 +435,69 @@ it("names the stale capture that exceeds max_capture_age_ms", async () => {
     },
   });
 });
+
+it.each(["empty", "partial", "legacy"] as const)(
+  "reports unknown process event coverage once for %s saved samples",
+  async (kind) => {
+    const base = parseProcessCapture(EMPTY_PROCESS_CAPTURE_EXAMPLE);
+    const partial = kind === "partial";
+    const legacy =
+      "Process trees are sampled and may omit short-lived descendants.";
+    const specific = `${legacy} The last sample was unavailable.`;
+    const left = captureEvidence(
+      "left",
+      {},
+      PROCESS_PROVIDER,
+      kind === "legacy"
+        ? parseProcessCapture({
+            ...base,
+            limitations: [legacy, specific],
+            residual_unknowns: [{ scope: "process", reason: legacy }],
+          })
+        : base,
+    );
+    const details = base.truncation_details;
+    const observation = partial
+      ? parseProcessCapture({
+          ...base,
+          truncated: true,
+          truncation_details: {
+            ...details,
+            process: {
+              ...details.process,
+              sampling_partial: true,
+              sampling_failures: 1,
+              first_sampling_failure: "Source unavailable",
+            },
+          },
+          limitations: ["Source unavailable", "Source unavailable"],
+          residual_unknowns: [
+            { scope: "process", reason: "Source unavailable" },
+            { scope: "process", reason: "No later sample" },
+          ],
+        })
+      : base;
+    const right = captureEvidence("right", {}, PROCESS_PROVIDER, observation);
+    const cli = parseEvidence(await compareViaCli(left, right));
+    const client = await connect();
+    const result = await client.callTool({
+      name: "compare_process_captures",
+      arguments: { left, right },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(parseEvidence(result.structuredContent)).toEqual(cli);
+    expect(cli.evidence_links).toEqual([left.evidence_id, right.evidence_id]);
+    expect(cli.normalized_result).toMatchObject({
+      process: kind === "empty" ? "unchanged" : "unknown",
+      limitations: cli.limitations,
+    });
+    expect(cli.limitations).toEqual([
+      ...(partial ? ["Source unavailable", "No later sample"] : []),
+      ...(kind === "legacy" ? [specific] : []),
+      expect.stringContaining("Process-tree event coverage is unknown"),
+    ]);
+  },
+);
 
 it("retains a selected max_capture_age_ms requirement in comparison Evidence parameters", async () => {
   const session = createTestBinarySession(() => {

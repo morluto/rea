@@ -93,6 +93,30 @@ describe("defaults for an added JSON record", () => {
 });
 
 describe("draftTaskFiles for a root JSON array of records", () => {
+  it("retains the original ID spelling and ignores unrelated words ending in id", () => {
+    const before = [
+      { paid: "yes", ID: "a", done: false },
+      { paid: "no", ID: "b", done: false },
+    ];
+    const after = [before[1]!, { ...before[0]!, done: true }];
+    const { suggested } = drafted(before, after);
+    expect(suggested).toEqual([expectedValueCheck("/[ID=a]/done", true)]);
+    expect(passing(after.toReversed(), suggested)).toEqual([true]);
+    expect(
+      pairRecordsById([{ paid: "yes", valid: "yes" }], []),
+    ).toBeUndefined();
+  });
+
+  it("keeps distinct id and ID fields when both are present", () => {
+    const before = [{ ID: "draft", id: "one", account_id: "old" }];
+    const after = [{ ID: "final", id: "one", account_id: "new" }];
+    const { suggested } = drafted(before, after);
+    expect(suggested).toEqual([
+      expectedValueCheck("/[id=one]/ID", "final"),
+      expectedValueCheck("/[id=one]/account_id", "new"),
+    ]);
+  });
+
   it("counts additions to a root array and guards edits to its named members", () => {
     const before = [
       { name: "one", done: false },
@@ -268,6 +292,18 @@ describe("draftTaskFiles for records in a JSON array, as TreeLine saves its node
 });
 
 describe("draftTaskFiles generated record ids", () => {
+  it.each(["ID", "Uuid", "UID"])(
+    "accepts a new generated %s on the next save",
+    (field) => {
+      const notes = (id: string, title: string) => ({
+        notes: [{ [field]: id, data: { title } }],
+      });
+      const { suggested } = drafted({ notes: [] }, notes(GUNS[0], "Meeting"));
+      expect(passing(notes(SPQR[0], "Meeting"), suggested)).toEqual([true]);
+      expect(passing(notes(SPQR[0], "Other"), suggested)).toEqual([false]);
+    },
+  );
+
   it("checks an account reference while omitting only the chosen generated record id", () => {
     const oldId = "550e8400-e29b-41d4-a716-446655440000";
     const selected = "550e8400-e29b-41d4-a716-446655440001";
@@ -338,6 +374,130 @@ describe("draftTaskFiles generated record ids", () => {
       ]),
     );
   });
+});
+
+it.each([
+  ["json", 96],
+  ["json", 110],
+  ["zip", 0],
+] as const)(
+  "keeps regenerated references out of %s checks with %i metadata entries",
+  (format, count) => {
+    const archive = format === "zip";
+    const file = archive ? "Documents/state.zip" : FILE;
+    const seed = archive
+      ? { entries: [], entry_count: 0, truncated: false }
+      : { links: [], nodes: [] };
+    const state = (uid: string, title = "Meeting") => {
+      const document = {
+        links: [uid],
+        title,
+        ...(!archive && {
+          metadata: Array.from({ length: count }, () => "2026-01-01T16:00"),
+        }),
+        nodes: [{ name: "Note", uid }],
+      };
+      return archive ? jsonStateArchive(document) : document;
+    };
+    const { suggested, notes } = draftFile(file, format, seed, state(GUNS[0]));
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, view, suggested, format).every(Boolean);
+    expect(accepts(state(SPQR[0]))).toBe(true);
+    expect(accepts(state(SPQR[0], "Wrong"))).toBe(false);
+    expect(accepts(seed)).toBe(false);
+    expect(notes).toContainEqual(
+      expect.objectContaining({
+        code: "generated_reference",
+        pointers: [
+          archive ? "/entries/[name=state.json]/view/links/0" : "/links/0",
+        ],
+      }),
+    );
+  },
+);
+
+it.each(["json", "zip"] as const)(
+  "keeps regenerated IDs out of changed %s containers while checking independent selections",
+  (format) => {
+    const file = format === "zip" ? "Documents/state.zip" : FILE;
+    const wrap = (view: JsonValue) =>
+      format === "zip" ? jsonStateArchive(view) : view;
+    const seed = wrap({
+      nodes: null,
+      links: null,
+      group: null,
+      parents: null,
+      choices: null,
+    });
+    const metadata = Object.fromEntries(
+      Array.from({ length: 110 }, (_, index) => [
+        `meta${String(index)}`,
+        "2026-01-01T16:00",
+      ]),
+    );
+    const state = (uid: string, selected: string) =>
+      wrap({
+        ...metadata,
+        nodes: [{ name: "Note", uid }],
+        links: [uid],
+        group: { children: [uid] },
+        parents: [{ name: "Parent", uid: "ID_329023692", children: [uid] }],
+        choices: [{ selected }],
+      });
+    const { suggested, notes } = draftFile(
+      file,
+      format,
+      seed,
+      state(GUNS[0], GUNS[0]),
+    );
+    const accepts = (view: JsonValue) =>
+      passingChecks(file, view, suggested, format).every(Boolean);
+    expect(accepts(state(SPQR[0], GUNS[0]))).toBe(true);
+    expect(accepts(state(SPQR[0], SPQR[0]))).toBe(false);
+    expect(accepts(seed)).toBe(false);
+    const root = format === "zip" ? "/entries/[name=state.json]/view" : "";
+    expect(notes).toContainEqual(
+      expect.objectContaining({
+        code: "generated_reference",
+        pointers: [`${root}/links`, `${root}/group`, `${root}/parents`],
+      }),
+    );
+  },
+);
+
+it("warns when the added reference list itself is the last listed JSON addition", () => {
+  const { notes } = drafted(
+    { nodes: [] },
+    {
+      metadata: Array.from({ length: 98 }, () => "2026-01-01T16:00"),
+      links: [GUNS[0]],
+      nodes: [{ name: "Note", uid: GUNS[0] }],
+    },
+  );
+  expect(notes).toContainEqual(
+    expect.objectContaining({
+      code: "generated_reference",
+      pointers: ["/links"],
+    }),
+  );
+});
+
+it("lists the visible archive reference once without also listing its changed container", () => {
+  const { notes } = draftFile(
+    "Documents/state.zip",
+    "zip",
+    jsonStateArchive({ nodes: null, links: null }),
+    jsonStateArchive({
+      nodes: [{ name: "Note", uid: GUNS[0] }],
+      links: [GUNS[0]],
+    }),
+  );
+  expect(notes).toContainEqual(
+    expect.objectContaining({
+      code: "generated_reference",
+      pointers: ["/entries/[name=state.json]/view/links/0"],
+    }),
+  );
 });
 
 describe("draftTaskFiles generated record ids in archives", () => {

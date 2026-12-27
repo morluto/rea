@@ -1,3 +1,4 @@
+import { asRecord } from "../../kernel/isRecord.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { nativeViewParentContext } from "./nativeViewContext.js";
 import { z } from "zod";
@@ -23,18 +24,19 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
+  INSPECT_ANALYSIS_VIEW_OPERATION,
   analysisViewInputError,
   analysisViewPageTooLarge,
   invalidAnalysisView,
 } from "./analysisViewErrors.js";
-import { createRowByteBudget } from "./analysisViewPageBudget.js";
 import { pickFields } from "./selectViewRows.js";
-import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 import {
-  boundedViewLimitations,
-  pageViewCoverage,
-} from "./analysisViewCoverage.js";
+  PLACEHOLDER_COVERAGE,
+  selectViewPageWithSingleRowFallback,
+} from "./byteBoundedViewRows.js";
+import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { fallbackEnvelopeTooLarge } from "./analysisViewPageBudget.js";
 
 const inventoryRecordSchema = addressedValueSchema.extend({
   provider_value: analysisStringSchema.shape.provider_value,
@@ -65,6 +67,39 @@ export const nativeInventoryAliasViewRequestSchema = z.strictObject({
   offset: z.int().nonnegative().default(0),
   limit: z.int().positive().default(32),
 });
+
+const aliasPageForRow = (
+  record: unknown,
+  sourceIndex: number,
+): z.input<typeof nativeInventoryAliasViewRequestSchema> | undefined => {
+  const names = asRecord(record)?.matched_aliases;
+  return Array.isArray(names) && names.length > 1
+    ? { kind: "native-inventory-aliases", source_index: sourceIndex }
+    : undefined;
+};
+
+export const smallerProcedureSelection = (
+  operation: string,
+  delivered: unknown,
+): z.input<typeof nativeInventoryAliasViewRequestSchema> | undefined => {
+  if (operation === searchProceduresFact.operation)
+    return Array.isArray(delivered) && delivered.length === 1
+      ? aliasPageForRow(delivered[0], 0)
+      : undefined;
+  if (operation !== INSPECT_ANALYSIS_VIEW_OPERATION) return undefined;
+  const page = asRecord(delivered);
+  if (
+    page?.kind !== "native-inventory" ||
+    page.parent_operation !== searchProceduresFact.operation ||
+    !Array.isArray(page.rows) ||
+    page.rows.length !== 1
+  )
+    return undefined;
+  const row = asRecord(page.rows[0]);
+  return typeof row?.source_index === "number"
+    ? aliasPageForRow(row.record, row.source_index)
+    : undefined;
+};
 
 export const nativeInventoryAliasItemsSchema = z.discriminatedUnion("state", [
   z.strictObject({
@@ -98,6 +133,79 @@ const readInventory = {
   search_strings: createAnalysisViewResultReader(searchStringsFact.schema),
 } satisfies Record<NativeInventoryOperation, unknown>;
 
+const inventoryContext = (
+  parent: AnalysisViewParent,
+  operation: NativeInventoryOperation,
+) => ({
+  ...nativeViewParentContext(parent, operation),
+  limitations: boundedViewLimitations(parent),
+  unknowns: [
+    "Counts and paging describe the retained provider-reported rows, not complete discovery of every program object. Missing matches do not establish absence outside that observation.",
+    ...(parent.artifact == null
+      ? ["No artifact identity was bound to the source Evidence."]
+      : []),
+  ],
+});
+
+const projectAliasPage = (
+  shared: ReturnType<typeof inventoryContext>,
+  rows: readonly InventoryRecord[],
+  view: z.output<typeof nativeInventoryAliasViewRequestSchema>,
+) => {
+  const row = rows[view.source_index];
+  if (row === undefined)
+    return err(
+      analysisViewInputError([
+        {
+          path: ["view", "source_index"],
+          reason: "out_of_range",
+          message: `Select an original row index from the ${rows.length} retained procedure rows.`,
+        },
+      ]),
+    );
+  const { matched_aliases: names } = row;
+  const context = {
+    ...shared,
+    kind: view.kind,
+    parent_operation: "search_procedures" as const,
+    view,
+    procedure: {
+      address: row.address,
+      value: row.value,
+      source_index: view.source_index,
+    },
+  };
+  const { items: aliases, coverage } = selectViewPageWithSingleRowFallback(
+    names ?? [],
+    view,
+    {
+      matches: undefined,
+      project: (name, alias_index) => ({ alias_index, name }),
+    },
+    context,
+    "procedure alias",
+    {
+      envelope: {
+        ...context,
+        items: { state: "recorded", aliases: [] },
+        coverage: PLACEHOLDER_COVERAGE,
+      },
+    },
+  );
+  const items: z.output<typeof nativeInventoryAliasItemsSchema> =
+    names === undefined
+      ? { state: "not-recorded", aliases: null }
+      : { state: "recorded", aliases };
+  const page = { ...context, items };
+  const reported = names === undefined ? null : coverage;
+  if (fallbackEnvelopeTooLarge(aliases.length, page, reported))
+    return analysisViewPageTooLarge(
+      shared.parent_evidence_id,
+      "The procedure alias page cannot fit the analysis-view byte allowance.",
+    );
+  return ok({ ...page, coverage: reported });
+};
+
 export const projectNativeInventoryView = (
   parent: AnalysisViewParent,
   view: AdmittedView,
@@ -130,16 +238,7 @@ export const projectNativeInventoryView = (
   const parsed = readInventory[parent.operation](parent);
   if (!parsed.ok) return parsed;
   const rows: readonly InventoryRecord[] = parsed.value;
-  const shared = {
-    ...nativeViewParentContext(parent, parent.operation),
-    limitations: boundedViewLimitations(parent),
-    unknowns: [
-      "Counts and paging describe the retained provider-reported rows, not complete discovery of every program object. Missing matches do not establish absence outside that observation.",
-      ...(parent.artifact == null
-        ? ["No artifact identity was bound to the source Evidence."]
-        : []),
-    ],
-  };
+  const shared = inventoryContext(parent, parent.operation);
   if (view.kind === "summary")
     return completeSummaryView(
       shared,
@@ -156,60 +255,8 @@ export const projectNativeInventoryView = (
       },
       rows.length,
     );
-  if (view.kind === "native-inventory-aliases") {
-    const row = rows[view.source_index];
-    if (row === undefined)
-      return err(
-        analysisViewInputError([
-          {
-            path: ["view", "source_index"],
-            reason: "out_of_range",
-            message: `Select an original row index from the ${rows.length} retained procedure rows.`,
-          },
-        ]),
-      );
-    const { matched_aliases: names } = row;
-    const items: z.output<typeof nativeInventoryAliasItemsSchema> =
-      names === undefined
-        ? { state: "not-recorded", aliases: null }
-        : { state: "recorded", aliases: [] };
-    const count = Math.max(
-      0,
-      Math.min(view.limit, (names?.length ?? 0) - view.offset),
-    );
-    const result = {
-      ...shared,
-      kind: view.kind,
-      parent_operation: "search_procedures" as const,
-      view,
-      procedure: {
-        address: row.address,
-        value: row.value,
-        source_index: view.source_index,
-      },
-      items,
-      coverage:
-        names === undefined
-          ? null
-          : pageViewCoverage(view.offset, count, names.length),
-    };
-    const tooLarge = () =>
-      analysisViewPageTooLarge(
-        parent.evidenceId,
-        "The procedure alias page cannot fit the analysis-view byte allowance.",
-      );
-    const budget = createRowByteBudget(result, "reject");
-    if (!budget.envelopeFits) return tooLarge();
-    if (names !== undefined && items.state === "recorded") {
-      for (let index = 0; index < count; index++) {
-        const aliasIndex = view.offset + index;
-        const alias = { alias_index: aliasIndex, name: names[aliasIndex]! };
-        if (!budget.admit(alias)) return tooLarge();
-        items.aliases.push(alias);
-      }
-    }
-    return ok(result);
-  }
+  if (view.kind === "native-inventory-aliases")
+    return projectAliasPage(shared, rows, view);
   // Normalize the selection once: repeated caller fields must not multiply
   // work or temporary entries for every retained row. Keep the original view.
   const fields =

@@ -1,6 +1,31 @@
 import { expect, it } from "vitest";
 
-import { htmlArtifactReferences } from "./htmlArtifactReferences.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
+import {
+  htmlArtifactReferences,
+  htmlArtifactReferenceSteps,
+} from "./htmlArtifactReferences.js";
+
+it.each(["&#46;", "\r\n", "😀", "</script>", "<template>"])(
+  "preserves HTML script facts when a parser chunk splits %j",
+  (marker) => {
+    const body =
+      '<base href="./assets/"><script>line\r\n😀</script><template>' +
+      '<script src="ignore.js"></script></template>' +
+      '<script src="actual&#46;js"></script>';
+    const markerStart = body.indexOf(marker);
+    expect(markerStart).toBeGreaterThan(0);
+    const opening = "<!doctype html><!--";
+    const padding = 16 * 1024 - opening.length - 3 - markerStart - 1;
+    const text = opening + " ".repeat(padding) + "-->" + body;
+    const expected = htmlArtifactReferences(text);
+    expect(expected.scripts.map(({ scriptPath }) => scriptPath)).toEqual([
+      "actual.js",
+    ]);
+    expect(expected.inlineScriptCount).toBe(1);
+    expect(completeSteps(htmlArtifactReferenceSteps(text))).toEqual(expected);
+  },
+);
 
 it.each([
   ['<script data-src="decoy.js"></script>', []],

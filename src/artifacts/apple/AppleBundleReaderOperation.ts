@@ -3,16 +3,29 @@ import { analysisErrorWithCleanupDependencies } from "../../domain/analysisError
 import {
   DirectoryArtifactReader,
   translateArtifactOperationFailure,
+  type ArtifactReader,
   type ArtifactResourceScope,
 } from "../../resources/index.js";
 
-export const withBundleReader = async <T>(
+export const withBundleReader = <T>(
   name: string,
   resources: ArtifactResourceScope,
   bundlePath: string,
   read: (reader: DirectoryArtifactReader) => Promise<T>,
+): Promise<T> =>
+  withOwnedArtifactReader(
+    name,
+    resources,
+    { path: bundlePath, reader: new DirectoryArtifactReader(bundlePath) },
+    read,
+  );
+
+export const withOwnedArtifactReader = async <T, Reader extends ArtifactReader>(
+  name: string,
+  resources: ArtifactResourceScope,
+  { path, reader }: { readonly path: string; readonly reader: Reader },
+  read: (reader: Reader) => Promise<T>,
 ): Promise<T> => {
-  const reader = new DirectoryArtifactReader(bundlePath);
   let outcome:
     | { kind: "completed"; value: T }
     | { kind: "failed"; cause: unknown };
@@ -24,7 +37,7 @@ export const withBundleReader = async <T>(
   const released = await resources.release({
     kind: "reader",
     reader,
-    resource: bundlePath,
+    resource: path,
   });
   if (released.kind === "failed") {
     if (outcome.kind === "failed" && outcome.cause instanceof AnalysisError) {

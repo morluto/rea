@@ -9,7 +9,10 @@ import {
 } from "./analysisResourceLimits.js";
 import { currentAnalysisSettingOverride } from "./analysisOperationSnapshot.js";
 import type { JsonValue } from "./jsonValue.js";
-import { jsonValueByteLength } from "./jsonValueByteLength.js";
+import {
+  jsonValueByteLength,
+  jsonValueByteLengthSteps,
+} from "./jsonValueByteLength.js";
 
 export const AGENT_RESULT_BUDGET_SETTING =
   "delivery.agent_result_budget_bytes" as const;
@@ -76,14 +79,21 @@ export const currentAgentResultBudget = (
 export const estimatedJsonTokens = (bytes: number): number =>
   Math.ceil(bytes / ESTIMATED_JSON_BYTES_PER_TOKEN);
 
-export const budgetedSummaryBytes = (input: {
+interface BudgetedSummaryInput {
   readonly detail: unknown;
   readonly evidence: JsonValue;
   readonly budget: AgentResultBudget | undefined;
   readonly retained: boolean;
   readonly pageable: boolean;
-  readonly envelopeBytes?: number;
-}): number | undefined => {
+  readonly envelope?:
+    | number
+    | { readonly value: JsonValue; readonly framingBytes: number };
+}
+
+export function* budgetedSummaryBytesSteps(
+  input: BudgetedSummaryInput,
+  cooperative = false,
+): Generator<void, number | undefined> {
   const { budget, evidence } = input;
   if (
     input.detail !== undefined ||
@@ -92,28 +102,51 @@ export const budgetedSummaryBytes = (input: {
     !input.pageable
   )
     return undefined;
-  const remaining = Math.max(0, budget.bytes - (input.envelopeBytes ?? 0));
-  const completeBytes = jsonValueByteLength(evidence);
+  const envelope = input.envelope ?? 0;
+  const envelopeBytes =
+    typeof envelope === "number"
+      ? envelope
+      : envelope.framingBytes +
+        (cooperative
+          ? yield* jsonValueByteLengthSteps(envelope.value)
+          : jsonValueByteLength(envelope.value));
+  const remaining = Math.max(0, budget.bytes - envelopeBytes);
+  const completeBytes = cooperative
+    ? yield* jsonValueByteLengthSteps(evidence)
+    : jsonValueByteLength(evidence);
   return completeBytes > remaining ? completeBytes : undefined;
+}
+
+export const budgetedSummaryBytes = (
+  input: BudgetedSummaryInput,
+): number | undefined => {
+  const step = budgetedSummaryBytesSteps(input).next();
+  if (!step.done) throw new Error("Synchronous Evidence sizing yielded");
+  return step.value;
 };
 
 export const PARTIAL_OBSERVATION_DELIVERY = "partial_observation_delivery";
 
-export const failureEnvelopeBytes = (failure: {
+interface FailureEnvelopeInput {
   readonly [key: string]: JsonValue | undefined;
   readonly details?: JsonValue | undefined;
-}): number => {
+}
+
+export const failureEnvelope = (failure: FailureEnvelopeInput): JsonValue => {
   const details =
     failure.details !== null &&
     typeof failure.details === "object" &&
     !Array.isArray(failure.details)
       ? { ...failure.details, partial_observation: null }
       : failure.details;
-  return jsonValueByteLength({
+  return {
     ...failure,
     ...(details === undefined ? {} : { details }),
-  } as JsonValue);
+  } as JsonValue;
 };
+
+export const failureEnvelopeBytes = (failure: FailureEnvelopeInput): number =>
+  jsonValueByteLength(failureEnvelope(failure));
 
 const sizeAndBudget = (
   completeBytes: number,

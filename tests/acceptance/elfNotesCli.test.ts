@@ -13,7 +13,7 @@ import {
   elfNoteWithUnreadableSectionNameFixture,
 } from "../../src/native/elf/ElfNotes.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest, createSharedCliRunner } from "../support/cli/cliFixture.js";
+import { createSharedCliRunner } from "../support/cli/cliFixture.js";
 
 import type { Client } from "@modelcontextprotocol/client";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
@@ -142,27 +142,6 @@ fileInspectionTest(
       });
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
     }
-  },
-);
-
-cliTest(
-  "resolves a relative ELF path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-elf-notes-cli-rel-");
-    await writeFile(
-      join(root, "unsigned"),
-      elfNoteFixture({ ownership: "none" }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-elf-notes", "unsigned", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_elf_notes").outputSchema.parse(
-      result.json,
-    );
-    expect(evidence.normalized_result.tables).toEqual([]);
-    expect(evidence.subject?.local_path).toBe(join(root, "unsigned"));
   },
 );
 

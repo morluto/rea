@@ -1,11 +1,15 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { access } from "node:fs/promises";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { SqliteDatabaseProvider } from "../../../src/sqlite/SqliteDatabaseProvider.js";
-import { createSqliteDatabaseFixture } from "../../fixtures/sqlite/database.js";
+import {
+  createSqliteDatabaseFixture,
+  SQLITE_NATIVE_LIMITS_AVAILABLE,
+} from "../../fixtures/sqlite/database.js";
+import { launchSqliteWorker } from "../../fixtures/sqlite/worker.js";
+import { withWindowsFilesHeld } from "../../support/process/windowsFileHolder.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -29,7 +33,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 const createProvider = (parent: string, roots: string[]) =>
-  new SqliteDatabaseProvider(process.env, undefined, async () => {
+  new SqliteDatabaseProvider(process.env, launchSqliteWorker, async () => {
     const root = await PrivateRuntimeRoot.create({ parent });
     roots.push(root.path);
     return root;
@@ -61,18 +65,34 @@ const expectRootsRemoved = async (roots: string[]) => {
   await expect(access(roots[0]!)).rejects.toMatchObject({ code: "ENOENT" });
 };
 
-const stopHolder = async (holder: ChildProcess) => {
-  if (
-    holder.pid === undefined ||
-    holder.exitCode !== null ||
-    holder.signalCode !== null
-  )
-    return;
-  const exited = new Promise<void>((resolve) =>
-    holder.once("exit", () => resolve()),
-  );
-  holder.kill();
-  await exited;
+const expectRetryAfterRelease = async (
+  provider: SqliteDatabaseProvider,
+  path: string,
+  roots: string[],
+) => {
+  const retried = await provider.inspect({ path });
+  if (SQLITE_NATIVE_LIMITS_AVAILABLE) {
+    if (!retried.ok) throw retried.error;
+    expect(retried.value.result).toMatchObject({
+      artifact: { path },
+      schema: {
+        tables: expect.arrayContaining([
+          expect.objectContaining({ name: "records" }),
+        ]),
+      },
+    });
+  } else {
+    if (retried.ok)
+      throw new Error("Expected a runtime without native SQLite limits");
+    expect(projectAnalysisError(retried.error)).toMatchObject({
+      code: "capability_unavailable",
+      details: {
+        provider_id: "sqlite",
+        reason: expect.stringContaining("DatabaseSync.limits"),
+      },
+    });
+  }
+  await expectRootsRemoved(roots.slice(1));
 };
 
 it("reports a selected database held by another process as retryable and unavailable", async () => {
@@ -92,6 +112,9 @@ it("reports a selected database held by another process as retryable and unavail
   if (result.ok) throw new Error("Expected a busy database rejection");
   expectRetryableBusy(result.error, database.path);
   await expectRootsRemoved(roots);
+
+  busy.path = "";
+  await expectRetryAfterRelease(provider, database.path, roots);
 });
 
 it("names the WAL when another process holds that member of the file set", async () => {
@@ -111,46 +134,30 @@ it("names the WAL when another process holds that member of the file set", async
   if (result.ok) throw new Error("Expected a busy WAL rejection");
   expectRetryableBusy(result.error, database.walPath);
   await expectRootsRemoved(roots);
+
+  busy.path = "";
+  await expectRetryAfterRelease(provider, database.path, roots);
 });
 
 it.runIf(process.platform === "win32")(
-  "reports a database that another Windows process holds without sharing as retryable",
+  "retries the same database inspection after Windows releases exclusive access",
   async () => {
     const workspace = await createTestWorkspace("rea-sqlite-busy-native-");
     const database = createSqliteDatabaseFixture(workspace.root);
     database.close();
     const roots: string[] = [];
     const provider = createProvider(workspace.root, roots);
-    const literal = database.path.replaceAll("'", "''");
-    const holder = spawn(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-Command",
-        `$f = [System.IO.File]::Open('${literal}', 'Open', 'ReadWrite', 'None'); Write-Output ready; Start-Sleep -Seconds 60; $f.Close()`,
-      ],
-      { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
-    );
     onTestFinished(async () => {
-      await stopHolder(holder);
       await provider.close();
       await removeTestWorkspace(workspace.root);
     });
-    await new Promise<void>((resolve, reject) => {
-      holder.stdout?.once("data", () => resolve());
-      holder.once("error", (error) =>
-        reject(new Error("Holder did not start", { cause: error })),
-      );
-      holder.once("exit", (code) =>
-        reject(
-          new Error(`Holder exited before opening the file (${String(code)})`),
-        ),
-      );
+    await withWindowsFilesHeld([database.path], async () => {
+      const result = await provider.inspect({ path: database.path });
+      if (result.ok) throw new Error("Expected a busy database rejection");
+      expectRetryableBusy(result.error, database.path);
+      await expectRootsRemoved(roots);
     });
-
-    const result = await provider.inspect({ path: database.path });
-    if (result.ok) throw new Error("Expected a busy database rejection");
-    expectRetryableBusy(result.error, database.path);
-    await expectRootsRemoved(roots);
+    await expectRetryAfterRelease(provider, database.path, roots);
   },
+  20_000,
 );

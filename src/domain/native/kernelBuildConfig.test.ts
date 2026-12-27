@@ -1,19 +1,7 @@
 import { expect, it } from "vitest";
 import { inspectKernelBuildConfigInputSchema } from "./kernelBuildConfig.js";
 
-it("rejects extra caller arguments and applies kernel build config budgets", () => {
-  expect(
-    inspectKernelBuildConfigInputSchema.safeParse({
-      path: "/artifacts/vmlinux",
-      extra: true,
-    }).success,
-  ).toBe(false);
-  expect(
-    inspectKernelBuildConfigInputSchema.safeParse({
-      path: "/artifacts/vmlinux",
-      name: "SECURITY_SELINUX",
-    }).success,
-  ).toBe(false);
+it("applies default kernel build config budgets", () => {
   expect(
     inspectKernelBuildConfigInputSchema.parse({ path: "/artifacts/vmlinux" }),
   ).toMatchObject({

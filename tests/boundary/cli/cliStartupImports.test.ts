@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 
+import { buildManagedPeFixture } from "../../../src/dotnet/ManagedPe.fixture.js";
 import { jvmFixtureExecution } from "../../fixtures/jvmExecution.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -26,6 +27,18 @@ const BUNDLED_BROWSER_COMPOSITION = {
   ...BROWSER_COMPOSITION,
   bundledSource: true,
 };
+const BUNDLED_WORKFLOWS = [
+  {
+    name: "one-shot-operation-catalog",
+    path: "/dist/application/oneShotOperationInput.js",
+    bundledSource: true,
+  },
+  {
+    name: "composed-workflow-evidence",
+    path: "/dist/application/WorkflowEvidence.js",
+    bundledSource: true,
+  },
+] as const;
 const DEFERRED_IMPORTS = [
   {
     name: "inspect-byte-entropy",
@@ -323,9 +336,25 @@ describe("CLI startup imports", () => {
   });
 
   it("does not load command-specific code to register the command catalog", async () => {
+    const rootImports = [
+      ...DEFERRED_IMPORTS,
+      {
+        name: "artifact-commands",
+        path: "/dist/cli/artifactCommands.js",
+        bundledSource: true,
+      },
+    ];
+    for (const flag of ["--help", "-h"]) {
+      await expect(
+        resolvedPackages(["scripts/rea.mjs", flag], rootImports),
+      ).resolves.toEqual(new Set());
+    }
     await expect(
-      resolvedPackages(["scripts/rea.mjs", "--help"]),
-    ).resolves.toEqual(new Set());
+      resolvedPackages(
+        ["scripts/rea.mjs", "inspect-artifact", "--help"],
+        rootImports,
+      ),
+    ).resolves.toContain("artifact-commands");
     await expect(
       resolvedPackages(evaluate('await import("./dist/cli.js");')),
     ).resolves.toEqual(new Set());
@@ -375,39 +404,19 @@ describe("CLI startup imports", () => {
 
   it("detects marked modules by source inside bundled chunks", async () => {
     const directory = "dist/cli-runtime";
-    const names = (await readdir(directory)).filter((name) =>
-      name.endsWith(".js"),
-    );
-    const chunks = await Promise.all(
-      names.map(async (name) => {
-        const path = join(directory, name);
-        return { path, source: await readFile(path, "utf8") };
-      }),
-    );
-    const controls = [
-      {
-        name: "composed-workflow-evidence",
-        path: "/dist/application/WorkflowEvidence.js",
-        symbol: /export \{[^}]*\bcreateWorkflowEvidence\b/u,
-        bundledSource: true,
-      },
-      {
-        name: "one-shot-operation-catalog",
-        path: "/dist/application/oneShotOperationInput.js",
-        symbol: /export \{[^}]*\badmitOneShotOperation\b/u,
-        bundledSource: true,
-      },
-      {
-        ...BUNDLED_BROWSER_COMPOSITION,
-        symbol: /export \{[^}]*\bcreateBrowserObservationProvider\b/u,
-      },
-    ];
-    const entries = controls.map(({ symbol }) => {
-      const chunk = chunks.find(({ source }) => symbol.test(source));
-      if (chunk === undefined)
-        throw new Error("Missing bundled control export");
-      return "./" + chunk.path.replaceAll("\\", "/");
-    });
+    const controls = [...BUNDLED_WORKFLOWS, BUNDLED_BROWSER_COMPOSITION];
+    const missing = new Set(controls.map(({ path }) => path.slice(1)));
+    const entries: string[] = [];
+    for (const name of await readdir(directory)) {
+      if (!name.endsWith(".js")) continue;
+      const source = await readFile(join(directory, name), "utf8");
+      const count = missing.size;
+      for (const path of missing)
+        if (source.includes(`// ${path}\n`)) missing.delete(path);
+      if (missing.size < count) entries.push(`./${directory}/${name}`);
+      if (missing.size === 0) break;
+    }
+    expect([...missing]).toEqual([]);
     const imports = await resolvedPackages(
       evaluate(
         entries
@@ -437,18 +446,76 @@ describe("CLI startup imports", () => {
         },
         { name: "binary-composition", path: "/dist/composition/binary.js" },
         {
-          name: "one-shot-operation-catalog",
-          path: "/dist/application/oneShotOperationInput.js",
+          name: "tool-contracts",
+          path: "/dist/contracts/toolContracts.js",
           bundledSource: true,
         },
-        {
-          name: "composed-workflow-evidence",
-          path: "/dist/application/WorkflowEvidence.js",
-          bundledSource: true,
-        },
+        ...BUNDLED_WORKFLOWS,
       ],
     );
     expect(imports).toEqual(new Set(["artifact-session"]));
+  });
+
+  it.each([
+    {
+      provider: "IDA",
+      setup: `import { IdaSessionClient } from "./dist/ida/IdaSessionClient.js";
+        const client = new IdaSessionClient({ protocol: "native", mode: "attached" }, {}, { close: async () => {} });`,
+      input: "/dist/ida/IdaInput.js",
+      unsupported: "resolve_containing_procedure",
+      closed: "AnalysisProtocolError",
+    },
+    {
+      provider: "attached Binary Ninja",
+      setup: `import { BinaryNinjaSessionClient } from "./dist/binaryNinja/BinaryNinjaSessionClient.js";
+        const client = new BinaryNinjaSessionClient({}, {}, { close: async () => {} });`,
+      input: "/dist/binaryNinja/BinaryNinjaInput.js",
+      unsupported: "resolve_containing_procedure",
+      closed: "AnalysisProtocolError",
+    },
+  ])(
+    "refuses closed, cancelled and unavailable $provider calls without loading input contracts",
+    async ({ setup, input, unsupported, closed }) => {
+      const resolved = await resolvedPackages(
+        evaluate(`
+          import assert from "node:assert/strict";
+          ${setup}
+          const refusal = async (operation, signal) => (await client.execute(operation, {}, { signal })).error?._tag;
+          assert.equal(await refusal("list_documents", AbortSignal.abort()), "AnalysisCancelledError");
+          assert.equal(await refusal("read_bytes"), "AnalysisCapabilityUnavailableError");
+          assert.equal(await refusal(${JSON.stringify(unsupported)}), "AnalysisCapabilityUnavailableError");
+          assert.equal((await client.close()).ok, true);
+          assert.equal(await refusal("list_documents"), ${JSON.stringify(closed)});
+        `),
+        [...DEFERRED_IMPORTS, { name: "provider-input", path: input }],
+      );
+      expect(resolved).not.toContain("provider-input");
+      expect(resolved).not.toContain("tool-contracts");
+    },
+  );
+
+  it("checks one-shot input and a missing target without loading the full catalog", async () => {
+    const target = join(
+      await createTestTempDirectory("rea-startup-target-"),
+      "missing.exe",
+    );
+    const resolved = await resolvedPackages(
+      evaluate(`
+        import assert from "node:assert/strict";
+        import { createDirectAnalysis } from "./dist/composition/directAnalysis.js";
+        const analysis = createDirectAnalysis({});
+        const inspect = input => analysis.runDirectAnalysis(
+          ${JSON.stringify(target)}, "inspect_native_load_image", input, { providerId: "ghidra" },
+        );
+        const invalid = await inspect({ detail: "summary" });
+        assert.equal(invalid.error?._tag, "AnalysisInputError");
+        const missing = await inspect({});
+        assert.equal(missing.error?._tag, "BinaryTargetError");
+      `),
+    );
+    expect(resolved).toContain("direct-analysis");
+    expect(resolved).toContain("binary-composition");
+    expect(resolved).not.toContain("tool-contracts");
   });
 
   it("loads native provider composition when a provider operation is called", async () => {
@@ -467,6 +534,22 @@ describe("CLI startup imports", () => {
 });
 
 describe("CLI one-shot command imports", () => {
+  it("loads the TOON encoder only for a completed TOON output", async () => {
+    const directory = await createTestTempDirectory("rea-cli-toon-imports-");
+    const file = join(directory, "capture.bin");
+    await writeFile(file, "REA output format control");
+    const command = ["scripts/rea.mjs", "inspect-byte-entropy", file];
+    const imports = [
+      { name: "toon-encoder", path: "/node_modules/@toon-format/toon/" },
+    ];
+    await expect(
+      resolvedPackages([...command, "--json"], imports),
+    ).resolves.toEqual(new Set());
+    await expect(
+      resolvedPackages([...command, "--format", "toon"], imports),
+    ).resolves.toEqual(new Set(["toon-encoder"]));
+  });
+
   it("keeps the live browser out of offline comparison and observation discovery", async () => {
     const imports = [BUNDLED_BROWSER_COMPOSITION];
     for (const name of ["compare-web-screenshots", "inspect-web-page"])
@@ -550,6 +633,44 @@ describe("CLI one-shot command imports", () => {
         HEAVY_SHARED_MODULES,
       ),
     ).resolves.toEqual(new Set(["inspect-byte-entropy"]));
+  });
+
+  it("opens a managed target without loading desktop providers or the shared operation catalog", async () => {
+    const dir = await createTestTempDirectory("rea-managed-startup-");
+    const target = join(dir, "sample.dll");
+    await writeFile(target, buildManagedPeFixture());
+    const modules = [
+      ...BUNDLED_WORKFLOWS,
+      {
+        name: "managed",
+        path: "/dist/dotnet/ManagedStaticProvider.js",
+        bundledSource: true,
+      },
+      {
+        name: "ghidra",
+        path: "/dist/ghidra/GhidraProvider.js",
+        bundledSource: true,
+      },
+      {
+        name: "hopper",
+        path: "/dist/hopper/HopperProvider.js",
+        bundledSource: true,
+      },
+      { name: "ida", path: "/dist/ida/IdaProvider.js", bundledSource: true },
+      { name: "kuna", path: "/dist/kuna/KunaProvider.js", bundledSource: true },
+    ];
+    await expect(
+      resolvedPackages(
+        [
+          "scripts/rea.mjs",
+          "inspect-managed-artifact",
+          target,
+          "--json",
+          "--no-retain",
+        ],
+        modules,
+      ),
+    ).resolves.toEqual(new Set(["managed"]));
   });
 
   it("loads summary projection and bundle delivery only when requested", async () => {
@@ -704,6 +825,39 @@ describe("Bundled heavy startup controls", () => {
       HEAVY_SHARED_MODULES,
     );
     expect(appContractResolved).toContain("application-tool-contracts");
+  });
+
+  it("skips unrelated output schemas and defers managed workflows during inspection", async () => {
+    const entries = [
+      {
+        name: "shared",
+        path: "/dist/contracts/toolOutputSchemaGroups.js",
+        bundledSource: true,
+      },
+      {
+        name: "inspection",
+        path: "/dist/contracts/managed/managedToolContracts.js",
+        bundledSource: true,
+      },
+      {
+        name: "workflow",
+        path: "/dist/contracts/managed/managedWorkflowToolContracts.js",
+        bundledSource: true,
+      },
+      {
+        name: "comparison",
+        path: "/dist/application/managed/ManagedMemberComparisonService.js",
+        bundledSource: true,
+      },
+    ];
+    const resolveSchema = (name: string) =>
+      resolvedPackages(["scripts/rea.mjs", name, "--schema"], entries);
+    const comparison = await resolveSchema("compare-managed-members");
+    expect(comparison).toContain("workflow");
+    expect(comparison).not.toContain("shared");
+    await expect(resolveSchema("inspect-managed-artifact")).resolves.toEqual(
+      new Set(["inspection"]),
+    );
   });
 
   it("does not load AnalysisView, session, or application contract barrels for single-command startup", async () => {

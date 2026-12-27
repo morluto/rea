@@ -18,8 +18,8 @@ type BoundOperation<Operation> = Operation extends (
   : never;
 
 const createManagedBinarySession = async () => {
-  const binary = await import("./binary.js");
-  return binary.createManagedBinarySession();
+  const managed = await import("./managedSession.js");
+  return managed.createManagedBinarySession();
 };
 
 export const createDirectAnalysis = (

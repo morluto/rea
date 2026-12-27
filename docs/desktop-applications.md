@@ -208,6 +208,11 @@ and `runtimeTargets` sections). To look up a DLL, select the
 targets. Each match reports the asset path and library key as declared,
 including keys for project assemblies.
 
+In `runtimeTargets`, .NET uses the file name `_._` to mark an empty
+runtime or native asset group. REA omits these placeholders from `assets`.
+For example, `runtime/win/native/_._` contributes no native file. A missing
+or unknown `assetType` still produces a diagnostic.
+
 ## Probe ranking
 
 Each probe has a `priority`. `application` probes come first. They read code the

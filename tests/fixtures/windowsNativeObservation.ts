@@ -21,6 +21,11 @@ export const windowsObservationAuthority = (
     readonly runtimeWriteTransient?: true;
   } = {},
 ): WindowsNativeAuthority => ({
+  imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+  imageIdentity: {
+    volumeSerial: "0000000000000001",
+    fileId: "00000000000000000000000000000001",
+  },
   call: vi.fn(),
   inspection: {
     ...windowsInspectionDefaults,

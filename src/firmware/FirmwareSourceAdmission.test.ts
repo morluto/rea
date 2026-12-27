@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { firmwareRequestSchema } from "../domain/firmware/firmwareAnalysis.js";
 import { FirmwareFileAccess } from "./FirmwareFiles.js";
@@ -23,17 +25,13 @@ it("honors cancellation before source admission without creating a snapshot", as
   });
   const cancellation = new AbortController();
   cancellation.abort(new Error("cancel source admission"));
-  const files = new FirmwareFileAccess();
-  try {
-    await expect(
-      files.snapshot(request, staging, cancellation.signal),
-    ).rejects.toMatchObject({ reason: "cancelled" });
-    await expect(readFile(join(staging, "firmware.bin"))).rejects.toMatchObject(
-      { code: "ENOENT" },
-    );
-  } finally {
-    await files.close();
-  }
+  const files = closedAfterTest(new FirmwareFileAccess());
+  await expect(
+    files.snapshot(request, staging, cancellation.signal),
+  ).rejects.toMatchObject({ reason: "cancelled" });
+  await expect(readFile(join(staging, "firmware.bin"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it.skipIf(process.platform === "win32")(
@@ -48,17 +46,13 @@ it.skipIf(process.platform === "win32")(
       operation: "inspect_firmware_regions",
       input: { path },
     });
-    const files = new FirmwareFileAccess();
-    try {
-      await expect(
-        files.snapshot(request, staging, new AbortController().signal),
-      ).rejects.toMatchObject({ _tag: "AnalysisInputError" });
-      await expect(
-        readFile(join(staging, "firmware.bin")),
-      ).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      await files.close();
-    }
+    const files = closedAfterTest(new FirmwareFileAccess());
+    await expect(
+      files.snapshot(request, staging, new AbortController().signal),
+    ).rejects.toMatchObject({ _tag: "AnalysisInputError" });
+    await expect(readFile(join(staging, "firmware.bin"))).rejects.toMatchObject(
+      { code: "ENOENT" },
+    );
   },
 );
 
@@ -82,23 +76,19 @@ it.skipIf(process.platform === "win32").each(["parent", "final"] as const)(
       operation: "inspect_firmware_regions",
       input: { path },
     });
-    const files = new FirmwareFileAccess();
-    try {
-      const snapshot = await files.snapshot(
-        request,
-        staging,
-        new AbortController().signal,
-      );
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      expect(snapshot.subject).toEqual({ path, sha256, format: "file" });
-      expect(snapshot.selection).toEqual({
-        offset: 0,
-        length: bytes.length,
-        sha256,
-      });
-      expect((await readFile(snapshot.inputPath)).equals(bytes)).toBe(true);
-    } finally {
-      await files.close();
-    }
+    const files = closedAfterTest(new FirmwareFileAccess());
+    const snapshot = await files.snapshot(
+      request,
+      staging,
+      new AbortController().signal,
+    );
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    expect(snapshot.subject).toEqual({ path, sha256, format: "file" });
+    expect(snapshot.selection).toEqual({
+      offset: 0,
+      length: bytes.length,
+      sha256,
+    });
+    expect((await readFile(snapshot.inputPath)).equals(bytes)).toBe(true);
   },
 );

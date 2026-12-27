@@ -57,7 +57,9 @@ const protocolFailure = (reason: string): never => {
 };
 
 const WIRESHARK_WHOLE_FILE_TYPES: ReadonlySet<string> = new Set([
+  "ber",
   "json",
+  "m_module",
   "mime",
   "mp4",
   "rfc7468",

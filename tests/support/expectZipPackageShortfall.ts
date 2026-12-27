@@ -27,4 +27,10 @@ export const expectZipPackageShortfall = async (
       extent: { availableBytes: 15, requiredBytes: 46 },
     },
   });
+  const deferred = zipArchive([
+    { name: "demo.py", data: "abcdefgh", method: 0, flags: 0x08 },
+  ]);
+  await expect(parse(deferred.subarray(0, 40))).rejects.toMatchObject({
+    failure: { kind: "truncated", format, offset: 0, field: "data" },
+  });
 };

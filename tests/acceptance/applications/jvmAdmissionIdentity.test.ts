@@ -14,7 +14,7 @@ import {
   javaClassFile,
   javaClassFileWithDeclarations,
 } from "../../fixtures/javaClassFile.js";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { callOk } from "../../support/mcp/toolResult.js";
@@ -24,6 +24,8 @@ import {
   parseArtifactInspectionEvidence,
   parseArtifactInventorySubstep,
 } from "../../support/parseArtifactInspectionEvidence.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 cliTest(
   "reports a FAT slice range error when the shared magic cannot identify a JVM class",
@@ -55,7 +57,7 @@ cliTest(
     });
     expect(analyzed.exitCode, analyzed.stderr).toBe(1);
     expect(analyzed.json).toMatchObject(refusal);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const opened = await call("open_binary", { path });
     expect(opened.isError, JSON.stringify(opened)).toBe(true);
     expect(parseMcpToolError(opened).error).toMatchObject(refusal);
@@ -94,7 +96,7 @@ const javacReleases = async (root: string) => {
 cliTest.skipIf(realFixtureRoot === undefined)(
   "matches standalone and archived javac, desktop and server class identities through CLI and MCP",
   async ({ cli }) => {
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const runtimeClass = join(
       realFixtureRoot!,
       "classes",
@@ -204,7 +206,7 @@ cliTest.skipIf(realFixtureRoot === undefined)(
       "Window.class",
     );
     const bytes = await readFile(path);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const result = await callOk(call, "inspect_jvm_members", {
       table: "interfaces",
@@ -235,7 +237,7 @@ cliTest.skipIf(realFixtureRoot === undefined)(
 cliTest.skipIf(realFixtureRoot === undefined)(
   "checks the generic relay body and the lambda reference across javac releases",
   async ({ cli }) => {
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const descriptor = "(Ljava/lang/Object;)Ljava/lang/Object;";
     const expected = Buffer.from([0x2b, 0xb0]);
     for (const release of await javacReleases(realFixtureRoot!)) {
@@ -465,7 +467,7 @@ for (const { title, root, internalName, name, declarations } of [
       ],
     });
     expect(listed.exitCode, listed.stdout + listed.stderr).toBe(0);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
     const reply = await callOk(call, "inspect_jvm_members", {
       table: "methods",
@@ -515,7 +517,7 @@ cliTest(
   "identifies standalone JVM class bytes with a digest through CLI and stdio MCP",
   async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-jvm-inspection-");
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const fixtures = [
       { major: 52, minor: 0, constantBytes: 0 },
       { major: 65, minor: 0, constantBytes: 9000 },
@@ -574,7 +576,7 @@ cliTest(
     const path = join(root, "Probe.class");
     const original = javaClassFile(9000, true);
     await writeFile(path, original);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     await callOk(call, "open_binary", { path });
 
     const before = inspectedInventory(
@@ -626,7 +628,7 @@ cliTest(
       method_count: 3,
       attribute_count: 4,
     });
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const mcp = await call("inspect_artifact", { path });
     expect(mcp.isError, JSON.stringify(mcp)).toBeFalsy();
     expect(inspectedInventory(mcp.structuredContent)).toEqual(inventory);
@@ -644,7 +646,7 @@ cliTest(
     const nameOffset = undecodable.indexOf("java/lang/Object");
     expect(nameOffset).toBeGreaterThan(0);
     undecodable[nameOffset] = 0;
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     for (const { bytes, name, superIndex } of [
       { bytes: object, name: "java/lang/Object", superIndex: 0 },
       { bytes: undecodable, name: "Hello", superIndex: 3 },

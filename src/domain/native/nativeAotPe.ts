@@ -1,5 +1,6 @@
 import { hexLiteral as hex } from "../hexLiteral.js";
 import { Budget } from "../budget.js";
+import { fixedAllowanceOptions } from "../fixedAllowanceRemediation.js";
 import { BinaryReader } from "../binaryContainer.js";
 import {
   AnalysisInputError,
@@ -169,6 +170,20 @@ const nativeAotHydrationFailure = (
   throw cause;
 };
 
+const assertSummaryBudget = (maximumSummaryBytes: number): void => {
+  if (!Number.isSafeInteger(maximumSummaryBytes) || maximumSummaryBytes < 0)
+    throw new AnalysisInputError("parse_native_aot_pe", undefined, [
+      {
+        path: ["maximumSummaryBytes"],
+        reason: "out_of_range",
+        minimum: 0,
+        ...(Number.isFinite(maximumSummaryBytes)
+          ? { observed: maximumSummaryBytes }
+          : {}),
+      },
+    ]);
+};
+
 const reportBudgetRefusal = (
   code:
     | "report_budget_too_small"
@@ -183,7 +198,10 @@ const reportBudgetRefusal = (
     { maximum_summary_bytes: maximumSummaryBytes },
     {
       diagnostics: { code },
-      retryable: false,
+      ...fixedAllowanceOptions("The NativeAOT summary", "report", {
+        limit: maximumSummaryBytes,
+        unit: "bytes",
+      }),
     },
   );
 
@@ -558,8 +576,9 @@ export const nativeAotSnapshotOverCapacity = (
   sourceBytesAtLeast: number,
   maximumSummaryBytes: number,
   limits: NativeAotParserLimits = DEFAULT_NATIVE_AOT_PARSER_LIMITS,
-): NativeAotReport =>
-  assertNativeAotReportFits(
+): NativeAotPeResult => {
+  assertSummaryBudget(maximumSummaryBytes);
+  return parsedSummary(
     {
       format: "dotnet-nativeaot",
       status: "partial",
@@ -612,27 +631,16 @@ export const nativeAotSnapshotOverCapacity = (
     },
     maximumSummaryBytes,
   );
-
-const assertNativeAotReportFits = (
-  report: NativeAotReport,
-  maximumBytes: number,
-): NativeAotReport => {
-  if (
-    !Number.isSafeInteger(maximumBytes) ||
-    maximumBytes < 0 ||
-    Buffer.byteLength(JSON.stringify(report)) > maximumBytes
-  )
-    throw reportBudgetRefusal("report_budget_too_small", maximumBytes);
-  return report;
 };
 
 const parsedSummary = (
   summary: NativeAotReport,
   maximumBytes: number,
-): NativeAotPeResult => ({
-  summary: assertNativeAotReportFits(summary, maximumBytes),
-  readTypeDetail: () => undefined,
-});
+): NativeAotPeResult => {
+  if (Buffer.byteLength(JSON.stringify(summary)) > maximumBytes)
+    throw reportBudgetRefusal("report_budget_too_small", maximumBytes);
+  return { summary, readTypeDetail: () => undefined };
+};
 
 const notApplicable = (
   sha: string,
@@ -1252,17 +1260,7 @@ export const parseNativeAotPe = (
   loadedImageBase?: string,
   limits = nativeAotParserLimitsFor(bytes.byteLength),
 ): NativeAotPeResult => {
-  if (!Number.isSafeInteger(maximumSummaryBytes) || maximumSummaryBytes < 0)
-    throw new AnalysisInputError("parse_native_aot_pe", undefined, [
-      {
-        path: ["maximumSummaryBytes"],
-        reason: "out_of_range",
-        minimum: 0,
-        ...(Number.isFinite(maximumSummaryBytes)
-          ? { observed: maximumSummaryBytes }
-          : {}),
-      },
-    ]);
+  assertSummaryBudget(maximumSummaryBytes);
   const invalidLimit = (
     Object.entries(limits) as readonly (readonly [string, number])[]
   ).find(([, limit]) => !Number.isSafeInteger(limit) || limit < 0);
@@ -1278,14 +1276,11 @@ export const parseNativeAotPe = (
       },
     ]);
   if (bytes.byteLength > limits.sourceBytes)
-    return parsedSummary(
-      nativeAotSnapshotOverCapacity(
-        expectedSha256,
-        bytes.byteLength,
-        maximumSummaryBytes,
-        limits,
-      ),
+    return nativeAotSnapshotOverCapacity(
+      expectedSha256,
+      bytes.byteLength,
       maximumSummaryBytes,
+      limits,
     );
   const sha256 = sha256Hex(bytes);
   if (sha256 !== expectedSha256)

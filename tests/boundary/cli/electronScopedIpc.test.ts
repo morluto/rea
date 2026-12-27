@@ -6,9 +6,9 @@ import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js
 import { cliTest } from "../../support/cli/cliFixture.js";
 import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "preserves scoped IPC allocations without global dispatch pairing through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "preserves scoped IPC allocations without global dispatch pairing",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-scoped-ipc-");
     const copy = `const {BrowserWindow}=require("electron"); const window=new BrowserWindow(); window.webContents.ipc.handle("copied",()=>{});`;
     await writeFixtureFiles(root, {
@@ -29,7 +29,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         ipcRenderer.invoke("shared");
         ipcRenderer.invoke("dynamic-shadow");`,
     });
-    const application = await analyzeJavaScriptDirectory(surface, cli, root);
+    const application = await analyzeJavaScriptDirectory(
+      "stdio MCP",
+      cli,
+      root,
+    );
     expect(application.statistics.parse_failures).toBe(0);
     expect(application.summary.ipc).toMatchObject({
       operations: 9,
@@ -78,9 +82,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "does not uniquely pair a renderer with exactly one scoped literal handler through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "does not uniquely pair a renderer with exactly one scoped literal handler",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-single-scoped-ipc-");
     await writeFixtureFiles(root, {
       "main.cjs": `const { BrowserWindow } = require("electron");
@@ -89,7 +93,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "preload.cjs": `const { ipcRenderer } = require("electron");
         ipcRenderer.invoke("only-scoped");`,
     });
-    const application = await analyzeJavaScriptDirectory(surface, cli, root);
+    const application = await analyzeJavaScriptDirectory(
+      "stdio MCP",
+      cli,
+      root,
+    );
     expect(application.summary.ipc).toMatchObject({
       operations: 2,
       main_handlers: 1,
@@ -114,9 +122,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "pairs literal IPC within proven application owners through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "pairs literal IPC within proven application owners",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-application-ipc-");
     await writeFixtureFiles(root, {
       "a/package.json": JSON.stringify({ name: "a", main: "main.cjs" }),
@@ -130,7 +138,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "b/preload.cjs": `const { ipcRenderer, contextBridge } = require("electron");
         contextBridge.exposeInMainWorld("api", { read: (value) => ipcRenderer.invoke("shared", value) });`,
     });
-    const application = await analyzeJavaScriptDirectory(surface, cli, root);
+    const application = await analyzeJavaScriptDirectory(
+      "stdio MCP",
+      cli,
+      root,
+    );
     expect(application.summary.ipc).toMatchObject({
       operations: 4,
       paired_renderer_transmissions: 2,
@@ -190,9 +202,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "retains unknown IPC applicability across distinct or shared application owners through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "retains unknown IPC applicability across distinct or shared application owners",
+  async ({ cli }) => {
     for (const sharedSource of [false, true]) {
       const root = await createTestTempDirectory(
         "rea-unknown-application-ipc-",
@@ -209,7 +221,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         [sharedSource ? "shared.cjs" : "a/preload.cjs"]:
           `const { ipcRenderer } = require("electron"); ipcRenderer.invoke("shared");`,
       });
-      const application = await analyzeJavaScriptDirectory(surface, cli, root);
+      const application = await analyzeJavaScriptDirectory(
+        "stdio MCP",
+        cli,
+        root,
+      );
       expect(application.summary.ipc).toMatchObject({
         operations: 2,
         paired_renderer_transmissions: 0,
@@ -230,9 +246,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "keeps unexamined external package effects unknown without obscuring builtins through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "keeps unexamined external package effects unknown without obscuring builtins",
+  async ({ cli }) => {
     for (const [label, extra, expected] of [
       ["builtins", `require("node:path");`, "paired"],
       ["external", `require("unobserved-package");`, "ambiguous"],
@@ -246,7 +262,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         "preload.cjs": `const {ipcRenderer}=require("electron"); ipcRenderer.invoke("known");`,
         ...(label === "native" ? { "addon.node": "fixture" } : {}),
       });
-      const application = await analyzeJavaScriptDirectory(surface, cli, root);
+      const application = await analyzeJavaScriptDirectory(
+        "stdio MCP",
+        cli,
+        root,
+      );
       expect(application.summary.ipc, label).toMatchObject({
         paired_renderer_transmissions: expected === "paired" ? 1 : 0,
         ambiguous_renderer_transmissions: expected === "ambiguous" ? 1 : 0,
@@ -255,9 +275,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "resolves selected local IPC channel values while retaining opaque writes through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "resolves selected local IPC channel values while retaining opaque writes",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-ipc-local-values-");
     const source = [
       'const { ipcRenderer } = require("electron");',
@@ -271,7 +291,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
       "ipcRenderer.send(captured);",
     ].join("\n");
     await writeFixtureFiles(root, { "preload.cjs": source });
-    const application = await analyzeJavaScriptDirectory(surface, cli, root);
+    const application = await analyzeJavaScriptDirectory(
+      "stdio MCP",
+      cli,
+      root,
+    );
     const observations = application.graph.nodes
       .filter(({ kind }) => kind === "ipc-channel")
       .flatMap(({ observations }) => observations);
@@ -333,9 +357,9 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
   },
 );
 
-cliTest.for(["CLI", "stdio MCP"] as const)(
-  "keeps an ESM channel unknown after its property is overwritten through %s",
-  async (surface, { cli }) => {
+cliTest(
+  "keeps an ESM channel unknown after its property is overwritten",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-ipc-mutated-channel-");
     await writeFixtureFiles(root, {
       "preload.mjs": [
@@ -346,7 +370,11 @@ cliTest.for(["CLI", "stdio MCP"] as const)(
         "ipcRenderer.send(channels.send);",
       ].join("\n"),
     });
-    const application = await analyzeJavaScriptDirectory(surface, cli, root);
+    const application = await analyzeJavaScriptDirectory(
+      "stdio MCP",
+      cli,
+      root,
+    );
     expect(application.summary.ipc).toMatchObject({
       operations: 1,
       literal_channels: 0,

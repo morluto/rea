@@ -28,13 +28,13 @@ jobs:
         uses: ./.github/actions/npm-cache
       - run: npm ci
       - name: Pack CLI for setup verification
-        shell: bash
-        run: |
-          tarball="$(npm pack --silent)"
-          prefix="${RUNNER_TEMP}/rea-prefix"
-          npm install --global --prefix "${prefix}" "./${tarball}"
-          echo "REA_VERIFY_SERVER_COMMAND=${prefix}/bin/rea" >> "${GITHUB_ENV}"
+        id: installed
+        uses: ./.github/actions/install-verifier-package
+        with:
+          install-scripts: "true"
       - name: Verify clean Linux setup through CLI and MCP
+        env:
+          REA_VERIFY_SERVER_COMMAND: ${{ steps.installed.outputs.command }}
         run: sudo --preserve-env=REA_VERIFY_SERVER_COMMAND,PATH npm run verify:setup:linux
 
   verify:
@@ -52,14 +52,11 @@ jobs:
         uses: ./.github/actions/npm-cache
       - run: npm ci
       - name: Install packed CLI in isolation
-        shell: bash
-        run: |
-          tarball="$(npm pack --silent)"
-          prefix="${RUNNER_TEMP}/rea-prefix"
-          npm install --global --ignore-scripts --prefix "${prefix}" "./${tarball}"
-          echo "REA_VERIFY_SERVER_COMMAND=${prefix}/bin/rea" >> "${GITHUB_ENV}"
-          echo 'REA_VERIFY_SERVER_ARGS_JSON=["mcp"]' >> "${GITHUB_ENV}"
+        id: installed
+        uses: ./.github/actions/install-verifier-package
       - name: Verify source-owned ELF fixtures through an alternate launcher symlink
         env:
+          REA_VERIFY_SERVER_COMMAND: ${{ steps.installed.outputs.command }}
+          REA_VERIFY_SERVER_ARGS_JSON: '["mcp"]'
           REA_HOPPER_CONFORMANCE_MANIFEST_PATH: ${{ github.workspace }}/build/conformance/manifest.json
         run: npm run verify:hopper:linux

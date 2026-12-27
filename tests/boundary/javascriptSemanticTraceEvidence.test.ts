@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../support/cli/serveInProcessCli.js";
 import { fileSubjectTarget } from "../fixtures/evidenceSubject.js";
 import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -443,17 +444,7 @@ const serveCli = async (
   cli: ReturnType<typeof createCli>,
   arguments_: readonly string[],
 ): Promise<{ readonly stdout: string; readonly exitCode: number }> => {
-  let stdout = "";
-  let exitCode = 0;
-  await cli.serve([...arguments_], {
-    env: {},
-    exit: (code) => {
-      exitCode = code;
-    },
-    stdout: (text) => {
-      stdout += text;
-    },
-  });
+  const { stdout, exitCode } = await serveInProcessCli(cli, [...arguments_]);
   return { stdout, exitCode };
 };
 

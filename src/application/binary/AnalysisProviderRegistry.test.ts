@@ -5,14 +5,12 @@ import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowled
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 
 import { AnalysisProviderRegistry } from "./AnalysisProviderRegistry.js";
-import {
-  createAnalysisExecution,
-  type AnalysisClient,
-  type AnalysisProviderCandidate,
-  type AnalysisProviderInspectionOptions,
-  type ProviderAvailability,
-  type ProviderIdentity,
-  type ProviderTargetSupport,
+import type {
+  AnalysisProviderCandidate,
+  AnalysisProviderInspectionOptions,
+  ProviderAvailability,
+  ProviderIdentity,
+  ProviderTargetSupport,
 } from "../../ports/AnalysisProvider.js";
 import { createAnalysisProfile } from "../../domain/analysisProfile.js";
 import { createEvidence } from "../../domain/evidence.js";
@@ -80,14 +78,14 @@ it("rejects malformed provider capability declarations", () => {
 it("uses one owner readiness snapshot for candidate availability and capabilities", async () => {
   const base = candidate("alpha").provider;
   let observed = 0;
-  let capabilityReads = 0;
+  let declaredReads = 0;
   const provider: AnalysisProviderCandidate = {
     ...base,
     inspectAvailability: () => {
       throw new Error("availability must come from the owner snapshot");
     },
     capabilities: () => {
-      capabilityReads += 1;
+      declaredReads++;
       return [capability(base.identity())];
     },
     inspectReadinessSnapshot: () => {
@@ -100,21 +98,36 @@ it("uses one owner readiness snapshot for candidate availability and capabilitie
           remediation: "Repair the fixture provider.",
           diagnostics: { failure_stage: "self-test" },
         },
-        capabilities: [capability(base.identity())],
+        capabilities: [
+          {
+            ...capability(base.identity()),
+            available: false,
+            availabilityCode: "runtime_unavailable",
+            reason: "self-test failed",
+          },
+        ],
       };
     },
   };
 
-  const [status] = await new AnalysisProviderRegistry([provider]).candidates();
+  const registry = new AnalysisProviderRegistry([provider]);
+  declaredReads = 0;
+  const [status] = await registry.candidates();
   expect(observed).toBe(1);
-  expect(capabilityReads).toBe(1);
+  expect(declaredReads).toBe(0);
   expect(status).toMatchObject({
     availability: {
       status: "unavailable",
       code: "runtime_unavailable",
       diagnostics: { failure_stage: "self-test" },
     },
-    capabilities: [{ operation: "address_name" }],
+    capabilities: [
+      {
+        operation: "address_name",
+        available: false,
+        reason: "self-test failed",
+      },
+    ],
   });
 });
 
@@ -480,6 +493,49 @@ describe("analysis provider registry: explicit selection diagnostics", () => {
     });
     expect([...alpha.created, ...beta.created]).toEqual([]);
   });
+});
+
+describe("analysis provider registry: target recovery", () => {
+  it.each([
+    {
+      available: ["zeta", "ghidra"],
+      recovery:
+        "Choose another provider (ghidra, zeta) or open a supported extracted binary.",
+    },
+    {
+      available: [],
+      recovery:
+        "No other available provider has confirmed support for it. Open a supported extracted binary.",
+    },
+  ])(
+    "offers only available providers with confirmed support ($available)",
+    async ({ available, recovery }) => {
+      const candidates = [
+        candidate("hopper", { targetSupport: "unsupported" }),
+        candidate("ida", { available: false }),
+        candidate("kuna", { targetSupport: "unknown" }),
+        candidate("other", { targetSupport: "unsupported" }),
+        ...available.map((id) => candidate(id)),
+      ];
+      const registry = new AnalysisProviderRegistry(
+        candidates.map(({ provider }) => provider),
+      );
+      const selected = await registry.select(DATABASE_TARGET, "hopper");
+      if (selected.ok) throw new Error("Unsupported requested provider bound");
+      expect(selected.error).toBeInstanceOf(ProviderSelectionError);
+      expect(selected.error).toMatchObject({
+        reason: "target_unsupported",
+        requestedProviderId: "hopper",
+        candidateIds: ["hopper", "ida", "kuna", "other", ...available].sort(),
+      });
+      const projected = projectAnalysisError(selected.error);
+      expect(projected.message).toBe(
+        `The selected analysis provider does not support this target. ${recovery}`,
+      );
+      expect(projected.remediation.action).toBe(projected.message);
+      expect(candidates.flatMap(({ created }) => created)).toEqual([]);
+    },
+  );
 });
 
 describe("analysis provider registry: rejection diagnostics", () => {
@@ -930,15 +986,15 @@ describe("analysis provider registry: profile and cleanup failures", () => {
         controller.abort(reason);
         probe.release();
       },
-      async () => {
-        await Promise.allSettled([selecting, closing]);
-      },
-      async () => {
-        expect(await registry.closeOwnedResources()).toEqual(ok(null));
-      },
+      () => Promise.allSettled([selecting, closing]),
+      () => closeRegistry(registry),
     ]);
   });
 });
+
+const closeRegistry = async (registry: AnalysisProviderRegistry) => {
+  expect(await registry.closeOwnedResources()).toEqual(ok(null));
+};
 
 interface CandidateFixture {
   readonly provider: AnalysisProviderCandidate;
@@ -951,6 +1007,7 @@ const candidate = (
     readonly available?: boolean;
     readonly unconfigured?: boolean;
     readonly unsupportedHost?: boolean;
+    readonly targetSupport?: ProviderTargetSupport["status"];
     readonly profile?: "resolved" | "missing" | "error";
   } = {},
 ): CandidateFixture => {
@@ -985,20 +1042,31 @@ const candidate = (
               : "Repair the fixture provider.",
             diagnostics: { executable_path: `/opt/${id}/bin/analyze` },
           },
-    inspectTargetSupport: (target): ProviderTargetSupport =>
-      target.kind === "database"
-        ? {
-            status: "supported",
-            code: null,
-            reason: null,
-            diagnostics: { target_kind: target.kind },
-          }
-        : {
-            status: "unsupported",
-            code: "target_kind_unsupported",
-            reason: `${id} only accepts analysis databases in this fixture`,
-            diagnostics: { target_kind: target.kind },
-          },
+    inspectTargetSupport: (target): ProviderTargetSupport => {
+      const support =
+        options.targetSupport ??
+        (target.kind === "database" ? "supported" : "unsupported");
+      if (support === "unknown")
+        return {
+          status: "unknown",
+          code: null,
+          reason: `${id} has not evaluated this target`,
+          diagnostics: { target_kind: target.kind },
+        };
+      if (support === "supported")
+        return {
+          status: "supported",
+          code: null,
+          reason: null,
+          diagnostics: { target_kind: target.kind },
+        };
+      return {
+        status: "unsupported",
+        code: "target_kind_unsupported",
+        reason: `${id} only accepts analysis databases in this fixture`,
+        diagnostics: { target_kind: target.kind },
+      };
+    },
     resolveAnalysisProfile: () => {
       if (options.profile === "error")
         return Promise.resolve(
@@ -1016,21 +1084,11 @@ const candidate = (
         }),
       );
     },
-    createClient: (_target, profile): AnalysisClient => {
+    createClient: () => {
       created.push(id);
-      const executionIdentity = profile?.provider ?? identity;
-      return {
-        execute: (operation) =>
-          Promise.resolve(
-            ok(
-              createAnalysisExecution(
-                operation === "health" ? null : `${id}:${operation}`,
-                executionIdentity,
-              ),
-            ),
-          ),
-        close: () => Promise.resolve(ok(null)),
-      };
+      throw new Error(
+        `Unexpected client creation for ${id} during provider selection`,
+      );
     },
   };
   return { provider, created };
@@ -1091,9 +1149,10 @@ describe("analysis provider registry: explicit profile refusals", () => {
     expect(failure.cause).toBe(refusal);
     expect(projectAnalysisError(failure)).toMatchObject({
       code: "capability_unavailable",
-      message: refusal.message,
+      message: `${refusal.message} No other available provider has confirmed support for it. Open a supported extracted binary.`,
       remediation: {
-        action: expect.stringContaining("Use open_binary for this target."),
+        action:
+          "The selected target's fixture form is outside what resolve_analysis_profile reads. Use open_binary for this target. No other available provider has confirmed support for it. Open a supported extracted binary.",
       },
       details: {
         selection_reason: "target_unsupported",
@@ -1110,6 +1169,44 @@ describe("analysis provider registry: explicit profile refusals", () => {
         partial_observation: partial,
         diagnostics: { extension: "fixture" },
       },
+    });
+  });
+
+  it("carries live target-refusal recovery plus only supporting alternatives", async () => {
+    const refusal = unsupportedTarget(
+      "resolve_analysis_profile",
+      DATABASE_TARGET.path,
+      "fixture",
+      reason,
+      { related: { operations: ["open_binary"] } },
+    );
+    const hopper = candidate("hopper");
+    const ida = candidate("ida", { available: false });
+    const kuna = candidate("kuna", { targetSupport: "unknown" });
+    const registry = new AnalysisProviderRegistry([
+      {
+        ...candidate("ghidra").provider,
+        resolveAnalysisProfile: async () => err(refusal),
+      },
+      hopper.provider,
+      ida.provider,
+      kuna.provider,
+    ]);
+    const selected = await registry.select(DATABASE_TARGET, "ghidra");
+    if (selected.ok) throw new Error("Expected a profile refusal");
+    const projected = projectAnalysisError(selected.error);
+    expect(projected.message).toBe(
+      `${refusal.message} Choose another provider (hopper) or open a supported extracted binary.`,
+    );
+    expect(projected.remediation.action).toContain(
+      "Use open_binary for this target.",
+    );
+    expect(projected.remediation.action).toContain("hopper");
+    expect(projected.remediation.action).not.toContain("ida");
+    expect(projected.remediation.action).not.toContain("kuna");
+    expect(projected.details).toMatchObject({
+      selection_reason: "target_unsupported",
+      requested_provider_id: "ghidra",
     });
   });
 
@@ -1150,7 +1247,7 @@ describe("profile resolution terminal facts", () => {
       });
       expect(result).toEqual(err(primary));
       expect(registry.hasPendingOwnedResources()).toBe(false);
-      expect(await registry.closeOwnedResources()).toEqual(ok(null));
+      await closeRegistry(registry);
     },
   );
 
@@ -1190,7 +1287,7 @@ describe("profile resolution terminal facts", () => {
     );
     expect(attempts).toBe(1);
     allowClose = true;
-    expect(await registry.closeOwnedResources()).toEqual(ok(null));
+    await closeRegistry(registry);
     expect(primary.cleanupIncomplete).toBe(false);
     expect(registry.hasPendingOwnedResources()).toBe(false);
   });
@@ -1276,7 +1373,7 @@ describe("automatic profile cleanup ownership", () => {
           first === "alpha" ? "beta-file" : "alpha-file",
         ]);
         released.add(first === "alpha" ? "beta" : "alpha");
-        expect(await registry.closeOwnedResources()).toEqual(ok(null));
+        await closeRegistry(registry);
         expect(result.error.cleanupIncomplete).toBe(false);
         if (close1.ok || close2.ok)
           throw new Error("Cleanup unexpectedly succeeded");
@@ -1290,12 +1387,8 @@ describe("automatic profile cleanup ownership", () => {
           controller.abort(reason);
           admitChildren?.();
         },
-        async () => {
-          await Promise.allSettled([selecting]);
-        },
-        async () => {
-          expect(await registry.closeOwnedResources()).toEqual(ok(null));
-        },
+        () => Promise.allSettled([selecting]),
+        () => closeRegistry(registry),
       ]);
     },
   );
@@ -1338,12 +1431,8 @@ it("registers before production and gates fresh selections until shutdown has jo
     expect(registry.hasPendingOwnedResources()).toBe(false);
   }, [
     () => finalization.release(),
-    async () => {
-      await Promise.allSettled([selecting, closing, next]);
-    },
-    async () => {
-      expect(await registry.closeOwnedResources()).toEqual(ok(null));
-    },
+    () => Promise.allSettled([selecting, closing, next]),
+    () => closeRegistry(registry),
   ]);
 });
 
@@ -1414,12 +1503,8 @@ it("joins cancelled readiness finalization and shutdown before admitting another
       controller.abort(reason);
       readiness.release();
     },
-    async () => {
-      await Promise.allSettled([observing, closing, next]);
-    },
-    async () => {
-      expect(await registry.closeOwnedResources()).toEqual(ok(null));
-    },
+    () => Promise.allSettled([observing, closing, next]),
+    () => closeRegistry(registry),
   ]);
 });
 
@@ -1445,7 +1530,7 @@ it.each(["alpha", "beta"])(
     if (closed.ok) throw new Error("Expected incomplete registry close");
     expect(closed.error.cleanupIncomplete).toBe(true);
     released = true;
-    expect(await registry.closeOwnedResources()).toEqual(ok(null));
+    await closeRegistry(registry);
     expect(tracked.cleanupIncomplete).toBe(false);
     expect(closed.error.cleanupIncomplete).toBe(false);
   },
@@ -1505,7 +1590,7 @@ it.each([
       expect(inspections).toBe(0);
       expect(peerCloses).toBe(2);
       released = true;
-      expect(await registry.closeOwnedResources()).toEqual(ok(null));
+      await closeRegistry(registry);
       expect(closed.error.cleanupIncomplete).toBe(false);
       expect(registry.hasPendingOwnedResources()).toBe(false);
       expect((await registry.select(DATABASE_TARGET, "alpha")).ok).toBe(true);
@@ -1513,7 +1598,7 @@ it.each([
     }, [
       async () => {
         released = true;
-        expect(await registry.closeOwnedResources()).toEqual(ok(null));
+        await closeRegistry(registry);
       },
     ]);
   },
@@ -1588,7 +1673,7 @@ it("joins every candidate and retains physical failure with exact mixed cleanup 
       },
     });
     expect(registry.hasPendingOwnedResources()).toBe(true);
-    expect(await registry.closeOwnedResources()).toEqual(ok(null));
+    await closeRegistry(registry);
     expect(releases).toBe(1);
     expect(failure.cleanupIncomplete).toBe(false);
     expect(projectAnalysisError(failure)).toMatchObject({
@@ -1596,15 +1681,7 @@ it("joins every candidate and retains physical failure with exact mixed cleanup 
       details: { diagnostics: { reason: "physical observation failed" } },
     });
     expect(registry.hasPendingOwnedResources()).toBe(false);
-  }, [
-    observation.release,
-    async () => {
-      await observing;
-    },
-    async () => {
-      expect(await registry.closeOwnedResources()).toEqual(ok(null));
-    },
-  ]);
+  }, [observation.release, () => observing, () => closeRegistry(registry)]);
 });
 
 it("registers selection before async readiness can race shutdown", async () => {
@@ -1667,12 +1744,12 @@ it("joins peer cleanup and retains the cause of an opaque close rejection", asyn
     expect(closed).toEqual(["alpha", "beta"]);
     expect(registry.hasPendingOwnedResources()).toBe(true);
     denied = false;
-    expect(await registry.closeOwnedResources()).toEqual(ok(null));
+    await closeRegistry(registry);
     expect(result.error.cleanupIncomplete).toBe(false);
     expect(registry.hasPendingOwnedResources()).toBe(false);
   } finally {
     denied = false;
-    await registry.closeOwnedResources();
+    await closeRegistry(registry);
   }
 });
 
@@ -1729,13 +1806,13 @@ it.each(["alpha", "beta"] as const)(
       expect(initial.error.cleanupResources).toEqual([`${remaining}-reader`]);
       expect(registry.hasPendingOwnedResources()).toBe(true);
       released.add(remaining);
-      expect(await registry.closeOwnedResources()).toEqual(ok(null));
+      await closeRegistry(registry);
       expect(initial.error.cleanupIncomplete).toBe(false);
       expect(registry.hasPendingOwnedResources()).toBe(false);
     } finally {
       released.add("alpha");
       released.add("beta");
-      expect(await registry.closeOwnedResources()).toEqual(ok(null));
+      await closeRegistry(registry);
     }
   },
 );
@@ -1790,8 +1867,6 @@ it("does not inspect a new selection after cancellation while its retained candi
     async () => {
       await selecting;
     },
-    async () => {
-      expect(await registry.closeOwnedResources()).toEqual(ok(null));
-    },
+    () => closeRegistry(registry),
   ]);
 });

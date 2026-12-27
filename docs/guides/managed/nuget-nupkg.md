@@ -168,6 +168,9 @@ and `content/Other.nuspec` with IDs `Root` and `Demo.Package`, respectively.
 - Change the second target to `/Root.nuspec` and the relationships select
   two different members. Both `nuspec` and `identity` become `null` even
   though only one manifest is at the root.
+- A lone target `/content/Other.nuspec/` names a directory. It cannot select
+  the file `content/Other.nuspec`, so REA reports the missing target and
+  uses `Root.nuspec`.
 
 ## Limits and failures
 
