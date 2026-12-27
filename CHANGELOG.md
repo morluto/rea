@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop validating and counting the files in a retained desktop directory when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Report the saved snapshot path when a batch is cancelled after publication.
 
 - Distinguish Go string literals omitted by an output limit from incomplete string discovery in retained Evidence views.
@@ -51,11 +53,15 @@
 
 - Stop calling a linker `.map` file a JavaScript source map in `inspect-artifact`. REA linked `app.map` from GNU ld or LLD to the program beside it as if it mapped JavaScript source. Opened on its own, such a file is now refused as an unsupported format, as any other text file is. [#25383](https://github.com/morluto/rea/pull/25383). Thanks @Plastic-time.
 
+- Report the fixed input ceiling when a YARA rule or scanned file exceeds 64 GiB. Within that ceiling, the error gives the measured size for retry. [#25554](https://github.com/morluto/rea/pull/25554). Thanks @2SinceJuly.
+
 - Report when ELF, DWARF, native toolchain and package readers can retry with an exact file size. Inputs above a reader’s maximum get a fixed limit, including Windows minidumps. [#11456](https://github.com/morluto/rea/issues/11456).
 
 - Report the observed file size when `inspect_devicetree` reaches its byte budget. Give the exact retry size when the file fits within the supported ceiling, and show the fixed ceiling when it exceeds it. [#25488](https://github.com/morluto/rea/pull/25488). Thanks @2SinceJuly.
 
 - Keep Flutter libraries whose APK records `.` as the ABI visible to `identify_flutter_build` and selectable in `inspect_dart_aot`. Apply the library path limit to the recorded member name.
+
+- Report unknown inventory coverage when a Bink 2 file declares zero frames, width or height. The offset table and any readable frame bytes stay available. [#25551](https://github.com/morluto/rea/pull/25551). Thanks @2SinceJuly.
 
 - Report Anvil sector allocations that extend past the end of the file while retaining intact chunk payloads. [#24667](https://github.com/morluto/rea/pull/24667). Thanks @XiaoBinGan.
 - Report unknown bFLT coverage for unrecognized revisions or flags used by the format. Preserve coverage when a revision 2 loader ignores stored flags.
@@ -70,6 +76,8 @@
 
 - Report a Windows event log without records as complete. REA called it `partial` because Windows writes `-1` as the record identifiers of an empty chunk. [#25283](https://github.com/morluto/rea/pull/25283). Thanks @Plastic-time.
 - Reject NRO segments that overlap only part of the header or claim it as data. Keep homebrew text that starts at offset zero and includes the complete header. Thanks @XiaoBinGan.
+
+- Keep angle brackets, backticks and other literal punctuation in the argument and option examples shown by rendered CLI Markdown manifests. [#25514](https://github.com/morluto/rea/pull/25514). Thanks @ShuaixinHuang.
 
 - Validate shared command examples only when requested and reuse the result for later tool listings. [#15080](https://github.com/morluto/rea/issues/15080).
 
@@ -100,7 +108,11 @@
 
 - Shorten the shared MCP `detail` guidance and keep the paging instructions for retained Evidence. [#13302](https://github.com/morluto/rea/issues/13302).
 
+- Flag conflicting KTX and KTX2 face declarations while keeping readable mip levels, including the single stored level of a paletted KTX texture. [#25567](https://github.com/morluto/rea/pull/25567). Thanks @2SinceJuly.
+
 - Read a HAR file that Chrome or Edge DevTools saved before a page finished loading. REA refused the whole file because its page load time was `null`. [#25306](https://github.com/morluto/rea/pull/25306). Thanks @Plastic-time.
+- Report the exact input size when a Rust binary exceeds its inspection limit so CLI and MCP callers can retry at that size.
+
 - Report the available and declared file bytes for truncated ELF export tables when the size can be represented exactly.
 
 - Open ext4 images that combine `bigalloc` with 1 KiB blocks. REA took a wrong block for the group descriptors and refused the image. [#25375](https://github.com/morluto/rea/pull/25375). Thanks @Plastic-time.
@@ -129,6 +141,7 @@
 - Stop sizing errors with partial Evidence when the MCP caller cancels, while keeping the recorded Evidence recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop sizing resource links when an MCP caller cancels after the error Evidence is recorded. The complete error remains available in the session. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop ranking inline Evidence omissions in oversized MCP error replies when the caller cancels. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop building a binary-layout name index when MCP cancels an exact-name lookup. The retained layout remains available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating retained bundle comparison and file strings pages when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop authenticating embedded Evidence records when opening a snapshot is cancelled. The prior target and investigation stay available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Honor cancellation while preparing an authenticated Evidence import. The investigation changes only after the complete import is ready to commit. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -144,6 +157,8 @@
 - Stop preparing retained MCP extraction pages and inventory collections when the request is cancelled. The original extraction or inventory Evidence stays available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop preparing MCP tool catalog and completion replies if the client cancels before they are sent. [#1065](https://github.com/morluto/rea/issues/1065).
+
+- Stop adding workflow questions when a request is cancelled. Keep the completed Evidence and report how many questions were already recorded. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Keep completed investigation Evidence without adding a new Unknown when an MCP client cancels during final progress. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop sizing oversized MCP errors on cancellation and skip recording a new failure report for the cancelled reply. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -450,6 +465,7 @@
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
 - Preserve long text selected with `--filter-output` in YAML exports. Line wrapping could turn a literal `---` or `...` into a document boundary.
 - Write shared values inline in CLI YAML exports so readers can load repeated rows without hitting alias limits. [#24366](https://github.com/morluto/rea/pull/24366).
+- Preserve Unicode line separators and tabs in CLI YAML keys and values, including file paths and filtered output. [#25563](https://github.com/morluto/rea/pull/25563). Thanks @ShuaixinHuang.
 - Preserve path strings and distinct keys such as `yes` and `on` when CLI YAML output is read by YAML 1.1 or 1.2 readers. [#25486](https://github.com/morluto/rea/pull/25486). Thanks @ShuaixinHuang.
 
 - Inventory and extract the stored chunk payloads of Minecraft Anvil region files (`.mca`), with coordinates, timestamps and compression types. [#3702](https://github.com/morluto/rea/issues/3702).
@@ -1933,6 +1949,7 @@
 - Allow generated record IDs to change when replaying desktop tasks that use JSON or ZIP state. Keep checks for independent values. [#25490](https://github.com/morluto/rea/pull/25490). Thanks @ShuaixinHuang.
 - Keep XML structure in desktop snapshots and exported Python checks when a document begins with comments or processing instructions. [#25258](https://github.com/morluto/rea/pull/25258). Thanks @ShuaixinHuang.
 - Require the expected number of matching SQLite rows when a desktop task adds identical rows without a usable primary key. [#25223](https://github.com/morluto/rea/pull/25223). Thanks @ShuaixinHuang.
+- Pair desktop SQLite rows by their named primary key values when a rebuild changes the order of the same key columns. Task drafts now check the intended row. [#25565](https://github.com/morluto/rea/pull/25565). Thanks @ShuaixinHuang.
 - Check that a desktop SQLite task adds a link to the expected existing row. Keep known parts of a composite key in the check while allowing newly generated IDs to vary. [#25479](https://github.com/morluto/rea/pull/25479). Thanks @ShuaixinHuang.
 - Check shared sibling attributes once when ranking suggestions for desktop task drafts. [#21272](https://github.com/morluto/rea/pull/21272). Thanks @XiaoBinGan.
 - Keep a successful desktop export, task description or state inspection successful when its result contains a recorded error. The CLI still reports capture and cleanup failures with their original details. [#18940](https://github.com/morluto/rea/issues/18940)
@@ -2075,6 +2092,8 @@
 - Use the inspected plist's own path, format and digest as its Evidence subject. Consumers that need the session executable should read the session target. [#15134](https://github.com/morluto/rea/pull/15134). Thanks @lennartorlando.
 
 - Report cut-off DDS, KTX, KTX2 and GLB headers as truncated, with the available and required byte counts. [#20519](https://github.com/morluto/rea/pull/20519). Thanks @mvanhorn.
+
+- Report unknown GLB image coverage for competing URI and buffer-view declarations while retaining unambiguous sibling images. [#25546](https://github.com/morluto/rea/pull/25546). Thanks @2SinceJuly.
 
 - Report a binary glTF model cut inside its four-byte `glTF` magic as truncated.
 

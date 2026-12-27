@@ -351,9 +351,14 @@ export const sqliteKeyIndexes = (
 export const sqliteRowKey = (
   columns: readonly JsonValue[],
   key: readonly JsonValue[],
+  finalKey?: readonly JsonValue[],
 ) => {
   if (key.length === 0) return () => undefined;
-  const indexes = sqliteKeyIndexes(columns, key);
+  const ordered =
+    finalKey !== undefined && sqliteColumnPermutation(key, finalKey)
+      ? finalKey
+      : key;
+  const indexes = sqliteKeyIndexes(columns, ordered);
   if (indexes.includes(-1)) return () => undefined;
   return (row: readonly JsonValue[]): string | undefined =>
     indexes.every((index) => row[index] !== null && row[index] !== undefined)
@@ -389,8 +394,14 @@ const rowEntries = (
     const keyColumns = Array.isArray(table.primary_key)
       ? table.primary_key
       : [];
-    const keyOf = sqliteRowKey(columns, keyColumns);
     const target = targetTables?.[name];
+    const keyOf = sqliteRowKey(
+      columns,
+      keyColumns,
+      isRecord(target) && Array.isArray(target.primary_key)
+        ? target.primary_key
+        : undefined,
+    );
     const order =
       isRecord(target) && Array.isArray(target.columns)
         ? sqliteColumnPermutation(columns, target.columns)

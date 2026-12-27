@@ -17,7 +17,9 @@ import type {
   AnalysisOperation,
   AnalysisOperationPort,
 } from "../ports/AnalysisProvider.js";
-import { err, ok } from "../domain/result.js";
+import { err, ok, type Result } from "../domain/result.js";
+import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import type { EnhancedResult } from "./EnhancedToolTypes.js";
 import type { AnalysisProfileCommitment } from "../domain/analysisProfile.js";
 import type {
@@ -505,15 +507,16 @@ interface WorkflowUnknownInput {
   readonly evidenceRetained?: boolean;
 }
 
-export const recordWorkflowUnknowns = ({
-  name,
-  result,
-  evidenceId,
-  recordUnknown,
-  evidenceRetained,
-}: WorkflowUnknownInput):
-  | ReturnType<UnknownRegistryPort["recordUnknown"]>
-  | { readonly ok: true; readonly value: null } => {
+function* recordWorkflowUnknownSteps(
+  {
+    name,
+    result,
+    evidenceId,
+    recordUnknown,
+    evidenceRetained,
+  }: WorkflowUnknownInput,
+  signal?: AbortSignal,
+): Generator<void, Result<null, AnalysisError>> {
   if (
     !["trace_feature", "trace_call_path", "inspect_native_api"].includes(
       name,
@@ -545,6 +548,10 @@ export const recordWorkflowUnknowns = ({
   for (let index = 0; index < questions.length; index += 1) {
     const question = questions[index];
     if (typeof question !== "string") continue;
+    if (signal !== undefined) {
+      yield;
+      if (signal.aborted) return stopped(cancelledBy(name, signal), index);
+    }
     const input = workflowUnknownInput(evidenceId, {
       question,
       severity: "medium",
@@ -574,4 +581,26 @@ export const recordWorkflowUnknowns = ({
     else return stopped(recorded.error, index);
   }
   return { ok: true, value: null };
+}
+
+export const recordWorkflowUnknowns = (
+  input: WorkflowUnknownInput,
+): Result<null, AnalysisError> => {
+  const steps = recordWorkflowUnknownSteps(input);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+export const recordWorkflowUnknownsForRequest = async (
+  input: WorkflowUnknownInput,
+  signal: AbortSignal | undefined,
+): Promise<Result<null, AnalysisError>> => {
+  const steps = recordWorkflowUnknownSteps(input, signal);
+  let step = steps.next();
+  while (!step.done) {
+    await dispatchQueuedInterrupts();
+    step = steps.next();
+  }
+  return step.value;
 };

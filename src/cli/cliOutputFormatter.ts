@@ -1,3 +1,4 @@
+import { yamlStringTag } from "../domain/yamlString.js";
 import { isWordCharacter } from "../domain/wordCharacter.js";
 import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 /*
@@ -144,19 +145,8 @@ export const loadToonEncoder = (): Toon =>
 
 const formatYaml = (value: unknown): string => {
   const { Document, isMap, isScalar, Scalar } = loadYaml();
-  const quoteBlankLines = (_key: unknown, item: unknown) => {
-    if (
-      typeof item !== "string" ||
-      !item.endsWith("\n") ||
-      !item.includes(" ") ||
-      /[^ \t\n]/u.test(item)
-    )
-      return item;
-    const scalar = new Scalar(item);
-    scalar.type = Scalar.QUOTE_DOUBLE;
-    return scalar;
-  };
-  const document = new Document(value, quoteBlankLines, {
+  const document = new Document(value, {
+    customTags: (tags) => tags.map(yamlStringTag),
     aliasDuplicateObjects: false,
     compat: "yaml-1.1",
   });
@@ -397,7 +387,7 @@ const markdownHeading = (path: readonly string[]): string =>
 
 const markdownEdgeWhitespace = /\s/u;
 
-const encodeMarkdownTableCell = (value: string): string =>
+export const encodeMarkdownTableCell = (value: string): string =>
   encodeMarkdownEdges(escapeTableCell(value));
 
 const MAX_TABLE_EXPANSION = 4;
