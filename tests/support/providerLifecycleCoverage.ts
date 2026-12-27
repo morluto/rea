@@ -1810,11 +1810,11 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     ),
     SHARED_INSPECTION_CANCEL,
   ),
-  "rea-mfc-classes": inProcess(
+  "rea-cpp-classes": inProcess(
     covered(
       test(
-        "tests/acceptance/mfcClassesCli.test.ts",
-        "lists MFC classes identically over CLI and MCP",
+        "tests/acceptance/cppClassesCli.test.ts",
+        "lists RTTI and MFC classes identically over CLI and MCP",
       ),
     ),
     SHARED_INSPECTION_CANCEL,
