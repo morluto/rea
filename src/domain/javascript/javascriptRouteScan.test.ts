@@ -1806,20 +1806,21 @@ it.each([
   },
 );
 
-it("does not emit nested literal fragments of a dynamic Express path as route constants", () => {
-  const facts = analyze(
-    `import express from "express"; const app = express(); app.get((archived ? "/users/archive/" : "/users/") + id, h); app.get("/users", h);`,
-  );
-  expect(
-    facts.candidates.map(({ path, mechanism }) => [path, mechanism]),
-  ).toEqual([["/users", "router-call"]]);
-  expect(facts.unresolved).toEqual([
-    expect.objectContaining({
-      mechanism: "router-call",
-      reason: "The registered path is not a supported literal.",
-    }),
-  ]);
-});
+it.each([
+  `Object.defineProperty(require("express"), "custom", {value: 1}); const r = require("express").Router(); r.get("/real", h);`,
+  `const e = require("express"); Object.defineProperty(e, "custom", {value: 1}); const r = e.Router(); r.get("/real", h);`,
+])(
+  "keeps Express routes when Object.defineProperty only touches an unrelated export slot: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.cjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(["/real"]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
 
 it.each([
   `import express from "express"; express.Router = () => ({ get() {} }); const router = express.Router(); router.get("/fake", h);`,

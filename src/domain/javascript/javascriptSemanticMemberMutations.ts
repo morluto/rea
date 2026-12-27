@@ -2311,8 +2311,9 @@ export function* collectSemanticMemberMutationsSteps(
         : semanticMutableBuiltinOrigin(origin, []);
     if (
       module === undefined ||
-      module.specifier.replace(/^node:/u, "") !== "fs" ||
-      module.path.length !== 0
+      module.path.length !== 0 ||
+      (module.specifier.replace(/^node:/u, "") !== "fs" &&
+        origin?.resolutionMode !== "require")
     )
       return undefined;
     propertyDefinitions.add(node);
