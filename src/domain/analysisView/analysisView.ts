@@ -325,6 +325,13 @@ export function* prepareReportArrayProjector(
     const result = yield* projectSqliteDatabaseView.steps(parent, view);
     return () => result;
   }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "recover_protobuf_descriptors"
+  ) {
+    const result = yield* projectProtobufDescriptorsView.steps(parent, view);
+    return () => result;
+  }
   switch (view.kind) {
     case "artifact-comparison":
       return yield* prepareArtifactComparisonProjector(parent, view);
