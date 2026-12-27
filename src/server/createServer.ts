@@ -37,7 +37,7 @@ import { catalogIdentityForToolFamilies } from "../contracts/catalog/catalogIden
 import { parseMcpToolFamilies } from "../config/mcpToolFamilies.js";
 import { parseMcpToolCatalogProfile } from "../config/mcpToolCatalogProfile.js";
 import { createToolResultDelivery } from "./toolResult.js";
-import { summarizeOverBudgetEvidence } from "../application/analysisView/AnalysisViewService.js";
+import { summarizeOverBudgetEvidenceCooperatively } from "../application/analysisView/AnalysisViewService.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
 import { parseMcpResponseBudget } from "../config/mcpResponseBudget.js";
 import { parseMcpOutputSchemaProfile } from "../config/mcpOutputSchemaProfile.js";
@@ -659,7 +659,9 @@ const selectToolResultDelivery = (
   selected: ToolResultDelivery | undefined,
 ): ToolResultDelivery => {
   if (selected !== undefined)
-    return selected.withDefaultEvidenceSummary(summarizeOverBudgetEvidence);
+    return selected.withDefaultEvidenceSummary(
+      summarizeOverBudgetEvidenceCooperatively,
+    );
   const configured = parseMcpResponseBudget(
     environment.REA_MCP_MAX_RESPONSE_BYTES,
   );

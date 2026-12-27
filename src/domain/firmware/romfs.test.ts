@@ -108,6 +108,54 @@ describe("romfs domain parser", () => {
     },
   );
 
+  it("reports nonzero spec_info on entries whose type requires it to be zero", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: "a", content: "abc" },
+        { kind: "socket", name: "s" },
+        { kind: "symlink", name: "l", target: "a" },
+        { kind: "fifo", name: "f" },
+      ],
+    });
+    const clean = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    const setSpecInfo = (name: string, value: number) => {
+      const offset = built.headerOffsets.get(name)!;
+      const end = offset + 16 + romfsPaddedStringBytes(Buffer.byteLength(name));
+      built.bytes.writeUInt32BE(value, offset + 4);
+      built.bytes.writeUInt32BE(0, offset + 12);
+      built.bytes.writeUInt32BE(
+        (0 - romfsWordSum(built.bytes.subarray(offset, end))) >>> 0,
+        offset + 12,
+      );
+      return offset + 4;
+    };
+    const first = setSpecInfo("a", 0x100);
+    setSpecInfo("s", 1);
+    setSpecInfo("l", 1);
+    setSpecInfo("f", 1);
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(clean).toMatchObject({ ok: true, value: { complete: true } });
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        complete: false,
+        entries: [
+          { path: "a", entryType: "file", size: 3, specInfo: 0x100 },
+          { path: "l", entryType: "symlink", size: 1, specInfo: 1 },
+        ],
+        limitations: [
+          `romfs contains 4 file headers with nonzero spec_info where the field must be zero; the first observed field is at offset 0x${first.toString(16).padStart(8, "0")} and was not interpreted.`,
+        ],
+      },
+    });
+  });
+
   it("parses an empty romfs volume cleanly", async () => {
     const built = buildRomfsImage({
       volumeName: "empty-vol",

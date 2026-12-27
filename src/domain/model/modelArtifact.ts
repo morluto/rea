@@ -283,6 +283,7 @@ export type ModelArtifactPartialTensor = z.infer<
 export interface ModelArtifactInput {
   readonly path: string;
   readonly hash: "header" | "full";
+  readonly max_report_bytes?: number | undefined;
   readonly max_pickle_opcodes?: number | undefined;
   readonly max_pickle_memo_entries?: number | undefined;
 }

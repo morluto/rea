@@ -169,6 +169,64 @@ describe("depsManifest", () => {
   });
 });
 
+describe("depsManifest empty runtime groups", () => {
+  it("omits empty runtime groups without charging their placeholders as files", () => {
+    const runtimeTargets = {
+      "runtime/unix/lib/_._": { rid: "unix", assetType: "runtime" },
+      "runtime/win/native/_._": { rid: "win", assetType: "native" },
+      "runtimes/osx/lib/net8.0/Core.dll": { rid: "osx", assetType: "runtime" },
+    };
+    const text = JSON.stringify({
+      targets: { "net8.0": { "Demo/1.0": { runtimeTargets } } },
+    });
+    for (const budget of [undefined, 768]) {
+      expect(parseDotnetDepsJson(text, budget)).toMatchObject({
+        ok: true,
+        value: {
+          manifest: {
+            targets: ["net8.0"],
+            assets: [{ file_name: "Core.dll", asset_kind: "runtime" }],
+          },
+          diagnostics: [],
+        },
+      });
+    }
+  });
+
+  it("limits the empty group convention to runtime and native runtimeTargets", () => {
+    const library = {
+      runtime: { "lib/_._": {} },
+      native: { "native/_._": {} },
+      runtimeTargets: {
+        "custom\\win\\_._": { assetType: "native" },
+        "fr/_._": { assetType: "resources" },
+        "lib/_._.dll": { assetType: "runtime" },
+        "other/_._": {},
+      },
+    };
+    const parsed = parseDotnetDepsJson(
+      JSON.stringify({ targets: { T: { lib: library } } }),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(
+      parsed.value.manifest.assets.map(({ asset_path }) => asset_path),
+    ).toEqual(["lib/_._", "native/_._", "fr/_._", "lib/_._.dll"]);
+    expect(parsed.value.diagnostics).toEqual([
+      expect.stringContaining("other/_._"),
+    ]);
+  });
+
+  it("refunds a superseded diagnostic when the last entry marks an empty runtime group", () => {
+    const text =
+      '{"targets":{"T":{"lib":{"runtimeTargets":{"_._":{},"_._":{"assetType":"runtime"}}}}}}';
+    expect(parseDotnetDepsJson(text)).toMatchObject({
+      ok: true,
+      value: { manifest: { assets: [] }, diagnostics: [], diagnosticsBytes: 0 },
+    });
+  });
+});
+
 describe("depsManifest streaming bounds and syntax", () => {
   it("bounds allocation while streaming unused JSON subtrees and deep nesting", () => {
     // 100k flat empty arrays in an unused property never build JS arrays in heap.
@@ -231,18 +289,20 @@ describe("depsManifest streaming bounds and syntax", () => {
     });
   });
 
-  it("credits the previous runtime target when checking its replacement", () => {
-    const json =
-      '{"runtimeTarget":{"name":"v1"},"runtimeTarget":{"name":"\\uD83D\\uDE00x"},"targets":{}}';
-    expect(parseDotnetDepsJson(json, 6)).toMatchObject({
-      ok: true,
-      value: { manifest: { runtime_target: "😀x" } },
-    });
-    expect(parseDotnetDepsJson(json, 5)).toMatchObject({
-      ok: false,
-      error: { kind: "limit" },
-    });
-  });
+  it.each(['{"name":"\\uD83D\\uDE00x"}', '"\\uD83D\\uDE00x"'])(
+    "credits the previous runtime target when replacing it with %s",
+    (replacement) => {
+      const json = `{"runtimeTarget":{"name":"v1"},"runtimeTarget":${replacement},"targets":{}}`;
+      expect(parseDotnetDepsJson(json, 6)).toMatchObject({
+        ok: true,
+        value: { manifest: { runtime_target: "😀x" } },
+      });
+      expect(parseDotnetDepsJson(json, 5)).toMatchObject({
+        ok: false,
+        error: { kind: "limit" },
+      });
+    },
+  );
 
   it("replaces duplicate target, library, section, and asset keys with final values", () => {
     const duplicateJson =

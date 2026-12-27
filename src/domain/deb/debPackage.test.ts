@@ -28,6 +28,17 @@ it.each([
   },
 );
 
+it.each([" ", "\t"])(
+  "reports internal Debian version whitespace %j",
+  (space) => {
+    const raw = `1:1.2${space}beta-3`;
+    expect(parseDebianVersion(` ${raw} `)).toEqual({
+      version: { raw, epoch: 1, upstream: `1.2${space}beta`, revision: "3" },
+      issue: "Version contains internal whitespace.",
+    });
+  },
+);
+
 it("parses relationship alternatives, operators, and architecture qualifiers", () => {
   expect(parseDebianDependency("libc6 (>= 2.34)")).toEqual({
     name: "libc6",

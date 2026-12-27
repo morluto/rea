@@ -91,7 +91,7 @@ export class MachoFunctionStartsProvider implements MachoFunctionStartsPort {
           },
         );
         return ok(report);
-      });
+      }, signal);
     } catch (cause) {
       return err(machoFunctionStartsFailure(cause, input, snapshot, completed));
     }

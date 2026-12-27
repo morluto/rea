@@ -37,6 +37,12 @@ from that section start to the file end and `details.required_bytes` as its
 declared end relative to that section. Extents that exceed exact host offset
 precision remain `malformed`.
 
+If a checkout contains a Git LFS pointer in place of the model, inspection
+reports `failure_kind: "unsupported"`. The reason gives the object ID and
+declared size in bytes. Materialize the file in your checkout and retry.
+REA only reads the selected pointer file. It does not fetch the object or
+look in the local LFS cache.
+
 Once the opening JSON brace identifies a safetensors header, a declared header
 extent past the end of the file fails with `failure_kind: "truncated"`, `details.format: "model"`,
 `details.offset: 0`, `details.field: "header"`, `details.available_bytes`
@@ -47,9 +53,9 @@ tensor's declared `data_offsets` end extends past it fails the same way with
 `tensors.<name>.data_offsets`, `details.available_bytes` from that section start
 to the file end and `details.required_bytes` as the declared end offset. A
 declared length or offset that exceeds exact host offset precision remains
-`malformed`. A file that is not a GGUF, ZIP or pickle prefix, does not begin
-like a shard index and has no opening brace after the length prefix, including
-an empty file or one too short to hold that brace, fails as `unrecognized`.
+`malformed`. Otherwise, files with no recognized model prefix, shard index,
+Git LFS pointer or opening brace after the length prefix fail as
+`unrecognized`. This includes empty files and plain text notes.
 
 ```bash
 rea inspect-model-artifact /absolute/path/model.gguf --json
@@ -85,7 +91,8 @@ decimal string and is null when absent. Any other value is null with a
 limitation. The UTF-8 JSON object must have a nonempty `weight_map` from tensor names to strings ending
 in `.safetensors`, and its opening brace must be within the first nine bytes.
 Duplicate keys are rejected. The entire index must fit the header and report
-budgets. Both hash modes cover only the selected index.
+budgets; for a model with tens of thousands of tensors or more, pass a larger
+[`max_report_bytes`](#bounds-and-unsupported-inputs). Both hash modes cover only the selected index.
 
 Look up `weight_map.output.weight` in the metadata collection. Each
 `SHARD_REFERENCE` row carries the original string and JSON pointer.
@@ -178,6 +185,15 @@ restricts `general.architecture` values to letters and digits. See the pinned
 and [GPT_OSS](https://github.com/ggml-org/llama.cpp/blob/620d2225cc436ab0b001e3200e590e3b286ef9ab/gguf-py/gguf/constants.py#L1466)
 architecture names, [context-length key template](https://github.com/ggml-org/llama.cpp/blob/620d2225cc436ab0b001e3200e590e3b286ef9ab/gguf-py/gguf/constants.py#L110),
 and [writer method](https://github.com/ggml-org/llama.cpp/blob/620d2225cc436ab0b001e3200e590e3b286ef9ab/gguf-py/gguf/gguf_writer.py#L698-L699).
+
+The specification limits tensor names to 64 bytes. stable-diffusion.cpp
+[raises that limit](https://github.com/leejet/stable-diffusion.cpp/blob/master/CMakeLists.txt)
+and keeps names such as
+`model.diffusion_model.output_blocks.11.1.transformer_blocks.0.attn2.to_out.0.weight`
+when it converts a Stable Diffusion checkpoint. REA reads longer names within
+the existing header and report allowances. It adds a limitation when a name
+is longer than 64 bytes because programs that keep the default ggml limit
+cannot load the file.
 
 Scalar metadata is complete. Arrays have declared element types,
 counts and at most eight preview elements per array, with an explicit
@@ -281,6 +297,15 @@ set to `model`. Check `details.failure_kind` to decide how to recover.
 - `truncated` covers a recognized header or declared tensor range that extends
   beyond the file. Compare `details.available_bytes` with
   `details.required_bytes` and retrieve the complete file.
+
+When a complete safetensors directory points past EOF or its ranges overlap,
+leave gaps or miss trailing bytes, partial Evidence keeps the metadata and
+`tensor_declarations`. On truncation, only valid, representable declarations
+read through the first failing range are retained. These rows describe the
+header only. A null `file_offset` means the range has not been located in the
+file. Storage validation remains `not-established`, `tensors` stays empty and
+file identity is unverified. If the partial report exceeds the report size
+limit, the failure is returned without it.
 
 A form outside the reader's coverage, such as a ZIP archive without a
 `<name>/data.pkl` record or a pickle protocol above 5, is `unsupported_target`.
@@ -410,12 +435,19 @@ type identities; malformed reports return a typed input error before indexing.
 
 The reader admits one active inspection per provider. It enforces a 100,000,000
 byte header ceiling (safetensors counts its declared JSON bytes separately from
-the fixed eight-byte length prefix; GGUF counts the complete header) and a separate 32 MiB
-retained representation budget before retaining rows or expanding strings.
+the fixed eight-byte length prefix; GGUF counts the complete header) and a separate
+report budget, `max_report_bytes`, before retaining rows or expanding strings.
+The budget covers the estimated memory of decoded declarations, the finished
+report and the directory of a PyTorch ZIP. It defaults to 32 MiB and accepts at
+most 512 MiB. The estimate is several times the size of the file read: the
+12.5 MB index of Kimi-K2 (139,644 tensors) needs more than 128 MiB, and 256 MiB
+is enough. A refusal names the parameter in `details.limit`, without a required
+value because reading stops there. Inspecting that index used about 650 MB of
+process memory.
 GGUF checks that a declared string leaves room for the minimum framing of
 later metadata rows, tensor descriptors and array elements before charging
-its representation budget. A short checked header range reports `truncated`
-before that range is charged. A header that exhausts its representation budget
+its report budget. A short checked header range reports `truncated`
+before that range is charged. A header that exhausts its report budget
 can stop inspection before later tensor data extents are checked.
 Numeric products use exact integer arithmetic. GGUF follows its four-dimensional
 tensor layout and limits metadata array nesting to 32 frames. Resource refusals
@@ -573,6 +605,15 @@ typed storage class, such as `float8_e4m3fn`, `uint16` and `complex32`, through
 `_rebuild_tensor_v3` call whose last argument is the dtype global. Such a row's
 `type` is that dtype, or its global name with unknown byte lengths when the
 dtype is unknown; its offset and stride count elements of that dtype.
+
+For `_rebuild_qtensor`, REA reads `qint8`, `quint8` and `qint32` storage with
+per-tensor or per-channel affine quantization. A slice retains its byte offset
+and the span implied by its shape and stride. For example, a contiguous
+two-by-three `qint32` weight at storage offset 2 starts at byte 8 and spans
+24 bytes. Per-channel scale and zero-point tensors keep their own rows.
+The checks cover storage ranges only. REA does not dequantize weights or
+validate the numerical calibration parameters.
+
 `byte_length` is the storage span the shape and stride cover, and an extent
 past the storage's declared size is malformed. A tensor is
 named by its key path from the pickled root, joined with `.`, when every step
@@ -583,10 +624,10 @@ collides with another row is treated the same way. A tensor found only in a
 mapping key also has a `null` pointer. A unique value path stays usable when its
 tensor also appears in a key. A rebuild call whose
 arguments cannot be read has no row; `coverage.storage_sizes` and
-`coverage.tensor_ranges` are then `partial`. The other PyTorch rebuild
-functions above, for quantized, sparse, nested, meta, subclass and device
-tensors, are not read either: a limitation names them and counts their calls,
-and both coverage fields are `partial`. Tensors stored inside them, such as a
+`coverage.tensor_ranges` are then `partial`. Packed or unrecognized quantized
+tensors, along with sparse, nested, meta, subclass and device tensors, remain
+unread. A limitation names the rebuild functions and counts their calls, and
+both coverage fields are `partial`. Tensors stored inside them, such as a
 sparse tensor's indices and values, keep their own rows. A protocol 0 integer longer than
 an exact 64-byte long is reported as unknown rather than converted. `pytorch.storages` lists every
 storage persistent ID in the data pickle, whether or not a tensor uses it, with

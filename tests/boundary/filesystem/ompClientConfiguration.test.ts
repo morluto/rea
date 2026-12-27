@@ -56,6 +56,27 @@ describe("OMP configuration paths", () => {
   });
 });
 
+it.each([
+  ["OMP_PROFILE", "Bad Name"],
+  ["OMP_PROFILE", "../escape"],
+  ["OMP_PROFILE", "trailing."],
+  ["OMP_PROFILE", "con.txt"],
+  ["OMP_PROFILE", "com0"],
+  ["OMP_PROFILE", "lpt0"],
+  ["OMP_PROFILE", "a".repeat(65)],
+  ["PI_PROFILE", "Bad Name"],
+])("refuses the OMP profile %s=%s", (name, profile) => {
+  expect(ompPath({ [name]: profile })?.configPathError).toContain(
+    `Invalid OMP profile ${JSON.stringify(profile)}`,
+  );
+});
+
+it("ignores an invalid legacy profile when OMP selects its default", () => {
+  const client = ompPath({ OMP_PROFILE: " ", PI_PROFILE: "Bad Name" });
+  expect(client?.configPathError).toBeUndefined();
+  expect(client?.configPath).toBe("/home/a/.omp/agent/mcp.json");
+});
+
 describe("OMP disabledServers denylist", () => {
   const ompClient = async () => {
     const home = await createTestTempDirectory("rea-omp-");

@@ -1,4 +1,4 @@
-import { firmwareInputFileSizeConstraint } from "../FirmwareFailures.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -133,14 +133,9 @@ const mmioFailure = (
         }
         return undefined;
       },
-      fileSize: (failure) =>
-        firmwareInputFileSizeConstraint(
-          OPERATION,
-          FORMAT,
-          failure,
-          firmwareMmioBudgetLimit("max_file_bytes", input.max_file_bytes),
-          FIRMWARE_MMIO_BUDGETS.max_file_bytes.maximum,
-        ),
+      fileSize: artifactFileSizeConstraintFor(OPERATION, FORMAT, () =>
+        firmwareMmioBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
     },
     progress.observed,
     progress.completed,

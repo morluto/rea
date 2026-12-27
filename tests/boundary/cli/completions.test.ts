@@ -410,6 +410,26 @@ it("preserves command scope and the replacement fragment in Bash inline words", 
 
 it.each([
   [
+    'instructions --provider="desk',
+    "desk",
+    ["instructions", "--provider", "=", '"desk'],
+    "desktop_build",
+  ],
+  ["providers --format 'y", "y", ["providers", "--format", "'y"], "yaml"],
+  [
+    'providers --format="',
+    "",
+    ["providers", "--format", "=", '"'],
+    "toon\vjson\vyaml\vmd\vjsonl\vcsv\vtsv",
+  ],
+  [
+    'instructions --procedure "--format=y',
+    "--format=y",
+    ["instructions", "--procedure", '"--format=y'],
+    "",
+  ],
+  ['providers --format=j"s', "s", ["providers", "--format", "=", 'j"s'], ""],
+  [
     "providers --filter-output foo=--format=j",
     "j",
     ["providers", "--filter-output", "foo", "=", "--format", "=", "j"],

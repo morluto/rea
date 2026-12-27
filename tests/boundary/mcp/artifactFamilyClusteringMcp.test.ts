@@ -19,7 +19,7 @@ import {
 } from "../../../src/domain/evidence.js";
 import { evidenceRecordSelectionSchema } from "../../../src/domain/evidenceRecordSummary.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { inventoryEvidence } from "../../fixtures/artifactComparisonMcp.js";
+import { inventoryEvidence } from "../../fixtures/inspectionInventoryEvidence.js";
 import {
   connectLocalToolsMcp,
   lazyLocalToolsMcp,
@@ -27,6 +27,7 @@ import {
 import { clientProjections } from "../../fixtures/mcpClientProjection.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import {
   evidenceResult,
@@ -148,7 +149,7 @@ it.each([
     });
     const clustered = vi.spyOn(
       await import("../../../src/domain/artifactFamilyClustering.js"),
-      "clusterArtifactFamilies",
+      "clusterArtifactFamilySteps",
     );
     const observed = observeToolCall(request.name, { kind: "none" });
     onTestFinished(() => {
@@ -202,6 +203,103 @@ it.each([
     ).toEqual([retried.evidence_id]);
   },
 );
+
+it("stops building the member index when the MCP caller cancels", async () => {
+  const root = await createTestTempDirectory("rea-cluster-cancel-index-");
+  const first = join(root, "first.zip");
+  const second = join(root, "second.zip");
+  const count = 320;
+  const entries = Array.from(
+    { length: count },
+    (_, index) => [`entry-${index}.txt`, `content-${index}`] as const,
+  );
+  await writeArchive(first, entries);
+  await writeArchive(second, [...entries].reverse());
+  const { call } = await sharedMcp();
+  const sources = [
+    inventoryEvidence(await inspect(call, first)),
+    inventoryEvidence(await inspect(call, second)),
+  ] as const;
+  const { client, session } = await createApplicationMcpHarness();
+  for (const source of sources)
+    expect(session.recordEvidence(source)).toEqual({
+      ok: true,
+      value: "added",
+    });
+  const keys = new Set(
+    artifactInventoryResultSchema
+      .parse(sources[0].normalized_result)
+      .nodes.map(({ artifact_id }) => artifact_id),
+  );
+  expect(keys.size).toBe(count + 1);
+  const request = {
+    name: "cluster_artifacts",
+    arguments: {
+      members: sources.map((source, index) => ({
+        label: String(index),
+        evidence: retained(source),
+      })),
+      detail: "complete",
+    },
+  };
+  const controller = new AbortController();
+  const reason = new Error("cancel artifact member indexing");
+  const queued = phaseArrival();
+  const observed = observeToolCall(request.name, { kind: "none" });
+  const set = Map.prototype.set;
+  let inserted = 0;
+  const indexed = vi.spyOn(Map.prototype, "set").mockImplementation(function (
+    this: Map<unknown, unknown>,
+    key: unknown,
+    value: unknown,
+  ) {
+    if (
+      typeof key === "string" &&
+      keys.has(key) &&
+      typeof value === "object" &&
+      value !== null &&
+      "observations" in value &&
+      Array.isArray(value.observations) &&
+      ++inserted === 1
+    ) {
+      setImmediate(() => controller.abort(reason));
+      queued.arrive();
+    }
+    return set.call(this, key, value);
+  });
+  onTestFinished(() => {
+    controller.abort();
+    indexed.mockRestore();
+    observed.restore();
+  });
+
+  const pending = settledCause(
+    client.callTool(request, { signal: controller.signal }),
+  );
+  await queued.reached(pending, reason.message);
+  expect(await pending).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining(reason.message),
+  });
+  await observed.settled(new Promise<never>(() => undefined), request.name);
+  indexed.mockRestore();
+  expect.soft(inserted).toBeLessThan(keys.size);
+  expect(observed.replies).toEqual([]);
+  expect(session.evidenceInspectionRecords(request.name).records).toHaveLength(
+    0,
+  );
+  for (const source of sources)
+    expect(session.evidenceForAnalysis(source.evidence_id)).toEqual(source);
+
+  await expect(client.ping()).resolves.toEqual({});
+  const retry = evidenceResult(
+    await client.callTool(request),
+    artifactFamilyClusteringResultSchema,
+  );
+  expect(retry.summary.shared_member_groups).toBe(count);
+  const shared = retry.shared_members.map(({ artifact_id }) => artifact_id);
+  expect(shared).toEqual([...shared].sort());
+});
 
 it("clusters retained, aliased summary and inline sources after their files are removed", async () => {
   const root = await createTestTempDirectory("rea-cluster-sources-");

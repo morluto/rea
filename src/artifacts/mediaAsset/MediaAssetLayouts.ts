@@ -14,7 +14,11 @@ import type {
   VulkanPipelineCacheMetadata,
 } from "../../domain/formatMetadata/mediaAssetMetadata.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
-import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
+import {
+  decodeUtf8PreservingBomOrNull,
+  isStrictUtf8,
+  strictUtf8Decoder,
+} from "../../domain/strictUtf8.js";
 import type { MediaAssetReaderLimits } from "../../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "../../resources/index.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
@@ -265,6 +269,22 @@ const opusTagsFraming = () => {
   let word = 0;
   let wordBytes = 0;
   let comments = 0;
+  let commentNumber = 1;
+  let invalidComment: number | undefined;
+  let invalidVendor = false;
+  let decoder: TextDecoder | undefined;
+  const validText = (part: Buffer): boolean => {
+    if (decoder === undefined && remaining === 0) return isStrictUtf8(part);
+    decoder ??= strictUtf8Decoder("preserve");
+    try {
+      decoder.decode(part, { stream: remaining !== 0 });
+    } catch {
+      decoder = undefined;
+      return false;
+    }
+    if (remaining === 0) decoder = undefined;
+    return true;
+  };
   let vendorLength: number | undefined;
   const vendorChunks: Buffer[] = [];
   const enter = (next: OpusTagsField | undefined, length = 4): void => {
@@ -286,6 +306,7 @@ const opusTagsFraming = () => {
       } else if (field === "commentLength") enter("comment", value);
       else {
         comments -= 1;
+        commentNumber += 1;
         enter(comments > 0 ? "commentLength" : undefined);
       }
     }
@@ -303,7 +324,11 @@ const opusTagsFraming = () => {
         if (field === "vendor") {
           if (vendorLength! <= MAX_VENDOR_BYTES)
             vendorChunks.push(Buffer.from(part));
-        } else if (field !== "comment")
+          else invalidVendor ||= !validText(part);
+        } else if (field === "comment") {
+          if (invalidComment === undefined && !validText(part))
+            invalidComment = commentNumber;
+        } else
           for (const byte of part) {
             word += byte * 2 ** (8 * wordBytes);
             wordBytes += 1;
@@ -314,6 +339,8 @@ const opusTagsFraming = () => {
     missing: (): string | undefined =>
       field === undefined ? undefined : OPUS_TAGS_FIELD_NAMES[field],
     vendorLength: (): number | undefined => vendorLength,
+    invalidVendor: (): boolean => invalidVendor && field !== "vendor",
+    invalidComment: (): number | undefined => invalidComment,
     vendor: (): Buffer | undefined =>
       vendorLength !== undefined &&
       vendorLength <= MAX_VENDOR_BYTES &&
@@ -575,13 +602,21 @@ export const oggOpusLayout = async (
     limitations.push(
       `The OpusTags vendor string declares ${String(vendorLength)} bytes, above the ${String(MAX_VENDOR_BYTES)}-byte vendor fact bound; the vendor fact was omitted and its bytes stay in the comment page regions.`,
     );
-  else if (vendorBytes !== undefined) {
+  else if (vendorBytes !== undefined)
     vendor = decodeUtf8PreservingBomOrNull(vendorBytes);
-    if (vendor === null)
-      limitations.push(
-        "The OpusTags vendor string is not valid UTF-8, which RFC 7845 requires; the vendor fact was omitted.",
-      );
-  }
+  if (
+    (vendorBytes !== undefined && vendor === null) ||
+    (tagsComplete && tagsFraming.invalidVendor())
+  )
+    limitations.push(
+      "The OpusTags vendor string is not valid UTF-8, which RFC 7845 requires; the vendor fact was omitted.",
+    );
+
+  const invalidComment = tagsFraming.invalidComment();
+  if (invalidComment !== undefined)
+    limitations.push(
+      `OpusTags user comment ${String(invalidComment)} is not valid UTF-8, which RFC 7845 requires.`,
+    );
 
   const pageEnd = at;
   let declaredEnd = pageEnd;
@@ -931,11 +966,23 @@ const BINK2_UNSETTLED_VIDEO_FLAGS = 0x0000_0004 | 0x0001_0000;
 const bink2FrameLimitations = (
   header: Pick<
     Bink2Metadata,
-    "fps_numerator" | "fps_denominator" | "largest_frame_size"
+    | "frame_count"
+    | "width"
+    | "height"
+    | "fps_numerator"
+    | "fps_denominator"
+    | "largest_frame_size"
   >,
   declaredEnd: number,
+  frameBytes: number | undefined,
 ): string[] => {
   const limitations: string[] = [];
+  if (header.frame_count === 0)
+    limitations.push("Bink 2 declares zero frames.");
+  if (header.width === 0 || header.height === 0)
+    limitations.push(
+      `Bink 2 declares frame dimensions of ${String(header.width)} by ${String(header.height)}. Both dimensions must be nonzero.`,
+    );
   if (header.fps_numerator === 0 || header.fps_denominator === 0)
     limitations.push(
       `Bink 2 declares frame rate ${String(header.fps_numerator)}/${String(header.fps_denominator)}. Both terms must be nonzero.`,
@@ -943,6 +990,10 @@ const bink2FrameLimitations = (
   if (header.largest_frame_size > declaredEnd)
     limitations.push(
       `Bink 2 declares a largest frame of ${String(header.largest_frame_size)} bytes, exceeding the declared file size of ${String(declaredEnd)} bytes.`,
+    );
+  else if (frameBytes !== undefined && header.largest_frame_size > frameBytes)
+    limitations.push(
+      `Bink 2 declares a largest frame of ${String(header.largest_frame_size)} bytes, exceeding the ${String(frameBytes)} bytes of declared frame data after the offset table.`,
     );
   return limitations;
 };
@@ -1001,13 +1052,22 @@ export const bink2Layout = (
     audio_track_count: audioTrackCount,
     declared_size_field: declaredSizeField,
   };
-  const frameLimitations = bink2FrameLimitations(metadataBase, declaredEnd);
   const tracksOffset =
     BINK2_FIXED_HEADER_BYTES +
     (revisionChar !== null && BINK2_EXTRA_WORD_REVISIONS.has(revisionChar)
       ? 4
       : 0);
   const tracksEnd = tracksOffset + 12 * audioTrackCount;
+  const tableOffset = tracksEnd;
+  const tableBytes = (frameCount + 1) * 4;
+  const framesOffset = tableOffset + tableBytes;
+  const frameBytes = declaredEnd - framesOffset;
+  const tableBeyondDeclaredEnd = frameBytes < 0;
+  const frameLimitations = bink2FrameLimitations(
+    metadataBase,
+    declaredEnd,
+    unplaced === undefined && !tableBeyondDeclaredEnd ? frameBytes : undefined,
+  );
   if (unplaced !== undefined || tracksEnd > declaredEnd) {
     const fitted = fitRegions("bink2", [], fileSize, declaredEnd);
     return {
@@ -1044,17 +1104,11 @@ export const bink2Layout = (
       track_id: fields.u32(tracksOffset + 8 * audioTrackCount + 4 * index),
     };
   });
-  const tableOffset = tracksEnd;
-  const tableBytes = (frameCount + 1) * 4;
-  const framesOffset = tableOffset + tableBytes;
-  const tableBeyondDeclaredEnd = framesOffset > declaredEnd;
   const regions = [
     region("frame-offsets.bin", "frame-offset-table", tableOffset, tableBytes),
   ];
-  if (framesOffset < declaredEnd)
-    regions.push(
-      region("frames.bin", "frames", framesOffset, declaredEnd - framesOffset),
-    );
+  if (frameBytes > 0)
+    regions.push(region("frames.bin", "frames", framesOffset, frameBytes));
   const fitted = fitRegions("bink2", regions, fileSize, declaredEnd);
   return {
     metadata: {

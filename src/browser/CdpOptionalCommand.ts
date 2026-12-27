@@ -12,6 +12,10 @@ export type CdpOptionalCommandGap =
   | { readonly _tag: "CdpCommandUnavailable" }
   | { readonly _tag: "CdpMalformedReply"; readonly reply: CdpMalformedReply };
 
+export const cdpOptionalCommandUnavailableLimitation = (
+  method: CdpCommand,
+): string => `${method} was unavailable from this browser target.`;
+
 export const optionalCdpCommand = async <M extends CdpCommand>(
   context: {
     readonly connection: CdpConnection;
@@ -39,7 +43,7 @@ export const optionalCdpCommand = async <M extends CdpCommand>(
     }
     if (!(cause instanceof CdpCommandRejection) || cause.code !== -32_601)
       throw cause;
-    limitations.push(`${method} was unavailable from this browser target.`);
+    limitations.push(cdpOptionalCommandUnavailableLimitation(method));
     return err({ _tag: "CdpCommandUnavailable" });
   }
 };

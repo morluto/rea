@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
+import { browserObservationReadyPhase } from "../../../src/browser/CdpCaptureValues.js";
 import {
   inspectWebPageInputSchema,
   listBrowserTargetsInputSchema,
@@ -406,8 +407,8 @@ describe("CdpBrowserProvider: protocol failures and cancellation cleanup", () =>
       {
         signal: controller.signal,
         progress: {
-          report: async ({ phase, completed }) => {
-            if (phase === "browser_observation" && completed === 2)
+          report: async ({ phase }) => {
+            if (phase === browserObservationReadyPhase)
               setImmediate(started.resolve);
           },
         },

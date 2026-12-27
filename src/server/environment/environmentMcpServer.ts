@@ -12,9 +12,14 @@ import {
 } from "../../application/environment/environmentTools.js";
 import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
+import {
+  bufferedJsonParts,
+  jsonParts,
+} from "../../domain/jsonSerialization.js";
 import { err } from "../../domain/result.js";
 import { PRODUCT_IDENTITY } from "../../identity.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import { RequestTrackingMcpServer } from "../RequestTrackingMcpServer.js";
 import {
   advertisedSchema,
@@ -30,6 +35,22 @@ const replayToolFailure = (text: string): CallToolResult => ({
   content: [{ type: "text", text }],
   _meta: TARGET_CONTENT_RESULT_META,
 });
+
+const encodeReplayText = async (
+  value: unknown,
+  signal: AbortSignal,
+): Promise<string> => {
+  signal.throwIfAborted();
+  const parts: string[] = [];
+  for (const part of bufferedJsonParts(jsonParts(value))) {
+    if (parts.length > 0) {
+      await dispatchQueuedInterrupts();
+      signal.throwIfAborted();
+    }
+    parts.push(part);
+  }
+  return parts.join("");
+};
 
 export const createEnvironmentMcpServer = (
   name: string,
@@ -76,14 +97,23 @@ export const createEnvironmentMcpServer = (
                 );
           if (!replayed.ok)
             return replayToolFailure(
-              JSON.stringify(projectAnalysisError(replayed.error)),
+              await encodeReplayText(
+                projectAnalysisError(replayed.error),
+                mcpReq.signal,
+              ),
             );
           return {
-            content: [{ type: "text", text: JSON.stringify(replayed.value) }],
+            content: [
+              {
+                type: "text",
+                text: await encodeReplayText(replayed.value, mcpReq.signal),
+              },
+            ],
             structuredContent: replayed.value,
             _meta: TARGET_CONTENT_RESULT_META,
           };
         } catch (cause) {
+          mcpReq.signal.throwIfAborted();
           return replayToolFailure(errorMessage(cause));
         }
       },

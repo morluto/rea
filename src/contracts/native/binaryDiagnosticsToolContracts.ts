@@ -309,7 +309,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata(DELPHI_MAP_OPERATION, evidenceEffects),
     kind: "native-provider",
     description:
-      "Read UTF-8 RAD Studio MAP publics (default), lines or segments. Use exact hexadecimal segment:offset or case-sensitive public symbol. Preserves aliases, source tables, segment sizes and attributes. Malformed rows give partial coverage. Missing tables set page.table_present=false. Confirm the executable and address conversion separately.",
+      "Read UTF-8 RAD Studio MAP publics (default), lines, segments or segment_summary. Match an exact coordinate from the selected table or a case-sensitive public symbol. Preserves aliases, source tables and segment metadata. Malformed rows give partial coverage. Missing tables set page.table_present=false. Confirm the executable and address conversion separately.",
     inputSchema: inspectDelphiMapInputSchema,
     outputSchema: evidenceResultOf(delphiMapSchema),
     examples: [
@@ -384,12 +384,12 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_unwind_ranges", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect the x64 PE exception directory (.pdata RUNTIME_FUNCTION entries): paged function begin/end/unwind RVAs, whether each entry starts a function or is a chained fragment of another, and each chain's parent and primary entry. Counts cover every entry; malformed, unsorted, overlapping or unreadable entries are flagged. Leaf functions have no entry, so a missing entry does not prove no function starts there. No execution or disassembler; other machines report unsupported_machine.",
+      "Inspect the x64 or ARM64 PE exception directory (.pdata entries): paged function begin/end/unwind RVAs, whether each entry starts a function or is a chained fragment of another, and each x64 chain's parent and primary entry. ARM64 entries add their packed or .xdata unwind fields and handler RVA in arm64. Counts cover every entry; malformed, unsorted, overlapping or unreadable entries are flagged. Leaf functions have no entry, so a missing entry does not prove no function starts there. No execution or disassembler; other machines report unsupported_machine.",
     inputSchema: inspectPeUnwindRangesInputSchema,
     outputSchema: evidenceResultOf(peUnwindRangesSchema),
     examples: [
       {
-        title: "Count primary x64 function entries and chained fragments",
+        title: "Count primary function entries and chained fragments",
         input: { path: "/artifacts/program.exe", limit: 0 },
       },
     ],

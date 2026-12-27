@@ -772,6 +772,51 @@ it("maps fields and methods with tab indentation and type separators", () => {
   ).toMatchObject({ status: "mapped", mapped: { name: "run" } });
 });
 
+it.each([
+  [
+    "log(java.lang.String, int[])",
+    "(Ljava/lang/String;[I)V",
+    ["java.lang.String", "int[]"],
+  ],
+  [
+    "log\t( java.lang.String \t,\tint[])",
+    "(Ljava/lang/String;[I)V",
+    ["java.lang.String", "int[]"],
+  ],
+  ["log ( )", "()V", []],
+] as const)(
+  "resolves R8 argument spacing in %s",
+  (signature, descriptor, parameters) => {
+    const observed = parse(
+      `example.Original -> a:\n    4:4:void ${signature}:5:5 -> r`,
+    );
+    expect(observed.malformed).toEqual([]);
+    expect(
+      resolveProguardMethod(observed, methodRef("a", "r", descriptor)),
+    ).toEqual({
+      status: "mapped",
+      verified_by: "descriptor",
+      mapped: {
+        class: "example.Original",
+        name: "log",
+        return_type: "void",
+        parameter_types: parameters,
+      },
+    });
+  },
+);
+
+it.each(["int, ,long", " ,int", "int, ", "java.lang. String", "int []"])(
+  "keeps malformed parameter lists visible for %s",
+  (args) => {
+    const observed = parse(
+      `example.Original -> a:\n    void log(${args}) -> r`,
+    );
+    expect(observed.malformed).toEqual([{ line: 2, reason: "member-line" }]);
+    expect(observed.records.methods).toBe(0);
+  },
+);
+
 it("reports extra mapping arrows on their original source lines", () => {
   const observed = parse(
     [

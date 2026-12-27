@@ -401,6 +401,33 @@ it("refuses expanded shared-name claims from a small mapping with auditable nonr
   expect(resources.hasPending).toBe(false);
 });
 
+it("keeps the measured mapping size without a retry at the file maximum", async () => {
+  const { path, resources } = await fixture();
+  const maximum = 256 * 1024 * 1024;
+  await truncate(path, maximum + 1);
+  const result = await readAndroidMapping(
+    path,
+    OPERATION,
+    resources,
+    new AbortController().signal,
+    {
+      limits: resolveAndroidMappingLimits({ file_bytes: maximum }),
+    },
+  );
+  if (result.ok)
+    throw new Error("Expected the file ceiling to reject the mapping");
+  const projected = projectAnalysisError(result.error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details).toMatchObject({
+    reported_limits: {
+      maximum_bytes: maximum,
+      observed_file_bytes: maximum + 1,
+    },
+    refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
+  });
+  expect(resources.hasPending).toBe(false);
+});
+
 it("admits a mapping refused by a smaller selection and rebuilds cached facts when parse limits change", async () => {
   const { path, resources } = await fixture();
   const read = (

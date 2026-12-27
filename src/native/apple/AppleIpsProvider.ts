@@ -9,6 +9,7 @@ import {
   artifactFileCompletion,
   artifactFilePrimaryFacts,
   assertArtifactReadActive,
+  yieldArtifactRead,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import { FieldReader } from "./AppleIpsFieldReader.js";
@@ -38,7 +39,7 @@ import {
   type AppleIpsFixedBoundary,
   type AppleIpsSelectedBoundary,
 } from "./AppleIps.errors.js";
-import { parseAppleIps } from "./AppleIpsParser.js";
+import { parseAppleIpsSteps } from "./AppleIpsParser.js";
 import { resolveAppleIpsJoin } from "./AppleIpsMachOJoin.js";
 
 const OPERATION = "inspect_apple_ips";
@@ -57,6 +58,7 @@ export class AppleIpsProvider implements AppleIpsPort {
   }
 
   async inspect(input: InspectAppleIpsInput, options?: ExecutionOptions) {
+    const signal = options?.signal;
     let completedReport: AppleIps | undefined;
     let candidateJoin: AppleIps | undefined;
     let active: SelectedIpsFile = { path: input.path, field: "path" };
@@ -70,13 +72,13 @@ export class AppleIpsProvider implements AppleIpsPort {
         const snapshot = await readStableArtifact(
           input.path,
           input.max_file_bytes,
-          options?.signal,
+          signal,
           undefined,
           this.#resources,
         );
         completedSnapshot = snapshot;
-        assertArtifactReadActive(options?.signal);
-        const report = parseAppleIps(
+        assertArtifactReadActive(signal);
+        const steps = parseAppleIpsSteps(
           snapshot.bytes,
           {
             path: input.path,
@@ -86,8 +88,19 @@ export class AppleIpsProvider implements AppleIpsPort {
           input,
           read,
         );
+        let step;
+        try {
+          do {
+            step = steps.next();
+            if (!step.done && signal !== undefined)
+              await yieldArtifactRead(signal);
+          } while (!step.done);
+        } finally {
+          steps.return(undefined as never);
+        }
+        const report = step.value;
         completedReport = report;
-        assertArtifactReadActive(options?.signal);
+        if (signal !== undefined) await yieldArtifactRead(signal);
         if (input.join_path === undefined) return ok(report);
         const joinPath = input.join_path;
         active = { path: joinPath, field: "join_path" };
@@ -97,14 +110,14 @@ export class AppleIpsProvider implements AppleIpsPort {
           input.max_join_bytes,
           {
             retainBytes: (size) => Math.min(size, 4096),
-            signal: options?.signal,
+            signal,
             resourceScope: this.#resources,
             onIdentity: (identity) => {
               completedSnapshot = identity;
             },
           },
           async (joinHandle) => {
-            assertArtifactReadActive(options?.signal);
+            assertArtifactReadActive(signal);
             const readJoinRange: typeof joinHandle.readRange = (
               offset,
               length,
@@ -137,9 +150,9 @@ export class AppleIpsProvider implements AppleIpsPort {
             return candidateJoin;
           },
         );
-        assertArtifactReadActive(options?.signal);
+        assertArtifactReadActive(signal);
         return ok(completedReport);
-      });
+      }, signal);
     } catch (cause) {
       if (
         candidateJoin !== undefined &&

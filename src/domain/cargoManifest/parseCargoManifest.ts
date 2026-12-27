@@ -45,6 +45,7 @@ interface DependencyTable {
   readonly pointer: string;
   readonly target: string | null;
   readonly declaredBy: "package" | "workspace";
+  readonly development: boolean;
   readonly legacyName?: "dev_dependencies" | "build_dependencies";
   readonly entries: Record<string, unknown>;
 }
@@ -110,8 +111,14 @@ const credentialFree = (value: string): string => {
     : `${value.slice(0, credentials.start)}${value.slice(credentials.end)}`;
 };
 
+const GIT_SELECTORS = ["rev", "tag", "branch"] as const;
+type GitSelector = (typeof GIT_SELECTORS)[number];
+const gitSelectors = (declaration: Record<string, unknown>) =>
+  GIT_SELECTORS.filter((key) => typeof declaration[key] === "string");
+
 const classify = (
   declaration: Record<string, unknown>,
+  selectors: readonly GitSelector[],
 ):
   | {
       readonly source: CargoDependency["source"];
@@ -145,10 +152,9 @@ const classify = (
     };
   const git = declaration.git;
   if (typeof git === "string") {
-    const revision = ["rev", "tag", "branch"].flatMap((key) => {
-      const value = declaration[key];
-      return typeof value === "string" ? [`${key}=${value}`] : [];
-    });
+    const revision = selectors.map(
+      (key) => `${key}=${String(declaration[key])}`,
+    );
     return {
       source: "git",
       sourceDetail: [credentialFree(git), ...revision].join(" "),
@@ -186,8 +192,9 @@ const defaultFeatures = (
 
 const declarationProblems = (
   declaration: Record<string, unknown>,
-  declaredBy: DependencyTable["declaredBy"],
+  table: DependencyTable,
   legacyStatus: "supported" | "unsupported" | "unknown",
+  selectors: readonly GitSelector[],
 ): string[] => {
   const problems: string[] = [];
   if (
@@ -195,8 +202,12 @@ const declarationProblems = (
     typeof declaration.optional !== "boolean"
   )
     problems.push("optional is not a boolean");
-  else if (declaredBy === "workspace" && declaration.optional === true)
-    problems.push("optional = true in [workspace.dependencies]");
+  else if (declaration.optional === true) {
+    if (table.declaredBy === "workspace")
+      problems.push("optional = true in [workspace.dependencies]");
+    else if (table.development)
+      problems.push("optional = true on a development dependency");
+  }
   if (
     declaration["default-features"] !== undefined &&
     typeof declaration["default-features"] !== "boolean"
@@ -230,9 +241,7 @@ const declarationProblems = (
     "git",
     "registry",
     "registry-index",
-    "rev",
-    "tag",
-    "branch",
+    ...GIT_SELECTORS,
   ]) {
     if (declaration[key] !== undefined && typeof declaration[key] !== "string")
       problems.push(`${key} is not a string`);
@@ -242,6 +251,12 @@ const declarationProblems = (
     typeof declaration.git === "string"
   )
     problems.push("path and git are both declared");
+  if (declaration.workspace !== true && selectors.length > 0) {
+    if (declaration.git === undefined)
+      problems.push(`${selectors.join(", ")} without git`);
+    else if (typeof declaration.git === "string" && selectors.length > 1)
+      problems.push(`conflicting Git selectors (${selectors.join(", ")})`);
+  }
   if (
     declaration.workspace !== true &&
     typeof declaration.registry === "string" &&
@@ -256,6 +271,13 @@ class CargoInventory {
   readonly dependencies: CargoDependency[] = [];
   readonly features: CargoManifest["features"] = [];
   readonly diagnostics: CargoManifest["diagnostics"] = [];
+  readonly dependencyCounts = {
+    workspace_dependencies: 0,
+    inherited_dependencies: 0,
+    git_dependencies: 0,
+    path_dependencies: 0,
+    target_dependencies: 0,
+  };
   packageLegacyStatus: "supported" | "unsupported" | "unknown" = "supported";
   readonly #retainedFacts: Budget;
 
@@ -302,6 +324,16 @@ class CargoInventory {
     return ok(undefined);
   }
 
+  #recordDependency(dependency: CargoDependency): void {
+    this.dependencies.push(dependency);
+    const counts = this.dependencyCounts;
+    if (dependency.declared_by === "workspace") counts.workspace_dependencies++;
+    if (dependency.source === "workspace") counts.inherited_dependencies++;
+    if (dependency.source === "git") counts.git_dependencies++;
+    if (dependency.source === "path") counts.path_dependencies++;
+    if (dependency.target !== null) counts.target_dependencies++;
+  }
+
   dependency(
     key: string,
     value: unknown,
@@ -314,7 +346,7 @@ class CargoInventory {
     if (declaration === undefined) {
       const admitted = this.retain(key, pointer, table.target ?? "");
       if (!admitted.ok) return admitted;
-      this.dependencies.push({
+      this.#recordDependency({
         dependency_id: identity("cargo_dependency", [
           this.artifact.sha256,
           pointer,
@@ -340,10 +372,16 @@ class CargoInventory {
         `Dependency "${key}" is neither a version requirement string nor a table.`,
       );
     }
-    const classified = classify(declaration);
+    const selectors = gitSelectors(declaration);
+    const classified = classify(declaration, selectors);
     const legacyStatus =
       declaredBy === "package" ? this.packageLegacyStatus : "supported";
-    const problems = declarationProblems(declaration, declaredBy, legacyStatus);
+    const problems = declarationProblems(
+      declaration,
+      table,
+      legacyStatus,
+      selectors,
+    );
     if (classified === undefined)
       problems.push("no usable version, path, git or workspace source");
     if (problems.length > 0) {
@@ -370,7 +408,7 @@ class CargoInventory {
       features,
     );
     if (!retained.ok) return retained;
-    this.dependencies.push({
+    this.#recordDependency({
       dependency_id: identity("cargo_dependency", [
         this.artifact.sha256,
         pointer,
@@ -407,11 +445,11 @@ const rootFailure = (path: string, message: string) =>
     }),
   );
 
-export const parseCargoManifest = (
+export function* parseCargoManifestSteps(
   document: unknown,
   artifact: CargoManifestArtifact,
   maxFactBytes: number = CARGO_MANIFEST_FACT_BYTES,
-): Result<CargoManifest, AnalysisError> => {
+): Generator<void, Result<CargoManifest, AnalysisError>> {
   const table = record(document);
   if (table === undefined)
     return rootFailure(
@@ -446,7 +484,13 @@ export const parseCargoManifest = (
 
   const members = stringArray(workspace?.members) ?? [];
   const excludes = stringArray(workspace?.exclude) ?? [];
-  const workspaceAdmitted = inventory.retainSource(members, excludes);
+  const resolver =
+    typeof workspace?.resolver === "string"
+      ? workspace.resolver
+      : typeof packageTable?.resolver === "string"
+        ? packageTable.resolver
+        : null;
+  const workspaceAdmitted = inventory.retainSource(members, excludes, resolver);
   if (!workspaceAdmitted.ok) return workspaceAdmitted;
   for (const [field, present] of [
     ["members", workspace?.members],
@@ -482,6 +526,10 @@ export const parseCargoManifest = (
         pointer: `${prefix}${name}`,
         target,
         declaredBy: "package",
+        development:
+          name === "dev-dependencies" ||
+          (name === "dev_dependencies" &&
+            container["dev-dependencies"] === undefined),
         ...(name === "dev_dependencies" || name === "build_dependencies"
           ? { legacyName: name }
           : {}),
@@ -505,6 +553,7 @@ export const parseCargoManifest = (
   }
   if (targetField !== "absent" && targetField !== "malformed")
     for (const [condition, value] of Object.entries(targetField)) {
+      yield;
       const container = record(value);
       const pointer = `/target/${pointerPart(condition)}/`;
       if (container === undefined) {
@@ -534,6 +583,7 @@ export const parseCargoManifest = (
         pointer: "/workspace/dependencies",
         target: null,
         declaredBy: "workspace",
+        development: false,
         entries: inherited,
       });
   }
@@ -545,6 +595,20 @@ export const parseCargoManifest = (
         artifact.path,
         `[${packageKey}].name is absent or is not a string.`,
       );
+    const workspacePath = packageTable.workspace;
+    if (
+      workspacePath !== undefined &&
+      (typeof workspacePath !== "string" || workspace !== undefined)
+    ) {
+      const recorded = inventory.diagnostic(
+        "invalid-package-table",
+        `/${packageKey}/workspace`,
+        typeof workspacePath !== "string"
+          ? `[${packageKey}].workspace must be a string path to a workspace root.`
+          : `[${packageKey}].workspace cannot be declared alongside [workspace].`,
+      );
+      if (!recorded.ok) return recorded;
+    }
     const inheritedSetting = (value: unknown): "inherited" | string | null => {
       if (typeof value === "string") return value;
       const nested = record(value);
@@ -607,6 +671,7 @@ export const parseCargoManifest = (
   }
 
   for (const dependencyTable of dependencyTables) {
+    yield;
     const { legacyName } = dependencyTable;
     if (
       legacyName !== undefined &&
@@ -620,6 +685,7 @@ export const parseCargoManifest = (
       if (!recorded.ok) return recorded;
     }
     for (const [key, value] of Object.entries(dependencyTable.entries)) {
+      yield;
       const pointer = `${dependencyTable.pointer}/${pointerPart(key)}`;
       const added = inventory.dependency(key, value, dependencyTable, pointer);
       if (!added.ok) return added;
@@ -637,6 +703,7 @@ export const parseCargoManifest = (
   }
   if (featuresField !== "absent" && featuresField !== "malformed")
     for (const [name, value] of Object.entries(featuresField)) {
+      yield;
       const enables = stringArray(value);
       if (enables === undefined) {
         const recorded = inventory.diagnostic(
@@ -669,23 +736,6 @@ export const parseCargoManifest = (
     if (!recorded.ok) return recorded;
   }
 
-  const summaryCounts = {
-    workspace_dependencies: 0,
-    inherited_dependencies: 0,
-    git_dependencies: 0,
-    path_dependencies: 0,
-    target_dependencies: 0,
-  };
-  for (const dependency of inventory.dependencies) {
-    if (dependency.declared_by === "workspace")
-      summaryCounts.workspace_dependencies += 1;
-    if (dependency.source === "workspace")
-      summaryCounts.inherited_dependencies += 1;
-    if (dependency.source === "git") summaryCounts.git_dependencies += 1;
-    if (dependency.source === "path") summaryCounts.path_dependencies += 1;
-    if (dependency.target !== null) summaryCounts.target_dependencies += 1;
-  }
-
   return ok({
     manifest_id: `cargo_manifest_${artifact.sha256}`,
     format: "cargo-toml",
@@ -693,12 +743,7 @@ export const parseCargoManifest = (
     workspace: {
       members,
       excludes,
-      resolver:
-        typeof workspace?.resolver === "string"
-          ? workspace.resolver
-          : typeof packageTable?.resolver === "string"
-            ? packageTable.resolver
-            : null,
+      resolver,
     },
     packages: inventory.packages,
     dependencies: inventory.dependencies,
@@ -707,7 +752,7 @@ export const parseCargoManifest = (
     summary: {
       packages: inventory.packages.length,
       dependencies: inventory.dependencies.length,
-      ...summaryCounts,
+      ...inventory.dependencyCounts,
       diagnostics: inventory.diagnostics.length,
     },
     source_coverage: {
@@ -731,4 +776,15 @@ export const parseCargoManifest = (
       "`[patch]` and `[replace]` source overrides are not inventoried; their presence makes source coverage partial.",
     ],
   });
+}
+
+export const parseCargoManifest = (
+  document: unknown,
+  artifact: CargoManifestArtifact,
+  maxFactBytes?: number,
+): Result<CargoManifest, AnalysisError> => {
+  const steps = parseCargoManifestSteps(document, artifact, maxFactBytes);
+  let next = steps.next();
+  while (!next.done) next = steps.next();
+  return next.value;
 };
