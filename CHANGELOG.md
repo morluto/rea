@@ -3957,6 +3957,8 @@
 
 - Bound IL2CPP metadata pages by their serialized size while preserving oversized selected literals and their continuation. [#18567](https://github.com/morluto/rea/pull/18567). Thanks @ShuaixinHuang.
 
+- Stop scanning managed methods for enum arguments and GUID literals when MCP cancels `inventory_managed_features`, including during the scan of a single long method. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Bound ranking and distinct value counting in managed feature summaries.
 
 - Report generic custom attribute type names in managed assembly inspection. [#23276](https://github.com/morluto/rea/pull/23276). Thanks @pedrocormann.
