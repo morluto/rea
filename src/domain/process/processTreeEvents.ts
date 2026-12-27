@@ -263,12 +263,15 @@ export const processTreeHistories = (
     return lineage === undefined ? "unknown" : ["root", ...lineage].join(".");
   };
   return [...histories]
-    .map(([process, events]) => ({
-      lineage: lineages.get(process) ?? [Number.MAX_SAFE_INTEGER, process],
-      observation: {
+    .map(([process, events]) => {
+      const observed = {
         process: name(process),
         at_ms: events[0]?.at_ms ?? 0,
-        events: events
+        events,
+      };
+      const projected = {
+        ...observed,
+        events: observed.events
           .map(reportedProcessTreeEvent)
           .map(({ sequence: _sequence, process: _process, ...event }) => {
             switch (event.kind) {
@@ -282,26 +285,35 @@ export const processTreeHistories = (
                 return { ...event, parent: name(event.parent) };
             }
           }),
-      },
-    }))
+      };
+      return {
+        lineage: lineages.get(process) ?? [Number.MAX_SAFE_INTEGER, process],
+        history: { observed, projected },
+      };
+    })
     .sort((left, right) => compareLineage(left.lineage, right.lineage))
-    .map(({ observation }) => observation);
+    .map(({ history }) => history);
 };
 
-type ProcessTreeHistory = ReturnType<typeof processTreeHistories>[number];
+type ProcessTreeHistoryProjection = ReturnType<
+  typeof processTreeHistories
+>[number]["projected"];
 
 export const comparableProcessTreeHistory = ({
   at_ms: _atMs,
   events,
   ...history
-}: ProcessTreeHistory) => ({
+}: ProcessTreeHistoryProjection) => ({
   ...history,
   events: events.map(({ at_ms: _eventAtMs, ...facts }) => facts),
 });
 
 export const comparableProcessTreeHistories = (
   tree: ProcessTreeObservation | undefined,
-) => processTreeHistories(tree).map(comparableProcessTreeHistory);
+) =>
+  processTreeHistories(tree).map(({ projected }) =>
+    comparableProcessTreeHistory(projected),
+  );
 
 const GAP_DESCRIPTIONS = {
   target_start_unobserved: "the target's first exec was not observed",

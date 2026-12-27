@@ -224,7 +224,7 @@ describe("comparison", () => {
       trace: { verdict: "equivalent" },
     });
     expect(
-      compare(withReportedEndpoints, {
+      compare(withDerivedEvidence, {
         coverage: observed,
         events: [spawn, exit],
       }),
@@ -235,6 +235,9 @@ describe("comparison", () => {
         dimension: "process_events",
         left_at_ms: exit.at_ms,
         right_at_ms: exit.at_ms,
+        fields: ["events[1].parent"],
+        left: { process: "root.1", events: withDerivedEvidence.events },
+        right: { process: "root.1", events: [spawn, exit] },
       },
     });
   });

@@ -240,7 +240,9 @@ export const processDimensionObservations = (
     case "process":
       return capture.process_samples;
     case "process_events":
-      return processTreeHistories(capture.process_tree);
+      return processTreeHistories(capture.process_tree).map(
+        ({ observed }) => observed,
+      );
   }
 };
 
@@ -507,16 +509,18 @@ function* firstProcessTreeDivergence(
   const historiesByLineage = (capture: ProcessCapture) => {
     let unresolvedIndex = 0;
     return new Map(
-      processTreeHistories(capture.process_tree).map((history, index) => [
-        history.process === "unknown" ? unresolvedIndex++ : history.process,
-        {
-          index,
-          observed: history,
-          comparable: includeTiming
-            ? history
-            : comparableProcessTreeHistory(history),
-        },
-      ]),
+      processTreeHistories(capture.process_tree).map(
+        ({ observed, projected }, index) => [
+          observed.process === "unknown" ? unresolvedIndex++ : observed.process,
+          {
+            index,
+            observed,
+            comparable: includeTiming
+              ? projected
+              : comparableProcessTreeHistory(projected),
+          },
+        ],
+      ),
     );
   };
   const leftHistories = historiesByLineage(left);
