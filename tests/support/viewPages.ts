@@ -49,7 +49,7 @@ export const collectViewPages = <Row>() => {
       return coverage.next_offset;
     },
     finish(): Row[] {
-      expect(rows).toHaveLength(total);
+      expect(rows.length).toBe(total);
       expect(oversized).toBe(1);
       expect(sizes.length).toBeGreaterThan(2);
       expect(Math.max(...sizes)).toBeGreaterThan(1);
