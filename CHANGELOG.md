@@ -528,6 +528,8 @@
 
 - Reject DER property lists with indefinite lengths or extra length octets, including inside a dictionary entry. [#24846](https://github.com/morluto/rea/pull/24846). Thanks @XiaoBinGan.
 
+- Stop projecting Apple IPS crash report images, threads, frames, and registers when an MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Keep the parsed Apple IPS report and flag incomplete Mach-O reads as integrity failures instead of reporting an unreadable image.
 
 - Report a capacity limit when declared artifact member sizes exceed the expansion allowance. Keep memory limits for decoded copies and inflation. [#16518](https://github.com/morluto/rea/issues/16518).
