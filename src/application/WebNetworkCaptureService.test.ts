@@ -815,23 +815,26 @@ it("scans only HAR records for credential names", async () => {
 
 it.each([
   {
-    reason: "expands past the bound",
+    body: "whose values would expand past the scan's bound",
     content: { text: `[${"[],".repeat(300_000)}{"password":"x"}]` },
+    reason: "record 0 response",
   },
   {
-    reason: "has no retained source",
+    body: "whose retained source is unavailable",
     content: { text: "eyJwYXNzd29yZCI6IngifQ==", encoding: "base64" },
+    reason: "retained source is unavailable",
   },
   {
-    reason: "is too large to read",
+    body: "larger than the scan reads",
     content: { text: `{"password":"${"x".repeat(4 * 1024 * 1024)}"}` },
+    reason: "record 0 response",
   },
 ])(
-  "reports a body the credential-name scan skipped because it $reason",
-  async ({ content }) => {
+  "reports a response body $body as unscanned",
+  async ({ content, reason }) => {
     const report = credentialNamedReport();
     report.records[0]!.reported = {
-      request: { method: "GET", url: "https://example.test/expansive" },
+      request: { method: "GET", url: "https://example.test/unscanned" },
       response: {
         status: 200,
         content: { mimeType: "application/json", ...content },
@@ -848,6 +851,7 @@ it.each([
     expect(skipped).toHaveLength(1);
     expect(skipped[0]).toMatch(/^1 /);
     expect(skipped[0]).toContain("record 0 response");
+    expect(skipped[0]).toContain(reason);
   },
 );
 

@@ -1397,24 +1397,24 @@ it.each([
 
 it.each([
   {
-    field: "terminal_observation_version",
-    paths: false,
+    rule: "terminal_observation_version",
+    normalization: { pids: false, ports: false },
     current: "deferred-rendered-journal-v1",
     legacy: undefined,
   },
   {
-    field: "path_normalization_version",
-    paths: true,
+    rule: "path_normalization_version",
+    normalization: { pids: false, ports: false, paths: true },
     current: "path-component-boundaries-v4",
     legacy: "path-component-boundaries-v3",
   },
 ] as const)(
-  "refuses mixed $field values even with PID and port rules disabled",
-  ({ field, paths, current, legacy: legacyVersion }) => {
+  "refuses a mixed $rule even with PID and port rules disabled",
+  ({ rule, normalization, current, legacy }) => {
     const base = emptyCapture();
     const scenario = processScenarioSchema.parse({
       executable: "/usr/bin/true",
-      normalization: { pids: false, ports: false, ...(paths ? { paths } : {}) },
+      normalization,
     });
     const committed = processScenarioCommitment(
       scenario,
@@ -1423,37 +1423,34 @@ it.each([
     const contract = processComparisonContract(scenario);
     expect(contract).not.toHaveProperty("pid_normalization_version");
     expect(contract).not.toHaveProperty("port_normalization_version");
-    expect(contract[field]).toBe(current);
-    const capture = parseProcessCapture({
-      ...base,
-      normalization: scenario.normalization,
-      manifest: {
-        ...base.manifest,
-        scenario: committed,
-        full_scenario_sha256: digestProcessCommitment(committed),
-        normalization_sha256: digestProcessCommitment(scenario.normalization),
-        root_process: {
-          state: "unknown",
-          reason: "the fixture launched no process",
+    expect(contract[rule]).toBe(current);
+    const withContract = (
+      comparison: Partial<ReturnType<typeof processComparisonContract>>,
+    ) =>
+      parseProcessCapture({
+        ...base,
+        normalization: scenario.normalization,
+        manifest: {
+          ...base.manifest,
+          scenario: committed,
+          full_scenario_sha256: digestProcessCommitment(committed),
+          normalization_sha256: digestProcessCommitment(scenario.normalization),
+          root_process: {
+            state: "unknown",
+            reason: "the fixture launched no process",
+          },
+          comparison_contract: comparison,
+          comparison_contract_sha256: digestProcessCommitment(comparison),
         },
-        comparison_contract: contract,
-        comparison_contract_sha256: digestProcessCommitment(contract),
-      },
-    });
-    const { [field]: _current, ...rest } = contract;
-    const legacyContract =
-      legacyVersion === undefined ? rest : { ...rest, [field]: legacyVersion };
-    const legacy = parseProcessCapture({
-      ...capture,
-      manifest: {
-        ...capture.manifest,
-        comparison_contract: legacyContract,
-        comparison_contract_sha256: digestProcessCommitment(legacyContract),
-      },
-    });
-    expect(() => compareProcessCaptures(capture, legacy)).toThrow(
+      });
+    const { [rule]: _current, ...rest } = contract;
+    const previous =
+      legacy === undefined ? rest : { ...contract, [rule]: legacy };
+    expect(() =>
+      compareProcessCaptures(withContract(contract), withContract(previous)),
+    ).toThrow(
       expect.objectContaining({
-        issues: [expect.objectContaining({ expected: [field] })],
+        issues: [expect.objectContaining({ expected: [rule] })],
       }),
     );
   },
