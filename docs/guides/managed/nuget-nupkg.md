@@ -83,6 +83,13 @@ back to a package ID inferred from a filename.
 types. `value` is the element text. `repository` reports `type`, `url`, `commit`,
 and `branch` attributes when a repository element is present. Absent elements
 stay `null`.
+
+For a file license, compare `license.value` with `contents[].path` from the
+package root. REA treats both slash styles alike and removes leading `./`.
+It reports an empty path, no matching file, multiple matches, or a match
+that differs only in ASCII case. This inventory check preserves the declared
+path and does not open the license file or evaluate the license text.
+
 Transport URL userinfo is excluded, with `url_credentials_redacted` marking
 that exclusion; a URL whose credential span cannot be located is `null` with
 that flag set. Other URL spelling and query values are preserved. OPC

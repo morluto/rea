@@ -374,6 +374,32 @@ const parseNuspecDocument = (
 const opcPartNameKey = (name: string): string =>
   name.replace(/[A-Z]/gu, (letter) => letter.toLowerCase());
 
+const licenseFileLimitation = (
+  license: NuspecMetadata["license"],
+  contents: NugetNupkg["contents"],
+): string | undefined => {
+  if (license?.type !== "file") return undefined;
+  if (license.value === null) return "The declared license file path is empty.";
+  const path = zipLogicalPath(license.value);
+  const key = opcPartNameKey(path);
+  let match: string | undefined;
+  for (const member of contents) {
+    if (
+      member.path.length !== path.length ||
+      opcPartNameKey(member.path) !== key
+    )
+      continue;
+    if (match !== undefined)
+      return "The declared license file has multiple matching ZIP members after path normalization and ASCII case folding.";
+    match = member.path;
+  }
+  if (match === undefined)
+    return "The declared license file has no matching path in the ZIP file inventory.";
+  if (match !== path)
+    return "The declared license file path differs from the inventoried path only by ASCII case.";
+  return undefined;
+};
+
 const findNuspec = (
   files: readonly { readonly entry: FileEntry; readonly name: string }[],
   targets: readonly OpcManifestTarget[] | undefined,
@@ -604,6 +630,8 @@ export const parseNugetNupkg = async (
       source: selected.source,
     };
     const decoded = parseNuspecDocument(nuspecBytes, limitations);
+    const licenseIssue = licenseFileLimitation(decoded.license, contents);
+    if (licenseIssue !== undefined) limitations.push(licenseIssue);
     if (
       decoded.identity !== null &&
       decoded.identity.id === null &&

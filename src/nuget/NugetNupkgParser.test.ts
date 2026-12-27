@@ -240,6 +240,53 @@ it("reads developmentDependency from package metadata, where NuGet reads it", as
   });
 });
 
+it.for([
+  { members: ["other/LICENSE.txt"], issue: "no matching" },
+  {
+    members: ["docs/LICENSE.txt", "./docs/LICENSE.txt"],
+    issue: "multiple matching",
+  },
+  { members: ["docs/license.txt"], issue: "only by ASCII case" },
+  { members: ["docs/LICENSE.txt"], issue: null },
+])(
+  "checks a file license against $members without reading its contents",
+  async ({ members, issue }) => {
+    const value = ".\\docs\\LICENSE.txt";
+    const report = await parseFixtureReport(
+      await nugetNupkgFixture({
+        nuspec: ungroupedNuspec.replace(
+          "</metadata>",
+          `<license type="FILE">${value}</license></metadata>`,
+        ),
+        extraMembers: Object.fromEntries(members.map((name) => [name, "text"])),
+      }),
+    );
+    expect(report.license).toEqual({ type: "file", value });
+    expect(report.identity?.id).toBe("Ungrouped.Package");
+    const warnings = report.limitations.filter((line) =>
+      line.includes("license file"),
+    );
+    expect(warnings).toEqual(
+      issue === null ? [] : [expect.stringContaining(issue)],
+    );
+  },
+);
+
+it("distinguishes a blank file license from an expression", async () => {
+  const report = await parseFixtureReport(
+    await nugetNupkgFixture({
+      nuspec: ungroupedNuspec.replace(
+        "</metadata>",
+        '<license type="file"> </license></metadata>',
+      ),
+    }),
+  );
+  expect(report.license).toEqual({ type: "file", value: null });
+  expect(report.limitations.join("\n")).toContain("license file path is empty");
+  const expression = await parseFixtureReport(await nugetNupkgFixture());
+  expect(expression.limitations.join("\n")).not.toContain("license file");
+});
+
 it("leaves developmentDependency unknown when the metadata does not declare it", async () => {
   const bytes = await nugetNupkgFixture({
     nuspec: ungroupedNuspec,
