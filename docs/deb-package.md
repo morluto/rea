@@ -56,6 +56,12 @@ Provides, and Enhances are parsed into groups of alternatives with version
 operators and architecture qualifiers. Missing optional fields stay `null`,
 not empty lists or empty strings.
 
+A repeated field in the first paragraph makes coverage `partial`.
+For example, `Depends: libc6` followed by `depends: zlib1g` leaves
+`control.relationships.depends` as `null`. Neither line takes precedence.
+One malformed issue counts the repeated field names, ignoring case.
+Other fields and the file inventory remain available.
+
 If an expected dependency is missing, check for a blank line before
 `Depends`. For example, placing `Depends: libc6` directly after
 `Architecture: all` in the first paragraph lists `libc6` under
@@ -175,7 +181,10 @@ parsed control archive remain available on that refusal.
 Caller-selected budgets (`max_file_bytes`, `max_ar_members`,
 `max_control_entries`, `max_data_entries`, `max_control_bytes`,
 `max_data_bytes`) fail as `resource_constraint` when exceeded and name the
-option that may move.
+option that may move. When the measured package size fits the 512 MiB
+file ceiling, `details.limit.required_value` gives the byte count needed for
+`max_file_bytes`. Larger files report `fixed_ceiling` without a parameter
+retry. This check takes place before the ar archive is parsed.
 
 For `max_data_bytes`, budget for the entire decompressed tar stream,
 including headers and padding. Neither the compressed ar member size nor

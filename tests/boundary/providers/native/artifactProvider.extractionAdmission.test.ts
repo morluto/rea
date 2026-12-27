@@ -3,7 +3,6 @@ import {
   access,
   appendFile,
   mkdir,
-  readFile,
   rename,
   rm,
   truncate,
@@ -22,139 +21,122 @@ import {
   CARCHIVE_COOKIE_MAGIC,
   cArchiveExecutable,
 } from "../../../../src/artifacts/pyinstaller/CArchive.fixture.js";
+import type { BinaryTarget } from "../../../../src/domain/binaryTargetTypes.js";
 import { artifactExtractionResultSchema } from "../../../../src/domain/artifactGraph.js";
 import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
-import { withArtifactClient } from "../../../support/artifactClientScope.js";
+import { createOwnedArtifactClient } from "../../../support/artifactClientScope.js";
+import { restoredAfterTest } from "../../../support/restoredAfterTest.js";
+import {
+  expectResultError,
+  expectResultValue,
+} from "../../../support/expectResultValue.js";
 import { buildGodotPck, embedGodotPck } from "../../../fixtures/godotPck.js";
 
-it("refuses an unsupported source without hashing its bytes", async () => {
+const ELF = {
+  kind: "executable",
+  format: "elf",
+  architecture: "x86_64",
+  availableArchitectures: ["x86_64"],
+} as const;
+
+const UNSUPPORTED = "not a supported extraction container";
+
+const pckExecutable = () =>
+  embedGodotPck(
+    buildGodotPck(3, [{ path: "res://main.gd", data: "extends Node\n" }]),
+  );
+
+const sourceFile = async (bytes: string | Buffer) => {
   const root = await createTestTempDirectory("rea-extraction-admission-");
-  const source = join(root, "unsupported.dmg");
-  const output = join(root, "output");
-  await writeFile(source, "not a supported extraction container");
-  const hash = vi.spyOn(rootHash, "hashStableRootArtifactHandle");
-  try {
-    await withArtifactClient(
-      {
-        path: source,
-        sourcePath: source,
-        sha256: createHash("sha256")
-          .update(await readFile(source))
-          .digest("hex"),
-        kind: "archive",
-        format: "dmg",
-      },
-      async (client) => {
-        expect(
-          await client.execute("extract_artifact", { output_root: output }),
-        ).toMatchObject({
-          ok: false,
-          error: { _tag: "AnalysisTargetFailureError", path: source },
-        });
-        expect(hash).not.toHaveBeenCalled();
-        await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
-      },
+  const source = join(root, "source");
+  await writeFile(source, bytes);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const hash = restoredAfterTest(
+    vi.spyOn(rootHash, "hashStableRootArtifactHandle"),
+  );
+  const extract = async (
+    type:
+      | typeof ELF
+      | Omit<
+          Extract<BinaryTarget, { kind: "executable"; format: "pe" }>,
+          "path" | "sourcePath" | "sha256"
+        >
+      | { readonly kind: "archive"; readonly format: "dmg" } = {
+      kind: "archive",
+      format: "dmg",
+    },
+    signal?: AbortSignal,
+  ) =>
+    createOwnedArtifactClient({
+      path: source,
+      sourcePath: source,
+      sha256,
+      ...type,
+    }).execute(
+      "extract_artifact",
+      { output_root: join(root, "output") },
+      signal === undefined ? undefined : { signal },
     );
-  } finally {
-    hash.mockRestore();
-  }
+  const refusal = async (...args: Parameters<typeof extract>) => {
+    const error = expectResultError(await extract(...args));
+    await expect(access(join(root, "output"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    return error;
+  };
+  return { root, source, hash, extract, refusal };
+};
+
+const afterDetectionCloses = (action: () => unknown) => {
+  const close = OwnedFileHandle.prototype.close;
+  restoredAfterTest(
+    vi.spyOn(OwnedFileHandle.prototype, "close"),
+  ).mockImplementationOnce(async function (this: OwnedFileHandle) {
+    await close.call(this);
+    await action();
+  });
+};
+
+it("refuses an unsupported source without hashing its bytes", async () => {
+  const { source, hash, refusal } = await sourceFile(UNSUPPORTED);
+  expect(await refusal()).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    path: source,
+  });
+  expect(hash).not.toHaveBeenCalled();
 });
 
 it("preserves cancellation arriving during the detection descriptor's final close", async () => {
-  const root = await createTestTempDirectory("rea-extraction-admission-close-");
-  const source = join(root, "unsupported.dmg");
-  const output = join(root, "output");
-  await writeFile(source, "not a supported extraction container");
+  const { hash, refusal } = await sourceFile(UNSUPPORTED);
   const controller = new AbortController();
   const reason = new Error("cancel detection finalization");
-  const close = OwnedFileHandle.prototype.close;
-  const closeSpy = vi
-    .spyOn(OwnedFileHandle.prototype, "close")
-    .mockImplementationOnce(async function (this: OwnedFileHandle) {
-      await close.call(this);
-      controller.abort(reason);
-    });
-  const hash = vi.spyOn(rootHash, "hashStableRootArtifactHandle");
-  try {
-    await withArtifactClient(
-      {
-        path: source,
-        sourcePath: source,
-        sha256: createHash("sha256")
-          .update(await readFile(source))
-          .digest("hex"),
-        kind: "archive",
-        format: "dmg",
-      },
-      async (client) => {
-        const result = await client.execute(
-          "extract_artifact",
-          { output_root: output },
-          { signal: controller.signal },
-        );
-        expect(result).toMatchObject({
-          ok: false,
-          error: { _tag: "ArtifactOperationError", reason: "cancelled" },
-        });
-        if (result.ok) throw new Error("Expected detection cancellation");
-        expect(result.error.cause).toBe(reason);
-        expect(result.error.cleanupIncomplete).toBe(false);
-        expect(hash).not.toHaveBeenCalled();
-        await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
-      },
-    );
-  } finally {
-    closeSpy.mockRestore();
-    hash.mockRestore();
-  }
+  afterDetectionCloses(() => controller.abort(reason));
+  const error = await refusal(undefined, controller.signal);
+  expect(error).toMatchObject({
+    _tag: "ArtifactOperationError",
+    reason: "cancelled",
+  });
+  expect(error.cause).toBe(reason);
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(hash).not.toHaveBeenCalled();
 });
 
 it("keeps detection I/O failure distinct from unsupported format and closes its source", async () => {
-  const root = await createTestTempDirectory("rea-extraction-admission-read-");
-  const source = join(root, "unsupported.dmg");
-  const output = join(root, "output");
-  await writeFile(source, "not a supported extraction container");
+  const { hash, refusal } = await sourceFile(UNSUPPORTED);
   const failure = Object.assign(new Error("detection read failed"), {
     code: "EIO",
   });
-  const detect = vi
-    .spyOn(pckLocation, "locateGodotPck")
-    .mockRejectedValueOnce(failure);
-  const close = vi.spyOn(OwnedFileHandle.prototype, "close");
-  const hash = vi.spyOn(rootHash, "hashStableRootArtifactHandle");
-  try {
-    await withArtifactClient(
-      {
-        path: source,
-        sourcePath: source,
-        sha256: createHash("sha256")
-          .update(await readFile(source))
-          .digest("hex"),
-        kind: "archive",
-        format: "dmg",
-      },
-      async (client) => {
-        const result = await client.execute("extract_artifact", {
-          output_root: output,
-        });
-        expect(result).toMatchObject({
-          ok: false,
-          error: { _tag: "ArtifactOperationError", reason: "io" },
-        });
-        expect(hash).not.toHaveBeenCalled();
-        expect(close).toHaveBeenCalled();
-        if (result.ok) throw new Error("Expected detection I/O failure");
-        expect(result.error.cause).toBe(failure);
-        expect(result.error.cleanupIncomplete).toBe(false);
-        await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
-      },
-    );
-  } finally {
-    detect.mockRestore();
-    close.mockRestore();
-    hash.mockRestore();
-  }
+  restoredAfterTest(
+    vi.spyOn(pckLocation, "locateGodotPck"),
+  ).mockRejectedValueOnce(failure);
+  const close = restoredAfterTest(vi.spyOn(OwnedFileHandle.prototype, "close"));
+  const error = await refusal();
+  expect(error).toMatchObject({ _tag: "ArtifactOperationError", reason: "io" });
+  expect(error.cause).toBe(failure);
+  expect(error.cleanupIncomplete).toBe(false);
+  expect(close).toHaveBeenCalled();
+  expect(hash).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -164,75 +146,33 @@ it.each([
 ] as const)(
   "refuses to reuse completed detection facts after %s before inventory output",
   async (change) => {
-    const root = await createTestTempDirectory(
-      "rea-extraction-admission-identity-",
-    );
-    const source = join(root, "game");
-    const output = join(root, "output");
-    const bytes = embedGodotPck(
-      buildGodotPck(3, [{ path: "res://main.gd", data: "extends Node\n" }]),
-    );
-    await writeFile(source, bytes);
+    const bytes = pckExecutable();
+    const { root, source, hash, refusal } = await sourceFile(bytes);
     let hashesAtMutation: number | undefined;
-    const close = OwnedFileHandle.prototype.close;
-    const closeSpy = vi
-      .spyOn(OwnedFileHandle.prototype, "close")
-      .mockImplementationOnce(async function (this: OwnedFileHandle) {
-        await close.call(this);
-        hashesAtMutation = hash.mock.calls.length;
-        if (change === "changed same inode")
-          await appendFile(source, "changed");
-        else if (change === "directory replacement") {
-          await rm(source);
-          await mkdir(source);
-        } else {
-          await rename(source, join(root, "original"));
-          await writeFile(source, bytes);
-        }
-      });
-    const hash = vi.spyOn(rootHash, "hashStableRootArtifactHandle");
-    try {
-      await withArtifactClient(
-        {
-          path: source,
-          sourcePath: source,
-          sha256: createHash("sha256")
-            .update(await readFile(source))
-            .digest("hex"),
-          kind: "executable",
-          format: "elf",
-          architecture: "x86_64",
-          availableArchitectures: ["x86_64"],
-        },
-        async (client) => {
-          const result = await client.execute("extract_artifact", {
-            output_root: output,
-          });
-          expect(result).toMatchObject({
-            ok: false,
-            error: { _tag: "ArtifactOperationError", reason: "integrity" },
-          });
-          expect(hashesAtMutation).toBeDefined();
-          expect(hash).toHaveBeenCalledTimes(hashesAtMutation!);
-          await expect(access(output)).rejects.toMatchObject({
-            code: "ENOENT",
-          });
-        },
-      );
-    } finally {
-      closeSpy.mockRestore();
-      hash.mockRestore();
-    }
+    afterDetectionCloses(async () => {
+      hashesAtMutation = hash.mock.calls.length;
+      if (change === "changed same inode") await appendFile(source, "changed");
+      else if (change === "directory replacement") {
+        await rm(source);
+        await mkdir(source);
+      } else {
+        await rename(source, join(root, "original"));
+        await writeFile(source, bytes);
+      }
+    });
+    expect(await refusal(ELF)).toMatchObject({
+      _tag: "ArtifactOperationError",
+      reason: "integrity",
+    });
+    expect(hashesAtMutation).toBeDefined();
+    expect(hash).toHaveBeenCalledTimes(hashesAtMutation!);
   },
 );
 
 it.each([
   {
     format: "godot-pck",
-    bytes: () =>
-      embedGodotPck(
-        buildGodotPck(3, [{ path: "res://main.gd", data: "extends Node\n" }]),
-      ),
+    bytes: pckExecutable,
     probes: [1, 0, 0],
   },
   {
@@ -261,164 +201,80 @@ it.each([
 ])(
   "reuses completed $format detection facts while classifying observed bytes independently of the caller carrier",
   async ({ format, bytes, probes }) => {
-    const root = await createTestTempDirectory(
-      "rea-extraction-admission-reuse-",
-    );
-    const source = join(root, "game");
-    await writeFile(source, bytes());
-    const pck = vi.spyOn(pckLocation, "locateGodotPck");
-    const sea = vi.spyOn(seaLocation, "locateNodeSea");
-    const pyInstaller = vi.spyOn(
-      pyInstallerLocation,
-      "observePyInstallerCookie",
-    );
     const hashRoot = rootHash.hashStableRootArtifactHandle;
+    const { hash, extract } = await sourceFile(bytes());
+    const pck = restoredAfterTest(vi.spyOn(pckLocation, "locateGodotPck"));
+    const sea = restoredAfterTest(vi.spyOn(seaLocation, "locateNodeSea"));
+    const pyInstaller = restoredAfterTest(
+      vi.spyOn(pyInstallerLocation, "observePyInstallerCookie"),
+    );
     let probesBeforeHash: number[] | undefined;
-    const hash = vi
-      .spyOn(rootHash, "hashStableRootArtifactHandle")
-      .mockImplementation((...arguments_) => {
-        probesBeforeHash ??= [
-          pck.mock.calls.length,
-          sea.mock.calls.length,
-          pyInstaller.mock.calls.length,
-        ];
-        return hashRoot(...arguments_);
-      });
-    try {
-      await withArtifactClient(
-        {
-          path: source,
-          sourcePath: source,
-          sha256: createHash("sha256")
-            .update(await readFile(source))
-            .digest("hex"),
+    hash.mockImplementation((...arguments_) => {
+      probesBeforeHash ??= [
+        pck.mock.calls.length,
+        sea.mock.calls.length,
+        pyInstaller.mock.calls.length,
+      ];
+      return hashRoot(...arguments_);
+    });
+    const extracted = artifactExtractionResultSchema.parse(
+      expectResultValue(
+        await extract({
           kind: "executable",
           format: "pe",
           executableRole: "application",
           managed: false,
           architecture: "x86_64",
           availableArchitectures: ["x86_64"],
-        },
-        async (client) => {
-          const result = await client.execute("extract_artifact", {
-            output_root: join(root, "output"),
-          });
-          if (!result.ok) throw result.error;
-          const extracted = artifactExtractionResultSchema.parse(
-            result.value.result,
-          );
-          expect(extracted.manifest.root_format).toBe(format);
-          expect(extracted.artifacts.length).toBeGreaterThan(0);
-          expect(probesBeforeHash).toEqual(probes);
-          if (format === "pyinstaller")
-            expect(pyInstaller).toHaveBeenCalledTimes(1);
-        },
-      );
-    } finally {
-      pck.mockRestore();
-      sea.mockRestore();
-      pyInstaller.mockRestore();
-      hash.mockRestore();
-    }
+        }),
+      ).result,
+    );
+    expect(extracted.manifest.root_format).toBe(format);
+    expect(extracted.artifacts.length).toBeGreaterThan(0);
+    expect(probesBeforeHash).toEqual(probes);
+    if (format === "pyinstaller") expect(pyInstaller).toHaveBeenCalledTimes(1);
   },
 );
 
+const EMPTY_PYINSTALLER = {
+  layout: "2.1",
+  pythonVersion: 314,
+  members: [],
+} as const;
+
 it("refuses an incomplete PyInstaller detection tail without reporting unsupported format", async () => {
-  const root = await createTestTempDirectory(
-    "rea-extraction-pyinstaller-tail-",
+  const { source, hash, refusal } = await sourceFile(
+    cArchiveExecutable(EMPTY_PYINSTALLER),
   );
-  const source = join(root, "app");
-  const output = join(root, "output");
-  const bytes = cArchiveExecutable({
-    layout: "2.1",
-    pythonVersion: 314,
-    members: [],
-  });
-  await writeFile(source, bytes);
   const observe = pyInstallerLocation.observePyInstallerCookie;
-  const detect = vi
-    .spyOn(pyInstallerLocation, "observePyInstallerCookie")
-    .mockImplementation(async (...arguments_) => {
-      await truncate(source, 64);
-      return observe(...arguments_);
-    });
-  const close = vi.spyOn(OwnedFileHandle.prototype, "close");
-  const hash = vi.spyOn(rootHash, "hashStableRootArtifactHandle");
-  try {
-    await withArtifactClient(
-      {
-        path: source,
-        sourcePath: source,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        kind: "executable",
-        format: "elf",
-        architecture: "x86_64",
-        availableArchitectures: ["x86_64"],
-      },
-      async (client) => {
-        expect(
-          await client.execute("extract_artifact", { output_root: output }),
-        ).toMatchObject({
-          ok: false,
-          error: {
-            _tag: "ArtifactOperationError",
-            reason: "integrity",
-            integrityCheck: "read-coverage",
-          },
-        });
-        expect(detect).toHaveBeenCalledTimes(1);
-        expect(close).toHaveBeenCalled();
-        expect(hash).not.toHaveBeenCalled();
-        await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
-      },
-    );
-  } finally {
-    detect.mockRestore();
-    close.mockRestore();
-    hash.mockRestore();
-  }
+  const detect = restoredAfterTest(
+    vi.spyOn(pyInstallerLocation, "observePyInstallerCookie"),
+  ).mockImplementation(async (...arguments_) => {
+    await truncate(source, 64);
+    return observe(...arguments_);
+  });
+  const close = restoredAfterTest(vi.spyOn(OwnedFileHandle.prototype, "close"));
+  expect(await refusal(ELF)).toMatchObject({
+    _tag: "ArtifactOperationError",
+    reason: "integrity",
+    integrityCheck: "read-coverage",
+  });
+  expect(detect).toHaveBeenCalledTimes(1);
+  expect(close).toHaveBeenCalled();
+  expect(hash).not.toHaveBeenCalled();
 });
 
 it("keeps incidental rejected cookie signatures unsupported during native extraction", async () => {
-  const root = await createTestTempDirectory(
-    "rea-extraction-pyinstaller-candidate-",
+  const { source, hash, refusal } = await sourceFile(
+    Buffer.concat([
+      cArchiveExecutable(EMPTY_PYINSTALLER).subarray(0, 64),
+      CARCHIVE_COOKIE_MAGIC,
+      Buffer.alloc(88),
+    ]),
   );
-  const source = join(root, "app");
-  const output = join(root, "output");
-  const bytes = Buffer.concat([
-    cArchiveExecutable({
-      layout: "2.1",
-      pythonVersion: 314,
-      members: [],
-    }).subarray(0, 64),
-    CARCHIVE_COOKIE_MAGIC,
-    Buffer.alloc(88),
-  ]);
-  await writeFile(source, bytes);
-  const hash = vi.spyOn(rootHash, "hashStableRootArtifactHandle");
-  try {
-    await withArtifactClient(
-      {
-        path: source,
-        sourcePath: source,
-        sha256: createHash("sha256").update(bytes).digest("hex"),
-        kind: "executable",
-        format: "elf",
-        architecture: "x86_64",
-        availableArchitectures: ["x86_64"],
-      },
-      async (client) => {
-        expect(
-          await client.execute("extract_artifact", { output_root: output }),
-        ).toMatchObject({
-          ok: false,
-          error: { _tag: "AnalysisTargetFailureError", path: source },
-        });
-        expect(hash).not.toHaveBeenCalled();
-        await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
-      },
-    );
-  } finally {
-    hash.mockRestore();
-  }
+  expect(await refusal(ELF)).toMatchObject({
+    _tag: "AnalysisTargetFailureError",
+    path: source,
+  });
+  expect(hash).not.toHaveBeenCalled();
 });

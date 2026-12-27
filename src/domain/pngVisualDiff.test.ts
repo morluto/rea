@@ -4,7 +4,11 @@ import { describe, expect, it } from "vitest";
 import type { z } from "zod";
 
 import { readPngHeaderDimensions } from "./pngHeader.js";
-import { pngChunk, pngFromIdat } from "../../tests/fixtures/pngChunk.js";
+import {
+  animatedPngFixture,
+  pngChunk,
+  pngFromIdat,
+} from "../../tests/fixtures/pngChunk.js";
 import { comparePngScreenshots, isOneColourPng } from "./pngVisualDiff.js";
 import {
   AnalysisResourceConstraintError,
@@ -185,6 +189,12 @@ describe("PNG visual diff", () => {
 });
 
 describe("isOneColourPng", () => {
+  it("does not classify an animation by its single-colour default image", () => {
+    const { fallback, animated } = animatedPngFixture(false);
+    expect(isOneColourPng(fallback.toString("base64"))).toBe(true);
+    expect(isOneColourPng(animated.toString("base64"))).toBeUndefined();
+  });
+
   it("accepts a single pixel and detects an alpha change at the row boundary", () => {
     const pixel = [15, 35, 55, 75];
     expect(isOneColourPng(png(1, 1, pixel).toString("base64"))).toBe(true);
@@ -410,6 +420,27 @@ describe("PNG chunk integrity", () => {
 });
 
 describe("PNG chunk ordering", () => {
+  it("rejects malformed or misplaced animation controls", () => {
+    const bytes = png(1, 1, [0, 0, 0, 255]);
+    const control = pngChunk("acTL", Buffer.from([0, 0, 0, 1, 0, 0, 0, 0]));
+    const idat = bytes.subarray(33, -12);
+    for (const chunks of [
+      [pngChunk("acTL", Buffer.alloc(7)), idat],
+      [pngChunk("acTL", Buffer.alloc(8)), idat],
+      [pngChunk("acTL", Buffer.from([128, 0, 0, 0, 0, 0, 0, 0])), idat],
+      [pngChunk("acTL", Buffer.from([0, 0, 0, 1, 128, 0, 0, 0])), idat],
+      [control, control, idat],
+      [idat, control],
+    ]) {
+      const image = createWebScreenshotArtifact(
+        Buffer.concat([bytes.subarray(0, 33), ...chunks, bytes.subarray(-12)]),
+      );
+      expect(() => compareFixture({ before: image, after: image })).toThrow(
+        "Invalid PNG animation control",
+      );
+    }
+  });
+
   it("rejects malformed palettes, interrupted data and misplaced transparency while retaining valid chunks", () => {
     const header = Buffer.from(png(1, 1, [10, 20, 30, 255]).subarray(16, 29));
     header[9] = 2;

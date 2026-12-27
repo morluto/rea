@@ -564,6 +564,8 @@ export const validateFatSlice = (
 ): string | null => {
   const rangeIssue = inspectFatSliceRange(declaration, containerSize, tableEnd);
   if (rangeIssue !== null) return rangeIssue.detail;
+  if (declaration.reserved !== null && declaration.reserved !== 0)
+    return `FAT64 architecture ${declaration.index} has a nonzero reserved field`;
   return embedded === undefined
     ? null
     : validateFatSliceIdentity(declaration, embedded);

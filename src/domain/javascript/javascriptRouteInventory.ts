@@ -269,6 +269,7 @@ export interface JavaScriptRouteInventoryInput {
   readonly status: z.infer<typeof sourceStatus>;
   readonly reason: string | null;
   readonly facts: JavaScriptRouteSourceFacts | null;
+  readonly route_enumeration_partial?: boolean;
 }
 const hash = (value: JsonValue): string =>
   digestCanonicalValue(value, "JavaScript route fact");
@@ -467,7 +468,11 @@ export function* buildJavaScriptRouteInventorySteps(
       partial = true;
       gap(source, "interpretation", metadata.reason);
     }
-    if (input.status !== "complete" || input.facts === null) {
+    if (
+      input.status !== "complete" ||
+      input.facts === null ||
+      input.route_enumeration_partial === true
+    ) {
       partial = true;
       gap(
         source,

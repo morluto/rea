@@ -14,6 +14,8 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { scopeChecksOf } from "../application/Doctor.fixture.js";
 
 import { commandOutput } from "../../tests/fixtures/commandOutput.js";
@@ -215,29 +217,25 @@ it("propagates cancellation before reading a model configuration", async () => {
   const root = await createTestTempDirectory("rea-doctor-cancel-config-");
   const config = join(root, "config.toml");
   await writeFile(config, "[model]\nname = 'example'\n");
-  const resources = new ArtifactResourceScope();
+  const resources = closedAfterTest(new ArtifactResourceScope());
   const controller = new AbortController();
   const reason = new Error("cancel doctor");
-  try {
-    const failure: unknown = await readDesktopBuildFacts({
-      environment: { HOME: root, PATH: "", AGENT_ENV_CONFIG: config },
-      platform: process.platform,
-      resources,
-      signal: controller.signal,
-      run: async () => {
-        throw new Error("unexpected command");
-      },
-      clientIds: [],
-      registrations: async () => {
-        controller.abort(reason);
-        return [];
-      },
-    }).catch((cause: unknown) => cause);
-    expect(failure).toBeInstanceOf(AnalysisCancelledError);
-    expect(failure).toMatchObject({ cause: reason });
-  } finally {
-    await resources.close();
-  }
+  const failure: unknown = await readDesktopBuildFacts({
+    environment: { HOME: root, PATH: "", AGENT_ENV_CONFIG: config },
+    platform: process.platform,
+    resources,
+    signal: controller.signal,
+    run: async () => {
+      throw new Error("unexpected command");
+    },
+    clientIds: [],
+    registrations: async () => {
+      controller.abort(reason);
+      return [];
+    },
+  }).catch((cause: unknown) => cause);
+  expect(failure).toBeInstanceOf(AnalysisCancelledError);
+  expect(failure).toMatchObject({ cause: reason });
 });
 
 it.skipIf(process.platform === "win32").each([false, true])(

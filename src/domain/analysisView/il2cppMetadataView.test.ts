@@ -3,7 +3,10 @@ import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { createEmptyIl2cppMetadataFixture } from "../il2cpp/il2cppMetadata.fixture.js";
 import { expect, it } from "vitest";
 import type { z } from "zod";
-import type { Il2cppMetadata } from "../il2cpp/il2cppMetadata.js";
+import {
+  il2cppMetadataSchema,
+  type Il2cppMetadata,
+} from "../il2cpp/il2cppMetadata.js";
 import { createEvidence } from "../evidence.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
 import { jsonObjectSchema } from "../jsonValue.js";
@@ -164,22 +167,6 @@ it("treats Evidence retained before binary linking as unknown, not unlinked", ()
   ).toBe(false);
 });
 
-const linkedBinary = {
-  artifact: {
-    path: "/fixture/libil2cpp.so",
-    sha256: "c".repeat(64),
-    bytes: 64,
-  },
-  format: "elf" as const,
-  architecture: "arm64",
-  image_base: "0x0",
-  code_gen_modules_field: "0x10",
-  code_gen_modules_array: "0x20",
-  code_gen_modules: [],
-  types_field: "0x30",
-  types_count: 4,
-};
-
 it("refuses linked parameter types when the parent omitted their owners", () => {
   const historical = jsonObjectSchema.parse(linkedReport());
   delete historical.parameters;
@@ -227,6 +214,42 @@ it.each([
     expect(result.ok).toBe(false);
   },
 );
+
+it.each([
+  ["a self-owned type", ["types", 0], [0, 0], 0],
+  ["an owner cycle", ["types", expect.any(Number)], [1, 0], 0],
+  ["a type owner past the table", ["types", 1], [-1, 2], 0],
+  ["a method owner past the table", ["methods", 0], [-1, 0], 2],
+] as const)("rejects %s", (_name, owner, types, method) => {
+  const changed = structuredClone(report);
+  types.forEach((declaringType, index) => {
+    changed.types[index]!.declaring_type = declaringType;
+  });
+  changed.methods[0]!.declaring_type = method;
+  expect(il2cppMetadataSchema.safeParse(report).success).toBe(true);
+  expect(il2cppMetadataSchema.safeParse(changed).error?.issues).toEqual([
+    expect.objectContaining({ path: [...owner, "declaring_type"] }),
+  ]);
+});
+
+it.each([
+  [0, []],
+  [-1, ["too_small"]],
+  [1, ["custom"]],
+])("admits code-generation module image %i as %j", (image, codes) => {
+  const linked = linkedReport();
+  expect(linked.images).toHaveLength(1);
+  linked.binary!.code_gen_modules[0]!.image = image;
+  const parsed = il2cppMetadataSchema.safeParse(linked);
+  expect(parsed.error?.issues ?? []).toEqual(
+    codes.map((code) =>
+      expect.objectContaining({
+        code,
+        path: ["binary", "code_gen_modules", 0, "image"],
+      }),
+    ),
+  );
+});
 
 it("selects a batch of parameter owners before paging and intersects exact identities and names", () => {
   const source = parent(

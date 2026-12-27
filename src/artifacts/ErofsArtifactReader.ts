@@ -103,13 +103,22 @@ export class ErofsArtifactReader extends FilesystemImageArtifactReader<
     { superblock }: ErofsImageVolume,
     fileSize: number,
   ): string[] {
+    const limitations: string[] = [];
+    const { reservedBytes } = superblock;
+    if (reservedBytes !== null)
+      limitations.push(
+        `EROFS superblock reserved fields contain ${String(reservedBytes.count)} nonzero byte(s), the first at offset 0x${reservedBytes.firstOffset.toString(16)}. These bytes were not interpreted.`,
+      );
     const declared = superblock.blockCount * superblock.blockSize;
-    if (fileSize === declared) return [];
-    return [
-      fileSize < declared
-        ? `The EROFS superblock declares ${String(declared)} bytes but only ${String(fileSize)} are present.`
-        : `${String(fileSize - declared)} byte(s) after the EROFS filesystem, starting at offset ${String(declared)}, were not examined. Android images keep dm-verity hashes and an AVB footer there.`,
-    ];
+    if (fileSize < declared)
+      limitations.push(
+        `The EROFS superblock declares ${String(declared)} bytes but only ${String(fileSize)} are present.`,
+      );
+    else if (fileSize > declared)
+      limitations.push(
+        `${String(fileSize - declared)} byte(s) after the EROFS filesystem, starting at offset ${String(declared)}, were not examined. Android images keep dm-verity hashes and an AVB footer there.`,
+      );
+    return limitations;
   }
 }
 

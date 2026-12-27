@@ -189,10 +189,9 @@ class Ext4ImageVolume implements FilesystemImageVolume<Ext4Inode> {
 }
 
 const volumeLimitations = (
-  { blockCount, blockSize, features, state }: Ext4Superblock,
+  { filesystemBytes: declared, features, state }: Ext4Superblock,
   fileSize: number,
 ): string[] => {
-  const declared = blockCount * blockSize;
   return [
     ...(fileSize < declared
       ? [

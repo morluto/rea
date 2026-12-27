@@ -91,6 +91,19 @@ describe("parsePeOverlay ranges", () => {
     });
   });
 
+  it("recognizes a leading XML plist", () => {
+    const trailing = Buffer.from(
+      [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+        '<plist version="1.0"><dict/></plist>',
+      ].join("\n"),
+    );
+    expect(parse(peOverlayImage({ trailing })).ranges).toMatchObject([
+      { role: "other", size: trailing.length, leading_format: "plist" },
+    ]);
+  });
+
   it("reports one zip range after an unsigned image", () => {
     const bytes = peOverlayImage({ trailing: ZIP_LOCAL_HEADER });
     const report = parse(bytes);
@@ -430,6 +443,16 @@ describe("parsePeOverlay security directory", () => {
       name: "zero size",
       security: { offset: 0x400, size: 0 },
       defect: "empty-or-in-headers",
+    },
+    {
+      name: "size below one entry header",
+      security: { offset: 0x400, size: 1 },
+      defect: "invalid-size",
+    },
+    {
+      name: "size not a multiple of eight",
+      security: { offset: 0x400, size: 9 },
+      defect: "invalid-size",
     },
   ] as const)(
     "measures overlay bytes behind a malformed security directory ($name)",

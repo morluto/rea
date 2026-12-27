@@ -36,15 +36,26 @@ const unverifiedToken = (pid: number) => ({
 });
 
 describe("owned process lineage", () => {
-  it("walks the PPID tree across process-group boundaries", async () => {
+  it("sorts verified descendants by PID across process-group boundaries", async () => {
     const { observation } = await observeTables(
-      [[row(103, 999, 100), row(102, 101), launcher, row(101, 100)]],
+      [
+        [
+          row(105, 100, 100),
+          row(103, 999, 100),
+          row(102, 101),
+          launcher,
+          row(104, 100, 100),
+          row(101, 100),
+        ],
+      ],
       (pid) => (pid === 103 ? "unrelated-run" : "run-token"),
     );
     expect(observation).toEqual(
       verifiedLineage([
         { pid: 101, parentPid: 100, processGroupId: 101 },
         { pid: 102, parentPid: 101, processGroupId: 102 },
+        { pid: 104, parentPid: 100, processGroupId: 100 },
+        { pid: 105, parentPid: 100, processGroupId: 100 },
       ]),
     );
   });

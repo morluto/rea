@@ -52,6 +52,7 @@ const layouts: readonly (Ext4FixtureOptions & { readonly name: string })[] = [
   { name: "ext2 block maps", mapping: "blocks" },
   { name: "4 KiB blocks", blockSize: 4096, blocks: 64 },
   { name: "64-byte group descriptors", descriptorBytes: 64 },
+  { name: "1 KiB blocks counted from block 0", firstDataBlock: 0 },
 ];
 
 it.each(layouts)("lists and reads files stored with $name", async (options) => {
@@ -204,6 +205,48 @@ it("keeps the stored bytes of a name that is not text", async () => {
   expect(path).toMatch(/^entry-\d+$/u);
   expect(entry.formatMetadata).toMatchObject({ name_hex: "61ff" });
   expectImageContent(contents.get(path), text);
+});
+
+it.each([
+  { name: "one attribute block", options: {}, attributeSectors: 8 },
+  {
+    name: "a bigalloc cluster",
+    options: { readOnlyCompatible: 0x200 },
+    attributeSectors: 128,
+  },
+  {
+    name: "attribute inodes",
+    options: { incompatible: 0x400 },
+    attributeSectors: 24,
+  },
+])(
+  "reads link targets when the block count covers $name",
+  async ({ options, attributeSectors }) => {
+    const longTarget = "d/".repeat(40);
+    const { bytes } = buildExt4Image(
+      [
+        { path: "plain", target: "tool" },
+        { path: "tagged", target: "tool", attributeSectors },
+        { path: "tagged-long", target: longTarget, attributeSectors },
+      ],
+      { blockSize: 4096, blocks: 64, ...options },
+    );
+    const image = await listing(bytes);
+    expect(
+      [...image.entries.values()].map(({ linkTarget }) => linkTarget?.text),
+    ).toEqual(["tool", "tool", longTarget]);
+    expect(image.coverage?.status).toBe("complete");
+  },
+);
+
+it("reads a short link target that ext2 stored in a block", async () => {
+  const { bytes, inodes, inodeOffset } = buildExt4Image(
+    [{ path: "link", target: "d/".repeat(40) }],
+    { mapping: "blocks" },
+  );
+  bytes.writeUInt32LE(6, inodeOffset(inodes.get("link")!) + 4);
+  const image = await listing(bytes);
+  expect(image.entries.get("link")?.linkTarget?.text).toBe("d/d/d/");
 });
 
 describe("damaged and incomplete images", () => {
@@ -391,3 +434,47 @@ it("recognizes the superblock and not its two magic bytes alone", () => {
   bytes.copy(magic, 1024 + 0x38, 1024 + 0x38, 1024 + 0x3a);
   expect(recognized(magic)).toBeUndefined();
 });
+
+it.each([32, 64] as const)(
+  "distinguishes a %i-byte group descriptor outside the filesystem from a short image",
+  async (descriptorBytes) => {
+    const blocks = 14;
+    const blockSize = 1024;
+    const { bytes, directoryOffset, inodes } = buildExt4Image(
+      [{ path: "x", data: text }],
+      { blocks, blockSize, descriptorBytes },
+    );
+    const firstDescriptor = 2 * blockSize;
+    const lastDescriptor = bytes.length - descriptorBytes;
+    const group = (lastDescriptor - firstDescriptor) / descriptorBytes;
+    const inodesPerGroup = bytes.readUInt32LE(1024 + 0x28);
+    const inode = group * inodesPerGroup + inodes.get("x")!;
+    bytes.writeUInt32LE(inode, 1024);
+    bytes.writeUInt32LE(inode, directoryOffset.get("")! + 24);
+    bytes.copy(
+      bytes,
+      lastDescriptor,
+      firstDescriptor,
+      firstDescriptor + descriptorBytes,
+    );
+
+    const exact = await listing(bytes);
+    expectImageContent(exact.contents.get("x"), text);
+    expect(exact.coverage?.status).toBe("complete");
+
+    const short = await listing(bytes.subarray(0, -1));
+    expect(short.entries.has("x")).toBe(false);
+    expect(short.coverage?.limitations).toContainEqual(
+      expect.stringMatching(
+        /group descriptor .*past the .* available image bytes/u,
+      ),
+    );
+
+    bytes.writeUInt32LE(blocks - 1, 1024 + 4);
+    const outside = await listing(bytes);
+    expect(outside.entries.has("x")).toBe(false);
+    expect(outside.coverage?.limitations).toContainEqual(
+      expect.stringMatching(/group descriptor .*outside the .*filesystem/u),
+    );
+  },
+);

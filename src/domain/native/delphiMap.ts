@@ -117,6 +117,15 @@ const table = z.strictObject({
   first_malformed_line: line.nullable(),
 });
 
+const entryPointDeclaration = z.strictObject({ address, map_line: line });
+const programEntryPoint = z.strictObject({
+  first_declaration: entryPointDeclaration,
+  declarations: line,
+  conflicting_declaration: entryPointDeclaration
+    .exactOptional()
+    .describe("First later declaration with a different recorded coordinate"),
+});
+
 export const delphiMapSchema = z.strictObject({
   artifact: z.strictObject({
     path: localPathStringSchema,
@@ -126,6 +135,12 @@ export const delphiMapSchema = z.strictObject({
   format: z.literal("rad-studio-style-map"),
   compiler: z.null(),
   executable_association: z.literal("unverified"),
+  program_entry_point: programEntryPoint
+    .nullable()
+    .exactOptional()
+    .describe(
+      "Recorded entry declarations in the MAP, with no executable binding",
+    ),
   collection,
   tables: z.strictObject({
     by_name: table,

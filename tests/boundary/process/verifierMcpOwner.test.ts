@@ -2,12 +2,20 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client, type Transport } from "@modelcontextprotocol/client";
-import { expect, it } from "vitest";
+import { expect, it, vi, type MockInstance } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import {
   createVerifierMcpOwner,
   VerifierStdioTransport,
   withLoggedVerifierMcpClient,
+  withFixtureMcpClient,
 } from "../../../scripts/lib/verifier-mcp-owner.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "../../../scripts/lib/verifier-fixture.mjs";
+import { verifierFailureReasons } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
@@ -34,45 +42,111 @@ it.each(["initialize", "discovery"])(
       },
       stderr: "pipe",
     });
-    const owner = createVerifierMcpOwner();
-    try {
-      await expect(owner.open(client, transport)).rejects.toThrow(
-        `intentional ${mode} failure`,
-      );
-      expect(await readFile(marker, "utf8")).toBe("exited");
-    } finally {
-      await owner.close();
-    }
+    const owner = closedAfterTest(createVerifierMcpOwner());
+    await expect(owner.open(client, transport)).rejects.toThrow(
+      `intentional ${mode} failure`,
+    );
+    expect(await readFile(marker, "utf8")).toBe("exited");
   },
 );
 
-it.each(["initialize", "discovery"])(
-  "owns and closes the logged verifier when %s fails",
-  async (mode) => {
-    const workspace = await createTestTempDirectory("rea-logged-mcp-owner-");
-    const exitMarker = join(workspace, "exit.txt");
-    const ownershipMarker = join(workspace, "ownership.txt");
-    await expect(
-      withLoggedVerifierMcpClient(
-        {
-          entrypoint: verifierMcpFailure,
-          cwd: process.cwd(),
-          env: {
-            REA_TEST_EXIT_MARKER: exitMarker,
-            REA_TEST_FAILURE_MODE: mode,
-            REA_TEST_OWNERSHIP_MARKER: ownershipMarker,
-          },
-          name: "logged-verifier-owner-test",
-        },
-        async (client: Client) => {
-          await client.listTools();
-        },
-      ),
-    ).rejects.toThrow(`intentional ${mode} failure`);
-    expect(await readFile(ownershipMarker, "utf8")).toBe("owned");
-    expect(await readFile(exitMarker, "utf8")).toBe("exited");
+const verifierOptions = (workspace: string, mode: string) => ({
+  name: "verifier-owner-test",
+  env: {
+    REA_TEST_EXIT_MARKER: join(workspace, "exit.txt"),
+    REA_TEST_FAILURE_MODE: mode,
+    REA_TEST_OWNERSHIP_MARKER: join(workspace, "ownership.txt"),
+  },
+});
+
+it.each([
+  ["logged", "initialize"],
+  ["logged", "discovery"],
+  ["fixture", "initialize"],
+  ["fixture", "discovery"],
+] as const)(
+  "owns and closes the %s verifier when %s fails",
+  async (kind, mode) => {
+    const fixture = await VerifierFixture.open({
+      prefix: "rea-verifier-owner-",
+      private: false,
+    });
+    await withVerifierFixture(fixture, async () => {
+      const options = verifierOptions(fixture.path, mode);
+      const discover = async (client: Client) => {
+        await client.listTools();
+      };
+      const verification =
+        kind === "logged"
+          ? withLoggedVerifierMcpClient(
+              {
+                ...options,
+                entrypoint: verifierMcpFailure,
+                cwd: process.cwd(),
+              },
+              discover,
+            )
+          : withFixtureMcpClient(
+              {
+                ...options,
+                fixture,
+                command: process.execPath,
+                args: [verifierMcpFailure],
+              },
+              discover,
+            );
+      await expect(verification).rejects.toThrow(`intentional ${mode} failure`);
+      expect(
+        await readFile(options.env.REA_TEST_OWNERSHIP_MARKER, "utf8"),
+      ).toBe("owned");
+      expect(await readFile(options.env.REA_TEST_EXIT_MARKER, "utf8")).toBe(
+        "exited",
+      );
+    });
   },
 );
+
+it("keeps the discovery failure and retries only the failed client close", async () => {
+  const fixture = await VerifierFixture.open({
+    prefix: "rea-verifier-retry-",
+    private: false,
+  });
+  let clientClose: MockInstance<Client["close"]> | undefined;
+  let transportClose: MockInstance<Transport["close"]> | undefined;
+  await withVerifierFixture(fixture, async () => {
+    const options = verifierOptions(fixture.path, "discovery");
+    const failure = await withFixtureMcpClient(
+      {
+        ...options,
+        fixture,
+        command: process.execPath,
+        args: [verifierMcpFailure],
+      },
+      async (client) => {
+        const transport = client.transport;
+        if (transport === undefined)
+          throw new Error("Expected a connected transport");
+        clientClose = vi
+          .spyOn(client, "close")
+          .mockRejectedValueOnce(new Error("client close failed"));
+        transportClose = vi.spyOn(transport, "close");
+        await client.listTools();
+      },
+    ).catch((cause: unknown) => cause);
+    expect(verifierFailureReasons(failure)).toEqual([
+      "intentional discovery failure",
+      "client close failed",
+    ]);
+    expect(clientClose).toHaveBeenCalledTimes(1);
+    expect(transportClose).toHaveBeenCalledTimes(1);
+    expect(await readFile(options.env.REA_TEST_EXIT_MARKER, "utf8")).toBe(
+      "exited",
+    );
+  });
+  expect(clientClose).toHaveBeenCalledTimes(2);
+  expect(transportClose).toHaveBeenCalledTimes(1);
+  expect(fixture.released).toBe(true);
+});
 
 it("retains an owner after failed cleanup and retries every close", async () => {
   const failure = new Error("discovery failed");

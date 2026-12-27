@@ -4,7 +4,7 @@ import {
   CLI_BUILTIN_FLAGS,
   CLI_COMPLETION_SHELLS,
   cliCompletionShell,
-  OUTPUT_SWITCHES,
+  isCliOutputSwitch,
   VALUED_OUTPUT_FLAGS,
   type CliGlobalArguments,
 } from "../cliBuiltinArguments.js";
@@ -20,11 +20,11 @@ import {
   completeWords,
   completionScript,
   formatCompletions,
-  ZSH_FILE_FALLBACK_MARKER,
+  FILE_FALLBACK_MARKER,
   type CompletionCommand,
 } from "./completionProtocol.js";
 import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
-import { parseRegisteredCliArguments } from "./argvParser.js";
+import { parseCliArgv, parseRegisteredCliArguments } from "./argvParser.js";
 import {
   cliCommand,
   cliCommands,
@@ -42,38 +42,6 @@ import { MCP_DOCTOR_ALIAS, MCP_DOCTOR_OPTIONS } from "./mcpDoctorOptions.js";
 type ServeOptions = NonNullable<Parameters<CliInstance["serve"]>[1]>;
 const ROOT_FLAGS = new Set(["--mcp", "--update", "--version"]);
 
-export const completionHelpNote = (
-  global: CliGlobalArguments,
-): string | undefined => {
-  const words =
-    global.command[0] === "rea" ? global.command.slice(1) : global.command;
-  if (words[0] !== "completions") return undefined;
-  const rest = words.slice(1);
-  if (
-    rest.length > 1 ||
-    (rest.length === 1 &&
-      !CLI_COMPLETION_SHELLS.includes(
-        rest[0] as (typeof CLI_COMPLETION_SHELLS)[number],
-      ))
-  )
-    return undefined;
-  const { flags } = global;
-  if (
-    [
-      "--schema",
-      "--llms",
-      "--llms-full",
-      "--mcp",
-      "--update",
-      "--version",
-    ].some((flag) => flags.has(flag))
-  )
-    return undefined;
-  if (rest.length > 0 && !flags.has("--help") && !flags.has("-h"))
-    return undefined;
-  return "Zsh: initialize completion with `autoload -Uz compinit; compinit` before evaluating the zsh hook. If your shell already runs compinit, place the hook after it.\n";
-};
-
 const completionFormats = (cli: CliInstance, global: CliGlobalArguments) => {
   const { command, flags } = global;
   if (isMcpRegistrationCommand(global)) return mcpAddOutputFormats(flags);
@@ -85,7 +53,23 @@ const completionFormats = (cli: CliInstance, global: CliGlobalArguments) => {
       CLI_OUTPUT_FORMATS
     );
   const entry = cliCommand(cli, command[0] ?? "");
-  return (entry && reportFormatsFor(entry.definition)) ?? CLI_OUTPUT_FORMATS;
+  if (entry === undefined) return CLI_OUTPUT_FORMATS;
+  const { definition } = entry;
+  if (typeof definition.reportFormats !== "function")
+    return definition.reportFormats ?? CLI_OUTPUT_FORMATS;
+  const argv = command.slice(1);
+  if (
+    argv.at(-1) === "--format" &&
+    !global.optionValueIndices.has(global.commandIndices.at(-1)!)
+  )
+    argv.pop();
+  const parsed = parseCliArgv(argv, definition);
+  return (
+    reportFormatsFor(
+      definition,
+      parsed.ok ? parsed.value.options : undefined,
+    ) ?? CLI_OUTPUT_FORMATS
+  );
 };
 
 const standardGlobals = (
@@ -212,10 +196,10 @@ export const createCliCompletions = (
     if (before.some((word, index) => word === "--" && !isValue(index))) {
       if (shell === "nushell") write("null");
       else if (
-        shell === "zsh" &&
-        environment._COMPLETE_ZSH_FILE_FALLBACK === "1"
+        (shell === "zsh" && environment._COMPLETE_ZSH_FILE_FALLBACK === "1") ||
+        (shell === "fish" && environment._COMPLETE_FISH_FILE_FALLBACK === "1")
       )
-        write(ZSH_FILE_FALLBACK_MARKER);
+        write(FILE_FALLBACK_MARKER);
       return true;
     }
     const previousIsValue = before.length > 0 && isValue(before.length - 1);
@@ -273,7 +257,7 @@ export const createCliCompletions = (
       if (
         CLI_BUILTIN_FLAGS.has(flag) &&
         flag !== "--schema" &&
-        !OUTPUT_SWITCHES.has(flag)
+        !isCliOutputSwitch(flag)
       )
         return false;
     if (!readCliOutputArguments(global).validation.ok) return false;

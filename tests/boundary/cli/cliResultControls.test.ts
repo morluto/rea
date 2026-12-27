@@ -216,21 +216,36 @@ const runFixtureCommand = async (outcome: CliOutcome) => {
   });
 };
 
-it("leaves recorded limits and partial observations in successful data alone", async () => {
-  const report = {
-    code: "recorded",
-    details: {
-      limit: deadlineParameterLimit("worker_timeout_ms", 5, 1_000),
-      partial_observation: {
-        ...partialResult(),
-        operation: "inspect_control_fixture",
+it.each([undefined, "command", "completedReport"] as const)(
+  "keeps recorded partial observations out of control recovery for report data (failure kind %s)",
+  async (kind) => {
+    const report = {
+      code: "recorded",
+      details: {
+        limit: deadlineParameterLimit("worker_timeout_ms", 5, 1_000),
+        partial_observation: {
+          ...partialResult(),
+          operation: "inspect_control_fixture",
+        },
       },
-    },
-  };
-  const result = await runFixtureCommand(new CliOutcome(report));
-  expect(result.exitCode).toBe(0);
+    };
+    const result = await runFixtureCommand(
+      new CliOutcome(report, kind === undefined ? undefined : { kind }),
+    );
+    expect(result.exitCode).toBe(kind === undefined ? 0 : 1);
+    expect(result.output).toEqual(report);
+    expect(result.controls).toBeUndefined();
+  },
+);
+
+it("keeps controls declared on the report itself when the report failed", async () => {
+  const report = partialResult();
+  const result = await runFixtureCommand(
+    new CliOutcome(report, { kind: "completedReport" }),
+  );
+  expect(result.exitCode).toBe(1);
+  expect(result.controls).toEqual({ worker_timeout_ms: "--worker-timeout-ms" });
   expect(result.output).toEqual(report);
-  expect(result.controls).toBeUndefined();
 });
 
 it("reads a failure's partial Evidence of the same operation at the declared positions only", async () => {

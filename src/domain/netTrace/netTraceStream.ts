@@ -102,8 +102,22 @@ export class NetTraceCursor {
     return { start, end: this.at - 2 };
   }
 
+  skipZeroPadding(bytes: number, label: string): number {
+    const start = this.skip(bytes, label);
+    for (let offset = start; offset < start + bytes; offset += 1) {
+      if (this.reading.u8(offset) !== 0) {
+        this.at = offset;
+        throw malformedTrace(
+          `${label} contains non-zero byte at offset ${offset}`,
+          offset,
+        );
+      }
+    }
+    return start;
+  }
+
   align(): void {
-    this.skip((4 - (this.at % 4)) % 4, "alignment padding");
+    this.skipZeroPadding((4 - (this.at % 4)) % 4, "alignment padding");
   }
 }
 
@@ -208,7 +222,7 @@ export function* readEventBlobs(
           "Event size disagrees with its header and payload extent",
           eventAt,
         );
-      cursor.skip(padding, "event padding");
+      cursor.skipZeroPadding(padding, "event padding");
       if (cursor.at < cursor.end) cursor.align();
     }
     const steps = visit(header, payloadAt);

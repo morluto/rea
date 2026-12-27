@@ -83,9 +83,7 @@ describe("page capture", () => {
     const browser = await start(options);
     return await new CdpBrowserProvider().inspectPage(
       inspectWebPageInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -234,9 +232,7 @@ describe("WebMCP discovery", () => {
     const browser = await start({ webMcpTools: true, ...options });
     return await new CdpBrowserProvider().discoverWebMcpTools(
       discoverWebMcpToolsInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 0,
       }),
     );
@@ -304,9 +300,7 @@ describe("screenshot capture", () => {
     });
     const result = await new CdpBrowserProvider().captureScreenshot(
       captureWebScreenshotInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
       }),
     );
     expectOutcome(result, outcome, "screenshot");
@@ -332,9 +326,7 @@ describe("screenshot capture", () => {
     });
     const result = await new CdpBrowserProvider().captureScreenshot(
       captureWebScreenshotInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
       }),
     );
     if (result.ok) throw new Error("Expected target_changed");
@@ -388,9 +380,7 @@ const runWithRootEvent = async (
       command.method === emits ? [event(command, origin)] : undefined,
   });
   const input = {
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
   };
   return consumer === "page capture"
     ? await new CdpBrowserProvider().inspectPage(
@@ -468,9 +458,7 @@ describe("root navigation events through the target session's document owner", (
       try {
         const result = await provider.inspectEventListeners(
           inspectWebEventListenersInputSchema.parse({
-            cdp_endpoint: browser.endpoint,
-            allowed_origins: [browser.allowedOrigin],
-            target_id: "allowed-page",
+            ...browser.approvedPage,
             selector: "#selected",
           }),
         );
@@ -532,9 +520,7 @@ describe("observation window replay", () => {
     });
     const result = await new CdpBrowserProvider().observeSession(
       observeWebSessionInputSchema.parse({
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
         observation_ms: 1,
       }),
     );

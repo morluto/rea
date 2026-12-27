@@ -156,7 +156,7 @@ export class Avm2Switch {
       throw new ScriptStop("unsupported", jump);
     if (input.byte() !== 0x10) throw new ScriptStop("unsupported", jump);
     if (jump + 4 > length) throw new ScriptStop("malformed", jump);
-    const target = jump + 4 + input.signed24();
+    const target = input.branchTarget();
     if (target < 0 || target > length) throw new ScriptStop("malformed", jump);
     if (allowNext && target === next) return;
     if (next === undefined && !this.#exit && target === this.bounds.guardEnd)

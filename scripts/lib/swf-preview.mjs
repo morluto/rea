@@ -80,13 +80,16 @@ async function capture(chromium, executablePath, files, movie, signal) {
     ],
   });
   let closing;
-  let failure;
-  let result;
-  const close = () => {
+  const cancel = () => {
     closing = browser.close();
     void closing.catch(() => undefined);
   };
-  signal.addEventListener("abort", close, { once: true });
+  const finish = () => {
+    signal.removeEventListener("abort", cancel);
+    return closing ?? browser.close();
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  let result;
   try {
     signal.throwIfAborted();
     const context = await browser.newContext({
@@ -117,22 +120,18 @@ async function capture(chromium, executablePath, files, movie, signal) {
     const png = await page.screenshot({ type: "png", timeout: 5000 });
     signal.throwIfAborted();
     result = { png, observed, browser: browser.version() };
-  } catch (error) {
-    failure = error;
-  } finally {
-    signal.removeEventListener("abort", close);
-  }
-  try {
-    await (closing ?? browser.close());
-  } catch (error) {
-    if (!result)
+  } catch (failure) {
+    try {
+      await finish();
+    } catch (error) {
       throw new AggregateError(
         [failure, error],
         "Preview and browser shutdown failed",
       );
-    throw error;
+    }
+    throw failure;
   }
-  if (!result) throw failure;
+  await finish();
   return result;
 }
 

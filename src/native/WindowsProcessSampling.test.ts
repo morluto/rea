@@ -1,6 +1,11 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+import {
+  expectResultError,
+  expectResultValue,
+} from "../../tests/support/expectResultValue.js";
 import {
   windowsObservationAuthority as authorityWith,
   windowsObservationPeTarget,
@@ -42,6 +47,27 @@ const machOTarget: BinaryTarget = {
   format: "mach-o",
   architecture: "arm64",
   availableArchitectures: ["arm64"],
+};
+
+const DEMO_MODULE = {
+  path: "C:\\Program Files\\Demo\\Demo.exe",
+  base_address: "0x140000000",
+  size_bytes: 4_194_304,
+};
+const NTDLL_MODULE = {
+  path: "C:\\Windows\\System32\\ntdll.dll",
+  base_address: "0x7ff900000000",
+  size_bytes: 2_097_152,
+};
+const libraryModule = (path: string, base_address: string) => ({
+  path,
+  base_address,
+  size_bytes: 65_536,
+});
+const NO_MODULES = {
+  modules_available: false,
+  total_modules: null,
+  modules: [],
 };
 
 const makeSnapshot = (
@@ -88,27 +114,100 @@ const makeSnapshot = (
   total_modules: 3,
   modules_truncated: false,
   modules: [
-    {
-      path: "C:\\Program Files\\Demo\\Demo.exe",
-      base_address: "0x140000000",
-      size_bytes: 4_194_304,
-    },
-    {
-      path: "C:\\Windows\\System32\\ntdll.dll",
-      base_address: "0x7ff900000000",
-      size_bytes: 2_097_152,
-    },
-    {
-      path: "C:\\Program Files\\ThirdParty\\hook.dll",
-      base_address: "0x7ff800000000",
-      size_bytes: 262_144,
-    },
+    DEMO_MODULE,
+    NTDLL_MODULE,
+    libraryModule("C:\\Program Files\\ThirdParty\\hook.dll", "0x7ff800000000"),
   ],
   process_exited: false,
   truncated: false,
   gaps: [],
   ...overrides,
 });
+
+const memoryOf = (
+  privateBytes: number,
+  workingSet: number,
+  peakWorkingSet = workingSet,
+) => ({
+  private_usage_bytes: privateBytes,
+  working_set_bytes: workingSet,
+  peak_working_set_bytes: peakWorkingSet,
+  pagefile_usage_bytes: privateBytes,
+  page_fault_count: 1000,
+});
+
+type SampleOptions = NonNullable<Parameters<typeof sampleWindowsProcess>[2]>;
+type Probe = NonNullable<SampleOptions["probe"]>;
+type Reply =
+  | Partial<NativeWindowsProcessSampleSnapshot>
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly message: string;
+    };
+
+const HEALTHY: Reply = {};
+
+const sample = (
+  replies: readonly Reply[] | ((call: number, clock: Clock) => Reply),
+  input: Readonly<Record<string, unknown>> = {},
+  options: (clock: Clock) => Partial<SampleOptions> = () => ({}),
+) => {
+  const clock: Clock = { now: 0, requests: [] };
+  return sampleWindowsProcess(
+    peTarget,
+    { pid: 4242, duration_ms: 500, interval_ms: 250, ...input },
+    {
+      platform: "win32",
+      now: () => clock.now,
+      sleep: async (ms) => {
+        clock.now += ms;
+      },
+      probe: async (request) => {
+        clock.requests.push(request);
+        const call = clock.requests.length;
+        const reply: Reply | undefined =
+          typeof replies === "function"
+            ? replies(call, clock)
+            : replies[call - 1];
+        if (reply === undefined) throw new Error("unexpected extra probe");
+        return "ok" in reply
+          ? reply
+          : { ok: true, result: makeSnapshot(reply) };
+      },
+      ...options(clock),
+    },
+  );
+};
+
+interface Clock {
+  now: number;
+  readonly requests: Parameters<Probe>[0][];
+}
+
+const samplingAuthority = () =>
+  authorityWith({ processSample: true, protocolStdin: true });
+
+const workerClient = (
+  worker: Partial<OwnedWindowsProcessSampleWorker>,
+  authority = samplingAuthority(),
+) =>
+  closedAfterTest(
+    new NativeWindowsProvider(
+      {},
+      "win32",
+      () => authority,
+      () => ({
+        resourceId: "windows-process-sample-worker:2001",
+        request: async () =>
+          JSON.stringify({ ok: true, result: makeSnapshot() }),
+        cleanup: async () => ({ cleaned: true, signaled: false }),
+        ...worker,
+      }),
+    ).createClient(peTarget),
+  );
+
+const ONE_SAMPLE = { pid: 4242, duration_ms: 0 };
 
 describe("Windows read-only process sampling", () => {
   it("classifies Windows modules deterministically across prefixes and casing", () => {
@@ -149,127 +248,75 @@ describe("Windows read-only process sampling", () => {
   });
 
   it("aggregates memory settle, thread-pool recession, per-thread CPU deltas, and module load/unload diffs", async () => {
-    let fakeTime = 0;
-    const snapshots: NativeWindowsProcessSampleSnapshot[] = [
-      makeSnapshot({
-        memory: {
-          private_usage_bytes: 40_000_000,
-          working_set_bytes: 55_000_000,
-          peak_working_set_bytes: 80_000_000,
-          pagefile_usage_bytes: 40_000_000,
-          page_fault_count: 1000,
+    const reusedTid = 200;
+    const mainThread = (kernel_time_ms: number, user_time_ms: number) => ({
+      tid: 100,
+      creation_time: 1700000100.25,
+      kernel_time_ms,
+      user_time_ms,
+      name: "MainUI",
+    });
+    const value = expectResultValue(
+      await sample([
+        {
+          memory: memoryOf(40_000_000, 55_000_000, 80_000_000),
+          cpu: { kernel_time_ms: 100, user_time_ms: 200 },
+          handle_count: 200,
+          gdi_object_count: 30,
+          user_object_count: 20,
+          total_threads: 10,
         },
-        cpu: { kernel_time_ms: 100, user_time_ms: 200 },
-        handle_count: 200,
-        gdi_object_count: 30,
-        user_object_count: 20,
-        total_threads: 10,
-      }),
-      makeSnapshot({
-        memory: {
-          private_usage_bytes: 120_000_000,
-          working_set_bytes: 130_000_000,
-          peak_working_set_bytes: 135_000_000,
-          pagefile_usage_bytes: 120_000_000,
-          page_fault_count: 1500,
+        {
+          memory: memoryOf(120_000_000, 130_000_000, 135_000_000),
+          cpu: { kernel_time_ms: 120, user_time_ms: 280 },
+          handle_count: 240,
+          gdi_object_count: 34,
+          user_object_count: 24,
+          total_threads: 25,
+          threads: [
+            mainThread(50, 140),
+            {
+              tid: reusedTid,
+              creation_time: 1700000101.0,
+              kernel_time_ms: 15,
+              user_time_ms: 35,
+              name: "WorkerPool",
+            },
+          ],
+          ...NO_MODULES,
         },
-        cpu: { kernel_time_ms: 120, user_time_ms: 280 },
-        handle_count: 240,
-        gdi_object_count: 34,
-        user_object_count: 24,
-        total_threads: 25,
-        threads: [
-          {
-            tid: 100,
-            creation_time: 1700000100.25,
-            kernel_time_ms: 50,
-            user_time_ms: 140,
-            name: "MainUI",
-          },
-          {
-            tid: 200,
-            creation_time: 1700000101.0,
-            kernel_time_ms: 15,
-            user_time_ms: 35,
-            name: "WorkerPool",
-          },
-        ],
-        modules_available: false,
-        total_modules: null,
-        modules: [],
-      }),
-      makeSnapshot({
-        memory: {
-          private_usage_bytes: 60_000_000,
-          working_set_bytes: 70_000_000,
-          peak_working_set_bytes: 135_000_000,
-          pagefile_usage_bytes: 60_000_000,
-          page_fault_count: 1510,
+        {
+          memory: memoryOf(60_000_000, 70_000_000, 135_000_000),
+          cpu: { kernel_time_ms: 130, user_time_ms: 320 },
+          handle_count: 210,
+          gdi_object_count: 31,
+          user_object_count: 21,
+          total_threads: 14,
+          threads: [
+            mainThread(55, 165),
+            {
+              tid: reusedTid,
+              creation_time: 1700000200.0,
+              kernel_time_ms: 1,
+              user_time_ms: 2,
+              name: "FreshWorker",
+            },
+          ],
+          total_modules: 3,
+          modules: [
+            DEMO_MODULE,
+            NTDLL_MODULE,
+            libraryModule(
+              "C:\\Program Files\\ShellExt\\ext.dll",
+              "0x7ff810000000",
+            ),
+          ],
         },
-        cpu: { kernel_time_ms: 130, user_time_ms: 320 },
-        handle_count: 210,
-        gdi_object_count: 31,
-        user_object_count: 21,
-        total_threads: 14,
-        threads: [
-          {
-            tid: 100,
-            creation_time: 1700000100.25,
-            kernel_time_ms: 55,
-            user_time_ms: 165,
-            name: "MainUI",
-          },
-          // Reused TID 200 with a newer creation_time must NOT merge with old TID 200.
-          {
-            tid: 200,
-            creation_time: 1700000200.0,
-            kernel_time_ms: 1,
-            user_time_ms: 2,
-            name: "FreshWorker",
-          },
-        ],
-        total_modules: 3,
-        modules: [
-          {
-            path: "C:\\Program Files\\Demo\\Demo.exe",
-            base_address: "0x140000000",
-            size_bytes: 4_194_304,
-          },
-          {
-            path: "C:\\Windows\\System32\\ntdll.dll",
-            base_address: "0x7ff900000000",
-            size_bytes: 2_097_152,
-          },
-          {
-            path: "C:\\Program Files\\ShellExt\\ext.dll",
-            base_address: "0x7ff810000000",
-            size_bytes: 131_072,
-          },
-        ],
-      }),
-    ];
-    let index = 0;
-    const result = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 500, interval_ms: 250 },
-      {
-        platform: "win32",
-        now: () => fakeTime,
-        sleep: async (ms) => {
-          fakeTime += ms;
-        },
-        probe: async () => ({
-          ok: true,
-          result: snapshots[index++]!,
-        }),
-      },
+      ]),
     );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.coverage).toBe("complete");
-    expect(result.value.sampling.sample_count).toBe(3);
-    expect(result.value.sampling.elapsed_ms).toBe(500);
-    expect(result.value.memory_summary).toMatchObject({
+    expect(value.coverage).toBe("complete");
+    expect(value.sampling).toMatchObject({ sample_count: 3, elapsed_ms: 500 });
+    expect(value.memory_summary).toMatchObject({
       initial_private_bytes: 40_000_000,
       peak_private_bytes: 120_000_000,
       final_private_bytes: 60_000_000,
@@ -277,13 +324,13 @@ describe("Windows read-only process sampling", () => {
       private_receded_from_peak_bytes: 60_000_000,
       peak_reported_working_set_bytes: 135_000_000,
     });
-    expect(result.value.cpu_summary).toMatchObject({
+    expect(value.cpu_summary).toMatchObject({
       kernel_delta_ms: 30,
       user_delta_ms: 120,
       total_cpu_delta_ms: 150,
       average_cpu_percent: 30,
     });
-    expect(result.value.resource_summary).toMatchObject({
+    expect(value.resource_summary).toMatchObject({
       initial_threads: 10,
       peak_threads: 25,
       final_threads: 14,
@@ -293,8 +340,8 @@ describe("Windows read-only process sampling", () => {
       gdi_objects_delta: 1,
       user_objects_delta: 1,
     });
-    expect(result.value.threads.items).toHaveLength(3);
-    expect(result.value.threads.items[0]).toMatchObject({
+    expect(value.threads.items).toHaveLength(3);
+    expect(value.threads.items[0]).toMatchObject({
       tid: 100,
       name: "MainUI",
       kernel_delta_ms: 15,
@@ -303,88 +350,60 @@ describe("Windows read-only process sampling", () => {
       cpu_percent: 20,
       alive_at_end: true,
     });
-    expect(result.value.modules.loaded_during_sampling).toEqual([
+    expect(value.modules.loaded_during_sampling).toEqual([
       expect.objectContaining({
         path: "C:\\Program Files\\ShellExt\\ext.dll",
         classification: "third-party",
       }),
     ]);
-    expect(result.value.modules.unloaded_during_sampling).toEqual([
+    expect(value.modules.unloaded_during_sampling).toEqual([
       expect.objectContaining({
         path: "C:\\Program Files\\ThirdParty\\hook.dll",
         classification: "third-party",
       }),
     ]);
-    expect(result.value.modules.third_party_count).toBe(1);
+    expect(value.modules.third_party_count).toBe(1);
   });
 
   it("keeps endpoint summaries null when initial or final counter readings are missing", async () => {
-    let fakeTime = 0;
-    const snapshots: NativeWindowsProcessSampleSnapshot[] = [
-      makeSnapshot({
-        memory: {
-          private_usage_bytes: 100,
-          working_set_bytes: 120,
-          peak_working_set_bytes: 120,
-          pagefile_usage_bytes: 100,
-          page_fault_count: 10,
+    const value = expectResultValue(
+      await sample([
+        {
+          memory: memoryOf(100, 120),
+          cpu: { kernel_time_ms: 10, user_time_ms: 20 },
+          handle_count: 50,
+          total_threads: 5,
         },
-        cpu: { kernel_time_ms: 10, user_time_ms: 20 },
-        handle_count: 50,
-        total_threads: 5,
-      }),
-      makeSnapshot({
-        memory: {
-          private_usage_bytes: 200,
-          working_set_bytes: 220,
-          peak_working_set_bytes: 220,
-          pagefile_usage_bytes: 200,
-          page_fault_count: 15,
+        {
+          memory: memoryOf(200, 220),
+          cpu: { kernel_time_ms: 20, user_time_ms: 40 },
+          handle_count: 60,
+          total_threads: 8,
+          ...NO_MODULES,
         },
-        cpu: { kernel_time_ms: 20, user_time_ms: 40 },
-        handle_count: 60,
-        total_threads: 8,
-        modules_available: false,
-        total_modules: null,
-        modules: [],
-      }),
-      makeSnapshot({
-        memory: null,
-        cpu: null,
-        handle_count: null,
-        total_threads: null,
-        gaps: ["Counter read unavailable on final sample"],
-      }),
-    ];
-    let index = 0;
-    const result = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 500, interval_ms: 250 },
-      {
-        platform: "win32",
-        now: () => fakeTime,
-        sleep: async (ms) => {
-          fakeTime += ms;
+        {
+          memory: null,
+          cpu: null,
+          handle_count: null,
+          total_threads: null,
+          gaps: ["Counter read unavailable on final sample"],
         },
-        probe: async () => ({ ok: true, result: snapshots[index++]! }),
-      },
+      ]),
     );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.memory_summary).toMatchObject({
+    expect(value.memory_summary).toMatchObject({
       initial_private_bytes: 100,
       peak_private_bytes: 200,
       final_private_bytes: null,
       private_delta_bytes: null,
       private_receded_from_peak_bytes: null,
     });
-    expect(result.value.cpu_summary).toEqual({
+    expect(value.cpu_summary).toEqual({
       kernel_delta_ms: null,
       user_delta_ms: null,
       total_cpu_delta_ms: null,
       average_cpu_percent: null,
     });
-    expect(result.value.resource_summary).toMatchObject({
+    expect(value.resource_summary).toMatchObject({
       initial_handles: 50,
       peak_handles: 60,
       final_handles: null,
@@ -397,230 +416,131 @@ describe("Windows read-only process sampling", () => {
     });
   });
 
-  it("collects a separate final module probe without overwriting peak interval samples and rejects final-probe errors", async () => {
-    let fakeTime = 0;
-    let calls = 0;
-    const result = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 500, interval_ms: 250 },
-      {
-        platform: "win32",
-        now: () => fakeTime,
-        sleep: async (ms) => {
-          fakeTime += ms;
-        },
-        probe: async (req) => {
-          calls += 1;
-          if (calls === 1) {
-            return {
-              ok: true,
-              result: makeSnapshot({
-                memory: {
-                  private_usage_bytes: 40_000_000,
-                  working_set_bytes: 50_000_000,
-                  peak_working_set_bytes: 50_000_000,
-                  pagefile_usage_bytes: 40_000_000,
-                  page_fault_count: 100,
-                },
-              }),
-            };
-          }
-          if (calls === 2) {
-            fakeTime = 520;
-            return {
-              ok: true,
-              result: makeSnapshot({
-                memory: {
-                  private_usage_bytes: 180_000_000,
-                  working_set_bytes: 190_000_000,
-                  peak_working_set_bytes: 190_000_000,
-                  pagefile_usage_bytes: 180_000_000,
-                  page_fault_count: 200,
-                },
-                modules_available: false,
-                total_modules: null,
-                modules: [],
-              }),
-            };
-          }
-          expect(req.include_threads).toBe(false);
-          expect(req.include_modules).toBe(true);
-          return {
-            ok: true,
-            result: makeSnapshot({
-              memory: {
-                private_usage_bytes: 30_000_000,
-                working_set_bytes: 35_000_000,
-                peak_working_set_bytes: 190_000_000,
-                pagefile_usage_bytes: 30_000_000,
-                page_fault_count: 210,
-              },
-              modules: [
-                {
-                  path: "C:\\Program Files\\Demo\\Demo.exe",
-                  base_address: "0x140000000",
-                  size_bytes: 4_194_304,
-                },
-                {
-                  path: "C:\\Program Files\\Plugin\\late.dll",
-                  base_address: "0x7ff820000000",
-                  size_bytes: 65_536,
-                },
-              ],
-              total_modules: 2,
-            }),
-          };
-        },
-      },
+  it("collects a separate final module probe without overwriting peak interval samples", async () => {
+    let requests: Clock["requests"] = [];
+    const value = expectResultValue(
+      await sample((call, clock) => {
+        requests = clock.requests;
+        if (call === 1) return { memory: memoryOf(40_000_000, 50_000_000) };
+        if (call === 2) {
+          clock.now = 520;
+          return { memory: memoryOf(180_000_000, 190_000_000), ...NO_MODULES };
+        }
+        return {
+          memory: memoryOf(30_000_000, 35_000_000, 190_000_000),
+          total_modules: 2,
+          modules: [
+            DEMO_MODULE,
+            libraryModule(
+              "C:\\Program Files\\Plugin\\late.dll",
+              "0x7ff820000000",
+            ),
+          ],
+        };
+      }),
     );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.sampling.sample_count).toBe(2);
-    expect(result.value.memory_summary.peak_private_bytes).toBe(180_000_000);
-    expect(result.value.memory_summary.final_private_bytes).toBe(180_000_000);
-    expect(result.value.modules.loaded_during_sampling).toEqual([
+    expect(requests).toHaveLength(3);
+    expect(requests[2]).toMatchObject({
+      include_threads: false,
+      include_modules: true,
+    });
+    expect(value.sampling.sample_count).toBe(2);
+    expect(value.memory_summary).toMatchObject({
+      peak_private_bytes: 180_000_000,
+      final_private_bytes: 180_000_000,
+    });
+    expect(value.modules.loaded_during_sampling).toEqual([
       expect.objectContaining({
         path: "C:\\Program Files\\Plugin\\late.dll",
       }),
     ]);
+  });
 
-    let errTime = 0;
-    let errCalls = 0;
-    const failedFinalMod = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 500, interval_ms: 250 },
-      {
-        platform: "win32",
-        now: () => errTime,
-        sleep: async (ms) => {
-          errTime += ms;
-        },
-        probe: async () => {
-          errCalls += 1;
-          if (errCalls === 1) return { ok: true, result: makeSnapshot() };
-          if (errCalls === 2) {
-            errTime = 520;
-            return {
-              ok: true,
-              result: makeSnapshot({
-                modules_available: false,
-                total_modules: null,
-                modules: [],
-              }),
-            };
-          }
-          return {
-            ok: false,
-            code: "target-mismatch",
-            message: "PID identity changed before final module probe",
-          };
-        },
-      },
+  it("keeps the samples when the final module probe is refused", async () => {
+    const error = expectResultError(
+      await sample((call, clock) => {
+        if (call === 1) return HEALTHY;
+        if (call === 2) {
+          clock.now = 520;
+          return NO_MODULES;
+        }
+        return {
+          ok: false,
+          code: "target-mismatch",
+          message: "PID identity changed before final module probe",
+        };
+      }),
     );
-    expect(failedFinalMod.ok).toBe(false);
-    if (!failedFinalMod.ok) {
-      expect(failedFinalMod.error).toBeInstanceOf(
-        AnalysisCapabilityUnavailableError,
-      );
-      expect(failedFinalMod.error.partialObservation).toMatchObject({
-        sampling: { sample_count: 2 },
+    expect(error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
+    expect(error.partialObservation).toMatchObject({
+      sampling: { sample_count: 2 },
+      coverage: "partial",
+    });
+  });
+
+  it.each([
+    {
+      name: "a snapshot reports process_exited",
+      replies: [
+        {
+          process_exited: true,
+          gaps: ["Process exited during snapshot collection"],
+        },
+      ],
+    },
+    {
+      name: "a later probe finds the process gone",
+      replies: [
+        HEALTHY,
+        {
+          ok: false,
+          code: "pid-not-application",
+          message: "Selected process has already exited",
+        },
+      ],
+    },
+  ] satisfies { name: string; replies: Reply[] }[])(
+    "returns the collected samples when $name",
+    async ({ replies }) => {
+      expect(expectResultValue(await sample(replies))).toMatchObject({
+        process: { exited_during_sampling: true },
+        sampling: { sample_count: 1 },
         coverage: "partial",
       });
-    }
-  });
-
-  it("propagates structured process_exited snapshots into exited_during_sampling", async () => {
-    const singleExited = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 500, interval_ms: 250 },
-      {
-        platform: "win32",
-        probe: async () => ({
-          ok: true,
-          result: makeSnapshot({
-            process_exited: true,
-            gaps: ["Process exited during snapshot collection"],
-          }),
-        }),
-      },
-    );
-    expect(singleExited.ok).toBe(true);
-    if (!singleExited.ok) return;
-    expect(singleExited.value.process.exited_during_sampling).toBe(true);
-    expect(singleExited.value.sampling.sample_count).toBe(1);
-    expect(singleExited.value.coverage).toBe("partial");
-  });
+    },
+  );
 
   it("classifies modules with missing path or size as unknown with explicit gaps", async () => {
-    const result = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 0 },
-      {
-        platform: "win32",
-        probe: async () => ({
-          ok: true,
-          result: makeSnapshot({
+    const unreadable = {
+      path: null,
+      base_address: "0x7ff830000000",
+      size_bytes: null,
+    };
+    const value = expectResultValue(
+      await sample(
+        [
+          {
             total_modules: 2,
-            modules: [
-              {
-                path: "C:\\Program Files\\Demo\\Demo.exe",
-                base_address: "0x140000000",
-                size_bytes: 4_194_304,
-              },
-              {
-                path: null,
-                base_address: "0x7ff830000000",
-                size_bytes: null,
-              },
-            ],
+            modules: [DEMO_MODULE, unreadable],
             gaps: ["Failed to query path for 1 loaded module(s)"],
-          }),
-        }),
-      },
+          },
+        ],
+        { duration_ms: 0 },
+      ),
     );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.modules.third_party_count).toBe(0);
-    expect(result.value.modules.items).toEqual([
-      {
-        path: null,
-        base_address: "0x7ff830000000",
-        size_bytes: null,
-        classification: "unknown",
-      },
-      {
-        path: "C:\\Program Files\\Demo\\Demo.exe",
-        base_address: "0x140000000",
-        size_bytes: 4_194_304,
-        classification: "target-directory",
-      },
+    expect(value.modules.third_party_count).toBe(0);
+    expect(value.modules.items).toEqual([
+      { ...unreadable, classification: "unknown" },
+      { ...DEMO_MODULE, classification: "target-directory" },
     ]);
-    expect(result.value.coverage).toBe("partial");
+    expect(value.coverage).toBe("partial");
   });
 
   it("attaches fixedAllowance metadata when accumulated samples exceed the 64 MiB output budget", async () => {
-    let fakeTime = 0;
-    const hugeGap = "x".repeat(20_000_000);
-    const result = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 500, interval_ms: 250 },
-      {
-        platform: "win32",
-        now: () => fakeTime,
-        sleep: async (ms) => {
-          fakeTime += ms;
-        },
-        probe: async () => ({
-          ok: true,
-          result: makeSnapshot({ gaps: [hugeGap] }),
-        }),
-      },
-    );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
-    if (!(result.error instanceof AnalysisResourceConstraintError)) return;
-    expect(result.error.fixedAllowance).toEqual({
+    const gaps = ["x".repeat(20_000_000)];
+    const error = expectResultError(await sample(() => ({ gaps })));
+    expect(error).toBeInstanceOf(AnalysisResourceConstraintError);
+    expect(error).toHaveProperty("fixedAllowance", {
       name: "The Windows process sampling output allowance",
       kind: "capture",
       limit: WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
@@ -629,33 +549,24 @@ describe("Windows read-only process sampling", () => {
   });
 
   it("preserves collected partial samples when cancelled mid-window", async () => {
-    let fakeTime = 0;
     const controller = new AbortController();
-    let calls = 0;
-    const result = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 1000, interval_ms: 250 },
-      {
-        platform: "win32",
-        signal: controller.signal,
-        now: () => fakeTime,
-        sleep: async (ms) => {
-          fakeTime += ms;
-          if (calls >= 2) {
+    const error = expectResultError(
+      await sample(
+        () => ({}),
+        { duration_ms: 1000 },
+        (clock) => ({
+          signal: controller.signal,
+          sleep: async (ms) => {
+            clock.now += ms;
+            if (clock.requests.length < 2) return;
             controller.abort("caller-stop");
             throw new DOMException("aborted", "AbortError");
-          }
-        },
-        probe: async () => {
-          calls += 1;
-          return { ok: true, result: makeSnapshot() };
-        },
-      },
+          },
+        }),
+      ),
     );
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.partialObservation).toMatchObject({
+    expect(error).toBeInstanceOf(AnalysisCancelledError);
+    expect(error.partialObservation).toMatchObject({
       target_sha256: peTarget.sha256,
       sampling: { sample_count: 2 },
       truncated: true,
@@ -663,6 +574,77 @@ describe("Windows read-only process sampling", () => {
     });
   });
 
+  it.each([
+    ["process-access-denied", AnalysisCapabilityUnavailableError],
+    ["target-mismatch", AnalysisInputError],
+  ] as const)("maps an initial %s refusal", async (code, type) => {
+    expect(
+      expectResultError(
+        await sample([{ ok: false, code, message: "refused" }], {
+          duration_ms: 0,
+        }),
+      ),
+    ).toBeInstanceOf(type);
+  });
+
+  it("rejects out-of-range DWORD PIDs at schema validation", async () => {
+    expect(
+      expectResultError(await sample([], { pid: 4_294_967_296 })),
+    ).toBeInstanceOf(AnalysisInputError);
+  });
+
+  it("anchors duration_ms after initial setup so slow setup still observes the interval", async () => {
+    const value = expectResultValue(
+      await sample(
+        (call, clock) => {
+          if (call > 1)
+            return { cpu: { kernel_time_ms: 20, user_time_ms: 45 } };
+          clock.now += 1000;
+          return { cpu: { kernel_time_ms: 10, user_time_ms: 20 } };
+        },
+        { duration_ms: 250 },
+      ),
+    );
+    expect(value.sampling).toMatchObject({ sample_count: 2, elapsed_ms: 250 });
+    expect(value.cpu_summary.total_cpu_delta_ms).toBe(35);
+    expect(value.coverage).toBe("complete");
+  });
+
+  it("omits loaded/unloaded module diffs when the corresponding endpoint inventory was truncated", async () => {
+    const first = libraryModule(
+      "C:\\Program Files\\Demo\\a.dll",
+      "0x7ff800000000",
+    );
+    const last = libraryModule(
+      "C:\\Program Files\\Demo\\b.dll",
+      "0x7ff810000000",
+    );
+    const { modules, coverage } = expectResultValue(
+      await sample(
+        [
+          {
+            modules_truncated: true,
+            total_modules: 5,
+            modules: [DEMO_MODULE, first],
+          },
+          {
+            modules_truncated: false,
+            total_modules: 2,
+            modules: [DEMO_MODULE, last],
+          },
+        ],
+        { duration_ms: 250 },
+      ),
+    );
+    expect(modules.loaded_during_sampling).toEqual([]);
+    expect(modules.unloaded_during_sampling).toEqual([
+      expect.objectContaining({ path: first.path }),
+    ]);
+    expect(coverage).toBe("partial");
+  });
+});
+
+describe("Windows process sampling worker", () => {
   it("stops waiting immediately on abort when a worker probe hangs and preserves the abort reason", async () => {
     const controller = new AbortController();
     controller.signal.addEventListener("abort", (event) => {
@@ -757,163 +739,52 @@ describe("Windows read-only process sampling", () => {
 
   it("retains an uncleaned Windows process sampling worker across failed close until a later retry succeeds", async () => {
     let allowClean = false;
-    const worker: OwnedWindowsProcessSampleWorker = {
-      resourceId: "windows-process-sample-worker:2002",
-      request: async () =>
-        JSON.stringify({
-          ok: true,
-          result: makeSnapshot(),
-        }),
+    const client = workerClient({
       cleanup: async () =>
         allowClean
           ? { cleaned: true, signaled: false }
           : { cleaned: false, reason: "controlled job cleanup failure" },
-    };
-    const provider = new NativeWindowsProvider(
-      {},
-      "win32",
-      () =>
-        authorityWith({
-          processSample: true,
-          protocolStdin: true,
-        }),
-      () => worker,
-    );
-    const client = provider.createClient(peTarget);
-    const first = await client.execute("sample_windows_process", {
-      pid: 4242,
-      duration_ms: 0,
     });
-    expect(first.ok).toBe(false);
-    if (!first.ok) {
-      expect(first.error).toBeInstanceOf(ProviderCleanupError);
-      expect(first.error.cleanupResources).toEqual([
-        "windows-process-sample-worker:2002",
-      ]);
-      expect(first.error.partialObservation).toMatchObject({
-        target_sha256: peTarget.sha256,
-        sampling: { sample_count: 1 },
-      });
-    }
-
-    const blockedClose = await client.close();
-    expect(blockedClose.ok).toBe(false);
-    if (!blockedClose.ok)
-      expect(blockedClose.error).toBeInstanceOf(ProviderCleanupError);
-
+    const error = expectResultError(
+      await client.execute("sample_windows_process", ONE_SAMPLE),
+    );
+    expect(error).toBeInstanceOf(ProviderCleanupError);
+    expect(error.cleanupResources).toEqual([
+      "windows-process-sample-worker:2001",
+    ]);
+    expect(error.partialObservation).toMatchObject({
+      target_sha256: peTarget.sha256,
+      sampling: { sample_count: 1 },
+    });
+    expect(expectResultError(await client.close())).toBeInstanceOf(
+      ProviderCleanupError,
+    );
     allowClean = true;
-    const retriedClose = await client.close();
-    expect(retriedClose.ok).toBe(true);
+    expect((await client.close()).ok).toBe(true);
   });
 
-  it("returns collected samples cleanly when the target exits mid-sampling", async () => {
-    let fakeTime = 0;
-    let calls = 0;
-    const result = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 1000, interval_ms: 250 },
-      {
-        platform: "win32",
-        now: () => fakeTime,
-        sleep: async (ms) => {
-          fakeTime += ms;
-        },
-        probe: async () => {
-          calls += 1;
-          if (calls === 1) return { ok: true, result: makeSnapshot() };
-          return {
-            ok: false,
-            code: "pid-not-application",
-            message: "Selected process has already exited",
-          };
-        },
-      },
-    );
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.process.exited_during_sampling).toBe(true);
-    expect(result.value.sampling.sample_count).toBe(1);
-    expect(result.value.coverage).toBe("partial");
-  });
-
-  it("maps access-denied PIDs and initial target mismatches truthfully", async () => {
-    const denied = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4, duration_ms: 0 },
-      {
-        platform: "win32",
-        probe: async () => ({
-          ok: false,
-          code: "process-access-denied",
-          message: "Access denied for elevated PID",
-        }),
-      },
-    );
-    expect(denied.ok).toBe(false);
-    if (!denied.ok) {
-      expect(denied.error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
-    }
-
-    const mismatch = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 0 },
-      {
-        platform: "win32",
-        probe: async () => ({
-          ok: false,
-          code: "target-mismatch",
-          message: "Mapped executable differs from active target",
-        }),
-      },
-    );
-    expect(mismatch.ok).toBe(false);
-    if (!mismatch.ok) {
-      expect(mismatch.error).toBeInstanceOf(AnalysisInputError);
-    }
-  });
-
-  it("refuses older Windows addons without processSample or protocolStdin and enforces host/target applicability", async () => {
-    const launcher = vi.fn();
-    const providerWithoutControl = new NativeWindowsProvider(
-      {},
-      "win32",
-      () => authorityWith({ protocolStdin: true }),
-      launcher,
-    );
-    const client = providerWithoutControl.createClient(peTarget);
-    try {
-      const res = await client.execute("sample_windows_process", {
-        pid: 4242,
-        duration_ms: 0,
-      });
-      expect(res.ok).toBe(false);
-      if (!res.ok)
-        expect(res.error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
+  it.each([{ protocolStdin: true }, { processSample: true }] as const)(
+    "refuses an older Windows addon that offers only %j",
+    async (controls) => {
+      const launcher = vi.fn();
+      const client = closedAfterTest(
+        new NativeWindowsProvider(
+          {},
+          "win32",
+          () => authorityWith(controls),
+          launcher,
+        ).createClient(peTarget),
+      );
+      expect(
+        expectResultError(
+          await client.execute("sample_windows_process", ONE_SAMPLE),
+        ),
+      ).toBeInstanceOf(AnalysisCapabilityUnavailableError);
       expect(launcher).not.toHaveBeenCalled();
-    } finally {
-      await client.close();
-    }
+    },
+  );
 
-    const providerWithoutStdin = new NativeWindowsProvider(
-      {},
-      "win32",
-      () => authorityWith({ processSample: true }),
-      launcher,
-    );
-    const client2 = providerWithoutStdin.createClient(peTarget);
-    try {
-      const res = await client2.execute("sample_windows_process", {
-        pid: 4242,
-        duration_ms: 0,
-      });
-      expect(res.ok).toBe(false);
-      if (!res.ok)
-        expect(res.error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
-      expect(launcher).not.toHaveBeenCalled();
-    } finally {
-      await client2.close();
-    }
-
+  it("advertises sampling only for a PE target on a Windows host", () => {
     const winCaps = nativeWindowsCapabilities("win32");
     expect(winCaps[0]?.available).toBe(true);
     expect(winCaps[0]?.effects.launchesProcess).toBe(true);
@@ -937,217 +808,66 @@ describe("Windows read-only process sampling", () => {
 
   it("executes end-to-end through NativeWindowsProvider with an owned worker", async () => {
     let cleaned = 0;
-    const requests: Array<Record<string, unknown>> = [];
-    const authority = authorityWith({
-      processSample: true,
-      protocolStdin: true,
-    });
-    const addonPaths: string[] = [];
-    const launcher: WindowsProcessSampleWorkerLauncher = () => ({
-      resourceId: "windows-process-sample-worker:2003",
-      request: async (payload) => {
-        addonPaths.push(payload.addonPath);
-        expect(payload.addonIdentity).toEqual(authority.imageIdentity);
-        requests.push({ ...payload.request });
-        return JSON.stringify({
-          ok: true,
-          result: makeSnapshot(),
-        });
+    const payloads: Parameters<
+      OwnedWindowsProcessSampleWorker["request"]
+    >[0][] = [];
+    const authority = samplingAuthority();
+    const client = workerClient(
+      {
+        request: async (payload) => {
+          payloads.push(payload);
+          return JSON.stringify({ ok: true, result: makeSnapshot() });
+        },
+        cleanup: async () => {
+          cleaned += 1;
+          return { cleaned: true, signaled: false };
+        },
       },
-      cleanup: async () => {
-        cleaned += 1;
-        return { cleaned: true, signaled: false };
-      },
-    });
-    const provider = new NativeWindowsProvider(
-      {},
-      "win32",
-      () => authority,
-      launcher,
+      authority,
     );
-    const client = provider.createClient(peTarget);
-    try {
-      const res = await client.execute("sample_windows_process", {
-        pid: 4242,
-        duration_ms: 0,
-      });
-      expect(res.ok).toBe(true);
-      if (!res.ok) return;
-      expect(addonPaths).toEqual([authority.imagePath]);
-      expect(res.value.provider.id).toBe("native-windows");
-      expect(res.value.result).toMatchObject({
-        target_sha256: peTarget.sha256,
-        process: { pid: 4242, exited_during_sampling: false },
-        sampling: { sample_count: 1 },
-      });
-      expect(requests).toEqual([
-        expect.objectContaining({
+    const value = expectResultValue(
+      await client.execute("sample_windows_process", ONE_SAMPLE),
+    );
+    expect(value.provider.id).toBe("native-windows");
+    expect(value.result).toMatchObject({
+      target_sha256: peTarget.sha256,
+      process: { pid: 4242, exited_during_sampling: false },
+      sampling: { sample_count: 1 },
+    });
+    expect(payloads).toMatchObject([
+      {
+        addonPath: authority.imagePath,
+        request: {
           pid: 4242,
           executable: peTarget.path,
           sha256: peTarget.sha256,
-        }),
-      ]);
-      expect(cleaned).toBe(1);
-    } finally {
-      await client.close();
-    }
-  });
-
-  it("rejects out-of-range DWORD PIDs at schema validation", async () => {
-    const res = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4_294_967_296, duration_ms: 0 },
-      { platform: "win32" },
-    );
-    expect(res.ok).toBe(false);
-    if (!res.ok) expect(res.error).toBeInstanceOf(AnalysisInputError);
-  });
-
-  it("anchors duration_ms after initial setup so slow setup still observes the interval", async () => {
-    let fakeTime = 0;
-    let calls = 0;
-    const res = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 250, interval_ms: 250 },
-      {
-        platform: "win32",
-        now: () => fakeTime,
-        sleep: async (ms) => {
-          fakeTime += ms;
-        },
-        probe: async () => {
-          calls += 1;
-          if (calls === 1) {
-            fakeTime += 1000;
-            return {
-              ok: true,
-              result: makeSnapshot({
-                cpu: { kernel_time_ms: 10, user_time_ms: 20 },
-              }),
-            };
-          }
-          return {
-            ok: true,
-            result: makeSnapshot({
-              cpu: { kernel_time_ms: 20, user_time_ms: 45 },
-            }),
-          };
         },
       },
-    );
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    expect(res.value.sampling.sample_count).toBe(2);
-    expect(res.value.sampling.elapsed_ms).toBe(250);
-    expect(res.value.cpu_summary.total_cpu_delta_ms).toBe(35);
-    expect(res.value.coverage).toBe("complete");
-  });
-
-  it("omits loaded/unloaded module diffs when the corresponding endpoint inventory was truncated", async () => {
-    let fakeTime = 0;
-    let calls = 0;
-    const res = await sampleWindowsProcess(
-      peTarget,
-      { pid: 4242, duration_ms: 250, interval_ms: 250 },
-      {
-        platform: "win32",
-        now: () => fakeTime,
-        sleep: async (ms) => {
-          fakeTime += ms;
-        },
-        probe: async () => {
-          calls += 1;
-          if (calls === 1) {
-            return {
-              ok: true,
-              result: makeSnapshot({
-                modules_truncated: true,
-                total_modules: 5,
-                modules: [
-                  {
-                    path: "C:\\Program Files\\Demo\\Demo.exe",
-                    base_address: "0x140000000",
-                    size_bytes: 4_194_304,
-                  },
-                  {
-                    path: "C:\\Program Files\\Demo\\a.dll",
-                    base_address: "0x7ff800000000",
-                    size_bytes: 65_536,
-                  },
-                ],
-              }),
-            };
-          }
-          return {
-            ok: true,
-            result: makeSnapshot({
-              modules_truncated: false,
-              total_modules: 2,
-              modules: [
-                {
-                  path: "C:\\Program Files\\Demo\\Demo.exe",
-                  base_address: "0x140000000",
-                  size_bytes: 4_194_304,
-                },
-                {
-                  path: "C:\\Program Files\\Demo\\b.dll",
-                  base_address: "0x7ff810000000",
-                  size_bytes: 65_536,
-                },
-              ],
-            }),
-          };
-        },
-      },
-    );
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
-    expect(res.value.modules.loaded_during_sampling).toEqual([]);
-    expect(res.value.modules.unloaded_during_sampling).toEqual([
-      expect.objectContaining({ path: "C:\\Program Files\\Demo\\a.dll" }),
     ]);
-    expect(res.value.coverage).toBe("partial");
+    expect(payloads[0]?.addonIdentity).toEqual(authority.imageIdentity);
+    expect(cleaned).toBe(1);
   });
 
   it("keeps cancellation observable when caller aborts during worker cleanup", async () => {
     const controller = new AbortController();
     const reason = { phase: "cancel-during-close" };
-    const launcher: WindowsProcessSampleWorkerLauncher = () => ({
-      resourceId: "windows-process-sample-worker:2004",
-      request: async () => JSON.stringify({ ok: true, result: makeSnapshot() }),
+    const client = workerClient({
       cleanup: async () => {
         controller.abort(reason);
         return { cleaned: true, signaled: false };
       },
     });
-    const provider = new NativeWindowsProvider(
-      {},
-      "win32",
-      () =>
-        authorityWith({
-          processSample: true,
-          protocolStdin: true,
-        }),
-      launcher,
+    const error = expectResultError(
+      await client.execute("sample_windows_process", ONE_SAMPLE, {
+        signal: controller.signal,
+      }),
     );
-    const client = provider.createClient(peTarget);
-    try {
-      const res = await client.execute(
-        "sample_windows_process",
-        { pid: 4242, duration_ms: 0 },
-        { signal: controller.signal },
-      );
-      expect(res.ok).toBe(false);
-      if (res.ok) return;
-      expect(res.error).toBeInstanceOf(AnalysisCancelledError);
-      expect(res.error.cause).toBe(reason);
-      expect(res.error.partialObservation).toMatchObject({
-        target_sha256: peTarget.sha256,
-        sampling: { sample_count: 1 },
-      });
-    } finally {
-      await client.close();
-    }
+    expect(error).toBeInstanceOf(AnalysisCancelledError);
+    expect(error.cause).toBe(reason);
+    expect(error.partialObservation).toMatchObject({
+      target_sha256: peTarget.sha256,
+      sampling: { sample_count: 1 },
+    });
   });
 
   it("exits the worker promptly on fatal error instead of hanging on open stdin", async () => {

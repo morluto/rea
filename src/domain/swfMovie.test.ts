@@ -381,6 +381,31 @@ it.each([18, 45])(
   },
 );
 
+it("checks the SoundStreamHead2 MP3 data rate independently of playback", () => {
+  const frame = (playback: number, encoding: number) => [
+    swfTag(45, Buffer.of(playback, encoding, 0x40, 2, 0, 0)),
+    streamBlock,
+    swfTag(SHOW_FRAME),
+  ];
+  const result = decode(
+    swfMovie([
+      ...frame(0x02, 0x27),
+      ...frame(0x0e, 0x23),
+      ...frame(0x0e, 0x2f),
+    ]),
+  );
+  if (!result.ok) throw new Error(result.error.message);
+  expect(result.value.streamLimitations).toEqual([
+    "An SWF SoundStreamHead2 header selects the invalid 5.5 kHz rate for MP3 and was skipped.",
+    "An SWF sound block without a readable header on its timeline was skipped.",
+  ]);
+  expect(
+    result.value.soundStreams.map((stream) =>
+      stream.blocks.map((block) => block.metadata),
+    ),
+  ).toMatchObject([[{ frame: 1, rate_code: 1 }], [{ frame: 3, rate_code: 3 }]]);
+});
+
 it("does not borrow a stale header or repeat the same limitation for every block", () => {
   const result = decode(
     swfMovie([
@@ -966,28 +991,38 @@ it("skips legacy marker pairs on tables and scans only before SWF 8", () => {
   expect(firstImage(data).bytes.equals(payload)).toBe(true);
 });
 
-it("retains the original DefineBits payload if the table is missing or invalid", () => {
+it("distinguishes absent JPEG tables from malformed or repeated tables", () => {
   const { tables, scans } = splitJpeg();
   const raw = sharedPhoto(scans);
   const record = swfTag(6, raw);
+  const valid = swfTag(8, tables);
+  const invalid = swfTag(8, tables.subarray(0, -1));
+  const expectRaw = (
+    conversion: "unsupported" | "malformed",
+    ...tags: Buffer[]
+  ) => {
+    const entry = firstImage(swfMovie(tags));
+    expect(entry.metadata).toMatchObject({
+      tag_code: 6,
+      image_format: null,
+      conversion,
+    });
+    expect(entry.bytes).toEqual(raw);
+  };
+  expectRaw("unsupported", record);
+  expectRaw("unsupported", sprite(7, valid), record);
   for (const tags of [
-    [record],
-    [swfTag(8, tables), record, swfTag(8, tables)],
-    [swfTag(8, tables.subarray(0, -1)), record],
+    [valid, record, valid],
+    [invalid, record, valid],
+    [valid, invalid, record],
+    [invalid, record],
     [swfTag(8, Buffer.from("ffd8ffd9", "hex")), record],
     [swfTag(8, Buffer.from("ffd8ffdb000300ffd9", "hex")), record],
     [swfTag(8, Buffer.from("ffd8ffc4000300ffd9", "hex")), record],
     [swfTag(8, Buffer.from("ffd8ffdbffff00ffd9", "hex")), record],
     [swfTag(8, scans), record],
-  ]) {
-    const entry = firstImage(swfMovie(tags));
-    expect(entry.metadata).toMatchObject({
-      tag_code: 6,
-      image_format: null,
-      conversion: tags.length === 1 ? "unsupported" : "malformed",
-    });
-    expect(entry.bytes.equals(raw)).toBe(true);
-  }
+  ])
+    expectRaw("malformed", ...tags);
 });
 
 it.each([1, 2])(

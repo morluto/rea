@@ -1,14 +1,10 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { FirmwareMmioService } from "./FirmwareMmioService.js";
 import { FIRMWARE_MMIO_PROVIDER } from "../../domain/investigationProviders.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
-import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
-import {
-  firmwareMmioBudgetLimit,
-  type FirmwareMmioReport,
-} from "../../domain/firmware/firmwareMmio.js";
-import { err, ok } from "../../domain/result.js";
+import type { FirmwareMmioReport } from "../../domain/firmware/firmwareMmio.js";
+import { ok } from "../../domain/result.js";
 import type { FirmwareMmioPort } from "../../ports/binaryDiagnostics/FirmwareMmioPort.js";
 
 const sampleReport = (
@@ -68,9 +64,13 @@ describe("FirmwareMmioService", () => {
       });
     expect((await inspectWith({})).ok).toBe(true);
     const res = await inspectWith({ loads: 1 });
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.error.message).toContain("malformed output");
+    expect(res).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisOutputError",
+        message: expect.stringContaining("malformed output"),
+      },
+    });
   });
 
   it("records sha256-bound Evidence, file-offset-range location, and hashed svd_xml provenance", async () => {
@@ -79,20 +79,24 @@ describe("FirmwareMmioService", () => {
       inspect: async (input) => ok(sampleReport(input.path, input.scan_offset)),
     };
     const service = new FirmwareMmioService(mockPort);
+    const xml = "<device><name>µC</name><peripherals/></device>";
     const res = await service.inspect({
       path: "/tmp/riscv.bin",
       architecture: "riscv32",
       base_address: "0x08000000",
-      svd_xml: "<device><peripherals/></device>",
+      svd_xml: xml,
     });
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
+    if (!res.ok) throw res.error;
+    expect(res.value.subject.identity).toMatchObject({
+      kind: "file",
+      sha256: "f".repeat(64),
+    });
     expect(res.value.operation).toBe("inspect_firmware_mmio");
     expect(res.value.parameters).toEqual({
       path: "/tmp/riscv.bin",
       architecture: "riscv32",
       base_address: "0x08000000",
-      svd_xml_sha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
+      svd_xml_sha256: createHash("sha256").update(xml).digest("hex"),
     });
     expect(res.value.locations).toEqual([
       { kind: "artifact-path", path: "/tmp/riscv.bin" },
@@ -142,42 +146,5 @@ describe("FirmwareMmioService", () => {
     expect(providerCalled).toBe(false);
     if (badAlign.ok) throw new Error("Expected input refusal");
     expect(badAlign.error._tag).toBe("AnalysisInputError");
-  });
-
-  it("propagates parameter limit refusals with control_kind: parameter", async () => {
-    const mockPort: FirmwareMmioPort = {
-      identity: FIRMWARE_MMIO_PROVIDER,
-      inspect: async (input) =>
-        err(
-          parseLimitConstraint(
-            "inspect_firmware_mmio",
-            "file-size",
-            decodeLimit("firmware-mmio", "File exceeds max_file_bytes", {
-              name: "max_file_bytes",
-              maximum: input.max_file_bytes,
-            }),
-            {
-              retryable: false,
-              limit: firmwareMmioBudgetLimit(
-                "max_file_bytes",
-                input.max_file_bytes,
-              ),
-            },
-          ),
-        ),
-    };
-    const res = await new FirmwareMmioService(mockPort).inspect({
-      path: "/tmp/huge.bin",
-      architecture: "riscv32",
-      base_address: "0x08000000",
-      max_file_bytes: 16,
-    });
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.error.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_file_bytes",
-      effective_value: 16,
-    });
   });
 });

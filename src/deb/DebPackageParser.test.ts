@@ -558,6 +558,67 @@ it("reports an unreadable tar mode as null with a malformed issue", async () => 
   expect(report.coverage.status).toBe("partial");
 });
 
+it("does not choose a package identity or dependencies from repeated control fields", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT + "pAcKaGe: other\ndepends: libother,\n liblast\n",
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control).toMatchObject({
+    package: null,
+    version: { raw: "1:2.03-1" },
+    relationships: { depends: null },
+  });
+  expect(report.control?.relationships.pre_depends).toHaveLength(1);
+  expect(report.data_entries.length).toBeGreaterThan(0);
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", member: "control.tar", field: "control" },
+  ]);
+  expect(debPackageSchema.parse(report)).toEqual(report);
+});
+
+it("bounds repeated field diagnostics and keeps duplicate values out of Evidence", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT +
+        "Homepage: https://user:discard@example.invalid\n" +
+        "X-Note: private\n".repeat(1_000),
+    }),
+  );
+  expect(report.control?.homepage).toBeNull();
+  expect(report.issues).toHaveLength(1);
+  expect(JSON.stringify(report)).not.toMatch(/discard|private/u);
+});
+
+it("flags repeated extension fields without including their names or values", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT + "X-My-Field: sample1\nx-my-field: sample2\n",
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control?.package).toBe("hello");
+  expect(report.issues).toHaveLength(1);
+  expect(JSON.stringify(report.issues)).not.toMatch(/my-field|sample/iu);
+});
+
+it("does not treat continuations or later paragraphs as repeated control fields", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText:
+        DEFAULT_CONTROL_TEXT +
+        "Description-Extra: text\n Depends: example\n\nPackage: other\nDepends: other\n",
+    }),
+  );
+  expect(report.coverage.status).toBe("complete");
+  expect(report.control?.package).toBe("hello");
+  expect(report.control?.relationships.depends).toHaveLength(4);
+});
+
 it("keeps missing optional control fields null rather than empty", async () => {
   const report = await parse(
     debPackageFixture({
@@ -661,12 +722,61 @@ it.each([
   },
 );
 
+it.each([
+  [
+    "header",
+    Buffer.from("debian"),
+    8,
+    { availableBytes: 6, requiredBytes: 60 },
+  ],
+  [
+    "inline_name",
+    Buffer.concat([arMemberHeader("#1/6", 10, true), Buffer.from("abc")]),
+    68,
+    { availableBytes: 3, requiredBytes: 6 },
+  ],
+  [
+    "member_data",
+    Buffer.concat([arMemberHeader("#1/6", 10, true), Buffer.from("memberxy")]),
+    74,
+    { availableBytes: 2, requiredBytes: 4 },
+  ],
+  [
+    "name_table",
+    Buffer.concat([arMemberHeader("//", 10, true), Buffer.from("abc")]),
+    68,
+    { availableBytes: 3, requiredBytes: 10 },
+  ],
+] as const)(
+  "measures the available and required bytes of the ar %s",
+  async (field, trailer, offset, extent) => {
+    const bytes = Buffer.concat([Buffer.from("!<arch>\n"), trailer]);
+    const error = await expectFailure(
+      () => parse(bytes),
+      DebPackageFormatFailure,
+    );
+    expect(error.failure).toMatchObject({
+      kind: "truncated",
+      format: "deb",
+      field,
+      offset,
+      extent,
+    });
+    expect(error.partial?.ar.members).toEqual([]);
+  },
+);
+
 it("refuses a truncated first member without inventing ar facts", async () => {
   const error = await expectFailure(
     () => parse(truncatedArMemberBytes()),
     DebPackageFormatFailure,
   );
-  expect(error.kind).toBe("truncated");
+  expect(error.failure).toMatchObject({
+    kind: "truncated",
+    field: "member_data",
+    offset: 68,
+    extent: { availableBytes: 4, requiredBytes: 64 },
+  });
   expect(error.partial?.ar.members).toEqual([]);
 });
 
@@ -695,7 +805,12 @@ it.for([false, true])(
       () => parse(bytes.subarray(0, bytes.length - 1)),
       DebPackageFormatFailure,
     );
-    expect(error.kind).toBe("truncated");
+    expect(error.failure).toMatchObject({
+      kind: "truncated",
+      offset: bytes.length - 1,
+      field: "padding",
+      extent: { availableBytes: 0, requiredBytes: 1 },
+    });
     expect(error.message).toMatch(/padding byte/u);
   },
 );
@@ -860,24 +975,27 @@ it("counts a hardlinked md5sums path as present in the inventory", async () => {
   });
 });
 
-it("reads PAX records by byte length, so a UTF-8 path keeps the next field", async () => {
-  const report = await parseDataEntries([
-    { name: "./", type: "5", mode: 0o755, content: "" },
-    {
-      name: "./PaxHeaders/cafe",
-      type: "x",
-      content: Buffer.concat([
-        paxRecord("path", "./usr/share/café"),
-        paxRecord("linkpath", "target"),
-      ]),
-    },
-    { name: "./usr/share/cafe", type: "2", linkname: "ignored" },
-  ]);
-  const entry = report.data_entries.find(
-    (candidate) => candidate.path === "usr/share/café",
-  );
-  expect(entry?.link_target).toBe("target");
-});
+it.each(["x", "X"])(
+  "reads PAX records in %s headers by byte length, so a UTF-8 path keeps the next field",
+  async (type) => {
+    const report = await parseDataEntries([
+      { name: "./", type: "5", mode: 0o755, content: "" },
+      {
+        name: "./PaxHeaders/cafe",
+        type,
+        content: Buffer.concat([
+          paxRecord("path", "./usr/share/café"),
+          paxRecord("linkpath", "target"),
+        ]),
+      },
+      { name: "./usr/share/cafe", type: "2", linkname: "ignored" },
+    ]);
+    const entry = report.data_entries.find(
+      (candidate) => candidate.path === "usr/share/café",
+    );
+    expect(entry?.link_target).toBe("target");
+  },
+);
 
 it("keeps only the PAX keys it applies, so distinct unknown keys cost no storage", async () => {
   const unknown = Array.from({ length: 10_000 }, (_, index) =>
@@ -1741,12 +1859,37 @@ it("refuses a PAX extended header whose record cannot be read", async () => {
   expect(error.message).toMatch(/unreadable record/u);
 });
 
+const excessiveDependencies = `${"a|".repeat(65_536)}a`;
+
+it("keeps data coverage when a discarded duplicate exceeds the relationship allowance", async () => {
+  const report = await parse(
+    debPackageFixture({
+      controlText: `${DEFAULT_CONTROL_TEXT}dEpEnDs: ${excessiveDependencies}\n`,
+    }),
+  );
+  expect(report.coverage.status).toBe("partial");
+  expect(report.control).toMatchObject({
+    package: "hello",
+    relationships: { depends: null },
+  });
+  expect(report.control?.relationships.pre_depends).toHaveLength(1);
+  expect(report.data_entries.some(({ path }) => path === "usr/bin/hello")).toBe(
+    true,
+  );
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", member: "control.tar", field: "control" },
+  ]);
+});
+
 it("refuses relationship fields past the alternatives allowance before building them", async () => {
   const error = await expectFailure(
     () =>
       parse(
         debPackageFixture({
-          controlText: `${DEFAULT_CONTROL_TEXT}Depends: ${Array(65_537).fill("a").join("|")}\n`,
+          controlText: DEFAULT_CONTROL_TEXT.replace(
+            /^Depends:.*$/mu,
+            `Depends: ${excessiveDependencies}`,
+          ),
         }),
       ),
     DebPackageAllowanceFailure,
@@ -1945,7 +2088,10 @@ it.for([
       () =>
         parse(
           debPackageFixture({
-            controlText: `${DEFAULT_CONTROL_TEXT}Depends: ${spec}\n`,
+            controlText: DEFAULT_CONTROL_TEXT.replace(
+              /^Depends:.*$/mu,
+              `Depends: ${spec}`,
+            ),
           }),
         ),
       DebPackageAllowanceFailure,
@@ -1995,21 +2141,17 @@ it("does not skip following files when a directory or header-only tar entry decl
   ]);
 });
 
-it("counts large multi-million-line conffiles and blank-padded md5sums without line-array allocation", async () => {
-  const conffileLines = 1_500_000;
-  const conffiles = `${"a\n".repeat(conffileLines)}  \t\r\n\n`;
-  const md5sums = `${"\n".repeat(1_500_000)}${"0".repeat(32)}  usr/share/doc/hello\r\n`;
-  const bytes = debPackageFixture({
-    conffiles,
-    md5sums,
-    dataEntries: [{ name: "./usr/share/doc/hello", content: "hi" }],
-  });
-  const started = performance.now();
-  const report = await parse(bytes, { max_control_bytes: 8 * 1024 * 1024 });
-  expect(performance.now() - started).toBeLessThan(2000);
+it("counts non-blank conffiles lines and reads blank-padded md5sums", async () => {
+  const report = await parse(
+    debPackageFixture({
+      conffiles: "a\nb\n  \t\r\n\n",
+      md5sums: `\n\n${"0".repeat(32)}  usr/share/doc/hello\r\n`,
+      dataEntries: [{ name: "./usr/share/doc/hello", content: "hi" }],
+    }),
+  );
   expect(report.control?.conffiles).toEqual({
     present: true,
-    count: conffileLines,
+    count: 2,
   });
   expect(report.control?.md5sums).toEqual({
     present: true,

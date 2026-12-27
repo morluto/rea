@@ -55,6 +55,39 @@ const tree: readonly ErofsFixtureNode[] = [
   { path: "empty" },
 ];
 
+it.each([
+  [[104, 127], "468"],
+  [[106, 107, 120], "46a"],
+  [[127], "47f"],
+] as const)(
+  "reports the count and first offset for EROFS reserved bytes at %j",
+  async (offsets, first) => {
+    const { bytes } = buildErofsImage(tree);
+    for (const offset of offsets) bytes[1024 + offset] = 1;
+    bytes.writeUInt32LE(0xffffffff, 1024 + 108);
+    const image = await listing(bytes);
+    expect(image.coverage).toEqual({
+      status: "unknown",
+      limitations: [
+        `EROFS superblock reserved fields contain ${String(offsets.length)} nonzero byte(s), the first at offset 0x${first}. These bytes were not interpreted.`,
+      ],
+    });
+    expectImageContent(image.contents.get("build.prop"), text);
+    expect([...image.entries.keys()]).toContain("bin/tool");
+  },
+);
+
+it("keeps the shared xattr prefix and build time out of the reserved bytes", async () => {
+  const { bytes } = buildErofsImage(tree);
+  bytes.writeUInt32LE(0x20, 1024 + 8);
+  bytes[1024 + 91] = 2;
+  bytes[1024 + 105] = 1;
+  bytes.writeUInt32LE(0x01020304, 1024 + 108);
+  const image = await listing(bytes);
+  expect(image.coverage).toEqual({ status: "complete", limitations: [] });
+  expectImageContent(image.contents.get("bin/tool"), large);
+});
+
 it("lists the tree with owners, links and special nodes", async () => {
   const { bytes, inodes } = buildErofsImage(tree);
   const image = await listing(bytes);
@@ -606,6 +639,15 @@ describe("damaged and incomplete images", () => {
         bytes.writeBigUInt64LE(1n << 60n, block * BLOCK + 24);
       },
       limitation: /1 erofs directory listing\(s\) are incomplete/u,
+    },
+    {
+      name: "a directory entry with a nonzero reserved byte",
+      damage: ({ bytes, inodeOffset }) => {
+        const block = bytes.readUInt32LE(inodeOffset.get("bin")! + 16);
+        bytes[block * BLOCK + 11] = 1;
+      },
+      limitation:
+        /1 erofs directory listing\(s\) are incomplete.*bin: .*reserved/u,
     },
     {
       name: "bytes after the filesystem",

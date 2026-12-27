@@ -29,6 +29,7 @@ import type { ZstandardFramePause } from "../../domain/compression/zstandardExac
 import { ZstandardFrameAllowanceError } from "../../domain/compression/zstandardFrameAllowance.js";
 import { readMachoImageFromReader } from "../../domain/apple/machoImage.js";
 import {
+  elfSectionCompression,
   readElfDirectoryFromReader,
   readPeSectionDirectory,
   type ElfSectionDirectory,
@@ -45,7 +46,7 @@ import {
 } from "./ElfDebugRelocations.js";
 
 const SHF_GROUP = 0x200n;
-const SHF_COMPRESSED = 0x800n;
+
 const ET_REL = 1;
 const ROLES = new Set<string>(DWARF_SECTION_ROLES);
 const SHT_NOBITS = 8;
@@ -550,9 +551,8 @@ const locateElf = async (
     }
     const offset = asNumber(section.offset);
     const size = asNumber(section.size);
-    const gnuZlib = name.startsWith(".zdebug_");
-    const compressed = (section.flags & SHF_COMPRESSED) !== 0n;
-    if (!compressed && !gnuZlib) {
+    const compression = elfSectionCompression(section);
+    if (compression === null) {
       const stored = await readStored(offset, size);
       candidates.push(
         settle(storedCandidate(name, role, offset, size, stored), satisfied),
@@ -561,30 +561,31 @@ const locateElf = async (
       continue;
     }
     const stored = await readSourceSlice(source, offset, size);
-    const decoded = compressed
-      ? pause === undefined
-        ? decodeElfCompressedSection(
+    const decoded =
+      compression === "header"
+        ? pause === undefined
+          ? decodeElfCompressedSection(
+              stored,
+              section.flags,
+              directory.bits,
+              directory.little,
+              decodeBudget(budget, name),
+              `ELF ${name} section`,
+            )
+          : await decodeElfCompressedSectionCooperative(
+              stored,
+              section.flags,
+              directory.bits,
+              directory.little,
+              decodeBudget(budget, name),
+              `ELF ${name} section`,
+              pause,
+            )
+        : decodeElfGnuZlibSection(
             stored,
-            section.flags,
-            directory.bits,
-            directory.little,
             decodeBudget(budget, name),
             `ELF ${name} section`,
-          )
-        : await decodeElfCompressedSectionCooperative(
-            stored,
-            section.flags,
-            directory.bits,
-            directory.little,
-            decodeBudget(budget, name),
-            `ELF ${name} section`,
-            pause,
-          )
-      : decodeElfGnuZlibSection(
-          stored,
-          decodeBudget(budget, name),
-          `ELF ${name} section`,
-        );
+          );
     const candidate = admitDecoded(
       name,
       role,

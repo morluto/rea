@@ -435,6 +435,46 @@ it("retains unknown algorithms, other majors, reserved bytes, and invalid text",
   });
 });
 
+const paddingWarning = "Descriptor padding contains non-zero bytes.";
+
+it.each([
+  AVB_DESCRIPTOR_TAG.PROPERTY,
+  AVB_DESCRIPTOR_TAG.HASHTREE,
+  AVB_DESCRIPTOR_TAG.HASH,
+  AVB_DESCRIPTOR_TAG.KERNEL_CMDLINE,
+  AVB_DESCRIPTOR_TAG.CHAIN_PARTITION,
+])(
+  "reports padding on descriptor tag %i and preserves the decoded fields",
+  (tag) => {
+    const bytes = sampleAndroidVbmeta();
+    const { offset, following } = descriptorHeaders(bytes).find(
+      (header) => header.tag === tag,
+    )!;
+    const last = offset + 16 + following - 1;
+    expect(bytes[last]).toBe(0);
+    const clean = parsed(bytes);
+    expect(clean.limitations).not.toContain(paddingWarning);
+    bytes[last] = 1;
+    const image = parsed(bytes);
+    expect(image.metadata).toEqual(clean.metadata);
+    expect(image.limitations).toContain(paddingWarning);
+  },
+);
+
+it("reports several padded descriptors once and distinguishes reserved fields", () => {
+  const bytes = sampleAndroidVbmeta();
+  for (const { offset, following, tag } of descriptorHeaders(bytes)) {
+    if (tag === AVB_DESCRIPTOR_TAG.HASH || tag === AVB_DESCRIPTOR_TAG.HASHTREE)
+      bytes[offset + 16 + following - 1] = 1;
+    if (tag === AVB_DESCRIPTOR_TAG.CHAIN_PARTITION) bytes[offset + 16 + 16] = 1;
+  }
+  const { limitations } = parsed(bytes);
+  expect(limitations.filter((line) => line === paddingWarning)).toHaveLength(1);
+  expect(limitations).toContain(
+    "A descriptor reserved field contains non-zero bytes.",
+  );
+});
+
 it("admits a descriptor table past the default count when the caller raises it", () => {
   const bytes = androidVbmetaDescriptorCountOverflow();
   expect(bytes.length).toBe(65_856);

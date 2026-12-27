@@ -393,7 +393,7 @@ function* inspectTableRanges(
           });
         return err(failure);
       }
-      if (kind === "program" && facts.type === PT_INTERP) {
+      if (kind === "program" && facts.type === PT_INTERP && length !== 0n) {
         if (length < 2n) return err("invalid ELF PT_INTERP file size");
         hasInterpreter = true;
       }

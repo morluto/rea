@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { ZipReader } from "@zip.js/zip.js";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { fixtureArtifact } from "../../tests/fixtures/artifactEvidence.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { expectZipPackageShortfall } from "../../tests/support/expectZipPackageShortfall.js";
@@ -382,6 +384,50 @@ it.each(["", "Tag:  \t\n"])(
     expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
   },
 );
+
+it("flags a renamed distribution even when the tags and RECORD still match", async () => {
+  const bytes = await pythonWheelFixture();
+  const report = await parse(bytes, {
+    path: `/artifacts/${PYTHON_WHEEL_FIXTURE_NAME.replace("demo_pkg", "demopkg")}`,
+  });
+  expect(report.filename?.distribution).toBe("demopkg");
+  expect(report.metadata?.name).toBe("demo-pkg");
+  expect(report.limitations).toContain(WHEEL_LIMITATIONS.distributionMismatch);
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+  expect(report.coverage.status).toBe("complete");
+  expect(report.record_states.hash_mismatch).toBe(0);
+});
+
+it("compares distribution names after folding case and runs of separators", async () => {
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/METADATA`]:
+        "Metadata-Version: 2.1\nName: Demo.-_Pkg\nVersion: 1.2.3\n",
+    },
+  });
+  const report = await parse(bytes, {
+    path: `/artifacts/${PYTHON_WHEEL_FIXTURE_NAME.replace("demo_pkg", "DEMO.pkg")}`,
+  });
+  expect(report.filename?.distribution).toBe("DEMO.pkg");
+  expect(report.metadata?.name).toBe("Demo.-_Pkg");
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.distributionMismatch,
+  );
+});
+
+it("does not guess a distribution when the Name header is ambiguous", async () => {
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/METADATA`]:
+        "Metadata-Version: 2.1\nName: one\nName: two\nVersion: 1.2.3\n",
+    },
+  });
+  const report = await parse(bytes);
+  expect(report.metadata?.name).toBeNull();
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.distributionMismatch,
+  );
+});
 
 it("compares expanded wheel tags without losing their original spelling", async () => {
   const tags = ["py2-NONE-Any", "Py3-none-ANY", "py3-none-any"];
@@ -787,33 +833,29 @@ it("reads a wheel file through the provider and names the budget that stopped it
   const path = join(root, PYTHON_WHEEL_FIXTURE_NAME);
   const bytes = await pythonWheelFixture();
   await writeFile(path, bytes);
-  const provider = new PythonWheelProvider();
-  try {
-    const read = await provider.inspect(
-      inspectPythonWheelInputSchema.parse({ path }),
-    );
-    if (!read.ok) throw read.error;
-    expect(read.value).toMatchObject({
-      artifact: { path, bytes: bytes.length },
-      record_states: { verified: 6 },
-    });
-    const refused = await provider.inspect(
-      inspectPythonWheelInputSchema.parse({ path, max_metadata_bytes: 8 }),
-    );
-    if (refused.ok) throw new Error("expected the metadata budget refusal");
-    expect(projectAnalysisError(refused.error)).toMatchObject({
-      code: "resource_constraint",
-      details: {
-        limit: {
-          control_kind: "parameter",
-          parameter: "max_metadata_bytes",
-          effective_value: 8,
-          minimum: 1,
-          maximum: 16 * 1024 * 1024,
-        },
+  const provider = closedAfterTest(new PythonWheelProvider());
+  const read = await provider.inspect(
+    inspectPythonWheelInputSchema.parse({ path }),
+  );
+  if (!read.ok) throw read.error;
+  expect(read.value).toMatchObject({
+    artifact: { path, bytes: bytes.length },
+    record_states: { verified: 6 },
+  });
+  const refused = await provider.inspect(
+    inspectPythonWheelInputSchema.parse({ path, max_metadata_bytes: 8 }),
+  );
+  if (refused.ok) throw new Error("expected the metadata budget refusal");
+  expect(projectAnalysisError(refused.error)).toMatchObject({
+    code: "resource_constraint",
+    details: {
+      limit: {
+        control_kind: "parameter",
+        parameter: "max_metadata_bytes",
+        effective_value: 8,
+        minimum: 1,
+        maximum: 16 * 1024 * 1024,
       },
-    });
-  } finally {
-    await provider.close();
-  }
+    },
+  });
 });

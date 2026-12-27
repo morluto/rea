@@ -14,7 +14,7 @@ import { projectManagedApplicationGraphExecution } from "../application/managed/
 import { compareManagedMembersExecution } from "../application/managed/ManagedMemberComparisonService.js";
 import { verifyManagedNativeBoundariesExecution } from "../application/managed/ManagedNativeVerificationService.js";
 import { importManagedReconstructionExecution } from "../application/managed/ManagedReconstructionService.js";
-import { compareFunctionEvidence } from "../application/investigation/FunctionComparisonEvidence.js";
+import { compareFunctionEvidenceForRequest } from "../application/investigation/FunctionComparisonEvidence.js";
 import { acquireProcessComparisonEvidence } from "../application/process/ProcessComparisonService.js";
 import {
   buildCallPathEvidence,
@@ -63,7 +63,7 @@ import { PlaywrightTraceService } from "../application/playwrightTrace/Playwrigh
 import { PlaywrightTraceDecoder } from "../browser/history/playwrightTrace/PlaywrightTraceDecoder.js";
 import {
   evidenceBundleExportResult,
-  readImmutableEvidenceBundle,
+  readEvidenceImport,
   writeEvidenceBundle,
 } from "../application/EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "../application/investigation/InspectEvidenceBundle.js";
@@ -188,7 +188,7 @@ export const bindSessionDerivedTools = ({
     admission: "sdk",
     session,
     derive: (input, evidenceForAnalysis, signal) =>
-      compareFunctionEvidence(input, evidenceForAnalysis, signal),
+      compareFunctionEvidenceForRequest(input, evidenceForAnalysis, signal),
   },
   compare_process_captures: {
     admission: "sdk",
@@ -676,17 +676,17 @@ export const bindSessionRecordTools = ({
     admission: "sdk",
     admitted: true,
     value: async (input, { signal }) => {
-      const loaded = await readImmutableEvidenceBundle(
+      const loaded = await readEvidenceImport(
         input.path,
+        { snapshot: input.snapshot === true, immutable: true },
         signal,
         resources,
-        "import_evidence_bundle",
       );
       if (!loaded.ok) return loaded;
       await dispatchQueuedInterrupts();
       if (isAborted(signal))
         return err(cancelledBy("import_evidence_bundle", signal));
-      const imported = session.importEvidenceBundle(loaded.value);
+      const imported = await session.importEvidenceBundle(loaded.value, signal);
       return imported.ok
         ? ok({
             imported: imported.value.recordsAdded,

@@ -59,6 +59,12 @@ export const host = (
   };
 };
 
+export const byPid = <Entry extends { readonly pid: number }, Observation>(
+  entries: readonly Entry[],
+  observe: (entry: Entry) => Observation,
+): Map<number, Observation> =>
+  new Map(entries.map((entry) => [entry.pid, observe(entry)]));
+
 export const processRow = (
   pid: number,
   parentPid = 1,

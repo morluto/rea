@@ -15,7 +15,7 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { ANDROID_JNI_REPORT_BYTES } from "../../../src/domain/android/androidJniBindings.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import {
-  ANDROID_MAPPING_LIMITS,
+  resolveAndroidMappingLimits,
   type AndroidMappingSource,
 } from "../../../src/domain/android/androidMapping.js";
 import { parseProguardMapping } from "../../../src/domain/android/proguardMapping.js";
@@ -1213,12 +1213,12 @@ const parsedMapping = parseProguardMapping(
     "com.example.app.LoginActivity$Callback -> a.a$a:",
     "com.example.app.Session -> a.b:",
   ].join("\n"),
-  ANDROID_MAPPING_LIMITS,
 );
 if (!parsedMapping.ok) throw new Error(JSON.stringify(parsedMapping.error));
 const mapping: AndroidMappingSource = {
   file: { path: "/tmp/mapping.txt", sha256: "b".repeat(64), bytes: 256 },
   mapping: parsedMapping.value,
+  limits: resolveAndroidMappingLimits(),
 };
 const obfuscatedSummary = {
   full_name: "a.a",

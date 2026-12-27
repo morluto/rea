@@ -701,6 +701,32 @@ it("counts MD5 and extension-tag flags as declared, unverified facts", () => {
   ]);
 });
 
+it("excludes a payload that overlaps the MD5 metadata of its block", () => {
+  const block = (blockNo: number, length: number, flags: number) =>
+    uf2Block({
+      address: 0x1000 * (blockNo + 1),
+      payload: patternBytes(length, blockNo),
+      blockNo,
+      numBlocks: 3,
+      flags,
+    });
+  const decoded = image(
+    uf2File([
+      block(0, 452, UF2_FLAGS.md5),
+      block(1, 453, UF2_FLAGS.md5),
+      block(2, 476, 0),
+    ]),
+  );
+  expect(decoded.regions.map(({ start, bytes }) => [start, bytes])).toEqual([
+    [0x1000, patternBytes(452, 0)],
+    [0x3000, patternBytes(476, 2)],
+  ]);
+  expect(decoded.complete).toBe(false);
+  expect(decoded.limitations).toContainEqual(
+    expect.stringMatching(/invalid.*block 1.*MD5/iu),
+  );
+});
+
 it("accepts boundary blocks beside the invalid ones", () => {
   const decoded = image(
     uf2File([

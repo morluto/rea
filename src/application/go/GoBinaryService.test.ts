@@ -28,35 +28,36 @@ const report: GoBinary = {
 const serviceFor = (inspect: GoBinaryPort["inspect"]) =>
   new GoBinaryService({ close: async () => {}, identity, inspect });
 
-it("requires a complete Evidence retention path before starting summary inspection", async () => {
+const path = report.artifact.path;
+const inspect = (
+  value: GoBinary,
+  options: { include_string_literals?: boolean } = {},
+) => serviceFor(async () => ok(value)).inspect({ path, ...options });
+
+it("requires summary retention before reading, but preserves an unsupported architecture in complete evidence", async () => {
   let calls = 0;
   const service = serviceFor(async () => {
     calls++;
     return ok(report);
   });
-  const result = await service.inspect({
-    path: report.artifact.path,
-    detail: "summary",
+  expect(await service.inspect({ path, detail: "summary" })).toMatchObject({
+    ok: false,
+    error: expect.any(AnalysisCapabilityUnavailableError),
   });
-  expect(result.ok).toBe(false);
-  if (!result.ok)
-    expect(result.error).toBeInstanceOf(AnalysisCapabilityUnavailableError);
   expect(calls).toBe(0);
-});
-
-it("preserves unsupported subject architectures and does not duplicate metadata", async () => {
-  const service = serviceFor(() => Promise.resolve(ok(report)));
-  const result = await service.inspect({ path: report.artifact.path });
+  const result = await service.inspect({ path });
+  expect(calls).toBe(1);
   if (!result.ok) throw result.error;
   expect(result.value.subject).toMatchObject({
-    local_path: report.artifact.path,
+    local_path: path,
     identity: { architecture: null, sha256: report.artifact.sha256 },
   });
   expect(result.value.normalized_result).toEqual(report);
   expect(result.value.raw_result).toBeNull();
+  expect(result.value.locations).toEqual([{ kind: "artifact-path", path }]);
 });
 
-it("preserves byte-valued build metadata and validates compiler source lengths", async () => {
+it("preserves byte-valued build metadata and checks each source range", async () => {
   const moduleBytes = Buffer.concat([
     Buffer.from("3077af0c9274080241e1c107e6d618e6", "hex"),
     Buffer.from([0xff, 10]),
@@ -86,74 +87,48 @@ it("preserves byte-valued build metadata and validates compiler source lengths",
     build_info: buildInfo,
     limitations: ["Some embedded strings contain non-UTF-8 bytes."],
   };
-  const result = await serviceFor(() => Promise.resolve(ok(partial))).inspect({
-    path: report.artifact.path,
-  });
+  const result = await inspect(partial);
   if (!result.ok) throw result.error;
   expect(result.value.normalized_result).toEqual(partial);
-
-  const mismatched: GoBinary = {
-    ...partial,
-    build_info: {
-      ...buildInfo,
-      version_location: { offset: 128, bytes: 2 },
-    },
-  };
-  const invalid = await serviceFor(() =>
-    Promise.resolve(ok(mismatched)),
-  ).inspect({ path: report.artifact.path });
-  expect(invalid.ok).toBe(false);
-  if (!invalid.ok) expect(invalid.error).toBeInstanceOf(AnalysisOutputError);
-});
-
-it("refuses reader identity changes and invalid original source ranges", async () => {
-  const outside: GoBinary = {
-    ...report,
-    build_info: {
-      header_offset: 1000,
-      encoding: "inline",
-      go_version: "go1.26.0",
-      go_version_bytes_base64: Buffer.from("go1.26.0").toString("base64"),
-      module_text: "",
-      module_bytes_base64: "",
-      version_location: { offset: 2000, bytes: 8 },
-      module_location: { offset: 0, bytes: 0 },
-      module: {
-        path: null,
-        main: null,
-        dependencies: [],
-        settings: [],
-        unparsed_lines: [],
-        unparsed_line_bytes_base64: [],
-        complete: true,
-      },
-    },
-  };
-  for (const value of [
-    { ...report, artifact: { ...report.artifact, path: "/artifacts/other" } },
-    outside,
+  expect(result.value.locations).toContainEqual({
+    kind: "file-offset-range",
+    start: 64,
+    end: 96,
+  });
+  for (const invalid of [
+    { version_location: { offset: 128, bytes: 2 } },
+    { header_offset: 993 },
+    { version_location: { offset: 1024, bytes: 1 } },
+    { module_location: { offset: 1023, bytes: moduleBytes.length } },
   ]) {
-    const result = await serviceFor(() => Promise.resolve(ok(value))).inspect({
-      path: report.artifact.path,
+    const rejected = await inspect({
+      ...partial,
+      build_info: { ...buildInfo, ...invalid },
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
+    expect(rejected, JSON.stringify(invalid)).toMatchObject({
+      ok: false,
+      error: expect.any(AnalysisOutputError),
+    });
   }
 });
 
-it("keeps malformed provider output ahead of a late cancellation", async () => {
-  const controller = new AbortController();
-  const malformed = {
-    ...report,
-    artifact: { ...report.artifact, path: "/other" },
-  };
-  const result = await serviceFor(() => {
-    controller.abort();
-    return Promise.resolve(ok(malformed));
-  }).inspect({ path: report.artifact.path }, { signal: controller.signal });
-  expect(result.ok).toBe(false);
-  if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisOutputError);
-});
+it.each([false, true])(
+  "rejects changed reader identity (late cancellation=%s)",
+  async (cancel) => {
+    const controller = new AbortController();
+    const result = await serviceFor(async () => {
+      if (cancel) controller.abort();
+      return ok({
+        ...report,
+        artifact: { ...report.artifact, path: "/other" },
+      });
+    }).inspect({ path }, { signal: controller.signal });
+    expect(result).toMatchObject({
+      ok: false,
+      error: expect.any(AnalysisOutputError),
+    });
+  },
+);
 
 opaqueAdmissionCancellationCases(serviceFor);
 
@@ -164,19 +139,19 @@ it("validates string_literals input options and output invariants", async () => 
     return Promise.resolve(ok(report));
   });
   for (const invalidInput of [
-    { path: report.artifact.path, max_string_literals: 10 },
+    { path, max_string_literals: 10 },
     {
-      path: report.artifact.path,
+      path,
       include_string_literals: false,
       max_string_literals: 10,
     },
     {
-      path: report.artifact.path,
+      path,
       include_string_literals: true,
       max_string_literals: 0,
     },
     {
-      path: report.artifact.path,
+      path,
       include_string_literals: true,
       max_string_literals: Number.MAX_SAFE_INTEGER + 1,
     },
@@ -186,17 +161,14 @@ it("validates string_literals input options and output invariants", async () => 
     if (!refused.ok) expect(refused.error).toBeInstanceOf(AnalysisInputError);
   }
   expect(calls).toBe(0);
-  const admitted = await service.inspect({
-    path: report.artifact.path,
+  const input = {
+    path,
     include_string_literals: true,
     max_string_literals: 10_001,
-  });
+  };
+  const admitted = await service.inspect({ ...input });
   if (!admitted.ok) throw admitted.error;
-  expect(admitted.value.parameters).toEqual({
-    path: report.artifact.path,
-    include_string_literals: true,
-    max_string_literals: 10_001,
-  });
+  expect(admitted.value.parameters).toEqual(input);
   expect(calls).toBe(1);
 
   const baseLiterals: NonNullable<GoBinary["string_literals"]> = {
@@ -221,6 +193,13 @@ it("validates string_literals input options and output invariants", async () => 
     ],
   };
 
+  const literals = (string_literals: typeof baseLiterals) =>
+    inspect({ ...report, string_literals }, { include_string_literals: true });
+  const complete = await literals(baseLiterals);
+  if (!complete.ok) throw complete.error;
+  expect(complete.value.normalized_result).toMatchObject({
+    string_literals: baseLiterals,
+  });
   for (const malformedStrings of [
     { ...baseLiterals, aggregate_bytes: 9 },
     { ...baseLiterals, discovered_count: 3, truncated: false },
@@ -236,12 +215,7 @@ it("validates string_literals input options and output invariants", async () => 
       ],
     },
   ]) {
-    const out = await serviceFor(() =>
-      Promise.resolve(ok({ ...report, string_literals: malformedStrings })),
-    ).inspect({
-      path: report.artifact.path,
-      include_string_literals: true,
-    });
+    const out = await literals(malformedStrings);
     expect(out.ok).toBe(false);
     if (!out.ok) expect(out.error).toBeInstanceOf(AnalysisOutputError);
   }
