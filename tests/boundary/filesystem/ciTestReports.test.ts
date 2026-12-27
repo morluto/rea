@@ -1186,12 +1186,17 @@ it("keeps CI scripts launched by node --run free of npm lifecycle hooks", async 
   for (const command of [
     "check:ci:deep:tasks",
     "check:ci:fast:tasks",
+    "knip:production",
     "lint:comments",
+    "lint:typed",
     "test:ci:merge",
     "test:ci:shard:run",
     "test:fast",
     "test:prepare",
+    "test:python",
+    "verify:mutation-targets",
     "verify:package",
+    "verify:test-discovery",
   ]) {
     expect(scripts[command]).toBeTruthy();
     expect(scripts[`pre${command}`]).toBeUndefined();
@@ -1236,10 +1241,16 @@ it("runs the existing onboarding and Python producer guards from their selected 
   expect(scripts["check:ci:deep"]).toBe(
     "npm run verify:architecture-guards && npm run check:ci:deep:job",
   );
-  expect(scripts["check:ci:deep:job"]).not.toContain("architecture-guards");
-  expect(scripts["check:ci:deep:job"]).toContain("npm run test:python");
+  expect(scripts["check:ci:deep:job"]?.split(" && ")).toEqual([
+    "node --run verify:mutation-targets",
+    "node scripts/run-exclusive.mjs artifacts node --run check:ci:deep:tasks",
+    "node --run verify:test-discovery",
+    "node --run test:python",
+    "node --run knip:production",
+    "node --run lint:typed",
+  ]);
   expect(scripts["check:ci:fast"]).toBe(
-    "node scripts/run-exclusive.mjs artifacts npm run check:ci:fast:tasks",
+    "node scripts/run-exclusive.mjs artifacts node --run check:ci:fast:tasks",
   );
   expect(scripts["check:ci:fast:tasks"]).toBe(
     "node scripts/run-turbo.mjs run typecheck lint format:check",

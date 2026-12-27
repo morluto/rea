@@ -4,7 +4,7 @@
 
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
-- Stop projecting Gradle dependency rows when an MCP request is cancelled. The verified file identity remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop validating a retained Protobuf descriptor report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Stop validating and summarizing a retained OCI image layout when MCP cancels the request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
@@ -134,6 +134,7 @@
 - List and extract the QML files, images and other resources inside programs and libraries built with Qt, and in `.rcc` files. `inspect-artifact` and `extract-artifact` read them without Qt and without running the program. [#3630](https://github.com/morluto/rea/issues/3630).
 
 - Report unknown inventory coverage when a Bink 2 file declares zero frames, width or height. The offset table and any readable frame bytes stay available. [#25551](https://github.com/morluto/rea/pull/25551). Thanks @2SinceJuly.
+- Report unknown Bink 2 coverage when the largest declared frame exceeds the frame data after the offset table. Trailing bytes do not count toward that space. [#25731](https://github.com/morluto/rea/pull/25731) by [@ShuaixinHuang](https://github.com/ShuaixinHuang).
 
 - Report Anvil sector allocations that extend past the end of the file while retaining intact chunk payloads. [#24667](https://github.com/morluto/rea/pull/24667). Thanks @XiaoBinGan.
 - Report unknown bFLT coverage for unrecognized revisions or flags used by the format. Preserve coverage when a revision 2 loader ignores stored flags.
@@ -550,6 +551,7 @@
 - Keep the seed document in its desktop entry's file slot when exporting a replay launcher.
 
 - Report invalid `Hidden` and `Terminal` values in Linux desktop entries. Application ID lookup reports the malformed entry when an invalid `Hidden` value makes override behavior uncertain. [#25477](https://github.com/morluto/rea/pull/25477). Thanks @XiaoBinGan.
+- Reject invalid percent field codes in desktop entry `Exec` values. Escaped percent signs still expand to a literal percent. [#25742](https://github.com/morluto/rea/pull/25742) by [@XiaoBinGan](https://github.com/XiaoBinGan).
 
 - Stop encoding environment replay replies when the MCP caller cancels. [#1065](https://github.com/morluto/rea/issues/1065).
 
@@ -647,6 +649,8 @@
 
 - Stop OpenAPI and GraphQL decoding when a request is cancelled after the file read. Keep the verified file details available. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Stop validating OpenAPI YAML mappings and anchors when MCP cancels the request. The verified file details remain available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Report fixed file-size limits for Cargo manifests and API contracts that exceed the accepted range. Smaller files still report the measured retry size. [#25501](https://github.com/morluto/rea/pull/25501). Thanks @2SinceJuly.
 
 - Name the format field and its accepted alternatives when an API contract cannot be parsed as JSON. CLI failures include the flag that sets it. [#24060](https://github.com/morluto/rea/pull/24060). Thanks @arfin-parween.
@@ -723,6 +727,7 @@
 - Report the byte counts for a short Mach-O segment header. When the complete command declares too few bytes, the image reader identifies the invalid size and its file offset. [#24669](https://github.com/morluto/rea/pull/24669). Thanks @XiaoBinGan.
 
 - Identify the offset and field of an undersized Mach-O load command. Include the available and required bytes when a command read ends early. [#24470](https://github.com/morluto/rea/pull/24470). Thanks @xu91102.
+- Report a Mach-O slice as malformed when it declares its install name twice. Dylib resolution leaves the candidate match unknown. [#25732](https://github.com/morluto/rea/pull/25732) by [@2SinceJuly](https://github.com/2SinceJuly).
 
 - Report a short Mach-O header or load command table with byte counts bounded to the selected slice. Keep impossible command counts distinct from truncation.
 
@@ -904,6 +909,8 @@
 - Stop OCI image inspection when `oci-layout` declares an unsupported version. Keep the file size and hash so callers can identify the rejected layout. [#24927](https://github.com/morluto/rea/pull/24927) Thanks @XiaoBinGan.
 
 - Report incomplete platform declarations in OCI image indexes while keeping the image and readable fields available. [#25639](https://github.com/morluto/rea/pull/25639). Thanks @ShuaixinHuang.
+
+- Report partial OCI image coverage when a decoded image config lacks an operating system or architecture. Readable config and layer facts remain available. [#25712](https://github.com/morluto/rea/pull/25712). Thanks @2SinceJuly.
 
 - Preserve the author recorded for each OCI image history entry in inspection results and saved Evidence. [#25595](https://github.com/morluto/rea/pull/25595). Thanks @2SinceJuly.
 
@@ -1289,6 +1296,8 @@
 - Run real source-map verification for changes to the MCP source location binding.
 
 - Run the packet-capture verifier when its MCP tool bindings change.
+
+- Run the hosted Linux packet-capture checks when their POSIX stubs or stub test helper change. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run the signal-recording verifier when its MCP tool bindings change.
 
@@ -4072,6 +4081,7 @@
 
 - Report case mismatches for VSIX entry points selected by a nested `package.json`. [#20641](https://github.com/morluto/rea/pull/20641). Thanks @2SinceJuly.
 - Report duplicate JSON keys in VSIX extension and entry-point directory manifests, with the manifest path and UTF-16 offset. [#25618](https://github.com/morluto/rea/pull/25618). Thanks @ShuaixinHuang.
+- Report conflicting VSIX manifest properties while keeping the first nonempty value for comparison with `package.json`. [#25715](https://github.com/morluto/rea/pull/25715). Thanks @ShuaixinHuang.
 - Preserve trailing slashes when resolving VSIX web entry points and keep lookups within the extension directory. [#25645](https://github.com/morluto/rea/pull/25645). Thanks @2SinceJuly.
 
 - Count a single VS Code extension configuration or keybinding as one contribution in VSIX reports. [#20750](https://github.com/morluto/rea/pull/20750). Thanks @Anurag-5ingh.
@@ -4237,6 +4247,8 @@
 - Mark romfs inventory coverage unknown when a file header sets a field that its entry type reserves, while keeping its entries readable. [#25660](https://github.com/morluto/rea/pull/25660). Thanks @XiaoBinGan.
 
 - Roll back shared HTML changes if page replacement fails, and report interrupted cleanup with its recovery path. [#22256](https://github.com/morluto/rea/pull/22256). Thanks @ShuaixinHuang.
+
+- Stop projecting Gradle dependency rows when an MCP request is cancelled. The verified file identity remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Report unresolved properties in every part of a Gradle rich version constraint while keeping the displayed dependency version. [#25633](https://github.com/morluto/rea/pull/25633). Thanks @ShuaixinHuang.
 

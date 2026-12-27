@@ -238,7 +238,7 @@ export interface DesktopExecContext {
 }
 
 const FILE_FIELD_CODES = new Set(["%f", "%F", "%u", "%U"]);
-const EXEC_FIELD_CODE = /%([A-Za-z%])/gu;
+const EXEC_FIELD_CODE = /%(.)/gsu;
 const DEPRECATED_FIELD_CODES = new Set(["d", "D", "n", "N", "v", "m"]);
 
 type DesktopExecFileArgument =
@@ -288,7 +288,9 @@ export const expandDesktopExec = (
       } else if (DEPRECATED_FIELD_CODES.has(code!)) removed = true;
       else return err({ code: field });
     }
-    argument += token.slice(consumed);
+    const remaining = token.slice(consumed);
+    if (remaining.includes("%")) return err({ code: "%" });
+    argument += remaining;
     if (fileOffset !== undefined)
       fileArgument ??= {
         kind: "embedded",
