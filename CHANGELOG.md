@@ -2102,6 +2102,8 @@
 
 ### Fixes
 
+- Keep REA paused in Grok Build when refreshing its launcher with `rea mcp add`. Explicit setup can still enable it. [#25511](https://github.com/morluto/rea/pull/25511). Thanks @ShuaixinHuang.
+
 - Describe the literal name filter in `get_objc_classes` and the exclusion rules recorded in `compare_source_to_bundle` without suggesting regular expressions. [#13302](https://github.com/morluto/rea/issues/13302)
 
 - Report bytes after a Classic Mac OS PEF container's header and last section, such as a second code fragment or padding, as unknown coverage with their offset and length instead of complete coverage. Thanks @mvanhorn.
