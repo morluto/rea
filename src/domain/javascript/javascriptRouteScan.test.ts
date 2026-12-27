@@ -4,6 +4,7 @@ import { expect, it, vi } from "vitest";
 import { parseJavaScriptSource } from "./javascriptSourceParser.js";
 import { indexJavaScriptBindingsWithReceiversSteps } from "./javascriptSemanticAnalysis.js";
 import * as semanticTraversal from "./javascriptSemanticTraversal.js";
+import * as effectLog from "./javascriptSemanticEffectLog.js";
 import {
   completeSemanticSteps as complete,
   traverseJavaScriptAst,
@@ -2670,3 +2671,62 @@ it.each([
     ).toEqual(["/ok"]);
   },
 );
+
+it.each([
+  {
+    source: `import e from "express"; import other from "express"; const app = e(); other.application.get = fake; other.application = { get: custom }; app.get("/fake", h);`,
+    file: "server.mjs",
+  },
+  {
+    source: `const e = require("express"); const other = require("express"); const app = e(); other.application.get = fake; other.application = { get: custom }; app.get("/fake", h);`,
+    file: "server.cjs",
+  },
+])(
+  "still suppresses routes when a sibling rewrites the inherited prototype method before replacing the container slot: %s",
+  ({ source, file }) => {
+    const facts = analyze(source, undefined, file);
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it("does not run cross-binding slot queries for imports without member writes across many routes", () => {
+  const count = 12;
+  const imports = Array.from(
+    { length: count },
+    (_, index) => `import e${index} from "express";`,
+  ).join(" ");
+  const creations = Array.from(
+    { length: count },
+    (_, index) => `const app${index} = e${index}();`,
+  ).join(" ");
+  const calls = Array.from(
+    { length: count },
+    (_, index) => `app${index}.get("/r${index}", h);`,
+  ).join(" ");
+  const source = `${imports} ${creations} ${calls}`;
+  const expectedPaths = new Set(
+    Array.from({ length: count }, (_, index) => `/r${index}`),
+  );
+  const spy = vi.spyOn(effectLog, "semanticBindingMemberWritesObservedAt");
+  try {
+    const facts = analyze(source, undefined, "server.mjs");
+    const paths = facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path);
+    expect(new Set(paths)).toEqual(expectedPaths);
+    expect(paths.length).toBe(count);
+    const importNames = new Set(
+      Array.from({ length: count }, (_, index) => `e${index}`),
+    );
+    const crossBindingCalls = spy.mock.calls.filter(
+      ([, binding, , read]) =>
+        importNames.has(binding.name) &&
+        read.capturedAt !== undefined &&
+        binding.definitions.some(({ kind }) => kind === "import"),
+    );
+    expect(crossBindingCalls.length).toBe(0);
+  } finally {
+    spy.mockRestore();
+  }
+});

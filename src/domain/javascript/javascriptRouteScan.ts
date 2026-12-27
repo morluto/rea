@@ -39,6 +39,7 @@ import {
 } from "./javascriptSemanticProjectedSources.js";
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 import {
+  bindingHasMemberWrites,
   opaqueCodeMayRebindBinding,
   semanticBindingEscapesMayPrecede,
   semanticBindingMemberWritesMayPrecede,
@@ -597,12 +598,14 @@ const expressModuleObjectKind = (
   origin.importedPath.length === 0
     ? "namespace"
     : "exports";
+interface ExpressModuleBindingRef {
+  readonly binding: JavaScriptSemanticBindingState;
+  readonly objectKind: "namespace" | "exports";
+}
 interface ExpressHelperContext {
   readonly cache: Map<t.Node, boolean>;
-  readonly moduleBindings: readonly {
-    readonly binding: JavaScriptSemanticBindingState;
-    readonly objectKind: "namespace" | "exports";
-  }[];
+  readonly moduleBindings: readonly ExpressModuleBindingRef[];
+  readonly writtenModuleBindings: readonly ExpressModuleBindingRef[];
   readonly effectBuckets: ReadonlyMap<
     string,
     readonly JavaScriptSemanticRequiredModuleEffect[]
@@ -638,7 +641,14 @@ const createExpressHelperContext = (
     if (bucket === undefined) effectBuckets.set(key, [effect]);
     else bucket.push(effect);
   }
-  return { cache: new Map(), moduleBindings, effectBuckets };
+  return {
+    cache: new Map(),
+    moduleBindings,
+    writtenModuleBindings: moduleBindings.filter(({ binding }) =>
+      bindingHasMemberWrites(binding),
+    ),
+    effectBuckets,
+  };
 };
 const expressHelperContexts = new WeakMap<
   JavaScriptBindingIndex,
@@ -804,7 +814,7 @@ const bindingPrototypeSlotsUnmodified = (
   return true;
 };
 const moduleBindingsPrototypeSlotsUnmodified = (
-  moduleBindings: ExpressHelperContext["moduleBindings"],
+  moduleBindings: ExpressHelperContext["writtenModuleBindings"],
   slotPaths: readonly (readonly string[])[],
   site: t.Node,
   creationNode: t.Node,
@@ -818,7 +828,7 @@ const moduleBindingsPrototypeSlotsUnmodified = (
       state,
     );
     for (const slotPath of slotPaths) {
-      const { writes, superseded } = semanticBindingMemberWritesObservedAt(
+      const { writes } = semanticBindingMemberWritesObservedAt(
         state,
         moduleBinding,
         slotPath,
@@ -833,7 +843,6 @@ const moduleBindingsPrototypeSlotsUnmodified = (
         hasFreshProjectedReceiver,
       );
       for (const write of writes) {
-        if (superseded(write)) continue;
         if (write.path.length < slotPath.length) {
           if (
             objectKind === "exports" &&
@@ -877,7 +886,7 @@ const expressPrototypeMethodUnmodified = (
   if (moduleModified) return false;
   if (
     !moduleBindingsPrototypeSlotsUnmodified(
-      helpers.moduleBindings,
+      helpers.writtenModuleBindings,
       slotPaths,
       site,
       receiver.creationNode,
