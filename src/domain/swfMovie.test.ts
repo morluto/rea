@@ -1058,6 +1058,15 @@ describe("DefineBits images that carry their own tables", () => {
     });
   });
 
+  it("does not add shared tables to a later JPEG tag", () => {
+    const entry = firstImage(swfMovie([swfTag(8, tables), swfTag(21, own)]));
+    expect(entry.metadata).toMatchObject({
+      tag_code: 21,
+      conversion: "embedded",
+    });
+    expect(entry.bytes.equals(jpeg)).toBe(true);
+  });
+
   it("removes stray markers after the image's own tables", () => {
     const at = jpeg.indexOf(Buffer.of(0xff, 0xc0));
     const stray = Buffer.concat([

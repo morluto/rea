@@ -756,7 +756,7 @@
 
 - Report SWF buttons with invalid reserved header bits as malformed before reading their event handlers. [#24681](https://github.com/morluto/rea/pull/24681). Thanks @XiaoBinGan.
 
-- Reassemble older SWF JPEGs that share one `JPEGTables` record. Keep the original image tag when the tables are missing, repeated or invalid, including zero quantization values and impossible Huffman code lengths.
+- Reassemble older SWF JPEGs that share one `JPEGTables` record. Keep the original image tag when the tables are repeated or invalid, including zero quantization values and impossible Huffman code lengths.
 
 - Save SWF `DefineBits` images that carry their own JPEG tables when the shared `JPEGTables` record is empty or missing, as in files from Flash Professional CS5 and CS6. Thanks @Plastic-time.
 
