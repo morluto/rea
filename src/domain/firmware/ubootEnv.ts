@@ -1,5 +1,15 @@
 import { crc32 } from "node:zlib";
+import { BinaryReader, bufferView } from "../binaryContainer.js";
+import {
+  decodeLimit,
+  malformedInput,
+  truncatedInput,
+  type ParseFailureError,
+} from "../parseFailure.js";
+import { err, ok, type Result } from "../result.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
+
+const UBOOT_ENV_FORMAT = "uboot-env";
 
 export const UBOOT_ENV_CRC_BYTES = 4;
 export const UBOOT_ENV_FLAGS_BYTES = 1;
@@ -17,15 +27,11 @@ export type UbootEnvField =
   | { readonly hex: string; readonly nonUtf8: true };
 
 export interface UbootEnvVariable {
-  /** Byte offset of the entry within the input buffer. */
   readonly offset: number;
-  /** Entry length in bytes, excluding its trailing NUL byte. */
   readonly length: number;
   readonly name: UbootEnvField;
   readonly value: UbootEnvField;
-  /** False when an entry had no `=` separator before its NUL terminator. */
   readonly hasEquals: boolean;
-  /** Heuristic hint based on the variable name; does not inspect the value. */
   readonly secretHint: boolean;
 }
 
@@ -45,7 +51,6 @@ export interface UbootEnvBlock {
   readonly flags: number | null;
   readonly dataOffset: number;
   readonly dataLength: number;
-  /** Byte offset of the empty-string terminator NUL, or null when missing or stopped by limit. */
   readonly terminatorOffset: number | null;
   readonly paddingBytes: number;
   readonly variables: readonly UbootEnvVariable[];
@@ -53,26 +58,12 @@ export interface UbootEnvBlock {
 }
 
 export interface ParseUbootEnvOptions {
-  /** Start offset of the environment block within `bytes`. Defaults to `0`. */
   readonly offset?: number;
-  /** Total block length including CRC (and optional flags byte). Defaults to remaining bytes. */
   readonly size?: number;
-  /** True when a 1-byte redundant-environment flags field follows the 4-byte CRC32. */
   readonly redundant?: boolean;
   readonly maxVariables?: number;
   readonly maxDataBytes?: number;
 }
-
-export type ParseUbootEnvResult =
-  | { readonly ok: true; readonly block: UbootEnvBlock }
-  | {
-      readonly ok: false;
-      readonly reason:
-        | "invalid-range"
-        | "truncated-header"
-        | "data-size-exceeded";
-      readonly detail: string;
-    };
 
 const SECRET_NAME_PATTERN = /(?:password|passwd|secret|token|key)/i;
 const EQUALS_BYTE = 0x3d;
@@ -80,14 +71,7 @@ const EQUALS_BYTE = 0x3d;
 const decodeField = (bytes: Uint8Array): UbootEnvField => {
   const text = decodeUtf8PreservingBomOrNull(bytes);
   return text === null
-    ? {
-        hex: Buffer.from(
-          bytes.buffer,
-          bytes.byteOffset,
-          bytes.byteLength,
-        ).toString("hex"),
-        nonUtf8: true,
-      }
+    ? { hex: bufferView(bytes).toString("hex"), nonUtf8: true }
     : { text, nonUtf8: false };
 };
 
@@ -106,15 +90,10 @@ const verifyCrc = (
   return { status: "mismatch" };
 };
 
-/**
- * Parse a single U-Boot environment block at an explicit offset.
- * Verifies the CRC32 in both byte orders and still parses variables on mismatch,
- * marking the block as unverified.
- */
 export const parseUbootEnvBlock = (
   bytes: Uint8Array,
   options: ParseUbootEnvOptions = {},
-): ParseUbootEnvResult => {
+): Result<UbootEnvBlock, ParseFailureError> => {
   const offset = options.offset ?? 0;
   const redundant = options.redundant ?? false;
   const maxVariables = options.maxVariables ?? UBOOT_ENV_DEFAULT_MAX_VARIABLES;
@@ -123,25 +102,34 @@ export const parseUbootEnvBlock = (
     UBOOT_ENV_CRC_BYTES + (redundant ? UBOOT_ENV_FLAGS_BYTES : 0);
 
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > bytes.length) {
-    return {
-      ok: false,
-      reason: "invalid-range",
-      detail: `offset ${String(offset)} is outside the ${bytes.length}-byte input`,
-    };
+    return err(
+      malformedInput(
+        UBOOT_ENV_FORMAT,
+        `offset ${String(offset)} is outside the ${bytes.length}-byte input`,
+        {
+          field: "offset",
+          ...(Number.isSafeInteger(offset) ? { offset } : {}),
+        },
+      ),
+    );
   }
   if (!Number.isSafeInteger(maxVariables) || maxVariables < 0) {
-    return {
-      ok: false,
-      reason: "invalid-range",
-      detail: `maxVariables ${String(maxVariables)} must be a non-negative safe integer`,
-    };
+    return err(
+      malformedInput(
+        UBOOT_ENV_FORMAT,
+        `maxVariables ${String(maxVariables)} must be a non-negative safe integer`,
+        { field: "maxVariables", offset },
+      ),
+    );
   }
   if (!Number.isSafeInteger(maxDataBytes) || maxDataBytes < 0) {
-    return {
-      ok: false,
-      reason: "invalid-range",
-      detail: `maxDataBytes ${String(maxDataBytes)} must be a non-negative safe integer`,
-    };
+    return err(
+      malformedInput(
+        UBOOT_ENV_FORMAT,
+        `maxDataBytes ${String(maxDataBytes)} must be a non-negative safe integer`,
+        { field: "maxDataBytes", offset },
+      ),
+    );
   }
   const size = options.size ?? bytes.length - offset;
   if (
@@ -149,39 +137,59 @@ export const parseUbootEnvBlock = (
     size < 0 ||
     size > bytes.length - offset
   ) {
-    return {
-      ok: false,
-      reason: "invalid-range",
-      detail: `block range [${offset}, ${offset + size}) is outside the ${bytes.length}-byte input`,
-    };
+    return err(
+      malformedInput(
+        UBOOT_ENV_FORMAT,
+        `block range [${offset}, ${offset + size}) is outside the ${bytes.length}-byte input`,
+        { field: "size", offset },
+      ),
+    );
   }
   if (size < headerBytes) {
-    return {
-      ok: false,
-      reason: "truncated-header",
-      detail: `block size ${size} is smaller than the ${headerBytes}-byte header`,
-    };
+    return err(
+      truncatedInput(
+        UBOOT_ENV_FORMAT,
+        `block size ${size} is smaller than the ${headerBytes}-byte header`,
+        {
+          field: "header",
+          offset,
+          extent: { availableBytes: size, requiredBytes: headerBytes },
+        },
+      ),
+    );
   }
 
   const dataOffset = offset + headerBytes;
   const dataLength = size - headerBytes;
   if (dataLength > maxDataBytes) {
-    return {
-      ok: false,
-      reason: "data-size-exceeded",
-      detail: `data length ${dataLength} exceeds the ${maxDataBytes}-byte limit`,
-    };
+    return err(
+      decodeLimit(
+        UBOOT_ENV_FORMAT,
+        `data length ${dataLength} exceeds the ${maxDataBytes}-byte limit`,
+        {
+          name: "maxDataBytes",
+          maximum: maxDataBytes,
+          required: dataLength,
+        },
+        { field: "data", offset: dataOffset },
+      ),
+    );
   }
 
-  const view = new DataView(
-    bytes.buffer,
-    bytes.byteOffset + offset,
-    headerBytes,
+  const header = bytes.subarray(offset, dataOffset);
+  const storedCrcLe = BinaryReader.fromView(
+    header,
+    true,
+    UBOOT_ENV_FORMAT,
+  ).u32(0);
+  const bigEndianHeader = BinaryReader.fromView(
+    header,
+    false,
+    UBOOT_ENV_FORMAT,
   );
-  const storedCrcLe = view.getUint32(0, true);
-  const storedCrcBe = view.getUint32(0, false);
+  const storedCrcBe = bigEndianHeader.u32(0);
   const flagsOffset = redundant ? offset + UBOOT_ENV_CRC_BYTES : null;
-  const flags = redundant ? view.getUint8(UBOOT_ENV_CRC_BYTES) : null;
+  const flags = redundant ? bigEndianHeader.u8(UBOOT_ENV_CRC_BYTES) : null;
 
   const data = bytes.subarray(dataOffset, dataOffset + dataLength);
   const computedCrc = crc32(data) >>> 0;
@@ -227,23 +235,20 @@ export const parseUbootEnvBlock = (
       ? 0
       : dataOffset + dataLength - (terminatorOffset + 1);
 
-  return {
-    ok: true,
-    block: {
-      crcOffset: offset,
-      storedCrcLe,
-      storedCrcBe,
-      computedCrc,
-      verification,
-      redundant,
-      flagsOffset,
-      flags,
-      dataOffset,
-      dataLength,
-      terminatorOffset,
-      paddingBytes,
-      variables,
-      coverage,
-    },
-  };
+  return ok({
+    crcOffset: offset,
+    storedCrcLe,
+    storedCrcBe,
+    computedCrc,
+    verification,
+    redundant,
+    flagsOffset,
+    flags,
+    dataOffset,
+    dataLength,
+    terminatorOffset,
+    paddingBytes,
+    variables,
+    coverage,
+  });
 };

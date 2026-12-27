@@ -60,18 +60,18 @@ describe("parseUbootEnvBlock", () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
 
-    expect(parsed.block.crcOffset).toBe(16);
-    expect(parsed.block.dataOffset).toBe(20);
-    expect(parsed.block.dataLength).toBe(80);
-    expect(parsed.block.redundant).toBe(false);
-    expect(parsed.block.flagsOffset).toBeNull();
-    expect(parsed.block.flags).toBeNull();
-    expect(parsed.block.verification).toEqual({
+    expect(parsed.value.crcOffset).toBe(16);
+    expect(parsed.value.dataOffset).toBe(20);
+    expect(parsed.value.dataLength).toBe(80);
+    expect(parsed.value.redundant).toBe(false);
+    expect(parsed.value.flagsOffset).toBeNull();
+    expect(parsed.value.flags).toBeNull();
+    expect(parsed.value.verification).toEqual({
       status: "verified",
       endianness: "little",
     });
-    expect(parsed.block.coverage).toBe("complete");
-    expect(parsed.block.variables).toEqual([
+    expect(parsed.value.coverage).toBe("complete");
+    expect(parsed.value.variables).toEqual([
       {
         offset: 20,
         length: "bootcmd=run distro_bootcmd".length,
@@ -105,8 +105,8 @@ describe("parseUbootEnvBlock", () => {
         secretHint: false,
       },
     ]);
-    expect(parsed.block.terminatorOffset).toBe(81);
-    expect(parsed.block.paddingBytes).toBe(18);
+    expect(parsed.value.terminatorOffset).toBe(81);
+    expect(parsed.value.paddingBytes).toBe(18);
   });
 
   it("verifies big-endian redundant blocks and preserves the flags byte", () => {
@@ -120,14 +120,14 @@ describe("parseUbootEnvBlock", () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
 
-    expect(parsed.block.verification).toEqual({
+    expect(parsed.value.verification).toEqual({
       status: "verified",
       endianness: "big",
     });
-    expect(parsed.block.flagsOffset).toBe(4);
-    expect(parsed.block.flags).toBe(0x07);
-    expect(parsed.block.dataOffset).toBe(5);
-    expect(parsed.block.variables).toHaveLength(1);
+    expect(parsed.value.flagsOffset).toBe(4);
+    expect(parsed.value.flags).toBe(0x07);
+    expect(parsed.value.dataOffset).toBe(5);
+    expect(parsed.value.variables).toHaveLength(1);
   });
 
   it("still parses variables when the CRC mismatches and marks the block unverified", () => {
@@ -138,10 +138,10 @@ describe("parseUbootEnvBlock", () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
 
-    expect(parsed.block.verification).toEqual({ status: "mismatch" });
-    expect(parsed.block.storedCrcLe).not.toBe(parsed.block.computedCrc);
-    expect(parsed.block.storedCrcBe).not.toBe(parsed.block.computedCrc);
-    expect(parsed.block.variables[0]?.name).toEqual({
+    expect(parsed.value.verification).toEqual({ status: "mismatch" });
+    expect(parsed.value.storedCrcLe).not.toBe(parsed.value.computedCrc);
+    expect(parsed.value.storedCrcBe).not.toBe(parsed.value.computedCrc);
+    expect(parsed.value.variables[0]?.name).toEqual({
       text: "ethaddr",
       nonUtf8: false,
     });
@@ -154,7 +154,7 @@ describe("parseUbootEnvBlock", () => {
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
 
-    expect(parsed.block.variables[0]).toEqual({
+    expect(parsed.value.variables[0]).toEqual({
       offset: 4,
       length: 5,
       name: { hex: "fffe", nonUtf8: true },
@@ -172,10 +172,10 @@ describe("parseUbootEnvBlock", () => {
     const parsedNoTerm = parseUbootEnvBlock(noTerm);
     expect(parsedNoTerm.ok).toBe(true);
     if (!parsedNoTerm.ok) return;
-    expect(parsedNoTerm.block.coverage).toBe("missing-terminator");
-    expect(parsedNoTerm.block.terminatorOffset).toBeNull();
-    expect(parsedNoTerm.block.variables).toHaveLength(1);
-    expect(parsedNoTerm.block.variables[0]).toMatchObject({
+    expect(parsedNoTerm.value.coverage).toBe("missing-terminator");
+    expect(parsedNoTerm.value.terminatorOffset).toBeNull();
+    expect(parsedNoTerm.value.variables).toHaveLength(1);
+    expect(parsedNoTerm.value.variables[0]).toMatchObject({
       name: { text: "a", nonUtf8: false },
       value: { text: "1", nonUtf8: false },
     });
@@ -184,14 +184,14 @@ describe("parseUbootEnvBlock", () => {
     const parsedLimited = parseUbootEnvBlock(limited, { maxVariables: 2 });
     expect(parsedLimited.ok).toBe(true);
     if (!parsedLimited.ok) return;
-    expect(parsedLimited.block.coverage).toBe("limit-reached");
-    expect(parsedLimited.block.variables).toHaveLength(2);
+    expect(parsedLimited.value.coverage).toBe("limit-reached");
+    expect(parsedLimited.value.variables).toHaveLength(2);
 
     const bare = buildEnvBlock(["flagonly"], { dataLength: 16 });
     const parsedBare = parseUbootEnvBlock(bare);
     expect(parsedBare.ok).toBe(true);
     if (!parsedBare.ok) return;
-    expect(parsedBare.block.variables[0]).toMatchObject({
+    expect(parsedBare.value.variables[0]).toMatchObject({
       name: { text: "flagonly", nonUtf8: false },
       value: { text: "", nonUtf8: false },
       hasEquals: false,
@@ -199,49 +199,48 @@ describe("parseUbootEnvBlock", () => {
   });
 
   it("reports palindromic CRCs as ambiguous instead of picking a byte order", () => {
-    // Empty data has CRC32 0x00000000, which reads the same in both byte orders.
     const empty = Buffer.alloc(4, 0x00);
     const parsed = parseUbootEnvBlock(empty);
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
-    expect(parsed.block.computedCrc).toBe(0);
-    expect(parsed.block.verification).toEqual({
+    expect(parsed.value.computedCrc).toBe(0);
+    expect(parsed.value.verification).toEqual({
       status: "verified",
       endianness: "ambiguous",
     });
-    expect(parsed.block.coverage).toBe("missing-terminator");
-    expect(parsed.block.variables).toEqual([]);
+    expect(parsed.value.coverage).toBe("missing-terminator");
+    expect(parsed.value.variables).toEqual([]);
   });
 
   it("rejects out-of-range offsets, truncated headers, and oversized data lengths", () => {
     expect(parseUbootEnvBlock(Buffer.alloc(3))).toMatchObject({
       ok: false,
-      reason: "truncated-header",
+      error: { kind: "truncated" },
     });
     expect(
       parseUbootEnvBlock(Buffer.alloc(4), { redundant: true }),
-    ).toMatchObject({ ok: false, reason: "truncated-header" });
+    ).toMatchObject({ ok: false, error: { kind: "truncated" } });
     expect(parseUbootEnvBlock(Buffer.alloc(16), { offset: 20 })).toMatchObject({
       ok: false,
-      reason: "invalid-range",
+      error: { kind: "malformed" },
     });
     expect(
       parseUbootEnvBlock(Buffer.alloc(16), { offset: 8, size: 12 }),
-    ).toMatchObject({ ok: false, reason: "invalid-range" });
+    ).toMatchObject({ ok: false, error: { kind: "malformed" } });
     expect(
       parseUbootEnvBlock(Buffer.alloc(32), { maxDataBytes: 8 }),
-    ).toMatchObject({ ok: false, reason: "data-size-exceeded" });
+    ).toMatchObject({ ok: false, error: { kind: "limit" } });
     expect(
       parseUbootEnvBlock(Buffer.alloc(16), {
         offset: 8,
         size: Number.MAX_SAFE_INTEGER,
       }),
-    ).toMatchObject({ ok: false, reason: "invalid-range" });
+    ).toMatchObject({ ok: false, error: { kind: "malformed" } });
     expect(
       parseUbootEnvBlock(Buffer.alloc(16), { maxVariables: -1 }),
-    ).toMatchObject({ ok: false, reason: "invalid-range" });
+    ).toMatchObject({ ok: false, error: { kind: "malformed" } });
     expect(
       parseUbootEnvBlock(Buffer.alloc(16), { maxDataBytes: Number.NaN }),
-    ).toMatchObject({ ok: false, reason: "invalid-range" });
+    ).toMatchObject({ ok: false, error: { kind: "malformed" } });
   });
 });
