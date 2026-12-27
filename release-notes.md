@@ -3307,6 +3307,7 @@
 * **build:** run dependency checks directly in build and check hooks ([#23910](https://github.com/morluto/rea/issues/23910)) ([77c6a75](https://github.com/morluto/rea/commit/77c6a75faee200cc5c1de2f69ea2dbf437be59b1))
 * **build:** share runtime emit across hosts and check types separately ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
 * **build:** skip duplicate type checking and reuse the Linux build on Windows ([#19311](https://github.com/morluto/rea/issues/19311)) ([bcba510](https://github.com/morluto/rea/commit/bcba51036aa2c7939aef9e5394bad0e51d828345))
+* **build:** skip four nested npm launches in direct builds ([#25942](https://github.com/morluto/rea/issues/25942)) ([e21fd87](https://github.com/morluto/rea/commit/e21fd87c298db324c23adcb0dc79c04fb797847c))
 * **captures:** cache tshark field glossary per tool identity ([#11342](https://github.com/morluto/rea/issues/11342)) ([e9e7336](https://github.com/morluto/rea/commit/e9e73368d1c7d2bdbdcc33ea502f984ee59ddaf1))
 * **ci:** add aligned coverage hits from the second shard ([#23357](https://github.com/morluto/rea/issues/23357)) ([e42289d](https://github.com/morluto/rea/commit/e42289ddeb897ef81f19bba19a70cea08f6c4b06))
 * **ci:** add matching coverage counters after Istanbul normalizes locations ([#23326](https://github.com/morluto/rea/issues/23326)) ([ac8568a](https://github.com/morluto/rea/commit/ac8568a296a42458950f87c1e0b192f5bcf13458))
