@@ -239,7 +239,7 @@ cliTest(
       const result = await cli.run({
         cwd: root,
         arguments: arguments_,
-        input: text,
+        input: arguments_.includes("-") ? text : "not JSON",
       });
       expect(result.exitCode).toBe(0);
       expect(result.stderr).toBe("");
