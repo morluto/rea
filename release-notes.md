@@ -902,6 +902,7 @@
 * **ci:** trace static template literals in Vitest mock imports ([#21519](https://github.com/morluto/rea/issues/21519)) ([670b0e1](https://github.com/morluto/rea/commit/670b0e1f7d147a23b59e93d090ef3c46db5c3ccc))
 * **ci:** trace tests through module URL queries and fragments ([#22368](https://github.com/morluto/rea/issues/22368)) ([6ba8a91](https://github.com/morluto/rea/commit/6ba8a91a8fe367e1d8ea901b62ab08132dd5a504))
 * **ci:** trace Vitest unmock dependencies ([#22745](https://github.com/morluto/rea/issues/22745)) ([8cd6df0](https://github.com/morluto/rea/commit/8cd6df0c780ad40f6a466cb915bf028ce97bb022))
+* **ci:** validate the IL2CPP CLI fixed ceiling ([#25519](https://github.com/morluto/rea/issues/25519)) ([203d94c](https://github.com/morluto/rea/commit/203d94c14d327cb2379fc9df9120e934be997885))
 * **ci:** verify analysis of recovered JavaScript sources ([#25472](https://github.com/morluto/rea/issues/25472)) ([d77f98e](https://github.com/morluto/rea/commit/d77f98e6462d3abb1bb66839c9076dec92bb364a))
 * **ci:** verify available timing history before fetching older artifact pages ([#21664](https://github.com/morluto/rea/issues/21664)) ([c74b737](https://github.com/morluto/rea/commit/c74b737ccaf50aad3f7e2c0e9847e2cfa5b7daab))
 * **ci:** verify browser observation changes ([#24256](https://github.com/morluto/rea/issues/24256)) ([41dabdc](https://github.com/morluto/rea/commit/41dabdc2704dfa1c07d3f8d9dce80767b4d919ec))
@@ -2098,6 +2099,7 @@
 * **setup:** plan only the skill copies that need installation ([#22834](https://github.com/morluto/rea/issues/22834)) ([bd7b4f6](https://github.com/morluto/rea/commit/bd7b4f61249b4f3fe46a7c0abac97710213d3952))
 * **setup:** preserve an independent recovery snapshot when the backup path is a hard link ([#22085](https://github.com/morluto/rea/issues/22085)) ([dc2c28b](https://github.com/morluto/rea/commit/dc2c28b5cc8bbc86903a91fd429f82c9976d7cfc))
 * **setup:** preserve exact JSON values when migrating ZCode fallback servers ([#22365](https://github.com/morluto/rea/issues/22365)) ([0cfa99a](https://github.com/morluto/rea/commit/0cfa99af58e2d9c6e11239e77ddc4fad9c3a870b))
+* **setup:** preserve OpenCode policy values and comments during V2 migration ([#25481](https://github.com/morluto/rea/issues/25481)) ([c7678a1](https://github.com/morluto/rea/commit/c7678a138f7fee6a90bfbd5f4347fb866c91dd3f))
 * **setup:** preserve Pi server activation during registration refresh ([#19693](https://github.com/morluto/rea/issues/19693)) ([1ca35a4](https://github.com/morluto/rea/commit/1ca35a402a5c2898097e90f1ddc658fcb8f47dd3))
 * **setup:** preserve the explicitly selected Vineflower launcher ([#22027](https://github.com/morluto/rea/issues/22027)) ([bb20c96](https://github.com/morluto/rea/commit/bb20c96149eef667a6cafedc5bcbd1cbf1c8e7cd))
 * **setup:** preserve YAML prompts and escapes in Hermes, Goose and DeepSeek Harness ([#25391](https://github.com/morluto/rea/issues/25391)) ([a9acf51](https://github.com/morluto/rea/commit/a9acf51d7d7eccccf553d8cef3a5546dcf3888a4))
@@ -4373,6 +4375,7 @@
 
 ### Documentation
 
+* **adb:** describe platform-specific process cleanup ([#25520](https://github.com/morluto/rea/issues/25520)) ([c426adb](https://github.com/morluto/rea/commit/c426adb1e5ca0dd18ace89c884dda635ab065ff9))
 * **adb:** explain readiness with a protocol-only banner ([#22388](https://github.com/morluto/rea/issues/22388)) ([b88ab09](https://github.com/morluto/rea/commit/b88ab09a14019ff8a73fdd3e2edf04332d57c6f4))
 * add a static VB6 native OCX investigation workflow ([#3810](https://github.com/morluto/rea/issues/3810)) ([1b35ba5](https://github.com/morluto/rea/commit/1b35ba50f429b6a4ff4fa7bb4896e65462e1fdd7))
 * **amiga:** distinguish a partial code payload from a missing HUNK_END ([#22511](https://github.com/morluto/rea/issues/22511)) ([ea8a78a](https://github.com/morluto/rea/commit/ea8a78a185254d63a488cc56f2e17a964c06da1d))
@@ -4444,6 +4447,7 @@
 * **artifacts:** distinguish OCI config decoding from blob verification ([#21258](https://github.com/morluto/rea/issues/21258)) ([4fd6614](https://github.com/morluto/rea/commit/4fd6614d4ea1a80bdd98d7b04536abdb404b43fb))
 * **artifacts:** distinguish unknown OCI blob references from unused files ([#21296](https://github.com/morluto/rea/issues/21296)) ([2ce18f1](https://github.com/morluto/rea/commit/2ce18f14dbad73c595b8f1e43fc7bc9aaa5e0320))
 * **artifacts:** explain auditd event count upper bounds ([#21950](https://github.com/morluto/rea/issues/21950)) ([8753ec6](https://github.com/morluto/rea/commit/8753ec61fea00cdf3d3f4272e0045758c354f7da))
+* **artifacts:** explain DTB and IL2CPP file-size ceilings ([#25513](https://github.com/morluto/rea/issues/25513)) ([f8d3805](https://github.com/morluto/rea/commit/f8d3805ede826f6ae5f116e62885b460d6c0cc46))
 * **artifacts:** explain how wheel verification skips oversized members ([#21266](https://github.com/morluto/rea/issues/21266)) ([5d7f6c1](https://github.com/morluto/rea/commit/5d7f6c14091252fb8eda5d946bc7a1e8d907e278))
 * **artifacts:** explain missing request fields despite Kubernetes verb counts ([#22370](https://github.com/morluto/rea/issues/22370)) ([ca519db](https://github.com/morluto/rea/commit/ca519dbe517b8d452f88244264442163a609f571))
 * **artifacts:** explain mixed-version Kubernetes audit request samples ([#21237](https://github.com/morluto/rea/issues/21237)) ([9969236](https://github.com/morluto/rea/commit/9969236b37c72c46d60a2ba1119eaf148e695c80))
@@ -5019,6 +5023,7 @@
 * **native:** distinguish budgeted export recovery from layout delivery ([#21227](https://github.com/morluto/rea/issues/21227)) ([3f348c6](https://github.com/morluto/rea/commit/3f348c600aadae6e31c4b6c26e7c5babbf849fc3))
 * **native:** distinguish ELF initializer slots sharing a file offset ([#22574](https://github.com/morluto/rea/issues/22574)) ([9e042ad](https://github.com/morluto/rea/commit/9e042ad8f317c4f5eb025d818fca02e1bf93592a))
 * **native:** distinguish Mach-O refusal from a cut JVM header ([#22996](https://github.com/morluto/rea/issues/22996)) ([c76513f](https://github.com/morluto/rea/commit/c76513f20ed4863900a33834bb88aac489ac15dd))
+* **native:** distinguish snapshot Evidence import from replay ([#25518](https://github.com/morluto/rea/issues/25518)) ([76cd130](https://github.com/morluto/rea/commit/76cd130992cc334df84ed2aa0be468544b7fe3b4))
 * **native:** distinguish truncated binary plist headers from decode errors ([#21568](https://github.com/morluto/rea/issues/21568)) ([c6dc688](https://github.com/morluto/rea/commit/c6dc6887a95fb41e788119581c4fb572eca25c5b))
 * **native:** distinguish truncated Hunk headers from invalid table sizes ([#21280](https://github.com/morluto/rea/issues/21280)) ([988f587](https://github.com/morluto/rea/commit/988f58763b311b6421cbd6be60e6f45c6859c14f))
 * **native:** explain how to page withheld procedure results ([#21232](https://github.com/morluto/rea/issues/21232)) ([b068566](https://github.com/morluto/rea/commit/b068566aab5837d145eb587c54d3cc4e83077b84))
