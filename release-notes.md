@@ -5639,6 +5639,7 @@
 
 ### Tests
 
+* **acceptance:** run each process and analysis rule through one adapter ([#25960](https://github.com/morluto/rea/issues/25960)) ([8cb8ef6](https://github.com/morluto/rea/commit/8cb8ef608ee2586e3986c4c700763ad8e2ebb372))
 * **adapters:** mark the remaining CLI and MCP suites as distinct adapters ([#20767](https://github.com/morluto/rea/issues/20767)) ([afd8303](https://github.com/morluto/rea/commit/afd830313d96aece02f28491072532cf2d82ea0f))
 * **adb:** bind snapshot cleanup fixtures to runtime ownership ([#4741](https://github.com/morluto/rea/issues/4741)) ([0c4d3bc](https://github.com/morluto/rea/commit/0c4d3bc2301e895ee925084d7cf1af752a929312))
 * **adb:** check parser facts without launching adb ([#24144](https://github.com/morluto/rea/issues/24144)) ([773fe0d](https://github.com/morluto/rea/commit/773fe0dea545c55c9b003613dacfc6c709698d67))
@@ -6041,6 +6042,7 @@
 * **flutter:** distinguish returned URI pages from source lower bounds ([#19353](https://github.com/morluto/rea/issues/19353)) ([9c50b11](https://github.com/morluto/rea/commit/9c50b11f419195a5d96c5a1ce36335cbd6b078dc))
 * **flutter:** mark the CLI and MCP boundary suites as distinct adapters ([#20659](https://github.com/morluto/rea/issues/20659)) ([5be87a1](https://github.com/morluto/rea/commit/5be87a1865a53ee99206e896ba90d5d8338f6cda))
 * fold boundary cases that differ only in their input ([#25952](https://github.com/morluto/rea/issues/25952)) ([9ac4ba7](https://github.com/morluto/rea/commit/9ac4ba7d69adb96da80778374518ae081ccf8777))
+* fold cases that differ only in their input ([#25951](https://github.com/morluto/rea/issues/25951)) ([0a1092c](https://github.com/morluto/rea/commit/0a1092c178ecfc0586adf0b79abc61c3dcc124d4))
 * fold nine more groups of near-identical cases ([#25955](https://github.com/morluto/rea/issues/25955)) ([f6343a9](https://github.com/morluto/rea/commit/f6343a9cccdc07e123a504e442e2a3e109ce4917))
 * fold twelve pairs of near-identical cases ([#25956](https://github.com/morluto/rea/issues/25956)) ([675e714](https://github.com/morluto/rea/commit/675e7148d2f84933133e0686b277abb9600ec251))
 * follow the host in the Hopper doctor and SQLite view fixtures ([#19484](https://github.com/morluto/rea/issues/19484)) ([757a639](https://github.com/morluto/rea/commit/757a63968c8578fc65378a14ea6bf0c42925d5e1))
@@ -6178,6 +6180,7 @@
 * keep the mixed tree and name budget order checks ([ac888ec](https://github.com/morluto/rea/commit/ac888ec75a6489a4f484458b32cf73169b14f803))
 * **kernel:** catch early queue drains and consolidate conversion failures ([#24805](https://github.com/morluto/rea/issues/24805)) ([629e793](https://github.com/morluto/rea/commit/629e7935aed8656ab0a84876dd9d811bddb98d08))
 * **keyed-archive:** check decoding on the archive reader ([#25358](https://github.com/morluto/rea/issues/25358)) ([f7857e5](https://github.com/morluto/rea/commit/f7857e5b30c21884c2969b87a1f71c7b02db4497))
+* **kuna:** check verifier comparisons without launching the verifier ([#25961](https://github.com/morluto/rea/issues/25961)) ([3263518](https://github.com/morluto/rea/commit/3263518733bef3888bd5cd19c7c3cc9b4353a61a))
 * **kuna:** let the session fixture close its clients ([#24816](https://github.com/morluto/rea/issues/24816)) ([bd9c9c2](https://github.com/morluto/rea/commit/bd9c9c2ea7d38293f815ad1f58764c8eff11697f))
 * **kuna:** share independent MCP target fixtures ([0ee20df](https://github.com/morluto/rea/commit/0ee20df3ca1a28e95c7a336a54c1819ad44debe0))
 * **kuna:** share installation and specification setup ([#24140](https://github.com/morluto/rea/issues/24140)) ([1dc8b7c](https://github.com/morluto/rea/commit/1dc8b7c7ecd9252ad1ef5686249eab3aa4409f8b))
