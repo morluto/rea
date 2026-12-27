@@ -189,10 +189,15 @@ class Ext4ImageVolume implements FilesystemImageVolume<Ext4Inode> {
 }
 
 const volumeLimitations = (
-  { filesystemBytes: declared, features, state }: Ext4Superblock,
+  { filesystemBytes: declared, features, state, reservedBytes }: Ext4Superblock,
   fileSize: number,
 ): string[] => {
   return [
+    ...(reservedBytes === null
+      ? []
+      : [
+          `ext4 superblock reserved fields contain ${String(reservedBytes.count)} nonzero byte(s), the first at offset 0x${reservedBytes.firstOffset.toString(16)}. These bytes were not interpreted.`,
+        ]),
     ...(fileSize < declared
       ? [
           `The ext4 superblock declares ${String(declared)} bytes but only ${String(fileSize)} are present.`,

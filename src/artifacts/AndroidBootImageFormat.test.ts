@@ -950,3 +950,18 @@ it.each([
     });
   },
 );
+
+it("reports nonzero reserved bytes in a modern boot header as unexposed", () => {
+  for (const version of [3, 4] as const) {
+    const clean = parsed(buildBootImage({ version }));
+    expect(clean.unexposedLayoutBytes).toBe(false);
+    const dirty = Buffer.from(buildBootImage({ version }));
+    dirty[24] = 0x5a;
+    dirty[39] = 0x01;
+    const facts = parsed(dirty);
+    expect(facts.unexposedLayoutBytes).toBe(true);
+    expect(facts.limitations).toContain(
+      `2 nonzero byte(s) in the boot image v${String(version)} header reserved bytes, the first at offset 24, were not decoded.`,
+    );
+  }
+});

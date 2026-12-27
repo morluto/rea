@@ -1,5 +1,8 @@
 import { expect, it } from "vitest";
-import { residentMftAttribute } from "../../../tests/fixtures/ntfsMftExtension.js";
+import {
+  mftFileNameAttribute,
+  residentMftAttribute,
+} from "../../../tests/fixtures/ntfsMftExtension.js";
 import {
   readMftAttributes,
   summarizeMftAttributes,
@@ -272,3 +275,95 @@ it.each([48, 49, 60, 71, 72])(
     expect(detail.attributeCoverage).toBe(summary.attributeCoverage);
   },
 );
+
+it.each([0x0100, 0x3ffe])(
+  "reports reserved NTFS attribute flag bits 0x%x as malformed",
+  (rawFlags) => {
+    const attribute = residentMftAttribute(0x80, 0, Buffer.from("data"));
+    attribute.writeUInt16LE(rawFlags, 12);
+    expect(scan(attribute)).toMatchObject({
+      attributeCoverage: "incomplete",
+      attributeIssue: {
+        kind: "malformed",
+        message: `NTFS attribute flags 0x${rawFlags.toString(16).padStart(4, "0")} set reserved bits`,
+      },
+      attributes: [],
+    });
+  },
+);
+
+it.each([0x0002, 0xc003])(
+  "reports an unsupported NTFS compression method 0x%x without using the bit-0 layout",
+  (rawFlags) => {
+    const attribute = nonresident();
+    attribute.writeUInt16LE(rawFlags, 12);
+    expect(scan(attribute)).toMatchObject({
+      attributeCoverage: "incomplete",
+      attributeIssue: {
+        kind: "malformed",
+        message: `NTFS attribute flags 0x${rawFlags.toString(16).padStart(4, "0")} use an unsupported compression method`,
+      },
+      attributes: [],
+    });
+  },
+);
+
+it("keeps a supported compressed control readable", () => {
+  const attribute = residentMftAttribute(0x80, 0, Buffer.from("data"));
+  attribute.writeUInt16LE(0x0001, 12);
+  expect(scan(attribute)).toMatchObject({
+    attributeCoverage: "complete",
+    attributeIssue: null,
+    attributes: [{ flags: 0x0001 }],
+  });
+});
+
+it("keeps readable siblings after a rejected attribute flag through both readers", () => {
+  const rejected = residentMftAttribute(0x80, 0, Buffer.from("data"));
+  rejected.writeUInt16LE(0x0100, 12);
+  const marker = Buffer.alloc(8);
+  marker.writeUInt32LE(0xffffffff);
+  const bytes = Buffer.concat([
+    rejected,
+    mftFileNameAttribute(1, "sibling"),
+    marker,
+  ]);
+  const detail = readMftAttributes(bytes, 0, bytes.length, 4096);
+  expect(detail).toMatchObject({
+    attributeCoverage: "incomplete",
+    attributeIssue: {
+      kind: "malformed",
+      message: "NTFS attribute flags 0x0100 set reserved bits",
+    },
+  });
+  expect(detail.attributes.map((attribute) => attribute.type)).toEqual([0x30]);
+  expect(detail.fileNames.map((file) => file.name)).toEqual(["sibling"]);
+  expect(summarizeMftAttributes(bytes, 0, bytes.length, 4096)).toEqual({
+    fileNameCount: 1,
+    fileNameCoverage: "incomplete",
+    attributeCoverage: "incomplete",
+  });
+});
+
+it("still stops the walk on a bad outer attribute length", () => {
+  const bad = residentMftAttribute(0x80, 0, Buffer.from("data"));
+  bad.writeUInt32LE(16, 4);
+  const marker = Buffer.alloc(8);
+  marker.writeUInt32LE(0xffffffff);
+  const bytes = Buffer.concat([bad, mftFileNameAttribute(2, "lost"), marker]);
+  const detail = readMftAttributes(bytes, 0, bytes.length, 4096);
+  expect(detail).toMatchObject({
+    attributes: [],
+    fileNames: [],
+    attributeCoverage: "incomplete",
+    attributeIssue: {
+      kind: "malformed",
+      message: "Invalid attribute length",
+    },
+  });
+  expect(summarizeMftAttributes(bytes, 0, bytes.length, 4096)).toEqual({
+    fileNameCount: 0,
+    fileNameCoverage: "incomplete",
+    attributeCoverage: "incomplete",
+  });
+});

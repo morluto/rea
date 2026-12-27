@@ -159,9 +159,9 @@ class AmfReader {
           return;
         }
         case 11: {
-          put("date", this.#double());
-          this.#short();
-          return;
+          const value = this.#double();
+          if (this.#short() !== 0) throw new InvalidPacket();
+          return put("date", value);
         }
         case 12:
           return put("string", this.#text(this.#word()));

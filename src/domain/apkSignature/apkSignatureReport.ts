@@ -35,6 +35,7 @@ export const apkSignerSchema = z.strictObject({
 const lineageNode = z.strictObject({
   certificate,
   flags: z.number().int().nonnegative(),
+  unknown_flags: z.number().int().nonnegative(),
   capabilities: z.strictObject({
     installed_data: z.boolean(),
     shared_uid: z.boolean(),

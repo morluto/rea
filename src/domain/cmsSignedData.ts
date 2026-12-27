@@ -438,7 +438,9 @@ const decode = (bytes: Uint8Array): CmsSignedData => {
     throw malformed(
       `SignedData version ${String(version)} is outside the supported set`,
     );
-  expectTag(fields[1], TAG.set, "digestAlgorithms");
+  const digestAlgorithms = expectTag(fields[1], TAG.set, "digestAlgorithms");
+  for (const [index, digestAlgorithm] of digestAlgorithms.children.entries())
+    algorithmOid(digestAlgorithm, `digestAlgorithm ${String(index)}`);
   const content = encapsulatedContent(fields[2]);
   let at = 3;
   const certificates: Asn1BerNode[] = [];

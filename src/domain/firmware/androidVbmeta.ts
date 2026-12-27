@@ -88,6 +88,7 @@ const HEADER_FLAGS: readonly (readonly [number, string])[] = [
   [AVB_HEADER_FLAG.HASHTREE_DISABLED, "HASHTREE_DISABLED"],
   [AVB_HEADER_FLAG.VERIFICATION_DISABLED, "VERIFICATION_DISABLED"],
 ];
+const HEADER_FLAG_MASK = HEADER_FLAGS.reduce((mask, [bit]) => mask | bit, 0);
 const HASHTREE_FLAGS: readonly (readonly [number, string])[] = [
   [AVB_HASHTREE_FLAG.DO_NOT_USE_AB, "DO_NOT_USE_AB"],
   [AVB_HASHTREE_FLAG.CHECK_AT_MOST_ONCE, "CHECK_AT_MOST_ONCE"],
@@ -173,6 +174,7 @@ export type AndroidVbmetaChild = {
 export interface AndroidVbmetaImage {
   readonly metadata: Omit<AndroidVbmetaMetadata, "kind">;
   readonly layoutSupported: boolean;
+  readonly unknownHeaderFlags: number;
   readonly authenticationAccounted: boolean;
   readonly auxiliaryAccounted: boolean;
   readonly children: readonly AndroidVbmetaChild[];
@@ -1125,6 +1127,11 @@ export const parseAndroidVbmeta = (
       limitations.push(
         `Algorithm type ${String(header.algorithmType)} is not a known AVB algorithm; the raw value is retained.`,
       );
+    const unknownHeaderFlags = (header.flags & ~HEADER_FLAG_MASK) >>> 0;
+    if (unknownHeaderFlags !== 0)
+      limitations.push(
+        `The header sets undefined flag bits 0x${unknownHeaderFlags.toString(16)}; the header may use flags this reader does not model.`,
+      );
     if (header.reservedNonZero)
       limitations.push("The header reserved field contains non-zero bytes.");
     const children: AndroidVbmetaChild[] = [];
@@ -1153,6 +1160,7 @@ export const parseAndroidVbmeta = (
     return {
       imageSize: header.imageSize,
       layoutSupported,
+      unknownHeaderFlags,
       authenticationAccounted: authentication.accounted,
       auxiliaryAccounted: auxiliary.accounted,
       children,

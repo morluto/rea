@@ -12,6 +12,7 @@ export type HashFactory = (
 
 const CHUNK_SIZE = 1024 * 1024;
 const EOCD_CD_OFFSET_FIELD = 16;
+const MAX_EOCD_CD_OFFSET = 0xffff_ffff;
 
 const u32le = (value: number): Uint8Array => {
   const out = new Uint8Array(4);
@@ -76,6 +77,7 @@ export const computeApkContentDigest = (
   const { centralDirectoryOffset, centralDirectorySize, eocdOffset } = tail;
   if (
     blockStart < 0 ||
+    blockStart > MAX_EOCD_CD_OFFSET ||
     blockStart > centralDirectoryOffset ||
     centralDirectoryOffset + centralDirectorySize !== eocdOffset ||
     eocdOffset + 22 > bytes.length
@@ -113,6 +115,7 @@ export const computeApkContentDigestStreaming = async (
   const { centralDirectoryOffset, centralDirectorySize, eocdOffset } = tail;
   if (
     blockStart < 0 ||
+    blockStart > MAX_EOCD_CD_OFFSET ||
     blockStart > centralDirectoryOffset ||
     centralDirectoryOffset + centralDirectorySize !== eocdOffset ||
     eocdOffset + 22 > source.size

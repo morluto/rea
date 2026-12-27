@@ -134,6 +134,24 @@ it.each(["FWS", "CWS"])(
   },
 );
 
+it("keeps the reserved PIX24 byte on tag 20 format 5 pixels", () => {
+  const raw = payload(Buffer.of(0, 10, 20, 30), 1, 1);
+  const cut = payload(Buffer.of(0, 10, 20), 1, 1);
+  const [valid, truncated] = images([swfTag(20, raw), swfTag(20, cut)]);
+  expect(valid?.metadata).toMatchObject({
+    bitmap_format: 5,
+    conversion: "png",
+    image_format: "png",
+  });
+  expect(pngRows(valid!.bytes, 2)).toEqual(Buffer.of(0, 10, 20, 30));
+  expect(truncated?.metadata).toMatchObject({
+    bitmap_format: 5,
+    conversion: "malformed",
+    image_format: null,
+  });
+  expect(truncated?.bytes).toEqual(cut);
+});
+
 it.each([20, 36])(
   "retains a readable ID when tag %i ends before the bitmap format",
   (code) => {

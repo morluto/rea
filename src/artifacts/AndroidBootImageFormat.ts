@@ -659,7 +659,13 @@ const parseModernBoot = (
     BOOT_V3_PAGE_SIZE,
   );
   requireExtent(fileSize, headerSize, "header", 0);
+  const reserved = new NonzeroByteCounts();
+  reserved.observe(prefix.subarray(24, 40), 24);
   const limitations: string[] = [];
+  if (reserved.firstNonzero !== undefined)
+    limitations.push(
+      `${String(reserved.nonzeroBytes)} nonzero byte(s) in the boot image v${String(headerVersion)} header reserved bytes, the first at offset ${String(reserved.firstNonzero)}, were not decoded.`,
+    );
   const os = decodeOsVersion(u32(prefix, 16), limitations);
   const commands = commandFields(
     prefix.subarray(44, 44 + BOOT_ARGS_SIZE + BOOT_EXTRA_ARGS_SIZE),
@@ -696,6 +702,7 @@ const parseModernBoot = (
     dataEnd,
     imageEnd: cursor,
     limitations,
+    unexposedLayoutBytes: reserved.firstNonzero !== undefined,
   });
 };
 

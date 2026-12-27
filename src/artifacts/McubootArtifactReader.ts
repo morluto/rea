@@ -207,6 +207,10 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
       limitations.push(
         "MCUboot header sets a compression flag; payload.bin holds the stored compressed bytes without decompression.",
       );
+    if (header.unknownFlags !== 0)
+      limitations.push(
+        `The MCUboot header sets undefined flag bits 0x${header.unknownFlags.toString(16)}; the header may use flags this reader does not model.`,
+      );
     if (unfilledPadding !== -1)
       limitations.push(
         `The ${String(headerPadding.length)} byte(s) between the MCUboot image_header and the payload are neither all 0x00 nor all 0xff, with the first byte that breaks the fill at file offset ${String(MCUBOOT_HEADER_MIN_BYTES + unfilledPadding)}. These bytes are not exposed as entries.`,
@@ -307,7 +311,8 @@ export class McubootArtifactReader extends PositionalArtifactReader<McubootMetad
           hasInvalidDigest ||
           firstNonErased !== undefined ||
           unfilledPadding !== -1 ||
-          encrypted
+          encrypted ||
+          header.unknownFlags !== 0
             ? "unknown"
             : "complete",
         limitations,
