@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
+import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
@@ -15,8 +16,8 @@ const flatSourceMap = (
 ) => ({ version: 3, sources, sourcesContent, names: [], mappings });
 
 const graphThroughBothSurfaces = async (cli: TestCli, root: string) => {
-  const { graph } = await analyzeJavaScriptFixtureResult(root);
-  const mcp = await analyzeJavaScriptFixtureResult(root);
+  const { graph } = await analyzeJavaScriptDirectory("CLI", cli, root);
+  const mcp = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
   expect(mcp.graph).toEqual(graph);
   return graph;
 };

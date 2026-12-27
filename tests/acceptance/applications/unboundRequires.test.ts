@@ -437,7 +437,7 @@ it("retains conditional Electron boundaries without resolving their roles", asyn
   );
 });
 
-it("retains loader uncertainty in Electron semantic paths over MCP", async () => {
+it("retains loader uncertainty in Electron semantic paths", async () => {
   const root = await createTestTempDirectory(
     "rea-electron-semantic-authority-",
   );

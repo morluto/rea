@@ -70,7 +70,7 @@ const workerReferences = (graph: JavaScriptApplicationGraph) =>
       })),
     );
 
-it("promotes Worker URLs only for known constructor bindings through the CLI", async () => {
+it("promotes Worker URLs only for known constructor bindings", async () => {
   const root = await createTestTempDirectory("rea-worker-identity-");
   const resolvedWorker = (
     prefix: string,
@@ -198,7 +198,7 @@ it("promotes Worker URLs only for known constructor bindings through the CLI", a
     });
 });
 
-it("resolves module-relative Worker URL constructors through the compiled CLI", async () => {
+it("resolves module-relative Worker URL constructors", async () => {
   const root = await createTestTempDirectory("rea-worker-module-url-");
   const cases = [
     {
@@ -339,7 +339,7 @@ it("resolves module-relative Worker URL constructors through the compiled CLI", 
   );
 });
 
-it("keeps unsupported Worker URL expressions and missing exact files unresolved through the CLI", async () => {
+it("keeps unsupported Worker URL expressions and missing exact files unresolved", async () => {
   const root = await createTestTempDirectory("rea-worker-url-unknown-");
   const malformedPercentPaths = [
     ["./worker%.js", "worker%.js"],
@@ -591,7 +591,7 @@ cliTest(
   },
 );
 
-it("keeps Node Worker filesystem strings unresolved through the compiled CLI", async () => {
+it("keeps Node Worker filesystem strings unresolved", async () => {
   const root = await createTestTempDirectory("rea-node-worker-filesystem-");
   const cases = [
     {
@@ -643,7 +643,7 @@ it("keeps Node Worker filesystem strings unresolved through the compiled CLI", a
     });
 });
 
-it("resolves source-directory Node Worker filenames as Node entrypoints through the compiled CLI", async () => {
+it("resolves source-directory Node Worker filenames as Node entrypoints", async () => {
   const root = await createTestTempDirectory("rea-node-worker-anchored-");
   const requirePath = 'const path = require("node:path");';
   const requireWorker = 'const { Worker } = require("node:worker_threads");';
@@ -777,7 +777,7 @@ it("resolves source-directory Node Worker filenames as Node entrypoints through 
   expect(workers).toEqual(expect.arrayContaining(expected));
 });
 
-it("keeps Node Worker URLs unresolved when options may set eval through the compiled CLI", async () => {
+it("keeps Node Worker URLs unresolved when options may set eval", async () => {
   const root = await createTestTempDirectory("rea-node-worker-url-eval-");
   const url = 'new URL("./worker.js", import.meta.url)';
   const named = 'import { Worker } from "node:worker_threads";';
@@ -824,7 +824,7 @@ it("keeps Node Worker URLs unresolved when options may set eval through the comp
     });
 });
 
-it("keeps URL and source-directory Worker paths with one spelling distinct through the compiled CLI", async () => {
+it("keeps URL and source-directory Worker paths with one spelling distinct", async () => {
   const root = await createTestTempDirectory("rea-node-worker-path-base-");
   await writeFixtureFiles(root, {
     "src/main.mjs": [
@@ -859,7 +859,7 @@ it("keeps URL and source-directory Worker paths with one spelling distinct throu
 });
 
 it.skipIf(process.platform === "win32")(
-  "keeps file-URL drive letters distinct from encoded POSIX paths through the compiled CLI",
+  "keeps file-URL drive letters distinct from encoded POSIX paths",
   async () => {
     const root = await createTestTempDirectory("rea-worker-url-drive-");
     await writeFixtureFiles(root, {
