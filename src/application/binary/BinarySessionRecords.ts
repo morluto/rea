@@ -11,6 +11,7 @@ import type { BinaryTarget } from "../../domain/binaryTargetTypes.js";
 import type { Evidence } from "../../domain/evidence.js";
 import type { EvidenceBundle } from "../../domain/evidenceBundle.js";
 import type { JsonValue } from "../../domain/jsonValue.js";
+import { NoBinaryOpenError } from "../../domain/configurationErrors.js";
 import { evidenceBundleForTarget } from "../../domain/evidenceBundle.js";
 import {
   EvidenceIntegrityError,
@@ -21,6 +22,7 @@ import type { InvestigationStatistics } from "../../domain/investigationLifecycl
 import {
   AnalysisCapabilityUnavailableError,
   cancelledBy,
+  isAborted,
   OwnerCancellation,
 } from "../../domain/analysisErrorCore.js";
 import type { UnknownRegistryError } from "../../domain/unknownRegistryError.js";
@@ -86,6 +88,11 @@ export interface ActiveAnalysisBinding {
   readonly target: BinaryTarget;
   readonly profile: AnalysisProfileCommitment | null;
   readonly profilelessWorkflowProfile?: AnalysisProfileCommitment;
+}
+
+interface SnapshotExportBinding {
+  readonly target: BinaryTarget;
+  readonly profile: AnalysisProfileCommitment;
 }
 
 export interface WorkflowSnapshotRecordInput {
@@ -272,6 +279,35 @@ export abstract class BinarySessionRecords {
   exportAnalysisSnapshot(
     ownership?: "immutable",
   ): Result<AnalysisSnapshot, AnalysisError> {
+    const binding = this.snapshotExportBinding();
+    if (!binding.ok) return binding;
+    return this.#exportBoundSnapshot(
+      binding.value,
+      this.immutableEvidenceBundle(),
+      ownership,
+    );
+  }
+
+  async prepareAnalysisSnapshot(
+    operation: string,
+    signal?: AbortSignal,
+  ): Promise<Result<AnalysisSnapshot, AnalysisError>> {
+    const binding = this.snapshotExportBinding();
+    if (!binding.ok) return binding;
+    const evidence = await this.snapshotEvidenceBundle(operation, signal);
+    if (!evidence.ok) return evidence;
+    if (isAborted(signal)) return err(cancelledBy(operation, signal));
+    return this.#exportBoundSnapshot(
+      binding.value,
+      evidence.value,
+      "immutable",
+    );
+  }
+
+  protected snapshotExportBinding(): Result<
+    SnapshotExportBinding,
+    AnalysisError
+  > {
     const active = this.activeAnalysisBinding();
     if (this.#snapshotInvalidated)
       return err(
@@ -304,16 +340,20 @@ export abstract class BinarySessionRecords {
           "The active session does not have a supported snapshot binding with replayable workflow observations for this target.",
         ),
       );
+    if (target === undefined || profile === undefined)
+      return err(new NoBinaryOpenError());
+    return ok({ target, profile });
+  }
+
+  #exportBoundSnapshot(
+    { target, profile }: SnapshotExportBinding,
+    evidence: EvidenceBundle,
+    ownership?: "immutable",
+  ): Result<AnalysisSnapshot, AnalysisError> {
     return this.#snapshot.export(
       target,
       profile,
-      target === undefined
-        ? this.#records.immutableEvidenceBundle()
-        : evidenceBundleForTarget(
-            this.#records.immutableEvidenceBundle(),
-            target.sha256,
-            "immutable",
-          ),
+      evidenceBundleForTarget(evidence, target.sha256, "immutable"),
       ownership,
     );
   }
