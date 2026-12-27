@@ -1018,7 +1018,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
     )
     .parse(jobs.build?.steps);
   const prepare = buildSteps.findIndex(
-    (step) => step.run === "npm run test:prepare",
+    (step) => step.run === "node --run test:prepare",
   );
   const stage = buildSteps.findIndex((step) =>
     step.run?.includes("portable-build-cache.mjs snapshot"),
