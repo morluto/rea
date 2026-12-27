@@ -171,14 +171,14 @@ describe("FirmwareMmioProvider", () => {
         base_address: "0xbfc00000",
         scan_offset: 2,
       },
-      ["scan_offset"],
+      { path: ["scan_offset"], reason: "invalid_format" },
     ],
     [
       "a base address past 32 bits",
       { base_address: "0x100000000" },
-      ["base_address"],
+      { path: ["base_address"], reason: "out_of_range" },
     ],
-  ])("attributes %s to the caller's input", async (_name, options, path) => {
+  ])("attributes %s to the caller's input", async (_name, options, issue) => {
     const provider = closedAfterTest(new FirmwareMmioProvider());
     const result = await provider.inspect(
       await request(Buffer.alloc(64), options),
@@ -187,7 +187,7 @@ describe("FirmwareMmioProvider", () => {
       throw new Error("Expected an input error");
     expect(projectAnalysisError(result.error)).toMatchObject({
       code: "invalid_request",
-      details: { issues: [{ path }] },
+      details: { issues: [issue] },
     });
   });
 
