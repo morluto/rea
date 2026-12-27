@@ -188,6 +188,8 @@
 - Keep the interrupt name in a firmware vector table when multiple CMSIS-SVD peripherals agree on it. Leave the peripheral unspecified and report conflicting names as ambiguous. [#24617](https://github.com/morluto/rea/issues/24617). Thanks @AryanGurav106.
 - Identify the PE signature and COFF header, section table or mapped section that exceeds the file, including its offset and byte counts.
 
+- Report lower bounds when a PE resource walk stops early, and give an exact entry-budget retry only when the full inventory count is known and fits the ceiling. [#25533](https://github.com/morluto/rea/pull/25533). Thanks @2SinceJuly.
+
 - Report unknown inventory coverage when a PS-X EXE has nonzero reserved header bytes. Available header and text members remain readable. [#24719](https://github.com/morluto/rea/pull/24719). Thanks @XiaoBinGan.
 
 - Report the recorded Delphi MAP program entry coordinate and its line in the MAP, including the first conflicting declaration if present. [#2373](https://github.com/morluto/rea/issues/2373)

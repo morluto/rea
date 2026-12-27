@@ -4,6 +4,7 @@ import {
   PE_RESOURCE_ENTRY_BYTES,
   PE_RESOURCE_ENTRY_LIMIT,
   PE_RESOURCE_NAME_PREFIX_BYTES,
+  peResourceEntryFailure,
   peResourceRangeFits,
   readPeResourceDataEntryFacts,
   readPeResourceDirectoryFacts,
@@ -194,6 +195,7 @@ const parsePeResourceInventory = async (
     path: PeResourceIdentity[],
     entryLocations: Range[],
     ancestors: ReadonlySet<number>,
+    lastBranch: boolean,
   ): Promise<void> => {
     if (ancestors.has(at)) peFailure("Cyclic PE resource directory.");
     const header = relative(at, PE_RESOURCE_DIRECTORY_BYTES);
@@ -203,13 +205,14 @@ const parsePeResourceInventory = async (
     const { namedEntries: named, idEntries: ids, entryCount: count } = facts;
     const entriesBytes = PE_RESOURCE_ENTRY_BYTES * count;
     relative(at, PE_RESOURCE_DIRECTORY_BYTES + entriesBytes);
-    if (count > maxEntries - examined)
-      limit(
-        "PE resource directory entry budget exceeded; no partial inventory was returned.",
-        PE_RESOURCE_ENTRY_LIMIT,
+    const required = examined + count;
+    if (required > maxEntries)
+      throw peResourceEntryFailure(
+        required,
         maxEntries,
+        lastBranch && path.length === 2 ? "exact" : "minimum",
       );
-    examined += count;
+    examined = required;
     const directory = {
       path,
       entry_locations: entryLocations,
@@ -269,7 +272,13 @@ const parsePeResourceInventory = async (
           peFailure(
             "Unsupported resource tree deeper than type/name/language.",
           );
-        await visit(offset, next, locations, nested);
+        await visit(
+          offset,
+          next,
+          locations,
+          nested,
+          lastBranch && index === count - 1,
+        );
       } else {
         if (next.length !== 3)
           peFailure(
@@ -307,7 +316,7 @@ const parsePeResourceInventory = async (
       }
     }
   };
-  if (layout.size > 0) await visit(0, [], [], new Set());
+  if (layout.size > 0) await visit(0, [], [], new Set(), true);
   rejectOverlappingRanges(occupied);
   const hashes = new Map<string, string>();
   for (const resource of resources) {
