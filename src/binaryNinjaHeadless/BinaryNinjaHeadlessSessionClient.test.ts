@@ -902,6 +902,24 @@ describe("Binary Ninja headless cleanup retention", () => {
   });
 });
 
+const stallFirstBridge = (mode: string) => {
+  const requested = phaseArrival();
+  let launches = 0;
+  const launcher: BinaryNinjaHeadlessLauncher = async (options) => {
+    if (launches++ > 0) return fixtureLauncher("normal")(options);
+    const spawned = await fixtureLauncher(mode)(options);
+    spawned.process.stderr?.once("data", () => requested.arrive());
+    return spawned;
+  };
+  return {
+    requested,
+    launcher,
+    get launches() {
+      return launches;
+    },
+  };
+};
+
 describe("Binary Ninja headless cancellation", () => {
   it("cancels a queued request without releasing another caller’s active turn", async () => {
     const gate = phaseGate();
@@ -965,9 +983,12 @@ describe("Binary Ninja headless cancellation", () => {
     );
     try {
       await gate.reached(pending, "late launch");
-      controller.abort();
+      const reason = new ProviderCleanupError("foreign", ["other-owner"], {});
+      controller.abort(reason);
       gate.release();
-      expectFailure(await pending, AnalysisCancelledError);
+      expect(expectFailure(await pending, AnalysisCancelledError).cause).toBe(
+        reason,
+      );
       expect(attempts).toEqual(["SIGTERM", "verify"]);
       for (const child of children)
         expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
@@ -980,17 +1001,11 @@ describe("Binary Ninja headless cancellation", () => {
   it.each(["cold", "warm", "cancel"])(
     "bounds the first health count and releases the interpreter (%s)",
     async (mode) => {
-      const requested = phaseArrival();
+      const bridge = stallFirstBridge("hang-health");
       const controller = new AbortController();
-      let launches = 0;
       const client = createClient(await createTarget(), "normal", {
         startupTimeoutMs: 1000,
-        launcher: async (options) => {
-          if (launches++ > 0) return fixtureLauncher("normal")(options);
-          const spawned = await fixtureLauncher("hang-health")(options);
-          spawned.process.stderr?.once("data", () => requested.arrive());
-          return spawned;
-        },
+        launcher: bridge.launcher,
       });
       try {
         if (mode !== "cold") unwrap(await client.execute("list_documents", {}));
@@ -1004,7 +1019,7 @@ describe("Binary Ninja headless cancellation", () => {
             ]),
           },
         );
-        await requested.reached(pending, "health count");
+        await bridge.requested.reached(pending, "health count");
         if (mode === "cancel") {
           controller.abort();
           expectFailure(await pending, AnalysisCancelledError);
@@ -1014,7 +1029,7 @@ describe("Binary Ninja headless cancellation", () => {
             ready: true,
             string_count: 2,
           });
-          expect(launches).toBe(2);
+          expect(bridge.launches).toBe(2);
         } else {
           const closing = client.close();
           const failure = expectFailure(await pending, AnalysisTimeoutError);
@@ -1045,6 +1060,7 @@ describe("Binary Ninja headless cancellation", () => {
         AnalysisTimeoutError,
       );
       expect(failure).toMatchObject({
+        cause: { name: "TimeoutError" },
         limit: { setting: "binary-ninja-headless.startup_timeout_ms" },
       });
       expect(failure.remediationAction).toContain("update_analysis_settings");
@@ -1056,29 +1072,39 @@ describe("Binary Ninja headless cancellation", () => {
     }
   });
 
-  it("stops the interpreter when the caller cancels during load, then recovers", async () => {
-    const target = await createTarget();
-    const client = createClient(target, "slow-open");
-    try {
+  it.each(["hang", "hang-open", "hang-functions"])(
+    "keeps a typed abort reason separate from bridge cleanup and recovers (%s)",
+    async (mode) => {
+      const bridge = stallFirstBridge(mode);
       const controller = new AbortController();
-      const pending = client.execute(
-        "list_procedures",
-        {},
-        {
-          signal: controller.signal,
-        },
-      );
-      setTimeout(() => controller.abort(new Error("caller moved on")), 50);
-      expectFailure(await pending, AnalysisCancelledError);
-      for (const child of children)
-        if (child.exitCode === null && child.signalCode === null)
-          await once(child, "exit");
-      const recovered = unwrap(await client.execute("list_procedures", {}));
-      expect(recovered.result).toHaveLength(2);
-    } finally {
-      expect(await client.close()).toMatchObject({ ok: true });
-    }
-  });
+      const reason = new ProviderCleanupError("foreign", ["other-owner"], {});
+      const client = createClient(await createTarget(), "normal", bridge);
+      try {
+        const pending = client.execute(
+          "list_procedures",
+          {},
+          { signal: controller.signal },
+        );
+        await bridge.requested.reached(pending, mode);
+        controller.abort(reason);
+        const failure = expectFailure(await pending, AnalysisCancelledError);
+        expect(failure.operation).toBe("list_procedures");
+        expect(failure.cause).toBe(reason);
+        expect(failure.cleanupIncomplete).toBe(false);
+        expect(failure.cleanupResources).toEqual([]);
+        for (const child of children)
+          expect(child.exitCode ?? child.signalCode).not.toBeNull();
+        const recovered = unwrap(await client.execute("list_procedures", {}));
+        expect(recovered.result).toHaveLength(2);
+        expect(bridge.launches).toBe(2);
+      } finally {
+        controller.abort();
+        expect(await client.close()).toMatchObject({ ok: true });
+      }
+      expect(reason.cleanupIncomplete).toBe(true);
+      expect(reason.cleanupResources).toEqual(["other-owner"]);
+    },
+  );
 });
 
 describe("Binary Ninja headless protocol and close", () => {

@@ -279,12 +279,12 @@ const handle = (request) => {
   const reply = (result) => send({ id, ok: true, result });
   const failure = (code, message, details = {}) =>
     send({ id, ok: false, error: { code, message, details } });
+  if (mode === `hang-${op}`) {
+    process.stderr.write(`${op} requested\n`);
+    return undefined;
+  }
   switch (op) {
     case "health":
-      if (mode === "hang-health") {
-        process.stderr.write("health requested\n");
-        return undefined;
-      }
       return reply({
         open: open && mode !== "health-closed",
         core_version: mode === "health-core" ? "changed" : ready.core_version,
@@ -313,38 +313,30 @@ const handle = (request) => {
           "Binary Ninja loaded the file as Mapped; REA admitted it as pe",
           { view_type: "Mapped", format: params.format },
         );
-      if (mode === "hang-open") return undefined;
       if (mode === "exit-during-open") process.exit(9);
-      const respond = () => {
-        open = true;
-        openPath = params.path;
-        reply({
-          path: mode === "wrong-path" ? "other" : params.path,
-          raw_sha256: mode === "wrong-digest" ? "f".repeat(64) : params.sha256,
-          raw_length: 64,
-          view_type: mode === "wrong-view" ? "PE" : "ELF",
-          architecture: "x86_64",
-          platform: "linux-x86_64",
-          entry_point: "0x140001000",
-          start: "0x140000000",
-          end: "0x140010000",
-          length: 65536,
-          address_size: 8,
-          endianness: "LittleEndian",
-          analysis_state: "IdleState",
-          function_count: functions.length,
-          segment_count: 3,
-          has_symbols: true,
-          relocatable: true,
-          core_version: mode === "wrong-core" ? "changed" : ready.core_version,
-          load_and_analysis_ms: 12,
-        });
-      };
-      if (mode === "slow-open") {
-        setTimeout(respond, 400);
-        return undefined;
-      }
-      return respond();
+      open = true;
+      openPath = params.path;
+      return reply({
+        path: mode === "wrong-path" ? "other" : params.path,
+        raw_sha256: mode === "wrong-digest" ? "f".repeat(64) : params.sha256,
+        raw_length: 64,
+        view_type: mode === "wrong-view" ? "PE" : "ELF",
+        architecture: "x86_64",
+        platform: "linux-x86_64",
+        entry_point: "0x140001000",
+        start: "0x140000000",
+        end: "0x140010000",
+        length: 65536,
+        address_size: 8,
+        endianness: "LittleEndian",
+        analysis_state: "IdleState",
+        function_count: functions.length,
+        segment_count: 3,
+        has_symbols: true,
+        relocatable: true,
+        core_version: mode === "wrong-core" ? "changed" : ready.core_version,
+        load_and_analysis_ms: 12,
+      });
     }
     case "functions":
       if (!open)
@@ -440,6 +432,7 @@ if (mode === "fatal") {
   process.exit(3);
 }
 if (mode === "hang") {
+  process.stderr.write("waiting before ready\n");
   setInterval(() => undefined, 1_000);
 } else {
   send(ready);

@@ -7,6 +7,7 @@ import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import { parseLimitConstraint } from "../domain/parseFailureAnalysisError.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { AbortedWait } from "../process/AbortablePromise.js";
 import {
   Utf8NdjsonLineBuffer,
   Utf8NdjsonOversizeError,
@@ -30,6 +31,10 @@ export type BinaryNinjaHeadlessLauncher = (
 ) => Promise<SpawnedOwnedProviderProcess>;
 
 const DEFAULT_MAX_DIAGNOSTIC_BYTES = 64 * 1024;
+
+const checkInterruption = (signal?: AbortSignal): void => {
+  if (signal?.aborted === true) throw new AbortedWait(signal.reason);
+};
 
 export class BinaryNinjaBridgeRequestError extends Error {
   constructor(
@@ -120,7 +125,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
   async start(signal?: AbortSignal): Promise<BinaryNinjaBridgeReadyFrame> {
     if (this.#spawned !== undefined)
       throw new Error("Binary Ninja bridge cannot be started twice");
-    signal?.throwIfAborted();
+    checkInterruption(signal);
     this.#replyBytes =
       this.#options.readMaxReplyBytes() ?? DEFAULT_BINARY_NINJA_MAX_REPLY_BYTES;
     let spawned: SpawnedOwnedProviderProcess;
@@ -139,7 +144,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
         ...(signal === undefined ? {} : { signal }),
       });
     } catch (cause: unknown) {
-      if (signal?.aborted === true) throw signal.reason;
+      checkInterruption(signal);
       throw new BinaryNinjaBridgeProcessError(
         "spawn",
         `Binary Ninja bridge interpreter could not be started: ${errorMessage(cause)}`,
@@ -174,7 +179,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
         this.diagnostics(),
       );
     }
-    signal?.throwIfAborted();
+    checkInterruption(signal);
     return new Promise<BinaryNinjaBridgeReadyFrame>((resolve, reject) => {
       if (this.#failure !== undefined) {
         reject(this.#failure);
@@ -183,7 +188,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
       const onAbort = (): void => {
         this.#readyWaiter = undefined;
         void this.#beginStop();
-        reject(signal?.reason);
+        reject(new AbortedWait(signal?.reason));
       };
       this.#readyWaiter = {
         resolve: (frame) => {
@@ -242,7 +247,8 @@ export class BinaryNinjaHeadlessBridgeProcess {
           this.diagnostics(),
         ),
       );
-    if (signal?.aborted === true) return Promise.reject(signal.reason);
+    if (signal?.aborted === true)
+      return Promise.reject(new AbortedWait(signal.reason));
     if (op !== "close")
       this.#replyBytes =
         this.#options.readMaxReplyBytes() ??
@@ -278,7 +284,7 @@ export class BinaryNinjaHeadlessBridgeProcess {
       const onAbort = (): void => {
         this.#pending.delete(id);
         void this.#beginStop();
-        reject(signal?.reason);
+        reject(new AbortedWait(signal?.reason));
       };
       this.#pending.set(id, {
         op,

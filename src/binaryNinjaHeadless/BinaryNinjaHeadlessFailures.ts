@@ -14,6 +14,7 @@ import {
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
+import { AbortedWait } from "../process/AbortablePromise.js";
 import { Utf8NdjsonOversizeError } from "../process/Utf8NdjsonLineBuffer.js";
 import type { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import type { ProviderFailureDialect } from "../providers/classifyProviderFailure.js";
@@ -121,25 +122,25 @@ export const binaryNinjaFailureDialect = (
         diagnostic === undefined
           ? startupContext
           : { capturedOutput: diagnostic };
-      if (deadline !== undefined) {
-        if (deadline.interruption === "timeout")
-          return new AnalysisTimeoutError(operation, deadline.timeoutMs, {
-            cause,
-            limit: analysisSettingLimit(
-              "binary-ninja-headless.startup_timeout_ms",
-              deadline.timeoutMs,
-              undefined,
-            ),
-            ...context,
-            userMessage:
-              startup === undefined
-                ? `Binary Ninja did not finish checking the open view within the ${String(deadline.timeoutMs)} ms readiness budget.`
-                : `Binary Ninja did not finish importing its API, loading the target and completing analysis within ${String(deadline.timeoutMs)} ms.`,
-            remediationAction: `Use update_analysis_settings with setting binary-ninja-headless.startup_timeout_ms and action set above ${String(deadline.timeoutMs)}, or increase ${STARTUP_TIMEOUT_SETTING} for the next CLI invocation. Retry the operation.`,
-          });
-        if (deadline.interruption === "cancelled")
-          return cancelledBy(operation, deadline.signal, context);
-      }
+      if (deadline?.interruption === "timeout")
+        return new AnalysisTimeoutError(operation, deadline.timeoutMs, {
+          cause: cause instanceof AbortedWait ? cause.carried : cause,
+          limit: analysisSettingLimit(
+            "binary-ninja-headless.startup_timeout_ms",
+            deadline.timeoutMs,
+            undefined,
+          ),
+          ...context,
+          userMessage:
+            startup === undefined
+              ? `Binary Ninja did not finish checking the open view within the ${String(deadline.timeoutMs)} ms readiness budget.`
+              : `Binary Ninja did not finish importing its API, loading the target and completing analysis within ${String(deadline.timeoutMs)} ms.`,
+          remediationAction: `Use update_analysis_settings with setting binary-ninja-headless.startup_timeout_ms and action set above ${String(deadline.timeoutMs)}, or increase ${STARTUP_TIMEOUT_SETTING} for the next CLI invocation. Retry the operation.`,
+        });
+      if (cause instanceof AbortedWait)
+        return cancelledBy(operation, cause, context);
+      if (deadline?.interruption === "cancelled")
+        return cancelledBy(operation, deadline.signal, context);
       if (options?.signal?.aborted === true)
         return cancelledBy(operation, options.signal, context);
       const size =
