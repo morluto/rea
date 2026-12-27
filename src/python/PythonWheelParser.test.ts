@@ -308,6 +308,48 @@ it("inventories a ZIP with no .dist-info directory and leaves metadata unknown",
   expect(report.limitations).toContain(WHEEL_LIMITATIONS.noDistInfo);
 });
 
+it.each([
+  { version: "2.3", include: false, missing: false },
+  { version: "2.4", include: true, missing: false },
+  { version: "2.4", include: false, missing: true },
+  { version: "2.10", include: false, missing: true },
+])(
+  "checks declared wheel licenses for metadata $version with the nested file present: $include",
+  async ({ version, include, missing }) => {
+    const nested = `${DIST_INFO}/licenses/vendor/COPYING`;
+    const bytes = await pythonWheelFixture({
+      members: {
+        [`${DIST_INFO}/METADATA`]: `Metadata-Version: ${version}
+Name: demo-pkg
+Version: 1.2.3
+License-File: LICENSE
+license-file: vendor/COPYING
+License-File: vendor/COPYING
+
+License-File: body-only
+`,
+        [`${DIST_INFO}/licenses/LICENSE`]: "license",
+        [`${DIST_INFO}/vendor/COPYING`]: "wrong directory",
+        [nested]: include ? "required file" : null,
+      },
+    });
+    const report = await parse(bytes);
+    expect(report.record?.rows_without_member).toEqual([]);
+    expect(report.metadata?.name).toBe("demo-pkg");
+    expect(
+      report.limitations.filter((line) => line.includes("License-File")),
+    ).toEqual(
+      missing
+        ? [
+            WHEEL_LIMITATIONS.missingLicenses(`${DIST_INFO}/licenses/`, [
+              "vendor/COPYING",
+            ]),
+          ]
+        : [],
+    );
+  },
+);
+
 it("decodes no metadata when more than one .dist-info directory is present", async () => {
   const report = await parse(
     await pythonWheelFixture({
