@@ -1213,6 +1213,10 @@ it.for([
     ["tests/boundary/cli/artifactInputLimits.test.ts"],
   ],
   [
+    "src/artifacts/ArArtifactReader.ts",
+    ["tests/acceptance/arArchiveExtraction.test.ts"],
+  ],
+  [
     "src/artifacts/tar/TarArtifactReader.ts",
     [
       "tests/acceptance/tarArchiveCli.test.ts",

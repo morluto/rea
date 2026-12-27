@@ -240,6 +240,10 @@ const EXPLICIT_TEST_OWNERS = [
     "src/domain/managed/managedMemberPointers.ts",
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],
+  [
+    "src/artifacts/ArArtifactReader.ts",
+    "tests/acceptance/arArchiveExtraction.test.ts",
+  ],
   ...[
     "tests/acceptance/tarArchiveCli.test.ts",
     "tests/boundary/mcp/tarArchiveMcp.test.ts",
