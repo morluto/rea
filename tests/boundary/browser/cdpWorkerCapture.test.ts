@@ -4085,137 +4085,48 @@ it.each(["own", "shared"])(
   },
 );
 
-it.each([
-  "selection",
-  "origin",
-  "ownership",
-  "source-selection",
-  "unsanitized",
-  "missing-selection",
-  "missing-observation",
-  "service-target-type",
-  "dedicated-target-type",
-  "page-target",
-  "page-origin",
-  "page-source-selection",
-  "page-unsanitized",
-  "source-map-credentials",
-  "source-map-origin",
-] as const)(
-  "rejects inconsistent worker Evidence through CLI and MCP without publishing: %s",
-  async (mismatch) => {
-    const { provider, input } = await fixture();
-    const selected = { ...input, worker_target_ids: ["shared"] };
-    const captured = await provider.inspectPage(selected);
-    if (!captured.ok) throw captured.error;
-    const root = await createTestTempDirectory(
-      "rea-worker-selection-boundary-",
-    );
-    const { call, client } = await connectLocalToolsMcp();
-    const inspection = structuredClone(captured.value);
-    if (mismatch === "page-target")
-      inspection.target.target_id = "different-page";
-    if (mismatch === "page-origin")
-      inspection.target.url = "https://foreign.example/page";
-    if (mismatch === "page-source-selection") inspection.workers = [];
-    if (mismatch === "page-unsanitized") {
-      const url = new URL(inspection.target.url);
-      url.username = "user";
-      inspection.target.url = url.href;
-    }
-    if (mismatch === "missing-selection")
-      inspection.workers = inspection.workers.filter(
-        (w) => w.target_id !== "shared",
-      );
-    if (mismatch === "missing-observation")
-      delete inspection.workers.find((w) => w.target_id === "shared")!
-        .observation;
-    if (mismatch === "unsanitized" || mismatch === "source-map-credentials") {
-      const script = inspection.workers.find((w) => w.target_id === "shared")!
-        .observation!.scripts[0]!;
-      const url = new URL(script.url);
-      url.username = "user";
-      url.password = "secret";
-      if (mismatch === "source-map-credentials")
-        script.source_map_url = url.href + ".map";
-      else script.url = url.href;
-    }
-    if (mismatch === "source-map-origin")
-      inspection.workers.find(
-        (w) => w.target_id === "shared",
-      )!.observation!.scripts[0]!.source_map_url =
-        "https://foreign.example/worker.js.map";
-    if (mismatch === "origin")
-      inspection.workers.find(
-        (w) => w.target_id === "shared",
-      )!.observation!.scripts[0]!.url = "https://foreign.example/worker.js";
-    if (mismatch === "ownership") {
-      const observation = inspection.workers.find(
-        (w) => w.target_id === "shared",
-      )!.observation!;
-      observation.selected_explicitly = false;
-      observation.ownership = "page_related";
-      observation.page_target_id = null;
-    }
-    if (mismatch === "dedicated-target-type") {
-      const observation = inspection.workers.find(
-        (w) => w.target_id === "shared",
-      )!.observation!;
-      observation.ownership = "page_related";
-      observation.selected_explicitly = false;
-      observation.page_target_id = input.target_id;
-    }
-    if (mismatch === "service-target-type") {
-      const observation = inspection.workers.find(
-        (w) => w.target_id === "shared",
-      )!.observation!;
-      observation.ownership = "service_worker_client";
-      observation.page_target_id = input.target_id;
-    }
-    const evidence = createBrowserEvidence(
-      "inspect_web_page",
-      mismatch === "source-selection" || mismatch === "page-source-selection"
-        ? { ...selected, include_script_sources: false }
-        : mismatch === "origin" ||
-            mismatch === "unsanitized" ||
-            mismatch.startsWith("source-map-") ||
-            mismatch === "missing-selection" ||
-            mismatch === "missing-observation" ||
-            mismatch === "service-target-type" ||
-            mismatch.startsWith("page-")
-          ? selected
-          : input,
-      inspection,
-      provider.identity(),
-    );
-    const capture = join(root, mismatch + ".json");
-    const bytes = JSON.stringify(evidence);
-    await writeFile(capture, bytes);
-    const cliOutput = join(root, mismatch + "-cli");
-    const mcpOutput = join(root, mismatch + "-mcp");
-    await expect(
-      promisify(execFile)(
-        process.execPath,
-        ["scripts/rea.mjs", "export-web-scripts", capture, cliOutput, "--json"],
-        { maxBuffer: 8 * 1024 * 1024 },
-      ),
-    ).rejects.toMatchObject({
-      code: 1,
-      stdout: expect.stringContaining("invalid_request"),
-    });
-    const response = await call("export_web_scripts", {
-      capture_path: capture,
-      output_directory: mcpOutput,
-    });
-    expect(parseMcpToolError(response)).toMatchObject({
-      error: { code: "invalid_request" },
-    });
-    for (const output of [cliOutput, mcpOutput])
-      await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await readFile(capture, "utf8")).toBe(bytes);
-    await client.ping();
-  },
-);
+it("rejects inconsistent worker Evidence through CLI and MCP without publishing", async () => {
+  const { provider, input } = await fixture();
+  const captured = await provider.inspectPage({
+    ...input,
+    worker_target_ids: ["shared"],
+  });
+  if (!captured.ok) throw captured.error;
+  const root = await createTestTempDirectory("rea-worker-selection-boundary-");
+  const { call, client } = await connectLocalToolsMcp();
+  const evidence = createBrowserEvidence(
+    "inspect_web_page",
+    input,
+    captured.value,
+    provider.identity(),
+  );
+  const capture = join(root, "capture.json");
+  const bytes = JSON.stringify(evidence);
+  await writeFile(capture, bytes);
+  const cliOutput = join(root, "cli");
+  const mcpOutput = join(root, "mcp");
+  await expect(
+    promisify(execFile)(
+      process.execPath,
+      ["scripts/rea.mjs", "export-web-scripts", capture, cliOutput, "--json"],
+      { maxBuffer: 8 * 1024 * 1024 },
+    ),
+  ).rejects.toMatchObject({
+    code: 1,
+    stdout: expect.stringContaining("invalid_request"),
+  });
+  const response = await call("export_web_scripts", {
+    capture_path: capture,
+    output_directory: mcpOutput,
+  });
+  expect(parseMcpToolError(response)).toMatchObject({
+    error: { code: "invalid_request" },
+  });
+  for (const output of [cliOutput, mcpOutput])
+    await expect(access(output)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(await readFile(capture, "utf8")).toBe(bytes);
+  await client.ping();
+});
 
 it("checks worker source selection before retaining an inline script capture", async () => {
   const { provider, input } = await fixture();

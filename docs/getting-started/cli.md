@@ -1463,7 +1463,7 @@ When exporting `normalized_result.events` from `inspect-evtx-archive` or
 to `--offset` on the same input until it is `null`. These offsets apply only to events.
 The same continuation rule applies to `normalized_result.ranges` from
 `inspect-elf-unwind-ranges`, `entries` from `inspect-pe-unwind-ranges`,
-`classes` from `inspect-mfc-classes`, `units` from `inspect-dwarf-units`
+`classes` from `inspect-cpp-classes`, `units` from `inspect-dwarf-units`
 and `rows` from `inspect-delphi-map`. Keep the original filters and use a
 positive limit. Only the named array carries its report's page metadata.
 For DWARF units, `pagination.returned` counts the units in this export and
