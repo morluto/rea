@@ -6,7 +6,6 @@ import type { FileHandle } from "node:fs/promises";
 import type { Readable } from "node:stream";
 import { setImmediate } from "node:timers/promises";
 
-import { artifactExpansionBudgetBytes } from "../../domain/artifactExpansionBudget.js";
 import { Budget } from "../../domain/budget.js";
 import type { TarMetadata } from "../../domain/formatMetadata/packageAndGameMetadata.js";
 import type { ArtifactFormatMetadata } from "../../domain/artifactFormatMetadata.js";
@@ -14,6 +13,7 @@ import { hasGzipMagic } from "../../domain/tarFormat.js";
 import type { StableRegularFileDescriptor } from "../../filesystem/RegularFile.js";
 import {
   chargeArtifactExpansion,
+  createArtifactExpansionBudget,
   ArtifactFileSource,
   ArtifactReaderFailure,
   ArtifactResourceScope,
@@ -198,8 +198,9 @@ export class TarArtifactReader implements ArtifactReader {
     );
     const compression = hasGzipMagic(magic) ? "gzip" : "none";
     this.#compression = compression;
-    this.#inflation = new Budget(
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(initial.size),
+    this.#inflation = createArtifactExpansionBudget(
+      initial.size,
+      this.#expandedBytes,
     );
     const stream: TarByteStream =
       compression === "gzip"

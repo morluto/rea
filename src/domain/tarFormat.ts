@@ -325,6 +325,7 @@ export const TAR_TYPEFLAGS = {
   directory: 0x35,
   fifo: 0x36,
   paxLocal: 0x78,
+  solarisExtended: 0x58,
   paxGlobal: 0x67,
   gnuLongName: 0x4c,
   gnuLongLink: 0x4b,
@@ -333,7 +334,19 @@ export const TAR_TYPEFLAGS = {
   gnuSparse: 0x53,
 } as const;
 
+export const canonicalTarTypeflag = (flag: number): number =>
+  flag === TAR_TYPEFLAGS.solarisExtended ? TAR_TYPEFLAGS.paxLocal : flag;
+
 export type TarPaxRecords = ReadonlyMap<string, string>;
+
+export const sparsePaxDialect = (
+  key: string,
+): "GNU" | "SCHILY" | "SUN" | undefined => {
+  if (key.startsWith("GNU.sparse.")) return "GNU";
+  if (key === "SCHILY.realsize") return "SCHILY";
+  if (key === "SUN.holesdata") return "SUN";
+  return undefined;
+};
 
 export interface TarPaxRecordError {
   readonly offset: number;
@@ -357,7 +370,7 @@ export const walkPaxRecords = (
     if (space === -1 || space - offset > 20)
       return { offset, reason: "pax record has no length field" };
     const lengthText = view.toString("latin1", offset, space);
-    if (!/^[1-9][0-9]*$/u.test(lengthText))
+    if (!/^0*[1-9][0-9]*$/u.test(lengthText))
       return { offset, reason: "pax record length is not a decimal number" };
     const length = Number(lengthText);
     const end = offset + length;
@@ -386,6 +399,12 @@ const PAX_BINARY_KEYWORDS = new Set([
   "GNU.sparse.name",
 ]);
 
+const PAX_UNINTERPRETED_KEYWORDS = new Set([
+  "GNU.dumpdir",
+  "GNU.volume.filename",
+  "GNU.volume.label",
+]);
+
 const SCHILY_XATTR_PREFIX = "SCHILY.xattr.";
 
 export interface TarPaxHeader {
@@ -412,13 +431,14 @@ export const parsePaxRecords = (
     )
       return;
     const utf8 = isStrictUtf8(value);
-    if (!utf8 && !PAX_BINARY_KEYWORDS.has(keyword)) {
+    const uninterpreted = PAX_UNINTERPRETED_KEYWORDS.has(keyword);
+    if (!utf8 && !uninterpreted && !PAX_BINARY_KEYWORDS.has(keyword)) {
       invalidValue = true;
       return;
     }
     const text = bufferView(value).toString(utf8 ? "utf8" : "latin1");
     records.set(keyword, text);
-    if (utf8) latin1.delete(keyword);
+    if (utf8 || uninterpreted) latin1.delete(keyword);
     else latin1.add(keyword);
     if (keyword === "hdrcharset") binary = text === "BINARY";
   });

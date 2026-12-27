@@ -3,13 +3,18 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { apiContractSchema } from "../../domain/apiContract/apiContract.js";
 import { API_CONTRACT_ALIAS_EXPANSIONS_BUDGET } from "../../domain/apiContract/apiContractQuery.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { inspectApiContractEvidence } from "./ApiContractService.js";
-import { decodeOpenApiYaml } from "./OpenApiYamlDocument.js";
+import { decodeOpenApiYamlSteps } from "./OpenApiYamlDocument.js";
+
+const decodeOpenApiYaml = (
+  ...args: Parameters<typeof decodeOpenApiYamlSteps>
+) => completeSteps(decodeOpenApiYamlSteps(...args));
 
 const jsonFixture = new URL(
   "../../../tests/fixtures/openapi/petstore.json.txt",

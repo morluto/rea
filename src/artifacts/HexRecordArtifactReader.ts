@@ -34,7 +34,10 @@ const hexRecordRegions = (
       bytes: region.bytes,
     })),
     coverage: {
-      status: image.terminated ? "complete" : "unknown",
+      status:
+        image.terminated && image.trailingLine === null
+          ? "complete"
+          : "unknown",
       limitations: image.limitations,
     },
   }),

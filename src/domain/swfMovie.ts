@@ -65,6 +65,8 @@ const streamHeaderLimitations = {
   length: "An SWF sound stream header has an invalid length and was skipped.",
   "reserved-bits":
     "An SWF sound stream header has nonzero reserved bits and was skipped.",
+  "reserved-format":
+    "An SWF sound stream header uses a reserved compression format and was skipped.",
   "mp3-rate":
     "An SWF SoundStreamHead2 header selects the invalid 5.5 kHz rate for MP3 and was skipped.",
 };

@@ -1,5 +1,6 @@
 import {
   artifactReaderTargetFailure,
+  assertArtifactReadActive,
   readerIntegrityFailure,
   ArtifactResourceScope,
   ArtifactReaderFailure,
@@ -32,6 +33,11 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { err, ok, type Result } from "../domain/result.js";
+import {
+  couldBeGitLfsPointer,
+  parseGitLfsPointer,
+} from "../domain/gitLfsPointer.js";
+import { unsupportedInput } from "../domain/parseFailure.js";
 import { ModelHeaderReader } from "./ModelHeaderReader.js";
 import {
   readPickleFile,
@@ -62,6 +68,7 @@ import {
   modelCapacityConstraint,
   MODEL_REPORT_BYTES,
 } from "./ModelFormat.js";
+import type { JsonValue } from "../domain/jsonValue.js";
 import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -223,7 +230,12 @@ export class ModelArtifactProvider implements ModelArtifactPort {
           partialProgress.declared_tensor_count !== null ||
           partialProgress.metadata.length > 0 ||
           partialProgress.tensor_declarations.length > 0 ||
-          partialProgress.tensors.length > 0)
+          partialProgress.tensors.length > 0) &&
+        (partialProgress.format !== "safetensors" ||
+          jsonValueByteLength(
+            partialProgress as JsonValue,
+            MODEL_REPORT_BYTES,
+          ) <= MODEL_REPORT_BYTES)
       ) {
         const parsed = modelArtifactPartialSchema.safeParse(partialProgress);
         if (parsed.success)
@@ -253,6 +265,17 @@ export class ModelArtifactProvider implements ModelArtifactPort {
     const size = Number(initial.size);
     const peek = await readFileHandleRange(file, 0, Math.min(9, size));
     const container = classifyModelPrefix(peek, size);
+    if (container === "safetensors" && couldBeGitLfsPointer(peek, size)) {
+      const bytes = await readFileHandleRange(file, 0, size, () =>
+        assertArtifactReadActive(signal),
+      );
+      const pointer = parseGitLfsPointer(bytes, size);
+      if (pointer !== undefined)
+        throw unsupportedInput(
+          MODEL_FORMAT,
+          `Git LFS pointer for ${pointer.oid} (${pointer.sizeBytes} bytes). Materialize the model file and retry.`,
+        );
+    }
     const {
       header_length,
       tensors_complete,
@@ -543,7 +566,7 @@ export class ModelArtifactProvider implements ModelArtifactPort {
                     partial.limitations.push(...limitations);
                   },
                 })
-              : await readSafetensorsHeader(reader)),
+              : await readSafetensorsHeader(reader, partial)),
             unindexed_bytes: 0,
             padding_ranges: [],
           };

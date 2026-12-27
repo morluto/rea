@@ -31,7 +31,10 @@ import {
   elfRelativeRelocationType,
   elfSectionRelocationExtent,
 } from "../../domain/native/elfPointerRelocations.js";
-import type { NativeSection } from "../../domain/native/nativeSectionDirectory.js";
+import {
+  elfSectionCompression,
+  type NativeSection,
+} from "../../domain/native/nativeSectionDirectory.js";
 import type { InitializerNotes } from "./initializerNotes.js";
 import {
   withheldInitializerSymbolName,
@@ -130,7 +133,7 @@ const stringTableBytes = (
     section === undefined ||
     section.type !== 3 ||
     !section.file_backed ||
-    section.compressed
+    elfSectionCompression(section) !== null
   )
     return null;
   const offset = Number(section.offset);
@@ -152,9 +155,9 @@ const readTable = (
   readonly incomplete: boolean;
 } => {
   const width = elfSymbolSize(facts.bits);
-  const strings = stringTableBytes(facts.bytes, sections[section.link]);
-  const compressedStrings = sections[section.link]?.compressed === true;
-  if (compressedStrings)
+  const linked = sections[section.link];
+  const strings = stringTableBytes(facts.bytes, linked);
+  if (linked !== undefined && elfSectionCompression(linked) !== null)
     notes.add(
       "A symbol string table is compressed; its names were not decoded.",
     );
@@ -288,7 +291,7 @@ export const loadElfSymbolIndex = (
   sections.forEach((section, index) => {
     if (truncated) return;
     if (section.type !== 2 && section.type !== 11) return;
-    if (section.compressed) {
+    if (elfSectionCompression(section) !== null) {
       notes.add("A symbol table is compressed; its symbols were not decoded.");
       unreadable = true;
       return;
@@ -592,8 +595,9 @@ export const sectionRelocations = async (
         );
       continue;
     }
-    if (!section.file_backed || section.compressed) {
-      if (section.compressed)
+    const compressed = elfSectionCompression(section) !== null;
+    if (!section.file_backed || compressed) {
+      if (compressed)
         input.notes.add(
           "A relocation section is compressed; its records were not decoded.",
         );
@@ -620,6 +624,10 @@ export const sectionRelocations = async (
       input.notes.add(
         "A relocation section names a target section that does not exist, so its records were not applied.",
       );
+      skip(section);
+      continue;
+    }
+    if (target !== undefined && elfSectionCompression(target) !== null) {
       skip(section);
       continue;
     }

@@ -51,6 +51,7 @@ const BASE_LIMITATIONS = [
 ] as const;
 
 const GRADLE_MODULE_METADATA_VERSION = "1.1";
+const GRADLE_ROWS_PER_STEP = 128;
 
 const soleNamed = (element: Element, local: string): Element | undefined => {
   const [match, duplicate] = iterateXmlChildElements(
@@ -425,7 +426,7 @@ const parseGradleDependency = <
       gradle_version.strictly ??
       gradle_version.prefers,
   };
-  unresolved.coordinates(coordinates, "variant", index, false);
+  unresolved.coordinates(coordinates, "variant", index, false, gradle_version);
   const excludes = gradleObjects(value.excludes, "excludes");
   const attributes = gradleObject(value.attributes, "dependency.attributes");
   const category = gradleStringField(
@@ -481,7 +482,15 @@ const parseGradleDependency = <
   };
 };
 
-const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
+type GradleMetadataFacts = Omit<
+  Extract<MavenGradleMetadata, { format: "gradle-module" }>,
+  "artifact" | "coverage"
+>;
+
+function* parseGradleSteps(
+  source: string,
+  limits: MavenGradleReportLimits,
+): Generator<void, GradleMetadataFacts> {
   const json = parseJsonWithDuplicatePolicy(source, "reject");
   if (!json.ok) {
     if (json.duplicate !== undefined)
@@ -551,9 +560,12 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
     limits.variants,
     gradleArray(variantsValue, "variants").length,
   );
+  let visited = 0;
+  const checkpoint = () => ++visited % GRADLE_ROWS_PER_STEP === 0;
   let rowCount = 0;
   const variants = [];
   for (const variant of gradleObjects(variantsValue, "variants")) {
+    if (checkpoint()) yield;
     const rows = [
       gradleArray(variant.dependencies, "dependencies"),
       gradleArray(variant.dependencyConstraints, "dependencyConstraints"),
@@ -566,15 +578,19 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
   let rejectedVersions = 0;
   let capabilities = 0;
   for (const { variant, rows } of variants) {
+    if (checkpoint()) yield;
     capabilities += gradleArray(variant.capabilities, "capabilities").length;
-    for (const row of rows[0])
+    for (const row of rows[0]) {
+      if (checkpoint()) yield;
       if (isRecord(row))
         capabilities += gradleArray(
           row.requestedCapabilities,
           "requestedCapabilities",
         ).length;
+    }
     for (const collection of rows)
       for (const row of collection) {
+        if (checkpoint()) yield;
         if (!isRecord(row)) continue;
         exclusions += gradleArray(row.excludes, "excludes").length;
         if (isRecord(row.version))
@@ -596,6 +612,7 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
   const repeatedVariantNames = new Budget(limits.repeated_variant_name_chars);
   const variantNameIndices = new Map<string, number>();
   for (const [index, { variant, rows }] of variants.entries()) {
+    if (checkpoint()) yield;
     const declaredName = variant.name;
     if (declaredName !== undefined && typeof declaredName !== "string")
       throw malformedMetadata(
@@ -647,10 +664,14 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
         nextIndex++,
         unresolved,
       );
-    for (const dependency of variantDependencies)
+    for (const dependency of variantDependencies) {
+      if (checkpoint()) yield;
       dependencies.push(projectRow(dependency, "variant-dependencies"));
-    for (const constraint of constraints)
+    }
+    for (const constraint of constraints) {
+      if (checkpoint()) yield;
       dependency_management.push(projectRow(constraint, "variant-constraints"));
+    }
     gradleVariants.push({
       name,
       category,
@@ -701,7 +722,7 @@ const parseGradle = (source: string, limits: MavenGradleReportLimits) => {
     unresolved: unresolved.finish(),
     limitations,
   };
-};
+}
 
 /**
  * Read text by XML encoding rules, which also cover UTF-8 JSON. Maven reads a
@@ -726,11 +747,11 @@ const decodeMetadataText = (bytes: Uint8Array): string => {
   }
 };
 
-export const parseMavenGradleMetadata = (
+export function* parseMavenGradleMetadataSteps(
   bytes: Uint8Array,
   artifact: MavenGradleMetadata["artifact"],
   limits: MavenGradleReportLimits = mavenGradleReportLimits(),
-): MavenGradleMetadata => {
+): Generator<void, MavenGradleMetadata> {
   if (bytes.length !== artifact.bytes)
     throw malformedMetadata(
       "Selected artifact length disagrees with the retained bytes.",
@@ -738,9 +759,9 @@ export const parseMavenGradleMetadata = (
   if (bytes.length === 0) throw malformedMetadata("Selected file is empty.");
   const source = decodeMetadataText(bytes);
   const trimmed = source.trimStart();
-  let report: ReturnType<typeof parsePom> | ReturnType<typeof parseGradle>;
+  let report: ReturnType<typeof parsePom> | GradleMetadataFacts;
   if (trimmed.startsWith("{") || trimmed.startsWith("["))
-    report = parseGradle(source, limits);
+    report = yield* parseGradleSteps(source, limits);
   else if (opensLikeXml(trimmed) || trimmed.startsWith("<"))
     report = parsePom(source, limits);
   else
@@ -755,4 +776,13 @@ export const parseMavenGradleMetadata = (
     coverage: { status: "complete", examined_bytes },
     limitations,
   };
+}
+
+export const parseMavenGradleMetadata = (
+  ...args: Parameters<typeof parseMavenGradleMetadataSteps>
+): MavenGradleMetadata => {
+  const steps = parseMavenGradleMetadataSteps(...args);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

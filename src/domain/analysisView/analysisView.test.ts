@@ -1,4 +1,5 @@
 import {
+  boundedViewLimitationsSteps,
   boundedViewMessages,
   completeWithinViewCoverage,
   pageViewCoverage,
@@ -14,7 +15,7 @@ import { byteEntropySchema } from "../native/byteEntropy.js";
 import * as jsApplicationAnalysis from "../javascript/javascriptApplicationAnalysis.js";
 import {
   javascriptFactsViewRequestSchema,
-  projectJavaScriptFacts,
+  projectJavaScriptFactSteps,
 } from "./javascriptFactsView.js";
 import { functionDossierSchema } from "../native/functionDossier.js";
 import { ghidraFunctionDossier } from "../ghidraValues.fixture.js";
@@ -645,6 +646,21 @@ it("projects layout summary, facet, item, and stable pages", () => {
   if (!indexed.ok) throw indexed.error;
   expect(indexed.value.view_digest).not.toBe(data.value.view_digest);
   expect(indexed.value.view_digest).not.toBe(parent.evidenceId.slice(3));
+  expect(
+    projectAnalysisView(parent, layoutItem("sections", { index: 3 })),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      issues: [
+        {
+          path: ["view", "selector", "index"],
+          reason: "out_of_range",
+          minimum: 0,
+          maximum: 2,
+        },
+      ],
+    },
+  });
   const page = projectAnalysisView(parent, {
     kind: "page",
     collection: "sections",
@@ -1739,6 +1755,32 @@ it("prioritizes required messages before sorting the retained view", () => {
   expect(projected.at(-1)).toContain("2 additional unknowns omitted");
 });
 
+it("keeps bounded limitation order and priorities across checkpoints", () => {
+  const evidenceId = `ev_${"a".repeat(64)}`;
+  const required = ["Inspect the original record."];
+  const messages = Array.from(
+    { length: 900 },
+    (_, index) => `${index % 2 === 0 ? "🦊" : "Ｚ"} ${index} ${"a".repeat(20)}`,
+  ).reverse();
+  const steps = boundedViewLimitationsSteps(
+    { evidenceId, limitations: messages.slice(0, 300) },
+    messages.slice(250),
+    required,
+  );
+  let checkpoints = 0;
+  let step = steps.next();
+  while (!step.done) {
+    checkpoints++;
+    step = steps.next();
+  }
+  expect(checkpoints).toBeGreaterThan(1);
+  expect(step.value).toEqual(
+    boundedViewMessages(messages, evidenceId, "limitations", required),
+  );
+  expect(step.value).toContain(required[0]);
+  expect(step.value.at(-1)).toContain("additional limitations omitted");
+});
+
 it("preserves selected native facet unavailability instead of an exhausted empty page", () => {
   const parent = nativeParent({
     ...functionDossierSchema.parse(ghidraFunctionDossier()),
@@ -2022,6 +2064,10 @@ const multiModuleJavaScriptAnalysis = () => {
     },
   };
 };
+
+const projectJavaScriptFacts = (
+  ...args: Parameters<typeof projectJavaScriptFactSteps>
+) => completeSteps(projectJavaScriptFactSteps(...args));
 
 it("preserves exact parity and WeakMap reuse for indexed JavaScript module and fact views", () => {
   const { analysis, ids } = multiModuleJavaScriptAnalysis();
