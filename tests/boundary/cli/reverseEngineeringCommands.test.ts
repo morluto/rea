@@ -439,7 +439,7 @@ it("retains an unexpected operation failure and an independent cleanup failure",
 });
 
 it.each([false, true])(
-  "passes the Rizin TTY and uses final cleanup outcome (retry=%s)",
+  "uses the final Rizin cleanup outcome (retry=%s)",
   async (retryClose) => {
     process.exitCode = 0;
 
@@ -453,7 +453,6 @@ it.each([false, true])(
         parameters: {
           session_id: "session-1",
           command: "dr",
-          inferior_tty: "/dev/pts/7",
         },
         result: { output: "registers" },
         rawResult: { output: "registers" },
@@ -488,7 +487,7 @@ it.each([false, true])(
               },
             ),
           )
-        : ok({ target_state: "unknown" }),
+        : ok({ closed: true as const }),
     );
     vi.spyOn(RizinDebugSessionManager.prototype, "closeAll").mockResolvedValue(
       undefined,
@@ -502,12 +501,12 @@ it.each([false, true])(
       structuredOutput: false,
       stdoutIsTerminal: false,
       args: { path: "./sample.bin", command: "dr" },
-      options: { inferiorTty: "/dev/pts/7" },
+      options: {},
     });
 
     expect(process.exitCode).toBe(0);
     expect(start).toHaveBeenCalledWith(
-      { path: "./sample.bin", command: "dr", inferior_tty: "/dev/pts/7" },
+      { path: "./sample.bin", command: "dr" },
       expect.any(AbortSignal),
     );
     expect(execute).toHaveBeenCalledWith(
@@ -544,9 +543,7 @@ it.each([false, true])(
       path: "./sample.bin",
       command: "dr",
     });
-    expect(optionsSchema.parse({ inferiorTty: "/dev/pts/7" })).toMatchObject({
-      inferiorTty: "/dev/pts/7",
-    });
+    expect(optionsSchema.parse({})).toEqual({});
   },
 );
 
@@ -569,7 +566,6 @@ it.each(["incomplete", "interrupt", "control"] as const)(
         parameters: {
           session_id: "fixture-session",
           command: "dr",
-          inferior_tty: "/dev/pts/7",
         },
         result: { output: "registers" },
         rawResult: { output: "registers" },
@@ -619,7 +615,7 @@ it.each(["incomplete", "interrupt", "control"] as const)(
             ),
           );
         sessions.clear();
-        return ok({ target_state: "unknown" });
+        return ok({ closed: true as const });
       },
     );
     let abortedAtCleanupEnd = false;

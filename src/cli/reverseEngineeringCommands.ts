@@ -29,12 +29,16 @@ import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import { GDB_TOOL_CONTRACTS } from "../contracts/gdbToolContracts.js";
 import { REVERSE_ENGINEERING_TOOL_CONTRACTS } from "../contracts/reverseEngineeringToolContracts.js";
 import { RIZIN_DEBUG_TOOL_CONTRACTS } from "../contracts/rizinDebugToolContracts.js";
+import { RIZIN_SUITE_TOOL_CONTRACTS } from "../contracts/rizinSuiteToolContracts.js";
 import { contractNamed } from "./contractCliDescription.js";
 import {
   registerContractCommand,
   type ContractCommandContext,
 } from "./contractCommand.js";
-import type { ReverseEngineeringService } from "../application/reverse/ReverseEngineeringService.js";
+import type {
+  ReverseEngineeringOperation,
+  ReverseEngineeringService,
+} from "../application/reverse/ReverseEngineeringService.js";
 import {
   createGdbSessionManager,
   createRizinDebugSessionManager,
@@ -62,7 +66,7 @@ const executeWithCleanup = async (
   service: ReverseEngineeringService,
   signal: AbortSignal,
   execute: () => Promise<Result<Evidence, AnalysisError>>,
-  operation: "inspect_with_objdump" | "execute_rizin_command",
+  operation: ReverseEngineeringOperation,
 ) =>
   finishAnalysisCommand(
     execute,
@@ -236,6 +240,101 @@ export const registerReverseEngineeringCommands = (
         ),
       ),
   );
+  const suiteOperations = {
+    inspect_with_rz_bin: {
+      operation: "inspect_with_rz_bin",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.inspectWithRzBin(input, options),
+    },
+    execute_rz_asm: {
+      operation: "execute_rz_asm",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.executeRzAsm(input, options),
+    },
+    execute_rz_hash: {
+      operation: "execute_rz_hash",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.executeRzHash(input, options),
+    },
+    inspect_with_rz_find: {
+      operation: "inspect_with_rz_find",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.inspectWithRzFind(input, options),
+    },
+    compare_with_rz_diff: {
+      operation: "compare_with_rz_diff",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.compareWithRzDiff(input, options),
+    },
+    inspect_with_rz_sign: {
+      operation: "inspect_with_rz_sign",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.inspectWithRzSign(input, options),
+    },
+    convert_with_rz_ax: {
+      operation: "convert_with_rz_ax",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.convertWithRzAx(input, options),
+    },
+    generate_with_rz_gg: {
+      operation: "generate_with_rz_gg",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.generateWithRzGg(input, options),
+    },
+    run_with_rz_run: {
+      operation: "run_with_rz_run",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.runWithRzRun(input, options),
+    },
+    archive_with_rz_ar: {
+      operation: "archive_with_rz_ar",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.archiveWithRzAr(input, options),
+    },
+    inspect_with_rizin: {
+      operation: "inspect_with_rizin",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.inspectWithRizin(input, options),
+    },
+    analyze_function_with_rizin: {
+      operation: "analyze_function_with_rizin",
+      run: (input: unknown, options: { readonly signal?: AbortSignal }) =>
+        service.analyzeFunctionWithRizin(input, options),
+    },
+  } as const;
+  for (const name of Object.keys(suiteOperations) as Array<
+    keyof typeof suiteOperations
+  >) {
+    const entry = suiteOperations[name];
+    registerContractCommand(
+      cli,
+      logger,
+      contractNamed(RIZIN_SUITE_TOOL_CONTRACTS, name),
+      {
+        description: `Run ${name.replaceAll("_", " ")} against a local artifact`,
+        evidenceDelivery: true,
+      },
+      async (input, { signal, delivery }) => {
+        if (delivery === undefined)
+          throw new Error(`${name} delivers Evidence`);
+        const result = await executeWithCleanup(
+          service,
+          signal,
+          () => entry.run(input, { signal }),
+          entry.operation,
+        );
+        return result.ok
+          ? publishCliAnalysisEvidence(result, {
+              operation: entry.operation,
+              signal,
+              detail: delivery.detail,
+              evidenceOutput: delivery.evidenceOutput,
+              rerunRecoversResult: delivery.rerunRecoversResult,
+            })
+          : cliOutcomeFromResult(result);
+      },
+    );
+  }
   registerCliCommand(
     cli,
     CLI_COMMANDS.debugWithGdb,
@@ -352,12 +451,6 @@ export const registerReverseEngineeringCommands = (
           .refine((value) => !/[\r\n]/u.test(value)),
       }),
       options: z.object({
-        inferiorTty: z
-          .string()
-          .min(1)
-          .describe(
-            "Caller-selected Linux TTY for inferior stdin, stdout and stderr.",
-          ),
         backend: z
           .string()
           .min(1)
@@ -374,7 +467,6 @@ export const registerReverseEngineeringCommands = (
                 const started = await manager.start(
                   {
                     ...args,
-                    inferior_tty: options.inferiorTty,
                     ...(options.backend === undefined
                       ? {}
                       : { backend: options.backend }),

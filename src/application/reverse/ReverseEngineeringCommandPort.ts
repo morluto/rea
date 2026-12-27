@@ -6,6 +6,7 @@ import type {
   ProviderVersionProbe,
   RizinInput,
 } from "../../domain/reverseEngineering.js";
+import type { RizinSuiteRequest } from "../../domain/rizin/rizinSuite.js";
 
 export interface ReverseEngineeringCommandRepair {
   readonly provider: string;
@@ -41,4 +42,5 @@ export type ReverseEngineeringCommandSelection = Result<
 export interface ReverseEngineeringCommandPort {
   objdump(input: ObjdumpSelection): ReverseEngineeringCommandSelection;
   rizin(input: RizinInput): ReverseEngineeringCommandSelection;
+  rizinSuite(input: RizinSuiteRequest): ReverseEngineeringCommandSelection;
 }
