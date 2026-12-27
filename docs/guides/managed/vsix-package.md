@@ -91,6 +91,11 @@ REA falls back to `extension/out/index.js`. Both results have
 `present: true`. Compare the returned path with the nested declaration
 before concluding that the packaged entry matches the intended file.
 
+For `browser`, the web extension host keeps a trailing slash when it joins
+the path. With no filename extension, it appends `.js` to that path.
+For example, `"./out/web"` selects `extension/out/web.js`, while
+`"./out/web/"` looks for `extension/out/web/.js`.
+
 `activation_events` keeps the first occurrence of each nonempty string
 in `activationEvents`, preserving whitespace. Only the exact strings
 `*` and `onStartupFinished` have `eager: true`.

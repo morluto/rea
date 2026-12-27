@@ -4000,6 +4000,7 @@
 
 - Report case mismatches for VSIX entry points selected by a nested `package.json`. [#20641](https://github.com/morluto/rea/pull/20641). Thanks @2SinceJuly.
 - Report duplicate JSON keys in VSIX extension and entry-point directory manifests, with the manifest path and UTF-16 offset. [#25618](https://github.com/morluto/rea/pull/25618). Thanks @ShuaixinHuang.
+- Preserve trailing slashes when resolving VSIX web entry points and keep lookups within the extension directory. [#25645](https://github.com/morluto/rea/pull/25645). Thanks @2SinceJuly.
 
 - Count a single VS Code extension configuration or keybinding as one contribution in VSIX reports. [#20750](https://github.com/morluto/rea/pull/20750). Thanks @Anurag-5ingh.
 

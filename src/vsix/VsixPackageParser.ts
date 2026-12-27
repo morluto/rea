@@ -342,7 +342,10 @@ type PackageJsonEntry =
   | { readonly kind: "resolved"; readonly path: string }
   | { readonly kind: "escaped"; readonly path: string };
 
-const packageJsonEntryPath = (value: unknown): PackageJsonEntry | null => {
+const packageJsonEntryPath = (
+  field: "main" | "browser",
+  value: unknown,
+): PackageJsonEntry | null => {
   if (typeof value !== "string" || value === "") return null;
   const relative = value.replace(/^\/+/u, "");
   const segments: string[] = [];
@@ -352,10 +355,11 @@ const packageJsonEntryPath = (value: unknown): PackageJsonEntry | null => {
     else if (segments.pop() === undefined)
       return { kind: "escaped", path: `extension/${relative}` };
   }
+  const path =
+    segments.length === 0 ? "extension" : `extension/${segments.join("/")}`;
   return {
     kind: "resolved",
-    path:
-      segments.length === 0 ? "extension" : `extension/${segments.join("/")}`,
+    path: field === "browser" && value.endsWith("/") ? `${path}/` : path,
   };
 };
 
@@ -686,10 +690,10 @@ const parsePackageJsonDocument = (
       version: nonempty(record.version),
     },
     engine,
-    main: packageJsonEntryPath(record.main),
+    main: packageJsonEntryPath("main", record.main),
     mainDirectoryOnly:
       typeof record.main === "string" && isDirectoryPathForm(record.main),
-    browser: packageJsonEntryPath(record.browser),
+    browser: packageJsonEntryPath("browser", record.browser),
     activationEvents: asLiteralStringArray(record.activationEvents),
     contributes: {
       keys,
@@ -1237,7 +1241,7 @@ export const parseVsixPackage = async (
     const browserEntry =
       browserDeclared === null
         ? null
-        : browserPath === null
+        : browserPath === null || browserPath === "extension"
           ? { path: browserDeclared.path, present: false }
           : resolve(browserPath, [[browserPath, [browserSuffix]]]);
     const signatures = {

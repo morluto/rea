@@ -1699,6 +1699,9 @@ it.each(mainCases)(
 it.each([
   { browser: "web", members: ["web", "web.js"], selected: "web.js" },
   { browser: "web", members: ["web"], selected: null },
+  { browser: "web/", members: ["web.js"], selected: null },
+  { browser: "web/", members: ["web.js", "web/.js"], selected: "web/.js" },
+  { browser: "web.mjs/", members: ["web.mjs"], selected: null },
   { browser: "web.mjs", members: ["web.mjs.js"], selected: null },
   { browser: "web.mjs", members: ["web.mjs"], selected: "web.mjs" },
 ])(
@@ -1716,6 +1719,27 @@ it.each([
     expect(report.entry_points.browser).toEqual({
       path: `extension/out/${selected ?? browser}`,
       present: selected !== null,
+    });
+  },
+);
+
+it.each([
+  { browser: ".", path: "extension", present: false },
+  { browser: "./out/..", path: "extension", present: false },
+  { browser: "./", path: "extension/.js", present: true },
+])(
+  "resolves browser $browser within the extension directory",
+  async ({ browser, path, present }) => {
+    const report = await inspect({
+      packageJson: JSON.stringify({ ...basePackageJsonFields(), browser }),
+      extraMembers: {
+        "extension.js": "/* fixture */",
+        "extension/.js": "/* fixture */",
+      },
+    });
+    expect(report.entry_points.browser).toEqual({
+      path,
+      present,
     });
   },
 );
