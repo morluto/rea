@@ -99,8 +99,8 @@ const update = (
 it.each(["records", "history"] as const)(
   "checks an admissible %s import without committing records or accounting",
   (kind) => {
-    const store = ledger();
-    const source = ledger();
+    const store = new EvidenceLedger();
+    const source = new EvidenceLedger();
     expect(store.record(evidence("existing")).ok).toBe(true);
     expect(source.record(evidence("incoming")).ok).toBe(true);
     if (kind === "history")
