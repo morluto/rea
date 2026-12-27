@@ -74,7 +74,7 @@ import {
 } from "../../fixtures/binarySession.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
-import { settledCause } from "../../support/lifecycleHarness.js";
+import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
 import { createEmptyIl2cppMetadataFixture } from "../../../src/domain/il2cpp/il2cppMetadata.fixture.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createLinkedIl2cppMetadataFixture } from "../../fixtures/il2cpp/metadata.js";
@@ -1537,6 +1537,123 @@ it("advertises exact schemas and projects one layout section from retained Evide
   expect(session.evidenceById(parsed.evidence_id)).toEqual(
     parseEvidence(parsed),
   );
+});
+
+it("cancels a cold retained binary layout symbol name index and rebuilds it on retry", async () => {
+  const layout = analysisViewLayoutFixture();
+  const exemplar = layout.symbols[0]!;
+  layout.symbols = Array.from({ length: 520 }, (_, index) => {
+    const display = `cancel-symbol-${index}`;
+    const offset = `0x${(512 + index * 32).toString(16)}`;
+    const location = {
+      offset,
+      bytes: `0x${(display.length + 1).toString(16)}`,
+    };
+    return {
+      ...exemplar,
+      entry_index: index,
+      name_offset: offset,
+      location,
+      name: {
+        display,
+        bytes_base64: Buffer.from(display).toString("base64"),
+        location,
+        unknown_reason: null,
+      },
+    };
+  });
+  layout.artifact.bytes = 512 + layout.symbols.length * 32;
+  const { client, session } = await connect();
+  const parent = analysisViewLayoutEvidence(layout);
+  expect(session.recordEvidence(parent).ok).toBe(true);
+  const source = { kind: "retained-evidence", evidence_id: parent.evidence_id };
+  const warm = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: { source, view: { kind: "summary" } },
+  });
+  expect(warm.isError).not.toBe(true);
+  const recordIds = () =>
+    session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+  const originalRecords = recordIds();
+
+  const controller = new AbortController();
+  const reason = new Error("cancel retained symbol name index");
+  const queued = phaseArrival();
+  const observed = observeToolCall("inspect_analysis_view", { kind: "none" });
+  const keys = new Set(
+    layout.symbols.map((symbol) => symbol.name.bytes_base64),
+  );
+  const set = Map.prototype.set;
+  let rowsIndexed = 0;
+  const indexed = vi.spyOn(Map.prototype, "set").mockImplementation(function (
+    this: Map<unknown, unknown>,
+    key: unknown,
+    value: unknown,
+  ) {
+    if (
+      typeof key === "string" &&
+      keys.has(key) &&
+      Array.isArray(value) &&
+      typeof value[0] === "number" &&
+      ++rowsIndexed === 1
+    ) {
+      setImmediate(() => controller.abort(reason));
+      queued.arrive();
+    }
+    return set.call(this, key, value);
+  });
+  onTestFinished(() => {
+    controller.abort();
+    indexed.mockRestore();
+    observed.restore();
+  });
+
+  const symbol = layout.symbols.at(-1)!;
+  const request = {
+    name: "inspect_analysis_view",
+    arguments: {
+      source,
+      view: {
+        kind: "item",
+        collection: "symbols",
+        selector: { name: symbol.name.display },
+      },
+    },
+  };
+  const pending = client.callTool(request, { signal: controller.signal }).then(
+    () => "fulfilled",
+    (error: unknown) => error,
+  );
+  await queued.reached(pending, "cancel during retained symbol name indexing");
+  expect(await pending).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining(reason.message),
+  });
+  await observed.settled(
+    new Promise<never>(() => undefined),
+    "symbol index cancellation",
+  );
+  observed.restore();
+  const interruptedRows = rowsIndexed;
+  expect.soft(interruptedRows).toBeLessThan(layout.symbols.length);
+  expect.soft(observed.replies).toEqual([]);
+  expect(recordIds()).toEqual(originalRecords);
+  expect(session.evidenceForAnalysis(parent.evidence_id)).toBeDefined();
+  await expect(client.ping()).resolves.toEqual({});
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const reply = await client.callTool(request);
+    expect(reply.isError).not.toBe(true);
+    expect(
+      parseEvidence(reply.structuredContent).normalized_result,
+    ).toMatchObject({
+      kind: "item",
+      parent_evidence_id: parent.evidence_id,
+      item: symbol,
+    });
+    expect(rowsIndexed - interruptedRows).toBe(layout.symbols.length);
+  }
+  indexed.mockRestore();
 });
 
 it("points omitted inline messages to the caller's parent without promising session recovery", async () => {
