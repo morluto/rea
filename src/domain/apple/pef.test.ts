@@ -888,96 +888,78 @@ describe("apple PEF domain parser", () => {
     ]);
   });
 
-  it("notes conflicting declared section sizes while keeping raw values intact", async () => {
-    const totalBelowUnpacked = await inspectApplePef(
-      fromBuffer(
-        applePefContainer({
-          sections: [
-            {
-              name: "__text",
-              sectionKind: 0,
-              shareKind: 4,
-              totalSize: 1,
-              unpackedSize: SAMPLE_PPC_CODE.length,
-              data: SAMPLE_PPC_CODE,
-            },
-          ],
-        }),
-      ),
-    );
-    expect(totalBelowUnpacked.kind).toBe("apple-pef");
-    if (totalBelowUnpacked.kind !== "apple-pef") return;
-    expect(totalBelowUnpacked.facts.sections[0]).toMatchObject({
-      total_size: 1,
-      unpacked_size: 8,
-      packed_size: 8,
-    });
-    expect(totalBelowUnpacked.limitations).toEqual([
-      "PEF section 0 declares totalSize 1 below unpackedSize 8.",
-    ]);
-
-    const packedDiffersFromUnpacked = await inspectApplePef(
-      fromBuffer(
-        applePefContainer({
-          sections: [
-            {
-              name: "__text",
-              sectionKind: 0,
-              shareKind: 4,
-              totalSize: SAMPLE_PPC_CODE.length,
-              unpackedSize: 1,
-              data: SAMPLE_PPC_CODE,
-            },
-          ],
-        }),
-      ),
-    );
-    expect(packedDiffersFromUnpacked.kind).toBe("apple-pef");
-    if (packedDiffersFromUnpacked.kind !== "apple-pef") return;
-    expect(packedDiffersFromUnpacked.facts.sections[0]).toMatchObject({
-      total_size: 8,
-      unpacked_size: 1,
-      packed_size: 8,
-    });
-    expect(packedDiffersFromUnpacked.limitations).toEqual([
-      "PEF section 0 code declares packedSize 8 that differs from unpackedSize 1.",
-    ]);
-
-    const nonInstantiatedAndUnknown = await inspectApplePef(
-      fromBuffer(
-        applePefContainer({
-          sections: [
-            {
-              sectionKind: 5,
-              shareKind: 4,
-              totalSize: 0,
-              unpackedSize: 4,
-              data: Buffer.alloc(4),
-            },
-            {
-              sectionKind: 7,
-              shareKind: 4,
-              totalSize: 0,
-              unpackedSize: 2,
-              data: Buffer.alloc(4),
-            },
-            {
-              sectionKind: 99,
-              shareKind: 4,
-              totalSize: 1,
-              unpackedSize: 8,
-              data: Buffer.alloc(4),
-            },
-          ],
-        }),
-      ),
-    );
-    expect(nonInstantiatedAndUnknown.kind).toBe("apple-pef");
-    if (nonInstantiatedAndUnknown.kind !== "apple-pef") return;
-    expect(nonInstantiatedAndUnknown.limitations).toEqual([
-      "PEF section 2 has unknown section kind 99.",
-    ]);
-  });
+  it.each([
+    {
+      name: "a total size below the unpacked size",
+      sections: [
+        {
+          totalSize: 1,
+          unpackedSize: 8,
+          sectionKind: 0,
+          data: SAMPLE_PPC_CODE,
+        },
+      ],
+      limitation: "PEF section 0 declares totalSize 1 below unpackedSize 8.",
+    },
+    {
+      name: "code whose packed and unpacked sizes differ",
+      sections: [
+        {
+          totalSize: 8,
+          unpackedSize: 1,
+          sectionKind: 0,
+          data: SAMPLE_PPC_CODE,
+        },
+      ],
+      limitation:
+        "PEF section 0 code declares packedSize 8 that differs from unpackedSize 1.",
+    },
+    {
+      name: "only the kind of sections that are not instantiated",
+      sections: [
+        {
+          totalSize: 0,
+          unpackedSize: 4,
+          sectionKind: 5,
+          data: Buffer.alloc(4),
+        },
+        {
+          totalSize: 0,
+          unpackedSize: 2,
+          sectionKind: 7,
+          data: Buffer.alloc(4),
+        },
+        {
+          totalSize: 1,
+          unpackedSize: 8,
+          sectionKind: 99,
+          data: Buffer.alloc(4),
+        },
+      ],
+      limitation: "PEF section 2 has unknown section kind 99.",
+    },
+  ])(
+    "notes $name and keeps the raw sizes",
+    async ({ sections, limitation }) => {
+      const result = await inspectApplePef(
+        fromBuffer(
+          applePefContainer({
+            sections: sections.map((section) => ({ shareKind: 4, ...section })),
+          }),
+        ),
+      );
+      if (result.kind !== "apple-pef")
+        throw new Error("Expected a PEF container");
+      expect(result.facts.sections).toMatchObject(
+        sections.map(({ totalSize, unpackedSize, data }) => ({
+          total_size: totalSize,
+          unpacked_size: unpackedSize,
+          packed_size: data.length,
+        })),
+      );
+      expect(result.limitations).toEqual([limitation]);
+    },
+  );
 
   it("allows valid pattern-initialized-data with packedSize < unpackedSize and flags totalSize < unpackedSize", async () => {
     const validPidata = await inspectApplePef(
