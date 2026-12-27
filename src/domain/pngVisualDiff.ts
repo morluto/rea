@@ -151,17 +151,19 @@ export const comparePngScreenshots = ({
     before.height,
     outputs.region_cell_pixels,
   );
-  const sharedPixels = before.rgba === after.rgba;
+  const identicalPixels =
+    before.rgba === after.rgba ||
+    (include_diff_image && before.rgba.equals(after.rgba));
   const diffImage =
-    outputs.include_diff_image && !sharedPixels
+    outputs.include_diff_image && !identicalPixels
       ? new DiffImageWriter(before.width, before.height)
       : undefined;
   const metrics = compareScreenshotRegions(
     before,
-    after,
+    identicalPixels ? before : after,
     input.channel_threshold,
     input.regions,
-    sharedPixels
+    identicalPixels
       ? undefined
       : {
           includeUnchanged: diffImage !== undefined,

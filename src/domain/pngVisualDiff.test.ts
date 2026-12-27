@@ -1,8 +1,9 @@
 import { crc32, deflateSync } from "node:zlib";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 
+import { DiffImageWriter } from "./pngChangedRegions.js";
 import { readPngHeaderDimensions } from "./pngHeader.js";
 import {
   animatedPngFixture,
@@ -140,7 +141,9 @@ describe("PNG visual diff", () => {
     },
   );
 
-  it("preserves zero and full RGBA words at both ends of an 8-bit palette", () => {
+  it("skips drawing a diff for matching RGBA words at both ends of an 8-bit palette", ({
+    onTestFinished,
+  }) => {
     const palette = Buffer.alloc(256 * 3);
     palette.set([255, 255, 255], 0);
     palette.set([21, 130, 249], 254 * 3);
@@ -163,10 +166,22 @@ describe("PNG visual diff", () => {
       1,
       [0, 0, 0, 0, 21, 130, 249, 171, 255, 255, 255, 255],
     );
-    expect(compareFixture({ before, after })).toMatchObject({
+    const pixel = vi.spyOn(DiffImageWriter.prototype, "pixel");
+    onTestFinished(() => pixel.mockRestore());
+    const region = { x: 1, y: 0, width: 2, height: 1 };
+    const result = compareFixture({
+      before,
+      after,
+      include_diff_image: true,
+      regions: [region],
+    });
+    expect(result).toMatchObject({
       status: "identical",
       maximum_channel_delta: 0,
+      region_diffs: [{ region, compared_pixels: 2, changed_pixels: 0 }],
     });
+    expect(result).not.toHaveProperty("diff_image");
+    expect(pixel).not.toHaveBeenCalled();
   });
 
   it("rejects palette indexes outside the supplied entries", () => {
