@@ -4213,6 +4213,8 @@
 - Draft a check that requires a cleared JSON array to remain present and empty, including arrays in JSON files inside ZIP archives. [#25683](https://github.com/morluto/rea/pull/25683). Thanks @ShuaixinHuang.
 
 - Skip directories when selecting the Python interpreter for `REA_AGENT_ENV_COMMAND`, requiring an executable regular file after following symlinks. Thanks @mvanhorn.
+- Stop measuring heap requirements when an MCP Evidence bundle import is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Retain SVG XLink destinations in browser DOM snapshots when XML namespaces begin below an unprefixed root element. Thanks @mvanhorn.
 
 - Check a NuGet package's declared license file against its ZIP inventory, including root-relative declarations and percent-encoded member names. [#25632](https://github.com/morluto/rea/pull/25632). Thanks @ShuaixinHuang.

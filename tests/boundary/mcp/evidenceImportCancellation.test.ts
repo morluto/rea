@@ -249,6 +249,80 @@ it("keeps the complete session unchanged after SDK import cancellation and permi
   await client.ping();
 });
 
+it("interrupts heap admission of a plain Evidence bundle before committing", async () => {
+  const root = await createTestTempDirectory("rea-mcp-import-headroom-cancel-");
+  const path = join(root, "bundle.json");
+  const session = createTestBinarySession(() => {
+    throw new Error("Evidence import must not start a binary provider");
+  });
+  const rows = Array.from({ length: 8192 }, (_, index) => ({
+    bundle_headroom_fixture: index,
+    key: `fixture-${String(index)}`,
+    value: "x".repeat(64),
+  }));
+  const record = createEvidence(
+    unknownTarget("not-observed"),
+    { id: "fixture", name: "Fixture", version: "1" },
+    { operation: "fixture_observation", parameters: {}, result: { rows } },
+  );
+  await writeFile(path, JSON.stringify(createEvidenceBundle([record])));
+
+  const server = createServer({ kind: "session", session });
+  server.enableRequestTracking();
+  const client = await linkFixtureClient(server, {
+    name: "evidence-import-headroom-cancellation",
+    version: "1",
+  });
+  const controller = new AbortController();
+  const reason = new Error("cancel bundle heap admission");
+  const visited = new Set<object>();
+  const originalKeys = Object.keys;
+  const estimate = vi.spyOn(Object, "keys").mockImplementation((value) => {
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      Object.hasOwn(value, "bundle_headroom_fixture")
+    ) {
+      if (visited.size === 0) setImmediate(() => controller.abort(reason));
+      visited.add(value);
+    }
+    return originalKeys(value);
+  });
+  const commit = vi.spyOn(session, "importEvidenceBundle");
+  const observed = observeToolCall("import_evidence_bundle", { kind: "none" });
+  const request = { name: "import_evidence_bundle", arguments: { path } };
+  try {
+    await expect(
+      client.callTool(request, { signal: controller.signal }),
+    ).rejects.toThrow(reason.message);
+    await observed.settled(
+      server.drainRequests(),
+      "cancelled bundle heap admission",
+    );
+    expect(visited.size).toBeGreaterThan(0);
+    expect.soft(visited.size).toBeLessThan(rows.length);
+    expect(observed.replies).toEqual([]);
+    expect(commit).not.toHaveBeenCalled();
+    expect(session.recordsForAnalysis()).toEqual([]);
+
+    estimate.mockRestore();
+    const retry = await client.callTool(request);
+    expect(retry.isError, JSON.stringify(retry)).not.toBe(true);
+    expect(retry.structuredContent).toMatchObject({
+      result: { imported: 1, total: 1 },
+    });
+    expect(session.recordsForAnalysis()).toEqual([record]);
+  } finally {
+    controller.abort();
+    estimate.mockRestore();
+    commit.mockRestore();
+    observed.restore();
+    await client.close();
+    await server.close();
+    await session.close();
+  }
+});
+
 it("interrupts authentication of a plain bundle before committing imported Evidence", async () => {
   const root = await createTestTempDirectory(
     "rea-mcp-import-authentication-cancel-",

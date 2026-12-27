@@ -22,6 +22,7 @@ import {
 import { createArtifactInspection } from "../../../src/domain/artifactInspection.js";
 
 import {
+  authenticateOwnedEvidenceBundleValue,
   readEvidenceBundle,
   readEvidenceImport,
   readImmutableEvidenceBundle,
@@ -86,6 +87,52 @@ const bundle = (result = true) =>
       { operation: "health", parameters: {}, result },
     ),
   ]);
+
+it("uses current heap headroom after a cooperative bundle scan", async () => {
+  const source = createEvidenceBundle([
+    createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "headroom_fixture",
+        parameters: {},
+        result: { rows: Array.from({ length: 8192 }, (_, index) => index) },
+      },
+    ),
+  ]);
+  const heap = getHeapStatistics();
+  const heapStats = vi.mocked(getHeapStatistics);
+  let available = heap.total_available_size;
+  heapStats.mockImplementation(() => ({
+    ...heap,
+    total_available_size: available,
+  }));
+  const concurrentAllocation = setImmediate().then(() => {
+    available = 0;
+  });
+  try {
+    const admitted = await authenticateOwnedEvidenceBundleValue(
+      source,
+      "bundle.json",
+      {
+        operation: "import_evidence_bundle",
+        signal: new AbortController().signal,
+      },
+    );
+    expect(admitted).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        operation: "import_evidence_bundle",
+        resource: "memory",
+        reportedLimits: { available_heap_bytes: 0 },
+      },
+    });
+  } finally {
+    await concurrentAllocation;
+    heapStats.mockRestore();
+  }
+});
 
 it("reports the import operation when snapshot input exceeds available headroom", async () => {
   const root = await createTestTempDirectory("rea-snapshot-import-headroom-");
