@@ -151,6 +151,7 @@
 - Skip retrying a previous MCP HTTP session's cleanup when a client cancels its queued connection request. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop encoding a `list_unknowns` reply when the MCP request is cancelled. The recorded Unknowns remain available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating retained file-string rows when an automatic MCP summary is cancelled. The full string results remain recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop sizing a retained WebAssembly text page when its MCP request is cancelled. The original Evidence stays available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building retained Evidence snapshots when a full bundle request or reconstruction verification is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
 - Import historical Evidence and Unknown revisions from a validated analysis snapshot without reopening the target. [#8655](https://github.com/morluto/rea/issues/8655).
 - Stop checking missing direct links when an MCP Evidence record request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
