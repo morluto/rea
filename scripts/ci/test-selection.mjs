@@ -213,6 +213,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/boundary/cli/cliContractSchemaParity.test.ts",
   ],
   [
+    "src/application/binaryDiagnostics/ElfDebugLinkService.ts",
+    "tests/acceptance/elfDebugLinkCli.test.ts",
+  ],
+  [
     "tests/support/targetFailure/readers/*.ts",
     "tests/acceptance/targetFailureConformance.test.ts",
   ],
@@ -223,6 +227,10 @@ const EXPLICIT_TEST_OWNERS = [
   [
     "src/native/debugMap/DelphiMapParser.ts",
     "tests/acceptance/delphiMapCliMcp.test.ts",
+  ],
+  [
+    "src/application/wasm/WasmInterfaceComparisonService.ts",
+    "tests/acceptance/wasmInterfaceComparison.test.ts",
   ],
   [
     "src/domain/managed/managedMemberPointers.ts",

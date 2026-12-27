@@ -32,6 +32,7 @@ import {
 } from "../../domain/analysisView/analysisViewRequest.js";
 import {
   prepareAnalysisViewProjection,
+  prepareBinaryLayoutItemProjector,
   prepareJavaScriptApplicationProjector,
   prepareReportArrayProjector,
 } from "../../domain/analysisView/analysisView.js";
@@ -399,6 +400,11 @@ const projectInterruptibleResolvedView = async (
     view.kind === "javascript-fact-groups" ||
     view.kind === "page" ||
     view.kind === "item";
+  const binaryLayoutNameItem =
+    parent.operation === "inspect_binary_layout" &&
+    view.kind === "item" &&
+    view.collection !== "modules" &&
+    "name" in view.selector;
   const artifactComparisonSummary =
     view.kind === "summary" && parent.operation === "compare_artifacts";
   const managedMemberPage =
@@ -409,6 +415,8 @@ const projectInterruptibleResolvedView = async (
   const reportArraySummary =
     view.kind === "summary" &&
     (parent.operation === "compare_bundles" ||
+      parent.operation === "inspect_desktop_application" ||
+      parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "compare_source_to_bundle" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);
   const artifactInventorySummary =
@@ -422,7 +430,8 @@ const projectInterruptibleResolvedView = async (
   if (
     signal === undefined ||
     ((view.kind === "page" || view.kind === "item") &&
-      view.collection !== "modules") ||
+      view.collection !== "modules" &&
+      !binaryLayoutNameItem) ||
     (!fileStringsSummary &&
       !managedMemberPage &&
       !reportArraySummary &&
@@ -430,6 +439,7 @@ const projectInterruptibleResolvedView = async (
       !javascriptApplicationView &&
       view.kind !== "bundle-comparison" &&
       view.kind !== "file-strings" &&
+      view.kind !== "il2cpp-metadata" &&
       view.kind !== "source-to-bundle" &&
       view.kind !== "inventory" &&
       !artifactInventorySummary &&
@@ -459,17 +469,19 @@ const projectInterruptibleResolvedView = async (
     ? prepareArtifactComparisonProjector(viewParent, view)
     : undefined;
   if (signal.aborted) return cancelled();
-  const steps = fileStringsSummary
-    ? prepareFileStringsSummaryProjector(viewParent, view)
-    : view.kind === "inventory" || artifactInventorySummary
-      ? prepareArtifactInventoryProjector(viewParent, view)
-      : view.kind === "evidence-json"
-        ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
-        : javascriptApplicationView
-          ? prepareJavaScriptApplicationProjector(viewParent, view)
-          : view.kind === "wasm"
-            ? prepareWasmTextProjector(viewParent, view)
-            : prepareReportArrayProjector(viewParent, view);
+  const steps = binaryLayoutNameItem
+    ? prepareBinaryLayoutItemProjector(viewParent, view)
+    : fileStringsSummary
+      ? prepareFileStringsSummaryProjector(viewParent, view)
+      : view.kind === "inventory" || artifactInventorySummary
+        ? prepareArtifactInventoryProjector(viewParent, view)
+        : view.kind === "evidence-json"
+          ? prepareEvidenceJsonProjector(parent, view, budgetBytes)
+          : javascriptApplicationView
+            ? prepareJavaScriptApplicationProjector(viewParent, view)
+            : view.kind === "wasm"
+              ? prepareWasmTextProjector(viewParent, view)
+              : prepareReportArrayProjector(viewParent, view);
   try {
     const readySteps = comparisonSteps ?? steps;
     let step = readySteps.next();

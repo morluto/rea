@@ -43,6 +43,68 @@ function padRustPeDependencySection(bytes: Buffer, alignment: number): void {
 }
 
 cliTest(
+  "reports the measured Rust input size for an exact CLI and MCP retry",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-rust-cli-input-size-");
+    const path = join(root, "selected.elf");
+    const bytes = createRustImage({ format: "elf" });
+    await writeFile(path, bytes);
+    const required = bytes.length;
+    const requested = required - 1;
+    const inspect = (input_bytes: number) =>
+      cli.run({
+        arguments: [
+          "inspect-rust-binary",
+          path,
+          "--producer-limits",
+          JSON.stringify({ input_bytes }),
+          "--json",
+        ],
+      });
+
+    const refusal = {
+      code: "resource_constraint",
+      details: {
+        resource: "file-size",
+        reported_limits: {
+          maximum_input_bytes: requested,
+          observed_file_bytes: required,
+        },
+        limit: {
+          parameter: "producer_limits.input_bytes",
+          required_value: required,
+        },
+      },
+    };
+    const rejected = await inspect(requested);
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.json).toMatchObject(refusal);
+    const { call } = await connectLocalToolsMcp();
+    const mcpRefusal = await call("inspect_rust_binary", {
+      path,
+      producer_limits: { input_bytes: requested },
+    });
+    expect(parseMcpToolError(mcpRefusal).error).toMatchObject(refusal);
+
+    const retry = await inspect(required);
+    expect(retry.exitCode, retry.stderr).toBe(0);
+    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
+      retry.json,
+    );
+    expect(
+      rustBinarySchema.parse(evidence.normalized_result).auditable_metadata
+        ?.packages,
+    ).toMatchObject(expectedAuditablePackages());
+    const mcpRetry = await call("inspect_rust_binary", {
+      path,
+      producer_limits: { input_bytes: required },
+    });
+    expect(mcpRetry.isError).not.toBe(true);
+    expectCliMcpEvidenceParity(evidence, mcpRetry.structuredContent, path);
+  },
+);
+
+cliTest(
   "limits PE inflate ratio by consumed zlib bytes through CLI and stdio MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-rust-cli-pe-ratio-");

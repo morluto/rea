@@ -77,14 +77,15 @@ const priorColumnValues = (
   };
 };
 
-const indexRows = (table: TableView, order?: readonly number[]) => {
+const indexRows = (table: TableView, final?: TableView) => {
+  const order = final && sqliteColumnPermutation(table.columns, final.columns);
   const keyed = new Map<string, readonly JsonValue[]>();
   const conditions = new Map<
     string,
     { where: Record<string, JsonValue>; count: number }
   >();
   let fullRows = table.key.length === 0;
-  const keyOf = sqliteRowKey(table.columns, table.key);
+  const keyOf = sqliteRowKey(table.columns, table.key, final?.key);
   for (const row of table.rows) {
     const key = keyOf(row);
     if (key !== undefined) {
@@ -229,10 +230,7 @@ export const rowSuggestions = (
       )
         suggestions.push({ kind, ...tableLocation, where });
     };
-    const oldRows = indexRows(
-      old,
-      sqliteColumnPermutation(old.columns, table.columns),
-    );
+    const oldRows = indexRows(old, table);
     const newRows = indexRows(table);
     const currentPositions = columnPositions(table.columns);
     const priorPositions = columnPositions(old.columns);
