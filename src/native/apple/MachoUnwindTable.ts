@@ -61,12 +61,42 @@ const indexEntryAt = (
   at: number,
 ): UnwindIndexEntry => readUnwindIndexEntry(section, header.index, at);
 
-const markOverlaps = (
+const sortCooperatively = async (
+  order: Uint32Array,
+  compare: (left: number, right: number) => number,
+  signal: AbortSignal | undefined,
+): Promise<Uint32Array> => {
+  let source: Uint32Array = order;
+  let target: Uint32Array = new Uint32Array(order.length);
+  let processed = 0;
+  for (let width = 1; width < order.length; width *= 2) {
+    for (let low = 0; low < order.length; low += width * 2) {
+      const middle = Math.min(low + width, order.length);
+      const high = Math.min(low + width * 2, order.length);
+      let left = low;
+      let right = middle;
+      for (let at = low; at < high; at += 1) {
+        processed += 1;
+        if (yieldDue(processed)) await yieldToCaller(signal);
+        target[at] =
+          right >= high ||
+          (left < middle && compare(source[left]!, source[right]!) <= 0)
+            ? source[left++]!
+            : source[right++]!;
+      }
+    }
+    [source, target] = [target, source];
+  }
+  return source;
+};
+
+const markOverlaps = async (
   header: UnwindInfoHeader,
   starts: Uint32Array,
   ends: Uint32Array,
   issues: Uint8Array,
-): number => {
+  signal: AbortSignal | undefined,
+): Promise<number> => {
   const reserved = unwindHeaderExtents(header).filter(
     (extent) => extent.start < extent.end,
   );
@@ -77,10 +107,17 @@ const markOverlaps = (
     at < pages ? ends[at]! : reserved[at - pages]!.end;
   const order = new Uint32Array(pages + reserved.length);
   for (let at = 0; at < order.length; at += 1) order[at] = at;
-  order.sort((left, right) => startOf(left) - startOf(right) || left - right);
+  const sorted = await sortCooperatively(
+    order,
+    (left, right) => startOf(left) - startOf(right) || left - right,
+    signal,
+  );
   let furthest = -1;
   let overlappingHeaderArrays = 0;
-  for (const current of order) {
+  let swept = 0;
+  for (const current of sorted) {
+    swept += 1;
+    if (yieldDue(swept)) await yieldToCaller(signal);
     if (startOf(current) === endOf(current)) continue;
     if (furthest >= 0 && startOf(current) < endOf(furthest)) {
       for (const at of [current, furthest])
@@ -149,7 +186,13 @@ const scanPages = async (
   return {
     functions,
     issues,
-    overlappingHeaderArrays: markOverlaps(header, starts, ends, issues),
+    overlappingHeaderArrays: await markOverlaps(
+      header,
+      starts,
+      ends,
+      issues,
+      signal,
+    ),
   };
 };
 
