@@ -8,7 +8,9 @@ import { createCommandCli } from "../../support/cli/commandCli.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
 import { resolve } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { createMarkdownRenderer, disposeMdItInstance } from "vitepress";
+import { renderedCells } from "../../support/cli/renderedText.js";
 
 import { createCli } from "../../../src/cli.js";
 import { serveInProcessCli as serve } from "../../support/cli/serveInProcessCli.js";
@@ -1101,6 +1103,27 @@ const propertyDescription = (property: unknown, label: string): string => {
   return property.description;
 };
 
+afterAll(() => disposeMdItInstance());
+
+const renderedManifest = async (markdown: string) => {
+  const renderer = await createMarkdownRenderer(process.cwd(), {
+    linkify: false,
+  });
+  return renderedCells(renderer.render(markdown), "data").join("\n");
+};
+
+it("keeps argument and option examples literal in rendered command discovery", async () => {
+  const manifest = await serve(createCli({}), ["--llms-full"]);
+  expect(manifest.exitCode).toBe(0);
+  const descriptions = await renderedManifest(manifest.stdout);
+  expect(descriptions).toContain(
+    "Device serial exactly as `adb devices` reports it",
+  );
+  expect(descriptions).toContain("<id>.json results");
+  expect(descriptions).toContain("--pattern=<value>");
+  expect(descriptions).toContain("type:key:value");
+});
+
 describe("required CLI selector discovery", () => {
   it.each(selectorDiscovery)(
     "$command names every permitted selector alternative in schema, help, and the full LLM manifest",
@@ -1129,7 +1152,10 @@ describe("required CLI selector discovery", () => {
       const manifest = await serve(cli, [entry.command, "--llms-full"]);
       expect(help.exitCode, entry.command).toBe(0);
       expect(manifest.exitCode, entry.command).toBe(0);
-      for (const surface of [help.stdout, manifest.stdout]) {
+      for (const surface of [
+        help.stdout,
+        await renderedManifest(manifest.stdout),
+      ]) {
         expect(surface).toContain(entry.guidance);
         expect(surface).toContain(entry.choice);
         expect(surface).not.toContain(otherChoice);
