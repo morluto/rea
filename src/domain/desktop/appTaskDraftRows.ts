@@ -3,7 +3,11 @@ import type { JsonValue } from "../jsonValue.js";
 import { isTimestamp, type DesktopTaskCheckInput } from "./appTask.js";
 import { countTaskRows } from "./appTaskChecks.js";
 import type { DesktopStatePath } from "./desktopState.js";
-import { sqliteColumnPermutation, sqliteRowKey } from "./stateChanges.js";
+import {
+  sqliteColumnLayout,
+  sqliteComparisonKey,
+  sqliteRowKey,
+} from "./stateChanges.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
 type Version = DesktopStatePath["versions"][number];
@@ -78,15 +82,20 @@ const priorColumnValues = (
   };
 };
 
-const indexRows = (table: TableView, final?: TableView) => {
-  const order = final && sqliteColumnPermutation(table.columns, final.columns);
+const indexRows = (
+  table: TableView,
+  comparisonKey: readonly JsonValue[],
+  final?: TableView,
+) => {
+  const order =
+    final && sqliteColumnLayout(table.columns, final.columns).indexes;
   const keyed = new Map<string, readonly JsonValue[]>();
   const conditions = new Map<
     string,
     { where: Record<string, JsonValue>; count: number }
   >();
-  let fullRows = table.key.length === 0;
-  const keyOf = sqliteRowKey(table.columns, table.key, final?.key);
+  let fullRows = comparisonKey.length === 0;
+  const keyOf = sqliteRowKey(table.columns, comparisonKey);
   for (const row of table.rows) {
     const key = keyOf(row);
     if (key !== undefined) {
@@ -248,8 +257,9 @@ export const rowSuggestions = (
       )
         suggestions.push({ kind, ...tableLocation, where });
     };
-    const oldRows = indexRows(old, table);
-    const newRows = indexRows(table);
+    const comparisonKey = sqliteComparisonKey(old.key, table.key);
+    const oldRows = indexRows(old, comparisonKey, table);
+    const newRows = indexRows(table, comparisonKey);
     const currentPositions = columnPositions(table.columns);
     const priorPositions = columnPositions(old.columns);
     const currentKeys = new Set(table.key);
