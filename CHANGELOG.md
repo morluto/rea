@@ -1391,6 +1391,8 @@
 
 - Keep NuGet package members ending in `.rels` in their folder role unless they sit directly in a `_rels/` folder or under `package/`. Thanks @mvanhorn.
 
+- Stop reading NuGet dependency declarations when a fresh MCP package inspection is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Stop counting retained NuGet dependency groups when an MCP summary is cancelled. A retry returns the full counts for the same Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Check titled and reference-style Markdown links in installed skills and ignore link examples in code. [#22271](https://github.com/morluto/rea/pull/22271). Thanks @Plastic-time.
