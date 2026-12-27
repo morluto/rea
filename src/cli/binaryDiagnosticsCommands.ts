@@ -192,7 +192,7 @@ export const registerBinaryDiagnosticsCommands = (
     logger,
     contract("inspect_pe_unwind_ranges"),
     callerPathHelp(
-      "Inspect x64 PE exception-directory function ranges without executing the image",
+      "Inspect x64 or ARM64 PE exception-directory function ranges without executing the image",
       "Local PE32+ image",
     ),
     inspectWithService(

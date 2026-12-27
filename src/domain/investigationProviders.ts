@@ -246,7 +246,7 @@ export const MFC_CLASSES_PROVIDER = Object.freeze({
 
 export const PE_UNWIND_RANGES_PROVIDER = Object.freeze({
   id: "rea-pe-unwind-ranges",
-  name: "REA PE x64 exception-directory parser",
+  name: "REA PE exception-directory parser",
   version: "1",
 } as const);
 
