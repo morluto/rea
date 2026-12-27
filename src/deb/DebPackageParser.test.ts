@@ -980,7 +980,7 @@ it("counts a hardlinked md5sums path as present in the inventory", async () => {
 });
 
 it.each(["x", "X"])(
-  "reads PAX records in %s headers by byte length, so a UTF-8 path keeps the next field",
+  "reads the zero-padded PAX record after a UTF-8 path in %s headers",
   async (type) => {
     const report = await parseDataEntries([
       { name: "./", type: "5", mode: 0o755, content: "" },
@@ -989,7 +989,7 @@ it.each(["x", "X"])(
         type,
         content: Buffer.concat([
           paxRecord("path", "./usr/share/café"),
-          paxRecord("linkpath", "target"),
+          Buffer.from("00000025 linkpath=target\n"),
         ]),
       },
       { name: "./usr/share/cafe", type: "2", linkname: "ignored" },
