@@ -25,6 +25,8 @@ import {
   type JavaScriptSemanticBindingState,
 } from "./javascriptSemanticState.js";
 import { semanticReferenceSourcesInactive } from "./javascriptSemanticReferenceSources.js";
+import { evaluateSemanticExpressionProvenance } from "./javascriptSemanticValues.js";
+import type { JavaScriptModuleOrigin } from "./javascriptSemanticIr.js";
 import { semanticCopiedReferencePath } from "./javascriptSemanticCopiedReferencePaths.js";
 import {
   semanticAliasSelectionChoices,
@@ -157,6 +159,79 @@ const navigationRecognition = (
     ? (name !== "push" && name !== "replace") ||
       navigationReceivers.has(receiver)
     : undefined;
+const EXPRESS_ROUTE_METHODS: ReadonlySet<string> = new Set([
+  "get",
+  "post",
+  "put",
+  "patch",
+  "delete",
+  "head",
+  "options",
+  "all",
+]);
+const EXPRESS_PROVENANCE_MAX_DEPTH = 16;
+const expressFactoryOriginKind = (
+  origin: JavaScriptModuleOrigin,
+): "app" | "router" | undefined => {
+  if (origin.specifier !== "express") return undefined;
+  const path =
+    origin.resolutionMode !== "require" && origin.importedPath[0] === "default"
+      ? origin.importedPath.slice(1)
+      : origin.importedPath;
+  if (path.length === 0) return "app";
+  if (path.length === 1 && path[0] === "Router") return "router";
+  return undefined;
+};
+const expressFactoryKind = (
+  node: t.Node,
+  index: JavaScriptBindingIndex,
+): "app" | "router" | undefined => {
+  const provenance = evaluateSemanticExpressionProvenance(node, index.bindings);
+  let origins: readonly JavaScriptModuleOrigin[];
+  if (provenance.status === "module") origins = provenance.origins;
+  else if (
+    provenance.status === "ambiguous" &&
+    provenance.origins.length > 0 &&
+    provenance.origins.every((origin) => origin.loaderAuthority === "candidate")
+  )
+    origins = provenance.origins;
+  else return undefined;
+  let selected: "app" | "router" | undefined;
+  for (const origin of origins) {
+    const kind = expressFactoryOriginKind(origin);
+    if (kind === undefined || (selected !== undefined && selected !== kind))
+      return undefined;
+    selected = kind;
+  }
+  return selected;
+};
+const isExpressRouteReceiver = (
+  node: t.Node,
+  index: JavaScriptBindingIndex,
+  depth = 0,
+  seen: ReadonlySet<string> = new Set(),
+): boolean => {
+  if (depth >= EXPRESS_PROVENANCE_MAX_DEPTH) return false;
+  const value = unwrapJavaScriptExpression(node).node;
+  if (t.isCallExpression(value))
+    return (
+      expressFactoryKind(
+        unwrapJavaScriptExpression(value.callee).node,
+        index,
+      ) !== undefined
+    );
+  if (!t.isIdentifier(value)) return false;
+  const binding = index.bindingForReferenceAt(value);
+  if (binding === undefined || seen.has(binding.bindingId)) return false;
+  const read = semanticBindingAtRead(binding, value, index.bindings);
+  if (!read.hasDefiniteInitializer) return false;
+  const initializer = semanticStableInitializer(read.binding, index.bindings);
+  if (initializer === undefined || initializer.projection.length !== 0)
+    return false;
+  const nextSeen = new Set(seen);
+  nextSeen.add(binding.bindingId);
+  return isExpressRouteReceiver(initializer.node, index, depth + 1, nextSeen);
+};
 function* hasContextGetter(value: t.Node): Generator<void, boolean> {
   const descriptor = unwrapJavaScriptExpression(value).node;
   if (!t.isObjectExpression(descriptor)) return false;
@@ -256,6 +331,11 @@ export class JavaScriptRouteScan {
     node: t.CallExpression | t.OptionalCallExpression;
     typed: boolean;
     namedParent?: boolean;
+  }[] = [];
+  readonly #expressCalls: {
+    node: t.CallExpression | t.OptionalCallExpression;
+    callee: t.MemberExpression | t.OptionalMemberExpression;
+    method: string;
   }[] = [];
   readonly #navigationValues = new WeakMap<
     t.Node,
@@ -709,7 +789,64 @@ export class JavaScriptRouteScan {
         this.#calls.push({ node, typed: false, namedParent: true });
       return;
     }
-    if (name === "route" || name === "addRoute") this.#registeredPath(first);
+    if (name === "route" || name === "addRoute") {
+      this.#registeredPath(first);
+      return;
+    }
+    if (
+      node.arguments.length < 2 ||
+      (!t.isMemberExpression(node.callee) &&
+        !t.isOptionalMemberExpression(node.callee))
+    )
+      return;
+    const method = semanticStaticPropertyKey(
+      node.callee.property,
+      node.callee.computed,
+    );
+    if (
+      method === null ||
+      !EXPRESS_ROUTE_METHODS.has(method) ||
+      !this.#queue(node)
+    )
+      return;
+    this.#expressCalls.push({ node, callee: node.callee, method });
+  }
+
+  *#finishExpressRouteCallsSteps(
+    index: JavaScriptBindingIndex,
+  ): Generator<void> {
+    for (const call of this.#expressCalls) {
+      if (this.#result.capacity !== null) return;
+      yield;
+      if (index.mayObserve(call.node, call.callee, [call.method])) continue;
+      if (
+        !isExpressRouteReceiver(
+          unwrapJavaScriptExpression(call.callee.object).node,
+          index,
+        )
+      )
+        continue;
+      const first = call.node.arguments[0]!;
+      const value = stringValue(first);
+      this.#propertyValues.add(unwrapJavaScriptExpression(first).node);
+      const path =
+        value === undefined ? undefined : routePath(value, { relative: true });
+      if (value === undefined || path === undefined) {
+        this.#unknown(
+          "router-call",
+          first,
+          "The registered path is not a supported literal.",
+        );
+        continue;
+      }
+      this.#emit(
+        path,
+        "router-call",
+        [{ value, location: range(first), origin: "literal" }],
+        first,
+        !value.startsWith("/"),
+      );
+    }
   }
 
   #registeredPath(first: t.Node): void {
@@ -789,9 +926,11 @@ export class JavaScriptRouteScan {
     if (
       this.#calls.length > 0 ||
       this.#automaticRoots.size > 0 ||
-      this.#routeChildren.length > 0
+      this.#routeChildren.length > 0 ||
+      this.#expressCalls.length > 0
     )
       yield* index.indexMemberMutationFactsSteps();
+    yield* this.#finishExpressRouteCallsSteps(index);
     yield* this.#indexRouteParents(index);
     for (const call of this.#calls) {
       if (this.#result.capacity !== null) break;

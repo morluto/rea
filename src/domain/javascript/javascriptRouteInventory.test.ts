@@ -676,3 +676,52 @@ it("inventories Expo Router context keys without claiming page classification", 
   expect(result.unknowns).toEqual([]);
   expect(result.coverage.candidate_enumeration).toBe("complete");
 });
+
+it("lists Express verb routes from proven receivers in route_inventory and excludes non-routes", () => {
+  const result = build([
+    source(
+      "server.js",
+      `import express from "express"; import { Router } from "express"; export const app = express(); export const router = Router(); app.get("/health", healthHandler); router.post("/orders", createOrder); app.get("title"); app.get("/settings-only"); app.use("/v1", router);`,
+    ),
+    source(
+      "client.js",
+      `import axios from "axios"; const router = express.Router(); axios.get("/x"); router.get("/unbound-router", handler);`,
+    ),
+  ]);
+  expect(result.routes.map(({ path }) => path)).toEqual(["/health", "/orders"]);
+  expect(result.routes).toEqual([
+    expect.objectContaining({
+      path: "/health",
+      mechanisms: ["router-call"],
+      classification: "unknown",
+      confidence: "medium",
+    }),
+    expect.objectContaining({
+      path: "/orders",
+      mechanisms: ["router-call"],
+      classification: "unknown",
+      confidence: "medium",
+    }),
+  ]);
+  expect(result.occurrences).toHaveLength(2);
+  expect(result.unknowns).toEqual([]);
+  expect(result.coverage.candidate_enumeration).toBe("complete");
+});
+
+it("keeps app.route('/x') reported once alongside proven Express routes", () => {
+  const result = build([
+    source(
+      "app.js",
+      `import express from "express"; const app = express(); app.get("/x", handler); app.route("/x");`,
+    ),
+  ]);
+  expect(result.routes).toEqual([
+    expect.objectContaining({
+      path: "/x",
+      mechanisms: ["router-call"],
+      occurrence_count: 2,
+    }),
+  ]);
+  expect(result.occurrences).toHaveLength(2);
+  expect(result.unknowns).toEqual([]);
+});

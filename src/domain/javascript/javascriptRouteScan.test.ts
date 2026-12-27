@@ -1611,3 +1611,133 @@ it("admits Expo Router context keys one at a time within the fact budget", () =>
   expect(facts.candidates.length).toBeGreaterThan(0);
   expect(facts.candidates.length).toBeLessThan(keys.length);
 });
+
+it.each([
+  [
+    `import express from "express"; const app = express(); app.get("/health", handler);`,
+    "/health",
+    undefined,
+  ],
+  [
+    `import express from "express"; const router = express.Router(); router.post("/orders", handler);`,
+    "/orders",
+    undefined,
+  ],
+  [
+    `import { Router } from "express"; const api = Router(); api.patch("/items/:id", handler);`,
+    "/items/:id",
+    undefined,
+  ],
+  [
+    `import * as express from "express"; const router = express.Router(); router.delete("/sessions/:id", handler);`,
+    "/sessions/:id",
+    undefined,
+  ],
+  [
+    `import * as express from "express"; const app = express(); app.head("/ping", handler);`,
+    "/ping",
+    undefined,
+  ],
+  [
+    `const express = require("express"); const app = express(); app.put("/users/:id", handler);`,
+    "/users/:id",
+    "server.cjs",
+  ],
+  [
+    `const { Router } = require("express"); const router = Router(); router.options("/items", handler);`,
+    "/items",
+    "server.cjs",
+  ],
+  [
+    `const express = require("express"); const app = express(); app.all("/events", handler);`,
+    "/events",
+    "server.ts",
+  ],
+  [
+    `import express from "express"; const createApp = express; const app = createApp(); app.get("/aliased", handler);`,
+    "/aliased",
+    undefined,
+  ],
+])(
+  "emits Express routes proven from module origins: %s",
+  (source: string, expectedPath: string, sourcePath?: string) => {
+    const facts = analyze(source, undefined, sourcePath);
+    const routes = facts.candidates.filter(
+      ({ mechanism }) => mechanism === "router-call",
+    );
+    expect(routes).toEqual([
+      expect.objectContaining({
+        path: expectedPath,
+        mechanism: "router-call",
+        confidence: "medium",
+        derivation: "literal",
+      }),
+    ]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each(["get", "post", "put", "patch", "delete", "head", "options", "all"])(
+  "emits Express app.%s registrations with a path and handler",
+  (method) => {
+    const facts = analyze(
+      `import express from "express"; const app = express(); app.${method}("/verb/${method}", handler);`,
+    );
+    expect(
+      facts.candidates.filter(({ mechanism }) => mechanism === "router-call"),
+    ).toEqual([
+      expect.objectContaining({
+        path: `/verb/${method}`,
+        mechanism: "router-call",
+      }),
+    ]);
+  },
+);
+
+it.each([
+  `import axios from "axios"; axios.get("/x");`,
+  `import express from "express"; const app = express(); app.get("title");`,
+  `import express from "express"; const app = express(); app.get("/single");`,
+  `const app = makeApp(); app.get("/unproven", handler);`,
+  `app.get("/unbound", handler);`,
+  `const express = { get() {} }; const app = express(); app.get("/local-object", handler);`,
+  `function express() { return { get() {} }; } const app = express(); app.get("/local-fn", handler);`,
+  `function f(require) { const express = require("express"); const app = express(); app.get("/shadowed", h); }`,
+  `const __importDefault = (m) => m.default; const express = __importDefault(require("express")); const app = express(); app.get("/interop", h);`,
+  `import express from "express"; const app = express(); app.use("/v1", handler);`,
+  `import express from "express"; let app = express(); app = other; app.get("/reassigned", h);`,
+  `import express from "express"; const app = express(); app.get = custom; app.get("/overwritten", h);`,
+])("does not emit Express routes for unproven calls: %s", (source) => {
+  const facts = analyze(source, undefined, "app.cjs");
+  expect(facts.candidates).toEqual([]);
+  expect(facts.unresolved).toEqual([]);
+});
+
+it("keeps app.route candidates intact without conflating single-argument settings or verb getters", () => {
+  const facts = analyze(
+    `import express from "express"; const app = express(); app.route("/admin"); app.get("/admin", handler); app.get("/admin");`,
+  );
+  const routes = facts.candidates.filter(
+    ({ mechanism }) => mechanism === "router-call",
+  );
+  expect(routes.map(({ path }) => path)).toEqual(["/admin", "/admin"]);
+  expect(facts.unresolved).toEqual([]);
+});
+
+it("reports dynamic paths only when the Express verb receiver is proven", () => {
+  const proven = analyze(
+    `import express from "express"; const app = express(); app.get(pathValue, handler);`,
+  );
+  expect(
+    proven.candidates.filter(({ mechanism }) => mechanism === "router-call"),
+  ).toEqual([]);
+  expect(proven.unresolved).toEqual([
+    expect.objectContaining({
+      mechanism: "router-call",
+      reason: "The registered path is not a supported literal.",
+    }),
+  ]);
+  const unproven = analyze(`app.get(pathValue, handler);`);
+  expect(unproven.candidates).toEqual([]);
+  expect(unproven.unresolved).toEqual([]);
+});
