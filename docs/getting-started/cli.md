@@ -1457,6 +1457,10 @@ establish complete coverage. When exporting
 For paged `inspect-evidence-bundle` summary `records`, repeat the same request
 with `offset` set to `pagination.next_offset` until that field is `null`.
 `pagination.matching_records` counts records matching the filters across all pages.
+When exporting `normalized_result.events` from `inspect-evtx-archive` or
+`inspect-nettrace`, `pagination.returned` counts events on this page and
+`pagination.total` counts events across all pages. Pass `pagination.next_offset`
+to `--offset` on the same input until it is `null`. These offsets apply only to events.
 For `inspect-macho-function-starts`, the `pagination` fields `returned`, `total`
 and `next_offset` refer to the selected table, either `normalized_result.starts`
 or `normalized_result.data_in_code_entries`. Check `kind` to see which tables
