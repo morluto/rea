@@ -34,6 +34,10 @@ import {
   type MachoSliceRange,
 } from "./MachoSlices.js";
 
+const HELPER_SECTION_NAMES: ReadonlySet<string> = new Set(
+  Object.values(APPLE_HELPER_SECTIONS),
+);
+
 const segmentSections = (
   body: Uint8Array,
   wide: boolean,
@@ -63,7 +67,10 @@ const readSlice = async (
   range: MachoSliceRange,
 ): Promise<AppleHelperSlice> => {
   if (range.issue !== null) throw malformedInput("mach-o", range.issue);
-  const found = new Map<string, MachoSectionHeader[]>();
+  const found = new Map<
+    string,
+    { readonly section: MachoSectionHeader; repeated: boolean }
+  >();
   const header = await readMachoSliceCommands(
     readAt,
     range,
@@ -71,16 +78,20 @@ const readSlice = async (
       if (command !== LC.SEGMENT && command !== LC.SEGMENT_64) return;
       for (const section of segmentSections(body, command === LC.SEGMENT_64)) {
         const name = `${decodeMachoFixedName(section.segmentNameBytes)},${decodeMachoFixedName(section.nameBytes)}`;
-        found.set(name, [...(found.get(name) ?? []), section]);
+        if (!HELPER_SECTION_NAMES.has(name)) continue;
+        const known = found.get(name);
+        if (known === undefined) found.set(name, { section, repeated: false });
+        else known.repeated = true;
       }
     },
   );
   const plist = async (
     key: AppleHelperPlist,
   ): Promise<AppleHelperSlice["plists"][AppleHelperPlist]> => {
-    const [section, repeated] = found.get(APPLE_HELPER_SECTIONS[key]) ?? [];
-    if (section === undefined) return { kind: "absent" };
-    if (repeated !== undefined)
+    const match = found.get(APPLE_HELPER_SECTIONS[key]);
+    if (match === undefined) return { kind: "absent" };
+    const { section, repeated } = match;
+    if (repeated)
       return {
         kind: "malformed",
         reason: "The section occurs more than once.",

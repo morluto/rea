@@ -8,8 +8,8 @@ import {
   jsonValueSchema,
   type JsonValue,
 } from "../jsonValue.js";
-import { isRecord } from "../../kernel/isRecord.js";
 import { compositeKey } from "../unicodeCodePointOrder.js";
+import { isPlistDictionary } from "./plistUid.js";
 import {
   anatomyTailMatches,
   findWithinRoot,
@@ -180,7 +180,7 @@ const isFlag = (value: JsonValue): value is boolean =>
 const isTextList = (value: JsonValue): value is string[] =>
   Array.isArray(value) && value.every(isText);
 const isDictionary = (value: JsonValue): value is Record<string, JsonValue> =>
-  isRecord(value);
+  isPlistDictionary(value);
 
 class EdgeReader {
   readonly #sources: Source[] = [];
@@ -317,6 +317,7 @@ export const appleDeclarationRequests = (
         : metadata.get(bundle.info_plist_path);
     return plist !== undefined &&
       (bundle.role === "xpc-service" ||
+        bundle.role === "login-item" ||
         isSystemExtension(bundle) ||
         isDeclaringApplication(bundle))
       ? [plist]
@@ -484,9 +485,10 @@ const programTarget = (
             : "unknown",
           path: program,
         };
-  const path = posix.normalize(inBundle(owner, relative)).normalize("NFC");
+  const inside = posix.normalize(relative);
   const outside =
-    posix.isAbsolute(relative) || path === ".." || path.startsWith("../");
+    posix.isAbsolute(inside) || inside === ".." || inside.startsWith("../");
+  const path = posix.normalize(inBundle(owner, inside)).normalize("NFC");
   return {
     key: "BundleProgram",
     resolution: outside

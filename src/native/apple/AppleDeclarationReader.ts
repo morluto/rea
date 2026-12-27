@@ -12,63 +12,84 @@ const HELPER_BYTES = 256 * MIB;
 
 interface Selection extends AppleDeclarationRequest {
   readonly maximumBytes: number;
+  readonly accept: (bytes: Buffer) => Promise<void>;
 }
 
-type MemberContent =
-  | { readonly kind: "read"; readonly bytes: Buffer }
-  | { readonly kind: "missing" | "changed" | "oversized" }
+type MemberOutcome =
+  | { readonly kind: "read" | "missing" | "changed" | "oversized" }
   | { readonly kind: "unreadable"; readonly reason: string };
 
 export type AppleMemberReader = (
   selections: readonly Selection[],
-) => Promise<ReadonlyMap<string, MemberContent>>;
+) => Promise<ReadonlyMap<string, MemberOutcome>>;
+
+interface UnreadDeclaration {
+  readonly kind: "unknown";
+  readonly reason: string;
+}
+
+const declarationReads = <T>(
+  requests: readonly AppleDeclarationRequest[],
+  maximumBytes: number,
+  decode: (bytes: Buffer) => T | Promise<T>,
+) => {
+  const results = new Map<string, T | UnreadDeclaration>();
+  return {
+    selections: requests.map((request): Selection => ({
+      ...request,
+      maximumBytes,
+      accept: async (bytes) => {
+        results.set(request.path, await decode(bytes));
+      },
+    })),
+    complete: (outcomes: ReadonlyMap<string, MemberOutcome>) => {
+      for (const { path } of requests)
+        if (!results.has(path))
+          results.set(path, {
+            kind: "unknown",
+            reason: unreadReason(outcomes.get(path), maximumBytes),
+          });
+      return results;
+    },
+  };
+};
 
 export const readAppleDeclarations = async (
-  { plists, helpers }: AppleDeclarationRequests,
+  requests: AppleDeclarationRequests,
   readMembers: AppleMemberReader,
 ): Promise<AppleDeclarations> => {
-  const contents = await readMembers([
-    ...plists.map((plist) => ({ ...plist, maximumBytes: PLIST_BYTES })),
-    ...helpers.map((helper) => ({ ...helper, maximumBytes: HELPER_BYTES })),
+  const plists = declarationReads(
+    requests.plists,
+    PLIST_BYTES,
+    readApplePropertyList,
+  );
+  const helpers = declarationReads(
+    requests.helpers,
+    HELPER_BYTES,
+    readHelperPropertyLists,
+  );
+  const outcomes = await readMembers([
+    ...plists.selections,
+    ...helpers.selections,
   ]);
-  const read = async <T>(
-    requests: readonly AppleDeclarationRequest[],
-    maximumBytes: number,
-    decode: (bytes: Buffer) => T | Promise<T>,
-  ) => {
-    const results = new Map<
-      string,
-      Awaited<T> | { readonly kind: "unknown"; readonly reason: string }
-    >();
-    for (const { path } of requests) {
-      const content = contents.get(path) ?? { kind: "missing" };
-      results.set(
-        path,
-        content.kind === "read"
-          ? await decode(content.bytes)
-          : { kind: "unknown", reason: unreadReason(content, maximumBytes) },
-      );
-    }
-    return results;
-  };
   return {
-    plists: await read(plists, PLIST_BYTES, readApplePropertyList),
-    helpers: await read(helpers, HELPER_BYTES, readHelperPropertyLists),
+    plists: plists.complete(outcomes),
+    helpers: helpers.complete(outcomes),
   };
 };
 
 const unreadReason = (
-  content: Exclude<MemberContent, { readonly kind: "read" }>,
+  outcome: MemberOutcome | undefined,
   maximumBytes: number,
 ): string => {
-  switch (content.kind) {
-    case "missing":
-      return "artifact_path has no file at this path.";
+  switch (outcome?.kind) {
     case "changed":
       return "The file in artifact_path does not match the inventoried SHA-256.";
     case "oversized":
       return `The file is larger than the ${String(maximumBytes)}-byte read allowance.`;
     case "unreadable":
-      return content.reason;
+      return outcome.reason;
+    default:
+      return "artifact_path has no file at this path.";
   }
 };

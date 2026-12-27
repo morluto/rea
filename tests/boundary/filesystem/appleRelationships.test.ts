@@ -1,4 +1,4 @@
-import { cp, rename, symlink, writeFile } from "node:fs/promises";
+import { cp, readFile, rename, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
@@ -8,6 +8,7 @@ import {
   appleApplicationProjectionResultSchema,
   type AppleApplicationProjectionResult,
 } from "../../../src/domain/apple/appleApplication.js";
+import { machoSectionCarrier } from "../../../src/artifacts/apple/MachoSectionCarrier.fixture.js";
 import {
   AGENT,
   AGENT_PLIST,
@@ -26,6 +27,7 @@ import {
   type HostFiles,
 } from "../../fixtures/appleHostApplication.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { CPU_ARM64 } from "../../fixtures/universalMacho.js";
 import {
   inventoryApplicationPackage,
   projectAppleApplication,
@@ -437,6 +439,79 @@ describe("Apple background relationships", () => {
     expect(result.coverage.status).toBe("partial");
   });
 
+  it("does not read the parts of a data value as names", async () => {
+    const data = Buffer.from("a");
+    const result = await projectHost({
+      "Contents/Info.plist": xmlPlist({ SMPrivilegedExecutables: data }),
+      [AGENT_PLIST]: xmlPlist({ ...AGENT, MachServices: data }),
+      [`${WORKER}/Contents/Info.plist`]: xmlPlist({
+        CFBundleIdentifier: "com.example.host.worker",
+        XPCService: data,
+      }),
+    });
+    const value = { $plist_type: "data", base64: "YQ==" };
+    expect(edges(result, "launchd-job")).toMatchObject([
+      {
+        status: "malformed",
+        malformed_values: [{ key_path: ["MachServices"], value }],
+      },
+    ]);
+    expect(edges(result, "xpc-service")).toMatchObject([
+      {
+        status: "malformed",
+        malformed_values: [{ key_path: ["XPCService"], value }],
+      },
+    ]);
+    expect(
+      edges(result, "mach-service").map(({ service_name: name }) => name),
+    ).toEqual(["com.example.host.helper"]);
+    expect(
+      edges(result, "privileged-helper").map(({ helper_name: name }) => name),
+    ).toEqual(["com.example.host.helper"]);
+    expect(result.limitations).toContain(
+      "Contents/Info.plist: SMPrivilegedExecutables has the wrong type.",
+    );
+  });
+
+  it("reads the identifier of a login item without a Contents directory", async () => {
+    const result = await projectHost({
+      [`${MENU}/Contents/Info.plist`]: null,
+      [`${MENU}/Info.plist`]: xmlPlist({
+        CFBundleIdentifier: "com.example.host.menu",
+      }),
+    });
+    expect(edges(result, "login-item")).toMatchObject([
+      { status: "declared", bundle_identifier: "com.example.host.menu" },
+    ]);
+    expect(result.coverage.status).toBe("complete-within-inventory");
+  });
+
+  it("reports a helper section that occurs many times", async () => {
+    const empty = Buffer.alloc(0);
+    const result = await projectHost({
+      [HELPER]: machoSectionCarrier(
+        Array.from({ length: 60_000 }, () => empty),
+        {
+          wide: true,
+          little: true,
+          cpuType: CPU_ARM64,
+          segmentName: "__TEXT",
+          sectionName: "__info_plist",
+          maxProtection: 5,
+          initialProtection: 5,
+        },
+      ),
+    });
+    expect(edges(result, "privileged-helper")).toMatchObject([
+      {
+        status: "malformed",
+        problems: expect.arrayContaining([
+          expect.stringContaining("occurs more than once"),
+        ]),
+      },
+    ]);
+  });
+
   it("reports unreadable helper entries when there is no helper file", async () => {
     const result = await projectHost({
       "Contents/Info.plist": xmlPlist({ SMPrivilegedExecutables: "wrong" }),
@@ -552,6 +627,43 @@ describe("Apple background relationships", () => {
         .replaceAll('"Host.app"', '"."'),
     );
     expect(relative).toEqual(directory.relationships);
+  });
+
+  it("keeps a job inside its bundle when a ZIP has a sibling file", async () => {
+    const files = hostApplicationFiles({
+      [AGENT_PLIST]: xmlPlist({ ...AGENT, BundleProgram: "../agentd" }),
+    });
+    const zip = await writeApplicationZip("rea-apple-edges-", "Host.zip", [
+      ...Object.entries(files).map(([path, content]) => ({
+        path: `Host.app/${path}`,
+        content,
+      })),
+      { path: "agentd", content: "sibling" },
+    ]);
+    const [job] = edges(await project(zip), "launchd-job");
+    expect(job!.program_target).toEqual({
+      key: "BundleProgram",
+      resolution: "outside-inventory",
+      path: "../agentd",
+    });
+  });
+
+  it("reads declarations from a ZIP whose other files expand past the allowance", async () => {
+    const zip = await writeApplicationZip("rea-apple-edges-", "Host.zip", [
+      ...Object.entries(hostApplicationFiles()).map(([path, content]) => ({
+        path: `Host.app/${path}`,
+        content,
+      })),
+      { path: "Host.app/Contents/Resources/large", content: "large" },
+    ]);
+    const bytes = await readFile(zip);
+    const central = bytes.lastIndexOf(Buffer.from("PK\u0001\u0002"));
+    bytes.writeUInt32LE(0xffff_fff0, central + 24);
+    const large = join(dirname(zip), "Large.zip");
+    await writeFile(large, bytes);
+    expect((await project(zip, large)).relationships).toEqual(
+      (await project(zip)).relationships,
+    );
   });
 
   it.skipIf(process.platform === "win32")(

@@ -13,6 +13,7 @@ import {
   projectAppleInventory,
   withAppleRelationships,
 } from "./appleApplication.js";
+import { markPlistDictionary } from "./plistUid.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -1077,13 +1078,12 @@ it.each([
     ]);
     const projected = projectAppleInventory(source);
     if (!projected.ok) throw projected.error;
+    const helpers = { helper: "" };
+    markPlistDictionary(helpers);
     const { relationships } = withAppleRelationships(projected.value, source, {
       plists: new Map([
         [plist, { kind: "read", values: { BundleProgram: "Contents/agentd" } }],
-        [
-          info,
-          { kind: "read", values: { SMPrivilegedExecutables: { helper: "" } } },
-        ],
+        [info, { kind: "read", values: { SMPrivilegedExecutables: helpers } }],
       ]),
       helpers: new Map(),
     });

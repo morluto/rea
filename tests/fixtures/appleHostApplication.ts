@@ -9,6 +9,7 @@ type PlistValue =
   | string
   | boolean
   | number
+  | Buffer
   | readonly PlistValue[]
   | { readonly [key: string]: PlistValue };
 
@@ -17,6 +18,7 @@ const xmlValue = (value: PlistValue): string => {
     return `<string>${value.replaceAll("&", "&amp;").replaceAll("<", "&lt;")}</string>`;
   if (typeof value === "boolean") return value ? "<true/>" : "<false/>";
   if (typeof value === "number") return `<integer>${String(value)}</integer>`;
+  if (Buffer.isBuffer(value)) return `<data>${value.toString("base64")}</data>`;
   if (Array.isArray(value))
     return `<array>${value.map(xmlValue).join("")}</array>`;
   return `<dict>${Object.entries(value)
