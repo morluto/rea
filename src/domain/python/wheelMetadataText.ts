@@ -47,15 +47,18 @@ export const pythonWheelHeaderValue = (
   fields: PythonWheelHeaders,
   name: string,
   repeated: string[],
+  missing?: string[],
 ): string | null => {
   const selected = uniqueKeyed(fields, name);
   if (!selected.ok) {
     repeated.push(name);
     return null;
   }
-  return selected.value === undefined || selected.value.value === ""
-    ? null
-    : selected.value.value;
+  if (selected.value === undefined || selected.value.value === "") {
+    missing?.push(name);
+    return null;
+  }
+  return selected.value.value;
 };
 
 export const pythonWheelHeaderValues = (

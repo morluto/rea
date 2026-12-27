@@ -78,6 +78,8 @@ export const WHEEL_LIMITATIONS = {
     `${JSON.stringify(path)} is not valid UTF-8 text; it was not decoded.`,
   repeatedFields: (path: string, names: readonly string[]): string =>
     `${JSON.stringify(path)} declares single-use field(s) ${names.join(", ")} more than once; each was left unread.`,
+  missingRequiredFields: (path: string, names: readonly string[]): string =>
+    `${JSON.stringify(path)} lacks a nonempty value for required field(s) ${names.join(", ")}.`,
   unparsedLines: (path: string, count: number): string =>
     `${String(count)} line(s) of ${JSON.stringify(path)} are not in the expected form and were omitted.`,
   malformedRecordRows: (count: number): string =>
@@ -404,13 +406,16 @@ export const parsePythonWheel = async (
       );
       noteUnparsed(metadataText.path, unparsedLines);
       const repeated: string[] = [];
+      const missing: string[] = [];
       const single = (name: string) =>
         pythonWheelHeaderValue(fields, name, repeated);
+      const required = (name: string) =>
+        pythonWheelHeaderValue(fields, name, repeated, missing);
       metadata = {
         source: { path: metadataText.path, bytes: metadataText.bytes },
-        metadata_version: single("metadata-version"),
-        name: single("name"),
-        version: single("version"),
+        metadata_version: required("metadata-version"),
+        name: required("name"),
+        version: required("version"),
         summary: single("summary"),
         requires_python: single("requires-python"),
         license: single("license"),
@@ -419,6 +424,10 @@ export const parsePythonWheel = async (
         provides_extra: pythonWheelHeaderValues(fields, "provides-extra"),
       };
       noteRepeated(metadataText.path, repeated);
+      if (missing.length > 0)
+        limitations.push(
+          WHEEL_LIMITATIONS.missingRequiredFields(metadataText.path, missing),
+        );
       if (
         filename !== null &&
         metadata.name !== null &&

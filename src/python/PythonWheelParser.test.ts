@@ -323,6 +323,47 @@ it("decodes no metadata when more than one .dist-info directory is present", asy
   expect(vendored.dist_info).toBe(DIST_INFO);
 });
 
+it("reports absent and blank required headers even when METADATA matches RECORD", async () => {
+  const path = `${DIST_INFO}/METADATA`;
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        [path]:
+          "Name: \t\nRequires-Dist: demo-dep\n\nVersion: 1.2.3\nName: body\n",
+      },
+    }),
+  );
+  expect(stateOf(report, path)).toBe("verified");
+  expect(report.metadata).toMatchObject({
+    metadata_version: null,
+    name: null,
+    version: null,
+    requires_dist: ["demo-dep"],
+  });
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.missingRequiredFields(path, [
+      "metadata-version",
+      "name",
+      "version",
+    ]),
+  );
+});
+
+it("distinguishes repeated required headers from missing ones", async () => {
+  const path = `${DIST_INFO}/METADATA`;
+  const report = await parse(
+    await pythonWheelFixture({
+      members: { [path]: "Metadata-Version: 2.1\nName: first\nnAME: second\n" },
+    }),
+  );
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.repeatedFields(path, ["name"]),
+  );
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.missingRequiredFields(path, ["version"]),
+  );
+});
+
 it("reports undecodable, repeated and unparsed metadata without guessing values", async () => {
   const report = await parse(
     await pythonWheelFixture({

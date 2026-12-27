@@ -52,6 +52,12 @@ without regard to case. Reading stops at the first blank line, where the
 description body begins. A field the format allows once that appears more than
 once is `null` and named in a limitation. Missing fields are `null`.
 
+When REA reads `METADATA`, it lists any missing or blank
+[required fields](https://packaging.python.org/en/latest/specifications/core-metadata/)
+in one limitation. These are `Metadata-Version`, `Name` and `Version`.
+Repeated fields get a separate diagnostic. A matching digest in `RECORD`
+can still describe an incomplete metadata file.
+
 When the wheel file name and a single `Name` field are available, REA
 compares their distribution names. Case and runs of hyphens, underscores
 or periods do not distinguish projects. For example, `Demo.Pkg` matches
