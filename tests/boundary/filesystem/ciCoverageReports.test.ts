@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 
 import { expect, it } from "vitest";
@@ -84,7 +85,10 @@ it("preserves Istanbul's fallback for non-numeric scalar counts on either side",
 
 it("shares merged line hits and threshold summaries only during read-only reporting", async () => {
   const { provider, combined: valid } = await packedCoverage();
-  const reporters = [["text"]];
+  const files = fileURLToPath(
+    new URL("../../../scripts/ci/coverage-files-reporter.mjs", import.meta.url),
+  );
+  const reporters = [["text"], [files], ["text-summary"]];
   Object.assign(provider, { resolveOptions: () => ({ reporter: reporters }) });
   const failure = new Error("report failed");
   const retained: Array<() => number | undefined> = [];

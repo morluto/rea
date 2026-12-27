@@ -1,17 +1,14 @@
+import { dirname } from "node:path";
 import { create } from "@vitest/istanbul-lib-report";
 
-const BATCH_CHARACTERS = 64 * 1024;
-const HTML_BATCH_CHARACTERS = 256 * 1024;
+const BATCH_CHARACTERS = 256 * 1024;
 
-function bufferedWriter(writer, open, batchCharacters = BATCH_CHARACTERS) {
+function bufferedWriter(writer, open) {
   const buffered = Object.create(writer);
   const directories = new Map();
   buffered.writerForDir = (dir) => {
     if (!directories.has(dir))
-      directories.set(
-        dir,
-        bufferedWriter(writer.writerForDir(dir), open, HTML_BATCH_CHARACTERS),
-      );
+      directories.set(dir, bufferedWriter(writer.writerForDir(dir), open));
     return directories.get(dir);
   };
   buffered.writeFile = (name) => {
@@ -28,7 +25,7 @@ function bufferedWriter(writer, open, batchCharacters = BATCH_CHARACTERS) {
       colorize: (...args) => output.colorize(...args),
       write(chunk) {
         pending += chunk;
-        if (pending.length >= batchCharacters) flush();
+        if (pending.length >= BATCH_CHARACTERS) flush();
       },
       close() {
         flush();
@@ -38,6 +35,23 @@ function bufferedWriter(writer, open, batchCharacters = BATCH_CHARACTERS) {
     };
   };
   return buffered;
+}
+
+function directoryLinks(mapper) {
+  const cached = Object.create(mapper);
+  const links = new Map();
+  let directory;
+  cached.relativePath = (source, target) => {
+    const dir = dirname(mapper.getPath(source));
+    if (dir !== directory) {
+      links.clear();
+      directory = dir;
+    }
+    if (!links.has(target))
+      links.set(target, mapper.relativePath(source, target));
+    return links.get(target);
+  };
+  return cached;
 }
 
 export default class CoverageFilesReporter {
@@ -52,7 +66,9 @@ export default class CoverageFilesReporter {
     const errors = [];
     try {
       create("json-summary", this.options).execute(buffered);
-      create("lcov", this.options).execute(buffered);
+      const lcov = create("lcov", this.options);
+      lcov.html.linkMapper = directoryLinks(lcov.html.linkMapper);
+      lcov.execute(buffered);
     } catch (error) {
       errors.push(error);
     }
