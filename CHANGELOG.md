@@ -4227,6 +4227,8 @@
 
 - Report conflicting main closure and prototype upvalue counts in Lua 5.3 and 5.4 bytecode while preserving both counts and the code regions. [#25649](https://github.com/morluto/rea/pull/25649). Thanks @2SinceJuly.
 
+- Stop inspecting UniFFI exports when an MCP request is cancelled. The verified file identity remains available. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Attribute UniFFI metadata to the crate named by its scaffolding, while preserving namespace-scoped metadata from older libraries. [#19760](https://github.com/morluto/rea/pull/19760). Thanks @mvanhorn.
 
 - Preserve string-form `runtimeTarget` declarations from .NET dependency manifests in desktop inventories. [#25685](https://github.com/morluto/rea/pull/25685). Thanks @2SinceJuly.
