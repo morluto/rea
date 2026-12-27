@@ -36,13 +36,18 @@ release selects the effective class according to the JAR manifest and stored
 member names. The report carries both the archive digest and the selected
 member's exact stored path, release, size, and digest. Release 8 identifies
 the base member. JAR validation follows REA's shared ZIP reader and rejects
-an incomplete directory or an ambiguous effective entry.
+an incomplete directory or an ambiguous effective entry. The JAR directory
+uses the [`artifact.member_count` setting](../../reference/limits-and-recovery.md#artifact-reader-admission).
+On a running MCP session, raise the count with `update_analysis_settings`.
+For the CLI, set `REA_ARTIFACT_MEMBER_COUNT` before retrying.
 
 Use `method_name` and `descriptor` to select an overload. A line number table
 can map one bytecode position to several lines. Local rows identify a slot and
 a half-open bytecode range, so two variables can use the same slot. Follow
 `next_method_offset` and each table's `next_row_offset` to continue. For a
 table page, filter to its method and pass the next offset as `row_offset`.
+If a table is missing its count or some declared rows, `coverage` stays
+`partial` even when the last readable row has a null `next_row_offset`.
 If `report_budget_exhausted` is true and a table returns no rows, retry its
 current `row_offset` with an exact method name and descriptor,
 `method_limit: 1`, and `row_limit: 1`.

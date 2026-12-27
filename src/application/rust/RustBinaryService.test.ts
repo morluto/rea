@@ -28,7 +28,7 @@ const report: RustBinary = {
     section_name: ".dep-v0",
     file_offset: 16,
     section_bytes: 8,
-    compressed_bytes: 8,
+    compressed_bytes: 5,
     uncompressed_bytes: 20,
     format_version: 1,
     packages: [

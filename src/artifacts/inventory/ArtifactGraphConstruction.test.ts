@@ -949,7 +949,7 @@ it("leaves plain content beginning with FILE unclassified as MFT", () => {
   });
 });
 
-it("classifies a FIT by a /images node within the first 4 KiB", () => {
+it("classifies FIT only with a complete top-level images name in the probe", () => {
   const images = [{ name: "kernel", data: Buffer.from("kernel") }];
   const late = devicetreeFixture({
     name: "",
@@ -967,10 +967,27 @@ it("classifies a FIT by a /images node within the first 4 KiB", () => {
     expect(classifyArtifactBytesAtPath(path, bytes)).toEqual(
       classification("container", "fit"),
     );
-  for (const bytes of [devicetreeFixture(), late])
-    expect(classifyArtifactBytesAtPath("firmware/board.dtb", bytes)).toEqual(
-      classification("resource", "devicetree"),
-    );
+  const split = late.indexOf(Buffer.from("images\0")) + 3;
+  const probe = createArtifactClassificationProbe();
+  probe.write(late.subarray(0, split));
+  expect(
+    classifyArtifactContent(
+      "firmware/boot.itb",
+      probe.finish(late.length),
+      late.length,
+    ).format,
+  ).toBe("devicetree");
+  probe.write(late.subarray(split));
+  expect(
+    classifyArtifactContent(
+      "firmware/board.dtb",
+      probe.finish(late.length),
+      late.length,
+    ),
+  ).toMatchObject(classification("container", "fit"));
+  expect(
+    classifyArtifactBytesAtPath("firmware/board.dtb", devicetreeFixture()),
+  ).toEqual(classification("resource", "devicetree"));
   expect(
     classifyArtifactBytesAtPath(
       "firmware/board.dtb",

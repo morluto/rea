@@ -13,6 +13,7 @@ import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { phaseGate } from "../../tests/support/lifecycleHarness.js";
 import { buildWxapkg } from "../../tests/fixtures/wxapkg.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
+import { admitWxapkgMemberExtents } from "../domain/wxapkgFormat.js";
 import { WxapkgArtifactReader } from "./WxapkgArtifactReader.js";
 import { ArtifactFileSource } from "../resources/index.js";
 
@@ -122,7 +123,33 @@ describe("wxapkg allocation and malformed-input boundaries", () => {
     );
     await expect(collectEntries(reader)).rejects.toMatchObject({
       reason: "truncated",
-      message: expect.stringContaining("truncated"),
+      parseFailure: {
+        kind: "truncated",
+        format: "wxapkg",
+        offset: 80,
+        field: "member_row",
+        extent: {
+          availableBytes: 3,
+          requiredBytes: 4,
+        },
+      },
+    });
+  });
+
+  it("reports required and available table bytes when rows overrun all declared index layouts", () => {
+    expect(
+      admitWxapkgMemberExtents(
+        [{ tableStart: 18, tableBytes: 20, dataStart: 38, dataEnd: 40 }],
+        26,
+        [],
+      ),
+    ).toEqual({
+      ok: false,
+      error: {
+        _tag: "TruncatedRows",
+        availableBytes: 20,
+        requiredBytes: 26,
+      },
     });
   });
 });

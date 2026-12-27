@@ -518,6 +518,33 @@ describe("CLI JSON file cleanup", () => {
     expect(owner?.handle.fd).toBe(-1);
   });
 
+  it("prioritizes pending cleanup when a rejected directory cannot be closed", async () => {
+    const path = await createTestTempDirectory("rea-json-directory-close-");
+    const { owners, close } = refuseCloses();
+    const outcome = await readInputOutcome(path, "test-input");
+
+    expect(close).toHaveBeenCalledTimes(2);
+    const [owner] = owners;
+    expect(owner?.handle.fd).toBeGreaterThanOrEqual(0);
+    expect(outcome.value).toMatchObject({
+      code: "cleanup_incomplete",
+      input_path: path,
+      message: expect.stringContaining("EISDIR"),
+      remediation: {
+        action: expect.stringMatching(/^Review .*cleanup.*before retrying/u),
+      },
+      details: {
+        cleanup: "incomplete",
+        execution_failure: "invalid_request",
+        resources: [path],
+      },
+    });
+
+    close.mockRestore();
+    await closeCliResources();
+    expect(owner?.handle.fd).toBe(-1);
+  });
+
   it("keeps a cancellation recorded during close beside the incomplete cleanup", async () => {
     const path = await jsonFile("rea-json-input-close-cancel-");
     const controller = new AbortController();

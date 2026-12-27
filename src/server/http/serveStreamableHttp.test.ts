@@ -1688,6 +1688,32 @@ it("retains failed response cleanup and blocks provider teardown and further adm
   }
 });
 
+it("releases a completed MCP dispatch while its response stream stays open", async () => {
+  const { served } = await start({
+    maxConcurrentDispatches: 1,
+    routes: [
+      { method: "GET", path: "/health", handle: () => new Response("ok") },
+    ],
+  });
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("ready"));
+    },
+  });
+  const handle = vi
+    .spyOn(McpSessionSlot.prototype, "handle")
+    .mockResolvedValueOnce(new Response(stream));
+  const response = await fetch(served.url).finally(() => handle.mockRestore());
+  try {
+    expect(response.status).toBe(200);
+    const health = await fetch(new URL("/health", served.url));
+    expect(await health.text()).toBe("ok");
+    expect(stream.locked).toBe(true);
+  } finally {
+    await response.body?.cancel();
+  }
+});
+
 it("retains plain-response admission until asynchronous cancellation settles", async () => {
   const streamCancel = phaseGate();
   const health = vi.fn(() => new Response("ok"));

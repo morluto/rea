@@ -529,6 +529,9 @@ pre {
   font-size: 0.875rem;
   line-height: 1.75;
 }
+pre:focus-visible {
+  outline-offset: -2px;
+}
 pre code {
   font-size: inherit;
   overflow-wrap: normal;

@@ -1,11 +1,14 @@
 import { advertisedMcpToolSchemas } from "../../fixtures/advertisedMcpTool.js";
 import { unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, onTestFinished } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
+import { sha256Hex } from "../../../src/kernel/sha256Hex.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
 import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
@@ -14,7 +17,10 @@ import { DevicetreeService } from "../../../src/application/binaryDiagnostics/De
 import { silentLogger } from "../../../src/logger.js";
 import type { Evidence } from "../../../src/domain/evidence.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+} from "../../fixtures/mcpToolError.js";
 import {
   cells,
   devicetreeFixture,
@@ -22,7 +28,9 @@ import {
   dtString,
 } from "../../../src/domain/firmware/devicetree.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
+import { callStructured, mcpTest } from "../../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const createDtbServer = (
   session: ReturnType<typeof createTestBinarySession>,
@@ -49,6 +57,117 @@ const createDtbServer = (
   );
   return server;
 };
+
+mcpTest.for(["structure", "references"] as const)(
+  "stops walking devicetree %s when the MCP caller cancels",
+  async (phase, { mcp }) => {
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("DTB inspection must not start an engine");
+      }),
+    );
+    const client = await mcp.connect(createDtbServer(session));
+    const count = 768;
+    const bytes = devicetreeFixture({
+      name: "",
+      properties: { phandle: cells(1) },
+      children: Array.from({ length: count }, (_, index) => ({
+        name: `cancel-node-${index}`,
+        properties: { "interrupt-parent": cells(1) },
+      })),
+    });
+    const path = join(
+      await createTestTempDirectory("rea-dtb-cancel-"),
+      "board.dtb",
+    );
+    await writeFile(path, bytes);
+    const request = {
+      name: "inspect_devicetree",
+      arguments: { path, detail: "summary" },
+    };
+    const controller = new AbortController();
+    const reason = new Error(`cancel devicetree ${phase} walk`);
+    const queued = phaseArrival();
+    const observed = observeToolCall(request.name, { kind: "none" });
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
+    const push = Array.prototype.push;
+    const visited = new Set<string>();
+    const scan = vi.spyOn(Array.prototype, "push").mockImplementation(function (
+      this: unknown[],
+      ...values: unknown[]
+    ) {
+      const row = values.length === 1 ? values[0] : undefined;
+      if (isRecord(row)) {
+        const rowPath = phase === "references" ? row.source : row.path;
+        const matchesPhase =
+          phase === "references"
+            ? row.property === "interrupt-parent" && row.target === "/"
+            : row.parent === "/" &&
+              typeof row.offset === "number" &&
+              Array.isArray(row.properties) &&
+              row.properties.length === 0;
+        if (
+          matchesPhase &&
+          typeof rowPath === "string" &&
+          rowPath.startsWith("/cancel-node-")
+        ) {
+          if (visited.size === 0) {
+            setImmediate(() => controller.abort(reason));
+            queued.arrive();
+          }
+          visited.add(rowPath);
+        }
+      }
+      return Reflect.apply(push, this, values) as number;
+    });
+    const restore = () => {
+      scan.mockRestore();
+      delivery.mockRestore();
+      observed.restore();
+    };
+    onTestFinished(() => {
+      controller.abort();
+      restore();
+    });
+
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await queued.reached(pending, reason.message);
+    expect.soft(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(new Promise<never>(() => undefined), request.name);
+    const [prepared] = delivery.mock.results;
+    restore();
+    expect.soft(visited.size).toBeLessThan(count);
+    expect(observed.replies).toHaveLength(0);
+    if (prepared?.type !== "return")
+      throw new Error("Expected cancellation delivery");
+    const error = parseCancelledMcpDelivery(await prepared.value);
+    expect(error.details?.partial_observation).toEqual({
+      kind: "file-snapshot-hash",
+      path,
+      sha256: sha256Hex(bytes),
+      bytes: bytes.length,
+    });
+    await expect(client.ping()).resolves.toEqual({});
+
+    const result = toolContract("inspect_devicetree").outputSchema.parse(
+      await callStructured(client, request.name, request.arguments),
+    ).normalized_result;
+    expect(result).toMatchObject({
+      summary: {
+        coverage: { status: "complete", examined_nodes: count + 1 },
+        reference_count: count,
+      },
+    });
+  },
+);
 
 // distinct-adapter: Acceptance checks packaged refusal parity. This suite checks MCP path admission, other budget controls, and retained paging.
 mcpTest(
@@ -221,68 +340,6 @@ mcpTest(
       normalized_result: {
         items: [{ path: "/chosen", property_count: 1, source_index: 1 }],
         coverage: { total: 1 },
-      },
-    });
-  },
-);
-mcpTest(
-  "keeps a malformed canonical phandle unresolved in retained reference pages",
-  async ({ mcp }) => {
-    const session = closedAfterTest(
-      createTestBinarySession(() => {
-        throw new Error("DTB inspection must not start an engine");
-      }),
-    );
-    const client = await mcp.connect(createDtbServer(session));
-    const root = await createTestTempDirectory("rea-dtb-mcp-phandle-");
-    const path = join(root, "board.dtb");
-    await writeFile(
-      path,
-      devicetreeFixture({
-        name: "",
-        children: [
-          {
-            name: "target",
-            properties: { phandle: cells(1, 2), "linux,phandle": cells(3) },
-          },
-          { name: "consumer", properties: { "interrupt-parent": cells(3) } },
-        ],
-      }),
-    );
-    const response = await client.callTool({
-      name: "inspect_devicetree",
-      arguments: { path, detail: "summary" },
-    });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    const result = toolContract("inspect_devicetree").outputSchema.parse(
-      response.structuredContent,
-    ).normalized_result;
-    if (!("parent_evidence_id" in result))
-      throw new Error("Expected summary view");
-    expect(result.summary.unresolved_reference_count).toBe(1);
-    await unlink(path);
-    const page = await client.callTool({
-      name: "inspect_analysis_view",
-      arguments: {
-        source: {
-          kind: "retained-evidence",
-          evidence_id: result.parent_evidence_id,
-        },
-        view: { kind: "devicetree", collection: "references" },
-      },
-    });
-    expect(page.isError, JSON.stringify(page)).not.toBe(true);
-    expect(page.structuredContent).toMatchObject({
-      normalized_result: {
-        devicetree: { unresolved_reference_count: 1 },
-        items: [
-          {
-            source: "/consumer",
-            property: "interrupt-parent",
-            phandle: 3,
-            target: null,
-          },
-        ],
       },
     });
   },

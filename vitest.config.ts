@@ -140,6 +140,7 @@ const sequencer =
 
 export default defineConfig({
   test: {
+    fsModuleCachePath: join(import.meta.dirname, ".cache", "vitest"),
     env: {
       TMPDIR: CANONICAL_TEMPORARY_DIRECTORY,
       REA_AGENT_RESULT_BUDGET_BYTES: String(10 * 1024 * 1024),

@@ -285,6 +285,66 @@ it.each([
   },
 );
 
+it.skipIf(process.platform === "win32").each([
+  ["zed", "XDG_CONFIG_HOME", "zed/settings.json"],
+  ["zed", "FLATPAK_XDG_CONFIG_HOME", "zed/settings.json"],
+  ["zed", "HOME", ".config/zed/settings.json"],
+  ["zed", "HOME", ".var/app/dev.zed.Zed/config/zed/settings.json"],
+  ["goose", "HOME", ".config/goose/config.yaml"],
+  ["goose", "XDG_CONFIG_HOME", "goose/config.yaml"],
+] as const)(
+  "edits and removes %s through %s symlink parent traversal at %s",
+  async (client, variable, relative) => {
+    const root = await createTestTempDirectory("rea-client-xdg-home-");
+    const selected = join(root, "profile");
+    await mkdir(join(selected, "nested"), { recursive: true });
+    await symlink(join(selected, "nested"), join(root, "link"), "dir");
+    const override = `${root}/link/..`;
+    const home = variable === "HOME" ? override : root;
+    const environment = { [variable]: override };
+    const systemPaths = { gooseSystemConfig: join(root, "system.yaml") };
+    const target = join(selected, relative);
+    const sibling = join(root, relative);
+    const original =
+      client === "zed" ? '{"theme":"selected"}\n' : "theme: selected\n";
+    const other = original.replace("selected", "other");
+    await mkdir(dirname(target), { recursive: true });
+    await mkdir(dirname(sibling), { recursive: true });
+    await writeFile(target, original);
+    await writeFile(sibling, other);
+    const row = supportedClients(home, "linux", environment, systemPaths).find(
+      ({ name }) => name === client,
+    );
+    if (row === undefined) throw new Error("Missing client");
+    expect(await configureClientConfiguration(row, {}, command)).toMatchObject({
+      status: "configured",
+    });
+    const read = async () =>
+      expectResultValue(
+        parseClientConfiguration(await readFile(target, "utf8"), row.format),
+      );
+    expect((await read()).servers).toHaveProperty("rea");
+    expect(await readFile(`${target}.rea.backup`, "utf8")).toBe(original);
+    expect(await configureClientConfiguration(row, {}, command)).toEqual({
+      status: "unchanged",
+    });
+    const result = await runUninstall(
+      false,
+      systemUninstallHost(home, undefined, environment, "linux", systemPaths),
+    );
+    expect(result.items).toContainEqual(
+      expect.objectContaining({ name: client, status: "removed" }),
+    );
+    const remaining = await read();
+    expect(remaining.servers).not.toHaveProperty("rea");
+    expect(remaining.document.theme).toBe("selected");
+    expect(await readFile(sibling, "utf8")).toBe(other);
+    await expect(lstat(`${sibling}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
 it("selects the Zed configuration a Linux Flatpak Zed reads", async () => {
   const home = await createTestTempDirectory("rea-zed-flatpak-");
   const zed = (env: NodeJS.ProcessEnv = {}) =>

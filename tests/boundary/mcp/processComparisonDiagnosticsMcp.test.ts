@@ -3,7 +3,10 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import * as comparisonSemantics from "../../../src/domain/comparisonSemantics.js";
+import { observeOutcome } from "../../support/lifecycleHarness.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 import { compareProcessCaptureFiles } from "../../support/cli/processComparisonCli.js";
 import { PROCESS_PROVIDER } from "../../../src/domain/process/processEvidenceProvider.js";
@@ -109,6 +112,102 @@ const compareViaCli = async (
     specification === undefined ? undefined : tracePath,
   );
 };
+
+it("stops scanning the terminal prefix after SDK cancellation", async () => {
+  const frameCount = 520;
+  const frameMarker = "comparison fixture frame ";
+  const makeEvidence = (side: "left" | "right") =>
+    captureEvidence(
+      side,
+      {},
+      PROCESS_PROVIDER,
+      capture({
+        frames: Array.from({ length: frameCount }, (_, sequence) => ({
+          sequence,
+          at_ms: Math.floor(sequence / 16),
+          data:
+            side === "right" && sequence === frameCount - 1
+              ? "different final frame"
+              : frameMarker + sequence,
+        })),
+        process_samples: [],
+        event_journal: Array.from({ length: frameCount }, (_, index) => ({
+          collection: "frames" as const,
+          index,
+        })),
+      }),
+    );
+  const leftCapture = makeEvidence("left");
+  const rightCapture = makeEvidence("right");
+  const session = createTestBinarySession(() => {
+    throw new Error("Process comparison must not launch a provider");
+  });
+  expect(session.recordEvidence(leftCapture).ok).toBe(true);
+  expect(session.recordEvidence(rightCapture).ok).toBe(true);
+  const client = await connect(session);
+  const request = {
+    name: "compare_process_captures",
+    arguments: {
+      left: { kind: "retained-evidence", evidence_id: leftCapture.evidence_id },
+      right: {
+        kind: "retained-evidence",
+        evidence_id: rightCapture.evidence_id,
+      },
+    },
+  };
+  const controller = new AbortController();
+  const compareValue = comparisonSemantics.sameJsonValue;
+  let compared = 0;
+  const comparisons = vi
+    .spyOn(comparisonSemantics, "sameJsonValue")
+    .mockImplementation((left, right) => {
+      if (
+        typeof left === "object" &&
+        left !== null &&
+        "kind" in left &&
+        left.kind === "raw" &&
+        "data" in left &&
+        typeof left.data === "string" &&
+        left.data.startsWith(frameMarker)
+      ) {
+        compared++;
+        if (compared === 1) setImmediate(() => controller.abort());
+      }
+      return compareValue(left, right);
+    });
+  const observed = observeToolCall(request.name, { kind: "none" });
+  const serverSettlement = new Promise<never>(() => undefined);
+  try {
+    const outcome = await observeOutcome(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await observed.settled(serverSettlement, "cancelled process comparison");
+    expect(compared).toBeGreaterThan(0);
+    expect(compared).toBeLessThan(frameCount);
+    expect(outcome.ok).toBe(false);
+    await observed.cancelled(
+      serverSettlement,
+      "SDK terminal comparison cancellation",
+    );
+    expect(observed.replies).toEqual([]);
+    expect(session.recordsForAnalysis()).toEqual([leftCapture, rightCapture]);
+    expect(session.listUnknowns({})).toEqual([]);
+  } finally {
+    controller.abort();
+    observed.restore();
+    comparisons.mockRestore();
+  }
+
+  await expect(client.ping()).resolves.toEqual({});
+  const retry = await client.callTool(request);
+  expect(retry.isError).not.toBe(true);
+  expect(parseEvidence(retry.structuredContent)).toMatchObject({
+    evidence_links: [leftCapture.evidence_id, rightCapture.evidence_id],
+    normalized_result: {
+      first_divergence: { status: "found", dimension: "terminal", index: 519 },
+    },
+  });
+});
 
 it.each([
   { missingWorker: "left", omittedRendered: "left" },
