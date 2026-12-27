@@ -349,11 +349,7 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
 
   async #start(operation: string, options?: ExecutionOptions): Promise<void> {
     try {
-      if (!this.connection.connected) {
-        this.#previousActiveView = undefined;
-        this.#confirmSelection(undefined);
-        this.#binding = undefined;
-      }
+      if (!this.connection.connected) this.#binding = undefined;
       if (this.#binding === undefined) await this.#connect(options?.signal);
       await this.#bind(options?.signal);
     } catch (cause: unknown) {
@@ -535,11 +531,14 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
         "Binary Ninja did not report one recommended analysis view and a Raw view for the selected file.",
       );
     const active = inventory.find((row) => row.active === "true")?.binaryView;
+    const previous = this.#previousActiveView;
     return {
       raw: raw.binaryView,
       analysis: analysis.binaryView,
       viewType: analysis.viewType,
       active,
+      previousOpen:
+        previous == null || inventory.some((row) => row.binaryView === previous),
     };
   }
 
@@ -550,10 +549,15 @@ export class BinaryNinjaSessionClient implements AnalysisClient {
       signal,
     );
     const views = await this.#targetViews(item.openItem, signal);
-    if (this.#previousActiveView === undefined)
+    if (
+      this.#previousActiveView === undefined ||
+      !views.previousOpen ||
+      (bound === undefined && !views.active)
+    ) {
       this.#previousActiveView =
         (await this.#activeView(signal))?.handle ?? null;
-    else if (views.active) {
+      this.#confirmSelection(undefined);
+    } else if (views.active) {
       if (this.#selectedBySession(views.active))
         this.#confirmSelection(views.active);
       else {

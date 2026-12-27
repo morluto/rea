@@ -226,6 +226,44 @@ describe("Binary Ninja target binding", () => {
     }
   });
 
+  it.each(["unchanged", "switched", "closed"] as const)(
+    "restores only a live analyst selection after reconnecting (%s)",
+    async (change) => {
+      const { client, producer } = await fixture();
+      producer.views.push({
+        ...producer.views[0]!,
+        handle: "previous",
+        recommended: false,
+      });
+      producer.active = "previous";
+      try {
+        await value(client, "health");
+        expect(producer.active).toBe("view_1");
+        producer.connected = false;
+        if (change === "switched") producer.active = "view_2";
+        if (change === "closed") producer.views.pop();
+        await value(client, "list_procedures");
+        expect(producer.active).toBe("view_1");
+      } finally {
+        expect((await client.close()).ok).toBe(true);
+      }
+      if (change === "closed") {
+        expect(producer.active).toBe("view_1");
+        expect(
+          producer.calls.some(
+            ({ name, args }) =>
+              name === "bn_binary_view_set_active" &&
+              args.binaryView === "previous",
+          ),
+        ).toBe(false);
+      } else {
+        expect(producer.active).toBe(
+          change === "switched" ? "view_2" : "previous",
+        );
+      }
+    },
+  );
+
   it("rediscovers the target and prior selection after the connection is retired", async () => {
     const { client, producer } = await fixture();
     producer.active = "view_2";
