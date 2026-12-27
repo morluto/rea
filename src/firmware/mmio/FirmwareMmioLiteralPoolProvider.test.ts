@@ -91,12 +91,12 @@ describe("FirmwareMmioProvider literal-pool architectures", () => {
     const before = new AbortController();
     const beforeReason = new Error("caller-cancelled-before-scan");
     before.abort(beforeReason);
-    expect(
-      await provider.inspect(input, { signal: before.signal }),
-    ).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError", cause: beforeReason },
+    const beforeResult = await provider.inspect(input, {
+      signal: before.signal,
     });
+    if (beforeResult.ok) throw new Error("Expected cancellation");
+    expect(beforeResult.error._tag).toBe("AnalysisCancelledError");
+    expect(beforeResult.error.cause).toBe(beforeReason);
 
     const during = new AbortController();
     const duringReason = new Error("caller-cancelled-mid-scan");
@@ -112,12 +112,12 @@ describe("FirmwareMmioProvider literal-pool architectures", () => {
         return yield* steps;
       });
     onTestFinished(() => scan.mockRestore());
-    expect(
-      await provider.inspect(input, { signal: during.signal }),
-    ).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError", cause: duringReason },
+    const duringResult = await provider.inspect(input, {
+      signal: during.signal,
     });
+    if (duringResult.ok) throw new Error("Expected cancellation");
+    expect(duringResult.error._tag).toBe("AnalysisCancelledError");
+    expect(duringResult.error.cause).toBe(duringReason);
   });
 
   it.each([
