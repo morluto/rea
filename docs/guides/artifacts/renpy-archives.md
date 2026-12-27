@@ -53,7 +53,10 @@ Compiled scripts (`.rpyc`) are extracted as stored. They are not decompiled.
 
 Coverage is `complete` when every member can be read and every byte belongs to
 the header, a member, the index, or the `Made with Ren'Py.` marker that Ren'Py
-writes before each file. Otherwise it is `unknown`, with a limitation.
+writes before each file. The marker must end at an indexed file range,
+including a zero-length range for an empty file. A marker immediately before
+the index without such a range leaves coverage `unknown`, with a limitation
+giving the unaccounted byte count and first offset.
 
 ## Limits
 

@@ -57,6 +57,22 @@ describe("Ren'Py archive reader", () => {
     },
   );
 
+  it("reports a padding marker before the index without a matching member", async () => {
+    const data = Buffer.concat([DATA, Buffer.from("Made with Ren'Py.")]);
+    const { contents, coverage } = await read(renpyArchive(data, INDEX));
+    expect(contents.get("a.txt")?.equals(DATA)).toBe(true);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          expect.stringContaining(
+            "17 byte(s) in 1 range(s) starting at offset 36",
+          ),
+        ],
+      },
+    ]);
+  });
+
   it("reports bytes after the index", async () => {
     const { contents, coverage } = await read(
       renpyArchive(DATA, INDEX, { tail: Buffer.alloc(3) }),

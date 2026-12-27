@@ -80,6 +80,7 @@ describe("Ren'Py archive layout", () => {
     const files = [
       { name: "a", segments: [segment(42, 0)] },
       { name: "b", segments: [segment(59, 24)] },
+      { name: "empty", segments: [segment(100, 0)] },
     ];
     expect((await layout(files, true)).limitations).toEqual([]);
     expect((await layout(files)).limitations).toEqual([

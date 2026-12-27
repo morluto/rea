@@ -145,6 +145,7 @@ export const layoutRenpyArchive = async (
     { offset: 0, size: header.bytes },
     { offset: header.indexOffset, size: index.storedBytes },
   ];
+  const memberStarts = new Set<number>();
   const refused = new Map<string, number>();
   let renamed = 0;
   const entries = index.files.map((file, position): RenpyArchiveEntry => {
@@ -152,7 +153,10 @@ export const layoutRenpyArchive = async (
       placeSegment(segment, header.key, fileSize),
     );
     for (const { extent } of segments)
-      if (extent !== undefined) extents.push(extent);
+      if (extent !== undefined) {
+        extents.push(extent);
+        memberStarts.add(extent.offset);
+      }
     const unavailable = segmentRefusal(segments);
     if (unavailable !== undefined)
       refused.set(unavailable, (refused.get(unavailable) ?? 0) + 1);
@@ -183,7 +187,7 @@ export const layoutRenpyArchive = async (
     limitations.push(
       `${String(renamed)} Ren'Py archive member(s) have a repeated, conflicting, unsafe, too long or too deeply nested name and are listed by index.`,
     );
-  for (const extent of await paddingExtents(extents, isPadding))
+  for (const extent of await paddingExtents(extents, memberStarts, isPadding))
     extents.push(extent);
   const gaps = unaccountedBytes(0, fileSize, extents);
   if (gaps.firstOffset !== null)
@@ -240,20 +244,19 @@ const segmentRefusal = (
 
 const paddingExtents = async (
   extents: readonly Extent[],
+  memberStarts: ReadonlySet<number>,
   isPadding: (offset: number) => Promise<boolean>,
 ): Promise<Extent[]> => {
   const ordered = extents
     .filter(({ size }) => size > 0)
     .toSorted((left, right) => left.offset - right.offset);
-  const starts = new Set(extents.map(({ offset }) => offset));
   const found: Extent[] = [];
   let reach = 0;
   for (const { offset, size } of ordered) {
     let at = reach;
     while (
       offset - at >= RENPY_PADDING.length &&
-      (offset - at === RENPY_PADDING.length ||
-        starts.has(at + RENPY_PADDING.length)) &&
+      memberStarts.has(at + RENPY_PADDING.length) &&
       (await isPadding(at))
     ) {
       found.push({ offset: at, size: RENPY_PADDING.length });
