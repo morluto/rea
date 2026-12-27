@@ -78,25 +78,27 @@ export const admitPdbCompanion = async (input: {
     );
   const resources = input.resources ?? new ArtifactResourceScope();
   try {
-    const pdb = await resources.run(() =>
-      withStableArtifactHandle(
-        pdbPath,
-        PDB_FILE_CEILING_BYTES,
-        {
-          readBudget: maxFileBytesReadBudget(
-            DEFAULT_STATIC_READ_BYTES,
-            MAX_INSPECT_PDB_READ_BYTES,
-          ),
-          retainBytes: (size) => Math.min(size, PDB_HEADER_PREFIX_BYTES),
-          signal,
-          resourceScope: resources,
-        },
-        async (handle) => ({
-          identity: await readPdbIdentity(handle),
-          sha256: handle.sha256,
-          bytes: handle.size,
-        }),
-      ),
+    const pdb = await resources.run(
+      () =>
+        withStableArtifactHandle(
+          pdbPath,
+          PDB_FILE_CEILING_BYTES,
+          {
+            readBudget: maxFileBytesReadBudget(
+              DEFAULT_STATIC_READ_BYTES,
+              MAX_INSPECT_PDB_READ_BYTES,
+            ),
+            retainBytes: (size) => Math.min(size, PDB_HEADER_PREFIX_BYTES),
+            signal,
+            resourceScope: resources,
+          },
+          async (handle) => ({
+            identity: await readPdbIdentity(handle),
+            sha256: handle.sha256,
+            bytes: handle.size,
+          }),
+        ),
+      signal,
     );
     const { identity } = pdb;
     const comparison = comparePdbIdentity(

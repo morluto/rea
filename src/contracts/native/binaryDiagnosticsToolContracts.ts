@@ -402,7 +402,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pdb", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect one local Windows PDB symbol file (MSF 7.00): its GUID, age and signature, whether an optional pe_path image names it in CodeView, and the paged modules (object files and libraries) it was linked from. The comparison is match, mismatch with both sides' values, or not_comparable; it does not predict what a debugger accepts. view: \"streams\" pages the container's stream sizes instead. Public symbols, types and line numbers are not decoded and are listed in coverage.not_read. No symbol server, network or disassembler. MSF 2.00 and Portable PDB files are unsupported; an inconsistent container or module list fails without partial success.",
+      'Inspect one local Windows PDB (MSF 7.00): GUID, age, signature, an optional pe_path CodeView comparison, and the paged modules it was linked from; view: "streams" pages stream sizes. Symbols, types and line numbers are not decoded. MSF 2.00 and Portable PDB are unsupported.',
     inputSchema: inspectPdbInputSchema,
     outputSchema: evidenceResultOf(pdbSchema),
     examples: [

@@ -26,7 +26,7 @@ const dsymPathSchema = absoluteLocalPathStringSchema.describe(
 );
 
 const pdbPathSchema = absoluteLocalPathStringSchema.describe(
-  "Absolute path to a caller-selected PDB for a PE executable. REA reads its GUID and age and admits it only when they equal the PE CodeView record; a matching file name alone is not enough. No symbol server or sibling file is searched. Ghidra only.",
+  "Absolute path to a PDB for a PE executable, admitted only when its GUID and age equal the CodeView record. Ghidra only.",
 );
 
 const snapshotPathSchema = absoluteLocalPathStringSchema.describe(
