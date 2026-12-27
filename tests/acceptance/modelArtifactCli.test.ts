@@ -50,7 +50,7 @@ afterAll(() => modelMcp.close());
 
 const completeModelArguments = (
   path: string,
-  ...options: [] | [flag: "--hash", value: "full"]
+  ...options: [] | [flag: "--hash" | "--max-report-bytes", value: string]
 ) => [
   "inspect-model-artifact",
   path,
@@ -365,6 +365,49 @@ const parseModelView = (
   if (view.kind !== "model-artifact") throw new Error(failureMessage);
   return view;
 };
+
+cliTest(
+  "names max_report_bytes when declarations exceed it and accepts a larger value",
+  async ({ cli }) => {
+    const path = join(
+      await createTestTempDirectory("rea-index-budget-"),
+      "model.safetensors.index.json",
+    );
+    await writeFile(path, '{"weight_map":{"a.weight":"one.safetensors"}}');
+    const expected = {
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_report_bytes",
+          effective_value: 64,
+        },
+      },
+    };
+    const refused = await cli.run({
+      arguments: completeModelArguments(path, "--max-report-bytes", "64"),
+    });
+    expect(refused.exitCode, refused.stderr).toBe(1);
+    expect(refused.json).toMatchObject(expected);
+    const call = await modelMcp.session.call();
+    expect(
+      parseMcpToolError(
+        await call("inspect_model_artifact", {
+          path,
+          max_report_bytes: 64,
+        }),
+      ).error,
+    ).toMatchObject(expected);
+    const admitted = await cli.run({
+      arguments: completeModelArguments(path, "--max-report-bytes", "65536"),
+    });
+    expect(admitted.exitCode, admitted.stderr).toBe(0);
+    expect(admitted.json).toMatchObject({
+      parameters: { max_report_bytes: 65536 },
+      normalized_result: { shard_index: { tensor_count: 1 } },
+    });
+  },
+);
 
 cliTest(
   "reports Git LFS pointer recovery on both model adapters",

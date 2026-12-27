@@ -292,9 +292,9 @@ type SafetensorsIndexProgress = {
 
 export const readSafetensorsIndex = async (
   reader: ModelHeaderReader,
+  budget: ModelReportBudget,
   progress: SafetensorsIndexProgress,
 ) => {
-  const budget = new ModelReportBudget();
   reader.guarantee(reader.size);
   budget.charge(2 * reader.size);
   const bytes = await reader.take(reader.size);
@@ -445,6 +445,7 @@ type SafetensorsProgress = Pick<
 
 export const readSafetensorsHeader = async (
   reader: ModelHeaderReader,
+  budget: ModelReportBudget,
   progress?: SafetensorsProgress,
 ): Promise<{
   version: null;
@@ -455,7 +456,6 @@ export const readSafetensorsHeader = async (
   tensors: LocatedModelTensor[];
   limitations: string[];
 }> => {
-  const budget = new ModelReportBudget();
   if (reader.size <= SAFETENSORS_LENGTH_PREFIX_BYTES) throw notModelHeader();
   const prefix = await reader.take(SAFETENSORS_LENGTH_PREFIX_BYTES);
   reader.excludeSafetensorsLengthPrefix();
