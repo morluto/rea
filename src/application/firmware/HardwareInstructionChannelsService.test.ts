@@ -15,7 +15,8 @@ const MOCK_PROVIDER = {
 describe("inspectProcedureHardwareInstructions service", () => {
   it("composes read_function_instructions and preserves provider limitations", async () => {
     const port: AnalysisOperationPort = {
-      execute: async (operation, args) => {
+      execute: async (operation, args, options) => {
+        expect(options?.retainEvidence).toBe(true);
         expect(operation).toBe("read_function_instructions");
         expect(args).toEqual({ procedure: "Reset_Handler" });
         return ok(
@@ -44,8 +45,7 @@ describe("inspectProcedureHardwareInstructions service", () => {
       procedure: "Reset_Handler",
       hardware_architecture: "arm",
     });
-    expect(res.ok).toBe(true);
-    if (!res.ok) return;
+    if (!res.ok) throw res.error;
     expect(res.value.matched_instruction_count).toBe(3);
     expect(res.value.summary.distinct_targets).toEqual(["CPS:I", "MSP"]);
     expect(res.value.limitations).toContain(
@@ -63,8 +63,12 @@ describe("inspectProcedureHardwareInstructions service", () => {
       procedure: "bad_fn",
       hardware_architecture: "riscv",
     });
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.error._tag).toBe("AnalysisOutputError");
+    expect(res).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisOutputError",
+        operation: "read_function_instructions",
+      },
+    });
   });
 });

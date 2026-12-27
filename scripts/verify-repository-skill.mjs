@@ -29,27 +29,28 @@ async function copySnapshot({ root, snapshot, consumer, home, tracked }) {
   for (const entry of tracked) {
     const mode = entry.slice(0, 6);
     const path = entry.slice(7);
-    const destination = join(snapshot, path);
     if (mode === "160000") {
-      directories.add(destination);
+      directories.add(path);
       continue;
     }
-    directories.add(dirname(destination));
-    filesToCopy.push({ source: join(root, path), destination });
+    directories.add(dirname(path));
+    filesToCopy.push(path);
   }
   await runSettledConcurrent(
-    [consumer, home, ...directories],
+    [
+      consumer,
+      home,
+      ...Array.from(directories, (path) => join(snapshot, path)),
+    ],
     32,
     (directory) => mkdir(directory, { recursive: true }),
   );
-  await runSettledConcurrent(
-    filesToCopy,
-    32,
-    async ({ source, destination }) => {
-      if ((await lstat(source)).isFile()) await copyFile(source, destination);
-      else await cp(source, destination, { verbatimSymlinks: true });
-    },
-  );
+  await runSettledConcurrent(filesToCopy, 32, async (path) => {
+    const source = join(root, path);
+    const destination = join(snapshot, path);
+    if ((await lstat(source)).isFile()) await copyFile(source, destination);
+    else await cp(source, destination, { verbatimSymlinks: true });
+  });
   if (await pathExists(join(snapshot, "skills")))
     throw new Error("repository skill check must run without generated skills");
 }

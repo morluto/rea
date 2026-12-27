@@ -14,7 +14,10 @@ import {
   withRegularFileCompletion,
   type RegularFileReadOptions,
 } from "../process/RegularFileRead.js";
-import { ArtifactReaderFailure } from "../resources/index.js";
+import {
+  ArtifactReaderFailure,
+  artifactFileCancellationCause,
+} from "../resources/index.js";
 import { analysisErrorWithCleanupDependencies } from "../domain/analysisErrorCleanup.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
@@ -210,7 +213,7 @@ const normalizeManagedReadFailure = (
   signal?: AbortSignal,
   expectedSha256?: string,
 ): unknown => {
-  if (isAborted(signal) && cause === signal.reason)
+  if (isAborted(signal) && Object.is(cause, signal.reason))
     return normalizeReadFailure(cause, fallbackPath, operation, signal);
   const cleanupError = managedCleanupError(
     cause,
@@ -309,8 +312,13 @@ const normalizeReadFailure = (
   operation: string,
   signal?: AbortSignal,
 ): unknown => {
-  if (isAborted(signal) && cause === signal.reason)
+  if (isAborted(signal) && Object.is(cause, signal.reason))
     return cancelledBy(operation, carriedReason(cause));
+  if (cause instanceof ArtifactReaderFailure && cause.reason === "cancelled")
+    return cancelledBy(
+      operation,
+      carriedReason(artifactFileCancellationCause(cause)),
+    );
   if (cause instanceof RegularFileChangedError)
     return new AnalysisArtifactChangedError(operation, path, cause.message, {
       cause,

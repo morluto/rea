@@ -159,19 +159,26 @@ export const analysisViewParentOf = (
   evidence: parent,
 });
 
+export const evidenceSummaryContext = (evidence: Evidence) => ({
+  input: {
+    source: {
+      kind: "retained-evidence",
+      evidence_id: evidence.evidence_id,
+    },
+    view: { kind: "summary" },
+  } satisfies ReadyAnalysisViewInput,
+  options: {
+    budgetBytes: viewBudgetBytes(undefined),
+    selectedTarget: evidenceSubjectTarget(evidence.subject),
+  },
+});
+
 export const projectEvidenceSummary = (
   evidence: Evidence,
   projection: AnalysisViewProjection,
 ): Result<Evidence, AnalysisError> => {
-  const view = { kind: "summary" } as const;
-  const source = {
-    kind: "retained-evidence" as const,
-    evidence_id: evidence.evidence_id,
-  };
-  return projectResolvedAnalysisView({ source, view }, projection, evidence, {
-    budgetBytes: viewBudgetBytes(undefined),
-    selectedTarget: evidenceSubjectTarget(evidence.subject),
-  });
+  const { input, options } = evidenceSummaryContext(evidence);
+  return projectResolvedAnalysisView(input, projection, evidence, options);
 };
 
 export const resolveAnalysisViewSource = (

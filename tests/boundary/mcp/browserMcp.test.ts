@@ -3,7 +3,11 @@ import {
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
+import {
+  grayscale16Png,
+  pngChunk,
+  pngFromIdat,
+} from "../../fixtures/pngChunk.js";
 import { crc32, deflateSync } from "node:zlib";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { ok as resultOk } from "../../../src/domain/result.js";
@@ -613,6 +617,27 @@ const verifyScreenshotTools = async (
   await assertScreenshotPngFailures(client);
 };
 
+it("preserves a grayscale PNG's alpha through screenshot comparison", async () => {
+  const { client } = await connectBrowser();
+  const grayAlpha = createWebScreenshotArtifact(
+    pngFromIdat(1, 1, 4, deflateSync(Buffer.from([0, 30, 200]))),
+  );
+  const alphaChange = await client.callTool({
+    name: "compare_web_screenshots",
+    arguments: {
+      before: singlePixelScreenshot([30, 30, 30]),
+      after: grayAlpha,
+    },
+  });
+  expect(alphaChange.structuredContent).toMatchObject({
+    normalized_result: {
+      changed_pixels: 1,
+      maximum_channel_delta: 55,
+      mean_absolute_channel_delta: 13.75,
+    },
+  });
+});
+
 const singlePixelScreenshot = (rgb: readonly [number, number, number]) =>
   createWebScreenshotArtifact(
     pngFromIdat(1, 1, 2, deflateSync(Buffer.from([0, ...rgb]))),
@@ -654,9 +679,7 @@ const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
     },
   });
 
-  const unsupported = createWebScreenshotArtifact(
-    pngFromIdat(1, 1, 0, deflateSync(Buffer.from([0, 30]))),
-  );
+  const unsupported = createWebScreenshotArtifact(grayscale16Png());
   const rejectedFormat = await client.callTool({
     name: "compare_web_screenshots",
     arguments: { before: unsupported, after: unsupported },
@@ -914,6 +937,10 @@ it("projects legal oversized PNG dimensions as a memory constraint", async () =>
       details: {
         operation: "compare_web_screenshots",
         resource: "memory",
+        refusal: {
+          kind: "fixed_ceiling",
+          limit: 2 * 1024 * 1024 * 1024,
+        },
         reported_limits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
           estimated_working_memory_bytes: "25769803902",

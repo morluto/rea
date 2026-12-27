@@ -503,13 +503,12 @@ describe("x64 PE exception directory refusals and absence", () => {
       status: "complete",
       total_entries: 0,
     });
-    const arm64 = await report({
+    const other = await report({
       entries: [primary],
-      blobs: [{ rva: 0x2000, bytes: unwindInfo(0, 0) }],
-      machine: 0xaa64,
+      machine: 0x8664 ^ 0x7b79,
     });
-    expect(arm64.exception_directory.status).toBe("unsupported_machine");
-    expect(arm64.coverage).toMatchObject({
+    expect(other.exception_directory.status).toBe("unsupported_machine");
+    expect(other.coverage).toMatchObject({
       status: "partial",
       total_entries: 0,
     });

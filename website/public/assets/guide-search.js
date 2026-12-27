@@ -151,7 +151,9 @@ function foldGuideCharacters(text) {
     )
     .replaceAll("\u0d4d\u200c", "\u0d4d")
     .replaceAll(/\s?[?؟]/gu, "?")
-    .replaceAll(/[০-৯]/gu, (digit) => String("০১২৩৪৫৬৭৮৯".indexOf(digit)));
+    .replaceAll(/[٠-٩۰-۹০-৯]/gu, (digit) =>
+      String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹০১২৩৪৫৬৭৮৯".indexOf(digit) % 10),
+    );
 }
 
 function guideMatcher(query, normalize, labels, language) {
@@ -198,7 +200,9 @@ function foldLatinAccents(text, locale) {
     ? /[àâäçéèêëîïôöùûüÿ]/gu
     : /^es(?:-|$)/i.test(locale)
       ? /[áéíóú]/gu
-      : null;
+      : /^pt(?:-|$)/i.test(locale)
+        ? /[áàâãçéêíóôõú]/gu
+        : null;
   return accents
     ? text.replaceAll(accents, (letter) => letter.normalize("NFD")[0])
     : text;

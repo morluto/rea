@@ -8,8 +8,9 @@ import { phaseArrival } from "../../support/lifecycleHarness.js";
 import * as bundleFiles from "../../../src/application/EvidenceBundleFiles.js";
 
 import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
+import { bundleComparisonResultSchema } from "../../../src/domain/bundleComparison.js";
 import { digestCanonicalValue } from "../../../src/domain/canonicalDigest.js";
-import { createEvidence } from "../../../src/domain/evidence.js";
+import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import {
   createEvidenceBundle,
   serializeEvidenceBundle,
@@ -17,10 +18,12 @@ import {
 import { JsonKeyEncoder } from "../../../src/domain/jsonSerialization.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createServer } from "../../../src/server/createServer.js";
+import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { holdFirstFileRead } from "../../support/holdFirstFileRead.js";
 import { createSchemaClient } from "../../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const comparisonFixture = async () => {
   const session = createTestBinarySession(() => {
@@ -263,5 +266,102 @@ it("stops hashing an authenticated comparison bundle when its SDK caller cancels
       left_bundle_sha256: expectedDigest,
       right_bundle_sha256: expectedDigest,
     },
+  });
+});
+
+it("stops validating bundle comparison summary rows after SDK cancellation", async () => {
+  const root = await createTestTempDirectory("rea-mcp-bundle-summary-");
+  const leftPath = join(root, "left.json");
+  const rightPath = join(root, "right.json");
+  const count = 260;
+  const provider = { id: "fixture", name: "Fixture", version: "1" };
+  const records = Array.from({ length: count }, (_, index) =>
+    createEvidence(unknownTarget("not-observed"), provider, {
+      operation: "observation",
+      parameters: { index },
+      result: { index },
+    }),
+  );
+  await Promise.all([
+    writeFile(leftPath, serializeEvidenceBundle(createEvidenceBundle([]))),
+    writeFile(
+      rightPath,
+      serializeEvidenceBundle(createEvidenceBundle(records)),
+    ),
+  ]);
+
+  const { client, session } = await createApplicationMcpHarness();
+  const request = {
+    name: "compare_bundles",
+    arguments: {
+      left_bundle_path: leftPath,
+      right_bundle_path: rightPath,
+      detail: "summary",
+    },
+  };
+  const observer = observeToolCall(request.name, { kind: "none" });
+  const controller = new AbortController();
+  const reason = new Error("cancel bundle comparison summary");
+  const queued = phaseArrival();
+  const row = bundleComparisonResultSchema.shape.changes.element;
+  const parse = row.safeParse.bind(row);
+  const parseRow = vi
+    .spyOn(row, "safeParse")
+    .mockImplementationOnce((value) => {
+      setImmediate(() => controller.abort(reason));
+      queued.arrive();
+      return parse(value);
+    });
+  onTestFinished(() => {
+    controller.abort();
+    parseRow.mockRestore();
+    observer.restore();
+  });
+
+  const pending = client.callTool(request, { signal: controller.signal }).then(
+    () => "fulfilled",
+    (cause: unknown) => cause,
+  );
+  await queued.reached(
+    pending,
+    "queue cancellation during bundle row validation",
+  );
+  expect(await pending).toMatchObject({
+    message: expect.stringContaining(reason.message),
+  });
+  await observer.settled(
+    new Promise<never>(() => undefined),
+    "cancelled bundle summary",
+  );
+  expect.soft(parseRow.mock.calls.length).toBeLessThan(count);
+  expect(observer.replies).toEqual([]);
+  parseRow.mockRestore();
+  observer.restore();
+
+  const saved = session.recordsForAnalysis();
+  expect(saved.map(({ operation }) => operation)).not.toContain(
+    "inspect_analysis_view",
+  );
+  const parent = saved.find(({ operation }) => operation === "compare_bundles");
+  if (parent === undefined)
+    throw new Error("Missing retained bundle comparison");
+  expect(
+    bundleComparisonResultSchema.parse(parent.normalized_result).changes,
+  ).toHaveLength(count);
+  await expect(client.ping()).resolves.toEqual({});
+  const summary = await client.callTool({
+    name: "inspect_analysis_view",
+    arguments: {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view: { kind: "summary" },
+    },
+  });
+  expect(summary.isError, JSON.stringify(summary)).not.toBe(true);
+  expect(
+    parseEvidence(summary.structuredContent).normalized_result,
+  ).toMatchObject({
+    parent_evidence_id: parent.evidence_id,
+    kind: "summary",
+    summary: { retained_changes: count, counts: { unresolved: count } },
   });
 });

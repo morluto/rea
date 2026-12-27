@@ -1,6 +1,8 @@
-import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
+import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
   closeArtifactScope,
+  assertArtifactReadActive,
+  yieldArtifactRead,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -14,7 +16,7 @@ import {
   type InspectUniffiLibraryInput,
   type UniffiLibraryBudget,
 } from "../../domain/native/uniffiLibrary.js";
-import { readUniffiLibrary } from "../../domain/native/uniffiLibraryDecoder.js";
+import { readUniffiLibrarySteps } from "../../domain/native/uniffiLibraryDecoder.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
@@ -97,12 +99,24 @@ export class UniffiLibraryProvider implements UniffiLibraryPort {
   }
 
   inspect(input: InspectUniffiLibraryInput, options?: ExecutionOptions) {
-    return inspectBufferedArtifact(
+    const signal = options?.signal;
+    return inspectScopedBufferedArtifact(
       this.#resources,
       input,
       options,
-      (selected) => selected.max_file_bytes,
-      readUniffiLibrary,
+      async (bytes, identity, selected) => {
+        assertArtifactReadActive(signal);
+        const steps = readUniffiLibrarySteps(bytes, identity, selected);
+        try {
+          for (;;) {
+            const next = steps.next();
+            if (signal !== undefined) await yieldArtifactRead(signal);
+            if (next.done) return next.value;
+          }
+        } finally {
+          steps.return(undefined as never);
+        }
+      },
       failureFor,
     );
   }

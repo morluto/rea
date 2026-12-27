@@ -46,11 +46,13 @@ import * as ociImageLayoutModule from "./cli/ociImageLayoutCommands.js";
 import * as yaraModule from "./cli/yaraCommands.js";
 import * as erlangModule from "./cli/erlangCommands.js";
 import * as v8CodeCacheModule from "./cli/v8CodeCacheCommands.js";
+import * as jvmDebugMetadataModule from "./cli/jvmDebugMetadataCommands.js";
 import * as mavenGradleMetadataModule from "./cli/mavenGradleMetadataCommands.js";
 import * as sqliteModule from "./cli/sqliteCommands.js";
 import * as artifactModule from "./cli/artifactCommands.js";
 import * as artifactComparisonModule from "./cli/artifactComparisonCommand.js";
-import * as managedModule from "./cli/managedCommands.js";
+import * as managedInspectionModule from "./cli/managedInspectionCommands.js";
+import * as managedWorkflowModule from "./cli/managedCommands.js";
 import * as firmwareModule from "./cli/firmwareCommands.js";
 import * as uefiModule from "./cli/uefiCommands.js";
 import * as androidModule from "./cli/androidCommands.js";
@@ -122,11 +124,13 @@ const CLI_COMMAND_MODULES: CliCommandModules = {
   erlang: erlangModule,
   v8CodeCache: v8CodeCacheModule,
   mavenGradleMetadata: mavenGradleMetadataModule,
+  jvmDebugMetadata: jvmDebugMetadataModule,
   sqlite: sqliteModule,
   artifact: artifactModule,
   artifactComparison: artifactComparisonModule,
   appleBundleArtifact: artifactModule,
-  managed: managedModule,
+  managed: managedInspectionModule,
+  managedWorkflow: managedWorkflowModule,
   firmware: firmwareModule,
   uefi: uefiModule,
   android: androidModule,

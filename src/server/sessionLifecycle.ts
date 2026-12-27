@@ -38,20 +38,18 @@ const closeResult = async <Value>(
 
 export const CLOSE_RETRY: AnalysisCleanupRetry = { operation: "close_binary" };
 
-const retainedProcessCleanup = (error: AnalysisError): AnalysisError =>
+const retainedSessionCleanup = (error: AnalysisError): AnalysisError =>
   error.cleanupIncomplete ? error.bindCleanupRetry(CLOSE_RETRY) : error;
 
-export const closeWithProcessResources =
-  ({
-    logger,
-    closeProcessResources,
-  }: Pick<SessionLifecycleOptions, "logger" | "closeProcessResources">) =>
+export const closeWithSessionResources =
+  (options: Omit<SessionLifecycleOptions, "session">) =>
   async <Value extends CloseValue>(
     closeSession: () => Promise<Result<Value, AnalysisError>>,
   ): Promise<Result<Value, AnalysisError>> => {
+    const { logger } = options;
     const [sessionClose, resourceClose] = await Promise.allSettled([
       closeResult(closeSession),
-      closeResult(closeProcessResources),
+      closeResult(sessionResourceCleanupRetry(options, "close_binary")),
     ]);
     if (sessionClose.status === "rejected") {
       if (resourceClose.status === "rejected")
@@ -59,12 +57,12 @@ export const closeWithProcessResources =
           {
             error: errorMessage(resourceClose.reason),
           },
-          "Process capture cleanup threw while closing the session",
+          "MCP resource cleanup threw while closing the session",
         );
       else if (!resourceClose.value.ok)
         logger.warn(
           { error: resourceClose.value.error.message },
-          "Process capture cleanup failed while closing the session",
+          "MCP resource cleanup failed while closing the session",
         );
       throw sessionClose.reason;
     }
@@ -86,13 +84,13 @@ export const closeWithProcessResources =
     if (resources.ok) return closed;
     return err(
       retainCloseOutcome(
-        retainedProcessCleanup(processCaptureFailureForClose(resources.error)),
+        retainedSessionCleanup(processCaptureFailureForClose(resources.error)),
         closed,
       ),
     );
   };
 
-export const resetCleanupRetry =
+export const sessionResourceCleanupRetry =
   (
     {
       artifactResources,
@@ -101,7 +99,7 @@ export const resetCleanupRetry =
       SessionLifecycleOptions,
       "artifactResources" | "closeProcessResources"
     >,
-    operation: string,
+    operation: "close_binary" | "reset_investigation",
   ) =>
   async (): Promise<Result<null, AnalysisError>> => {
     const [process, artifacts] = await Promise.all([

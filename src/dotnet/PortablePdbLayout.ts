@@ -42,6 +42,10 @@ interface MetadataStream {
   readonly size: number;
 }
 
+interface MetadataStreamDeclaration extends MetadataStream {
+  readonly headerOffset: number;
+}
+
 const align4 = (value: number): number => Math.ceil(value / 4) * 4;
 
 const requireRange = (
@@ -96,7 +100,10 @@ const readStreamName = (
 const readStreams = (
   bytes: Buffer,
   budget: ManagedDecodeBudget,
-): { streams: ReadonlyMap<string, MetadataStream>; version: string } => {
+): {
+  streams: ReadonlyMap<string, MetadataStreamDeclaration>;
+  version: string;
+} => {
   const reader = new BinaryReader(bytes, true, "portable-pdb");
   requireRange(bytes, 0, 4, "pdb.signature");
   if (reader.u32(0) !== 0x424a_5342) {
@@ -138,7 +145,7 @@ const readStreams = (
       cursor + 2,
     );
   cursor += 4;
-  const streams = new Map<string, MetadataStream>();
+  const streams = new Map<string, MetadataStreamDeclaration>();
   for (let index = 0; index < streamCount; index += 1) {
     requireRange(bytes, cursor, 8, "pdb.stream-header");
     const relativeOffset = reader.u32(cursor);
@@ -154,6 +161,7 @@ const readStreams = (
     requireRange(bytes, relativeOffset, streamSize, `pdb.${named.name}`);
     streams.set(named.name, {
       name: named.name,
+      headerOffset: cursor,
       offset: relativeOffset,
       size: streamSize,
     });
@@ -309,9 +317,18 @@ export const readPortablePdbLayout = (
 ): PortablePdbLayout => {
   const { streams, version } = readStreams(bytes, budget);
   const pdb = readPdbStream(bytes, streams.get("#Pdb"));
+  const compressed = streams.get("#~");
+  const uncompressed = streams.get("#-");
+  if (compressed !== undefined && uncompressed !== undefined)
+    throw managedFailure(
+      "invalid-stream",
+      "pdb.tables",
+      `Conflicting Portable PDB table stream declarations: #~ at header ${String(compressed.headerOffset)} and #- at header ${String(uncompressed.headerOffset)}`,
+      Math.max(compressed.headerOffset, uncompressed.headerOffset),
+    );
   const tablesStream =
-    streams.get("#~") ??
-    streams.get("#-") ??
+    compressed ??
+    uncompressed ??
     (() => {
       throw managedFailure(
         "missing-stream",

@@ -185,6 +185,71 @@ describe("portable PE resource parsing", () => {
     });
   });
 
+  it("lists empty branches by path, including two entries that share one directory", async () => {
+    const paths = ({
+      directories,
+    }: {
+      readonly directories: readonly { readonly path: readonly unknown[] }[];
+    }) => directories.map(({ path }) => path);
+    const id = (value: number) => ({ kind: "id", id: value });
+    const mixed = peResourcesSchema.parse(
+      await parse(
+        peResourceFixture(false, [
+          { type: "10" },
+          { type: 10 },
+          { type: 20, name: "7" },
+          { type: 20, name: 7 },
+          { type: 99, name: 1, language: 1033, payload: Buffer.from("opaque") },
+        ]).bytes,
+      ),
+    );
+    expect(paths(mixed)).toMatchObject([
+      [],
+      [
+        {
+          kind: "name",
+          name: "10",
+          utf16le_hex: "31003000",
+          location: { offset: 0x400 + 16 + 8 * 4, bytes: 6 },
+        },
+      ],
+      [id(10)],
+      [id(20)],
+      [id(20), { kind: "name", name: "7", utf16le_hex: "3700" }],
+      [id(20), id(7)],
+      [id(99)],
+      [id(99), id(1)],
+    ]);
+    expect(mixed.coverage).toEqual({
+      status: "complete",
+      examined_entries: 8,
+      resources: 1,
+    });
+    expect(mixed.directories.at(-1)?.entry_locations).toEqual(
+      mixed.resources[0]?.entry_locations.slice(0, 2),
+    );
+    for (const { path, entry_locations } of mixed.directories)
+      expect(entry_locations).toHaveLength(path.length);
+
+    const { bytes } = peResourceFixture(true, [{ type: 10 }, { type: 11 }]);
+    bytes.writeUInt32LE(bytes.readUInt32LE(0x400 + 20), 0x400 + 28);
+    const shared = peResourcesSchema.parse(await parse(bytes));
+    expect(paths(shared)).toEqual([[], [id(10)], [id(11)]]);
+    expect(shared.directories[1]?.location).toEqual(
+      shared.directories[2]?.location,
+    );
+    expect(shared.directories.map((row) => row.entry_locations)).toEqual([
+      [],
+      [{ offset: 0x400 + 16, bytes: 8 }],
+      [{ offset: 0x400 + 24, bytes: 8 }],
+    ]);
+    expect(shared.coverage).toEqual({
+      status: "complete",
+      examined_entries: 2,
+      resources: 0,
+    });
+  });
+
   it.each([10, 11, "named type"])(
     "retains identity and incoming entry ranges for empty branch %s",
     async (type) => {
@@ -252,12 +317,45 @@ describe("portable PE resource parsing", () => {
           (fixture.entryOffsets.at(-1) ?? 0) + 4,
         ),
     ],
+    [
+      "resource name past the image",
+      (fixture: ReturnType<typeof peResourceFixture>) => {
+        const directory = fixture.directoryOffsets.find(
+          (at) => fixture.bytes.readUInt16LE(at + 12) > 0,
+        );
+        if (directory === undefined) throw new Error("Missing named entry");
+        const name = fixture.bytes.readUInt32LE(directory + 16) & 0x7fff_ffff;
+        fixture.bytes.writeUInt16LE(65_535, 0x400 + name);
+      },
+    ],
   ])("rejects %s without partial success", async (_name, mutate) => {
     const fixture = peResourceFixture();
     mutate(fixture);
     await expect(parse(fixture.bytes)).rejects.toMatchObject({
       kind: "malformed",
     });
+  });
+});
+
+it("reports a name past the image before spending the metadata budget on it", async () => {
+  const fixture = peResourceFixture(
+    false,
+    [
+      ...Array.from({ length: 38 }, (_, index) => ({
+        type: 10,
+        name: "R".repeat(40_000),
+        language: index + 1,
+        payload: Buffer.from("x"),
+      })),
+      { type: 11, name: "SECOND", language: 1033, payload: Buffer.from("x") },
+    ],
+    256 * 1024,
+  );
+  const nameDirectory = fixture.directoryOffsets.at(-2)!;
+  const name = fixture.bytes.readUInt32LE(nameDirectory + 16) & 0x7fff_ffff;
+  fixture.bytes.writeUInt16LE(65_535, fixture.directoryOffsets[0]! + name);
+  await expect(parse(fixture.bytes)).rejects.toMatchObject({
+    kind: "malformed",
   });
 });
 
@@ -338,12 +436,25 @@ describe("PE header admission and bounded traversal", () => {
       },
     ],
     [
-      "duplicate sibling IDs",
+      "duplicate type IDs",
       (fixture: ReturnType<typeof peResourceFixture>) => {
         fixture.bytes.writeUInt32LE(
           fixture.bytes.readUInt32LE(fixture.entryOffsets[0]),
           (fixture.entryOffsets[0] ?? 0) + 8,
         );
+        return fixture.bytes;
+      },
+    ],
+    [
+      "duplicate name IDs",
+      () => {
+        const leaf = { type: 10, language: 1033, payload: Buffer.from("DATA") };
+        const fixture = peResourceFixture(false, [
+          { ...leaf, name: 1 },
+          { ...leaf, name: 2 },
+        ]);
+        const first = fixture.entryOffsets[1] ?? 0;
+        fixture.bytes.writeUInt32LE(1, first + 8);
         return fixture.bytes;
       },
     ],
@@ -414,6 +525,26 @@ describe("PE header admission and bounded traversal", () => {
     fixture.bytes.writeUInt32LE(2057, languageEntry);
     report = await parse(fixture.bytes);
     expect(report.icon_groups[0]?.images[0]).toMatchObject({
+      candidate_resource_indices: [0, 1],
+      same_language_resource_index: null,
+      size_matches: null,
+    });
+  });
+
+  it("keeps every leaf when a file repeats a language", async () => {
+    const fixture = peResourceFixture();
+    const original = await parse(fixture.bytes);
+    const repeated = original.resources[1]?.entry_locations[2]?.offset ?? 0;
+    fixture.bytes.writeUInt32LE(1033, repeated);
+    const report = await parse(fixture.bytes);
+    const language = { kind: "id", id: 1033 };
+    expect(report.resources).toEqual(
+      original.resources.map((resource) =>
+        resource.index === 1 ? { ...resource, language } : resource,
+      ),
+    );
+    expect(report.icon_groups[0]?.images[0]).toMatchObject({
+      resource_id: 1,
       candidate_resource_indices: [0, 1],
       same_language_resource_index: null,
       size_matches: null,
@@ -880,7 +1011,7 @@ it("distinguishes a backed directory beyond the budget from a truncated director
     payloadsOf(fixture.bytes, "NODE_SEA_BLOB", 2),
   ).rejects.toMatchObject({
     kind: "limit",
-    failure: { limit: { name: "max_entries", maximum: 2, required: 3 } },
+    failure: { limit: { name: "max_entries", maximum: 2, lowerBound: 3 } },
   });
 
   const [root, , languages] = fixture.directoryOffsets;
@@ -890,6 +1021,26 @@ it("distinguishes a backed directory beyond the budget from a truncated director
   await expect(
     payloadsOf(fixture.bytes, "NODE_SEA_BLOB", 3),
   ).resolves.toHaveLength(1);
+});
+
+it("reports a lower bound when named resource lookup stops before a sibling", async () => {
+  const fixture = peResourceFixture(false, [
+    seaResource(1, "a"),
+    { ...seaResource(2, "b"), type: 11 },
+  ]);
+  const [root] = fixture.directoryOffsets;
+  if (root === undefined) throw new Error("Missing resource fixture root");
+  fixture.bytes.writeUInt32LE(10, root + 16 + 8);
+
+  const stopped = payloadsOf(fixture.bytes, "NODE_SEA_BLOB", 3);
+  await expect(stopped).rejects.toMatchObject({
+    kind: "limit",
+    failure: { limit: { name: "max_entries", maximum: 3, lowerBound: 4 } },
+  });
+  await expect(stopped).rejects.not.toHaveProperty("failure.limit.required");
+  await expect(
+    payloadsOf(fixture.bytes, "NODE_SEA_BLOB", 6),
+  ).resolves.toHaveLength(2);
 });
 
 it("keeps an out-of-interval name unresolved beside a confirmed resource", async () => {

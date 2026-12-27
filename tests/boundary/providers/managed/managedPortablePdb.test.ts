@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import { writeFile, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import { phaseGate } from "../../../support/lifecycleHarness.js";
 
 import { parseBinaryTarget } from "../../../../src/application/BinaryTargetResolver.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
@@ -21,6 +23,7 @@ import {
   PORTABLE_PDB_FIXTURE_GUID,
 } from "../../../../src/dotnet/PortablePdb.fixture.js";
 import * as boundedFileBytes from "../../../../src/process/BoundedFileBytes.js";
+import { ArtifactReaderFailure } from "../../../../src/resources/index.js";
 
 const codeview = {
   guid: portablePdbGuidBytes(PORTABLE_PDB_FIXTURE_GUID),
@@ -262,11 +265,21 @@ describe("managed static provider Portable PDB input failures", () => {
       if (!parsed.ok) throw parsed.error;
       const client = new ManagedStaticProvider().createClient(parsed.value);
       const controller = new AbortController();
-      const reason = new Error("fixture cancellation");
+      const reason = denyClose
+        ? new Error("fixture cancellation")
+        : new ArtifactReaderFailure(
+            "cancelled",
+            "opaque fixture cancellation",
+            {
+              cause: new Error("nested cause"),
+            },
+          );
       const originalRead = boundedFileBytes.readBoundedFileBytes;
       let snapshotReads = 0;
       let cancelledHandle: FileHandle | undefined;
       let permitClose = !denyClose;
+      let holdClose = false;
+      const retryGate = phaseGate();
       let restoreClose: (() => void) | undefined;
       const read = vi
         .spyOn(boundedFileBytes, "readBoundedFileBytes")
@@ -282,6 +295,7 @@ describe("managed static provider Portable PDB input failures", () => {
                 .spyOn(handle, "close")
                 .mockImplementation(async () => {
                   if (!permitClose) throw new Error("fixture PDB close denied");
+                  if (holdClose) await retryGate.hold();
                   await originalClose();
                 });
               restoreClose = () => close.mockRestore();
@@ -314,6 +328,41 @@ describe("managed static provider Portable PDB input failures", () => {
             "cleanup_incomplete",
           );
           expect(snapshotReads).toBe(2);
+          permitClose = true;
+          holdClose = true;
+          const waiter = new AbortController();
+          const waiting = client.execute(
+            "inspect_managed_members",
+            { pdb_path: pdbPath },
+            { signal: waiter.signal },
+          );
+          try {
+            await retryGate.reached(waiting, "retained PDB descriptor close");
+            const waitReason = Number.NaN;
+            waiter.abort(waitReason);
+            const outcome = await Promise.race([
+              waiting,
+              nextTurn("waiting for retained PDB descriptor" as const),
+            ]);
+            if (typeof outcome === "string") throw new Error(outcome);
+            if (outcome.ok) throw new Error("Cancelled cleanup wait succeeded");
+            expect(projectAnalysisError(outcome.error).code).toBe("cancelled");
+            expect(outcome.error.cause).toBe(waitReason);
+            expect(snapshotReads).toBe(2);
+            expect(cancelledHandle?.fd).toBeGreaterThanOrEqual(0);
+          } finally {
+            waiter.abort();
+            retryGate.release();
+            await waiting;
+          }
+          const retry = await client.execute("inspect_managed_members", {
+            pdb_path: pdbPath,
+          });
+          if (!retry.ok) throw retry.error;
+          expect(
+            managedMemberInspectionSchema.parse(retry.value.result).debug_map,
+          ).toMatchObject({ status: "bound", identity: { status: "matched" } });
+          expect(cancelledHandle?.fd).toBe(-1);
         } else {
           expect(projectAnalysisError(result.error).code).toBe("cancelled");
           expect(result.error.cause).toBe(reason);

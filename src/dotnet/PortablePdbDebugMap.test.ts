@@ -471,6 +471,54 @@ describe("Portable PDB malformed and partial inputs", () => {
 });
 
 describe("Portable PDB declaration and boundary cases", () => {
+  it.each(["#~", "#-"] as const)(
+    "keeps members but refuses competing Portable PDB table declarations after %s",
+    (tableStreamName) => {
+      const pe = buildManagedPeFixture({ codeview: matchingCodeview });
+      const options = {
+        tableStreamName,
+        documents: [{ name: "/src/Fixture.cs" }],
+        methods: [
+          { document: 1, points: [{ il: 0, startLine: 1, startColumn: 1 }] },
+        ],
+      };
+      const control = memberInspection(
+        pe,
+        externalPdb(buildPortablePdbFixture(options)),
+      );
+      expect(control.debug_map).toMatchObject({
+        status: "bound",
+        coverage: { state: "complete" },
+        documents: [{ name: "/src/Fixture.cs" }],
+      });
+      const conflicting = buildPortablePdbFixture({
+        ...options,
+        extraTableStream: {
+          name: tableStreamName === "#~" ? "#-" : "#~",
+          data: Buffer.alloc(24),
+        },
+      });
+      const result = memberInspection(pe, externalPdb(conflicting));
+      expect(result.methods).toEqual(control.methods);
+      expect(result.debug_map).toMatchObject({
+        status: "malformed",
+        source: { kind: "external", byte_length: conflicting.length },
+        documents: [],
+        methods: [],
+        coverage: {
+          state: "partial",
+          issues: [
+            {
+              code: "invalid-stream",
+              scope: "pdb.tables",
+              offset: expect.any(Number),
+            },
+          ],
+        },
+      });
+    },
+  );
+
   it("shares the caller's representation budget while keeping admitted member facts", () => {
     const pe = buildManagedPeFixture({ codeview: matchingCodeview });
     const pdb = buildPortablePdbFixture({

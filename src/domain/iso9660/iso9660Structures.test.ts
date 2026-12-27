@@ -251,6 +251,21 @@ it("ignores a Joliet designation after the start of the escape field", () => {
   });
 });
 
+it("reports nonzero bytes after the Joliet escape sequence", () => {
+  const { bytes, layout } = buildIso9660Image({ joliet: true });
+  const sector = layout.primaryDescriptor + ISO9660_SECTOR_BYTES;
+  bytes[sector + 91] = 0x20;
+  const parsed = descriptors(bytes);
+  expect(parsed).toMatchObject({
+    ok: true,
+    value: { jolietLevel: 3, treeCoverage: "unknown" },
+  });
+  if (!parsed.ok) return;
+  expect(parsed.value.limitations).toContain(
+    `1 nonzero byte(s) after the Joliet escape sequence in the supplementary volume descriptor, the first at offset ${String(sector + 91)}, were not interpreted.`,
+  );
+});
+
 it("keeps the primary tree when a Joliet descriptor is not eligible", () => {
   for (const [at, value, reason] of [
     [6, 2, "descriptor version is 2"],
@@ -453,6 +468,37 @@ it("decodes both date forms and leaves unrecorded dates null", () => {
   expect(
     decodeIso9660VolumeDate(Buffer.from("0000000000000000\0", "latin1"), 0),
   ).toBeNull();
+});
+
+it("distinguishes directory dates by signed quarter-hour offset and retains unknown dates", () => {
+  const dates = [
+    [124, 2, 29, 3, 4, 5, 4],
+    [124, 2, 29, 3, 4, 5, 4],
+    [124, 2, 29, 3, 4, 5, 252],
+    [123, 2, 29, 3, 4, 5, 252],
+    [123, 2, 29, 3, 4, 5, 252],
+    [124, 2, 29, 3, 4, 5, 4],
+  ];
+  const files = dates.map((_, index) => ({
+    path: `DATE${String(index)}.TXT`,
+    bytes: Buffer.from("date"),
+  }));
+  const { bytes, layout } = buildIso9660Image({ files });
+  files.forEach(({ path }, index) => {
+    bytes.set(dates[index]!, layout.primaryRecords.get(path)! + 18);
+  });
+  expect(
+    recordsOf(rootDirectorySteps(bytes, layout))
+      .slice(2)
+      .map(({ recordingDate }) => recordingDate),
+  ).toEqual([
+    "2024-02-29T03:04:05+01:00",
+    "2024-02-29T03:04:05+01:00",
+    "2024-02-29T03:04:05-01:00",
+    null,
+    null,
+    "2024-02-29T03:04:05+01:00",
+  ]);
 });
 
 it("groups multi-extent records and strips version suffixes", () => {

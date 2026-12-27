@@ -10,12 +10,13 @@ summary, module page, typed module references, or one module from already comple
 Evidence; it does not walk relationships.
 
 `inspect_analysis_view` also projects retained `inspect_binary_layout`
-Evidence. The remaining workflows consume Evidence produced by
-`analyze_javascript_application` or `reconcile_javascript_runtime`. They do not
-read an artifact, execute application code, attach to a process, or open a
-native-analysis provider. Static artifact observations, passive runtime
-observations, relationship inferences, and unknown or unavailable facts retain
-their original graph authority.
+Evidence. The graph workflows consume application Evidence from
+`analyze_javascript_application` or `reconcile_javascript_runtime`.
+[Historical source comparison](#historical-source-to-bundle-comparison) also
+uses a graph from `import_reference_source`. The workflows operate on recorded
+inputs. Static artifact observations, passive runtime observations,
+relationship inferences, and unknown or unavailable facts retain their original
+graph authority.
 
 `analyze_javascript_application` Evidence retains the structural JavaScript
 Application Graph and a separate semantic relation graph bound to the same root
@@ -667,8 +668,29 @@ to the comparison Evidence in a live session.
 ## Historical source-to-bundle comparison
 
 `compare_source_to_bundle` compares one cryptographically committed
-`HistoricalSourceGraph` with authenticated application-graph Evidence. The
-stable scoring model reports every admitted signal and weight: exact source
+`HistoricalSourceGraph` with authenticated application-graph Evidence. Use the
+comparison to see how files from a historical source tree map to the current
+application.
+
+Run these commands with `jq` from a directory outside both inputs. Replace
+`./historical` with the historical source directory and `./current` with the
+current application path.
+
+```bash
+rea import-reference-source ./historical --detail full --json > reference.json &&
+  rea analyze-javascript-application ./current --detail complete --json > application.json &&
+  jq -n --slurpfile reference reference.json --slurpfile application application.json \
+    '{reference: $reference[0], application: $application[0]}' > comparison-request.json &&
+  rea compare-source-to-bundle comparison-request.json --json > comparison.json
+```
+
+The request takes the full historical graph under `reference` and the complete
+application Evidence under `application`. In `comparison.json`,
+`parameters.reference_root_sha256` and `parameters.application_evidence_id`
+identify the inputs. Read `normalized_result.coverage` before interpreting
+missing files.
+
+The stable scoring model reports every admitted signal and weight: exact source
 digest, source-map original path, exact current path, path suffix, Unicode-
 equivalent path, basename, and language extension. Exact digest wins over
 location inference; weak basename, extension, and Unicode-equivalence evidence

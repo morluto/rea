@@ -1,4 +1,3 @@
-import { fileIdentity } from "../../fixtures/evidenceSubject.js";
 import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
@@ -18,10 +17,10 @@ import { minimalMachoImage } from "../../fixtures/nativeHeaders.js";
 import {
   createNonApplicationZipInventory,
   inventoryApplicationPackage,
+  projectAppleApplication,
   requireSuccessfulProjection,
 } from "../../support/applicationSessionFixture.js";
 
-import { projectAppleApplicationEvidence } from "../../../src/application/InventoryProjectionEvidence.js";
 import { thinMach } from "../../../src/domain/binaryTarget.fixture.js";
 import { appleApplicationProjectionResultSchema } from "../../../src/domain/apple/appleApplication.js";
 
@@ -56,7 +55,7 @@ async function createCompleteAppleProjection() {
 
   const inventory = await inventoryApplicationPackage(path);
   const fragments = fragmentInventoryEvidence(inventory, 3);
-  const result = projectAppleApplicationEvidence({
+  const result = await projectAppleApplication({
     inventory_evidence: fragments,
   });
 
@@ -92,7 +91,7 @@ describe("Apple application projection", () => {
     expect(inventory.normalized_result).toMatchObject({
       coverage: { scope: "container-entries", status: "complete" },
     });
-    const result = projectAppleApplicationEvidence({
+    const result = await projectAppleApplication({
       inventory_evidence: [inventory],
     });
     const projection = appleApplicationProjectionResultSchema.parse(
@@ -136,10 +135,10 @@ describe("Apple application projection", () => {
     await writeFile(path, await writer.close());
 
     const inventory = await inventoryApplicationPackage(path);
-    const first = projectAppleApplicationEvidence({
+    const first = await projectAppleApplication({
       inventory_evidence: [inventory],
     });
-    const second = projectAppleApplicationEvidence({
+    const second = await projectAppleApplication({
       inventory_evidence: [inventory],
     });
     const left = appleApplicationProjectionResultSchema.parse(
@@ -183,7 +182,7 @@ describe("Apple application projection", () => {
       await createNonApplicationZipInventory("rea-apple-empty-");
     const projection = appleApplicationProjectionResultSchema.parse(
       requireSuccessfulProjection(
-        projectAppleApplicationEvidence({ inventory_evidence: [inventory] }),
+        await projectAppleApplication({ inventory_evidence: [inventory] }),
       ).normalized_result,
     );
     expect(projection).toMatchObject({
@@ -204,7 +203,7 @@ describe("Apple application projection", () => {
     await writeFile(path, await writer.close());
     const inventory = await inventoryApplicationPackage(path);
     expect(
-      projectAppleApplicationEvidence({ inventory_evidence: [inventory] }),
+      await projectAppleApplication({ inventory_evidence: [inventory] }),
     ).toMatchObject({
       ok: false,
       error: { _tag: "AnalysisInputError" },
@@ -236,7 +235,7 @@ async function projectArchive(
   const inventory = await inventoryApplicationPackage(path);
   return appleApplicationProjectionResultSchema.parse(
     requireSuccessfulProjection(
-      projectAppleApplicationEvidence({ inventory_evidence: [inventory] }),
+      await projectAppleApplication({ inventory_evidence: [inventory] }),
     ).normalized_result,
   );
 }
@@ -314,12 +313,23 @@ describe("macOS application projection", () => {
       "LaunchDaemons/Sample.app/Contents/Library/LaunchAgents/nested/ignored.plist",
       new TextReader("<plist><dict/></plist>"),
     );
+    for (const entry of [
+      "LaunchDaemons/Sample.app/Contents/Library/LaunchAgents/not-a-plist",
+      "Contents/Library/LaunchAgents/unrooted.plist",
+      "__MACOSX/Sample.app/Contents/Library/LaunchAgents/sidecar.plist",
+    ])
+      await writer.add(entry, new TextReader("<plist/>"));
+    await writer.add(
+      "LaunchDaemons/Sample.app/Contents/Library/LaunchAgents/directory.plist/",
+      undefined,
+      { directory: true },
+    );
     await writeFile(path, await writer.close());
 
     const inventory = await inventoryApplicationPackage(path);
     const projection = appleApplicationProjectionResultSchema.parse(
       requireSuccessfulProjection(
-        projectAppleApplicationEvidence({ inventory_evidence: [inventory] }),
+        await projectAppleApplication({ inventory_evidence: [inventory] }),
       ).normalized_result,
     );
     expect(
@@ -365,7 +375,7 @@ describe("macOS application projection", () => {
     );
 
     const inventory = await inventoryApplicationPackage(app);
-    const result = projectAppleApplicationEvidence({
+    const result = await projectAppleApplication({
       inventory_evidence: [inventory],
     });
     const projection = appleApplicationProjectionResultSchema.parse(
@@ -438,7 +448,7 @@ describe("Apple application projection completeness", () => {
     await writeFile(path, await writer.close());
 
     const inventory = await inventoryApplicationPackage(path);
-    const result = projectAppleApplicationEvidence({
+    const result = await projectAppleApplication({
       inventory_evidence: [inventory],
     });
     if (!result.ok) throw result.error;
@@ -463,4 +473,115 @@ it("keeps explicit directories out of unavailable file components", async () => 
     status: "complete-within-inventory",
     inventory_complete: true,
   });
+});
+
+it.each([
+  ["zip", true, false, [], []],
+  ["ipa", true, false, ["Payload/Main.app"], ["ios"]],
+  ["zip", false, true, ["Extras/Helper.app"], ["macos"]],
+  ["ipa", true, true, ["Payload/Main.app"], ["ios"]],
+] as const)(
+  "selects %s application roots (Payload app %s, deep helper %s)",
+  async (extension, payload, deep, roots, platforms) => {
+    const projection = await projectArchive(`Sample.${extension}`, [
+      ["Extras/Other.app/Info.plist"],
+      ...(payload ? [["Payload/Main.app/Info.plist"] as const] : []),
+      ...(deep
+        ? [
+            ["Extras/Helper.app/Contents/Info.plist"] as const,
+            ["Extras/Helper.app/Contents/MacOS/Helper"] as const,
+            ["Shared/other.js"] as const,
+          ]
+        : []),
+    ]);
+    expect(projection.root_format).toBe(extension);
+    expect(projection.application_roots).toEqual(roots);
+    expect(projection.platforms).toEqual(platforms);
+  },
+);
+
+it.each([
+  ["a regular Contents resource", "Contents", "Info.plist", "shallow", "ios"],
+  ["a regular Versions resource", "Versions", "Info.plist", "shallow", "ios"],
+  [
+    "an implied Contents directory",
+    "Resource",
+    "Contents/Info.plist",
+    "macos-deep",
+    "macos",
+  ],
+  [
+    "a file shadowing a folded directory",
+    "Contents",
+    "contents/Info.plist",
+    "macos-deep",
+    "macos",
+  ],
+])(
+  "reads the bundle layout beside %s",
+  async (_name, resource, plist, layout, platform) => {
+    const root = "Payload/Fixture.app";
+    const projection = await projectArchive("Fixture.ipa", [
+      [`${root}/${resource}`],
+      [`${root}/${plist}`],
+    ]);
+    expect(projection.bundles).toEqual([
+      expect.objectContaining({
+        path: root,
+        layout,
+        info_plist_path: `${root}/${plist}`,
+      }),
+    ]);
+    expect(projection.platforms).toEqual([platform]);
+    expect(projection.coverage.status).toBe("complete-within-inventory");
+  },
+);
+
+it("does not invent an application from a leaf Contents file", async () => {
+  expect(
+    await projectArchive("Fixture.zip", [["Fake.app/Contents"]]),
+  ).toMatchObject({ application_roots: [], bundles: [], platforms: [] });
+});
+
+it("reads a flattened framework's Resources/Info.plist", async () => {
+  const app = join(
+    await createTestTempDirectory("rea-apple-flat-framework-"),
+    "Fixture.app",
+  );
+  const framework = "Contents/Frameworks/Core.framework";
+  const machO = thinMach(0xcffaedfe, 0x0100000c);
+  for (const [relative, content] of [
+    [
+      "Contents/Info.plist",
+      "<plist><dict><key>CFBundleExecutable</key><string>Fixture</string></dict></plist>",
+    ],
+    ["Contents/MacOS/Fixture", machO],
+    [`${framework}/Core`, machO],
+    [`${framework}/Resources/Info.plist`, "<plist><dict/></plist>"],
+    [`${framework}/_CodeSignature/CodeResources`, "<plist><dict/></plist>"],
+  ] as const) {
+    await mkdir(dirname(join(app, relative)), { recursive: true });
+    await writeFile(join(app, relative), content);
+  }
+  const projection = appleApplicationProjectionResultSchema.parse(
+    requireSuccessfulProjection(
+      await projectAppleApplication({
+        inventory_evidence: [await inventoryApplicationPackage(app)],
+      }),
+    ).normalized_result,
+  );
+  expect(projection.bundles).toEqual([
+    expect.objectContaining({ path: ".", layout: "macos-deep" }),
+    {
+      path: framework,
+      parent_path: ".",
+      layout: "shallow",
+      role: "framework",
+      role_basis: "path-convention",
+      info_plist_path: `${framework}/Resources/Info.plist`,
+      executable_candidates: [`${framework}/Core`],
+      signing_paths: [`${framework}/_CodeSignature/CodeResources`],
+    },
+  ]);
+  expect(projection.platforms).toEqual(["macos"]);
 });

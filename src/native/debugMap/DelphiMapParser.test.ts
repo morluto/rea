@@ -39,6 +39,40 @@ it("keeps public symbols with spaces and counts rows with incomplete coordinates
   });
 });
 
+it("reads a MAP that contains only the linker segment summary", async () => {
+  const text = [
+    "Start Length Name Class",
+    "0001:00403000 0000080H .text CODE",
+  ].join("\n");
+  const path = resolve("summary.map");
+  const input = inspectDelphiMapInputSchema.parse({
+    path,
+    collection: "segment_summary",
+  });
+  const report = await parseDelphiMap(
+    text,
+    { path, sha256: "0".repeat(64), bytes: Buffer.byteLength(text) },
+    input,
+  );
+
+  expect(report).toMatchObject({
+    executable_association: "unverified",
+    tables: { segment_summary: { first_header_line: 1, malformed_rows: 0 } },
+    rows: [
+      {
+        kind: "segment_summary",
+        address: "0001:00403000",
+        length_hex: "0000080",
+        segment_name: ".text",
+        segment_class: "CODE",
+        map_line: 2,
+      },
+    ],
+    page: { status: "complete", table_present: true, observed_matches: 1 },
+  });
+  expect(report?.tables).not.toHaveProperty("segments");
+});
+
 it("cooperates with cancellation while scanning MAP records", async () => {
   const text =
     "Address Publics by Name\n" + "0001:00F0 Unit.Foo\n".repeat(4096);
@@ -53,6 +87,43 @@ it("cooperates with cancellation while scanning MAP records", async () => {
   );
   controller.abort();
   await expect(parsing).rejects.toMatchObject({ reason: "cancelled" });
+});
+
+it("stops scanning dense source pairs on one MAP line when cancelled", async () => {
+  const pairCount = 5000;
+  const text = [
+    "Line numbers for UnitA(UnitA.pas) segment .text",
+    Array.from(
+      { length: pairCount },
+      (_, index) => `${index + 1} 0001:0010`,
+    ).join(" "),
+  ].join("\n");
+  const path = resolve("program.map");
+  const artifact = {
+    path,
+    sha256: "0".repeat(64),
+    bytes: Buffer.byteLength(text),
+  };
+  const input = inspectDelphiMapInputSchema.parse({
+    path,
+    collection: "lines",
+    offset: 2,
+    limit: 1,
+  });
+  expect(await parseDelphiMap(text, artifact, input)).toMatchObject({
+    page: { status: "complete", observed_matches: pairCount, next_offset: 3 },
+    rows: [{ address: "0001:0010", source_line: "3", map_line: 2 }],
+  });
+
+  const controller = new AbortController();
+  const cancellation = setImmediate(() => controller.abort());
+  try {
+    await expect(
+      parseDelphiMap(text, artifact, input, controller.signal),
+    ).rejects.toMatchObject({ reason: "cancelled" });
+  } finally {
+    clearImmediate(cancellation);
+  }
 });
 
 it("keeps line coverage partial across a malformed source table header", async () => {

@@ -74,6 +74,17 @@ it("reports unknown coverage and termination facts as limitations", async () => 
     ".",
     "0x00000000-0x0000001f.bin",
   ]);
+  const trailing = await scanCanonicalArtifactInventory(
+    await writeImage("trailing.s19", `${SREC_S19}0001FF\n`),
+  );
+  expect(trailing.coverage.status).toBe("unknown");
+  expect(trailing.limitations).toContainEqual(
+    expect.stringMatching(/^The termination record at line \d+ ends/u),
+  );
+  expect(trailing.occurrences.map((row) => row.logical_path).sort()).toEqual([
+    ".",
+    "0x00000000-0x0000001f.bin",
+  ]);
   const mismatched = await scanCanonicalArtifactInventory(
     await writeImage(
       "s7.s19",

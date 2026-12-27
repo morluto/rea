@@ -10,12 +10,13 @@ Arguments:
   directory  Bundle directory to create; must be absent or empty, nothing is overwritten; omit only with --dry-run
 
 Options:
-  --name <string>               Env folder and env id (kebab-case); default the manifest's name, or the capture file's name when the origin is a loopback or IP address
-  --template-rule <array>       Opt-in template rule; repeat to select several. Replaces the default after-uid-literal, opaque-token, sibling-variance and prefix-variance
-  --format-rules-only           Apply only the four format rules, the views' own default
-  --package-tarball <string>    Packed rea-agents tarball (npm pack) copied into the env folder and installed by the Dockerfile instead of the registry package pinned to this version
-  --dry-run                     Run every stage and report, but write nothing
-  --capture-timeout-ms <value>  Capture wall-clock deadline in milliseconds (default 30000), from decoder start through process exit. Omitted means 30000 and applies on the next capture. deadlineExpired returns no partial capture. Does not raise the separately selected max_input_bytes, max_reply_bytes or max_nesting_depth budgets.
+  --name <string>                 Env folder and env id (kebab-case); default the manifest's name, or the capture file's name when the origin is a loopback or IP address
+  --template-rule <array>         Opt-in template rule; repeat to select several. Replaces the default after-uid-literal, opaque-token, sibling-variance and prefix-variance
+  --format-rules-only             Apply only the four format rules, the views' own default
+  --package-tarball <string>      Packed rea-agents tarball (npm pack) copied into the env folder and installed by the Dockerfile instead of the registry package pinned to this version
+  --dry-run                       Run every stage and report, but write nothing
+  --capture-timeout-ms <value>    Capture wall-clock deadline in milliseconds (default 30000), from decoder start through process exit. Omitted means 30000 and applies on the next capture. deadlineExpired returns no partial capture. Does not raise the separately selected max_input_bytes, max_reply_bytes or max_nesting_depth budgets.
+  --max-projection-bytes <value>  Maximum bytes charged for the admitted capture, retained facts and temporary work of this projection; default 96 MiB, maximum 1 GiB. A refusal reports it as details.limit.
 
 Custom Global Options:
   --timings  Write measured command timing to stderr.

@@ -7,6 +7,8 @@ import {
 } from "./analysisResourceLimits.js";
 import {
   budgetedSummaryBytes,
+  budgetedSummaryBytesSteps,
+  failureEnvelope,
   failureEnvelopeBytes,
   currentAgentResultBudget,
   type AgentResultBudget,
@@ -95,22 +97,38 @@ it.each(
 it("gives nested Evidence only the budget its envelope leaves", () => {
   const budget = { bytes: 8192, source: "runtime" } as const;
   const envelopeBytes = 1000;
-  const decideNested = (evidence: JsonValue) =>
-    budgetedSummaryBytes({
+  const fits = budget.bytes - envelopeBytes;
+  const failure = {
+    code: "resource_constraint",
+    message: 'Résumé: "fixture"\n😀',
+    details: { partial_observation: recordOfBytes(fits + 1, "plain") },
+  };
+  for (const envelope of [
+    envelopeBytes,
+    {
+      value: failureEnvelope(failure),
+      framingBytes: envelopeBytes - failureEnvelopeBytes(failure),
+    },
+  ]) {
+    const input = (bytes: number) => ({
       detail: undefined,
-      evidence,
+      evidence: recordOfBytes(bytes, "plain"),
       budget,
       retained: true,
       pageable: true,
-      envelopeBytes,
+      envelope,
     });
-  const fits = budget.bytes - envelopeBytes;
-  expect(decideNested(recordOfBytes(fits, "plain"))).toBeUndefined();
-  expect(decideNested(recordOfBytes(fits + 1, "plain"))).toBe(fits + 1);
-  const failure = {
-    code: "resource_constraint",
-    details: { partial_observation: recordOfBytes(fits + 1, "plain") },
-  };
+    expect(budgetedSummaryBytes(input(fits))).toBeUndefined();
+    expect(budgetedSummaryBytes(input(fits + 1))).toBe(fits + 1);
+    expect(budgetedSummaryBytesSteps(input(fits), true).next()).toEqual({
+      done: true,
+      value: undefined,
+    });
+    expect(budgetedSummaryBytesSteps(input(fits + 1), true).next()).toEqual({
+      done: true,
+      value: fits + 1,
+    });
+  }
   expect(failureEnvelopeBytes(failure)).toBe(
     Buffer.byteLength(
       JSON.stringify({ ...failure, details: { partial_observation: null } }),

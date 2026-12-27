@@ -9,8 +9,8 @@ import type { PromptCompletionSource } from "./promptCompletion.js";
 import type { RecordedMcpCatalog } from "../recordedMcpCatalog.js";
 import type { CompactInputSchemaPresentation } from "../contracts/compactInputSchema.js";
 import type { ToolResultDelivery } from "./ToolResultDelivery.js";
+import { advertisedSchema } from "./toolRegistrationSchema.js";
 import {
-  advertisedSchema,
   EvidenceMcpServerCore,
   type StandardToolRegistration,
 } from "./EvidenceMcpServerCore.js";
@@ -21,7 +21,7 @@ import { promptArgumentsSchema } from "./promptArguments.js";
 import { SERVER_START_FAILED } from "./serverStartFailure.js";
 import { isAborted, OwnerCancellation } from "../domain/analysisErrorCore.js";
 import { waitForAbortable } from "../process/AbortablePromise.js";
-import { isToolFamilyAdvertised } from "../contracts/toolFamilyIds.js";
+import { isToolAdvertised } from "../contracts/toolFamilyIds.js";
 import { serverInstructions } from "./serverInstructions.js";
 
 type ToolConfig = StandardToolRegistration;
@@ -70,7 +70,7 @@ export class DeferredEvidenceMcpServer extends EvidenceMcpServerCore {
         : undefined;
     const familyForTool = (tool: string) => catalog.toolFamilies[tool];
     const advertisesTool = (tool: string) =>
-      isToolFamilyAdvertised(families, familyForTool(tool));
+      isToolAdvertised(families, tool, familyForTool(tool));
     super(
       catalog.info,
       {

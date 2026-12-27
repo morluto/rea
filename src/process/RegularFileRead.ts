@@ -23,6 +23,7 @@ import {
   type ArtifactResourceOwner,
   type ArtifactResourceScope,
   ArtifactReaderFailure,
+  artifactFileCancellationCause,
 } from "../resources/index.js";
 import type {
   AnalysisCleanupObservation,
@@ -284,7 +285,7 @@ export const withRegularFileCompletion = async <Value>(
   };
   const completion = await (resources === undefined
     ? operation()
-    : resources.run(operation));
+    : resources.run(operation, signal));
   return completion.cancellation !== undefined || signal?.aborted !== true
     ? completion
     : { ...completion, cancellation: { reason: signal.reason } };
@@ -295,7 +296,25 @@ export const withRegularFile = async <Value>(
   read: (handle: FileHandle, stats: Stats) => Promise<Value>,
   options: RegularFileReadOptions = {},
 ): Promise<Value> => {
-  const completion = await withRegularFileCompletion(path, read, options);
+  const completion = await withRegularFileCompletion(path, read, options).catch(
+    (cause: unknown) => {
+      if (
+        cause instanceof ArtifactReaderFailure &&
+        cause.reason === "cancelled" &&
+        cause.cleanup === undefined &&
+        !(
+          options.signal?.aborted === true &&
+          Object.is(cause, options.signal.reason)
+        )
+      ) {
+        const reason = artifactFileCancellationCause(cause);
+        if (options.cancellationFailure !== undefined)
+          throw options.cancellationFailure(reason);
+        throw reason;
+      }
+      throw cause;
+    },
+  );
   const cancellation =
     completion.cancellation ??
     (options.signal?.aborted === true

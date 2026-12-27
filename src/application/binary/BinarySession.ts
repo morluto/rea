@@ -908,12 +908,20 @@ export class BinarySession
   ): Promise<Result<ClosedWithSnapshot, AnalysisError>> {
     return this.#serialize(async (admittedThrough) => {
       await this.#drainCalls(admittedThrough);
-      const snapshot = this.exportAnalysisSnapshot("immutable");
+      const { signal } = options;
+      if (isAborted(signal)) return err(cancelledBy("close_binary", signal));
+      const snapshot = await this.prepareAnalysisSnapshot(
+        "close_binary",
+        signal,
+      );
       if (!snapshot.ok) return snapshot;
       const written = await this.writeAnalysisSnapshot(
         snapshot.value,
         path,
         overwrite,
+        signal === undefined
+          ? undefined
+          : { signal, operation: "close_binary" },
       );
       if (!written.ok) return written;
       const receipt: SavedAnalysisSnapshot = {
@@ -987,7 +995,12 @@ export class BinarySession
       const statistics = this.investigationStatistics();
       let saved: ResetInvestigationReceipt["saved_bundle"];
       if (options.savePath !== undefined) {
-        const bundle = this.immutableEvidenceBundle();
+        const snapshot = await this.snapshotEvidenceBundle(
+          "reset_investigation",
+          options.signal,
+        );
+        if (!snapshot.ok) return snapshot;
+        const bundle = snapshot.value;
         const written = await writeEvidenceBundle(
           bundle,
           options.savePath,
@@ -1351,10 +1364,10 @@ export class BinarySession
       : structuredClone(this.#active.target);
   }
 
-  override exportAnalysisSnapshot(ownership?: "immutable") {
+  protected override snapshotExportBinding() {
     if (this.#activeBundleResources !== undefined)
       return err(new ResourceSnapshotMismatchError("export"));
-    return super.exportAnalysisSnapshot(ownership);
+    return super.snapshotExportBinding();
   }
 
   override importAnalysisSnapshot(snapshot: AnalysisSnapshot) {

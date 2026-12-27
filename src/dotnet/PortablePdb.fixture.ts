@@ -153,6 +153,11 @@ export interface PortablePdbFixtureOptions {
   readonly referencedMethodDefs?: number;
   readonly referencedStandaloneSignatures?: number;
   readonly extraDocumentRows?: number;
+  readonly tableStreamName?: "#~" | "#-";
+  readonly extraTableStream?: {
+    readonly name: "#~" | "#-";
+    readonly data: Buffer;
+  };
 }
 
 const DEFAULT_PDB_ID = Buffer.concat([
@@ -348,12 +353,14 @@ export const buildPortablePdbFixture = (
 
   const streamParts: { name: string; data: Buffer }[] = [
     { name: "#Pdb", data: pdbStream },
-    { name: "#~", data: tablesStream },
+    { name: options.tableStreamName ?? "#~", data: tablesStream },
     { name: "#Strings", data: strings },
     { name: "#US", data: us },
     { name: "#GUID", data: guids.toBuffer() },
     { name: "#Blob", data: blobs.toBuffer() },
   ];
+  if (options.extraTableStream !== undefined)
+    streamParts.push(options.extraTableStream);
   const version = Buffer.from("PDB v1.0\0\0\0\0", "ascii");
   const headerLength =
     16 +
