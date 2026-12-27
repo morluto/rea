@@ -1984,7 +1984,7 @@
 - Run hosted artifact and provider checks when their shared MCP output schema or artifact verifier changes. [#740](https://github.com/morluto/rea/issues/740).
 - Run Go verification when the shared ELF, PE, or Mach-O reader changes. [#2190](https://github.com/morluto/rea/issues/2190).
 
-- Run the hosted SQLite runtime checks when SQLite file-header parsing changes. [#740](https://github.com/morluto/rea/issues/740).
+- Run the hosted SQLite runtime checks when SQLite database header parsing or its file reader changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run the Apple artifact, Go, EVM, APK signature, recorded crash, and SQLite checks when their shared offline MCP bindings change.
 

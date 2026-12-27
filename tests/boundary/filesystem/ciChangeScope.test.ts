@@ -2140,7 +2140,12 @@ it.each([
     "tests/module/example.test.ts",
     { code: true, runtime: false, browser: false, package: false },
   ],
-  ["src/domain/sqliteFormat.ts", { code: true, runtime: true, sqlite: true }],
+  ...scopeCases(
+    { code: true, runtime: true, sqlite: true },
+    "src/domain/sqliteFormat.ts",
+    "src/filesystem/OwnedRegularFile.ts",
+    "src/filesystem/readFileHandleRange.ts",
+  ),
   [
     "src/domain/zipPackageFormat.ts",
     { code: true, runtime: true, sqlite: false },
