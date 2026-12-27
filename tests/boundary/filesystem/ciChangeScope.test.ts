@@ -2740,6 +2740,7 @@ it.each([
     },
     "src/browser/CdpBrowserProvider.ts",
     "src/browser/CdpConnection.ts",
+    "src/browser/CdpEndpoint.ts",
     "src/browser/CdpProviderOperations.ts",
     "src/domain/browserObservation.ts",
   ),

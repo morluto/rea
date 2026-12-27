@@ -83,6 +83,7 @@ const CHROME_VERIFICATION_ACTIONS = [
 const CHROME_CDP_INPUTS = [
   "src/browser/CdpBrowserProvider.ts",
   "src/browser/CdpConnection.ts",
+  "src/browser/CdpEndpoint.ts",
   "src/browser/CdpProviderOperations.ts",
   "src/domain/browserObservation.ts",
 ];
@@ -993,7 +994,6 @@ const PATH_SCOPES = {
     "scripts/fixtures/browser-runtime-site.mjs",
     ...CHROME_CDP_INPUTS,
     "src/browser/execution/**",
-    "src/browser/CdpEndpoint.ts",
     "src/browser/CdpTarget*.ts",
     "src/browser/CdpAuthorized*.ts",
     "src/domain/webRuntime.ts",
