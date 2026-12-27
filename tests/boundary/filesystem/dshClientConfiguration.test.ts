@@ -200,11 +200,17 @@ describe("DeepSeek Harness Cordis patch registration", () => {
       config:
         - id: caller-peer
           name: caller-plugin
+          config:
+            prompt: |- # optional prompt
+            template: "Always answer in Chinese.\\n \\nPreserve user preferences."
+            expression: !!js >- # optional expression
 `;
     await write(initial);
     expect(await setup()).toBe("configured");
     const text = await read();
     expect(text).toContain("# Harness home patch");
+    expect(text).toContain("# optional prompt");
+    expect(text).toContain("# optional expression");
     const callerPatches = cordisPatches(initial);
     expect(cordisPatches(text)).toEqual([
       ...callerPatches,
