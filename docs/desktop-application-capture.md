@@ -519,9 +519,13 @@ walk or a missing window.
 
 ## What the capture does not establish
 
-Changes are found by comparing walks, using each path's size, modification
-time, inode and mode, so a change undone between two checkpoints is not seen
-and a rewrite that keeps all four is missed. A change is not attributed to the
+Changes are found by comparing walks. Replacing a directory at the same path
+with a different inode or changing its mode adds a `modified` entry to the
+checkpoint. Directory size and modification time can change as children
+come and go, so the comparison ignores those two fields for directories.
+For other paths it compares size, modification time, inode and mode.
+A change undone between two checkpoints or a rewrite that keeps all four
+fields is missed. A change is not attributed to the
 process that made it: other desktop services write under the home directory
 too, such as the dconf database, the window manager's settings and GTK's
 recently used list. The markers for state directories and open files are
