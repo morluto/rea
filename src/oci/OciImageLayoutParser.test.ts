@@ -545,6 +545,7 @@ it.each([
   ],
   ["annotations", ["x"], "annotations is not a JSON object; it is not modeled"],
   ["platform", [], "platform is not a JSON object; it is not modeled"],
+  ["platform", null, "platform is not a JSON object; it is not modeled"],
   [
     "platform",
     { os: 7, architecture: "amd64" },
@@ -586,6 +587,16 @@ it.each([
     expect(report.images).toHaveLength(1);
   },
 );
+
+it("allows a platform extension on a layer without index platform fields", async () => {
+  const { root } = await layoutWithLayer((layer) => {
+    layer.platform = { variant: "v8" };
+  });
+  const report = await inspectLayout(root);
+  expect(report.images[0]?.layers).toHaveLength(1);
+  expect(report.findings).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
 
 it("allows a descriptor to omit the entire platform", async () => {
   const { root } = await layoutFixture();
