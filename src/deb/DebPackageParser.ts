@@ -973,7 +973,19 @@ const parseControl = (
       "control",
       `Repeated field names in the first control paragraph: ${String(repeated.size)}. Values for these fields were omitted.`,
     );
-  const versionText = textField("version");
+  const identityField = (name: string): string | null => {
+    const key = name.toLowerCase();
+    const value = textField(key);
+    if (text !== null && value === null && !repeated.has(key))
+      addControlIssue(
+        name,
+        `${name} is missing or empty in the first control paragraph.`,
+      );
+    return value;
+  };
+  const packageName = identityField("Package");
+  const versionText = identityField("Version");
+  const architecture = identityField("Architecture");
   let version: DebControl["version"] = null;
   if (versionText !== null) {
     const parsed = parseDebianVersion(versionText);
@@ -1062,9 +1074,9 @@ const parseControl = (
     );
   return {
     control: {
-      package: textField("package"),
+      package: packageName,
       version,
-      architecture: textField("architecture"),
+      architecture,
       maintainer: textField("maintainer"),
       installed_size,
       section: textField("section"),

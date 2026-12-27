@@ -868,6 +868,17 @@ it("reports partial coverage when control.tar holds no control file", async () =
   expect(report.limitations).toContain("control.tar held no control file.");
 });
 
+it("reports each missing identity field in an empty control file", async () => {
+  const report = await parse(debPackageFixture({ controlText: "" }));
+  expect(report.coverage.status).toBe("partial");
+  expect(report.issues.map((issue) => issue.field)).toEqual([
+    "Package",
+    "Version",
+    "Architecture",
+  ]);
+  expect(report.limitations).not.toContain("control.tar held no control file.");
+});
+
 it("distinguishes an unreadable control file from a missing one", async () => {
   const report = await parse(
     debPackageFixture({
@@ -882,9 +893,9 @@ it("distinguishes an unreadable control file from a missing one", async () => {
     conffiles: { present: true, count: 1 },
   });
   expect(report.coverage.status).toBe("partial");
-  expect(report.issues).toContainEqual(
-    expect.objectContaining({ kind: "malformed", field: "control" }),
-  );
+  expect(report.issues).toMatchObject([
+    { kind: "malformed", field: "control" },
+  ]);
   expect(report.limitations).not.toContain("control.tar held no control file.");
 });
 
