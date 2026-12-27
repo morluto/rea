@@ -22,6 +22,8 @@
 
 - Protect duplicate settings in `rea.json` from being dropped during an edit. Keep one declaration of the named setting, then retry the original `rea config` command. [#25585](https://github.com/morluto/rea/pull/25585). Thanks @ShuaixinHuang.
 
+- **Breaking** `rea config --set` refuses conflicting values for the same setting before writing `rea.json`. Pass one intended value per setting. [#25619](https://github.com/morluto/rea/pull/25619). Thanks @ShuaixinHuang.
+
 - Report a WebAssembly module-name subsection with a missing length as uninterpretable while retaining the core inspection and WAT.
 - Report WebAssembly debug-name maps with a missing entry count as uninterpretable while retaining decoded module names, core inspection, and WAT.
 
