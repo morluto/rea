@@ -213,6 +213,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/boundary/cli/cliContractSchemaParity.test.ts",
   ],
   [
+    "src/application/binaryDiagnostics/ElfDebugLinkService.ts",
+    "tests/acceptance/elfDebugLinkCli.test.ts",
+  ],
+  [
     "tests/support/targetFailure/readers/*.ts",
     "tests/acceptance/targetFailureConformance.test.ts",
   ],
