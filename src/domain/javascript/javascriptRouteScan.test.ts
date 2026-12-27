@@ -1919,6 +1919,68 @@ it.each([
 );
 
 it.each([
+  `const express = require("express"); express.application.get = () => {}; const app = express(); app.get("/fake", h);`,
+  `const express = require("express"); express.application.get = fake; express().get("/fake", h);`,
+  `require("express").application.get = fake; require("express")().get("/fake", h);`,
+  `require("express").Router.prototype.get = fake; require("express").Router().get("/fake", h);`,
+  `require("express").application.get = fake; const app = require("express")(); app.get("/fake", h);`,
+  `import express from "express"; express.application.get = fake; const app = express(); app.get("/fake", h);`,
+  `import * as express from "express"; express.Router.prototype.get = fake; const r = express.Router(); r.get("/fake", h);`,
+  `const express = require("express"); express.Router.get = fake; const r = express.Router(); r.get("/fake", h);`,
+  `const e = require("express"); const app = e(); e.application.get = fake; app.get("/fake", h);`,
+  `const e = require("express"); Object.defineProperty(e.application, "get", { value: fake }); const app = e(); app.get("/fake", h);`,
+])(
+  "does not emit Express routes when the inherited verb prototype slot is overridden: %s",
+  (source) => {
+    const facts = analyze(
+      source,
+      undefined,
+      source.includes("import ") ? "server.mjs" : "server.cjs",
+    );
+    expect(facts.candidates).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each([
+  [
+    `const e = require("express"); e.application.post = fake; const app = e(); app.get("/x", h);`,
+    "server.cjs",
+    ["/x"],
+  ],
+  [
+    `const e = require("express"); e.Router.prototype.post = fake; const r = e.Router(); r.get("/x", h);`,
+    "server.cjs",
+    ["/x"],
+  ],
+  [
+    `const e = require("express"); const app = e(); app.get("/x", h); e.application.get = fake;`,
+    "server.cjs",
+    ["/x"],
+  ],
+  [
+    `const e = require("express"); e.application.get = fake; const r = e.Router(); r.get("/r", h);`,
+    "server.cjs",
+    ["/r"],
+  ],
+  [
+    `import express from "express"; const app = express(); const r = express.Router(); app.get("/x", h); r.get("/y", h);`,
+    "server.mjs",
+    ["/x", "/y"],
+  ],
+])(
+  "keeps Express routes for unrelated or later prototype changes: %s",
+  (source, sourcePath, expected) => {
+    const facts = analyze(source, undefined, sourcePath as string);
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(expected);
+  },
+);
+
+it.each([
   `import express from "express"; const touch = (e) => { e.Router = () => ({ get() {} }); }; touch(express); const r = express.Router(); r.get("/fake", h);`,
   `const express = require("express"); cb(express); const r = express.Router(); r.get("/fake", h);`,
   `import express from "express"; export function mount(touch) { touch(express); const r = express.Router(); r.get("/fake", h); return r; }`,
@@ -2058,10 +2120,20 @@ it("keeps repeated inline require router calls and writes that follow the factor
       .map(({ path }) => path),
   ).toEqual(["/one", "/two"]);
   const afterWrites = analyze(
-    `import express from "express"; const r = express.Router(); Object.defineProperty(express, "Router", { value: 1 }); cb(express); r.get("/real", h);`,
+    `import express from "express"; const r = express.Router(); r.get("/real", h); Object.defineProperty(express, "Router", { value: 1 }); cb(express);`,
   );
   expect(
     afterWrites.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path),
+  ).toEqual(["/real"]);
+  const cjsSlotWriteAfterCreate = analyze(
+    `const express = require("express"); const r = express.Router(); Object.defineProperty(express, "Router", { value: 1 }); r.get("/real", h);`,
+    undefined,
+    "server.cjs",
+  );
+  expect(
+    cjsSlotWriteAfterCreate.candidates
       .filter(({ mechanism }) => mechanism === "router-call")
       .map(({ path }) => path),
   ).toEqual(["/real"]);

@@ -206,7 +206,12 @@ Express `app` and `Router` verb calls (`get`, `post`, `put`, `patch`, `delete`,
 `router-call` candidates only when the receiver resolves through stable lexical
 initializers to an `express` factory (`express()` or `express.Router()` imported
 from `"express"` or loaded through an unmodified `require("express")`) and neither
-the receiver binding nor that method property can have been reassigned before the
+the receiver binding, that method property, nor the corresponding inherited
+method slot on the exported prototype (`express.application` for apps, and
+`express.Router` or `Router.prototype` for routers) can have been reassigned or
+exposed to unknown code before the call. Reassigning an export property such as
+`express.Router` itself after the receiver was created, or changing an unrelated
+prototype method or method slot after the route call, does not disqualify the
 call. A namespace import (`import * as express from "express"`) supports
 `express.Router()` directly, but is treated as a callable `express()` app factory
 only when CommonJS loader evidence shows it is not a native ESM namespace object. Factory provenance requires a single module or `require` origin: factories
