@@ -144,11 +144,23 @@ const hasRootKey = (value: unknown, key: string): boolean =>
     ? value.some((item) => hasRootKey(item, key))
     : typeof value === "object" && value !== null && Object.hasOwn(value, key);
 
+const sameFieldPath = (
+  first: OutputFilterPath,
+  path: OutputFilterPath,
+): boolean =>
+  path.length === first.length &&
+  path.every((segment, index) => {
+    const expected = first[index]!;
+    return (
+      "key" in segment && "key" in expected && segment.key === expected.key
+    );
+  });
+
 export const resolveOutputFilter = (
   value: unknown,
   selections: readonly OutputFilterSelection[],
-): OutputFilterPath[] =>
-  selections.map(({ literal, afterSeparator }) => {
+): OutputFilterPath[] => {
+  const paths = selections.map(({ literal, afterSeparator }) => {
     const first = literal[0];
     return afterSeparator !== undefined &&
       first !== undefined &&
@@ -157,6 +169,13 @@ export const resolveOutputFilter = (
       ? afterSeparator
       : literal;
   });
+  const first = paths[0];
+  if (paths.length < 2 || !first?.length) return paths;
+  for (let index = 1; index < paths.length; index++) {
+    if (!sameFieldPath(first, paths[index]!)) return paths;
+  }
+  return [first];
+};
 
 type FilterProjection = Result<unknown, string>;
 

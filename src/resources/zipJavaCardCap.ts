@@ -73,7 +73,9 @@ export class ZipJavaCardComponents {
             this.#applets.filter(
               ({ directory }) => directory === selectedHeader.directory,
             ),
-            parseJavaCardApplets,
+            header.value?.status === "unsupported"
+              ? "unsupported"
+              : parseJavaCardApplets,
             directoryComplete,
             signal,
           );
@@ -93,7 +95,7 @@ export class ZipJavaCardComponents {
 
 const readComponent = async <Value>(
   components: readonly ZipJavaCardComponent[],
-  parse: (bytes: Uint8Array) => Value | undefined,
+  parse: ((bytes: Uint8Array) => Value | undefined) | "unsupported",
   directoryComplete: boolean,
   signal: AbortSignal | undefined,
 ): Promise<{
@@ -128,6 +130,7 @@ const readComponent = async <Value>(
     assertArtifactReadActive(signal);
     return without("unreadable");
   }
+  if (parse === "unsupported") return without("unsupported");
   const value = parse(bytes);
   return value === undefined ? without("malformed") : { status: "read", value };
 };

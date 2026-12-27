@@ -193,7 +193,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       "read_ahead_opening_workers_disposed",
       "read_ahead_concurrent_open_program",
       "read_ahead_private_thread_pool",
-      "read_ahead_hint_clamped_to_window",
+      "read_ahead_hint_clamped",
     ])
       assert.ok(probe.checks.includes(check), check);
   } finally {

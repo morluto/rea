@@ -1,6 +1,7 @@
 import { fileIdentity } from "../../tests/fixtures/evidenceSubject.js";
 import { expect, it } from "vitest";
 import { WebNetworkCaptureService } from "./WebNetworkCaptureService.js";
+import { decodeHarCapture } from "../browser/history/HarCapture.js";
 import { historicalHar } from "../../tests/fixtures/historicalHar.js";
 import { err, ok } from "../domain/result.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -738,6 +739,62 @@ it("bounds the listed pointers so a long member name cannot inflate the limitati
   expect(limitation!.length).toBeLessThan(1024 + 400);
 });
 
+it("stops counting a credential name once the HAR decoder removes its value", async () => {
+  const { log } = historicalHar();
+  const entry = log.entries[0]!;
+  const reported = credentialNamedReport().records[0]!.reported as {
+    readonly request: object;
+    readonly response: object;
+  };
+  const har = JSON.stringify({
+    log: {
+      ...log,
+      entries: [
+        {
+          ...entry,
+          request: {
+            ...entry.request,
+            ...reported.request,
+            headers: [
+              { name: "Authorization", value: "Bearer demo-bearer" },
+              { name: "X-Demo-Token", value: "demo-token" },
+            ],
+          },
+          response: {
+            ...entry.response,
+            content: {
+              size: 32,
+              mimeType: "application/json",
+              text: '{"session_token":"demo-session"}',
+            },
+          },
+        },
+      ],
+    },
+  });
+  const count = async (sensitive: readonly string[]) => {
+    const result = await new WebNetworkCaptureService({
+      inspect: () =>
+        Promise.resolve(
+          ok({ ...fixture(), ...decodeHarCapture(har, sensitive) }),
+        ),
+    }).inspect({
+      capture_path: "/capture.har",
+      format: "har",
+      sensitive_values: [...sensitive],
+    });
+    if (!result.ok) throw result.error;
+    return credentialNameLimitation(result.value.limitations);
+  };
+  const [retained] = await count([]);
+  expect(retained).toMatch(/^4 /);
+  expect(retained).not.toContain("demo-bearer");
+  const [excluded] = await count(["demo-token", "demo-pass"]);
+  expect(excluded).toMatch(/^2 /);
+  expect(excluded).toContain("record 0 request query api_key");
+  expect(excluded).toContain("record 0 response /session_token");
+});
+
 it("adds no credential-name limitation when no counted name holds a value", async () => {
   const result = await new WebNetworkCaptureService({
     inspect: () => Promise.resolve(ok(fixture())),
@@ -756,30 +813,47 @@ it("scans only HAR records for credential names", async () => {
   expect(credentialNameLimitation(result.value.limitations)).toEqual([]);
 });
 
-it("reports a body whose values would expand past the credential-name scan's bound", async () => {
-  const report = credentialNamedReport();
-  report.records[0]!.reported = {
-    request: { method: "GET", url: "https://example.test/expansive" },
-    response: {
-      status: 200,
-      content: {
-        mimeType: "application/json",
-        text: `[${"[],".repeat(300_000)}{"password":"x"}]`,
+it.each([
+  {
+    body: "whose values would expand past the scan's bound",
+    content: { text: `[${"[],".repeat(300_000)}{"password":"x"}]` },
+    reason: "record 0 response",
+  },
+  {
+    body: "whose retained source is unavailable",
+    content: { text: "eyJwYXNzd29yZCI6IngifQ==", encoding: "base64" },
+    reason: "retained source is unavailable",
+  },
+  {
+    body: "larger than the scan reads",
+    content: { text: `{"password":"${"x".repeat(4 * 1024 * 1024)}"}` },
+    reason: "record 0 response",
+  },
+])(
+  "reports a response body $body as unscanned",
+  async ({ content, reason }) => {
+    const report = credentialNamedReport();
+    report.records[0]!.reported = {
+      request: { method: "GET", url: "https://example.test/unscanned" },
+      response: {
+        status: 200,
+        content: { mimeType: "application/json", ...content },
       },
-    },
-  };
-  const result = await new WebNetworkCaptureService({
-    inspect: () => Promise.resolve(ok(report)),
-  }).inspect({ capture_path: "/capture.har", format: "har" });
-  if (!result.ok) throw result.error;
-  expect(credentialNameLimitation(result.value.limitations)).toEqual([]);
-  const skipped = result.value.limitations.filter((text) =>
-    text.includes("were not scanned"),
-  );
-  expect(skipped).toHaveLength(1);
-  expect(skipped[0]).toMatch(/^1 /);
-  expect(skipped[0]).toContain("record 0 response");
-});
+    };
+    const result = await new WebNetworkCaptureService({
+      inspect: () => Promise.resolve(ok(report)),
+    }).inspect({ capture_path: "/capture.har", format: "har" });
+    if (!result.ok) throw result.error;
+    expect(credentialNameLimitation(result.value.limitations)).toEqual([]);
+    const skipped = result.value.limitations.filter((text) =>
+      text.includes("were not scanned"),
+    );
+    expect(skipped).toHaveLength(1);
+    expect(skipped[0]).toMatch(/^1 /);
+    expect(skipped[0]).toContain("record 0 response");
+    expect(skipped[0]).toContain(reason);
+  },
+);
 
 it("shares the credential-name scan's value budget across the selected records", async () => {
   const expansive = (path: string) => ({
@@ -820,56 +894,4 @@ it("shares the credential-name scan's value budget across the selected records",
   expect(skipped).toHaveLength(1);
   expect(skipped[0]).toMatch(/^1 /);
   expect(skipped[0]).toContain("record 1 response");
-});
-
-it("reports a response body whose retained source is unavailable", async () => {
-  const report = credentialNamedReport();
-  report.records[0]!.reported = {
-    request: { method: "GET", url: "https://example.test/unretained" },
-    response: {
-      status: 200,
-      content: {
-        mimeType: "application/json",
-        text: "eyJwYXNzd29yZCI6IngifQ==",
-        encoding: "base64",
-      },
-    },
-  };
-  const result = await new WebNetworkCaptureService({
-    inspect: () => Promise.resolve(ok(report)),
-  }).inspect({ capture_path: "/capture.har", format: "har" });
-  if (!result.ok) throw result.error;
-  expect(credentialNameLimitation(result.value.limitations)).toEqual([]);
-  const skipped = result.value.limitations.filter((text) =>
-    text.includes("were not scanned"),
-  );
-  expect(skipped).toHaveLength(1);
-  expect(skipped[0]).toMatch(/^1 /);
-  expect(skipped[0]).toContain("record 0 response");
-  expect(skipped[0]).toContain("retained source is unavailable");
-});
-
-it("reports bodies the credential-name scan could not read", async () => {
-  const report = credentialNamedReport();
-  report.records[0]!.reported = {
-    request: { method: "GET", url: "https://example.test/large" },
-    response: {
-      status: 200,
-      content: {
-        mimeType: "application/json",
-        text: `{"password":"${"x".repeat(4 * 1024 * 1024)}"}`,
-      },
-    },
-  };
-  const result = await new WebNetworkCaptureService({
-    inspect: () => Promise.resolve(ok(report)),
-  }).inspect({ capture_path: "/capture.har", format: "har" });
-  if (!result.ok) throw result.error;
-  expect(credentialNameLimitation(result.value.limitations)).toEqual([]);
-  const skipped = result.value.limitations.filter((text) =>
-    text.includes("were not scanned"),
-  );
-  expect(skipped).toHaveLength(1);
-  expect(skipped[0]).toMatch(/^1 /);
-  expect(skipped[0]).toContain("record 0 response");
 });

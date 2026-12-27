@@ -701,6 +701,33 @@ it("reports an Apple bundle's release version separately from its build version"
   ]);
 });
 
+it("keeps exclusive OS version bounds in a product Distribution", async () => {
+  const { reader } = await entriesOf(
+    buildXar({
+      files: [
+        {
+          path: "Distribution",
+          bytes: Buffer.from(`<installer-gui-script minSpecVersion="2">
+  <allowed-os-versions><os-version min="11.0" max="12.0"/></allowed-os-versions>
+  <volume-check>
+    <allowed-os-versions>
+      <os-version min="13.0" before="14.2"/>
+      <os-version min="15.0"/>
+    </allowed-os-versions>
+  </volume-check>
+</installer-gui-script>`),
+        },
+      ],
+    }),
+  );
+  const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
+  expect(metadata.distribution?.allowed_os_versions).toEqual([
+    { min: "11.0", max: "12.0" },
+    { min: "13.0", max: null, before: "14.2" },
+    { min: "15.0", max: null },
+  ]);
+});
+
 it("inventories a product archive's Distribution, scripts and payload", async () => {
   const { reader, entries, coverage } = await entriesOf(buildProductArchive());
   expect(reader.formatMetadata()).toMatchObject({
@@ -1233,33 +1260,60 @@ it.each([
   },
 );
 
-it("records a cpio name refusal even when it matches the remaining budget", async () => {
-  const payload = buildCpioOdc([]);
-  payload.write("000000", 59, "ascii");
-  const { reader, coverage } = await entriesOf(
-    buildXar({
-      files: [
-        { path: "PackageInfo", bytes: Buffer.from("<pkg-info/>") },
-        { path: "Payload", bytes: payload },
-      ],
-    }),
-    "zero-namesize.pkg",
-    4096,
-  );
-  expect(reader.formatMetadata()?.refusals).toEqual([
-    expect.objectContaining({
-      code: "oversize",
-      message: expect.stringContaining("namesize 0"),
-    }),
+it("keeps earlier Scripts members when a zero cpio namesize leaves no room for the terminator", async () => {
+  const archive = buildCpioOdc([
+    { name: "preinstall", mode: 0o100755, data: Buffer.from("fixture") },
   ]);
-  expect(coverage).toEqual(
-    unknownCoverage(
-      expect.not.arrayContaining([
-        expect.stringContaining("Did not expand Scripts/Payload"),
-      ]),
-    ),
+  const offset = archive.indexOf("070707", 1) + 59;
+  archive.write("000000", offset, "ascii");
+  expect(parseCpioOdcPrefix(archive).failure?.failure).toMatchObject({
+    kind: "malformed",
+    field: "namesize",
+    offset,
+  });
+  const { reader, coverage, entries } = await entriesOf(
+    buildXar({ files: [{ path: "Scripts", bytes: gzipSync(archive) }] }),
   );
+  expect(entries.map((entry) => entry.path)).toContain("Scripts/preinstall");
+  expect(reader.formatMetadata()?.refusals).toMatchObject([
+    { code: "cpio-malformed", path: "Scripts" },
+  ]);
+  expect(coverage).toEqual(unknownCoverage());
 });
+
+it.each([
+  [0, "cpio-malformed"],
+  [4097, "oversize"],
+] as const)(
+  "distinguishes cpio namesize %i from the package expansion budget",
+  async (namesize, code) => {
+    const payload = buildCpioOdc([]);
+    payload.write(namesize.toString(8).padStart(6, "0"), 59, "ascii");
+    const { reader, coverage } = await entriesOf(
+      buildXar({
+        files: [
+          { path: "PackageInfo", bytes: Buffer.from("<pkg-info/>") },
+          { path: "Payload", bytes: payload },
+        ],
+      }),
+      "namesize.pkg",
+      4096,
+    );
+    expect(reader.formatMetadata()?.refusals).toEqual([
+      expect.objectContaining({
+        code,
+        message: expect.stringContaining(`namesize ${String(namesize)}`),
+      }),
+    ]);
+    expect(coverage).toEqual(
+      unknownCoverage(
+        expect.not.arrayContaining([
+          expect.stringContaining("Did not expand Scripts/Payload"),
+        ]),
+      ),
+    );
+  },
+);
 
 it("refuses an oversize TOC file count as a capacity limit", async () => {
   const path = await writePkg("oversize.pkg", buildOversizeTocPackage());

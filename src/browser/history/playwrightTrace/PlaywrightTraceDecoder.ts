@@ -95,7 +95,6 @@ const readStreams = async (
       profileKnown: false,
       ...(signal === undefined ? {} : { signal }),
     });
-    inventory.streams.push(stream);
     appendToMapList(profiles, member.path, stream);
   }
   for (const { entry, member } of selected.filter((row) =>
@@ -107,17 +106,15 @@ const readStreams = async (
       paired.length === 1 &&
       paired[0]?.version === 10 &&
       paired[0].state === "supported";
-    inventory.streams.push(
-      await readTraceStream({
-        inventory,
-        reader,
-        entry,
-        member,
-        budget,
-        profileKnown: known,
-        ...(signal === undefined ? {} : { signal }),
-      }),
-    );
+    await readTraceStream({
+      inventory,
+      reader,
+      entry,
+      member,
+      budget,
+      profileKnown: known,
+      ...(signal === undefined ? {} : { signal }),
+    });
   }
 };
 

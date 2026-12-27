@@ -22,6 +22,7 @@ import {
   effectiveClientServer,
   clientServerListedDisabled,
   clientServerPath,
+  legacyClientServer,
   legacyClientServerPath,
   shadowedClientServers,
   OMP_DISABLED_SERVERS_KEY,
@@ -1173,9 +1174,10 @@ const registrationOwnershipBlocker = (
         paths: [client.configPath],
       })),
     );
-  if (legacyClientServerPath(parsed, name) !== undefined) {
+  const legacy = legacyClientServer(parsed, name);
+  if (legacy !== undefined) {
     entries.push({
-      value: parsed.legacyServers[name],
+      value: legacy.value,
       paths: [client.configPath],
     });
     entries.push(
@@ -1361,7 +1363,7 @@ const registrationCurrent = (
     parsed.servers[PRODUCT_IDENTITY.mcpServerKey],
     desired,
   ) &&
-  !Object.hasOwn(parsed.legacyServers, PRODUCT_IDENTITY.mcpServerKey) &&
+  legacyClientServerPath(parsed, PRODUCT_IDENTITY.mcpServerKey) === undefined &&
   !clientServerListedDisabled(parsed, PRODUCT_IDENTITY.mcpServerKey);
 
 const privateProfileCurrent = async (

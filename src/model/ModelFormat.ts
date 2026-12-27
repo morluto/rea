@@ -13,6 +13,12 @@ import {
 } from "../domain/parseFailureAnalysisError.js";
 import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { jsonValueByteLength } from "../domain/jsonValueByteLength.js";
+import {
+  isModelArtifactBudget,
+  MODEL_ARTIFACT_BUDGETS,
+  modelArtifactBudgetLimit,
+} from "../domain/model/modelArtifactQuery.js";
 
 export const MODEL_FORMAT = "model";
 
@@ -112,50 +118,22 @@ export const rejectForeignZip = (detail: string): never => {
 };
 
 export const MODEL_HEADER_BYTES = 100_000_000;
-export const MODEL_REPORT_BYTES = 32 * 1024 * 1024;
 export const MODEL_ARRAY_PREVIEW = 8;
 export const MODEL_METADATA_NESTING = 32;
 export const MODEL_JSON_NESTING = 32;
-
-// Report and representation refusals run after decoded facts may already be
-// retained as partial Evidence, so their recovery must not deny that record:
-// the byte kind carries no such denial, and the narrowing keeps the partial
-// facts usable without presenting them as a complete report.
-const partialEvidenceNarrowing =
-  "Use any partial Evidence returned with this refusal only for the facts decoded before the limit, and select a smaller complete model artifact when a complete report is needed.";
 
 const modelCapacityLimits = {
   "header-bytes": {
     kind: "parser",
     unit: "bytes",
-    narrowing: undefined,
     maximum: MODEL_HEADER_BYTES,
     legacyMaximumKey: "maximum_header_bytes",
     allowance: (maximum: number) =>
       `The model header allowance is ${maximum.toLocaleString("en-US")} bytes`,
   },
-  "report-bytes": {
-    kind: "bytes",
-    unit: "bytes",
-    narrowing: partialEvidenceNarrowing,
-    maximum: MODEL_REPORT_BYTES,
-    legacyMaximumKey: "maximum_report_bytes",
-    allowance: (maximum: number) =>
-      `The retained model report allowance is ${String(maximum)} bytes`,
-  },
-  "representation-bytes": {
-    kind: "bytes",
-    unit: "bytes",
-    narrowing: partialEvidenceNarrowing,
-    maximum: MODEL_REPORT_BYTES,
-    legacyMaximumKey: "maximum_representation_bytes",
-    allowance: (maximum: number) =>
-      `The retained model representation allowance is ${String(maximum)} bytes`,
-  },
   "exact-offset": {
     kind: "parser",
     unit: undefined,
-    narrowing: undefined,
     maximum: Number.MAX_SAFE_INTEGER,
     legacyMaximumKey: "maximum_exact_offset",
     allowance: (maximum: number) =>
@@ -164,7 +142,6 @@ const modelCapacityLimits = {
   "metadata-nesting": {
     kind: "parser",
     unit: "array frames",
-    narrowing: undefined,
     maximum: MODEL_METADATA_NESTING,
     legacyMaximumKey: "maximum_array_frames",
     allowance: (maximum: number) =>
@@ -173,7 +150,6 @@ const modelCapacityLimits = {
   "json-nesting": {
     kind: "parser",
     unit: "levels",
-    narrowing: undefined,
     maximum: MODEL_JSON_NESTING,
     legacyMaximumKey: "maximum_json_depth",
     allowance: (maximum: number) =>
@@ -190,26 +166,60 @@ export const modelCapacityConstraint = (operation: string, cause: unknown) => {
   if (!isParseLimit(cause, MODEL_FORMAT)) return undefined;
   const { name, maximum } = cause.failure.limit;
   if (!isModelCapacityLimit(name)) return undefined;
-  const { allowance, kind, legacyMaximumKey, narrowing, unit } =
-    modelCapacityLimits[name];
+  const { allowance, kind, legacyMaximumKey, unit } = modelCapacityLimits[name];
   return parseLimitConstraint(operation, "memory", cause, {
     legacyMaximumKey,
     ...fixedAllowanceOptions(allowance(maximum), kind, {
       limit: maximum,
       ...(unit === undefined ? {} : { unit }),
-      ...(narrowing === undefined ? {} : { narrowing }),
     }),
   });
 };
 
+export const modelBudgetConstraint = (operation: string, cause: unknown) => {
+  if (!isParseLimit(cause, MODEL_FORMAT)) return undefined;
+  const { name, maximum } = cause.failure.limit;
+  if (!isModelArtifactBudget(name)) return undefined;
+  return parseLimitConstraint(
+    operation,
+    name === "max_report_bytes" ? "memory" : "capacity",
+    cause,
+    {
+      legacyMaximumKey: name,
+      retryable: false,
+      limit: modelArtifactBudgetLimit(name, maximum),
+    },
+  );
+};
+
 export class ModelReportBudget {
-  readonly #bytes = new Budget(MODEL_REPORT_BYTES);
+  readonly #bytes: Budget;
+  constructor(
+    readonly maximum: number = MODEL_ARTIFACT_BUDGETS.max_report_bytes
+      .default_value,
+  ) {
+    this.#bytes = new Budget(maximum);
+  }
+
   charge(bytes: number): void {
     this.#bytes.charge(bytes, () =>
-      modelCapacityFailure(
-        "representation-bytes",
-        "Model facts exceed the 32 MiB retained representation budget. This release has no runtime override.",
-      ),
+      this.exceeded("Decoded model declarations need more memory than"),
+    );
+  }
+
+  fits(report: JsonValue): boolean {
+    return jsonValueByteLength(report, this.maximum) <= this.maximum;
+  }
+
+  exceeded(
+    subject: string,
+    options?: ErrorOptions,
+  ): ParseFailureError<"limit"> {
+    return decodeLimit(
+      MODEL_FORMAT,
+      `${subject} max_report_bytes (${String(this.maximum)}) allows.`,
+      { name: "max_report_bytes", maximum: this.maximum },
+      options,
     );
   }
 }

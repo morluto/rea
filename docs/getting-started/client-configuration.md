@@ -285,6 +285,16 @@ and a closer directory wins over the root. A project `rea` server replaces the
 user entry in `mcp-config.json`. Outside a Git repository, only the working
 directory is read.
 
+In a bare Copilot project map, a valid `rea` server stays visible alongside
+metadata or an invalid sibling. REA updates its own entry in place. When the file
+has an explicit `mcpServers` table, REA reads project servers from that table.
+If the file also has a top-level `rea` server, `mcp add` consolidates the two
+locations only when REA can verify ownership of the entries it would change.
+Otherwise, review the launchers and keep the one you want before retrying.
+An entry without a command or URL leaves valid lower-priority servers visible.
+Project uninstall removes only REA-owned registrations. It retains a
+declaration when ownership cannot be verified.
+
 For GitHub Copilot CLI 1.0.95, `gpt-4.1` model metadata blocked ordinary
 chat with REA's former full input-schema profile before sending a model request
 (`compaction_static_context_blocked`; [#1554](https://github.com/morluto/rea/issues/1554)).

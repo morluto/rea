@@ -864,28 +864,58 @@ const resolveDelimitedRows = (
     : invalidSelection();
 };
 
-const delimitedPage = ({ ancestors, path }: DelimitedRowsSelection) => {
+const countedPageRows = new Map([
+  ["inspect_evtx_archive", "events"],
+  ["inspect_nettrace", "events"],
+  ["inspect_elf_unwind_ranges", "ranges"],
+  ["inspect_pe_unwind_ranges", "entries"],
+  ["inspect_cpp_classes", "classes"],
+  ["inspect_dwarf_units", "units"],
+]);
+
+const delimitedPage = ({
+  ancestors,
+  path,
+  rows: selected,
+}: DelimitedRowsSelection) => {
   const owner = ancestors.at(-1);
   if (!owner || !isRecord(owner.page)) return undefined;
   const { page } = owner;
   const rows = path.at(-1);
   const bounds = { offset: page.offset, limit: page.limit };
+  const cursor = { ...bounds, next_offset: page.next_offset };
   if (
     rows === "records" &&
     (owner.kind === "evidence-bundle-summary" ||
       owner.kind === "evidence-bundle-summary-compact")
   )
+    return { ...cursor, matching_records: owner.matching_records };
+  if (path.length !== 2 || path[0] !== "normalized_result") return undefined;
+  const operation = ancestors[0]?.operation;
+  if (operation === "inspect_delphi_map" && rows === "rows")
     return {
-      ...bounds,
-      next_offset: page.next_offset,
-      matching_records: owner.matching_records,
+      ...cursor,
+      status: page.status,
+      table_present: page.table_present,
+      observed_matches: page.observed_matches,
     };
   if (
-    path.length !== 2 ||
-    path[0] !== "normalized_result" ||
-    ancestors[0]?.operation !== "inspect_macho_function_starts"
-  )
-    return undefined;
+    typeof operation === "string" &&
+    countedPageRows.get(operation) === rows
+  ) {
+    const units = operation === "inspect_dwarf_units";
+    return {
+      ...bounds,
+      ...(operation === "inspect_pe_unwind_ranges" ||
+      operation === "inspect_cpp_classes"
+        ? { kind: page.kind }
+        : {}),
+      returned: units ? selected.length : page.returned,
+      total: units ? owner.total_units : page.total,
+      next_offset: page.next_offset,
+    };
+  }
+  if (operation !== "inspect_macho_function_starts") return undefined;
   if (rows === "starts")
     return {
       ...bounds,
@@ -930,6 +960,11 @@ const delimitedMetadata = (
         return value === undefined ? [] : [[key, value]];
       }),
     );
+  const unpagedCatalogTable =
+    ancestors[0]?.operation === "inspect_asset_catalog" &&
+    path.length === 2 &&
+    path[0] === "normalized_result" &&
+    (path[1] === "catalogs" || path[1] === "resource_key_matches");
   const pagination = {
     ...projectOwnFields([
       "offset",
@@ -963,7 +998,7 @@ const delimitedMetadata = (
       "parent_digest",
       "inventory_evidence_ids",
     ]),
-    pagination,
+    pagination: unpagedCatalogTable ? {} : pagination,
   };
 };
 

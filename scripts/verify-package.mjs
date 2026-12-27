@@ -17,6 +17,7 @@ import { verifyRepositorySkill } from "./verify-repository-skill.mjs";
 import { verifyManaged } from "./verify-package-managed.mjs";
 import { verifyUnknownProvider } from "./verify-package-unknown-provider.mjs";
 import { createPackageVerifierCommands } from "./lib/verify-package-commands.mjs";
+import { verifySkillToolCount } from "./lib/packaged-skill.mjs";
 import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { completeVerifierRun, createVerifierRun } from "./lib/verifier-run.mjs";
@@ -149,11 +150,7 @@ await withVerifierCleanup(async () => {
       environment: environmentData.environment,
     }),
   );
-  const { TOOL_CONTRACTS } = await import("../dist/contracts/toolContracts.js");
-  if (catalog.counts.mcp_tools !== TOOL_CONTRACTS.length)
-    throw new Error(
-      "packaged skill metadata did not match the catalog shipped in the package: recorded and live tool counts differ",
-    );
+  const mcpTools = await verifySkillToolCount(catalog.counts.mcp_tools);
   mcpStartup = await runStage("MCP startup", () =>
     measureMcpStartup({
       commands,
@@ -275,7 +272,7 @@ await withVerifierCleanup(async () => {
     skill: supportedSetupHost,
     skillReferences: supportedSetupHost,
     repositorySkill,
-    mcpTools: TOOL_CONTRACTS.length,
+    mcpTools,
     mcpPrompts: prompts.names.length,
     promptCompletion: true,
     promptCompletionLifecycle: true,
