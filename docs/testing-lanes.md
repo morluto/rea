@@ -822,7 +822,7 @@ not make native host acceptance unavailable.
 
 `REA_MACOS_VM_BASE=<name> npm run verify:macos-vm` checks that two restores of
 one local [Tart](https://tart.run) base image give equal manifests. It also
-checks isolation (a non-admin guest user, no Apple ID, no host shares) and
+checks isolation (a non-admin guest user with no Apple ID, no host shares) and
 deletes every working clone it makes. It is an opt-in lab lane: run it on a
 provisioned Apple-silicon Mac where the person has installed Tart. REA never
 installs Tart. No CI runner is assigned to it, the base image stays on that
@@ -848,8 +848,9 @@ Build the base once by hand:
 7. Record the macOS build and shut the guest down. Never boot the base again;
    only clones run.
 
-An interrupted run can leave clones behind. List them with `tart list` and
-delete those named `rea-vm-<run id>-*`.
+Ctrl+C stops the run and removes its clones. If the verifier is killed or the
+Mac restarts, use `tart list` to find leftovers named `rea-vm-<run id>-*`. Run
+`tart stop` on any that are still running, then `tart delete` on each one.
 
 The run shows that two restores of the base match. It does not change TCC,
 Keychain or quarantine state between them, so it does not show that a restore
@@ -861,14 +862,15 @@ base snapshot ID is the SHA-256 of the base's `config.json`, `nvram.bin` and
 `disk.img`. Hashing reads the whole disk image, so the run can be quiet for
 several minutes before the first restore. If the restores differ or
 an isolation check fails, the run fails and keeps `report.json`, with both full
-manifests, in the workspace directory named in the error. Attach the passing
-report to issue 381 before closing it. Each manifest holds:
+manifests, in the workspace directory named in the error. Each manifest
+holds:
 
 - macOS version, build and architecture
 - guest agent version
 - the guest user and whether it is an admin
-- the number of Apple ID accounts
-- user and system TCC rows
+- the number of Apple ID accounts on the guest user; other accounts, such as the
+  setup administrator, are not checked
+- user and system TCC rows, including the app a permission targets
 - the keychain search list and the hash of every file under
   `~/Library/Keychains`
 - every quarantine attribute under `~/Downloads`, `~/Applications` and

@@ -44,7 +44,7 @@ esac
 ${APPLE_ID_ACCOUNTS_SCRIPT}
 tcc() {
   local out
-  out=$(/usr/bin/sqlite3 -readonly -separator "$tab" "$2" 'select service, client, auth_value from access order by service, client, auth_value') || fail "cannot read $2; the Tart guest agent needs Full Disk Access"
+  out=$(/usr/bin/sqlite3 -readonly -separator "$tab" "$2" 'select service, client, indirect_object_identifier, auth_value from access order by 1, 2, 3, 4') || fail "cannot read $2; the Tart guest agent needs Full Disk Access"
   if [ -n "$out" ]; then print -r -- "$out" | rows "$1"; fi
 }
 tcc tcc_user "$HOME/Library/Application Support/com.apple.TCC/TCC.db"
@@ -64,7 +64,7 @@ done | LC_ALL=C /usr/bin/sort | while IFS= read -r p; do
   row quarantine "$p$tab$value"
 done
 
-/sbin/mount | /usr/bin/awk -v t="$tab" '/virtiofs/ { print "virtiofs" t $0 }'
+/sbin/mount | /usr/bin/awk -v t="$tab" '/virtio-?fs/ { print "virtiofs" t $0 }'
 print end
 `;
 
@@ -129,9 +129,10 @@ export const parseGuestManifest = (stdout) => {
       `Guest manifest has an invalid apple_id_accounts: ${accounts}`,
     );
   const tcc = (kind) =>
-    exactly(kind, 3).map(([service, client, auth_value]) => ({
+    exactly(kind, 4).map(([service, client, target, auth_value]) => ({
       service,
       client,
+      target,
       auth_value,
     }));
   return {

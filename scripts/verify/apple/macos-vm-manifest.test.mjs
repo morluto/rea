@@ -17,7 +17,14 @@ const manifest = () => ({
   guest_agent_version: "0.5.0",
   user: { name: "lab", admin: false },
   apple_id_accounts: 0,
-  tcc_user: [{ service: "kTCCServiceAll", client: "agent", auth_value: "2" }],
+  tcc_user: [
+    {
+      service: "kTCCServiceAll",
+      client: "agent",
+      target: "UNUSED",
+      auth_value: "2",
+    },
+  ],
   tcc_system: [],
   keychains: {
     search_list: ["/Users/lab/Library/Keychains/login.keychain-db"],
@@ -39,7 +46,7 @@ const output = [
   "user_name\tlab",
   "user_admin\tfalse",
   "apple_id_accounts\t0",
-  "tcc_user\tkTCCServiceAll\tagent\t2",
+  "tcc_user\tkTCCServiceAll\tagent\tUNUSED\t2",
   "search_list\t/Users/lab/Library/Keychains/login.keychain-db",
   "keychain_file\t./0A1B/keychain-2.db\tcc",
   "keychain_file\t./login.keychain-db\taa",
@@ -71,7 +78,7 @@ test("rejects malformed guest output", () => {
   assert.throws(
     () =>
       parseGuestManifest(
-        output.replace("tcc_user\tkTCCServiceAll\tagent\t2", "tcc_user\tx"),
+        output.replace("tcc_user\tkTCCServiceAll", "tcc_user"),
       ),
     /tcc_user/,
   );
@@ -117,6 +124,7 @@ test("manifests differing only in collected_at are equal", () => {
 
 test("reports changed TCC rows, keychain digests and length changes", () => {
   const changed = manifest();
+  changed.tcc_user[0].target = "com.apple.finder";
   changed.tcc_user[0].auth_value = "0";
   changed.keychains.files[0].sha256 = "bb";
   changed.quarantine.push({ path: "/x", value: "0081" });
@@ -125,6 +133,7 @@ test("reports changed TCC rows, keychain digests and length changes", () => {
     "quarantine.1",
     "quarantine.length",
     "tcc_user.0.auth_value",
+    "tcc_user.0.target",
   ]);
 });
 

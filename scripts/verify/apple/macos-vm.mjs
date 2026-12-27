@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { bindVerifierCommandInterruption } from "../../lib/verifier-command-interruption.mjs";
 import { createVerifierCommands } from "../../lib/verify-commands.mjs";
 import { sha256File } from "../../lib/verifier-file-sha256.mjs";
 import { VerifierFixture } from "../../lib/verifier-fixture.mjs";
@@ -33,15 +34,14 @@ if (!base)
 const run = createVerifierRun();
 const fixture = await VerifierFixture.open({ prefix: "rea-macos-vm-" });
 const commands = await createVerifierCommands();
+const commandInterruption = bindVerifierCommandInterruption(commands);
 
-const tart = async (args, timeout, options = {}) =>
-  (await commands.exec("tart", args, { timeout, ...options })).stdout;
-const listVms = async () =>
-  JSON.parse(await tart(["list", "--format", "json"], 30_000));
-const isStopped = (entry) =>
-  entry.State === undefined
-    ? entry.Running === false
-    : entry.State === "stopped";
+const tart = async (args, timeout, { exec } = commandInterruption) => {
+  const env = { ...process.env, TART_NO_AUTO_PRUNE: "1" };
+  return (await exec("tart", args, { timeout, env })).stdout;
+};
+const listVms = async (owner) =>
+  JSON.parse(await tart(["list", "--format", "json"], 30_000, owner));
 const manifestSha256 = (manifest) =>
   createHash("sha256")
     .update(JSON.stringify(comparableManifest(manifest)))
@@ -70,6 +70,7 @@ const restore = async (index) => {
   void running.then((result) => (exited = result));
   const deadline = Date.now() + 180_000;
   for (let lastError; ; await delay(2_000)) {
+    commandInterruption.throwIfInterrupted();
     if (exited !== undefined)
       throw new Error(`tart run exited before ${clone} was ready`, {
         cause: exited.error,
@@ -98,13 +99,15 @@ const restore = async (index) => {
 };
 
 const closeCommands = async () => {
+  const cleanup = { exec: commands.exec.bind(commands) };
   try {
     for (const controller of aborts) controller.abort();
     await Promise.all(runs);
-    for (const entry of await listVms()) {
+    for (const entry of await listVms(cleanup)) {
       if (!entry.Name.startsWith(prefix)) continue;
-      if (!isStopped(entry)) await tart(["stop", entry.Name], 120_000);
-      await tart(["delete", entry.Name], 120_000);
+      if (entry.State !== "stopped")
+        await tart(["stop", entry.Name], 120_000, cleanup);
+      await tart(["delete", entry.Name], 120_000, cleanup);
     }
   } finally {
     await commands.close();
@@ -116,7 +119,7 @@ let primaryFailure;
 try {
   const tartVersion = (await tart(["--version"], 30_000)).trim();
   const entry = (await listVms()).find(({ Name }) => Name === base);
-  if (entry?.Source !== "local" || !isStopped(entry))
+  if (entry?.Source !== "local" || entry.State !== "stopped")
     throw new Error(
       `Base VM ${base} must be local and stopped; observed ${JSON.stringify(entry ?? null)}`,
     );
@@ -127,7 +130,9 @@ try {
   );
   const baseSha256 = {};
   for (const file of ["config.json", "nvram.bin", "disk.img"])
-    baseSha256[file] = await sha256File(join(baseDirectory, file));
+    baseSha256[file] = await commandInterruption.untilInterrupted(
+      sha256File(join(baseDirectory, file)),
+    );
   const restores = [await restore(1), await restore(2)];
   const differences = manifestDifferences(
     comparableManifest(restores[0].manifest),
@@ -164,6 +169,7 @@ const completed = await finalizeVerifierFixtureRun({
   run,
   workspaceFixture: fixture,
   closeCommands,
+  commandInterruption,
   primaryFailure,
   label: "macOS VM",
 });
