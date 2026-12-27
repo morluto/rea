@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Use `binary-ninja` to inspect a file already open in the Binary Ninja GUI. REA checks the file identity, reads code across page boundaries and restores the previous view when the session closes. [GUI provider](https://github.com/morluto/rea/pull/5794). Thanks @ewrogers, @BigLongs0 and @coygeek.
+- Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
 - Stop validating and counting the files in a retained desktop directory when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
@@ -25,7 +25,7 @@
 
 - Run hosted artifact and provider checks when their shared fixture or cleanup helpers change. The Apple formats job also runs for changes to its bundle fixture, artifact scope, or file digest helper. [#740](https://github.com/morluto/rea/issues/740).
 
-- Run real JVM source verification when its fixture, cleanup, complete Evidence, or Windows process ownership code changes. [#740](https://github.com/morluto/rea/issues/740).
+- Run real JVM source verification when its CLI launcher, fixture, cleanup, complete Evidence, or Windows process ownership code changes. [#740](https://github.com/morluto/rea/issues/740).
 
 - Run real Chrome source-map verification when a source-map parser changes. [#740](https://github.com/morluto/rea/issues/740).
 
@@ -59,6 +59,8 @@
 - Read Git path inventories larger than the default Node.js subprocess buffer when planning CI. [#24326](https://github.com/morluto/rea/pull/24326). Thanks @MalikAhed.
 
 - Run real Android CLI and MCP verification on Linux and Windows x64 when Android provider or verifier inputs change. [#740](https://github.com/morluto/rea/issues/740).
+- Use `binary-ninja` to inspect a file already open in the Binary Ninja GUI. REA checks the file identity, reads code across page boundaries and restores the previous view when the session closes. [GUI provider](https://github.com/morluto/rea/pull/5794). Thanks @ewrogers, @BigLongs0 and @coygeek.
+
 - Set `REA_GHIDRA_DIAGNOSTICS_DIR` to keep Ghidra logs after a session closes. A manifest records which logs were saved, incomplete or unavailable. [#8199](https://github.com/morluto/rea/pull/8199).
 - Report optional Cargo development dependencies as invalid declarations. Keep the dependency and its source location in the manifest report. [#25573](https://github.com/morluto/rea/pull/25573). Thanks @ShuaixinHuang.
 
@@ -78,6 +80,7 @@
 - Report the observed file size when `inspect_devicetree` reaches its byte budget. Give the exact retry size when the file fits within the supported ceiling, and show the fixed ceiling when it exceeds it. [#25488](https://github.com/morluto/rea/pull/25488). Thanks @2SinceJuly.
 
 - Keep Flutter libraries whose APK records `.` as the ABI visible to `identify_flutter_build` and selectable in `inspect_dart_aot`. Apply the library path limit to the recorded member name.
+- List and extract the QML files, images and other resources inside programs and libraries built with Qt, and in `.rcc` files. `inspect-artifact` and `extract-artifact` read them without Qt and without running the program. [#3630](https://github.com/morluto/rea/issues/3630).
 
 - Report unknown inventory coverage when a Bink 2 file declares zero frames, width or height. The offset table and any readable frame bytes stay available. [#25551](https://github.com/morluto/rea/pull/25551). Thanks @2SinceJuly.
 

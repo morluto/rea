@@ -58,6 +58,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [PE x64 exception-directory function ranges](guides/native/pe-unwind-ranges.md)
 - [MFC classes and Serialize functions](guides/native/mfc-classes.md)
 - [PE overlay](guides/native/pe-overlay.md)
+- [Qt resources](guides/native/qt-resources.md)
 - [Amiga Hunk executables](guides/native/amiga-hunk-executables.md)
 - [Match native functions across builds](native-function-matching.md)
 - [Rust binary dependency metadata](rust-binaries.md)

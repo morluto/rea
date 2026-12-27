@@ -3267,6 +3267,7 @@ it("selects the JVM source workflow when its shared verification inputs change",
   expect(
     [
       ".github/actions/windows-cross-compiler/action.yml",
+      "scripts/rea.mjs",
       "scripts/lib/owned-mcp-stdio.mjs",
       "scripts/lib/mcp-verifier-results.mjs",
       "scripts/lib/complete-evidence.mjs",
