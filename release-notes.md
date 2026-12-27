@@ -3375,6 +3375,7 @@
 * **ci:** install the pinned Skills CLI while copying the repository snapshot ([#23423](https://github.com/morluto/rea/issues/23423)) ([d4adc35](https://github.com/morluto/rea/commit/d4adc35a1c9f702e924f9529047beaf1b540d8a5))
 * **ci:** keep JUnit and coverage file reporters on portable checks ([#24091](https://github.com/morluto/rea/issues/24091)) ([270df1d](https://github.com/morluto/rea/commit/270df1d65c63abbb06499bc4fdb5dc666c921bed))
 * **ci:** launch cached Apple and Windows builds with Node ([#25916](https://github.com/morluto/rea/issues/25916)) ([6d20ff9](https://github.com/morluto/rea/commit/6d20ff9bfa4d55b0147e05d96b4fb4c44a8d9e83))
+* **ci:** launch focused package and Apple tests with Node ([#25981](https://github.com/morluto/rea/issues/25981)) ([39ab1ad](https://github.com/morluto/rea/commit/39ab1adf7aacb7f9c07b36ca8ad6eaae6fe288d7))
 * **ci:** launch full coverage shards with Node ([#24351](https://github.com/morluto/rea/issues/24351)) ([752c267](https://github.com/morluto/rea/commit/752c267512575f371acc4eb451d4d332d497fc75))
 * **ci:** launch native artifact checks with the Node script runner ([#25891](https://github.com/morluto/rea/issues/25891)) ([43ccfea](https://github.com/morluto/rea/commit/43ccfea17066469696e08661328a4ee834cbc2c2))
 * **ci:** launch native package verification with Node ([#24297](https://github.com/morluto/rea/issues/24297)) ([bb0cee5](https://github.com/morluto/rea/commit/bb0cee5097659d4a218393ecbde21337a1c66310))
