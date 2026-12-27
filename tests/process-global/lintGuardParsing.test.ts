@@ -12,6 +12,7 @@ vi.mock("typescript6", async (importOriginal) => {
     ...actual,
     default: {
       ...actual.default,
+      createProgram: vi.fn(actual.default.createProgram),
       createSourceFile: vi.fn(actual.default.createSourceFile),
     },
   };
@@ -81,4 +82,37 @@ it("skips unrelated enum escapes but parses an escaped complete status", () => {
     ),
   ).toEqual([1]);
   expect(parse).toHaveBeenCalledTimes(1);
+});
+
+it("binds local names once per file and only when a guard needs them", () => {
+  const program = vi.mocked(ts.createProgram);
+  program.mockClear();
+  discoverNumericLimitUses([
+    { path: PATH, source: "Number(process.env.REA_SAMPLE_MAX_BYTES)" },
+  ]);
+  expect(program).not.toHaveBeenCalled();
+
+  const found = discoverNumericLimitUses([
+    {
+      path: PATH,
+      source:
+        'const key = "REA_SAMPLE_MAX_BYTES"; Number(process.env[key]); Number(process.env[key]);',
+    },
+  ]);
+  expect(found.has("REA_SAMPLE_MAX_BYTES")).toBe(true);
+  expect(program).toHaveBeenCalledTimes(1);
+
+  const calls = "z.enum(STATUS);\nz.enum(STATUS);";
+  expect(
+    namedCompletenessEnumLines(
+      'const STATUS = ["complete"] as const;\n' + calls,
+    ),
+  ).toEqual([2, 3]);
+  expect(program).toHaveBeenCalledTimes(2);
+  expect(
+    namedCompletenessEnumLines(
+      'const STATUS = ["complete", "summary"] as const;\n' + calls,
+    ),
+  ).toEqual([]);
+  expect(program).toHaveBeenCalledTimes(3);
 });

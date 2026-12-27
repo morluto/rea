@@ -3,6 +3,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import ts from "typescript6";
+import { guardSourceFile, lexicalSymbols } from "./lexical-symbol-guard.mjs";
 import { mayContainStringText } from "./string-literal-guard.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -59,22 +60,6 @@ const literalText = (node) =>
   ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)
     ? node.text
     : undefined;
-
-const lexicalSymbols = (sourceFile) => {
-  let checker;
-  return (identifier) => {
-    if (checker === undefined) {
-      const options = { noLib: true, noResolve: true };
-      const host = ts.createCompilerHost(options);
-      host.getSourceFile = (name) =>
-        name === sourceFile.fileName ? sourceFile : undefined;
-      checker = ts
-        .createProgram([sourceFile.fileName], options, host)
-        .getTypeChecker();
-    }
-    return checker.getSymbolAtLocation(identifier);
-  };
-};
 
 const stringBindings = (sourceFile, symbols, unresolved) => {
   const candidates = new Set();
@@ -540,13 +525,7 @@ export const discoverNumericLimitUses = (files) => {
       !mayContainStringText(file.source, LIMIT_NAME_PREFIX)
     )
       continue;
-    const sourceFile = ts.createSourceFile(
-      relativePath,
-      file.source,
-      ts.ScriptTarget.Latest,
-      true,
-      ts.ScriptKind.TS,
-    );
+    const sourceFile = guardSourceFile(relativePath, file.source);
     const symbols = lexicalSymbols(sourceFile);
     const bindings = stringBindings(sourceFile, symbols, unresolved);
     const globalConverter = globalConverterLookup(sourceFile, symbols);
