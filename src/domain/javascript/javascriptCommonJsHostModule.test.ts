@@ -10,7 +10,9 @@ const WINDOW =
   'const {BrowserWindow}=require("electron");new BrowserWindow({});';
 
 const analyze = (source: string) =>
-  analyzeCommonJsStaticFixture(`${SET_PROPERTY}${source}${WINDOW}`);
+  analyzeCommonJsStaticFixture(`${SET_PROPERTY}${source}${WINDOW}`, {
+    alias_selections: 64,
+  });
 
 describe("a path setter whose receiver walk runs out of alias selections", () => {
   it.each([
