@@ -186,6 +186,7 @@ export function* prepareJavaScriptApplicationProjector(
     AnalysisViewRequest,
     {
       readonly kind:
+        | "summary"
         | "item"
         | "page"
         | "javascript"

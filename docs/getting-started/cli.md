@@ -1453,6 +1453,9 @@ establish complete coverage. When exporting
 `guidance` matches, check `pagination.has_more` and pass
 `pagination.next_cursor` to `--cursor` with the same query to continue.
 `pagination.total_matches` counts matches across all pages.
+For paged `inspect-evidence-bundle` summary `records`, repeat the same request
+with `offset` set to `pagination.next_offset` until that field is `null`.
+`pagination.matching_records` counts records matching the filters across all pages.
 The following line is the header.
 CSV records use CRLF line endings; TSV records use LF. Cells containing the
 delimiter, quotes, or line breaks are quoted and embedded quotes are doubled.

@@ -221,6 +221,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/acceptance/devicetreeCli.test.ts",
   ],
   [
+    "src/native/debugMap/DelphiMapParser.ts",
+    "tests/acceptance/delphiMapCliMcp.test.ts",
+  ],
+  [
     "src/application/wasm/WasmInterfaceComparisonService.ts",
     "tests/acceptance/wasmInterfaceComparison.test.ts",
   ],
