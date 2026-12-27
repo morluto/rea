@@ -9,6 +9,23 @@ import {
 } from "./appTaskDraft.fixture.js";
 
 describe("bulk edits beyond the draft's suggestion limit", () => {
+  it("keeps the count of a cleared list when another list grows", () => {
+    const file = "Documents/notes.json";
+    const fields = (value: string) =>
+      Object.fromEntries(
+        Array.from({ length: 8 }, (_, i) => [`field${String(i)}`, value]),
+      );
+    const before = { ...fields("old"), inbox: ["a"], saved: ["b"] };
+    const after = { ...fields("new"), inbox: [], saved: ["b", "a"] };
+    const { suggested, guards } = draftFile(file, "json", before, after);
+    const accepts = (view: typeof before) =>
+      passing(file, view, [...suggested, ...guards], "json").every(Boolean);
+    expect(accepts(after)).toBe(true);
+    expect(accepts({ ...after, inbox: before.inbox })).toBe(false);
+    expect(accepts({ ...after, saved: ["b", "a", "extra"] })).toBe(false);
+    expect(suggested).toHaveLength(10);
+  });
+
   it.each([
     ["json", 1, 16, 15],
     ["json", 16, 1, 0],

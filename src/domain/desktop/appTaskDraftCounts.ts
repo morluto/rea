@@ -15,10 +15,16 @@ export const withMemberCounts = (
   details: readonly Suggestion[],
   counts: readonly Suggestion[],
   limit: number,
-): Suggestion[] => [
-  ...boundedList(details, limit - counts.length).items,
-  ...counts,
-];
+): Suggestion[] => {
+  const checks = [...details, ...counts];
+  if (checks.length <= limit) return checks;
+  const totals = checks.filter((check) => check.kind === "member_count");
+  const others = checks.filter((check) => check.kind !== "member_count");
+  return [
+    ...boundedList(others, limit - totals.length).items,
+    ...boundedList(totals, limit).items,
+  ];
+};
 
 const KIND_KEY = /^(?:[^:]*:)?(?:type|kind|shape)$/iu;
 
