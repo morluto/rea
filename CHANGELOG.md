@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Stop projecting safetensors index mappings and shard counts when an MCP request is cancelled. Completed rows remain available as partial Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
+- Stop projecting safetensors headers and shard indexes or checking tensor ranges when an MCP request is cancelled. Completed metadata and declarations remain available as partial Evidence. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
