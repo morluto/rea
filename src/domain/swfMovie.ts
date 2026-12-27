@@ -304,7 +304,9 @@ class SwfTags {
       case 8:
         this.jpegTables =
           this.jpegTables === "missing"
-            ? (readJpegTables(bytes, this.version) ?? "malformed")
+            ? bytes.length === 0
+              ? "empty"
+              : (readJpegTables(bytes, this.version) ?? "malformed")
             : "malformed";
         break;
       case 6:

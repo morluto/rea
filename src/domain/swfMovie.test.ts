@@ -1025,6 +1025,69 @@ it("distinguishes absent JPEG tables from malformed or repeated tables", () => {
     expectRaw("malformed", ...tags);
 });
 
+describe("DefineBits images that carry their own tables", () => {
+  const { jpeg, tables, scans } = splitJpeg();
+  const empty = swfTag(8, Buffer.alloc(0));
+  const own = sharedPhoto(jpeg);
+  const withoutTables = (marker: number) => {
+    const signature = Buffer.of(0xff, marker);
+    let image = jpeg;
+    for (let at; (at = image.indexOf(signature)) !== -1;)
+      image = Buffer.concat([
+        image.subarray(0, at),
+        image.subarray(at + 2 + image.readUInt16BE(at + 2)),
+      ]);
+    return sharedPhoto(image);
+  };
+
+  it.each([
+    ["an empty JPEGTables record", [empty]],
+    ["no JPEGTables record", []],
+  ])("saves the original JPEG with %s", (_, records) => {
+    const movie = swfMovie([...records, swfTag(6, own)]);
+    const entry = firstImage(movie);
+    expect(entry.bytes.equals(jpeg)).toBe(true);
+    expect(entry.metadata).toMatchObject({
+      tag_code: 6,
+      character_id: 17,
+      conversion: "embedded",
+      image_format: "jpeg",
+      width: 3,
+      height: 2,
+      normalized_payload_offset: movie.indexOf(jpeg),
+    });
+  });
+
+  it("removes stray markers after the image's own tables", () => {
+    const at = jpeg.indexOf(Buffer.of(0xff, 0xc0));
+    const stray = Buffer.concat([
+      jpeg.subarray(0, at),
+      Buffer.from("ffd9ffd8", "hex"),
+      jpeg.subarray(at),
+    ]);
+    const movie = swfMovie([empty, swfTag(6, sharedPhoto(stray))]);
+    const entry = firstImage(movie);
+    expect(entry.bytes.equals(jpeg)).toBe(true);
+    expect(entry.metadata).toMatchObject({
+      conversion: "embedded",
+      normalized_removed_markers_offset: movie.indexOf(stray) + at,
+    });
+  });
+
+  it.each([
+    ["no tables of its own", sharedPhoto(scans), [empty], "malformed"],
+    ["no quantization table", withoutTables(0xdb), [empty], "malformed"],
+    ["no Huffman table", withoutTables(0xc4), [empty], "malformed"],
+    ["no Huffman table", withoutTables(0xc4), [], "unsupported"],
+    ["repeated empty tables", own, [empty, empty], "malformed"],
+    ["later shared tables", own, [empty, swfTag(8, tables)], "malformed"],
+  ])("keeps the tag payload with %s %#", (_, raw, records, conversion) => {
+    const entry = firstImage(swfMovie([...records, swfTag(6, raw)]));
+    expect(entry.metadata).toMatchObject({ conversion, image_format: null });
+    expect(entry.bytes.equals(raw)).toBe(true);
+  });
+});
+
 it.each([1, 2])(
   "checks every value of a shared %i-byte quantization table",
   (width) => {

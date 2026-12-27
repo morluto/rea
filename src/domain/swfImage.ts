@@ -35,7 +35,12 @@ const imageSize = (
   bytes: Buffer,
   format: NonNullable<SwfImageMetadata["image_format"]>,
 ):
-  | { width: number; height: number; strayMarkersAt?: number }
+  | {
+      width: number;
+      height: number;
+      hasTables?: boolean;
+      strayMarkersAt?: number;
+    }
   | null
   | undefined => {
   if (format === "jpeg") return jpegDimensions(bytes);
@@ -70,7 +75,7 @@ export interface SwfImageRecord {
 
 const minimumVersion = { 6: 1, 21: 2, 35: 3, 90: 10 } as const;
 
-export type SwfJpegTables = Buffer | "missing" | "malformed";
+export type SwfJpegTables = Buffer | "missing" | "empty" | "malformed";
 
 export const readSwfImage = (
   { code, bytes, tagOffset, payloadOffset }: SwfImageRecord,
@@ -116,19 +121,20 @@ export const readSwfImage = (
   if (end < bytes.length && format !== "jpeg") return raw("malformed");
   const size = imageSize(image, format);
   if (!size) return raw("malformed");
-  const { strayMarkersAt, ...dimensions } = size;
-  const parts: Buffer[] = [];
-  if (code === 6) {
-    if (tables === "missing") return raw("unsupported");
+  const { strayMarkersAt, hasTables, ...dimensions } = size;
+  const shared = code === 6 && typeof tables !== "string" ? tables : undefined;
+  if (code === 6 && !shared) {
     if (tables === "malformed") return raw("malformed");
-    parts.push(tables);
+    if (!hasTables)
+      return raw(tables === "missing" ? "unsupported" : "malformed");
   }
+  const parts: Buffer[] = shared ? [shared] : [];
   if (strayMarkersAt !== undefined) {
     parts.push(
-      image.subarray(code === 6 ? 2 : 0, strayMarkersAt),
+      image.subarray(shared ? 2 : 0, strayMarkersAt),
       image.subarray(strayMarkersAt + jpegMarkerPairBytes),
     );
-  } else if (code === 6) parts.push(image.subarray(2));
+  } else if (shared) parts.push(image.subarray(2));
   let output = image;
   if (parts.length) {
     const length = parts.reduce((total, part) => total + part.length, 0);
@@ -151,7 +157,7 @@ export const readSwfImage = (
             normalized_removed_markers_offset:
               payloadOffset + start + strayMarkersAt,
           }),
-      conversion: code === 6 ? "jpeg" : "embedded",
+      conversion: shared ? "jpeg" : "embedded",
       image_format: format,
     },
     ...((code === 35 || code === 90) && end < bytes.length

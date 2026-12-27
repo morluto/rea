@@ -758,6 +758,8 @@
 
 - Reassemble older SWF JPEGs that share one `JPEGTables` record. Keep the original image tag when the tables are missing, repeated or invalid, including zero quantization values and impossible Huffman code lengths.
 
+- Save SWF `DefineBits` images that carry their own JPEG tables when the shared `JPEGTables` record is empty or missing, as in files from Flash Professional CS5 and CS6. Thanks @Plastic-time.
+
 - Skip MP3 streams that declare 5.5 kHz in `SoundStreamHead2` and report incomplete SWF coverage. Later valid streams remain available.
 
 - Report unknown SWF inventory coverage when a streaming sound header declares a reserved compression format. Valid streams before and after the skipped data remain readable. [#25301](https://github.com/morluto/rea/pull/25301). Thanks @ShuaixinHuang.
