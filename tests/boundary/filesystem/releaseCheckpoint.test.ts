@@ -173,6 +173,7 @@ const inspectRecorded = ({
               `${sha}\0${subject}\0${[subject, footer].filter(Boolean).join("\n\n")}\n\0`,
           )
           .join("");
+      default:
     }
     throw new Error(`Unexpected git ${args.join(" ")}`);
   };
