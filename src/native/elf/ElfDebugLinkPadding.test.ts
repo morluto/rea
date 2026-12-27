@@ -22,7 +22,7 @@ const parse = async (debuglink: Buffer) => {
   );
 };
 
-it("reports nonzero bytes in the debuglink name padding as malformed", async () => {
+it("keeps the filename and CRC when the debuglink name padding is nonzero", async () => {
   const encoded = Buffer.from("prog.debug\0", "latin1");
   const crcOffset = (encoded.length + 3) & ~3;
   expect(crcOffset - encoded.length).toBeGreaterThan(0);
@@ -32,9 +32,22 @@ it("reports nonzero bytes in the debuglink name padding as malformed", async () 
   debuglink.writeUInt32LE(0x12345678, crcOffset);
   const report = await parse(debuglink);
   expect(report.debuglink).toMatchObject({
-    status: "malformed",
-    reason: "debuglink_nonzero_padding",
+    status: "present",
+    reason: null,
+    filename: { text: "prog.debug" },
     crc32_hex: "12345678",
+  });
+});
+
+it.each([
+  ["truncated padding", Buffer.from("a\0\0", "latin1")],
+  ["truncated CRC", Buffer.from("abc\0\0\0", "latin1")],
+])("keeps %s malformed", async (_label, debuglink) => {
+  expect((await parse(debuglink)).debuglink).toMatchObject({
+    status: "malformed",
+    reason: "debuglink_truncated",
+    filename: null,
+    crc32_hex: null,
   });
 });
 

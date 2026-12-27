@@ -146,7 +146,6 @@ const DEBUGLINK_REASONS = [
   "debuglink_truncated",
   "debuglink_duplicate_section",
   "debuglink_name_exceeds_limit",
-  "debuglink_nonzero_padding",
 ] as const;
 
 const ALT_REASONS = [
