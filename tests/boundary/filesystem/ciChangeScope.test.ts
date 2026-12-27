@@ -700,6 +700,19 @@ it.each([
   ["scripts/lib/verifier-file-sha256.mjs", { apple: true }],
   ["scripts/lib/verifier-fixture.mjs", fixtureLifecycleLanes],
   ["scripts/lib/fixture-download.mjs", { apple: false }],
+  ["tests/conformance/interface-builder/Main.xib", { apple: true }],
+  ["tests/conformance/interface-builder/fixture.c", { apple: true }],
+  ["tests/conformance/native/Assets.xcassets/Contents.json", { apple: true }],
+  [
+    "tests/conformance/native/Assets.xcassets/FixtureColor.colorset/Contents.json",
+    { apple: true },
+  ],
+  ["tests/conformance/native/dispatch.m", { apple: true }],
+  ["tests/conformance/native/dispatch.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive-integers.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive-uid-root.swift", { apple: true }],
+  ["tests/conformance/native/keyed-archive-hierarchy.swift", { apple: false }],
 ])(
   "routes hosted artifact and fixture verifiers for %s",
   async (path, expected) => {
