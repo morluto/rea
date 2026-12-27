@@ -701,6 +701,33 @@ it("reports an Apple bundle's release version separately from its build version"
   ]);
 });
 
+it("keeps exclusive OS version bounds in a product Distribution", async () => {
+  const { reader } = await entriesOf(
+    buildXar({
+      files: [
+        {
+          path: "Distribution",
+          bytes: Buffer.from(`<installer-gui-script minSpecVersion="2">
+  <allowed-os-versions><os-version min="11.0" max="12.0"/></allowed-os-versions>
+  <volume-check>
+    <allowed-os-versions>
+      <os-version min="13.0" before="14.2"/>
+      <os-version min="15.0"/>
+    </allowed-os-versions>
+  </volume-check>
+</installer-gui-script>`),
+        },
+      ],
+    }),
+  );
+  const metadata = macosPkgMetadataSchema.parse(reader.formatMetadata());
+  expect(metadata.distribution?.allowed_os_versions).toEqual([
+    { min: "11.0", max: "12.0" },
+    { min: "13.0", max: null, before: "14.2" },
+    { min: "15.0", max: null },
+  ]);
+});
+
 it("inventories a product archive's Distribution, scripts and payload", async () => {
   const { reader, entries, coverage } = await entriesOf(buildProductArchive());
   expect(reader.formatMetadata()).toMatchObject({
