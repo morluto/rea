@@ -57,13 +57,17 @@ export interface InterfaceBuilderDocumentInput {
 type InvestigationNode = z.infer<typeof nativeInvestigationNodeSchema>;
 type InvestigationEdge = z.infer<typeof nativeInvestigationEdgeSchema>;
 
-export const buildInterfaceBuilderAnalysis = (input: {
+interface InterfaceBuilderAnalysisInput {
   readonly targetSha256: string | null;
   readonly resourceRoot?: BundleResourceRoot;
   readonly toolVersion: string;
   readonly documents: readonly InterfaceBuilderDocumentInput[];
   readonly limits: z.output<typeof interfaceBuilderLimitsSchema>;
-}) => {
+}
+
+export function* buildInterfaceBuilderAnalysisSteps(
+  input: InterfaceBuilderAnalysisInput,
+): Generator<void, InterfaceBuilderAnalysis> {
   const nodes = new Map<string, InvestigationNode>();
   const edges: InvestigationEdge[] = [];
   const coverage = [] as Array<{
@@ -77,7 +81,10 @@ export const buildInterfaceBuilderAnalysis = (input: {
   const numberLimitations: string[] = [];
   let truncated = false;
   let omittedGraphNodes = 0;
+  let examined = 0;
+  const batchDue = () => ++examined % 128 === 0;
   for (const document of input.documents.slice(0, input.limits.max_documents)) {
+    if (batchDue()) yield;
     const parsed = parseInterfaceBuilderRecords(
       document.raw,
       document.exactIntegers,
@@ -140,6 +147,7 @@ export const buildInterfaceBuilderAnalysis = (input: {
     addNode(rootNode);
     let documentObjectCount = 0;
     for (const object of parsed.objects.slice(0, input.limits.max_objects)) {
+      if (batchDue()) yield;
       const id = graphId("object", [object.id]);
       const kind = object.kind === "other" ? "unknown" : object.kind;
       if (
@@ -220,18 +228,20 @@ export const buildInterfaceBuilderAnalysis = (input: {
     };
     let hierarchyCount = 0;
     let documentOmittedHierarchyNodes = 0;
-    const visitHierarchy = (
+    function* visitHierarchy(
       initial: unknown,
       initialParentId: string,
-    ): void => {
+    ): Generator<void, void> {
       const pending: { readonly value: unknown; readonly parentId: string }[] =
         [{ value: initial, parentId: initialParentId }];
       while (pending.length > 0) {
+        if (batchDue()) yield;
         const entry = pending.pop();
         if (entry === undefined) break;
         const { value, parentId } = entry;
         if (Array.isArray(value)) {
           for (let index = value.length - 1; index >= 0; index -= 1) {
+            if (batchDue()) yield;
             const child = value[index];
             if (child !== undefined) pending.push({ value: child, parentId });
           }
@@ -280,11 +290,13 @@ export const buildInterfaceBuilderAnalysis = (input: {
         }
         pending.push({ value: item.children, parentId: nextParent });
       }
-    };
-    for (const hierarchy of parsed.hierarchy) visitHierarchy(hierarchy, rootId);
+    }
+    for (const hierarchy of parsed.hierarchy)
+      yield* visitHierarchy(hierarchy, rootId);
     for (const [index, item] of parsed.connections
       .slice(0, input.limits.max_connections)
       .entries()) {
+      if (batchDue()) yield;
       const sourceId = objectNodeId(item.source_id);
       if (!nodes.has(sourceId))
         addNode({
@@ -547,6 +559,15 @@ export const buildInterfaceBuilderAnalysis = (input: {
       "Decoded constraints, runtime visibility, dynamic UI creation, and pixel geometry are not inferred from these archives.",
     ],
   });
+}
+
+export const buildInterfaceBuilderAnalysis = (
+  input: InterfaceBuilderAnalysisInput,
+): InterfaceBuilderAnalysis => {
+  const steps = buildInterfaceBuilderAnalysisSteps(input);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };
 
 export const interfaceBuilderLimitsSchema = z.strictObject({

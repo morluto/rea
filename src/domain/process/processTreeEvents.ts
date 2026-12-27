@@ -172,6 +172,9 @@ export const processTreeIssue = (
   const invalidCoverage = coverageIssue(tree);
   if (invalidCoverage !== undefined) return invalidCoverage;
   const complete = processTreeComplete(tree);
+  const unresolvedEndpoints =
+    tree.coverage.state === "observed" &&
+    tree.coverage.parent_history.unresolved_endpoints;
   const spawned = new Set<number>([PROCESS_TREE_ROOT]);
   const seen = new Set<number>([PROCESS_TREE_ROOT]);
   const exited = new Set<number>();
@@ -187,6 +190,8 @@ export const processTreeIssue = (
     if (event.kind === "spawn") {
       if (seen.has(event.process))
         return "a process instance can be spawned only once";
+      if (typeof event.creator === "number" && exited.has(event.creator))
+        return "a process instance cannot create a child after its exit";
       if (pidsNormalized !== undefined && pidsNormalized === "pid" in event)
         return "spawn PIDs must be withheld exactly when PID normalization is selected";
       spawned.add(event.process);
@@ -194,19 +199,21 @@ export const processTreeIssue = (
     } else if (complete && !spawned.has(event.process))
       return "complete coverage requires the spawn of every process instance";
     seen.add(event.process);
-    const related =
+    const reference =
       event.kind === "spawn"
-        ? [event.creator]
+        ? event.creator
         : event.kind === "exit"
-          ? [event.parent]
-          : [];
-    for (const reference of related) {
-      if (reference === event.process)
-        return "a process instance cannot be its own parent";
-      if (typeof reference === "number" && !seen.has(reference))
-        return "related processes must reference an observed instance";
-      if (complete && reference === "unknown")
+          ? event.parent
+          : undefined;
+    if (reference === event.process)
+      return "a process instance cannot be its own parent";
+    if (typeof reference === "number" && !seen.has(reference))
+      return "related processes must reference an observed instance";
+    if (reference === "unknown") {
+      if (complete)
         return "complete coverage cannot contain an unknown relationship";
+      if (!unresolvedEndpoints)
+        return "unknown relationships require unresolved parent endpoints";
     }
     if (event.kind === "exit") {
       if (event.process === PROCESS_TREE_ROOT)
@@ -263,12 +270,15 @@ export const processTreeHistories = (
     return lineage === undefined ? "unknown" : ["root", ...lineage].join(".");
   };
   return [...histories]
-    .map(([process, events]) => ({
-      lineage: lineages.get(process) ?? [Number.MAX_SAFE_INTEGER, process],
-      observation: {
+    .map(([process, events]) => {
+      const observed = {
         process: name(process),
         at_ms: events[0]?.at_ms ?? 0,
-        events: events
+        events,
+      };
+      const projected = {
+        ...observed,
+        events: observed.events
           .map(reportedProcessTreeEvent)
           .map(({ sequence: _sequence, process: _process, ...event }) => {
             switch (event.kind) {
@@ -282,26 +292,35 @@ export const processTreeHistories = (
                 return { ...event, parent: name(event.parent) };
             }
           }),
-      },
-    }))
+      };
+      return {
+        lineage: lineages.get(process) ?? [Number.MAX_SAFE_INTEGER, process],
+        history: { observed, projected },
+      };
+    })
     .sort((left, right) => compareLineage(left.lineage, right.lineage))
-    .map(({ observation }) => observation);
+    .map(({ history }) => history);
 };
 
-type ProcessTreeHistory = ReturnType<typeof processTreeHistories>[number];
+type ProcessTreeHistoryProjection = ReturnType<
+  typeof processTreeHistories
+>[number]["projected"];
 
 export const comparableProcessTreeHistory = ({
   at_ms: _atMs,
   events,
   ...history
-}: ProcessTreeHistory) => ({
+}: ProcessTreeHistoryProjection) => ({
   ...history,
   events: events.map(({ at_ms: _eventAtMs, ...facts }) => facts),
 });
 
 export const comparableProcessTreeHistories = (
   tree: ProcessTreeObservation | undefined,
-) => processTreeHistories(tree).map(comparableProcessTreeHistory);
+) =>
+  processTreeHistories(tree).map(({ projected }) =>
+    comparableProcessTreeHistory(projected),
+  );
 
 const GAP_DESCRIPTIONS = {
   target_start_unobserved: "the target's first exec was not observed",
