@@ -246,6 +246,7 @@ export const withAppleRelationships = (
 ): AppleApplicationProjectionResult => {
   const findings = appleRelationships({
     graph: projection,
+    symlinks: new Set(projection.symlinks),
     files: new Set(
       inventory.occurrences.flatMap(
         ({ entry_kind: kind, logical_path: path }) =>

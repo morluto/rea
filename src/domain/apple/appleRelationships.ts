@@ -341,6 +341,7 @@ export const appleDeclarationRequests = (
 interface AppleRelationshipFacts {
   readonly graph: AppleGraph;
   readonly files: ReadonlySet<string>;
+  readonly symlinks: ReadonlySet<string>;
   readonly inventoryComplete: boolean;
   readonly declarations: AppleDeclarations;
 }
@@ -466,7 +467,7 @@ const launchdJob = (
 type LaunchdJob = z.infer<typeof launchdJobSchema>;
 
 const programTarget = (
-  { graph, files, inventoryComplete }: AppleRelationshipFacts,
+  { files, symlinks, inventoryComplete }: AppleRelationshipFacts,
   owner: string,
   declared: Pick<
     LaunchdJob,
@@ -493,7 +494,7 @@ const programTarget = (
     key: "BundleProgram",
     resolution: outside
       ? "outside-inventory"
-      : findWithinRoot(path, new Set(graph.symlinks)) !== null
+      : findWithinRoot(path, symlinks) !== null
         ? "symlink"
         : files.has(path)
           ? "inventoried"
@@ -665,7 +666,7 @@ const inventoriedHelpers = ({
 ];
 
 const helperEdges = (
-  { graph, declarations, inventoryComplete }: AppleRelationshipFacts,
+  { symlinks, declarations, inventoryComplete }: AppleRelationshipFacts,
   edge: EdgeReader,
   link: {
     readonly from: string;
@@ -685,7 +686,7 @@ const helperEdges = (
             link.from,
             `Contents/Library/LaunchServices/${link.name}`,
           ).normalize("NFC"),
-          new Set(graph.symlinks),
+          symlinks,
         )
       : null;
   if (unfollowed !== null)
