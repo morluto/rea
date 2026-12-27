@@ -104,6 +104,12 @@ export class InvestigationRecords
     return this.#evidence.evidenceInspectionRecords(operation);
   }
 
+  evidenceInspectionRecordsSteps(
+    checkpoint: () => boolean,
+  ): Generator<void, EvidenceInspectionRecords> {
+    return this.#evidence.evidenceInspectionRecordsSteps(checkpoint);
+  }
+
   evidenceOperationInspectionSteps(
     operation: string,
     checkpoint: () => boolean,
@@ -112,6 +118,10 @@ export class InvestigationRecords
       operation,
       checkpoint,
     );
+  }
+
+  ownsEvidenceMembership(records: readonly Evidence[]): boolean {
+    return this.#evidence.ownsEvidenceMembership(records);
   }
 
   captureEvidenceMembership(): EvidenceMembershipSnapshot {

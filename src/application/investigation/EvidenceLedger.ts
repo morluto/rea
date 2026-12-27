@@ -1,7 +1,6 @@
 import { appendToMapList } from "../../domain/appendToMapList.js";
 import {
   compareUtf16Strings,
-  sortByStringKey,
   sortRowsSteps,
 } from "../../domain/canonicalOrdering.js";
 import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
@@ -445,20 +444,40 @@ export class EvidenceLedger {
   }
 
   evidenceInspectionRecords(operation?: string): EvidenceInspectionRecords {
-    if (operation !== undefined) {
-      const step = this.evidenceOperationInspectionSteps(operation).next();
-      if (!step.done)
-        throw invariantViolation("Synchronous Evidence inspection yielded");
-      const { records, unknownRevisions } = step.value;
-      return Object.freeze({ records, unknownRevisions });
-    }
-    this.#cachedInspectionRecords ??= Object.freeze({
-      records: Object.freeze(
-        sortByStringKey([...this.#records.values()], "evidence_id"),
-      ),
-      unknownRevisions: this.#unknownRevisions.size,
+    const step =
+      operation === undefined
+        ? this.evidenceInspectionRecordsSteps().next()
+        : this.evidenceOperationInspectionSteps(operation).next();
+    if (!step.done)
+      throw invariantViolation("Synchronous Evidence inspection yielded");
+    if (operation === undefined) return step.value;
+    const { records, unknownRevisions } = step.value;
+    return Object.freeze({ records, unknownRevisions });
+  }
+
+  *evidenceInspectionRecordsSteps(
+    checkpoint?: () => boolean,
+  ): Generator<void, EvidenceInspectionRecords> {
+    if (this.#cachedInspectionRecords !== undefined)
+      return this.#cachedInspectionRecords;
+    const revision = this.#bundleRevision;
+    const unknownRevisions = this.#unknownRevisions.size;
+    const records = yield* sortRowsSteps(
+      [...this.#records.values()],
+      (left, right) => compareUtf16Strings(left.evidence_id, right.evidence_id),
+      checkpoint,
+    );
+    const snapshot = Object.freeze({
+      records: Object.freeze(records),
+      unknownRevisions,
     });
-    return this.#cachedInspectionRecords;
+    return revision === this.#bundleRevision
+      ? (this.#cachedInspectionRecords ??= snapshot)
+      : snapshot;
+  }
+
+  ownsEvidenceMembership(records: readonly Evidence[]): boolean {
+    return this.#cachedInspectionRecords?.records === records;
   }
 
   *evidenceOperationInspectionSteps(

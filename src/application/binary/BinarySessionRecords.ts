@@ -190,6 +190,12 @@ export abstract class BinarySessionRecords {
     return this.#records.evidenceInspectionRecords(operation);
   }
 
+  evidenceInspectionRecordsSteps(
+    checkpoint: () => boolean,
+  ): Generator<void, EvidenceInspectionRecords> {
+    return this.#records.evidenceInspectionRecordsSteps(checkpoint);
+  }
+
   evidenceOperationInspectionSteps(
     operation: string,
     checkpoint: () => boolean,
@@ -205,7 +211,7 @@ export abstract class BinarySessionRecords {
   }
 
   ownsEvidenceMembership(records: readonly Evidence[]): boolean {
-    return this.#records.evidenceInspectionRecords().records === records;
+    return this.#records.ownsEvidenceMembership(records);
   }
 
   immutableEvidenceBundle(): EvidenceBundle {
