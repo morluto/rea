@@ -2648,6 +2648,8 @@
 
 - Report the inventoried log total in EVTX `summary.events` instead of the listed page size, so paging past the end no longer claims an empty log and logs larger than one page are not under-counted. [#19863](https://github.com/morluto/rea/issues/19863).
 
+- Preserve directory suffixes in NuGet manifest relationships so directory references cannot select similarly named files. [#25659](https://github.com/morluto/rea/pull/25659). Thanks @2SinceJuly.
+
 - Report each missing NuGet manifest target even when another relationship points to a valid manifest. [#20648](https://github.com/morluto/rea/pull/20648).
 
 - Inspect OCI images with a null runtime config without marking the image malformed. [#20339](https://github.com/morluto/rea/pull/20339). Thanks @mvanhorn.
