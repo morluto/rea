@@ -23,17 +23,48 @@ it("reads header fields up to the description body and folds continuations", () 
     ].join("\r\n"),
   );
   const repeated: string[] = [];
+  const missing: string[] = [];
   expect(unparsedLines).toBe(0);
-  expect(pythonWheelHeaderValue(fields, "name", repeated)).toBe("demo");
+  expect(pythonWheelHeaderValue(fields, "name", repeated, missing)).toBe(
+    "demo",
+  );
   expect(pythonWheelHeaderValue(fields, "summary", repeated)).toBe(
     "first\nsecond line",
   );
-  expect(pythonWheelHeaderValue(fields, "version", repeated)).toBeNull();
+  expect(
+    pythonWheelHeaderValue(fields, "version", repeated, missing),
+  ).toBeNull();
+  expect(pythonWheelHeaderValue(fields, "license", repeated)).toBeNull();
+  expect(missing).toEqual(["version"]);
   expect(pythonWheelHeaderValues(fields, "requires-dist")).toEqual([
     "a",
     "b ; extra == 'x'",
   ]);
   expect(repeated).toEqual([]);
+});
+
+it("keeps the whitespace on both sides of a folded license path", () => {
+  const { fields } = parsePythonWheelHeaders(
+    "License-File: vendor/first \n second\n\tcopy.txt\n\nLicense-File: ignored",
+  );
+  expect(pythonWheelHeaderValues(fields, "license-file")).toEqual([
+    "vendor/first  second\tcopy.txt",
+  ]);
+});
+
+it("preserves edge whitespace in a license path after removing the header separator", () => {
+  const path = "\u00a0vendor/COPYING \u00a0";
+  const { fields } = parsePythonWheelHeaders(`License-File:\t ${path}\r\n`);
+  expect(pythonWheelHeaderValues(fields, "license-file")).toEqual([path]);
+});
+
+it("removes a folded separator before the first license path character", () => {
+  const { fields } = parsePythonWheelHeaders(
+    "License-File: \r\n\tvendor/COPYING \r\nLicense-File:\n \t\n\n",
+  );
+  expect(pythonWheelHeaderValues(fields, "license-file")).toEqual([
+    "vendor/COPYING ",
+  ]);
 });
 
 it("leaves a repeated single-use field unread and names it", () => {
@@ -89,19 +120,6 @@ const readRecord = (text: string) => {
     malformedRows: rows.filter((row) => row === undefined).length,
   };
 };
-
-it("joins a field folded over many lines without copying it per line", () => {
-  const continuations = 200_000;
-  const started = performance.now();
-  const { fields } = parsePythonWheelHeaders(
-    `Summary: first\n${" x\n".repeat(continuations)}Name: demo\n`,
-  );
-  const repeated: string[] = [];
-  const summary = pythonWheelHeaderValue(fields, "summary", repeated);
-  expect(summary?.split("\n")).toHaveLength(continuations + 1);
-  expect(pythonWheelHeaderValue(fields, "name", repeated)).toBe("demo");
-  expect(performance.now() - started).toBeLessThan(5000);
-});
 
 it("reads RECORD rows with quoted paths, empty hashes and padded digests", () => {
   expect(

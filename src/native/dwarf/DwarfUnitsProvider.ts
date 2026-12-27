@@ -9,7 +9,7 @@ import {
   projectZstandardFrameAllowance,
   ZstandardFrameAllowanceError,
 } from "../../domain/compression/zstandardFrameAllowance.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import { fixedAllowanceOptions } from "../../domain/fixedAllowanceRemediation.js";
 import { DWARF_UNITS_PROVIDER } from "../../domain/investigationProviders.js";
@@ -208,7 +208,7 @@ const withUnreadUnits = (
   if (coverage.reason !== null) unread.push(coverage.reason);
   if (debugInfo.state === "read" && debugInfo.unreadCopies > 0)
     unread.push(
-      `${String(debugInfo.unreadCopies)} further .debug_info section(s) were not read, so total_units covers the first only.`,
+      `${String(debugInfo.unreadCopies)} further .debug_info section(s) were not read, so total_units covers only the copy that was read.`,
     );
   return unread.length === 0
     ? coverage
@@ -283,21 +283,9 @@ const dwarfUnitsFailure = (
           );
         return undefined;
       },
-      fileSize: (failure) =>
-        parseLimitConstraint(
-          OPERATION,
-          "file-size",
-          decodeLimit(
-            "dwarf",
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: dwarfUnitsFileLimit(input.max_file_bytes),
-          },
-        ),
+      fileSize: artifactFileSizeConstraintFor(OPERATION, "dwarf", () =>
+        dwarfUnitsFileLimit(input.max_file_bytes),
+      ),
     },
     snapshot,
   );

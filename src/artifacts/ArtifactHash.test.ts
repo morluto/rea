@@ -10,6 +10,30 @@ import {
   createArtifactClassificationProbe,
 } from "./ArtifactClassificationProbe.js";
 
+it.each([
+  {
+    format: "maven-pom",
+    bytes: Buffer.from(
+      "\uFEFF<project><artifactId>例</artifactId></project>",
+      "utf16le",
+    ),
+  },
+  {
+    format: "openapi-json",
+    bytes: Buffer.from(' \n{"title":"例","open\\u0061pi":"3.1.0"}'),
+  },
+])(
+  "classifies $format across split encodings and refuses partial input",
+  async ({ format, bytes }) => {
+    const pieces = Array.from(bytes, (byte) => Buffer.from([byte]));
+    const complete = await hashReadable(Readable.from(pieces));
+    expect(complete.documentFormat).toBe(format);
+    const prefix = createArtifactClassificationProbe();
+    prefix.write(bytes);
+    expect(prefix.finish(bytes.length + 1).documentFormat).toBeNull();
+  },
+);
+
 it("uses the complete member at the JVM identity limit without exposing the class body as a prefix", async () => {
   const bytes = javaClassFileWithSize(MAX_JVM_CLASS_IDENTITY_BYTES);
   const chunks = [bytes.subarray(0, 3), bytes.subarray(3)];

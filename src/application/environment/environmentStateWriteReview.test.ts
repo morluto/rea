@@ -233,28 +233,17 @@ it.each(["2", "02"])(
   },
 );
 
-const nestedClockRows = (edit: {
-  [key: string]: string;
-}): TimedCaptureRow[] => {
-  const first = {
-    ...FIRST_BOOK,
-    edit: {
-      at: FIRST_BOOK.created_at!,
-      seen_at: FIRST_BOOK.created_at!,
-      by: "alice",
-    },
-  };
+const editor = (at: string) => ({ at, seen_at: at, by: "alice" });
+
+const nestedClockRows = (edit: Record<string, string>): TimedCaptureRow[] => {
+  const first = { ...FIRST_BOOK, edit: editor(String(FIRST_BOOK.created_at)) };
   const second = {
     ...SECOND_BOOK,
-    edit: {
-      at: SECOND_BOOK.created_at!,
-      seen_at: SECOND_BOOK.created_at!,
-      by: "alice",
-    },
+    edit: editor(String(SECOND_BOOK.created_at)),
   };
   const third = {
     ...book(3, "Third", bookClock(3)),
-    edit: { at: bookClock(3), seen_at: bookClock(3), by: "alice" },
+    edit: editor(bookClock(3)),
   };
   const fourth = { ...book(4, "Fourth", bookClock(5)), edit };
   return [
@@ -276,12 +265,7 @@ it.each<{ name: string; edit: { [key: string]: string } }>([
   },
   {
     name: "added member",
-    edit: {
-      at: bookClock(5),
-      seen_at: bookClock(5),
-      by: "alice",
-      role: "admin",
-    },
+    edit: { ...editor(bookClock(5)), role: "admin" },
   },
   { name: "omitted member", edit: { at: bookClock(5), seen_at: bookClock(5) } },
   {
@@ -298,14 +282,13 @@ it.each<{ name: string; edit: { [key: string]: string } }>([
 );
 
 it("serves successive creates whose complete nested-clock objects are reproducible", () => {
-  const books = servedFrom(
-    nestedClockRows({ at: bookClock(5), seen_at: bookClock(5), by: "alice" }),
-  );
-  expect(books.state.writes.get("post_books")).toMatchObject({ served: true });
-  const result = books.answer("post_books", { body: { name: "Caller" } });
-  expect(result.body).toMatchObject({ name: "Caller", edit: { by: "alice" } });
-  const edit = (result.body as { edit: { at: string; seen_at: string } }).edit;
-  expect(edit.at).toBe(edit.seen_at);
+  const books = servedFrom(nestedClockRows(editor(bookClock(5))));
+  expect(
+    books.answer("post_books", { body: { name: "Caller" } }).body,
+  ).toMatchObject({
+    name: "Caller",
+    edit: { by: "alice", at: bookClock(9), seen_at: bookClock(9) },
+  });
 });
 
 it.each([0, 1])(
@@ -313,11 +296,11 @@ it.each([0, 1])(
   (seconds) => {
     const first = {
       ...FIRST_BOOK,
-      edit: { at: bookClock(-8), seen_at: bookClock(-8), by: "alice" },
+      edit: editor(bookClock(-8)),
     };
     const second = {
       ...SECOND_BOOK,
-      edit: { at: bookClock(-7), seen_at: bookClock(-7), by: "alice" },
+      edit: editor(bookClock(-7)),
     };
     const changed = {
       ...renamedBook(first, "Renamed", 3),
@@ -339,10 +322,10 @@ it.each([0, 1])(
         id: "2",
         body: { name: "Caller" },
       });
-      expect(result.body).toMatchObject({ edit: { by: "alice" } });
-      const edit = (result.body as { edit: { at: string; seen_at: string } })
-        .edit;
-      expect(edit.at).toBe(edit.seen_at);
+      expect(result.body).toMatchObject({
+        name: "Caller",
+        edit: { by: "alice", at: bookClock(7), seen_at: bookClock(7) },
+      });
     }
   },
 );
@@ -355,13 +338,10 @@ it.each([
 ])(
   "validates the write response before its stored clock spelling (bulk=$bulk, unequal=$unequal)",
   ({ bulk, unequal }) => {
-    const edit = (seconds: number, fraction: string) => ({
-      at: new Date(bookClock(seconds)).toISOString().replace(".000Z", fraction),
-      seen_at: new Date(bookClock(seconds))
-        .toISOString()
-        .replace(".000Z", fraction),
-      by: "alice",
-    });
+    const edit = (seconds: number, fraction: string) =>
+      editor(
+        new Date(bookClock(seconds)).toISOString().replace(".000Z", fraction),
+      );
     const first = { ...FIRST_BOOK, edit: edit(-8, ".000123Z") };
     const second = { ...SECOND_BOOK, edit: edit(-7, ".000123Z") };
     const changed = {
@@ -395,13 +375,12 @@ it.each([
           ? { body: [{ id: 2, name: "Caller" }] }
           : { id: "2", body: { name: "Caller" } },
       );
-      const entity = (bulk ? (result.body as unknown[])[0] : result.body) as {
-        name: string;
-        edit: { at: string; seen_at: string; by: string };
+      const at = "2026-10-17T18:00:07.000Z";
+      const expected = {
+        name: "Caller",
+        edit: { by: "alice", at, seen_at: at },
       };
-      expect(entity).toMatchObject({ name: "Caller", edit: { by: "alice" } });
-      expect(entity.edit.at).toBe(entity.edit.seen_at);
-      expect(entity.edit.at).toMatch(/\.\d{3}Z$/u);
+      expect(result.body).toMatchObject(bulk ? [expected] : expected);
     }
   },
 );
@@ -474,22 +453,24 @@ it("refuses a create's unsupported dependent state even when an unobserved call 
   ).toMatchObject({ title: "Caller", status: "draft", published_at: null });
 });
 
-it("drops a write's confirmation when its read view later disproves learned array sorting", () => {
-  const tagged = (book: typeof FIRST_BOOK, tags: string[]) => ({
-    ...book,
-    tags,
-  });
-  const first = tagged(FIRST_BOOK, ["alpha", "beta"]);
-  const second = tagged(SECOND_BOOK, ["gamma", "omega"]);
-  const written = tagged(SECOND_BOOK, ["zeta", "delta"]);
-  const books = servedFrom([
+const taggedBooks = () => {
+  const first = { ...FIRST_BOOK, tags: ["alpha", "beta"] };
+  const second = { ...SECOND_BOOK, tags: ["gamma", "omega"] };
+  const written = { ...second, tags: ["zeta", "delta"] };
+  const sorted = { ...written, tags: ["delta", "zeta"] };
+  const confirmed: TimedCaptureRow[] = [
     ["GET", "/api/books", [first, second]],
     ["GET", "/api/books/1", first],
     ["GET", "/api/books/2", second],
-    ["PATCH", "/api/books/2", written, 200, { tags: ["zeta", "delta"] }],
-    ["GET", "/api/books/2", tagged(SECOND_BOOK, ["delta", "zeta"])],
-    ["GET", "/api/books/2", written],
-  ]);
+    ["PATCH", "/api/books/2", written, 200, { tags: written.tags }],
+    ["GET", "/api/books/2", sorted],
+  ];
+  return { first, second, written, sorted, confirmed };
+};
+
+it("drops a write's confirmation when its read view later disproves learned array sorting", () => {
+  const { confirmed, written } = taggedBooks();
+  const books = servedFrom([...confirmed, ["GET", "/api/books/2", written]]);
   expect(books.state.views.get("get_books_by_id")).toMatchObject({
     shape: "recorded",
   });
@@ -500,19 +481,13 @@ it("drops a write's confirmation when its read view later disproves learned arra
 });
 
 it("reloads an unchanged snapshot after a view with its own clock spellings disproves sorting", () => {
-  const first = { ...FIRST_BOOK, tags: ["alpha", "beta"] };
-  const second = { ...SECOND_BOOK, tags: ["gamma", "omega"] };
-  const written = { ...second, tags: ["zeta", "delta"] };
+  const { first, second, written, sorted } = taggedBooks();
   const rows: TimedCaptureRow[] = [
     ["GET", "/api/books", [first, second].map(offsetListed)],
     ["GET", "/api/books/1", first],
     ["GET", "/api/books/2", second],
     ["PATCH", "/api/books/2", written, 200, { tags: written.tags }],
-    [
-      "GET",
-      "/api/books",
-      [first, { ...written, tags: ["delta", "zeta"] }].map(offsetListed),
-    ],
+    ["GET", "/api/books", [first, sorted].map(offsetListed)],
   ];
   const consistent = servedFrom(rows);
   expect(consistent.state.entities[0]?.view_fields).toContainEqual({
@@ -538,30 +513,27 @@ it("reloads an unchanged snapshot after a view with its own clock spellings disp
 });
 
 it.each([
-  { wrong: false, mixed: false },
-  { wrong: true, mixed: false },
-  { wrong: false, mixed: true },
-  { wrong: true, mixed: true },
+  { wrong: false, mixed: false, retired: false },
+  { wrong: true, mixed: false, retired: false },
+  { wrong: false, mixed: true, retired: false },
+  { wrong: true, mixed: true, retired: false },
+  { wrong: false, mixed: true, retired: true },
+  { wrong: true, mixed: true, retired: true },
 ])(
-  "keeps contradictions after retiring a sorted list while an item proof survives (wrong=$wrong, mixed=$mixed)",
-  ({ wrong, mixed }) => {
-    const first = { ...FIRST_BOOK, tags: ["alpha", "beta"] };
-    const second = { ...SECOND_BOOK, tags: ["gamma", "omega"] };
-    const written = { ...second, tags: ["zeta", "delta"] };
+  "checks later list contradictions with surviving item proof (wrong=$wrong, mixed=$mixed, already retired=$retired)",
+  ({ wrong, mixed, retired }) => {
+    const { first, written, sorted, confirmed } = taggedBooks();
     const later = { ...first, tags: ["theta", "epsilon"] };
+    if (retired) confirmed.push(["GET", "/api/books", [first, written]]);
     const books = servedFrom([
-      ["GET", "/api/books", [first, second]],
-      ["GET", "/api/books/1", first],
-      ["GET", "/api/books/2", second],
-      ["PATCH", "/api/books/2", written, 200, { tags: written.tags }],
-      ["GET", "/api/books/2", { ...written, tags: ["delta", "zeta"] }],
+      ...confirmed,
       ["PATCH", "/api/books/1", later, 200, { tags: later.tags }],
       [
         "GET",
         "/api/books",
         [
           { ...later, tags: wrong ? ["wrong", "values"] : later.tags },
-          mixed ? { ...written, tags: ["delta", "zeta"] } : written,
+          mixed ? sorted : written,
         ],
       ],
     ]);
@@ -571,15 +543,13 @@ it.each([
     expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
       served: !wrong,
       checked_record_ordinals: [4],
-      contradicted_by: wrong ? 6 : null,
+      contradicted_by: wrong ? (retired ? 7 : 6) : null,
     });
   },
 );
 
 it("drops state with no surviving view while preserving another type and snapshot reload", () => {
-  const first = { ...FIRST_BOOK, tags: ["alpha", "beta"] };
-  const second = { ...SECOND_BOOK, tags: ["gamma", "omega"] };
-  const written = { ...second, tags: ["zeta", "delta"] };
+  const { first, written, sorted, second } = taggedBooks();
   const authors = [
     { id: 1, name: "Alice" },
     { id: 2, name: "Bob" },
@@ -588,7 +558,7 @@ it("drops state with no surviving view while preserving another type and snapsho
     ["GET", "/api/books", [first, second]],
     ["GET", "/api/authors", authors],
     ["PATCH", "/api/books/2", written, 200, { tags: written.tags }],
-    ["GET", "/api/books", [first, { ...written, tags: ["delta", "zeta"] }]],
+    ["GET", "/api/books", [first, sorted]],
     ["GET", "/api/books", [first, written]],
   ]);
   expect(books.state.views.get("get_books")).toMatchObject({
@@ -604,41 +574,6 @@ it("drops state with no surviving view while preserving another type and snapsho
   expect(books.store.replace(books.store.snapshot()).ok).toBe(true);
   expect(books.answer("get_authors").body).toEqual(authors);
 });
-
-it.each([false, true])(
-  "checks later writes through a retired sorted view without adding proof (wrong values: %s)",
-  (wrong) => {
-    const first = { ...FIRST_BOOK, tags: ["alpha", "beta"] };
-    const second = { ...SECOND_BOOK, tags: ["gamma", "omega"] };
-    const written = { ...second, tags: ["zeta", "delta"] };
-    const later = { ...first, tags: ["theta", "epsilon"] };
-    const books = servedFrom([
-      ["GET", "/api/books", [first, second]],
-      ["GET", "/api/books/1", first],
-      ["GET", "/api/books/2", second],
-      ["PATCH", "/api/books/2", written, 200, { tags: written.tags }],
-      ["GET", "/api/books/2", { ...written, tags: ["delta", "zeta"] }],
-      ["GET", "/api/books", [first, written]],
-      ["PATCH", "/api/books/1", later, 200, { tags: later.tags }],
-      [
-        "GET",
-        "/api/books",
-        [
-          { ...later, tags: wrong ? ["wrong", "values"] : later.tags },
-          { ...written, tags: ["delta", "zeta"] },
-        ],
-      ],
-    ]);
-    expect(books.state.views.get("get_books")).toMatchObject({
-      shape: "recorded",
-    });
-    expect(books.state.writes.get("patch_books_by_id")).toMatchObject({
-      served: !wrong,
-      checked_record_ordinals: [4],
-      contradicted_by: wrong ? 7 : null,
-    });
-  },
-);
 
 it("withholds varied create states whose dependent fields still copy the first create", () => {
   const first = { ...FIRST_BOOK, status: "draft", closed_at: null };

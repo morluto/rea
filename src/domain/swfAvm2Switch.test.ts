@@ -20,6 +20,54 @@ const infer = (code: readonly number[]) => {
   return abc.methods[0]!.reconstruction;
 };
 
+const switchPositions = (first: number[], second: number[]) => [
+  0xd1,
+  ...table(10 + first.length + second.length, 8 + first.length),
+  ...first,
+  0x26,
+  0x48,
+  ...second,
+  0x27,
+  0x48,
+];
+
+it.each([
+  [0xf0, 0x80, 1],
+  [0xf1, 2, 0xf0, 3],
+  [0xef, 1, 1, 0, 2],
+])("reads debug records outside switch targets %#", (...positions) => {
+  const expected = infer(switchPositions([], []));
+  expect(expected.status).toBe("inferred");
+  expect(infer(switchPositions(positions, []))).toEqual(expected);
+  expect(infer(switchPositions([], positions))).toEqual(expected);
+  expect(infer(switchPositions(positions, positions))).toEqual(expected);
+});
+
+it.each([
+  [[0xf0], "malformed"],
+  [[0xf0, 0x80], "malformed"],
+  [[0xf1, 0], "malformed"],
+  [[0xf1, 3], "malformed"],
+  [[0xef, 1, 1, 0], "malformed"],
+  [[0xf0, 1, 0x26], "unsupported"],
+  [[0x02, 0xf0, 1], "unsupported"],
+] as const)("checks each gap up to its case boundary %#", (gap, status) => {
+  expect(infer(switchPositions([...gap], [])).status).toBe(status);
+  expect(infer(switchPositions([], [...gap])).status).toBe(status);
+});
+
+it("reports the case target inside a position record", () => {
+  const cut = [0xf0, 0x81];
+  expect(infer(switchPositions(cut, []))).toEqual({
+    status: "malformed",
+    offset: 11,
+  });
+  expect(infer(switchPositions([], cut))).toEqual({
+    status: "malformed",
+    offset: 13,
+  });
+});
+
 it("resolves lookupswitch offsets from the opcode and skips only dead jumps to the epilogue", () => {
   const code = [
     0xd1,
@@ -235,11 +283,14 @@ const condition = (yes: number[], skip = yes.length) => [
   ...signed(skip),
   ...yes,
 ];
-const cases = (first: number[], second = [0x26, 0x48]) => [
+const twoArms = (first: number[], second: readonly number[]) => [
   0xd1,
   ...table(8, 8 + first.length),
   ...first,
   ...second,
+];
+const cases = (first: number[], second = [0x26, 0x48]) => [
+  ...twoArms(first, second),
   0x47,
 ];
 
@@ -1055,6 +1106,76 @@ it("continues from a guard in a case without executing the switch successor", ()
   });
 });
 
+const pairedExits = (
+  first: number,
+  second: number,
+  skip = 4,
+  prefix: number[] = [],
+) => {
+  const tail = [0xc2, 1];
+  const last = [
+    ...condition([
+      ...jump(14 + prefix.length + first),
+      ...jump(skip + prefix.length),
+    ]),
+    ...prefix,
+    ...jump(6 + second),
+    ...jump(0),
+  ];
+  return whileBody(continued(last, last.length, tail));
+};
+
+it.each([
+  [0, 5, "continue;", "break loop4;"],
+  [5, 0, "break loop4;", "continue;"],
+] as const)(
+  "distinguishes the two loop destinations in a switch guard %i / %i",
+  (first, second, yes, no) => {
+    expect(infer(pairedExits(first, second))).toEqual({
+      status: "inferred",
+      source: [
+        "loop4: while (arg1) {",
+        "  switch (arg1) {",
+        "    default:",
+        "      break;",
+        "    case 0:",
+        "      if (arg1) {",
+        "        " + yes,
+        "      } else {",
+        "        " + no,
+        "      }",
+        "      break;",
+        "  }",
+        "  arg1 = int(int(arg1) + 1);",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+
+it("checks debug records before the alternate loop transfer", () => {
+  const plain = infer(pairedExits(5, 0));
+  expect(plain.status).toBe("inferred");
+  expect(infer(pairedExits(5, 0, 4, [0xf0, 0x81, 1, 0xf1, 1]))).toEqual(plain);
+  expect(infer(pairedExits(5, 0, 4, [0xc2, 1]))).toMatchObject({
+    status: "unsupported",
+  });
+  expect(infer(pairedExits(5, 0, 4, [0xf1, 0x7f]))).toMatchObject({
+    status: "malformed",
+  });
+});
+
+it("requires both loop destinations and a jump over exactly the alternate arm", () => {
+  for (const code of [
+    pairedExits(0, 5, 3),
+    pairedExits(5, 0, 5),
+    pairedExits(1, 5),
+    pairedExits(5, 2),
+  ])
+    expect(infer(code)).toMatchObject({ status: "unsupported" });
+});
+
 const nestedContinue = (dead: number[], shift = 0) => {
   const tail = [0xc2, 1];
   const rest = [...jump(0), 0xc3, 1, ...jump(0)];
@@ -1255,3 +1376,465 @@ it.each([
     expect(infer(code).status).not.toBe("inferred");
   },
 );
+
+it("distinguishes a guarded loop exit from the switch break just after it", () => {
+  expect(infer(guardContinue(5))).toEqual({
+    status: "inferred",
+    source: [
+      "loop4: while (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      if (arg1) {",
+      "        break loop4;",
+      "      }",
+      "      break;",
+      "  }",
+      "  arg1 = int(int(arg1) + 1);",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it.each([[], jump(0), jump(4)])(
+  "breaks out of both switches and the loop from a nested case %#",
+  (...dead) => {
+    const result = infer(nestedContinue(dead, 5));
+    if (result.status !== "inferred") throw new Error(result.status);
+    expect(result.source).toContain("loop4: while (arg1) {");
+    expect(result.source).toContain(
+      "      switch (arg1) {\n        default:\n          break loop4;\n        case 0:\n          break;",
+    );
+    expect(result.source).not.toContain("continue;");
+  },
+);
+
+const caseExit = (delta = 0, dead = 2) =>
+  whileBody([
+    0xd1,
+    ...table(11, 15, 23),
+    ...jump(10),
+    ...jump(13 + delta),
+    ...jump(dead),
+    0xc2,
+    1,
+    0xc3,
+    1,
+  ]);
+it("skips only the verified dead jump between a loop exit and the next case", () => {
+  expect(infer(caseExit())).toEqual({
+    status: "inferred",
+    source: [
+      "loop4: while (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      break loop4;",
+      "    case 1:",
+      "      arg1 = int(int(arg1) + 1);",
+      "  }",
+      "  arg1 = int(int(arg1) - 1);",
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+it.each([
+  caseExit(-1),
+  caseExit(1),
+  caseExit(0, 1),
+  caseExit(0, 4),
+  guardContinue(4),
+  guardContinue(6),
+  nestedContinue(jump(2), 5),
+])(
+  "requires an exact conditional back edge and switch join for a labeled break %#",
+  (...code) => {
+    expect(infer(code).status).not.toBe("inferred");
+  },
+);
+
+const finalCaseJump = (shift: number, join = 0) =>
+  whileBody(continued(jump(2 + shift), 4 + join, [0xc2, 1]));
+
+it.each([
+  [0, "", "continue;"],
+  [5, "loop4: ", "break loop4;"],
+] as const)(
+  "recognizes a loop transfer at the end of the last case %i",
+  (shift, prefix, statement) => {
+    expect(infer(finalCaseJump(shift))).toEqual({
+      status: "inferred",
+      source: [
+        prefix + "while (arg1) {",
+        "  switch (arg1) {",
+        "    default:",
+        "      break;",
+        "    case 0:",
+        "      " + statement,
+        "  }",
+        "  arg1 = int(int(arg1) + 1);",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+
+it("can follow a guarded continue with a labeled break in the last case", () => {
+  const arm = [...condition(jump(6)), ...jump(7)];
+  const result = infer(whileBody(continued(arm, arm.length, [0xc2, 1])));
+  if (result.status !== "inferred") throw new Error(result.status);
+  expect(result.source).toContain(
+    "      if (arg1) {\n        continue;\n      }\n      break loop4;\n  }\n  arg1 = int(int(arg1) + 1);",
+  );
+});
+
+it.each([
+  finalCaseJump(0, 1),
+  finalCaseJump(5, -1),
+  finalCaseJump(1),
+  finalCaseJump(6),
+])(
+  "requires a proven last-case boundary and an exact loop destination %#",
+  (...code) => {
+    expect(infer(code).status).not.toBe("inferred");
+  },
+);
+
+it.each([
+  [[0xc2, 1], "arg1 = int(int(arg1) + 1);"],
+  [jump(0), "break;"],
+  [[0xd1, 0x48], "return arg1;"],
+] as const)(
+  "closes both final cases before their shared successor %#",
+  (last, statement) => {
+    expect(infer(continued(innerBreak([...last])))).toEqual({
+      status: "inferred",
+      source: [
+        "switch (arg1) {",
+        "  default:",
+        "    break;",
+        "  case 0:",
+        "    switch (arg1) {",
+        "      default:",
+        "        break;",
+        "      case 0:",
+        "        " + statement,
+        "    }",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+
+it("closes three final switches at the same loop continuation", () => {
+  const inner = innerBreak(innerBreak(jump(2)));
+  const result = infer(whileBody(continued(inner, inner.length, [0xc2, 1])));
+  if (result.status !== "inferred") throw new Error(result.status);
+  expect(result.source).toContain(
+    "              continue;\n          }\n      }\n  }\n  arg1 = int(int(arg1) + 1);",
+  );
+});
+
+it.each([
+  continued(innerBreak([0xd1])),
+  continued(innerBreak([0xc2, 1], 3)),
+  cases(innerBreak([0xc2, 1])),
+])(
+  "does not equate a shared successor with another case or an unbalanced join %#",
+  (...code) => {
+    expect(infer(code).status).not.toBe("inferred");
+  },
+);
+
+const conditionalTable = (offset = 0) => continued([0xc2, 1], 2 + offset, []);
+
+it.each([
+  [[0xd1, 0x48], "return arg1;"],
+  [[0xd1, 0x03], "throw arg1;"],
+] as const)(
+  "resumes outside an if after the last case exits %#",
+  (last, exit) => {
+    const body = twoArms([0x26, 0x48], last);
+    expect(infer([...condition(body), 0x27, 0x48])).toEqual({
+      status: "inferred",
+      source: [
+        "if (arg1) {",
+        "  switch (arg1) {",
+        "    default:",
+        "      return true;",
+        "    case 0:",
+        "      " + exit,
+        "  }",
+        "}",
+        "return false;",
+      ].join("\n"),
+    });
+  },
+);
+
+it("checks jumps after terminal cases against the guard's continuation", () => {
+  const terminal = (first: number[], last: number[]) => [
+    ...condition(twoArms([0x26, 0x48, ...first], [0xd1, 0x03, ...last])),
+    0x27,
+    0x48,
+  ];
+  const direct = infer(terminal([], []));
+  expect(direct.status).toBe("inferred");
+  expect(infer(terminal(jump(2), []))).toEqual(direct);
+  expect(infer(terminal([], jump(0)))).toEqual(direct);
+  expect(infer(terminal(jump(6), jump(0)))).toEqual(direct);
+  for (const code of [
+    terminal(jump(1), []),
+    terminal(jump(3), []),
+    terminal(jump(2), jump(0)),
+    terminal(jump(6), jump(-1)),
+    terminal(jump(6), jump(1)),
+  ]) {
+    expect(infer(code).status).not.toBe("inferred");
+  }
+});
+
+const returningSwitch = (first: number, skip: number, end = 0x48) => {
+  const body = twoArms([0x26, 0x48, ...jump(first)], [0xd1, end]);
+  return [...condition([...body, ...jump(skip)]), ...traceCall, 0x27, 0x48];
+};
+
+it.each([
+  [0x48, "return arg1;"],
+  [0x03, "throw arg1;"],
+] as const)("keeps the else after a terminal switch %#", (end, last) => {
+  expect(infer(returningSwitch(2, traceCall.length, end))).toEqual({
+    status: "inferred",
+    source: [
+      "if (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      return true;",
+      "    case 0:",
+      "      " + last,
+      "  }",
+      "} else {",
+      '  trace("hello");',
+      "}",
+      "return false;",
+    ].join("\n"),
+  });
+});
+
+it("requires the earlier exit to land exactly on the jump over the else", () => {
+  for (const code of [
+    returningSwitch(1, traceCall.length),
+    returningSwitch(3, traceCall.length),
+    returningSwitch(2, -1),
+    returningSwitch(2, 0),
+    returningSwitch(2, 1),
+    returningSwitch(2, traceCall.length + 1),
+    returningSwitch(2, traceCall.length + 3),
+  ]) {
+    expect(infer(code).status).not.toBe("inferred");
+  }
+});
+
+it("closes the guard and switch before their shared void return", () => {
+  expect(infer([...condition(conditionalTable()), 0x47])).toEqual({
+    status: "inferred",
+    source: [
+      "if (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      arg1 = int(int(arg1) + 1);",
+      "  }",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("keeps an explicit return in a guarded case before a shared void return", () => {
+  const body = continued([0x47], 1, []);
+  expect(infer([...condition(body), 0x47])).toEqual({
+    status: "inferred",
+    source: [
+      "if (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      return;",
+      "  }",
+      "}",
+    ].join("\n"),
+  });
+});
+
+it("requires a balanced stack and an exact guard boundary after the last return", () => {
+  const body = twoArms([0x26, 0x48], [0xd1, 0x03]);
+  for (const code of [
+    condition([...body, 0x02]),
+    condition(body, body.length - 1),
+    condition(twoArms([0x26, 0x48], [0xd1, 0x26, 0x48])),
+    condition(twoArms([0xd1, 0x26, 0x48], [0x48])),
+  ]) {
+    expect(infer([...code, 0x27, 0x48]).status).not.toBe("inferred");
+  }
+});
+
+it("closes the switch before its guard when they share a continuation", () => {
+  const code = [...condition(conditionalTable()), ...traceCall, 0x47];
+  expect(infer(code)).toEqual({
+    status: "inferred",
+    source: [
+      "if (arg1) {",
+      "  switch (arg1) {",
+      "    default:",
+      "      break;",
+      "    case 0:",
+      "      arg1 = int(int(arg1) + 1);",
+      "  }",
+      "}",
+      'trace("hello");',
+    ].join("\n"),
+  });
+});
+
+it("keeps a table in the matching arm of a comparison chain inside a loop", () => {
+  const yes = [...conditionalTable(), ...jump(2)];
+  const body = [...condition(yes), 0xc3, 1, ...traceCall];
+  expect(infer(whileBody(body))).toEqual({
+    status: "inferred",
+    source: [
+      "while (arg1) {",
+      "  if (arg1) {",
+      "    switch (arg1) {",
+      "      default:",
+      "        break;",
+      "      case 0:",
+      "        arg1 = int(int(arg1) + 1);",
+      "    }",
+      "  } else {",
+      "    arg1 = int(int(arg1) - 1);",
+      "  }",
+      '  trace("hello");',
+      "}",
+      "return arg1;",
+    ].join("\n"),
+  });
+});
+
+it("keeps the selector and both table boundaries inside the guard", () => {
+  const body = conditionalTable();
+  for (const code of [
+    condition(conditionalTable(2)),
+    condition(body, body.length - 2),
+    [0xd1, ...condition(body)],
+    condition([...conditionalTable(), 0xd1]),
+  ]) {
+    expect(infer([...code, 0xc3, 1, 0xd1, 0x48])).toMatchObject({
+      status: "unsupported",
+    });
+  }
+});
+
+const guardedCaseTable = (inner: number[]) =>
+  earlierExit([...condition(inner), ...traceCall, ...jump(2)], [0xc3, 1]);
+
+it.each([
+  [[0xc2, 1], "arg1 = int(int(arg1) + 1);"],
+  [[0x26, 0x48], "return true;"],
+] as const)(
+  "keeps the enclosing case open after a guarded table %#",
+  (last, statement) => {
+    expect(
+      infer(guardedCaseTable(continued([...last], last.length, []))),
+    ).toEqual({
+      status: "inferred",
+      source: [
+        "switch (arg1) {",
+        "  default:",
+        "    if (arg1) {",
+        "      switch (arg1) {",
+        "        default:",
+        "          break;",
+        "        case 0:",
+        "          " + statement,
+        "      }",
+        "    }",
+        '    trace("hello");',
+        "    break;",
+        "  case 0:",
+        "    arg1 = int(int(arg1) - 1);",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+
+it("does not let a guarded table leave its conditional or consume the next case", () => {
+  const inner = conditionalTable();
+  for (const code of [
+    guardedCaseTable(conditionalTable(traceCall.length)),
+    guardedCaseTable(conditionalTable(traceCall.length + 6)),
+    guardedCaseTable([...inner, 0xd1]),
+    earlierExit([...condition(inner, inner.length + 4), ...jump(2)], [0xc3, 1]),
+  ])
+    expect(infer(code).status).not.toBe("inferred");
+});
+
+const guardedTail = (last: number[], shift = 0) => {
+  const tail = condition(last);
+  return [
+    0xd1,
+    ...table(8, 14),
+    0x27,
+    0x48,
+    ...jump(tail.length + shift),
+    ...tail,
+  ];
+};
+
+it.each([
+  [[0x26, 0x48], "return true;"],
+  [[0xc2, 1], "arg1 = int(int(arg1) + 1);"],
+] as const)(
+  "closes the last case at the enclosing guard after an earlier return %#",
+  (last, statement) => {
+    const body = guardedTail([...last]);
+    expect(infer([...condition(body), 0xd1, 0x48])).toEqual({
+      status: "inferred",
+      source: [
+        "if (arg1) {",
+        "  switch (arg1) {",
+        "    default:",
+        "      return false;",
+        "    case 0:",
+        "      if (arg1) {",
+        "        " + statement,
+        "      }",
+        "  }",
+        "}",
+        "return arg1;",
+      ].join("\n"),
+    });
+  },
+);
+
+it("requires independent agreement on the end of a guarded final case", () => {
+  const last = [0x26, 0x48];
+  const body = guardedTail(last);
+  for (const code of [
+    condition(guardedTail(last, -1)),
+    condition(guardedTail(last, 1)),
+    condition([...body, 0xc2, 1]),
+    body,
+    condition(guardedTail([0xd1])),
+  ])
+    expect(infer([...code, 0xd1, 0x48]).status).not.toBe("inferred");
+});

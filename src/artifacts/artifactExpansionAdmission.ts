@@ -1,41 +1,4 @@
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
-import type { Budget } from "../domain/budget.js";
-import {
-  artifactReaderLimitFailure,
-  type ArtifactReaderFailure,
-} from "../resources/index.js";
-
-export const chargeStreamedExpansion = (
-  budget: Budget,
-  bytes: number,
-): ArtifactReaderFailure | undefined => {
-  if (budget.tryCharge(bytes)) return undefined;
-  return artifactReaderLimitFailure(
-    "artifact_limits.expanded_bytes",
-    budget.maximum,
-    "bytes",
-    { lowerBound: BigInt(budget.used) + BigInt(bytes) },
-    "memory",
-  );
-};
-
-export const admitArtifactExpansion = (
-  declared: number | bigint,
-  encodedBytes: number,
-  expandedBytes: number | undefined,
-  boundary: "memory" | "capacity" = "capacity",
-): number => {
-  const budget = expandedBytes ?? artifactExpansionBudgetBytes(encodedBytes);
-  if (declared > budget)
-    throw artifactReaderLimitFailure(
-      "artifact_limits.expanded_bytes",
-      budget,
-      "bytes",
-      declared,
-      boundary,
-    );
-  return budget;
-};
+import { admitArtifactExpansion } from "../resources/index.js";
 
 export class StoredArtifactExpansion {
   #bytes = 0n;

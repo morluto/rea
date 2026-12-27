@@ -2,6 +2,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import {
   buildRomfsImage,
   type RomfsFixtureNode,
@@ -31,17 +33,10 @@ const readBoundary = async (
   expandedBytes?: number,
   limits?: RomfsReaderLimitOverrides,
 ) => {
-  const reader = new RomfsArtifactReader(
-    path,
-    undefined,
-    expandedBytes,
-    limits,
+  const reader = closedAfterTest(
+    new RomfsArtifactReader(path, undefined, expandedBytes, limits),
   );
-  try {
-    return await collectEntries(reader);
-  } finally {
-    await reader.close();
-  }
+  return await collectEntries(reader);
 };
 
 const traverseBoundary = async (
@@ -195,13 +190,17 @@ describe("RomfsArtifactReader boundaries", () => {
       }).bytes,
     );
 
-    await expect(readBoundary(path, 100)).rejects.toMatchObject({
+    const complete = await traverseBoundary(path, 100);
+    expect(complete.paths).toEqual(["a.bin"]);
+    expect(complete.failure).toMatchObject({
+      boundary: "capacity",
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
         effective_value: 100,
         required_value: 192,
       },
     });
+    expect(complete.failure).not.toHaveProperty("readerLimit.lower_bound");
 
     const admitted = await readBoundary(path, 192);
     expect(admitted).toHaveLength(3);
@@ -306,6 +305,7 @@ describe("RomfsArtifactReader partial inventories", () => {
     expect(partial.paths).toEqual(["a.bin"]);
     expect(partial.failure).toMatchObject({
       reason: "limit",
+      boundary: "capacity",
       readerLimit: {
         parameter: "artifact_limits.expanded_bytes",
         effective_value: 100,

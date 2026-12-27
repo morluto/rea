@@ -17,6 +17,8 @@ import { readFile, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { z } from "zod";
 
 import { runDirectAnalysis } from "../../../src/application/DirectAnalysis.js";
@@ -861,60 +863,58 @@ describe("snapshot output cleanup lifecycle", () => {
         .fn()
         .mockResolvedValueOnce(err(failure))
         .mockResolvedValue(ok(null));
-      const session = createTestBinarySession({
-        ...provider,
-        createClient: (target, options) => ({
-          ...provider.createClient(target, options),
-          close,
+      const session = closedAfterTest(
+        createTestBinarySession({
+          ...provider,
+          createClient: (target, options) => ({
+            ...provider.createClient(target, options),
+            close,
+          }),
         }),
+      );
+      const opened = await session.open(fixture.path);
+      if (!opened.ok) throw opened.error;
+      const analyzed = sourceEvidence
+        ? await session.execute("list_strings", { document: "fixture" })
+        : await session.execute("list_segments", {});
+      if (!analyzed.ok) throw analyzed.error;
+      const closed = await session.closeWithSnapshot(
+        fixture.snapshotPath,
+        false,
+      );
+      if (closed.ok) throw new Error("Expected close failure");
+      const committed = await readFile(fixture.snapshotPath);
+      const snapshot = await readAnalysisSnapshot(fixture.snapshotPath);
+      if (!snapshot.ok) throw snapshot.error;
+      if (sourceEvidence) expectSourceSnapshotRetained(snapshot.value);
+      const receipt = {
+        path: fixture.snapshotPath,
+        bytes: committed.byteLength,
+        primitive_entries: snapshot.value.entries.length,
+        workflow_entries: snapshot.value.workflow_entries.length,
+        evidence_records: snapshot.value.evidence_bundle.records.length,
+      };
+      expect(
+        projectAnalysisError(closed.error).details?.partial_observation,
+      ).toEqual({
+        saved_snapshot: receipt,
+        ...(cleanupObservation === undefined
+          ? {}
+          : { cleanup_observation: cleanupObservation }),
       });
-      try {
-        const opened = await session.open(fixture.path);
-        if (!opened.ok) throw opened.error;
-        const analyzed = sourceEvidence
-          ? await session.execute("list_strings", { document: "fixture" })
-          : await session.execute("list_segments", {});
-        if (!analyzed.ok) throw analyzed.error;
-        const closed = await session.closeWithSnapshot(
-          fixture.snapshotPath,
-          false,
-        );
-        if (closed.ok) throw new Error("Expected close failure");
-        const committed = await readFile(fixture.snapshotPath);
-        const snapshot = await readAnalysisSnapshot(fixture.snapshotPath);
-        if (!snapshot.ok) throw snapshot.error;
-        if (sourceEvidence) expectSourceSnapshotRetained(snapshot.value);
-        const receipt = {
-          path: fixture.snapshotPath,
-          bytes: committed.byteLength,
-          primitive_entries: snapshot.value.entries.length,
-          workflow_entries: snapshot.value.workflow_entries.length,
-          evidence_records: snapshot.value.evidence_bundle.records.length,
-        };
-        expect(
-          projectAnalysisError(closed.error).details?.partial_observation,
-        ).toEqual({
-          saved_snapshot: receipt,
-          ...(cleanupObservation === undefined
-            ? {}
-            : { cleanup_observation: cleanupObservation }),
-        });
-        expect((await session.close()).ok).toBe(true);
-        expect(close).toHaveBeenCalledTimes(2);
-        expect((await readFile(fixture.snapshotPath)).equals(committed)).toBe(
-          true,
-        );
-        expect(
-          projectAnalysisError(closed.error).details?.partial_observation,
-        ).toEqual({
-          saved_snapshot: receipt,
-          ...(cleanupObservation === undefined
-            ? {}
-            : { cleanup_observation: cleanupObservation }),
-        });
-      } finally {
-        await session.close();
-      }
+      expect((await session.close()).ok).toBe(true);
+      expect(close).toHaveBeenCalledTimes(2);
+      expect((await readFile(fixture.snapshotPath)).equals(committed)).toBe(
+        true,
+      );
+      expect(
+        projectAnalysisError(closed.error).details?.partial_observation,
+      ).toEqual({
+        saved_snapshot: receipt,
+        ...(cleanupObservation === undefined
+          ? {}
+          : { cleanup_observation: cleanupObservation }),
+      });
     },
   );
 
@@ -1218,7 +1218,7 @@ describe("direct analysis composed snapshot replay", () => {
       if (scenario.tool === "trace_feature")
         expect(parseEvidence(first).analysis_profile?.parameters).toMatchObject(
           {
-            workflow_revision: 9,
+            workflow_revision: 11,
             source_limitations: "provider-operation-caveats-v1",
           },
         );

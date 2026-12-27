@@ -13,8 +13,13 @@ on:
       - package-lock.json
       - scripts/ci/npm-toolchain-integrity.json
       - scripts/rea.mjs
+      - scripts/lib/cli-compiled-runtime.mjs
+      - scripts/lib/cli-process-environment.mjs
+      - scripts/lib/runtime-admission.mjs
       - src/application/InstalledReaPackage.ts
       - src/application/ClientRegistrationIdentity.ts
+      - src/application/Update.ts
+      - src/application/UpdateRuntime.ts
   workflow_dispatch:
 
 permissions:

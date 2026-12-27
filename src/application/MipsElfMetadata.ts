@@ -31,6 +31,7 @@ import { parseMipsGnuAttributes } from "./MipsGnuAttributes.js";
 
 const SHT_GNU_ATTRIBUTES = 0x6ffffff5;
 const MIPS_GNU_ATTRIBUTES_MAX_BYTES = 4096;
+const MIPS_ABI_FLAGS_BYTES = 24n;
 
 export interface MipsElfInspection {
   readonly abiFlags: MipsAbiFlags | null;
@@ -136,6 +137,7 @@ export const readMipsElfMetadata = async (
   if (programs.count === 0xffff || sections.count >= 0xff00)
     return err("extended or reserved MIPS ELF table numbering is unsupported");
   let record: Buffer | undefined;
+  let absentRecordHeader: number | undefined;
   let sharedLoad: MipsElfMetadata["sharedLoad"];
   let programHeaders: ElfProgramHeader[] | undefined;
   const relocationSections: MipsElfRelocationSection[] = [];
@@ -234,6 +236,14 @@ export const readMipsElfMetadata = async (
       found = true;
       const offset = declaredOffset;
       const size = declaredSize;
+      if (
+        "memorySize" in declaration &&
+        size === 0 &&
+        declaration.memorySize === MIPS_ABI_FLAGS_BYTES
+      ) {
+        absentRecordHeader = i;
+        continue;
+      }
       if (size !== 24)
         return err("unsupported MIPS ABI record size; expected 24 bytes");
       const candidate = await read(offset, 24, "ABI record");
@@ -262,6 +272,14 @@ export const readMipsElfMetadata = async (
         ? shared.value
         : { status: "unavailable", reason: shared.error };
     }
+  }
+  if (absentRecordHeader !== undefined) {
+    if (record !== undefined)
+      return err("conflicting MIPS program/section ABI declarations");
+    limitations.push({
+      kind: "unexamined_declarations",
+      message: `MIPS program header ${absentRecordHeader} declares an ABI flags record that has no bytes in this file, as in a separate debug file. Its declarations remain unknown; the original binary holds them.`,
+    });
   }
   const shared =
     metadata.type === 3

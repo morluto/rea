@@ -1694,6 +1694,10 @@ it("distinguishes file budgets from a size beyond the parameter maximum", () => 
     8n,
   );
   expect(bounded.limit).toMatchObject({ required_value: 8 });
+  expect(bounded.reportedLimits).toEqual({
+    max_file_bytes: 4,
+    observed_file_bytes: 8,
+  });
   expect(bounded.fixedAllowance).toBeUndefined();
   const tooLarge = parameterFileSizeConstraint(
     "inspect_evtx_archive",
@@ -1702,6 +1706,9 @@ it("distinguishes file budgets from a size beyond the parameter maximum", () => 
     9n,
   );
   expect(tooLarge.limit).toBeUndefined();
+  expect(projectAnalysisError(tooLarge)).toMatchObject({
+    details: { reported_limits: { max_file_bytes: 4, observed_file_bytes: 9 } },
+  });
   expect(tooLarge.fixedAllowance).toMatchObject({
     kind: "input",
     limit: 8,
@@ -1710,4 +1717,18 @@ it("distinguishes file budgets from a size beyond the parameter maximum", () => 
   expect(projectAnalysisError(tooLarge).remediation.action).toContain(
     "complete artifact",
   );
+  for (const size of [undefined, 9_007_199_254_740_993n]) {
+    const error = parameterFileSizeConstraint(
+      "inspect_evtx_archive",
+      "File is too large",
+      limit,
+      size,
+    );
+    expect(error.reportedLimits).toEqual({ max_file_bytes: 4 });
+    if (size === undefined) expect(error.limit).toEqual(limit);
+    else {
+      expect(error.limit).toBeUndefined();
+      expect(error.fixedAllowance).toMatchObject({ limit: 8 });
+    }
+  }
 });

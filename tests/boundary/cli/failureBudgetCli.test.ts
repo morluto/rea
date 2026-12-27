@@ -2,7 +2,13 @@ import { join } from "node:path";
 import { expect, it } from "vitest";
 
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
-import { publishCliAnalysisEvidence } from "../../../src/cli/analysisEvidenceDelivery.js";
+import {
+  CliInputFailure,
+  cliAnalysisFailure,
+  type CliAnalysisFailure,
+  cliFailureOutcome,
+} from "../../../src/cliLogging.js";
+import { publishCliEvidenceOutcome } from "../../../src/cli/analysisEvidenceDelivery.js";
 import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import {
   FAILURE_DELIVERY,
@@ -12,10 +18,9 @@ import { AnalysisResourceConstraintError } from "../../../src/domain/analysisErr
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
 import { analysisErrorProjectionSchema } from "../../../src/domain/analysisErrorProjectionSchema.js";
 import { DEFAULT_AGENT_RESULT_BUDGET_BYTES } from "../../../src/domain/analysisResourceLimits.js";
-import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
-// distinct-adapter: CLI calls publishCliAnalysisEvidence directly and checks retained cache-file delivery, complete failure fallback and interactive-terminal retrieval facts. MCP drives an in-memory client/server and checks session retention, resource links and property-based reply bounds.
+// distinct-adapter: CLI calls publishCliEvidenceOutcome directly and checks retained cache-file delivery, complete failure fallback and interactive-terminal retrieval facts. MCP drives an in-memory client/server and checks session retention, resource links and property-based reply bounds.
 
 const stopped = projectAnalysisError(
   new AnalysisResourceConstraintError(
@@ -25,7 +30,7 @@ const stopped = projectAnalysisError(
     { extracted_entries: 2000 },
   ),
 );
-const failure = {
+const projection = {
   ...stopped,
   details: {
     ...stopped.details,
@@ -37,28 +42,23 @@ const failure = {
       })),
     },
   },
-} as unknown as JsonValue;
+};
 
-const labelled = {
-  error: "Analysis failed",
-  ...(failure as Record<string, JsonValue>),
-} as JsonValue;
+const failure = cliAnalysisFailure(projection);
+const labelled = cliAnalysisFailure(projection, "Analysis failed");
 
 const publish = (
-  printed: JsonValue,
+  outcome: CliAnalysisFailure,
   retention?: { directory: string; capBytes: number },
 ) =>
   withCliEvidencePublication(
     () =>
-      publishCliAnalysisEvidence(
-        { ok: false, error: printed },
-        {
-          operation: "extract_artifact",
-          signal: new AbortController().signal,
-          detail: undefined,
-          evidenceOutput: undefined,
-        },
-      ),
+      publishCliEvidenceOutcome(outcome, {
+        operation: "extract_artifact",
+        signal: new AbortController().signal,
+        detail: undefined,
+        evidenceOutput: undefined,
+      }),
     retention === undefined ? {} : { retention },
   );
 
@@ -67,12 +67,13 @@ it.for([
   ["CLI-labelled", labelled, "Analysis failed"],
 ] as const)(
   "saves an over-budget %s failure to the retained cache and prints its bounded summary",
-  async ([, printed, label]) => {
+  async ([, original, label]) => {
+    const printed = original.value;
     expect(Buffer.byteLength(JSON.stringify(printed))).toBeGreaterThan(
       DEFAULT_AGENT_RESULT_BUDGET_BYTES,
     );
     const root = await createTestTempDirectory("rea-cli-failure-budget-");
-    const { value: output, failure: outcome } = await publish(printed, {
+    const { value: output, failure: outcome } = await publish(original, {
       directory: join(root, "evidence"),
       capBytes: 1024 * 1024 * 1024,
     });
@@ -128,9 +129,62 @@ it.for([
   },
 );
 
+it("keeps input fields on the CLI envelope and in the projected failure after retention", async () => {
+  const operation = "extract_artifact";
+  const root = await createTestTempDirectory("rea-cli-input-budget-");
+  const source = {
+    path: "fixtures/artifact.json",
+    reason: "read-failed",
+  } as const;
+  const failure = cliFailureOutcome(
+    new CliInputFailure(
+      new AnalysisResourceConstraintError(
+        operation,
+        "capacity",
+        "The fixture stopped mid-extraction.",
+        { entries: "x".repeat(DEFAULT_AGENT_RESULT_BUDGET_BYTES) },
+      ),
+      source,
+    ),
+  );
+  const retained = await withCliEvidencePublication(
+    () =>
+      publishCliEvidenceOutcome(failure, {
+        operation,
+        signal: new AbortController().signal,
+        detail: undefined,
+        evidenceOutput: undefined,
+      }),
+    {
+      retention: {
+        directory: join(root, "evidence"),
+        capBytes: 1024 * 1024 * 1024,
+      },
+    },
+  );
+  const fields = { input_path: source.path, input_reason: source.reason };
+  expect(retained.value).toMatchObject({
+    error: "Application workflow failed",
+    ...fields,
+    details: {
+      [FAILURE_DELIVERY]: {
+        retained: "cache-file",
+        complete_bytes: Buffer.byteLength(JSON.stringify(failure.value)),
+      },
+    },
+  });
+  expect(retained.failurePayload).toMatchObject({
+    code: "resource_constraint",
+    details: fields,
+  });
+  expect(Buffer.byteLength(JSON.stringify(retained.value))).toBeLessThanOrEqual(
+    DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+  );
+});
+
 it("prints the complete failure when the cache keeps nothing", async () => {
-  expect((await publish(failure)).value).toEqual(failure);
-  expect((await publish(labelled)).value).toEqual(labelled);
+  expect((await publish(failure)).value).toEqual(failure.value);
+  expect((await publish(labelled)).value).toEqual(labelled.value);
 });
 
 it("prints a bounded failure's retrieval facts on an interactive terminal", async () => {

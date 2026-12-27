@@ -26,7 +26,7 @@ export interface DesktopEntry {
   readonly categories: readonly string[];
   readonly mime_types: readonly string[];
   readonly terminal: boolean;
-  readonly hidden: boolean;
+  readonly hidden: boolean | null;
   readonly malformed_line?: number;
 }
 
@@ -41,7 +41,12 @@ const ENTRY = new RegExp(
   "su",
 );
 const valueEscape = new RegExp(DESKTOP_VALUE_ESCAPE, "gu");
-const BOOLEAN_TRUE = /^[ \t\f\r]*(?:true|1)[ \t\f\r]*$/u;
+const BOOLEAN_VALUE = /^[ \t\f\r]*(true|false|1|0)[ \t\f\r]*$/u;
+
+const readBoolean = (value: string): boolean | null => {
+  const token = BOOLEAN_VALUE.exec(value)?.[1];
+  return token === undefined ? null : token === "true" || token === "1";
+};
 
 const unescapeValue = (value: string): string =>
   value.replace(
@@ -103,7 +108,11 @@ const readDesktopEntryFields = (text: string) => {
   const parts = text.split(LINE_WITH_SEPARATOR);
   const fields = new Map<
     string,
-    { readonly value: string; readonly part: number }
+    {
+      readonly value: string;
+      readonly part: number;
+      readonly booleanValue: boolean | null | undefined;
+    }
   >();
   let group: string | undefined;
   let found = false;
@@ -133,11 +142,16 @@ const readDesktopEntryFields = (text: string) => {
     if (group !== DESKTOP_ENTRY_GROUP || entry.groups.locale !== undefined)
       continue;
     const { key, value } = entry.groups;
-    if (key !== undefined && value !== undefined)
+    if (key !== undefined && value !== undefined) {
+      const booleanValue =
+        key === "Terminal" || key === "Hidden" ? readBoolean(value) : undefined;
+      if (booleanValue === null) malformedLine ??= index / 2 + 1;
       fields.set(key, {
         value: key === "Type" ? value.trimEnd() : value,
         part: index,
+        booleanValue,
       });
+    }
   }
   return { parts, fields, found, malformedLine };
 };
@@ -152,6 +166,7 @@ export const parseDesktopEntry = (
     const value = rawField(key);
     return value === undefined ? null : unescapeValue(value);
   };
+  const hidden = fields.get("Hidden")?.booleanValue;
   return ok({
     type: field("Type"),
     name: field("Name"),
@@ -162,8 +177,8 @@ export const parseDesktopEntry = (
     startup_wm_class: field("StartupWMClass"),
     categories: listValue(rawField("Categories")),
     mime_types: listValue(rawField("MimeType")),
-    terminal: BOOLEAN_TRUE.test(rawField("Terminal") ?? ""),
-    hidden: BOOLEAN_TRUE.test(rawField("Hidden") ?? ""),
+    terminal: fields.get("Terminal")?.booleanValue ?? false,
+    hidden: hidden === undefined ? false : hidden,
     ...(malformedLine === undefined ? {} : { malformed_line: malformedLine }),
   });
 };
@@ -223,11 +238,11 @@ export interface DesktopExecContext {
 }
 
 const FILE_FIELD_CODES = new Set(["%f", "%F", "%u", "%U"]);
-const EXEC_FIELD_CODE = /%([A-Za-z%])/gu;
+const EXEC_FIELD_CODE = /%(.)/gsu;
 const DEPRECATED_FIELD_CODES = new Set(["d", "D", "n", "N", "v", "m"]);
 
 type DesktopExecFileArgument =
-  | { readonly kind: "standalone" }
+  | { readonly kind: "standalone"; readonly index: number }
   | {
       readonly kind: "embedded";
       readonly index: number;
@@ -249,7 +264,7 @@ export const expandDesktopExec = (
   let fileArgument: DesktopExecFileArgument | undefined;
   for (const token of tokens) {
     if (FILE_FIELD_CODES.has(token)) {
-      fileArgument ??= { kind: "standalone" };
+      fileArgument ??= { kind: "standalone", index: expanded.length };
       continue;
     }
     if (token === "%i") {
@@ -273,7 +288,9 @@ export const expandDesktopExec = (
       } else if (DEPRECATED_FIELD_CODES.has(code!)) removed = true;
       else return err({ code: field });
     }
-    argument += token.slice(consumed);
+    const remaining = token.slice(consumed);
+    if (remaining.includes("%")) return err({ code: "%" });
+    argument += remaining;
     if (fileOffset !== undefined)
       fileArgument ??= {
         kind: "embedded",
@@ -349,17 +366,24 @@ const FLATPAK_RUN_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--usb-list-file",
 ]);
 
+const flatpakApplicationId = (ref: string | undefined): string | null => {
+  if (ref === undefined || ref.startsWith("runtime/")) return null;
+  const name = ref.startsWith("app/") ? ref.slice(4) : ref;
+  const id = name.split("/", 1)[0];
+  return id && id !== "." && id !== ".." ? id : null;
+};
+
 const flatpakApplication = (argv: readonly string[], start: number) => {
   for (let index = start; index < argv.length; index += 1) {
     const token = argv[index] ?? "";
     if (token === "--")
       return {
-        application_id: argv[index + 1]?.split("/")[0] || null,
+        application_id: flatpakApplicationId(argv[index + 1]),
         argumentIndex: Math.min(index + 2, argv.length),
       };
     if (!token.startsWith("-"))
       return {
-        application_id: token.split("/")[0] || null,
+        application_id: flatpakApplicationId(token),
         argumentIndex: index + 1,
       };
     if (FLATPAK_RUN_VALUE_OPTIONS.has(token)) index += 1;

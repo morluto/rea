@@ -1,3 +1,4 @@
+import { appendFileSync } from "node:fs";
 import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -302,6 +303,59 @@ it.each([
             "Unknown tensor types prevent storage-size validation: FUTURE_F32",
           ),
         );
+    } finally {
+      readSpy.mockRestore();
+      await provider.close();
+    }
+  },
+);
+
+it.each([
+  { outcome: "a cancelled", changed: false, count: "At least 1" },
+  { outcome: "a completed", changed: true, count: "2" },
+])(
+  "retains nonzero GGUF padding found by $outcome scan in partial Evidence",
+  async ({ changed, count }) => {
+    const root = await createTestTempDirectory("rea-model-padding-partial-");
+    const path = join(root, "model.gguf");
+    const length = 2 * 1024 * 1024 + 16;
+    const fixture = ggufFixture({
+      tensors: [
+        {
+          name: "weight",
+          type: 0,
+          shape: [BigInt(length / 4)],
+          offset: 0n,
+          bytes: length,
+        },
+      ],
+    });
+    const bytes = Buffer.concat([fixture.bytes, Buffer.alloc(16)]);
+    bytes[fixture.header.length] = 1;
+    bytes[bytes.length - 1] = 1;
+    expect(fixture.dataOffset).toBeGreaterThan(fixture.header.length);
+    await writeFile(path, bytes);
+    const controller = new AbortController();
+    const readSpy = await spyOnModelReads(path, (position, bytesRead) => {
+      if (position < fixture.header.length || bytesRead === 0) return;
+      if (!changed) controller.abort();
+      else if (position + bytesRead === bytes.length)
+        appendFileSync(path, "changed");
+    });
+    const provider = new ModelArtifactProvider();
+    try {
+      const result = await provider.inspect(
+        { path, hash: "full" },
+        { signal: controller.signal },
+      );
+      if (result.ok) throw new Error("Expected an interrupted inspection");
+      expect(
+        parseEvidence(result.error.partialObservation).limitations.filter(
+          (line) => line.includes("alignment padding"),
+        ),
+      ).toEqual([
+        `${count} nonzero byte(s) in GGUF alignment padding, the first at offset ${String(fixture.header.length)}, were not decoded. GGUF pads with zero bytes.`,
+      ]);
     } finally {
       readSpy.mockRestore();
       await provider.close();

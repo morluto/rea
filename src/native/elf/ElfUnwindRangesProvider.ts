@@ -9,7 +9,7 @@ import {
 } from "../../resources/index.js";
 import type { ElfUnwindRangesPort } from "../../ports/binaryDiagnostics/ElfUnwindRangesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { parameterFileSizeConstraint } from "../../domain/analysisErrorCore.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   elfUnwindBudgetLimit,
@@ -88,18 +88,14 @@ const elfUnwindFailure = (
         return nativeStructureConstraint(OPERATION, failure);
       },
       fileSize: (failure) =>
-        new AnalysisResourceConstraintError(
+        parameterFileSizeConstraint(
           OPERATION,
-          "file-size",
           failure.message,
-          {
-            max_file_bytes: input.max_file_bytes,
-            max_ranges: input.max_ranges,
-          },
+          elfUnwindBudgetLimit("max_file_bytes", input.max_file_bytes),
+          failure.observedBytes,
           {
             cause: failure,
-            retryable: false,
-            limit: elfUnwindBudgetLimit("max_file_bytes", input.max_file_bytes),
+            reportedLimitContext: { max_ranges: input.max_ranges },
           },
         ),
     },

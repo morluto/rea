@@ -1,6 +1,6 @@
 import { HOST_PLATFORM } from "../../../src/platform/HostPlatform.js";
 import { PRODUCT_IDENTITY } from "../../../src/identity.js";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,12 +12,9 @@ import {
   clientSkillDirectories,
   supportedClients,
 } from "../../../src/application/SupportedClients.js";
-import { systemUninstallHost } from "../../../src/application/Uninstall.js";
 import { MCP_STARTUP_POLICY } from "../../../src/config/mcpStartupPolicy.js";
-import {
-  createTestTempDirectory,
-  fixturePathExists,
-} from "../../fixtures/temporaryDirectory.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { clientConfigurationFile } from "../../support/clientConfigurationFile.js";
 import { clearClientLocationEnvironment } from "../../fixtures/clientEnvironment.js";
 
 const command = currentClientRegistrationCommand();
@@ -30,14 +27,6 @@ const kimiPath = (
   platform: NodeJS.Platform,
   env: Parameters<typeof supportedClients>[2] = {},
 ) => supportedClients(home, platform, env).find(({ name }) => name === "kimi");
-
-const readKimiStatus = async (home: string) =>
-  (
-    await readClientRegistrationStatuses(home, undefined, {
-      platform: HOST_PLATFORM.platform,
-      environment: {},
-    })
-  ).find(({ client: name }) => name === "kimi");
 
 const expectedRegistration = (
   launcher: readonly string[],
@@ -81,49 +70,40 @@ describe("Kimi Code configuration paths and skills", () => {
   });
 });
 
-const kimiClientFixture = (prefix: string) => async () => {
-  const home = await createTestTempDirectory(prefix);
+const kimiClient = async () => {
+  const home = await createTestTempDirectory("rea-kimi-");
   const client = kimiPath(home, process.platform, {});
   if (client?.markerPath === undefined)
     throw new Error("missing Kimi Code client");
   await mkdir(client.markerPath, { recursive: true });
-  return { home, client } as const;
+  const file = clientConfigurationFile(home, client, command);
+  return {
+    ...file,
+    registration: async () => JSON.parse(await file.read()).mcpServers.rea,
+    writeRegistration: (rea: object) =>
+      file.write(JSON.stringify({ mcpServers: { rea } })),
+  };
 };
 
 describe("Kimi Code registration lifecycle", () => {
-  const kimiClient = kimiClientFixture("rea-kimi-");
-
   it("preserves the caller's enabledTools selection during refresh", async () => {
-    const { client } = await kimiClient();
+    const file = await kimiClient();
     const enabledTools = ["binary_session", "analyze_javascript_application"];
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: "npx",
-            args: ["-y", "rea-agents@6.6.0", "mcp"],
-            enabledTools,
-          },
-        },
-      }),
-    );
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("configured");
-    expect(
-      JSON.parse(await readFile(client.configPath, "utf8")).mcpServers.rea,
-    ).toEqual({
+    await file.writeRegistration({
+      command: "npx",
+      args: ["-y", "rea-agents@6.6.0", "mcp"],
+      enabledTools,
+    });
+    expect((await file.setup()).status).toBe("configured");
+    expect(await file.registration()).toEqual({
       ...expectedRegistration(command),
       enabledTools,
     });
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("unchanged");
+    expect((await file.setup()).status).toBe("unchanged");
   });
 
   it("keeps a longer selected timeout, raises a shorter one, and keeps backups idempotent", async () => {
-    const { home, client } = await kimiClient();
+    const file = await kimiClient();
     const original = JSON.stringify({
       mcpServers: {
         rea: {
@@ -133,53 +113,40 @@ describe("Kimi Code registration lifecycle", () => {
         },
       },
     });
-    await writeFile(client.configPath, original);
+    await file.write(original);
 
-    expect(
-      await configureClientConfiguration(client, {}, command),
-    ).toMatchObject({
+    expect(await file.setup()).toMatchObject({
       status: "configured",
-      backupPath: `${client.configPath}.rea.backup`,
+      backupPath: `${file.client.configPath}.rea.backup`,
     });
-    expect(
-      JSON.parse(await readFile(client.configPath, "utf8")).mcpServers.rea,
-    ).toEqual({
+    expect(await file.registration()).toEqual({
       ...expectedRegistration(command),
       startupTimeoutMs: 90_000,
       toolTimeoutMs: 450_000,
     });
-    expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
-      original,
-    );
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    expect(await file.readBackup()).toBe(original);
+    expect(await file.setup()).toEqual({
       status: "unchanged",
     });
-    expect(await readKimiStatus(home)).toMatchObject({
+    expect(await file.status()).toMatchObject({
       state: "aligned",
       remediation: null,
     });
   });
 
   it("derives a client deadline beyond Node's timer ceiling for an alternative provider selector", async () => {
-    const { client } = await kimiClient();
+    const file = await kimiClient();
     expect(
-      await configureClientConfiguration(
-        client,
-        {
-          REA_ANALYSIS_PROVIDER: "ida",
-          REA_GHIDRA_STARTUP_TIMEOUT_MS: "2147483647",
-        },
-        command,
-      ),
+      await file.setup({
+        REA_ANALYSIS_PROVIDER: "ida",
+        REA_GHIDRA_STARTUP_TIMEOUT_MS: "2147483647",
+      }),
     ).toMatchObject({ status: "configured" });
-    expect(
-      JSON.parse(await readFile(client.configPath, "utf8")).mcpServers.rea
-        .toolTimeoutMs,
-    ).toBe(2_147_603_647);
+    expect((await file.registration()).toolTimeoutMs).toBe(2_147_603_647);
   });
 
   it("registers without type, preserves unrelated settings, backs up, and is idempotent", async () => {
-    const { home, client } = await kimiClient();
+    const file = await kimiClient();
     const original = `{
   "customSetting": { "enabled": true },
   "mcpServers": {
@@ -187,13 +154,13 @@ describe("Kimi Code registration lifecycle", () => {
   }
 }
 `;
-    await writeFile(client.configPath, original);
+    await file.write(original);
 
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    expect(await file.setup()).toEqual({
       status: "configured",
-      backupPath: `${client.configPath}.rea.backup`,
+      backupPath: `${file.client.configPath}.rea.backup`,
     });
-    const text = await readFile(client.configPath, "utf8");
+    const text = await file.read();
     expect(JSON.parse(text)).toEqual({
       customSetting: { enabled: true },
       mcpServers: {
@@ -203,22 +170,18 @@ describe("Kimi Code registration lifecycle", () => {
     });
     expect(text).not.toContain('"type"');
     expect(text).not.toContain('"transport"');
-    expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
-      original,
-    );
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    expect(await file.readBackup()).toBe(original);
+    expect(await file.setup()).toEqual({
       status: "unchanged",
     });
-    expect(await readFile(client.configPath, "utf8")).toBe(text);
-    expect(await readKimiStatus(home)).toMatchObject({
+    expect(await file.read()).toBe(text);
+    expect(await file.status()).toMatchObject({
       state: "aligned",
       command,
     });
 
-    expect((await systemUninstallHost(home).removeClient(client)).status).toBe(
-      "removed",
-    );
-    expect(JSON.parse(await readFile(client.configPath, "utf8"))).toEqual({
+    expect((await file.uninstall()).status).toBe("removed");
+    expect(JSON.parse(await file.read())).toEqual({
       customSetting: { enabled: true },
       mcpServers: {
         other: { command: "other-server", startupTimeoutMs: 5000 },
@@ -228,10 +191,8 @@ describe("Kimi Code registration lifecycle", () => {
 });
 
 describe("Kimi Code input-schema profile selection", () => {
-  const kimiClient = kimiClientFixture("rea-kimi-schema-profile-");
-
   it("refuses to preserve a stored removed full profile", async () => {
-    const { client } = await kimiClient();
+    const file = await kimiClient();
     const stored = JSON.stringify({
       mcpServers: {
         rea: {
@@ -241,29 +202,21 @@ describe("Kimi Code input-schema profile selection", () => {
         },
       },
     });
-    await writeFile(client.configPath, stored);
+    await file.write(stored);
 
-    expect(
-      (await configureClientConfiguration(client, {}, command)).status,
-    ).toBe("failed");
-    expect(await readFile(client.configPath, "utf8")).toBe(stored);
+    expect((await file.setup()).status).toBe("failed");
+    expect(await file.read()).toBe(stored);
   });
 
   it("uses the caller's explicit compact profile", async () => {
-    const { home, client } = await kimiClient();
+    const file = await kimiClient();
     expect(
-      (
-        await configureClientConfiguration(
-          client,
-          { REA_MCP_INPUT_SCHEMA_PROFILE: "compact" },
-          command,
-        )
-      ).status,
+      (await file.setup({ REA_MCP_INPUT_SCHEMA_PROFILE: "compact" })).status,
     ).toBe("configured");
-    expect(
-      JSON.parse(await readFile(client.configPath, "utf8")).mcpServers.rea,
-    ).toEqual(expectedRegistration(command, "compact"));
-    expect(await readKimiStatus(home)).toMatchObject({
+    expect(await file.registration()).toEqual(
+      expectedRegistration(command, "compact"),
+    );
+    expect(await file.status()).toMatchObject({
       state: "aligned",
       command,
     });
@@ -272,67 +225,44 @@ describe("Kimi Code input-schema profile selection", () => {
   it.each([["compact", "full"]] as const)(
     "lets explicit setup %s replace stored %s",
     async (overrideProfile, storedProfile) => {
-      const { client } = await kimiClient();
-      await writeFile(
-        client.configPath,
-        JSON.stringify({
-          mcpServers: {
-            rea: {
-              command: "npx",
-              args: ["-y", "rea-agents@6.6.0", "mcp"],
-              env: { REA_MCP_INPUT_SCHEMA_PROFILE: storedProfile },
-            },
-          },
-        }),
-      );
+      const file = await kimiClient();
+      await file.writeRegistration({
+        command: "npx",
+        args: ["-y", "rea-agents@6.6.0", "mcp"],
+        env: { REA_MCP_INPUT_SCHEMA_PROFILE: storedProfile },
+      });
 
       expect(
-        (
-          await configureClientConfiguration(
-            client,
-            { REA_MCP_INPUT_SCHEMA_PROFILE: overrideProfile },
-            command,
-          )
-        ).status,
+        (await file.setup({ REA_MCP_INPUT_SCHEMA_PROFILE: overrideProfile }))
+          .status,
       ).toBe("configured");
-      expect(
-        JSON.parse(await readFile(client.configPath, "utf8")).mcpServers.rea,
-      ).toEqual(expectedRegistration(command, overrideProfile));
+      expect(await file.registration()).toEqual(
+        expectedRegistration(command, overrideProfile),
+      );
     },
   );
 
   it("reports an omitted-profile registration aligned because compact is the server default", async () => {
-    const { home, client } = await kimiClient();
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            command: command[0],
-            args: command.slice(1),
-            startupTimeoutMs: MCP_STARTUP_POLICY.clientStartupTimeoutMs,
-            toolTimeoutMs: 450_000,
-          },
-        },
-      }),
-    );
+    const file = await kimiClient();
+    await file.writeRegistration({
+      command: command[0],
+      args: command.slice(1),
+      startupTimeoutMs: MCP_STARTUP_POLICY.clientStartupTimeoutMs,
+      toolTimeoutMs: 450_000,
+    });
 
-    expect(await readKimiStatus(home)).toMatchObject({
+    expect(await file.status()).toMatchObject({
       state: "aligned",
       command,
     });
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    expect(await file.setup()).toEqual({
       status: "unchanged",
     });
-    expect(
-      JSON.parse(await readFile(client.configPath, "utf8")).mcpServers.rea,
-    ).toEqual(expectedRegistration(command));
+    expect(await file.registration()).toEqual(expectedRegistration(command));
   });
 });
 
 describe("Kimi Code package launchers", () => {
-  const kimiClient = kimiClientFixture("rea-kimi-launcher-");
-
   it.each([
     ["npx", "linux"],
     ["bunx", "linux"],
@@ -341,7 +271,7 @@ describe("Kimi Code package launchers", () => {
   ] as const)(
     "migrates the legacy %s launcher on %s",
     async (runner, platform) => {
-      const { home, client } = await kimiClient();
+      const file = await kimiClient();
       const pinned = PRODUCT_IDENTITY.registrationPackageSpecifier;
       const previous =
         runner === "npx"
@@ -350,11 +280,11 @@ describe("Kimi Code package launchers", () => {
       const legacy =
         platform === "win32" ? ["cmd.exe", "/d", "/c", ...previous] : previous;
       expect(
-        (await configureClientConfiguration(client, {}, legacy)).status,
+        (await configureClientConfiguration(file.client, {}, legacy)).status,
       ).toBe("configured");
       expect(
         (
-          await readClientRegistrationStatuses(home, undefined, {
+          await readClientRegistrationStatuses(file.home, undefined, {
             platform,
             environment: {},
           })
@@ -362,20 +292,20 @@ describe("Kimi Code package launchers", () => {
       ).toMatchObject({ state: "stale" });
       const launcher = currentClientRegistrationCommand({ platform });
       expect(
-        (await configureClientConfiguration(client, {}, launcher)).status,
+        (await configureClientConfiguration(file.client, {}, launcher)).status,
       ).toBe("configured");
-      expect(
-        JSON.parse(await readFile(client.configPath, "utf8")).mcpServers.rea,
-      ).toEqual(expectedRegistration(launcher));
+      expect(await file.registration()).toEqual(expectedRegistration(launcher));
       expect(
         (
-          await readClientRegistrationStatuses(home, undefined, {
+          await readClientRegistrationStatuses(file.home, undefined, {
             platform,
             environment: {},
           })
         ).find(({ client: name }) => name === "kimi"),
       ).toMatchObject({ state: "aligned", command: launcher });
-      expect(await configureClientConfiguration(client, {}, launcher)).toEqual({
+      expect(
+        await configureClientConfiguration(file.client, {}, launcher),
+      ).toEqual({
         status: "unchanged",
       });
     },
@@ -383,24 +313,16 @@ describe("Kimi Code package launchers", () => {
 });
 
 describe("Kimi Code transport validation", () => {
-  const kimiClient = kimiClientFixture("rea-kimi-validation-");
-
   it("creates a registration in a zero-byte file and accepts whitespace-only files", async () => {
-    const { home, client } = await kimiClient();
+    const file = await kimiClient();
     for (const original of ["", " \n\t"]) {
-      await writeFile(client.configPath, original);
-      expect(
-        (await configureClientConfiguration(client, {}, command)).status,
-      ).toBe("configured");
-      expect(
-        JSON.parse(await readFile(client.configPath, "utf8")).mcpServers.rea,
-      ).toEqual(expectedRegistration(command));
-      expect(await configureClientConfiguration(client, {}, command)).toEqual({
+      await file.write(original);
+      expect((await file.setup()).status).toBe("configured");
+      expect(await file.registration()).toEqual(expectedRegistration(command));
+      expect(await file.setup()).toEqual({
         status: "unchanged",
       });
-      expect(
-        (await systemUninstallHost(home).removeClient(client)).status,
-      ).toBe("removed");
+      expect((await file.uninstall()).status).toBe("removed");
     }
   });
 
@@ -410,46 +332,34 @@ describe("Kimi Code transport validation", () => {
     '{"mcpServers": {},}',
     '\uFEFF{"mcpServers": {}}',
   ])("rejects invalid strict JSON %j without writes", async (original) => {
-    const { client } = await kimiClient();
-    await writeFile(client.configPath, original);
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    const file = await kimiClient();
+    await file.write(original);
+    expect(await file.setup()).toEqual({
       status: "failed",
       reason: "readback",
     });
-    expect(await readFile(client.configPath, "utf8")).toBe(original);
-    expect(await fixturePathExists(`${client.configPath}.rea.backup`)).toBe(
-      false,
-    );
+    expect(await file.read()).toBe(original);
+    await file.expectNoBackup();
   });
 
   it("accepts explicit stdio transport without causing repeated rewrites", async () => {
-    const { home, client } = await kimiClient();
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            transport: "stdio",
-            ...expectedRegistration(command),
-          },
-        },
-      }),
-    );
-    expect(await readKimiStatus(home)).toMatchObject({
+    const file = await kimiClient();
+    await file.writeRegistration({
+      transport: "stdio",
+      ...expectedRegistration(command),
+    });
+    expect(await file.status()).toMatchObject({
       state: "aligned",
       command,
     });
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    expect(await file.setup()).toEqual({
       status: "unchanged",
     });
-    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+    expect(await file.setup()).toEqual({
       status: "unchanged",
     });
-    expect(
-      JSON.parse(await readFile(client.configPath, "utf8")).mcpServers.rea
-        .transport,
-    ).toBe("stdio");
-    expect(await readKimiStatus(home)).toMatchObject({
+    expect((await file.registration()).transport).toBe("stdio");
+    expect(await file.status()).toMatchObject({
       state: "aligned",
       command,
     });
@@ -458,19 +368,12 @@ describe("Kimi Code transport validation", () => {
   it.each(["sse"])(
     "rejects explicit transport %j instead of silently accepting another protocol",
     async (transport) => {
-      const { home, client } = await kimiClient();
-      await writeFile(
-        client.configPath,
-        JSON.stringify({
-          mcpServers: {
-            rea: {
-              transport,
-              ...expectedRegistration(command),
-            },
-          },
-        }),
-      );
-      expect(await readKimiStatus(home)).toMatchObject({
+      const file = await kimiClient();
+      await file.writeRegistration({
+        transport,
+        ...expectedRegistration(command),
+      });
+      expect(await file.status()).toMatchObject({
         state: "invalid",
         command: [],
       });
@@ -479,8 +382,6 @@ describe("Kimi Code transport validation", () => {
 });
 
 describe("Kimi Code timeout alignment", () => {
-  const kimiClient = kimiClientFixture("rea-kimi-timeout-");
-
   it.each([
     ["startupTimeoutMs", 1, "stale"],
     ["toolTimeoutMs", 1, "stale"],
@@ -489,28 +390,25 @@ describe("Kimi Code timeout alignment", () => {
     ["startupTimeoutMs", undefined, "stale"],
     ["toolTimeoutMs", undefined, "stale"],
   ] as const)("reports %s timeout %j as %s", async (field, value, state) => {
-    const { home, client } = await kimiClient();
+    const file = await kimiClient();
     const registration = {
       ...expectedRegistration(command),
       [field]: value,
     };
-    await writeFile(
-      client.configPath,
-      JSON.stringify({ mcpServers: { rea: registration } }),
-    );
-    expect(await readKimiStatus(home)).toMatchObject({ state });
+    await file.writeRegistration(registration);
+    expect(await file.status()).toMatchObject({ state });
   });
 
   it("uses a direct installed REA command without requiring a package runner", async () => {
-    const { home, client } = await kimiClient();
-    const entry = join(home, "scripts", "rea.mjs");
+    const file = await kimiClient();
+    const entry = join(file.home, "scripts", "rea.mjs");
     const launcher = [process.execPath, entry, "mcp"];
     expect(
-      (await configureClientConfiguration(client, {}, launcher)).status,
+      (await configureClientConfiguration(file.client, {}, launcher)).status,
     ).toBe("configured");
     expect(
       (
-        await readClientRegistrationStatuses(home, entry, {
+        await readClientRegistrationStatuses(file.home, entry, {
           platform: HOST_PLATFORM.platform,
           environment: {},
         })
@@ -519,19 +417,12 @@ describe("Kimi Code timeout alignment", () => {
   });
 
   it("leaves a foreign rea-key registration out of aligned state", async () => {
-    const { home, client } = await kimiClient();
-    await writeFile(
-      client.configPath,
-      JSON.stringify({
-        mcpServers: {
-          rea: {
-            ...expectedRegistration(command),
-            command: "another-package",
-            args: ["mcp"],
-          },
-        },
-      }),
-    );
-    expect(await readKimiStatus(home)).toMatchObject({ state: "stale" });
+    const file = await kimiClient();
+    await file.writeRegistration({
+      ...expectedRegistration(command),
+      command: "another-package",
+      args: ["mcp"],
+    });
+    expect(await file.status()).toMatchObject({ state: "stale" });
   });
 });

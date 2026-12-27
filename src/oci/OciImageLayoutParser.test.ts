@@ -545,6 +545,7 @@ it.each([
   ],
   ["annotations", ["x"], "annotations is not a JSON object; it is not modeled"],
   ["platform", [], "platform is not a JSON object; it is not modeled"],
+  ["platform", null, "platform is not a JSON object; it is not modeled"],
   [
     "platform",
     { os: 7, architecture: "amd64" },
@@ -565,6 +566,48 @@ it.each([
     expect(report.coverage.status).toBe("partial");
   },
 );
+
+it.each([
+  [{}, "os, architecture"],
+  [{ os: "linux", architecture: null }, "architecture"],
+  [{ architecture: "arm64", os: "  " }, "os"],
+])(
+  "reports an incomplete platform %j without dropping the descriptor",
+  async (platform, missing) => {
+    const { root } = await layoutFixture();
+    await editIndex(root, (_index, entry) => {
+      entry.platform = { ...platform, variant: "v8" };
+    });
+    const report = await inspectLayout(root);
+    expect(report.findings).toEqual([
+      malformedFinding(`manifests[0] platform lacks nonempty ${missing}.`),
+    ]);
+    expect(report.coverage.status).toBe("partial");
+    expect(report.indexes[0]?.entries[0]?.platform?.variant).toBe("v8");
+    expect(report.images).toHaveLength(1);
+  },
+);
+
+it("allows a platform extension on a layer without index platform fields", async () => {
+  const { root } = await layoutWithLayer((layer) => {
+    layer.platform = { variant: "v8" };
+  });
+  const report = await inspectLayout(root);
+  expect(report.images[0]?.layers).toHaveLength(1);
+  expect(report.findings).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
+
+it("allows a descriptor to omit the entire platform", async () => {
+  const { root } = await layoutFixture();
+  await editIndex(root, (_index, entry) => {
+    delete entry.platform;
+  });
+  const report = await inspectLayout(root);
+  expect(report.indexes[0]?.entries[0]?.platform).toBeNull();
+  expect(report.findings).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
 
 it("keeps readable index entry annotations and platform without findings", async () => {
   const { root } = await layoutFixture();
@@ -1677,6 +1720,34 @@ it("keeps the completed inventory when reader cleanup fails, then retries cleanu
 });
 
 it.each([
+  ["2.0.0", '"2.0.0"'],
+  [" 1.0.0 ", '" 1.0.0 "'],
+  ["x".repeat(33), "(a 33-character string)"],
+])(
+  "refuses unsupported OCI layout version %s before reading the index",
+  async (layoutVersion, display) => {
+    const { root } = await layoutFixture({ layoutVersion });
+    const content = await readFile(join(root, "oci-layout"));
+    await writeIndex(root, "{invalid");
+    const primary = primaryAnalysisError(await providerFailure(root));
+    expect(primary).toMatchObject({
+      _tag: "AnalysisTargetFailureError",
+      failure: {
+        kind: "unsupported",
+        format: OCI_IMAGE_LAYOUT_FORMAT,
+        field: "imageLayoutVersion",
+        detail: expect.stringContaining(`imageLayoutVersion ${display}`),
+      },
+      partialObservation: {
+        ...OCI_LAYOUT_SNAPSHOT,
+        sha256: createHash("sha256").update(content).digest("hex"),
+        bytes: content.length,
+      },
+    });
+  },
+);
+
+it.each([
   ["invalid UTF-8", Buffer.from([0x7b, 0xff, 0x7d]), "is not valid UTF-8"],
   ["invalid JSON", "{not json", "is not valid JSON"],
   [
@@ -2224,6 +2295,32 @@ const EMPTY_RECORD_BYTES = jsonByteLength({
   comment: null,
 });
 
+it("keeps each history author separate from the image author and charges its JSON bytes", async () => {
+  const author = 'Build "α"\nstep';
+  const root = await sharedLayerLayout(
+    1,
+    0,
+    imageConfig({
+      author: "image owner",
+      history: [
+        { author, created_by: "set label", empty_layer: true },
+        { author: "", empty_layer: true },
+        { empty_layer: true },
+      ],
+    }),
+  );
+  const [image] = (await inspectLayout(root)).images;
+  if (image === undefined) throw new Error("expected an image");
+  expect(image.author).toBe("image owner");
+  expect(image.history[0]).toMatchObject({ author, created_by: "set label" });
+  expect(image.history[1]).toHaveProperty("author", "");
+  expect(image.history[2]).not.toHaveProperty("author");
+  const bytes = configFactBytes(image);
+  const exact = await inspectLayout(root, { max_config_bytes: bytes });
+  expect(exact.images[0]?.history).toEqual(image.history);
+  await expectConfigBudgetRefusal(root, bytes - 1);
+});
+
 it("charges expanded history records rather than config source bytes", async () => {
   const config = sparseHistory(256);
   const root = await sharedLayerLayout(1, 1, config);
@@ -2328,6 +2425,23 @@ const runtime = (members: JsonObject) => (document: JsonObject) => {
 
 it.each<[string, (document: JsonObject) => void, string[], JsonObject]>([
   [
+    "a missing operating system and blank architecture",
+    (document) => {
+      delete document.os;
+      document.architecture = "  ";
+    },
+    ["lacks nonempty os, architecture."],
+    { os: null, architecture: null, user: "nobody" },
+  ],
+  [
+    "a null architecture",
+    (document) => {
+      document.architecture = null;
+    },
+    ["lacks nonempty architecture."],
+    { architecture: null, user: "nobody" },
+  ],
+  [
     "invalid rootfs.diff_ids members",
     (document) => {
       document.rootfs = { diff_ids: ["", "sha256:kept", 7, ""] };
@@ -2369,6 +2483,35 @@ it.each<[string, (document: JsonObject) => void, string[], JsonObject]>([
         expect.objectContaining({ empty_layer: false }),
       ]),
     },
+  ],
+  [
+    "a rootfs type other than layers",
+    (document) => {
+      document.rootfs = { type: "overlayfs", diff_ids: ["sha256:kept"] };
+    },
+    ['rootfs.type "overlayfs" is not "layers"; its diff IDs are not modeled.'],
+    { user: "nobody", rootfs_diff_ids: [] },
+  ],
+  [
+    "a rootfs type with a long custom name",
+    (document) => {
+      document.rootfs = { type: "x".repeat(40), diff_ids: ["sha256:kept"] };
+    },
+    [
+      'rootfs.type (a 40-character string) is not "layers"; its diff IDs are not modeled.',
+    ],
+    { user: "nobody", rootfs_diff_ids: [] },
+  ],
+  [
+    "a rootfs type expressed as an object",
+    (document) => {
+      document.rootfs = {
+        type: { filesystem: "layers" },
+        diff_ids: ["sha256:kept"],
+      };
+    },
+    ['rootfs.type (an object) is not "layers"; its diff IDs are not modeled.'],
+    { user: "nobody", rootfs_diff_ids: [] },
   ],
   [
     "malformed leaf fields",
@@ -2432,11 +2575,12 @@ it.each<[string, (document: JsonObject) => void, string[], JsonObject]>([
     "malformed history record fields",
     (document) => {
       document.history = [
-        { created_by: 7, empty_layer: "false", comment: "kept" },
+        { created_by: 7, author: 42, empty_layer: "false", comment: "kept" },
       ];
     },
     [
       "history has 1 member whose created_by is not a string, first at [0]; it is not modeled.",
+      "history has 1 member whose author is not a string, first at [0]; it is not modeled.",
       "history has 1 member whose empty_layer is not a boolean, first at [0]; it is not modeled.",
     ],
     { history: [{ ...EMPTY_HISTORY_RECORD, comment: "kept" }] },

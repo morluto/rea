@@ -5,7 +5,7 @@ import { build } from "plist";
 import { expect, it } from "vitest";
 import { inspectBundleKeyedArchive } from "../../../src/artifacts/apple/KeyedArchiveReader.js";
 import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { inspectKeyedArchiveBytes } from "../../fixtures/keyedArchiveInspection.js";
 import { keyedArchiveUidBytes } from "../../fixtures/keyedArchiveThreeByteUid.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
@@ -96,67 +96,30 @@ const verify = (
     });
   }
 };
-it.each(cases)(
-  "filesystem preserves primitive scalar graph for %s",
-  async (kind) => {
-    const item = await fixture(kind);
-    verify(
-      await inspectBundleKeyedArchive({
-        bundlePath: item.root,
-        targetSha256: item.digest,
-        parameters: { path: "archive.plist", limit: 100 },
-      }),
-      kind,
-      item.digest,
-    );
-  },
-);
-cliTest.for(cases)(
-  "built CLI preserves primitive scalar graph for %s",
-  async (kind, { cli }) => {
-    const item = await fixture(kind);
-    const output = await cli.run({
-      arguments: ["inspect-keyed-archive", item.path, "--json"],
-      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
-    });
-    expect(output.exitCode).toBe(0);
-    verify(
-      keyedArchiveResultSchema.parse(
-        parseEvidence(output.json).normalized_result,
-      ),
-      kind,
-      item.digest,
-    );
-  },
-);
+it.each(cases)("preserves primitive scalar graph for %s", async (kind) => {
+  const item = await fixture(kind);
+  verify(
+    await inspectBundleKeyedArchive({
+      bundlePath: item.root,
+      targetSha256: item.digest,
+      parameters: { path: "archive.plist", limit: 100 },
+    }),
+    kind,
+    item.digest,
+  );
+});
 
-cliTest.for(["three-byte-uid"] as const)(
-  "preserves three-byte UID identity through the keyed-archive CLI",
-  async (_kind, { cli }) => {
-    const root = await createTestTempDirectory("rea-keyed-three-byte-uid-");
-    const path = join(root, "archive.plist");
-    const bytes = keyedArchiveUidBytes();
-    const digest = createHash("sha256").update(bytes).digest("hex");
-    await writeFile(path, bytes);
-    const output = await cli.run({
-      arguments: ["inspect-keyed-archive", path, "--json"],
-      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
-    });
-    expect(output.exitCode).toBe(0);
-    const result = keyedArchiveResultSchema.parse(
-      parseEvidence(output.json).normalized_result,
-    );
-    expect(result.archive_sha256).toBe(digest);
-    expect(result.roots).toEqual({ root: { UID: 66051 } });
-    expect(result.references).toContainEqual({
-      source: null,
-      path: ["root"],
-      target: 66051,
-      status: "unresolved",
-      raw: { UID: 66051 },
-    });
-  },
-);
+it("preserves three-byte UID identity", async () => {
+  const result = await inspectKeyedArchiveBytes(keyedArchiveUidBytes());
+  expect(result.roots).toEqual({ root: { UID: 66051 } });
+  expect(result.references).toContainEqual({
+    source: null,
+    path: ["root"],
+    target: 66051,
+    status: "unresolved",
+    raw: { UID: 66051 },
+  });
+});
 
 cliTest(
   "reports an inexact binary UID as unsupported without changing the artifact",

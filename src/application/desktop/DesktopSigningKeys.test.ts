@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { sha256 as digest } from "../../../tests/support/sha256.js";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,7 +16,28 @@ import { capture } from "./desktopCapture.fixture.js";
 import { retainSigningKeys } from "./DesktopSigningKeys.js";
 
 const KEY = Buffer.from("typora public keyring\n");
-const SHA256 = createHash("sha256").update(KEY).digest("hex");
+const SHA256 = digest(KEY);
+
+const signed = (
+  host: string,
+  bytes: Buffer,
+  supplies: readonly string[] = [],
+): AptRepository => ({
+  source: `https://${host}/linux ./ Packages`,
+  sources_file: `/etc/apt/sources.list.d/${host}.list`,
+  uri: `https://${host}/linux`,
+  suite: "./",
+  components: [],
+  architectures: [],
+  release: "stable",
+  signing_key: {
+    path: `/etc/apt/trusted.gpg.d/${host}.gpg`,
+    sha256: digest(bytes),
+    format: "binary",
+    fingerprint: digest(bytes).slice(0, 40).toUpperCase(),
+  },
+  supplies: [...supplies],
+});
 
 const withKey = (): DesktopApplicationInventory => {
   const { application } = capture();
@@ -24,37 +45,23 @@ const withKey = (): DesktopApplicationInventory => {
     ...application,
     package: {
       ...application.package,
-      apt_repositories: [
-        {
-          source: "https://downloads.typora.io/linux ./ Packages",
-          sources_file: "/etc/apt/sources.list.d/typora.list",
-          uri: "https://downloads.typora.io/linux",
-          suite: "./",
-          components: [],
-          architectures: [],
-          release: "stable",
-          signing_key: {
-            path: "/etc/apt/trusted.gpg.d/typora.gpg",
-            sha256: SHA256,
-            format: "binary",
-            fingerprint: "4AC441BE68B4ADAB7439FBF9BA300B7755AFCFAE",
-          },
-        },
-      ],
+      apt_repositories: [signed("typora", KEY)],
     },
   };
 };
 
 const store = async (maxBytes: number, maxFileBytes = 1024) => {
   const folder = await createTestTempDirectory("desktop-keys-");
-  const content = new DesktopContentStore(folder, maxFileBytes, maxBytes);
+  const content = closedAfterTest(
+    new DesktopContentStore(folder, maxFileBytes, maxBytes),
+  );
   await content.prepare();
   return { folder, content };
 };
 
 describe("retainSigningKeys", () => {
   it("stores a verified key in the capture's content and keeps the repository as recorded", async () => {
-    const { folder, content } = await store(1024);
+    const { folder, content } = await store(KEY.length, KEY.length);
     const inventory = withKey();
 
     const retained = await retainSigningKeys(
@@ -63,7 +70,7 @@ describe("retainSigningKeys", () => {
       content,
     );
 
-    expect(retained).toBe(inventory);
+    expect(retained).toEqual(withKey());
     expect(await readFile(join(folder, "content", SHA256), "utf8")).toBe(
       KEY.toString(),
     );
@@ -108,26 +115,6 @@ describe("retainSigningKeys before an export", () => {
   it("leaves out the program's package when only the repository whose key was dropped supplied it", async () => {
     const large = Buffer.alloc(64, 1);
     const small = Buffer.alloc(16, 2);
-    const signed = (
-      host: string,
-      bytes: Buffer,
-      supplies: readonly string[],
-    ): AptRepository => ({
-      source: `https://${host}/linux ./ Packages`,
-      sources_file: `/etc/apt/sources.list.d/${host}.list`,
-      uri: `https://${host}/linux`,
-      suite: "./",
-      components: [],
-      architectures: [],
-      release: "stable",
-      signing_key: {
-        path: `/etc/apt/trusted.gpg.d/${host}.gpg`,
-        sha256: digest(bytes),
-        format: "binary",
-        fingerprint: host,
-      },
-      supplies: [...supplies],
-    });
     const { application } = capture();
     const inventory: DesktopApplicationInventory = {
       ...application,
@@ -147,7 +134,7 @@ describe("retainSigningKeys before an export", () => {
         library_packages: [],
       },
     };
-    const { content } = await store(1024, 32);
+    const { folder, content } = await store(1024, 32);
 
     const retained = await retainSigningKeys(
       inventory,
@@ -162,6 +149,9 @@ describe("retainSigningKeys before an export", () => {
       signing_key: null,
       supplies: ["typora-bin"],
     });
+    expect(
+      (await readFile(join(folder, "content", digest(small)))).equals(small),
+    ).toBe(true);
     expect(exportInstall(retained.package, "typora", "arm64")).toMatchObject({
       ok: false,
       error: {

@@ -348,15 +348,73 @@ describe("Zip64 volume declarations", () => {
 });
 
 describe("Zip64 end-of-central-directory", () => {
-  it.each([43n, 45n, 1n << 63n])(
-    "rejects a Zip64 record whose declared body size is %s",
-    async (size) => {
-      const { bytes, recordOffset } = await zip64Tail();
-      expect((await parseZipTail(bytes)).ok).toBe(true);
-      new DataView(bytes.buffer).setBigUint64(recordOffset + 4, size, true);
-      expect(await parseZipTail(bytes)).toMatchObject({
+  it.each([
+    ["locator", 0, 0x07064b51, "eocd", 0, "missing Zip64 EOCD locator"],
+    [
+      "locator",
+      4,
+      1,
+      "locator",
+      4,
+      "Zip64 EOCD disk is outside the declared disk count",
+    ],
+    ["locator", 16, 0, "locator", 16, "Zip64 locator declares zero disks"],
+    ["record", 0, 0x06064b51, "record", 0, "invalid Zip64 EOCD signature"],
+    ["record", 4, 43, "record", 4, "invalid Zip64 EOCD record size"],
+    ["record", 4, 45, "record", 4, "invalid Zip64 EOCD record size"],
+    ["record", 8, 0x80000000, "record", 4, "invalid Zip64 EOCD record size"],
+    ["record", 24, 0, "record", 24, "single-disk Zip64 entry counts disagree"],
+  ] as const)(
+    "locates damage in the Zip64 %s at field %i set to %i",
+    async (part, field, value, reported, offset, detail) => {
+      const { bytes, ...fixture } = await zip64Tail();
+      new DataView(bytes.buffer).setUint32(
+        fixture[`${part}Offset`] + field,
+        value,
+        true,
+      );
+      expect(await parseZipTail(bytes)).toEqual({
         ok: false,
-        error: { kind: "malformed-zip", offset: recordOffset + 4 },
+        error: {
+          kind: "malformed-zip",
+          offset: fixture[`${reported}Offset`] + offset,
+          detail,
+        },
+      });
+    },
+  );
+
+  it("refuses a Zip64 record that extends beyond its locator", async () => {
+    const { bytes, recordOffset, locatorOffset } = await zip64Tail();
+    const view = new DataView(bytes.buffer);
+    view.setUint32(locatorOffset + 8, recordOffset + 1, true);
+    expect(await parseZipTail(bytes)).toEqual({
+      ok: false,
+      error: {
+        kind: "malformed-zip",
+        offset: locatorOffset + 8,
+        detail: "Zip64 EOCD record extends beyond its locator",
+      },
+    });
+  });
+
+  it.each([
+    ["locator", 8, "Zip64 EOCD offset exceeds safe range"],
+    ["record", 32, "Zip64 sizes exceed safe range"],
+    ["record", 40, "Zip64 sizes exceed safe range"],
+    ["record", 48, "Zip64 sizes exceed safe range"],
+  ] as const)(
+    "refuses a Zip64 %s value beyond the safe range at field %i",
+    async (part, field, detail) => {
+      const { bytes, ...fixture } = await zip64Tail();
+      const view = new DataView(bytes.buffer);
+      const tooWide = 1n << 53n;
+      view.setBigUint64(fixture[`${part}Offset`] + field, tooWide, true);
+      if (field === 32)
+        view.setBigUint64(fixture.recordOffset + 24, tooWide, true);
+      expect(await parseZipTail(bytes)).toEqual({
+        ok: false,
+        error: { kind: "zip64-unsupported", detail },
       });
     },
   );

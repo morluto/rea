@@ -474,6 +474,7 @@ describe("oversized retained Evidence without an owner view", () => {
       view,
       {
         parent,
+        parentRetained: true,
         request: {
           kind: "javascript",
           collection: "modules",

@@ -1,4 +1,3 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -13,6 +12,7 @@ import { projectAnalysisError } from "../../../src/domain/analysisErrorProjectio
 import { pe } from "../../../src/domain/binaryTarget.fixture.js";
 import { peResourceFixture } from "../../../src/domain/pe/peResources.fixture.js";
 import type { DoctorCheck } from "../../../src/ports/DoctorProviderInspection.js";
+import { withWindowsFilesHeld } from "../../support/process/windowsFileHolder.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
@@ -73,64 +73,6 @@ const expectBusyDoctorTarget = (check: DoctorCheck, path: string) =>
     remediation:
       "Wait for the file to become available or select a readable copy, then retry.",
   });
-
-const stopHolder = async (holder: ChildProcess) => {
-  if (
-    holder.pid === undefined ||
-    holder.exitCode !== null ||
-    holder.signalCode !== null
-  )
-    return;
-  const exited = new Promise<void>((resolve) =>
-    holder.once("exit", () => resolve()),
-  );
-  holder.kill();
-  await exited;
-};
-
-const HOLDER_READY_TIMEOUT_MS = 10_000;
-
-const holdWithoutSharing = async (
-  path: string,
-  holders: ChildProcess[],
-): Promise<void> => {
-  const literal = path.replaceAll("'", "''");
-  const holder = spawn(
-    "powershell.exe",
-    [
-      "-NoProfile",
-      "-Command",
-      `$f = [System.IO.File]::Open('${literal}', 'Open', 'ReadWrite', 'None'); Write-Output ready; Start-Sleep -Seconds 60; $f.Close()`,
-    ],
-    { stdio: ["ignore", "pipe", "ignore"], windowsHide: true },
-  );
-  holders.push(holder);
-  let timer: NodeJS.Timeout | undefined;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      timer = setTimeout(
-        () =>
-          reject(
-            new Error(
-              `Holder did not open the file within ${String(HOLDER_READY_TIMEOUT_MS)} ms`,
-            ),
-          ),
-        HOLDER_READY_TIMEOUT_MS,
-      );
-      holder.stdout?.once("data", () => resolve());
-      holder.once("error", (error) =>
-        reject(new Error("Holder did not start", { cause: error })),
-      );
-      holder.once("exit", (code) =>
-        reject(
-          new Error(`Holder exited before opening the file (${String(code)})`),
-        ),
-      );
-    });
-  } finally {
-    clearTimeout(timer);
-  }
-};
 
 it("reports a selected target held by another process as retryable and unavailable", async () => {
   const workspace = await createTestWorkspace("rea-target-busy-");
@@ -194,7 +136,7 @@ it("reports a selected PE image held by another process as retryable and unavail
 });
 
 it.runIf(process.platform === "win32")(
-  "reports targets that another Windows process holds without sharing as retryable",
+  "retries target resolution, doctor and PE inspection after Windows releases exclusive access",
   async () => {
     const workspace = await createTestWorkspace("rea-target-busy-native-");
     const target = join(workspace.root, "target.exe");
@@ -203,24 +145,54 @@ it.runIf(process.platform === "win32")(
     await writeFile(image, peResourceFixture().bytes);
     const service = createPeResourcesService();
     const doctor = systemDoctorHost();
-    const holders: ChildProcess[] = [];
     onTestFinished(async () => {
-      await Promise.all(holders.map(stopHolder));
       await service.close();
       await doctor.close?.();
       await removeTestWorkspace(workspace.root);
     });
-    await holdWithoutSharing(target, holders);
-    await holdWithoutSharing(image, holders);
+    await withWindowsFilesHeld([target, image], async () => {
+      const resolved = await parseBinaryTarget(target, { cwd: workspace.root });
+      if (resolved.ok) throw new Error("Expected a busy target rejection");
+      expectRetryableBusyTarget(resolved.error, target);
+      expectBusyDoctorTarget(await inspectDoctorTarget(doctor, target), target);
 
-    const resolved = await parseBinaryTarget(target, { cwd: workspace.root });
-    if (resolved.ok) throw new Error("Expected a busy target rejection");
-    expectRetryableBusyTarget(resolved.error, target);
-    expectBusyDoctorTarget(await inspectDoctorTarget(doctor, target), target);
+      const inspected = await service.inspect({ path: image });
+      if (inspected.ok) throw new Error("Expected a busy PE image rejection");
+      expectRetryableBusyTarget(inspected.error, image);
+    });
 
-    const inspected = await service.inspect({ path: image });
-    if (inspected.ok) throw new Error("Expected a busy PE image rejection");
-    expectRetryableBusyTarget(inspected.error, image);
+    expect((await parseBinaryTarget(target, { cwd: workspace.root })).ok).toBe(
+      true,
+    );
+    expect(await inspectDoctorTarget(doctor, target)).toMatchObject({
+      ok: true,
+      classification: "healthy",
+    });
+    expect((await service.inspect({ path: image })).ok).toBe(true);
+  },
+  20_000,
+);
+
+it.runIf(process.platform === "win32")(
+  "never starts inspection if Windows can only lock the first file",
+  async () => {
+    const workspace = await createTestWorkspace("rea-target-busy-partial-");
+    onTestFinished(() => removeTestWorkspace(workspace.root));
+    const first = join(workspace.root, "first.exe");
+    await writeFile(first, pe(0x8664));
+    const inspect = vi.fn(async () => undefined);
+    await expect(
+      withWindowsFilesHeld(
+        [first, join(workspace.root, "missing.exe")],
+        inspect,
+      ),
+    ).rejects.toThrow(
+      "Windows exclusive file access was not acknowledged before the triggering operation settled",
+    );
+    expect(inspect).not.toHaveBeenCalled();
+    expect((await parseBinaryTarget(first, { cwd: workspace.root })).ok).toBe(
+      true,
+    );
   },
   20_000,
 );

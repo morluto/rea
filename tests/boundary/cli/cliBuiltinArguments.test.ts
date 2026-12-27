@@ -99,7 +99,12 @@ describe("project-scoped Amp registration guard", () => {
     const options = ["--no-global", "--command=--agent"];
     expect(projectScoped(["mcp", "add", ...options])).toBe(true);
     expect(projectScoped(["mcp", "add", ...options, "amp"])).toBe(false);
-    expect(readMcpAddArguments([...options, "amp"])).toMatchObject({
+    expect(
+      readMcpAddArguments(
+        parseCliGlobalArguments(["mcp", "add", ...options, "amp"]),
+        2,
+      ),
+    ).toMatchObject({
       agents: [],
       commandText: "--agent",
       validation: {

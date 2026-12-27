@@ -13,6 +13,8 @@ import { delimiter, dirname, join, relative } from "node:path";
 
 import { expect, expectTypeOf, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import {
   digestFile,
   EXECUTABLE_OBSERVATION_TIMING,
@@ -648,44 +650,40 @@ posix.each([
     );
     const path = join(directory, "sample.bin");
     await writeFile(path, "sample");
-    const service = new TestReverseEngineeringService({
-      environment: {
-        REA_RIZIN_COMMAND: "rizin",
-        PATH: [broken, working].join(delimiter),
-      },
+    const service = closedAfterTest(
+      new TestReverseEngineeringService({
+        environment: {
+          REA_RIZIN_COMMAND: "rizin",
+          PATH: [broken, working].join(delimiter),
+        },
+      }),
+    );
+    const result = await service.executeRizinCommand({
+      path,
+      command: "iI",
     });
-    try {
-      const result = await service.executeRizinCommand({
-        path,
-        command: "iI",
-      });
-      if (!result.ok) throw result.error;
-      expect(result.value.normalized_result).toMatchObject({
-        stdout: "working rizin\n",
-      });
-      expect(result.value.provider.version).toBeNull();
-      expect(result.value.parameters).toMatchObject({
-        provider_executable: "rizin",
-        provider_identity: "assumed",
-        executable_lookup_candidate: join(broken, "rizin"),
-        executable_lookup_code: code,
-        executable_lookup_candidate_sha256: await sha256Of(
-          join(broken, "rizin"),
-        ),
-      });
-      expect(result.value.parameters).not.toHaveProperty(
-        "provider_executable_path",
-      );
-      expect(
-        result.value.limitations.some(
-          (limitation) =>
-            limitation.includes(join(broken, "rizin")) &&
-            limitation.includes(code),
-        ),
-      ).toBe(true);
-    } finally {
-      await service.close();
-    }
+    if (!result.ok) throw result.error;
+    expect(result.value.normalized_result).toMatchObject({
+      stdout: "working rizin\n",
+    });
+    expect(result.value.provider.version).toBeNull();
+    expect(result.value.parameters).toMatchObject({
+      provider_executable: "rizin",
+      provider_identity: "assumed",
+      executable_lookup_candidate: join(broken, "rizin"),
+      executable_lookup_code: code,
+      executable_lookup_candidate_sha256: await sha256Of(join(broken, "rizin")),
+    });
+    expect(result.value.parameters).not.toHaveProperty(
+      "provider_executable_path",
+    );
+    expect(
+      result.value.limitations.some(
+        (limitation) =>
+          limitation.includes(join(broken, "rizin")) &&
+          limitation.includes(code),
+      ),
+    ).toBe(true);
   },
 );
 

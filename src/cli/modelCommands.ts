@@ -27,7 +27,7 @@ export const registerModelCommands = (
         path: { description: "Local model file, detected by content" },
         hash: {
           description:
-            "header reads declarations only; full additionally streams all bytes for SHA-256",
+            "header reads declarations only; full additionally streams all bytes for SHA-256 and checks GGUF padding",
         },
         view: {
           description:

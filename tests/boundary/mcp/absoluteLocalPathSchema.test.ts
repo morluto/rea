@@ -242,17 +242,22 @@ const inputCases = (
 };
 
 const relativeInspectionPaths = [
+  ["inspect_delphi_map", "program.map"],
   ["inspect_dwarf_units", "program"],
   ["identify_native_toolchain", "program"],
   ["inspect_elf_dependencies", "program"],
   ["inspect_elf_notes", "program"],
   ["inspect_elf_unwind_ranges", "program"],
+  ["inspect_mfc_classes", "program.exe"],
   ["inspect_erlang_beam", "app.beam"],
   ["inspect_kernel_build_config", "vmlinux"],
   ["inspect_kernel_module", "demo.ko"],
+  ["inspect_jvm_debug_metadata", "Example.class"],
   ["inspect_maven_gradle_metadata", "pom.xml"],
   ["inspect_native_initializers", "program"],
   ["inspect_nuget_nupkg", "pkg.nupkg"],
+  ["inspect_provisioning_profile", "app.mobileprovision"],
+  ["inspect_privacy_manifests", "App.ipa"],
   ["inspect_python_wheel", "pkg.whl"],
   ["inspect_pe_certificates", "signed.exe"],
   ["inspect_pe_imports", "app.exe"],

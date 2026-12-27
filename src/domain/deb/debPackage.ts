@@ -1,12 +1,5 @@
 import { z } from "zod";
 import {
-  AR_HEADER_BYTES,
-  AR_MAGIC,
-  readArHeader,
-  arInlineName,
-} from "../arFormat.js";
-
-import {
   parameterBudgetLimitFor,
   parameterBudgetSchema,
   type ParameterBudget,
@@ -155,29 +148,6 @@ export const DEB_CONTROL_RELATIONSHIP_NAMES: Readonly<
   enhances: "Enhances",
 };
 
-export const DEB_AR_MAGIC = AR_MAGIC;
-export const DEB_AR_HEADER_BYTES = AR_HEADER_BYTES;
-
-export const hasDebPackageHeader = (prefix: Uint8Array): boolean => {
-  const end = AR_MAGIC.length + AR_HEADER_BYTES;
-  if (prefix.length < end || !AR_MAGIC.every((byte, i) => prefix[i] === byte))
-    return false;
-  const parsed = readArHeader(prefix.subarray(AR_MAGIC.length, end));
-  if (!parsed.ok) return false;
-  const { name, size } = parsed.value;
-  if (name.kind === "short") return name.value === "debian-binary";
-  if (
-    name.kind !== "bsd-inline" ||
-    name.length > size ||
-    name.length > prefix.length - end
-  )
-    return false;
-  const value = arInlineName(
-    Buffer.from(prefix.subarray(end, end + name.length)),
-  );
-  return value !== null && value.equals(Buffer.from("debian-binary"));
-};
-
 export const debArMemberRole = (name: string): DebArMemberRole => {
   const base = name.replace(/\/$/u, "").toLowerCase();
   if (base === "debian-binary") return "debian-binary";
@@ -225,7 +195,9 @@ export const parseDebianVersion = (
     };
 
   let epoch: number | null = null;
-  let issue: string | null = null;
+  let issue = /\s/u.test(trimmed)
+    ? "Version contains internal whitespace."
+    : null;
   if (colon !== -1) {
     const parsed = debianEpoch.safeParse(trimmed.slice(0, colon));
     if (parsed.success) epoch = parsed.data === 0 ? 0 : parsed.data;
@@ -335,7 +307,7 @@ export const parseDebianDependency = (
     if (op?.[1] === undefined) return null;
     operator = op[1] as DebVersionOperator;
     version = inner.slice(op[0].length).trim();
-    if (version.length === 0) return null;
+    if (parseDebianVersion(version).issue !== null) return null;
     rest = rest.slice(close + 1).trim();
   }
   let arch_restriction: ParsedDebianDependency["arch_restriction"] = null;

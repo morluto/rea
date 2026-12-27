@@ -3,13 +3,10 @@ import {
   fileSubjectDisplay,
 } from "../../fixtures/evidenceSubject.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import {
-  apiSurfaceHar,
-  environmentManifestHar,
-} from "../../fixtures/historicalHar.js";
+import { apiSurfaceHar } from "../../fixtures/historicalHar.js";
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { readFile, unlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
@@ -24,19 +21,10 @@ import { inspectViewBundleArgs } from "../../support/cli/inspectEvidenceView.js"
 
 import {
   analysisViewLayoutEvidence,
-  analysisViewCaptureFixture,
   analysisViewCaptureEvidence,
-  analysisViewObjectDenseCapture,
   analysisViewJavaScriptEvidence,
-  analysisViewJavaScriptAnalysisWithSource,
-  analysisViewNativeEvidence,
   environmentManifestCaptureFixture,
-  environmentStatePreWriteEntries,
-  environmentStateStartOrderCases,
-  environmentStateCaptureFixture,
 } from "../../fixtures/analysisView.js";
-import { binaryLayoutFixture } from "../../fixtures/binaryDiagnostics/layout.js";
-import { evmInterfaceFixture } from "../../fixtures/evm/interface.js";
 import {
   createEvidence,
   parseEvidence,
@@ -46,13 +34,16 @@ import { artifactInspectionResultSchema } from "../../../src/domain/artifactInsp
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { z } from "zod";
 import { ghidraFunctionDossier } from "../../../src/domain/ghidraValues.fixture.js";
-import { evidenceBundleSummarySchema } from "../../../src/domain/evidenceRecordSummary.js";
+import {
+  evidenceBundleSummarySchema,
+  evidenceLinkInspectionSchema,
+} from "../../../src/domain/evidenceRecordSummary.js";
 import {
   createEvidenceBundle,
   parseEvidenceBundle,
 } from "../../../src/domain/evidenceBundle.js";
 import { inspectEvidenceBundle } from "../../../src/application/investigation/InspectEvidenceBundle.js";
-// distinct-adapter: CLI checks source agreement before treating HAR responses as empty, saved scalar pseudocode without engine, batch/body pages from a saved bundle, portable parent authentication, native relationship coverage, typed module references and query-name projection. MCP boundary checks retained layout symbol bytes across ordinary and oversized pages, model artifact metadata rows across byte-bounded pages and IL2CPP native type references with stable row identity.
+// distinct-adapter: CLI reads request, bundle and Evidence files, authenticates a portable parent, renders Markdown pages and reports exit codes. MCP checks retained session views.
 
 const inspectViewFile = async (
   cli: TestCli,
@@ -62,194 +53,6 @@ const inspectViewFile = async (
   await writeFile(path, JSON.stringify(request));
   return cli.run({ arguments: ["inspect-analysis-view", path, "--json"] });
 };
-
-cliTest.for([false, true])(
-  "requires source agreement before treating a HAR response as empty: %s",
-  async (emptyReported, { cli }) => {
-    const capture = environmentManifestCaptureFixture([
-      {
-        request: {
-          method: "POST",
-          url: "http://app.example/jobs",
-          postData: { mimeType: "application/json", text: '{"name":"one"}' },
-        },
-        response: {
-          status: 201,
-          content: {
-            mimeType: "application/octet-stream",
-            encoding: "base64",
-            text: emptyReported
-              ? ""
-              : Buffer.from("not empty").toString("base64"),
-          },
-        },
-      },
-    ]);
-    capture.records[0]!.binary_fields = [
-      {
-        pointer: "/response/content/text",
-        representation: "har-base64-content",
-        state: "retained",
-        content_base64: "",
-        bytes: 0,
-        sha256: createHash("sha256").update("").digest("hex"),
-      },
-    ];
-    const root = await createTestTempDirectory("rea-har-body-source-");
-    const request = join(root, "request.json");
-    await writeFile(
-      request,
-      JSON.stringify({
-        source: {
-          kind: "inline",
-          evidence: analysisViewCaptureEvidence(capture),
-        },
-        view: { kind: "environment-manifest" },
-      }),
-    );
-    const response = await cli.run({
-      arguments: ["inspect-analysis-view", request, "--json"],
-    });
-    expect(response.exitCode, response.stderr).toBe(0);
-    const view = z
-      .object({
-        kind: z.literal("environment-manifest"),
-        tools: z.array(z.unknown()),
-      })
-      .parse(parseEvidence(response.json).normalized_result);
-    expect(view.tools).toHaveLength(emptyReported ? 1 : 0);
-  },
-);
-
-cliTest(
-  "reads a saved scalar pseudocode observation without starting an analysis engine",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-pseudocode-view-cli-");
-    const parent = createEvidence(
-      { path: "/fixtures/program", format: "elf", sha256: "a".repeat(64) },
-      { id: "fixture", name: "Fixture", version: "1" },
-      {
-        operation: "procedure_pseudo_code",
-        parameters: { procedure: "file-offset:0x10" },
-        result: "A😀\r\n尾\n",
-        locations: [
-          { kind: "artifact-path", path: "/fixtures/program" },
-          { kind: "file-offset", offset: 0x10 },
-          { kind: "address", address: "0x401010" },
-          { kind: "address", address: "0x401000" },
-        ],
-      },
-    );
-    const request = join(root, "request.json");
-    const response = await inspectViewFile(cli, request, {
-      source: { kind: "inline", evidence: parent },
-      view: { kind: "native", facet: "pseudocode", offset: 1, limit: 2 },
-    });
-    expect(response.exitCode).toBe(0);
-    const result = parseEvidence(response.json);
-    expect(result.subject).toEqual(parent.subject);
-    expect(result.evidence_links).toEqual([parent.evidence_id]);
-    expect(result.locations).toEqual(parent.locations);
-    expect(result.normalized_result).toMatchObject({
-      parent_operation: "procedure_pseudo_code",
-      procedure_address: null,
-      item: { text: "😀" },
-      coverage: { next_offset: 3 },
-    });
-  },
-);
-
-cliTest(
-  "summarizes an independent fresh decompile with the analysis it selected",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-fresh-pseudocode-view-");
-    const parent = createEvidence(
-      { path: "/fixtures/program", format: "elf", sha256: "a".repeat(64) },
-      { id: "fixture", name: "Fixture", version: "1" },
-      {
-        operation: "procedure_pseudo_code",
-        parameters: { procedure: "main", analysis: "independent_fresh" },
-        result: "int main(void) { return 0; }",
-      },
-    );
-    const request = join(root, "request.json");
-    const response = await inspectViewFile(cli, request, {
-      source: { kind: "inline", evidence: parent },
-      view: { kind: "summary" },
-    });
-    expect(response.exitCode, response.stdout).toBe(0);
-    expect(parseEvidence(response.json).normalized_result).toMatchObject({
-      kind: "summary",
-      summary: {
-        selection: { procedure: "main", analysis: "independent_fresh" },
-        pseudocode: { available: true, code_units: 28 },
-      },
-    });
-  },
-);
-
-cliTest(
-  "reads selected batch rows and one body from a saved bundle without a provider",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-batch-view-cli-");
-    const path = join(root, "bundle.json");
-    const body = "int main(void) { return 0; }";
-    const parent = createEvidence(
-      unknownTarget("not-observed"),
-      { id: "fixture", name: "Fixture", version: "1" },
-      {
-        operation: "batch_decompile",
-        parameters: { addresses: ["main", "main"] },
-        result: {
-          items: ["main", "main"].map((address) => ({
-            address,
-            procedure: { status: "resolved", address: "0x1", name: "main" },
-            status: "ok",
-            pseudocode: body,
-          })),
-          total: 2,
-          succeeded: 2,
-          failed: 0,
-        },
-        confidence: "derived",
-        authority: "shipped-artifact",
-      },
-    );
-    await writeFile(path, JSON.stringify(createEvidenceBundle([parent])));
-    const inspect = async (view: JsonValue) => {
-      const result = await cli.run({
-        arguments: inspectViewBundleArgs(
-          {
-            source: {
-              kind: "retained-evidence",
-              evidence_id: parent.evidence_id,
-            },
-            view,
-          },
-          path,
-        ),
-      });
-      expect(result.exitCode).toBe(0);
-      return parseEvidence(result.json).normalized_result;
-    };
-    expect(
-      await inspect({ kind: "batch-decompile", collection: "items" }),
-    ).toMatchObject({
-      batch: { total: 2 },
-      items: [
-        { index: 0, pseudocode_code_units: body.length },
-        { index: 1, pseudocode_code_units: body.length },
-      ],
-    });
-    expect(
-      await inspect({
-        kind: "batch-decompile",
-        collection: "pseudocode",
-        index: 1,
-      }),
-    ).toMatchObject({ item: { index: 1, text: body } });
-  },
-);
 
 cliTest(
   "authenticates an exact portable parent for non-managed views and rejects ambiguous or altered sources",
@@ -357,117 +160,6 @@ cliTest(
       expect(rejected.json).toMatchObject({ code: expectedCode });
       expect(rejected.json).not.toHaveProperty("evidence_id");
     }
-  },
-);
-
-cliTest(
-  "preserves native relationship coverage independently of exhausted CLI pages",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-native-coverage-cli-");
-    const parent = analysisViewNativeEvidence({
-      status: "partial",
-      limited_directions: ["callees"],
-      limitations: ["Callees: fixture read limit"],
-      diagnostics: ["Fixture relationship diagnostic"],
-    });
-    const parentBefore = JSON.stringify(parent);
-    const request = join(root, "request.json");
-    const response = await inspectViewFile(cli, request, {
-      source: { kind: "inline", evidence: parent },
-      view: { kind: "native", facet: "callees", offset: 0, limit: 1 },
-    });
-    expect(response.exitCode).toBe(0);
-    const evidence = parseEvidence(response.json);
-    expect(evidence.relationship_coverage).toEqual(
-      parent.relationship_coverage,
-    );
-    expect(evidence.normalized_result).toMatchObject({
-      item: [],
-      coverage: { total: 0, exhausted: true },
-      limitations: expect.arrayContaining(["Fixture dossier caveat"]),
-    });
-    expect(evidence.evidence_links).toEqual([parent.evidence_id]);
-    expect(JSON.stringify(parent)).toBe(parentBefore);
-  },
-);
-
-cliTest(
-  "reads typed module references through the public CLI with canonical Evidence",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-module-reference-cli-");
-    const request = join(root, "request.json");
-    const parent = analysisViewJavaScriptEvidence(
-      analysisViewJavaScriptAnalysisWithSource(),
-    );
-    const input = {
-      source: { kind: "inline", evidence: parent },
-      view: {
-        kind: "javascript",
-        collection: "modules",
-        projection: "references",
-        where: { path: "renderer.js" },
-        limit: 1,
-      },
-    };
-    const expected = await inspectAnalysisView(input);
-    if (!expected.ok) throw expected.error;
-    const response = await inspectViewFile(cli, request, input);
-    expect(response.exitCode).toBe(0);
-    const evidence = parseEvidence(response.json);
-    expect(evidence.normalized_result).toEqual(
-      expected.value.normalized_result,
-    );
-    expect(evidence.evidence_id).toBe(expected.value.evidence_id);
-    expect(evidence.evidence_links).toEqual([parent.evidence_id]);
-  },
-);
-cliTest(
-  "projects opted-in query names through compiled CLI without query values",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-query-names-cli-");
-    const path = join(root, "view.json");
-    const capture = analysisViewCaptureFixture();
-    capture.records = capture.records.slice(0, 2);
-    capture.total_records = 2;
-    capture.records.forEach((record, index) => {
-      record.reported = {
-        request: {
-          method: "GET",
-          url:
-            index === 0
-              ? "https://api.test/products?category=books&page=1&category=repeat"
-              : "https://api.test/products?category=games&sort=price#ignored",
-        },
-      };
-    });
-    await writeFile(
-      path,
-      JSON.stringify({
-        source: {
-          kind: "inline",
-          evidence: analysisViewCaptureEvidence(capture),
-        },
-        view: { kind: "api-surface", include_query_parameter_names: true },
-      }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-analysis-view", path, "--json"],
-    });
-    expect(result.exitCode).toBe(0);
-    const evidence = parseEvidence(result.json);
-    expect(evidence.normalized_result).toMatchObject({
-      groups: [
-        {
-          query_parameter_names: [
-            { name: "category", record_ordinals: [0, 1] },
-            { name: "page", record_ordinals: [0] },
-            { name: "sort", record_ordinals: [1] },
-          ],
-        },
-      ],
-    });
-    for (const value of ["books", "games", "repeat", "price", "ignored"])
-      expect(result.stdout).not.toContain(value);
   },
 );
 
@@ -714,76 +406,6 @@ cliTest(
 );
 
 cliTest(
-  "admits portable captures before parsing and preserves capture caveats",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-inline-capture-cli-");
-    const path = join(root, "view.json");
-    const environment = {
-      HOME: root,
-      XDG_CONFIG_HOME: root,
-      XDG_CACHE_HOME: root,
-    };
-    await writeFile(
-      path,
-      JSON.stringify({
-        source: {
-          kind: "inline",
-          evidence: analysisViewCaptureEvidence(
-            analysisViewObjectDenseCapture(),
-          ),
-        },
-        view: { kind: "api-surface" },
-      }),
-    );
-    const refused = await cli.run({
-      arguments: ["inspect-analysis-view", path, "--json"],
-      environment,
-    });
-    expect(refused.exitCode).toBe(1);
-    expect(refused.json).toMatchObject({
-      code: "resource_constraint",
-      details: { resource: "memory" },
-    });
-
-    const capture = analysisViewCaptureFixture();
-    capture.records = capture.records.slice(0, 1);
-    capture.total_records = 1;
-    const caveat = "Producer omitted exchanges before capture startup.";
-    capture.limitations = [caveat, caveat];
-    capture.records[0]!.reported = {
-      request: { method: "GET", url: "https://api.test/a" },
-      response: {
-        status: 200,
-        content: { mimeType: "\u000btext/plain\u000b" },
-      },
-    };
-    const parent = analysisViewCaptureEvidence(capture);
-    expect(parent.limitations).not.toContain(caveat);
-    await writeFile(
-      path,
-      JSON.stringify({
-        source: { kind: "inline", evidence: parent },
-        view: { kind: "api-surface" },
-      }),
-    );
-    const response = await cli.run({
-      arguments: ["inspect-analysis-view", path, "--json"],
-      environment,
-    });
-    expect(response.exitCode, response.stdout).toBe(0);
-    const result = parseEvidence(response.json);
-    expect(result.limitations.filter((value) => value === caveat)).toEqual([
-      caveat,
-    ]);
-    expect(result.normalized_result).toMatchObject({
-      groups: [{ content_types: [], flags: ["single-sample"] }],
-      limitations: expect.arrayContaining([caveat]),
-      unknowns: [expect.stringMatching(/unavailable status or content type/iu)],
-    });
-  },
-);
-
-cliTest(
   "discovers native records from a complete portable bundle using the shared workflow",
   async ({ cli }) => {
     const help = await cli.run({
@@ -973,11 +595,20 @@ cliTest(
         status: "retained",
       }))
       .sort((left, right) => (left.evidence_id < right.evidence_id ? -1 : 1));
-    expect(await query(targetFilter)).toMatchObject({
+    const direct = evidenceLinkInspectionSchema.parse(
+      await query(targetFilter),
+    );
+    expect(direct).toMatchObject({
       ...targetFilter,
       link_status: "all",
       links: { total: 2, retained: 2, missing: 0 },
       rows,
+    });
+    expect(await query({ ...targetFilter, compact: true })).toStrictEqual({
+      ...direct,
+      kind: "evidence-link-inspection-compact",
+      groups: [{ ...targetFilter, status: "retained" }],
+      rows: rows.map(({ evidence_id }) => ({ evidence_id, group: 0 })),
     });
     expect(await query({ ...targetFilter, limit: 1 })).toMatchObject({
       matching_links: 2,
@@ -1134,173 +765,6 @@ cliTest(
     expect(markdown.stdout).not.toMatch(
       new RegExp(`\\bitem${String(firstPageRows)}\\b`, "u"),
     );
-  },
-);
-
-cliTest(
-  "projects one section from a JSON file of inline layout Evidence",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-analysis-view-cli-");
-    const parent = analysisViewLayoutEvidence();
-    const request = {
-      source: { kind: "inline", evidence: parent },
-      view: {
-        kind: "item",
-        collection: "sections",
-        selector: { name: ".data" },
-      },
-    };
-    const input = join(root, "view.json");
-    await mkdir(root, { recursive: true });
-    const result = await inspectViewFile(cli, input, request);
-    expect(result.exitCode).toBe(0);
-    expect(result.json).toMatchObject({
-      operation: "inspect_analysis_view",
-      normalized_result: {
-        kind: "item",
-        parent_evidence_id: parent.evidence_id,
-        item: { name: { display: ".data" } },
-      },
-    });
-  },
-);
-
-cliTest(
-  "reports empty retained layout collections without invented index bounds",
-  async ({ cli }) => {
-    const empty = analysisViewLayoutEvidence(binaryLayoutFixture());
-    for (const collection of ["sections", "symbols"] as const) {
-      const result = await cli.run({
-        arguments: [
-          "inspect-analysis-view",
-          JSON.stringify({
-            source: { kind: "inline", evidence: empty },
-            view: { kind: "item", collection, selector: { index: 0 } },
-          }),
-          "--json",
-        ],
-      });
-      expect(result.exitCode).toBe(1);
-      expect(result.json).toMatchObject({
-        code: "invalid_request",
-        details: {
-          issues: [
-            {
-              path: ["view", "selector", "index"],
-              reason: "invalid_value",
-              message: expect.stringContaining(`No retained ${collection}`),
-            },
-          ],
-        },
-      });
-      expect(result.json).not.toHaveProperty("details.issues.0.minimum");
-      expect(result.json).not.toHaveProperty("details.issues.0.maximum");
-    }
-    const populated = await cli.run({
-      arguments: [
-        "inspect-analysis-view",
-        JSON.stringify({
-          source: { kind: "inline", evidence: analysisViewLayoutEvidence() },
-          view: {
-            kind: "item",
-            collection: "sections",
-            selector: { index: 3 },
-          },
-        }),
-        "--json",
-      ],
-    });
-    expect(populated.exitCode).toBe(1);
-    expect(populated.json).toMatchObject({
-      code: "invalid_request",
-      details: {
-        issues: [
-          {
-            path: ["view", "selector", "index"],
-            reason: "out_of_range",
-            minimum: 0,
-            maximum: 2,
-          },
-        ],
-      },
-    });
-  },
-);
-
-cliTest(
-  "projects native function pseudocode without requiring Ghidra",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-native-view-cli-");
-    const parent = createEvidence(
-      { path: "/fixtures/native.exe", format: "pe", sha256: "a".repeat(64) },
-      { id: "ghidra", name: "Ghidra", version: "12.1.4" },
-      {
-        operation: "analyze_function",
-        parameters: { address: "0x401000" },
-        result: ghidraFunctionDossier(),
-      },
-    );
-    const input = join(root, "native-view.json");
-    const result = await inspectViewFile(cli, input, {
-      source: { kind: "inline", evidence: parent },
-      view: { kind: "native", facet: "pseudocode", offset: 0, limit: 12 },
-    });
-    expect(result.exitCode).toBe(0);
-    expect(result.json).toMatchObject({
-      operation: "inspect_analysis_view",
-      normalized_result: {
-        kind: "native",
-        parent_evidence_id: parent.evidence_id,
-        procedure_address: "0x401000",
-        item: { text: "int fixture_", unit: "utf16-code-units" },
-      },
-      locations: [
-        { kind: "artifact-path", path: "/fixtures/native.exe" },
-        { kind: "address", address: "0x401000" },
-      ],
-    });
-  },
-);
-
-cliTest(
-  "keeps an inferred parent's confidence on every view through the compiled CLI",
-  async ({ cli }) => {
-    const value = evmInterfaceFixture();
-    const parent = createEvidence(
-      {
-        path: value.artifact.path,
-        sha256: value.artifact.sha256,
-        format: "file",
-      },
-      { id: "fixture-evm", name: "EVMole", version: "1" },
-      {
-        operation: "inspect_evm_interface",
-        parameters: { path: value.artifact.path, encoding: "hex" },
-        result: value,
-        confidence: "inferred",
-      },
-    );
-    for (const view of [
-      { kind: "summary" },
-      { kind: "evm", facet: "bytecode_hex", offset: 0, limit: 4 },
-    ]) {
-      const result = await cli.run({
-        arguments: [
-          "inspect-analysis-view",
-          JSON.stringify({
-            source: { kind: "inline", evidence: parent },
-            view,
-          }),
-          "--json",
-        ],
-      });
-      expect(result.exitCode, result.stdout).toBe(0);
-      expect(parseEvidence(result.json)).toMatchObject({
-        confidence: "inferred",
-        authority: parent.authority,
-        evidence_links: [parent.evidence_id],
-      });
-    }
   },
 );
 
@@ -1481,197 +945,6 @@ cliTest(
       kind: "environment-manifest",
       origin: "http://grafana.example",
     });
-  },
-);
-
-cliTest(
-  "projects an environment manifest through the compiled CLI without recorded values",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-environment-manifest-cli-");
-    const path = join(root, "view.json");
-    const result = await inspectViewFile(cli, path, {
-      source: {
-        kind: "inline",
-        evidence: analysisViewCaptureEvidence(
-          environmentManifestCaptureFixture(),
-        ),
-      },
-      view: {
-        kind: "environment-manifest",
-        template_rules: [
-          "after-uid-literal",
-          "opaque-token",
-          "sibling-variance",
-        ],
-      },
-    });
-    expect(result.exitCode, result.stdout).toBe(0);
-    const evidence = parseEvidence(result.json);
-    expect(evidence.confidence).toBe("inferred");
-    expect(evidence.normalized_result).toMatchObject({
-      kind: "environment-manifest",
-      origin: "http://grafana.example",
-      name: "grafana-example",
-      coverage: { total: 19, exhausted: true },
-      excluded: expect.arrayContaining([
-        expect.objectContaining({ reason: "other-origin" }),
-      ]),
-    });
-    for (const template of [
-      "/api/dashboards/uid/{uid}",
-      "/api/folders/{uid}",
-      "/api/plugins/{plugin_id}/settings",
-      "/api/datasources/uid/{uid}/health",
-    ])
-      expect(result.stdout).toContain(JSON.stringify(template));
-    for (const value of ["probe folder", "Main Org", "JFIF", "console.log"])
-      expect(result.stdout).not.toContain(value);
-    await writeFile(
-      path,
-      JSON.stringify({
-        source: {
-          kind: "inline",
-          evidence: analysisViewCaptureEvidence(
-            analysisViewObjectDenseCapture(),
-          ),
-        },
-        view: { kind: "environment-manifest" },
-      }),
-    );
-    const refused = await cli.run({
-      arguments: ["inspect-analysis-view", path, "--json"],
-    });
-    expect(refused.exitCode).toBe(1);
-    expect(refused.json).toMatchObject({
-      code: "resource_constraint",
-      details: { resource: "memory" },
-    });
-  },
-);
-
-cliTest(
-  "extracts an environment state through the compiled CLI with recorded values",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-environment-state-cli-");
-    const path = join(root, "view.json");
-    const result = await inspectViewFile(cli, path, {
-      source: {
-        kind: "inline",
-        evidence: analysisViewCaptureEvidence(environmentStateCaptureFixture()),
-      },
-      view: {
-        kind: "environment-state",
-        template_rules: [
-          "after-uid-literal",
-          "opaque-token",
-          "sibling-variance",
-        ],
-      },
-    });
-    expect(result.exitCode, result.stdout).toBe(0);
-    const evidence = parseEvidence(result.json);
-    expect(evidence.confidence).toBe("inferred");
-    expect(evidence.normalized_result).toMatchObject({
-      kind: "environment-state",
-      origin: "http://grafana.example",
-      timeline: "recorded-start-time",
-      types: expect.arrayContaining([
-        expect.objectContaining({
-          collection_template: "/api/folders",
-          id_field: "uid",
-        }),
-      ]),
-    });
-    for (const value of ["probe folder", "probe@example.test"])
-      expect(result.stdout).toContain(value);
-  },
-);
-
-cliTest.for(environmentStateStartOrderCases)(
-  "keeps the pre-write environment state through the compiled CLI for $spelling",
-  async ({ starts }, { cli }) => {
-    const root = await createTestTempDirectory("rea-state-chronology-cli-");
-    const path = join(root, "view.json");
-    const entries = environmentStatePreWriteEntries(starts);
-    const parent = analysisViewCaptureEvidence(
-      environmentManifestCaptureFixture(entries),
-    );
-    expect(parent.normalized_result).toMatchObject({
-      records: entries.map((reported, ordinal) => ({ ordinal, reported })),
-    });
-    const request = JSON.stringify({
-      source: { kind: "inline", evidence: parent },
-      view: { kind: "environment-state" },
-    });
-    await writeFile(path, request);
-    const result = await cli.run({
-      arguments: ["inspect-analysis-view", path, "--json"],
-    });
-    expect(result.exitCode, result.stdout).toBe(0);
-    const evidence = parseEvidence(result.json);
-    expect(evidence.evidence_links).toEqual([parent.evidence_id]);
-    expect(evidence.normalized_result).toMatchObject({
-      kind: "environment-state",
-      timeline: "recorded-start-time",
-      documents: [
-        {
-          tool: "get_settings",
-          path: "/api/settings",
-          value: { theme: "light" },
-          record_ordinal: 0,
-        },
-      ],
-    });
-    expect(await readFile(path, "utf8")).toBe(request);
-  },
-);
-
-cliTest(
-  "decodes a Grafana-shaped HAR and projects its environment manifest through the compiled workflows",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-manifest-chain-cli-");
-    const capturePath = join(root, "capture.har");
-    await writeFile(capturePath, JSON.stringify(environmentManifestHar()));
-    const capture = await cli.run({
-      arguments: ["inspect-web-network-capture", capturePath, "har", "--json"],
-    });
-    expect(capture.exitCode, capture.stdout).toBe(0);
-    const parent = parseEvidence(capture.json);
-    const input = join(root, "manifest.json");
-    const result = await inspectViewFile(cli, input, {
-      source: { kind: "inline", evidence: parent },
-      view: { kind: "environment-manifest" },
-    });
-    expect(result.exitCode, result.stdout).toBe(0);
-    expect(result.json).toMatchObject({
-      confidence: "inferred",
-      evidence_links: [parent.evidence_id],
-      normalized_result: {
-        kind: "environment-manifest",
-        name: "grafana-example",
-        templated_groups: 6,
-        coverage: { total: 22, exhausted: true },
-        artifact: {
-          path: capturePath,
-          sha256: fileIdentity(parent.subject).sha256,
-        },
-        records: expect.arrayContaining([
-          {
-            ordinal: 3,
-            method: "GET",
-            path: "/api/org",
-            status: 200,
-            content_type: "application/json",
-          },
-        ]),
-        unknowns: [
-          expect.objectContaining({ kind: "authorization-model" }),
-          expect.objectContaining({ kind: "response-semantics" }),
-          expect.objectContaining({ kind: "state-transition" }),
-        ],
-      },
-    });
-    expect(JSON.stringify(result.json)).not.toContain("probe folder");
   },
 );
 

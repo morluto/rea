@@ -191,6 +191,10 @@ it("discovers stripped Hopper class labels through MCP with literal filtering", 
     },
   });
 
+  const catalog = await client.listTools();
+  const tool = catalog.tools.find(({ name }) => name === "get_objc_classes");
+  expect(tool?.description).toMatch(/case-sensitive literal substring/i);
+
   const all = jsonResult(
     await client.callTool({ name: "get_objc_classes", arguments: {} }),
   );
@@ -213,6 +217,15 @@ it("discovers stripped Hopper class labels through MCP with literal filtering", 
     count: 1,
     classes: [{ address: "0x1", name: "__objc_class_HuntRoot_class" }],
   });
+  for (const pattern of ["Hunt.*", "huntRoot"]) {
+    const absent = jsonResult(
+      await client.callTool({
+        name: "get_objc_classes",
+        arguments: { pattern },
+      }),
+    );
+    expect(absent).toMatchObject({ count: 0, classes: [] });
+  }
 });
 
 it.each(["aligned", "name", "version"] as const)(

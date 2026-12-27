@@ -41,13 +41,13 @@ cliTest(
     const bytes = await pythonWheelFixture({
       members: {
         "demo_pkg/cli.py": "def main():\n    return 1\n",
-        "demo_pkg/added.py": "pass\n",
+        ".//orphan/added.py": "pass\n",
       },
       editRecord: (rows) => [
         ...rows.flatMap((row) =>
           row[0] === "demo_pkg/cli.py"
             ? [[row[0], pythonWheelRecordHash(shipped), row[2]] as const]
-            : row[0] === "demo_pkg/added.py"
+            : row[0] === ".//orphan/added.py"
               ? []
               : [row],
         ),
@@ -115,10 +115,17 @@ cliTest(
     );
     expect(states).toMatchObject({
       "demo_pkg/cli.py": "hash-mismatch",
-      "demo_pkg/added.py": "not-listed",
       "demo_pkg/__init__.py": "verified",
       [`${DIST_INFO}/RECORD`]: "no-hash",
     });
+    expect(cliEvidence.normalized_result.contents).toContainEqual(
+      expect.objectContaining({
+        name: ".//orphan/added.py",
+        path: "/orphan/added.py",
+        role: "python-source",
+        record: "not-listed",
+      }),
+    );
 
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected a stdio MCP session");
@@ -144,6 +151,7 @@ cliTest(
       artifact,
       summary: {
         name: "demo-pkg",
+        top_level: ["demo_pkg"],
         record_states: { verified: 5, hash_mismatch: 1, not_listed: 1 },
         record_rows_without_member_count: 1,
         native_extension_count: 1,

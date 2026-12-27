@@ -12,15 +12,16 @@ describe("RetainedContent", () => {
     const folder = await createTestTempDirectory("desktop-retained-");
     await mkdir(join(folder, "content"));
     const large = "x".repeat(1024 * 1024 + 1);
+    const largeDigest = digest(large);
     await writeFile(join(folder, "content", digest("kept")), "kept");
-    await writeFile(join(folder, "content", digest(large)), large);
+    await writeFile(join(folder, "content", largeDigest), large);
     await writeFile(join(folder, "content", digest("altered")), "kept");
 
     const reads = await withRetainedContent(
       folder,
       async (content) => [
         await content.read(digest("kept")),
-        await content.read(digest(large)),
+        await content.read(largeDigest),
         await content.read(digest("missing")),
         await content.read(digest("altered")),
       ],

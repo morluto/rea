@@ -33,6 +33,7 @@ import {
   buildXtensaCall0CFixture,
   mutateXtensaFixture,
   writeXtensaCall0Fixture,
+  writeXtensaLoopFixture,
   writeXtensaFixture,
   XTENSA_C_FIXTURE_VALUES,
   XTENSA_CALL0_C_FIXTURE_VALUES,
@@ -43,6 +44,9 @@ import {
   XTENSA_FIXTURE_INSTRUCTIONS,
   XTENSA_FIXTURE_LITERAL,
   XTENSA_FIXTURE_SYMBOLS,
+  XTENSA_LOOP_FIXTURE_INSTRUCTIONS,
+  XTENSA_LOOP_FIXTURE_LEFT_ALONE,
+  XTENSA_LOOP_FIXTURE_SYMBOLS,
 } from "../tests/conformance/ghidra/xtensa-fixture.mjs";
 import {
   mcpTextValue,
@@ -188,6 +192,7 @@ try {
         loader: "auto-from-header",
         language_id: "auto-from-header",
         compiler_spec_id: "auto-default",
+        xtensa_hardware_loops: "loop-back-v1",
         ...(abi === "call0"
           ? { xtensa_calling_convention: "call0-prototype-v1" }
           : {}),
@@ -334,6 +339,78 @@ try {
     dossierEvidence.normalized_result,
   );
   assert.equal(dossier.pseudocode, entryCode);
+
+  await call("close_binary");
+  const loops = await writeXtensaLoopFixture(workspace);
+  await open(loops.path, loops.sha256);
+  const cleared = await evidenceOf("analyze_function", {
+    procedure: hex(XTENSA_LOOP_FIXTURE_SYMBOLS.rea_xtensa_clear.address),
+    detail: "complete",
+  });
+  const clear = functionDossierSchema.parse(cleared.normalized_result);
+  assert.match(clear.pseudocode, /\b(?:while|for)\b/u, clear.pseudocode);
+  assert.doesNotMatch(clear.pseudocode, />> 4/u);
+  assert.ok(
+    (await deliveredLimitations(cleared)).some((item) =>
+      item.includes("connected the end of 2 of 4 loops"),
+    ),
+  );
+  for (const [procedure, loop] of Object.entries(
+    XTENSA_LOOP_FIXTURE_LEFT_ALONE,
+  )) {
+    const untouched = await evidenceOf("analyze_function", {
+      procedure,
+      detail: "complete",
+    });
+    assert.doesNotMatch(
+      functionDossierSchema.parse(untouched.normalized_result).pseudocode,
+      /\b(?:while|for)\b/u,
+    );
+    assert.ok(
+      untouched.limitations.some((item) =>
+        item.startsWith(`The hardware loop at ${hex(loop)} can repeat`),
+      ),
+      JSON.stringify(untouched.limitations),
+    );
+  }
+  const searched = functionDossierSchema.parse(
+    (
+      await evidenceOf("analyze_function", {
+        procedure: hex(XTENSA_LOOP_FIXTURE_SYMBOLS.rea_xtensa_find_end.address),
+        detail: "complete",
+      })
+    ).normalized_result,
+  );
+  assert.match(
+    searched.pseudocode,
+    /do \{[^]*== '\\0'\)[^]*return param_1;[^]*\} while \(param_2 != 0\);\s+return \(char \*\)0x0;/u,
+  );
+  const { searchBody, searchLast, searchExit } =
+    XTENSA_LOOP_FIXTURE_INSTRUCTIONS;
+  const branch = await call("inspect_native_instruction", {
+    address: hex(searchLast),
+  });
+  assert.deepEqual(branch.flow.direct_destinations, [hex(searchExit)]);
+  assert.ok(
+    branch.references.some(
+      ({ target_address }) => BigInt(target_address) === BigInt(searchBody),
+    ),
+    JSON.stringify(branch),
+  );
+  const last = await call("inspect_native_instruction", {
+    address: hex(XTENSA_LOOP_FIXTURE_INSTRUCTIONS.last),
+  });
+  assert.equal(last.bytes, "1b22");
+  assert.ok(
+    last.references.some(
+      ({ target_address }) =>
+        BigInt(target_address) ===
+        BigInt(XTENSA_LOOP_FIXTURE_INSTRUCTIONS.body),
+    ),
+    JSON.stringify(last),
+  );
+  await call("close_binary");
+  await open(fixture.path, fixture.sha256);
 
   const refusals = [];
   for (const [change, reason] of [

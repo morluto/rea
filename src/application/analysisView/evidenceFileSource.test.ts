@@ -23,7 +23,7 @@ import {
   readEvidenceFileSource,
   shareEvidenceFileSource,
 } from "./evidenceFileSource.js";
-import type { Evidence } from "../../domain/evidence.js";
+import { EvidenceFileError } from "../../domain/evidenceErrors.js";
 
 describe("evidence-file source reads", () => {
   it("uses one authenticated bundle for a pair of selections and reads again for a new request", async () => {
@@ -363,32 +363,33 @@ it("keeps bundle-selection errors useful when operation labels exceed the reply 
 });
 
 describe("malformed Evidence file diagnostics (#8453)", () => {
-  const manyIssues = (count: number): Evidence => {
-    const source = structuredClone(analysisViewCaptureEvidence());
-    return {
-      ...source,
-      limitations: Array.from({ length: count }, (_value, index) => index),
-    } as unknown as Evidence;
-  };
-
-  it("keeps the typed file error and path with bounded diagnostics", async () => {
-    const root = await createTestTempDirectory("rea-evidence-many-issues-");
-    const path = join(root, "many.json");
-    await writeFile(path, JSON.stringify(manyIssues(125_000)));
+  const readIssues = async (count: number) => {
+    const root = await createTestTempDirectory("rea-evidence-issues-");
+    const path = join(root, "invalid.json");
+    const invalid = {
+      ...analysisViewCaptureEvidence(),
+      limitations: Array.from({ length: count }, (_, index) => index),
+    };
+    await writeFile(path, JSON.stringify(invalid));
     const result = await readEvidenceFileSource(path);
-    if (result.ok) throw new Error("expected a rejected file");
+    if (
+      result.ok ||
+      !(result.error instanceof EvidenceFileError) ||
+      !result.error.contentIssues
+    )
+      throw new Error("Expected file validation issues");
     expect(result.error).toMatchObject({
       _tag: "EvidenceFileError",
       reason: "wrong-kind",
       path,
     });
-    const issues = (result.error as { contentIssues?: readonly unknown[] })
-      .contentIssues;
-    expect(issues).toBeDefined();
-    expect(issues?.length ?? 0).toBeLessThan(1_000);
-    expect(Buffer.byteLength(JSON.stringify(issues), "utf8")).toBeLessThan(
-      1 << 20,
-    );
+    return result.error.contentIssues;
+  };
+
+  it("keeps the typed file error and path with bounded diagnostics", async () => {
+    const issues = await readIssues(16_384);
+    expect(issues.length).toBeLessThan(1_000);
+    expect(Buffer.byteLength(JSON.stringify(issues))).toBeLessThan(1 << 20);
     expect(issues).toContainEqual(
       expect.objectContaining({
         path: [],
@@ -398,17 +399,12 @@ describe("malformed Evidence file diagnostics (#8453)", () => {
   });
 
   it("projects every issue when they fit the budget", async () => {
-    const root = await createTestTempDirectory("rea-evidence-few-issues-");
-    const path = join(root, "few.json");
-    await writeFile(path, JSON.stringify(manyIssues(3)));
-    const result = await readEvidenceFileSource(path);
-    if (result.ok) throw new Error("expected a rejected file");
-    const issues = (
-      result.error as { contentIssues?: readonly { message?: string }[] }
-    ).contentIssues;
-    expect(issues).toHaveLength(3);
-    expect(issues?.some(({ message }) => message?.includes("omitted"))).toBe(
-      false,
+    expect(await readIssues(3)).toEqual(
+      [0, 1, 2].map((index) => ({
+        path: ["limitations", index],
+        reason: "invalid_type",
+        expected: "string",
+      })),
     );
   });
 });
