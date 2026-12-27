@@ -100,10 +100,12 @@ operation `describe_desktop_application_task` and predicate type
   When a file remains after an edit and all its suggested checks would
   pass if it were missing, the draft adds `file_present`. For example,
   removing a line from a list requires keeping the list itself.
-  For bulk edits to JSON arrays or XML lists, the draft reserves space for
-  the suggested member counts within the ten checks per file. For example,
-  when 15 notes are imported, replaying only the first 14 fails the count
-  even if the individual note checks all pass.
+  For bulk edits to JSON arrays or XML lists, including those in readable
+  ZIP entries, the draft reserves space for member counts within the ten
+  checks per file. If several kinds change and their individual counts cannot
+  all be suggested, the draft prefers a changed total for the array or XML
+  tag. For example, importing 15 cards of three kinds and replaying only 14
+  fails the total even if the individual card checks all pass.
   A text file gains `lines_present` for its new lines and `lines_absent` for
   lines it lost (when either is at most ten), and `line_count` for each line
   holding a letter whose count changed. If a new line containing a letter

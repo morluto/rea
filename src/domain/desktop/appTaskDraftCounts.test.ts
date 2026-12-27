@@ -51,9 +51,43 @@ describe("bulk edits beyond the draft's suggestion limit", () => {
     expect(suggested).toHaveLength(10);
   });
 
+  it.each(["json", "zip", "xml"] as const)(
+    "keeps a %s total when an import spans more kinds than count slots",
+    (format) => {
+      const file = `Documents/board.${format}`;
+      const board = (length: number) => {
+        const cards = Array.from({ length }, (_, i) => ({
+          id: `card-${String(i)}`,
+          type: ["note", "task", "link"][i % 3]!,
+        }));
+        if (format === "zip") return jsonStateArchive(cards);
+        if (format === "json") return cards;
+        return xml(
+          `<board>${cards.map(({ id, type }) => `<card id="${id}" type="${type}"/>`).join("")}</board>`,
+        );
+      };
+      const { suggested, guards } = draftFile(
+        file,
+        format,
+        board(1),
+        board(16),
+      );
+      const accepts = (n: number) =>
+        passing(file, board(n), [...suggested, ...guards], format).every(
+          Boolean,
+        );
+      expect(accepts(16)).toBe(true);
+      expect(accepts(15)).toBe(false);
+      expect(accepts(17)).toBe(false);
+      expect(suggested.length).toBeLessThanOrEqual(10);
+    },
+  );
+
   it.each([
     ["json", 1, 16, 15],
     ["json", 16, 1, 0],
+    ["zip", 1, 16, 15],
+    ["zip", 16, 1, 0],
     ["xml", 1, 16, 15],
     ["xml", 16, 1, 0],
   ] as const)(
@@ -65,6 +99,7 @@ describe("bulk edits beyond the draft's suggestion limit", () => {
           id: `note-${String(i)}`,
           title: `Note ${String(i)}`,
         }));
+        if (format === "zip") return jsonStateArchive({ notes: records });
         return format === "json"
           ? { notes: records }
           : xml(

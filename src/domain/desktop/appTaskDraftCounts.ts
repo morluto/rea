@@ -1,3 +1,4 @@
+import { groupByNonNullKey } from "../appendToMapList.js";
 import { boundedList } from "../boundedList.js";
 import type { JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
@@ -26,6 +27,45 @@ export const withMemberCounts = (
     ...boundedList(others, limit - totals.length).items,
     ...boundedList(totals, limit).items,
   ];
+};
+
+export const changedMemberCounts = <
+  T extends {
+    readonly list: string;
+    readonly tag?: string;
+    readonly kind?: unknown;
+  },
+>(
+  candidates: Iterable<T>,
+  unfiltered: (item: T) => T,
+  check: (item: T) => Suggestion | undefined,
+): Suggestion[] => {
+  const ordered = [...candidates].toSorted(
+    (left, right) => depth(left) - depth(right),
+  );
+  const groups = groupByNonNullKey(ordered, ({ list, tag }) =>
+    JSON.stringify([list, tag]),
+  );
+  const checks: Suggestion[] = [];
+  for (const group of groups.values()) {
+    const matching: Suggestion[] = [];
+    for (const item of group) {
+      if (item.kind === undefined) continue;
+      const specific = check(item);
+      if (specific !== undefined) matching.push(specific);
+      if (matching.length + checks.length === MAX_COUNTS) break;
+    }
+    if (
+      group[0]!.kind === undefined ||
+      (group.length > 1 && matching.length < group.length)
+    ) {
+      const total = check(unfiltered(group[0]!));
+      if (total !== undefined) checks.push(total);
+    }
+    checks.push(...boundedList(matching, MAX_COUNTS - checks.length).items);
+    if (checks.length >= MAX_COUNTS) break;
+  }
+  return checks;
 };
 
 const KIND_KEY = /^(?:[^:]*:)?(?:type|kind|shape)$/iu;
@@ -182,7 +222,7 @@ const countAt = (
   };
 };
 
-const depth = ({ list }: Counted) => list.split("/").length;
+const depth = ({ list }: { readonly list: string }) => list.split("/").length;
 
 type EditedCount = Counted & { readonly seed: number; readonly end: number };
 
@@ -244,17 +284,17 @@ export const draftCounts = (
   };
   for (const pointer of change.added) note(pointer, ends.final);
   for (const pointer of change.removed) note(pointer, ends.baseline);
-  const checks = [...changed.values()]
-    .toSorted((left, right) => depth(left) - depth(right))
-    .flatMap((counted) => {
+  const checks = changedMemberCounts(
+    changed.values(),
+    ({ list, tag }) => ({ list, tag }),
+    (counted) => {
       const seed = memberCount(countsFor(cache, ends.baseline), counted);
       const end = memberCount(countsFor(cache, ends.final), counted);
       return seed !== end && Math.max(seed, end) > 1
-        ? (countAt(context, counted, end) ?? [])
-        : [];
-    })
-    // generation-cap: suggested count checks
-    .slice(0, MAX_COUNTS);
+        ? countAt(context, counted, end)
+        : undefined;
+    },
+  );
   const changedTags = new Set(
     [...changed.values()].map(({ list, tag }) => `${list}\u0000${tag}`),
   );

@@ -6,6 +6,7 @@ import {
 } from "../jsonPointer.js";
 import { equalJsonValues, type JsonValue } from "../jsonValue.js";
 import type { DesktopTaskCheckInput } from "./appTask.js";
+import { changedMemberCounts } from "./appTaskDraftCounts.js";
 import type { FileNote } from "./appTaskDraftFileNotes.js";
 import {
   MAX_GUARDS,
@@ -72,7 +73,6 @@ export const generatedValue = (
   };
 };
 
-const MAX_COUNTS = 2;
 const MAX_LISTED = 5;
 
 const ownNameRecord = (pointer: string): string | undefined => {
@@ -198,13 +198,22 @@ export const jsonCounts = (
   file: string,
   change: Pick<DesktopStateDifference, "added" | "changed" | "removed">,
   ends: Ends,
+  canCount: (list: string) => boolean = () => true,
 ): { readonly checks: Suggestion[]; readonly guards: Suggestion[] } => {
-  const lists = new Map<string, Counted & { seed: number; end: number }>();
+  const lists = new Map<string, Counted>();
+  const byList = new Map<string, ReturnType<typeof namedArrays>>();
   const note = (pointer: string, removed: boolean) => {
     const list = pointer.replace(/\/[^/]+$/u, "");
     if (list === pointer) return;
-    const arrays = namedArrays(ends, list);
-    if (arrays === undefined || arrays.end.length === 0) return;
+    if (!byList.has(list)) {
+      const arrays = namedArrays(ends, list);
+      byList.set(
+        list,
+        arrays?.end.length && canCount(list) ? arrays : undefined,
+      );
+    }
+    const arrays = byList.get(list);
+    if (arrays === undefined) return;
     const items = removed ? arrays.seed : arrays.end;
     if (items === undefined) return;
     const kind = kindOf(
@@ -212,23 +221,22 @@ export const jsonCounts = (
       items,
     );
     const counted = { list, ...(kind && { kind }) };
-    const key = JSON.stringify(counted);
-    if (!lists.has(key))
-      lists.set(key, {
-        ...counted,
-        seed: memberCount(arrays.seed ?? [], kind),
-        end: memberCount(arrays.end, kind),
-      });
+    lists.set(JSON.stringify(counted), counted);
   };
   for (const pointer of change.added) note(pointer, false);
   for (const pointer of change.removed) note(pointer, true);
-  const depth = ({ list }: Counted) => list.split("/").length;
-  const checks = [...lists.values()]
-    .toSorted((left, right) => depth(left) - depth(right))
-    .filter(({ seed, end }) => seed !== end && Math.max(seed, end) > 1)
-    .map((counted) => countOf(file, counted, counted.end))
-    // generation-cap: suggested count checks
-    .slice(0, MAX_COUNTS);
+  const checks = changedMemberCounts(
+    lists.values(),
+    ({ list }) => ({ list }),
+    (counted) => {
+      const arrays = byList.get(counted.list)!;
+      const seed = memberCount(arrays.seed ?? [], counted.kind);
+      const end = memberCount(arrays.end, counted.kind);
+      return seed !== end && Math.max(seed, end) > 1
+        ? countOf(file, counted, end)
+        : undefined;
+    },
+  );
   const tried = new Set<string>();
   for (const pointer of change.changed) {
     const segments = pointer.split("/");
