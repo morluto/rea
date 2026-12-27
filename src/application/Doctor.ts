@@ -905,14 +905,16 @@ const packageRunnerCacheShim = (
   );
 };
 
-export interface RetainedProviderRequestBudgetResolver {
+export interface RetainedProviderRequestBudgetResolver extends Pick<
+  ProviderRequestBudgetResolver,
+  "budgetSettings"
+> {
   (
     provider: Parameters<ProviderRequestBudgetResolver>[0],
     environment: Parameters<ProviderRequestBudgetResolver>[1],
     resources: RetainedResourceScope,
     signal: AbortSignal,
   ): ReturnType<ProviderRequestBudgetResolver>;
-  readonly budgetSettings?: ProviderRequestBudgetResolver["budgetSettings"];
 }
 
 export interface SystemDoctorHostOptions {

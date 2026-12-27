@@ -2,8 +2,15 @@ import { viewParentIdentity } from "./viewParentIdentity.js";
 import { z } from "zod";
 import { ociImageLayoutSchema } from "../oci/imageLayout.js";
 import { completeSummaryView } from "./analysisViewBase.js";
-import { createSummaryReportProjector } from "./analysisViewParent.js";
+import type { AnalysisViewParent } from "./analysisViewParent.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 import { boundedViewLimitations } from "./analysisViewCoverage.js";
+import { readOciImageLayoutSummary } from "./ociImageLayoutReport.js";
 
 export const ociImageLayoutSummarySchema = ociImageLayoutSchema
   .pick({
@@ -19,33 +26,42 @@ export const ociImageLayoutSummarySchema = ociImageLayoutSchema
     limitation_count: z.int().nonnegative(),
   });
 
-export const projectOciImageLayoutView = createSummaryReportProjector(
-  ociImageLayoutSchema,
-  "OCI image layout Evidence supports the summary view.",
-  (parent, view, report) =>
-    completeSummaryView(
-      {
-        ...viewParentIdentity(parent, "inspect_oci_image_layout"),
-        artifact: {
-          path: report.artifact.path,
-          sha256: report.artifact.snapshot_sha256,
-        },
-        limitations: boundedViewLimitations(parent, report.limitations),
-        unknowns: [],
+export function* projectOciImageLayoutViewSteps(
+  parent: AnalysisViewParent,
+  admitted: AdmittedView,
+) {
+  const view = ownedView<SummaryAnalysisView>(admitted, "summary");
+  if (view === undefined)
+    return invalidAnalysisView(
+      "OCI image layout Evidence supports the summary view.",
+    );
+  const parsed = yield* readOciImageLayoutSummary(parent);
+  if (!parsed.ok) return parsed;
+  const { limitations, ...summary } = parsed.value;
+  const result = completeSummaryView(
+    {
+      ...viewParentIdentity(parent, "inspect_oci_image_layout"),
+      artifact: {
+        path: summary.artifact.path,
+        sha256: summary.artifact.snapshot_sha256,
       },
-      view,
-      {
-        artifact: report.artifact,
-        coverage: report.coverage,
-        index_count: report.indexes.length,
-        image_count: report.images.length,
-        blob_count: report.blobs.length,
-        finding_count: report.findings.length,
-        finding_kinds: [
-          ...new Set(report.findings.map((finding) => finding.kind)),
-        ],
-        limitation_count: report.limitations.length,
-      },
-      report.images.length,
-    ),
-);
+      limitations: boundedViewLimitations(parent, limitations),
+      unknowns: [],
+    },
+    view,
+    { ...summary, limitation_count: limitations.length },
+    summary.image_count,
+  );
+  yield;
+  return result;
+}
+
+export const projectOciImageLayoutView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const steps = projectOciImageLayoutViewSteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};

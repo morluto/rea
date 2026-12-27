@@ -4,15 +4,14 @@ import { nativeSymbolMetadataSchema } from "./nativeSymbol.js";
 import {
   analysisStringSchema,
   nativeStringLayoutSchema,
+  nativeStringTerminationSchema,
 } from "./nativeString.js";
-import { ok } from "../result.js";
-import { AnalysisOutputError } from "../analysisErrorCore.js";
-import { invalidNativeOutput } from "./nativeProviderOutput.js";
 
 export const addressedValueSchema = z.object({
   address: z.string(),
   value: z.string(),
   symbol: nativeSymbolMetadataSchema.exactOptional(),
+  import_role: z.enum(["slot", "placeholder"]).exactOptional(),
   objc_class_label: z.literal("hopper_legacy_class_object").exactOptional(),
   procedure: z
     .object({
@@ -25,7 +24,7 @@ export const addressedValueSchema = z.object({
     .object({
       encoding: z.string(),
       encoding_status: z.enum(["observed", "inferred"]).exactOptional(),
-      termination: z.enum(["missing", "present_or_not_required"]),
+      termination: nativeStringTerminationSchema,
       byte_length: z.number().int().min(0),
       layout: nativeStringLayoutSchema.exactOptional(),
     })
