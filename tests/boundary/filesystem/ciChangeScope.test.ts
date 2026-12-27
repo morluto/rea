@@ -1201,6 +1201,14 @@ it("traces an exact template import alongside an unrelated changed test", async 
 
 it.for([
   [
+    "src/domain/il2cpp/il2cppMetadata.ts",
+    ["tests/boundary/cli/artifactInputLimits.test.ts"],
+  ],
+  [
+    "src/il2cpp/Il2cppMetadataProvider.ts",
+    ["tests/boundary/cli/artifactInputLimits.test.ts"],
+  ],
+  [
     "src/domain/zipPackageFormat.ts",
     [
       "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
