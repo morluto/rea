@@ -138,10 +138,13 @@ const requireStreamIndex = (
   index: number | null,
   field: string,
 ): void => {
-  if (index !== null && index >= streams.count)
+  if (
+    index !== null &&
+    (index >= streams.count || streams.bytes(index) === null)
+  )
     throw malformedInput(
       PDB_FORMAT,
-      `${field} names stream ${String(index)}, but the container holds ${String(streams.count)} streams.`,
+      `${field} names stream ${String(index)}, which the container's ${String(streams.count)}-stream directory does not hold or marks as deleted.`,
       { field },
     );
 };

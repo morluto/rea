@@ -556,3 +556,10 @@ describe("PDB and PE comparison", () => {
     });
   });
 });
+
+describe("deleted stream slots", () => {
+  it("refuses a DBI reference to a deleted stream", async () => {
+    const streams = [...pdbStreams({ symbolRecordStream: 6 }), null];
+    expect(await refusal(pdbFile({ streams }))).toBeInstanceOf(Error);
+  });
+});
