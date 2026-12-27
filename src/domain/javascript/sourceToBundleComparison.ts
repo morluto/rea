@@ -51,15 +51,6 @@ interface MappingProjection {
   readonly candidateEvaluations: number;
 }
 
-export const compareSourceToBundle = (
-  input: SourceToBundleComparisonInput,
-): SourceToBundleComparisonResult => {
-  const steps = compareSourceToBundleSteps(input);
-  let step = steps.next();
-  while (!step.done) step = steps.next();
-  return step.value;
-};
-
 export function* compareSourceToBundleSteps(
   input: SourceToBundleComparisonInput,
 ): Generator<void, SourceToBundleComparisonResult> {

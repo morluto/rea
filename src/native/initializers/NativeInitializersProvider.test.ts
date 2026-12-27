@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
@@ -10,8 +10,28 @@ import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.
 import { DEFAULT_NATIVE_STRUCTURE_BYTES } from "../../domain/binaryContainer.js";
 import { inspectNativeInitializersInputSchema } from "../../domain/native/nativeInitializers.js";
 import { NativeInitializersProvider } from "./NativeInitializersProvider.js";
-import { elfMips64RelocatableInitializer } from "./NativeInitializers.fixture.js";
+import {
+  elf64PieInitializers,
+  elfMips64RelocatableInitializer,
+} from "./NativeInitializers.fixture.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
+
+const writeDynamicTable = async (
+  extra: number,
+  backed = true,
+): Promise<string> => {
+  const path = join(
+    await createTestTempDirectory("rea-native-init-dynamic-"),
+    "library.so",
+  );
+  const size = DEFAULT_NATIVE_STRUCTURE_BYTES + extra;
+  const bytes = elf64PieInitializers();
+  bytes.writeBigUInt64LE(BigInt(size), 120 + 32);
+  bytes.writeBigUInt64LE(BigInt(size), 120 + 40);
+  await writeFile(path, bytes);
+  if (backed && 0x300 + size > bytes.length) await truncate(path, 0x300 + size);
+  return path;
+};
 
 it.each([true, false])(
   "reports MIPS64 initializer uncertainty only when relocations are present (relocated=%s)",
@@ -45,6 +65,61 @@ it.each([true, false])(
     ]);
   },
 );
+
+it.each([
+  { name: "short partial row", extra: 33 - DEFAULT_NATIVE_STRUCTURE_BYTES },
+  { name: "oversized unbacked declaration", extra: 16, backed: false },
+  { name: "oversized backed partial row", extra: 1 },
+])(
+  "refuses PT_DYNAMIC as malformed before its size budget: $name",
+  async ({ extra, backed }) => {
+    const path = await writeDynamicTable(extra, backed);
+    const provider = closedAfterTest(new NativeInitializersProvider());
+    expect(
+      await provider.inspect(
+        inspectNativeInitializersInputSchema.parse({ path }),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        failure: { kind: "malformed" },
+      },
+    });
+  },
+);
+
+it("reads whole PT_DYNAMIC rows over the default budget once the caller raises it", async () => {
+  const path = await writeDynamicTable(16);
+  const provider = closedAfterTest(new NativeInitializersProvider());
+  expect(
+    await provider.inspect(
+      inspectNativeInitializersInputSchema.parse({ path }),
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisResourceConstraintError",
+      reportedLimits: {
+        boundary: "max_structure_bytes",
+        maximum: DEFAULT_NATIVE_STRUCTURE_BYTES,
+      },
+      limit: {
+        parameter: "max_structure_bytes",
+        effective_value: DEFAULT_NATIVE_STRUCTURE_BYTES,
+        applies_at: "next_call",
+      },
+    },
+  });
+  const read = await provider.inspect(
+    inspectNativeInitializersInputSchema.parse({
+      path,
+      max_structure_bytes: DEFAULT_NATIVE_STRUCTURE_BYTES * 2,
+    }),
+  );
+  if (!read.ok) throw read.error;
+  expect(read.value.coverage.total_entries).toBe(7);
+});
 
 const elf64WithAndroidPackedRela = (packed: Buffer): Buffer => {
   const file = Buffer.alloc(Math.max(0x600, 0x300 + packed.length));

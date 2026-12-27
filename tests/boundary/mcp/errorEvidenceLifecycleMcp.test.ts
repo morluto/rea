@@ -73,9 +73,8 @@ const authoredRecord = () =>
     { operation: "fixture_publication", parameters: {}, result: true },
   );
 
-const customFixture = () => {
+const customFixture = (delivery = createToolResultDelivery(4096)) => {
   const session = createTestBinarySession(createCacheProvider([]));
-  const delivery = createToolResultDelivery(4096);
   const server = new EvidenceMcpServer(
     { name: "request-publication-fixture", version: "1" },
     { capabilities: {} },
@@ -330,6 +329,81 @@ it("suppresses a recovered error reply cancelled before its transport write", as
     await test.close();
   }
 });
+
+it.each(["SDK text", "structured"] as const)(
+  "cancels oversized unencoded %s errors before recording overflow Evidence",
+  async (representation) => {
+    const controller = new AbortController();
+    const diagnostic = "Fixture diagnostic. ".repeat(64 * 1024);
+    const fixture = customFixture(createToolResultDelivery(768 * 1024));
+    const request = { name: "fixture_error_encoding", arguments: {} };
+    fixture.server.registerTool(
+      request.name,
+      { inputSchema: z.strictObject({}) },
+      async (): Promise<CallToolResult> =>
+        representation === "structured"
+          ? { isError: true, content: [], structuredContent: { diagnostic } }
+          : { isError: true, content: [{ type: "text", text: diagnostic }] },
+    );
+    const test = await fixture.connect();
+    const send = ErrorEvidenceTransport.prototype.send;
+    let cancellation: NodeJS.Immediate | undefined;
+    const offered = vi
+      .spyOn(ErrorEvidenceTransport.prototype, "send")
+      .mockImplementationOnce(function (
+        this: ErrorEvidenceTransport,
+        message,
+        options,
+      ) {
+        if (
+          !isJSONRPCResultResponse(message) ||
+          !isCallToolResult(message.result) ||
+          message.result.isError !== true
+        )
+          throw new Error("Expected the SDK to offer the tool error");
+        cancellation = setImmediate(() =>
+          controller.abort(
+            new Error("Cancelled while budgeting the tool error"),
+          ),
+        );
+        return send.call(this, message, options);
+      });
+    const wire = vi.spyOn(InMemoryTransport.prototype, "send");
+    const pending = test.client
+      .callTool(request, { signal: controller.signal })
+      .catch((cause: unknown) => cause);
+    try {
+      const outcome = await pending;
+      const offer = offered.mock.calls[0]?.[0];
+      const writing = offered.mock.results[0];
+      if (offer === undefined || !("id" in offer) || writing?.type !== "return")
+        throw new Error("Expected the SDK to offer the tool error reply");
+      await writing.value;
+      expect(test.session.exportEvidenceBundle().records).toHaveLength(0);
+      expect(outcome).toMatchObject({ code: "REQUEST_TIMEOUT" });
+      expect(
+        wire.mock.calls.some(
+          ([message]) =>
+            isJSONRPCResultResponse(message) && message.id === offer.id,
+        ),
+      ).toBe(false);
+      await expect(test.client.ping()).resolves.toEqual({});
+      const retry = await test.client.callTool(request);
+      expect(
+        test.session
+          .exportEvidenceBundle()
+          .records.map((record) => record.evidence_id),
+      ).toEqual([retainedReference(retry)]);
+    } finally {
+      if (cancellation !== undefined) clearImmediate(cancellation);
+      controller.abort();
+      await pending;
+      wire.mockRestore();
+      offered.mockRestore();
+      await test.close();
+    }
+  },
+);
 
 it("cancels queued SDK error recovery before it can write into the next investigation", async () => {
   const test = await fixture();

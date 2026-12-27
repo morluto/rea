@@ -72,15 +72,20 @@ def _entry_leaves_out(entry) -> bool:
 
 
 def _viewless_entry(view, pointer: str):
-    """The name of the entry whose view a pointer goes into when it has none, so its null is no JSON value, and
-    why: binary, unread, or of a format without a view; None when it has one."""
     parts = pointer[1:].split("/")
     if len(parts) < 3 or parts[0] != "entries" or parts[2] != "view":
         return None
     kind, item, _ = _locate(view, "/entries/" + parts[1], "zip")
     if kind != "value" or not isinstance(item, dict):
         return None
-    if isinstance(item.get("view_error"), str):
+    conditions = _selector(parts[1].replace("~1", "/").replace("~0", "~")) or []
+    keys = {(prefix, key) for prefix, key, _ in conditions}
+    if ({("", "name"), ("", "format")} <= keys
+            and isinstance(view.get("entries"), list)
+            and any(other is not item and isinstance(other, dict) and other.get("name") == item.get("name")
+                    for other in view["entries"])):
+        reason = "has a duplicate name in the archive"
+    elif isinstance(item.get("view_error"), str):
         reason = f"has no view: {item['view_error']}"
     elif item.get("format") == "binary":
         reason = "is binary and has no view"
@@ -146,6 +151,8 @@ def _view_of(check, entry, form):
         return None, False, f"{check['file']} is binary and has no view"
     if form is not None and entry.get("format") != form:
         return None, False, f"{check['file']} is read as {entry.get('format')}, not {form}"
+    if entry.get("format") == "text" and "pointer" in check:
+        return None, False, f"{check['file']} is read as text, which does not support pointer checks"
     return entry.get("view"), _truncated(entry.get("format"), entry.get("view")), None
 
 

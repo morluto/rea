@@ -2,6 +2,10 @@ import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { EvidenceMcpServerCore } from "./EvidenceMcpServerCore.js";
+import {
+  type ExcludedToolFamily,
+  excludedFamilyRecovery,
+} from "./mcpToolLookupRefusal.js";
 import { createToolResultDelivery } from "./toolResult.js";
 
 const fixture = async () => {
@@ -102,4 +106,36 @@ it("preserves SDK validation for malformed calls to unavailable tools", async ()
   expect(await malformed("missing_probe")).toEqual(control);
   expect(await malformed("hidden_probe")).toEqual(control);
   expect(dispatch).not.toHaveBeenCalled();
+});
+
+const excluded = (
+  selected: string,
+  family: ExcludedToolFamily["family"],
+  selector: ExcludedToolFamily["selector"] = family,
+): ExcludedToolFamily => ({
+  kind: "excluded",
+  family,
+  selector,
+  selected: new Set(selected.split(",")),
+});
+
+it.each([
+  [
+    excluded("session", "application", "views"),
+    "--tool-families session,views",
+  ],
+  [excluded("application", "session"), "--tool-pack evidence"],
+  [excluded("session", "artifact"), "--tool-pack files"],
+  [
+    excluded("native,session", "artifact"),
+    "--tool-families native,session,artifact",
+  ],
+  [
+    excluded("views,session", "application"),
+    "--tool-families session,application",
+  ],
+])("keeps the selected families when recommending %o", (missing, option) => {
+  expect(excludedFamilyRecovery(missing)).toContain(
+    `setup --client <id> ${option}.`,
+  );
 });

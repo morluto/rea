@@ -528,6 +528,25 @@ it("renders nested generic arguments on the components that declare them", () =>
   );
 });
 
+it("keeps rank-one arrays distinct from vectors and refuses rank zero", () => {
+  const array = (rank: number) => {
+    const bytes = createIl2cppBinaryFixture();
+    bytes.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0xb00n, 0x980);
+    bytes.writeUInt32LE(0x14 << 16, 0x988);
+    bytes.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0x9b0n, 0xb00);
+    bytes.writeUInt8(rank, 0xb08);
+    return bytes;
+  };
+  const vector = createIl2cppBinaryFixture();
+  vector.writeBigUInt64LE(FIXTURE_BINARY_BASE + 0x9b0n, 0x980);
+  expect(
+    [vector, array(1), array(2)].map(
+      (bytes) => link(bytes).return_types[0]?.name,
+    ),
+  ).toEqual(["int[]", "int[*]", "int[,]"]);
+  expect(() => link(array(0))).toThrow("array rank is zero");
+});
+
 it("does not search for an empty image name", () => {
   const unnamed = {
     ...metadata,
@@ -1378,8 +1397,14 @@ it.each([1, 0xff])(
   },
 );
 it.each([8, 16] as const)(
-  "rejects %d absent registration bytes without declared zero-fill",
+  "reads %d absent registration bytes only from declared zero-fill",
   (tailBytes) => {
+    const linked = link(createIl2cppRegistrationTailFixture(tailBytes));
+    expect(linked.types_field).toBe(FIXTURE_BINARY_BASE + 0xfb0n);
+    expect(linked.method_addresses).toEqual(expectedAddresses);
+    expect(linked.return_types).toEqual(
+      link(createIl2cppBinaryFixture()).return_types,
+    );
     expect(
       failure(createIl2cppRegistrationTailFixture(tailBytes, false)).reason,
     ).toBe("metadata-registration-not-found");

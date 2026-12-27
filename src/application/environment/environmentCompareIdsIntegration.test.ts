@@ -2,6 +2,19 @@ import { describe, expect, it } from "vitest";
 
 import type { TimedCaptureRow } from "../../../tests/fixtures/analysisView.js";
 import { compareRows } from "../../../tests/fixtures/environmentServe.js";
+import {
+  BOOKMARK_ROWS,
+  bookmark,
+  TAG_ROWS,
+} from "../../../tests/fixtures/environmentStateDerivedValues.js";
+import {
+  FIRST_BOOK,
+  SECOND_BOOK,
+  THIRD_BOOK,
+  book,
+  numberedUuid,
+  renamedBook,
+} from "../../../tests/fixtures/environmentStateWrites.js";
 
 describe("environment comparison collection matching", () => {
   it("does not match two live object keys to one environment entry", async () => {
@@ -123,5 +136,105 @@ describe("environment comparison identifier semantics", () => {
     );
     expect(probe.results.map((step) => step.equal)).toEqual([true, true]);
     expect(probe.results.flatMap((step) => step.differences)).toEqual([]);
+  });
+});
+
+describe("environment comparison of generated values", () => {
+  it.each([
+    {
+      name: "variable fractional widths under a confirmed trimmed write plan",
+      rows: TAG_ROWS,
+      probe: [
+        "POST",
+        "/api/tags",
+        {
+          id: numberedUuid(20),
+          name: "Spare",
+          createdAt: "2026-10-20T10:00:00.12345678Z",
+          updatedAt: "2026-10-20T10:00:00.12345678Z",
+        },
+        201,
+        { name: "Spare" },
+      ] as const,
+      generated: 0,
+    },
+    {
+      name: "a composed bookmark URL through its creation clock",
+      rows: BOOKMARK_ROWS,
+      probe: [
+        "POST",
+        "/api/bookmarks",
+        bookmark(
+          20,
+          "https://pier.example.test/inspection",
+          "Pier",
+          "2026-10-20T10:00:00Z",
+        ),
+        201,
+        { url: "https://pier.example.test/inspection", title: "Pier" },
+      ] as const,
+      generated: 1,
+    },
+  ])("accepts $name", async ({ rows, probe, generated }) => {
+    const compared = await compareRows(rows, [probe]);
+    expect(compared.normalised).toMatchObject({ clocks: 2, generated });
+    expect(compared.results).toMatchObject([
+      { method: "POST", equal: true, differences: [] },
+    ]);
+  });
+
+  it("normalizes a generated reference only in the writes the environment executed", async () => {
+    const withRef = (value: object, ref: number) => ({
+      ...value,
+      ref: numberedUuid(ref),
+    });
+    const first = withRef(FIRST_BOOK, 1);
+    const second = withRef(SECOND_BOOK, 2);
+    const third = withRef(THIRD_BOOK, 3);
+    const renamed = withRef(renamedBook(FIRST_BOOK, "Renamed Book", 6), 4);
+    const missing = { error: "missing", ref: numberedUuid(99) };
+    const create = { name: "Third Book" };
+    const rename = { name: "Renamed Book" };
+    const probe = await compareRows(
+      [
+        ["GET", "/api/books", [first, second]],
+        ["GET", "/api/books/1", first],
+        ["GET", "/api/books/2", second],
+        ["POST", "/api/books", third, 201, create],
+        ["GET", "/api/books/3", third],
+        ["PATCH", "/api/books/1", renamed, 200, rename],
+        ["GET", "/api/books/1", renamed],
+        ["GET", "/api/books/99", missing, 404],
+      ],
+      [
+        [
+          "POST",
+          "/api/books",
+          withRef(book(101, "Third Book", "2026-11-01T12:00:00Z"), 101),
+          201,
+          create,
+        ],
+        ["PATCH", "/api/books/1", withRef(renamed, 102), 200, rename],
+        ["PATCH", "/api/books/99", withRef(missing, 100), 404, rename],
+      ],
+    );
+    expect(probe.normalised).toMatchObject({ generated: 2, ids: 1 });
+    expect(probe.results).toMatchObject([
+      { equal: true, differences: [] },
+      { equal: true, differences: [] },
+      {
+        live_status: 404,
+        env_status: 404,
+        equal: false,
+        differences: [
+          {
+            category: "value",
+            pointer: "/ref",
+            live: JSON.stringify(numberedUuid(100)),
+            env: JSON.stringify(numberedUuid(99)),
+          },
+        ],
+      },
+    ]);
   });
 });

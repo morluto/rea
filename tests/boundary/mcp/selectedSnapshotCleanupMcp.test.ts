@@ -1,13 +1,21 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 
 import { parseAnalysisSnapshot } from "../../../src/domain/analysisSnapshot.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import {
+  createEvidence,
+  evidenceSubjectTarget,
+  parseEvidence,
+} from "../../../src/domain/evidence.js";
+import * as evidenceAuthentication from "../../../src/domain/evidence.js";
+import { createEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { createCacheProvider } from "../../fixtures/binarySession.js";
+import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import {
   createSessionMcpHarness,
   readInventory,
@@ -39,6 +47,118 @@ const saveSelectedSnapshot = async (
   expect(saved.isError, JSON.stringify(saved.content)).not.toBe(true);
   return evidence;
 };
+
+it("stops authenticating selected snapshot Evidence when the MCP caller cancels", async () => {
+  const root = await createTestTempDirectory(
+    "rea-mcp-snapshot-admission-cancel-",
+  );
+  const resources: Array<{ close(): Promise<unknown> }> = [];
+  let starts = 0;
+  const { mcp, first, second } = await createSessionMcpHarness(
+    root,
+    () => {
+      const provider = createCacheProvider([]);
+      return {
+        ...provider,
+        createClient: (...args) => {
+          starts += 1;
+          return provider.createClient(...args);
+        },
+      };
+    },
+    resources,
+  );
+  try {
+    const snapshotPath = join(root, "selected-snapshot.json");
+    const original = await saveSelectedSnapshot(mcp, second, snapshotPath);
+    const saved = parseAnalysisSnapshot(
+      JSON.parse(await readFile(snapshotPath, "utf8")),
+    );
+    const selectedTarget = evidenceSubjectTarget(original.subject);
+    if (selectedTarget === undefined)
+      throw new Error("Missing saved file identity");
+    const records = Array.from({ length: 520 }, (_, index) =>
+      createEvidence(selectedTarget, original.provider, {
+        operation: "address_name",
+        parameters: { address: `0x${(0x2000 + index).toString(16)}` },
+        result: `fixture procedure ${String(index)}`,
+      }),
+    );
+    await writeFile(
+      snapshotPath,
+      JSON.stringify({
+        ...saved,
+        entries: [],
+        workflow_entries: [],
+        evidence_bundle: createEvidenceBundle(records),
+      }),
+    );
+    const prior = await mcp.callTool({
+      name: "open_binary",
+      arguments: { path: first },
+    });
+    expect(prior.isError).not.toBe(true);
+    const priorEvidence = await mcp.callTool(query);
+    expect(priorEvidence.isError).not.toBe(true);
+    const readBundle = async () =>
+      parseMcpEvidenceBundle(
+        await mcp.callTool({
+          name: "get_evidence_bundle",
+          arguments: { detail: "complete" },
+        }),
+      );
+    const before = await readBundle();
+    const priorStarts = starts;
+    const inventory = await readInventory(mcp);
+
+    const request = {
+      name: "open_binary",
+      arguments: { path: second, snapshot_path: snapshotPath },
+    };
+    const controller = new AbortController();
+    const fixtureIds = new Set(records.map((record) => record.evidence_id));
+    const authenticate = evidenceAuthentication.authenticateParsedEvidence;
+    let visited = 0;
+    const validation = vi
+      .spyOn(evidenceAuthentication, "authenticateParsedEvidence")
+      .mockImplementation((...args) => {
+        if (fixtureIds.has(args[0].evidence_id) && ++visited === 1)
+          setImmediate(() => controller.abort());
+        return authenticate(...args);
+      });
+    const observed = observeToolCall("open_binary", { kind: "none" });
+    try {
+      await expect(
+        mcp.callTool(request, { signal: controller.signal }),
+      ).rejects.toBeDefined();
+      await observed.settled(
+        new Promise<never>(() => undefined),
+        "cancelled snapshot open",
+      );
+      expect.soft(visited).toBeGreaterThan(0);
+      expect.soft(visited).toBeLessThan(records.length);
+      expect(observed.replies).toHaveLength(0);
+      expect(starts).toBe(priorStarts);
+      expect((await readInventory(mcp)).result).toEqual(inventory.result);
+      expect(await readBundle()).toEqual(before);
+    } finally {
+      controller.abort();
+      observed.restore();
+      validation.mockRestore();
+    }
+
+    const retried = await mcp.callTool(request);
+    if (retried.isError) throw new Error(JSON.stringify(retried.content));
+    const restoredIds = new Set(
+      (await readBundle()).records.map(({ evidence_id }) => evidence_id),
+    );
+    expect(
+      records.every(({ evidence_id }) => restoredIds.has(evidence_id)),
+    ).toBe(true);
+  } finally {
+    await Promise.all(resources.map((resource) => resource.close()));
+  }
+});
 
 it("retains a selected snapshot descriptor through MCP cleanup discovery and same-connection recovery", async () => {
   const root = await createTestTempDirectory("rea-mcp-snapshot-read-cleanup-");

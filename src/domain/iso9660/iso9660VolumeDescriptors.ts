@@ -63,6 +63,9 @@ const RESERVED_DESCRIPTOR_RANGES: readonly (readonly [number, number])[] = [
   [882, 883],
   [1395, ISO9660_SECTOR_BYTES],
 ];
+const JOLIET_ESCAPE_OFFSET = 88;
+const JOLIET_ESCAPE_BYTES = 3;
+const JOLIET_ESCAPE_FIELD_END = 120;
 
 const reservedDescriptorLimitations = (
   label: "primary" | "Joliet supplementary",
@@ -191,11 +194,24 @@ const admitBlockSize = (sector: Buffer, base: number): 2048 => {
 };
 
 const jolietLevel = (sector: Buffer): 1 | 2 | 3 | null => {
-  const escapes = sector.subarray(88, 91).toString("latin1");
+  const escapes = sector
+    .subarray(JOLIET_ESCAPE_OFFSET, JOLIET_ESCAPE_OFFSET + JOLIET_ESCAPE_BYTES)
+    .toString("latin1");
   if (escapes === "%/E") return 3;
   if (escapes === "%/C") return 2;
   if (escapes === "%/@") return 1;
   return null;
+};
+
+const jolietEscapePadding = (sector: Buffer, base: number): string[] => {
+  const start = JOLIET_ESCAPE_OFFSET + JOLIET_ESCAPE_BYTES;
+  const counts = new NonzeroByteCounts();
+  counts.observe(sector.subarray(start, JOLIET_ESCAPE_FIELD_END), base + start);
+  return counts.firstNonzero === undefined
+    ? []
+    : [
+        `${String(counts.nonzeroBytes)} nonzero byte(s) after the Joliet escape sequence in the supplementary volume descriptor, the first at offset ${String(counts.firstNonzero)}, were not interpreted.`,
+      ];
 };
 
 const primaryVolume = (sector: Buffer, base: number) => {
@@ -339,6 +355,7 @@ const recordDescriptor = (
     root: rootRecord(sector, base, set, "joliet"),
   };
   state.reservedLimitations.push(
+    ...jolietEscapePadding(sector, base),
     ...reservedDescriptorLimitations("Joliet supplementary", sector, base),
   );
 };

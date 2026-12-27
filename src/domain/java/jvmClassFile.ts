@@ -9,6 +9,12 @@ import { BinaryReader, bufferView } from "../binaryContainer.js";
 import type { JvmClassMetadata } from "../formatMetadata/jvmClassMetadata.js";
 import { JVM_CLASS_FLAGS } from "./jvmAccessFlags.js";
 import { decodeJvmModifiedUtf8, matchUtf8Constant } from "./jvmModifiedUtf8.js";
+import {
+  JvmDebugMetadataCollector,
+  type JvmDebugAttribute,
+  type JvmDebugMetadataOptions,
+  type JvmDebugMethodIdentity,
+} from "./jvmDebugMetadata.js";
 
 export const MAX_JVM_CLASS_IDENTITY_BYTES = 16 * 1024 * 1024;
 
@@ -97,7 +103,17 @@ const fixedConstantBytes: Readonly<Partial<Record<number, number>>> = {
   20: 2,
 };
 
+const debugAttributeNames: ReadonlySet<string> = new Set([
+  "SourceFile",
+  "SourceDebugExtension",
+  "LineNumberTable",
+  "LocalVariableTable",
+  "LocalVariableTypeTable",
+]);
+
 class ConstantPool {
+  #debugAttributes?: Map<number, string | null | false>;
+
   constructor(
     private readonly reader: BinaryReader,
     readonly offsets: Uint32Array,
@@ -122,6 +138,23 @@ class ConstantPool {
       this.reader.range(start, this.u2(slot), "JVM UTF-8 constant"),
     );
   };
+
+  debugAttributeName(slot: number): string | null | false {
+    const attributes = (this.#debugAttributes ??= new Map());
+    const cached = attributes.get(slot);
+    if (cached !== undefined) return cached;
+    const name = this.utf8(slot);
+    const result =
+      name === null || debugAttributeNames.has(name) ? name : false;
+    attributes.set(slot, result);
+    return result;
+  }
+
+  readonly debugUtf8 = (slot: number): string | null =>
+    this.hasTag(slot, 1) ? this.utf8(slot) : null;
+
+  readonly debugUtf8MaxJsonBytes = (slot: number): number =>
+    this.hasTag(slot, 1) ? 2 + this.u2(slot) * 6 : 4;
 
   className(slot: number): string | null {
     return slot === 0 ? null : this.utf8(this.u2(slot));
@@ -265,12 +298,12 @@ const validExceptionTable = (
   return true;
 };
 
-const codeBody = (
+const readCodeBody = (
   body: Uint8Array,
   offset: number,
   pool: ConstantPool,
-): JvmBytecode => {
-  const invalid = { status: "unavailable", reason: "malformed-code" } as const;
+  visitAttribute?: (name: number, offset: number, length: number) => void,
+) => {
   const cursor = new ClassFileCursor(body);
   const stack = cursor.u2();
   const locals = cursor.u2();
@@ -284,40 +317,55 @@ const codeBody = (
     length > 65_535 ||
     !cursor.skip(length)
   )
-    return invalid;
+    return null;
   const exceptions = cursor.u2();
   if (
     exceptions === null ||
     !validExceptionTable(cursor, pool, exceptions, length)
   )
-    return invalid;
+    return null;
   const attributes = cursor.u2();
-  if (
-    attributes === null ||
-    !readAttributes(cursor, pool, attributes) ||
-    cursor.remaining !== 0
-  )
-    return invalid;
-  const code = cursor.bytesAt(start, length);
+  const complete =
+    attributes !== null &&
+    readAttributes(
+      cursor,
+      pool,
+      attributes,
+      visitAttribute === undefined
+        ? undefined
+        : (name, at, size) => visitAttribute(name, offset + at, size),
+    ) &&
+    cursor.remaining === 0;
   return {
-    status: "present",
+    complete,
     byte_offset: offset + start,
     byte_length: length,
     max_stack: stack,
     max_locals: locals,
     exception_count: exceptions,
     attribute_count: attributes,
-    sha256: sha256Hex(code),
-    bytes_hex: bufferView(code).toString("hex"),
+    bytes: cursor.bytesAt(start, length),
   };
 };
 
-const readMethodCode = (
+type MethodCodeLocation =
+  | {
+      readonly status: "present";
+      readonly offset: number;
+      readonly length: number;
+    }
+  | { readonly status: "absent" }
+  | {
+      readonly status: "unavailable";
+      readonly reason: "duplicate-code" | "unreadable-attribute-name";
+    };
+
+const locateMethodCode = (
   cursor: ClassFileCursor,
   pool: ConstantPool,
   count: number,
   isCode: (index: number) => boolean | null,
-): JvmBytecode | null => {
+): MethodCodeLocation | null => {
   let selected: { offset: number; length: number } | undefined;
   let duplicate = false;
   let unknown = false;
@@ -339,25 +387,102 @@ const readMethodCode = (
   if (unknown)
     return { status: "unavailable", reason: "unreadable-attribute-name" };
   if (selected === undefined) return { status: "absent" };
-  return codeBody(
-    cursor.bytesAt(selected.offset, selected.length),
-    selected.offset,
-    pool,
-  );
+  return { status: "present", ...selected };
 };
 
-const readMembers = (
+const projectMethodCode = (
+  cursor: ClassFileCursor,
+  pool: ConstantPool,
+  location: MethodCodeLocation,
+): JvmBytecode => {
+  if (location.status !== "present") return location;
+  const { offset, length } = location;
+  const body = readCodeBody(cursor.bytesAt(offset, length), offset, pool);
+  if (body === null || !body.complete || body.attribute_count === null)
+    return { status: "unavailable", reason: "malformed-code" };
+  const {
+    bytes,
+    byte_offset,
+    byte_length,
+    max_stack,
+    max_locals,
+    exception_count,
+    attribute_count,
+  } = body;
+  return {
+    status: "present",
+    byte_offset,
+    byte_length,
+    max_stack,
+    max_locals,
+    exception_count,
+    attribute_count,
+    sha256: sha256Hex(bytes),
+    bytes_hex: bufferView(bytes).toString("hex"),
+  };
+};
+
+function* readDebugMethodCodeSteps(
+  cursor: ClassFileCursor,
+  pool: ConstantPool,
+  location: MethodCodeLocation,
+  member: JvmDebugMethodIdentity,
+  debug: JvmDebugMetadataCollector,
+  major: number,
+): Generator<void> {
+  if (location.status !== "present") {
+    yield* debug.addMethodSteps(member, location.status, null, pool, major);
+    return;
+  }
+  const { offset, length } = location;
+  const attributes: JvmDebugAttribute[] = [];
+  let unreadableName = false;
+  const body = readCodeBody(
+    cursor.bytesAt(offset, length),
+    offset,
+    pool,
+    (index, start, size) => {
+      const name = pool.debugAttributeName(index);
+      if (name === null) unreadableName = true;
+      if (
+        name === "LineNumberTable" ||
+        name === "LocalVariableTable" ||
+        name === "LocalVariableTypeTable"
+      )
+        attributes.push({
+          name,
+          byteOffset: start,
+          info: cursor.bytesAt(start, size),
+        });
+    },
+  );
+  yield* debug.addMethodSteps(
+    member,
+    "present",
+    body === null
+      ? null
+      : { ...body, complete: body.complete && !unreadableName, attributes },
+    pool,
+    major,
+  );
+}
+
+function* readMemberSteps(
   cursor: ClassFileCursor,
   pool: ConstantPool,
   page?: JvmMemberPage,
-): number | null => {
-  const codeMatch = page?.includeBytecode
-    ? matchUtf8Constant("Code")
-    : undefined;
+  debug?: JvmDebugMetadataCollector,
+  major = 0,
+): Generator<void, number | null> {
+  const codeMatch =
+    page?.includeBytecode || debug !== undefined
+      ? matchUtf8Constant("Code")
+      : undefined;
   const isCode = codeMatch && ((index: number) => codeMatch(index, pool.utf8));
   const count = cursor.u2();
   if (count === null) return null;
   for (let index = 0; index < count; index += 1) {
+    if (debug?.checkpoint()) yield;
     const start = cursor.position;
     const access = cursor.u2();
     const name = cursor.u2();
@@ -373,11 +498,28 @@ const readMembers = (
     )
       return null;
     const selected = page?.select(name, descriptor, pool.utf8);
+    const debugSelected = debug?.select(name, descriptor, pool);
     let bytecode: JvmBytecode | undefined;
-    if (selected && isCode) {
-      const body = readMethodCode(cursor, pool, attributes, isCode);
-      if (body === null) return null;
-      bytecode = body;
+    if ((selected || debugSelected) && isCode) {
+      const location = locateMethodCode(cursor, pool, attributes, isCode);
+      if (location === null) return null;
+      if (selected) bytecode = projectMethodCode(cursor, pool, location);
+      if (debugSelected && debug !== undefined)
+        yield* readDebugMethodCodeSteps(
+          cursor,
+          pool,
+          location,
+          {
+            index,
+            byte_offset: start,
+            byte_length: cursor.position - start,
+            access_flags: access,
+            name_index: name,
+            descriptor_index: descriptor,
+          },
+          debug,
+          major,
+        );
     } else if (!readAttributes(cursor, pool, attributes)) return null;
     if (!selected) continue;
     page?.add(
@@ -395,7 +537,7 @@ const readMembers = (
     );
   }
   return count;
-};
+}
 
 const readMemberReferences = (
   pool: ConstantPool,
@@ -491,10 +633,11 @@ const readInterfaces = (
   return count;
 };
 
-export const parseJvmClassMetadata = (
+function* parseJvmClassStructureSteps(
   bytes: Uint8Array,
   page?: JvmMemberPage | JvmReferencePage | JvmClassNamePage,
-): JvmClassMetadata | null => {
+  debug?: JvmDebugMetadataCollector,
+): Generator<void, JvmClassMetadata | null> {
   const cursor = new ClassFileCursor(bytes);
   const version = readClassVersion(cursor);
   if (version === null) return null;
@@ -511,22 +654,43 @@ export const parseJvmClassMetadata = (
     page?.table === "interfaces" ? page : undefined,
   );
   if (interfaces === null) return null;
-  const fields = readMembers(
+  const fields = yield* readMemberSteps(
     cursor,
     pool,
     page?.table === "fields" ? page : undefined,
   );
   if (fields === null) return null;
-  const methods = readMembers(
+  const methods = yield* readMemberSteps(
     cursor,
     pool,
     page?.table === "methods" ? page : undefined,
+    debug,
+    version.major,
   );
   if (methods === null) return null;
   const attributes = cursor.u2();
   if (
     attributes === null ||
-    !readAttributes(cursor, pool, attributes) ||
+    !readAttributes(
+      cursor,
+      pool,
+      attributes,
+      debug === undefined
+        ? undefined
+        : (index, offset, length) => {
+            const name = pool.debugAttributeName(index);
+            if (name === null) debug.recordUnreadableClassAttribute();
+            if (name === "SourceFile" || name === "SourceDebugExtension")
+              debug.addClassAttribute(
+                {
+                  name,
+                  byteOffset: offset,
+                  info: cursor.bytesAt(offset, length),
+                },
+                pool,
+              );
+          },
+    ) ||
     cursor.remaining !== 0
   )
     return null;
@@ -548,7 +712,28 @@ export const parseJvmClassMetadata = (
     method_count: methods,
     attribute_count: attributes,
   };
+}
+
+export const parseJvmClassMetadata = (
+  bytes: Uint8Array,
+  page?: JvmMemberPage | JvmReferencePage | JvmClassNamePage,
+): JvmClassMetadata | null => {
+  const steps = parseJvmClassStructureSteps(bytes, page);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
 };
+
+export function* readJvmClassDebugMetadataSteps(
+  bytes: Uint8Array,
+  options: JvmDebugMetadataOptions,
+): Generator<void, ReturnType<JvmDebugMetadataCollector["result"]> | null> {
+  if (bytes.byteLength > MAX_JVM_CLASS_IDENTITY_BYTES) return null;
+  const debug = new JvmDebugMetadataCollector(options);
+  const metadata = yield* parseJvmClassStructureSteps(bytes, undefined, debug);
+  return metadata === null ? null : debug.result(metadata);
+}
 
 export const isJvmClassFile = (bytes: Uint8Array): boolean =>
   parseJvmClassMetadata(bytes) !== null;

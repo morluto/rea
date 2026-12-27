@@ -89,15 +89,12 @@ const ELF_DEBUG_LINK_CANDIDATE_BUDGET: ParameterBudget = {
 
 export const elfDebugCandidateBudgetLimit = (
   effectiveValue: number,
-  requiredValue?: number,
-): AnalysisParameterLimit => ({
-  ...parameterBudgetLimit(
+): AnalysisParameterLimit =>
+  parameterBudgetLimit(
     "max_candidate_bytes",
     ELF_DEBUG_LINK_CANDIDATE_BUDGET,
     effectiveValue,
-  ),
-  ...(requiredValue === undefined ? {} : { required_value: requiredValue }),
-});
+  );
 
 export const ELF_DEBUG_LINK_MULTIPLE_BUILD_IDS_LIMITATION =
   "Multiple distinct GNU build-ids were observed. None is selected as the image build-id.";

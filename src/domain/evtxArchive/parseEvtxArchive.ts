@@ -16,6 +16,7 @@ const CHUNK_MAGIC = "ElfChnk\u0000";
 
 const EMPTY_CHUNK_SLOT = Buffer.alloc(EVTX_ARCHIVE_CHUNK_BYTES);
 const RECORD_ENDPOINTS = ["first", "last"] as const;
+const NO_RECORD_ID = 0xffff_ffff_ffff_ffffn;
 const NO_CHECKSUM = 0x4;
 const CHUNK_HEADER_BYTES = 512;
 const RECORD_HEADER_BYTES = 24;
@@ -262,7 +263,12 @@ const readChunk = (
         `${endpoint}-record-id-mismatch`,
         `Chunk at position ${chunkNumber} states its ${endpoint} record identifier is ${stated[endpoint]}, but the ${endpoint} record reads ${seen}.`,
       );
-    else if (validOffset && empty && stated[endpoint] !== 0n)
+    else if (
+      validOffset &&
+      empty &&
+      stated[endpoint] !== 0n &&
+      stated[endpoint] !== NO_RECORD_ID
+    )
       diagnose(
         state,
         chunkNumber,

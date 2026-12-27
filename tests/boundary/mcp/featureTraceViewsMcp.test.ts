@@ -608,10 +608,11 @@ it("commits no session facts when cancelled after the trace completes", async ()
     JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
   );
   if (!traceExecution.ok) throw traceExecution.error;
-  const inspectView = analysisViewService.inspectAnalysisViewValidated;
+  const inspectView =
+    analysisViewService.inspectAnalysisViewValidatedInterruptibly;
   const projector = vi.spyOn(
     analysisViewService,
-    "inspectAnalysisViewValidated",
+    "inspectAnalysisViewValidatedInterruptibly",
   );
   onTestFinished(async () => {
     projector.mockRestore();
@@ -650,8 +651,8 @@ it("commits no session facts when cancelled after the trace completes", async ()
     expect(projector).not.toHaveBeenCalled();
   }
   const duringProjection = new AbortController();
-  projector.mockImplementationOnce((...args) => {
-    const result = inspectView(...args);
+  projector.mockImplementationOnce(async (...args) => {
+    const result = await inspectView(...args);
     setImmediate(() => duringProjection.abort(new Error("client cancelled")));
     return result;
   });

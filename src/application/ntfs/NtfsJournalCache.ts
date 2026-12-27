@@ -50,7 +50,7 @@ export class NtfsJournalCache {
       mft,
       journal,
       image,
-      correlate: createUsnMftCorrelator(image.records),
+      correlate: createUsnMftCorrelator(image),
     };
     this.#pair = pair;
     return pair;

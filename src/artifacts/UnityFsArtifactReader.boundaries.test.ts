@@ -5,17 +5,16 @@ import {
 import {
   artifactPreparationRecoveryCases,
   artifactSourcePreparationBoundaryCases,
+  pendingMemberReadCase,
   boundedArchiveStreamCases,
 } from "../../tests/fixtures/artifactReaderLifecycle.js";
 import { truncate, writeFile } from "node:fs/promises";
 import { buffer, text } from "node:stream/consumers";
-import { setImmediate } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 
 import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+
 import { buildUnityFs } from "../../tests/fixtures/unityfs.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import { UnityFsArtifactReader } from "./UnityFsArtifactReader.js";
@@ -70,33 +69,68 @@ describe("UnityFS declared container bounds", () => {
     },
   );
 
+  it.each([
+    ["fixed header", () => 16],
+    ["header padding", () => 63],
+    ["directory", (bytes: Buffer) => 64 + bytes.readUInt32BE(40) - 1],
+    ["payload", (bytes: Buffer) => bytes.length - 1],
+  ] as const)(
+    "rejects a declared bundle size that excludes its %s",
+    async (_, declaredSize) => {
+      const bytes = buildUnityFs([{ path: "data", data: "ORIGINAL" }], {
+        blockCompression: 0,
+        blocksInfoCompression: 0,
+      });
+      bytes.writeBigUInt64BE(BigInt(declaredSize(bytes)), 32);
+      const reader = closedAfterTest(
+        new UnityFsArtifactReader(await fixture(bytes)),
+      );
+      await expect(collectEntries(reader)).rejects.toMatchObject({
+        reason: "malformed",
+      });
+    },
+  );
+
   it.each([{ blocksInfoAtEnd: false }, { blocksInfoAtEnd: true }])(
     "keeps coverage unknown when bytes follow the declared bundle (footer: $blocksInfoAtEnd)",
     async (options) => {
       const bundle = buildUnityFs([{ path: "data", data: "abc" }], options);
+      const decoy = buildUnityFs([{ path: "outside", data: "abc" }], {
+        blocksInfoAtEnd: true,
+      });
+      const trailer = decoy.subarray(decoy.length - decoy.readUInt32BE(40));
       const inventory = async (bytes: Buffer) => {
         const reader = new UnityFsArtifactReader(await fixture(bytes));
         try {
           const { entries, coverage } =
             await collectEntriesWithCoverage(reader);
-          return { paths: entries.map((entry) => entry.path), coverage };
+          return {
+            members: await Promise.all(
+              entries.map(async (entry) => [
+                entry.path,
+                await text(await reader.open(entry)),
+              ]),
+            ),
+            declared: reader.formatMetadata()?.declared_size,
+            coverage,
+          };
         } finally {
           await reader.close();
         }
       };
       expect(await inventory(bundle)).toEqual({
-        paths: ["data"],
+        members: [["data", "abc"]],
+        declared: bundle.length,
         coverage: [{ status: "complete", limitations: [] }],
       });
-      expect(
-        await inventory(Buffer.concat([bundle, Buffer.alloc(32, 0xaa)])),
-      ).toEqual({
-        paths: ["data"],
+      expect(await inventory(Buffer.concat([bundle, trailer]))).toEqual({
+        members: [["data", "abc"]],
+        declared: bundle.length,
         coverage: [
           {
             status: "unknown",
             limitations: [
-              `32 byte(s) after the declared UnityFS bundle, starting at offset ${String(bundle.length)}, were not exposed as entries.`,
+              `${String(trailer.length)} byte(s) after the declared UnityFS bundle, starting at offset ${String(bundle.length)}, were not exposed as entries.`,
             ],
           },
         ],
@@ -571,46 +605,9 @@ it.each([1, 2])(
 );
 
 describe("UnityFS stream ownership and immutable cache", () => {
-  it("joins an outstanding positional read before close completes", async () => {
-    const path = await fixture(buildUnityFs([{ path: "x", data: "bytes" }]));
-    const admitted = await openRegularFile(path, { symlinks: "reject" });
-    const reader = new UnityFsArtifactReader(path, admitted);
-    const reached = createDeferred<void>(),
-      release = createDeferred<void>();
-    const nativeRead = admitted.handle.read.bind(admitted.handle);
-    const [entry] = await collectEntries(reader);
-    const reads = vi.spyOn(admitted.handle, "read").mockImplementation((async (
-      ...args: unknown[]
-    ) => {
-      reached.resolve();
-      await release.promise;
-      return Reflect.apply(nativeRead, admitted.handle, args);
-    }) as typeof admitted.handle.read);
-    let consumed: Promise<Buffer> | undefined;
-    try {
-      const stream = await reader.open(entry!);
-      consumed = buffer(stream);
-      void consumed.catch(() => undefined);
-      await awaitAcknowledgement(reached.promise, consumed, "member read");
-      let closed = false;
-      const closing = reader.close().then(() => {
-        closed = true;
-      });
-      await setImmediate();
-      expect(closed).toBe(false);
-      release.resolve();
-      await closing;
-      expect(stream.closed).toBe(true);
-    } finally {
-      release.resolve();
-      try {
-        await reader.close();
-      } finally {
-        await consumed?.catch(() => undefined);
-        reads.mockRestore();
-        await admitted.handle.close();
-      }
-    }
+  pendingMemberReadCase({
+    image: () => buildUnityFs([{ path: "x", data: "bytes" }]),
+    createReader: (path, admitted) => new UnityFsArtifactReader(path, admitted),
   });
 
   it.each([

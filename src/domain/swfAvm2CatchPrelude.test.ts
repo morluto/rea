@@ -111,6 +111,13 @@ it.each([
   expect(read(options)).toMatchObject({ status: "unsupported" });
 });
 
+it("keeps the method scope restriction after the protected statements", () => {
+  expect(read({ tail: [0xd0, 0x30, 0x47] })).toEqual({
+    status: "unsupported",
+    offset: 36,
+  });
+});
+
 it("reports failures relative to the original method", () => {
   expect(read({ body: [0x02, 0xff] })).toEqual({
     status: "unsupported",
@@ -202,6 +209,24 @@ it("keeps a global in either path distinct from a later declaration", () => {
     status: "unsupported",
   });
 });
+
+it.each([
+  { prefix: setup, initial: "AVM2.call(arg1, AVM2.global)" },
+  { prefix: [0x20, 0x82, 0x63, 4], initial: "null" },
+])(
+  "keeps the shared return when only one path continues from $initial",
+  ({ prefix, initial }) => {
+    const expected = listing.replace("AVM2.call(arg1, AVM2.global)", initial);
+    expect(read({ prefix, body: [0x26, 0x48] })).toEqual({
+      status: "inferred",
+      source: expected.replace("local4 = 1;", "return true;"),
+    });
+    expect(read({ prefix, fallback: [0x27, 0x48] })).toEqual({
+      status: "inferred",
+      source: expected.replace("local4 = caught3;", "return false;"),
+    });
+  },
+);
 
 it("requires a real continuation when both arms return", () => {
   const exits = { body: [0x26, 0x48], fallback: [0x27, 0x48] };

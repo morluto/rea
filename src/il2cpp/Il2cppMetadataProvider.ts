@@ -31,7 +31,6 @@ import {
   artifactFilePrimaryFacts,
   type ArtifactFilePrimaryFacts,
   artifactFileCompletion,
-  selectedFileRequirement,
   withArtifactCleanupFailure,
   assertArtifactReadActive,
 } from "../resources/index.js";
@@ -48,6 +47,7 @@ import {
   AnalysisTargetFailureError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
+  parameterFileSizeConstraint,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import {
@@ -185,24 +185,22 @@ const failureForPrimary = (
     cause instanceof ArtifactReaderFailure
   ) {
     if (cause.reason === "limit") {
-      return new AnalysisResourceConstraintError(
+      return parameterFileSizeConstraint(
         OPERATION,
-        "file-size",
         cause.message,
-        {
-          maximum_input_bytes: maximum,
-          ...(cause.observedBytes === undefined
-            ? {}
-            : { required: String(cause.observedBytes) }),
-        },
+        il2cppBudgetLimit(
+          field === "binary_path" ? "max_binary_bytes" : "max_file_bytes",
+          maximum,
+        ),
+        cause.observedBytes,
         {
           cause,
-          retryable: false,
-          limit: il2cppBudgetLimit(
-            field === "binary_path" ? "max_binary_bytes" : "max_file_bytes",
-            maximum,
-            selectedFileRequirement(cause).required_value,
-          ),
+          reportedLimitContext: {
+            maximum_input_bytes: maximum,
+            ...(cause.observedBytes === undefined
+              ? {}
+              : { required: String(cause.observedBytes) }),
+          },
         },
       );
     }
@@ -663,9 +661,11 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
           artifact,
           limitations: [
             "Only unencrypted global-metadata.dat versions 24, 27, 29, 31 and 39 are decoded; names, counts and string literals are observed file content, not runtime behavior.",
-            binaryPath === undefined
-              ? "Native code addresses and IL2CPP binary registration are not recovered without binary_path."
-              : `Method addresses come from the binary's code-generation module methodPointers, matched by module name, method count and metadata token; ${input.generic_instances === true ? "" : "generic method instances (see generic_instances), "}adjustor thunks and invokers are not linked, no-body means an observed zero slot, and unknown means no module claimed the method or its slot has an unresolved relocation.`,
+            decoded.version_layout !== undefined
+              ? `Native code addresses are not recovered: binary_path is not supported for version 24 layout ${decoded.version_layout}.`
+              : binaryPath === undefined
+                ? "Native code addresses and IL2CPP binary registration are not recovered without binary_path."
+                : `Method addresses come from the binary's code-generation module methodPointers, matched by module name, method count and metadata token; ${input.generic_instances === true ? "" : "generic method instances (see generic_instances), "}adjustor thunks and invokers are not linked, no-body means an observed zero slot, and unknown means no module claimed the method or its slot has an unresolved relocation.`,
             ...(linked.binary?.format === "elf"
               ? [
                   "ELF symbolic pointers, including JUMP_SLOT bindings, use the selected file's defined symbols to derive link-image addresses; an undefined symbol with no value is taken to bind another loaded object, never this file; runtime symbol interposition, external definition addresses, TLS addresses and IFUNC results are not established.",
@@ -676,11 +676,13 @@ export class Il2cppMetadataProvider implements Il2cppMetadataPort {
                   "Generic method instances come from genericMethodTable, methodSpecs, genericInsts and genericMethodPointers, with names following Il2CppDumper's GetMethodSpecName (namespace on the declaring type, nested types joined with '.', arity cut, IntPtr/UIntPtr, no byref mark). The CodeRegistration layout is the only one of the known 27.0 to 31 layouts whose counts bound every genericMethodTable row; metadata versions 24 and 39 and builds without a static CodeRegistration are refused. A generic row is no-body for an observed zero pointer slot and unknown, with no address, exactly when an issue names its row: a contradicting method spec (its name is then null), a shared method spec, an unmapped or non-executable pointer, or an unresolved relocation.",
                 ]
               : []),
-            binaryPath === undefined
-              ? "Field, parameter and return types are not recovered without binary_path; type indices refer to the native binary."
-              : decoded.metadata_version === 27
-                ? "Field, parameter and return type names are null for metadata version 27: versions 27.0 to 27.2 share that header number but place the Il2CppType byref flag differently, so a name could gain or lose & without warning; type indices are still reported."
-                : "Field, parameter and return type names are rendered from the binary's Il2CppType table in a C#-like form (keywords for primitives, Namespace.Outer+Inner, generic parameters by metadata name); nested generic arguments stay with the type component that declares them. An unresolved type-table slot retains its type index with a null name; a loader-unresolved value inside the type graph is refused rather than rendered from stored placeholder bytes. Custom modifiers, array bounds and attributes are not reported.",
+            decoded.version_layout !== undefined
+              ? "Field, parameter and return types are not recovered for this layout."
+              : binaryPath === undefined
+                ? "Field, parameter and return types are not recovered without binary_path; type indices refer to the native binary."
+                : decoded.metadata_version === 27
+                  ? "Field, parameter and return type names are null for metadata version 27: versions 27.0 to 27.2 share that header number but place the Il2CppType byref flag differently, so a name could gain or lose & without warning; type indices are still reported."
+                  : "Field, parameter and return type names are rendered from the binary's Il2CppType table in a C#-like form (keywords for primitives, Namespace.Outer+Inner, generic parameters by metadata name); nested generic arguments stay with the type component that declares them. An unresolved type-table slot retains its type index with a null name; a loader-unresolved value inside the type graph is refused rather than rendered from stored placeholder bytes. Custom modifiers, array bounds and attributes are not reported.",
             ...(linked.binary !== null &&
             linked.binary.code_gen_modules_field === null
               ? [

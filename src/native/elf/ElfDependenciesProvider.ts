@@ -4,7 +4,7 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
+import { artifactFileSizeConstraint } from "../../providers/offlineArtifactFailure.js";
 import {
   closeArtifactScope,
   ArtifactResourceScope,
@@ -134,23 +134,12 @@ const elfDependenciesFailure = (
         return undefined;
       },
       fileSize: (failure) =>
-        parseLimitConstraint(
+        artifactFileSizeConstraint(
           OPERATION,
-          "file-size",
-          decodeLimit(
-            "elf-dependencies",
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            path: input.path,
-            retryable: false,
-            limit: elfDependencyBudgetLimit(
-              "max_file_bytes",
-              input.max_file_bytes,
-            ),
-          },
+          "elf-dependencies",
+          failure,
+          elfDependencyBudgetLimit("max_file_bytes", input.max_file_bytes),
+          { path: input.path },
         ),
     },
     observed,
