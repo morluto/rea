@@ -302,7 +302,13 @@ through public CLI/MCP comparisons at desktop/mobile sizes and device scale 2.
 
 ### Decoder admission
 
-`compare_web_screenshots` compares static PNGs. An animated PNG (APNG)
+`compare_web_screenshots` compares static, non-interlaced 8-bit grayscale
+and RGB PNGs with or without an alpha channel. Each grayscale sample
+supplies all three RGB components, so a grayscale image can be compared
+directly with its RGB equivalent. The comparison preserves alpha and
+honors a `tRNS` color key on images without an alpha channel.
+
+An animated PNG (APNG)
 can have a default image that never appears in the animation. The comparison
 returns an unsupported-target error for APNG. Export the frame you want
 to compare as a static PNG.
@@ -324,7 +330,8 @@ The estimate rounds zlib's retained output up to whole 16 KiB chunks. It
 also counts the combined inflate result while the chunks are still live,
 one possible extra chunk before zlib checks `maxOutputLength`, and any
 separate RGBA buffers.
-RGB expands into a separate RGBA frame. The first RGBA frame uses exactly
+Grayscale, grayscale with alpha and RGB expand into separate RGBA frames.
+The first RGBA frame uses exactly
 four bytes per pixel while the second image is decoded. Temporary scanlines
 are reconstructed in the inflated buffer, including the second RGBA frame.
 When both images have the same size, the estimate also reserves 25 bytes per
