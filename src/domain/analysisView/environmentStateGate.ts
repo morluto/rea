@@ -23,7 +23,7 @@ import {
   type StateToolFacts,
   type StateView,
 } from "./environmentStateRules.js";
-import { counterPath } from "./environmentStateCounters.js";
+import { counterPath } from "../environment/environmentStateCounters.js";
 import {
   evaluateQuery,
   learnQuery,

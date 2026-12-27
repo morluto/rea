@@ -22,7 +22,10 @@ import {
   type ClockFormat,
 } from "../environment/environmentStateWriteValues.js";
 import { ENTRY_BYTES, textBytes } from "./webNetworkRouteTemplates.js";
-import { counterAt, withCounter } from "./environmentStateCounters.js";
+import {
+  counterAt,
+  withCounter,
+} from "../environment/environmentStateCounters.js";
 
 type StateFields = typeof reportRows.stateReportRows;
 type RecordedView = Readonly<z.output<typeof reportRows.recordedViewSchema>>;
