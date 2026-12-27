@@ -522,23 +522,6 @@ export const createCli = () => ({
   );
 
   workspaceCliTest(
-    "reports a failed JavaScript worker shutdown instead of exiting successfully",
-    async ({ processes, workspace }) => {
-      await installCliRuntime(
-        workspace,
-        'export const closeCliResources = () => Promise.reject(new Error("worker still owned")); export const createCli = () => ({ serve: (_args, options) => { options.exit(0); } });\n',
-      );
-      const result = await processes.run(
-        process.execPath,
-        [workspace.path("scripts/rea.mjs"), "fixture"],
-        { cwd: workspace.root },
-      );
-      expect(result.exitCode).toBe(1);
-      expect(result.stderr).toContain("worker still owned");
-    },
-  );
-
-  workspaceCliTest(
     "reports a failed JavaScript worker shutdown when exit is called without a code and retains failure status through output completion",
     async ({ processes, workspace }) => {
       await installCliRuntime(

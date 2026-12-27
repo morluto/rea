@@ -119,6 +119,7 @@ jobs:
       go_binary: ${{ steps.plan.outputs.go_binary }}
       rizin_provider: ${{ steps.plan.outputs.rizin_provider }}
       android_metadata: ${{ steps.plan.outputs.android_metadata }}
+      android_cli_mcp: ${{ steps.plan.outputs.android_cli_mcp }}
       website: ${{ steps.plan.outputs.website }}
       matrix: ${{ steps.plan.outputs.matrix }}
       test_selection: ${{ steps.plan.outputs.test_selection }}
@@ -391,7 +392,8 @@ jobs:
         run: npm run ci:static-context
       - name: Run deep static checks
         env:
-          GOMEMLIMIT: "3GiB"
+          GOMAXPROCS: "2"
+          GOMEMLIMIT: "9GiB"
         run: npm run check:ci:deep:job
       - name: Save validated deep static task cache
         if: >-
@@ -429,7 +431,7 @@ jobs:
       - run: npm ci
       - name: Reuse portable build outputs across runs
         uses: ./.github/actions/portable-build-cache
-      - run: npm run test:prepare
+      - run: node --run test:prepare
       - run: npm run test:python
 
   test-source:
@@ -660,7 +662,7 @@ jobs:
         uses: ./.github/actions/portable-build-cache
         with:
           save: ${{ github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
-      - run: npm run test:prepare
+      - run: node --run test:prepare
       - name: Check unused files, exports and dependencies
         if: needs.changes.outputs.code == 'true'
         run: node scripts/run-turbo.mjs run knip
@@ -1689,8 +1691,10 @@ jobs:
 
   android_metadata:
     needs: [changes, static]
-    if: needs.changes.outputs.android_metadata == 'true'
+    if: needs.changes.outputs.android_metadata == 'true' || needs.changes.outputs.android_cli_mcp == 'true'
     uses: ./.github/workflows/real-android-metadata.yml
+    with:
+      verify_x64: ${{ needs.changes.outputs.android_cli_mcp == 'true' }}
 
   website:
     needs: [changes, static]

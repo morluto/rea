@@ -9,7 +9,7 @@ import { SOURCE_TO_BUNDLE_COMPARISON_EXAMPLE } from "../../contracts/javascript/
 import { analysisViewResultSchema } from "../../domain/analysisView/analysisViewResult.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { jsonValueValidationIssue } from "../../domain/jsonValue.js";
-import { compareSourceToBundle } from "../../domain/javascript/sourceToBundleComparison.js";
+import { compareSourceToBundle } from "../../../tests/support/sourceToBundle.js";
 import {
   createJavaScriptApplicationGraph,
   createJavaScriptApplicationNode,

@@ -1,3 +1,4 @@
+import { completeSteps } from "../../../tests/support/completeSteps.js";
 import { expect, it } from "vitest";
 import { ParseFailureError } from "../parseFailure.js";
 import { peExportImage } from "../../../tests/fixtures/binaryDiagnostics/nativeExports.js";
@@ -6,11 +7,18 @@ import {
   x86Return32,
 } from "../../../tests/fixtures/uniffiLibrary.js";
 import {
-  decodeUniffiLibrary,
-  readUniffiLibrary,
+  decodeUniffiLibrarySteps,
+  readUniffiLibrarySteps,
   type UniffiByteRead,
   type UniffiExport,
 } from "./uniffiLibraryDecoder.js";
+
+const decodeUniffiLibrary = (
+  ...args: Parameters<typeof decodeUniffiLibrarySteps>
+) => completeSteps(decodeUniffiLibrarySteps(...args));
+const readUniffiLibrary = (
+  ...args: Parameters<typeof readUniffiLibrarySteps>
+) => completeSteps(readUniffiLibrarySteps(...args));
 
 const library = (
   rows: readonly { readonly name: string; readonly bytes?: Buffer }[],

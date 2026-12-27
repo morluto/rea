@@ -76,14 +76,18 @@ Equivalent MCP input:
 }
 ```
 
-Each selected regular file is read through the existing stable artifact reader;
-symlinks, changing files and files over the selected `max_input_bytes` (default
-8 MiB) fail closed. An oversized input returns `resource_constraint` with
-resource `file-size` and the effective allowance in
-`reported_limits.maximum_input_bytes`. Its recovery names `max_input_bytes`;
-raise that per-call value before retrying the same complete file. WASM bytes are copied
-into a private workspace as read-only `module.wasm`; its digest is rechecked
-before and after each tool. WABT validates with
+The stable artifact reader rejects symlinks, changing files and files over
+`max_input_bytes` (default 8 MiB). An oversized module, candidate or glue file
+returns `resource_constraint` with resource `file-size` and the effective
+allowance in `reported_limits.maximum_input_bytes`. When the reader knows the
+file size, it reports `reported_limits.observed_file_bytes`. If that size fits
+the runtime maximum, `details.limit.required_value` gives the budget for that
+file. A later file can require more. A measured size above the maximum returns
+`fixed_ceiling` without a parameter retry. A file that grows during the read
+can exceed the budget without a known final size.
+
+REA copies WASM bytes into a private workspace as read-only `module.wasm` and
+rechecks its digest before and after each tool. WABT validates with
 `wasm-validate --enable-all --ignore-custom-section-errors`, reports sections
 through `wasm-objdump -h -x`, and decodes through
 `wasm2wat --enable-all --ignore-custom-section-errors`. The result retains

@@ -479,7 +479,11 @@ bytes in base64, never a lossy decoding. A retained base64 body is decoded only 
 tools are accepted and ignored: nothing is written, and no call changes what a
 later call returns. Arguments the tool's input schema does not name are
 refused by the MCP server as invalid arguments, so a misspelled parameter never
-degrades into an omitted one.
+degrades into an omitted one. If a call fails this check, read the JSON in
+the error's text block. It gives the `invalid_request` code, the tool name
+in `details.operation` and the validation diagnostic in `details.issues`.
+Call `tools/list` on the same environment and check the tool's input schema
+before trying again. The rejected call makes no change to the environment.
 
 Replay is not emulation. A served environment does not establish the
 application's authorization model, response semantics or state transitions,

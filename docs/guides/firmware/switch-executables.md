@@ -20,6 +20,9 @@ records:
   bits 3–5 select hash checks. Bit 7 selects ZBIC for every compressed
   segment. REA reports bit 6 and any higher bits beyond bit 7 in
   `unknown_flags` and adds a limitation when any of them are set.
+  For NRO, bits 0 and 1 indicate an aligned header and compression,
+  respectively. REA reports any higher bits in `unknown_flags` and marks
+  coverage `unknown` while keeping the readable segments and assets.
 - `module_id`: the 32-byte build id, as lowercase hex.
 - `bss_size`, and the `embedded`, `dynstr` and `dynsym` offset and size pairs
   as the header declares them.
@@ -128,6 +131,10 @@ NSO header or the `0x80`-byte NRO header is refused as truncated, and the refusa
 NSO segment that overlaps the header, an NRO that declares an image size
 smaller than its header, and an NRO segment that ends past the declared image
 size are refused as malformed.
+
+NRO text can start at offset zero and include the entire `0x80`-byte header.
+In that layout, `text.bin` includes the header bytes. REA refuses other
+nonempty NRO segments that start inside the header.
 
 A segment or asset whose stored range ends past the end of the file is listed
 with a `truncated` limitation, and opening it is refused while the rest of the

@@ -3,7 +3,7 @@ import {
   parseAnalysisInput,
 } from "../AnalysisInput.js";
 import { artifactFamilyClusteringInputSchema } from "../../contracts/artifactFamilyClusteringContracts.js";
-import { clusterArtifactFamilies } from "../../domain/artifactFamilyClustering.js";
+import { clusterArtifactFamilySteps } from "../../domain/artifactFamilyClustering.js";
 import {
   admitArtifactFamilyMembers,
   selectedArtifactFamilyBudgets,
@@ -64,7 +64,7 @@ export interface ArtifactFamilyClusteringSources {
     readonly evidence: Evidence;
   }[];
   readonly sourceEvidence: readonly Evidence[];
-  readonly options: Parameters<typeof clusterArtifactFamilies>[1];
+  readonly options: Parameters<typeof clusterArtifactFamilySteps>[1];
   readonly parameters: Readonly<Record<string, number>>;
 }
 
@@ -138,11 +138,22 @@ export const resolveArtifactFamilyClusteringSources = async (
   }
 };
 
-export const artifactFamilyClusteringExecution = (
+export const artifactFamilyClusteringExecution = async (
   sources: ArtifactFamilyClusteringSources,
-): Result<InvestigationWorkflowExecution, AnalysisError> => {
+  signal?: AbortSignal,
+): Promise<Result<InvestigationWorkflowExecution, AnalysisError>> => {
+  if (signal?.aborted) return err(cancelledBy(OPERATION, signal));
+  const steps = clusterArtifactFamilySteps(sources.members, sources.options);
   try {
-    const result = clusterArtifactFamilies(sources.members, sources.options);
+    let step;
+    do {
+      step = steps.next();
+      if (signal !== undefined) {
+        await dispatchQueuedInterrupts();
+        if (signal.aborted) return err(cancelledBy(OPERATION, signal));
+      }
+    } while (!step.done);
+    const result = step.value;
     const roster = sources.members.map(({ label, evidence }) => ({
       label,
       evidence_id: evidence.evidence_id,
@@ -168,5 +179,7 @@ export const artifactFamilyClusteringExecution = (
   } catch (cause) {
     if (cause instanceof AnalysisError) return err(cause);
     throw cause;
+  } finally {
+    steps.return(undefined as never);
   }
 };

@@ -18,15 +18,17 @@ returns a fresh `output_root` containing one raw file per image.
 
 ## Recognition
 
-A FIT is a flattened devicetree (FDT v16 or v17, or a later version backwards
-compatible with v17) with a top-level `/images`
-node. Recognition walks the structure block within the first 4 KiB of the file
-only; the file name does not matter. A devicetree whose `/images` node begins
-after 4 KiB or a devicetree without `/images` stays on the plain devicetree
-route: `open_binary` refuses it and [`inspect_devicetree`](devicetree.md)
-can parse it in the same FDT versions. Other FDT versions are not
-recognized as FIT and are also unsupported by `inspect_devicetree`. A U-Boot control DTB
-that contains `/images` is treated as a FIT. The container format is `fit`.
+A FIT is a flattened devicetree (FDT v16, v17 or a later version compatible
+with v17) with a top-level `/images` node. The file name does not affect
+recognition. A U-Boot control DTB with the same node also takes the FIT route.
+
+Recognition walks the structure block up to the end of the available prefix
+or the declared block, whichever comes first. File and inventory probes
+normally supply up to 8,200 bytes. Large root properties can put the node
+past 4 KiB and still leave its complete, padded name in that prefix. If the
+name falls outside the prefix or the node is absent, a supported FDT stays
+on the plain devicetree route. Use [`inspect_devicetree`](devicetree.md) to
+inspect the tree. Other FDT versions are unsupported.
 
 Recognition is a probe. The complete devicetree parse decides, so a file whose
 prefix declares `/images` but whose structure is malformed fails as a
