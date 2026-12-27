@@ -20,6 +20,13 @@ This version deliberately stops at a single manifest:
 If a dependency table specifies no version, `path`, `git` or `workspace` source,
 REA reports `invalid-dependency-declaration` and skips that dependency.
 
+A [virtual workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html#virtual-workspace)
+has no root package. It can declare shared dependencies in
+`[workspace.dependencies]`. Root dependency tables, `[target]` and
+`[features]` require a package. REA retains their declarations, reports
+`invalid-manifest-form` once per misplaced table and marks coverage
+`partial`. All target conditions share one diagnostic at `/target`.
+
 ## Declaration shape
 
 The inventory includes defaults. For example, `serde = "1"` yields

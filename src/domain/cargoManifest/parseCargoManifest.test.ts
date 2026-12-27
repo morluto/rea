@@ -122,6 +122,51 @@ tool = { git = "https://example.test/tool", tag = "v1" }
   });
 });
 
+describe("parseCargoManifest virtual workspaces", () => {
+  it.each([
+    "dev-dependencies",
+    "dev_dependencies",
+    "build-dependencies",
+    "build_dependencies",
+  ])("diagnoses [%s] even when the table is empty", (name) => {
+    const report = read(`[workspace]\n[${name}]`);
+    expect(report.diagnostics).toMatchObject([
+      { code: "invalid-manifest-form", source_pointer: `/${name}` },
+    ]);
+  });
+
+  it("keeps the existing diagnostic for a malformed section", () => {
+    const report = read("dependencies = 42\n[workspace]");
+    expect(report.diagnostics).toMatchObject([
+      { code: "invalid-dependency-table", source_pointer: "/dependencies" },
+    ]);
+  });
+
+  it("allows shared dependencies without a root package", () => {
+    const report = read('[workspace.dependencies]\nserde = "1"');
+    expect(report.summary.workspace_dependencies).toBe(1);
+    expect(report.diagnostics).toEqual([]);
+    expect(report.source_coverage.status).toBe("complete-within-scope");
+  });
+
+  it.each(["package", "project"])("accepts a root [%s]", (key) => {
+    const report = read(`[workspace]
+[${key}]
+name = "demo"
+edition = "2021"
+[features]
+default = []
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"`);
+    expect(report.summary.target_dependencies).toBe(1);
+    expect(report.diagnostics).toEqual([]);
+  });
+
+  it("charges virtual workspace diagnostics to the fact budget", () => {
+    expectFactRefusal({ workspace: {}, features: {} }, 1);
+  });
+});
+
 describe("parseCargoManifest workspace and target declarations", () => {
   it("keeps workspace inheritance distinct from a resolved dependency", () => {
     const value = read(`

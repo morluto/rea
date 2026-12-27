@@ -183,6 +183,47 @@ other = { path = "../other", version = "2" }
 );
 
 cliTest(
+  "retains misplaced package declarations in a virtual workspace with partial coverage",
+  async () => {
+    const root = await createTestTempDirectory("rea-cargo-virtual-");
+    const path = join(root, "Cargo.toml");
+    await writeFile(
+      path,
+      `[workspace.dependencies]
+serde = "1"
+[dependencies]
+log = "0.4"
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+[target.'cfg(windows)'.build-dependencies]
+cc = "1"
+[features]
+default = []
+`,
+    );
+    const { call } = await sharedMcp();
+    const response = await call("inspect_cargo_manifest", { path });
+    const report = cargoManifestSchema.parse(
+      parseEvidence(response.structuredContent).normalized_result,
+    );
+    expect(report.summary).toMatchObject({
+      packages: 0,
+      dependencies: 4,
+      target_dependencies: 2,
+      workspace_dependencies: 1,
+      diagnostics: 3,
+    });
+    expect(report.features).toMatchObject([{ name: "default", enables: [] }]);
+    expect(report.diagnostics).toMatchObject([
+      { code: "invalid-manifest-form", source_pointer: "/dependencies" },
+      { code: "invalid-manifest-form", source_pointer: "/target" },
+      { code: "invalid-manifest-form", source_pointer: "/features" },
+    ]);
+    expect(report.source_coverage.status).toBe("partial");
+  },
+);
+
+cliTest(
   "distinguishes conflicting Git pins and a revision without a Git source",
   async () => {
     const root = await createTestTempDirectory("rea-cargo-pins-");

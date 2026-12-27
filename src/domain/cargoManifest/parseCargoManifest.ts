@@ -630,6 +630,16 @@ export const parseCargoManifest = (
       source_pointer: `/${packageKey}`,
       is_workspace_root: workspace !== undefined,
     });
+  } else {
+    for (const name of [...DEPENDENCY_TABLES, "target", "features"]) {
+      if (!isRecord(table[name])) continue;
+      const recorded = inventory.diagnostic(
+        "invalid-manifest-form",
+        `/${name}`,
+        `[${name}] requires a root package. Move it to a package manifest or declare a root [package].`,
+      );
+      if (!recorded.ok) return recorded;
+    }
   }
 
   for (const dependencyTable of dependencyTables) {
