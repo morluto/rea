@@ -1209,6 +1209,13 @@ it.for([
     ["tests/boundary/cli/artifactInputLimits.test.ts"],
   ],
   [
+    "src/artifacts/tar/TarArtifactReader.ts",
+    [
+      "tests/acceptance/tarArchiveCli.test.ts",
+      "tests/boundary/mcp/tarArchiveMcp.test.ts",
+    ],
+  ],
+  [
     "src/domain/zipPackageFormat.ts",
     [
       "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
