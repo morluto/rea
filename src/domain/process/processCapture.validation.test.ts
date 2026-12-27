@@ -988,76 +988,85 @@ const incompleteCases = () => {
   return [
     {
       name: "a consistent record",
-      verdict: incompleteObservation(deadline, committed),
+      observe: () => incompleteObservation(deadline, committed),
     },
     {
       name: "matching exit and separate records",
-      verdict: incompleteObservation(deadline, committed, { ...finalization }),
+      observe: () =>
+        incompleteObservation(deadline, committed, { ...finalization }),
     },
     {
       name: "a record without an exit or elapsed time",
-      verdict: incompleteObservation(undefined, committed, {
-        ...finalization,
-        elapsed_ms: null,
-      }),
+      observe: () =>
+        incompleteObservation(undefined, committed, {
+          ...finalization,
+          elapsed_ms: null,
+        }),
     },
     {
       name: "an ordinary exit without a committed interval",
-      verdict: incompleteObservation(
-        normal,
-        withCommittedFinalization(undefined, normal).manifest,
-      ),
+      observe: () =>
+        incompleteObservation(
+          normal,
+          withCommittedFinalization(undefined, normal).manifest,
+        ),
     },
     {
       name: "an early SIGKILL after a cancellation",
-      verdict: incompleteObservation(
-        { ...timeout, reason: "cancelled", finalization: earlyKill },
-        committed,
-        earlyKill,
-      ),
+      observe: () =>
+        incompleteObservation(
+          { ...timeout, reason: "cancelled", finalization: earlyKill },
+          committed,
+          earlyKill,
+        ),
     },
     {
       name: "conflicting exit and separate records",
-      verdict: incompleteObservation(deadline, committed, {
-        ...finalization,
-        elapsed_ms: 11,
-      }),
+      observe: () =>
+        incompleteObservation(deadline, committed, {
+          ...finalization,
+          elapsed_ms: 11,
+        }),
       issue: "finalization observation must agree",
     },
     {
       name: "an elapsed time without an exit",
-      verdict: incompleteObservation(undefined, committed, finalization),
+      observe: () => incompleteObservation(undefined, committed, finalization),
       issue: "elapsed_ms",
     },
     {
       name: "a record that starts with SIGKILL",
-      verdict: incompleteObservation(undefined, committed, {
-        ...finalization,
-        elapsed_ms: null,
-        signals: [{ signal: "SIGKILL", sent_at_ms: 0, delivery: "signaled" }],
-      }),
+      observe: () =>
+        incompleteObservation(undefined, committed, {
+          ...finalization,
+          elapsed_ms: null,
+          signals: [{ signal: "SIGKILL", sent_at_ms: 0, delivery: "signaled" }],
+        }),
       issue: "start with SIGTERM",
     },
     {
       name: "finalization on an ordinary exit",
-      verdict: incompleteObservation({ ...normal, finalization }, committed),
+      observe: () =>
+        incompleteObservation({ ...normal, finalization }, committed),
       issue: "finalization",
     },
     {
       name: "a record for another interval",
-      verdict: incompleteObservation(
-        { ...timeout, finalization: { ...finalization, requested_ms: 700 } },
-        committed,
-      ),
+      observe: () =>
+        incompleteObservation(
+          { ...timeout, finalization: { ...finalization, requested_ms: 700 } },
+          committed,
+        ),
       issue: "finalization must match the committed",
     },
     {
       name: "an early SIGKILL after a deadline",
-      verdict: incompleteObservation(
-        { ...timeout, finalization: earlyKill },
-        committed,
-        earlyKill,
-      ),
+      observe: () =>
+        incompleteObservation(
+          { ...timeout, finalization: earlyKill },
+          committed,
+          earlyKill,
+        ),
       issue: "requested interval",
     },
     ...[
@@ -1067,7 +1076,7 @@ const incompleteCases = () => {
       ["different intervals without an exit", undefined, differing] as const,
     ].map(([name, exit, { manifest }]) => ({
       name,
-      verdict: incompleteObservation(exit, manifest),
+      observe: () => incompleteObservation(exit, manifest),
       issue: "comparison_contract",
     })),
   ];
@@ -1075,7 +1084,8 @@ const incompleteCases = () => {
 
 it.each(incompleteCases())(
   "judges $name in an incomplete observation",
-  ({ verdict, issue }) => {
+  ({ observe, issue }) => {
+    const verdict = observe();
     expect(verdict.success, verdict.messages).toBe(issue === undefined);
     expect(verdict.messages).toContain(issue ?? "");
   },
