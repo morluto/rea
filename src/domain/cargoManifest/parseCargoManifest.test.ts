@@ -375,6 +375,28 @@ criterion = "0.5"
 
 describe("parseCargoManifest retained-fact allowance", () => {
   it.each([
+    ['[workspace]\nresolver = "3"', 2, "3"],
+    ['[package]\nname = "demo"\nresolver = "2"', 10, "2"],
+    ['[project]\nname = "demo"\nresolver = "1"', 10, "1"],
+    [
+      '[package]\nname = "demo"\nresolver = "2"\n[workspace]\nresolver = "3"',
+      10,
+      "3",
+    ],
+    ['[package]\nname = "demo"', 8, null],
+  ] as const)(
+    "charges only the emitted resolver in %s",
+    (toml, bytes, expected) => {
+      const document = parseToml(toml);
+      expectFactRefusal(document, bytes - 1);
+      const manifest = expectResultValue(
+        parseCargoManifest(document, artifact, bytes),
+      );
+      expect(manifest.workspace.resolver).toBe(expected);
+    },
+  );
+
+  it.each([
     ["workspace members", { workspace: { members: [LONG, LONG] } }],
     [
       "workspace exclusions",
