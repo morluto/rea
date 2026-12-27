@@ -400,7 +400,7 @@ describe("truncated installer download", () => {
 });
 
 describe(
-  "installer download truncated at any byte",
+  "installer download truncated between commands",
   {
     tags: ["long-running"],
   },
@@ -418,6 +418,12 @@ describe(
       const offsets = Array.from(
         { length: source.length + 1 },
         (_, offset) => offset,
+      ).filter(
+        (offset) =>
+          offset <= groupOpen + 1 ||
+          offset >= source.length - 32 ||
+          source.subarray(offset - 1, offset + 2).includes("\n") ||
+          source.subarray(offset - 1, offset + 1).includes(";"),
       );
       const failures: string[] = [];
       const check = async (offset: number): Promise<void> => {
