@@ -871,6 +871,93 @@ describe.skipIf(version === null)(
       },
     );
 
+    it(
+      "returns a pseudo-code representation for a procedure of a distributed host executable",
+      async () => {
+        const path = await createSmallRizinTarget();
+        const bytes = await readFile(path);
+        const architecture = process.arch === "arm64" ? "arm64" : "x86_64";
+        const target = hostExecutableTarget(
+          path,
+          createHash("sha256").update(bytes).digest("hex"),
+          architecture,
+        );
+        const provider = new RizinAnalysisProvider({
+          ...process.env,
+          REA_RIZIN_COMMAND: process.env.REA_RIZIN_COMMAND ?? "rizin",
+        });
+        const client = provider.createClient(target);
+        try {
+          const procedures = await client.execute("list_procedures", {});
+          expect(procedures.ok).toBe(true);
+          if (!procedures.ok) return;
+          const rows = procedures.value.result as Array<{
+            address: string;
+            value: string;
+            procedure?: { external?: boolean; thunk?: boolean };
+          }>;
+          const analyzed = rows.filter(
+            (row) =>
+              row.procedure?.external !== true &&
+              row.procedure?.thunk !== true,
+          );
+          const preferred = analyzed.filter((row) =>
+            /(?:^|[._])main$/u.test(row.value),
+          );
+          const candidates = [...preferred, ...analyzed]
+            .slice(0, 8)
+            .map((row) => row.address);
+          expect(candidates.length).toBeGreaterThan(0);
+
+          let represented:
+            | {
+                result: string;
+                representation: { language?: string };
+                limitations: ReadonlyArray<string>;
+              }
+            | undefined;
+          for (const procedure of candidates) {
+            const pseudo = await client.execute("procedure_pseudo_code", {
+              procedure,
+            });
+            if (
+              pseudo.ok &&
+              typeof pseudo.value.result === "string" &&
+              pseudo.value.result !== "" &&
+              pseudo.value.pseudocodeRepresentation !== undefined
+            ) {
+              represented = {
+                result: pseudo.value.result,
+                representation: pseudo.value.pseudocodeRepresentation,
+                limitations: pseudo.value.limitations,
+              };
+              break;
+            }
+          }
+          expect(represented).toBeDefined();
+          if (represented === undefined) return;
+          if (represented.representation?.language === "rzil") {
+            expect(represented.representation).toEqual({
+              language: "rzil",
+              representation: "rzil-lifted-ir",
+            });
+            expect(represented.result).toMatch(/\(set /u);
+            expect(represented.limitations.join(" ")).toContain(
+              "RzIL lifted intermediate representation",
+            );
+          } else {
+            expect(represented.representation).toEqual({
+              language: "c",
+              representation: "decompiled-pseudocode",
+            });
+          }
+        } finally {
+          const closed = await client.close();
+          expect(closed.ok).toBe(true);
+        }
+      },
+    );
+
     it("analyzes a raw x86_64 binary at the declared base and entry", async () => {
       const directory = await createTestTempDirectory("rea-rizin-raw-");
       const binary = join(directory, "raw.bin");
