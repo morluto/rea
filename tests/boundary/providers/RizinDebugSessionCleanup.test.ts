@@ -4,6 +4,7 @@ import {
   createInjectedProcess,
   createRizinCoverageHarness,
 } from "./RizinDebugSessionCoverage.fixtures.js";
+import { passthroughExecutableResolver } from "./debugTestSupport.js";
 
 const { cleanup, createManager, makeProvider } = createRizinCoverageHarness();
 afterEach(cleanup);
@@ -27,7 +28,10 @@ it.skipIf(process.platform === "win32")(
     });
     const manager = createManager(
       { REA_RIZIN_COMMAND: "injected-rizin" },
-      { spawnProcess: injected.spawnProcess },
+      {
+        spawnProcess: injected.spawnProcess,
+        resolveExecutableBounded: passthroughExecutableResolver,
+      },
     );
     const started = await manager.start({ path: "/tmp/injected" });
     if (!started.ok) throw started.error;
@@ -68,7 +72,10 @@ it.skipIf(process.platform === "win32")(
     });
     const manager = createManager(
       { REA_RIZIN_COMMAND: "injected-rizin" },
-      { spawnProcess: injected.spawnProcess },
+      {
+        spawnProcess: injected.spawnProcess,
+        resolveExecutableBounded: passthroughExecutableResolver,
+      },
     );
     const started = await manager.start({ path: "/tmp/injected" });
     if (!started.ok) throw started.error;
@@ -142,6 +149,7 @@ it.skipIf(process.platform === "win32")(
     const manager = createManager(
       { REA_RIZIN_COMMAND: "injected-rizin", REA_DEBUGGER_MAX_SESSIONS: "2" },
       {
+        resolveExecutableBounded: passthroughExecutableResolver,
         spawnProcess: async (options) =>
           spawns++ === 0
             ? pending.spawnProcess(options)

@@ -44,6 +44,8 @@ import {
 } from "../domain/analysisErrorCleanup.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { EngineCloseReport } from "../domain/engineCloseReport.js";
+import type { EvidenceSubjectTarget } from "../domain/evidence.js";
+import { binaryTargetSelection } from "../domain/targetIdentity.js";
 import {
   MAX_BYTE_SEARCH_MATCHES,
   validateBytePatternValue,
@@ -102,9 +104,10 @@ import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
   RizinAnalysisSessionManager,
-  rizinLookupFailure,
   type RizinCommandResult,
 } from "./RizinAnalysisSessionManager.js";
+import { rizinLookupFailure } from "./RizinExecutable.js";
+import { rizinRollbackFailure } from "./RizinRollbackFailure.js";
 
 import { rizinAnalysisCapabilities } from "./RizinAnalysisCapabilities.js";
 import {
@@ -181,6 +184,50 @@ const hex = (value: unknown): string => {
 };
 
 const parseHex = (value: string): bigint => BigInt(value);
+
+const pushMinHeap = <T>(
+  heap: T[],
+  item: T,
+  compare: (left: T, right: T) => number,
+): void => {
+  heap.push(item);
+  let index = heap.length - 1;
+  while (index > 0) {
+    const parent = (index - 1) >> 1;
+    if (compare(heap[index]!, heap[parent]!) >= 0) break;
+    const swap = heap[parent]!;
+    heap[parent] = heap[index]!;
+    heap[index] = swap;
+    index = parent;
+  }
+};
+
+const popMinHeap = <T>(
+  heap: T[],
+  compare: (left: T, right: T) => number,
+): T | undefined => {
+  if (heap.length === 0) return undefined;
+  const top = heap[0];
+  const last = heap.pop()!;
+  if (heap.length === 0) return top;
+  heap[0] = last;
+  let index = 0;
+  for (;;) {
+    const left = index * 2 + 1;
+    const right = left + 1;
+    let smallest = index;
+    if (left < heap.length && compare(heap[left]!, heap[smallest]!) < 0)
+      smallest = left;
+    if (right < heap.length && compare(heap[right]!, heap[smallest]!) < 0)
+      smallest = right;
+    if (smallest === index) break;
+    const swap = heap[smallest]!;
+    heap[smallest] = heap[index]!;
+    heap[index] = swap;
+    index = smallest;
+  }
+  return top;
+};
 
 const nativeInteger = (value: unknown, what: string): NativeInteger => {
   if (typeof value === "bigint") return value;
@@ -1665,11 +1712,16 @@ class RizinAnalysisClient implements AnalysisClient {
       : parsed;
   }
 
-  #subject() {
+  #subject(): EvidenceSubjectTarget {
+    const selection = binaryTargetSelection(this.#target);
     return {
       path: this.#target.path,
       sha256: this.#target.sha256,
-      format: "unknown" as const,
+      format: this.#target.format,
+      ...(this.#target.architecture === undefined
+        ? {}
+        : { architecture: this.#target.architecture }),
+      ...(selection === null ? {} : { selection }),
     };
   }
 
@@ -5077,10 +5129,10 @@ class RizinAnalysisClient implements AnalysisClient {
       return err(
         unrestorable.length === 0
           ? failure
-          : new AnalysisOutputError(
+          : rizinRollbackFailure(
               operation,
+              failure,
               `${failure.message} The edits were rolled back, except ${unrestorable.join(" and ")}, which rizin could not restore.`,
-              { cause: failure },
             ),
       );
     };
@@ -5130,7 +5182,7 @@ class RizinAnalysisClient implements AnalysisClient {
       bound.value,
       writtenComment,
     );
-    if (!refreshed.ok) return refreshed;
+    if (!refreshed.ok) return rollback(refreshed.error);
     const dossier = refreshed.value.result as unknown as {
       procedure: { name: string; signature: string | null };
       comments: ReadonlyArray<{
@@ -5147,7 +5199,7 @@ class RizinAnalysisClient implements AnalysisClient {
           ? dossier.procedure.signature
           : undefined;
     if (reportedSignature === undefined)
-      return err(
+      return rollback(
         new AnalysisOutputError(
           operation,
           "rizin records no prototype for this function; pass signature so annotate_native_function can report one.",
@@ -6156,10 +6208,6 @@ class RizinAnalysisClient implements AnalysisClient {
                 end: range.end < scanWindow.end ? range.end : scanWindow.end,
               }))
               .filter((range) => range.start < range.end);
-    const candidates = new Map<
-      bigint,
-      { hit: Record<string, unknown>; matchedOperand: number | null }
-    >();
     let scanRanges: readonly ScannedRange[] = scoped.map((range) => ({
       ...range,
       segment: range.name,
@@ -6186,13 +6234,13 @@ class RizinAnalysisClient implements AnalysisClient {
     ) {
       return err(mapsOutput.error);
     }
-    const decodedRows = new Set<bigint>();
     let inventoryIncomplete: string | undefined;
     const procedureRows: Array<{
       readonly name: string;
       readonly address: string;
       readonly start: bigint;
       readonly end: bigint;
+      readonly lowerBound: bigint;
     }> = [];
     const proceduresOutput = await this.#run(operation, "aflj", options);
     if (proceduresOutput.ok) {
@@ -6210,6 +6258,12 @@ class RizinAnalysisClient implements AnalysisClient {
               nativeInteger(field(row, "size") ?? 0, "procedure size"),
             );
             if (size <= 0) return [];
+            const minBoundField = field(row, "minbound");
+            const minBound =
+              typeof minBoundField === "number" &&
+              Number.isFinite(minBoundField)
+                ? BigInt(Math.trunc(minBoundField))
+                : start;
             return [
               {
                 name:
@@ -6219,6 +6273,7 @@ class RizinAnalysisClient implements AnalysisClient {
                 address: hex(start),
                 start,
                 end: start + BigInt(size),
+                lowerBound: minBound < start ? minBound : start,
               },
             ];
           } catch {
@@ -6259,155 +6314,235 @@ class RizinAnalysisClient implements AnalysisClient {
       seenFunctions.add(row.start);
       functions.push(row);
     }
-    scan: for (const [procedureIndex, procedure] of functions.entries()) {
-      const failedStart = BigInt(procedure.address);
-      const opsOutput = await this.#run(
-        operation,
-        `pdfj @ ${procedure.address}`,
-        options,
-      );
-      if (!opsOutput.ok) {
-        if (
-          opsOutput.error instanceof AnalysisCancelledError ||
-          opsOutput.error.cleanupIncomplete
-        )
-          return opsOutput;
-        inventoryIncomplete =
-          "At least one analyzed function's disassembly (pdfj) failed, so that function was not searched and complete: false reports the missing coverage.";
-        if (
-          failedFunctionStart === undefined ||
-          failedStart < failedFunctionStart
-        )
-          failedFunctionStart = failedStart;
-        continue;
+    type ScannedInstruction = {
+      readonly address: bigint;
+      readonly hit: Record<string, unknown> | undefined;
+      readonly matchedOperand: number | null;
+    };
+    const instructionOrder = (
+      left: { readonly address: bigint },
+      right: { readonly address: bigint },
+    ): number =>
+      left.address < right.address ? -1 : left.address > right.address ? 1 : 0;
+    const reverseInstructionOrder = (
+      left: { readonly address: bigint },
+      right: { readonly address: bigint },
+    ): number => -instructionOrder(left, right);
+    const windowLimit =
+      instructionBudget === Number.MAX_SAFE_INTEGER
+        ? instructionBudget
+        : instructionBudget + 1;
+    const instructionWindow: ScannedInstruction[] = [];
+    const windowByAddress = new Map<bigint, ScannedInstruction>();
+    const retainInstruction = (entry: ScannedInstruction): void => {
+      if (windowByAddress.has(entry.address)) return;
+      if (instructionWindow.length < windowLimit) {
+        pushMinHeap(instructionWindow, entry, reverseInstructionOrder);
+        windowByAddress.set(entry.address, entry);
+        return;
       }
-      const hits = this.#parse(operation, opsOutput.value, (text) =>
-        pdfInstructions(text).flatMap((hit) => {
-          if (!isRecord(hit)) return [];
-          return [{ address: BigInt(entryAddress(hit)), hit }];
-        }),
-      );
-      if (!hits.ok) return hits;
-      const scopedHits = hits.value.filter(
-        ({ address }) =>
-          inScope(address) &&
-          (resumeAfter === undefined || address >= resumeAfter),
-      );
-      if (scopedHits.length === 0) continue;
-      const mnemonicValues = scopedHits.map(({ hit }) => mnemonicOf(hit));
-      const mnemonicMatches =
-        mnemonicText === undefined
-          ? ok(new Set(mnemonicValues.map((_value, index) => index)))
-          : mode === "regex"
-            ? await this.#matchValues(
-                operation,
-                { mode: "regex", pattern: mnemonicText, caseSensitive },
-                mnemonicValues,
-                options,
-              )
-            : ok(
-                new Set(
-                  mnemonicValues.flatMap((value, index) =>
-                    literalMatchesMnemonic(value) ? [index] : [],
-                  ),
-                ),
-              );
-      if (!mnemonicMatches.ok) return mnemonicMatches;
-      const operandEntries: Array<{
-        readonly hit: number;
-        readonly operand: number;
-        readonly text: string;
-      }> = [];
-      if (operandRequest !== undefined)
-        scopedHits.forEach(({ hit }, hitIndex) => {
-          const opcode =
-            typeof field(hit, "opcode") === "string"
-              ? String(field(hit, "opcode"))
-              : "";
-          rizinOperandTexts(opcode, mnemonicOf(hit)).forEach(
-            (text, operandIndex) => {
-              operandEntries.push({
-                hit: hitIndex,
-                operand: operandIndex,
-                text,
-              });
-            },
-          );
-        });
-      let operandMatches: ReadonlyMap<number, number> | undefined;
-      if (operandRequest !== undefined) {
-        const matched = await this.#matchValues(
+      const largest = instructionWindow[0]!;
+      if (instructionOrder(entry, largest) >= 0) return;
+      popMinHeap(instructionWindow, reverseInstructionOrder);
+      windowByAddress.delete(largest.address);
+      pushMinHeap(instructionWindow, entry, reverseInstructionOrder);
+      windowByAddress.set(entry.address, entry);
+    };
+    const orderedFunctions = [...functions].sort((left, right) =>
+      left.lowerBound < right.lowerBound
+        ? -1
+        : left.lowerBound > right.lowerBound
+          ? 1
+          : 0,
+    );
+    let nextFunctionIndex = 0;
+    let scanFailure: AnalysisError | undefined;
+    const fillInstructions = async (): Promise<boolean> => {
+      while (nextFunctionIndex < orderedFunctions.length) {
+        if (
+          instructionWindow.length >= windowLimit &&
+          orderedFunctions[nextFunctionIndex]!.lowerBound >
+            instructionWindow[0]!.address
+        )
+          break;
+        const procedure = orderedFunctions[nextFunctionIndex]!;
+        nextFunctionIndex += 1;
+        const failedStart = procedure.start;
+        const opsOutput = await this.#run(
           operation,
-          operandRequest,
-          operandEntries.map((entry) => entry.text),
+          `pdfj @ ${procedure.address}`,
           options,
         );
-        if (!matched.ok) return matched;
-        const indices = new Map<number, number>();
-        for (const entryIndex of matched.value) {
-          const entry = operandEntries[entryIndex]!;
-          if (!indices.has(entry.hit)) indices.set(entry.hit, entry.operand);
+        if (!opsOutput.ok) {
+          if (
+            opsOutput.error instanceof AnalysisCancelledError ||
+            opsOutput.error.cleanupIncomplete
+          ) {
+            scanFailure = opsOutput.error;
+            return false;
+          }
+          inventoryIncomplete =
+            "At least one analyzed function's disassembly (pdfj) failed, so that function was not searched and complete: false reports the missing coverage.";
+          if (
+            failedFunctionStart === undefined ||
+            failedStart < failedFunctionStart
+          )
+            failedFunctionStart = failedStart;
+          continue;
         }
-        operandMatches = indices;
-      }
-      for (let hitIndex = 0; hitIndex < scopedHits.length; hitIndex += 1) {
-        const { address, hit } = scopedHits[hitIndex]!;
-        if (decodedRows.size >= instructionBudget) break scan;
-        decodedRows.add(address);
-        const operandIndex = operandMatches?.get(hitIndex);
-        if (
-          mnemonicMatches.value.has(hitIndex) &&
-          (operandMatches === undefined || operandIndex !== undefined)
-        )
-          candidates.set(address, {
-            hit,
+        const hits = this.#parse(operation, opsOutput.value, (text) =>
+          pdfInstructions(text).flatMap((hit) => {
+            if (!isRecord(hit)) return [];
+            return [{ address: BigInt(entryAddress(hit)), hit }];
+          }),
+        );
+        if (!hits.ok) {
+          scanFailure = hits.error;
+          return false;
+        }
+        const scopedHits = hits.value.filter(
+          ({ address }) =>
+            inScope(address) &&
+            (resumeAfter === undefined || address >= resumeAfter),
+        );
+        if (scopedHits.length === 0) continue;
+        const cutoff =
+          instructionWindow.length >= windowLimit
+            ? instructionWindow[0]!.address
+            : undefined;
+        const eligibleHits =
+          cutoff === undefined
+            ? scopedHits
+            : scopedHits.filter(({ address }) => address < cutoff);
+        if (eligibleHits.length === 0) continue;
+        const mnemonicValues = eligibleHits.map(({ hit }) => mnemonicOf(hit));
+        const mnemonicMatches =
+          mnemonicText === undefined
+            ? ok(new Set(mnemonicValues.map((_value, index) => index)))
+            : mode === "regex"
+              ? await this.#matchValues(
+                  operation,
+                  { mode: "regex", pattern: mnemonicText, caseSensitive },
+                  mnemonicValues,
+                  options,
+                )
+              : ok(
+                  new Set(
+                    mnemonicValues.flatMap((value, index) =>
+                      literalMatchesMnemonic(value) ? [index] : [],
+                    ),
+                  ),
+                );
+        if (!mnemonicMatches.ok) {
+          scanFailure = mnemonicMatches.error;
+          return false;
+        }
+        const operandEntries: Array<{
+          readonly hit: number;
+          readonly operand: number;
+          readonly text: string;
+        }> = [];
+        if (operandRequest !== undefined)
+          eligibleHits.forEach(({ hit }, hitIndex) => {
+            const opcode =
+              typeof field(hit, "opcode") === "string"
+                ? String(field(hit, "opcode"))
+                : "";
+            rizinOperandTexts(opcode, mnemonicOf(hit)).forEach(
+              (text, operandIndex) => {
+                operandEntries.push({
+                  hit: hitIndex,
+                  operand: operandIndex,
+                  text,
+                });
+              },
+            );
+          });
+        let operandMatches: ReadonlyMap<number, number> | undefined;
+        if (operandRequest !== undefined) {
+          const matched = await this.#matchValues(
+            operation,
+            operandRequest,
+            operandEntries.map((entry) => entry.text),
+            options,
+          );
+          if (!matched.ok) {
+            scanFailure = matched.error;
+            return false;
+          }
+          const indices = new Map<number, number>();
+          for (const entryIndex of matched.value) {
+            const entry = operandEntries[entryIndex]!;
+            if (!indices.has(entry.hit)) indices.set(entry.hit, entry.operand);
+          }
+          operandMatches = indices;
+        }
+        for (let hitIndex = 0; hitIndex < eligibleHits.length; hitIndex += 1) {
+          const { address, hit } = eligibleHits[hitIndex]!;
+          const operandIndex = operandMatches?.get(hitIndex);
+          const matched =
+            mnemonicMatches.value.has(hitIndex) &&
+            (operandMatches === undefined || operandIndex !== undefined);
+          retainInstruction({
+            address,
+            hit: matched ? hit : undefined,
             matchedOperand: operandIndex ?? null,
           });
+        }
       }
-      if (candidates.size >= budget + 1) {
-        const orderedNow = [...candidates.keys()].sort((left, right) =>
-          left < right ? -1 : left > right ? 1 : 0,
-        );
-        const cursorBound = orderedNow[budget]!;
-        const nextStart = functions[procedureIndex + 1]?.start;
-        if (nextStart === undefined || nextStart > cursorBound) break scan;
-      }
-    }
-    const orderedCandidates = [...candidates].sort(([left], [right]) =>
-      left < right ? -1 : left > right ? 1 : 0,
+      return true;
+    };
+    if (!(await fillInstructions())) return err(scanFailure!);
+    const orderedWindow = [...instructionWindow].sort(instructionOrder);
+    const extra =
+      orderedWindow.length > instructionBudget
+        ? orderedWindow[instructionBudget]
+        : undefined;
+    const examinedWindow =
+      extra === undefined
+        ? orderedWindow
+        : orderedWindow.slice(0, instructionBudget);
+    const matchedWindow = examinedWindow.flatMap((entry) =>
+      entry.hit === undefined
+        ? []
+        : [
+            {
+              address: entry.address,
+              hit: entry.hit,
+              matchedOperand: entry.matchedOperand,
+            },
+          ],
     );
-    if (orderedCandidates.length > budget + 1) {
-      for (const [address] of orderedCandidates.slice(budget + 1))
-        candidates.delete(address);
-    }
-    const found = [...candidates].sort(([left], [right]) =>
-      left < right ? -1 : left > right ? 1 : 0,
-    );
-    const truncated = found.length > budget;
-    const resumeCandidate = found[budget];
-    const examined = truncated ? found.slice(0, budget) : found;
+    const truncated = matchedWindow.length > budget;
+    const resumeCandidate = truncated ? matchedWindow[budget] : undefined;
+    const examined = truncated ? matchedWindow.slice(0, budget) : matchedWindow;
+    const decodedRows =
+      resumeCandidate === undefined
+        ? examinedWindow
+        : examinedWindow.filter(
+            (entry) => entry.address <= resumeCandidate.address,
+          );
     const incomplete =
       truncated ||
       inventoryIncomplete !== undefined ||
-      decodedRows.size >= instructionBudget;
-    const continuationAddress = (() => {
-      if (incomplete && failedFunctionStart !== undefined)
-        return resumeCandidate === undefined ||
-          failedFunctionStart < resumeCandidate[0]
+      decodedRows.length >= instructionBudget;
+    let continuation: bigint | undefined;
+    if (incomplete && failedFunctionStart !== undefined)
+      continuation =
+        resumeCandidate === undefined ||
+        failedFunctionStart < resumeCandidate.address
           ? failedFunctionStart
-          : resumeCandidate[0];
-      if (resumeCandidate !== undefined) return resumeCandidate[0];
-      if (!incomplete) return undefined;
-      const lastDecoded = [...decodedRows].reduce<bigint | undefined>(
-        (last, address) =>
-          last === undefined || address > last ? address : last,
-        undefined,
-      );
-      return lastDecoded === undefined
-        ? scanRanges[0]?.start
-        : lastDecoded + 1n;
-    })();
-    if (incomplete && continuationAddress === undefined)
+          : resumeCandidate.address;
+    else if (resumeCandidate !== undefined)
+      continuation = resumeCandidate.address;
+    else if (!incomplete) continuation = undefined;
+    else {
+      const lastDecoded = decodedRows[decodedRows.length - 1]?.address;
+      continuation =
+        extra?.address ??
+        (lastDecoded === undefined ? scanRanges[0]?.start : lastDecoded + 1n);
+    }
+    if (incomplete && continuation === undefined)
       return err(
         new AnalysisOutputError(
           operation,
@@ -6417,7 +6552,7 @@ class RizinAnalysisClient implements AnalysisClient {
       );
     const matches: Array<Record<string, unknown>> = [];
     try {
-      for (const [, { hit, matchedOperand }] of examined) {
+      for (const { hit, matchedOperand } of examined) {
         const address = hex(entryAddress(hit));
         const size = Number(field(hit, "size") ?? 0);
         const decodedMnemonic = mnemonicOf(hit);
@@ -6463,11 +6598,8 @@ class RizinAnalysisClient implements AnalysisClient {
     } catch (cause) {
       return err(new AnalysisOutputError(operation, errorMessage(cause)));
     }
-    const decoded = [...decodedRows].sort((left, right) =>
-      left < right ? -1 : left > right ? 1 : 0,
-    );
-    const first = decoded[0];
-    const last = decoded[decoded.length - 1];
+    const first = decodedRows[0]?.address;
+    const last = decodedRows[decodedRows.length - 1]?.address;
     return this.#execution(
       ok({
         matches,
@@ -6503,7 +6635,7 @@ class RizinAnalysisClient implements AnalysisClient {
               segment: range.segment,
               reason: "not_loaded" as const,
             })),
-          instructions: decoded.length,
+          instructions: decodedRows.length,
           first: first === undefined ? null : hex(first),
           last: last === undefined ? null : hex(last),
         },
@@ -6514,7 +6646,7 @@ class RizinAnalysisClient implements AnalysisClient {
         truncated,
         complete: !incomplete,
         next_cursor:
-          incomplete && continuationAddress !== undefined
+          incomplete && continuation !== undefined
             ? `${this.#searchCursorBinding("search_instructions", [
                 mnemonicText === undefined ? "" : mnemonicText,
                 operandText === undefined ? "" : operandText,
@@ -6526,7 +6658,7 @@ class RizinAnalysisClient implements AnalysisClient {
                 startParameter === undefined ? "" : String(startParameter),
                 endParameter === undefined ? "" : String(endParameter),
                 limit === undefined ? "" : String(limit),
-              ])}:${hex(continuationAddress)}`
+              ])}:${hex(continuation)}`
             : null,
       }),
       [
@@ -7066,22 +7198,78 @@ class RizinAnalysisClient implements AnalysisClient {
     options: ExecutionOptions,
   ): Promise<Result<AnalysisExecution, AnalysisError>> {
     await writeFile(header, declarations, { mode: 0o600 });
+    const hadTypeEdits = this.#sessionEdits.has("type");
+    const rollbackTypes = async (
+      failure: AnalysisError,
+    ): Promise<Result<never, AnalysisError>> => {
+      const unrestorable: string[] = [];
+      for (const { name } of names) {
+        const held = await this.#typeNameHeld(
+          operation,
+          session,
+          name,
+          options,
+        );
+        if (!held.ok) {
+          unrestorable.push(name);
+          continue;
+        }
+        if (!held.value) {
+          this.#callerDefinedTypes.delete(name);
+          continue;
+        }
+        const removed = await this.#executeBound(
+          operation,
+          session,
+          `t- ${name}`,
+          options,
+        );
+        if (
+          !removed.ok ||
+          !this.#requireCommandSuccess(
+            operation,
+            removed.value,
+            `Removing type ${name} during rollback`,
+          ).ok
+        ) {
+          unrestorable.push(name);
+          continue;
+        }
+        const after = await this.#typeNameHeld(
+          operation,
+          session,
+          name,
+          options,
+        );
+        if (after.ok && !after.value) this.#callerDefinedTypes.delete(name);
+        else unrestorable.push(name);
+      }
+      if (unrestorable.length === 0 && !hadTypeEdits)
+        this.#sessionEdits.delete("type");
+      else if (unrestorable.length > 0) this.#sessionEdits.add("type");
+      return err(
+        unrestorable.length === 0
+          ? failure
+          : rizinRollbackFailure(
+              operation,
+              failure,
+              `${failure.message} The loaded types were rolled back, except ${unrestorable.join(", ")}, which rizin could not remove.`,
+            ),
+      );
+    };
     const loaded = await this.#executeBound(
       operation,
       session,
       `to ${header}`,
       options,
     );
-    if (!loaded.ok) return loaded;
+    if (!loaded.ok) return rollbackTypes(loaded.error);
     const checkedLoad = this.#requireCommandSuccess(
       operation,
       loaded.value,
       "Loading the type header",
     );
-    if (!checkedLoad.ok) {
-      this.#sessionEdits.add("type");
-      return checkedLoad;
-    }
+    if (!checkedLoad.ok) return rollbackTypes(checkedLoad.error);
     this.#sessionEdits.add("type");
     const types: Array<{
       id: string;
@@ -7098,7 +7286,7 @@ class RizinAnalysisClient implements AnalysisClient {
         kinds,
         options,
       );
-      if (!current.ok) return current;
+      if (!current.ok) return rollbackTypes(current.error);
       if (current.value === undefined) continue;
       this.#callerDefinedTypes.add(name);
       const metadata = await this.#runBound(
@@ -7107,12 +7295,12 @@ class RizinAnalysisClient implements AnalysisClient {
         `tj ${name}`,
         options,
       );
-      if (!metadata.ok) return metadata;
+      if (!metadata.ok) return rollbackTypes(metadata.error);
       const parsed = this.#parse(operation, metadata.value, (text) => {
         const value = parseRizinJson(text) as Record<string, unknown>;
         return typeSizeBytes(value.size);
       });
-      if (!parsed.ok) return parsed;
+      if (!parsed.ok) return rollbackTypes(parsed.error);
       types.push({
         id: name,
         name,

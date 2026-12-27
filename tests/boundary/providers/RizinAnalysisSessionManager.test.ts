@@ -409,3 +409,64 @@ process.stdin.on("data", () => undefined);`,
     expect((await manager.close(sessionId)).ok).toBe(true);
   },
 );
+
+it.skipIf(process.platform === "win32")(
+  "fails startup when frames overflow the queue after the initial frame",
+  async () => {
+    const provider = await makeProvider(
+      'process.stdout.write("\\0".repeat(5000)); process.stdin.on("data", () => undefined);',
+    );
+    const manager = managerFor(provider);
+
+    const started = await manager.start({
+      path: await createSmallRizinTarget(),
+    });
+
+    expect(started.ok).toBe(false);
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "marks an oversized command frame as truncated instead of interrupted",
+  async () => {
+    const provider = await makeProvider(`
+process.stdout.write("\\0");
+const big = "x".repeat(17 * 1024 * 1024);
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  input += chunk;
+  for (;;) {
+    const end = input.indexOf("\\n");
+    if (end < 0) break;
+    const line = input.slice(0, end);
+    input = input.slice(end + 1);
+    if (line.startsWith("echo ")) process.stdout.write(line.slice(5) + "\\0");
+    else if (line === "big") process.stdout.write(big);
+  }
+});
+`);
+    const manager = new RizinAnalysisSessionManager(
+      { ...process.env, REA_RIZIN_COMMAND: provider },
+      {
+        startupTimeoutMs: 2_000,
+        frameTimeoutMs: 5_000,
+        spawnProcess: (options) =>
+          spawnOwnedProviderProcess({ ...options, expectedCommand: null }),
+      },
+    );
+    managers.push(manager);
+    const sessionId = await start(manager);
+
+    const executed = await manager.execute(sessionId, "big");
+
+    expect(executed.ok).toBe(true);
+    if (!executed.ok) return;
+    expect(executed.value.result.output_truncated).toBe(true);
+    expect(executed.value.result.completion_status).toBe("unknown");
+    expect(executed.value.result.output.length).toBe(16 * 1024 * 1024);
+    await expect
+      .poll(() => manager.status(sessionId)?.state ?? "closed")
+      .toBe("closed");
+  },
+);

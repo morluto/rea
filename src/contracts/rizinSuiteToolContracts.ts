@@ -77,7 +77,7 @@ export const RIZIN_SUITE_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("execute_rz_hash", suiteEffects),
     kind: "native-provider",
-    description: `Hash a local artifact, a block sequence or a string with caller-selected rz-hash algorithms. Output is rz-hash's JSON on stdout, including its per-algorithm fields; REA does not recompute or normalize the digests. ${timeoutDescription}`,
+    description: `Hash a local artifact, a block sequence or a string with caller-selected rz-hash algorithms. Output is rz-hash's JSON on stdout, including its per-algorithm fields; REA does not recompute or normalize the digests. string is only used by string_hash. ${timeoutDescription}`,
     inputSchema: rzHashInputSchema,
     outputSchema: evidenceResultOf(commandObservationSchema),
     examples: [
@@ -115,7 +115,7 @@ export const RIZIN_SUITE_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("compare_with_rz_diff", diffEffects),
     kind: "native-provider",
-    description: `Compare two local artifacts with rz-diff by bytes, lines, functions, classes, commands, entries, fields, graphs, imports, libraries, sections, strings or symbols. analyze runs rz-diff's own -B analysis. The comparison is authoritative stdout: most modes are JSON and graphs is Graphviz DOT; REA does not merge it with Evidence from either artifact's earlier analyses. ${timeoutDescription}`,
+    description: `Compare two local artifacts with rz-diff by bytes, lines, functions, classes, commands, entries, fields, graphs, imports, libraries, sections, strings or symbols. analyze runs rz-diff's own -B analysis. The comparison is authoritative stdout: most modes are JSON and graphs is Graphviz DOT; REA does not merge it with Evidence from either artifact's earlier analyses. command_a is only used by the command comparison. command_b is only used by the command comparison. function_a is only used by the graph comparison. function_b is only used by the graph comparison. ${timeoutDescription}`,
     inputSchema: rzDiffInputSchema,
     outputSchema: evidenceResultOf(commandObservationSchema),
     examples: [
@@ -138,7 +138,7 @@ export const RIZIN_SUITE_TOOL_CONTRACTS = [
       mayDiscardData: true,
     }),
     kind: "native-provider",
-    description: `Inspect a FLIRT signature with rz-sign -d, convert it to .pat with -c, or generate a .sig from a binary with -o; output_path selects the convert or generate destination. Conversion and generation write output_path; the evidence covers the command output but does not digest the written signature. ${timeoutDescription}`,
+    description: `Inspect a FLIRT signature with rz-sign -d, convert it to .pat with -c, or generate a .sig from a binary with -o; output_path selects the convert or generate destination. output_path is only used by convert or generate. Conversion and generation write output_path; the evidence covers the command output but does not digest the written signature. ${timeoutDescription}`,
     inputSchema: rzSignInputSchema,
     outputSchema: evidenceResultOf(commandObservationSchema),
     examples: [
@@ -168,7 +168,7 @@ export const RIZIN_SUITE_TOOL_CONTRACTS = [
     cli: true,
     ...toolContractMetadata("generate_with_rz_gg", suiteEffects),
     kind: "native-provider",
-    description: `Generate shellcode with rz-gg from an assembly source file or pre-assembled hexadecimal bytes. Omit output_format for hexadecimal shellcode text, or select C, Python or JavaScript output. ${timeoutDescription}`,
+    description: `Generate shellcode with rz-gg from an assembly source file or pre-assembled hexadecimal bytes. assembly_path must use the .s or .asm suffix. exactly one of assembly or hex is required. Omit output_format for hexadecimal shellcode text, or select C, Python or JavaScript output. ${timeoutDescription}`,
     inputSchema: rzGgInputSchema,
     outputSchema: evidenceResultOf(commandObservationSchema),
     examples: [
@@ -223,7 +223,7 @@ export const RIZIN_SUITE_TOOL_CONTRACTS = [
       mayDiscardData: true,
     }),
     kind: "native-provider",
-    description: `List or extract members of an ar archive with rz-ar. members selects members for either mode; empty selects the whole archive. extract requires an existing output_dir and writes the selected members there; listing is read-only. Archive format compatibility and extraction results are reported as rz-ar stdout/stderr, not normalized by REA. ${timeoutDescription}`,
+    description: `List or extract members of an ar archive with rz-ar. members selects members for either mode; empty selects the whole archive. extract requires an existing output_dir and writes the selected members there; listing is read-only. output_dir is only used by extract. Archive format compatibility and extraction results are reported as rz-ar stdout/stderr, not normalized by REA. ${timeoutDescription}`,
     inputSchema: rzArInputSchema,
     outputSchema: evidenceResultOf(commandObservationSchema),
     examples: [

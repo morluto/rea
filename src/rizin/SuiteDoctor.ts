@@ -21,6 +21,7 @@ const EXECUTABLE_SEARCH_SETTINGS = ["PATH", "PATHEXT"] as const;
 export interface VersionOutcome {
   readonly ok: boolean;
   readonly code?: string;
+  readonly spawnFailed?: boolean;
   readonly stdout?: string;
   readonly stdoutInvalidUtf8?: boolean;
   readonly stderrInvalidUtf8?: boolean;
@@ -148,7 +149,8 @@ export const createSuiteDoctor = (spec: SuiteDoctorSpec): SuiteDoctor => {
             : {}),
         };
       } catch (cause) {
-        const code = execFileOutputFailure(cause)?.code;
+        const failure = execFileOutputFailure(cause);
+        const code = failure?.code;
         return {
           ok: false,
           code:
@@ -157,6 +159,7 @@ export const createSuiteDoctor = (spec: SuiteDoctorSpec): SuiteDoctor => {
               : code === null || code === undefined
                 ? "runtime_failure"
                 : String(code),
+          ...(failure?.spawnFailed === true ? { spawnFailed: true } : {}),
         };
       }
     };
@@ -210,6 +213,7 @@ export const createSuiteDoctor = (spec: SuiteDoctorSpec): SuiteDoctor => {
     const outcome = await runVersion(environment, options)(command);
     if (!outcome.ok) {
       const missing = outcome.code === "ENOENT";
+      const launchRefused = outcome.spawnFailed === true;
       return inspection(false, configured !== undefined, null, [
         {
           name: spec.checkName,
@@ -219,7 +223,11 @@ export const createSuiteDoctor = (spec: SuiteDoctorSpec): SuiteDoctor => {
           remediation: missing
             ? installRemediation
             : `Inspect why ${command} ${versionFlag} fails, then rerun rea doctor.`,
-          classification: missing ? "missing_dependency" : "runtime_failure",
+          classification: missing
+            ? "missing_dependency"
+            : launchRefused
+              ? "config_drift"
+              : "runtime_failure",
         },
       ]);
     }

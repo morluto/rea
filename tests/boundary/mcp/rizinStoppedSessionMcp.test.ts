@@ -7,7 +7,10 @@ import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { validateDebuggerStatusResponse } from "../../support/reverseDebuggerMcpTestHelpers.js";
 import { createInjectedProcess } from "../providers/RizinDebugSessionCoverage.fixtures.js";
-import { createRizinTestManager } from "../providers/debugTestSupport.js";
+import {
+  createRizinTestManager,
+  passthroughExecutableResolver,
+} from "../providers/debugTestSupport.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const test = it.skipIf(process.platform === "win32");
@@ -47,7 +50,10 @@ test.each([
     });
     const manager = createRizinTestManager(
       { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: "8" },
-      { spawnProcess: injected.spawnProcess },
+      {
+        resolveExecutableBounded: passthroughExecutableResolver,
+        spawnProcess: injected.spawnProcess,
+      },
     );
     const server = rizinDebugMcpServer("rizin-stopped", manager);
     const client = await linkFixtureClient(server, {

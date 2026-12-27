@@ -15,8 +15,9 @@ first analysis operation. It supports procedure and string inventories,
 assembly, callers and callees, references, instruction and byte reads, native
 instruction inspection, load images, data-type inspection, annotations and
 function dossiers. Select it explicitly with `--provider rizin` or
-`"provider_id": "rizin"`; automatic selection considers it after the other native
-providers.
+`"provider_id": "rizin"`. Automatic selection uses Rizin only when it is the
+sole usable provider; when another provider is also usable, selection fails as
+ambiguous and the caller chooses one explicitly.
 
 Rizin 0.9.1 has no built-in C decompiler command. `procedure_pseudo_code` and
 the pseudocode facet of `analyze_function` use `pdg` from the optional

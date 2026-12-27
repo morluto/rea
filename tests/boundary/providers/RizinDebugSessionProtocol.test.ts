@@ -5,6 +5,7 @@ import {
   createRizinCoverageHarness,
   rizinCommandLoop,
 } from "./RizinDebugSessionCoverage.fixtures.js";
+import { passthroughExecutableResolver } from "./debugTestSupport.js";
 
 const { cleanup, createManager, makeProvider, start } =
   createRizinCoverageHarness();
@@ -50,7 +51,10 @@ it.skipIf(process.platform === "win32")(
     });
     const manager = createManager(
       { REA_RIZIN_COMMAND: "injected-rizin" },
-      { spawnProcess: injected.spawnProcess },
+      {
+        spawnProcess: injected.spawnProcess,
+        resolveExecutableBounded: passthroughExecutableResolver,
+      },
     );
     const started = await manager.start({ path: "/tmp/injected" });
     if (!started.ok) throw started.error;

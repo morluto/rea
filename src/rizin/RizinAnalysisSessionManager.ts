@@ -31,11 +31,9 @@ import {
   spawnOwnedProviderProcess,
   type SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
-import {
-  resolveWindowsProviderExecutableBounded,
-  type BoundedProviderExecutableLookup,
-  resolvePosixProviderExecutableBounded,
-  type ProviderExecutableLookupFailure,
+import type {
+  BoundedProviderExecutableLookup,
+  ProviderExecutableLookupFailure,
 } from "../process/ProviderExecutable.js";
 import {
   bufferedRizinFrame,
@@ -56,7 +54,10 @@ import {
   type RizinCommandInterruption,
 } from "./RizinDebugEvidence.js";
 import { RIZIN_ANALYSIS_PROVIDER_IDENTITY } from "./RizinAnalysisProviderMetadata.js";
-import { RIZIN_COMMAND_REPAIR } from "./RizinProviderIdentity.js";
+import {
+  rizinExecutableResolver,
+  rizinLookupFailure,
+} from "./RizinExecutable.js";
 
 const MAX_SESSIONS = 8;
 const MAX_PENDING_COMMANDS = 16;
@@ -283,21 +284,6 @@ export interface RizinAnalysisSessionStatus {
   readonly protocol_error: string | null;
 }
 
-export const rizinLookupFailure = (
-  operation: string,
-  command: string,
-  failure: ProviderExecutableLookupFailure,
-): AnalysisError =>
-  new AnalysisInputError(operation, {
-    userMessage:
-      failure.kind === "not_found"
-        ? `Could not find the selected rizin command ${JSON.stringify(command)} on PATH; REA did not search the current directory.`
-        : failure.kind === "expired"
-          ? `The PATH search for the selected rizin command ${JSON.stringify(command)} did not finish within its wall clock; a stalled filesystem can hold the scan.`
-          : `Could not search PATH for the selected rizin command ${JSON.stringify(command)}: PATHEXT entry ${JSON.stringify(failure.extension)} is not a filename extension.`,
-    remediationAction: RIZIN_COMMAND_REPAIR.remediationAction,
-  });
-
 const commandFailed = (output: string): boolean =>
   /(^|\n)ERROR:/u.test(output) || /(^|\n)WARNING: Cannot/u.test(output);
 
@@ -336,9 +322,7 @@ export class RizinAnalysisSessionManager {
     this.#platform = options.platform ?? HOST_PLATFORM.platform;
     this.#resolveExecutableBounded =
       options.resolveExecutableBounded ??
-      (this.#platform === "win32"
-        ? resolveWindowsProviderExecutableBounded
-        : resolvePosixProviderExecutableBounded);
+      rizinExecutableResolver(this.#platform);
     this.#startupTimeoutMs = options.startupTimeoutMs ?? SESSION_DEADLINE_MS;
     this.#frameTimeoutMs = options.frameTimeoutMs ?? SESSION_DEADLINE_MS;
     this.#versionCheck = options.versionCheck;
@@ -627,7 +611,18 @@ export class RizinAnalysisSessionManager {
         waiter.reject(new RizinProcessExitError());
     });
     try {
-      await waitForFrame(session, this.#startupTimeoutMs, signal);
+      await waitForFrame(
+        session,
+        this.#startupTimeoutMs,
+        signal,
+        "start_rizin_session",
+      );
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (signal?.aborted) throw cancelledBy("start_rizin_session", signal);
+      if (session.exited)
+        throw new RizinProcessExitError("Rizin exited during startup.");
+      if (session.protocolError !== undefined)
+        throw new Error(session.protocolError.reason);
     } catch (cause) {
       const closed = await this.#stop(session);
       if (!closed.ok) return err(closed.error);
@@ -1085,7 +1080,10 @@ export class RizinAnalysisSessionManager {
               `Rizin process cleanup succeeded, but the artifact snapshot ${session.snapshotDirectory} could not be removed.`,
               {
                 cleanupOnly: true,
-                cleanup: snapshotCleanupObservation(session.snapshotDirectory),
+                cleanup: {
+                  reason: `The temporary artifact snapshot ${session.snapshotDirectory} could not be removed.`,
+                  resources: [session.id, session.snapshotDirectory],
+                },
               },
             ),
           ),
@@ -1121,6 +1119,7 @@ export class RizinAnalysisSessionManager {
   #cleanupResources(session: RizinAnalysisSession): string[] {
     const pid = session.launched.ownership.leaderPid;
     return [
+      session.id,
       ...(pid === undefined || pid === null ? [] : [`pid:${String(pid)}`]),
       ...(session.snapshotDirectory === undefined
         ? []
@@ -1158,11 +1157,26 @@ export class RizinAnalysisSessionManager {
         continue;
       }
       if (session.bufferedFrameBytes + piece.length > MAX_FRAME_BYTES) {
-        this.#failProtocol(
-          session,
-          `Rizin emitted a NUL frame exceeding the ${String(MAX_FRAME_BYTES)} byte protocol limit.`,
-        );
-        return;
+        session.protocolError ??= {
+          code: "output-correlation-failure",
+          reason: `Rizin emitted a NUL frame exceeding the ${String(MAX_FRAME_BYTES)} byte protocol limit.`,
+        };
+        session.historyTruncated = true;
+        const remainingBytes = MAX_FRAME_BYTES - session.bufferedFrameBytes;
+        if (remainingBytes > 0) {
+          session.frameChunks.push(
+            Buffer.from(piece.subarray(0, remainingBytes)),
+          );
+          session.bufferedFrameBytes += remainingBytes;
+        }
+        const captured = bufferedRizinFrame(session, true);
+        session.frameChunks = [];
+        session.bufferedFrameBytes = 0;
+        if (boundary < 0) session.discardingOversizedFrame = true;
+        this.#deliverFrame(session, captured.frame, captured.bytes);
+        if (boundary < 0) return;
+        offset = nextOffset;
+        continue;
       }
       if (boundary >= 0 && session.frameChunks.length === 0) {
         const captured = decodeRizinFrameBytes(session, piece, false);

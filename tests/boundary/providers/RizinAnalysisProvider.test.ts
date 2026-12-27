@@ -596,39 +596,30 @@ describe.skipIf(version === null)(
           );
           expect(instruction.ok).toBe(true);
           if (!instruction.ok) return;
-          expect(
-            instruction.value.result as {
-              mnemonic: string | null;
-              flow: { kind: string };
-              references: unknown[];
-            },
-          ).toMatchObject({
+          const instructionResult = instruction.value.result as {
+            mnemonic: string | null;
+            flow: { kind: string };
+            references: unknown[];
+            operands: Array<{
+              index: number;
+              raw: string;
+              provider_type: number;
+              components: Array<{
+                kind: string;
+                text: string;
+                value: string | null;
+                bit_width: number | null;
+              }>;
+              memory_addressing: string;
+            }>;
+          };
+          expect(instructionResult).toMatchObject({
             mnemonic: expect.any(String),
             flow: { kind: expect.not.stringMatching(/unavailable/u) },
             references: expect.arrayContaining([expect.anything()]),
           });
 
-          const named = await client.execute("inspect_native_instruction", {
-            address: (await analyzedProcedure(client)).address,
-          });
-          expect(named.ok).toBe(true);
-          if (!named.ok) return;
-          const operands = (
-            named.value.result as {
-              operands: Array<{
-                index: number;
-                raw: string;
-                provider_type: number;
-                components: Array<{
-                  kind: string;
-                  text: string;
-                  value: string | null;
-                  bit_width: number | null;
-                }>;
-                memory_addressing: string;
-              }>;
-            }
-          ).operands;
+          const operands = instructionResult.operands;
           expect(operands.length).toBeGreaterThan(0);
           expect(
             operands.some(
@@ -871,92 +862,88 @@ describe.skipIf(version === null)(
       },
     );
 
-    it(
-      "returns a pseudo-code representation for a procedure of a distributed host executable",
-      async () => {
-        const path = await createSmallRizinTarget();
-        const bytes = await readFile(path);
-        const architecture = process.arch === "arm64" ? "arm64" : "x86_64";
-        const target = hostExecutableTarget(
-          path,
-          createHash("sha256").update(bytes).digest("hex"),
-          architecture,
+    it("returns a pseudo-code representation for a procedure of a distributed host executable", async () => {
+      const path = await createSmallRizinTarget();
+      const bytes = await readFile(path);
+      const architecture = process.arch === "arm64" ? "arm64" : "x86_64";
+      const target = hostExecutableTarget(
+        path,
+        createHash("sha256").update(bytes).digest("hex"),
+        architecture,
+      );
+      const provider = new RizinAnalysisProvider({
+        ...process.env,
+        REA_RIZIN_COMMAND: process.env.REA_RIZIN_COMMAND ?? "rizin",
+      });
+      const client = provider.createClient(target);
+      try {
+        const procedures = await client.execute("list_procedures", {});
+        expect(procedures.ok).toBe(true);
+        if (!procedures.ok) return;
+        const rows = procedures.value.result as Array<{
+          address: string;
+          value: string;
+          procedure?: { external?: boolean; thunk?: boolean };
+        }>;
+        const analyzed = rows.filter(
+          (row) =>
+            row.procedure?.external !== true && row.procedure?.thunk !== true,
         );
-        const provider = new RizinAnalysisProvider({
-          ...process.env,
-          REA_RIZIN_COMMAND: process.env.REA_RIZIN_COMMAND ?? "rizin",
-        });
-        const client = provider.createClient(target);
-        try {
-          const procedures = await client.execute("list_procedures", {});
-          expect(procedures.ok).toBe(true);
-          if (!procedures.ok) return;
-          const rows = procedures.value.result as Array<{
-            address: string;
-            value: string;
-            procedure?: { external?: boolean; thunk?: boolean };
-          }>;
-          const analyzed = rows.filter(
-            (row) =>
-              row.procedure?.external !== true &&
-              row.procedure?.thunk !== true,
-          );
-          const preferred = analyzed.filter((row) =>
-            /(?:^|[._])main$/u.test(row.value),
-          );
-          const candidates = [...preferred, ...analyzed]
-            .slice(0, 8)
-            .map((row) => row.address);
-          expect(candidates.length).toBeGreaterThan(0);
+        const preferred = analyzed.filter((row) =>
+          /(?:^|[._])main$/u.test(row.value),
+        );
+        const candidates = [...preferred, ...analyzed]
+          .slice(0, 8)
+          .map((row) => row.address);
+        expect(candidates.length).toBeGreaterThan(0);
 
-          let represented:
-            | {
-                result: string;
-                representation: { language?: string };
-                limitations: ReadonlyArray<string>;
-              }
-            | undefined;
-          for (const procedure of candidates) {
-            const pseudo = await client.execute("procedure_pseudo_code", {
-              procedure,
-            });
-            if (
-              pseudo.ok &&
-              typeof pseudo.value.result === "string" &&
-              pseudo.value.result !== "" &&
-              pseudo.value.pseudocodeRepresentation !== undefined
-            ) {
-              represented = {
-                result: pseudo.value.result,
-                representation: pseudo.value.pseudocodeRepresentation,
-                limitations: pseudo.value.limitations,
-              };
-              break;
+        let represented:
+          | {
+              result: string;
+              representation: { language?: string };
+              limitations: ReadonlyArray<string>;
             }
+          | undefined;
+        for (const procedure of candidates) {
+          const pseudo = await client.execute("procedure_pseudo_code", {
+            procedure,
+          });
+          if (
+            pseudo.ok &&
+            typeof pseudo.value.result === "string" &&
+            pseudo.value.result !== "" &&
+            pseudo.value.pseudocodeRepresentation !== undefined
+          ) {
+            represented = {
+              result: pseudo.value.result,
+              representation: pseudo.value.pseudocodeRepresentation,
+              limitations: pseudo.value.limitations,
+            };
+            break;
           }
-          expect(represented).toBeDefined();
-          if (represented === undefined) return;
-          if (represented.representation?.language === "rzil") {
-            expect(represented.representation).toEqual({
-              language: "rzil",
-              representation: "rzil-lifted-ir",
-            });
-            expect(represented.result).toMatch(/\(set /u);
-            expect(represented.limitations.join(" ")).toContain(
-              "RzIL lifted intermediate representation",
-            );
-          } else {
-            expect(represented.representation).toEqual({
-              language: "c",
-              representation: "decompiled-pseudocode",
-            });
-          }
-        } finally {
-          const closed = await client.close();
-          expect(closed.ok).toBe(true);
         }
-      },
-    );
+        expect(represented).toBeDefined();
+        if (represented === undefined) return;
+        if (represented.representation?.language === "rzil") {
+          expect(represented.representation).toEqual({
+            language: "rzil",
+            representation: "rzil-lifted-ir",
+          });
+          expect(represented.result).toMatch(/\(set /u);
+          expect(represented.limitations.join(" ")).toContain(
+            "RzIL lifted intermediate representation",
+          );
+        } else {
+          expect(represented.representation).toEqual({
+            language: "c",
+            representation: "decompiled-pseudocode",
+          });
+        }
+      } finally {
+        const closed = await client.close();
+        expect(closed.ok).toBe(true);
+      }
+    });
 
     it("analyzes a raw x86_64 binary at the declared base and entry", async () => {
       const directory = await createTestTempDirectory("rea-rizin-raw-");

@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { afterEach, expect, it } from "vitest";
 
@@ -8,6 +8,7 @@ import {
   createRizinCoverageHarness,
   rizinCommandLoop,
 } from "./RizinDebugSessionCoverage.fixtures.js";
+import { passthroughExecutableResolver } from "./debugTestSupport.js";
 
 const { cleanup, createManager, makeProvider, start } =
   createRizinCoverageHarness();
@@ -93,7 +94,7 @@ it.skipIf(process.platform === "win32")(
     for (const platform of ["linux", "darwin", "win32"] as const) {
       const manager = createManager(
         { REA_RIZIN_COMMAND: provider },
-        { platform },
+        { platform, resolveExecutableBounded: passthroughExecutableResolver },
       );
       const started = await manager.start({ path: "/tmp/coverage-target" });
       if (!started.ok) throw started.error;
@@ -154,7 +155,10 @@ it.skipIf(process.platform === "win32")(
     });
     const manager = createManager(
       { REA_RIZIN_COMMAND: "injected-rizin" },
-      { spawnProcess: injected.spawnProcess },
+      {
+        spawnProcess: injected.spawnProcess,
+        resolveExecutableBounded: passthroughExecutableResolver,
+      },
     );
     const started = await manager.start({ path: "/tmp/injected" });
     if (!started.ok) throw started.error;
@@ -163,6 +167,47 @@ it.skipIf(process.platform === "win32")(
       value: { closed: true },
     });
     expect(injected.control.written()).toContain("q!\n");
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "resolves a bare rizin command from PATH before spawning",
+  async () => {
+    const provider = await makeProvider(
+      rizinCommandLoop(`process.stdout.write("ready\\0");`),
+    );
+    const manager = createManager(
+      {
+        REA_RIZIN_COMMAND: basename(provider),
+        PATH: `${dirname(provider)}:${process.env.PATH ?? ""}`,
+      },
+      { platform: process.platform },
+    );
+    const started = await manager.start({ path: "/tmp/path-resolved" });
+    if (!started.ok) throw started.error;
+    expect(await manager.close(started.value.session_id)).toEqual({
+      ok: true,
+      value: { closed: true },
+    });
+  },
+);
+
+it.skipIf(process.platform === "win32")(
+  "reports a bare rizin command that is absent from PATH",
+  async () => {
+    const manager = createManager({
+      REA_RIZIN_COMMAND: "rea-rizin-missing-command",
+    });
+    const started = await manager.start({ path: "/tmp/missing-on-path" });
+    expect(started.ok).toBe(false);
+    if (started.ok) return;
+    expect(started.error).toMatchObject({
+      _tag: "AnalysisInputError",
+      operation: "start_rizin_debug_session",
+    });
+    expect(started.error.userMessage).toContain(
+      "Could not find the selected rizin command",
+    );
   },
 );
 

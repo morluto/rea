@@ -85,8 +85,12 @@ export const RZ_BIN_OPERATIONS = [
 
 export const rzBinInputSchema = z
   .object({
-    path: localPathStringSchema,
-    operation: z.enum(RZ_BIN_OPERATIONS),
+    path: localPathStringSchema.describe(
+      "Local artifact to inspect with rz-bin.",
+    ),
+    operation: z
+      .enum(RZ_BIN_OPERATIONS)
+      .describe("rz-bin metadata view; all returns the aggregate view."),
     ...rizinSuiteExecutionFields,
   })
   .strict();
@@ -97,7 +101,9 @@ export const RZ_ASM_OPERATIONS = ["disassemble", "assemble"] as const;
 
 export const rzAsmInputSchema = z
   .object({
-    operation: z.enum(RZ_ASM_OPERATIONS),
+    operation: z
+      .enum(RZ_ASM_OPERATIONS)
+      .describe("Assemble text into bytes or disassemble hexadecimal bytes."),
     arch: nameSchema.describe(
       "Rizin asm.arch plugin name, such as x86 or arm; arm with bits 64 selects AArch64.",
     ),
@@ -105,7 +111,10 @@ export const rzAsmInputSchema = z
     cpu: nameSchema
       .exactOptional()
       .describe("Rizin asm.cpu value, such as cortexm."),
-    endian: z.enum(["little", "big"]).default("little"),
+    endian: z
+      .enum(["little", "big"])
+      .default("little")
+      .describe("Byte order passed to rz-asm."),
     syntax: z
       .enum(["intel", "att", "masm", "jz", "regnum"])
       .exactOptional()
@@ -141,7 +150,9 @@ export const RZ_HASH_OPERATIONS = [
 
 export const rzHashInputSchema = z
   .object({
-    operation: z.enum(RZ_HASH_OPERATIONS),
+    operation: z
+      .enum(RZ_HASH_OPERATIONS)
+      .describe("Hash operation; selects the input and hashing mode."),
     path: localPathStringSchema
       .exactOptional()
       .describe(
@@ -272,8 +283,12 @@ const isHexPattern = (pattern: string): boolean => {
 
 export const rzFindInputSchema = z
   .object({
-    path: localPathStringSchema,
-    operation: z.enum(RZ_FIND_OPERATIONS),
+    path: localPathStringSchema.describe("Local artifact searched by rz-find."),
+    operation: z
+      .enum(RZ_FIND_OPERATIONS)
+      .describe(
+        "Search mode: literal string, wide string, hex pattern or magic signature.",
+      ),
     pattern: rejectUnpairedSurrogates(
       z
         .string()
@@ -283,8 +298,12 @@ export const rzFindInputSchema = z
     )
       .exactOptional()
       .describe("Pattern for string, wide_string, regex and hex searches."),
-    from: hexAddressSchema.exactOptional(),
-    to: hexAddressSchema.exactOptional(),
+    from: hexAddressSchema
+      .exactOptional()
+      .describe("Optional start address for pattern searches."),
+    to: hexAddressSchema
+      .exactOptional()
+      .describe("Optional end address for pattern searches."),
     alignment: z
       .number()
       .int()
@@ -293,7 +312,10 @@ export const rzFindInputSchema = z
       .refine((value) => (value & (value - 1)) === 0, {
         message: "alignment must be a power of two",
       })
-      .exactOptional(),
+      .exactOptional()
+      .describe(
+        "Optional power-of-two alignment passed to rz-find for pattern searches.",
+      ),
     ...rizinSuiteExecutionFields,
   })
   .strict()
@@ -356,10 +378,15 @@ export const RZ_DIFF_OPERATIONS = [
 
 export const rzDiffInputSchema = z
   .object({
-    operation: z.enum(RZ_DIFF_OPERATIONS),
-    path_a: localPathStringSchema,
-    path_b: localPathStringSchema,
-    analyze: z.boolean().default(true),
+    operation: z
+      .enum(RZ_DIFF_OPERATIONS)
+      .describe("Comparison operation passed to rz-diff."),
+    path_a: localPathStringSchema.describe("First local artifact to compare."),
+    path_b: localPathStringSchema.describe("Second local artifact to compare."),
+    analyze: z
+      .boolean()
+      .default(true)
+      .describe("Whether rz-diff analyzes both artifacts before comparing."),
     command_a: z
       .string()
       .min(1)
@@ -431,7 +458,9 @@ export const RZ_SIGN_OPERATIONS = [
 
 export const rzSignInputSchema = z
   .object({
-    operation: z.enum(RZ_SIGN_OPERATIONS),
+    operation: z
+      .enum(RZ_SIGN_OPERATIONS)
+      .describe("FLIRT operation: inspect, convert or generate a signature."),
     path: localPathStringSchema.describe(
       "FLIRT signature to inspect or convert, or binary to sign for generate.",
     ),
@@ -471,7 +500,7 @@ export const RZ_AX_MODES = [
 
 export const rzAxInputSchema = z
   .object({
-    mode: z.enum(RZ_AX_MODES),
+    mode: z.enum(RZ_AX_MODES).describe("rz-ax conversion mode."),
     value: rejectUnpairedSurrogates(
       z.string().max(64 * 1024),
       "rz-ax input must be well-formed Unicode.",
@@ -538,9 +567,12 @@ export const rzGgInputSchema = z
     hex: hexBytesSchema
       .exactOptional()
       .describe("Pre-assembled hexadecimal shellcode."),
-    arch: nameSchema,
-    bits: z.literal(RZ_ASM_BITS),
-    os: z.enum(["linux", "bsd", "osx", "w32"]).exactOptional(),
+    arch: nameSchema.describe("Target architecture name passed to rz-gg."),
+    bits: z.literal(RZ_ASM_BITS).describe("Target bit width passed to rz-gg."),
+    os: z
+      .enum(["linux", "bsd", "osx", "w32"])
+      .exactOptional()
+      .describe("Target operating system profile passed to rz-gg."),
     output_format: z
       .enum(RZ_GG_FORMATS)
       .exactOptional()
@@ -597,7 +629,10 @@ export const rzRunInputSchema = z
         ),
       )
       .max(256)
-      .default([]),
+      .default([])
+      .describe(
+        "Program arguments passed to rz-run after the program directive; requires program.",
+      ),
     ...rizinSuiteExecutionFields,
   })
   .strict()
@@ -621,8 +656,12 @@ export const RZ_AR_OPERATIONS = ["list", "extract"] as const;
 
 export const rzArInputSchema = z
   .object({
-    operation: z.enum(RZ_AR_OPERATIONS),
-    path: localPathStringSchema,
+    operation: z
+      .enum(RZ_AR_OPERATIONS)
+      .describe("Archive operation: list members or extract them."),
+    path: localPathStringSchema.describe(
+      "Local archive inspected or extracted by rz-ar.",
+    ),
     members: z
       .array(
         rejectUnpairedSurrogates(
@@ -674,8 +713,12 @@ export const RIZIN_INSPECT_OPERATIONS = [
 
 export const rizinInspectInputSchema = z
   .object({
-    path: localPathStringSchema,
-    operation: z.enum(RIZIN_INSPECT_OPERATIONS),
+    path: localPathStringSchema.describe(
+      "Local artifact inspected with rizin.",
+    ),
+    operation: z
+      .enum(RIZIN_INSPECT_OPERATIONS)
+      .describe("Rizin metadata view returned for the artifact."),
     ...rizinSuiteExecutionFields,
   })
   .strict();
@@ -683,7 +726,9 @@ export type RizinInspectInput = z.output<typeof rizinInspectInputSchema>;
 
 export const rizinFunctionInputSchema = z
   .object({
-    path: localPathStringSchema,
+    path: localPathStringSchema.describe(
+      "Local artifact containing the analyzed function.",
+    ),
     function: functionNameSchema.describe(
       "Function name or hexadecimal address selecting the analyzed function.",
     ),

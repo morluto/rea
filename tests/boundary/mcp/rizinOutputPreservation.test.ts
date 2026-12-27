@@ -3,7 +3,10 @@ import { expect, it } from "vitest";
 
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createInjectedProcess } from "../providers/RizinDebugSessionCoverage.fixtures.js";
-import { createRizinTestManager } from "../providers/debugTestSupport.js";
+import {
+  createRizinTestManager,
+  passthroughExecutableResolver,
+} from "../providers/debugTestSupport.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const test = it.skipIf(process.platform === "win32");
@@ -36,6 +39,7 @@ const observe = async (
         : { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: String(maximum) }),
     },
     {
+      resolveExecutableBounded: passthroughExecutableResolver,
       spawnProcess: injected.spawnProcess,
     },
   );

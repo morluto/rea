@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import { createInjectedProcess } from "../../tests/boundary/providers/RizinDebugSessionCoverage.fixtures.js";
+import { passthroughExecutableResolver } from "../../tests/boundary/providers/debugTestSupport.js";
 
 import { ConfigurationError } from "../domain/configurationErrors.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -208,11 +209,19 @@ it("enforces each Rizin manager's cap and reports which setting refused a start"
   });
   const first = new RizinDebugSessionManager(
     { [DEBUGGER_MAX_SESSIONS_SETTING]: "1" },
-    { platform: "linux", spawnProcess: heldProcess.spawnProcess },
+    {
+      platform: "linux",
+      spawnProcess: heldProcess.spawnProcess,
+      resolveExecutableBounded: passthroughExecutableResolver,
+    },
   );
   const second = new RizinDebugSessionManager(
     { [DEBUGGER_MAX_SESSIONS_SETTING]: "1" },
-    { platform: "linux", spawnProcess: failedSpawn.spawnProcess },
+    {
+      platform: "linux",
+      spawnProcess: failedSpawn.spawnProcess,
+      resolveExecutableBounded: passthroughExecutableResolver,
+    },
   );
   const input = { path: join(root, "selected") };
   const held = first.start(input);

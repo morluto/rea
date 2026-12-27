@@ -5,7 +5,10 @@ import { join } from "node:path";
 import { PassThrough, Writable } from "node:stream";
 
 import { RizinDebugSessionManager } from "../../../src/rizin/RizinDebugSessionManager.js";
-import { createRizinTestManager } from "./debugTestSupport.js";
+import {
+  createRizinTestManager,
+  passthroughExecutableResolver,
+} from "./debugTestSupport.js";
 import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
@@ -243,7 +246,11 @@ export const createRizinCoverageHarness = (
   ) => {
     const manager = createManager(
       { REA_RIZIN_COMMAND: "injected-rizin", ...environment },
-      { ...options, spawnProcess },
+      {
+        resolveExecutableBounded: passthroughExecutableResolver,
+        ...options,
+        spawnProcess,
+      },
     );
     const started = await manager.start({ path: "/tmp/injected" });
     return { manager, started };

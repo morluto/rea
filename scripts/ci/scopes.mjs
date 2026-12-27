@@ -71,6 +71,10 @@ const CAPTURE_SHARED_INPUTS = [
 const RIZIN_SHARED_INPUTS = [
   "src/process/ownedDebuggerSession.ts",
   "src/process/ProviderProcess.ts",
+  "src/domain/analysisOperationSnapshot.ts",
+  "src/domain/native/nativeInstructionSearch.ts",
+  "src/domain/native/nativeSegments.ts",
+  "tests/fixtures/rizinSmallTarget.ts",
 ];
 const GHIDRA_VERIFIER_INTERRUPTION =
   "scripts/lib/verifier-command-interruption.mjs";
@@ -312,6 +316,7 @@ export const PATH_SCOPES = {
     "tests/boundary/providers/GdbCommandQueue.test.ts",
     "tests/boundary/providers/gdbTestHelpers.ts",
     "tests/boundary/providers/RizinDebugSession*.test.ts",
+    "tests/boundary/providers/RizinDebugSessionCoverage.fixtures.ts",
     "tests/boundary/providers/debugTestSupport.ts",
     "tests/boundary/providers/RizinDecoderInputs.test.ts",
     "tests/boundary/process/ownedDebuggerSession.test.ts",

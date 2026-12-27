@@ -5,7 +5,10 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { silentLogger } from "../../../src/logger.js";
 import { createInjectedProcess } from "../providers/RizinDebugSessionCoverage.fixtures.js";
-import { createRizinTestManager } from "../providers/debugTestSupport.js";
+import {
+  createRizinTestManager,
+  passthroughExecutableResolver,
+} from "../providers/debugTestSupport.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 
@@ -45,6 +48,7 @@ test.each([
         REA_DEBUGGER_COMMAND_DEADLINE_MS: mode === "deadline" ? "100" : "2000",
       },
       {
+        resolveExecutableBounded: passthroughExecutableResolver,
         spawnProcess: injected.spawnProcess,
       },
     );
@@ -189,6 +193,7 @@ test.each([
     const manager = createRizinTestManager(
       { REA_DEBUGGER_MAX_COMMAND_OUTPUT_BYTES: String(maximum) },
       {
+        resolveExecutableBounded: passthroughExecutableResolver,
         spawnProcess: injected.spawnProcess,
       },
     );
@@ -244,7 +249,10 @@ test("rejects an unfinished unsolicited frame before command dispatch", async ()
   });
   const manager = createRizinTestManager(
     {},
-    { spawnProcess: injected.spawnProcess },
+    {
+      resolveExecutableBounded: passthroughExecutableResolver,
+      spawnProcess: injected.spawnProcess,
+    },
   );
   try {
     const started = await manager.start({
@@ -276,7 +284,10 @@ test.each(["_", "__REA_", "marker-prefix"])(
     });
     const manager = createRizinTestManager(
       {},
-      { spawnProcess: injected.spawnProcess },
+      {
+        resolveExecutableBounded: passthroughExecutableResolver,
+        spawnProcess: injected.spawnProcess,
+      },
     );
     try {
       const started = await manager.start({
@@ -323,7 +334,10 @@ test.each(["cancel", "overflow", "cancel-overflow"] as const)(
     });
     const manager = createRizinTestManager(
       {},
-      { spawnProcess: injected.spawnProcess },
+      {
+        resolveExecutableBounded: passthroughExecutableResolver,
+        spawnProcess: injected.spawnProcess,
+      },
     );
     try {
       const started = await manager.start({
@@ -375,7 +389,10 @@ test.each(["before-wait", "during-wait"])(
     });
     const manager = createRizinTestManager(
       {},
-      { spawnProcess: injected.spawnProcess },
+      {
+        resolveExecutableBounded: passthroughExecutableResolver,
+        spawnProcess: injected.spawnProcess,
+      },
     );
     try {
       const started = await manager.start({
@@ -417,7 +434,10 @@ test("marks output discarded by the byte queue limit during exit drainage", asyn
   });
   const manager = createRizinTestManager(
     {},
-    { spawnProcess: injected.spawnProcess },
+    {
+      resolveExecutableBounded: passthroughExecutableResolver,
+      spawnProcess: injected.spawnProcess,
+    },
   );
   try {
     const started = await manager.start({
@@ -467,6 +487,7 @@ test("publishes the bounded prefix when an oversized frame has no terminator", a
       REA_DEBUGGER_COMMAND_DEADLINE_MS: "10000",
     },
     {
+      resolveExecutableBounded: passthroughExecutableResolver,
       spawnProcess: injected.spawnProcess,
     },
   );

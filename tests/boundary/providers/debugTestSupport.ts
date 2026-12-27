@@ -2,6 +2,11 @@ import { onTestFinished } from "vitest";
 import { spawn } from "@lydell/node-pty";
 import { RizinDebugSessionManager } from "../../../src/rizin/RizinDebugSessionManager.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
+import { ok } from "../../../src/domain/result.js";
+import type { BoundedProviderExecutableLookup } from "../../../src/process/ProviderExecutable.js";
+
+export const passthroughExecutableResolver: BoundedProviderExecutableLookup =
+  async (command) => ok(command);
 
 let ttyPathPromise: Promise<string> | undefined;
 

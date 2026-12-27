@@ -271,7 +271,7 @@ export const waitForFrame = (
     };
     const onAbort = (): void => {
       cleanup();
-      reject(cancelledBy("rizin_debug_command", carriedReason(signal?.reason)));
+      reject(cancelledBy(operation, carriedReason(signal?.reason)));
     };
     const timer = setTimeout(() => {
       cleanup();

@@ -72,6 +72,11 @@ import { utf8HeadExcerpt } from "../domain/utf8HeadExcerpt.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import { FifoQueue } from "../kernel/FifoQueue.js";
+import {
+  rizinExecutableResolver,
+  rizinLookupFailure,
+} from "./RizinExecutable.js";
+import type { BoundedProviderExecutableLookup } from "../process/ProviderExecutable.js";
 
 const STARTUP_TIMEOUT_MS = 30_000;
 const MIN_QUEUED_FRAME_CHARGE_BYTES = 64;
@@ -133,7 +138,8 @@ export class RizinDebugSessionManager {
   #closingAll = false;
   #reservations = 0;
   readonly #environment: Readonly<NodeJS.ProcessEnv>;
-  readonly #command: string;
+  readonly #commandName: string;
+  readonly #resolveExecutableBounded: BoundedProviderExecutableLookup;
   readonly #launchCommandDeadline: DebuggerAdmissionLimit;
   readonly #startupTimeoutMs: number;
   readonly #maxSessions: DebuggerAdmissionLimit;
@@ -149,10 +155,11 @@ export class RizinDebugSessionManager {
       readonly startupTimeoutMs?: number;
       readonly platform?: NodeJS.Platform;
       readonly spawnProcess?: typeof spawnOwnedProviderProcess;
+      readonly resolveExecutableBounded?: BoundedProviderExecutableLookup;
     } = {},
   ) {
     this.#environment = { ...environment };
-    this.#command = environment.REA_RIZIN_COMMAND ?? "rizin";
+    this.#commandName = environment.REA_RIZIN_COMMAND ?? "rizin";
     const limits = debuggerConstructionLimits(this.#environment);
     this.#launchCommandDeadline = limits.commandDeadline;
     this.#startupTimeoutMs = options.startupTimeoutMs ?? STARTUP_TIMEOUT_MS;
@@ -161,6 +168,9 @@ export class RizinDebugSessionManager {
     this.#launchCommandOutput = limits.maxCommandOutputBytes;
     this.#platform = options.platform ?? HOST_PLATFORM.platform;
     this.#spawnProcess = options.spawnProcess ?? spawnOwnedProviderProcess;
+    this.#resolveExecutableBounded =
+      options.resolveExecutableBounded ??
+      rizinExecutableResolver(this.#platform);
   }
 
   get #commandDeadline(): DebuggerAdmissionLimit {
@@ -279,6 +289,21 @@ export class RizinDebugSessionManager {
       );
     if (isAborted(signal))
       return err(cancelledBy("start_rizin_debug_session", signal));
+    const resolved = await this.#resolveExecutableBounded(
+      this.#commandName,
+      this.#environment,
+      signal,
+    );
+    if (signal.aborted)
+      return err(cancelledBy("start_rizin_debug_session", signal));
+    if (!resolved.ok)
+      return err(
+        rizinLookupFailure(
+          "start_rizin_debug_session",
+          this.#commandName,
+          resolved.error,
+        ),
+      );
     const id = randomUUID();
     const resolvedPath = absoluteCallerPath(input.path);
     const launchProvenance: RizinLaunchProvenance = {
@@ -302,7 +327,7 @@ export class RizinDebugSessionManager {
     let launched: SpawnedOwnedProviderProcess;
     try {
       launched = await this.#spawnProcess({
-        command: this.#command,
+        command: resolved.value,
         arguments: arguments_,
         hostEnvironment: this.#environment,
         runId: id,

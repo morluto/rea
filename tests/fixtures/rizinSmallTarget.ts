@@ -7,8 +7,13 @@ const MAX_TARGET_BYTES = 20 * 1024 * 1024;
 
 const platformCandidates = (): readonly string[] => {
   switch (process.platform) {
-    case "win32":
-      return ["C:\\Windows\\System32\\cmd.exe"];
+    case "win32": {
+      const systemRoot = process.env["SystemRoot"] ?? "C:\\Windows";
+      return [
+        join(systemRoot, "System32", "cmd.exe"),
+        "C:\\Windows\\System32\\cmd.exe",
+      ];
+    }
     case "darwin":
       return ["/bin/bash"];
     default:

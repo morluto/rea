@@ -9,6 +9,7 @@ import { createSmallRizinTarget } from "../../fixtures/rizinSmallTarget.js";
 import { RizinAnalysisProvider } from "../../../src/rizin/RizinAnalysisProvider.js";
 import { instructionSearchResultSchema } from "../../../src/domain/native/nativeInstructionSearch.js";
 import { nativeSegmentListSchema } from "../../../src/domain/native/nativeSegments.js";
+import { runWithAnalysisOperationSnapshot } from "../../../src/domain/analysisOperationSnapshot.js";
 
 type Reply = { readonly output?: string; readonly error?: string };
 type Replies = Readonly<Record<string, Reply>>;
@@ -64,6 +65,58 @@ const hostTarget = async () => {
     availableArchitectures:
       process.arch === "arm64" ? (["arm64"] as const) : (["x86_64"] as const),
   };
+};
+
+const makeScriptedProvider = async (
+  handleBody: string,
+): Promise<{ executable: string; logPath: string }> => {
+  const directory = await createTestTempDirectory("rea-rizin-scripted-");
+  const executable = join(directory, "fake-rizin.mjs");
+  const logPath = join(directory, "commands.log");
+  await writeFile(
+    executable,
+    `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+if (process.argv.includes("-v")) {
+  process.stdout.write("rizin 0.9.1 @ fake\\n");
+  process.exit(0);
+}
+${handleBody}
+const logPath = ${JSON.stringify(logPath)};
+process.stdout.write("\\0");
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  for (;;) {
+    const index = buffer.indexOf("\\n");
+    if (index < 0) break;
+    const line = buffer.slice(0, index).trimEnd();
+    buffer = buffer.slice(index + 1);
+    if (line.length === 0) continue;
+    if (line === "q" || line === "q!") process.exit(0);
+    if (line.startsWith("echo ")) {
+      process.stdout.write(line.slice(5) + "\\0");
+      continue;
+    }
+    appendFileSync(logPath, line + "\\n");
+    const reply = handle(line) ?? {};
+    if (reply.error !== undefined) process.stderr.write(reply.error + "\\n");
+    process.stdout.write((reply.output ?? "") + "\\0");
+  }
+});
+`,
+  );
+  await chmod(executable, 0o700);
+  return { executable, logPath };
+};
+
+const commandLog = async (logPath: string): Promise<string[]> => {
+  try {
+    return (await readFile(logPath, "utf8")).split("\n").filter(Boolean);
+  } catch {
+    return [];
+  }
 };
 
 const executePseudoCode = async (executable: string) => {
@@ -399,3 +452,266 @@ describe.skipIf(process.platform === "win32")(
     });
   },
 );
+
+describe.skipIf(process.platform === "win32")(
+  "rizin instruction search budget",
+  () => {
+    it("spends the instruction budget in global address order and keeps the target identity", async () => {
+      const executable = await makeProvider({
+        aaa: { output: "" },
+        iSSj: {
+          output: '[{"name":"text","vaddr":4096,"vsize":36864,"perm":"r-x"}]',
+        },
+        omlj: { output: "[]" },
+        aflj: {
+          output:
+            '[{"name":"fnA","offset":4096,"size":32776},{"name":"fnB","offset":8192,"size":256}]',
+        },
+        "pdfj @ 0x1000": {
+          output:
+            '{"ops":[{"addr":4112,"opcode":"nop","size":4},{"addr":36864,"opcode":"nop","size":4}]}',
+        },
+        "pdfj @ 0x2000": {
+          output: '{"ops":[{"addr":8208,"opcode":"nop","size":4}]}',
+        },
+        "p8 4 @ 0x1010": { output: "1f2003d5" },
+        "p8 4 @ 0x2010": { output: "1f2003d5" },
+        "p8 4 @ 0x9000": { output: "1f2003d5" },
+      });
+      const target = await hostTarget();
+      const provider = new RizinAnalysisProvider({
+        ...process.env,
+        REA_RIZIN_COMMAND: executable,
+      });
+      const client = provider.createClient(target);
+      try {
+        const overrides = { "ghidra.instruction_search_max_instructions": 2 };
+        const first = await runWithAnalysisOperationSnapshot(
+          { revision: 1, overrides },
+          () =>
+            client.execute("search_instructions", {
+              mnemonic: "nop",
+              limit: 10,
+            }),
+        );
+        expect(first.ok).toBe(true);
+        if (!first.ok)
+          throw new Error(
+            JSON.stringify(first.error, (_key, value) =>
+              value instanceof Error
+                ? { name: value.name, message: value.message }
+                : value,
+            ),
+          );
+        const firstResult = first.value.result as {
+          matches: Array<{ address: string }>;
+          next_cursor: string | null;
+          complete: boolean;
+        };
+        expect(firstResult.matches.map((match) => match.address)).toEqual([
+          "0x1010",
+          "0x2010",
+        ]);
+        expect(firstResult.complete).toBe(false);
+        expect(first.value.subject).toEqual({
+          path: target.path,
+          sha256: target.sha256,
+          format: target.format,
+          architecture: target.architecture,
+        });
+        const second = await runWithAnalysisOperationSnapshot(
+          { revision: 1, overrides },
+          () =>
+            client.execute("search_instructions", {
+              mnemonic: "nop",
+              limit: 10,
+              cursor: firstResult.next_cursor,
+            }),
+        );
+        expect(second.ok).toBe(true);
+        if (!second.ok) return;
+        const secondResult = second.value.result as {
+          matches: Array<{ address: string }>;
+          next_cursor: string | null;
+          complete: boolean;
+        };
+        expect(secondResult.matches.map((match) => match.address)).toEqual([
+          "0x9000",
+        ]);
+        expect(secondResult.complete).toBe(true);
+        expect(secondResult.next_cursor).toBeNull();
+      } finally {
+        const closed = await client.close();
+        expect(closed.ok).toBe(true);
+      }
+    });
+
+    it("retains only the smallest instruction window and skips later functions", async () => {
+      const { executable, logPath } = await makeScriptedProvider(`
+const handle = (line) => {
+  if (line === "aaa") return { output: "" };
+  if (line === "iSSj")
+    return {
+      output: '[{"name":"text","vaddr":4096,"vsize":36864,"perm":"r-x"}]',
+    };
+  if (line === "omlj") return { output: "[]" };
+  if (line === "aflj")
+    return {
+      output: JSON.stringify([
+        { name: "fnA", offset: 4096, size: 32 },
+        { name: "fnB", offset: 8192, size: 32 },
+        { name: "fnC", offset: 65536, size: 32 },
+      ]),
+    };
+  if (line === "pdfj @ 0x1000")
+    return {
+      output: JSON.stringify({
+        ops: [
+          { addr: 4096, opcode: "nop", size: 4 },
+          { addr: 4104, opcode: "nop", size: 4 },
+          { addr: 4112, opcode: "nop", size: 4 },
+          { addr: 4120, opcode: "nop", size: 4 },
+        ],
+      }),
+    };
+  if (line.startsWith("p8 ")) return { output: "90909090" };
+  return {};
+};
+`);
+      const target = await hostTarget();
+      const provider = new RizinAnalysisProvider({
+        ...process.env,
+        REA_RIZIN_COMMAND: executable,
+      });
+      const client = provider.createClient(target);
+      try {
+        const overrides = { "ghidra.instruction_search_max_instructions": 2 };
+        const result = await runWithAnalysisOperationSnapshot(
+          { revision: 1, overrides },
+          () =>
+            client.execute("search_instructions", {
+              mnemonic: "nop",
+              limit: 10,
+            }),
+        );
+        if (!result.ok)
+          throw new Error(
+            JSON.stringify(result.error, (_key, value) =>
+              value instanceof Error
+                ? { name: value.name, message: value.message }
+                : value,
+            ),
+          );
+        expect(result.ok).toBe(true);
+        expect(result.value.result).toMatchObject({
+          matches: [{ address: "0x1000" }, { address: "0x1008" }],
+          searched: { instructions: 2, first: "0x1000", last: "0x1008" },
+          complete: false,
+        });
+        const log = await commandLog(logPath);
+        expect(log).not.toContain("pdfj @ 0x2000");
+        expect(log).not.toContain("pdfj @ 0x10000");
+      } finally {
+        const closed = await client.close();
+        expect(closed.ok).toBe(true);
+      }
+    });
+  },
+);
+
+describe.skipIf(process.platform === "win32")("rizin edit rollbacks", () => {
+  it("rolls back an annotation when the refreshed dossier fails", async () => {
+    const { executable, logPath } = await makeScriptedProvider(`
+let comment = "";
+const handle = (line) => {
+  if (line === "afij @ main")
+    return {
+      output:
+        '[{"name":"main","offset":4096,"signature":"int main(void)","calltype":"c"}]',
+    };
+  if (line === "CC. @ 0x1000") return { output: comment + "\\n" };
+  if (line.startsWith("CC- @ 0x1000; CCu base64:")) {
+    const encoded = line.slice(
+      "CC- @ 0x1000; CCu base64:".length,
+      line.lastIndexOf(" @ "),
+    );
+    comment = Buffer.from(encoded, "base64").toString("utf8");
+    return {};
+  }
+  if (line === "CC- @ 0x1000") {
+    comment = "";
+    return {};
+  }
+  return {};
+};
+`);
+    const provider = new RizinAnalysisProvider({
+      ...process.env,
+      REA_RIZIN_COMMAND: executable,
+    });
+    const client = provider.createClient(await hostTarget());
+    try {
+      const result = await client.execute("annotate_native_function", {
+        procedure: "main",
+        comment: "note",
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.message).not.toContain("could not restore");
+      expect(await commandLog(logPath)).toContain("CC- @ 0x1000");
+    } finally {
+      const closed = await client.close();
+      expect(closed.ok).toBe(true);
+    }
+  });
+
+  it("rolls back loaded types when a later lookup fails", async () => {
+    const { executable, logPath } = await makeScriptedProvider(`
+let loaded = [];
+const handle = (line) => {
+  if (line === "tj")
+    return {
+      output: JSON.stringify(
+        loaded.map((type) => ({ type, kind: "struct" })),
+      ),
+    };
+  if (line.startsWith("to ")) {
+    loaded = ["Thing"];
+    return {};
+  }
+  if (line === "tsj Thing")
+    return { output: JSON.stringify({ name: "Thing", size: 4 }) };
+  if (line === "tj Thing")
+    return { error: "ERROR: injected lookup failure" };
+  if (line === "t- Thing") {
+    loaded = [];
+    return {};
+  }
+  return {};
+};
+`);
+    const provider = new RizinAnalysisProvider({
+      ...process.env,
+      REA_RIZIN_COMMAND: executable,
+    });
+    const client = provider.createClient(await hostTarget());
+    try {
+      const result = await client.execute("define_native_data_types", {
+        declarations: "struct Thing { int a; };",
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.message).not.toContain("could not remove");
+      expect(await commandLog(logPath)).toContain("t- Thing");
+      const retried = await client.execute("define_native_data_types", {
+        declarations: "struct Thing { int a; };",
+      });
+      expect(retried.ok).toBe(false);
+      if (retried.ok) return;
+      expect(retried.error.message).not.toContain("already holds");
+    } finally {
+      const closed = await client.close();
+      expect(closed.ok).toBe(true);
+    }
+  });
+});
