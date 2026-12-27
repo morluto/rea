@@ -152,7 +152,7 @@ const validateSnapshotIdentity = (
 };
 
 const createOutputBudgetError = (
-  requiredBytes: number,
+  lowerBoundBytes: number,
   effectiveBudgetBytes: number,
 ): AnalysisResourceConstraintError =>
   parseLimitConstraint(
@@ -160,28 +160,21 @@ const createOutputBudgetError = (
     "memory",
     decodeLimit(
       "windows-process-sample",
-      `Windows process samples exceeded the output budget of ${String(effectiveBudgetBytes)} bytes. Reduce max_samples, max_threads, or max_modules or disable include_threads / include_modules${
-        effectiveBudgetBytes < WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES
-          ? `, or raise producer_limits.output_bytes (up to ${String(WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES)} bytes)`
-          : ""
-      }.`,
+      `Windows process samples exceeded the output budget of ${String(effectiveBudgetBytes)} bytes after observing at least ${String(lowerBoundBytes)} weighted bytes.`,
       {
         name: "sample_windows_process_output_bytes",
         maximum: effectiveBudgetBytes,
-        required: requiredBytes,
+        lowerBound: lowerBoundBytes,
       },
     ),
     {
       retryable: false,
-      limit: {
-        ...producerLimitControl(
-          "output_bytes",
-          effectiveBudgetBytes,
-          WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
-          WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES,
-        ),
-        required_value: requiredBytes,
-      },
+      limit: producerLimitControl(
+        "output_bytes",
+        effectiveBudgetBytes,
+        WINDOWS_PROCESS_SAMPLE_OUTPUT_BUDGET_BYTES,
+        WINDOWS_PROCESS_SAMPLE_MAX_OUTPUT_BYTES,
+      ),
     },
   );
 

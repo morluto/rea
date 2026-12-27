@@ -555,7 +555,6 @@ describe("Windows read-only process sampling", () => {
       maximum: 268_435_456,
       default_value: 67_108_864,
       applies_at: "next_call",
-      required_value: 2 * oneSampleBytes,
     });
 
     const projected = projectAnalysisError(error);
@@ -568,11 +567,17 @@ describe("Windows read-only process sampling", () => {
       unit: "bytes",
       range: { minimum: 1, maximum: 268_435_456 },
       default_value: 67_108_864,
-      required_value: 2 * oneSampleBytes,
     });
     expect(projected.details?.reported_limits).toMatchObject({
+      boundary: "sample_windows_process_output_bytes",
       maximum: 67_108_864,
+      lower_bound: 2 * oneSampleBytes,
     });
+    expect(projected.details?.reported_limits).not.toHaveProperty("required");
+    expect(error.message).toContain(String(2 * oneSampleBytes));
+    expect(error.message).not.toContain("Reduce");
+    expect(error.message).not.toContain("raise");
+    expect(error.message).not.toContain("producer_limits.output_bytes");
     expect(projected.remediation.action).toContain(
       "producer_limits.output_bytes",
     );
@@ -598,7 +603,14 @@ describe("Windows read-only process sampling", () => {
       effective_value: 39_000_000,
       default_value: 67_108_864,
       maximum: 268_435_456,
-      required_value: oneSampleBytes,
+    });
+    expect(error.limit).not.toHaveProperty("required_value");
+    const projected = projectAnalysisError(error);
+    expect(projected.details?.refusal).not.toHaveProperty("required_value");
+    expect(projected.details?.reported_limits).toMatchObject({
+      boundary: "sample_windows_process_output_bytes",
+      maximum: 39_000_000,
+      lower_bound: oneSampleBytes,
     });
   });
 

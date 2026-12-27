@@ -238,17 +238,18 @@ it("applies producer_limits.output_bytes to sample_windows_process refusals, Evi
     unit: "bytes",
     range: { minimum: 1, maximum: 268_435_456 },
     default_value: 67_108_864,
-    required_value: expect.any(Number),
   });
-  const refusal = error.details?.refusal as { required_value: number };
-  expect(refusal.required_value).toBeGreaterThan(1_000);
+  const reported = error.details?.reported_limits as
+    | { lower_bound?: number }
+    | undefined;
+  expect(reported?.lower_bound).toBeGreaterThan(1_000);
   expect(error.details?.limit).toMatchObject({
     control_kind: "parameter",
     parameter: "producer_limits.output_bytes",
     effective_value: 1_000,
     maximum: 268_435_456,
-    required_value: refusal.required_value,
   });
+  expect(error.details?.limit).not.toHaveProperty("required_value");
   expect(error.remediation.action).toContain("producer_limits.output_bytes");
 
   const admitted = await client.callTool({
