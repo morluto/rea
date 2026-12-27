@@ -213,7 +213,10 @@ exposed to unknown code before the call. Reassigning an export property such as
 `express.Router` itself after the receiver was created, replacing a prototype
 container such as `express.application` after the instance was created, changing
 an unrelated prototype method or method slot, or calling an unchanged Express
-middleware helper such as `express.json()` does not disqualify the call.
+middleware helper such as `express.json()` does not disqualify the call. A helper
+slot counts as unchanged only when no module import alias or other module-root
+binding has rewritten or exposed that helper property to unknown code before
+that specific helper call.
 CommonJS-lowered imports (such as `import { Router } from "express"` in `.cts`)
 must still resolve to an unchanged `require("express")` slot at the factory call
 site. A namespace import (`import * as express from "express"`) supports
@@ -226,7 +229,8 @@ rewritten before capture or call — directly, through another alias, through a
 shared `require("express")` cache reference, or after an earlier escape of the
 export object to unknown code — also remain unproven, while escapes from prior
 unmodified Express factory calls and writes to unrelated export properties do
-not disqualify them. Supported literal paths are normalized as `/...`;
+not disqualify them. Supported literal paths must start with `/` (slashless
+Express verb literals remain unknown rather than gaining a leading slash);
 non-literal paths on proven Express receivers remain explicit `router-call`
 unknowns and own their nested literal fragments so those fragments do not also
 surface as generic route constants. Settings getters such as `app.get("title")`,

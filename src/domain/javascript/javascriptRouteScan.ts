@@ -23,6 +23,7 @@ import {
   semanticStableInitializer,
   type JavaScriptBindingIndex,
   type JavaScriptSemanticBindingState,
+  type JavaScriptSemanticRequiredModuleEffect,
 } from "./javascriptSemanticState.js";
 import { semanticReferenceSourcesInactive } from "./javascriptSemanticReferenceSources.js";
 import { evaluateSemanticExpressionProvenance } from "./javascriptSemanticValues.js";
@@ -558,9 +559,53 @@ const EXPRESS_MODULE_HELPERS: ReadonlySet<string> = new Set([
   "text",
   "urlencoded",
 ]);
+interface ExpressHelperContext {
+  readonly cache: Map<t.Node, boolean>;
+  readonly moduleBindings: readonly JavaScriptSemanticBindingState[];
+  readonly effectBuckets: ReadonlyMap<
+    string,
+    readonly JavaScriptSemanticRequiredModuleEffect[]
+  >;
+}
+const createExpressHelperContext = (
+  index: JavaScriptBindingIndex,
+): ExpressHelperContext => {
+  const state = index.bindings,
+    moduleBindings: JavaScriptSemanticBindingState[] = [],
+    effectBuckets = new Map<string, JavaScriptSemanticRequiredModuleEffect[]>();
+  for (const binding of state.bindingsById.values())
+    if (
+      binding.directOrigins.some(
+        (origin) =>
+          origin.specifier === "express" &&
+          expressFactoryImportedPath(origin).length === 0,
+      )
+    )
+      moduleBindings.push(binding);
+  for (const effect of state.requiredModuleEffects.get("express") ?? []) {
+    const first = effect.path[0],
+      key = effect.path.length > 0 && typeof first === "string" ? first : "",
+      bucket = effectBuckets.get(key);
+    if (bucket === undefined) effectBuckets.set(key, [effect]);
+    else bucket.push(effect);
+  }
+  return { cache: new Map(), moduleBindings, effectBuckets };
+};
 const isUnmodifiedExpressHelperCall = (
   entryNode: t.Node,
   index: JavaScriptBindingIndex,
+  helpers: ExpressHelperContext,
+): boolean => {
+  const cached = helpers.cache.get(entryNode);
+  if (cached !== undefined) return cached;
+  const verdict = computeUnmodifiedExpressHelperCall(entryNode, index, helpers);
+  helpers.cache.set(entryNode, verdict);
+  return verdict;
+};
+const computeUnmodifiedExpressHelperCall = (
+  entryNode: t.Node,
+  index: JavaScriptBindingIndex,
+  helpers: ExpressHelperContext,
 ): boolean => {
   if (!t.isCallExpression(entryNode) && !t.isOptionalCallExpression(entryNode))
     return false;
@@ -574,10 +619,41 @@ const isUnmodifiedExpressHelperCall = (
   if (
     origin === undefined ||
     origin.specifier !== "express" ||
-    expressFactoryImportedPath(origin).length !== 0 ||
-    !modulePathsUnmodified(origin.specifier, [[method]], entryNode, index)
+    expressFactoryImportedPath(origin).length !== 0
   )
     return false;
+  const state = index.bindings;
+  for (const effect of [
+    ...(helpers.effectBuckets.get("") ?? []),
+    ...(helpers.effectBuckets.get(method) ?? []),
+  ]) {
+    if (effect.kind === "escape" && effect.receiverEscape === true) continue;
+    if (
+      effect.node !== undefined &&
+      semanticEffectTiming(entryNode, effect.node, state) === "after"
+    )
+      continue;
+    if (isPropertyPathPrefix(effect.path, [method])) return false;
+  }
+  for (const binding of helpers.moduleBindings) {
+    for (const write of binding.memberWrites) {
+      if (
+        write.node !== undefined &&
+        semanticEffectTiming(entryNode, write.node, state) === "after"
+      )
+        continue;
+      if (isPropertyPathPrefix(write.path, [method])) return false;
+    }
+    for (const entry of binding.escapedPaths) {
+      if (entry.receiverEscape === true) continue;
+      if (
+        entry.node !== undefined &&
+        semanticEffectTiming(entryNode, entry.node, state) === "after"
+      )
+        continue;
+      if (isPropertyPathPrefix(entry.path, [method])) return false;
+    }
+  }
   if (!t.isIdentifier(object)) return true;
   for (const effect of index.effectsForReferenceAt(entryNode, object).effects) {
     if (effect.timing === "after" || effect.kind === "escape") continue;
@@ -595,6 +671,7 @@ const bindingPrototypeSlotsUnmodified = (
   relativeSlotPaths: readonly (readonly string[])[],
   creationNode: t.Node,
   index: JavaScriptBindingIndex,
+  helpers: ExpressHelperContext,
 ): boolean => {
   const state = index.bindings;
   if (!state.memberMutationFactsComplete) return false;
@@ -633,7 +710,7 @@ const bindingPrototypeSlotsUnmodified = (
     const callee = unwrapJavaScriptExpression(entry.node.callee).node;
     if (
       expressFactoryKind(callee, index) === undefined &&
-      !isUnmodifiedExpressHelperCall(entry.node, index)
+      !isUnmodifiedExpressHelperCall(entry.node, index, helpers)
     )
       continue;
     const key = escapeEffectKey(timing, entry.path);
@@ -657,6 +734,7 @@ const expressPrototypeMethodUnmodified = (
   method: string,
   site: t.Node,
   index: JavaScriptBindingIndex,
+  helpers: ExpressHelperContext,
 ): boolean => {
   const state = index.bindings;
   if (!state.memberMutationFactsComplete) return false;
@@ -709,6 +787,7 @@ const expressPrototypeMethodUnmodified = (
         relativeSlotPaths,
         receiver.creationNode,
         index,
+        helpers,
       )
     )
       return false;
@@ -1306,6 +1385,7 @@ export class JavaScriptRouteScan {
   *#finishExpressRouteCallsSteps(
     index: JavaScriptBindingIndex,
   ): Generator<void> {
+    const helpers = createExpressHelperContext(index);
     for (const call of this.#expressCalls) {
       if (this.#result.capacity !== null) return;
       yield;
@@ -1321,6 +1401,7 @@ export class JavaScriptRouteScan {
           call.method,
           call.node,
           index,
+          helpers,
         )
       )
         continue;
@@ -1339,8 +1420,7 @@ export class JavaScriptRouteScan {
           },
         },
       );
-      const path =
-        value === undefined ? undefined : routePath(value, { relative: true });
+      const path = value === undefined ? undefined : routePath(value);
       if (value === undefined || path === undefined) {
         this.#unknown(
           "router-call",
@@ -1354,7 +1434,7 @@ export class JavaScriptRouteScan {
         "router-call",
         [{ value, location: range(first), origin: "literal" }],
         first,
-        !value.startsWith("/"),
+        false,
       );
     }
   }

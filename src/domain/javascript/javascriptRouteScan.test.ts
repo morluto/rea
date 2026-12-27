@@ -2005,6 +2005,91 @@ it.each([
 );
 
 it.each([
+  [
+    `import express from "express"; const app = express(); app.get("health", handler);`,
+    "server.mjs",
+  ],
+  [
+    `const express = require("express"); const router = express.Router(); router.post("orders", handler);`,
+    "server.cjs",
+  ],
+])(
+  "leaves slashless Express verb paths unknown instead of inventing a leading slash: %s",
+  (source, sourcePath) => {
+    const facts = analyze(source, undefined, sourcePath);
+    expect(
+      facts.candidates.filter(({ mechanism }) => mechanism === "router-call"),
+    ).toEqual([]);
+    expect(facts.unresolved).toEqual([
+      expect.objectContaining({
+        mechanism: "router-call",
+        reason: "The registered path is not a supported literal.",
+      }),
+    ]);
+  },
+);
+
+it("does not emit a slash-prefixed route for an inline Express receiver's slashless literal", () => {
+  const facts = analyze(
+    `import express from "express"; express().get("health", handler);`,
+    undefined,
+    "server.mjs",
+  );
+  expect(
+    facts.candidates.filter(({ mechanism }) => mechanism === "router-call"),
+  ).toEqual([]);
+});
+
+it("emits rooted Express verb literals as literal medium-confidence derivations", () => {
+  const facts = analyze(
+    `import express from "express"; const app = express(); app.get("/health", handler);`,
+    undefined,
+    "server.mjs",
+  );
+  expect(
+    facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path, derivation, confidence }) => ({
+        path,
+        derivation,
+        confidence,
+      })),
+  ).toEqual([{ path: "/health", derivation: "literal", confidence: "medium" }]);
+});
+
+it.each([
+  `import e from "express"; import other from "express"; const app = e(); other.json = custom; e.json(); app.get("/fake", h);`,
+  `import * as ns from "express"; import other from "express"; const app = ns(); other.json = custom; ns.json(); app.get("/fake", h);`,
+  `import e from "express"; import other from "express"; const app = e(); cb(other); e.json(); app.get("/fake", h);`,
+])(
+  "does not trust an Express helper call when the shared module export was modified through another import: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates.filter(({ mechanism }) => mechanism === "router-call"),
+    ).toEqual([]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each([
+  `import e from "express"; import other from "express"; const app = e(); e.json(); other.json = custom; app.get("/health", h);`,
+  `import e from "express"; import other from "express"; const app = e(); other.raw = custom; e.json(); app.get("/health", h);`,
+  `import e from "express"; const app = e(); app.use(e.json()); app.get("/a", h1); app.get("/b", h2); app.get("/c", h3);`,
+])(
+  "keeps Express routes when helper modifications are later, unrelated, or share one helper call across routes: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    const paths = facts.candidates
+      .filter(({ mechanism }) => mechanism === "router-call")
+      .map(({ path }) => path);
+    if (source.includes('app.get("/a"'))
+      expect(paths).toEqual(["/a", "/b", "/c"]);
+    else expect(paths).toEqual(["/health"]);
+  },
+);
+
+it.each([
   `const express = require("express"); express.application.get = () => {}; const app = express(); app.get("/fake", h);`,
   `const express = require("express"); express.application.get = fake; express().get("/fake", h);`,
   `require("express").application.get = fake; require("express")().get("/fake", h);`,
