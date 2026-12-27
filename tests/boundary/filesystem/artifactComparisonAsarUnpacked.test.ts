@@ -1,16 +1,19 @@
 import { createPackageWithOptions } from "@electron/asar";
-import { createSingleEntryZip } from "../fixtures/zipNames.js";
+import { createSingleEntryZip } from "../../fixtures/zipNames.js";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
-import { parseArtifactInventoryEvidence } from "../../src/domain/artifactInventoryEvidence.js";
-import { historicalInventoryEvidence } from "../fixtures/artifactEvidence.js";
-import { connectArtifactComparisonMcp } from "../fixtures/artifactComparisonMcp.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
+import { parseArtifactInventoryEvidence } from "../../../src/domain/artifactInventoryEvidence.js";
+import { historicalInventoryEvidence } from "../../fixtures/artifactEvidence.js";
+import {
+  compareArtifactInventories as compare,
+  observeArtifact as inspect,
+} from "../../fixtures/artifactComparison.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-it("compares ASAR companion declarations from public MCP inventories and preserves historical unknowns", async () => {
+it("compares ASAR companion declarations and preserves historical unknowns", async () => {
   const root = await createTestTempDirectory("rea-asar-unpacked-comparison-");
   const input = join(root, "source");
   await mkdir(input);
@@ -20,7 +23,6 @@ it("compares ASAR companion declarations from public MCP inventories and preserv
   await createPackageWithOptions(input, packedPath, {});
   await createPackageWithOptions(input, unpackedPath, { unpack: "*.bin" });
 
-  const { inspect, compare } = await connectArtifactComparisonMcp();
   const packed = await inspect(packedPath);
   const unpacked = await inspect(unpackedPath);
   const packedInventory = artifactInventoryResultSchema.parse(
