@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import { expect, onTestFinished, vi } from "vitest";
 
 import { toolContract } from "../../src/contracts/toolContracts.js";
+import { PrivacyManifestProvider } from "../../src/native/apple/PrivacyManifestProvider.js";
+import { ZipArtifactReader } from "../../src/resources/ZipArtifactReader.js";
 import { createServer } from "../../src/server/createServer.js";
 import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
 import { zipWith } from "../fixtures/apkSignature/v1SignatureBlock.js";
@@ -22,11 +25,136 @@ import { INFO_PLIST, plist } from "../fixtures/provisioningProfile.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 import { closedAfterTest } from "../support/closedAfterTest.js";
-import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
+import {
+  phaseArrival,
+  phaseGate,
+  settledCause,
+} from "../support/lifecycleHarness.js";
 import { callStructured, mcpTest } from "../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../support/mcpToolCallObserver.js";
+import {
+  observeToolCall,
+  observeTrackedToolCall,
+} from "../support/mcpToolCallObserver.js";
 
 const localMcp = lazyLocalToolsMcp();
+
+mcpTest(
+  "cancels privacy manifest inspection while the retained ZIP reader is closing",
+  async ({ mcp }) => {
+    const app = "Payload/Fixture.app";
+    const domain = "fixture.example.test";
+    const bytes = await zipWith([
+      { name: `${app}/Info.plist`, data: INFO_PLIST },
+      {
+        name: `${app}/PrivacyInfo.xcprivacy`,
+        data: plist(
+          `<key>NSPrivacyTracking</key><true/><key>NSPrivacyTrackingDomains</key><array><string>${domain}</string></array>`,
+        ),
+      },
+    ]);
+    const path = join(
+      await createTestTempDirectory("rea-privacy-cleanup-cancel-"),
+      "Fixture.ipa",
+    );
+    await writeFile(path, bytes);
+
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error(
+          "Privacy manifest inspection must not start a deep provider",
+        );
+      }),
+    );
+    const server = createServer({ kind: "session", session });
+    const client = await mcp.connect(server);
+    const retry = phaseGate<ZipArtifactReader>();
+    const inspect = vi.spyOn(PrivacyManifestProvider.prototype, "inspect");
+    const scan = vi.spyOn(ZipArtifactReader.prototype, "entries");
+    const originalClose = ZipArtifactReader.prototype.close;
+    let retained: ZipArtifactReader | undefined;
+    const close = vi
+      .spyOn(ZipArtifactReader.prototype, "close")
+      .mockImplementation(async function (this: ZipArtifactReader) {
+        if (retained === undefined) {
+          retained = this;
+          throw new Error("ZIP close failed on the first attempt");
+        }
+        if (this === retained) await retry.hold(this);
+        await originalClose.call(this);
+      });
+    onTestFinished(() => {
+      retry.release();
+      close.mockRestore();
+      scan.mockRestore();
+      inspect.mockRestore();
+    });
+
+    const request = { name: "inspect_privacy_manifests", arguments: { path } };
+    const first = await client.callTool(request);
+    expect(parseMcpToolError(first).error.code).toBe("cleanup_incomplete");
+    const firstProviderCall = inspect.mock.results[0];
+    if (firstProviderCall?.type !== "return")
+      throw new Error("Expected the first provider call");
+    const cleanupFailure = await firstProviderCall.value;
+    if (cleanupFailure.ok) throw new Error("Expected a retained ZIP reader");
+    expect(cleanupFailure.error.cleanupIncomplete).toBe(true);
+    const scans = scan.mock.calls.length;
+    expect(scans).toBeGreaterThan(0);
+    const recordIds = () =>
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+    const firstRecords = recordIds();
+
+    const observed = observeTrackedToolCall(server, request.name);
+    const controller = new AbortController();
+    const reason = new Error("cancel while waiting for ZIP cleanup");
+    try {
+      const waiting = settledCause(
+        client.callTool(request, { signal: controller.signal }),
+      );
+      expect(await retry.reached(waiting, reason.message)).toBe(retained);
+      const providerCall = inspect.mock.results[1];
+      const signal = inspect.mock.calls[1]?.[1]?.signal;
+      if (providerCall?.type !== "return" || signal === undefined)
+        throw new Error("Expected the waiting provider call");
+      controller.abort(reason);
+      await observed.cancelled(reason.message);
+      expect(await waiting).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      expect(signal.aborted).toBe(true);
+      const cancelled = await Promise.race([providerCall.value, nextTurn()]);
+      if (cancelled === undefined)
+        throw new Error("Cancellation stayed queued behind the ZIP close");
+      if (cancelled.ok) throw new Error("Expected cancellation");
+      expect(cancelled.error._tag).toBe("AnalysisCancelledError");
+      expect(cancelled.error.cause).toBe(signal.reason);
+      expect(cancelled.error.partialObservation).toBeUndefined();
+      expect(cleanupFailure.error.cleanupIncomplete).toBe(true);
+      expect(close).toHaveBeenCalledTimes(2);
+      expect(close.mock.contexts[0]).toBe(retained);
+      expect(close.mock.contexts[1]).toBe(retained);
+      expect(scan).toHaveBeenCalledTimes(scans);
+    } finally {
+      controller.abort(reason);
+      retry.release();
+      await observed.restore();
+    }
+    expect(recordIds()).toEqual(firstRecords);
+    expect(observed.replies).toEqual([]);
+    await expect(client.ping()).resolves.toEqual({});
+    const recovered = toolContract(
+      "inspect_privacy_manifests",
+    ).outputSchema.parse(
+      await callStructured(client, request.name, request.arguments),
+    ).normalized_result;
+    expect(recovered.manifests).toMatchObject([
+      { status: "valid", tracking_domains: [domain] },
+    ]);
+    expect(cleanupFailure.error.cleanupIncomplete).toBe(false);
+    expect(scan.mock.calls.length).toBeGreaterThan(scans);
+  },
+);
 
 mcpTest(
   "stops validating tracking domains when the MCP caller cancels",
