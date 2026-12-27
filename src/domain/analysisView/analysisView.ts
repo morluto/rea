@@ -63,7 +63,10 @@ import {
   projectPythonWheelView,
   projectPythonWheelViewSteps,
 } from "./pythonWheelView.js";
-import { projectVsixPackageView } from "./vsixPackageView.js";
+import {
+  projectVsixPackageView,
+  projectVsixPackageViewSteps,
+} from "./vsixPackageView.js";
 import {
   projectBamlDocumentView,
   projectBamlDocumentViewSteps,
@@ -249,6 +252,10 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (view.kind === "summary" && parent.operation === "inspect_vsix_package") {
+    const result = yield* projectVsixPackageViewSteps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_python_wheel") {
     const result = yield* projectPythonWheelViewSteps(parent, view);
     return () => result;
