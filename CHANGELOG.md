@@ -985,6 +985,8 @@
 
 - Explain when Python wheel inspection cannot compare compatibility tags because the decoded WHEEL file has no nonempty Tag field. [#23424](https://github.com/morluto/rea/pull/23424). Thanks @2SinceJuly.
 
+- Report when the build tag in a Python wheel filename conflicts with the Build field in WHEEL, retaining both original values. [#25661](https://github.com/morluto/rea/pull/25661). Thanks @2SinceJuly.
+
 - Report a limitation when the distribution in a Python wheel filename disagrees with the name in METADATA. Coverage stays unchanged. Equivalent spellings still match. [#25594](https://github.com/morluto/rea/pull/25594). Thanks @ShuaixinHuang.
 
 - Keep Python wheel members with an empty first path component in the inventory and omit that component from `top_level`. [#25640](https://github.com/morluto/rea/pull/25640). Thanks @2SinceJuly.
