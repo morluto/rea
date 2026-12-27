@@ -3,7 +3,7 @@ import { pythonWheelSchema } from "../../../src/domain/python/wheel.js";
 import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, onTestFinished, vi } from "vitest";
 
 import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { PYTHON_WHEEL_TOOL_CONTRACTS } from "../../../src/contracts/python/pythonWheelToolContracts.js";
@@ -19,6 +19,10 @@ import {
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { mcpTest, type TestMcp } from "../../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../../support/completeEvidenceByDefault.js";
+import { parseEvidence } from "../../../src/domain/evidence.js";
+import { isRecord } from "../../../src/kernel/isRecord.js";
+import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const wheelContract = contractNamed(
   PYTHON_WHEEL_TOOL_CONTRACTS,
@@ -172,5 +176,132 @@ mcpTest(
     expect(facts.content_count).toBe(
       evidence.normalized_result.contents.length,
     );
+  },
+);
+
+mcpTest(
+  "stops scanning retained wheel contents when a summary is cancelled",
+  async ({ mcp }) => {
+    const owner = closedAfterTest(session());
+    const client = await mcp.connect(
+      createServer({ kind: "session", session: owner }),
+    );
+    const path = join(
+      await createTestTempDirectory("rea-wheel-summary-cancel-"),
+      PYTHON_WHEEL_FIXTURE_NAME,
+    );
+    const members = Object.fromEntries(
+      Array.from({ length: 520 }, (_, index) => [
+        `demo_pkg/generated/member_${String(index).padStart(4, "0")}.py`,
+        "fixture",
+      ]),
+    );
+    members["demo_pkg/_second.pyd"] = "fixture";
+    await writeFile(path, await pythonWheelFixture({ members, record: null }));
+    const inspected = await client.callTool({
+      name: "inspect_python_wheel",
+      arguments: { path, detail: "complete" },
+    });
+    expect(inspected.isError).not.toBe(true);
+    const parent = completeWheelEvidenceSchema.parse(
+      inspected.structuredContent,
+    );
+    const contents = parent.normalized_result.contents;
+    expect(contents).toHaveLength(527);
+    const recordIds = () =>
+      owner.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+    const before = recordIds();
+    expect(before).toContain(parent.evidence_id);
+    const request = {
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: { kind: "summary" },
+      },
+    };
+    const controller = new AbortController();
+    const reason = new Error("cancel retained wheel summary");
+    const queued = phaseArrival();
+    const observed = observeToolCall(request.name, { kind: "none" });
+    const sampleIndexes = [
+      0,
+      Math.floor(contents.length / 2),
+      contents.length - 1,
+    ];
+    const isContents = (rows: readonly unknown[]) =>
+      rows.length === contents.length &&
+      sampleIndexes.every((index) => {
+        const row = rows[index];
+        return isRecord(row) && row.path === contents[index]?.path;
+      });
+    let visited = 0;
+    const visit = () => {
+      if (++visited !== 1) return;
+      setImmediate(() => controller.abort(reason));
+      queued.arrive();
+    };
+    const filterRows = Array.prototype.filter;
+    const filter = vi
+      .spyOn(Array.prototype, "filter")
+      .mockImplementation(function (this: unknown[], predicate, receiver) {
+        if (!isContents(this))
+          return filterRows.call(this, predicate, receiver);
+        return filterRows.call(this, (row, index, rows) => {
+          visit();
+          return predicate.call(receiver, row, index, rows);
+        });
+      });
+    const enumerateRows = Array.prototype.values;
+    const values = vi
+      .spyOn(Array.prototype, "values")
+      .mockImplementation(function (this: unknown[]) {
+        const iterator = enumerateRows.call(this);
+        if (!isContents(this)) return iterator;
+        const next = iterator.next.bind(iterator);
+        iterator.next = () => {
+          const step = next();
+          if (!step.done) visit();
+          return step;
+        };
+        return iterator;
+      });
+    onTestFinished(() => {
+      controller.abort();
+      filter.mockRestore();
+      values.mockRestore();
+      observed.restore();
+    });
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await queued.reached(pending, "cancel during wheel contents scan");
+    expect(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "wheel summary cancellation",
+    );
+    observed.restore();
+    values.mockRestore();
+    filter.mockRestore();
+    expect.soft(visited).toBeLessThan(contents.length);
+    expect.soft(observed.replies).toEqual([]);
+    expect(recordIds()).toEqual(before);
+    await expect(client.ping()).resolves.toEqual({});
+
+    const retry = await client.callTool(request);
+    expect(retry.isError).not.toBe(true);
+    expect(
+      parseEvidence(retry.structuredContent).normalized_result,
+    ).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        native_extension_count: 2,
+        content_count: 527,
+        record_rows_without_member_count: null,
+      },
+    });
   },
 );
