@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **cli:** keep repeated field selectors consistent across output formats ([#25631](https://github.com/morluto/rea/issues/25631))
 * **setup:** prevent duplicate Copilot registrations in mixed project files ([#25635](https://github.com/morluto/rea/issues/25635))
 * **config:** Commands that passed different values for the same setting now fail. Supply a single value per setting. Identical repeats remain valid.
 * **mcp:** reject missing registration values before global flags ([#25517](https://github.com/morluto/rea/issues/25517))
@@ -1013,6 +1014,7 @@
 * **cli:** keep global flags before the argument separator ([#23984](https://github.com/morluto/rea/issues/23984)) ([cd6e558](https://github.com/morluto/rea/commit/cd6e5587a714bf73d7e292619df6ef64d1b14a24))
 * **cli:** keep JSON-looking strings as strings in JSON output ([#19091](https://github.com/morluto/rea/issues/19091)) ([1f3d418](https://github.com/morluto/rea/commit/1f3d41814098e9edc1626f95cc20afb62cbe2650))
 * **cli:** keep recorded limits out of command failure recovery ([#23667](https://github.com/morluto/rea/issues/23667)) ([d50919c](https://github.com/morluto/rea/commit/d50919c3e87e407ea017ed940ba37b6026ab86a2))
+* **cli:** keep repeated field selectors consistent across output formats ([#25631](https://github.com/morluto/rea/issues/25631)) ([3516c95](https://github.com/morluto/rea/commit/3516c95acda86eb6474f71c40c5457e2055de693))
 * **cli:** keep unselected columns out of CSV and TSV metadata ([#24014](https://github.com/morluto/rea/issues/24014)) ([5a07abf](https://github.com/morluto/rea/commit/5a07abf138a717702f3fadcfbefdc9d89aaca22a))
 * **cli:** keep YAML document markers inside long scalar values ([#24513](https://github.com/morluto/rea/issues/24513)) ([fcfe43d](https://github.com/morluto/rea/commit/fcfe43d9a01508c92c3d0c3145b903fccfaf91d1))
 * **cli:** keep YAML exports from coercing paths or merging keys ([#25486](https://github.com/morluto/rea/issues/25486)) ([320c86e](https://github.com/morluto/rea/commit/320c86e590951f4932ab3559118e26644fb87086))
@@ -1023,6 +1025,7 @@
 * **cli:** preserve argument examples in rendered Markdown manifests ([#25514](https://github.com/morluto/rea/issues/25514)) ([14f3c09](https://github.com/morluto/rea/commit/14f3c09f4c68f75e327b4a75300924038a4288c6))
 * **cli:** preserve command failures through Evidence delivery ([#24210](https://github.com/morluto/rea/issues/24210)) ([2945017](https://github.com/morluto/rea/commit/294501768f7aa0e9be071160bbd7c56972a95549))
 * **cli:** preserve command status after complete pipe reads ([#4038](https://github.com/morluto/rea/issues/4038)) ([fe128d5](https://github.com/morluto/rea/commit/fe128d518b0fc887d15d43cf9e40e520164134c6))
+* **cli:** preserve EVTX and .NET trace event offsets in CSV and TSV ([#25669](https://github.com/morluto/rea/issues/25669)) ([bbc35ce](https://github.com/morluto/rea/commit/bbc35ce6f913b06e97f2b863c3354f7477ccb779))
 * **cli:** preserve exit status for cancelled commands ([#20011](https://github.com/morluto/rea/issues/20011)) ([1a4b499](https://github.com/morluto/rea/commit/1a4b499840cadba673bd9c1dfbff73f8779802c6))
 * **cli:** preserve filtered string types in complete TOON output ([#22926](https://github.com/morluto/rea/issues/22926)) ([6c68727](https://github.com/morluto/rea/commit/6c68727c4e0a129d74f83d1ecfa47fe6fcb0e50d))
 * **cli:** preserve form feeds at Markdown text edges ([#20630](https://github.com/morluto/rea/issues/20630)) ([fde94f9](https://github.com/morluto/rea/commit/fde94f953ec8bcc1308b95bc0106ba51f219508e))
@@ -1157,6 +1160,7 @@
 * **desktop:** check full XML frame text across multiline selectors ([#25142](https://github.com/morluto/rea/issues/25142)) ([af7fcf9](https://github.com/morluto/rea/commit/af7fcf9b0a0fdfa4c66f9bf6e92fc9c52ee87990))
 * **desktop:** check new SQLite links by their existing key parts ([#25479](https://github.com/morluto/rea/issues/25479)) ([178eb84](https://github.com/morluto/rea/commit/178eb84be801a04e800a55bc8613f1e5d2425071))
 * **desktop:** compare SQLite cells by name after a table rebuild ([#25347](https://github.com/morluto/rea/issues/25347)) ([a1d9392](https://github.com/morluto/rea/commit/a1d93925db51d55f9b3139ccc0e2eece10e54fe6))
+* **desktop:** compare whole SQLite rows when primary key columns change ([#25673](https://github.com/morluto/rea/issues/25673)) ([ac9c1a1](https://github.com/morluto/rea/commit/ac9c1a19a53b131c8cff858ec9f14fab6bea1b36))
 * **desktop:** count matching SQLite inserts after omitting generated keys ([#25357](https://github.com/morluto/rea/issues/25357)) ([b0eb8c8](https://github.com/morluto/rea/commit/b0eb8c88108c9be5e7b2453a1b2250e4495aa527))
 * **desktop:** count overlapping checkpoint paths once and honor file cancellation ([#19814](https://github.com/morluto/rea/issues/19814)) ([fae43e8](https://github.com/morluto/rea/commit/fae43e85f80442981c3cfbf2404e70286ad79276))
 * **desktop:** count repeated new lines in text task drafts ([#25362](https://github.com/morluto/rea/issues/25362)) ([84f54a1](https://github.com/morluto/rea/commit/84f54a1ce84a1c45602ba5e090838c99f3488007))
@@ -1469,6 +1473,7 @@
 * **gradle:** reject non-string module coordinates instead of silently dropping them ([#19264](https://github.com/morluto/rea/issues/19264)) ([9a01949](https://github.com/morluto/rea/commit/9a019491a4f483769e7878491d5551ecdfacd152))
 * **gradle:** report the artifact a Gradle dependency selects ([#19054](https://github.com/morluto/rea/issues/19054)) ([be92527](https://github.com/morluto/rea/commit/be9252727254645513739fcf93304d1e321c1c85))
 * **gradle:** report the capabilities variants offer and dependencies request ([#23339](https://github.com/morluto/rea/issues/23339)) ([c615c32](https://github.com/morluto/rea/commit/c615c32db710e24efd23bc6528c46120899a54a9))
+* **gradle:** report unresolved properties in every rich version selector ([#25633](https://github.com/morluto/rea/issues/25633)) ([1278e0c](https://github.com/morluto/rea/commit/1278e0c61d8ef1adb7728572c8e53c547c5f7665))
 * **graphql:** allow cancellation while reporting misplaced definitions ([#20655](https://github.com/morluto/rea/issues/20655)) ([4da7198](https://github.com/morluto/rea/commit/4da71983a7e4d396635782c660940b29f819bf09))
 * **graphql:** distinguish runtime limits from worker memory budgets ([#24418](https://github.com/morluto/rea/issues/24418)) ([fa2c7c4](https://github.com/morluto/rea/commit/fa2c7c4ea01d874bfedc57721eaa2c9cb4687c86))
 * **graphql:** preserve oversized retained contract rows ([#18608](https://github.com/morluto/rea/issues/18608)) ([57d6259](https://github.com/morluto/rea/commit/57d6259b1af9126b0ba2f3041d5d8c6c3a7f8e00))
@@ -2014,6 +2019,7 @@
 * **ntfs-mft:** report a file cut inside its FILE magic as truncated ([#21997](https://github.com/morluto/rea/issues/21997)) ([60f8920](https://github.com/morluto/rea/commit/60f89205d0dd0f77c39ad141db44bc2ac9e42759))
 * **ntfs-mft:** report a short record header as truncated ([#21065](https://github.com/morluto/rea/issues/21065)) ([0e74017](https://github.com/morluto/rea/commit/0e74017e51d34656996ecca7184841e503786c29))
 * **nuget:** cancel in-flight ZIP member reads when abort propagation stops ([#19737](https://github.com/morluto/rea/issues/19737)) ([9ebfe32](https://github.com/morluto/rea/commit/9ebfe32f37cddd6baf7c7372732be74ecfc4e83b))
+* **nuget:** check declared license files against the package inventory ([#25632](https://github.com/morluto/rea/issues/25632)) ([1f83f6c](https://github.com/morluto/rea/commit/1f83f6cf221e9b64772fb936922163db50bac17d))
 * **nuget:** keep .rels members outside the OPC folders in their folder role ([#22035](https://github.com/morluto/rea/issues/22035)) ([e12f31d](https://github.com/morluto/rea/commit/e12f31d7eb9b5f61dd3a08ec7903945954d35950))
 * **nuget:** keep a nested .nuspec in its folder role ([#19157](https://github.com/morluto/rea/issues/19157)) ([e8d0ff2](https://github.com/morluto/rea/commit/e8d0ff27e14c2dd8f3ce687265c9addc279a04d5))
 * **nuget:** keep directory targets from selecting a manifest file ([#25659](https://github.com/morluto/rea/issues/25659)) ([232c986](https://github.com/morluto/rea/commit/232c9869fca2cc62ed55729958fc8c27ed6b21b7))
@@ -5554,6 +5560,7 @@
 * **api-contract:** share snapshot checks and verify both GraphQL sources on refusal ([#25018](https://github.com/morluto/rea/issues/25018)) ([f708737](https://github.com/morluto/rea/commit/f7087378fe434c82fff71fafe855f58fe3416ee3))
 * **api-contract:** verify projected YAML methods and replay alias limits on one file ([#25016](https://github.com/morluto/rea/issues/25016)) ([e415e2f](https://github.com/morluto/rea/commit/e415e2f322264b98c41e4ec884cf0882b2e150f8))
 * **apk:** check v1 signature entry rules below the CLI ([#25332](https://github.com/morluto/rea/issues/25332)) ([9513277](https://github.com/morluto/rea/commit/9513277aa54fd073ad206533bd9f89d930f14e5e))
+* **apk:** check Zip64 framing rules on the tail parser ([#25684](https://github.com/morluto/rea/issues/25684)) ([d10f268](https://github.com/morluto/rea/commit/d10f26862caea14b66f6afa7ebae582f42afd86f))
 * **apk:** encode full Zip64 counts and derive fixture lengths ([#19959](https://github.com/morluto/rea/issues/19959)) ([f8d7a2f](https://github.com/morluto/rea/commit/f8d7a2f79324504a9128b86f4d24dcbb308c26be))
 * **apktool:** coordinate launcher and workspace lifecycle checks ([#24820](https://github.com/morluto/rea/issues/24820)) ([c9c50bc](https://github.com/morluto/rea/commit/c9c50bcf8e2efd46dbb83029f473cf3f6823ba74))
 * **apktool:** mark the CLI and MCP boundary suites as distinct adapters ([#20634](https://github.com/morluto/rea/issues/20634)) ([fa0d283](https://github.com/morluto/rea/commit/fa0d283d42e0026cad52c5bcb2062a9804da6d5b))
