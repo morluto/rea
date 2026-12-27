@@ -68,6 +68,34 @@ it("maps the bounded payload prefix while retaining its full declared size", () 
   ]);
 });
 
+it.each([0, 1])(
+  "reads an empty PDB path as absent only when no record byte is missing (%i missing)",
+  async (missing) => {
+    const image = Buffer.concat([
+      pe(0x8664, 64, 0x0002, false, { pdbPath: "" }),
+      Buffer.alloc(1),
+    ]);
+    const record = image.indexOf("RSDS");
+    image.writeUInt32LE(image.length - record, record - 28 + 16);
+    const result = await inspectPeCodeViewFromReader(
+      {
+        size: image.length,
+        readRange: async (offset, length) =>
+          image.subarray(
+            offset,
+            offset + length - (offset === record ? missing : 0),
+          ),
+      },
+      64,
+    );
+    expect(result).toMatchObject(
+      missing === 0
+        ? { ok: true, value: undefined }
+        : { ok: false, error: { kind: "incomplete" } },
+    );
+  },
+);
+
 it("finds a CodeView record beyond the first directory read", async () => {
   const peOffset = 64;
   const optionalHeader = peOffset + 24;

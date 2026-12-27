@@ -989,17 +989,17 @@ function* inspectPeCodeViewSteps(
         undecoded = true;
         continue;
       }
+      const length = Math.min(declaredSize, PE_CODEVIEW_PREFIX_BYTES);
       const data = yield {
         offset: fileOffset,
-        length: Math.min(
-          declaredSize,
-          PE_CODEVIEW_PREFIX_BYTES,
-          size - fileOffset,
-        ),
+        length: Math.min(length, size - fileOffset),
       };
       const parsed = parseCodeViewData(data, declaredSize);
       if (parsed !== undefined) return ok(parsed);
-      undecoded ||= !namesNoPdbPath(data, declaredSize);
+      undecoded ||=
+        size - fileOffset < declaredSize ||
+        data.length < length ||
+        !namesNoPdbPath(data, declaredSize);
     }
   }
   return undecoded
