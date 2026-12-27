@@ -26,6 +26,7 @@ export class CoffObjectService extends BinaryDiagnosticService<CoffObjectPort> {
         inputSchema: inspectCoffObjectInputSchema,
         outputSchema: coffObjectSchema,
         provider: this.provider,
+        retainCompletedReport: true,
         invalidOutputMessage:
           "COFF object provider returned malformed output or changed artifact identity.",
         validateReport: inspection.reportAtPath(validReport),

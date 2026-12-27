@@ -3,6 +3,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { CoffObjectService } from "../../application/binaryDiagnostics/CoffObjectService.js";
+import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
+import { parseEvidence } from "../../domain/evidence.js";
+import { err } from "../../domain/result.js";
 import { decodePrimarySymbol } from "../../domain/coff/coffObject.js";
 import {
   inspectCoffObjectInputSchema,
@@ -381,5 +385,27 @@ describe("COFF no-op relocations", () => {
     expect(value.relocations).toMatchObject([
       { type_name: "IMAGE_REL_AMD64_ABSOLUTE" },
     ]);
+  });
+});
+
+describe("completed reports", () => {
+  it("keeps Evidence for a report carried by a late failure", async () => {
+    const completed = await report(coffFile());
+    const service = new CoffObjectService({
+      identity: new CoffObjectProvider().identity,
+      inspect: () =>
+        Promise.resolve(
+          err(
+            new AnalysisCancelledError("inspect_coff_object", {
+              partialObservation: completed,
+            }),
+          ),
+        ),
+    });
+    const result = await service.inspect({ path: completed.artifact.path });
+    if (result.ok) throw new Error("Expected the carried failure");
+    expect(
+      parseEvidence(result.error.partialObservation).normalized_result,
+    ).toEqual(completed);
   });
 });

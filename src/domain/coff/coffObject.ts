@@ -140,6 +140,7 @@ export const COFF_MACHINES: ReadonlyMap<number, MachineFacts> = new Map([
   [0x5064, { name: "riscv64", relocations: NO_RELOCATIONS }],
 ]);
 
+const LONG_SECTION_NAME = /^\/([0-9]{1,7})$/u;
 const UNINITIALIZED_DATA = 0x80;
 const SECTION_TYPE_NO_PAD = 0x8;
 const FIRST_SPECIAL_SECTION_NUMBER = 0xfffe;
@@ -491,7 +492,7 @@ export interface SectionNameRef {
 
 export const sectionNameRef = (field: Buffer): SectionNameRef => {
   const inline = field.subarray(0, terminatedLength(field));
-  const slash = /^\/([0-9]{1,7})$/u.exec(inline.toString("latin1"));
+  const slash = LONG_SECTION_NAME.exec(inline.toString("latin1"));
   return slash === null
     ? { inline, tableOffset: null }
     : { inline: null, tableOffset: Number(slash[1]) };
