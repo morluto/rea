@@ -74,6 +74,13 @@ it("resolves the same import slot for named xrefs and callers across symbol page
     type: "ImportAddressSymbol",
   });
   producer.symbols.set("0x403010", { name: "puts", type: "ExternalSymbol" });
+  producer.functions.push({
+    ...producer.functions[0]!,
+    address: "0x403010",
+    name: "puts",
+    callers: [],
+    callees: [],
+  });
   const lookup = (operation: "xrefs" | "procedure_callers", name = "puts") =>
     executeWithNativeSymbolSelection(
       client,

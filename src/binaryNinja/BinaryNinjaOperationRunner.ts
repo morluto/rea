@@ -1,3 +1,4 @@
+import type { analysisStringSchema } from "../domain/native/nativeString.js";
 import { selectNativeSymbol } from "../domain/native/nativeSymbolSelector.js";
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { z } from "zod";
@@ -52,6 +53,7 @@ import {
   parseBinaryNinjaFunctionReferences,
   parseBinaryNinjaTable,
   type BinaryNinjaDocument,
+  type BinaryNinjaFunctionReference as BinaryNinjaFunction,
   type BinaryNinjaTableTool,
 } from "./BinaryNinjaProtocolValues.js";
 
@@ -59,12 +61,6 @@ export interface BinaryNinjaRawObservation {
   readonly tool: string;
   readonly arguments: Readonly<Record<string, JsonValue>>;
   readonly result: JsonValue;
-}
-
-export interface BinaryNinjaFunction {
-  readonly address: string;
-  readonly architecture: string;
-  readonly name: string;
 }
 
 export const BINARY_NINJA_MEMORY_READ_LIMIT = 65_536;
@@ -447,14 +443,11 @@ export class BinaryNinjaOperationRunner {
     });
   }
 
-  private async callerSymbol(
+  private async callerAddress(
     query: string,
     requestedBy?: string,
   ): Promise<string | undefined> {
-    if (isHexAddress(query)) {
-      const address = binaryNinjaAddressSchema.parse(query);
-      return (await this.names(address))[0]?.address;
-    }
+    if (isHexAddress(query)) return binaryNinjaAddressSchema.parse(query);
     const match = selectNativeSymbol(await this.names(), query);
     if (match.status === "ambiguous")
       throw this.procedureLookupFailure(
@@ -466,13 +459,11 @@ export class BinaryNinjaOperationRunner {
     return match.status === "resolved" ? match.address : undefined;
   }
 
-  async strings(
-    selectedAddress?: string,
-  ): Promise<{ address: string; value: string }[]> {
+  async strings(selectedAddress?: string) {
     const littleEndian = LITTLE_ENDIAN_ARCHITECTURES.has(
       this.options.architecture,
     );
-    const result: { address: string; value: string }[] = [];
+    const result: z.infer<typeof analysisStringSchema>[] = [];
     const omitted = new Set<string>();
     const entries = (
       await this.table("bn_string_list", {
@@ -494,22 +485,37 @@ export class BinaryNinjaOperationRunner {
           "Binary Ninja bn_string_list returned an unrecognized previewTruncated value.",
         );
       const previewHex = binaryNinjaHexBytesSchema.parse(row.previewHex);
+      const preview = Buffer.from(previewHex, "hex");
       const bytes =
-        truncated === "true"
-          ? await this.read(address, length)
-          : Buffer.from(previewHex, "hex");
+        truncated === "true" ? await this.read(address, length) : preview;
+      if (
+        truncated === "true" &&
+        !bytes.subarray(0, preview.length).equals(preview)
+      )
+        throw new AnalysisProtocolError(
+          `Binary Ninja string ${address} has a preview that disagrees with its memory bytes.`,
+        );
       if (bytes.length !== length)
         throw new AnalysisProtocolError(
           `Binary Ninja string ${address} rendered ${String(bytes.length)} of ${String(length)} bytes.`,
         );
-      const value = decodeString(row.type ?? "", bytes, littleEndian);
-      if (value === undefined) {
+      const decoded = decodeString(row.type ?? "", bytes, littleEndian);
+      if (decoded === undefined) {
         omitted.add(
           `Binary Ninja ${row.type ?? "unknown"} strings that cannot be decoded for architecture ${this.options.architecture} are omitted.`,
         );
         continue;
       }
-      result.push({ address, value });
+      result.push({
+        address,
+        value: decoded.value,
+        string: {
+          encoding: decoded.encoding,
+          encoding_status: decoded.status,
+          byte_length: length,
+          termination: "unknown",
+        },
+      });
     }
     this.limitations.push(...omitted);
     return result;
@@ -721,10 +727,18 @@ export class BinaryNinjaOperationRunner {
     return false;
   }
 
-  private async symbolCallers(address: string): Promise<Relationships> {
-    const sources = (await this.dataReferenceSources(address)).map((source) =>
-      BigInt(source),
-    );
+  private async addressCallers(
+    query: string,
+    requestedBy?: string,
+  ): Promise<Relationships | undefined> {
+    const address = await this.callerAddress(query, requestedBy);
+    if (address === undefined) return undefined;
+    const references = await this.dataReferenceSources(address);
+    const recognized =
+      !isHexAddress(query) ||
+      references.length > 0 ||
+      (await this.names(address)).length > 0;
+    const sources = references.map((source) => BigInt(source));
     const items = new RelatedFunctions();
     for (const row of await this.table("bn_function_list", {})) {
       const fn = this.functionEntry(row);
@@ -750,8 +764,10 @@ export class BinaryNinjaOperationRunner {
       )
         items.add(fn);
     }
+    if (!recognized && items.entries.size === 0) return undefined;
+    this.locations.push({ kind: "address", address });
     const reason =
-      "Binary Ninja MCP exposes calls from analyzed functions and data references to this symbol. Other code references to the symbol may be absent.";
+      "Binary Ninja MCP exposes calls from analyzed functions and data references to this address. Other code references to the address may be absent.";
     this.limitations.push(reason);
     const result = items.result("callers");
     return {
@@ -885,11 +901,8 @@ export class BinaryNinjaOperationRunner {
     const fn = await this.findFunction(query, requestedBy);
     if (fn === undefined) {
       if (operation === "procedure_callers") {
-        const symbol = await this.callerSymbol(query, requestedBy);
-        if (symbol !== undefined) {
-          this.locations.push({ kind: "address", address: symbol });
-          return this.relationshipAddresses(await this.symbolCallers(symbol));
-        }
+        const callers = await this.addressCallers(query, requestedBy);
+        if (callers !== undefined) return this.relationshipAddresses(callers);
       }
       const kind =
         operation === "procedure_callers" ? "function or symbol" : "function";
@@ -986,23 +999,37 @@ const decodeString = (
   type: string,
   bytes: Buffer,
   littleEndian: boolean,
-): string | undefined => {
+):
+  | { value: string; encoding: string; status: "observed" | "inferred" }
+  | undefined => {
   switch (type) {
     case "AsciiString":
-      return bytes.toString("latin1");
+      return {
+        value: bytes.toString("latin1"),
+        encoding: "ASCII",
+        status: "observed",
+      };
     case "Utf8String":
       try {
-        return decodeStrictUtf8(bytes, "preserve");
+        return {
+          value: decodeStrictUtf8(bytes, "preserve"),
+          encoding: "UTF-8",
+          status: "observed",
+        };
       } catch {
         return undefined;
       }
     case "Utf16String":
       if (!littleEndian || bytes.length % 2 !== 0) return undefined;
       try {
-        return new TextDecoder("utf-16le", {
-          fatal: true,
-          ignoreBOM: true,
-        }).decode(bytes);
+        return {
+          value: new TextDecoder("utf-16le", {
+            fatal: true,
+            ignoreBOM: true,
+          }).decode(bytes),
+          encoding: "UTF-16LE",
+          status: "inferred",
+        };
       } catch {
         return undefined;
       }
@@ -1022,7 +1049,11 @@ const decodeString = (
         }
       }
       parts.push(String.fromCodePoint(...points));
-      return parts.join("");
+      return {
+        value: parts.join(""),
+        encoding: "UTF-32LE",
+        status: "inferred",
+      };
     }
     default:
       return undefined;

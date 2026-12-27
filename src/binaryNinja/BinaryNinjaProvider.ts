@@ -44,9 +44,8 @@ import {
   ProviderRegistrationCache,
   registrationDiagnostics,
   registrationFailure,
-  unavailableRegistration,
+  refusedRegistration,
 } from "../providers/ReadProviderRegistration.js";
-import { refusedLaunchSettings } from "../providers/refusedLaunchSettings.js";
 
 export class BinaryNinjaProvider implements AnalysisProviderCandidate {
   readonly #ownedResources = new ArtifactResourceScope();
@@ -102,20 +101,8 @@ export class BinaryNinjaProvider implements AnalysisProviderCandidate {
     const capabilities = this.capabilities();
     const path = this.config.binaryNinjaMcpConfigPath;
     const refused = this.config.binaryNinjaConfigurationFailure;
-    if (refused !== undefined) {
-      const availability = refusedLaunchSettings(
-        refused,
-        "Unsetting leaves Binary Ninja unconfigured.",
-      );
-      return unavailableRegistration(capabilities, {
-        ...availability,
-        diagnostics: {
-          ...registrationDiagnostics(path),
-          configured: true,
-          ...availability.diagnostics,
-        },
-      });
-    }
+    if (refused !== undefined)
+      return refusedRegistration(capabilities, refused, "Binary Ninja", path);
     if (!config.ok)
       return registrationFailure(capabilities, path, config.error);
     return {
