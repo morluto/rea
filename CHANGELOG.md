@@ -1284,6 +1284,8 @@
 
 - Check DDS payload sizes for legacy Direct3D formats 116 and 117 and packed `UYVY` and `YUY2` pixels. Report unknown coverage when a numeric FourCC could name either a Direct3D 9 or DXGI format. [#24568](https://github.com/morluto/rea/pull/24568). Thanks @Plastic-time.
 
+- Check DDS payload sizes for DXGI YUY2, Y210, and Y216 packed pixels, including partial payloads. [#25547](https://github.com/morluto/rea/pull/25547). Thanks @2SinceJuly.
+
 - Return exit code zero for a successful environment comparison even when a recorded value contains an error object. [#18940](https://github.com/morluto/rea/issues/18940).
 
 - Return a failing status when a CLI command writes partial output and rejects without an error message. [#22334](https://github.com/morluto/rea/pull/22334). Thanks @ShuaixinHuang.
