@@ -443,8 +443,17 @@ const parseTar = (
     const local = pax[key];
     return local === "" ? undefined : (local ?? globalPax[key]);
   };
-  let globalUid: number | undefined;
-  let globalGid: number | undefined;
+  const globalOwnerIds: Record<"uid" | "gid", number | undefined> = {
+    uid: undefined,
+    gid: undefined,
+  };
+  const ownerId = (key: "uid" | "gid", field: Uint8Array) => {
+    const value = paxText(key);
+    if (value === undefined) return nonNegativeTarNumber(field);
+    return (
+      (pax[key] === undefined ? globalOwnerIds[key] : paxId(value)) ?? null
+    );
+  };
   let globalSize: { readonly value: number } | "invalid" | undefined;
   let charged = bytes.length;
   while (offset + TAR_BLOCK_BYTES <= bytes.length) {
@@ -621,8 +630,8 @@ const parseTar = (
         else targetUndecodable.delete(key);
       }
       if (isGlobal) {
-        globalUid = paxId(globalPax.uid);
-        globalGid = paxId(globalPax.gid);
+        globalOwnerIds.uid = paxId(globalPax.uid);
+        globalOwnerIds.gid = paxId(globalPax.gid);
         if (globalPax.size === undefined) globalSize = undefined;
         else {
           const parsedSize = paxId(globalPax.size);
@@ -677,12 +686,8 @@ const parseTar = (
         : (longlink?.undecodable ?? headerLink.undecodable);
     if (nameUndecodable || linkUndecodable) result.undecodableNames += 1;
     const mode = nonNegativeTarNumber(header.subarray(100, 108));
-    const uid =
-      (pax.uid === undefined ? globalUid : paxId(pax.uid)) ??
-      nonNegativeTarNumber(header.subarray(108, 116));
-    const gid =
-      (pax.gid === undefined ? globalGid : paxId(pax.gid)) ??
-      nonNegativeTarNumber(header.subarray(116, 124));
+    const uid = ownerId("uid", header.subarray(108, 116));
+    const gid = ownerId("gid", header.subarray(116, 124));
     const user = nonempty(
       paxText("uname") ?? tarText(header.subarray(265, 297)).text,
     );
