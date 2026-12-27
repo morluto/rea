@@ -643,6 +643,8 @@ export async function inventoryRomfsImage(
   let truncatedHeaderEncountered = false;
   let truncatedFileEncountered = false;
   let unreadSymlinkEncountered = false;
+  let nonzeroSpecInfoCount = 0;
+  let firstNonzeroSpecInfoOffset: number | undefined;
 
   const maxHeaderRead = ROMFS_HEADER_BYTES + maxPaddedNameBytes;
   const readHeader = async (
@@ -952,6 +954,14 @@ export async function inventoryRomfsImage(
               { offset: currentOffset + ROMFS_HEADER_BYTES, field: "name" },
             ),
           );
+
+        if (
+          (rawType === 2 || rawType === 3 || rawType === 6 || rawType === 7) &&
+          specInfo !== 0
+        ) {
+          nonzeroSpecInfoCount += 1;
+          firstNonzeroSpecInfoOffset ??= currentOffset + 4;
+        }
 
         const specialKind = SPECIAL_OMISSION_KINDS[rawType];
         if (specialKind !== undefined) {
@@ -1269,6 +1279,12 @@ export async function inventoryRomfsImage(
     };
   });
 
+  if (nonzeroSpecInfoCount > 0) {
+    complete = false;
+    limitations.push(
+      `romfs contains ${String(nonzeroSpecInfoCount)} file header${nonzeroSpecInfoCount === 1 ? "" : "s"} whose spec_info must be zero for its type but is nonzero; the first is at offset ${formatHex32(firstNonzeroSpecInfoOffset ?? 0)} and was not interpreted.`,
+    );
+  }
   if (invalidHardlinkTargetCount > 0) {
     limitations.push(
       `romfs contains ${String(invalidHardlinkTargetCount)} invalid hardlink target header pointer${invalidHardlinkTargetCount === 1 ? "" : "s"}.`,
