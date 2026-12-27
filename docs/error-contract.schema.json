@@ -912,6 +912,32 @@
               "type": "object",
               "properties": {
                 "logical_path": { "type": "string" },
+                "algorithm": { "type": "string", "const": "sha1" },
+                "declared_sha1": {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{40}$"
+                },
+                "calculated_sha1": {
+                  "anyOf": [
+                    { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+                    { "type": "null" }
+                  ]
+                },
+                "unpacked": { "type": "boolean" }
+              },
+              "required": [
+                "logical_path",
+                "algorithm",
+                "declared_sha1",
+                "calculated_sha1",
+                "unpacked"
+              ],
+              "additionalProperties": {}
+            },
+            {
+              "type": "object",
+              "properties": {
+                "logical_path": { "type": "string" },
                 "algorithm": {
                   "type": "string",
                   "enum": ["dfu-crc32", "crc32"]
