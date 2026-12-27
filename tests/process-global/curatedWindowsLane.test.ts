@@ -133,7 +133,7 @@ describe("curated Windows test lane", () => {
       (step) => step.with?.name === "windows-native-controls",
     );
     const verify = steps.findIndex(
-      (step) => step.run === "npm run verify:windows-native:artifact",
+      (step) => step.run === "node --run verify:windows-native:artifact",
     );
     const build = steps.findIndex(
       (step) => step.run === "npm run build:cached",
@@ -206,7 +206,7 @@ it("checks Windows source independently of the built runtime and native fixtures
     );
   }
   for (const command of [
-    "npm run verify:windows-native:artifact",
+    "node --run verify:windows-native:artifact",
     "npm run build:cached",
   ]) {
     expect(steps.find((step) => step.run === command)?.if).toBe(runtimeRows);
