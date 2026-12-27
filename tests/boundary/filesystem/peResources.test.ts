@@ -78,6 +78,41 @@ describe("PE resource stable filesystem boundary", () => {
     expect(admitted.ok).toBe(true);
   });
 
+  it("keeps language counts provisional across sibling names and types", async () => {
+    const root = await createTestTempDirectory("rea-pe-resource-siblings-");
+    const path = join(root, "siblings.exe");
+    const { bytes } = peResourceFixture(false, [
+      { type: 10, name: 1, language: 1033, payload: Buffer.from("a") },
+      { type: 10, name: 2, language: 1033, payload: Buffer.from("b") },
+      { type: 11, name: 1, language: 1033, payload: Buffer.from("c") },
+    ]);
+    await writeFile(path, bytes);
+    const service = closedAfterTest(createPeResourcesService());
+    for (const [budget, minimum] of [
+      [4, 5],
+      [5, 6],
+    ] as const) {
+      const early = await service.inspect({ path, max_entries: budget });
+      if (early.ok) throw new Error("Expected a remaining sibling");
+      const details = projectAnalysisError(early.error).details;
+      expect(details).toMatchObject({
+        reported_limits: { lower_bound: minimum },
+        limit: { parameter: "max_entries" },
+      });
+      expect(details).not.toHaveProperty("limit.required_value");
+    }
+    const final = await service.inspect({ path, max_entries: 7 });
+    if (final.ok)
+      throw new Error(
+        "Expected the final language directory to exceed the budget",
+      );
+    expect(projectAnalysisError(final.error).details).toMatchObject({
+      reported_limits: { required: 8 },
+      limit: { parameter: "max_entries", required_value: 8 },
+    });
+    expect((await service.inspect({ path, max_entries: 8 })).ok).toBe(true);
+  });
+
   it("reports a fixed entry ceiling for a framed directory beyond max_entries", async () => {
     const root = await createTestTempDirectory("rea-pe-resource-ceiling-");
     const path = join(root, "large.exe");
