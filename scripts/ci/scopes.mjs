@@ -871,6 +871,7 @@ const PATH_SCOPES = {
     "src/application/javascript/JavaScriptArtifactReconstruction.ts",
     "src/application/javascript/JavaScriptRecovery*.ts",
     "src/ports/javascript/JavaScriptRecovery*.ts",
+    "src/composition/javascriptAnalysisWorkerProcess.ts",
     "src/composition/javascriptRecovery.ts",
     "src/composition/javascriptSourceAnalysis.ts",
     "src/contracts/javascript/javascriptRecoveryToolContracts.ts",

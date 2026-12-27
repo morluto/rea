@@ -2630,6 +2630,7 @@ it.each([
     "src/application/javascript/JavaScriptApplicationService.ts",
     "src/application/javascript/JavaScriptArtifactAnalysis.ts",
     "src/application/javascript/JavaScriptArtifactReconstruction.ts",
+    "src/composition/javascriptAnalysisWorkerProcess.ts",
     "src/composition/javascriptSourceAnalysis.ts",
     "src/javascript/analysis/JavaScriptSourceAnalysis.ts",
     "src/javascript/analysis/JavaScriptAnalysisWorkerServer.ts",
