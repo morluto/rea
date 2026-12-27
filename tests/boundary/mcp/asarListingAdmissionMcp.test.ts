@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
 
 import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
-import { inventoryEvidence } from "../../fixtures/artifactComparisonMcp.js";
+import { inventoryEvidence } from "../../fixtures/inspectionInventoryEvidence.js";
 import { nestedAsarHeader } from "../../fixtures/asarHeader.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";

@@ -19,6 +19,8 @@ import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 
 const script = join(process.cwd(), "scripts", "check-dependency-install.mjs");
 const sourceRoot = process.cwd();
+const check = (cwd: string, path = script) =>
+  spawnSync(process.execPath, [path], { cwd, encoding: "utf8" });
 
 const fixture = async (
   installedVersion?: string,
@@ -105,10 +107,7 @@ it("checks dependencies before locking and preserves the artifact command exit c
 
 describe("dependency install freshness", () => {
   it("accepts matching direct packages and ignores extraneous packages", async () => {
-    const result = spawnSync(process.execPath, [script], {
-      cwd: await fixture(),
-      encoding: "utf8",
-    });
+    const result = check(await fixture());
     expect(result.status, result.stderr).toBe(0);
   });
 
@@ -121,10 +120,7 @@ describe("dependency install freshness", () => {
     const root = await fixture();
     const file = join(root, path);
     await writeFile(file, "\uFEFF" + (await readFile(file, "utf8")));
-    const result = spawnSync(process.execPath, [script], {
-      cwd: root,
-      encoding: "utf8",
-    });
+    const result = check(root);
     expect(result.status, result.stderr).toBe(0);
   });
 
@@ -145,10 +141,7 @@ describe("dependency install freshness", () => {
     const root = await fixture();
     await writeFile(join(root, "package.json"), JSON.stringify(manifest));
     await rm(join(root, "node_modules", ".package-lock.json"));
-    const result = spawnSync(process.execPath, [script], {
-      cwd: root,
-      encoding: "utf8",
-    });
+    const result = check(root);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(dependency);
     expect(result.stderr).toContain("npm install --include=dev");
@@ -181,10 +174,7 @@ describe("dependency install freshness", () => {
           packages: { ...asRecord(lock?.packages), "": manifest(locked) },
         }),
       );
-      const result = spawnSync(process.execPath, [script], {
-        cwd: root,
-        encoding: "utf8",
-      });
+      const result = check(root);
       expect(result.status, result.stderr).toBe(status);
       if (status === 1) {
         expect(result.stderr).toContain("optionalDependencies.gamma");
@@ -194,20 +184,14 @@ describe("dependency install freshness", () => {
   );
 
   it("reports a direct version mismatch with one remediation", async () => {
-    const result = spawnSync(process.execPath, [script], {
-      cwd: await fixture("0.9.0"),
-      encoding: "utf8",
-    });
+    const result = check(await fixture("0.9.0"));
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("alpha: installed 0.9.0, expected 1.0.0");
     expect(result.stderr).toContain("npm ci");
   });
 
   it("reports recovery that includes omitted development dependencies", async () => {
-    const result = spawnSync(process.execPath, [script], {
-      cwd: await fixture(undefined, true),
-      encoding: "utf8",
-    });
+    const result = check(await fixture(undefined, true));
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(
       "beta: missing from the installed dependency lockfile",
@@ -218,29 +202,9 @@ describe("dependency install freshness", () => {
   it("reports a missing direct package even when both lockfiles agree", async () => {
     const root = await fixture();
     await rm(join(root, "node_modules", "alpha"), { recursive: true });
-    const result = spawnSync(process.execPath, [script], {
-      cwd: root,
-      encoding: "utf8",
-    });
+    const result = check(root);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("alpha: installed package.json is missing");
-    expect(result.stderr).toContain("npm ci");
-  });
-
-  it("rejects a different package restored at the locked version", async () => {
-    const root = await fixture();
-    await writeFile(
-      join(root, "node_modules", "alpha", "package.json"),
-      JSON.stringify({ name: "other", version: "1.0.0" }),
-    );
-    const result = spawnSync(process.execPath, [script], {
-      cwd: root,
-      encoding: "utf8",
-    });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      'alpha: installed package.json name "other", expected alpha',
-    );
     expect(result.stderr).toContain("npm ci");
   });
 
@@ -271,10 +235,7 @@ describe("dependency install freshness", () => {
         join(root, "node_modules", "alpha", "package.json"),
         JSON.stringify({ name, version: "1.0.0" }),
       );
-      const result = spawnSync(process.execPath, [script], {
-        cwd: root,
-        encoding: "utf8",
-      });
+      const result = check(root);
       expect(result.status, result.stderr).toBe(status);
       if (status === 1)
         expect(result.stderr).toContain(
@@ -283,23 +244,9 @@ describe("dependency install freshness", () => {
     },
   );
 
-  it("rejects a restored package version when both lockfiles agree", async () => {
-    const root = await fixture();
-    await writeFile(
-      join(root, "node_modules", "alpha", "package.json"),
-      JSON.stringify({ name: "alpha", version: "0.9.0" }),
-    );
-    const result = spawnSync(process.execPath, [script], {
-      cwd: root,
-      encoding: "utf8",
-    });
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain(
-      'alpha: installed package.json version "0.9.0", expected 1.0.0',
-    );
-  });
-
   it.each([
+    ['{"name":"other","version":"1.0.0"}', 'name "other", expected alpha'],
+    ['{"name":"alpha","version":"0.9.0"}', 'version "0.9.0", expected 1.0.0'],
     ['{"name":"alpha"}', "has no version"],
     ['{"name":', "is not valid JSON"],
     ['\uFEFF\uFEFF{"version":"1.0.0"}', "is not valid JSON"],
@@ -313,14 +260,12 @@ describe("dependency install freshness", () => {
         join(root, "node_modules", "alpha", "package.json"),
         manifest,
       );
-      const result = spawnSync(process.execPath, [script], {
-        cwd: root,
-        encoding: "utf8",
-      });
+      const result = check(root);
       expect(result.status).toBe(1);
       expect(result.stderr).toContain(
         `alpha: installed package.json ${reason}`,
       );
+      expect(result.stderr).toContain("npm ci");
     },
   );
 
@@ -331,10 +276,7 @@ describe("dependency install freshness", () => {
     await mkdir(scriptDirectory);
     await copyFile(script, copiedScript);
 
-    const result = spawnSync(process.execPath, [copiedScript], {
-      cwd: root,
-      encoding: "utf8",
-    });
+    const result = check(root, copiedScript);
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("alpha: installed 0.9.0, expected 1.0.0");
@@ -348,14 +290,7 @@ describe("dependency install freshness", () => {
       linked,
       process.platform === "win32" ? "junction" : "dir",
     );
-    const result = spawnSync(
-      process.execPath,
-      [join(linked, "check-dependency-install.mjs")],
-      {
-        cwd: root,
-        encoding: "utf8",
-      },
-    );
+    const result = check(root, join(linked, "check-dependency-install.mjs"));
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(1);
     expect(result.stderr).toContain("alpha: installed 0.9.0, expected 1.0.0");
@@ -567,10 +502,7 @@ it.each([
   "checks %s direct archive integrity",
   async (_case, locked, installed, status) => {
     const root = await fixture(undefined, false, { locked, installed });
-    const result = spawnSync(process.execPath, [script], {
-      cwd: root,
-      encoding: "utf8",
-    });
+    const result = check(root);
     expect(result.status, result.stderr).toBe(status);
     expect(result.stderr).toMatch(
       status === 0 ? /^$/u : /alpha:[^\n]*integrity[\s\S]*npm ci/u,

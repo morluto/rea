@@ -58,6 +58,7 @@ export class AppleIpsProvider implements AppleIpsPort {
   }
 
   async inspect(input: InspectAppleIpsInput, options?: ExecutionOptions) {
+    const signal = options?.signal;
     let completedReport: AppleIps | undefined;
     let candidateJoin: AppleIps | undefined;
     let active: SelectedIpsFile = { path: input.path, field: "path" };
@@ -71,12 +72,11 @@ export class AppleIpsProvider implements AppleIpsPort {
         const snapshot = await readStableArtifact(
           input.path,
           input.max_file_bytes,
-          options?.signal,
+          signal,
           undefined,
           this.#resources,
         );
         completedSnapshot = snapshot;
-        const signal = options?.signal;
         assertArtifactReadActive(signal);
         const steps = parseAppleIpsSteps(
           snapshot.bytes,
@@ -110,14 +110,14 @@ export class AppleIpsProvider implements AppleIpsPort {
           input.max_join_bytes,
           {
             retainBytes: (size) => Math.min(size, 4096),
-            signal: options?.signal,
+            signal,
             resourceScope: this.#resources,
             onIdentity: (identity) => {
               completedSnapshot = identity;
             },
           },
           async (joinHandle) => {
-            assertArtifactReadActive(options?.signal);
+            assertArtifactReadActive(signal);
             const readJoinRange: typeof joinHandle.readRange = (
               offset,
               length,
@@ -150,9 +150,9 @@ export class AppleIpsProvider implements AppleIpsPort {
             return candidateJoin;
           },
         );
-        assertArtifactReadActive(options?.signal);
+        assertArtifactReadActive(signal);
         return ok(completedReport);
-      });
+      }, signal);
     } catch (cause) {
       if (
         candidateJoin !== undefined &&

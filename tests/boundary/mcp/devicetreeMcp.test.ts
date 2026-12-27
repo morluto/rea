@@ -15,8 +15,9 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { DevicetreeProvider } from "../../../src/firmware/devicetree/DevicetreeProvider.js";
 import { DevicetreeService } from "../../../src/application/binaryDiagnostics/DevicetreeService.js";
 import { silentLogger } from "../../../src/logger.js";
-import type { Evidence } from "../../../src/domain/evidence.js";
+import { parseEvidence, type Evidence } from "../../../src/domain/evidence.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { budgetedSummaryOf } from "../../fixtures/mcpClientProjection.js";
 import {
   parseCancelledMcpDelivery,
   parseMcpToolError,
@@ -29,8 +30,15 @@ import {
 } from "../../../src/domain/firmware/devicetree.fixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
-import { callStructured, mcpTest } from "../../support/mcp/mcpFixture.js";
-import { observeToolCall } from "../../support/mcpToolCallObserver.js";
+import {
+  callStructured,
+  mcpTest,
+  successfulTool,
+} from "../../support/mcp/mcpFixture.js";
+import {
+  observeToolCall,
+  observeTrackedToolCall,
+} from "../../support/mcpToolCallObserver.js";
 
 const createDtbServer = (
   session: ReturnType<typeof createTestBinarySession>,
@@ -57,6 +65,140 @@ const createDtbServer = (
   );
   return server;
 };
+
+mcpTest.for(["property rows", "coverage checks"] as const)(
+  "stops validating retained Devicetree %s when MCP cancels a summary",
+  async (phase, { mcp }) => {
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("DTB inspection must not start an engine");
+      }),
+    );
+    const server = createDtbServer(session);
+    const client = await mcp.connect(server, undefined, undefined, "budgeted");
+    const count = 768;
+    const marker = 0x00face00;
+    const path = join(
+      await createTestTempDirectory("rea-dtb-summary-cancel-"),
+      "board.dtb",
+    );
+    await writeFile(
+      path,
+      devicetreeFixture({
+        name: "",
+        properties: { phandle: cells(1) },
+        children: Array.from({ length: count }, (_, index) => ({
+          name: `summary-child-${index}`,
+          properties: {
+            "interrupt-parent": cells(1),
+            "summary-marker": cells(marker + index),
+          },
+        })),
+      }),
+    );
+    const parent = parseEvidence(
+      await callStructured(client, "inspect_devicetree", {
+        path,
+        detail: "complete",
+      }),
+    );
+    const request = {
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: { kind: "summary" },
+      },
+    };
+    const controller = new AbortController();
+    const reason = new Error(`cancel retained Devicetree ${phase}`);
+    const queued = phaseArrival();
+    const observed = observeTrackedToolCall(server, request.name);
+    const visited = new Set<number>();
+    const add = Set.prototype.add;
+    const visit = (index: number) => {
+      if (!Number.isInteger(index) || index < 0 || index >= count) return;
+      if (visited.size === 0) {
+        setImmediate(() => controller.abort(reason));
+        queued.arrive();
+      }
+      add.call(visited, index);
+    };
+    const testPattern = RegExp.prototype.test;
+    const propertySpy =
+      phase === "property rows"
+        ? vi.spyOn(RegExp.prototype, "test").mockImplementation(function (
+            this: RegExp,
+            value: string,
+          ) {
+            if (this.source === "^[0-9a-f]*$" && value.length === 8)
+              visit(Number.parseInt(value, 16) - marker);
+            return testPattern.call(this, value);
+          })
+        : undefined;
+    const addSpy =
+      phase === "coverage checks"
+        ? vi.spyOn(Set.prototype, "add").mockImplementation(function (
+            this: Set<unknown>,
+            value: unknown,
+          ) {
+            if (
+              typeof value === "string" &&
+              value.startsWith("/summary-child-")
+            )
+              visit(Number(value.slice("/summary-child-".length)));
+            return add.call(this, value);
+          })
+        : undefined;
+    const restore = async () => {
+      propertySpy?.mockRestore();
+      addSpy?.mockRestore();
+      await observed.restore();
+    };
+    onTestFinished(async () => {
+      controller.abort();
+      await restore();
+    });
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await queued.reached(pending, reason.message);
+    expect.soft(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(reason.message);
+    await restore();
+    expect.soft(visited.size).toBeGreaterThan(0);
+    expect.soft(visited.size).toBeLessThan(count);
+    expect.soft(observed.replies).toEqual([]);
+    expect(
+      session
+        .immutableEvidenceBundle()
+        .records.map(({ evidence_id }) => evidence_id),
+    ).toEqual([parent.evidence_id]);
+    await expect(client.ping()).resolves.toEqual({});
+
+    const retry = parseEvidence(
+      await callStructured(client, request.name, request.arguments),
+    );
+    expect(retry.normalized_result).toMatchObject({
+      kind: "summary",
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        coverage: { status: "complete", examined_nodes: count + 1 },
+        reservation_count: 1,
+        reference_count: count,
+        unresolved_reference_count: 0,
+      },
+    });
+    const automatic = parseEvidence(
+      budgetedSummaryOf(
+        await successfulTool(client, "inspect_devicetree", { path }),
+      ),
+    );
+    expect(automatic.evidence_id).toBe(retry.evidence_id);
+  },
+);
 
 mcpTest.for(["structure", "references"] as const)(
   "stops walking devicetree %s when the MCP caller cancels",

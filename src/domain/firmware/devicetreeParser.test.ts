@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { completeSteps } from "../../../tests/support/completeSteps.js";
+import { readDevicetreeSummary } from "../analysisView/devicetreeSummarySource.js";
 import {
   DEVICETREE_READ_BUDGETS,
   type Devicetree,
@@ -467,13 +468,53 @@ it.each([
     path: () => ["coverage", "examined_nodes"],
     message: "Examined node count disagrees with the listed nodes.",
   },
+  {
+    name: "a negative derived cell",
+    change: ({ nodes }: Devicetree) => {
+      nodes[0]!.properties[0]!.derived.cells = [-1];
+    },
+    path: () => ["nodes", 0, "properties", 0, "derived", "cells", 0],
+  },
+  {
+    name: "a missing reference collection",
+    change: (report: Devicetree) => {
+      Reflect.deleteProperty(report, "references");
+    },
+    path: () => ["references"],
+  },
+  {
+    name: "a non-array property collection",
+    change: ({ nodes }: Devicetree) => {
+      Object.assign(nodes[0]!, { properties: {} });
+    },
+    path: () => ["nodes", 0, "properties"],
+  },
 ])("rejects a report with $name", ({ change, path, message }) => {
   const report = devicetreeSchema.parse(parse(devicetreeFixture()));
   const changed = structuredClone(report);
   change(changed);
-  expect(devicetreeSchema.safeParse(changed).error?.issues).toMatchObject([
-    { path: path(report), message },
-  ]);
+  const issue = {
+    path: path(report),
+    ...(message === undefined ? {} : { message }),
+  };
+  const schemaIssues = devicetreeSchema.safeParse(changed).error?.issues;
+  expect(schemaIssues).toMatchObject([issue]);
+  expect(
+    completeSteps(
+      readDevicetreeSummary({
+        evidenceId: "test-devicetree",
+        operation: "inspect_devicetree",
+        predicateType: "test-devicetree",
+        normalizedResult: changed,
+        limitations: [],
+      }),
+    ),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      cause: { issues: schemaIssues },
+    },
+  });
 });
 
 it("reads a later version only when it is backwards compatible with v17", () => {
