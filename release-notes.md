@@ -6092,6 +6092,7 @@
 * **gpu:** check code object facts on the provider ([#25707](https://github.com/morluto/rea/issues/25707)) ([1907101](https://github.com/morluto/rea/commit/19071019873445e10efbe629cd7120cb66a80a3c))
 * **gpu:** check texture and GLB extents on the reader ([#25416](https://github.com/morluto/rea/issues/25416)) ([eb87c20](https://github.com/morluto/rea/commit/eb87c206e91658ab710e75c9bed0429312cfca62))
 * **gpu:** drop CLI cases the decoder suites cover ([#25222](https://github.com/morluto/rea/issues/25222)) ([85c6cd1](https://github.com/morluto/rea/commit/85c6cd1569279b4d7db2072ecae8caea2cead28a))
+* **gpu:** split the bundled budget cases ([#25976](https://github.com/morluto/rea/issues/25976)) ([e9bf4af](https://github.com/morluto/rea/commit/e9bf4af9e3b2b081ba85f9e49e5016d0b6709cf0))
 * **graphql:** verify retained type identity across MCP pages ([#19282](https://github.com/morluto/rea/issues/19282)) ([05d5123](https://github.com/morluto/rea/commit/05d5123c90a0642538e1bc00654696e66d847e0b))
 * **guidance:** compare packaged guidance results across CLI and stdio MCP ([7ba636b](https://github.com/morluto/rea/commit/7ba636b88d0ca01056c3595077fef0ecb7f05649))
 * **guidance:** compare packaged guidance search and section reads across CLI and MCP ([#20584](https://github.com/morluto/rea/issues/20584)) ([7ba636b](https://github.com/morluto/rea/commit/7ba636b88d0ca01056c3595077fef0ecb7f05649))
