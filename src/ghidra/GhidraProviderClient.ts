@@ -54,6 +54,9 @@ import {
   ghidraProfileLanguageOverride,
   ghidraProfilePinnedLanguage,
   ghidraTargetDebugCompanion,
+  ghidraTargetPdbCompanion,
+  ghidraPdbCompanionCommitmentSchema,
+  samePdbCompanion,
   sameGhidraDebugCompanion,
   sameGhidraDisabledAnalyzers,
   sameGhidraLanguageOverride,
@@ -560,6 +563,32 @@ export const createGhidraProviderClient = (input: {
         },
       }),
     );
+  const targetPdbCompanion = ghidraTargetPdbCompanion(target);
+  const pdbCompanionProfile = ghidraPdbCompanionCommitmentSchema
+    .optional()
+    .safeParse(committedProfile.parameters.pdb_companion);
+  if (
+    !pdbCompanionProfile.success ||
+    (project !== undefined &&
+      (pdbCompanionProfile.data !== undefined ||
+        targetPdbCompanion !== undefined)) ||
+    !samePdbCompanion(pdbCompanionProfile.data, targetPdbCompanion)
+  )
+    return err(
+      new ProviderAdapterError("ghidra", "open_binary", {
+        related: { parameters: ["pdb_path"] },
+        diagnostics: {
+          rejection:
+            project !== undefined
+              ? "existing_project_debug_companion"
+              : "debug_companion_profile_mismatch",
+          reason:
+            project !== undefined
+              ? "Existing-project Ghidra sessions open a saved program with -process -noanalysis and cannot stage a pdb_path companion."
+              : "Resolve pdb_path into a matching analysis profile before opening the session.",
+        },
+      }),
+    );
   const call0 = project === undefined && isGhidraXtensaCall0Target(target);
   if (
     call0 !==
@@ -930,6 +959,9 @@ export const createGhidraProviderClient = (input: {
     targetSha256: target.sha256,
     ...(project === undefined && targetDebugCompanion !== undefined
       ? { debugCompanion: targetDebugCompanion }
+      : {}),
+    ...(project === undefined && targetPdbCompanion !== undefined
+      ? { pdbCompanion: targetPdbCompanion }
       : {}),
     ...(universalSlice === undefined
       ? {}

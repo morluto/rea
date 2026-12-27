@@ -39,6 +39,7 @@ export interface BinarySessionOpenOptions {
   readonly targetKind?: BinaryTarget["kind"];
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
+  readonly pdbPath?: string;
   readonly espFlash?: EspFlashSelection;
   readonly functionBounds?: FunctionBoundsSelection;
   readonly snapshot?: AnalysisSnapshot;
@@ -94,6 +95,7 @@ export const resolveSessionOpen = async (
       ? {}
       : { loadSelection: options.loadSelection }),
     ...(options.dsymPath === undefined ? {} : { dsymPath: options.dsymPath }),
+    ...(options.pdbPath === undefined ? {} : { pdbPath: options.pdbPath }),
     ...(options.espFlash === undefined ? {} : { espFlash: options.espFlash }),
     ...(options.functionBounds === undefined
       ? {}

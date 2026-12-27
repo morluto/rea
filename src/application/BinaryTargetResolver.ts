@@ -69,6 +69,7 @@ import {
   admitDebugCompanion,
   debugCompanionRejectedError,
 } from "./DebugCompanionAdmission.js";
+import { admitPdbCompanion } from "./PdbCompanionAdmission.js";
 import { err, ok, type Result } from "../domain/result.js";
 import {
   resolveAppleBundleExecutable,
@@ -152,6 +153,7 @@ export interface BinaryTargetResolverOptions {
   readonly targetKind?: BinaryTarget["kind"];
   readonly loadSelection?: NativeLoadSelection;
   readonly dsymPath?: string;
+  readonly pdbPath?: string;
   readonly espFlash?: EspFlashSelection;
   readonly functionBounds?: FunctionBoundsSelection;
   readonly signal?: AbortSignal;
@@ -354,7 +356,7 @@ const readOpenedBinaryTarget = async (
     options.hostArchitecture ?? HOST_PLATFORM.architecture;
   const { targetKind, signal, loadSelection = {} } = options;
   const formatHint = loadSelection.format;
-  const { dsymPath } = options;
+  const { dsymPath, pdbPath } = options;
   throwIfTargetResolutionCancelled(signal);
   const flashPairing = espFlashSelectionError({
     format: formatHint,
@@ -376,6 +378,17 @@ const readOpenedBinaryTarget = async (
         format_hint: formatHint,
         rejection: "explicit_format_hint",
       },
+    );
+  if (pdbPath !== undefined && formatHint !== undefined)
+    return rejectDebugCompanion(
+      path,
+      "pdb_path applies only to detected PE executable targets, not to explicit format selections",
+      {
+        pdb_path: pdbPath,
+        format_hint: formatHint,
+        rejection: "explicit_format_hint",
+      },
+      "pdb_path",
     );
   if (formatHint === "raw-binary") {
     if (targetKind !== undefined && targetKind !== "executable")
@@ -605,6 +618,18 @@ const readOpenedBinaryTarget = async (
         rejection: "non_macho_target",
       },
     );
+  if (databaseTarget && pdbPath !== undefined)
+    return rejectDebugCompanion(
+      path,
+      "pdb_path applies only to PE executable targets; this target is an analysis database",
+      {
+        pdb_path: pdbPath,
+        target_kind: "database",
+        target_format: "analysis-database",
+        rejection: "non_pe_target",
+      },
+      "pdb_path",
+    );
   if (databaseTarget)
     return ok({
       ...(await identity()),
@@ -621,6 +646,17 @@ const readOpenedBinaryTarget = async (
         target_format: artifactFormat,
         rejection: "non_macho_target",
       },
+    );
+  if (artifactFormat !== undefined && pdbPath !== undefined)
+    return rejectDebugCompanion(
+      path,
+      `pdb_path applies only to PE executable targets; this target is ${artifactFormat}`,
+      {
+        pdb_path: pdbPath,
+        target_format: artifactFormat,
+        rejection: "non_pe_target",
+      },
+      "pdb_path",
     );
   if (typeof recognizedArtifact === "object")
     return ok({
@@ -680,6 +716,18 @@ const readOpenedBinaryTarget = async (
             rejection: "trailing_zip_archive",
           },
         );
+      if (pdbPath !== undefined)
+        return rejectDebugCompanion(
+          path,
+          "pdb_path applies only to PE executable targets; this target is an archive with a trailing ZIP",
+          {
+            pdb_path: pdbPath,
+            target_kind: "archive",
+            target_format: format,
+            rejection: "trailing_zip_archive",
+          },
+          "pdb_path",
+        );
       return ok({
         ...(await artifactIdentity()),
         kind: "archive",
@@ -712,6 +760,37 @@ const readOpenedBinaryTarget = async (
           : { remediationAction: UNRECOGNIZED_FORMAT_REMEDIATION }),
       }),
     );
+  }
+  if (pdbPath !== undefined) {
+    if (detected.value.format !== "pe")
+      return rejectDebugCompanion(
+        path,
+        `pdb_path applies only to PE executable targets; this target is ${detected.value.format}`,
+        {
+          pdb_path: pdbPath,
+          target_format: detected.value.format,
+          rejection: "non_pe_target",
+        },
+        "pdb_path",
+      );
+    const companion = await admitPdbCompanion({
+      pdbPath,
+      codeView: detected.value.codeView,
+      ...(options.resources === undefined
+        ? {}
+        : { resources: options.resources }),
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if (!companion.ok)
+      return err(
+        debugCompanionRejectedError(path, companion.error, "pdb_path"),
+      );
+    return ok({
+      ...(await identity()),
+      kind: "executable",
+      ...detected.value,
+      pdbCompanion: { ...companion.value },
+    });
   }
   if (dsymPath !== undefined) {
     if (
@@ -764,11 +843,12 @@ const rejectDebugCompanion = (
   path: string,
   reason: string,
   diagnostics: Readonly<Record<string, JsonValue>>,
+  parameter: "dsym_path" | "pdb_path" = "dsym_path",
 ): TargetResolution =>
   err(
     new BinaryTargetError(path, reason, {
       constraint: "debug_companion_rejected",
-      related: { parameters: ["dsym_path"] },
+      related: { parameters: [parameter] },
       diagnostics,
     }),
   );

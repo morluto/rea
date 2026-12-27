@@ -5,11 +5,13 @@ import type {
 } from "../ports/AnalysisProvider.js";
 import { createFunctionCoordinateContext } from "../domain/native/functionCoordinateContext.js";
 import type { JsonValue } from "../domain/jsonValue.js";
+import { z } from "zod";
 import { createAnalysisProfile } from "../domain/analysisProfile.js";
 import type { GhidraLanguageOverride } from "../config/ghidraLanguageOverride.js";
 import type {
   BinaryTarget,
   MachODebugCompanion,
+  PdbCompanion,
 } from "../domain/binaryTargetTypes.js";
 import {
   machODebugCompanionCommitmentSchema,
@@ -311,6 +313,7 @@ export const resolveGhidraAnalysisProfile = async (
       ),
     );
   const debugCompanion = ghidraTargetDebugCompanion(target);
+  const pdbCompanion = ghidraTargetPdbCompanion(target);
   const comImport = dosCom
     ? await resolveGhidraComImport(target, resources, signal)
     : undefined;
@@ -348,6 +351,9 @@ export const resolveGhidraAnalysisProfile = async (
               },
             }
           : {}),
+        ...(pdbCompanion === undefined
+          ? {}
+          : { pdb_companion: pdbCompanionCommitment(pdbCompanion) }),
         import_mode: "ephemeral-source-immutable",
         ...(installation.platform === "win32" &&
         target.format === "pe" &&
@@ -439,6 +445,36 @@ export const ghidraTargetDebugCompanion = (
   target.format === "mach-o" || target.format === "mach-o-universal"
     ? target.debugCompanion
     : undefined;
+
+export const ghidraPdbCompanionCommitmentSchema = z.strictObject({
+  source_path: z.string().min(1),
+  sha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  guid: z.string().min(1),
+  age: z.number().int().min(0),
+});
+
+export const ghidraTargetPdbCompanion = (
+  target: BinaryTarget,
+): PdbCompanion | undefined =>
+  target.format === "pe" ? target.pdbCompanion : undefined;
+
+const pdbCompanionCommitment = (companion: PdbCompanion) => ({
+  source_path: companion.sourcePath,
+  sha256: companion.sha256,
+  guid: companion.guid,
+  age: companion.age,
+});
+
+export const samePdbCompanion = (
+  committed: z.infer<typeof ghidraPdbCompanionCommitmentSchema> | undefined,
+  companion: PdbCompanion | undefined,
+): boolean =>
+  committed === undefined || companion === undefined
+    ? committed === undefined && companion === undefined
+    : committed.source_path === companion.sourcePath &&
+      committed.sha256 === companion.sha256 &&
+      committed.guid === companion.guid &&
+      committed.age === companion.age;
 
 export const ghidraDebugCompanionCommitmentSchema =
   machODebugCompanionCommitmentSchema;

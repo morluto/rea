@@ -1,6 +1,7 @@
 import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import type {
   BinaryTarget,
+  PdbCompanion,
   PeCodeViewRecord,
 } from "../domain/binaryTargetTypes.js";
 import {
@@ -9,6 +10,9 @@ import {
 } from "./GhidraSessionValues.js";
 
 const PDB_LOCATOR_INLINE_BYTE_BUDGET = 1024;
+
+const admittedPdbSentence = (companion: PdbCompanion): string =>
+  `REA admitted the caller-selected PDB ${companion.sourcePath} (sha256 ${companion.sha256}; GUID ${companion.guid} and age ${String(companion.age)} equal the CodeView record) and staged a copy beside the private import as ${companion.stagedFileName}. Admission is not evidence that Ghidra applied its symbols or types; read Ghidra's reported load state.`;
 
 const reportedPdbMatchesDeclaration = (
   declared: PeCodeViewRecord,
@@ -70,7 +74,16 @@ export const ghidraPePdbLimitations = (
   pdb: GhidraSessionInfo["pdb"],
 ): readonly string[] => {
   if (target.format !== "pe") return [];
-  const reported = ghidraPdbLimitations(pdb);
+  const admitted = target.pdbCompanion;
+  const reported = ghidraPdbLimitations(pdb).map((line) =>
+    admitted === undefined
+      ? line
+      : line.replace(
+          "REA does not admit a caller-selected PDB companion.",
+          admittedPdbSentence(admitted),
+        ),
+  );
+  if (admitted !== undefined && target.codeView === undefined) return reported;
   if (
     target.codeView === undefined ||
     (pdb !== undefined && reportedPdbMatchesDeclaration(target.codeView, pdb))
@@ -96,5 +109,12 @@ export const ghidraPePdbLimitations = (
       ? " Reported and declared PDB observations are retained separately; equivalence is not established."
       : "";
   const declared = `The PE CodeView record references PDB ${locator} (${identity}); ${state}.${comparison} Original PDB names and types may be missing. Use list_procedures and address-based analysis to inspect recovered functions. REA does not admit a caller-selected PDB companion.`;
-  return pdb === undefined ? [declared] : [...reported, declared];
+  const final =
+    admitted === undefined
+      ? declared
+      : declared.replace(
+          "REA does not admit a caller-selected PDB companion.",
+          admittedPdbSentence(admitted),
+        );
+  return pdb === undefined ? [final] : [...reported, final];
 };

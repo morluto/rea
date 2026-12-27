@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `pdb_path` (CLI `--pdb-path`) to open a PE executable with a caller-selected PDB in Ghidra. REA admits the PDB only when its GUID and age equal the PE CodeView record, copies it beside the private import, and reports admission separately from whether Ghidra applied symbols. [#6197](https://github.com/morluto/rea/issues/6197).
+
 - Distinguish Python framework availability from other Hopper script failures in macOS startup timeout guidance. [#7954](https://github.com/morluto/rea/issues/7954).
 
 - Report newer Android sparse minor versions as unknown inventory coverage while keeping the decoded fields and expanded image readable. [#25009](https://github.com/morluto/rea/pull/25009). Thanks @XiaoBinGan.
