@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import {
-  cp,
   mkdir,
   readFile,
   readdir,
@@ -358,6 +357,9 @@ async function workflowFixture(historyKiB: number) {
       ),
     );
   const planCommand = action.runs.steps.find((step) => step.id === "plan")?.run;
+  const restoreCommand = action.runs.steps.find(
+    (step) => step.id === "hydrate",
+  )?.run;
   const stageCommand = workflow.jobs.build.steps.find(
     (step) => step.name === "Stage current portable build task cache",
   )?.run;
@@ -452,7 +454,7 @@ await writeFile("out/" + name + ".bin", bytes.subarray(0, (name === "seed" ? ${h
     expect(result.status, result.stdout + result.stderr).toBe(expectedStatus);
     return expectedStatus === 0 ? result.stdout : result.stdout + result.stderr;
   };
-  return { root, planCommand, stageCommand, execute };
+  return { root, planCommand, restoreCommand, stageCommand, execute };
 }
 
 it.skipIf(process.platform === "win32").each([
@@ -462,9 +464,10 @@ it.skipIf(process.platform === "win32").each([
 ])(
   "stages and restores current build entries through the real workflow (history=$historyKiB KiB, evictAll=$evictAll)",
   async ({ historyKiB, evictAll }) => {
-    const { root, planCommand, stageCommand, execute } =
+    const { root, planCommand, restoreCommand, stageCommand, execute } =
       await workflowFixture(historyKiB);
     execute(planCommand);
+    execute(restoreCommand);
     execute("npm run --silent seed:prepare");
     const prepared = execute("npm run --silent test:prepare");
     expect(prepared).toContain("2 successful, 2 total");
@@ -511,9 +514,7 @@ it.skipIf(process.platform === "win32").each([
         ),
       );
     await rm(join(root, ".turbo/cache"), { recursive: true });
-    await cp(join(root, output), join(root, ".turbo/cache"), {
-      recursive: true,
-    });
+    execute(restoreCommand);
     await rm(join(root, "out"), { recursive: true });
     const restored = execute("npm run --silent test:prepare");
     expect(restored).toContain(`Cached:    ${hits} cached, 2 total`);
