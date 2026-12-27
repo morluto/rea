@@ -511,7 +511,11 @@ const handleRequest = (socket, server, request, state) => {
                 }),
           })}\n`,
     );
-    server.close(() => process.exit(0));
+    server.close(() => {
+      if (state.mode === "delayed_shutdown_exit")
+        setTimeout(() => process.exit(0), 1_000);
+      else process.exit(0);
+    });
   }
 };
 

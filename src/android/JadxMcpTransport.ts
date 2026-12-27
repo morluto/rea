@@ -16,6 +16,7 @@ export class JadxMcpTransport extends OwnedMcpStdioTransport {
       {
         provider: "jadx",
         label: "JADX",
+        gracefulInputCloseMs: 2_000,
         maxFrameBytes: 8 * 1024 * 1024,
         maxOperationBytes: 32 * 1024 * 1024,
         notifyOnExit: true,

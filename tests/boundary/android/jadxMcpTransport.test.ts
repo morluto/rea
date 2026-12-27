@@ -48,6 +48,30 @@ const fixtureLauncher =
     },
   });
 
+it("lets JADX exit on stdin EOF before verifying process cleanup", async () => {
+  const process = new FixtureProcess();
+  let exited = false;
+  process.stdin.once("finish", () => {
+    exited = true;
+    process.emit("exit", 0, null);
+    process.emit("close", 0, null);
+  });
+  const transport = new JadxMcpTransport(
+    { command: "fixture", arguments: [] },
+    async ({ runId }) => ({
+      process,
+      ownership: { runId, leaderPid: 1, processGroupId: 1 },
+      cleanup: async () =>
+        exited
+          ? { cleaned: true, signaled: false }
+          : { cleaned: false, reason: "group signals denied" },
+    }),
+  );
+  await transport.start();
+  await transport.close();
+  expect(exited).toBe(true);
+});
+
 it("joins pending input errors before detaching the owned protocol stream", async () => {
   let completeWrite: ((cause: Error) => void) | undefined;
   const failure = new Error("owned pipe closed during cancellation");
