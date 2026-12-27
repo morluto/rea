@@ -17,41 +17,7 @@ export interface EntitlementClaim {
   readonly values_not_allowed?: JsonValue[];
 }
 
-const MACOS_UNRESTRICTED_ENTITLEMENTS: ReadonlySet<string> = new Set([
-  "com.apple.security.get-task-allow",
-  "com.apple.security.application-groups",
-  "com.apple.security.app-sandbox",
-  "com.apple.security.network.server",
-  "com.apple.security.network.client",
-  "com.apple.security.device.camera",
-  "com.apple.security.device.microphone",
-  "com.apple.security.device.usb",
-  "com.apple.security.device.bluetooth",
-  "com.apple.security.device.audio-input",
-  "com.apple.security.print",
-  "com.apple.security.personal-information.addressbook",
-  "com.apple.security.personal-information.location",
-  "com.apple.security.personal-information.calendars",
-  "com.apple.security.personal-information.photos-library",
-  "com.apple.security.files.user-selected.read-only",
-  "com.apple.security.files.user-selected.read-write",
-  "com.apple.security.files.downloads.read-only",
-  "com.apple.security.files.downloads.read-write",
-  "com.apple.security.files.all",
-  "com.apple.security.assets.pictures.read-only",
-  "com.apple.security.assets.pictures.read-write",
-  "com.apple.security.assets.music.read-only",
-  "com.apple.security.assets.music.read-write",
-  "com.apple.security.assets.movies.read-only",
-  "com.apple.security.assets.movies.read-write",
-  "com.apple.security.cs.allow-jit",
-  "com.apple.security.cs.allow-unsigned-executable-memory",
-  "com.apple.security.cs.allow-dyld-environment-variables",
-  "com.apple.security.cs.disable-library-validation",
-  "com.apple.security.cs.disable-executable-page-protection",
-  "com.apple.security.cs.debugger",
-  "com.apple.security.automation.apple-events",
-]);
+const MACOS_UNRESTRICTED_NAMESPACE = "com.apple.security.";
 
 const matchingPattern = (
   claimed: JsonValue,
@@ -114,7 +80,7 @@ export const compareEntitlements = (
     return platform === "macos" &&
       (claim.result === "not-in-allowlist" ||
         claim.result === "value-not-allowed") &&
-      MACOS_UNRESTRICTED_ENTITLEMENTS.has(key)
+      key.startsWith(MACOS_UNRESTRICTED_NAMESPACE)
       ? { key, result: "unrestricted" as const }
       : claim;
   });

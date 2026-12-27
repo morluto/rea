@@ -56,16 +56,19 @@ different values.
 | ------------------- | ------------------------------------------------------------------- |
 | `exact`             | The profile lists the value                                         |
 | `wildcard`          | The value matches a pattern such as `TEAMID.*`, shown in `patterns` |
-| `unrestricted`      | Apple documents that macOS does not need a profile for it           |
+| `unrestricted`      | macOS does not need a profile for it                                |
 | `value-not-allowed` | The profile has the key, but not the values in `values_not_allowed` |
 | `not-in-allowlist`  | The profile does not have the key                                   |
 
 `unused` lists entitlements that the profile allows and the app does not claim.
 
-`not-in-allowlist` does not prove that the app fails to run. Apple documents
-only part of the entitlements that macOS leaves unrestricted. REA knows the ones
-in [TN3125](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
-and in Apple's App Sandbox and Hardened Runtime pages.
+On macOS, REA treats every `com.apple.security.` entitlement as unrestricted.
+That covers the ones Apple names in
+[TN3125](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles),
+such as App Sandbox and Hardened Runtime, and others that macOS also runs
+without a profile, such as `com.apple.security.virtualization`.
+`not-in-allowlist` does not prove that the app fails to run, because Apple
+documents only part of the entitlements that macOS leaves unrestricted.
 
 ## Limits
 

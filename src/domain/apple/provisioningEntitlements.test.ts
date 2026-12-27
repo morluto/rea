@@ -66,13 +66,25 @@ it.each([
   );
 });
 
-it("treats documented unrestricted entitlements as free only on macOS", () => {
-  const key = "com.apple.security.app-sandbox";
+it.each([
+  "com.apple.security.app-sandbox",
+  "com.apple.security.files.bookmarks.app-scope",
+  "com.apple.security.hypervisor",
+  "com.apple.security.smartcard",
+  "com.apple.security.temporary-exception.mach-lookup.global-name",
+  "com.apple.security.virtualization",
+])("treats %s as free only on macOS", (key) => {
   expect(claim(true, undefined, key)?.result).toBe("unrestricted");
   expect(claim(true, undefined, key, "other")?.result).toBe("not-in-allowlist");
-  expect(claim(true, undefined, "com.apple.security.smartcard")?.result).toBe(
-    "not-in-allowlist",
-  );
+});
+
+it.each([
+  "com.apple.developer.driverkit",
+  "com.apple.securityd.example",
+  "com.apple.vm.networking",
+  "keychain-access-groups",
+])("needs the profile to allow %s on macOS", (key) => {
+  expect(claim(true, undefined, key)?.result).toBe("not-in-allowlist");
 });
 
 it("lists allowlist entries the signature does not claim", () => {
