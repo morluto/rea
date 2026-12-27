@@ -23,12 +23,19 @@ it("reads header fields up to the description body and folds continuations", () 
     ].join("\r\n"),
   );
   const repeated: string[] = [];
+  const missing: string[] = [];
   expect(unparsedLines).toBe(0);
-  expect(pythonWheelHeaderValue(fields, "name", repeated)).toBe("demo");
+  expect(pythonWheelHeaderValue(fields, "name", repeated, missing)).toBe(
+    "demo",
+  );
   expect(pythonWheelHeaderValue(fields, "summary", repeated)).toBe(
     "first\nsecond line",
   );
-  expect(pythonWheelHeaderValue(fields, "version", repeated)).toBeNull();
+  expect(
+    pythonWheelHeaderValue(fields, "version", repeated, missing),
+  ).toBeNull();
+  expect(pythonWheelHeaderValue(fields, "license", repeated)).toBeNull();
+  expect(missing).toEqual(["version"]);
   expect(pythonWheelHeaderValues(fields, "requires-dist")).toEqual([
     "a",
     "b ; extra == 'x'",
