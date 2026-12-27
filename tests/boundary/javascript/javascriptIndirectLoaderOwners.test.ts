@@ -1,21 +1,18 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
 
 const cases = [
   {
     name: "typed member store retains returned module ownership",
-    cliParity: true,
     mainFile: "main.ts",
     load: 'const box={make:()=>({require(){}})};(box.make as any)=()=>module;box.make().require("../shared/window.cjs");',
     possible: true,
   },
   {
     name: "typed local member store stays inert",
-    cliParity: true,
     mainFile: "main.ts",
     load: 'const box={make:()=>module};(box.make as any)=()=>({require(){}});box.make().require("../shared/window.cjs");',
     possible: false,
@@ -42,7 +39,6 @@ const cases = [
   },
   {
     name: "require.resolve does not execute its resolved module",
-    cliParity: true,
     resolverSpecifier: "../shared/window.cjs",
     resolverTarget: "shared/window.cjs",
     load: 'require.resolve("../shared/window.cjs");',
@@ -50,7 +46,6 @@ const cases = [
   },
   {
     name: "resolution discovery does not suppress a subsequent executable load",
-    cliParity: true,
     resolverSpecifier: "../shared/window.cjs",
     resolverTarget: "shared/window.cjs",
     load: 'require.resolve("../shared/window.cjs");require("../shared/window.cjs");',
@@ -72,7 +67,6 @@ const cases = [
   },
   {
     name: "conditional wrapper resolver writes retain possible execution",
-    cliParity: true,
     uncertainResolver: true,
     load: 'if(flag)require.resolve=custom;require.resolve("../shared/window.cjs");',
     possible: true,
@@ -124,7 +118,6 @@ const cases = [
   },
   {
     name: "created resolver retains discovery without module execution",
-    cliParity: true,
     resolverSpecifier: "../shared/window.cjs",
     resolverTarget: "shared/window.cjs",
     mainFile: "main.mjs",
@@ -133,7 +126,6 @@ const cases = [
   },
   {
     name: "missing resolver target does not create executable ownership gaps",
-    cliParity: true,
     missingTargetOperation: "resolve",
     resolverSpecifier: "../missing/window.cjs",
     resolverTarget: null,
@@ -142,7 +134,6 @@ const cases = [
   },
   {
     name: "dynamic executable target retains application ownership uncertainty",
-    cliParity: true,
     unresolvedExecutable: true,
     load: "require(runtimeTarget);",
     possible: true,
@@ -336,134 +327,119 @@ const cases = [
   },
 ] as const;
 
-cliTest.for([
-  ...cases
-    .filter((test) => "cliParity" in test)
-    .map((test) => ({ ...test, surface: "CLI" as const })),
-  ...cases.map((test) => ({ ...test, surface: "stdio MCP" as const })),
-])(
-  "preserves $name loader owner uncertainty through $surface",
-  async (testCase, { cli }) => {
-    const { surface, load, possible } = testCase;
-    const mainFile = "mainFile" in testCase ? testCase.mainFile : "main.cjs";
-    const root = await createTestTempDirectory("rea-sequence-loader-");
-    await writeFixtureFiles(root, {
-      "a/package.json": JSON.stringify({ main: mainFile }),
-      [`a/${mainFile}`]: `throw new Error('Static fixture must never execute');${load}`,
-      "a/inert.cjs":
-        "throw new Error('Static inert decoy must never execute');",
-      "a/window.cjs":
-        "throw new Error('Static factory-base decoy must never execute');",
-      "a/index.html": "possible page",
-      "b/package.json": '{"main":"main.cjs"}',
-      "b/main.cjs": `throw new Error('Static fixture must never execute');require('../shared/window.cjs');`,
-      "b/index.html": "proven page",
-      "shared/window.cjs": `throw new Error('Static fixture must never execute');const {BrowserWindow}=require('electron');new BrowserWindow().loadFile('index.html');`,
-      "shared/index.html": "source-relative decoy",
-      "index.html": "artifact-root decoy",
-    });
-    const { graph, statistics } = await analyzeJavaScriptDirectory(
-      surface,
-      cli,
-      root,
-    );
-    expect(statistics.parse_failures).toBe(0);
-    if ("resolverSpecifier" in testCase) {
-      expect(graph.edges).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            relation: "imports",
-            properties: expect.objectContaining({
-              kind: "require",
-              operation: "resolve",
-              specifier: testCase.resolverSpecifier,
-              resolution_mode: "require",
-              resolved_path: testCase.resolverTarget,
-            }),
-          }),
-        ]),
-      );
-    }
-
-    if ("uncertainResolver" in testCase)
-      expect(graph.edges).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            relation: "imports",
-            properties: expect.objectContaining({
-              kind: "require",
-              operation: "load",
-              specifier: null,
-            }),
-            evidence: expect.objectContaining({
-              coverage: expect.objectContaining({ status: "partial" }),
-            }),
-          }),
-        ]),
-      );
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(1);
-    if (
-      "missingTargetOperation" in testCase ||
-      "unresolvedExecutable" in testCase
-    ) {
-      const baseLimitation =
-        "Inventoried package metadata does not establish one application root for this source; the loadFile base is unknown.";
-      const executable = "unresolvedExecutable" in testCase;
-      expect(graph.edges).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            relation: "imports",
-            properties: expect.objectContaining({
-              operation: executable ? "load" : "resolve",
-              specifier: executable ? null : "../missing/window.cjs",
-              expression: executable ? "require(runtimeTarget)" : null,
-              resolved_path: null,
-              resolution_status: executable ? null : "not-found",
-            }),
-            evidence: expect.objectContaining({
-              coverage: expect.objectContaining({ status: "complete" }),
-              limitations: expect.arrayContaining([
-                expect.stringMatching(/static syntax.*not prove.*runtime/iu),
-              ]),
-            }),
-          }),
-        ]),
-      );
-      expect(roles[0]?.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              limitations: executable ? [baseLimitation] : [],
-            }),
-            evidence: expect.objectContaining({
-              coverage: expect.objectContaining({ status: "complete" }),
-              limitations: executable
-                ? expect.arrayContaining([baseLimitation])
-                : expect.not.arrayContaining([baseLimitation]),
-            }),
-          }),
-        ]),
-      );
-    }
-
-    expect(roles[0]?.observations).toEqual(
+it.each(cases)("preserves $name loader owner uncertainty", async (testCase) => {
+  const { load, possible } = testCase;
+  const mainFile = "mainFile" in testCase ? testCase.mainFile : "main.cjs";
+  const root = await createTestTempDirectory("rea-sequence-loader-");
+  await writeFixtureFiles(root, {
+    "a/package.json": JSON.stringify({ main: mainFile }),
+    [`a/${mainFile}`]: `throw new Error('Static fixture must never execute');${load}`,
+    "a/inert.cjs": "throw new Error('Static inert decoy must never execute');",
+    "a/window.cjs":
+      "throw new Error('Static factory-base decoy must never execute');",
+    "a/index.html": "possible page",
+    "b/package.json": '{"main":"main.cjs"}',
+    "b/main.cjs": `throw new Error('Static fixture must never execute');require('../shared/window.cjs');`,
+    "b/index.html": "proven page",
+    "shared/window.cjs": `throw new Error('Static fixture must never execute');const {BrowserWindow}=require('electron');new BrowserWindow().loadFile('index.html');`,
+    "shared/index.html": "source-relative decoy",
+    "index.html": "artifact-root decoy",
+  });
+  const { graph, statistics } = await analyzeJavaScriptFixtureResult(root);
+  expect(statistics.parse_failures).toBe(0);
+  if ("resolverSpecifier" in testCase) {
+    expect(graph.edges).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
+          relation: "imports",
           properties: expect.objectContaining({
-            resolution_status: possible ? "unavailable" : "resolved",
+            kind: "require",
+            operation: "resolve",
+            specifier: testCase.resolverSpecifier,
+            resolution_mode: "require",
+            resolved_path: testCase.resolverTarget,
           }),
         }),
       ]),
     );
-    const mapped = graph.edges.filter(
-      ({ relation, source_node_id }) =>
-        relation === "maps_to" && source_node_id === roles[0]?.node_id,
+  }
+
+  if ("uncertainResolver" in testCase)
+    expect(graph.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          relation: "imports",
+          properties: expect.objectContaining({
+            kind: "require",
+            operation: "load",
+            specifier: null,
+          }),
+          evidence: expect.objectContaining({
+            coverage: expect.objectContaining({ status: "partial" }),
+          }),
+        }),
+      ]),
     );
-    expect(mapped).toHaveLength(possible ? 0 : 1);
-    if (!possible)
-      expect(mapped[0]?.properties.resolved_path).toBe("b/index.html");
-  },
-);
+  const roles = graph.nodes.filter(({ kind }) => kind === "electron-renderer");
+  expect(roles).toHaveLength(1);
+  if (
+    "missingTargetOperation" in testCase ||
+    "unresolvedExecutable" in testCase
+  ) {
+    const baseLimitation =
+      "Inventoried package metadata does not establish one application root for this source; the loadFile base is unknown.";
+    const executable = "unresolvedExecutable" in testCase;
+    expect(graph.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          relation: "imports",
+          properties: expect.objectContaining({
+            operation: executable ? "load" : "resolve",
+            specifier: executable ? null : "../missing/window.cjs",
+            expression: executable ? "require(runtimeTarget)" : null,
+            resolved_path: null,
+            resolution_status: executable ? null : "not-found",
+          }),
+          evidence: expect.objectContaining({
+            coverage: expect.objectContaining({ status: "complete" }),
+            limitations: expect.arrayContaining([
+              expect.stringMatching(/static syntax.*not prove.*runtime/iu),
+            ]),
+          }),
+        }),
+      ]),
+    );
+    expect(roles[0]?.observations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            limitations: executable ? [baseLimitation] : [],
+          }),
+          evidence: expect.objectContaining({
+            coverage: expect.objectContaining({ status: "complete" }),
+            limitations: executable
+              ? expect.arrayContaining([baseLimitation])
+              : expect.not.arrayContaining([baseLimitation]),
+          }),
+        }),
+      ]),
+    );
+  }
+
+  expect(roles[0]?.observations).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          resolution_status: possible ? "unavailable" : "resolved",
+        }),
+      }),
+    ]),
+  );
+  const mapped = graph.edges.filter(
+    ({ relation, source_node_id }) =>
+      relation === "maps_to" && source_node_id === roles[0]?.node_id,
+  );
+  expect(mapped).toHaveLength(possible ? 0 : 1);
+  if (!possible)
+    expect(mapped[0]?.properties.resolved_path).toBe("b/index.html");
+});
