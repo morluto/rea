@@ -2730,3 +2730,106 @@ it("does not run cross-binding slot queries for imports without member writes ac
     spy.mockRestore();
   }
 });
+
+it.each([
+  `import * as ns from "express"; ns.default.Router = fake; const r = ns.default.Router(); r.get("/fake", h);`,
+  `import * as ns from "express"; ns.default.Router = fake; const R = ns.default.Router; const r = R(); r.get("/fake", h);`,
+  `import * as ns from "express"; import e from "express"; e.Router = fake; const R = ns.default.Router; const r = R(); r.get("/fake", h);`,
+  `import * as ns from "express"; ns.default.application.get = fake; const app = ns.default(); app.get("/fake", h);`,
+  `import * as ns from "express"; ns.default.Router.prototype.get = fake; const R = ns.default.Router; const r = R(); r.get("/fake", h);`,
+])(
+  "does not emit routes when the namespace default export object is mutated: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([]);
+  },
+);
+
+it.each([
+  {
+    source: `import * as ns from "express"; const R = ns.default.Router; const r = R(); r.get("/ok", h);`,
+    expected: "/ok",
+  },
+  {
+    source: `import * as ns from "express"; ns.default.Router = fake; const r = ns.Router(); r.get("/ns-ok", h);`,
+    expected: "/ns-ok",
+  },
+  {
+    source: `import * as ns from "express"; const R = ns.default.Router; ns.default.Router = fake; const r = R(); r.get("/ok-late", h);`,
+    expected: "/ok-late",
+  },
+  {
+    source: `import * as ns from "express"; const app = ns.default(); app.get("/okapp", h);`,
+    expected: "/okapp",
+  },
+])(
+  "still emits routes through unmodified or unaffected namespace default references: %s",
+  ({ source, expected }) => {
+    const facts = analyze(source, undefined, "server.mjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([expected]);
+  },
+);
+
+it.each([
+  {
+    label: "unrelated custom property",
+    writeFor: (i: number) => `e${i}.customField${i} = ${i};`,
+  },
+  {
+    label: "unrelated module helper",
+    writeFor: (i: number) => `e${i}.json = custom;`,
+  },
+])(
+  "does not run cross-binding slot queries for imports that only write unrelated slots ($label)",
+  ({ writeFor }) => {
+    const count = 12;
+    const imports = Array.from(
+      { length: count },
+      (_, index) => `import e${index} from "express";`,
+    ).join(" ");
+    const writes = Array.from({ length: count }, (_, index) =>
+      writeFor(index),
+    ).join(" ");
+    const creations = Array.from(
+      { length: count },
+      (_, index) => `const app${index} = e${index}();`,
+    ).join(" ");
+    const calls = Array.from(
+      { length: count },
+      (_, index) => `app${index}.get("/r${index}", h);`,
+    ).join(" ");
+    const source = `${imports} ${writes} ${creations} ${calls}`;
+    const expectedPaths = new Set(
+      Array.from({ length: count }, (_, index) => `/r${index}`),
+    );
+    const spy = vi.spyOn(effectLog, "semanticBindingMemberWritesObservedAt");
+    try {
+      const facts = analyze(source, undefined, "server.mjs");
+      const paths = facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path);
+      expect(new Set(paths)).toEqual(expectedPaths);
+      expect(paths.length).toBe(count);
+      const importNames = new Set(
+        Array.from({ length: count }, (_, index) => `e${index}`),
+      );
+      const crossBindingCalls = spy.mock.calls.filter(
+        ([, binding, , read]) =>
+          importNames.has(binding.name) &&
+          read.capturedAt !== undefined &&
+          binding.definitions.some(({ kind }) => kind === "import"),
+      );
+      expect(crossBindingCalls.length).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);

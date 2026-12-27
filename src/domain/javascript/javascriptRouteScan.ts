@@ -40,6 +40,7 @@ import {
 import { semanticBindingAtRead } from "./javascriptSemanticMutationInitializers.js";
 import {
   bindingHasMemberWrites,
+  bindingHasMemberWritesMatching,
   opaqueCodeMayRebindBinding,
   semanticBindingEscapesMayPrecede,
   semanticBindingMemberWritesMayPrecede,
@@ -393,12 +394,17 @@ const moduleSlotReferenceUnmodified = (
   const state = index.bindings;
   if (!state.memberMutationFactsComplete) return false;
   const targetPath = expressFactoryImportedPath(origin);
+  const relativePath: string[] = [];
   let rootNode: t.Node = current;
   while (
     t.isMemberExpression(rootNode) ||
     t.isOptionalMemberExpression(rootNode)
-  )
+  ) {
+    const key = semanticStaticPropertyKey(rootNode.property, rootNode.computed);
+    if (key === null) return false;
+    relativePath.unshift(key);
     rootNode = unwrapJavaScriptExpression(rootNode.object).node;
+  }
   if (!t.isIdentifier(rootNode)) {
     if (!modulePathsUnmodified(origin.specifier, [targetPath], site, index))
       return false;
@@ -414,17 +420,27 @@ const moduleSlotReferenceUnmodified = (
     !rootPath.every((key, i) => targetPath[i] === key)
   )
     return false;
-  const mutableExportsRoot =
-    rootOrigin === undefined ||
-    expressModuleObjectKind(rootOrigin, index) !== "namespace";
+  let slotHolderNode: t.Node = current;
+  for (let depth = 0; depth < targetPath.length; depth++) {
+    const holder = unwrapJavaScriptExpression(slotHolderNode).node;
+    if (!t.isMemberExpression(holder) && !t.isOptionalMemberExpression(holder))
+      break;
+    slotHolderNode = unwrapJavaScriptExpression(holder.object).node;
+  }
+  const slotHolderOrigin =
+    targetPath.length === 0
+      ? rootOrigin
+      : expressFactoryOrigin(slotHolderNode, index);
+  const mutableExportsSlot =
+    slotHolderOrigin === undefined ||
+    expressModuleObjectKind(slotHolderOrigin, index) === "exports";
   if (
-    mutableExportsRoot &&
+    mutableExportsSlot &&
     (!modulePathsUnmodified(origin.specifier, [targetPath], site, index) ||
       (targetPath.length > 0 &&
         !siblingModuleExportsSlotUnmodified(targetPath, site, index)))
   )
     return false;
-  const relativePath = targetPath.slice(rootPath.length);
   return bindingEffectsUnmodifiedAt(
     rootNode,
     binding,
@@ -570,13 +586,16 @@ const prototypeSlotEffectAffects = (
   slotPaths: readonly (readonly string[])[],
   creationNode: t.Node,
   index: JavaScriptBindingIndex,
+  rootExportsPath: readonly string[] = [],
 ): boolean => {
   if (effectPath === undefined) return false;
   for (const slotPath of slotPaths) {
     if (!isPropertyPathPrefix(effectPath, slotPath)) continue;
     if (effectPath.length === slotPath.length || effectKind === "escape")
       return true;
-    if (effectPath.length === 1 && effectPath[0] === "Router") continue;
+    const relativeEffectPath = effectPath.slice(rootExportsPath.length);
+    if (relativeEffectPath.length === 1 && relativeEffectPath[0] === "Router")
+      continue;
     if (semanticEffectMayPrecede(index.bindings, creationNode, effectNode))
       return true;
   }
@@ -606,6 +625,10 @@ interface ExpressHelperContext {
   readonly cache: Map<t.Node, boolean>;
   readonly moduleBindings: readonly ExpressModuleBindingRef[];
   readonly writtenModuleBindings: readonly ExpressModuleBindingRef[];
+  readonly slotRelevantBindingsCache: Map<
+    string,
+    readonly ExpressModuleBindingRef[]
+  >;
   readonly effectBuckets: ReadonlyMap<
     string,
     readonly JavaScriptSemanticRequiredModuleEffect[]
@@ -647,6 +670,7 @@ const createExpressHelperContext = (
     writtenModuleBindings: moduleBindings.filter(({ binding }) =>
       bindingHasMemberWrites(binding),
     ),
+    slotRelevantBindingsCache: new Map(),
     effectBuckets,
   };
 };
@@ -759,6 +783,7 @@ const bindingPrototypeSlotsUnmodified = (
   creationNode: t.Node,
   index: JavaScriptBindingIndex,
   helpers: ExpressHelperContext,
+  rootExportsPath: readonly string[] = [],
 ): boolean => {
   const state = index.bindings;
   if (!state.memberMutationFactsComplete) return false;
@@ -775,6 +800,7 @@ const bindingPrototypeSlotsUnmodified = (
         relativeSlotPaths,
         creationNode,
         index,
+        rootExportsPath,
       )
     )
       return false;
@@ -813,25 +839,48 @@ const bindingPrototypeSlotsUnmodified = (
   }
   return true;
 };
+const slotRelevantModuleBindings = (
+  helpers: ExpressHelperContext,
+  slotPaths: readonly (readonly string[])[],
+): readonly ExpressModuleBindingRef[] => {
+  const cacheKey = JSON.stringify(slotPaths);
+  const cached = helpers.slotRelevantBindingsCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const relevant = helpers.writtenModuleBindings.filter(
+    ({ binding, objectKind }) =>
+      slotPaths.some((slotPath) => {
+        const bindingSlotPath =
+          objectKind === "namespace" ? ["default", ...slotPath] : slotPath;
+        return bindingHasMemberWritesMatching(binding, (writePath) =>
+          isPropertyPathPrefix(writePath, bindingSlotPath),
+        );
+      }),
+  );
+  helpers.slotRelevantBindingsCache.set(cacheKey, relevant);
+  return relevant;
+};
 const moduleBindingsPrototypeSlotsUnmodified = (
-  moduleBindings: ExpressHelperContext["writtenModuleBindings"],
+  helpers: ExpressHelperContext,
   slotPaths: readonly (readonly string[])[],
   site: t.Node,
   creationNode: t.Node,
   index: JavaScriptBindingIndex,
 ): boolean => {
   const state = index.bindings;
-  for (const { binding: moduleBinding, objectKind } of moduleBindings) {
+  const relevantBindings = slotRelevantModuleBindings(helpers, slotPaths);
+  for (const { binding: moduleBinding, objectKind } of relevantBindings) {
     const { binding: observed } = semanticBindingAtRead(
       moduleBinding,
       site,
       state,
     );
     for (const slotPath of slotPaths) {
+      const bindingSlotPath =
+        objectKind === "namespace" ? ["default", ...slotPath] : slotPath;
       const { writes } = semanticBindingMemberWritesObservedAt(
         state,
         moduleBinding,
-        slotPath,
+        bindingSlotPath,
         {
           at: () => site,
           capturedAt: () => creationNode,
@@ -843,7 +892,7 @@ const moduleBindingsPrototypeSlotsUnmodified = (
         hasFreshProjectedReceiver,
       );
       for (const write of writes) {
-        if (write.path.length < slotPath.length) {
+        if (write.path.length < bindingSlotPath.length) {
           if (
             objectKind === "exports" &&
             !(write.path.length === 1 && write.path[0] === "Router") &&
@@ -886,7 +935,7 @@ const expressPrototypeMethodUnmodified = (
   if (moduleModified) return false;
   if (
     !moduleBindingsPrototypeSlotsUnmodified(
-      helpers.writtenModuleBindings,
+      helpers,
       slotPaths,
       site,
       receiver.creationNode,
@@ -897,6 +946,16 @@ const expressPrototypeMethodUnmodified = (
   let current: t.Node = receiver.factoryNode;
   const seen = new Set<string>();
   for (let depth = 0; depth < EXPRESS_PROVENANCE_MAX_DEPTH; depth++) {
+    const factoryPrefixKeys: string[] = [];
+    let cursor: t.Node = current;
+    while (
+      t.isMemberExpression(cursor) ||
+      t.isOptionalMemberExpression(cursor)
+    ) {
+      const key = semanticStaticPropertyKey(cursor.property, cursor.computed);
+      if (key !== null) factoryPrefixKeys.unshift(key);
+      cursor = unwrapJavaScriptExpression(cursor.object).node;
+    }
     while (
       t.isMemberExpression(current) ||
       t.isOptionalMemberExpression(current)
@@ -907,15 +966,26 @@ const expressPrototypeMethodUnmodified = (
     const binding = index.bindingForReferenceAt(current);
     if (binding === undefined) return false;
     const rootOrigin = expressFactoryOrigin(current, index);
+    const rootObjectKind =
+      rootOrigin === undefined
+        ? undefined
+        : expressModuleObjectKind(rootOrigin, index);
     const rootModulePath =
       rootOrigin === undefined ? [] : expressFactoryImportedPath(rootOrigin);
-    const relativeSlotPaths = slotPaths
-      .filter(
-        (slotPath) =>
-          rootModulePath.length <= slotPath.length &&
-          rootModulePath.every((key, i) => slotPath[i] === key),
-      )
-      .map((slotPath) => slotPath.slice(rootModulePath.length));
+    const rootExportsPath =
+      rootObjectKind === "namespace" && factoryPrefixKeys[0] === "default"
+        ? ["default"]
+        : [];
+    const relativeSlotPaths =
+      rootExportsPath.length > 0
+        ? slotPaths.map((slotPath) => [...rootExportsPath, ...slotPath])
+        : slotPaths
+            .filter(
+              (slotPath) =>
+                rootModulePath.length <= slotPath.length &&
+                rootModulePath.every((key, i) => slotPath[i] === key),
+            )
+            .map((slotPath) => slotPath.slice(rootModulePath.length));
     if (
       relativeSlotPaths.length > 0 &&
       !bindingPrototypeSlotsUnmodified(
@@ -926,6 +996,7 @@ const expressPrototypeMethodUnmodified = (
         receiver.creationNode,
         index,
         helpers,
+        rootExportsPath,
       )
     )
       return false;

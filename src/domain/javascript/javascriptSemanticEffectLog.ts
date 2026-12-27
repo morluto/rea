@@ -733,6 +733,11 @@ export const bindingHasMemberWrites = (
   binding: JavaScriptSemanticBindingState,
 ): boolean => binding.memberWrites.length > 0;
 
+export const bindingHasMemberWritesMatching = (
+  binding: JavaScriptSemanticBindingState,
+  matches: (effectPath: JavaScriptSemanticPropertyPath) => boolean,
+): boolean => binding.memberWrites.some((effect) => matches(effect.path));
+
 export const bindingEffectsConfinedToReceiverCalls = (
   binding: JavaScriptSemanticBindingState,
   matchesCall: (node: t.Node) => boolean,
