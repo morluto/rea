@@ -399,6 +399,55 @@ it("retains GNU build ID and ABI from program or section notes", async () => {
   }
 });
 
+it.each([true, false])(
+  "reads an ABI tag only from a 16-byte GNU descriptor (little-endian: %s)",
+  async (little) => {
+    const abi = (os: number, bytes = 16) => {
+      const descriptor = Buffer.alloc(Math.max(bytes, 16));
+      const words = [os, 0x01020304, 0x10203040, 0x80010203];
+      for (const [index, word] of words.entries())
+        if (little) descriptor.writeUInt32LE(word, index * 4);
+        else descriptor.writeUInt32BE(word, index * 4);
+      return descriptor.subarray(0, bytes);
+    };
+    const report = await parse(
+      elfNoteFixture({
+        little,
+        ownership: "section",
+        notes: Buffer.concat([
+          elfNote("GNU", 1, abi(0), little),
+          elfNote("GNU", 1, abi(0x01000000), little),
+          elfNote("GNU", 1, abi(0, 12), little),
+          elfNote("GNU", 1, abi(0, 20), little),
+          elfNote("OTHER", 1, abi(0), little),
+        ]),
+      }),
+    );
+    const version = {
+      major: 0x01020304,
+      minor: 0x10203040,
+      subminor: 0x80010203,
+    };
+    expect(report.entries.map(({ gnu }) => gnu?.abi_tag ?? null)).toEqual([
+      { os: 0, os_name: "linux", ...version },
+      { os: 0x01000000, os_name: null, ...version },
+      null,
+      null,
+      null,
+    ]);
+    expect(report.entries.map(({ gnu }) => gnu === null)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      true,
+    ]);
+    expect(report.entries.map(({ descriptor }) => descriptor.bytes)).toEqual([
+      16, 16, 12, 20, 16,
+    ]);
+  },
+);
+
 it.each([
   [32, true],
   [32, false],

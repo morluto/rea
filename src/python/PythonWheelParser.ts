@@ -26,7 +26,8 @@ import {
 import {
   parsePythonWheelEntryPoints,
   parsePythonWheelHeaders,
-  pythonWheelRecordRows,
+  PYTHON_WHEEL_RECORD_CHECKPOINT,
+  pythonWheelRecordSteps,
   pythonWheelHeaderValue,
   pythonWheelHeaderValues,
   type PythonWheelRecordRow,
@@ -41,6 +42,7 @@ import {
   ArtifactReaderFailure,
   assertArtifactReadActive,
   isZipFileEntry,
+  yieldArtifactRead,
   RandomAccessZipReader,
   readBoundedZipMember,
   readZipMemberData,
@@ -549,7 +551,11 @@ export const parsePythonWheel = async (
       let malformedRows = 0;
       let repeatedRows = 0;
       let withoutMemberOmitted = 0;
-      for (const row of pythonWheelRecordRows(recordText.text)) {
+      for (const row of pythonWheelRecordSteps(recordText.text)) {
+        if (row === PYTHON_WHEEL_RECORD_CHECKPOINT) {
+          if (signal !== undefined) await yieldArtifactRead(signal);
+          continue;
+        }
         if (row === undefined) {
           malformedRows += 1;
           continue;

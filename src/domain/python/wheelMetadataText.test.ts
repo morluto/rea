@@ -3,7 +3,8 @@ import { expect, it } from "vitest";
 import {
   parsePythonWheelEntryPoints,
   parsePythonWheelHeaders,
-  pythonWheelRecordRows,
+  PYTHON_WHEEL_RECORD_CHECKPOINT,
+  pythonWheelRecordSteps,
   pythonWheelHeaderValue,
   pythonWheelHeaderValues,
 } from "./wheelMetadataText.js";
@@ -114,7 +115,9 @@ it("reads entry point groups as declared text", () => {
 });
 
 const readRecord = (text: string) => {
-  const rows = [...pythonWheelRecordRows(text)];
+  const rows = [...pythonWheelRecordSteps(text)].filter(
+    (row) => row !== PYTHON_WHEEL_RECORD_CHECKPOINT,
+  );
   return {
     rows: rows.filter((row) => row !== undefined),
     malformedRows: rows.filter((row) => row === undefined).length,
@@ -195,8 +198,20 @@ it.each([
   expect(readRecord(`${row}\n`)).toEqual({ rows: [], malformedRows: 1 });
 });
 
+it("yields within a long quoted RECORD field without dropping the following row", () => {
+  const path = `demo/${"a".repeat(12_000)},name.py`;
+  const steps = pythonWheelRecordSteps(`"${path}",,\r\ndemo/b.py,,\r\n`);
+  expect(steps.next().value).toBe(PYTHON_WHEEL_RECORD_CHECKPOINT);
+  expect(
+    [...steps].filter((row) => row !== PYTHON_WHEEL_RECORD_CHECKPOINT),
+  ).toEqual([
+    { path, algorithm: null, digest: null, size: null },
+    { path: "demo/b.py", algorithm: null, digest: null, size: null },
+  ]);
+});
+
 it("yields rows one at a time, so a caller can stop before the rest are built", () => {
-  const rows = pythonWheelRecordRows("x,,\n".repeat(1_000_000));
+  const rows = pythonWheelRecordSteps("x,,\n".repeat(1_000_000));
   expect(rows.next().value).toMatchObject({ path: "x" });
   expect(rows.next().done).toBe(false);
 });
