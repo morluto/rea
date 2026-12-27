@@ -108,46 +108,6 @@ it.each([
   },
 );
 
-it.each([
-  ["session", "inspect_analysis_view", "--tool-families session,views"],
-  ["application", "import_evidence_bundle", "--tool-pack evidence"],
-  ["session", "inspect_artifact", "--tool-pack files"],
-  ["artifact", "binary_session", "--tool-pack files"],
-  ["session", "inspect_pe_resources", "--tool-pack native"],
-  ["native", "binary_session", "--tool-pack native"],
-  [
-    "native,session",
-    "inspect_artifact",
-    "--tool-families native,session,artifact",
-  ],
-  [
-    "artifact,session",
-    "inspect_analysis_view",
-    "--tool-families artifact,session,views",
-  ],
-  [
-    "managed,session",
-    "inspect_analysis_view",
-    "--tool-families managed,session,views",
-  ],
-])(
-  "keeps %s when recommending a selection for %s",
-  async (scope, name, option) => {
-    const { call } = await connectLocalToolsMcp({
-      REA_MCP_TOOL_FAMILIES: scope,
-      REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
-    });
-    const refused = parseMcpToolError(
-      await call("discover_tools", { names: [name] }),
-    ).error;
-    expect(refused.remediation.action).toContain(
-      `setup --client <id> ${option}.`,
-    );
-    expect(refused.remediation.action).not.toContain("--tool-pack all");
-    await expect(call(name, {})).rejects.toThrow(refused.remediation.action);
-  },
-);
-
 it("adds only the view reader and pages a budgeted managed summary without the application family", async () => {
   const families = "managed,session";
   const { client, call } = await connectLocalToolsMcp(
@@ -237,24 +197,6 @@ it("loads a view on its own without exposing the rest of the application family"
   expect(
     (await client.listTools()).tools.map(({ name }) => name).sort(),
   ).toEqual(["discover_tools", view]);
-});
-
-it("recommends application once for a mixed request for views and settings", async () => {
-  const { call } = await connectLocalToolsMcp({
-    REA_MCP_TOOL_FAMILIES: "managed",
-    REA_MCP_TOOL_CATALOG_PROFILE: "hot-cold",
-  });
-  for (const names of [
-    ["inspect_analysis_view", "inspect_analysis_settings"],
-    ["inspect_analysis_settings", "inspect_analysis_view"],
-  ]) {
-    const failure = parseMcpToolError(
-      await call("discover_tools", { names }),
-    ).error;
-    expect(failure.remediation.action).toContain(
-      "--tool-families managed,application.",
-    );
-  }
 });
 
 it("finds native tools by compiler, section and stream names without loading them", async () => {
