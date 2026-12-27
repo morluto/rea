@@ -1297,6 +1297,73 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     expect(vtCandidate?.omitted_locations).toBe(2);
   });
 
+  it("ranks the uImage architecture with more CRC-verified headers ahead of one that only appears first", async () => {
+    const armUImage = buildUImage({
+      arch: 2,
+      compression: 0,
+      loadAddress: 0x80008000,
+      entryPoint: 0x80008000,
+      payload: Buffer.alloc(0),
+    });
+    const mipsUImage = buildUImage({
+      arch: 5,
+      compression: 0,
+      loadAddress: 0x80010000,
+      entryPoint: 0x80010000,
+      payload: Buffer.alloc(0),
+    });
+    const mipsFirst = Buffer.concat([
+      mipsUImage,
+      armUImage,
+      armUImage,
+      armUImage,
+      armUImage,
+    ]);
+    const armFirst = Buffer.concat([
+      armUImage,
+      armUImage,
+      armUImage,
+      armUImage,
+      mipsUImage,
+    ]);
+    const families = (
+      report: Awaited<ReturnType<typeof scanFirmwareArchitectureCandidates>>,
+    ) =>
+      report.candidates
+        .filter((candidate) => candidate.detector === "uimage-header")
+        .map((candidate) => candidate.cpu_family);
+
+    const mipsFirstReport = await scanFixture(
+      "/tmp/mips-then-arm.bin",
+      "6",
+      mipsFirst,
+    );
+    const armFirstReport = await scanFixture(
+      "/tmp/arm-then-mips.bin",
+      "7",
+      armFirst,
+    );
+
+    expect(mipsFirstReport.uimage_headers.total).toBe(5);
+    expect(armFirstReport.uimage_headers.total).toBe(5);
+    expect(mipsFirstReport.uimage_headers.items[0]?.ih_arch_name).toBe("mips");
+    expect(families(mipsFirstReport)).toEqual(["arm", "mips"]);
+    expect(families(armFirstReport)).toEqual(["arm", "mips"]);
+    expect(
+      mipsFirstReport.candidates.find(
+        (candidate) =>
+          candidate.detector === "uimage-header" &&
+          candidate.cpu_family === "arm",
+      )?.rank,
+    ).toBeLessThan(
+      mipsFirstReport.candidates.find(
+        (candidate) =>
+          candidate.detector === "uimage-header" &&
+          candidate.cpu_family === "mips",
+      )?.rank ?? 0,
+    );
+  });
+
   it("recognizes x86_64 leave;ret functions, keeps uImage ppc width unknown, and preserves MIPS n32 ELF declarations", async () => {
     const x64LeaveBlob = Buffer.alloc(128, 0x90);
     for (let i = 0; i < 5; i += 1) {
