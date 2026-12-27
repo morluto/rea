@@ -1,13 +1,12 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-cliTest("retains conditional built-in effects", async ({ cli }) => {
+it("retains conditional built-in effects", async () => {
   const root = await createTestTempDirectory("rea-conditional-builtins-");
   const source = `
       const fs = require('fs');
@@ -37,7 +36,7 @@ cliTest("retains conditional built-in effects", async ({ cli }) => {
     join(root, "mutation.mjs"),
     `import http from 'http'; require('http').get = custom; http.get('http://example.test');`,
   );
-  const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const result = await analyzeJavaScriptFixtureResult(root);
   const graph = result.semantic_graph;
   for (const [path, candidate] of [
     ["candidate.MJS", true],
@@ -141,57 +140,46 @@ cliTest("retains conditional built-in effects", async ({ cli }) => {
   }
 });
 
-cliTest(
-  "preserves child-process rejection and unresolved admission",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-builtin-admission-");
-    const cases = [
-      ["rejected", 'const child=cp.spawn("tool",[],{cwd:5});', false],
-      [
-        "qualified",
-        'const child=cp.spawn("tool",[],{cwd:new globalThis.URL("file:///tmp/")});',
-        true,
-      ],
-      [
-        "unknown",
-        'const child=cp.spawn("tool",[],{cwd:new DirectoryURL()});',
-        true,
-      ],
-    ] as const;
-    for (const [name, body] of cases) {
-      await writeFile(
-        join(root, name + ".mjs"),
-        'import cp from "node:child_process";' +
-          "function entry(){" +
-          body +
-          "}",
-      );
-    }
-    const { semantic_graph: graph } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      root,
+it("preserves child-process rejection and unresolved admission", async () => {
+  const root = await createTestTempDirectory("rea-builtin-admission-");
+  const cases = [
+    ["rejected", 'const child=cp.spawn("tool",[],{cwd:5});', false],
+    [
+      "qualified",
+      'const child=cp.spawn("tool",[],{cwd:new globalThis.URL("file:///tmp/")});',
+      true,
+    ],
+    [
+      "unknown",
+      'const child=cp.spawn("tool",[],{cwd:new DirectoryURL()});',
+      true,
+    ],
+  ] as const;
+  for (const [name, body] of cases) {
+    await writeFile(
+      join(root, name + ".mjs"),
+      'import cp from "node:child_process";' + "function entry(){" + body + "}",
     );
-    for (const [name, , retained] of cases) {
-      const nodes = graph.nodes.filter(
-        (node) =>
-          node.identity.module_path === name + ".mjs" &&
-          node.kind === "child-process",
-      );
-      expect(nodes, name).toHaveLength(retained ? 1 : 0);
-      const ids = new Set(nodes.map((node) => node.node_id));
-      const links = graph.relations.filter(
-        (relation) =>
-          relation.relation === "spawns" &&
-          (ids.has(relation.source_node_id) ||
-            ids.has(relation.target_node_id)),
-      );
-      expect(links, name).toHaveLength(retained ? 1 : 0);
-    }
-  },
-);
+  }
+  const { semantic_graph: graph } = await analyzeJavaScriptFixtureResult(root);
+  for (const [name, , retained] of cases) {
+    const nodes = graph.nodes.filter(
+      (node) =>
+        node.identity.module_path === name + ".mjs" &&
+        node.kind === "child-process",
+    );
+    expect(nodes, name).toHaveLength(retained ? 1 : 0);
+    const ids = new Set(nodes.map((node) => node.node_id));
+    const links = graph.relations.filter(
+      (relation) =>
+        relation.relation === "spawns" &&
+        (ids.has(relation.source_node_id) || ids.has(relation.target_node_id)),
+    );
+    expect(links, name).toHaveLength(retained ? 1 : 0);
+  }
+});
 
-cliTest("preserves TLS rejection and unresolved admission", async ({ cli }) => {
+it("preserves TLS rejection and unresolved admission", async () => {
   const root = await createTestTempDirectory("rea-builtin-admission-");
   const cases = [
     [
@@ -231,11 +219,7 @@ cliTest("preserves TLS rejection and unresolved admission", async ({ cli }) => {
       'import tls from "node:tls";' + "function entry(){" + body + "}",
     );
   }
-  const { semantic_graph: graph } = await analyzeJavaScriptDirectory(
-    "stdio MCP",
-    cli,
-    root,
-  );
+  const { semantic_graph: graph } = await analyzeJavaScriptFixtureResult(root);
   for (const [name, , retained] of cases) {
     const nodes = graph.nodes.filter(
       (node) =>
