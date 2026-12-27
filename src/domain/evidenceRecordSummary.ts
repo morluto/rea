@@ -859,6 +859,27 @@ const evidenceLinkScan = (
   };
 };
 
+function* orderEvidenceLinks(
+  links: readonly string[],
+  checkpoint: () => boolean,
+  pause: () => Generator<void>,
+): Generator<void, string[]> {
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const link of links) {
+    if (checkpoint()) yield* pause();
+    if (seen.has(link)) continue;
+    seen.add(link);
+    ordered.push(link);
+  }
+  const sorting = sortRowsSteps(ordered, compareUtf16Strings, checkpoint);
+  for (;;) {
+    const step = sorting.next();
+    if (step.done) return step.value;
+    yield* pause();
+  }
+}
+
 export function* inspectEvidenceLinkSteps(
   source: EvidenceRecordSource,
   filters: EvidenceRecordFilters = {},
@@ -889,7 +910,13 @@ export function* inspectEvidenceLinkSteps(
       matching += 1;
     } else if (!examined.has(id)) continue;
     const links = evidence.evidence_links;
-    for (const link of links.length < 2 ? links : uniqueSorted(links)) {
+    const orderedLinks =
+      links.length < 2
+        ? links
+        : cooperative
+          ? yield* orderEvidenceLinks(links, checkpoint, pause)
+          : uniqueSorted(links);
+    for (const link of orderedLinks) {
       if (checkpoint()) yield* pause();
       if (
         unfilteredClosure !== undefined &&
