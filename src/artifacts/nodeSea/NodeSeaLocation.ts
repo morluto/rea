@@ -69,6 +69,7 @@ import {
 } from "../../domain/apple/machoContainer.js";
 import { readElfFixedHeader } from "../../domain/elfFixedHeader.js";
 import {
+  MACHO_LOAD_COMMAND_HEADER_BYTES,
   MachoLoadCommandCursor,
   readMachoLoadCommandTableHeader,
 } from "../../domain/apple/machoLoadCommands.js";
@@ -433,8 +434,20 @@ const locateThinMachO = async (
   const cursor = new MachoLoadCommandCursor(framing.value);
   while (cursor.nextOffset !== null) {
     abortIfNeeded(carrier.signal);
-    const read = cursor.read(commands.subarray(cursor.nextOffset));
-    if (!read.ok) break;
+    const start = cursor.nextOffset;
+    const remaining = commands.subarray(start);
+    const read = cursor.read(remaining);
+    if (!read.ok) {
+      if (found.length === 0) break;
+      if (remaining.length < MACHO_LOAD_COMMAND_HEADER_BYTES)
+        throw truncatedArtifact("node-sea", NODE_SEA_MACHO_COMMANDS_TRUNCATED, {
+          field: "load_command",
+          offset: base + headerSize + start,
+          availableBytes: remaining.length,
+          requiredBytes: MACHO_LOAD_COMMAND_HEADER_BYTES,
+        });
+      throw formatFailure(`Mach-O Node SEA ${read.error}`);
+    }
     const { command: cmd, offset, size } = read.value;
     if (cmd === LC.SEGMENT || cmd === LC.SEGMENT_64) {
       const segment64 = cmd === LC.SEGMENT_64;
@@ -502,8 +515,10 @@ const locateThinMachO = async (
       }
     }
   }
-  if (found.length > 0 && !cursor.finish().ok)
-    throw truncatedFailure(NODE_SEA_MACHO_COMMANDS_TRUNCATED);
+  if (found.length > 0) {
+    const complete = cursor.finish();
+    if (!complete.ok) throw formatFailure(`Mach-O Node SEA ${complete.error}`);
+  }
   return { ranges: found };
 };
 

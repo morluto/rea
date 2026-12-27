@@ -11,7 +11,7 @@ export const MACHO_COMMON_HEADER_BYTES = 28;
 
 export const MAX_LOAD_COMMAND_BYTES = 16 * 1024 * 1024;
 
-const MACHO_LOAD_COMMAND_HEADER_BYTES = 8;
+export const MACHO_LOAD_COMMAND_HEADER_BYTES = 8;
 
 export const machoWordReader = (
   bytes: Uint8Array,
