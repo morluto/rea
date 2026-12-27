@@ -157,7 +157,6 @@ it.each([20, 36])(
 it.each([
   [20, Buffer.alloc(6), "malformed"],
   [36, payload(opaque, 0), "malformed"],
-
   [36, payload(Buffer.of(127, 128, 0, 0), 1, 1), "malformed"],
   [36, payload(Buffer.of(0, 0, 0, 1), 1, 1), "malformed"],
   [36, payload(alpha.subarray(1)), "malformed"],
