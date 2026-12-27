@@ -1324,6 +1324,8 @@
 
 - Stop validating more saved process captures when a caller cancels during an Evidence bundle read or export. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Report the first divergence as unknown when saved captures have incomparable process-tree event coverage. Other observed changes remain visible. [#333](https://github.com/morluto/rea/issues/333).
+
 - Stop hashing authenticated Evidence bundles when a caller cancels a comparison. A retry can compare the same bundles. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Send the final process cleanup status to MCP clients that cancel a capture when the progress channel is free. Cleanup can finish even if the client stops reading.
