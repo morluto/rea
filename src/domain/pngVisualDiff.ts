@@ -314,7 +314,6 @@ const parsePng = (
       "PNG encoding is not supported for pixel comparison.",
     );
   const pixels = BigInt(header.width) * BigInt(header.height);
-  // IHDR validation leaves grayscale or RGB, optionally with an alpha sample.
   const colorSamples = (header.colorType & 2) === 0 ? 1 : 3;
   const channels = colorSamples + ((header.colorType & 4) === 0 ? 0 : 1);
   const expectedRawBytes =

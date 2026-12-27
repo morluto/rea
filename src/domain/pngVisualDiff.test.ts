@@ -106,7 +106,6 @@ describe("PNG visual diff", () => {
   });
 
   it("unfilters grayscale scanlines before applying a transparency key", () => {
-    // Sub yields [8, 10], then Up yields [10, 9].
     const gray = createWebScreenshotArtifact(
       pngFromIdat(
         2,
