@@ -31,7 +31,7 @@ export const collectViewPages = <Row>() => {
   const rows: Row[] = [];
   const sizes: number[] = [];
   let oversized = 0;
-  let total = 0;
+  let total: number | undefined;
   return {
     add(page: object, pageRows: readonly Row[]): number | null {
       expect(pageRows.length).toBeGreaterThan(0);
@@ -42,7 +42,8 @@ export const collectViewPages = <Row>() => {
       rows.push(...pageRows);
       sizes.push(pageRows.length);
       const { coverage } = pageCoverageSchema.parse(page);
-      total = coverage.total;
+      total ??= coverage.total;
+      expect(coverage.total).toBe(total);
       if (coverage.next_offset !== null)
         expect(coverage.next_offset).toBe(rows.length);
       return coverage.next_offset;
