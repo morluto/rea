@@ -127,6 +127,8 @@
 
 - Shorten the shared MCP `detail` guidance and keep the paging instructions for retained Evidence. [#13302](https://github.com/morluto/rea/issues/13302).
 
+- Preserve source parameters when the first row of a retained Evidence array fits the page allowance with those parameters. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Flag conflicting KTX and KTX2 face declarations while keeping readable mip levels, including the single stored level of a paletted KTX texture. [#25567](https://github.com/morluto/rea/pull/25567). Thanks @2SinceJuly.
 
 - Read a HAR file that Chrome or Edge DevTools saved before a page finished loading. REA refused the whole file because its page load time was `null`. [#25306](https://github.com/morluto/rea/pull/25306). Thanks @Plastic-time.

@@ -3118,7 +3118,7 @@ it("pages retained raw array rows without losing the parent and refuses an overs
 it("keeps recorded parameters until the first row actually exceeds the page allowance", async () => {
   const { client, session } = await connect();
   const parameters = { query: "q".repeat(1024) };
-  const read = async (row: string) => {
+  const read = async (row: string, limit = 1) => {
     const parent = createEvidence(
       {
         path: "/fixtures/raw-native",
@@ -3138,7 +3138,7 @@ it("keeps recorded parameters until the first row actually exceeds the page allo
       name: "inspect_analysis_view",
       arguments: {
         source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
-        view: { kind: "recorded-array", path: ["values"], offset: 0, limit: 1 },
+        view: { kind: "recorded-array", path: ["values"], offset: 0, limit },
       },
     });
     expect(response.isError).not.toBe(true);
@@ -3148,7 +3148,7 @@ it("keeps recorded parameters until the first row actually exceeds the page allo
   };
   const overhead = Buffer.byteLength(JSON.stringify(await read("")));
   const row = "x".repeat(ANALYSIS_VIEW_PAGE_BYTES - overhead);
-  const exact = await read(row);
+  const exact = await read(row, 2);
   expect(Buffer.byteLength(JSON.stringify(exact))).toBe(
     ANALYSIS_VIEW_PAGE_BYTES,
   );
