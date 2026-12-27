@@ -192,6 +192,30 @@ describe("x64 PE exception directory", () => {
     });
   });
 
+  it("marks undefined x64 unwind flag bits as uninterpreted coverage", async () => {
+    const clean = await report({
+      entries: [primary],
+      blobs: [{ rva: primary.unwind, bytes: unwindInfo(0x1, 0) }],
+    });
+    expect(clean.coverage.status).toBe("complete");
+    expect(clean.limitations.join("\n")).not.toContain("UNWIND_INFO header");
+
+    const unknown = await report({
+      entries: [primary],
+      blobs: [{ rva: primary.unwind, bytes: unwindInfo(0x18, 0) }],
+    });
+    expect(unknown.coverage).toMatchObject({
+      status: "partial",
+      entries_with_issues: 0,
+      unknown_entries: 0,
+    });
+    expect(unknown.entries[0]).toMatchObject({
+      kind: "primary",
+      unwind_flags: [],
+    });
+    expect(unknown.limitations.at(-1)).toContain("carries 0x18");
+  });
+
   it("pages one kind while counting every entry", async () => {
     const value = await report(CHAINED_IMAGE, { kind: "chained", limit: 2 });
     expect(value.entries.map(({ index }) => index)).toEqual([1, 2]);

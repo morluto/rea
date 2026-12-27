@@ -102,6 +102,34 @@ interface UnwindContext extends UnwindSource {
   readonly table: Table;
 }
 
+const undefinedFlagBits = (
+  table: Table,
+): {
+  readonly entries: number;
+  readonly index: number;
+  readonly bits: number;
+  readonly unwindRva: number;
+} => {
+  let entries = 0;
+  let index = -1;
+  let bits = 0;
+  let unwindRva = 0;
+  for (let at = 0; at < table.count; at++) {
+    const flags = table.flags[at]!;
+    const version = table.version[at]!;
+    if (flags < 0 || (version !== 1 && version !== 2)) continue;
+    const unknown =
+      flags & ~(UNW_FLAG_EHANDLER | UNW_FLAG_UHANDLER | UNW_FLAG_CHAININFO);
+    if (unknown === 0) continue;
+    entries++;
+    if (index >= 0) continue;
+    index = at;
+    bits = unknown;
+    unwindRva = table.unwind[at]!;
+  }
+  return { entries, index, bits, unwindRva };
+};
+
 const decodeUnwind = async (
   { table, base, lookup, read }: UnwindContext,
   index: number,
@@ -466,6 +494,10 @@ export const parsePeUnwindRangesFromHandle = async (
   const { primary, chained, unknown, withIssues, total, entries } =
     countAndPage(table, input);
   const trailingBytes = directory.size % layout.entryBytes;
+  const undefinedFlags =
+    image.pe_machine === IMAGE_FILE_MACHINE_AMD64
+      ? undefinedFlagBits(table as unknown as Table)
+      : { entries: 0, index: -1, bits: 0, unwindRva: 0 };
   const end = input.offset + entries.length;
   return {
     artifact,
@@ -481,7 +513,10 @@ export const parsePeUnwindRangesFromHandle = async (
       section: sectionNameAt(image, directory.address),
     },
     coverage: {
-      status: unknown === 0 && trailingBytes === 0 ? "complete" : "partial",
+      status:
+        unknown === 0 && trailingBytes === 0 && undefinedFlags.entries === 0
+          ? "complete"
+          : "partial",
       total_entries: count,
       primary_entries: primary,
       chained_entries: chained,
@@ -501,6 +536,11 @@ export const parsePeUnwindRangesFromHandle = async (
     limitations: [
       ...layout.limitations,
       ...(trailingBytes === 0 ? [] : [layout.trailing]),
+      ...(undefinedFlags.entries === 0
+        ? []
+        : [
+            `${String(undefinedFlags.entries)} x64 UNWIND_INFO header${undefinedFlags.entries === 1 ? "" : "s"} set flag bits outside ehandler, uhandler and chaininfo; the first at entry ${String(undefinedFlags.index)} (RVA ${hex(undefinedFlags.unwindRva)}) carries ${hex(undefinedFlags.bits)}, and these flag bits were not interpreted.`,
+          ]),
     ],
   };
 };
