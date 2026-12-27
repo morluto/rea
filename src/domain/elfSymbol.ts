@@ -18,6 +18,19 @@ export interface ElfSymbol extends ElfSymbolFields {
   readonly size: bigint;
 }
 
+export const elfNullSymbolState = (symbol: ElfSymbol) => {
+  if (
+    symbol.binding !== 0 ||
+    symbol.type !== 0 ||
+    symbol.other !== 0 ||
+    symbol.section_index !== 0 ||
+    symbol.value !== 0n ||
+    symbol.size !== 0n
+  )
+    return "nonzero-fields";
+  return symbol.name_offset === 0 ? "empty" : "name-only";
+};
+
 const EXPORT_BINDINGS: Readonly<
   Partial<Record<number, "global" | "weak" | "unique">>
 > = {

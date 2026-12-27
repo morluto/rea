@@ -1131,6 +1131,36 @@ const sectionOffset = (bytes: Buffer, bits: 32 | 64, type: number): number => {
 };
 
 it.each([32, 64] as const)(
+  "reports ELF%i dynamic symbol zero without treating it as an import",
+  async (bits) => {
+    const bytes = elfDependencyFixture({ bits, little: true });
+    const clean = await parse(bytes);
+    const at = sectionOffset(bytes, bits, 11);
+    bytes.writeUInt32LE(0x956, at);
+    const named = await parse(bytes);
+    expect(named.imports).toEqual(clean.imports);
+    expect(named.coverage).toEqual(clean.coverage);
+    expect(named.issues).toEqual([]);
+    expect(named.limitations).toEqual([
+      ...clean.limitations,
+      expect.stringContaining(
+        `symbol 0 at file offset 0x${at.toString(16)} has nonzero st_name 0x956`,
+      ),
+    ]);
+
+    bytes[at + (bits === 64 ? 4 : 12)] = 0x12;
+    const malformed = await parse(bytes);
+    expect(malformed.imports).toEqual(clean.imports);
+    expect(malformed.needed).toEqual(clean.needed);
+    expect(malformed.coverage.status).toBe("partial");
+    expect(malformed.limitations).toEqual(clean.limitations);
+    expect(malformed.issues).toMatchObject([
+      { code: "malformed_entry", location: `0x${at.toString(16)}` },
+    ]);
+  },
+);
+
+it.each([32, 64] as const)(
   "keeps ELF%i versions for the whole slots of a short .gnu.version table",
   async (bits) => {
     const bytes = elfDependencyFixture({

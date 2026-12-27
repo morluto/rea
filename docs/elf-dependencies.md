@@ -66,7 +66,12 @@ labelled `evidence_kind: "derived"`. Names that do not match that pattern stay
 out of the derived set. `version_definitions` summarizes the image's own
 `.gnu.version_d` names and the `VER_FLG_BASE` flag.
 
-`imports[]` lists undefined `.dynsym` symbols. When `.gnu.version` is present,
+`imports[]` lists undefined `.dynsym` symbols and skips reserved entry zero.
+If only its `st_name` field is nonzero, `limitations` records the file and
+name offsets without reducing coverage. Any other nonzero field makes
+coverage partial. Later imports remain available.
+
+When `.gnu.version` is present,
 each import keeps its version index, hidden bit, and a resolved
 `library@version` when one matching verneed record supplies both strings.
 Index 0 and 1 stay `unversioned`. An unreadable library or version name leaves
