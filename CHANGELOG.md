@@ -1771,6 +1771,8 @@
 
 - Leave the current page’s disclosures closed when a fragment link opens a new tab. [#21461](https://github.com/morluto/rea/pull/21461). Thanks @2SinceJuly.
 
+- Report unrecognized compression declarations in EROFS images and mark coverage as unknown while keeping supported files readable. [#25699](https://github.com/morluto/rea/pull/25699). Thanks @2SinceJuly.
+
 - Report reserved cluster flags in EROFS compressed file indexes while keeping other files readable. [#25642](https://github.com/morluto/rea/pull/25642). Thanks @XiaoBinGan.
 
 - Report unknown coverage for nonzero reserved bytes in an EROFS superblock while keeping the file list and contents. [#24867](https://github.com/morluto/rea/pull/24867). Thanks @XiaoBinGan.
