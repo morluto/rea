@@ -380,6 +380,10 @@
     "\"The GPU parser syntax allowance\"": {
       "class": "representation",
       "reason": "Fallback fixed parser syntax ceiling (such as 128 tokens per PTX parameter declaration) so unmapped parser BinaryResourceFailure values stay inside the Result error contract."
+    },
+    "`${parameter} maximum`": {
+      "class": "forwarding",
+      "reason": "Reports the existing GPU parameter maximum and unit from gpuCodeObjectsBudgetLimit when a measured requirement exceeds the accepted range. The provider sets no new budget."
     }
   },
   "src/hopper/HopperCallerReconciliation.ts": {
