@@ -1217,6 +1217,13 @@ it.for([
     ["tests/acceptance/arArchiveExtraction.test.ts"],
   ],
   [
+    "src/vsix/VsixPackageParser.ts",
+    [
+      "tests/acceptance/vsixPackageCli.test.ts",
+      "tests/boundary/mcp/vsixPackageMcp.test.ts",
+    ],
+  ],
+  [
     "src/artifacts/tar/TarArtifactReader.ts",
     [
       "tests/acceptance/tarArchiveCli.test.ts",
