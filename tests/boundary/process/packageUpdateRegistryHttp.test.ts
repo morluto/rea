@@ -198,6 +198,50 @@ it("rejects a changed archive before serving the first download", async () => {
   expect(reply.status).toBe(500);
 });
 
+it.each(["public, max-age=300", "no-store"])(
+  "preserves upstream cache policy %s for decoded registry responses",
+  async (policy) => {
+    const freshness = {
+      "cache-control": policy,
+      date: "Wed, 21 Oct 2015 07:28:00 GMT",
+      age: "42",
+      expires: "Wed, 21 Oct 2015 07:33:00 GMT",
+      vary: "Accept-Encoding, Accept",
+    };
+    const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("decoded", {
+        headers: {
+          ...freshness,
+          "content-encoding": "gzip",
+          "content-length": "1234",
+          "set-cookie": "fixture=1",
+        },
+      }),
+    );
+    onTestFinished(() => upstream.mockRestore());
+
+    const reply = await registryRequest("/dependency");
+    expect(reply.body).toBe("decoded");
+    expect(reply.headers).toMatchObject(freshness);
+    expect(reply.headers["content-encoding"]).toBeUndefined();
+    expect(reply.headers["content-length"]).not.toBe("1234");
+    expect(reply.headers["set-cookie"]).toBeUndefined();
+  },
+);
+
+it("keeps failed dependency responses out of the freshness optimization", async () => {
+  const upstream = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    new Response("unavailable", {
+      status: 503,
+      headers: { "cache-control": "max-age=300" },
+    }),
+  );
+  onTestFinished(() => upstream.mockRestore());
+  const reply = await registryRequest("/dependency");
+  expect(reply.status).toBe(503);
+  expect(reply.headers["cache-control"]).toBeUndefined();
+});
+
 it.each([
   ["/unlisted?x=a%20b&x=2", "/unlisted?x=a%20b&x=2"],
   ["http://other.invalid:9999/unlisted?x=%2F", "/unlisted?x=%2F"],
