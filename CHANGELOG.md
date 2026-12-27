@@ -895,7 +895,7 @@
 
 - Stop OCI image inspection when `oci-layout` declares an unsupported version. Keep the file size and hash so callers can identify the rejected layout. [#24927](https://github.com/morluto/rea/pull/24927) Thanks @XiaoBinGan.
 
-- Stop reporting BuildKit provenance and SBOM layers in OCI image layouts as an unknown media type. Most Docker Official Images carry them. Thanks @Plastic-time.
+- Stop reporting BuildKit provenance and SBOM layers in OCI image layouts as an unknown media type. Most Docker Official Images carry them. [#25822](https://github.com/morluto/rea/pull/25822). Thanks @Plastic-time.
 
 - Report incomplete platform declarations in OCI image indexes while keeping the image and readable fields available. [#25639](https://github.com/morluto/rea/pull/25639). Thanks @ShuaixinHuang.
 
