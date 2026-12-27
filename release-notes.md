@@ -6130,6 +6130,7 @@
 * **javascript:** check loader ownership without a server ([#25606](https://github.com/morluto/rea/issues/25606)) ([0654b78](https://github.com/morluto/rea/commit/0654b78818e3ad1a8066ef809ccc560ed052cda2))
 * **javascript:** check module resolution without a server ([#25709](https://github.com/morluto/rea/issues/25709)) ([b6bb4e6](https://github.com/morluto/rea/commit/b6bb4e64a40e39d5ea31e75fa68b0f57206dbf13))
 * **javascript:** check wide source lists at the code that reads them ([#25934](https://github.com/morluto/rea/issues/25934)) ([bb5b6b0](https://github.com/morluto/rea/commit/bb5b6b0b59ce6d128349bb20caec0daa857e6f04))
+* **javascript:** check wrapper behavior on two interop forms ([#25968](https://github.com/morluto/rea/issues/25968)) ([8eaedcb](https://github.com/morluto/rea/commit/8eaedcbfc96d0e20479bb26e463657d9ee1b0def))
 * **javascript:** compare application versions directly ([#25781](https://github.com/morluto/rea/issues/25781)) ([417efb3](https://github.com/morluto/rea/commit/417efb32d322b3acb08358656746c462623a5161))
 * **javascript:** consolidate metadata fixtures and distinguish package boundaries ([#25180](https://github.com/morluto/rea/issues/25180)) ([9c1d1bf](https://github.com/morluto/rea/commit/9c1d1bfbeb5d9e1ea0f267a615aa02118c67f4b9))
 * **javascript:** consolidate module inventories and check loader outcomes ([#25183](https://github.com/morluto/rea/issues/25183)) ([77ef398](https://github.com/morluto/rea/commit/77ef398583bca6f0bafb61dff74f6b0490fc44c6))
