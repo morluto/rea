@@ -74,6 +74,13 @@ export interface JavaScriptSemanticReferenceEffectsAtSite {
   readonly effects: readonly JavaScriptSemanticReferenceEffect[];
 }
 
+export interface JavaScriptSemanticReferenceEffectFilter {
+  readonly includeMemberWrites?: boolean;
+  readonly memberWritePathMatches?: (
+    effectPath: JavaScriptSemanticPropertyPath,
+  ) => boolean;
+}
+
 export interface JavaScriptSemanticRequiredModuleEffect extends JavaScriptSemanticMemberEffect {
   readonly kind: "write" | "escape";
   readonly loaderAuthority?: "candidate";
@@ -222,6 +229,7 @@ export interface JavaScriptBindingIndex {
     site: t.Node,
     referenceNode: t.Node,
     propertyPath?: JavaScriptSemanticPropertyPath,
+    filter?: JavaScriptSemanticReferenceEffectFilter,
   ): JavaScriptSemanticReferenceEffectsAtSite;
   effectsForReferenceWithinActivationAt(
     site: t.Node,

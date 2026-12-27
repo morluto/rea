@@ -523,13 +523,15 @@ export function* indexJavaScriptBindingsWithReceiversSteps(
         ? resolveSemanticBindingState(state, root, root.name)
         : undefined;
     },
-    effectsForReferenceAt(site, referenceNode, propertyPath) {
+    effectsForReferenceAt(site, referenceNode, propertyPath, filter) {
       return semanticReferenceEffectsAtSite(
         state,
         ambientRootPaths(state),
         site,
         referenceNode,
         propertyPath,
+        undefined,
+        filter,
       );
     },
     effectsForReferenceWithinActivationAt(site, referenceNode, propertyPath) {

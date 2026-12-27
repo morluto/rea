@@ -2219,7 +2219,6 @@ it.each([
   `import express from "express"; express.application.get = fake; const app = express(); app.get("/fake", h);`,
   `import * as express from "express"; express.Router.prototype.get = fake; const r = express.Router(); r.get("/fake", h);`,
   `const express = require("express"); express.Router.get = fake; const r = express.Router(); r.get("/fake", h);`,
-  `const e = require("express"); const app = e(); e.application.get = fake; app.get("/fake", h);`,
   `const e = require("express"); Object.defineProperty(e.application, "get", { value: fake }); const app = e(); app.get("/fake", h);`,
 ])(
   "does not emit Express routes when the inherited verb prototype slot is overridden: %s",
@@ -2231,6 +2230,67 @@ it.each([
     );
     expect(facts.candidates).toEqual([]);
     expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each([
+  {
+    source: `const e = require("express"); const app = e(); e.application.get = fake; app.get("/fake", h);`,
+    expected: "/fake",
+  },
+  {
+    source: `const express = require("express"); const app = express(); express.application.get = fake; app.get("/x", h);`,
+    expected: "/x",
+  },
+  {
+    source: `const e = require("express"); const other = require("express"); const app = e(); other.application.get = fake; app.get("/x-alias", h);`,
+    expected: "/x-alias",
+  },
+  {
+    source: `import * as ns from "express"; const app = ns.default(); ns.default.application.get = fake; app.get("/x-ns", h);`,
+    expected: "/x-ns",
+  },
+  {
+    source: `import e from "express"; import other from "express"; const app = e(); other.application.get = fake; other.application = { get: custom }; app.get("/moved-esm", h);`,
+    expected: "/moved-esm",
+  },
+  {
+    source: `const e = require("express"); const other = require("express"); const app = e(); other.application.get = fake; other.application = { get: custom }; app.get("/moved-cjs", h);`,
+    expected: "/moved-cjs",
+  },
+])(
+  "still emits routes for application verb writes made after app creation: %s",
+  ({ source, expected }) => {
+    const facts = analyze(
+      source,
+      undefined,
+      source.includes("import ") ? "server.mjs" : "server.cjs",
+    );
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([expected]);
+  },
+);
+
+it.each([
+  `const e = require("express"); e.application.get = fake; const app = e(); app.get("/before", h);`,
+  `const e = require("express"); const r = e.Router(); e.Router.prototype.get = fake; r.get("/late-router", h);`,
+  `import e from "express"; const r = e.Router(); e.Router.prototype.get = fake; r.get("/late-router-esm", h);`,
+])(
+  "still rejects application writes before app creation and live router prototype writes after router creation: %s",
+  (source) => {
+    const facts = analyze(
+      source,
+      undefined,
+      source.includes("import ") ? "server.mjs" : "server.cjs",
+    );
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual([]);
   },
 );
 
@@ -2669,24 +2729,6 @@ it.each([
         .filter(({ mechanism }) => mechanism === "router-call")
         .map(({ path }) => path),
     ).toEqual(["/ok"]);
-  },
-);
-
-it.each([
-  {
-    source: `import e from "express"; import other from "express"; const app = e(); other.application.get = fake; other.application = { get: custom }; app.get("/fake", h);`,
-    file: "server.mjs",
-  },
-  {
-    source: `const e = require("express"); const other = require("express"); const app = e(); other.application.get = fake; other.application = { get: custom }; app.get("/fake", h);`,
-    file: "server.cjs",
-  },
-])(
-  "still suppresses routes when a sibling rewrites the inherited prototype method before replacing the container slot: %s",
-  ({ source, file }) => {
-    const facts = analyze(source, undefined, file);
-    expect(facts.candidates).toEqual([]);
-    expect(facts.unresolved).toEqual([]);
   },
 );
 
@@ -3142,6 +3184,64 @@ it("does not re-scan all module effects for unrelated CJS export writes per rout
     new Set(Array.from({ length: count }, (_, i) => `/r${i}`)),
   );
   expect(fullArrayIndexReads).toBeLessThan(rawEffects.length * 2);
+});
+
+it("does not rescan unrelated receiver member writes for every route", () => {
+  const count = 32;
+  const writes = Array.from(
+    { length: count },
+    (_, i) => `e.extra${i} = value${i};`,
+  ).join(" ");
+  const routes = Array.from(
+    { length: count },
+    (_, i) => `app.get("/r${i}", h);`,
+  ).join(" ");
+  const source = `const e = require("express"); const app = e(); ${writes} ${routes}`;
+  const file = parseJavaScriptSource(source, "server.cjs");
+  if (file === null) throw new Error("fixture must parse");
+  const index = complete(
+    indexJavaScriptBindingsWithReceiversSteps(file.program),
+  );
+  complete(index.indexAmbientWritesSteps());
+  const targetBinding = [...index.bindings.bindingsById.values()].find(
+    (binding) => binding.name === "e",
+  );
+  if (targetBinding === undefined) throw new Error("e binding must exist");
+  const rawWrites = targetBinding.memberWrites;
+  let memberWriteIndexReads = 0;
+  const proxiedWrites = new Proxy(rawWrites, {
+    get(target, prop, receiver) {
+      if (
+        typeof prop === "string" &&
+        prop.length > 0 &&
+        String(Number(prop)) === prop
+      ) {
+        memberWriteIndexReads += 1;
+      }
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  Object.defineProperty(targetBinding, "memberWrites", {
+    value: proxiedWrites,
+    configurable: true,
+    writable: true,
+  });
+  const scan = complete(
+    JavaScriptRouteScan.createSteps(file, index, undefined, undefined),
+  );
+  traverseJavaScriptAst(file, {
+    enter: (node, parent) => {
+      scan.inspect(node, parent);
+    },
+  });
+  const facts = complete(scan.finishSteps());
+  const paths = facts.candidates
+    .filter(({ mechanism }) => mechanism === "router-call")
+    .map(({ path }) => path);
+  expect(new Set(paths)).toEqual(
+    new Set(Array.from({ length: count }, (_, i) => `/r${i}`)),
+  );
+  expect(memberWriteIndexReads).toBeLessThan(rawWrites.length * 4);
 });
 
 it.each([

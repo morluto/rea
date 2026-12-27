@@ -206,11 +206,14 @@ Express `app` and `Router` verb calls (`get`, `post`, `put`, `patch`, `delete`,
 `router-call` candidates only when the receiver resolves through stable lexical
 initializers to an `express` factory (`express()` or `express.Router()` imported
 from `"express"` or loaded through an unmodified `require("express")`) and neither
-the receiver binding, that method property, nor the corresponding inherited
-method slot on the exported prototype (`express.application` for apps, and
-`express.Router` or `Router.prototype` for routers) can have been reassigned or
-exposed to unknown code before the call. Reassigning an export property such as
-`express.Router` itself after the receiver was created, replacing a prototype
+the receiver binding, that method property, nor the corresponding method slot on
+the exported method source (`express.application` for apps, and `express.Router`
+or `Router.prototype` for routers) can have been reassigned or exposed to unknown
+code before the route call. Express copies `application` verb methods onto each
+app as own properties when `express()` runs, so writes to
+`express.application.<verb>` only disqualify apps created after that write,
+whereas router verb lookups stay on the live `Router.prototype` chain. Reassigning
+an export property such as `express.Router` itself after the receiver was created, replacing a prototype
 container such as `express.application` after the instance was created, changing
 an unrelated prototype method or method slot, or calling an unchanged Express
 middleware helper such as `express.json()` does not disqualify the call. A helper
