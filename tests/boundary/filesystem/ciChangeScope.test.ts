@@ -1227,6 +1227,10 @@ it.for([
     "src/domain/firmware/devicetreeParser.ts",
     ["tests/acceptance/devicetreeCli.test.ts"],
   ],
+  [
+    "src/native/debugMap/DelphiMapParser.ts",
+    ["tests/acceptance/delphiMapCliMcp.test.ts"],
+  ],
 ] as const)(
   "keeps explicit runtime consumers selected when %s changes",
   async ([input, consumers]) => {
@@ -3309,6 +3313,10 @@ it("selects native MCP registration for Windows build and production entry point
     .parse(workflow.on);
   for (const [path, expected] of [
     [".github/actions/windows-cross-compiler/action.yml", true],
+    ["scripts/build-windows-native.mjs", true],
+    ["scripts/verify-windows-native-artifact.mjs", true],
+    ["native/windows/src/process.cc", true],
+    ["native/windows/README.md", false],
     ["src/cli.ts", true],
     ["src/cliOneShot.ts", true],
     ["src/main.ts", true],

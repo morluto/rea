@@ -221,6 +221,10 @@ const EXPLICIT_TEST_OWNERS = [
     "tests/acceptance/devicetreeCli.test.ts",
   ],
   [
+    "src/native/debugMap/DelphiMapParser.ts",
+    "tests/acceptance/delphiMapCliMcp.test.ts",
+  ],
+  [
     "src/domain/managed/managedMemberPointers.ts",
     "src/dotnet/ManagedMemberPointers.test.ts",
   ],

@@ -291,6 +291,15 @@ set to `model`. Check `details.failure_kind` to decide how to recover.
   beyond the file. Compare `details.available_bytes` with
   `details.required_bytes` and retrieve the complete file.
 
+When a complete safetensors directory points past EOF or its ranges overlap,
+leave gaps or miss trailing bytes, partial Evidence keeps the metadata and
+`tensor_declarations`. On truncation, only valid, representable declarations
+read through the first failing range are retained. These rows describe the
+header only. A null `file_offset` means the range has not been located in the
+file. Storage validation remains `not-established`, `tensors` stays empty and
+file identity is unverified. If the partial report exceeds the report size
+limit, the failure is returned without it.
+
 A form outside the reader's coverage, such as a ZIP archive without a
 `<name>/data.pkl` record or a pickle protocol above 5, is `unsupported_target`.
 A missing, non-regular or otherwise unusable selected path is `target_unavailable`;

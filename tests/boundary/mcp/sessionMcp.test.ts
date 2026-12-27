@@ -11,6 +11,7 @@ import type { AdbRequest } from "../../../src/domain/adb/adbDeviceAnalysis.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
+import * as evidenceModule from "../../../src/domain/evidence.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
 import { ProcessCaptureResourceScope } from "../../../src/process/capture/ProcessCaptureLifecycle.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
@@ -78,6 +79,89 @@ afterEach(async () => {
 });
 
 describe("MCP snapshot lifecycle ordering", () => {
+  it("can cancel cold Evidence assembly before saving and closing a snapshot", async () => {
+    directory = await createTestTempDirectory("rea-mcp-cold-snapshot-cancel-");
+    const { mcp, session, first, closed } = await createSessionMcpHarness(
+      directory,
+      provider,
+      resources,
+    );
+    await callOk(mcp, "open_binary", { path: first });
+    const target = session.activeTarget();
+    if (target === undefined) throw new Error("Missing fixture target");
+    const fixtureProvider = createFixtureProviderIdentity();
+    const records = Array.from({ length: 768 }, (_, index) =>
+      createEvidence(target, fixtureProvider, {
+        operation: "fixture_observation",
+        parameters: { index },
+        result: { index },
+      }),
+    );
+    for (const record of records)
+      expect(session.recordEvidence(record).ok).toBe(true);
+    const ids = records.map(({ evidence_id }) => evidence_id).sort();
+    const [early] = ids;
+    const late = ids.at(-1);
+    const path = join(directory, "analysis.json");
+    await writeFile(path, "original snapshot");
+    const request = {
+      name: "close_binary",
+      arguments: { snapshot_path: path, overwrite: true },
+    };
+    const controller = new AbortController();
+    const readTarget = evidenceModule.evidenceFileTarget;
+    const readLate = vi.fn();
+    let queued = false;
+    const manifest = vi
+      .spyOn(evidenceModule, "evidenceFileTarget")
+      .mockImplementation((evidence) => {
+        const id = "evidence_id" in evidence ? evidence.evidence_id : undefined;
+        if (!queued && id === early) {
+          queued = true;
+          setImmediate(() =>
+            controller.abort(new Error("cancel cold snapshot assembly")),
+          );
+        }
+        if (id === late) readLate();
+        return readTarget(evidence);
+      });
+    onTestFinished(() => {
+      controller.abort();
+      manifest.mockRestore();
+    });
+
+    await expect(
+      mcp.callTool(request, { signal: controller.signal }),
+    ).rejects.toThrow("cancel cold snapshot assembly");
+    const activeDocument = await mcp.callTool({
+      name: "current_document",
+      arguments: {},
+    });
+    expect(queued).toBe(true);
+    expect.soft(readLate).not.toHaveBeenCalled();
+    expect(await readFile(path, "utf8")).toBe("original snapshot");
+    expect(activeDocument.isError).not.toBe(true);
+    expect(text(activeDocument)).toContain("first.hop");
+    expect(closed).toEqual([]);
+    const retainedIds = session
+      .recordsForAnalysis()
+      .map(({ evidence_id }) => evidence_id)
+      .sort();
+    expect(retainedIds).toEqual(expect.arrayContaining(ids));
+
+    readLate.mockClear();
+    const saved = await mcp.callTool(request);
+    expect(saved.isError, JSON.stringify(saved)).not.toBe(true);
+    expect(readLate).toHaveBeenCalled();
+    const snapshot = parseAnalysisSnapshot(
+      JSON.parse(await readFile(path, "utf8")),
+    );
+    expect(
+      snapshot.evidence_bundle.records.map(({ evidence_id }) => evidence_id),
+    ).toEqual(retainedIds);
+    expect(closed).toEqual([await realpath(first)]);
+  });
+
   it("keeps the destination and active document when a snapshot close is cancelled before publication", async () => {
     directory = await createTestTempDirectory("rea-mcp-cancel-snapshot-");
     const { mcp, first, closed } = await createSessionMcpHarness(

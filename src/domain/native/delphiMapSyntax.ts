@@ -16,12 +16,13 @@ type DelphiMapHeader =
         | "resource-end"
         | "malformed-lines";
     }
-  | { readonly kind: "lines"; readonly position: DelphiMapSource };
+  | { readonly kind: "lines"; readonly position: DelphiMapSource }
+  | { readonly kind: "entry-point"; readonly address: string };
 
 const SOURCE_PREFIX = "Line numbers for";
 const SOURCE_SECTION = /\)[ \t]+segment[ \t]+/gu;
-const NON_LOOKUP_HEADER =
-  /^(?:Start[ \t]+Length[ \t]+Name[ \t]+Class|Program entry point at[ \t]+[0-9a-f]+:[0-9a-f]+)$/iu;
+const NON_LOOKUP_HEADER = /^Start[ \t]+Length[ \t]+Name[ \t]+Class$/iu;
+const ENTRY_POINT = /^Program entry point at[ \t]+([0-9a-f]+:[0-9a-f]+)$/iu;
 
 export const delphiMapLines = (text: string) =>
   text.matchAll(/[^\r\n]*(?:\r\n|\r|\n|$)/gu);
@@ -58,6 +59,9 @@ export const parseDelphiMapHeader = (
     return { kind: "by_value" };
   if (/^Detailed map of segments$/iu.test(line)) return { kind: "segments" };
   if (NON_LOOKUP_HEADER.test(line)) return { kind: "structure" };
+  const entryAddress = ENTRY_POINT.exec(line)?.[1];
+  if (entryAddress !== undefined)
+    return { kind: "entry-point", address: entryAddress };
   if (line === "Bound resource files") return { kind: "resource-end" };
   if (/^Line numbers for(?:[ \t]|$)/u.test(line)) {
     const position = readSourcePosition(line);
