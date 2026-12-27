@@ -233,6 +233,8 @@
 - Show how many bytes remain at a Go build-info section when its declared ELF or Mach-O size exceeds the file.
 
 - Stop indexing or scanning retained JavaScript facts when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
+- Honor MCP cancellation while preparing JavaScript application summary coverage. A retry can still return the complete coverage from the same retained Evidence. [#1065](https://github.com/morluto/rea/issues/1065)
+
 - Stop indexing and scanning retained JavaScript modules and importers when the MCP request is cancelled. The original application Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop validating or scanning retained source-to-bundle views when the MCP request is cancelled. The comparison Evidence remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop scanning retained artifact inventory matches for a ranked page when the MCP request is cancelled. [#1065](https://github.com/morluto/rea/issues/1065).
