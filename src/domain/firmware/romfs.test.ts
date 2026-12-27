@@ -156,6 +156,60 @@ describe("romfs domain parser", () => {
     });
   });
 
+  it("reports nonzero size on entry types that do not carry data", async () => {
+    const built = buildRomfsImage({
+      entries: [
+        { kind: "file", name: "a", content: "abc" },
+        { kind: "directory", name: "d", children: [] },
+        { kind: "hardlink", name: "h", targetPath: "a" },
+        { kind: "block-device", name: "b", major: 1, minor: 3 },
+        { kind: "character-device", name: "c", major: 1, minor: 5 },
+        { kind: "socket", name: "s" },
+        { kind: "fifo", name: "f" },
+      ],
+    });
+    const clean = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    const setSize = (name: string, value: number) => {
+      const offset = built.headerOffsets.get(name)!;
+      const end = offset + 16 + romfsPaddedStringBytes(Buffer.byteLength(name));
+      built.bytes.writeUInt32BE(value, offset + 8);
+      built.bytes.writeUInt32BE(0, offset + 12);
+      built.bytes.writeUInt32BE(
+        (0 - romfsWordSum(built.bytes.subarray(offset, end))) >>> 0,
+        offset + 12,
+      );
+      return offset + 8;
+    };
+    const first = setSize("d", 0x20);
+    setSize("h", 0x100);
+    setSize("b", 1);
+    setSize("c", 1);
+    setSize("s", 1);
+    setSize("f", 1);
+    const result = await parseRomfsImage(
+      built.bytes.length,
+      bufferReader(built.bytes),
+    );
+    expect(clean).toMatchObject({ ok: true, value: { complete: true } });
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        complete: false,
+        entries: [
+          { path: "a", entryType: "file", size: 3 },
+          { path: "d", entryType: "directory" },
+          { path: "h", entryType: "hardlink" },
+        ],
+        limitations: [
+          `romfs contains 6 file headers with a nonzero size where only regular files and symlinks carry data; the first observed field is at offset 0x${first.toString(16).padStart(8, "0")} and was not interpreted.`,
+        ],
+      },
+    });
+  });
+
   it("parses an empty romfs volume cleanly", async () => {
     const built = buildRomfsImage({
       volumeName: "empty-vol",
