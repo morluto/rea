@@ -319,7 +319,8 @@ export class QtResourceArtifactReader extends PositionalArtifactReader<
     const entries: QtResourceEntry[] = [];
     const resourcePaths = new ResourcePaths();
     for (const [collectionIndex, collection] of collections.entries()) {
-      const { nodes, names, dataOffset } = collection;
+      const { nodes, names } = collection;
+      const dataTable = dataTableRange(collection, size);
       chargeEntries(nodes.length);
       const paths: { path: string; sourcePath: string }[] = [
         { path: "", sourcePath: "" },
@@ -338,13 +339,15 @@ export class QtResourceArtifactReader extends PositionalArtifactReader<
         const sourcePath = `${parent.sourcePath}/${name}`;
         const joined = `${parent.path === "" ? "" : `${parent.path}/`}${segment}`;
         const path =
-          node.kind === "directory" ? resourcePaths.directory(joined) : joined;
+          node.kind === "directory"
+            ? resourcePaths.directory(joined)
+            : resourcePaths.file(`${joined}${localeSuffix(node)}`);
         chargePaths(Buffer.byteLength(path) + Buffer.byteLength(sourcePath));
         paths[index] = { path, sourcePath };
         if (node.kind === "directory") continue;
-        const content = await storedContent(node, dataOffset, size, read);
+        const content = await storedContent(node, dataTable, read);
         entries.push({
-          path: resourcePaths.file(`${path}${localeSuffix(node)}`),
+          path,
           sourcePath: `:${sourcePath}`,
           kind: "file",
           declaredSize: content.size,
@@ -399,26 +402,53 @@ const readHeader = async (
   return readQtResourceHeader(prefix);
 };
 
+interface DataTableRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+const dataTableRange = (
+  { dataOffset: start, treeOffset, namesOffset }: QtResourceCollection,
+  fileBytes: number,
+): DataTableRange | null =>
+  start === null
+    ? null
+    : {
+        start,
+        end: Math.min(
+          fileBytes,
+          ...[treeOffset, namesOffset].filter((other) => other > start),
+        ),
+      };
+
 const storedContent = async (
   { compression, dataOffset }: QtResourceFileNode,
-  dataStart: number | null,
-  fileBytes: number,
+  table: DataTableRange | null,
   read: (offset: number, length: number) => Promise<Buffer>,
 ): Promise<StoredContent> => {
-  if (dataStart === null)
+  if (table === null)
     return {
       ...NO_CONTENT,
       problem: "the start of its data table could not be established",
     };
-  const start = dataStart + dataOffset;
-  const header = await read(start, ENTRY_HEADER_BYTES);
-  if (header.length < LENGTH_BYTES)
-    return { ...NO_CONTENT, problem: "it starts after the end of the file" };
+  const start = table.start + dataOffset;
+  if (start + LENGTH_BYTES > table.end)
+    return {
+      ...NO_CONTENT,
+      problem: "it starts after the end of its data table",
+    };
+  const header = await read(
+    start,
+    Math.min(ENTRY_HEADER_BYTES, table.end - start),
+  );
   const reader = new BinaryReader(header, false, FORMAT);
   const bytes = reader.u32(0);
   const offset = start + LENGTH_BYTES;
-  if (bytes > fileBytes - offset)
-    return { ...NO_CONTENT, problem: "it ends after the end of the file" };
+  if (bytes > table.end - offset)
+    return {
+      ...NO_CONTENT,
+      problem: "it ends after the end of its data table",
+    };
   const extent = { offset: start, size: LENGTH_BYTES + bytes };
   if (compression === "none") return { extent, offset, bytes, size: bytes };
   const stored = header.subarray(LENGTH_BYTES, LENGTH_BYTES + bytes);

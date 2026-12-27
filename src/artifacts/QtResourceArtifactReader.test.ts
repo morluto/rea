@@ -165,6 +165,18 @@ describe("Qt resource files", () => {
     });
   });
 
+  it("does not read a table as the content of a file", async () => {
+    const bytes = buildRcc([{ path: "a", data: "x" }]);
+    bytes.writeUInt32BE(5, 24);
+    await withReader(bytes, async (reader) => {
+      const [entry] = await collectEntries(reader);
+      expect(entry!.declaredSize).toBeNull();
+      await expect(reader.open(entry!)).rejects.toMatchObject({
+        limitation: expect.stringContaining("after the end of its data table"),
+      });
+    });
+  });
+
   it("keeps the other files when one lies outside the file", async () => {
     const bytes = buildRcc([
       { path: "a", data: "first" },
@@ -181,7 +193,7 @@ describe("Qt resource files", () => {
       }))
         listed.push(entry);
       await expect(reader.open(listed[1]!)).rejects.toMatchObject({
-        limitation: expect.stringContaining("after the end of the file"),
+        limitation: expect.stringContaining("after the end of its data table"),
       });
       expect((await buffer(await reader.open(listed[0]!))).toString()).toBe(
         "first",
@@ -357,6 +369,21 @@ describe("Qt resource files", () => {
         { readerLimit: { parameter: `artifact_limits.qt_rcc.${field}` } },
       );
     expect(await refusal(image, { ...LIMITS, entry_count: 8 })).toBeUndefined();
+  });
+
+  it("counts the final path of each file", async () => {
+    const image = buildRcc([
+      { path: "a", data: "x", language: 0xffff, territory: 0xffff },
+    ]);
+    const bytes = "a@lang65535-territory65535/a".length;
+    expect(
+      await refusal(image, { ...LIMITS, path_bytes: bytes - 1 }),
+    ).toMatchObject({
+      readerLimit: { parameter: "artifact_limits.qt_rcc.path_bytes" },
+    });
+    expect(
+      await refusal(image, { ...LIMITS, path_bytes: bytes }),
+    ).toBeUndefined();
   });
 });
 
