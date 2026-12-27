@@ -7,6 +7,7 @@ import type {
 } from "./webScreenshot.js";
 import {
   AnalysisResourceConstraintError,
+  fixedCeilingConstraint,
   unsupportedTarget,
 } from "./analysisErrorCore.js";
 import {
@@ -27,8 +28,11 @@ import {
   type PngIhdrFacts,
 } from "./pngHeader.js";
 import { BinaryReader } from "./binaryContainer.js";
-import { fixedAllowanceOptions } from "./fixedAllowanceRemediation.js";
-import { SCREENSHOT_REGION_PIXEL_VISIT_BUDGET } from "./screenshotRegion.js";
+import { parameterBudgetLimit } from "./parameterBudget.js";
+import {
+  SCREENSHOT_REGION_PIXEL_VISIT_BUDGET,
+  SCREENSHOT_WORKING_MEMORY_BUDGET,
+} from "./screenshotRegion.js";
 import {
   estimateScreenshotRegionBytes,
   admitScreenshotRegions,
@@ -65,13 +69,13 @@ interface ParsedPng {
   readonly rgbaBytes: bigint;
 }
 
-const PNG_COMPARISON_WORKING_MEMORY_BYTES = 256 * 1024 * 1024;
 const PNG_INFLATE_CHUNK_BYTES = zlibConstants.Z_DEFAULT_CHUNK;
 
 export const comparePngScreenshots = ({
   region_cell_pixels = DEFAULT_REGION_CELL_PIXELS,
   max_regions = DEFAULT_MAX_REGIONS,
   include_diff_image = false,
+  max_working_memory_bytes = SCREENSHOT_WORKING_MEMORY_BUDGET.default_value,
   ...input
 }: Omit<
   CompareWebScreenshotsInput,
@@ -87,7 +91,12 @@ export const comparePngScreenshots = ({
     input.regions === undefined
       ? undefined
       : estimateScreenshotRegionBytes(input.regions);
-  admitEncodedInputPair(input.before, input.after, regionMetadataBytes);
+  admitEncodedInputPair(
+    input.before,
+    input.after,
+    max_working_memory_bytes,
+    regionMetadataBytes,
+  );
   const beforePlan = parsePng(input.before, "before");
   const afterPlan = parsePng(input.after, "after");
   const outputs = {
@@ -95,7 +104,13 @@ export const comparePngScreenshots = ({
     max_regions,
     include_diff_image,
   };
-  admitPngPair(beforePlan, afterPlan, regionMetadataBytes, outputs);
+  admitPngPair(
+    beforePlan,
+    afterPlan,
+    max_working_memory_bytes,
+    regionMetadataBytes,
+    outputs,
+  );
   if (input.regions !== undefined)
     admitScreenshotRegions(
       beforePlan,
@@ -182,7 +197,7 @@ export const isOneColourPng = (dataBase64: string): boolean | undefined => {
   let rgba: Buffer;
   try {
     const plan = parsePng({ data_base64: dataBase64 }, "image");
-    admitPngPair(plan, plan);
+    admitPngPair(plan, plan, SCREENSHOT_WORKING_MEMORY_BUDGET.default_value);
     rgba = decodePng(plan, "temporary").rgba;
   } catch {
     return undefined;
@@ -357,17 +372,25 @@ const decodePng = (
 const admitEncodedInputPair = (
   before: WebScreenshotArtifact,
   after: WebScreenshotArtifact,
+  maximumBytes: number,
   regionMetadataBytes = 0n,
 ): void => {
   const sourceBytes =
     BigInt(before.bytes) + BigInt(after.bytes) + regionMetadataBytes;
-  if (sourceBytes > BigInt(PNG_COMPARISON_WORKING_MEMORY_BYTES))
-    throw pngWorkingMemoryError(sourceBytes, null, null, regionMetadataBytes);
+  if (sourceBytes > BigInt(maximumBytes))
+    throw pngWorkingMemoryError(
+      sourceBytes,
+      maximumBytes,
+      null,
+      null,
+      regionMetadataBytes,
+    );
 };
 
 const admitPngPair = (
   before: ParsedPng,
   after: ParsedPng,
+  maximumBytes: number,
   regionMetadataBytes = 0n,
   outputs?: Pick<
     CompareWebScreenshotsInput,
@@ -419,9 +442,10 @@ const admitPngPair = (
         (after.channels !== 4 ? after.rgbaBytes : 0n) +
         outputBytes,
   ].reduce((maximum, value) => (value > maximum ? value : maximum), 0n);
-  if (estimateBytes > BigInt(PNG_COMPARISON_WORKING_MEMORY_BYTES))
+  if (estimateBytes > BigInt(maximumBytes))
     throw pngWorkingMemoryError(
       estimateBytes,
+      maximumBytes,
       before,
       after,
       regionMetadataBytes,
@@ -456,39 +480,59 @@ const inflateBufferAllowance = (expectedRawBytes: bigint): bigint => {
 
 const pngWorkingMemoryError = (
   estimateBytes: bigint,
+  maximumBytes: number,
   before: Pick<ParsedPng, "width" | "height"> | null,
   after: Pick<ParsedPng, "width" | "height"> | null,
   regionMetadataBytes = 0n,
-) =>
-  new AnalysisResourceConstraintError(
-    "compare_web_screenshots",
-    "memory",
-    "Screenshot comparison exceeds REA's 256 MiB estimated working-memory budget.",
-    {
-      boundary: "png-screenshot-comparison",
-      estimated_working_memory_bytes: estimateBytes.toString(),
-      maximum_working_memory_bytes: PNG_COMPARISON_WORKING_MEMORY_BYTES,
-      ...(regionMetadataBytes === 0n
-        ? {}
-        : { estimated_region_metadata_bytes: regionMetadataBytes.toString() }),
-      before_dimensions:
-        before === null ? null : { width: before.width, height: before.height },
-      after_dimensions:
-        after === null ? null : { width: after.width, height: after.height },
-    },
-    fixedAllowanceOptions(
-      "The screenshot comparison working-memory allowance",
-      "bytes",
+): AnalysisResourceConstraintError => {
+  const estimate = before === null ? "at least" : "an estimated";
+  const reason = `Screenshot comparison needs ${estimate} ${String(estimateBytes)} bytes of working memory, over the ${String(maximumBytes)}-byte budget.`;
+  const reportedLimits = {
+    boundary: "png-screenshot-comparison",
+    estimated_working_memory_bytes: estimateBytes.toString(),
+    maximum_working_memory_bytes: maximumBytes,
+    ...(regionMetadataBytes === 0n
+      ? {}
+      : { estimated_region_metadata_bytes: regionMetadataBytes.toString() }),
+    before_dimensions:
+      before === null ? null : { width: before.width, height: before.height },
+    after_dimensions:
+      after === null ? null : { width: after.width, height: after.height },
+  };
+  if (estimateBytes > BigInt(SCREENSHOT_WORKING_MEMORY_BUDGET.maximum))
+    return fixedCeilingConstraint(
+      "compare_web_screenshots",
+      "memory",
+      reason,
       {
-        limit: PNG_COMPARISON_WORKING_MEMORY_BYTES,
+        name: "The screenshot comparison working-memory ceiling",
+        kind: "bytes",
+        limit: SCREENSHOT_WORKING_MEMORY_BUDGET.maximum,
         unit: "bytes",
         narrowing:
           regionMetadataBytes === 0n
             ? "Capture smaller screenshots or reduce their viewport dimensions."
             : "Capture smaller screenshots or compare fewer regions.",
       },
-    ),
+      { reportedLimits },
+    );
+
+  return new AnalysisResourceConstraintError(
+    "compare_web_screenshots",
+    "memory",
+    reason,
+    reportedLimits,
+    {
+      retryable: false,
+      limit: parameterBudgetLimit(
+        "max_working_memory_bytes",
+        SCREENSHOT_WORKING_MEMORY_BUDGET,
+        maximumBytes,
+        before === null ? undefined : Number(estimateBytes),
+      ),
+    },
   );
+};
 
 const inflatePng = (
   compressed: Buffer,

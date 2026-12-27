@@ -73,6 +73,8 @@ describe("browser comparison JSON file inputs", () => {
           artifact,
           "--regions",
           "[]",
+          "--max-working-memory-bytes",
+          "1048576",
           "--json",
         ],
       });

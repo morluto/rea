@@ -286,8 +286,8 @@ will miss its new position.
 
 Both images are decoded once; comparisons cover the full image and each
 selected region without cropped buffers. Region input and result records use
-a conservative representation estimate within the same 256 MiB working-memory
-allowance as the PNG buffers. For equal-sized images, `max_region_pixel_visits`
+a conservative representation estimate within the same working-memory budget as
+the PNG buffers. For equal-sized images, `max_region_pixel_visits`
 (default 67,108,864) limits additional selected-region comparisons; overlapping
 regions count independently. Set `--max-region-pixel-visits` on the CLI or
 `max_region_pixel_visits` in MCP to raise or lower this per-call work budget.
@@ -313,8 +313,12 @@ can have a default image that never appears in the animation. The comparison
 returns an unsupported-target error for APNG. Export the frame you want
 to compare as a static PNG.
 
-`compare_web_screenshots` admits both PNGs against a 256 MiB estimated
-working-memory budget before inflating either image. This is a processing
+`compare_web_screenshots` admits both PNGs against an estimated working-memory
+budget before inflating either image. The default is 256 MiB. Long pages at
+device scale 2 can need more: two 2880 × 14000 captures need about 540 MiB. Set
+`max_working_memory_bytes` (CLI `--max-working-memory-bytes`) up to 2 GiB for
+such a pair. The refusal reports the estimated bytes. Above 2 GiB, capture
+smaller screenshots or compare fewer regions. This is a processing
 buffer budget for this operation, not a PNG dimension limit, CDP transport
 limit, or process RSS guarantee. Header-valid dimensions that exceed the
 budget return `resource_constraint` with `details.resource: "memory"` and the

@@ -174,6 +174,8 @@
 - Read Playwright 1.64.1, 1.65.1 and 1.65.2 `recordHar` files that hold a WebSocket, an open event stream or an unfinished request, and files from `mode: "minimal"`. Their unmeasured times are `-1`, and one such entry made REA refuse the whole file. [#25313](https://github.com/morluto/rea/pull/25313). Thanks @Plastic-time.
 
 - Stop measuring forwarded build screenshots when the MCP client cancels the request.
+
+- Compare long or high-density screenshots with `compare_web_screenshots` by raising `max_working_memory_bytes` above the 256 MiB default, up to 2 GiB. When the pair needs more than 2 GiB, capture smaller screenshots or compare fewer regions. [#14234](https://github.com/morluto/rea/issues/14234).
 - Stop encoding large MCP error replies when the client cancels the request. [#1065](https://github.com/morluto/rea/issues/1065).
 - Report the exact file size needed to retry BEAM and V8 code cache inspections, and flag files beyond the largest accepted parameter as fixed limits.
 

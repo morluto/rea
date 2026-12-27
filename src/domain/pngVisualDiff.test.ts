@@ -331,6 +331,41 @@ describe("PNG comparison memory budget", () => {
     );
   });
 
+  it("reports the preflight byte estimate without promising a retry value", () => {
+    const side = 384;
+    const image = createWebScreenshotArtifact(
+      pngFromIdat(
+        side,
+        side,
+        6,
+        deflateSync(Buffer.alloc(side * (1 + 4 * side)), { level: 0 }),
+      ),
+    );
+
+    try {
+      compareFixture({
+        before: image,
+        after: image,
+        max_working_memory_bytes: 1024 * 1024,
+      });
+      throw new Error("expected PNG preflight memory rejection");
+    } catch (cause: unknown) {
+      if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
+      const details = projectAnalysisError(cause).details;
+      expect(details?.reported_limits).toMatchObject({
+        estimated_working_memory_bytes: String(2 * image.bytes),
+        before_dimensions: null,
+        after_dimensions: null,
+      });
+      expect(details?.refusal).toMatchObject({ kind: "adjustable_budget" });
+      expect(details?.limit).toMatchObject({
+        effective_value: 1024 * 1024,
+        parameter: "max_working_memory_bytes",
+      });
+      expect(details?.limit).not.toHaveProperty("required_value");
+    }
+  });
+
   it("classifies legal huge dimensions as a memory constraint before inflate", () => {
     const image = createWebScreenshotArtifact(headerOnlyPng(0x7fffffff, 1));
     const input = compareWebScreenshotsInputSchema.parse({
@@ -355,21 +390,53 @@ describe("PNG comparison memory budget", () => {
       if (!(cause instanceof AnalysisResourceConstraintError)) throw cause;
       const projected = projectAnalysisError(cause);
       expect(projected.retryable).toBe(false);
+      expect(projected.details?.limit).toBeUndefined();
       expect(projected.details?.refusal).toEqual({
         kind: "fixed_ceiling",
         operation: "compare_web_screenshots",
-        allowance: "The screenshot comparison working-memory allowance",
+        allowance: "The screenshot comparison working-memory ceiling",
         allowance_kind: "bytes",
-        limit: 256 * 1024 * 1024,
+        limit: 2 * 1024 * 1024 * 1024,
         unit: "bytes",
         narrowing:
           "Capture smaller screenshots or reduce their viewport dimensions.",
       });
-      expect(projected.remediation.action).toContain("fixed byte allowance");
-      expect(projected.remediation.action).toContain(
-        "Capture smaller screenshots",
-      );
     }
+  });
+});
+
+it("admits a pair at exactly the reported memory requirement", () => {
+  const pixels = Array.from({ length: 512 * 512 }, () => [0, 0, 0, 255]).flat();
+  const before = createWebScreenshotArtifact(png(512, 512, pixels));
+  const after = createWebScreenshotArtifact(
+    png(512, 512, [255, ...pixels.slice(1)]),
+  );
+  const compare = (max_working_memory_bytes: number) =>
+    compareFixture({ before, after, max_working_memory_bytes });
+  const refusal = (maximum: number) => {
+    try {
+      compare(maximum);
+    } catch (cause: unknown) {
+      if (cause instanceof AnalysisResourceConstraintError) return cause;
+      throw cause;
+    }
+    throw new Error("expected PNG working-memory rejection");
+  };
+  const required = Number(
+    refusal(1024 * 1024).reportedLimits?.estimated_working_memory_bytes,
+  );
+  expect(refusal(required - 1).limit).toMatchObject({
+    parameter: "max_working_memory_bytes",
+    effective_value: required - 1,
+    required_value: required,
+    default_value: 256 * 1024 * 1024,
+  });
+  expect(
+    projectAnalysisError(refusal(required - 1)).details?.refusal,
+  ).toMatchObject({ kind: "adjustable_budget" });
+  expect(compare(required)).toMatchObject({
+    status: "different",
+    changed_pixels: 1,
   });
 });
 
