@@ -6,7 +6,7 @@ import { holdsTagOnly, pairMembers } from "./memberPairing.js";
 import { memberLookup } from "./viewPointer.js";
 import { zipEntryFormatAt, zipLeavesOut } from "./zipView.js";
 import { textViewLines } from "./desktopTextSyntax.js";
-import { isRecord } from "../../kernel/isRecord.js";
+import { isRecord, ownField } from "../../kernel/isRecord.js";
 
 const MAX_LISTED = 100;
 
@@ -52,7 +52,13 @@ const ownEntry = (value: JsonValue): string => {
   return isRecord(value) ? "{}" : JSON.stringify(value);
 };
 
+export interface GeneratedRecordIds {
+  readonly fields: WeakMap<object, string>;
+  readonly values: Set<string>;
+}
+
 interface WalkOptions {
+  readonly generated?: GeneratedRecordIds | undefined;
   readonly keyed?: boolean;
   readonly outermost?: boolean;
   readonly format?: (
@@ -116,6 +122,7 @@ const keyedMembers = (
   from: readonly JsonValue[],
   other: JsonValue | undefined,
   at: {
+    readonly generated: GeneratedRecordIds | undefined;
     readonly older: boolean;
     readonly list: string;
     readonly format: string | null | undefined;
@@ -141,6 +148,21 @@ const keyedMembers = (
     at,
   );
   const side = at.older ? pairing.older : pairing.newer;
+  if (
+    !at.older &&
+    at.format === "json" &&
+    at.generated &&
+    pairing.generatedIds?.selectors.size
+  ) {
+    const { field, selectors } = pairing.generatedIds;
+    for (const [index, key] of side.keys.entries()) {
+      if (!selectors.has(key)) continue;
+      const record = from[index];
+      if (!isRecord(record) || typeof record[field] !== "string") continue;
+      at.generated.fields.set(record, field);
+      at.generated.values.add(record[field]);
+    }
+  }
   if (!Array.isArray(other)) {
     const lookup = memberLookup(other, [], at.otherFormat);
     return side.keys.map((key, index) => ({
@@ -171,6 +193,7 @@ const walk = (
   const parent = path.text;
   const parentLength = path.length;
   const visit = (key: string, item: JsonValue, counterpart?: JsonValue) => {
+    if (item === counterpart) return;
     const segment = escapeJsonPointerToken(key);
     path.text = `${parent}/${segment}`;
     path.length = parentLength + segment.length + 1;
@@ -182,6 +205,7 @@ const walk = (
       from,
       other,
       {
+        generated: into.generated,
         older: into.older === true,
         list,
         format: into.format?.(list, into.older === true),
@@ -248,8 +272,8 @@ const listedDifference = (
 
 const compareMaps = (
   kind: DesktopStateDifference["kind"],
-  before: ReadonlyMap<string, string>,
-  after: ReadonlyMap<string, string>,
+  before: ReadonlyMap<string, string | null>,
+  after: ReadonlyMap<string, string | null>,
 ): DesktopStateDifference => {
   const [added, removed, changed] = [found(), found(), found()];
   for (const [key, value] of after) {
@@ -337,29 +361,70 @@ export const sqliteRowKey = (
       : undefined;
 };
 
+export const sqliteColumnLayout = (
+  columns: readonly JsonValue[],
+  order: readonly JsonValue[],
+) => {
+  if (columns.length !== order.length) return { compatible: false };
+  if (columns.every((column, index) => column === order[index]))
+    return { compatible: true };
+  const indexes = sqliteKeyIndexes(columns, order);
+  return indexes.includes(-1) || new Set(indexes).size !== columns.length
+    ? { compatible: false }
+    : { compatible: true, indexes };
+};
+
+export const sqliteComparisonKey = (
+  before: readonly JsonValue[],
+  after: readonly JsonValue[],
+): readonly JsonValue[] =>
+  sqliteColumnLayout(before, after).compatible ? after : [];
+
+const tableFields = (
+  table: JsonValue | undefined,
+  field: "primary_key" | "columns",
+): readonly JsonValue[] =>
+  isRecord(table) && Array.isArray(table[field]) ? table[field] : [];
+
 const rowEntries = (
   view: JsonValue,
   skipped: ReadonlySet<string>,
-): Map<string, string> => {
-  const entries = new Map<string, string>();
+  otherTables: Readonly<Record<string, JsonValue>>,
+  side: "before" | "after",
+): Map<string, string | null> => {
+  const entries = new Map<string, string | null>();
   for (const [name, table] of Object.entries(tablesOf(view))) {
     if (skipped.has(name) || !isRecord(table) || !Array.isArray(table.rows))
       continue;
-    const columns = Array.isArray(table.columns) ? table.columns : [];
-    const keyColumns = Array.isArray(table.primary_key)
-      ? table.primary_key
-      : [];
-    const keyOf = sqliteRowKey(columns, keyColumns);
+    const columns = tableFields(table, "columns");
+    const other = ownField(otherTables, name);
+    const key = tableFields(table, "primary_key");
+    const sharedKey =
+      other === undefined
+        ? key
+        : side === "before"
+          ? sqliteComparisonKey(key, tableFields(other, "primary_key"))
+          : sqliteComparisonKey(tableFields(other, "primary_key"), key);
+    const keyOf = sqliteRowKey(columns, sharedKey);
+    const layout =
+      side === "before" && other !== undefined
+        ? sqliteColumnLayout(columns, tableFields(other, "columns"))
+        : undefined;
+    const order = layout?.indexes;
     const seen = new Map<string, number>();
     for (const row of table.rows) {
       if (!Array.isArray(row)) continue;
-      const value = JSON.stringify(row);
+      const value = JSON.stringify(
+        order === undefined || order.length !== row.length
+          ? row
+          : order.map((index) => row[index]),
+      );
       const identity = keyOf(row) ?? value;
       const occurrence = seen.get(identity) ?? 0;
       seen.set(identity, occurrence + 1);
       entries.set(
         `${name}:${identity}${occurrence === 0 ? "" : `#${String(occurrence)}`}`,
-        value,
+        layout?.compatible === false ? null : value,
       );
     }
   }
@@ -380,12 +445,15 @@ export const diffStateViews = (
   format: DesktopStateFormat,
   before: JsonValue,
   after: JsonValue,
-  options: { readonly named?: boolean } = {},
+  options: {
+    readonly named?: boolean;
+    readonly generated?: GeneratedRecordIds;
+  } = {},
 ): DesktopStateDifference => {
   const difference =
     (format === "xml" || format === "json") && options.named === true
-      ? namedOrPositional(before, after, format)
-      : compareViews(format, before, after);
+      ? namedOrPositional(before, after, format, options.generated)
+      : compareViews(format, before, after, options.generated);
   const flagged = format === "text" || format === "xml" || format === "sqlite";
   const partial =
     format === "binary" ||
@@ -399,8 +467,10 @@ const namedOrPositional = (
   before: JsonValue,
   after: JsonValue,
   format: "xml" | "json",
+  generated?: GeneratedRecordIds,
 ): DesktopStateDifference => {
   const named = compareTrees(before, after, {
+    generated,
     keyed: true,
     format: () => format,
   });
@@ -413,6 +483,7 @@ const compareViews = (
   format: DesktopStateFormat,
   before: JsonValue,
   after: JsonValue,
+  generated?: GeneratedRecordIds,
 ): DesktopStateDifference => {
   switch (format) {
     case "text":
@@ -422,6 +493,7 @@ const compareViews = (
       return compareTrees(before, after);
     case "zip":
       return compareTrees(before, after, {
+        generated,
         keyed: true,
         format: archiveFormat(after, before),
       });
@@ -432,8 +504,8 @@ const compareViews = (
       const unread = new Set([...unreadTables(before), ...unreadTables(after)]);
       return compareMaps(
         "rows",
-        rowEntries(before, unread),
-        rowEntries(after, unread),
+        rowEntries(before, unread, tablesOf(after), "before"),
+        rowEntries(after, unread, tablesOf(before), "after"),
       );
     }
     case "binary":

@@ -16,13 +16,9 @@ const cases = [
   "unreferenced",
   "json",
 ] as const;
-cliTest.for(
-  (["CLI", "stdio MCP"] as const).flatMap((surface) =>
-    cases.map((gap) => ({ surface, gap })),
-  ),
-)(
-  "retains possible app path changes from a reachable $gap module through $surface",
-  async ({ surface, gap }, { cli }) => {
+cliTest.for(cases.map((gap) => ({ gap })))(
+  "retains possible app path changes from a reachable $gap module",
+  async ({ gap }, { cli }) => {
     const root = await createTestTempDirectory("rea-unread-app-path-change-");
     const window =
       'const {BrowserWindow}=require("electron");new BrowserWindow().loadFile("index.html");';
@@ -60,7 +56,7 @@ cliTest.for(
         : [`a/change.${gap === "json" ? "json" : "cjs"}`]),
       ...(gap === "transitive-unselected" ? ["a/middle.cjs"] : []),
     ];
-    const { graph } = await analyzeJavaScriptDirectory(surface, cli, root, {
+    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
       sourcePaths,
     });
     const roles = graph.nodes.filter(

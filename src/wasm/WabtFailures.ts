@@ -16,6 +16,7 @@ import type {
   AnalysisErrorOptions,
 } from "../domain/analysisErrorBase.js";
 import {
+  parameterFileSizeConstraint,
   AnalysisInputError,
   AnalysisOutputError,
   AnalysisResourceConstraintError,
@@ -29,7 +30,7 @@ import {
   runtimeControlCapabilityError,
 } from "../domain/runtimeControlUnavailableError.js";
 import { WabtAdmissionError } from "./WabtAdmissionError.js";
-import type { AnalysisControlLimit } from "../domain/analysisSettings.js";
+import { parameterBudgetLimit } from "../domain/parameterBudget.js";
 import {
   DEFAULT_WASM_COMMAND_TIMEOUT_MS,
   WABT_ACCEPTED_RANGE,
@@ -58,26 +59,23 @@ const byteBudgetRecovery = (
   return `${parameter} is ${String(value)} bytes. ${value < maximum ? `Raise ${parameter} above ${String(value)} bytes (positive integer, maximum ${String(maximum)}), then retry the same complete input after cleanup settles.` : `This is already the runtime representation maximum of ${String(maximum)} bytes; use a suitable smaller complete input or report this blocker.`} The new value applies to the next inspection without restarting REA. command_timeout_ms, other byte budgets and client delivery settings do not raise this allowance. Do not truncate required bytes. Repeating the unchanged request fails the same way.`;
 };
 
-const byteBudgetLimit = (
-  parameter: WasmByteBudget,
-  value: number,
-): { readonly limit?: AnalysisControlLimit } => {
+const byteBudgetLimit = (parameter: WasmByteBudget, value: number) => {
   const key = WASM_BYTE_BUDGETS[parameter];
-  const maximum = WASM_RESOURCE_MAXIMUMS[key];
-  return value < maximum
-    ? {
-        limit: {
-          control_kind: "parameter",
-          parameter,
-          effective_value: value,
-          unit: "bytes",
-          minimum: 1,
-          maximum,
-          default_value: WASM_RESOURCE_DEFAULTS[key],
-          applies_at: "next_call",
-        },
-      }
-    : {};
+  return parameterBudgetLimit(
+    parameter,
+    {
+      minimum: 1,
+      maximum: WASM_RESOURCE_MAXIMUMS[key],
+      default_value: WASM_RESOURCE_DEFAULTS[key],
+      unit: "bytes",
+    },
+    value,
+  );
+};
+
+const adjustableByteBudget = (parameter: WasmByteBudget, value: number) => {
+  const limit = byteBudgetLimit(parameter, value);
+  return value < limit.maximum ? { limit } : {};
 };
 
 export type WabtVersionProbe = {
@@ -248,7 +246,7 @@ export const wabtFailureDialect = (
               "max_tool_bytes",
               limits.toolBytes,
             ),
-            ...byteBudgetLimit("max_tool_bytes", limits.toolBytes),
+            ...adjustableByteBudget("max_tool_bytes", limits.toolBytes),
           },
         );
       return undefined;
@@ -261,7 +259,7 @@ export const wabtFailureDialect = (
       outputLimit: {
         reason: outputLimitReason,
         limits: { max_output_bytes: limits.outputBytes },
-        ...byteBudgetLimit("max_output_bytes", limits.outputBytes),
+        ...adjustableByteBudget("max_output_bytes", limits.outputBytes),
         recovery: {
           retryable: false,
           remediationAction: byteBudgetRecovery(
@@ -283,28 +281,38 @@ export const wabtFailureDialect = (
             path,
             description: "WebAssembly input",
             field: execution?.inputField ?? ["path"],
-            fileSize: (limit, { limit: _ignored, ...details }) => {
-              const inputLimit = byteBudgetLimit(
+            fileSize: (failure, { limit: _ignored, ...details }) => {
+              const input = byteBudgetLimit(
                 "max_input_bytes",
                 limits.inputBytes,
-              ).limit;
-              return new AnalysisResourceConstraintError(
+              );
+              const reportedLimitContext = {
+                maximum_input_bytes: limits.inputBytes,
+              };
+              if (
+                failure.observedBytes === undefined &&
+                limits.inputBytes === input.maximum
+              )
+                return new AnalysisResourceConstraintError(
+                  OPERATION,
+                  "file-size",
+                  failure.message,
+                  reportedLimitContext,
+                  {
+                    ...details,
+                    retryable: false,
+                    remediationAction: byteBudgetRecovery(
+                      "max_input_bytes",
+                      limits.inputBytes,
+                    ),
+                  },
+                );
+              return parameterFileSizeConstraint(
                 OPERATION,
-                "file-size",
-                limit.message,
-                { maximum_input_bytes: limits.inputBytes },
-                {
-                  ...details,
-                  retryable: false,
-                  ...(inputLimit !== undefined
-                    ? { limit: inputLimit }
-                    : {
-                        remediationAction: byteBudgetRecovery(
-                          "max_input_bytes",
-                          limits.inputBytes,
-                        ),
-                      }),
-                },
+                failure.message,
+                input,
+                failure.observedBytes,
+                { ...details, reportedLimitContext },
               );
             },
           },

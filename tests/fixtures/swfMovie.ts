@@ -40,33 +40,48 @@ export const swfBinaryData = (id: number, bytes: Buffer): Buffer => {
   return swfTag(87, Buffer.concat([header, bytes]));
 };
 
+const abcLocalCount = (count: number) => {
+  const bytes = [];
+  while (count >= 128) {
+    bytes.push((count & 0x7f) | 0x80);
+    count >>>= 7;
+  }
+  return [...bytes, count];
+};
+
 export const traceAbc = (
   code: readonly number[] = [0xd0, 0x30, 0x5d, 1, 0x2c, 2, 0x4f, 1, 1, 0x47],
   {
     withClass = false,
+    extraMethods = 0,
     instanceHeader = [1, 0, 0, 0],
     scriptTable,
     instanceTraits = [0],
     classTraits = [0],
     exceptions = [0],
+    bodyTraits = [0],
     secondBody,
     constantPool,
     signature = [0, 0, 0, 0],
     locals = 1,
     maxStack = 2,
     maxScope = 1,
+    initialScope = 0,
     bodyIndex = 0,
   }: {
     withClass?: boolean;
+    extraMethods?: number;
     instanceHeader?: readonly number[];
     scriptTable?: readonly number[];
     exceptions?: number[];
+    bodyTraits?: readonly number[];
     secondBody?: readonly number[];
     constantPool?: readonly number[];
     signature?: readonly number[];
     locals?: number;
     maxStack?: number;
     maxScope?: number;
+    initialScope?: number;
     bodyIndex?: number;
     instanceTraits?: number[];
     classTraits?: number[];
@@ -92,7 +107,11 @@ export const traceAbc = (
   ];
   const method = [0, 0, 0, 0];
   const methods = withClass
-    ? [3, ...signature, ...method, ...method]
+    ? [
+        3 + extraMethods,
+        ...signature,
+        ...Array.from({ length: 2 + extraMethods }, () => method).flat(),
+      ]
     : secondBody
       ? [2, ...signature, ...method]
       : [1, ...signature];
@@ -104,13 +123,13 @@ export const traceAbc = (
     secondBody ? 2 : 1,
     bodyIndex,
     maxStack,
-    locals,
-    0,
+    ...abcLocalCount(locals),
+    initialScope,
     maxScope,
     code.length,
     ...code,
     ...exceptions,
-    0,
+    ...bodyTraits,
   ];
   if (secondBody)
     body.push(1, 2, 1, 0, 1, secondBody.length, ...secondBody, 0, 0);

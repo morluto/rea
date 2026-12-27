@@ -180,6 +180,12 @@ const recordSectionEntry = (
   }
   const fileName = fileNameOf(entry.assetPath);
   if (fileName.length === 0) return undefined;
+  if (
+    ctx.assetKind === "runtimeTargets" &&
+    fileName === "_._" &&
+    (entry.kind === "runtime" || entry.kind === "native")
+  )
+    return undefined;
   const growth = estimateAssetBytes({
     target: ctx.targetName,
     library: ctx.libraryKey,
@@ -447,23 +453,4 @@ export const parseDotnetDepsJson = (
     diagnostics: flattened.diagnostics,
     diagnosticsBytes: flattened.diagnosticsBytes,
   });
-};
-
-/**
- * Look up a deployed DLL (or asset filename) in a parsed `.deps.json`
- * manifest, returning every matching target, library key (`Name/Version`), and
- * asset path.
- */
-export const lookupDotnetDepsDll = (
-  manifest: DotnetDepsManifest,
-  dllName: string,
-  target?: string,
-): readonly DotnetDepsAsset[] => {
-  const needle = fileNameOf(dllName).toLowerCase();
-  if (needle.length === 0) return [];
-  return manifest.assets.filter(
-    (asset) =>
-      asset.file_name.toLowerCase() === needle &&
-      (target === undefined || asset.target === target),
-  );
 };

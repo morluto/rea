@@ -92,6 +92,14 @@ describe("tarHeaderChecksumMatches and tarHeaderDialect", () => {
 });
 
 describe("walkPaxRecords and parsePaxRecords", () => {
+  it.each(["00000000", "00000x18", "00000019"])(
+    "rejects a malformed padded pax length %s at its record offset",
+    (length) => {
+      const payload = Buffer.from(`12 path=abc\n${length} path=def\n`);
+      expect(walkPaxRecords(payload, () => undefined)?.offset).toBe(12);
+    },
+  );
+
   it("skips byte-counted SCHILY xattrs while preserving ordinary pax records", () => {
     const extended = Buffer.concat([
       Buffer.from("32 SCHILY.xattr.user.demo="),

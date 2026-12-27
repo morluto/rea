@@ -53,9 +53,18 @@ keeps the name and reports `invalid-dependency-declaration` for the refused
 form.
 
 [Cargo](https://doc.rust-lang.org/cargo/reference/workspaces.html#the-dependencies-table)
-allows a member to inherit a dependency with `workspace = true, optional = true`,
-but not to set `optional = true` in `[workspace.dependencies]` itself. REA keeps
-the declaration and reports `invalid-dependency-declaration` at its source pointer.
+allows a member to inherit a regular or build dependency with
+`workspace = true, optional = true`. Cargo rejects `optional = true` in
+`[workspace.dependencies]` and on development dependencies, including
+target-specific and inherited ones. REA keeps the declaration and reports
+`invalid-dependency-declaration` at its source pointer, leaving coverage partial.
+
+For a direct dependency, `rev`, `tag` and `branch` require a `git` source.
+Only one may be set. For example, `tool = { version = "1", rev = "abc" }`
+keeps the registry requirement and reports `invalid-dependency-declaration`.
+A Git row with multiple selectors keeps them in `source_detail` and also
+reports a diagnostic. Both cases leave source coverage partial. An inherited
+`workspace = true` entry does not establish a local Git source.
 
 For editions through 2021, the legacy `[project]` table also declares a package.
 The source pointer stays `/project`. If both tables appear, `[package]` takes
@@ -181,9 +190,18 @@ both `serde = { workspace = true }` under `[dependencies]` and
 The row at `/workspace/dependencies/serde` has `source: "registry"` and
 `requirement: "1.0.200"`. Keep both rows when comparing declarations.
 
-`max_file_bytes` defaults to and is capped at 32 MiB. Retained facts are bounded
-by a separate 32 MiB allowance, so a manifest large enough to parse can still be
-refused for its representation rather than silently truncated.
+`max_file_bytes` and `max_fact_bytes` each default to 32 MiB and accept values
+from 1 byte up to 256 MiB. Raising `max_file_bytes` allows reading a larger
+manifest without raising `max_fact_bytes`. A virtual workspace with only
+`resolver = "3"` needs two fact bytes for that string. If the manifest also
+declares a package resolver, only the reported workspace value counts.
+Retained facts are charged separately
+before they are stored, so a manifest small enough to read can still be refused
+with `details.limit` for `max_fact_bytes` rather than silently truncated;
+because parsing stops at the first excess inventory step, that refusal omits
+`required_value`. When an observed file size fits within 256 MiB, a file-size
+refusal reports it as `details.limit.required_value` for `max_file_bytes`. A
+larger file reports `details.refusal.kind: "fixed_ceiling"` and its observed size.
 
 The manifest must be UTF-8 TOML. Bytes that are not TOML text at all (a NUL
 byte, invalid UTF-8) are typed `invalid_format` input failures. A file that is

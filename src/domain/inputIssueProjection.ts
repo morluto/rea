@@ -1,4 +1,4 @@
-import type { z } from "zod";
+import { z } from "zod";
 import {
   AnalysisInputError,
   type AnalysisInputErrorOptions,
@@ -11,8 +11,29 @@ import {
 import { isRecord } from "../kernel/isRecord.js";
 import { jsonValueByteLength } from "./jsonValueByteLength.js";
 
-const isRootArgument = (path: readonly unknown[]): boolean =>
-  path.length === 0 || (path.length === 1 && path[0] === "input");
+interface InputContract {
+  readonly operation: string;
+  readonly schema?: z.ZodType | undefined;
+  readonly wrapped?: true;
+}
+
+const operationInput = (
+  request: z.ZodType,
+  operation: string,
+): z.ZodType | undefined => {
+  if (!(request instanceof z.ZodDiscriminatedUnion)) return undefined;
+  for (const branch of request.options) {
+    if (!(branch instanceof z.ZodObject)) continue;
+    const fields: Readonly<Record<string, unknown>> = branch.shape;
+    if (
+      fields.operation instanceof z.ZodLiteral &&
+      fields.operation.value === operation &&
+      fields.input instanceof z.ZodType
+    )
+      return fields.input;
+  }
+  return undefined;
+};
 
 export const analysisInputErrorFromIssues = (
   operation: string,
@@ -20,6 +41,7 @@ export const analysisInputErrorFromIssues = (
   input: unknown,
   options: {
     readonly cause?: unknown;
+    readonly schema?: z.ZodType | undefined;
     readonly userMessage?: string;
     readonly additionalIssues?: readonly AnalysisInputIssue[];
   } = {},
@@ -33,7 +55,10 @@ export const analysisInputErrorFromIssues = (
         : { userMessage: options.userMessage }),
     },
     [
-      ...projectInputIssues(issues, input, operation),
+      ...projectInputIssues(issues, input, {
+        operation,
+        schema: options.schema,
+      }),
       ...(options.additionalIssues ?? []),
     ],
   );
@@ -53,26 +78,33 @@ export const invalidAnalysisInputValue = (
 
 export const analysisOperationInputErrorFromIssues = (
   operation: string,
-  issues: readonly z.core.$ZodIssue[],
+  cause: z.ZodError,
   input: unknown,
-  cause: unknown,
-): AnalysisInputError =>
-  new AnalysisInputError(
+  requestSchema: z.ZodType,
+): AnalysisInputError => {
+  const contract: InputContract = {
+    operation,
+    schema: operationInput(requestSchema, operation),
+    wrapped: true,
+  };
+  const envelope = { operation, input };
+  return new AnalysisInputError(
     operation,
     { cause },
-    projectInputIssues(issues, { operation, input }, operation).map((issue) =>
+    projectInputIssues(cause.issues, envelope, contract).map((issue) =>
       issue.path[0] === "input"
         ? { ...issue, path: issue.path.slice(1) }
         : issue,
     ),
   );
+};
 
 export const projectInputIssues = (
   issues: readonly z.core.$ZodIssue[],
   input: unknown,
-  operation?: string,
+  contract?: InputContract,
 ): readonly AnalysisInputIssue[] =>
-  issues.flatMap((issue) => projectIssue(issue, input, undefined, operation));
+  issues.flatMap((issue) => projectIssue(issue, input, undefined, contract));
 
 const projectionBudgetExceeded = Symbol(
   "input issue projection budget exceeded",
@@ -140,13 +172,13 @@ export const projectInputIssueGroupsWithinBudget = (
   issues: readonly z.core.$ZodIssue[],
   input: unknown,
   budgetBytes: number,
-  operation?: string,
+  contract?: InputContract,
 ): readonly (readonly AnalysisInputIssue[])[] | undefined => {
   const budget = { remaining: budgetBytes };
   try {
     const groups: (readonly AnalysisInputIssue[])[] = [];
     for (const issue of issues)
-      groups.push(projectIssue(issue, input, budget, operation));
+      groups.push(projectIssue(issue, input, budget, contract));
     return groups;
   } catch (error) {
     if (error === projectionBudgetExceeded) return undefined;
@@ -203,16 +235,6 @@ const chargeProjection = (
   if (issue.code === "unrecognized_keys")
     for (const key of issue.keys) {
       charge(256 + pathCost + 6 * key.length);
-      if (isRootArgument(issue.path)) {
-        const guidance = knownArgumentMistakeGuidance(operation, key);
-        const expectedAlreadyPresent =
-          guidance !== undefined &&
-          valueAtPath(input, [...issue.path, guidance.expected]) !== undefined;
-        if (guidance !== undefined && !expectedAlreadyPresent)
-          charge(
-            6 * guidance.expected.length + 6 * guidance.message.length + 32,
-          );
-      }
     }
   if (issue.code === "invalid_value")
     for (const value of issue.values)
@@ -237,27 +259,42 @@ const projectUnrecognizedKeyIssues = (
   keys: readonly string[],
   path: readonly (string | number)[],
   input: unknown,
-  operation?: string,
-): readonly AnalysisInputIssue[] =>
-  keys.map((key) => {
-    const guidance = isRootArgument(path)
-      ? knownArgumentMistakeGuidance(operation, key)
-      : undefined;
-    const expectedAlreadyPresent =
-      guidance !== undefined &&
-      valueAtPath(input, [...path, guidance.expected]) !== undefined;
-    const effectiveGuidance = expectedAlreadyPresent ? undefined : guidance;
-    return {
-      path: [...path, key],
-      reason: "unknown_argument" as const,
-      ...(effectiveGuidance === undefined
-        ? {}
-        : {
-            expected: effectiveGuidance.expected,
-            message: effectiveGuidance.message,
-          }),
-    };
+  {
+    contract,
+    budget,
+  }: {
+    readonly contract: InputContract | undefined;
+    readonly budget: { remaining: number } | undefined;
+  },
+): readonly AnalysisInputIssue[] => {
+  const root =
+    contract?.wrapped === true
+      ? path.length === 1 && path[0] === "input"
+      : path.length === 0;
+  return keys.map((key) => {
+    const issue = { path: [...path, key], reason: "unknown_argument" as const };
+    if (!root || contract === undefined) return issue;
+    const hint = knownArgumentMistakeGuidance(
+      contract.operation,
+      key,
+      contract.schema,
+    );
+    if (
+      hint === undefined ||
+      valueAtPath(input, [...path, hint.expected]) !== undefined
+    )
+      return issue;
+    chargeProjectionBytes(
+      budget,
+      6 *
+        (hint.expected.length +
+          hint.message.length +
+          hint.argumentRemediation.length) +
+        32,
+    );
+    return { ...issue, ...hint };
   });
+};
 
 const CANDIDATE_DISCRIMINATOR_KEYS: readonly string[] = [
   "kind",
@@ -620,13 +657,26 @@ const conflictingAlternativeArguments = (
     const keys = new Set<string>();
     for (const issue of branch) {
       chargeProjectionBytes(budget, 16);
-      if (issue.code !== "unrecognized_keys" || issue.path.length !== 0)
-        return undefined;
-      for (const key of issue.keys) {
-        chargeProjectionBytes(budget, 4);
-        keys.add(key);
+      if (issue.code === "unrecognized_keys" && issue.path.length === 0) {
+        for (const key of issue.keys) {
+          chargeProjectionBytes(budget, 4);
+          keys.add(key);
+        }
+        continue;
       }
+      if (issue.path.length === 1) {
+        const key = String(issue.path[0]);
+        if (!Object.hasOwn(targetValue, key)) return undefined;
+        if (
+          CANDIDATE_DISCRIMINATOR_KEYS.includes(key) &&
+          isInvalidValueIssue(issue.code)
+        )
+          return undefined;
+        continue;
+      }
+      if (issue.path.length === 0) return undefined;
     }
+    if (keys.size === 0) return undefined;
     refused.push(keys);
   }
   const alternatives: string[][] = refused.map(() => []);
@@ -693,8 +743,9 @@ const projectIssue = (
   issue: z.core.$ZodIssue,
   input: unknown,
   budget?: { remaining: number },
-  operation?: string,
+  contract?: InputContract,
 ): readonly AnalysisInputIssue[] => {
+  const operation = contract?.operation;
   if (budget !== undefined) chargeProjection(issue, budget, operation, input);
   const path = issue.path.flatMap((part) =>
     typeof part === "string" || typeof part === "number" ? [part] : [],
@@ -704,7 +755,7 @@ const projectIssue = (
     return projectUnionIssue(issue, path, {
       input,
       projectChildIssue: (child) =>
-        projectIssue(child, input, budget, operation),
+        projectIssue(child, input, budget, contract),
       budget,
     });
   }
@@ -714,11 +765,14 @@ const projectIssue = (
         nestedIssue(issue, keyIssue, budget),
         input,
         budget,
-        operation,
+        contract,
       ),
     );
   if (issue.code === "unrecognized_keys")
-    return projectUnrecognizedKeyIssues(issue.keys, path, input, operation);
+    return projectUnrecognizedKeyIssues(issue.keys, path, input, {
+      contract,
+      budget,
+    });
   if (issue.code === "invalid_type" || issue.code === "invalid_value") {
     const invalidType = issue.code === "invalid_type";
     const reason = !invalidType

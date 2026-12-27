@@ -23,7 +23,7 @@ import {
 } from "../analysisErrorCore.js";
 import type { AnalysisError } from "../analysisErrorBase.js";
 import { err, ok, type Result } from "../result.js";
-import { MACHO_ARCHITECTURE_POLICIES } from "./machoArchitectureSelection.js";
+import { MACHO_ARCHITECTURE_POLICIES } from "./machoArchitecturePolicy.js";
 import { sha256Hex } from "../../kernel/sha256Hex.js";
 import type { ByteSource } from "../byteSource.js";
 

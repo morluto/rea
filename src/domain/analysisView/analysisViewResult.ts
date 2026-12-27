@@ -19,6 +19,7 @@ import { nativeFunctionMatchingContextSchema } from "../native/functionMatching.
 import {
   analysisViewCoverageSchema,
   nullableCollectionViewCoverageSchema,
+  unknownableViewCoverageSchema,
 } from "./analysisViewCoverage.js";
 import {
   artifactSchema,
@@ -47,6 +48,7 @@ import {
   browserScenarioViewItemsSchema,
   browserScenarioViewRequestSchema,
 } from "./browserScenarioViewSchemas.js";
+import { nativeUiScenarioPageViewResultSchema } from "./nativeUiScenarioView.js";
 import {
   cycloneDxDocumentSchema,
   cycloneDxSourceCoverageSchema,
@@ -645,6 +647,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     artifact: z.null(),
     parent_operation: z.literal("capture_browser_scenario"),
   }),
+  nativeUiScenarioPageViewResultSchema,
   z.strictObject({
     kind: z.literal("qlog"),
     view: qlogViewRequestSchema,
@@ -729,6 +732,7 @@ export const analysisViewResultSchema = z.discriminatedUnion("kind", [
     view: evmViewRequestSchema,
     item: evmViewItemSchema,
     ...viewResultBase,
+    coverage: unknownableViewCoverageSchema,
     parent_operation: z.literal("inspect_evm_interface"),
   }),
   z.strictObject({

@@ -14,9 +14,7 @@ const inspect = async (options: FakeOptions, includeFingerprints = true) => {
   const browser = await startFakeCdpBrowser(options);
   trackBrowser(browser);
   const input = inspectWebPageInputSchema.parse({
-    cdp_endpoint: browser.endpoint,
-    allowed_origins: [browser.allowedOrigin],
-    target_id: "allowed-page",
+    ...browser.approvedPage,
     observation_ms: 0,
     include_storage_keys: true,
     include_storage_fingerprints: includeFingerprints,

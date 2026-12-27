@@ -7,6 +7,8 @@ import { buffer } from "node:stream/consumers";
 import { TextReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, onTestFinished } from "vitest";
 
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { zstandardZipFixture } from "../../fixtures/zipZstandard.js";
 import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
@@ -411,7 +413,9 @@ it("bounds a requested metadata read without rejecting the underlying valid ZIP"
   const path = join(root, "large-directory.zip");
   const name = `${"a".repeat(8192)}.class`;
   await writeOrderedZip(path, [name]);
-  const bounded = new ZipArtifactReader(path, "zip", 4096);
+  const bounded = new ZipArtifactReader(path, "zip", {
+    maximumMetadataReadBytes: 4096,
+  });
   const control = new ZipArtifactReader(path, "zip");
   const collect = async (reader: ZipArtifactReader): Promise<string[]> => {
     const names: string[] = [];
@@ -437,57 +441,53 @@ it("binds ZIP opens to the emitted entry metadata", async () => {
   await writer.add("second.txt", new TextReader("second bytes"));
   await writeFile(path, await writer.close());
 
-  const reader = new ZipArtifactReader(path, "zip");
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    const first = entries[0];
-    const second = entries[1];
-    if (first === undefined || second === undefined)
-      throw new Error("Expected both ZIP entries");
+  const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  const first = entries[0];
+  const second = entries[1];
+  if (first === undefined || second === undefined)
+    throw new Error("Expected both ZIP entries");
 
-    const changedMetadata = {
-      reason: "integrity",
-      integrityCheck: "entry-metadata",
-    };
-    await expect(
-      reader.open({ ...second, adapterKey: "not-inventoried" }),
-    ).rejects.toMatchObject({
-      reason: "integrity",
-      integrityCheck: "foreign-entry",
-    });
-    await expect(
-      reader.open({ ...second, adapterKey: first.adapterKey }),
-    ).rejects.toMatchObject(changedMetadata);
-    await expect(
-      reader.open({ ...second, path: first.path }),
-    ).rejects.toMatchObject(changedMetadata);
-    await expect(
-      reader.open({ ...second, declaredSize: first.declaredSize }),
-    ).rejects.toMatchObject(changedMetadata);
-    await expect(
-      reader.open({
-        ...second,
-        sourceIdentity: {
-          device: 1n,
-          inode: 2n,
-          size: 3n,
-          mode: 4n,
-          mtimeNs: 5n,
-          ctimeNs: 6n,
-        },
-      }),
-    ).rejects.toMatchObject(changedMetadata);
-    const originalKey = second.adapterKey;
-    Reflect.set(second, "adapterKey", first.adapterKey);
-    await expect(reader.open(second)).rejects.toMatchObject(changedMetadata);
-    Reflect.set(second, "adapterKey", originalKey);
+  const changedMetadata = {
+    reason: "integrity",
+    integrityCheck: "entry-metadata",
+  };
+  await expect(
+    reader.open({ ...second, adapterKey: "not-inventoried" }),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "foreign-entry",
+  });
+  await expect(
+    reader.open({ ...second, adapterKey: first.adapterKey }),
+  ).rejects.toMatchObject(changedMetadata);
+  await expect(
+    reader.open({ ...second, path: first.path }),
+  ).rejects.toMatchObject(changedMetadata);
+  await expect(
+    reader.open({ ...second, declaredSize: first.declaredSize }),
+  ).rejects.toMatchObject(changedMetadata);
+  await expect(
+    reader.open({
+      ...second,
+      sourceIdentity: {
+        device: 1n,
+        inode: 2n,
+        size: 3n,
+        mode: 4n,
+        mtimeNs: 5n,
+        ctimeNs: 6n,
+      },
+    }),
+  ).rejects.toMatchObject(changedMetadata);
+  const originalKey = second.adapterKey;
+  Reflect.set(second, "adapterKey", first.adapterKey);
+  await expect(reader.open(second)).rejects.toMatchObject(changedMetadata);
+  Reflect.set(second, "adapterKey", originalKey);
 
-    const stream = await reader.open({ ...second });
-    expect((await buffer(stream)).toString()).toBe("second bytes");
-  } finally {
-    await reader.close();
-  }
+  const stream = await reader.open({ ...second });
+  expect((await buffer(stream)).toString()).toBe("second bytes");
 });
 
 cliTest(
@@ -588,25 +588,19 @@ it("can enumerate case-distinct ZIP members again without losing entry identity"
   await writer.add("X.txt", new TextReader("later bytes\n"), { level: 0 });
   await writeFile(path, await writer.close());
 
-  const reader = new ZipArtifactReader(path, "zip");
-  try {
-    for (let pass = 0; pass < 2; pass++) {
-      const entries = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      expect(entries.map(({ path: entryPath }) => entryPath)).toEqual([
-        "x.txt",
-        "X.txt",
-      ]);
-      const contents = [];
-      for (const entry of entries) {
-        contents.push(
-          (await buffer(await reader.open({ ...entry }))).toString(),
-        );
-      }
-      expect(contents).toEqual(["first bytes\n", "later bytes\n"]);
+  const reader = closedAfterTest(new ZipArtifactReader(path, "zip"));
+  for (let pass = 0; pass < 2; pass++) {
+    const entries = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    expect(entries.map(({ path: entryPath }) => entryPath)).toEqual([
+      "x.txt",
+      "X.txt",
+    ]);
+    const contents = [];
+    for (const entry of entries) {
+      contents.push((await buffer(await reader.open({ ...entry }))).toString());
     }
-  } finally {
-    await reader.close();
+    expect(contents).toEqual(["first bytes\n", "later bytes\n"]);
   }
 });
 

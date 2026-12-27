@@ -16,10 +16,13 @@ import {
   IMAGE4_MAX_STRING_BYTES,
   IMAGE4_PROPERTIES_LIMIT,
   IMAGE4_STRING_BYTES_LIMIT,
+  hasImage4Prefix,
+  image4PrefixMagic,
   inspectImage4,
   type Image4ByteSource,
   type Image4Inspection,
 } from "./image4.js";
+import { recognizeArtifactFormat } from "../artifactFormatRecognition.js";
 import {
   SAMPLE_CERT,
   SAMPLE_DIGEST,
@@ -1428,4 +1431,22 @@ it("keeps IMG4 restore info after an unsupported manifest slot", async () => {
   );
   expect(direct.facts.restore_info?.properties_present).toEqual(["BNCN"]);
   expect(direct.limitations).toEqual([]);
+});
+
+it("does not read Image4 magic past the outer SEQUENCE extent", () => {
+  const magic = Buffer.from("IMG4", "latin1");
+  const valid = Buffer.concat([Buffer.from([0x30, 0x06, 0x16, 0x04]), magic]);
+  expect(image4PrefixMagic(valid)).toBe("IMG4");
+  expect(hasImage4Prefix(valid)).toBe(true);
+  for (const outerLength of [0x00, 0x05]) {
+    const cut = Buffer.concat([
+      Buffer.from([0x30, outerLength, 0x16, 0x04]),
+      magic,
+    ]);
+    expect(image4PrefixMagic(cut)).toBeUndefined();
+    expect(hasImage4Prefix(cut)).toBe(false);
+    expect(
+      recognizeArtifactFormat({ prefix: cut, fileSize: cut.length })?.format,
+    ).not.toBe("apple-img4");
+  }
 });

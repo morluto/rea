@@ -10,10 +10,8 @@ import {
   bindProcessInspectionCancellations,
   retainProcessInspectionCleanup,
 } from "../../providers/OwnedCommandCleanup.js";
-import {
-  projectAnalysisError,
-  type AnalysisErrorProjection,
-} from "../../domain/analysisErrorProjection.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { err, ok, type Result } from "../../domain/result.js";
 import {
   unretainedOpenedDirectories,
   unretainedOpenedLimitation,
@@ -85,10 +83,6 @@ export interface DesktopCaptureHost {
     message: string,
     event?: DesktopCaptureEvent,
   ) => Promise<void>;
-}
-
-export interface DesktopCaptureErrorOutput extends AnalysisErrorProjection {
-  readonly error: "Desktop capture failed";
 }
 
 const hostIdentity = (): { hostname?: string; user?: string } => {
@@ -427,13 +421,10 @@ export const captureDesktopApplication = async (
   request: DesktopCaptureRequest,
   host: DesktopCaptureHost,
   signal?: AbortSignal,
-): Promise<Evidence | DesktopCaptureErrorOutput> => {
+): Promise<Result<Evidence, AnalysisError>> => {
   try {
-    return await runCapture(request, host, signal);
+    return ok(await runCapture(request, host, signal));
   } catch (cause: unknown) {
-    return {
-      error: "Desktop capture failed",
-      ...projectAnalysisError(projectFailure(cause, signal)),
-    };
+    return err(projectFailure(cause, signal));
   }
 };

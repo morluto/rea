@@ -7,7 +7,9 @@ import {
 import type { ApplicationNode } from "./javascriptApplicationGraphSchemas.js";
 import { createHistoricalSourceGraph } from "../referenceSourceGraph.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
-import { compareSourceToBundle } from "./sourceToBundleComparison.js";
+import { completeSteps } from "../../../tests/support/completeSteps.js";
+import { compareSourceToBundle } from "../../../tests/support/sourceToBundle.js";
+import { compareSourceToBundleSteps } from "./sourceToBundleComparison.js";
 import { resolveJavaScriptSourceMapUrl } from "./javascriptSourceMapPaths.js";
 import {
   SOURCE_TO_BUNDLE_SIGNAL_WEIGHTS,
@@ -72,7 +74,9 @@ describe("historical source to bundle comparison", () => {
       },
     };
 
-    const first = compareSourceToBundle(input);
+    const steps = compareSourceToBundleSteps(input);
+    expect(steps.next().done).toBe(false);
+    const first = completeSteps(steps);
     const second = compareSourceToBundle(input);
 
     expect(first).toEqual(second);
@@ -241,6 +245,38 @@ describe("source to bundle digest changes", () => {
       confidence: "high",
       current_node_ids: [node.node_id],
     });
+  });
+});
+
+it("keeps a changed source located in a module that also holds a longer path", () => {
+  const observation = (path: string, digest: string) => ({
+    label: path,
+    properties: { path, source_sha256: digest },
+    evidence: artifactEvidence(HASH.artifact, "bundle.js"),
+  });
+  const node = createJavaScriptApplicationNode({
+    kind: "javascript-module",
+    identity: {
+      strategy: "artifact-local-key",
+      stability: "artifact-version",
+      artifact_sha256: HASH.artifact,
+      namespace: "test",
+      key: "shared",
+    },
+    observations: [
+      observation("dist/split/part.ts", HASH.split),
+      observation("dist/part.ts", HASH.modified),
+    ],
+  });
+  const result = comparePathsToNodes(["part.ts", "split/part.ts"], [node]);
+
+  expect(item(result, "part.ts")).toMatchObject({
+    status: "modified",
+    current_node_ids: [node.node_id],
+  });
+  expect(item(result, "split/part.ts")).toMatchObject({
+    status: "unchanged",
+    current_node_ids: [node.node_id],
   });
 });
 

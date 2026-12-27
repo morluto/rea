@@ -1,8 +1,11 @@
+import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { z } from "zod";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 
 import {
   TOOL_CONTRACTS,
@@ -33,29 +36,30 @@ const createServer = (outputSchemaProfile: McpOutputSchemaProfile) =>
     outputSchemaProfile,
   );
 
-it("rejects canonical-invalid output when output schema advertisements are off", async () => {
-  const server = createServer("off");
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  const client = createSchemaClient("schema-profile-test");
-  const contract = {
-    ...toolContract("comment"),
-    name: "output_schema_fixture",
-    inputSchema: z.strictObject({}),
-    outputSchema: z.strictObject({ value: z.string() }),
-  } satisfies ToolContract;
-  server.registerTool(
-    contract.name,
-    toolRegistrationOptions(contract),
-    async () => ({
-      content: [{ type: "text" as const, text: "invalid fixture" }],
-      structuredContent: { value: 42 },
-    }),
-  );
+it.each(["missing", "invalid"] as const)(
+  "returns a structured error for %s output with output schema advertisements off",
+  async (kind) => {
+    const server = closedAfterTest(createServer("off"));
+    const [clientTransport, serverTransport] =
+      InMemoryTransport.createLinkedPair();
+    const client = closedAfterTest(createSchemaClient("schema-profile-test"));
+    const contract = {
+      ...toolContract("comment"),
+      name: "output_schema_fixture",
+      inputSchema: z.strictObject({}),
+      outputSchema: z.strictObject({ value: z.string() }),
+    } satisfies ToolContract;
+    server.registerTool(
+      contract.name,
+      toolRegistrationOptions(contract),
+      async () => ({
+        content: [{ type: "text" as const, text: "invalid fixture" }],
+        ...(kind === "missing" ? {} : { structuredContent: { value: 42 } }),
+      }),
+    );
 
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
-  try {
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
     const { tools } = await client.listTools();
     expect(tools).toMatchObject([{ name: contract.name }]);
     expect(tools[0]?.outputSchema).toBeUndefined();
@@ -63,27 +67,30 @@ it("rejects canonical-invalid output when output schema advertisements are off",
       name: contract.name,
       arguments: {},
     });
-    expect(invalid.isError).toBe(true);
-    expect(invalid.content).toEqual([
-      expect.objectContaining({
-        type: "text",
-        text: expect.stringContaining("Output validation error"),
-      }),
-    ]);
-  } finally {
-    await client.close();
-    await server.close();
-  }
-});
+    const { error } = parseMcpToolError(invalid);
+    expect(error).toMatchObject({
+      code: "unreadable_output",
+      category: "execution_failure",
+      retry_class: "never",
+      retryable: false,
+      details: {
+        operation: contract.name,
+        reason: expect.stringContaining("structured content"),
+      },
+    });
+    expect(error.remediation.action).toContain("report");
+    expect(JSON.stringify(invalid)).not.toContain("invalid fixture");
+  },
+);
 
 it("strips nested guidance from compact output schemas and preserves result fields", async () => {
-  const server = createServer("compact");
+  const server = closedAfterTest(createServer("compact"));
   expect(server.catalogIdentity.digests).toEqual(
     createCatalogIdentity({ outputSchemaProfile: "compact" }).digests,
   );
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const client = createSchemaClient("compact-output-test");
+  const client = closedAfterTest(createSchemaClient("compact-output-test"));
   const contract = {
     ...toolContract("comment"),
     name: "compact_output_schema_fixture",
@@ -105,32 +112,27 @@ it("strips nested guidance from compact output schemas and preserves result fiel
   );
   await server.connect(serverTransport);
   await client.connect(clientTransport);
-  try {
-    const tools = (await client.listTools()).tools;
-    const advertised = tools.find((tool) => tool.name === contract.name)!
-      .outputSchema as Record<string, unknown>;
-    expect(advertised.type).toBe("object");
-    expect(advertised.$id).toBeUndefined();
-    expect((advertised.properties as Record<string, unknown>).value).toEqual({
-      type: "string",
-    });
-    expect(
-      (advertised.properties as Record<string, unknown>).nested,
-    ).toMatchObject({ type: "object" });
+  const tools = (await client.listTools()).tools;
+  const advertised = tools.find((tool) => tool.name === contract.name)!
+    .outputSchema as Record<string, unknown>;
+  expect(advertised.type).toBe("object");
+  expect(advertised.$id).toBeUndefined();
+  expect((advertised.properties as Record<string, unknown>).value).toEqual({
+    type: "string",
+  });
+  expect(
+    (advertised.properties as Record<string, unknown>).nested,
+  ).toMatchObject({ type: "object" });
 
-    const success = await client.callTool({
-      name: contract.name,
-      arguments: {},
-    });
-    expect(success.isError).not.toBe(true);
-    expect(success.structuredContent).toEqual({
-      value: "complete",
-      nested: { count: 1 },
-    });
-  } finally {
-    await client.close();
-    await server.close();
-  }
+  const success = await client.callTool({
+    name: contract.name,
+    arguments: {},
+  });
+  expect(success.isError).not.toBe(true);
+  expect(success.structuredContent).toEqual({
+    value: "complete",
+    nested: { count: 1 },
+  });
 });
 
 it("keeps both output profiles below a measured one-megabyte frame", async () => {
@@ -196,27 +198,25 @@ it("rejects canonical-invalid output that the reduced advertisement accepts", as
       }),
     })
     .describe("Fixture result envelope.");
-  const server = createServer("compact");
+  const server = closedAfterTest(createServer("compact"));
   const [clientTransport, serverTransport] =
     InMemoryTransport.createLinkedPair();
-  const client = createSchemaClient("reduced-output-test");
+  const client = closedAfterTest(createSchemaClient("reduced-output-test"));
   const contract = {
     ...toolContract("comment"),
     name: "reduced_output_schema_fixture",
     inputSchema: z.strictObject({}),
     outputSchema,
   } satisfies ToolContract;
-  server.registerTool(
-    contract.name,
-    toolRegistrationOptions(contract),
-    async () => ({
-      content: [{ type: "text" as const, text: "fixture" }],
-      structuredContent: {
-        value: "complete",
-        payload: { inner: "text", count: 1 },
-      },
-    }),
-  );
+  const registration = toolRegistrationOptions(contract);
+  const validate = vi.spyOn(registration.outputSchema["~standard"], "validate");
+  server.registerTool(contract.name, registration, async () => ({
+    content: [{ type: "text" as const, text: "fixture" }],
+    structuredContent: {
+      value: "complete",
+      payload: { inner: "text", count: 1 },
+    },
+  }));
   const malformed = {
     value: "complete",
     payload: { inner: 42, count: 1 },
@@ -236,52 +236,54 @@ it("rejects canonical-invalid output that the reduced advertisement accepts", as
 
   await server.connect(serverTransport);
   await client.connect(clientTransport);
-  try {
-    const tools = (await client.listTools()).tools;
-    const advertised = tools.find((tool) => tool.name === contract.name)!
-      .outputSchema as Record<string, unknown>;
-    expect(advertised.description).toContain("Fixture result envelope.");
-    expect(advertised.description).toContain("reduced form");
-    expect((advertised.properties as Record<string, unknown>).payload).toEqual({
-      type: "object",
-    });
-    expect(
-      Buffer.byteLength(JSON.stringify(advertised), "utf8"),
-    ).toBeLessThanOrEqual(COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES);
-    const validateAdvertised = new Ajv2020({
-      strict: false,
-      validateFormats: false,
-    }).compile(advertised);
-    expect(validateAdvertised(malformed)).toBe(true);
-    expect(validateAdvertised([])).toBe(false);
-    expect(validateAdvertised({ payload: malformed.payload })).toBe(false);
-    expect(validateAdvertised({ value: malformed.value })).toBe(false);
-    expect(validateAdvertised({ ...malformed, extra: true })).toBe(false);
+  const tools = (await client.listTools()).tools;
+  const advertised = tools.find((tool) => tool.name === contract.name)!
+    .outputSchema as Record<string, unknown>;
+  expect(advertised.description).toContain("Fixture result envelope.");
+  expect(advertised.description).toContain("reduced form");
+  expect((advertised.properties as Record<string, unknown>).payload).toEqual({
+    type: "object",
+  });
+  expect(
+    Buffer.byteLength(JSON.stringify(advertised), "utf8"),
+  ).toBeLessThanOrEqual(COMPACT_OUTPUT_SCHEMA_BUDGET_BYTES);
+  const validateAdvertised = new Ajv2020({
+    strict: false,
+    validateFormats: false,
+  }).compile(advertised);
+  expect(validateAdvertised(malformed)).toBe(true);
+  expect(validateAdvertised([])).toBe(false);
+  expect(validateAdvertised({ payload: malformed.payload })).toBe(false);
+  expect(validateAdvertised({ value: malformed.value })).toBe(false);
+  expect(validateAdvertised({ ...malformed, extra: true })).toBe(false);
 
-    const success = await client.callTool({
-      name: contract.name,
-      arguments: {},
-    });
-    expect(success.isError).not.toBe(true);
-    expect(success.structuredContent).toEqual({
-      value: "complete",
-      payload: { inner: "text", count: 1 },
-    });
-    const invalid = await client.callTool({
-      name: invalidContract.name,
-      arguments: {},
-    });
-    expect(invalid.isError).toBe(true);
-    expect(invalid.content).toEqual([
-      expect.objectContaining({
-        type: "text",
-        text: expect.stringContaining("Output validation error"),
-      }),
-    ]);
-  } finally {
-    await client.close();
-    await server.close();
-  }
+  const success = await client.callTool({
+    name: contract.name,
+    arguments: {},
+  });
+  expect(success.isError).not.toBe(true);
+  expect(validate).toHaveBeenCalledOnce();
+  expect(success.structuredContent).toEqual({
+    value: "complete",
+    payload: { inner: "text", count: 1 },
+  });
+  const invalid = await client.callTool({
+    name: invalidContract.name,
+    arguments: {},
+  });
+  const { error } = parseMcpToolError(invalid);
+  expect(error).toMatchObject({
+    code: "unreadable_output",
+    category: "execution_failure",
+    retry_class: "never",
+    retryable: false,
+    details: {
+      operation: invalidContract.name,
+      reason: expect.stringContaining("structured content"),
+    },
+  });
+  expect(error.remediation.action).toContain("report");
+  expect(JSON.stringify(invalid)).not.toContain("invalid fixture");
 });
 
 it.each(["REA_MCP_INPUT_SCHEMA_PROFILE", "REA_MCP_OUTPUT_SCHEMA_PROFILE"])(

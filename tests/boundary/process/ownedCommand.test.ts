@@ -3,6 +3,7 @@ import {
   assertProcessOwnershipInspectionActive,
   waitForProcessOwnershipInspection,
 } from "../../../src/process/ProcessInspectionCancellation.js";
+import * as processOutput from "../../../src/process/ExecFileOutput.js";
 import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -25,6 +26,7 @@ import {
 import {
   cleanupOwnedProcessGroup,
   type ProcessCleanupResult,
+  type ProcessOwnershipBaseline,
 } from "../../../src/process/ProcessOwnership.js";
 import {
   prepareProcessOwnershipInspection,
@@ -638,6 +640,47 @@ it.skipIf(process.platform === "win32")(
       if (failures.length > 0)
         throw new AggregateError(failures, "Fixture process cleanup failed");
     }
+  },
+);
+
+it.skipIf(process.platform !== "linux")(
+  "admits a token sweep and captures its initial identities from one process table",
+  async () => {
+    const stdout = `${process.pid} ${process.ppid} 1 ${process.getuid?.() ?? 0} S node\n`;
+    let reads = 0;
+    let baseline: ProcessOwnershipBaseline | undefined;
+    const inventory = vi
+      .spyOn(processOutput, "execFileOutput")
+      .mockResolvedValue({
+        stdout,
+        stderr: "",
+        stdoutBytes: Buffer.byteLength(stdout),
+        stderrBytes: 0,
+      });
+    try {
+      await runOwnedCommand(
+        { ...command("process.exit(0)"), sweepTokenOwnedProcesses: true },
+        { timeoutMs: 5000, diagnosticBytes: 1024 },
+        {
+          launcher: async (input) => {
+            const launched = await spawnOwnedProviderProcess(input);
+            reads = inventory.mock.calls.length;
+            baseline = launched.ownership.captureBaseline;
+            return launched;
+          },
+        },
+      );
+      expect(reads).toBe(1);
+      expect(inventory.mock.calls.length).toBeGreaterThan(reads);
+    } finally {
+      inventory.mockRestore();
+    }
+    expect(baseline).toEqual([
+      {
+        pid: process.pid,
+        identity: expect.stringMatching(/^linux-starttime:\d+$/u),
+      },
+    ]);
   },
 );
 

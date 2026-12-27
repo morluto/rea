@@ -1,4 +1,4 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
+import { writeCommandStub } from "../../fixtures/shellStub.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { conditionValue } from "../../support/workflowSteps.js";
 import {
@@ -95,9 +96,8 @@ async function admissionFixture(
     );
   }
   await writeFile(join(directory, "run.json"), JSON.stringify(candidateRun));
-  const gh = join(bin, "gh");
-  await writeFile(
-    gh,
+  await writeCommandStub(
+    join(bin, "gh"),
     [
       "#!/bin/sh",
       'echo "$4" >> requests.log',
@@ -117,7 +117,6 @@ async function admissionFixture(
       "",
     ].join("\n"),
   );
-  await chmod(gh, 0o755);
   const output = join(directory, "github-output");
   await writeFile(output, "");
   const env = {

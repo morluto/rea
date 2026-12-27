@@ -2,18 +2,18 @@ import { Reader } from "@zip.js/zip.js";
 
 import type { PrefixedByteSource } from "../domain/byteSource.js";
 import {
-  ArtifactReaderFailure,
+  assertArtifactReadLength,
   malformedArtifactFor,
 } from "./ArtifactReader.js";
 
 export class RandomAccessZipReader extends Reader<undefined> {
   readonly #source: PrefixedByteSource;
-  readonly #path: string;
+  readonly #sourceLabel: string;
 
   constructor(source: PrefixedByteSource, path: string) {
     super(undefined);
     this.#source = source;
-    this.#path = path;
+    this.#sourceLabel = `ZIP source ${path}`;
     this.size = source.size;
   }
 
@@ -30,12 +30,7 @@ export class RandomAccessZipReader extends Reader<undefined> {
         `read at ${String(index)} extends beyond the ${String(this.size)}-byte archive`,
       );
     const bytes = await this.#source.readRange(index, readBytes);
-    if (bytes.length !== readBytes)
-      throw new ArtifactReaderFailure(
-        "integrity",
-        `ZIP source ended before its admitted extent: ${this.#path}`,
-        { integrityCheck: "read-coverage" },
-      );
+    assertArtifactReadLength(this.#sourceLabel, index, readBytes, bytes.length);
     return bytes;
   }
 }

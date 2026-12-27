@@ -9,6 +9,7 @@ import {
   ProviderProcessSupervisor,
 } from "../../../dist/process/ProviderProcess.js";
 import { cleanupOwnedProcessGroup } from "../../../dist/process/ProcessOwnership.js";
+import { ghidraHeadlessArguments } from "../../../dist/ghidra/GhidraLauncher.js";
 import { ghidraFixtureHome } from "../../lib/ghidra-fixture-home.mjs";
 import { createVerifierRun } from "../../lib/verifier-run.mjs";
 import {
@@ -75,6 +76,38 @@ await withVerifierFixture(workspaceFixture, async () => {
   assert.ok(
     disabled.includes(`REA_ANALYZER_OPTIONS_DISABLED_OK ${analyzer}`),
     disabled,
+  );
+
+  const seededAnalyzer = "Stack";
+  const seededAnalyzersPath = join(workspace, "disabled-seeded.txt");
+  await writeFile(seededAnalyzersPath, `${seededAnalyzer}\n`);
+  const runProbe = ["-postScript", "ReaAnalyzerRunProbe.java", seededAnalyzer];
+  const seededOnly = await runHeadless(
+    target,
+    "seeded-analyzer-enabled",
+    [...launcherPreScripts({ seedPath: seeds }), ...runProbe],
+    { analyze: true },
+  );
+  assert.ok(
+    seededOnly.includes(`REA_ANALYZER_RUN ${seededAnalyzer}=true`),
+    seededOnly,
+  );
+  const seededDisabled = await runHeadless(
+    target,
+    "seeded-analyzer-disabled",
+    [
+      ...launcherPreScripts({
+        seedPath: seeds,
+        disabledAnalyzersPath: seededAnalyzersPath,
+      }),
+      ...runProbe,
+    ],
+    { analyze: true },
+  );
+  assert.ok(seededDisabled.includes("REA seeds applied: "), seededDisabled);
+  assert.ok(
+    seededDisabled.includes(`REA_ANALYZER_RUN ${seededAnalyzer}=false`),
+    seededDisabled,
   );
 
   const formatSpecificAnalyzer = "Objective-C Message Analyzer";
@@ -276,10 +309,33 @@ await withVerifierFixture(workspaceFixture, async () => {
   assert.ok(refusalLine.includes("(2050 characters)"), refusalLine);
 });
 console.log(
-  "Real Ghidra pre-script regression passed: descending function order, out-of-range seed, BSS label, BSS code rejection, analyzer option readback, not-applicable analyzer report, unknown-analyzer and invalid-list-file aborts before post-scripts, analyzer sub-option readback, unregistered sub-option abort, refused-file atomicity, bounded refusal lines, and owned-process cleanup.",
+  "Real Ghidra pre-script regression passed: descending function order, out-of-range seed, BSS label, BSS code rejection, analyzer option readback, disabled analyzer kept off for seeded functions, not-applicable analyzer report, unknown-analyzer and invalid-list-file aborts before post-scripts, analyzer sub-option readback, unregistered sub-option abort, refused-file atomicity, bounded refusal lines, and owned-process cleanup.",
 );
 
-async function runHeadless(target, project, scriptArguments) {
+function launcherPreScripts(options) {
+  const arguments_ = ghidraHeadlessArguments({
+    projectRoot: workspace,
+    targetPath: join(workspace, "seed-functions.bin"),
+    bridgeScriptPath: fileURLToPath(
+      new URL("../../../bridge/ghidra/ReaGhidraBridge.java", import.meta.url),
+    ),
+    descriptorPath: join(workspace, "session.json"),
+    ghidraLogPath: join(workspace, "ghidra.log"),
+    scriptLogPath: join(workspace, "script.log"),
+    ...options,
+  });
+  return arguments_.slice(
+    arguments_.indexOf("-preScript"),
+    arguments_.indexOf("-postScript"),
+  );
+}
+
+async function runHeadless(
+  target,
+  project,
+  scriptArguments,
+  { analyze = false } = {},
+) {
   const launch = await spawnOwnedProviderProcess({
     command: join(installation, "support", "analyzeHeadless"),
     arguments: [
@@ -291,7 +347,7 @@ async function runHeadless(target, project, scriptArguments) {
       "BinaryLoader",
       "-processor",
       "x86:LE:32:default",
-      "-noanalysis",
+      ...(analyze ? [] : ["-noanalysis"]),
       "-readOnly",
       "-deleteProject",
       "-scriptPath",

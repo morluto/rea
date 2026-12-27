@@ -20,6 +20,7 @@ import {
 } from "../resources/index.js";
 import {
   requireWindowsNativeAuthority,
+  type WindowsNativeImageIdentity,
   WindowsNativeAuthorityUnavailableError,
   type WindowsNativeAuthority,
 } from "../windows/WindowsNativeLoader.js";
@@ -35,9 +36,6 @@ import { NATIVE_UI_PROVIDER_IDENTITY } from "./NativeUiProviderIdentity.js";
 const MAX_WORKER_STDERR_BYTES = 64 * 1024;
 const WORKER_SCRIPT = fileURLToPath(
   new URL("../../scripts/windows-native-ui-worker.mjs", import.meta.url),
-);
-const PACKAGED_ADDON_PATH = fileURLToPath(
-  new URL("../../native/windows/build/rea-windows-x64.node", import.meta.url),
 );
 
 class WindowsNativeUiWorkerError extends Error {
@@ -60,6 +58,7 @@ export interface OwnedWindowsUiWorker {
 export type WindowsUiWorkerLauncher = (
   payload: Readonly<{
     addonPath: string;
+    addonIdentity: WindowsNativeImageIdentity;
     request: Readonly<Record<string, unknown>>;
   }>,
   authority: WindowsNativeAuthority,
@@ -272,7 +271,8 @@ export const createWindowsNativeUiHelperRuntime = (
       );
       const worker = launchWorker(
         {
-          addonPath: PACKAGED_ADDON_PATH,
+          addonPath: authority.imagePath,
+          addonIdentity: authority.imageIdentity,
           request: { ...parameters, timeout_ms: remainingMs },
         },
         authority,

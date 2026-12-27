@@ -51,6 +51,10 @@ they do not claim a destination directory. Their `relative_offset` and
 `compressed_size` preserve any payload declared by older producers, while
 `declared_size` is zero because no bytecode is materialized for a namespace.
 Every declared span must end before the PYZ table of contents.
+PyInstaller writes PYZ payloads back to back after a 17-byte header. If the
+table leaves part of that area unclaimed, a removed module may still be stored
+there. Coverage then becomes `unknown`, and the PYZ container row gives the byte
+count and the first offset in the decoded PYZ.
 Malformed CArchive TOC rows identify their zero-based table index and byte offset
 within the TOC, including truncated headers, invalid names, compression flags,
 and type codes. The failure retains its original format reason. A TOC name

@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -11,7 +10,7 @@ import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { GdbSessionManager } from "../../../src/gdb/GdbSessionManager.js";
 import { gdbMcpServer } from "../../fixtures/debuggerMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it.skipIf(process.platform === "win32").each(["kill", "detach"])(
   "retains a valid GDB session through disposition refusal and explicit %s recovery",
@@ -58,15 +57,11 @@ createInterface({ input: process.stdin }).on('line', line => {
     onTestFinished(() => manager.closeAll());
     const server = gdbMcpServer("gdb-disposition-test", manager);
     onTestFinished(() => server.close());
-    const client = new Client(
-      { name: "gdb-disposition-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
+    const client = await linkFixtureClient(server, {
+      name: "gdb-disposition-test",
+      version: "1",
+    });
     onTestFinished(() => client.close());
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const started = await client.callTool({
       name: "start_gdb_session",
       arguments: {},

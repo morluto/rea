@@ -18,3 +18,15 @@ export const afterMatrix = (bytes: Buffer, offset: number): number => {
   pair();
   return Number.isFinite(bit) ? Math.ceil(bit / 8) : bytes.length;
 };
+
+export const afterColorTransformWithAlpha = (
+  bytes: Buffer,
+  offset: number,
+): number => {
+  const first = bytes[offset];
+  if (first === undefined) return -1;
+  const width = (first >> 2) & 15;
+  const groups = (first >> 7) + ((first >> 6) & 1);
+  const end = offset + Math.ceil((6 + 4 * width * groups) / 8);
+  return end <= bytes.length ? end : -1;
+};

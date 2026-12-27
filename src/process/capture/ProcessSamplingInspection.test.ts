@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { assert, expect, it, onTestFinished, vi } from "vitest";
 import { failedInspectionDescriptor } from "../../../tests/fixtures/processInspectionCleanup.js";
 import {
   readProcessRunId,
@@ -14,6 +14,7 @@ import {
 import { ProcessCaptureInspectionFailure } from "./ProcessCaptureError.js";
 import { ProcessCaptureResourceScope } from "./ProcessCaptureLifecycle.js";
 import { readSamplingSource } from "./ProcessSamplingObservation.js";
+import { settledCause } from "../../../tests/support/lifecycleHarness.js";
 
 const recordingHost = (cause: unknown): ProcessOwnershipHost => ({
   platform: "linux",
@@ -59,31 +60,23 @@ it.each(["descriptor", "batch"] as const)(
       await scope.close();
     });
     const host = recordingHost(cause);
-    let failure: unknown;
-    try {
-      await readSamplingSource(
+    const failure = await settledCause(
+      readSamplingSource(
         "authored run token",
         new AbortController().signal,
         () => readProcessRunId(42, host),
-      );
-    } catch (error) {
-      failure = error;
-    }
+      ),
+    );
     const retained = scope.retainInspectionFailure(failure);
-    expect(retained).toBeInstanceOf(ProcessCaptureInspectionFailure);
-    if (retained === undefined)
-      throw new Error("Sampling lost its inspection owner");
+    assert.instanceOf(retained, ProcessCaptureInspectionFailure);
     expect(retained.inspectionFailure).toBe(cause);
     expect(retained.cleanupIncomplete).toBe(true);
     await expect(scope.retryCleanup()).rejects.toBeDefined();
     expect(file.handle.fd).toBeGreaterThanOrEqual(0);
-    let nextCapture = false;
-    await expect(
-      scope.run(async () => {
-        nextCapture = true;
-      }),
-    ).rejects.toBeDefined();
-    expect(nextCapture).toBe(false);
+    let started = 0;
+    const nextCapture = async () => ++started;
+    await expect(scope.run(nextCapture)).rejects.toBeDefined();
+    expect(started).toBe(0);
     file.allow();
     await scope.retryCleanup();
     expect(file.handle.fd).toBe(-1);
@@ -94,10 +87,7 @@ it.each(["descriptor", "batch"] as const)(
       expect(cause.cancellations[0]?.cancellation.reason).toBe(reason);
       expect(retained.userCategory).toBeUndefined();
     }
-    await scope.run(async () => {
-      nextCapture = true;
-    });
-    expect(nextCapture).toBe(true);
+    expect(await scope.run(nextCapture)).toBe(1);
     expect(host.environment).toHaveBeenCalledOnce();
   },
 );
@@ -107,14 +97,11 @@ it("propagates actual typed cancellation while keeping ordinary EIO optional and
   const cancellation = new ProcessOwnershipInspectionCancelled(reason);
   const scope = new ProcessCaptureResourceScope();
   onTestFinished(() => scope.close());
-  let failure: unknown;
-  try {
-    await readSamplingSource("token", new AbortController().signal, () =>
+  const failure = await settledCause(
+    readSamplingSource("token", new AbortController().signal, () =>
       readProcessRunId(42, recordingHost(cancellation)),
-    );
-  } catch (error) {
-    failure = error;
-  }
+    ),
+  );
   const retained = scope.retainInspectionFailure(failure);
   expect(retained?.inspectionFailure).toBe(cancellation);
   expect(retained?.cause).toBe(reason);

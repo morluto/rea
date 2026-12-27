@@ -1,7 +1,10 @@
+import { CliOutcome, cliAnalysisFailure } from "../cliLogging.js";
 import { registerPlaywrightTraceCommand } from "./playwrightTraceCommand.js";
 import { registerApiContractCommand } from "./apiContractCommand.js";
 import { registerEvtxArchiveCommand } from "./evtxArchiveCommand.js";
+import { registerNetTraceCommand } from "./netTraceCommand.js";
 import { registerNtfsJournalCommand } from "./ntfsJournalCommand.js";
+import type { ArtifactResourceScope } from "../resources/index.js";
 import type { CliInstance } from "./types.js";
 
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -74,6 +77,7 @@ export const registerApplicationCommands = (
   });
   registerApiContractCommand(cli, logger);
   registerEvtxArchiveCommand(cli, logger);
+  registerNetTraceCommand(cli, logger);
   registerNtfsJournalCommand(cli, logger);
   registerEvidenceJsonCommand({
     cli,
@@ -104,8 +108,9 @@ export const registerApplicationCommands = (
     operation: "project_apple_application_graph",
     description:
       "Project authenticated IPA or macOS app inventory Evidence into an Apple application graph",
+    callerPaths: [["artifact_path"]],
     loadWorkflow: async () =>
-      (await import("../application/InventoryProjectionEvidence.js"))
+      (await import("../application/apple/AppleApplicationGraph.js"))
         .projectAppleApplicationEvidence,
   });
   registerEvidenceJsonCommand({
@@ -144,11 +149,11 @@ const registerReconstructionDocumentCommand = <
     async (input) => {
       const result = await workflow(input);
       return result.ok
-        ? result.value
-        : {
-            error: "Application workflow failed",
-            ...projectAnalysisError(result.error, "invocation"),
-          };
+        ? new CliOutcome(result.value)
+        : cliAnalysisFailure(
+            projectAnalysisError(result.error, "invocation"),
+            "Application workflow failed",
+          );
     },
   );
 
@@ -187,6 +192,7 @@ const registerEvidenceJsonCommand = ({
   operation,
   description,
   omit,
+  callerPaths,
   loadWorkflow,
 }: {
   readonly cli: CliInstance;
@@ -194,12 +200,18 @@ const registerEvidenceJsonCommand = ({
   readonly operation: EvidenceWorkflowOperation;
   readonly description: string;
   readonly omit?: Readonly<Record<string, string>>;
+  readonly callerPaths?: readonly (readonly string[])[];
   readonly loadWorkflow: () => Promise<
     (
       input: unknown,
       lookup: EvidenceLookup | undefined,
-      options: { readonly signal: AbortSignal },
-    ) => Result<{ readonly evidence: Evidence }, AnalysisError>
+      options: {
+        readonly signal: AbortSignal;
+        readonly resources: ArtifactResourceScope;
+      },
+    ) =>
+      | Result<{ readonly evidence: Evidence }, AnalysisError>
+      | Promise<Result<{ readonly evidence: Evidence }, AnalysisError>>
   >;
 }): void =>
   registerContractDocumentCommand(
@@ -210,22 +222,23 @@ const registerEvidenceJsonCommand = ({
       description,
       document: workflowJsonDescription,
       ...(omit === undefined ? {} : { omit }),
+      ...(callerPaths === undefined ? {} : { callerPaths }),
       cliOptions: { evidenceBundle: evidenceBundleOption },
     },
-    async (input, { signal, frame, cliOptions }) => {
-      const result = await runEvidenceInputCommand(
+    (input, context) =>
+      runEvidenceInputCommand(
         input,
-        { operation, signal, frame, cliOptions },
-        async (lookup) => {
+        context,
+        async (lookup, resources) => {
           const workflow = await loadWorkflow();
-          const selected = workflow(input, lookup, { signal });
+          const selected = await workflow(input, lookup, {
+            signal: context.signal,
+            resources,
+          });
           return selected.ok
             ? { ok: true, value: selected.value.evidence }
             : selected;
         },
-      );
-      return result.ok
-        ? result.value
-        : { error: "Application workflow failed", ...result.error };
-    },
+        "Application workflow failed",
+      ),
   );

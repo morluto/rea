@@ -1,3 +1,4 @@
+import { ArtifactReaderFailure } from "../../resources/index.js";
 import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 import { decodeLimit, ParseFailureError } from "../../domain/parseFailure.js";
 import { errorMessage } from "../../kernel/errorMessage.js";
@@ -14,7 +15,7 @@ import {
   DT_STRSZ,
   DT_SYMENT,
   DT_SYMTAB,
-  walkElfDynamicTable,
+  walkElfDynamicTableSteps,
 } from "../../domain/elfDynamicEntry.js";
 import {
   elfHeaderTableBatches,
@@ -47,9 +48,7 @@ import { err, ok, type Result } from "../../domain/result.js";
 import {
   DF_1_FLAG_BITS,
   DF_FLAG_BITS,
-  MAX_INSPECT_ELF_DEPENDENCY_IMPORTS,
-  MAX_INSPECT_ELF_DEPENDENCY_NEEDED,
-  MAX_INSPECT_ELF_DEPENDENCY_VERSIONS,
+  MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS,
   decodeElfDynamicFlags,
   derivedElfVersionMaxima,
   elfSearchPathTokens,
@@ -79,7 +78,10 @@ import {
 } from "../../domain/virtualFileMapping.js";
 import { architectureForElfMachine } from "../../domain/native/elfImage.js";
 import { Budget } from "../../domain/budget.js";
-import type { PrefixedByteSource } from "../../domain/byteSource.js";
+import {
+  byteSourcePrefixRange,
+  type PrefixedByteSource,
+} from "../../domain/byteSource.js";
 
 const PT_LOAD = 1;
 const PT_DYNAMIC = 2;
@@ -179,27 +181,12 @@ const fileRange = (offset: bigint, size: bigint, label: string): Range => {
   return { offset: Number(offset), bytes: Number(size) };
 };
 
-const ceilingFailure = (
-  entries: string,
-  ceiling: number,
-  name: string,
-  required: number,
-) =>
-  decodeLimit(
-    "elf-dependencies",
-    `${entries} exceed the ${String(ceiling)}-entry ceiling this operation accepts.`,
-    { name, maximum: ceiling, required },
-  );
-
 const charge = (
   count: number,
   limit: number,
-  ceiling: number,
   entries: string,
   parameter: "max_needed" | "max_versions" | "max_imports",
 ): void => {
-  if (count > ceiling)
-    throw ceilingFailure(entries, ceiling, `${parameter}_ceiling`, count);
   if (count > limit)
     throw decodeLimit(
       "elf-dependencies",
@@ -726,6 +713,7 @@ const mappedHashWordsStep = (
 const readHashCount = function* (
   steps: ElfHashCountSteps<number | null>,
   read: HashWordStepReader,
+  maxEntries?: number,
 ): ElfDependencySteps<number | null> {
   const checkpoint = ok(0);
   let next = steps.next();
@@ -741,26 +729,32 @@ const readHashCount = function* (
   }
   const count = next.value;
   if (count.ok) return count.value;
-  if (count.error.kind === "budget")
+  if (count.error.kind === "budget") {
+    const maximum = maxEntries ?? MAX_INSPECT_ELF_DEPENDENCY_DYNAMIC_SYMBOLS;
     throw decodeLimit(
       "elf-dependencies",
-      `${count.error.label} exceeds the fixed ELF dependency decoding allowance.`,
+      `${count.error.label} exceeds the ${String(maximum)}-entry budget.`,
       {
         name: "gnu_hash_entries",
-        maximum: MAX_INSPECT_ELF_DEPENDENCY_IMPORTS,
-        required: count.error.count,
+        maximum,
+        ...(count.error.lowerBound === true
+          ? {}
+          : { required: count.error.count }),
       },
     );
+  }
   return null;
 };
 
-const readGnuHashCount = (read: HashWordStepReader, bits: 32 | 64) =>
+const readGnuHashCount = (
+  read: HashWordStepReader,
+  bits: 32 | 64,
+  maxDynamicSymbols: number,
+) =>
   readHashCount(
-    readElfGnuHashSymbolCountSteps(
-      bits === 64 ? 8 : 4,
-      MAX_INSPECT_ELF_DEPENDENCY_IMPORTS,
-    ),
+    readElfGnuHashSymbolCountSteps(bits === 64 ? 8 : 4, maxDynamicSymbols),
     read,
+    maxDynamicSymbols,
   );
 
 const prepareVersionTable = (
@@ -1001,7 +995,7 @@ const parseElfDependenciesCore = function* (
     readonly nameOffset: number;
     readonly sourceOffset: number;
   }[] = [];
-  const walked = walkElfDynamicTable<never>(
+  const dynamicSteps = walkElfDynamicTableSteps<never>(
     table,
     { bits, littleEndian: little },
     UNIQUE_DYNAMIC_TAGS,
@@ -1014,7 +1008,6 @@ const parseElfDependenciesCore = function* (
         charge(
           neededEntries.length,
           input.max_needed,
-          MAX_INSPECT_ELF_DEPENDENCY_NEEDED,
           "DT_NEEDED entries",
           "max_needed",
         );
@@ -1023,6 +1016,12 @@ const parseElfDependenciesCore = function* (
         unique.set(tag, asNumber(value, `DT tag ${hex(tag)}`));
     },
   );
+  let dynamicStep = dynamicSteps.next();
+  while (!dynamicStep.done) {
+    yield { kind: "yield" };
+    dynamicStep = dynamicSteps.next();
+  }
+  const walked = dynamicStep.value;
   if (!walked.ok)
     return fail(
       walked.error.kind === "duplicate-singleton"
@@ -1160,6 +1159,7 @@ const parseElfDependenciesCore = function* (
   );
   const needed: ElfDependencyNeeded[] = [];
   for (const [index, { nameOffset, sourceOffset }] of neededEntries.entries()) {
+    if (index > 0 && index % 4096 === 0) yield { kind: "yield" };
     const observed = yield* dynstr.read(nameOffset);
     const name =
       observed.name === null || observed.name.length === 0
@@ -1203,7 +1203,6 @@ const parseElfDependenciesCore = function* (
     charge(
       examinedVersions,
       input.max_versions,
-      MAX_INSPECT_ELF_DEPENDENCY_VERSIONS,
       "GNU version records",
       "max_versions",
     );
@@ -1258,6 +1257,7 @@ const parseElfDependenciesCore = function* (
     bits,
     elfHashEntryLayout({ machine: header.machine, bits, little }),
     symbolEntrySize,
+    input.max_dynamic_symbols,
     issues,
   );
   const symbolBytes = symbolCount === null ? 0 : symbolCount * symbolEntrySize;
@@ -1324,6 +1324,7 @@ const parseElfDependenciesCore = function* (
     symbolEntrySize,
     versionNames,
     input.max_imports,
+    input.max_dynamic_symbols,
     issues,
   );
   const requirementNames = versionRequirements.files.flatMap((file) =>
@@ -1381,9 +1382,14 @@ export const parseElfDependenciesFromHandle = async (
       next = steps.next(undefined);
     } else {
       const slice =
-        step.offset + step.length <= source.prefix.length
-          ? source.prefix.subarray(step.offset, step.offset + step.length)
-          : await source.readRange(step.offset, step.length);
+        byteSourcePrefixRange(source, step.offset, step.length) ??
+        (await source.readRange(step.offset, step.length));
+      if (slice.length !== step.length)
+        throw new ArtifactReaderFailure(
+          "integrity",
+          "ELF dependency scan did not receive the admitted file range.",
+          { integrityCheck: "read-coverage" },
+        );
       next = steps.next(slice);
     }
   }
@@ -1544,6 +1550,7 @@ const locateSymbolCount = function* (
   bits: 32 | 64,
   hashEntry: ElfHashEntryLayout,
   entrySize: number,
+  maxDynamicSymbols: number,
   issues: ElfDependencyIssue[],
 ): ElfDependencySteps<number | null> {
   const hashAddress = tags.get(DT_HASH);
@@ -1588,6 +1595,7 @@ const locateSymbolCount = function* (
       ? yield* readGnuHashCount(
           hashWordsStep(window, gnuHash.offset, gnuHash.offset + gnuHash.size),
           bits,
+          maxDynamicSymbols,
         )
       : null;
   const gnuAddress = tags.get(DT_GNU_HASH);
@@ -1598,6 +1606,7 @@ const locateSymbolCount = function* (
       : yield* readGnuHashCount(
           mappedHashWordsStep(window, mappings, gnuAddress),
           bits,
+          maxDynamicSymbols,
         ));
   if (gnu !== null) return gnu;
   issues.push({
@@ -1670,6 +1679,7 @@ const parseVerneed = function* (
     );
     let offset = 0;
     for (let record = 0; record < count; record += 1) {
+      if (record > 0 && record % 4096 === 0) yield { kind: "yield" };
       if (offset + 16 > table.size)
         fail("GNU version requirement chain leaves its table");
       chargeVersion();
@@ -1693,6 +1703,7 @@ const parseVerneed = function* (
         [];
       let auxiliary = offset + auxiliaryOffset;
       for (let item = 0; item < auxiliaryCount; item += 1) {
+        if (item > 0 && item % 4096 === 0) yield { kind: "yield" };
         if (auxiliary + 16 > table.size)
           fail("GNU version requirement auxiliary chain leaves its table");
         chargeVersion();
@@ -1774,6 +1785,7 @@ const parseVerdef = function* (
   try {
     let offset = 0;
     for (let record = 0; record < count; record += 1) {
+      if (record > 0 && record % 4096 === 0) yield { kind: "yield" };
       if (offset + 20 > table.size)
         fail("GNU version definition chain leaves its table");
       chargeVersion();
@@ -1795,6 +1807,7 @@ const parseVerdef = function* (
       const nameOffset = yield* window.u32(table.offset + offset + aux);
       let auxiliary = offset + aux;
       for (let item = 0; item < auxiliaryCount; item += 1) {
+        if (item > 0 && item % 4096 === 0) yield { kind: "yield" };
         if (auxiliary + 8 > table.size)
           fail("GNU version definition auxiliary chain leaves its table");
         if (item > 0) chargeVersion();
@@ -1850,6 +1863,7 @@ const parseImports = function* (
     { name: string | null; file: string | null }
   >,
   maxImports: number,
+  maxDynamicSymbols: number,
   issues: ElfDependencyIssue[],
 ): ElfDependencySteps<ElfDependencyImport[]> {
   if (dynsym === null || declaredCount === null) return [];
@@ -1861,12 +1875,15 @@ const parseImports = function* (
       location: hex(dynsym.offset),
       message: `The dynamic symbol count ${String(declaredCount)} exceeds the ${String(dynsym.size)}-byte located table; only its first ${String(symbolCount)} symbols were read`,
     });
-  if (symbolCount > MAX_INSPECT_ELF_DEPENDENCY_IMPORTS)
-    throw ceilingFailure(
-      "Dynamic symbols",
-      MAX_INSPECT_ELF_DEPENDENCY_IMPORTS,
-      "dynamic_symbols",
-      symbolCount,
+  if (symbolCount > maxDynamicSymbols)
+    throw decodeLimit(
+      "elf-dependencies",
+      `Dynamic symbols exceed the ${String(maxDynamicSymbols)}-entry budget.`,
+      {
+        name: "max_dynamic_symbols",
+        maximum: maxDynamicSymbols,
+        required: symbolCount,
+      },
     );
   const imports: ElfDependencyImport[] = [];
   let dynsymBytes: Buffer;
@@ -1910,6 +1927,7 @@ const parseImports = function* (
   const versymReader =
     versymBytes === null ? null : new BinaryReader(versymBytes, little, "elf");
   for (let index = 1; index < symbolCount; index += 1) {
+    if (index % 4096 === 0) yield { kind: "yield" };
     const rel = index * entrySize;
     const at = dynsym.offset + rel;
     const parsed = readElfSymbolFieldsAt(dynsymBytes, rel, bits, little);
@@ -1927,7 +1945,6 @@ const parseImports = function* (
     charge(
       imports.length + 1,
       maxImports,
-      MAX_INSPECT_ELF_DEPENDENCY_IMPORTS,
       "Undefined dynamic symbols",
       "max_imports",
     );
