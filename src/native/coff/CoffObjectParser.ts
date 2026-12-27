@@ -12,6 +12,7 @@ import {
   coffCharacteristicFlags,
   coffMachineFacts,
   coffReader,
+  isCoffPairRelocation,
   coffRelocationName,
   coffSectionAlignment,
   coffSectionFlags,
@@ -273,7 +274,7 @@ const stringReferences = async (
 
 const requireRelocationSymbols = async (
   handle: StableArtifactHandle,
-  symbolCount: number,
+  { machine, symbolCount }: { machine: number; symbolCount: number },
   runs: readonly RelocationRun[],
   signal: AbortSignal | undefined,
 ): Promise<void> => {
@@ -289,8 +290,12 @@ const requireRelocationSymbols = async (
       );
       const reader = coffReader(bytes);
       for (let record = 0; record < count; record += 1) {
-        const symbolIndex = reader.u32(record * COFF_RELOCATION_BYTES + 4);
-        if (symbolIndex >= symbolCount)
+        const base = record * COFF_RELOCATION_BYTES;
+        const symbolIndex = reader.u32(base + 4);
+        if (
+          symbolIndex >= symbolCount &&
+          !isCoffPairRelocation(machine, reader.u16(base + 8))
+        )
           throw malformedRelocation(run, at + record, symbolIndex, symbolCount);
       }
       await setImmediate();
@@ -582,9 +587,9 @@ const relocationRows = async (
     const reader = coffReader(bytes);
     for (let at = 0; at < count; at += 1) {
       const symbolIndex = reader.u32(at * COFF_RELOCATION_BYTES + 4);
-      if (symbolIndex >= symbolCount)
-        throw malformedRelocation(run, start + at, symbolIndex, symbolCount);
       const type = reader.u16(at * COFF_RELOCATION_BYTES + 8);
+      if (symbolIndex >= symbolCount && !isCoffPairRelocation(machine, type))
+        throw malformedRelocation(run, start + at, symbolIndex, symbolCount);
       rows.push({
         section_index: run.section.index,
         ordinal: start + at,
@@ -649,7 +654,12 @@ export const parseCoffObjectFromHandle = async (
         `section ${String(section.index)} name`,
       );
   }
-  await requireRelocationSymbols(handle, tables.symbolCount, runs, signal);
+  await requireRelocationSymbols(
+    handle,
+    { machine: header.machine, symbolCount: tables.symbolCount },
+    runs,
+    signal,
+  );
   const scan = await scanSymbols(
     handle,
     tables,

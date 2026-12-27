@@ -45,38 +45,44 @@ export class CoffObjectProvider implements CoffObjectPort {
     let completed: CoffObject | undefined;
     try {
       return ok(
-        await this.#resources.run(() =>
-          withStableArtifactHandle<CoffObject>(
-            input.path,
-            COFF_OBJECT_FILE_CEILING_BYTES,
-            {
-              readBudget: maxFileBytesReadBudget(
-                input.max_file_bytes,
-                MAX_INSPECT_COFF_OBJECT_READ_BYTES,
-              ),
-              retainBytes: (size) =>
-                Math.min(size, HEADER_PREFIX_BYTES, input.max_file_bytes),
-              signal: options?.signal,
-              resourceScope: this.#resources,
-              onIdentity: (identity) => {
-                observed = identity;
+        await this.#resources.run(
+          () =>
+            withStableArtifactHandle<CoffObject>(
+              input.path,
+              COFF_OBJECT_FILE_CEILING_BYTES,
+              {
+                readBudget: maxFileBytesReadBudget(
+                  input.max_file_bytes,
+                  MAX_INSPECT_COFF_OBJECT_READ_BYTES,
+                ),
+                retainBytes: (size) =>
+                  Math.min(size, HEADER_PREFIX_BYTES, input.max_file_bytes),
+                signal: options?.signal,
+                resourceScope: this.#resources,
+                onIdentity: (identity) => {
+                  observed = identity;
+                },
+                onVerifiedResult: (report) => {
+                  completed = report;
+                },
               },
-              onVerifiedResult: (report) => {
-                completed = report;
+              async (handle) => {
+                assertArtifactReadActive(options?.signal);
+                const report = await parseCoffObjectFromHandle(
+                  handle,
+                  {
+                    path: input.path,
+                    sha256: handle.sha256,
+                    bytes: handle.size,
+                  },
+                  input,
+                  options?.signal,
+                );
+                assertArtifactReadActive(options?.signal);
+                return report;
               },
-            },
-            async (handle) => {
-              assertArtifactReadActive(options?.signal);
-              const report = await parseCoffObjectFromHandle(
-                handle,
-                { path: input.path, sha256: handle.sha256, bytes: handle.size },
-                input,
-                options?.signal,
-              );
-              assertArtifactReadActive(options?.signal);
-              return report;
-            },
-          ),
+            ),
+          options?.signal,
         ),
       );
     } catch (cause) {

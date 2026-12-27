@@ -140,6 +140,9 @@ export const COFF_MACHINES: ReadonlyMap<number, MachineFacts> = new Map([
   [0x5064, { name: "riscv64", relocations: NO_RELOCATIONS }],
 ]);
 
+const UNINITIALIZED_DATA = 0x80;
+const FIRST_SPECIAL_SECTION_NUMBER = 0xfffe;
+
 const FILE_FLAGS: readonly (readonly [number, string])[] = [
   [0x0001, "relocs_stripped"],
   [0x0002, "executable_image"],
@@ -239,8 +242,18 @@ export interface CoffSectionHeader {
   readonly characteristics: number;
 }
 
-export const coffReader = (bytes: Buffer): BinaryReader =>
-  new BinaryReader(bytes, true, COFF_FORMAT);
+const READERS = new WeakMap<Buffer, BinaryReader>();
+
+export const coffReader = (bytes: Buffer): BinaryReader => {
+  const cached = READERS.get(bytes);
+  if (cached !== undefined) return cached;
+  const reader = new BinaryReader(bytes, true, COFF_FORMAT);
+  READERS.set(bytes, reader);
+  return reader;
+};
+
+export const isCoffPairRelocation = (machine: number, type: number): boolean =>
+  coffRelocationName(machine, type)?.endsWith("_PAIR") === true;
 
 export const coffMachineFacts = (machine: number) => COFF_MACHINES.get(machine);
 
@@ -354,6 +367,16 @@ export interface CoffRange {
 }
 
 export const requireTablePointers = (section: CoffSectionHeader): void => {
+  if (
+    section.rawDataSize > 0 &&
+    section.rawDataOffset === 0 &&
+    (section.characteristics & UNINITIALIZED_DATA) === 0
+  )
+    throw malformedInput(
+      COFF_FORMAT,
+      `COFF section ${String(section.index)} holds ${String(section.rawDataSize)} initialized bytes but its raw data pointer is zero`,
+      { field: "raw data pointer" },
+    );
   const missing =
     section.relocationCount > 0 && section.relocationOffset === 0
       ? { field: "relocation pointer", count: section.relocationCount }
@@ -473,12 +496,15 @@ export interface PrimarySymbol {
   readonly auxCount: number;
 }
 
+const sectionNumber = (stored: number): number =>
+  stored >= FIRST_SPECIAL_SECTION_NUMBER ? stored - 0x10000 : stored;
+
 export const decodePrimarySymbol = (slot: Buffer): PrimarySymbol => {
   const reader = coffReader(slot);
   return {
     nameField: slot.subarray(0, 8),
     value: reader.u32(8),
-    sectionNumber: reader.i16(12),
+    sectionNumber: sectionNumber(reader.u16(12)),
     type: reader.u16(14),
     storageClass: reader.u8(16),
     auxCount: reader.u8(17),

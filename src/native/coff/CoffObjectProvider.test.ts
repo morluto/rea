@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { decodePrimarySymbol } from "../../domain/coff/coffObject.js";
 import {
   inspectCoffObjectInputSchema,
   type CoffObject,
@@ -315,5 +316,40 @@ describe("COFF object refusals", () => {
     expect(error).toMatchObject({
       failure: { kind: "malformed", format: "coff" },
     });
+  });
+});
+
+describe("COFF edge encodings", () => {
+  it("reads high section numbers unsigned and keeps the reserved values", () => {
+    const slot = Buffer.alloc(18);
+    slot.writeUInt16LE(0x8000, 12);
+    expect(decodePrimarySymbol(slot).sectionNumber).toBe(0x8000);
+    slot.writeUInt16LE(0xffff, 12);
+    expect(decodePrimarySymbol(slot).sectionNumber).toBe(-1);
+    slot.writeUInt16LE(0xfffe, 12);
+    expect(decodePrimarySymbol(slot).sectionNumber).toBe(-2);
+  });
+
+  it("does not read a PAIR relocation's displacement as a symbol index", async () => {
+    const value = await report(
+      coffFile({
+        sections: [
+          {
+            data: Buffer.alloc(8),
+            relocations: [{ address: 0, symbol: 500, type: 0x0f }],
+          },
+        ],
+      }),
+      { view: "relocations" },
+    );
+    expect(value.relocations).toMatchObject([
+      { symbol_index: 500, type_name: "IMAGE_REL_AMD64_PAIR" },
+    ]);
+  });
+
+  it("refuses initialized section bytes with no raw data pointer", async () => {
+    const bytes = coffFile();
+    bytes.writeUInt32LE(0, 40);
+    expect(await refusal(bytes)).toBeInstanceOf(Error);
   });
 });
