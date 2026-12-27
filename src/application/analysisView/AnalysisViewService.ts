@@ -409,6 +409,7 @@ const projectInterruptibleResolvedView = async (
   const reportArraySummary =
     view.kind === "summary" &&
     (parent.operation === "compare_bundles" ||
+      parent.operation === "inspect_desktop_application" ||
       parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "compare_source_to_bundle" ||
       parent.operation === EXTRACT_ARTIFACT_OPERATION);

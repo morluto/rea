@@ -92,7 +92,10 @@ import { z } from "zod";
 import { projectBrowserScenarioView } from "./browserScenarioView.js";
 import { projectNativeUiScenarioView } from "./nativeUiScenarioView.js";
 import { projectNativeLoadImageView } from "./nativeLoadImageView.js";
-import { projectDesktopApplicationView } from "./desktopApplicationView.js";
+import {
+  projectDesktopApplicationView,
+  projectDesktopApplicationViewSteps,
+} from "./desktopApplicationView.js";
 
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { INSPECT_ANALYSIS_VIEW_OPERATION } from "./analysisViewErrors.js";
@@ -262,6 +265,13 @@ export function* prepareReportArrayProjector(
       return yield* prepareManagedMemberProjector(parent, view);
     case "source-to-bundle":
     case "summary": {
+      if (
+        view.kind === "summary" &&
+        parent.operation === "inspect_desktop_application"
+      ) {
+        const result = yield* projectDesktopApplicationViewSteps(parent, view);
+        return () => result;
+      }
       if (
         view.kind === "summary" &&
         parent.operation === EXTRACT_ARTIFACT_OPERATION
