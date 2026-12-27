@@ -238,6 +238,42 @@ await withVerifierFixture(workspaceFixture, async () => {
       dossierCallers.includes(entry.address),
       JSON.stringify(dossierCallers),
     );
+    const importCaller = named("rea_ghidra_shared_import_caller").find(
+      ({ procedure }) => !procedure.thunk && !procedure.external,
+    );
+    const importedBy = await call("procedure_references", {
+      procedure: "rea_ghidra_shared_import",
+      direction: "incoming",
+    });
+    assert.equal(importedBy.procedure.classification.external, true);
+    const importCall = importedBy.references.find(
+      ({ source_procedure }) =>
+        source_procedure?.address === importCaller?.address,
+    );
+    assert.equal(importCall?.kind.call, true, JSON.stringify(importedBy));
+    const importXrefs = await call("find_xrefs_to_name", {
+      name: "rea_ghidra_shared_import",
+    });
+    assert.ok(
+      importXrefs.xrefs.includes(importCall.source_address),
+      JSON.stringify(importXrefs),
+    );
+    const importDossier = await call("analyze_function", {
+      procedure: importXrefs.address,
+      detail: "complete",
+    });
+    assert.deepEqual(
+      importDossier.callers.map(({ address }) => address),
+      [importCaller.address],
+    );
+    assert.ok(
+      importDossier.incoming_references.some(
+        ({ source_address, target_address }) =>
+          source_address === importCall.source_address &&
+          target_address === importCall.target_address,
+      ),
+      JSON.stringify(importDossier.incoming_references),
+    );
     await call("close_binary");
     const cli = await execOwned(
       process.execPath,
@@ -270,6 +306,7 @@ await withVerifierFixture(workspaceFixture, async () => {
       callers,
       thunk_callees: thunkCallees,
       dossier_callers: dossierCallers,
+      import_xrefs: importXrefs.xrefs,
       cli_mcp_parity: true,
       source_unchanged: true,
       coverage_probe: coverageChecks,

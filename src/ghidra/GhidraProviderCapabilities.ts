@@ -262,18 +262,18 @@ export const ghidraOperationLimitations = (
       return [];
     case "xrefs":
       return [
-        "The direct address list projects exact Ghidra references to one address but does not expose their kinds; procedure_references and analyze_function preserve available kind metadata.",
+        "The direct address list projects exact Ghidra references to one address, or to an external function and its Ghidra thunks, but does not expose their kinds; procedure_references and analyze_function preserve available kind metadata.",
         "Synthetic Ghidra entry-point references without actionable memory sources are omitted.",
       ];
     case "procedure_references":
       return [
-        "For a function, references cover its complete Ghidra function-body AddressSet and exact entry, including instruction-interior destinations and embedded-data sources; an enclosing address span does not establish function ownership.",
+        "For a function, references cover its complete Ghidra function-body AddressSet and exact entry, including instruction-interior destinations and embedded-data sources; incoming references to an external function include those to its Ghidra thunks; an enclosing address span does not establish function ownership.",
         "Reference kinds are direct Ghidra ReferenceManager observations; unresolved computed flows without a target are absent and remain unknown.",
         "Synthetic Ghidra entry-point references without actionable memory sources are omitted.",
       ];
     case "analyze_function":
       return [
-        "References cover the complete Ghidra function-body AddressSet and exact entry. Dossier incoming edges omit sources owned by that function; procedure_references also retains those internal edges.",
+        "References cover the complete Ghidra function-body AddressSet and exact entry, and for an external function its Ghidra thunks. Dossier incoming edges omit sources owned by that function; procedure_references also retains those internal edges.",
         "The dossier combines Ghidra FunctionManager, Listing, ReferenceManager, BasicBlockModel, and decompiler observations; provider-specific pseudocode and assembly are not cross-provider text invariants.",
         "Resolved reference metadata identifies computed, indirect, external, call, jump, and data edges; unresolved targetless flows remain unknown, and function classifications distinguish thunks and externals.",
         "Synthetic Ghidra entry-point references without actionable memory sources are omitted.",

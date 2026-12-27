@@ -2108,14 +2108,16 @@ public final class ReaGhidraBridge extends HeadlessScript {
         return result;
     }
 
+    private void visitThunkReferences(Function function, ReferenceVisitor visitor) throws Exception {
+        for (Function thunk : thunkFunctions(function)) visitReferences(thunk, "incoming", visitor);
+    }
+
     private int unrepresentedThunkCalls(Function function, Set<Function> callers)
             throws Exception {
         int[] omitted = { 0 };
-        for (Function thunk : thunkFunctions(function)) {
-            visitReferences(thunk, "incoming", reference -> {
-                if (unrepresentedCaller(function, reference, callers)) omitted[0]++;
-            });
-        }
+        visitThunkReferences(function, reference -> {
+            if (unrepresentedCaller(function, reference, callers)) omitted[0]++;
+        });
         return omitted[0];
     }
 
@@ -2522,7 +2524,10 @@ public final class ReaGhidraBridge extends HeadlessScript {
         requireDocument(params);
         Address address = requireAddress(params, "address");
         Set<Address> sources = new HashSet<>();
-        visitObservedReferencesTo(address, reference -> sources.add(reference.getFromAddress()));
+        ReferenceVisitor addSource = reference -> sources.add(reference.getFromAddress());
+        visitObservedReferencesTo(address, addSource);
+        Function function = currentProgram.getFunctionManager().getFunctionAt(address);
+        if (function != null && function.isExternal()) visitThunkReferences(function, addSource);
         List<Address> ordered = new ArrayList<>(sources);
         ordered.sort(Address::compareTo);
         JsonArray result = new JsonArray();
@@ -3881,7 +3886,7 @@ public final class ReaGhidraBridge extends HeadlessScript {
             monitor.checkCancelled();
             if (unrepresentedCaller(function, reference, callerFunctions)) missingCallers++;
         }
-        missingCallers += unrepresentedThunkCalls(function, callerFunctions);
+        if (!function.isExternal()) missingCallers += unrepresentedThunkCalls(function, callerFunctions);
         return new FunctionAnalysisObservation(result, calls.limitations(),
             callRelationshipCoverage(calls, missingCallers), decompilerFailure != null);
     }
@@ -7237,7 +7242,9 @@ public final class ReaGhidraBridge extends HeadlessScript {
             Function function,
             String direction) throws Exception {
         TreeMap<String, Reference> observed = new TreeMap<>();
-        visitReferences(function, direction, reference -> addReference(observed, reference));
+        ReferenceVisitor addObserved = reference -> addReference(observed, reference);
+        visitReferences(function, direction, addObserved);
+        if (direction.equals("incoming") && function.isExternal()) visitThunkReferences(function, addObserved);
         List<Reference> result = new ArrayList<>(observed.values());
         result.sort(REFERENCE_ORDER);
         return result;

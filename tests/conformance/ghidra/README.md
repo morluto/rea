@@ -179,7 +179,9 @@ no-overwrite CLI delivery. It checks the target and project files for changes.
   calls an exported leaf through a PLT thunk named after the leaf.
   `npm run verify:ghidra:thunk-calls` checks, through MCP and the CLI, that the
   leaf's callers include the entry rather than the thunk and that the thunk's
-  callees include the leaf. `ReaThunkCallCoverageProbe.java` then moves the
+  callees include the leaf. A second entry calls an import that no library
+  defines; the import's incoming references must include that call.
+  `ReaThunkCallCoverageProbe.java` then moves the
   entry's call reference from the thunk's entry into its body, where Ghidra's
   caller getter does not look, and requires the production bridge to report
   partial caller coverage for the leaf. It requires Linux, a C compiler and
