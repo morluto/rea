@@ -1,0 +1,401 @@
+import { createHash } from "node:crypto";
+import { chmod, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { createSmallRizinTarget } from "../../fixtures/rizinSmallTarget.js";
+import { RizinAnalysisProvider } from "../../../src/rizin/RizinAnalysisProvider.js";
+import { instructionSearchResultSchema } from "../../../src/domain/native/nativeInstructionSearch.js";
+import { nativeSegmentListSchema } from "../../../src/domain/native/nativeSegments.js";
+
+type Reply = { readonly output?: string; readonly error?: string };
+type Replies = Readonly<Record<string, Reply>>;
+
+const makeProvider = async (replies: Replies): Promise<string> => {
+  const directory = await createTestTempDirectory("rea-rizin-pseudo-");
+  const executable = join(directory, "fake-rizin.mjs");
+  await writeFile(
+    executable,
+    `#!/usr/bin/env node
+const replies = ${JSON.stringify(replies)};
+if (process.argv.includes("-v")) {
+  process.stdout.write("rizin 0.9.1 @ fake\\n");
+  process.exit(0);
+}
+process.stdout.write("\\0");
+let buffer = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let index;
+  while ((index = buffer.indexOf("\\n")) !== -1) {
+    const line = buffer.slice(0, index).trim();
+    buffer = buffer.slice(index + 1);
+    if (line.length === 0) continue;
+    if (line === "q" || line === "q!") process.exit(0);
+    if (line.startsWith("echo ")) {
+      process.stdout.write(line.slice(5) + "\\0");
+      continue;
+    }
+    const reply = replies[line] ?? replies[line.split(" ")[0]] ?? {};
+    if (reply.error !== undefined) process.stderr.write(reply.error + "\\n");
+    process.stdout.write((reply.output ?? "") + "\\0");
+  }
+});
+`,
+  );
+  await chmod(executable, 0o700);
+  return executable;
+};
+
+const hostTarget = async () => {
+  const path = await createSmallRizinTarget();
+  const bytes = await readFile(path);
+  return {
+    path,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    kind: "executable" as const,
+    format:
+      process.platform === "darwin" ? ("mach-o" as const) : ("elf" as const),
+    architecture:
+      process.arch === "arm64" ? ("arm64" as const) : ("x86_64" as const),
+    availableArchitectures:
+      process.arch === "arm64" ? (["arm64"] as const) : (["x86_64"] as const),
+  };
+};
+
+const executePseudoCode = async (executable: string) => {
+  const provider = new RizinAnalysisProvider({
+    ...process.env,
+    REA_RIZIN_COMMAND: executable,
+  });
+  const client = provider.createClient(await hostTarget());
+  try {
+    return await client.execute("procedure_pseudo_code", { procedure: "main" });
+  } finally {
+    const closed = await client.close();
+    expect(closed.ok).toBe(true);
+  }
+};
+
+describe.skipIf(process.platform === "win32")(
+  "rizin procedure_pseudo_code",
+  () => {
+    it("returns RzIL lifted IR with its representation when rz-ghidra is absent", async () => {
+      const executable = await makeProvider({
+        Lc: {
+          output: "dex: Suite of dex commands\njava: Suite of java commands",
+        },
+        "plf @ main": { output: "0x1000 (set sp (- (var sp) (bv 64 0x40)))" },
+      });
+      const result = await executePseudoCode(executable);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.result).toBe(
+        "0x1000 (set sp (- (var sp) (bv 64 0x40)))",
+      );
+      expect(result.value.pseudocodeRepresentation).toEqual({
+        language: "rzil",
+        representation: "rzil-lifted-ir",
+      });
+      expect(result.value.limitations.join(" ")).toContain(
+        "no built-in C decompiler",
+      );
+    });
+
+    it("prefers rz-ghidra pdg decompilation when the ghidra core plugin is present", async () => {
+      const executable = await makeProvider({
+        Lc: {
+          output:
+            "ghidra: Ghidra integration (Made by thestr4ng3r, LGPL-3.0-only)",
+        },
+        "pdg @ main": { output: "int main(void) { return 0; }" },
+        "plf @ main": { output: "0x1000 (set sp (- (var sp) (bv 64 0x40)))" },
+      });
+      const result = await executePseudoCode(executable);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.result).toBe("int main(void) { return 0; }");
+      expect(result.value.pseudocodeRepresentation).toEqual({
+        language: "c",
+        representation: "decompiled-pseudocode",
+      });
+      expect(result.value.limitations.join(" ")).toContain("rz-ghidra `pdg`");
+    });
+
+    it("uses jsdec pdd decompilation when only the jsdec core plugin is present", async () => {
+      const executable = await makeProvider({
+        Lc: {
+          output:
+            "jsdec: Pseudo-code decompiler for rizin (Made by deroad, v1.0, BSD-3-Clause)",
+        },
+        "pdd @ main": { output: "int main(void) { return 0; }" },
+        "plf @ main": { output: "0x1000 (set sp (- (var sp) (bv 64 0x40)))" },
+      });
+      const result = await executePseudoCode(executable);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.result).toBe("int main(void) { return 0; }");
+      expect(result.value.pseudocodeRepresentation).toEqual({
+        language: "c",
+        representation: "decompiled-pseudocode",
+      });
+      expect(result.value.limitations.join(" ")).toContain("jsdec `pdd`");
+    });
+
+    it("accepts jsdec pdd output despite its benign ec* color notice", async () => {
+      const executable = await makeProvider({
+        Lc: {
+          output: "jsdec: Pseudo-code decompiler for rizin",
+        },
+        "pdd @ main": {
+          output:
+            "/* jsdec pseudo code output */\nint main(void) { return 0; }",
+          error:
+            "ERROR: Command 'ec*' does not exist.\nERROR: Displaying the help of command 'ec'.\n\nERROR: Usage: ec[?]   # Set color for given key",
+        },
+        "plf @ main": { output: "0x1000 (set sp (- (var sp) (bv 64 0x40)))" },
+      });
+      const result = await executePseudoCode(executable);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.result).toBe(
+        "/* jsdec pseudo code output */\nint main(void) { return 0; }",
+      );
+      expect(result.value.pseudocodeRepresentation).toEqual({
+        language: "c",
+        representation: "decompiled-pseudocode",
+      });
+    });
+
+    it("falls back to RzIL when jsdec pdd reports a real error", async () => {
+      const executable = await makeProvider({
+        Lc: {
+          output: "jsdec: Pseudo-code decompiler for rizin",
+        },
+        "pdd @ main": {
+          output:
+            "/* jsdec pseudo code output */\nint main(void) { return 0; }",
+          error: "ERROR: Cannot decompile function at 0x1000",
+        },
+        "plf @ main": { output: "0x1000 (set sp (- (var sp) (bv 64 0x40)))" },
+      });
+      const result = await executePseudoCode(executable);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.result).toBe(
+        "0x1000 (set sp (- (var sp) (bv 64 0x40)))",
+      );
+      expect(result.value.pseudocodeRepresentation).toEqual({
+        language: "rzil",
+        representation: "rzil-lifted-ir",
+      });
+      expect(result.value.limitations.join(" ")).toContain(
+        "Cannot decompile function",
+      );
+    });
+
+    it("prefers rz-ghidra pdg over jsdec pdd when both plugins are present", async () => {
+      const executable = await makeProvider({
+        Lc: {
+          output:
+            "ghidra: Ghidra integration\njsdec: Pseudo-code decompiler for rizin",
+        },
+        "pdg @ main": { output: "int main(void) { return 1; }" },
+        "pdd @ main": { output: "int main(void) { return 0; }" },
+      });
+      const result = await executePseudoCode(executable);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.result).toBe("int main(void) { return 1; }");
+      expect(result.value.limitations.join(" ")).toContain("rz-ghidra `pdg`");
+    });
+
+    it("falls back to RzIL and reports the reason when pdg fails", async () => {
+      const executable = await makeProvider({
+        Lc: {
+          output:
+            "ghidra: Ghidra integration (Made by thestr4ng3r, LGPL-3.0-only)",
+        },
+        "pdg @ main": {
+          error: "ERROR: core: Error while executing command: pdg @ main",
+        },
+        "plf @ main": { output: "0x1000 (set sp (- (var sp) (bv 64 0x40)))" },
+      });
+      const result = await executePseudoCode(executable);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.result).toBe(
+        "0x1000 (set sp (- (var sp) (bv 64 0x40)))",
+      );
+      expect(result.value.pseudocodeRepresentation).toEqual({
+        language: "rzil",
+        representation: "rzil-lifted-ir",
+      });
+      expect(result.value.limitations.join(" ")).toContain(
+        "`pdg` command failed",
+      );
+    });
+
+    it("reports provider-failure absence when neither representation yields text", async () => {
+      const executable = await makeProvider({
+        Lc: { output: "dex: Suite of dex commands" },
+        "plf @ main": {},
+      });
+      const result = await executePseudoCode(executable);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.result).toBeNull();
+      expect(result.value.pseudocodeAbsence).toEqual({
+        kind: "provider-failure",
+        reason:
+          "Rizin `plf` returned no RzIL representation for this procedure.",
+      });
+      expect(result.value.pseudocodeRepresentation).toBeUndefined();
+    });
+  },
+);
+
+describe.skipIf(process.platform === "win32")(
+  "rizin search_instructions paging",
+  () => {
+    it("keeps global address order across functions whose entry order differs", async () => {
+      const executable = await makeProvider({
+        aaa: { output: "" },
+        iSSj: {
+          output: '[{"name":"text","vaddr":4096,"vsize":36864,"perm":"r-x"}]',
+        },
+        omlj: { output: "[]" },
+        aflj: {
+          output:
+            '[{"name":"fnA","offset":4096,"size":32776},{"name":"fnB","offset":8192,"size":256}]',
+        },
+        "pdfj @ 0x1000": {
+          output:
+            '{"ops":[{"addr":4112,"opcode":"nop","size":4},{"addr":36864,"opcode":"nop","size":4}]}',
+        },
+        "pdfj @ 0x2000": {
+          output: '{"ops":[{"addr":8208,"opcode":"nop","size":4}]}',
+        },
+        "afij @ 0x1010": {
+          output: '[{"name":"fnA","addr":4096,"size":32776}]',
+        },
+        "afij @ 0x2010": {
+          output: '[{"name":"fnB","addr":8192,"size":256}]',
+        },
+        "afij @ 0x9000": {
+          output: '[{"name":"fnA","addr":4096,"size":32776}]',
+        },
+        "p8 4 @ 0x1010": { output: "1f2003d5" },
+        "p8 4 @ 0x2010": { output: "1f2003d5" },
+        "p8 4 @ 0x9000": { output: "1f2003d5" },
+      });
+      const provider = new RizinAnalysisProvider({
+        ...process.env,
+        REA_RIZIN_COMMAND: executable,
+      });
+      const client = provider.createClient(await hostTarget());
+      try {
+        const first = await client.execute("search_instructions", {
+          mnemonic: "nop",
+          limit: 1,
+        });
+        expect(first.ok).toBe(true);
+        if (!first.ok) {
+          throw new Error(
+            JSON.stringify(first.error, (_key, value) =>
+              value instanceof Error
+                ? { name: value.name, message: value.message }
+                : value,
+            ),
+          );
+        }
+        const firstResult = first.value.result as {
+          matches: Array<{ address: string }>;
+          next_cursor: string | null;
+        };
+        expect(firstResult.matches.map((match) => match.address)).toEqual([
+          "0x1010",
+        ]);
+        expect(firstResult.next_cursor).not.toBeNull();
+        expect(
+          instructionSearchResultSchema.safeParse(firstResult).success,
+        ).toBe(true);
+        const cursor = firstResult.next_cursor as string;
+
+        const second = await client.execute("search_instructions", {
+          mnemonic: "nop",
+          limit: 1,
+          cursor,
+        });
+        expect(second.ok).toBe(true);
+        if (!second.ok) return;
+        const secondResult = second.value.result as {
+          matches: Array<{ address: string }>;
+          next_cursor: string | null;
+        };
+        expect(secondResult.matches.map((match) => match.address)).toEqual([
+          "0x2010",
+        ]);
+        expect(secondResult.next_cursor).not.toBeNull();
+        expect(
+          instructionSearchResultSchema.safeParse(secondResult).success,
+        ).toBe(true);
+
+        const third = await client.execute("search_instructions", {
+          mnemonic: "nop",
+          limit: 1,
+          cursor: secondResult.next_cursor as string,
+        });
+        expect(third.ok).toBe(true);
+        if (!third.ok) return;
+        const thirdResult = third.value.result as {
+          matches: Array<{ address: string }>;
+          next_cursor: string | null;
+        };
+        expect(thirdResult.matches.map((match) => match.address)).toEqual([
+          "0x9000",
+        ]);
+        expect(thirdResult.next_cursor).toBeNull();
+        expect(
+          instructionSearchResultSchema.safeParse(thirdResult).success,
+        ).toBe(true);
+      } finally {
+        const closed = await client.close();
+        expect(closed.ok).toBe(true);
+      }
+    });
+
+    it("emits a segment list that satisfies the public segment schema", async () => {
+      const executable = await makeProvider({
+        iSSj: {
+          output: '[{"name":"text","vaddr":4096,"vsize":36864,"perm":"r-x"}]',
+        },
+      });
+      const provider = new RizinAnalysisProvider({
+        ...process.env,
+        REA_RIZIN_COMMAND: executable,
+      });
+      const client = provider.createClient(await hostTarget());
+      try {
+        const result = await client.execute("list_segments", {});
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(
+          nativeSegmentListSchema.safeParse(result.value.result).success,
+        ).toBe(true);
+        expect(result.value.result).toMatchObject([
+          expect.objectContaining({
+            name: "text",
+            provenance: "rizin-segment",
+          }),
+        ]);
+      } finally {
+        const closed = await client.close();
+        expect(closed.ok).toBe(true);
+      }
+    });
+  },
+);
