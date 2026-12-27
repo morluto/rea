@@ -7,6 +7,11 @@ import {
   buildDenoSection,
   denoElf,
 } from "../../../src/artifacts/deno/DenoStandalone.fixture.js";
+import { pe } from "../../../src/domain/binaryTarget.fixture.js";
+import {
+  buildSquashfsImage,
+  type SquashfsFixtureNode,
+} from "../../../src/domain/firmware/squashfsImage.fixture.js";
 
 import { ReleaseExposureService } from "../../../src/application/releaseExposure/ReleaseExposureService.js";
 import { ReleaseExposureReader } from "../../../src/artifacts/ReleaseExposureReader.js";
@@ -22,6 +27,7 @@ import { releaseExposureReportSchema } from "../../../src/domain/releaseExposure
 import { prependAsarJsonWhitespace } from "../../fixtures/asarHeader.js";
 import { thinFuseImage } from "../../fixtures/electron/fuseImage.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { buildWxapkg } from "../../fixtures/wxapkg.js";
 
 describe("release exposure Deno filesystem boundary", () => {
   it.each(["vfs", "remote"] as const)(
@@ -367,6 +373,160 @@ describe("release exposure ASAR header admission", () => {
       });
     } finally {
       await lowered.close();
+    }
+  });
+});
+
+const nestedSquashfsFile = (
+  segments: readonly string[],
+  data: Buffer,
+): SquashfsFixtureNode => {
+  const [head, ...rest] = segments;
+  if (head === undefined) throw new Error("Expected at least one path segment");
+  if (rest.length === 0) return { kind: "file", name: head, data };
+  return {
+    kind: "directory",
+    name: head,
+    children: [nestedSquashfsFile(rest, data)],
+  };
+};
+
+describe("release exposure container stored absolute paths", () => {
+  it("reads SquashFS members through their reader instead of host paths", async () => {
+    const root = await createTestTempDirectory("rea-release-exposure-sqfs-");
+    const outside = join(root, "outside-secret.txt");
+    const hostSecret =
+      "-----BEGIN PRIVATE KEY-----\nAKIAPLANT9EXPOSUREXX\n-----END PRIVATE KEY-----\n";
+    await writeFile(outside, hostSecret);
+    const storedSegments =
+      process.platform === "win32"
+        ? outside.split(/[\\/]+/u).filter((part) => part.length > 0)
+        : ["C:", "Users", "x", "outside-secret.txt"];
+    const embeddedMap = Buffer.from(
+      JSON.stringify({
+        version: 3,
+        sources: ["app.ts"],
+        sourcesContent: ["export const secret = 1;\n"],
+        names: [],
+        mappings: "AAAA",
+      }),
+    );
+    const imagePath = join(root, "rootfs.sqfs");
+    await writeFile(
+      imagePath,
+      buildSquashfsImage([
+        nestedSquashfsFile(
+          storedSegments,
+          Buffer.from("inside squashfs image\n"),
+        ),
+        {
+          kind: "directory",
+          name: "etc",
+          children: [{ kind: "file", name: "app.js.map", data: embeddedMap }],
+        },
+      ]),
+    );
+    const service = createReleaseExposureService();
+    try {
+      const result = await service.inspect({ path: imagePath });
+      if (!result.ok) throw result.error;
+      const report = releaseExposureReportSchema.parse(
+        result.value.normalized_result,
+      );
+      expect(
+        report.checks.find((check) => check.id === "text.credential_markers")
+          ?.status,
+      ).toBe("not_observed");
+      expect(
+        report.checks.find(
+          (check) => check.id === "javascript.source_map_sources",
+        )?.status,
+      ).toBe("exposed");
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("does not open a host file named by a POSIX absolute stored path inside a container", async () => {
+    const root = await createTestTempDirectory(
+      "rea-release-exposure-abs-container-",
+    );
+    const outsideExe = join(root, "outside.exe");
+    const outsideTxt = join(root, "outside.txt");
+    await writeFile(
+      outsideExe,
+      pe(0x8664, 64, 0x0002, false, { pdbPath: "C:\\host\\outside.pdb" }),
+    );
+    await writeFile(
+      outsideTxt,
+      "-----BEGIN PRIVATE KEY-----\nAKIAPLANT9EXPOSUREXX\n-----END PRIVATE KEY-----\n",
+    );
+    const packagePath = join(root, "bundle.wxapkg");
+    await writeFile(
+      packagePath,
+      buildWxapkg([
+        { path: outsideExe, data: pe(0x8664, 64, 0x0002, false) },
+        { path: outsideTxt, data: "inside container\n" },
+      ]),
+    );
+    const service = createReleaseExposureService();
+    try {
+      const result = await service.inspect({ path: packagePath });
+      if (!result.ok) throw result.error;
+      const report = releaseExposureReportSchema.parse(
+        result.value.normalized_result,
+      );
+      expect(
+        report.checks.find((check) => check.id === "native.pdb_path"),
+      ).toBeUndefined();
+      expect(
+        report.checks.find((check) => check.id === "text.credential_markers")
+          ?.status,
+      ).toBe("not_observed");
+      expect(JSON.stringify(report)).not.toContain(outsideExe);
+      expect(JSON.stringify(report)).not.toContain(outsideTxt);
+    } finally {
+      await service.close();
+    }
+    const reader = new ReleaseExposureReader();
+    try {
+      const visited = new Map<string, string>();
+      const scanned = await reader.inspect(
+        { path: packagePath },
+        undefined,
+        (text, location) => visited.set(location, text),
+      );
+      if (!scanned.ok) throw scanned.error;
+      expect(scanned.value.native_images).toEqual([]);
+      expect(scanned.value.pdb).toMatchObject({ examined: 0, paths: [] });
+      expect([...visited.values()]).toEqual(["inside container\n"]);
+    } finally {
+      await reader.close();
+    }
+  });
+
+  it("still reads normal on-disk members inside an audited directory", async () => {
+    const root = await createTestTempDirectory("rea-release-exposure-ondisk-");
+    const notePath = join(root, "notes.txt");
+    await writeFile(
+      notePath,
+      "-----BEGIN PRIVATE KEY-----\nAKIAPLANT9EXPOSUREXX\n-----END PRIVATE KEY-----\n",
+    );
+    const service = createReleaseExposureService();
+    try {
+      const result = await service.inspect({ path: root });
+      if (!result.ok) throw result.error;
+      const report = releaseExposureReportSchema.parse(
+        result.value.normalized_result,
+      );
+      expect(
+        report.checks.find((check) => check.id === "text.credential_markers"),
+      ).toMatchObject({
+        status: "exposed",
+        locations: [{ kind: "artifact-path", path: notePath }],
+      });
+    } finally {
+      await service.close();
     }
   });
 });

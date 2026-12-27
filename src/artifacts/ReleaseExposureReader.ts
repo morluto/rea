@@ -25,6 +25,7 @@ import {
   type ArtifactEntry,
   type ArtifactReader,
   ArtifactResourceScope,
+  DirectoryArtifactReader,
   type ArtifactCleanupAttempt,
   type ArtifactResourceOwner,
   artifactFilePrimaryFacts,
@@ -71,7 +72,6 @@ import { nodeShebang } from "./releaseExposure/nodeShebang.js";
 import {
   diskPath,
   entryPath,
-  hasExtractableAncestor,
   packageAncestor,
   type InventoryOccurrence,
 } from "./releaseExposure/occurrencePaths.js";
@@ -590,15 +590,14 @@ const scanOccurrences = async (
     const packaged = packageAncestor(occurrence, byId, formatOf);
     const format = formatOf(occurrence);
     const logical = occurrence.logical_path;
-    const location = diskPath(input, occurrence, byId, formatOf) ?? logical;
+    const hostPath = diskPath(input, occurrence, byId, formatOf);
+    const location = hostPath ?? logical;
     if (hasCompanionName(logical)) state.companionPaths.add(location);
     noteUnfollowedMapLink(state, occurrence.entry_kind, logical, location);
     if (occurrence.entry_kind !== "file") continue;
     const nativeFormat = nativeFormatOf(occurrence, nodeFormat);
     const onDisk =
-      nativeFormat !== null &&
-      !hasExtractableAncestor(occurrence, byId, formatOf) &&
-      isAbsolute(location);
+      nativeFormat !== null && hostPath !== null && isAbsolute(hostPath);
     if (onDisk && nativeFormat !== null) {
       if (!state.native.has(location)) {
         state.native.set(location, nativeFormat);
@@ -618,19 +617,16 @@ const scanOccurrences = async (
       continue;
     }
     const packageKind = asPackageFormat(format);
-    if (
-      packageKind !== null &&
-      !hasExtractableAncestor(occurrence, byId, formatOf)
-    ) {
+    if (packageKind !== null && hostPath !== null) {
       state.formats.add(packageKind);
       if (
         !parentsWithChildren.has(occurrence.occurrence_id) &&
-        isAbsolute(location)
+        isAbsolute(hostPath)
       )
         await scanUnexpandedContainer(
           input,
           occurrence,
-          location,
+          hostPath,
           packageKind,
           containers,
           state,
@@ -643,7 +639,7 @@ const scanOccurrences = async (
       !parentsWithChildren.has(occurrence.occurrence_id)
     ) {
       noteNestedPackage(state, packageKind, location);
-      if (!occurrence.encrypted) {
+      if (packaged !== undefined && !occurrence.encrypted) {
         state.readable += 1;
         pushSample(state.memberSamples, location);
       }
@@ -2324,7 +2320,23 @@ const readOccurrence = async (
     }
   }
   const filePath = diskPath(input, occurrence, byId, formatOf);
-  if (filePath === null) return { kind: "unread" };
+  if (filePath === null) {
+    const bound = readBoundEntry(
+      input,
+      occurrence,
+      shaOf(occurrence, nodeSha),
+      budget,
+      state,
+    );
+    if (bound === undefined) return { kind: "unread" };
+    try {
+      return await bound;
+    } catch (cause) {
+      rethrowReadFailure(cause);
+      pushLimitation(state, `Could not read ${occurrence.logical_path}.`);
+      return { kind: "unread" };
+    }
+  }
   if (filePath === input.path) {
     if (input.snapshot !== null) return fitAllowance(input.snapshot, budget);
     if (
@@ -2679,6 +2691,37 @@ const readListedEntry = async (
   }
 };
 
+const readBoundEntry = (
+  input: ConsumeInput,
+  occurrence: InventoryOccurrence,
+  memberSha256: string | undefined,
+  budget: number,
+  state: ScanState,
+): Promise<MemberRead> | undefined => {
+  const bound = input.inventoryMembers?.entryForOccurrence(
+    occurrence.occurrence_id,
+  );
+  if (bound === undefined) return undefined;
+  if (
+    bound.entry.kind !== "file" ||
+    bound.reader instanceof DirectoryArtifactReader
+  )
+    return Promise.resolve({ kind: "unread" });
+  return readEntryBytes(
+    bound.reader,
+    bound.entry,
+    budget,
+    state,
+    input.signal,
+    bound.entry.unpacked === true && memberSha256 !== undefined
+      ? {
+          sha256: memberSha256,
+          changed: `ASAR member changed before interpretation: ${occurrence.logical_path}`,
+        }
+      : undefined,
+  );
+};
+
 const readContainerMember = async (
   input: ConsumeInput,
   parent: InventoryOccurrence,
@@ -2695,25 +2738,14 @@ const readContainerMember = async (
   const format = asPackageFormat(parentFormat);
   if (format === null) return { kind: "unread" };
   try {
-    const bound = input.inventoryMembers?.entryForOccurrence(
-      occurrence.occurrence_id,
+    const bound = readBoundEntry(
+      input,
+      occurrence,
+      memberSha256,
+      budget,
+      state,
     );
-    if (bound !== undefined) {
-      if (bound.entry.kind !== "file") return { kind: "unread" };
-      return await readEntryBytes(
-        bound.reader,
-        bound.entry,
-        budget,
-        state,
-        input.signal,
-        bound.entry.unpacked === true && memberSha256 !== undefined
-          ? {
-              sha256: memberSha256,
-              changed: `ASAR member changed before interpretation: ${occurrence.logical_path}`,
-            }
-          : undefined,
-      );
-    }
+    if (bound !== undefined) return await bound;
     const container = await openContainer(
       containers,
       parent.occurrence_id,

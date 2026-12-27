@@ -17,6 +17,7 @@ import {
   AnalysisResourceConstraintError,
 } from "../domain/analysisErrorCore.js";
 import { pe } from "../domain/binaryTarget.fixture.js";
+import { buildSquashfsImage } from "../domain/firmware/squashfsImage.fixture.js";
 import { nodeSeaElf } from "./nodeSea/NodeSea.fixture.js";
 import * as nodeSeaLocation from "./nodeSea/NodeSeaLocation.js";
 import * as bunLayout from "./bun/BunModuleGraphLayout.js";
@@ -122,6 +123,11 @@ const inventoryMemberWrap = vi.hoisted(() => ({
     | ((
         members: import("./inventory/types.js").ArtifactInventoryMemberAccess,
       ) => import("./inventory/types.js").ArtifactInventoryMemberAccess),
+  transformInventory: undefined as
+    | undefined
+    | ((
+        inventory: import("../domain/artifactGraph.js").ArtifactInventoryResult,
+      ) => import("../domain/artifactGraph.js").ArtifactInventoryResult),
 }));
 
 vi.mock("./inventory/ArtifactInventory.js", async () => {
@@ -149,7 +155,9 @@ vi.mock("./inventory/ArtifactInventory.js", async () => {
         options,
         (inventory, members) =>
           consume(
-            inventory,
+            inventoryMemberWrap.transformInventory === undefined
+              ? inventory
+              : inventoryMemberWrap.transformInventory(inventory),
             inventoryMemberWrap.wrap === undefined
               ? members
               : inventoryMemberWrap.wrap(members),
@@ -6288,5 +6296,96 @@ describe("ReleaseExposureReader inventory reuse regressions", () => {
       },
     ]);
     expect(scanned.pdb).toMatchObject({ examined: 1, failed: 0, paths: [] });
+  });
+
+  it("never opens host paths from SquashFS absolute source_path entries while reading normal on-disk members", async () => {
+    const root = await createTestTempDirectory(
+      "rea-release-squashfs-host-path-",
+    );
+    const outside = join(root, "outside-secret.txt");
+    await writeFile(
+      outside,
+      `-----BEGIN PRIVATE KEY-----\n${PLANTED_KEY}\n-----END PRIVATE KEY-----\n`,
+    );
+    const imagePath = join(root, "rootfs.sqfs");
+    await writeFile(
+      imagePath,
+      buildSquashfsImage([
+        {
+          kind: "directory",
+          name: "C:",
+          children: [
+            {
+              kind: "directory",
+              name: "Users",
+              children: [
+                {
+                  kind: "file",
+                  name: "secret.txt",
+                  data: Buffer.from("inside squashfs\n"),
+                },
+              ],
+            },
+          ],
+        },
+      ]),
+    );
+    const onDiskDir = join(root, "release");
+    await mkdir(onDiskDir);
+    const onDiskFile = join(onDiskDir, "notes.txt");
+    await writeFile(onDiskFile, "normal on-disk text\n");
+
+    const openedHostPaths: string[] = [];
+    const realStableRead = stableRead.impl;
+    stableRead.impl = async (...args) => {
+      openedHostPaths.push(String(args[0]));
+      if (realStableRead === undefined) throw new Error("missing stable read");
+      return realStableRead(...args);
+    };
+    const reader = new ReleaseExposureReader();
+    try {
+      inventoryMemberWrap.transformInventory = (inventory) => ({
+        ...inventory,
+        occurrences: inventory.occurrences.map((occurrence) =>
+          occurrence.entry_kind === "file" &&
+          occurrence.parent_occurrence_id !== null
+            ? { ...occurrence, source_path: outside }
+            : occurrence,
+        ),
+      });
+      const visitedImage = new Map<string, string>();
+      const imageResult = await reader.inspect(
+        { path: imagePath },
+        undefined,
+        (text, location) => visitedImage.set(location, text),
+      );
+      if (!imageResult.ok) throw imageResult.error;
+      expect(openedHostPaths).not.toContain(outside);
+      expect(imageResult.value.text_members).toEqual({
+        scanned: 1,
+        skipped: 0,
+      });
+      expect([...visitedImage.values()]).toEqual(["inside squashfs\n"]);
+      expect([...visitedImage.keys()]).toEqual(["entry-0/Users/secret.txt"]);
+
+      inventoryMemberWrap.transformInventory = undefined;
+      const visitedDisk = new Map<string, string>();
+      const diskResult = await reader.inspect(
+        { path: onDiskDir },
+        undefined,
+        (text, location) => visitedDisk.set(location, text),
+      );
+      if (!diskResult.ok) throw diskResult.error;
+      expect(openedHostPaths).toContain(onDiskFile);
+      expect(diskResult.value.text_members).toEqual({
+        scanned: 1,
+        skipped: 0,
+      });
+      expect(visitedDisk.get(onDiskFile)).toBe("normal on-disk text\n");
+    } finally {
+      inventoryMemberWrap.transformInventory = undefined;
+      stableRead.impl = realStableRead;
+      await reader.close();
+    }
   });
 });

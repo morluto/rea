@@ -13,6 +13,10 @@ export interface OccurrenceRootTarget {
   readonly directory: boolean;
 }
 
+const isRootOccurrence = (occurrence: InventoryOccurrence): boolean =>
+  occurrence.parent_occurrence_id === null &&
+  (occurrence.logical_path.length === 0 || occurrence.logical_path === ".");
+
 export const packageAncestor = (
   occurrence: InventoryOccurrence,
   byId: Map<string, InventoryOccurrence>,
@@ -31,11 +35,30 @@ export const packageAncestor = (
   return undefined;
 };
 
-export const hasExtractableAncestor = (
+export const isOnDiskOccurrence = (
+  input: OccurrenceRootTarget,
   occurrence: InventoryOccurrence,
   byId: Map<string, InventoryOccurrence>,
   formatOf: (occurrence: InventoryOccurrence) => string,
-): boolean => packageAncestor(occurrence, byId, formatOf) !== undefined;
+): boolean => {
+  if (isRootOccurrence(occurrence)) return true;
+  if (!input.directory) return false;
+  if (occurrence.parent_occurrence_id === null) return false;
+  const seen = new Set<string>();
+  let parentId: string | null = occurrence.parent_occurrence_id;
+  let root: InventoryOccurrence | undefined;
+  while (parentId !== null) {
+    if (seen.has(parentId)) return false;
+    seen.add(parentId);
+    const parent = byId.get(parentId);
+    if (parent === undefined) return false;
+    if (parent.entry_kind !== "directory" || formatOf(parent) !== "directory")
+      return false;
+    root = parent;
+    parentId = parent.parent_occurrence_id;
+  }
+  return root !== undefined && isRootOccurrence(root);
+};
 
 export const diskPath = (
   input: OccurrenceRootTarget,
@@ -43,20 +66,15 @@ export const diskPath = (
   byId: Map<string, InventoryOccurrence>,
   formatOf: (occurrence: InventoryOccurrence) => string,
 ): string | null => {
-  if (hasExtractableAncestor(occurrence, byId, formatOf)) return null;
+  if (!isOnDiskOccurrence(input, occurrence, byId, formatOf)) return null;
+  if (isRootOccurrence(occurrence)) return input.path;
   if (
     occurrence.source_path !== undefined &&
     occurrence.source_path.length > 0 &&
     isAbsolute(occurrence.source_path)
   )
     return occurrence.source_path;
-  if (!input.directory) {
-    if (occurrence.parent_occurrence_id === null) return input.path;
-    return null;
-  }
   if (occurrence.logical_path.split("/").includes("..")) return null;
-  if (occurrence.logical_path.length === 0 || occurrence.logical_path === ".")
-    return input.path;
   const source = occurrence.source_path;
   return appendCallerPath(
     input.path,
