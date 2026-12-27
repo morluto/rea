@@ -1,4 +1,11 @@
-import { cp, readFile, rename, symlink, writeFile } from "node:fs/promises";
+import {
+  cp,
+  mkdir,
+  readFile,
+  rename,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
@@ -683,6 +690,30 @@ describe("Apple background relationships", () => {
         resolution: "symlink",
         path: "Contents/Resources/agentd",
       });
+    },
+  );
+
+  it.skipIf(process.platform === "win32").each([
+    ["the helper", HELPER, "../../../Resources/helper"],
+    ["its directory", dirname(HELPER), "../Resources"],
+  ])(
+    "does not call a helper missing when %s is a symlink",
+    async (_name, path, target) => {
+      const application = await writeHostApplication(
+        await createTestTempDirectory("rea-apple-edges-"),
+        { [HELPER]: null, "Contents/Resources/helper": "" },
+      );
+      await mkdir(dirname(join(application, path)), { recursive: true });
+      await symlink(target, join(application, path));
+      const result = await project(application);
+      expect(edges(result, "privileged-helper")).toMatchObject([
+        {
+          status: "unknown",
+          helper_file: "unknown",
+          problems: [expect.stringContaining(`${path} is a symbolic link`)],
+        },
+      ]);
+      expect(result.coverage.status).toBe("partial");
     },
   );
 

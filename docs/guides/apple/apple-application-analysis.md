@@ -256,7 +256,8 @@ none of these:
   syntax is not checked and they are not evaluated against a signature.
 - A privileged helper has two name checks. `helper_file` and
   `application_entry` say whether the file and the app's entry exist, so a
-  renamed helper appears as two edges. `label_check` compares the embedded
+  renamed helper appears as two edges. A helper path behind a symbolic link is
+  `unknown`, because links are not followed. `label_check` compares the embedded
   launchd `Label` with the expected name. System extensions have
   `file_name_check`, which compares the file name with the bundle identifier.
 

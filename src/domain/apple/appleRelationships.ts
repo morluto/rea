@@ -665,7 +665,7 @@ const inventoriedHelpers = ({
 ];
 
 const helperEdges = (
-  { declarations, inventoryComplete }: AppleRelationshipFacts,
+  { graph, declarations, inventoryComplete }: AppleRelationshipFacts,
   edge: EdgeReader,
   link: {
     readonly from: string;
@@ -678,6 +678,20 @@ const helperEdges = (
   const { helper } = link;
   const read =
     helper === undefined ? undefined : declarations.helpers.get(helper.path);
+  const unfollowed =
+    helper === undefined
+      ? findWithinRoot(
+          inBundle(
+            link.from,
+            `Contents/Library/LaunchServices/${link.name}`,
+          ).normalize("NFC"),
+          new Set(graph.symlinks),
+        )
+      : null;
+  if (unfollowed !== null)
+    edge.unknown(
+      `${unfollowed} is a symbolic link that was not followed, so the helper file is unknown.`,
+    );
   if (helper !== undefined && read?.kind !== "read")
     edge.unknown(
       `${helper.path}: ${read?.reason ?? (helper.sha256 === null ? "The inventory could not read this file." : "it was not read.")}`,
@@ -701,7 +715,7 @@ const helperEdges = (
       helper_file:
         helper !== undefined
           ? "present"
-          : inventoryComplete
+          : inventoryComplete && unfollowed === null
             ? "missing"
             : "unknown",
       application_entry: link.entry,
