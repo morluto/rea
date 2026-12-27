@@ -164,25 +164,31 @@ const inspectFormatRecordPage = async (
       },
       (completed) => {
         projected = project(completed);
-        return projected.ok ? projected.value : undefined;
       },
     );
     projected = project(items);
   } catch (cause: unknown) {
+    const failure = translateArtifactFailure(
+      INSPECT_ANALYSIS_VIEW_OPERATION,
+      view.artifact_path,
+      cause,
+    );
+    if (!projected?.ok) return err(failure);
+    if (!signal?.aborted)
+      return err(failure.retainPartialObservation(projected.value));
     return err(
-      translateArtifactFailure(
+      analysisErrorWithCleanupDependencies(
+        cancelledBy(INSPECT_ANALYSIS_VIEW_OPERATION, signal, {
+          partialObservation: projected.value,
+        }),
+        failure,
         INSPECT_ANALYSIS_VIEW_OPERATION,
-        view.artifact_path,
-        cause,
       ),
     );
   }
-  if (!projected.ok || !signal?.aborted) return projected;
-  return err(
-    cancelledBy(INSPECT_ANALYSIS_VIEW_OPERATION, signal, {
-      partialObservation: projected.value,
-    }),
-  );
+  return projected.ok
+    ? cancelledFileViewResult(projected, signal, projected.value)
+    : projected;
 };
 
 const inspectFileView = async (
