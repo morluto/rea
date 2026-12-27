@@ -270,6 +270,10 @@ export function* prepareReportArrayProjector(
     const result = yield* projectPythonWheelViewSteps(parent, view);
     return () => result;
   }
+  if (view.kind === "summary" && parent.operation === "inspect_nettrace") {
+    const result = yield* projectNetTraceView.steps(parent, view);
+    return () => result;
+  }
   if (
     parent.operation === "compare_bundles" &&
     (view.kind === "bundle-comparison" || view.kind === "summary")
