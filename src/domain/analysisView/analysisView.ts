@@ -42,7 +42,10 @@ import { projectDevicetreeView } from "./devicetreeView.js";
 import { projectEspNvsView } from "./espNvsView.js";
 import { projectFirmwareMmioView } from "./firmwareMmioView.js";
 import { projectFirmwareVectorTableView } from "./firmwareVectorTableView.js";
-import { projectLabviewArtifactView } from "./labviewArtifactView.js";
+import {
+  prepareLabviewSectionProjector,
+  projectLabviewArtifactView,
+} from "./labviewArtifactView.js";
 import { projectUefiExtractionView } from "./uefiExtractionView.js";
 import { projectUefiFirmwareView } from "./uefiFirmwareView.js";
 import { projectApkSignatureView } from "./apkSignatureView.js";
@@ -225,6 +228,7 @@ export function* prepareReportArrayProjector(
         | "bundle-comparison"
         | "file-strings"
         | "managed-members"
+        | "labview-artifact"
         | "source-to-bundle"
         | "summary";
     }
@@ -260,6 +264,8 @@ export function* prepareReportArrayProjector(
     case "managed-members":
       if (parent.operation !== "inspect_managed_members") return undefined;
       return yield* prepareManagedMemberProjector(parent, view);
+    case "labview-artifact":
+      return yield* prepareLabviewSectionProjector(parent, view);
     case "source-to-bundle":
     case "summary": {
       if (

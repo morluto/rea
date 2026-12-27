@@ -391,6 +391,10 @@ const projectInterruptibleResolvedView = async (
   },
 ): Promise<Result<Evidence, AnalysisError>> => {
   const view = input.view;
+  const labviewSectionPage =
+    view.kind === "labview-artifact" &&
+    view.collection === "sections" &&
+    parent.operation === "inspect_labview_artifact";
   const javascriptApplicationView =
     (view.kind === "summary" &&
       parent.operation === "analyze_javascript_application") ||
@@ -426,6 +430,7 @@ const projectInterruptibleResolvedView = async (
       view.collection !== "modules") ||
     (!fileStringsSummary &&
       !managedMemberPage &&
+      !labviewSectionPage &&
       !reportArraySummary &&
       view.kind !== "evidence-json" &&
       !javascriptApplicationView &&
