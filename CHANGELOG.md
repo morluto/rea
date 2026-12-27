@@ -931,6 +931,8 @@
 
 - Explain when Python wheel inspection cannot compare compatibility tags because the decoded WHEEL file has no nonempty Tag field. [#23424](https://github.com/morluto/rea/pull/23424). Thanks @2SinceJuly.
 
+- Report a limitation when the distribution in a Python wheel filename disagrees with the name in METADATA. Coverage stays unchanged. Equivalent spellings still match. [#25594](https://github.com/morluto/rea/pull/25594). Thanks @ShuaixinHuang.
+
 - Require a numeric response member to track different item IDs before replaying it as the ID of an update or delete. [#22873](https://github.com/morluto/rea/pull/22873). Thanks @Plastic-time.
 
 - Keep unselected values from filtered CSV and TSV rows out of their metadata while preserving adjacent context. [#24014](https://github.com/morluto/rea/pull/24014). Thanks @ShuaixinHuang.
