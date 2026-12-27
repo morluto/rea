@@ -38,7 +38,10 @@ import { projectRecordedArrayView } from "./recordedArrayView.js";
 import { projectEvidenceJsonView } from "./evidenceJsonView.js";
 import { projectNativeInstructionReferencesView } from "./nativeInstructionReferencesView.js";
 import { projectNativeValueTraceView } from "./nativeValueTraceView.js";
-import { projectDevicetreeView } from "./devicetreeView.js";
+import {
+  projectDevicetreeSummarySteps,
+  projectDevicetreeView,
+} from "./devicetreeView.js";
 import { projectEspNvsView } from "./espNvsView.js";
 import { projectFirmwareMmioView } from "./firmwareMmioView.js";
 import { projectFirmwareVectorTableView } from "./firmwareVectorTableView.js";
@@ -278,6 +281,10 @@ export function* prepareReportArrayProjector(
   }
   if (view.kind === "summary" && parent.operation === "inspect_evtx_archive") {
     const result = yield* projectEvtxArchiveView.steps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_devicetree") {
+    const result = yield* projectDevicetreeSummarySteps(parent, view);
     return () => result;
   }
   if (view.kind === "summary" && parent.operation === "inspect_python_wheel") {
