@@ -55,7 +55,7 @@ it.each([
   },
 );
 
-it("keeps arm64_32 and WebAssembly identities in Rust subjects", async () => {
+it("keeps arm64_32, PE and WebAssembly identities in Rust subjects", async () => {
   const root = await createTestTempDirectory("rea-rust-subject-");
   const watch = createRustImage({
     format: "macho",
@@ -81,6 +81,9 @@ it("keeps arm64_32 and WebAssembly identities in Rust subjects", async () => {
       rustc_commit: null,
     },
   });
+  expect(
+    await inspect("module.dll", createRustImage({ format: "pe" })),
+  ).toMatchObject({ subject: { identity: { format: "pe" } } });
   expect(await inspect("module.wasm", createRustWasmModule())).toMatchObject({
     subject: { identity: { format: "file", architecture: null } },
     normalized_result: {
