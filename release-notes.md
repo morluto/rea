@@ -954,6 +954,7 @@
 * **ci:** verify browser observation composition ([#24729](https://github.com/morluto/rea/issues/24729)) ([2b19cff](https://github.com/morluto/rea/commit/2b19cff9ac2687eb393635723f2f98d78f55fdcc))
 * **ci:** verify browser runtime when MCP progress changes ([#24404](https://github.com/morluto/rea/issues/24404)) ([90b6106](https://github.com/morluto/rea/commit/90b6106ae84d6d648fc0404b039834230eb4a1da))
 * **ci:** verify browser script export changes in both lanes ([#22705](https://github.com/morluto/rea/issues/22705)) ([55f372f](https://github.com/morluto/rea/commit/55f372f97c54c61d6caa4ff63b4ad2be73027eb2))
+* **ci:** verify Chrome source maps when endpoint discovery changes ([#25695](https://github.com/morluto/rea/issues/25695)) ([28080cf](https://github.com/morluto/rea/commit/28080cf1ac947db807f3e243db7a1a3439cc4055))
 * **ci:** verify compact PR base repositories in failure attribution ([#20805](https://github.com/morluto/rea/issues/20805)) ([942203e](https://github.com/morluto/rea/commit/942203e0b53a76bc14f794e93cddf684d37160d0))
 * **ci:** verify current run identity before skipping scheduled validation ([#21728](https://github.com/morluto/rea/issues/21728)) ([5edea24](https://github.com/morluto/rea/commit/5edea241b6ab2c31563c2f82dda6e15f1f9681d4))
 * **ci:** verify Ghidra runtime-root changes on fast PRs ([#24395](https://github.com/morluto/rea/issues/24395)) ([270eb73](https://github.com/morluto/rea/commit/270eb737b120da2cbbdabfa8094ae029d34de8a5))
@@ -1662,6 +1663,7 @@
 * **lnk:** do not report a random UUID node as a MAC address ([#24593](https://github.com/morluto/rea/issues/24593)) ([f137022](https://github.com/morluto/rea/commit/f137022c97ee156f212f81466777095719be9398))
 * **lua-bytecode:** report a magic-only header as truncated ([#21107](https://github.com/morluto/rea/issues/21107)) ([b1f8e79](https://github.com/morluto/rea/commit/b1f8e7929039696f8b0c53b13e30832a11242d38))
 * **lua-bytecode:** report a missing 5.1/5.2 endianness byte as truncated ([#20829](https://github.com/morluto/rea/issues/20829)) ([8c4a72a](https://github.com/morluto/rea/commit/8c4a72a7a66bb6fcb3cef951b5a006b9385dbfc1))
+* **lua:** report inconsistent main closure and prototype upvalue counts ([#25649](https://github.com/morluto/rea/issues/25649)) ([724b3cf](https://github.com/morluto/rea/commit/724b3cf0624b24ac211a6ffba85a17425df429d0))
 * **mach-o:** scan FAT alignment padding before claiming complete coverage ([#23415](https://github.com/morluto/rea/issues/23415)) ([9d44ead](https://github.com/morluto/rea/commit/9d44ead0a0e7ec9ecefff0e97f31f752f867ddd2))
 * **macho:** bound retained Mach-O inspection pages by bytes ([#19094](https://github.com/morluto/rea/issues/19094)) ([56072dd](https://github.com/morluto/rea/commit/56072ddc3e2f9a70b425ca857214fef0e8f8d23a))
 * **macho:** keep timestamp markers on classic dylib commands ([#24782](https://github.com/morluto/rea/issues/24782)) ([1240d3f](https://github.com/morluto/rea/commit/1240d3ff2cfbed951a22b08395e96441ee54a31c))
@@ -5589,6 +5591,7 @@
 * **artifact:** compare Deno standalone metadata across CLI and MCP ([#19963](https://github.com/morluto/rea/issues/19963)) ([28433b1](https://github.com/morluto/rea/commit/28433b194a60a87b9df36d44ab8cd77ad548caf5))
 * **artifact:** compare UnityFS coverage and metadata across adapters ([#20233](https://github.com/morluto/rea/issues/20233)) ([13605fc](https://github.com/morluto/rea/commit/13605fcc0980e5bd4685041fda60b6a3bcedc976))
 * **artifacts:** assert when readers must yield no entries ([#23426](https://github.com/morluto/rea/issues/23426)) ([95aa9df](https://github.com/morluto/rea/commit/95aa9df904e9bb65b169c4630fae454f0190f84c))
+* **artifacts:** check container framing on the readers ([#25663](https://github.com/morluto/rea/issues/25663)) ([202922a](https://github.com/morluto/rea/commit/202922a453a47d06fa7c0ff95671d10b7ada66c0))
 * **artifacts:** check files cut inside their magic from one format table ([#24073](https://github.com/morluto/rea/issues/24073)) ([72af6c7](https://github.com/morluto/rea/commit/72af6c710ec3cbf75f1efe6b80140812b52b56b2))
 * **artifacts:** check that model and Maven files stay unchanged ([#25373](https://github.com/morluto/rea/issues/25373)) ([87ce354](https://github.com/morluto/rea/commit/87ce354c93b567c1fda0fdda69f6710c2e940b4a))
 * **artifacts:** close readers when their test ends ([#24826](https://github.com/morluto/rea/issues/24826)) ([a2bce68](https://github.com/morluto/rea/commit/a2bce680e9d264f6f787eda1b431fc33beb1a015))
@@ -6409,6 +6412,7 @@
 * **yara:** run real YARA-X provider cases on Windows ([#20419](https://github.com/morluto/rea/issues/20419)) ([c872741](https://github.com/morluto/rea/commit/c8727419e23c770b475270f54039d2fbefa5dc3d))
 * **yara:** share provider test setup ([#24524](https://github.com/morluto/rea/issues/24524)) ([6a6e63b](https://github.com/morluto/rea/commit/6a6e63b4a2913b5681c120608283744f638583fd))
 * **zcode:** share the fallback status fixture ([#19369](https://github.com/morluto/rea/issues/19369)) ([3010ea3](https://github.com/morluto/rea/commit/3010ea325ffaf0b001e42b200db8458503905cf8))
+* **zip:** check archive contents on the readers ([#25679](https://github.com/morluto/rea/issues/25679)) ([ec75195](https://github.com/morluto/rea/commit/ec7519514f95e9b0de76072c62f0a506401632aa))
 * **zip:** expect truncated fixed records through inventory ([#21351](https://github.com/morluto/rea/issues/21351)) ([bd14e4d](https://github.com/morluto/rea/commit/bd14e4dac49f8301ef0a4d11a27667dda2964809))
 
 
