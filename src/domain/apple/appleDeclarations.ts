@@ -46,5 +46,5 @@ export interface AppleDeclarations {
 
 export type AppleGraph = Pick<
   AppleApplicationProjectionResult,
-  "bundles" | "components" | "symlinks"
+  "bundles" | "components" | "symlinks" | "unavailable_components"
 >;

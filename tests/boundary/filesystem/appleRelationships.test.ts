@@ -1,6 +1,7 @@
 import { cp, rename, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -302,6 +303,49 @@ describe("Apple background relationships", () => {
         label_check: "unknown",
         client_requirements: [CLIENT_REQUIREMENT],
         problems: [`${HELPER} (arm64) has no __TEXT,__launchd_plist section.`],
+      }),
+    ]);
+  });
+
+  it("reads an embedded plist whose last byte is zero", async () => {
+    const result = await projectHost({
+      [HELPER]: appleHelper({
+        ...HELPER_SECTIONS,
+        launchd: Buffer.from(
+          `\ufeff${xmlPlist(HELPER_SECTIONS.launchd).replace("UTF-8", "UTF-16").trimEnd()}`,
+          "utf16le",
+        ),
+      }),
+    });
+    expect(edges(result, "privileged-helper")).toEqual([
+      expect.objectContaining({ status: "declared", label_check: "matched" }),
+    ]);
+  });
+
+  it("does not call a helper missing when the inventory could not read it", async () => {
+    const path = join(
+      await createTestTempDirectory("rea-apple-edges-"),
+      "Host.zip",
+    );
+    const writer = new ZipWriter(new Uint8ArrayWriter());
+    for (const [name, content] of Object.entries(hostApplicationFiles()))
+      await writer.add(
+        `Host.app/${name}`,
+        new Uint8ArrayReader(Buffer.from(content)),
+        name === HELPER ? { password: "fixture-only" } : {},
+      );
+    await writeFile(path, await writer.close());
+    expect(edges(await project(path), "privileged-helper")).toEqual([
+      expect.objectContaining({
+        to_path: `Host.app/${HELPER}`,
+        helper_file: "present",
+        application_entry: "present",
+        helper_requirement: HELPER_REQUIREMENT,
+        label_check: "unknown",
+        status: "unknown",
+        problems: [
+          `Host.app/${HELPER}: The inventory could not read this file.`,
+        ],
       }),
     ]);
   });

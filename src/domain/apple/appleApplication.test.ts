@@ -9,7 +9,10 @@ import type {
 } from "../artifactGraph.js";
 
 import { parseArtifactInventoryEvidence } from "../artifactInventoryEvidence.js";
-import { projectAppleInventory } from "./appleApplication.js";
+import {
+  projectAppleInventory,
+  withAppleRelationships,
+} from "./appleApplication.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -1050,6 +1053,44 @@ it.each(["zip", "directory", "dmg"] as const)(
     expect(result.application_roots).toEqual([]);
     expect(result.platforms).toEqual([]);
     expect(result.bundles).toEqual([]);
+  },
+);
+
+it.each([
+  ["complete", "missing"],
+  ["unknown", "unknown"],
+] as const)(
+  "reports files absent from a scan with %s coverage as %s",
+  (status, expected) => {
+    const plist = "Contents/Library/LaunchAgents/a.plist";
+    const info = "Contents/Info.plist";
+    const source = parseArtifactInventoryEvidence([
+      inventoryEvidence(
+        "directory",
+        "Fixture.app",
+        [
+          { path: info, format: "plist" },
+          { path: plist, format: "plist" },
+        ],
+        { coverage: { scope: "container-entries", status }, limitations: [] },
+      ),
+    ]);
+    const projected = projectAppleInventory(source);
+    if (!projected.ok) throw projected.error;
+    const { relationships } = withAppleRelationships(projected.value, source, {
+      plists: new Map([
+        [plist, { kind: "read", values: { BundleProgram: "Contents/agentd" } }],
+        [
+          info,
+          { kind: "read", values: { SMPrivilegedExecutables: { helper: "" } } },
+        ],
+      ]),
+      helpers: new Map(),
+    });
+    expect(relationships).toMatchObject([
+      { kind: "launchd-job", program_target: { resolution: expected } },
+      { kind: "privileged-helper", helper_file: expected },
+    ]);
   },
 );
 

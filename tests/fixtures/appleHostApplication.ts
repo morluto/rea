@@ -28,8 +28,8 @@ export const xmlPlist = (value: PlistValue): string =>
   `<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0">${xmlValue(value)}</plist>\n`;
 
 export interface HelperSections {
-  readonly info?: PlistValue;
-  readonly launchd?: PlistValue;
+  readonly info?: PlistValue | Buffer;
+  readonly launchd?: PlistValue | Buffer;
 }
 
 const helperSlice = (
@@ -41,7 +41,14 @@ const helperSlice = (
     ["__launchd_plist", launchd],
   ] as const;
   const present = sections.flatMap(([name, value]) =>
-    value === undefined ? [] : [{ name, blob: Buffer.from(xmlPlist(value)) }],
+    value === undefined
+      ? []
+      : [
+          {
+            name,
+            blob: Buffer.isBuffer(value) ? value : Buffer.from(xmlPlist(value)),
+          },
+        ],
   );
   return machoSectionCarrier(
     present.map(({ blob }) => blob),

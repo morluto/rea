@@ -13,10 +13,12 @@ import { compositeKey } from "../unicodeCodePointOrder.js";
 import {
   anatomyTailMatches,
   findWithinRoot,
+  isPrivilegedHelperPath,
   type appleBundleSchema,
 } from "./appleBundleAnatomy.js";
 import {
   APPLE_HELPER_SECTIONS,
+  type AppleDeclarationRequest,
   type AppleDeclarationRequests,
   type AppleDeclarations,
   type AppleGraph,
@@ -590,7 +592,7 @@ const privilegedHelpers = (
   const { graph } = facts;
   const unresolved: string[] = [];
   const helpers = new Map(
-    graph.components.privileged_helpers.map((helper) => [
+    inventoriedHelpers(graph).map((helper) => [
       helperKey(ancestor(helper.path, 4), posix.basename(helper.path)),
       helper,
     ]),
@@ -647,7 +649,18 @@ const privilegedHelpers = (
   return { relationships: edges, unresolved };
 };
 
-type Helper = AppleGraph["components"]["privileged_helpers"][number];
+interface Helper {
+  readonly path: string;
+  readonly sha256: string | null;
+}
+
+const inventoriedHelpers = ({
+  components,
+  unavailable_components: unavailable,
+}: AppleGraph): Helper[] => [
+  ...components.privileged_helpers,
+  ...unavailable.filter(({ path }) => isPrivilegedHelperPath(path)),
+];
 
 const helperEdges = (
   { declarations, inventoryComplete }: AppleRelationshipFacts,
@@ -664,11 +677,17 @@ const helperEdges = (
   const read =
     helper === undefined ? undefined : declarations.helpers.get(helper.path);
   if (helper !== undefined && read?.kind !== "read")
-    edge.unknown(`${helper.path}: ${read?.reason ?? "it was not read."}`);
+    edge.unknown(
+      `${helper.path}: ${read?.reason ?? (helper.sha256 === null ? "The inventory could not read this file." : "it was not read.")}`,
+    );
   const embedded =
-    helper === undefined || read?.kind !== "read"
+    typeof helper?.sha256 !== "string" || read?.kind !== "read"
       ? undefined
-      : embeddedDeclarations(edge, helper, read.slices);
+      : embeddedDeclarations(
+          edge,
+          { path: helper.path, sha256: helper.sha256 },
+          read.slices,
+        );
   const common = embedded?.common;
   const observed = edge.facts();
   return [
@@ -705,7 +724,7 @@ interface EmbeddedValues {
 
 const embeddedDeclarations = (
   edge: EdgeReader,
-  helper: Helper,
+  helper: AppleDeclarationRequest,
   slices: readonly AppleHelperSlice[],
 ): {
   readonly common?: EmbeddedValues;

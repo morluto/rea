@@ -11,6 +11,7 @@ import {
   appleBundleSchema,
   findWithinRoot,
   projectAppleBundleAnatomy,
+  isPrivilegedHelperPath,
   isSidecar,
   isWithinAnyRoot,
   platformsOf,
@@ -20,7 +21,10 @@ import {
   nativeRuntimeBridgeBasis,
   nativeRuntimeConvention,
 } from "../nativeConvention.js";
-import type { ParsedInventorySet } from "../artifactInventoryEvidence.js";
+import {
+  hasCompleteInventoryCoverage,
+  type ParsedInventorySet,
+} from "../artifactInventoryEvidence.js";
 import { digestSchema, prefixedDigestSchema } from "../digests.js";
 import { absoluteLocalPathStringSchema } from "../localPath.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
@@ -226,7 +230,10 @@ export const withAppleRelationships = (
           kind === "file" ? [path] : [],
       ),
     ),
-    inventoryComplete: inventory.complete,
+    inventoryComplete: hasCompleteInventoryCoverage(
+      inventory,
+      "container-entries",
+    ),
     declarations,
   });
   const { complete, limitations } = appleRelationshipLimitations(findings);
@@ -336,10 +343,7 @@ const classify = (
       !withinApp(path)
     )
       continue;
-    if (
-      anatomyTailMatches(path, ["Contents", "Library", "LaunchServices", "*"])
-    )
-      privileged_helpers.push(component);
+    if (isPrivilegedHelperPath(path)) privileged_helpers.push(component);
     if (path.endsWith(".plist")) {
       const domain = launchdDomain(path);
       if (domain !== undefined) launchd_plists.push({ ...component, domain });

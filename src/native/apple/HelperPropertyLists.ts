@@ -91,10 +91,8 @@ const readSlice = async (
     if (!admitted.ok)
       return { kind: "malformed", reason: admitted.error.message };
     return readApplePropertyList(
-      trimPadding(
-        Buffer.from(
-          await readAt(range.offset + section.offset, Number(section.size)),
-        ),
+      Buffer.from(
+        await readAt(range.offset + section.offset, Number(section.size)),
       ),
     );
   };
@@ -102,12 +100,6 @@ const readSlice = async (
     architecture: machoArchitectureName(header.cpuType, header.cpuSubtype),
     plists: { info: await plist("info"), launchd: await plist("launchd") },
   };
-};
-
-const trimPadding = (bytes: Buffer): Buffer => {
-  let end = bytes.length;
-  while (end > 0 && bytes[end - 1] === 0) end -= 1;
-  return bytes.subarray(0, end);
 };
 
 export const readHelperPropertyLists = async (
