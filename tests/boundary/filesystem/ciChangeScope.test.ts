@@ -3374,6 +3374,9 @@ it.each([
   ["src/cli/artifactCommands.ts", true],
   ["src/contracts/artifactToolContracts.ts", true],
   ["src/artifacts/JvmMemberReader.ts", true],
+  ["src/domain/desktop/zipArchive.fixture.ts", true],
+  ["tests/fixtures/jvm/Probe.java", true],
+  ["tests/fixtures/jvm/ArchiveFixture.java", false],
   [".github/workflows/real-jvm-class-identity.yml", true],
   ["src/cli/artifactComparisonCommand.ts", false],
 ] as const)(

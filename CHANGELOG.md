@@ -92,7 +92,7 @@
 
 - Run real JVM archive verification when the shared debug metadata tool contract changes. [#740](https://github.com/morluto/rea/issues/740).
 
-- Run real JVM class identity checks when the artifact CLI command or the shared artifact tool contracts change. [#740](https://github.com/morluto/rea/issues/740).
+- Run real JVM class identity checks when the artifact CLI command, shared artifact tool contracts, or the ZIP fixture that packages the compiled classes change. [#740](https://github.com/morluto/rea/issues/740).
 
 - Warn MCP clients at startup when their scope prevents listing Unknowns and exporting Evidence bundles. Restarting to add `session` loses unsaved history. [#8682](https://github.com/morluto/rea/issues/8682).
 
