@@ -669,6 +669,31 @@ describe("CMSIS-SVD peripherals", () => {
     });
   });
 
+  it("counts JSON escaping of register names against max_representation_bytes", () => {
+    const prefix = `${"&quot;".repeat(300_000)}SHARED_`;
+    const { peripherals: svdPeripherals } = svdMap(
+      `<device><peripherals>${["Z", "A"]
+        .map(
+          (suffix) =>
+            `<peripheral><name>${prefix}${suffix}</name><baseAddress>0x40013000</baseAddress><addressBlock><offset>0</offset><size>0x100</size><usage>registers</usage></addressBlock></peripheral>`,
+        )
+        .join("")}</peripherals></device>`,
+      { maxExpandedChars: 8_000_000 },
+    );
+    const pairs = Array.from({ length: 64 }, () => [0x4001_37b7, 0x0007_a703]);
+    const parsed = parse("riscv32", littleEndian(...pairs.flat()), {
+      baseAddressHex: "0x08000000",
+      maxRepresentationBytes: 1_000_000,
+      svdPeripherals,
+    });
+    expect(parsed).toMatchObject({
+      ok: false,
+      error: {
+        failure: { kind: "limit", limit: { name: "max_representation_bytes" } },
+      },
+    });
+  });
+
   it("refuses a report whose repeated register names exceed max_representation_bytes", () => {
     const { peripherals: svdPeripherals } = svdMap(
       `<device><peripherals><peripheral><name>UART0</name><baseAddress>0x40000000</baseAddress><registers><register><name>${"R".repeat(900_000)}</name><addressOffset>0</addressOffset></register></registers></peripheral></peripherals></device>`,

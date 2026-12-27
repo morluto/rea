@@ -1,5 +1,6 @@
 import { boundedList } from "../boundedList.js";
 import { CoverageAccumulator } from "../coverageAccumulator.js";
+import { jsonStringByteLength } from "../jsonStringByteLength.js";
 import {
   decodeLimit,
   malformedInput,
@@ -314,7 +315,7 @@ export const parseFirmwareMmioSynthesis = (
               synthHex,
               svdHit.candidatePeripherals,
             );
-            chargeRepresentation(Buffer.byteLength(message, "utf8") + 8);
+            chargeRepresentation(jsonStringByteLength(message) - 2 + 8);
             anomalies.push(message);
           }
         } else if (resolved !== null) {
