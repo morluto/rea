@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inventory the base block, hive bins and cell framing of a primary Windows registry hive with `inspect_artifact`. Dirty state, a checksum mismatch and incomplete coverage are reported as diagnostics with file offsets, and each hive bin can be extracted. Keys and values are not decoded. [#9424](https://github.com/morluto/rea/issues/9424).
+
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
 - Stop validating a retained Protobuf descriptor report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).

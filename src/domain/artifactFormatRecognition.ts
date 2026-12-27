@@ -58,6 +58,7 @@ import { recognizeAndroidSparseImage } from "./firmware/androidSparseImage.js";
 import { recognizeUbiImage } from "./firmware/ubiImage.js";
 import { hasRenpyArchiveHeader } from "./renpyArchive.js";
 import { hasAnvilRegionHeader } from "./anvilRegion.js";
+import { hasRegfHiveHeader } from "./windows/regfHive.js";
 import { hasExt4Superblock } from "./firmware/ext4Image.js";
 import { hasErofsSuperblock } from "./firmware/erofsImage.js";
 import { hasRomfsMagic } from "./firmware/romfs.js";
@@ -595,6 +596,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasAnvilRegionHeader(prefix, fileSize) &&
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "anvil-region" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasRegfHiveHeader(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "regf-hive" }
       : undefined,
   recognizeArtifactDocument,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];

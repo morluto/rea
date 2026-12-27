@@ -520,6 +520,11 @@ export const documentationSections = [
         "/anvil-regions",
         "guides/artifacts/",
       ),
+      guideAtRoute(
+        "Windows registry hives",
+        "/registry-hives",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
       guideAtRoute(
         "Java Card CAP files",

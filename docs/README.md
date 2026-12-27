@@ -173,6 +173,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [Reconstruct source for one JVM class](guides/artifacts/jvm-selected-class.md)
 - [Lua precompiled chunks](guides/artifacts/lua-bytecode.md)
 - [Minecraft region files](guides/artifacts/anvil-regions.md)
+- [Windows registry hives](guides/artifacts/registry-hives.md)
 - [Erlang BEAM files](erlang-beam.md)
 - [Godot PCK archives](godot-pck.md)
 - [Java Card CAP files](guides/artifacts/java-card-cap.md)

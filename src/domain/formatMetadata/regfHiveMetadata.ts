@@ -30,7 +30,7 @@ export const regfDiagnosticSchema = z.strictObject({
 export type RegfDiagnostic = z.infer<typeof regfDiagnosticSchema>;
 
 export const regfTraversalSchema = z.enum([
-  "complete",
+  "walked",
   "stopped",
   "budget_exhausted",
 ]);

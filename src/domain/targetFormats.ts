@@ -23,6 +23,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   nds: "archive",
   "renpy-archive": "archive",
   "anvil-region": "archive",
+  "regf-hive": "archive",
   "lua-bytecode": "archive",
   "mega-drive-rom": "archive",
   "n64-rom": "archive",

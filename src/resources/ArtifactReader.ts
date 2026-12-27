@@ -230,6 +230,7 @@ export interface ArtifactReader {
     | "nds"
     | "renpy-archive"
     | "anvil-region"
+    | "regf-hive"
     | "lua-bytecode"
     | "mega-drive-rom"
     | "n64-rom"

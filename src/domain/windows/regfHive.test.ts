@@ -96,7 +96,7 @@ describe("registry hive base block", () => {
       cell_count: 3,
       allocated_cell_count: 1,
       free_cell_count: 2,
-      traversal: "complete",
+      traversal: "walked",
       diagnostics: [],
       diagnostics_omitted: 0,
     });
@@ -280,7 +280,7 @@ describe("registry hive bin and cell framing", () => {
       bin_count: 1,
       cell_count: 3,
       allocated_cell_count: 2,
-      traversal: "complete",
+      traversal: "walked",
     });
     expect(Math.max(...reads.map(({ length }) => length))).toBeLessThanOrEqual(
       64 * 1024,

@@ -166,6 +166,7 @@ const walkCells = async (
   };
   let windowStart = 0;
   let window: Buffer = Buffer.alloc(0);
+  let windowReader = hiveReader(window);
   let cursor = binStart + BIN_HEADER_BYTES;
   while (cursor < binEnd) {
     if (
@@ -180,9 +181,10 @@ const walkCells = async (
       }
       budget.remaining -= length;
       window = await source.read(cursor, length);
+      windowReader = hiveReader(window);
       windowStart = cursor;
     }
-    const stored = window.readInt32LE(cursor - windowStart);
+    const stored = windowReader.i32(cursor - windowStart);
     const size = Math.abs(stored);
     if (size < CELL_ALIGNMENT || size % CELL_ALIGNMENT !== 0) {
       diagnostics.add(
@@ -245,7 +247,7 @@ export const parseRegfHive = async (
   const reader = hiveReader(base);
   const primary = reader.u32(4);
   const secondary = reader.u32(8);
-  const filetime = base.readBigUInt64LE(12);
+  const filetime = reader.word(12, 64);
   const major = reader.u32(20);
   const minor = reader.u32(24);
   const fileType = reader.u32(28);
@@ -311,12 +313,12 @@ export const parseRegfHive = async (
   const totals = { cells: 0, allocated: 0, free: 0 };
   const budget: ReadBudget = { remaining: source.budgetBytes };
   const limit = Math.min(binsEnd, fileSize);
-  let traversal: RegfTraversal = "complete";
+  let traversal: RegfTraversal = "walked";
   let cursor = REGF_BASE_BLOCK_BYTES;
   while (
     major === SUPPORTED_MAJOR_VERSION &&
     cursor < limit &&
-    traversal === "complete"
+    traversal === "walked"
   ) {
     if (
       limit - cursor < BIN_HEADER_BYTES ||
@@ -367,7 +369,7 @@ export const parseRegfHive = async (
         "bin_offset_mismatch",
         `Hive bin at offset ${String(cursor)} records its own offset as ${String(binOffset)}, not ${String(cursor - REGF_BASE_BLOCK_BYTES)}; no later hive bin is walked`,
       );
-    if (traversal !== "complete") break;
+    if (traversal !== "walked") break;
     const walk = await walkCells(
       cursor,
       cursor + size,
@@ -410,7 +412,7 @@ export const parseRegfHive = async (
 
   return {
     regions,
-    complete: !diagnostics.gaps && traversal === "complete",
+    complete: !diagnostics.gaps && traversal === "walked",
     limitations: diagnostics.limitations,
     metadata: {
       kind: "regf-hive",
