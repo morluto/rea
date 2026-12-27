@@ -749,9 +749,22 @@ it("keeps npm audits on the build and shards on other platforms", () => {
 const expectSnapshotPolicy = (
   job: string,
   id: string,
-  conditions: { restore: unknown; check: unknown; save: unknown },
+  conditions: {
+    restore: unknown;
+    context: unknown;
+    check: unknown;
+    stage: unknown;
+    save: unknown;
+  },
 ) => {
+  const stage = z.string().parse(conditions.stage);
   const save = z.string().parse(conditions.save);
+  for (const outcome of ["success", "failure", "skipped"]) {
+    const steps = { "stage-static": { outcome } };
+    expect(evaluatePolicy(save, { steps, success: () => true })).toBe(
+      outcome === "success",
+    );
+  }
   for (const [tier, code] of [
     ["full", true],
     ["fast", true],
@@ -760,30 +773,34 @@ const expectSnapshotPolicy = (
   ] as const) {
     if (job === "static-deep" && tier !== "full") continue;
     const needs = { changes: { outputs: { tier, code: String(code) } } };
-    for (const step of ["restore", "check"] as const) {
+    for (const step of ["restore", "context", "check"] as const) {
       const condition = z.string().parse(conditions[step] ?? "true");
       expect(
         evaluatePolicy(condition, { needs, success: () => true }),
         `${step} with tier=${tier}, code=${code}`,
       ).toBe(code);
     }
-    for (const [success, allowed] of [
-      [true, true],
-      [false, true],
-      [true, false],
+    for (const [success, allowed, recorded] of [
+      [true, true, true],
+      [false, true, true],
+      [true, false, true],
+      [true, true, false],
     ] as const) {
       for (const hit of ["", "false", "true"]) {
         expect(
-          evaluatePolicy(save, {
+          evaluatePolicy(stage, {
             success: () => success,
             needs,
             steps: {
               "npm-cache": { outputs: { "can-save": String(allowed) } },
+              "static-context": {
+                outcome: !code ? "skipped" : recorded ? "success" : "failure",
+              },
               [id]: { outputs: { "cache-hit": hit } },
             },
           }),
-          `save with tier=${tier}, code=${code}, success=${success}, allowed=${allowed}, hit=${JSON.stringify(hit)}`,
-        ).toBe(code && success && allowed && hit !== "true");
+          `stage with tier=${tier}, code=${code}, success=${success}, allowed=${allowed}, recorded=${recorded}, hit=${JSON.stringify(hit)}`,
+        ).toBe(code && success && allowed && recorded && hit !== "true");
       }
     }
   }
@@ -798,7 +815,7 @@ it.each([
     const id = "static-cache";
     const ci = workflows.find(({ file }) => file === "ci.yml");
     const steps = ci?.workflow.jobs?.[job]?.steps ?? [];
-    const path = ".turbo/cache/";
+    const path = ".cache/ci-build-cache/";
     const restore = steps.find((step) => step.id === id);
     if (!restore) throw new Error(`Missing ${id} restore in ${job}`);
     expect(restore.uses).toMatch(/^actions\/cache\/restore@/u);
@@ -822,12 +839,27 @@ it.each([
     ).toBe("npm-cache");
 
     const check = steps.findIndex((step) => step.run === command);
-    expect(check).toBeGreaterThan(steps.indexOf(restore));
-    expect(check).toBeLessThan(steps.indexOf(save));
+    const hydrate = steps[steps.indexOf(restore) + 1];
+    expect(hydrate?.if).toBe(
+      "steps.static-cache.outputs.cache-matched-key != ''",
+    );
+    expect(hydrate?.run).toContain(`cp -R ${path}. .turbo/cache/`);
+    const context = steps.findIndex((step) => step.id === "static-context");
+    expect(context).toBeGreaterThan(steps.indexOf(restore) + 1);
+    expect(check).toBeGreaterThan(context);
+    const stage = steps.findIndex((step) => step.id === "stage-static");
+    expect(stage).toBeGreaterThan(check);
+    expect(stage).toBeLessThan(steps.indexOf(save));
+    expect(steps[stage]).toMatchObject({
+      "continue-on-error": true,
+      run: "node scripts/ci/portable-build-cache.mjs static .cache/static-checks/static-task-context.json",
+    });
     expect(steps[check]?.["continue-on-error"] ?? false).toBe(false);
     expectSnapshotPolicy(job, id, {
       restore: restore.if,
+      context: steps[context]?.if,
       check: steps[check]?.if,
+      stage: steps[stage]?.if,
       save: save.if,
     });
     expect(
