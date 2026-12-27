@@ -81,7 +81,7 @@ const gpuResourceConstraint = (
       ? { minimum_report_bytes: primary.minimumReportBytes }
       : {}),
   };
-  const { name, maximum, required } = primary.failure.limit;
+  const { name, maximum, required, lowerBound } = primary.failure.limit;
   const requiredValue =
     required !== undefined && required <= BigInt(Number.MAX_SAFE_INTEGER)
       ? Number(required)
@@ -95,7 +95,8 @@ const gpuResourceConstraint = (
     });
   if (parameter !== undefined) {
     const limit = gpuCodeObjectsBudgetLimit(parameter, maximum, requiredValue);
-    if (required !== undefined && required > limit.maximum)
+    const minimum = required ?? lowerBound;
+    if (minimum !== undefined && minimum > limit.maximum)
       return parseLimitConstraint(OPERATION, "memory", primary, {
         reportedLimitContext,
         ...fixedAllowanceOptions(`${parameter} maximum`, "parser", {

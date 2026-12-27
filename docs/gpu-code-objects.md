@@ -318,11 +318,18 @@ retained Evidence ID.
 Payload work is reserved before reading or allocating, and a capacity refusal
 does not reread an aliased payload. Top-level budget refusals
 return `code: "resource_constraint"`. For an adjustable budget, `details.limit`
-names the parameter. For example, a 31-byte Clang bundle ID with a 25-byte
-budget reports `required_value: 31`. If the measured requirement exceeds the
+names the parameter. For Clang bundle IDs of 25 and 31 bytes, a 4-byte token
+budget stops at the first ID and reports `details.reported_limits.lower_bound`
+of 25. A 25-byte budget reaches the final ID and reports `required_value: 31`.
+If the measured requirement exceeds the
 parameter maximum, `details.refusal.kind` is `fixed_ceiling` and the response
 omits `details.limit`. A 65,537-byte ID exceeds the 65,536-byte maximum even
 when the caller selected a smaller budget.
+
+If a Clang directory exceeds `max_report_bytes` before the last entry,
+`details.reported_limits.lower_bound` includes the remaining entry headers.
+Unread IDs may require more bytes, so the refusal omits `required_value`.
+A lower bound above the parameter maximum also produces a `fixed_ceiling`.
 
 Per-object payload, metadata, visit and nesting limits retain sibling observations
 and record `inspection: "capacity"` with the budget name in `limitations`. AMD note

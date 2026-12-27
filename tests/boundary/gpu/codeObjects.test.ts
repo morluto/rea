@@ -2197,33 +2197,72 @@ it("checks Clang bundle ID bounds before the retained directory allowance", asyn
   }
 });
 
-it("reports aggregate Clang directory capacity when every ID fits", async () => {
-  const count = 256;
-  const idBytes = 65_536;
-  const entryBytes = 24 + idBytes;
-  const directoryEnd = 32 + count * entryBytes;
-  const framed = Buffer.alloc(directoryEnd + 1, 0x78);
-  framed.write("__CLANG_OFFLOAD_BUNDLE__");
-  framed.writeBigUInt64LE(BigInt(count), 24);
-  for (let index = 0; index < count; index++) {
-    const row = 32 + index * entryBytes;
-    framed.writeBigUInt64LE(BigInt(directoryEnd), row);
-    framed.writeBigUInt64LE(1n, row + 8);
-    framed.writeBigUInt64LE(BigInt(idBytes), row + 16);
-  }
-  const result = await inspect(framed, { analysis: "inventory" });
-  if (result.ok) throw new Error("Expected directory capacity failure");
-  const projected = projectAnalysisError(result.error);
-  expect(projected.details).not.toHaveProperty("limit");
-  expect(projected.details).toMatchObject({
+it("only reports an exact Clang directory size at the last entry", async () => {
+  const id = "x".repeat(2048);
+  const bytes = hipFixture(Buffer.alloc(0), id, [
+    { id, bytes: Buffer.alloc(0) },
+  ]);
+  const partial = await inspect(bytes, {
+    analysis: "inventory",
+    max_report_bytes: 2000,
+  });
+  if (partial.ok) throw new Error("Expected an unfinished directory");
+  const { details } = projectAnalysisError(partial.error);
+  expect(details).toMatchObject({
     reported_limits: {
       boundary: "hip-bundle-directory-bytes",
-      maximum: 16_777_216,
-      required: directoryEnd,
+      lower_bound: bytes.length - id.length,
     },
-    refusal: { kind: "fixed_ceiling", limit: 16_777_216, unit: "bytes" },
+    limit: { parameter: "max_report_bytes", effective_value: 2000 },
+    refusal: { kind: "adjustable_budget" },
   });
+  expect(details?.reported_limits).not.toHaveProperty("required");
+  expect(details?.limit).not.toHaveProperty("required_value");
+
+  const final = await inspect(bytes, {
+    analysis: "inventory",
+    max_report_bytes: bytes.length - 1,
+  });
+  if (final.ok) throw new Error("Expected the final ID to exceed the budget");
+  expect(projectAnalysisError(final.error).details).toMatchObject({
+    reported_limits: { required: bytes.length },
+    limit: { parameter: "max_report_bytes", required_value: bytes.length },
+  });
+  const recovered = await inspectSuccessfully(bytes, { analysis: "inventory" });
+  expect(recovered.value.objects).toHaveLength(3);
 });
+
+it.each([256, 257])(
+  "reports aggregate Clang directory capacity for %i admissible IDs",
+  async (count) => {
+    const idBytes = 65_536;
+    const entryBytes = 24 + idBytes;
+    const directoryEnd = 32 + count * entryBytes;
+    const framed = Buffer.alloc(directoryEnd + 1, 0x78);
+    framed.write("__CLANG_OFFLOAD_BUNDLE__");
+    framed.writeBigUInt64LE(BigInt(count), 24);
+    for (let index = 0; index < count; index++) {
+      const row = 32 + index * entryBytes;
+      framed.writeBigUInt64LE(BigInt(directoryEnd), row);
+      framed.writeBigUInt64LE(1n, row + 8);
+      framed.writeBigUInt64LE(BigInt(idBytes), row + 16);
+    }
+    const result = await inspect(framed, { analysis: "inventory" });
+    if (result.ok) throw new Error("Expected directory capacity failure");
+    const projected = projectAnalysisError(result.error);
+    expect(projected.details).not.toHaveProperty("limit");
+    expect(projected.details).toMatchObject({
+      reported_limits: {
+        boundary: "hip-bundle-directory-bytes",
+        maximum: 16_777_216,
+        ...(count === 256
+          ? { required: directoryEnd }
+          : { lower_bound: directoryEnd - idBytes }),
+      },
+      refusal: { kind: "fixed_ceiling", limit: 16_777_216, unit: "bytes" },
+    });
+  },
+);
 
 it("enforces per-call GPU budgets and recovers when raised", async () => {
   const limitedReport = await inspect(Buffer.from(ptxFixture), {
@@ -2278,6 +2317,19 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
     max_report_bytes: 1024 * 1024,
   });
   expect(raisedReport.ok).toBe(true);
+
+  const firstId = await inspect(hipFixture(), {
+    analysis: "inventory",
+    max_token_bytes: 4,
+  });
+  if (firstId.ok) throw new Error("Expected the first ID to exceed the budget");
+  const { details } = projectAnalysisError(firstId.error);
+  expect(details).toMatchObject({
+    reported_limits: { boundary: "hip-bundle-id-bytes", lower_bound: 25 },
+    limit: { parameter: "max_token_bytes", effective_value: 4 },
+  });
+  expect(details?.reported_limits).not.toHaveProperty("required");
+  expect(details?.limit).not.toHaveProperty("required_value");
 
   const limitedToken = await inspect(hipFixture(), {
     analysis: "inventory",

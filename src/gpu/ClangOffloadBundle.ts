@@ -114,8 +114,9 @@ export const readClangBundleDirectory = async (
     }
 
     const nameOffset = position + CLANG_BUNDLE_ENTRY_BYTES;
+    const remainingEntries = count - index - 1;
     const minimumDirectoryEnd =
-      BigInt(nameOffset + (count - index - 1) * CLANG_BUNDLE_ENTRY_BYTES) +
+      BigInt(nameOffset + remainingEntries * CLANG_BUNDLE_ENTRY_BYTES) +
       rawNameSize;
     if (minimumDirectoryEnd > sourceEnd)
       rejectGpu("HIP bundle ID or following entry is outside its bundle");
@@ -129,17 +130,19 @@ export const readClangBundleDirectory = async (
         `HIP bundle ID exceeds ${String(maxIdBytes)} bytes`,
         "hip-bundle-id-bytes",
         "bytes",
-        nameSize,
+        remainingEntries === 0 ? nameSize : { lowerBound: nameSize },
       );
-    const directoryBytes = nameOffset - base + nameSize;
-    if (directoryBytes > maxDirectoryBytes)
+    const minimumDirectoryBytes = Number(minimumDirectoryEnd) - base;
+    if (minimumDirectoryBytes > maxDirectoryBytes)
       throw new BinaryResourceFailure(
         "structure",
         maxDirectoryBytes,
         "HIP bundle directory exceeds its retained byte budget",
         "hip-bundle-directory-bytes",
         "bytes",
-        directoryBytes,
+        remainingEntries === 0
+          ? minimumDirectoryBytes
+          : { lowerBound: minimumDirectoryBytes },
       );
     let name: string;
     try {
