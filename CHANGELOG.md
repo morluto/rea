@@ -1029,6 +1029,8 @@
 
 - Stop sizing complete Evidence links when an MCP call is cancelled during summary or error delivery. Retained records stay available to other requests.
 
+- Stop counting direct links in a cancelled MCP Evidence summary. Retrying still counts each distinct link once per record. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Honor cancellation before projecting summaries from MCP file inspections, including saved .NET traces and Windows event logs. The completed inspection stays available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Stop walking retained Evidence links when the caller cancels an inspection. Later requests can still inspect the retained records. [#1065](https://github.com/morluto/rea/issues/1065).

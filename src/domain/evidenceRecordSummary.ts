@@ -477,8 +477,12 @@ export function* summarizeEvidenceBundleSteps(
       if (checkpoint()) yield* pause();
       const native = matchEvidence(evidence, filters);
       if (native === false) continue;
-      for (const link of distinctSummaryLinks(evidence.evidence_links)) {
+      const links = evidence.evidence_links;
+      const seenLinks = links.length > 1 ? new Set<string>() : undefined;
+      for (const link of links) {
         if (checkpoint()) yield* pause();
+        if (seenLinks?.has(link)) continue;
+        seenLinks?.add(link);
         directLinks += 1;
         if (!hasEvidence(link)) missingDirectLinks += 1;
       }
