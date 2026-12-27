@@ -414,6 +414,7 @@ const doctorProviderState = (
     hopperConfigured: diagnostics.configuredHopperPath !== undefined,
     hopperDiscovered: diagnostics.hopperPath !== undefined,
     providerInspections: diagnostics.providerInspections,
+    providerCheckOwners: diagnostics.providerCheckOwners,
   };
 };
 

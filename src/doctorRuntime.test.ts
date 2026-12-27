@@ -625,6 +625,7 @@ test("checks the headless installation independently of an unresolved GUI regist
         hopperAvailable: false,
         hopperConfigured: false,
         providerInspections: [inspection],
+        providerCheckOwners: new Map(),
       }),
     ).toBe(false);
     expect(providerRegistrationEnvironment([inspection])).toEqual({});
