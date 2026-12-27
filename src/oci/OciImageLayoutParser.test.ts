@@ -442,6 +442,46 @@ it("recognizes a Docker foreign layer whose blob is absent", async () => {
   ]);
 });
 
+it("recognizes BuildKit attestation layers without hiding other unknown types", async () => {
+  const media_type = "application/vnd.in-toto+json";
+  const written = await layoutFixture();
+  const { root, manifestDigest, layerDigest } = written;
+  const image = await readBlob(root, manifestDigest);
+  const provenance = await putDocument(root, media_type, {
+    _type: "https://in-toto.io/Statement/v0.1",
+    predicateType: "https://slsa.dev/provenance/v1",
+  });
+  const other = await putDocument(root, UNKNOWN_TYPE, {});
+  const attestation = await putDocument(root, OCI_MANIFEST, {
+    ...image,
+    layers: [provenance, other],
+  });
+  await editIndex(root, ({ manifests }) =>
+    manifests.push({
+      ...attestation,
+      platform: { architecture: "unknown", os: "unknown" },
+      annotations: {
+        "vnd.docker.reference.digest": manifestDigest,
+        "vnd.docker.reference.type": "attestation-manifest",
+      },
+    }),
+  );
+  const report = await inspectLayout(root);
+  expect(
+    report.images.map(({ layers }) => layers.map(({ digest }) => digest)),
+  ).toEqual([[layerDigest], [provenance.digest, other.digest]]);
+  expect(blobRow(report, provenance.digest)).toMatchObject({
+    media_type,
+    hashed: true,
+  });
+  expect(report.findings).toEqual([
+    expect.objectContaining({
+      kind: "unknown_media_type",
+      digest: other.digest,
+    }),
+  ]);
+});
+
 it("records a digest mismatch as a finding", async () => {
   const { root, layerDigest } = await layoutFixture();
   await writeFile(blobFile(root, layerDigest), "tampered");
