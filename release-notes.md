@@ -7,6 +7,7 @@
 
 ### ⚠ BREAKING CHANGES
 
+* **config:** prevent silent loss of duplicate settings during rea.json edits ([#25585](https://github.com/morluto/rea/issues/25585))
 * **cli:** reject token counts for unrenderable Markdown ([#25359](https://github.com/morluto/rea/issues/25359))
 * **limits:** refusals for these ceilings report details.limit or details.reader_limit, and details.refusal.kind is adjustable_budget instead of fixed_ceiling.
 * **lnk:** do not report a random UUID node as a MAC address ([#24593](https://github.com/morluto/rea/issues/24593))
@@ -631,6 +632,7 @@
 * **capture:** refuse unsupported Linux PTY runtimes before loading ([#19420](https://github.com/morluto/rea/issues/19420)) ([28de447](https://github.com/morluto/rea/commit/28de447fa4e1f9fe4fc7bd96353ab949676c1d31))
 * **captures:** keep oversized complete capture records readable ([#19093](https://github.com/morluto/rea/issues/19093)) ([fdd40da](https://github.com/morluto/rea/commit/fdd40daa8c97ca43e0aba3e914561dba93ff6ddc))
 * **captures:** keep oversized retained facet rows readable ([#19099](https://github.com/morluto/rea/issues/19099)) ([34cfb6c](https://github.com/morluto/rea/commit/34cfb6c937747ad7fe30fd9a749448e95d5de0c3))
+* **cargo:** diagnose optional development dependencies ([#25573](https://github.com/morluto/rea/issues/25573)) ([4e937a0](https://github.com/morluto/rea/commit/4e937a0111ffefa69b72dcb56664fc01414c76d7))
 * **cargo:** flag legacy dependency tables in edition 2024 ([#20516](https://github.com/morluto/rea/issues/20516)) ([4a76b53](https://github.com/morluto/rea/commit/4a76b534ffb101f71806de6bed6439d5efac7bc9))
 * **cargo:** flag malformed dependency sources in retained declarations ([#25312](https://github.com/morluto/rea/issues/25312)) ([7f8f415](https://github.com/morluto/rea/commit/7f8f4151741473ed6ecea821b09b2f86df57a51d))
 * **cargo:** flag optional dependencies at the workspace root ([#20513](https://github.com/morluto/rea/issues/20513)) ([2866a06](https://github.com/morluto/rea/commit/2866a061a83b470e1ab915b031fd0c557a683d48))
@@ -1064,6 +1066,7 @@
 * **compression:** terminate Unity LZMA worker when abort propagation is stopped ([#19477](https://github.com/morluto/rea/issues/19477)) ([19d8055](https://github.com/morluto/rea/commit/19d8055b7c0b3997a86a4fc18abea1e908dd74d4))
 * **config:** persist REA_KUNA_COMMAND in the user config file ([#19151](https://github.com/morluto/rea/issues/19151)) ([67faf7f](https://github.com/morluto/rea/commit/67faf7f6eb16eec95d1dd3e79bd6a3368e17d174))
 * **config:** point invalid requests back to the rea config command ([#19452](https://github.com/morluto/rea/issues/19452)) ([bb5df4d](https://github.com/morluto/rea/commit/bb5df4dd4ea43a4b6d5e1865f966a5d4fb841918))
+* **config:** prevent silent loss of duplicate settings during rea.json edits ([#25585](https://github.com/morluto/rea/issues/25585)) ([1e34141](https://github.com/morluto/rea/commit/1e3414198b1cfffe511c61a40f9bfe2260597af0))
 * **config:** read user settings saved with a UTF-8 byte order mark ([#21794](https://github.com/morluto/rea/issues/21794)) ([8bbf2a3](https://github.com/morluto/rea/commit/8bbf2a3fa6c6c0b485cb657f1dd9609f6a5a5baf))
 * **config:** refuse edits when the backup path is not a regular file ([#19401](https://github.com/morluto/rea/issues/19401)) ([e8edbef](https://github.com/morluto/rea/commit/e8edbefca2f98ed4a6973f2ae99bbfbeb834fe5a))
 * **config:** reject malformed Unicode provider paths before loading or saving defaults ([#22957](https://github.com/morluto/rea/issues/22957)) ([a917ee2](https://github.com/morluto/rea/commit/a917ee21648a7e7db03766ded01c935753410aa6))
@@ -1677,12 +1680,14 @@
 * **mcp:** cancel requested artifact extraction summaries ([#25422](https://github.com/morluto/rea/issues/25422)) ([de23b6a](https://github.com/morluto/rea/commit/de23b6afc6a48cd39017eb89d584509f010ba458))
 * **mcp:** cancel retained artifact inventory and extraction pages ([#25483](https://github.com/morluto/rea/issues/25483)) ([f4f609a](https://github.com/morluto/rea/commit/f4f609a8aa663f9f6a857af73a671a3be5630540))
 * **mcp:** cancel retained artifact inventory summaries ([#25423](https://github.com/morluto/rea/issues/25423)) ([c5bf758](https://github.com/morluto/rea/commit/c5bf758734e9e8d5e379ebaf8c3c2ffd3d72dc52))
+* **mcp:** cancel retained BAML summary scans ([#25580](https://github.com/morluto/rea/issues/25580)) ([cdedff2](https://github.com/morluto/rea/commit/cdedff2ec04ec595c317dcf9a960bb6de7d7bb17))
 * **mcp:** cancel retained error link sizing ([#24245](https://github.com/morluto/rea/issues/24245)) ([d923634](https://github.com/morluto/rea/commit/d923634ffb2e1e9576d5d9095223e713c8a7a0dd))
 * **mcp:** cancel retained Evidence link ordering ([#25524](https://github.com/morluto/rea/issues/25524)) ([6b1020b](https://github.com/morluto/rea/commit/6b1020b58bfcb792e915940a1fc615f3bd78ad51))
 * **mcp:** cancel retained Evidence link sizing ([#24226](https://github.com/morluto/rea/issues/24226)) ([e3ef408](https://github.com/morluto/rea/commit/e3ef4080dc9ce6f7e546257b217e3896ed8d7a44))
 * **mcp:** cancel retained IL2CPP metadata counts ([#25543](https://github.com/morluto/rea/issues/25543)) ([174d037](https://github.com/morluto/rea/commit/174d0378ed45fd3f05d3278feeb7b1b0b8da30db))
 * **mcp:** cancel retained JavaScript fact grouping ([#24438](https://github.com/morluto/rea/issues/24438)) ([63b0ace](https://github.com/morluto/rea/commit/63b0ace2887677a67afdbf30f8c49f8e209428d0))
 * **mcp:** cancel retained JavaScript module scans ([#25497](https://github.com/morluto/rea/issues/25497)) ([502d2a6](https://github.com/morluto/rea/commit/502d2a6dfe19e8da6072a7229e1046b652345788))
+* **mcp:** cancel retained LabVIEW section indexing ([#25584](https://github.com/morluto/rea/issues/25584)) ([dcb4251](https://github.com/morluto/rea/commit/dcb4251482e95feaa75538b528e43abc157cba30))
 * **mcp:** cancel retained layout name indexing ([#25575](https://github.com/morluto/rea/issues/25575)) ([712387b](https://github.com/morluto/rea/commit/712387b429fe05afa67dc0543201b2f084b34259))
 * **mcp:** cancel retained managed member filtering ([#25538](https://github.com/morluto/rea/issues/25538)) ([718f03a](https://github.com/morluto/rea/commit/718f03a81a4b5bb71ce43f3e2fac6bfec228b334))
 * **mcp:** cancel retained WASM text page sizing ([#25536](https://github.com/morluto/rea/issues/25536)) ([789ad04](https://github.com/morluto/rea/commit/789ad047d68d3c6e355dd038bed865b67b090007))
@@ -1835,6 +1840,7 @@
 * **model:** clarify PyTorch byte-order reporting ([#22480](https://github.com/morluto/rea/issues/22480)) ([77ba964](https://github.com/morluto/rea/commit/77ba96425dc75d81c6f4342af30e00988b0bc322))
 * **model:** disclose unindexed GGUF bytes before and between tensors ([#21706](https://github.com/morluto/rea/issues/21706)) ([1789271](https://github.com/morluto/rea/commit/178927146dd253c0b276c35c1d9ed26713f35b6c))
 * **model:** disclose unindexed GGUF bytes past the writer's alignment padding ([#19862](https://github.com/morluto/rea/issues/19862)) ([3e34776](https://github.com/morluto/rea/commit/3e34776dbcc0fe61ce58bdccba573afd518aa7d0))
+* **model:** include quantized PyTorch weights and their storage spans ([#25581](https://github.com/morluto/rea/issues/25581)) ([be6bcdf](https://github.com/morluto/rea/commit/be6bcdf750140c57955d16b4dad07e9f6f7efdc3))
 * **model:** include tensors used as dictionary keys in checkpoint inventories ([#20464](https://github.com/morluto/rea/issues/20464)) ([e768ab8](https://github.com/morluto/rea/commit/e768ab807ec0701b9a53fe5f1e573d0c4bdd946a))
 * **model:** leave an unknown-dtype v3 tensor unchecked against its storage ([8931099](https://github.com/morluto/rea/commit/893109991ca05aa84733e1165f4a6a9a6023ae39))
 * **model:** mark TorchScript constants tensors as unread coverage ([#20281](https://github.com/morluto/rea/issues/20281)) ([80d9092](https://github.com/morluto/rea/commit/80d9092e6969dd27b8700087f80203b2be64e36d))
