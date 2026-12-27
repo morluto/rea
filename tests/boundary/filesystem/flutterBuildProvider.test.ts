@@ -14,6 +14,7 @@ import { join, sep } from "node:path";
 import { Readable } from "node:stream";
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import { expect, it, onTestFinished, vi } from "vitest";
+import type { z } from "zod";
 
 import {
   aotFixtureImage,
@@ -38,6 +39,7 @@ import {
 import {
   flutterResultSchemas,
   type FlutterOperation,
+  type FlutterRequest,
 } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import {
@@ -84,8 +86,6 @@ const buildIdNote = (): Buffer =>
 const TOOLCHAIN_LINE =
   "Android (5900059 based on r365631c) clang version 9.0.8 (based on LLVM 9.0.8svn)";
 
-const libapp = aotFixtureImage;
-
 const libflutter = (): Buffer =>
   engineFixtureImage({ notes: buildIdNote(), labels: [TOOLCHAIN_LINE] });
 
@@ -119,30 +119,99 @@ const conflictingHashImage = (): Buffer => {
   ]);
 };
 
-const analyzeImage = async (
-  bytes: Buffer,
-  operation: FlutterOperation,
-  engine = libflutter(),
+const analyzeApk = async <Operation extends FlutterOperation>(
+  path: string,
+  operation: Operation,
+  abi?: string,
 ) => {
-  const path = await buildApk("image.apk", [
-    { path: "lib/arm64-v8a/libapp.so", bytes },
-    { path: "lib/arm64-v8a/libflutter.so", bytes: engine },
-  ]);
   const provider = new FlutterBuildProvider();
   onTestFinished(() => provider.close());
-  const result = await provider.execute({ operation, input: { path } });
+  const { signal } = new AbortController();
+  const result = await provider.execute(
+    {
+      operation,
+      input: { path, ...(abi === undefined ? {} : { abi }) },
+    } as FlutterRequest,
+    { signal },
+  );
+  expect(getEventListeners(signal, "abort")).toEqual([]);
   if (!result.ok) throw result.error;
-  return result.value;
+  return {
+    ...result.value,
+    result: flutterResultSchemas[operation].parse(
+      result.value.result,
+    ) as z.output<(typeof flutterResultSchemas)[Operation]>,
+  };
 };
+
+const analyzeImage = async <Operation extends FlutterOperation>(
+  bytes: Buffer,
+  operation: Operation,
+  engine = libflutter(),
+) =>
+  analyzeApk(
+    await buildApk("image.apk", [
+      { path: "lib/arm64-v8a/libapp.so", bytes },
+      { path: "lib/arm64-v8a/libflutter.so", bytes: engine },
+    ]),
+    operation,
+  );
+
+it("selects every reported archive ABI label exactly", async () => {
+  const labels = [
+    "x86_64",
+    "ARM64-V8A",
+    "arm64-v8a",
+    "arm64.v8a",
+    "A",
+    ".",
+    "..",
+    "abi\\label",
+    "abi\u0000label",
+    "abi\nlabel",
+    "abi\u0085label",
+    "l".repeat(336),
+    "l".repeat(1010),
+    "界".repeat(336),
+    "😀".repeat(252),
+  ];
+  const hash = (index: number) => index.toString(16).padStart(32, "0");
+  const path = await buildApk(
+    "reported-labels.apk",
+    labels.map((label, index) => ({
+      path: `lib/${label}/libapp.so`,
+      bytes: aotFixtureImage(hash(index)),
+    })),
+  );
+  const { abis } = (await analyzeApk(path, "identify_flutter_build")).result;
+  expect(abis.map(({ abi }) => abi).sort()).toEqual([...labels].sort());
+  expect((await analyzeApk(path, "inspect_dart_aot")).result.abi).toBe(
+    "arm64-v8a",
+  );
+  for (const [index, label] of labels.entries())
+    expect(
+      (await analyzeApk(path, "inspect_dart_aot", label)).result,
+    ).toMatchObject({
+      abi: label,
+      libapp: { snapshot_hash: hash(index), coverage: "complete" },
+    });
+});
+
+it("falls back to the only ABI when it is not a preferred one", async () => {
+  const path = await buildApk("only-label.apk", [
+    { path: "lib/ARM64-V8A/libapp.so", bytes: aotImage() },
+  ]);
+  expect((await analyzeApk(path, "inspect_dart_aot")).result.abi).toBe(
+    "ARM64-V8A",
+  );
+});
 
 it("keeps byte-scanned build identification partial for a unified payload", async () => {
   const identified = await analyzeImage(
     unifiedAotFixtureImage(),
     "identify_flutter_build",
   );
-  const value = flutterResultSchemas.identify_flutter_build.parse(
-    identified.result,
-  );
+  const value = identified.result;
   expect(value.coverage).toBe("partial");
   expect(value.abis[0]?.libapp).toMatchObject({
     snapshot_hash: REFERENCE_HASH,
@@ -164,7 +233,7 @@ it.each([
       unifiedAotFixtureImage({ includeText, kind }),
       "inspect_dart_aot",
     );
-    const report = flutterResultSchemas.inspect_dart_aot.parse(result.result);
+    const report = result.result;
     expect(report.libapp).toMatchObject({
       coverage: "partial",
       snapshot_profile: expectedProfile,
@@ -213,9 +282,7 @@ it.each([
   "keeps every snapshot section and qualifies its hash for $name",
   async ({ image, facts, pool, malformed }) => {
     const result = await analyzeImage(image(), "inspect_dart_aot");
-    const { libapp, string_pool } = flutterResultSchemas.inspect_dart_aot.parse(
-      result.result,
-    );
+    const { libapp, string_pool } = result.result;
     expect([
       libapp.coverage,
       libapp.snapshot_profile,
@@ -238,7 +305,7 @@ it("keeps an unsupported snapshot kind as partial evidence", async () => {
   for (const offset of [0x1000, 0x2000])
     image.writeBigUInt64LE(4n, offset + 12);
   const result = await analyzeImage(image, "inspect_dart_aot");
-  const report = flutterResultSchemas.inspect_dart_aot.parse(result.result);
+  const report = result.result;
   expect(report).toMatchObject({
     coverage: "partial",
     libapp: { coverage: "partial", snapshot_hash: REFERENCE_HASH },
@@ -263,7 +330,7 @@ it.each([false, true])(
       },
     ]);
     const result = await analyzeImage(image, "inspect_dart_aot");
-    const report = flutterResultSchemas.inspect_dart_aot.parse(result.result);
+    const report = result.result;
     const coverage = conflict ? "partial" : "complete";
     expect(report).toMatchObject({ coverage, string_pool: { coverage } });
     expect(report.libapp.sections).toHaveLength(conflict ? 3 : 4);
@@ -283,9 +350,7 @@ it.each([0, 1, 2, 3, 64, 65])(
       "identify_flutter_build",
       engineFixtureImage({ notes: gnuBuildIdNote(hex) }),
     );
-    const report = flutterResultSchemas.identify_flutter_build.parse(
-      result.result,
-    );
+    const report = result.result;
     const admitted = bytes > 0 && bytes <= 64;
     expect(report.abis[0]?.libflutter).toMatchObject({
       build_id: admitted ? hex : null,
@@ -303,7 +368,7 @@ it("keeps a lone unified text marker from overriding a complete split observatio
     { name: "_kDartSnapshotText", value: 0x2600, size: 16 },
   ]);
   const result = await analyzeImage(image, "inspect_dart_aot");
-  const report = flutterResultSchemas.inspect_dart_aot.parse(result.result);
+  const report = result.result;
   expect(report.libapp).toMatchObject({
     snapshot_profile: "legacy-split",
     coverage: "partial",
@@ -335,9 +400,7 @@ it.each(["conflicting", "truncated", "capacity"] as const)(
       "identify_flutter_build",
       engineFixtureImage({ notes }),
     );
-    const value = flutterResultSchemas.identify_flutter_build.parse(
-      result.result,
-    );
+    const value = result.result;
     expect(value.coverage).toBe("partial");
     expect(value.abis[0]!.libflutter.build_id).toBeNull();
     const candidates = value.abis[0]!.libflutter.build_id_candidates;
@@ -379,9 +442,7 @@ it("retains earlier build IDs when a later note lacks required alignment padding
       "identify_flutter_build",
       engineFixtureImage({ notes }),
     );
-    const value = flutterResultSchemas.identify_flutter_build.parse(
-      result.result,
-    );
+    const value = result.result;
     expect(value.coverage).toBe(padded ? "complete" : "partial");
     expect(value.abis[0]!.libflutter).toMatchObject({
       build_id: padded ? "aa" : null,
@@ -395,7 +456,7 @@ it("keeps unified kind 2 from qualifying a legacy split snapshot", async () => {
   image.writeBigUInt64LE(2n, 0x1000 + 12);
   image.writeBigUInt64LE(2n, 0x2000 + 12);
   const execution = await analyzeImage(image, "inspect_dart_aot");
-  const value = flutterResultSchemas.inspect_dart_aot.parse(execution.result);
+  const value = execution.result;
   expect(value).toMatchObject({
     coverage: "partial",
     libapp: {
@@ -432,9 +493,7 @@ it.each(["absent", "range", "metadata-budget"] as const)(
           ])
         : engine,
     );
-    const value = flutterResultSchemas.identify_flutter_build.parse(
-      result.result,
-    );
+    const value = result.result;
     expect(value.coverage).toBe(shape === "absent" ? "complete" : "partial");
     expect(value.abis[0]!.libflutter).toMatchObject({
       build_id: null,
@@ -658,82 +717,60 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
 );
 
 it("projects each payload shape through the owned snapshot", async () => {
-  const hash = REFERENCE_HASH;
-  const agreeBoth = await buildApk("agree.apk", [
-    { path: "lib/arm64-v8a/libapp.so", bytes: libapp(hash) },
+  const identify = async (files: Parameters<typeof buildApk>[1]) =>
+    (
+      await analyzeApk(
+        await buildApk("shape.apk", files),
+        "identify_flutter_build",
+      )
+    ).result;
+  const both = await identify([
+    { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
     { path: "lib/arm64-v8a/libflutter.so", bytes: libflutter() },
-    { path: "lib/x86_64/libapp.so", bytes: libapp(hash) },
+    { path: "lib/x86_64/libapp.so", bytes: aotImage() },
     { path: "lib/x86_64/libflutter.so", bytes: libflutter() },
   ]);
-  const half = await buildApk("half.apk", [
-    { path: "lib/arm64-v8a/libapp.so", bytes: libapp(hash) },
-  ]);
-  const disagree = await buildApk("disagree.apk", [
-    {
-      path: "lib/arm64-v8a/libapp.so",
-      bytes: Buffer.concat([
-        snapshotSection("11111111111111111111111111111111"),
-        snapshotSection("22222222222222222222222222222222"),
-      ]),
-    },
-    { path: "lib/arm64-v8a/libflutter.so", bytes: libflutter() },
-  ]);
-  const plain = await buildApk("plain.apk", [
-    { path: "classes.dex", bytes: Buffer.from("dex\n0123456789") },
-    { path: "lib/arm64-v8a/libnative.so", bytes: Buffer.from("plain-elf") },
-  ]);
-  const provider = new FlutterBuildProvider();
-  const identify = async (apk: string) => {
-    const outcome = await provider.execute({
-      operation: "identify_flutter_build",
-      input: { path: apk },
-    });
-    if (!outcome.ok) throw new Error(outcome.error.message);
-    return outcome.value.result as {
-      flutter_detected: boolean;
-      coverage: string;
-      abis: {
-        abi: string;
-        libapp: {
-          present: boolean;
-          snapshot_hash: string | null;
-          snapshot_hash_sources: number;
-          snapshot_hash_candidates: string[];
-        };
-        libflutter: { present: boolean; build_id: string | null };
-      }[];
-    };
+  const complete = {
+    libapp: { snapshot_hash: REFERENCE_HASH, snapshot_hash_sources: 2 },
+    libflutter: { build_id: engineBuildId },
   };
-
-  const both = await identify(agreeBoth);
-  expect(both.flutter_detected).toBe(true);
-  expect(both.coverage).toBe("complete");
-  expect(both.abis.map((abi) => abi.abi)).toEqual(["arm64-v8a", "x86_64"]);
-  for (const abi of both.abis) {
-    expect(abi.libapp.snapshot_hash).toBe(hash);
-    expect(abi.libapp.snapshot_hash_sources).toBe(2);
-    expect(abi.libflutter.build_id).toBe(
-      "e8d907ef7c175ec4313f47111019adc9588c5f61",
-    );
-  }
-
-  const engineless = await identify(half);
-  expect(engineless.coverage).toBe("partial");
-  expect(engineless.abis[0]?.libapp.present).toBe(true);
-  expect(engineless.abis[0]?.libflutter.present).toBe(false);
-
-  const conflicted = await identify(disagree);
-  expect(conflicted.coverage).toBe("partial");
-  expect(conflicted.abis[0]?.libapp.snapshot_hash).toBeNull();
-  expect(conflicted.abis[0]?.libapp.snapshot_hash_candidates).toEqual([
-    "11111111111111111111111111111111",
-    "22222222222222222222222222222222",
-  ]);
-
-  const negative = await identify(plain);
-  expect(negative.flutter_detected).toBe(false);
-  expect(negative.abis).toEqual([]);
-  expect(negative.coverage).toBe("complete");
+  expect(both).toMatchObject({
+    flutter_detected: true,
+    coverage: "complete",
+    abis: [
+      { abi: "arm64-v8a", ...complete },
+      { abi: "x86_64", ...complete },
+    ],
+  });
+  expect(
+    await identify([{ path: "lib/arm64-v8a/libapp.so", bytes: aotImage() }]),
+  ).toMatchObject({
+    coverage: "partial",
+    abis: [{ libapp: { present: true }, libflutter: { present: false } }],
+  });
+  const conflicting = ["1".repeat(32), "2".repeat(32)];
+  expect(
+    await identify([
+      {
+        path: "lib/arm64-v8a/libapp.so",
+        bytes: Buffer.concat(conflicting.map((hash) => snapshotSection(hash))),
+      },
+      { path: "lib/arm64-v8a/libflutter.so", bytes: libflutter() },
+    ]),
+  ).toMatchObject({
+    coverage: "partial",
+    abis: [
+      {
+        libapp: { snapshot_hash: null, snapshot_hash_candidates: conflicting },
+      },
+    ],
+  });
+  expect(
+    await identify([
+      { path: "classes.dex", bytes: Buffer.from("dex\n0123456789") },
+      { path: "lib/arm64-v8a/libnative.so", bytes: Buffer.from("plain-elf") },
+    ]),
+  ).toMatchObject({ flutter_detected: false, coverage: "complete", abis: [] });
 });
 
 it("detects a Flutter build that ships the engine without an AOT payload", async () => {
@@ -745,31 +782,23 @@ it("detects a Flutter build that ships the engine without an AOT payload", async
       bytes: Buffer.from("kernel"),
     },
   ]);
-  const provider = new FlutterBuildProvider();
-  onTestFinished(() => provider.close());
-  const result = await provider.execute({
-    operation: "identify_flutter_build",
-    input: { path },
-  });
-  if (!result.ok) throw result.error;
-  const value = flutterResultSchemas.identify_flutter_build.parse(
-    result.value.result,
+  const { result, limitations } = await analyzeApk(
+    path,
+    "identify_flutter_build",
   );
-  expect(value.flutter_detected).toBe(true);
-  expect(value.coverage).toBe("partial");
-  expect(value.abis).toMatchObject([
-    {
-      abi: ".",
-      libapp: { present: false },
-      libflutter: { present: true },
-    },
-    {
-      abi: "arm64-v8a",
-      libapp: { present: false },
-      libflutter: { present: true },
-    },
-  ]);
-  expect(result.value.limitations).toContain(
+  const engineOnly = {
+    libapp: { present: false },
+    libflutter: { present: true },
+  };
+  expect(result).toMatchObject({
+    flutter_detected: true,
+    coverage: "partial",
+    abis: [
+      { abi: ".", ...engineOnly },
+      { abi: "arm64-v8a", ...engineOnly },
+    ],
+  });
+  expect(limitations).toContain(
     "No lib/*/libapp.so was found; the target does not carry a Flutter AOT payload",
   );
 });
@@ -804,56 +833,33 @@ it("refuses a requested ABI the payload does not carry", async () => {
 });
 
 it("reports aliased snapshot data symbols as partial coverage", async () => {
-  const apk = await buildApk("aliased.apk", [
-    { path: "lib/arm64-v8a/libapp.so", bytes: aliasedDataImage() },
-  ]);
-  const { signal } = new AbortController();
-  const result = await new FlutterBuildProvider().execute(
-    { operation: "inspect_dart_aot", input: { path: apk } },
-    { signal },
+  const { result, limitations } = await analyzeImage(
+    aliasedDataImage(),
+    "inspect_dart_aot",
   );
-  expect(getEventListeners(signal, "abort")).toEqual([]);
-  if (!result.ok) throw new Error(result.error.message);
-  const value = result.value.result as {
-    coverage: string;
+  expect(result).toMatchObject({
+    coverage: "partial",
     libapp: {
-      snapshot_hash: string | null;
-      snapshot_hash_candidates: string[];
-      snapshot_hash_sources: number;
-    };
-  };
-  expect(value.coverage).toBe("partial");
-  expect(value.libapp.snapshot_hash_sources).toBe(1);
-  expect(value.libapp.snapshot_hash_candidates).toEqual([REFERENCE_HASH]);
-  expect(result.value.limitations).toContain(
+      snapshot_hash_sources: 1,
+      snapshot_hash_candidates: [REFERENCE_HASH],
+    },
+  });
+  expect(limitations).toContain(
     "Two or more snapshot data symbols share one header offset; its hash counts as one source instead of two agreeing ones",
   );
 });
 
 it("preserves conflicting snapshot hash candidates from the AOT image", async () => {
-  const apk = await buildApk("conflicted.apk", [
-    { path: "lib/arm64-v8a/libapp.so", bytes: conflictingHashImage() },
-  ]);
-  const result = await new FlutterBuildProvider().execute({
-    operation: "inspect_dart_aot",
-    input: { path: apk },
-  });
-  if (!result.ok) throw new Error(result.error.message);
-  const value = result.value.result as {
-    coverage: string;
+  expect(
+    (await analyzeImage(conflictingHashImage(), "inspect_dart_aot")).result,
+  ).toMatchObject({
+    coverage: "partial",
     libapp: {
-      snapshot_hash: string | null;
-      snapshot_hash_candidates: string[];
-      snapshot_hash_sources: number;
-    };
-  };
-  expect(value.coverage).toBe("partial");
-  expect(value.libapp.snapshot_hash).toBeNull();
-  expect(value.libapp.snapshot_hash_sources).toBe(2);
-  expect(value.libapp.snapshot_hash_candidates).toEqual([
-    "11111111111111111111111111111111",
-    "22222222222222222222222222222222",
-  ]);
+      snapshot_hash: null,
+      snapshot_hash_sources: 2,
+      snapshot_hash_candidates: ["1".repeat(32), "2".repeat(32)],
+    },
+  });
 });
 
 it("retains failed snapshot cleanup and retries it on close", async () => {
@@ -950,9 +956,7 @@ it("identifies an ELF header split across the library stream", async () => {
     });
   onTestFinished(() => spy.mockRestore());
   const execution = await analyzeImage(aotImage(), "identify_flutter_build");
-  const value = flutterResultSchemas.identify_flutter_build.parse(
-    execution.result,
-  );
+  const value = execution.result;
   expect(value.coverage).toBe("complete");
   expect(value.abis[0]?.libapp).toMatchObject({
     elf_header_valid: true,
@@ -965,9 +969,7 @@ it("retains byte-scanned hashes from an ELF with a truncated section table", asy
   const image = aotImage();
   image.writeBigUInt64LE(BigInt(image.length - 1), 0x28);
   const execution = await analyzeImage(image, "identify_flutter_build");
-  const value = flutterResultSchemas.identify_flutter_build.parse(
-    execution.result,
-  );
+  const value = execution.result;
   expect(value.coverage).toBe("partial");
   expect(value.abis[0]?.libapp).toMatchObject({
     elf_header_valid: false,
@@ -984,9 +986,7 @@ it("reports a present but empty libapp as partial", async () => {
     Buffer.alloc(0),
     "identify_flutter_build",
   );
-  const value = flutterResultSchemas.identify_flutter_build.parse(
-    execution.result,
-  );
+  const value = execution.result;
   expect(value).toMatchObject({
     coverage: "partial",
     flutter_detected: true,
@@ -1019,21 +1019,17 @@ it("accepts a section-stripped ELF32 header and bounds its program table", async
   snapshotSection(REFERENCE_HASH).copy(image, 84);
   snapshotSection(REFERENCE_HASH).copy(image, 136);
   const good = await analyzeImage(image, "identify_flutter_build");
-  expect(
-    flutterResultSchemas.identify_flutter_build.parse(good.result).coverage,
-  ).toBe("complete");
+  expect(good.result.coverage).toBe("complete");
   image.writeUInt32LE(image.length - 31, 0x1c);
   const bad = await analyzeImage(image, "identify_flutter_build");
-  expect(
-    flutterResultSchemas.identify_flutter_build.parse(bad.result).coverage,
-  ).toBe("partial");
+  expect(bad.result.coverage).toBe("partial");
 });
 
 it("retains a hash and the raw declared length when the Dart snapshot exceeds its symbol", async () => {
   const image = aotImage();
   image.writeBigUInt64LE(49n, 0x1004);
   const execution = await analyzeImage(image, "inspect_dart_aot");
-  const value = flutterResultSchemas.inspect_dart_aot.parse(execution.result);
+  const value = execution.result;
   expect(value.coverage).toBe("partial");
   expect(value.libapp.snapshot_hash).toBe(REFERENCE_HASH);
   expect(value.libapp.sections[0]).toMatchObject({
@@ -1057,7 +1053,7 @@ it("does not let two VM records replace a missing isolate header hash", async ()
   snapshotSection(REFERENCE_HASH).copy(image, 0x1000 + 52);
   image[0x2000 + 20] = 0x78;
   const execution = await analyzeImage(image, "inspect_dart_aot");
-  const value = flutterResultSchemas.inspect_dart_aot.parse(execution.result);
+  const value = execution.result;
   expect(value.libapp.sections).toHaveLength(4);
   expect(value.coverage).toBe("partial");
   expect(value.libapp.snapshot_hash_sources).toBe(1);
@@ -1447,55 +1443,37 @@ it.each(["identify_flutter_build", "inspect_dart_aot"] as const)(
 
 it("qualifies unlabeled Dart-shaped strings as candidates", async () => {
   const candidate = "1.2.3 (stable) (unrelated string)";
-  const path = await buildApk("dart-pattern.apk", [
-    { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
-    {
-      path: "lib/arm64-v8a/libflutter.so",
-      bytes: Buffer.concat([libflutter(), Buffer.from(`\0${candidate}\0`)]),
-    },
-  ]);
-  const provider = new FlutterBuildProvider();
-  onTestFinished(() => provider.close());
-  const result = await provider.execute({
-    operation: "identify_flutter_build",
-    input: { path },
-  });
-  if (!result.ok) throw result.error;
-  const value = flutterResultSchemas.identify_flutter_build.parse(
-    result.value.result,
+  const { result, limitations } = await analyzeImage(
+    aotImage(),
+    "identify_flutter_build",
+    Buffer.concat([libflutter(), Buffer.from(`\0${candidate}\0`)]),
   );
-  expect(value.abis[0]?.libflutter.dart_version).toBe(candidate);
-  expect(result.value.limitations.join(" ")).toContain(
+  expect(result.abis[0]?.libflutter.dart_version).toBe(candidate);
+  expect(limitations.join(" ")).toContain(
     "a matching unrelated string may be reported",
   );
 });
 
 it("reports omitted Dart labels independently of toolchain labels", async () => {
-  const path = await buildApk("dart-label.apk", [
-    { path: "lib/arm64-v8a/libapp.so", bytes: aotImage() },
-    {
-      path: "lib/arm64-v8a/libflutter.so",
-      bytes: Buffer.concat([
-        libflutter(),
-        Buffer.from(`Dart VM version:${"x".repeat(201)}\0`),
-      ]),
-    },
-  ]);
-  const provider = new FlutterBuildProvider();
-  onTestFinished(() => provider.close());
-  const result = await provider.execute({
-    operation: "identify_flutter_build",
-    input: { path },
-  });
-  if (!result.ok) throw result.error;
-  const value = flutterResultSchemas.identify_flutter_build.parse(
-    result.value.result,
+  const { result } = await analyzeImage(
+    aotImage(),
+    "identify_flutter_build",
+    Buffer.concat([
+      libflutter(),
+      Buffer.from(`Dart VM version:${"x".repeat(201)}\0`),
+    ]),
   );
-  expect(value.coverage).toBe("partial");
-  expect(value.abis[0]?.libflutter).toMatchObject({
-    dart_version: null,
-    dart_version_capped: true,
-    toolchain_capped: false,
+  expect(result).toMatchObject({
+    coverage: "partial",
+    abis: [
+      {
+        libflutter: {
+          dart_version: null,
+          dart_version_capped: true,
+          toolchain_capped: false,
+        },
+      },
+    ],
   });
 });
 
@@ -1795,10 +1773,7 @@ it("refuses truncated hash-candidate evidence and includes five-character tokens
   const image = aotImage();
   Buffer.from("Login\0").copy(image, 0x2300);
   const aot = await analyzeImage(image, "inspect_dart_aot");
-  expect(
-    flutterResultSchemas.inspect_dart_aot.parse(aot.result).string_pool
-      .class_like_tokens,
-  ).toContain("Login");
+  expect(aot.result.string_pool.class_like_tokens).toContain("Login");
   const bytes = Buffer.concat(
     Array.from({ length: 65 }, (_, index) =>
       snapshotSection(index.toString(16).padStart(32, "0")),
