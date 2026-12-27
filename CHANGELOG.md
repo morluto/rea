@@ -4195,6 +4195,8 @@
 
 - Count the printed output, including the `--full-output` envelope, when `--token-count` reports an argument error. Thanks @mvanhorn.
 
+- Report a zero-length cpio pathname declaration in macOS installer Payload or Scripts as malformed, preserving entries already read. [#25690](https://github.com/morluto/rea/pull/25690). Thanks @2SinceJuly.
+
 - Treat an Android boot image AVB footer with a major version newer than 1 as unparsed, as libavb does, instead of reporting its offsets and complete coverage. Thanks @mvanhorn.
 
 - Run real Android CLI and MCP verification when the host-platform code used by its verifiers changes. [#740](https://github.com/morluto/rea/issues/740).
