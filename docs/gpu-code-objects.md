@@ -316,10 +316,16 @@ page exceeds that limit, read or export the complete parent Evidence using its
 retained Evidence ID.
 
 Payload work is reserved before reading or allocating, and a capacity refusal
-does not reread an aliased payload. Top-level container/report/directory/ID
-refusals fail with `code: "resource_constraint"` and `details.limit`, while
-per-object payload/metadata/visit/nesting limits retain sibling observations and
-record `inspection: "capacity"` with the budget name in `limitations`. AMD note
+does not reread an aliased payload. Top-level budget refusals
+return `code: "resource_constraint"`. For an adjustable budget, `details.limit`
+names the parameter. For example, a 31-byte Clang bundle ID with a 25-byte
+budget reports `required_value: 31`. If the measured requirement exceeds the
+parameter maximum, `details.refusal.kind` is `fixed_ceiling` and the response
+omits `details.limit`. A 65,537-byte ID exceeds the 65,536-byte maximum even
+when the caller selected a smaller budget.
+
+Per-object payload, metadata, visit and nesting limits retain sibling observations
+and record `inspection: "capacity"` with the budget name in `limitations`. AMD note
 discovery also bounds depth and container and string allocations, and shares the
 per-call `max_parser_visits` allowance (default and maximum 262,144) across
 all of a code object's notes, which also bounds the PAL pipeline facts expanded

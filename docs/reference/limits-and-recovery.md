@@ -173,11 +173,13 @@ reads), `max_report_bytes` (default and maximum 16 MiB), `max_metadata_bytes`
 (default and maximum 8 MiB), `max_structure_bytes` (default 16 MiB, up to
 512 MiB), `max_parser_entries` (default and maximum 65,536),
 `max_parser_visits` (default and maximum 262,144), and `max_token_bytes`
-(default and maximum 65,536). Top-level refusals report `details.limit`
-(`control_kind: "parameter"`), per-object payload/metadata/visit limits retain
-sibling observations with `inspection: "capacity"` naming the budget, and
-recursive container/AMDGPU MessagePack nesting caps and the 128-token PTX
-single-parameter syntax limit remain fixed ceilings; see
+(default and maximum 65,536). Adjustable top-level refusals report
+`details.limit` with `control_kind: "parameter"`. When a measured requirement
+exceeds the parameter maximum, `details.refusal.kind` is `fixed_ceiling` and
+the response omits `details.limit`. Per-object payload, metadata and visit
+limits retain sibling observations with `inspection: "capacity"` naming the
+budget. Recursive container and AMDGPU MessagePack nesting caps and the
+128-token PTX single-parameter syntax limit remain fixed. See
 [GPU code objects](../gpu-code-objects.md#work-and-limits).
 
 Graph tools accept per-call traversal bounds (`max_depth` and `max_nodes` on
