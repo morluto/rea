@@ -164,3 +164,51 @@ it("keeps empty filters and past-end offsets empty and exhausted", () => {
     },
   });
 });
+
+it("loads saved APK lineage evidence that predates unknown_flags", () => {
+  const base = makeReport(["CN=legacy"]);
+  const signer = base.schemes.v2.signers[0]!;
+  const legacy = {
+    ...base,
+    schemes: {
+      ...base.schemes,
+      v3: {
+        present: true,
+        signers: [
+          {
+            ...signer,
+            rotation: {
+              present: true,
+              decode_error: null,
+              lineage: [
+                {
+                  certificate: signer.certificate,
+                  flags: 0x20,
+                  capabilities: {
+                    installed_data: false,
+                    shared_uid: false,
+                    permission: false,
+                    rollback: false,
+                    auth: false,
+                  },
+                },
+              ],
+            },
+          },
+        ],
+        uninterpreted_bytes: 0,
+      },
+    },
+  } as unknown as ApkSignatureResult;
+  const view = projectAnalysisView(makeParent(legacy), {
+    kind: "apk-signature",
+    collection: "lineage",
+    offset: 0,
+    limit: 32,
+  });
+  if (!view.ok) throw view.error;
+  expect(view.value).toMatchObject({
+    kind: "apk-signature",
+    items: [{ flags: 0x20, unknown_flags: 0 }],
+  });
+});
