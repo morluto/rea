@@ -181,6 +181,12 @@ it("keeps valid Copilot project servers and skips invalid siblings during lookup
     await effective({ ...bare, mcpServers: { rea: wrapped } }),
   ).toMatchObject(wrapped);
   expect(await effective({ ...bare, mcpServers: {} })).toMatchObject(user);
+  expect(
+    await effective({
+      ...bare,
+      mcpServers: { rea: { type: "stdio" }, peer: null },
+    }),
+  ).toMatchObject(user);
 });
 
 it("uses the nearest trusted Codex project file", async () => {
@@ -498,26 +504,47 @@ const oldCopilot = copilotServer("npx", {
   args: ["-y", "rea-agents@5.0.0", "mcp"],
 });
 const foreignCopilot = copilotServer("other");
+const unknownCopilot = { type: "stdio" };
 it.each([
-  { form: "bare", entries: { rea: oldCopilot }, remaining: {} },
+  {
+    form: "bare",
+    entries: { rea: oldCopilot },
+    remaining: {},
+    status: "removed",
+  },
   {
     form: "both owned",
     entries: { rea: oldCopilot, mcpServers: { rea: oldCopilot } },
     remaining: { mcpServers: {} },
+    status: "removed",
   },
   {
     form: "foreign bare",
     entries: { rea: foreignCopilot, mcpServers: { rea: oldCopilot } },
     remaining: { rea: foreignCopilot, mcpServers: {} },
+    status: "removed",
   },
   {
     form: "foreign wrapped",
     entries: { rea: oldCopilot, mcpServers: { rea: foreignCopilot } },
     remaining: { mcpServers: { rea: foreignCopilot } },
+    status: "removed",
+  },
+  {
+    form: "malformed bare",
+    entries: { rea: unknownCopilot },
+    remaining: { rea: unknownCopilot },
+    status: "retained",
+  },
+  {
+    form: "malformed dormant",
+    entries: { rea: unknownCopilot, mcpServers: {} },
+    remaining: { rea: unknownCopilot, mcpServers: {} },
+    status: "retained",
   },
 ])(
   "removes only owned Copilot project registrations with $form entries",
-  async ({ entries, remaining }) => {
+  async ({ entries, remaining, status }) => {
     const { home, projectDirectory, clientFor } = await layout(false);
     await writeJson(clientFor("copilot_cli").configPath, { mcpServers: {} });
     const projectFile = join(projectDirectory, ".mcp.json");
@@ -543,9 +570,10 @@ it.each([
     );
     expect(copilotProject).toBeDefined();
     if (copilotProject === undefined) return;
-    expect(await host.removeClient(copilotProject)).toMatchObject({
-      status: "removed",
-    });
+    const removed = await host.removeClient(copilotProject);
+    expect(removed.status).toBe(status);
+    if (status === "retained")
+      expect(removed.detail).toMatch(/verify ownership/u);
     expect(JSON.parse(await readFile(projectFile, "utf8"))).toEqual({
       ...siblings,
       ...remaining,

@@ -107,9 +107,10 @@ const mixedCopilotBlocker = (
     return undefined;
   const mixedBare =
     parsed.serversPath.length === 0 &&
-    Object.keys(parsed.document).some(
-      (key) => !Object.hasOwn(parsed.servers, key),
-    );
+    (effectiveClientServer(parsed, name) === undefined ||
+      Object.keys(parsed.document).some(
+        (key) => !Object.hasOwn(parsed.servers, key),
+      ));
   if (!mixedBare && legacy === undefined) return undefined;
   const duplicates = shadowedClientServers(original, parsed, name);
   const entries = [

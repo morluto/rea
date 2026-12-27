@@ -291,7 +291,9 @@ has an explicit `mcpServers` table, REA reads project servers from that table.
 If the file also has a top-level `rea` server, `mcp add` consolidates the two
 locations only when REA can verify ownership of the entries it would change.
 Otherwise, review the launchers and keep the one you want before retrying.
-Project uninstall removes only REA-owned registrations.
+An entry without a command or URL leaves valid lower-priority servers visible.
+Project uninstall removes only REA-owned registrations. It retains a
+declaration when ownership cannot be verified.
 
 For GitHub Copilot CLI 1.0.95, `gpt-4.1` model metadata blocked ordinary
 chat with REA's former full input-schema profile before sending a model request

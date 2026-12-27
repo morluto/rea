@@ -394,10 +394,47 @@ it("leaves a foreign duplicate behind an owned Copilot project entry untouched",
   expect(await readFile(path, "utf8")).toBe(original);
 });
 
+it.each([false, true])(
+  "preserves effective Copilot policy tokens with an existing wrapped entry=%s",
+  async (wrapped) => {
+    const row = (id: string) =>
+      `${JSON.stringify(oldCopilotEntry).slice(0, -1)},"metadata":{"id":${id},"scale":1e+03}}`;
+    const table = wrapped ? `"rea":${row("9007199254740997")}` : "";
+    const original = `{"rea":${row("9007199254740995")},"rea":${row("9007199254740993")},"mcpServers":{${table}}}`;
+    const { path, directory } = await settingsFixture(original);
+    const register = () =>
+      registerMcpClientOnHost(
+        copilotProject(path, directory),
+        newCopilotLauncher,
+        undefined,
+        resources,
+      );
+    expect(await register()).toMatchObject({
+      ok: true,
+      value: { status: "configured" },
+    });
+    const written = await readFile(path, "utf8");
+    expect(written.match(/900719925474099\d/gu)).toEqual([
+      wrapped ? "9007199254740997" : "9007199254740993",
+    ]);
+    expect(written).toContain("1e+03");
+    const document = JSON.parse(written);
+    expect(document).not.toHaveProperty("rea");
+    expect(document.mcpServers.rea).toMatchObject(newCopilotLauncher);
+    expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+    expect(await register()).toMatchObject({
+      ok: true,
+      value: { status: "unchanged" },
+    });
+  },
+);
+
 it.each([
   { rea: { command: "old" }, peer: null },
   { $schema: "project.json", rea: { url: "https://fixture.invalid" } },
   { rea: { command: "old" }, mcpServers: {} },
+  { rea: { type: "stdio" } },
+  { rea: { type: "stdio" }, mcpServers: { rea: oldCopilotEntry } },
   { rea: oldCopilotEntry, mcpServers: { rea: { command: "other" } } },
   { rea: { command: "old" }, mcpServers: { rea: oldCopilotEntry } },
 ])(

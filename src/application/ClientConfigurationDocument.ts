@@ -353,13 +353,11 @@ const readClientDocument = (
       throw new ClientConfigurationShapeError(
         'Copilot CLI reads mcpServers or a bare server map, not the VS Code "servers" wrapper. Select --agent vscode for that document.',
       );
-    const entries = Object.entries(document).filter(([, value]) =>
-      copilotServerLike(value),
+    const entries = Object.entries(document).filter(
+      ([name, value]) =>
+        name === PRODUCT_IDENTITY.mcpServerKey || copilotServerLike(value),
     );
-    if (
-      entries.length > 0 ||
-      Object.hasOwn(document, PRODUCT_IDENTITY.mcpServerKey)
-    )
+    if (entries.length > 0)
       return {
         document,
         ...(requiresRewrite === undefined ? {} : { requiresRewrite }),
@@ -530,6 +528,8 @@ export const effectiveClientServer = (
     : Object.hasOwn(parsed.legacyServers, name)
       ? parsed.legacyServers[name]
       : undefined;
+  if (parsed.dialect === "copilot_cli_project")
+    return copilotServerLike(value) ? value : undefined;
   if (
     (parsed.dialect !== "opencode" && parsed.dialect !== "opencode_v2") ||
     typeof value !== "object" ||
@@ -1085,6 +1085,28 @@ const appendJsonMembers = (
   );
 };
 
+const jsonMemberMigrationSource = (
+  format: ClientConfigurationFormat,
+  path: readonly string[],
+): string[] | undefined => {
+  const name = PRODUCT_IDENTITY.mcpServerKey;
+  if (path.at(-1) !== name) return undefined;
+  if (
+    format === "opencode" &&
+    path.length === 3 &&
+    path[0] === clientConfigurationServersKey(format) &&
+    path[1] === "servers"
+  )
+    return [path[0], name];
+  if (
+    format === "copilot_cli_project" &&
+    path.length === 2 &&
+    path[0] === clientConfigurationServersKey(format)
+  )
+    return [name];
+  return undefined;
+};
+
 const jsonMemberEditOptions = (
   format: ClientConfigurationFormat,
   path: readonly string[],
@@ -1096,14 +1118,7 @@ const jsonMemberEditOptions = (
         allowed.length === path.length &&
         allowed.every((key, index) => key === path[index]),
     ) ?? false,
-  migrationSource:
-    format === "opencode" &&
-    path.length === 3 &&
-    path[0] === clientConfigurationServersKey(format) &&
-    path[1] === "servers" &&
-    path[2] === PRODUCT_IDENTITY.mcpServerKey
-      ? [path[0], path[2]]
-      : undefined,
+  migrationSource: jsonMemberMigrationSource(format, path),
 });
 
 const editJsonMember = (
@@ -1313,8 +1328,7 @@ export const legacyClientServer = (
   if (
     parsed.dialect === "copilot_cli_project" &&
     Object.hasOwn(parsed.document, "mcpServers") &&
-    Object.hasOwn(parsed.document, name) &&
-    copilotServerLike(parsed.document[name])
+    Object.hasOwn(parsed.document, name)
   )
     return { path: [name], value: parsed.document[name] };
   return parsed.legacyServersKey !== undefined &&
