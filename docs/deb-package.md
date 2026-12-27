@@ -56,6 +56,12 @@ Provides, and Enhances are parsed into groups of alternatives with version
 operators and architecture qualifiers. Missing optional fields stay `null`,
 not empty lists or empty strings.
 
+A repeated field in the first paragraph makes coverage `partial`.
+For example, `Depends: libc6` followed by `depends: zlib1g` leaves
+`control.relationships.depends` as `null`. Neither line takes precedence.
+One malformed issue counts the repeated field names, ignoring case.
+Other fields and the file inventory remain available.
+
 If an expected dependency is missing, check for a blank line before
 `Depends`. For example, placing `Depends: libc6` directly after
 `Architecture: all` in the first paragraph lists `libc6` under
