@@ -193,6 +193,7 @@ const walk = (
   const parent = path.text;
   const parentLength = path.length;
   const visit = (key: string, item: JsonValue, counterpart?: JsonValue) => {
+    if (item === counterpart) return;
     const segment = escapeJsonPointerToken(key);
     path.text = `${parent}/${segment}`;
     path.length = parentLength + segment.length + 1;

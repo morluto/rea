@@ -44,6 +44,7 @@ import {
   diffNamedMembers,
   diffStateViews,
   keyEntryPointer,
+  type DesktopStateDifference,
   type GeneratedRecordIds,
 } from "./stateChanges.js";
 import { DRAFT_VIEW_CHARS } from "./valueCuts.js";
@@ -210,10 +211,12 @@ const plainChange = (
   format: "json" | "keyfile",
   baseline: Version,
   final: Version,
+  difference?: DesktopStateDifference,
 ) => {
   if (format === "json")
     return diffNamedMembers(baseline.view, final.view, "json");
-  const change = diffStateViews(format, baseline.view, final.view);
+  const change =
+    difference ?? diffStateViews(format, baseline.view, final.view);
   return {
     ...change,
     added: change.added.map(keyEntryPointer),
@@ -261,10 +264,10 @@ const hasChildren = (value: JsonValue | undefined) =>
     ? value.length > 0
     : isRecord(value) && Object.keys(value).length > 0;
 
+type ChangedFile = ReturnType<typeof changedStateFiles>[number];
+
 const valueSuggestions = (
-  file: string,
-  baseline: Version,
-  final: Version,
+  { home: file, baseline, final, change }: ChangedFile,
   options: NamedOptions,
 ): FileDraft => {
   const format = final.format;
@@ -276,11 +279,8 @@ const valueSuggestions = (
       options,
     );
   }
-  if (format !== "json" && format !== "keyfile")
+  if ((format !== "json" && format !== "keyfile") || !("added" in change))
     return { suggested: [], ...NO_VALUES };
-  const change = diffStateViews(format, baseline.view, final.view, {
-    named: true,
-  });
   const pointer = (entry: string) =>
     format === "keyfile" ? keyEntryPointer(entry) : entry;
   const leaves = (entries: readonly string[]) =>
@@ -313,7 +313,7 @@ const valueSuggestions = (
   }
   const suggestions = decisive(listed, ends);
   const { values, cut } = plainValues(
-    plainChange(format, baseline, final),
+    plainChange(format, baseline, final, change),
     ends,
   );
   if (format === "keyfile")
@@ -337,11 +337,10 @@ const valueSuggestions = (
 };
 
 const suggestedChecks = (
-  file: string,
-  baseline: Version,
-  final: Version,
+  changed: ChangedFile,
   options: NamedOptions,
 ): FileDraft => {
+  const { home: file, baseline, final } = changed;
   if (!final.present)
     return {
       suggested: [{ kind: "file_absent", file }],
@@ -358,7 +357,7 @@ const suggestedChecks = (
               suggested: rowSuggestions(file, baseline, final, MAX_SUGGESTIONS),
               ...NO_VALUES,
             }
-          : valueSuggestions(file, baseline, final, options);
+          : valueSuggestions(changed, options);
   // generation-cap: suggested checks an author picks among
   const suggested = content.suggested.slice(0, MAX_SUGGESTIONS);
   if (
@@ -482,12 +481,13 @@ const draftTaskFilesWithin = (
     : "application_state";
   return withinDraftBudget(
     withPointerCache(() =>
-      changed.map(({ home, path, baseline, final, change, generated }) => {
+      changed.map((item) => {
+        const { home, path, baseline, final, change, generated } = item;
         const drafted = path.role === role && !isLeftOut(home);
         const shape = changeShape(change, final);
         const draft: FileDraft =
           drafted && shape.kind !== "unreadable" && shape.kind !== "format"
-            ? suggestedChecks(home, baseline, final, {
+            ? suggestedChecks(item, {
                 limit: LIMIT,
                 document: role === "document",
                 generated: generatedValue(generated, final.view, final.format),
