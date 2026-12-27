@@ -56,7 +56,10 @@ import {
 } from "./fileStringsView.js";
 import { projectErlangBeamView } from "./erlangBeamView.js";
 import { projectPythonPycView } from "./pythonPycView.js";
-import { projectDebPackageView } from "./debPackageView.js";
+import {
+  projectDebPackageView,
+  projectDebPackageViewSteps,
+} from "./debPackageView.js";
 import { projectSqliteDatabaseView } from "./sqliteDatabaseView.js";
 import { projectNugetNupkgView } from "./nugetNupkgView.js";
 import {
@@ -82,7 +85,10 @@ import {
   projectOciImageLayoutViewSteps,
 } from "./ociImageLayoutView.js";
 import { projectNativeExportsView } from "./nativeExportsView.js";
-import { projectPeImportsView } from "./peImportsView.js";
+import {
+  projectPeImportsView,
+  projectPeImportsViewSteps,
+} from "./peImportsView.js";
 import {
   projectPeResourcesView,
   projectPeResourcesViewSteps,
@@ -258,6 +264,10 @@ export function* prepareReportArrayProjector(
     }
   >,
 ): Generator<void, AnalysisViewProjection["project"] | undefined> {
+  if (view.kind === "summary" && parent.operation === "inspect_pe_imports") {
+    const result = yield* projectPeImportsViewSteps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_pe_resources") {
     const result = yield* projectPeResourcesViewSteps(parent, view);
     return () => result;
@@ -266,8 +276,16 @@ export function* prepareReportArrayProjector(
     const result = yield* projectVsixPackageViewSteps(parent, view);
     return () => result;
   }
+  if (view.kind === "summary" && parent.operation === "inspect_evtx_archive") {
+    const result = yield* projectEvtxArchiveView.steps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_python_wheel") {
     const result = yield* projectPythonWheelViewSteps(parent, view);
+    return () => result;
+  }
+  if (view.kind === "summary" && parent.operation === "inspect_nettrace") {
+    const result = yield* projectNetTraceView.steps(parent, view);
     return () => result;
   }
   if (
@@ -288,6 +306,10 @@ export function* prepareReportArrayProjector(
     const result = yield* projectNugetNupkgView.steps(parent, view);
     return () => result;
   }
+  if (view.kind === "summary" && parent.operation === "inspect_deb_package") {
+    const result = yield* projectDebPackageViewSteps(parent, view);
+    return () => result;
+  }
   if (
     view.kind === "il2cpp-metadata" ||
     (view.kind === "summary" && parent.operation === "inspect_il2cpp_metadata")
@@ -302,6 +324,20 @@ export function* prepareReportArrayProjector(
   }
   if (view.kind === "summary" && parent.operation === "inspect_baml") {
     const result = yield* projectBamlDocumentViewSteps(parent, view);
+    return () => result;
+  }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_sqlite_database"
+  ) {
+    const result = yield* projectSqliteDatabaseView.steps(parent, view);
+    return () => result;
+  }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "recover_protobuf_descriptors"
+  ) {
+    const result = yield* projectProtobufDescriptorsView.steps(parent, view);
     return () => result;
   }
   switch (view.kind) {

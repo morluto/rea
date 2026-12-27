@@ -5,6 +5,7 @@ import {
   peResourcesSchema,
   type PeResourceIdentity,
 } from "../native/peResources.js";
+import { checkRowsSteps, checkValueAtPath } from "../zodCollectionSteps.js";
 import { artifactSummaryView } from "./analysisViewBase.js";
 import { boundedViewLimitationsSteps } from "./analysisViewCoverage.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
@@ -19,7 +20,6 @@ import {
 } from "./analysisViewShape.js";
 
 const COUNT_LIST_BYTES = 8 * 1024;
-const ROWS_PER_CHECKPOINT = 64;
 
 const count = z.int().nonnegative();
 
@@ -109,48 +109,6 @@ const imageHeader = images.element.extend({
   candidate_resource_indices: z.unknown(),
 });
 
-type RowPath = readonly PropertyKey[];
-type Issues = z.core.$ZodIssue[];
-type CheckRow = (value: unknown, path: RowPath) => void | Generator<void, void>;
-
-const checkValue = <Value>(
-  schema: z.ZodType<Value>,
-  value: unknown,
-  path: RowPath,
-  issues: Issues,
-): Value | undefined => {
-  const parsed = schema.safeParse(value);
-  if (parsed.success) return parsed.data;
-  for (const issue of parsed.error.issues)
-    issues.push({ ...issue, path: [...path, ...issue.path] });
-  return undefined;
-};
-
-function* checkRows(
-  schema: z.ZodArray<z.ZodType>,
-  value: unknown,
-  path: RowPath,
-  issues: Issues,
-  checkRow?: CheckRow,
-): Generator<void, number> {
-  if (!Array.isArray(value)) {
-    checkValue(schema, value, path, issues);
-    return 0;
-  }
-  let index = 0;
-  for (const row of value) {
-    if (index > 0 && index % ROWS_PER_CHECKPOINT === 0) yield;
-    const rowPath = [...path, index++];
-    if (checkRow === undefined)
-      checkValue(schema.element, row, rowPath, issues);
-    else {
-      const steps = checkRow(row, rowPath);
-      if (steps !== undefined) yield* steps;
-    }
-  }
-  return index;
-}
-
 type Summary = z.output<typeof peResourcesSummarySchema>;
 
 const readPeResourceSummary = createReportStepsReader<{
@@ -164,41 +122,41 @@ const readPeResourceSummary = createReportStepsReader<{
   const types = new Map<number | string, CountRow<"type">>();
   const languages = new Map<number | string, CountRow<"language">>();
   const messages: string[] = [];
-  const directory_count = yield* checkRows(
+  const directory_count = yield* checkRowsSteps(
     directories,
     source.directories,
     ["directories"],
     issues,
   );
-  const resource_count = yield* checkRows(
+  const resource_count = yield* checkRowsSteps(
     resources,
     source.resources,
     ["resources"],
     issues,
     (value, path) => {
-      const resource = checkValue(resources.element, value, path, issues);
+      const resource = checkValueAtPath(resources.element, value, path, issues);
       if (resource === undefined) return;
       countIdentity(types, "type", resource.type);
       countIdentity(languages, "language", resource.language);
     },
   );
-  const icon_group_count = yield* checkRows(
+  const icon_group_count = yield* checkRowsSteps(
     icon_groups,
     source.icon_groups,
     ["icon_groups"],
     issues,
     function* (value, path) {
-      const group = checkValue(groupHeader, value, path, issues);
+      const group = checkValueAtPath(groupHeader, value, path, issues);
       if (group === undefined) return;
-      yield* checkRows(
+      yield* checkRowsSteps(
         images,
         group.images,
         [...path, "images"],
         issues,
         function* (value, path) {
-          const image = checkValue(imageHeader, value, path, issues);
+          const image = checkValueAtPath(imageHeader, value, path, issues);
           if (image === undefined) return;
-          yield* checkRows(
+          yield* checkRowsSteps(
             candidate_resource_indices,
             image.candidate_resource_indices,
             [...path, "candidate_resource_indices"],
@@ -209,19 +167,24 @@ const readPeResourceSummary = createReportStepsReader<{
     },
   );
   if (source.header_anomalies !== undefined)
-    yield* checkRows(
+    yield* checkRowsSteps(
       headerAnomalies,
       source.header_anomalies,
       ["header_anomalies"],
       issues,
     );
-  const limitation_count = yield* checkRows(
+  const limitation_count = yield* checkRowsSteps(
     limitations,
     source.limitations,
     ["limitations"],
     issues,
     (value, path) => {
-      const message = checkValue(limitations.element, value, path, issues);
+      const message = checkValueAtPath(
+        limitations.element,
+        value,
+        path,
+        issues,
+      );
       if (message !== undefined) messages.push(message);
     },
   );

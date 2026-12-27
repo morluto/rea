@@ -22,6 +22,17 @@ import {
   WIDEST_VIEW_PAGE_COVERAGE,
 } from "./analysisViewPageBudget.js";
 
+export const summaryTextTruncationNotice = (
+  truncated: boolean,
+  evidenceId: string,
+  subject = "A name",
+): string[] =>
+  truncated
+    ? [
+        `${subject} was truncated to fit the summary view; inspect parent Evidence ${evidenceId} for the complete value.`,
+      ]
+    : [];
+
 export const createSummaryTextBound = (maximum: number) => {
   let truncated = false;
   function clip(value: string, limit?: number): string;
@@ -34,11 +45,7 @@ export const createSummaryTextBound = (maximum: number) => {
   return {
     clip,
     truncationNotice(evidenceId: string, subject = "A name"): string[] {
-      return truncated
-        ? [
-            `${subject} was truncated to fit the summary view; inspect parent Evidence ${evidenceId} for the complete value.`,
-          ]
-        : [];
+      return summaryTextTruncationNotice(truncated, evidenceId, subject);
     },
     get truncated() {
       return truncated;
