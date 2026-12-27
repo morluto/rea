@@ -11,7 +11,7 @@ import { sha256Hex } from "../../src/kernel/sha256Hex.js";
 import { androidSuperFixture } from "../fixtures/androidSuperImage.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
-// distinct-adapter: CLI checks compiled-CLI raw super image inventory and record-limit retention. MCP checks inline record-limit errors under a default MCP frame, backup geometry/provenance retention and typed slot copy failures.
+// distinct-adapter: CLI checks compiled-CLI raw super image inventory, record-limit retention and corrupted-table refusals. MCP checks inline record-limit errors under a default MCP frame, backup geometry/provenance retention and typed slot copy failures.
 
 cliTest(
   "inventories a raw Android super image through the compiled CLI",
@@ -114,5 +114,29 @@ cliTest(
         { logical_path: "slot-0/vendor_a" },
       ],
     });
+  },
+);
+
+cliTest(
+  "reports a typed refusal for corrupted Android super tables",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-android-super-bad-cli-");
+    const path = join(root, "super_empty.img");
+    const bytes = androidSuperFixture("template");
+    bytes[4352] = bytes[4352]! ^ 1;
+    await writeFile(path, bytes);
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(1);
+    expect(inspected.json).toMatchObject({
+      code: "unsupported_target",
+      details: {
+        failure_kind: "malformed",
+        format: "android-super-image",
+        field: "tables_checksum",
+      },
+    });
+    expect((await readFile(path)).equals(bytes)).toBe(true);
   },
 );
