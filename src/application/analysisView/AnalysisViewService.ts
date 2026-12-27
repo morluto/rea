@@ -433,6 +433,7 @@ const projectInterruptibleResolvedView = async (
       parent.operation === "recover_protobuf_descriptors" ||
       parent.operation === "inspect_desktop_application" ||
       parent.operation === "inspect_evtx_archive" ||
+      parent.operation === "inspect_devicetree" ||
       parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "inspect_python_wheel" ||
       parent.operation === "inspect_nettrace" ||
