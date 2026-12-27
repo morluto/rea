@@ -424,6 +424,8 @@
 - Cancel Evidence and captured web script exports waiting for earlier file cleanup. Cargo manifest, API contract, Windows event log, .NET trace, NTFS journal, byte entropy, and file string inspections can also stop waiting for cleanup. [#740](https://github.com/morluto/rea/issues/740).
 - Report incomplete Cargo manifest coverage when a dependency has an invalid version, path, Git URL type or workspace flag. Keep any usable source and identify the malformed field. [#25312](https://github.com/morluto/rea/pull/25312). Thanks @ShuaixinHuang.
 - Report conflicting Cargo Git selectors and selectors without a Git source. Keep readable dependencies and mark the source coverage partial. [#25503](https://github.com/morluto/rea/pull/25503). Thanks @ShuaixinHuang.
+- Preserve the reason an MCP open request was cancelled when an earlier binary or bundle close retry fails. [#1065](https://github.com/morluto/rea/issues/1065).
+
 - Retry cleanup only for bundle resource clients that still need it. Earlier unexpected close errors stop reporting pending cleanup after the retry succeeds. [#740](https://github.com/morluto/rea/issues/740).
 - Run AgentEnv verification when recorded HTTP body, media type, or route template handling changes. [#740](https://github.com/morluto/rea/issues/740).
 - Run AgentEnv verification when validation of portable environment bundle names changes. [#2190](https://github.com/morluto/rea/issues/2190).
