@@ -296,3 +296,111 @@ it("inventories and extracts a CAP file through the registered workflows", async
     await resourceScope.close();
   }
 });
+
+it("reports undefined header flag bits as unknown coverage while keeping readable facts", async () => {
+  const controlPath = await createTestTempFile(
+    "rea-java-card-",
+    "control.cap",
+    zipArchive([HEADER, APPLET, METHOD]),
+  );
+  const control = await scanCanonicalArtifactInventory(controlPath);
+  expect(control.coverage.status).toBe("complete");
+
+  const headerBytes = javaCardHeader({ flags: 0x14 });
+  const members: readonly ZipMember[] = [
+    { ...HEADER, data: headerBytes },
+    APPLET,
+    METHOD,
+  ];
+  const path = await createTestTempFile(
+    "rea-java-card-",
+    "a.cap",
+    zipArchive(members),
+  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toEqual([
+    ...control.limitations,
+    "Java Card header flags set undefined bits 0x10; they are reported but not interpreted.",
+  ]);
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "java-card-cap",
+    header_status: "read",
+    flags: 0x14,
+    package: { aid: PACKAGE_AID, version: "1.5", name: "com/example/wallet" },
+    applet_status: "read",
+    applets: [{ aid: APPLET_AID, install_method_offset: 0x10 }],
+    component_count: 3,
+  });
+  expect(
+    snapshot.occurrences
+      .map((row) => row.logical_path)
+      .filter((logicalPath) => logicalPath !== ".")
+      .toSorted(),
+  ).toEqual([APPLET.name, HEADER.name, METHOD.name].toSorted());
+
+  const resourceScope = new ArtifactResourceScope();
+  try {
+    const { output_root: root } = await extractArtifact({
+      inputPath: path,
+      inputFormat: "zip",
+      outputRoot: join(dirname(path), "out"),
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope,
+    });
+    for (const [name, expected] of [
+      [HEADER.name, headerBytes],
+      [APPLET.name, javaCardApplets()],
+      [METHOD.name, Buffer.alloc(300)],
+    ] as const)
+      expect((await readFile(join(root, name))).equals(expected)).toBe(true);
+  } finally {
+    await resourceScope.close();
+  }
+});
+
+it("reports undefined header flag bits alongside an extended unsupported header", async () => {
+  const { header, applet } = extendedJavaCardComponents();
+  const controlPath = await createTestTempFile(
+    "rea-java-card-",
+    "extended-control.cap",
+    zipArchive([
+      { ...HEADER, data: header },
+      { ...APPLET, data: applet },
+    ]),
+  );
+  const control = await scanCanonicalArtifactInventory(controlPath);
+  expect(control.coverage.status).toBe("complete");
+
+  const extendedWithUnknown = Buffer.from(header);
+  extendedWithUnknown[9] = 0x18;
+  const path = await createTestTempFile(
+    "rea-java-card-",
+    "extended.cap",
+    zipArchive([
+      { ...HEADER, data: extendedWithUnknown },
+      { ...APPLET, data: applet },
+    ]),
+  );
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toEqual([
+    ...control.limitations,
+    "Java Card header flags set undefined bits 0x10; they are reported but not interpreted.",
+  ]);
+  expect(
+    snapshot.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "java-card-cap",
+    header_status: "unsupported",
+    flags: 0x18,
+    applet_status: "unsupported",
+    applets: [],
+    component_count: 2,
+  });
+});

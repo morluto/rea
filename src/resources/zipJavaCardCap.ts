@@ -56,7 +56,13 @@ export class ZipJavaCardComponents {
   async observe(
     coverage: ArtifactReaderTraversal,
     signal?: AbortSignal,
-  ): Promise<JavaCardCapMetadata | undefined> {
+  ): Promise<
+    | {
+        readonly metadata: JavaCardCapMetadata;
+        readonly coverage: ArtifactReaderTraversal;
+      }
+    | undefined
+  > {
     const [selectedHeader] = this.#headers;
     if (selectedHeader === undefined) return undefined;
     const directoryComplete = coverage.status === "complete";
@@ -79,16 +85,32 @@ export class ZipJavaCardComponents {
             directoryComplete,
             signal,
           );
+    const unknownHeaderFlags = header.value?.unknownFlags ?? 0;
+    const reportedCoverage: ArtifactReaderTraversal =
+      unknownHeaderFlags === 0
+        ? coverage
+        : {
+            ...coverage,
+            status:
+              coverage.status === "complete" ? "unknown" : coverage.status,
+            limitations: [
+              ...coverage.limitations,
+              `Java Card header flags set undefined bits 0x${unknownHeaderFlags.toString(16)}; they are reported but not interpreted.`,
+            ],
+          };
     return {
-      kind: "java-card-cap",
-      header_status: header.value?.status ?? header.status,
-      format_version: header.value?.format_version ?? null,
-      flags: header.value?.flags ?? null,
-      package: header.value?.package ?? null,
-      applet_status: applets.status,
-      applets: applets.value ?? [],
-      component_count: this.#count,
-      components: this.#listed,
+      metadata: {
+        kind: "java-card-cap",
+        header_status: header.value?.status ?? header.status,
+        format_version: header.value?.format_version ?? null,
+        flags: header.value?.flags ?? null,
+        package: header.value?.package ?? null,
+        applet_status: applets.status,
+        applets: applets.value ?? [],
+        component_count: this.#count,
+        components: this.#listed,
+      },
+      coverage: reportedCoverage,
     };
   }
 }

@@ -8,7 +8,11 @@ export const JAVA_CARD_COMPONENT_MAX_BYTES = COMPONENT_PREFIX_BYTES + 0xffff;
 const HEADER_TAG = 1;
 const APPLET_TAG = 3;
 const HEADER_MAGIC = 0xdecaffed;
+const ACC_INT = 0x01;
+const ACC_EXPORT = 0x02;
+const ACC_APPLET = 0x04;
 const ACC_EXTENDED = 0x08;
+const KNOWN_HEADER_FLAGS = ACC_INT | ACC_EXPORT | ACC_APPLET | ACC_EXTENDED;
 const MIN_AID_BYTES = 5;
 const MAX_AID_BYTES = 16;
 
@@ -23,14 +27,15 @@ export const parseJavaCardComponentPath = (
 };
 
 export type JavaCardHeader =
-  | ({ readonly status: "read" } & Pick<
-      JavaCardCapMetadata,
-      "format_version" | "flags" | "package"
-    >)
+  | ({
+      readonly status: "read";
+      readonly unknownFlags: number;
+    } & Pick<JavaCardCapMetadata, "format_version" | "flags" | "package">)
   | {
       readonly status: "unsupported";
       readonly format_version: string;
       readonly flags: number;
+      readonly unknownFlags: number;
       readonly package: null;
     };
 
@@ -71,8 +76,15 @@ export const parseJavaCardHeader = (
     return undefined;
   const format_version = versionAt(reader, 7);
   const flags = reader.u8(9);
+  const unknownFlags = flags & ~KNOWN_HEADER_FLAGS;
   if ((flags & ACC_EXTENDED) !== 0)
-    return { status: "unsupported", format_version, flags, package: null };
+    return {
+      status: "unsupported",
+      format_version,
+      flags,
+      unknownFlags,
+      package: null,
+    };
   const aid = aidAt(reader, 12);
   if (aid === undefined) return undefined;
   const nameAt = 13 + aid.length / 2;
@@ -91,6 +103,7 @@ export const parseJavaCardHeader = (
     status: "read",
     format_version,
     flags,
+    unknownFlags,
     package: { aid, version: versionAt(reader, 10), name },
   };
 };

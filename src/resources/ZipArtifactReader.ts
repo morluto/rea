@@ -532,12 +532,17 @@ export class ZipArtifactReader implements ArtifactReader {
         await this.#source.verify();
         this.#rootMetadata = { ...observed, stored_name_overrides: "recorded" };
       }
+      let reportedCoverage = coverage;
       if (javaCard !== undefined) {
-        this.#rootMetadata = await javaCard.observe(coverage, signal);
+        const observed = await javaCard.observe(reportedCoverage, signal);
         this.#assertOpen(signal);
         await this.#source.verify();
+        if (observed !== undefined) {
+          this.#rootMetadata = observed.metadata;
+          reportedCoverage = observed.coverage;
+        }
       }
-      options?.onCoverage?.(paths.withLimitations(coverage));
+      options?.onCoverage?.(paths.withLimitations(reportedCoverage));
     } finally {
       this.#enumerations.delete(enumeration);
       await enumeration.return();
