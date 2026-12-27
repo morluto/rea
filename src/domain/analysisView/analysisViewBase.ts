@@ -132,9 +132,13 @@ export const artifactSummaryView = <
     readonly operation: Operation;
     readonly summary: Summary;
     readonly examined: number;
-    readonly reportLimitations: readonly string[];
-    readonly requiredLimitations?: readonly string[];
-  },
+  } & (
+    | {
+        readonly reportLimitations: readonly string[];
+        readonly requiredLimitations?: readonly string[];
+      }
+    | { readonly limitations: string[] }
+  ),
 ) => {
   const { artifact, ...fields } = artifactSummaryViewFields(
     view,
@@ -144,11 +148,14 @@ export const artifactSummaryView = <
   return ok({
     ...viewParentIdentity(parent, options.operation),
     artifact,
-    limitations: boundedViewLimitations(
-      parent,
-      options.reportLimitations,
-      options.requiredLimitations,
-    ),
+    limitations:
+      "limitations" in options
+        ? options.limitations
+        : boundedViewLimitations(
+            parent,
+            options.reportLimitations,
+            options.requiredLimitations,
+          ),
     unknowns: [],
     ...fields,
   });
