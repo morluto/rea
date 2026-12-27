@@ -564,10 +564,16 @@ const parseTar = (
     ) {
       const fields: Partial<Record<PaxKey, string>> = {};
       const undecodable = new Set<string>();
-      let sparse: ReturnType<typeof sparsePaxDialect>;
+      const sparseDialects = new Set<string>();
       const paxError = walkPaxRecords(payload, (keyBytes, valueBytes) => {
         const key = Buffer.from(keyBytes).toString("utf8");
-        if (valueBytes.length > 0) sparse ??= sparsePaxDialect(key);
+        const dialect = sparsePaxDialect(key);
+        if (dialect !== undefined) {
+          if (dialect === "GNU" || valueBytes.length > 0)
+            sparseDialects.add(dialect);
+          else sparseDialects.delete(dialect);
+          return;
+        }
         if (!isPaxKey(key)) return;
         const decoded = tarValueText(valueBytes);
         fields[key] = decoded.text;
@@ -582,6 +588,7 @@ const parseTar = (
             `PAX extended header in ${memberName} at offset ${String(offset)} has an unreadable record at byte ${String(paxError.offset)}.`,
           ),
         };
+      const sparse = sparseDialects.values().next().value;
       if (sparse !== undefined)
         return {
           ...result,

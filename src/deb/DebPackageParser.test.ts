@@ -1066,16 +1066,43 @@ it.each([
   expect(error.message).toContain(`${key.split(".")[0]} sparse entry`);
 });
 
-it("keeps ordinary files after an empty sparse PAX deletion", async () => {
-  const report = await parseDataEntries([
-    {
-      name: "./PaxHeaders/image",
-      type: "x",
-      content: paxRecord("SUN.holesdata", ""),
-    },
-    { name: "./usr/share/image", content: "abcd" },
-  ]);
-  expect(report.data_entries.at(-1)?.path).toBe("usr/share/image");
+it.each([
+  ["SUN.holesdata", " 2 4"],
+  ["SCHILY.realsize", "4097"],
+] as const)(
+  "honors a sparse PAX deletion after setting %s",
+  async (key, value) => {
+    const report = await parseDataEntries([
+      {
+        name: "./PaxHeaders/image",
+        type: "x",
+        content: Buffer.concat([paxRecord(key, value), paxRecord(key, "")]),
+      },
+      { name: "./usr/share/image", content: "abcd" },
+    ]);
+    expect(report.data_entries.at(-1)?.path).toBe("usr/share/image");
+  },
+);
+
+it("keeps another sparse PAX marker when the first is cleared", async () => {
+  const error = await expectFailure(
+    () =>
+      parseDataEntries([
+        {
+          name: "./PaxHeaders/image",
+          type: "x",
+          content: Buffer.concat([
+            paxRecord("SCHILY.realsize", "4097"),
+            paxRecord("SUN.holesdata", " 2 4"),
+            paxRecord("SCHILY.realsize", ""),
+          ]),
+        },
+        { name: "./usr/share/image", content: "abcd" },
+      ]),
+    DebPackageFormatFailure,
+  );
+  expect(error.kind).toBe("unsupported");
+  expect(error.message).toContain("SUN sparse entry");
 });
 
 it("refuses an old GNU sparse entry", async () => {
