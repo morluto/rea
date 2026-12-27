@@ -154,7 +154,7 @@ const appendElfAndUImageCandidates = (
   }
   if (uimage.unmappedHeaders > 0)
     limitations.push(
-      `${String(uimage.unmappedHeaders)} of ${String(uimage.report.total)} CRC-verified U-Boot uImage headers declare an ih_arch with no CPU family mapping; their load and entry addresses are in uimage_headers but they propose no candidate.`,
+      `${String(uimage.unmappedHeaders)} of ${String(uimage.report.total)} CRC-verified U-Boot uImage headers declare an ih_arch with no CPU family mapping, so they propose no candidate. A retained header is in uimage_headers; any of these past its retained list is counted by uimage_headers.omitted.`,
     );
 };
 
