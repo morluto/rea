@@ -34,6 +34,8 @@ const ENTRIES_PER_YIELD = 32;
 const LINK_INFO_FIXED_HEADER_BYTES = 0x1c;
 const LINK_INFO_UNICODE_HEADER_BYTES = 0x24;
 const VOLUME_UNICODE_LABEL_SELECTOR = 0x14;
+const FORCE_NO_LINK_INFO = 0x00000100;
+const DISABLE_LINK_PATH_TRACKING = 0x00100000;
 const MAX_STRING_DATA_CHARACTERS = 260;
 const MAX_DATE_MS = 8_640_000_000_000_000n;
 
@@ -59,7 +61,7 @@ const LINK_FLAGS: ReadonlyArray<
   [0x00000020, "HasArguments"],
   [0x00000040, "HasIconLocation"],
   [0x00000080, "IsUnicode"],
-  [0x00000100, "ForceNoLinkInfo"],
+  [FORCE_NO_LINK_INFO, "ForceNoLinkInfo"],
   [0x00000200, "HasExpString", 0xa0000001],
   [0x00000400, "RunInSeparateProcess"],
   [0x00001000, "HasDarwinID", 0xa0000006],
@@ -69,7 +71,7 @@ const LINK_FLAGS: ReadonlyArray<
   [0x00020000, "RunWithShimLayer", 0xa0000008],
   [0x00040000, "ForceNoLinkTrack"],
   [0x00080000, "EnableTargetMetadata"],
-  [0x00100000, "DisableLinkPathTracking"],
+  [DISABLE_LINK_PATH_TRACKING, "DisableLinkPathTracking"],
   [0x00200000, "DisableKnownFolderTracking"],
   [0x00400000, "DisableKnownFolderAlias"],
   [0x00800000, "AllowLinkToLink"],
@@ -477,9 +479,10 @@ const targetPaths = (
     readonly extra_data: WindowsShortcut["extra_data"];
   },
   uncertainty: TargetPathUncertainty,
+  sources: { readonly linkInfo: boolean; readonly environment: boolean },
 ): RecordedPath[] => {
   const values: RecordedPath[] =
-    report.link_info === null
+    report.link_info === null || !sources.linkInfo
       ? []
       : linkInfoTargets(report.link_info, uncertainty);
   const relative = report.string_data.relative_path;
@@ -504,6 +507,7 @@ const targetPaths = (
         ),
       );
   }
+  if (!sources.environment) return values;
   for (const block of report.extra_data.blocks) {
     if (block.decoded.kind !== "environment_variable") continue;
     const unicode = block.decoded.target_unicode.length > 0;
@@ -521,6 +525,7 @@ const observationsOf = (
     "header" | "link_info" | "string_data" | "id_list" | "extra_data"
   >,
   uncertainty: TargetPathUncertainty,
+  stopped: boolean,
 ): WindowsShortcut["observations"] => {
   const argumentsDeclared = (report.header.link_flags.raw & 0x00000020) !== 0;
   const argumentsField = report.string_data.arguments;
@@ -530,14 +535,22 @@ const observationsOf = (
       : argumentsDeclared
         ? null
         : "";
-  const targets = targetPaths(report, uncertainty);
+  const flags = report.header.link_flags.raw;
+  const sources = {
+    linkInfo: (flags & FORCE_NO_LINK_INFO) === 0,
+    environment: (flags & DISABLE_LINK_PATH_TRACKING) === 0,
+  };
+  const targets = targetPaths(report, uncertainty, sources);
+  const linkInfoRelevant = stopped || sources.linkInfo;
+  const environmentRelevant = stopped || sources.environment;
   const targetPathUnknown =
-    uncertainty.linkInfo ||
-    uncertainty.local ||
-    uncertainty.network ||
-    uncertainty.suffix ||
+    (linkInfoRelevant &&
+      (uncertainty.linkInfo ||
+        uncertainty.local ||
+        uncertainty.network ||
+        uncertainty.suffix)) ||
     uncertainty.relativePath ||
-    uncertainty.environment;
+    (environmentRelevant && uncertainty.environment);
   const iconDifference = iconDiffersFromTarget(
     report.string_data.icon_location,
     targets,
@@ -1466,7 +1479,11 @@ export const parseWindowsShortcut = async (
   const partial = walk.issues.length > 0;
   return {
     ...reportBase,
-    observations: observationsOf(reportBase, walk.pathUncertainty),
+    observations: observationsOf(
+      reportBase,
+      walk.pathUncertainty,
+      walk.stopped,
+    ),
     coverage: {
       status: partial ? "partial" : "complete",
       reason: partial
