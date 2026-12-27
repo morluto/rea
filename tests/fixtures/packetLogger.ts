@@ -132,6 +132,88 @@ export const hciDisconnectionComplete = (
   return body;
 };
 
+export const hciEncryptionKeyRefreshComplete = (
+  connectionHandle: number,
+  status = 0x00,
+): Buffer => {
+  const body = Buffer.alloc(5);
+  body[0] = 0x30;
+  body[1] = 3;
+  body[2] = status;
+  body.writeUInt16LE(connectionHandle, 3);
+  return body;
+};
+
+export const hciEncryptionChangeV2 = (
+  connectionHandle: number,
+  enabled: boolean,
+  keySize = 16,
+  status = 0x00,
+): Buffer => {
+  const body = Buffer.alloc(7);
+  body[0] = 0x59;
+  body[1] = 5;
+  body[2] = status;
+  body.writeUInt16LE(connectionHandle, 3);
+  body[5] = enabled ? 0x01 : 0x00;
+  body[6] = keySize;
+  return body;
+};
+
+export const hciLeConnectionUpdateComplete = (
+  connectionHandle: number,
+  status = 0x00,
+): Buffer => {
+  const body = Buffer.alloc(12);
+  body[0] = 0x3e;
+  body[1] = 10;
+  body[2] = 0x03;
+  body[3] = status;
+  body.writeUInt16LE(connectionHandle, 4);
+  body.writeUInt16LE(24, 6);
+  body.writeUInt16LE(0, 8);
+  body.writeUInt16LE(400, 10);
+  return body;
+};
+
+export const aclContinuationPayload = (
+  connectionHandle: number,
+  fragment: Buffer,
+): Buffer => {
+  const acl = Buffer.alloc(4);
+  acl.writeUInt16LE((connectionHandle & 0x0fff) | (0x01 << 12), 0);
+  acl.writeUInt16LE(fragment.length, 2);
+  return Buffer.concat([acl, fragment]);
+};
+
+export const splitL2capIntoAclFragments = (
+  connectionHandle: number,
+  cid: number,
+  body: Buffer,
+  maxAclBodyBytes: number,
+): readonly Buffer[] => {
+  const firstBodyMax = Math.max(1, maxAclBodyBytes - 4);
+  const firstChunk = body.subarray(0, firstBodyMax);
+  const fragments: Buffer[] = [
+    aclL2capPayload(connectionHandle, cid, firstChunk, {
+      declaredL2capLength: body.length,
+    }),
+  ];
+  for (
+    let offset = firstChunk.length;
+    offset < body.length;
+    offset += maxAclBodyBytes
+  ) {
+    fragments.push(
+      aclContinuationPayload(
+        connectionHandle,
+        body.subarray(offset, offset + maxAclBodyBytes),
+      ),
+    );
+  }
+  return fragments;
+};
+
 export const aclL2capPayload = (
   connectionHandle: number,
   cid: number,
@@ -409,4 +491,142 @@ export const bleWearablePacketLoggerFixture = (
     ],
     byteOrder,
   );
+};
+
+export const fragmentedBleWearablePacketLoggerFixture = (
+  byteOrder: "big-endian" | "little-endian" = "big-endian",
+): {
+  readonly bytes: Buffer;
+  readonly txPayloadHex: string;
+  readonly rxPayloadHex: string;
+} => {
+  const baseSec = 1_792_001_000;
+  const connHandle = 0x0042;
+  const peerAddress = "11:22:33:44:55:66";
+  const gattlinkTx = "abbaff01-e56a-484c-b832-8b17cf6cbfe8";
+  const gattlinkRx = "abbaff02-e56a-484c-b832-8b17cf6cbfe8";
+
+  const charDiscoveryResp = attReadByTypeResponseCharacteristics128([
+    {
+      declarationHandle: 0x0041,
+      properties: 0x04,
+      valueHandle: 0x0042,
+      uuid: gattlinkTx,
+    },
+    {
+      declarationHandle: 0x0043,
+      properties: 0x10,
+      valueHandle: 0x0044,
+      uuid: gattlinkRx,
+    },
+  ]);
+  const charFrags = splitL2capIntoAclFragments(
+    connHandle,
+    0x0004,
+    charDiscoveryResp,
+    20,
+  );
+
+  const txPayload = Buffer.from(
+    "450000240001000040110000a9fe0002a9fe0003163416340010deadbeefcafebabe",
+    "hex",
+  );
+  const rxPayload = Buffer.from(
+    "4500002c0002000040110000a9fe0003a9fe000216341634001816fefd0000000000000001aabbccddeeff",
+    "hex",
+  );
+  const txFrags = splitL2capIntoAclFragments(
+    connHandle,
+    0x0004,
+    attHandleValuePdu(0x52, 0x0042, txPayload),
+    18,
+  );
+  const rxFrags = splitL2capIntoAclFragments(
+    connHandle,
+    0x0004,
+    attHandleValuePdu(0x1b, 0x0044, rxPayload),
+    20,
+  );
+
+  const entries: {
+    seconds: number;
+    microseconds: number;
+    type: number;
+    payload: Buffer;
+  }[] = [
+    {
+      seconds: baseSec,
+      microseconds: 1000,
+      type: 0x01,
+      payload: hciLeConnectionComplete({
+        connectionHandle: connHandle,
+        peerAddress,
+      }),
+    },
+    {
+      seconds: baseSec,
+      microseconds: 2000,
+      type: 0x01,
+      payload: hciEncryptionChangeV2(connHandle, true),
+    },
+    {
+      seconds: baseSec,
+      microseconds: 3000,
+      type: 0x01,
+      payload: hciLeConnectionUpdateComplete(connHandle),
+    },
+    {
+      seconds: baseSec,
+      microseconds: 4000,
+      type: 0x02,
+      payload: aclL2capPayload(
+        connHandle,
+        0x0004,
+        attReadByTypeRequest(0x0040, 0x0046, 0x2803),
+      ),
+    },
+  ];
+  let us = 5000;
+  for (const frag of charFrags) {
+    entries.push({
+      seconds: baseSec,
+      microseconds: us,
+      type: 0x03,
+      payload: frag,
+    });
+    us += 1000;
+  }
+  const maxPairs = Math.max(txFrags.length, rxFrags.length);
+  for (let index = 0; index < maxPairs; index++) {
+    if (txFrags[index] !== undefined) {
+      entries.push({
+        seconds: baseSec,
+        microseconds: us,
+        type: 0x02,
+        payload: txFrags[index]!,
+      });
+      us += 500;
+    }
+    if (rxFrags[index] !== undefined) {
+      entries.push({
+        seconds: baseSec,
+        microseconds: us,
+        type: 0x03,
+        payload: rxFrags[index]!,
+      });
+      us += 500;
+    }
+  }
+  entries.push({
+    seconds: baseSec,
+    microseconds: us + 1000,
+    type: 0x01,
+    payload: hciEncryptionKeyRefreshComplete(connHandle),
+  });
+
+  return {
+    bytes: packetLoggerStream(entries, byteOrder),
+    txPayloadHex: txPayload.toString("hex"),
+    rxPayloadHex: rxPayload.toString("hex"),
+  };
 };

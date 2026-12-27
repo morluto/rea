@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  aclContinuationPayload,
   aclL2capPayload,
   attErrorResponse,
   attHandleValuePdu,
@@ -7,10 +8,12 @@ import {
   attReadResponse,
   bleWearablePacketLoggerFixture,
   encodePacketLoggerRecord,
+  fragmentedBleWearablePacketLoggerFixture,
   hciCommandPayload,
   hciDisconnectionComplete,
   hciLeConnectionComplete,
   packetLoggerStream,
+  splitL2capIntoAclFragments,
 } from "../../../tests/fixtures/packetLogger.js";
 import { packetLoggerSchema } from "./packetLogger.js";
 import { hasPacketLoggerHeader } from "./packetLoggerFormat.js";
@@ -308,9 +311,174 @@ describe("parsePacketLogger", () => {
     });
     expect(parsed.records[7]).toMatchObject({
       l2cap_fragmented: true,
+      l2cap_reassembly: "start",
       att_value_status: "fragmented",
     });
     expect(parsed.diagnostics.map((d) => d.code)).toContain("fragmented-l2cap");
+    expect(parsed.source_coverage.status).toBe("partial");
+  });
+
+  it("reassembles interleaved TX and RX multi-fragment L2CAP PDUs and decodes GATT discovery and ATT hex", () => {
+    const { bytes, txPayloadHex, rxPayloadHex } =
+      fragmentedBleWearablePacketLoggerFixture("big-endian");
+    const parsed = packetLoggerSchema.parse(
+      parsePacketLogger(bytes, artifactFor(bytes), { maxAttPayloadBytes: 256 }),
+    );
+    expect(parsed.source_coverage).toMatchObject({
+      scope: "hci-l2cap-att",
+      status: "complete-within-scope",
+      att_payloads: {
+        scope: "att-values-on-page",
+        extracted: 2,
+        omitted_budget: 0,
+        fragmented: 0,
+        max_att_payload_bytes: 256,
+      },
+    });
+    expect(parsed.diagnostics).toEqual([]);
+    expect(parsed.summary).toMatchObject({
+      reassembled_l2cap_pdus: 3,
+      att_packets: 4,
+      discovered_characteristics: 2,
+      att_handle_routes: 2,
+    });
+    expect(parsed.connections[0]).toMatchObject({
+      connection_handle: 0x0042,
+      peer_address: "11:22:33:44:55:66",
+      encryption_enabled: true,
+    });
+    expect(parsed.discovered_characteristics).toEqual([
+      expect.objectContaining({
+        value_handle: 0x0042,
+        uuid: "abbaff01-e56a-484c-b832-8b17cf6cbfe8",
+      }),
+      expect.objectContaining({
+        value_handle: 0x0044,
+        uuid: "abbaff02-e56a-484c-b832-8b17cf6cbfe8",
+      }),
+    ]);
+    expect(parsed.att_handle_activity).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          attribute_handle: 0x0042,
+          uuid: "abbaff01-e56a-484c-b832-8b17cf6cbfe8",
+          att_opcode_name: "write-command",
+          total_value_bytes: txPayloadHex.length / 2,
+        }),
+        expect.objectContaining({
+          attribute_handle: 0x0044,
+          uuid: "abbaff02-e56a-484c-b832-8b17cf6cbfe8",
+          att_opcode_name: "handle-value-notification",
+          total_value_bytes: rxPayloadHex.length / 2,
+        }),
+      ]),
+    );
+    const txComplete = parsed.records.find(
+      (record) =>
+        record.l2cap_reassembly === "reassembled" &&
+        record.attribute_handle === 0x0042,
+    );
+    const rxComplete = parsed.records.find(
+      (record) =>
+        record.l2cap_reassembly === "reassembled" &&
+        record.attribute_handle === 0x0044,
+    );
+    expect(txComplete).toMatchObject({
+      l2cap_fragmented: true,
+      l2cap_reassembly: "reassembled",
+      l2cap_fragment_count: 3,
+      att_value_bytes: txPayloadHex.length / 2,
+      att_value_status: "decoded",
+      att_value_hex: txPayloadHex,
+    });
+    expect(txComplete?.att_value_offset).toBeUndefined();
+    expect(rxComplete).toMatchObject({
+      l2cap_fragmented: true,
+      l2cap_reassembly: "reassembled",
+      l2cap_fragment_count: 3,
+      att_value_bytes: rxPayloadHex.length / 2,
+      att_value_status: "decoded",
+      att_value_hex: rxPayloadHex,
+    });
+    expect(rxComplete?.att_value_offset).toBeUndefined();
+  });
+
+  it("reports orphan, overlong, interrupted, and EOF-truncated L2CAP fragments", () => {
+    const baseSec = 1_792_002_000;
+    const connHandle = 0x0044;
+    const body = attHandleValuePdu(0x1b, 0x0050, Buffer.alloc(16, 0xaa));
+    const overlongFrags = splitL2capIntoAclFragments(
+      connHandle,
+      0x0004,
+      body,
+      12,
+    );
+    const oversizedContinuation = aclContinuationPayload(
+      connHandle,
+      Buffer.concat([overlongFrags[1]!.subarray(4), Buffer.from("ff", "hex")]),
+    );
+    const bytes = packetLoggerStream([
+      {
+        seconds: baseSec,
+        microseconds: 10,
+        type: 0x03,
+        payload: aclContinuationPayload(connHandle, Buffer.from("0102", "hex")),
+      },
+      {
+        seconds: baseSec,
+        microseconds: 20,
+        type: 0x03,
+        payload: overlongFrags[0]!,
+      },
+      {
+        seconds: baseSec,
+        microseconds: 30,
+        type: 0x03,
+        payload: oversizedContinuation,
+      },
+      {
+        seconds: baseSec,
+        microseconds: 40,
+        type: 0x02,
+        payload: aclL2capPayload(
+          connHandle,
+          0x0004,
+          attHandleValuePdu(0x52, 0x0051, Buffer.from("abcd", "hex")),
+          { declaredL2capLength: 30 },
+        ),
+      },
+      {
+        seconds: baseSec,
+        microseconds: 50,
+        type: 0x02,
+        payload: aclL2capPayload(
+          connHandle,
+          0x0004,
+          attHandleValuePdu(0x52, 0x0052, Buffer.from("ef", "hex")),
+          { declaredL2capLength: 20 },
+        ),
+      },
+    ]);
+    const parsed = packetLoggerSchema.parse(
+      parsePacketLogger(bytes, artifactFor(bytes), { maxAttPayloadBytes: 64 }),
+    );
+    expect(parsed.records[0]).toMatchObject({
+      l2cap_fragmented: true,
+      l2cap_reassembly: "orphan",
+    });
+    expect(parsed.records[2]).toMatchObject({
+      l2cap_reassembly: "reassembled",
+      attribute_handle: 0x0050,
+      att_value_status: "decoded",
+    });
+    expect(parsed.records[3]?.att_value_status).toBe("fragmented");
+    expect(parsed.records[4]?.att_value_status).toBe("fragmented");
+    expect(parsed.diagnostics.map((d) => d.code)).toEqual([
+      "fragmented-l2cap",
+      "malformed-l2cap",
+      "fragmented-l2cap",
+      "fragmented-l2cap",
+    ]);
     expect(parsed.source_coverage.status).toBe("partial");
   });
 
