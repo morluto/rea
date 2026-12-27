@@ -305,6 +305,45 @@ exclude = ["vendor/legacy"]
     expect(value.diagnostics).toEqual([]);
   });
 
+  it.each([
+    [
+      "[workspace]\nresolver = 2",
+      "/workspace/resolver",
+      "invalid-manifest-form",
+    ],
+    [
+      '[package]\nname = "demo"\nresolver.workspace = true',
+      "/package/resolver",
+      "invalid-package-table",
+    ],
+    [
+      '[project]\nname = "demo"\nresolver = false',
+      "/project/resolver",
+      "invalid-package-table",
+    ],
+  ])(
+    "marks coverage partial for a malformed resolver in %s",
+    (toml, pointer, code) => {
+      const value = read(toml);
+      expect(value.workspace.resolver).toBeNull();
+      expect(value.diagnostics).toMatchObject([
+        { source_pointer: pointer, code },
+      ]);
+      expect(value.source_coverage.status).toBe("partial");
+    },
+  );
+
+  it("keeps a valid package resolver when the workspace resolver is malformed", () => {
+    const value = readDemo(`resolver = "2"
+[workspace]
+resolver = 3`);
+    expect(value.workspace.resolver).toBe("2");
+    expect(value.diagnostics).toMatchObject([
+      { source_pointer: "/workspace/resolver" },
+    ]);
+    expect(value.summary.diagnostics).toBe(1);
+  });
+
   it("reports a present but malformed dependency table", () => {
     const value = read(`
 dependencies = ["serde"]

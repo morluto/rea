@@ -467,12 +467,25 @@ export const parseCargoManifest = (
 
   const members = stringArray(workspace?.members) ?? [];
   const excludes = stringArray(workspace?.exclude) ?? [];
-  const resolver =
-    typeof workspace?.resolver === "string"
-      ? workspace.resolver
-      : typeof packageTable?.resolver === "string"
-        ? packageTable.resolver
-        : null;
+  let resolver: string | null = null;
+  for (const [section, value] of [
+    ["workspace", workspace?.resolver],
+    [packageKey, packageTable?.resolver],
+  ] as const) {
+    if (value === undefined) continue;
+    if (typeof value === "string") {
+      resolver ??= value;
+      continue;
+    }
+    const recorded = inventory.diagnostic(
+      section === "workspace"
+        ? "invalid-manifest-form"
+        : "invalid-package-table",
+      `/${section}/resolver`,
+      `[${section}].resolver is not a string.`,
+    );
+    if (!recorded.ok) return recorded;
+  }
   const workspaceAdmitted = inventory.retainSource(members, excludes, resolver);
   if (!workspaceAdmitted.ok) return workspaceAdmitted;
   for (const [field, present] of [
