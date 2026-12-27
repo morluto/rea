@@ -8,12 +8,7 @@ import {
   DEFAULT_QT_RESOURCE_READER_LIMITS,
   type QtResourceReaderLimits,
 } from "../domain/artifactReaderLimits.js";
-import { BinaryReader } from "../domain/binaryContainer.js";
 import { Budget } from "../domain/budget.js";
-import {
-  ZSTANDARD_MAXIMUM_HEADER_BYTES,
-  zstandardDeclaredContentBytes,
-} from "../domain/compression/zstandardFrameWire.js";
 import { ZSTANDARD_WINDOW_LOG_MAX } from "../domain/compression/zstandardExactFrame.js";
 import type {
   QtResourceEntryMetadata,
@@ -21,9 +16,11 @@ import type {
 } from "../domain/formatMetadata/packageAndGameMetadata.js";
 import { imagePathSegment } from "../domain/imagePathSegment.js";
 import {
+  QT_RESOURCE_ENTRY_HEADER_BYTES,
   QT_RESOURCE_LATEST_VERSION,
   qtResourceHeaderBytes,
   qtResourceNameOffsets,
+  readQtResourceEntryHeader,
   readQtResourceHeader,
   readQtResourceName,
   readQtResourceTree,
@@ -65,8 +62,6 @@ import type { QtResourceAdmission } from "./QtResourceLocation.js";
 
 const FORMAT = "qt-rcc";
 const LABEL = "Qt resource file";
-const LENGTH_BYTES = 4;
-const ENTRY_HEADER_BYTES = LENGTH_BYTES + ZSTANDARD_MAXIMUM_HEADER_BYTES;
 const LANGUAGE_ANY = 0;
 const LANGUAGE_C = 1;
 
@@ -442,44 +437,38 @@ const storedContent = async (
       problem: "the start of its data table could not be established",
     };
   const start = table.start + dataOffset;
-  if (start + LENGTH_BYTES > table.end)
+  const header =
+    start < table.end
+      ? readQtResourceEntryHeader(
+          await read(
+            start,
+            Math.min(QT_RESOURCE_ENTRY_HEADER_BYTES, table.end - start),
+          ),
+          compression,
+        )
+      : undefined;
+  if (header === undefined)
     return {
       ...NO_CONTENT,
       problem: "it starts after the end of its data table",
     };
-  const header = await read(
-    start,
-    Math.min(ENTRY_HEADER_BYTES, table.end - start),
-  );
-  const reader = new BinaryReader(header, false, FORMAT);
-  const bytes = reader.u32(0);
-  const offset = start + LENGTH_BYTES;
-  if (bytes > table.end - offset)
+  const { end, contentOffset, size } = header;
+  if (end > table.end - start)
     return {
       ...NO_CONTENT,
       problem: "it ends after the end of its data table",
     };
-  const extent = { offset: start, size: LENGTH_BYTES + bytes };
-  if (compression === "none") return { extent, offset, bytes, size: bytes };
-  const stored = header.subarray(LENGTH_BYTES, LENGTH_BYTES + bytes);
-  const size =
-    compression === "zstd"
-      ? zstandardDeclaredContentBytes(stored)
-      : stored.length < LENGTH_BYTES
-        ? null
-        : reader.u32(LENGTH_BYTES);
-  if (size === null)
-    return {
-      ...NO_CONTENT,
-      extent,
-      problem: `its ${compression} data does not start with a decompressed size`,
-    };
-  return compression === "zstd"
-    ? { extent, offset, bytes, size }
+  const extent = { offset: start, size: end };
+  return size === null
+    ? {
+        ...NO_CONTENT,
+        extent,
+        problem: `its ${compression} data does not start with a decompressed size`,
+      }
     : {
         extent,
-        offset: offset + LENGTH_BYTES,
-        bytes: bytes - LENGTH_BYTES,
+        offset: start + contentOffset,
+        bytes: end - contentOffset,
         size,
       };
 };

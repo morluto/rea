@@ -3,16 +3,28 @@ import {
   matchesMagic,
   safeUnsignedBinaryNumber,
 } from "./binaryContainer.js";
+import {
+  ZSTANDARD_MAXIMUM_HEADER_BYTES,
+  zstandardDeclaredContentBytes,
+  zstandardFrameMagicStatus,
+} from "./compression/zstandardFrameWire.js";
 
 const QT_RESOURCE_MAGIC = Buffer.from("qres", "latin1");
 const HEADER_FIELDS_BYTES = 20;
 const FLAGGED_HEADER_BYTES = 24;
-const NAME_PREFIX_BYTES = 6;
 const FLAG_ZLIB = 1;
 const FLAG_DIRECTORY = 2;
 const FLAG_ZSTD = 4;
+const ENTRY_LENGTH_BYTES = 4;
+const ZLIB_SIZE_BYTES = 4;
+const ROOT_ANCHOR_OFFSET = 5;
+const ROOT_ANCHOR = Buffer.from([FLAG_DIRECTORY, 0]);
 
 export const QT_RESOURCE_LATEST_VERSION = 3;
+export const QT_RESOURCE_NAME_PREFIX_BYTES = 6;
+export const QT_RESOURCE_ROOT_BYTES = 14;
+export const QT_RESOURCE_ENTRY_HEADER_BYTES =
+  ENTRY_LENGTH_BYTES + ZSTANDARD_MAXIMUM_HEADER_BYTES;
 export const QT_RESOURCE_NODE_BYTES = [22, 14] as const;
 export type QtResourceNodeBytes = (typeof QT_RESOURCE_NODE_BYTES)[number];
 export type QtResourceCompression = "none" | "zlib" | "zstd";
@@ -20,14 +32,14 @@ export type QtResourceCompression = "none" | "zlib" | "zstd";
 export const hasQtResourceMagic = (prefix: Uint8Array): boolean =>
   matchesMagic(prefix, QT_RESOURCE_MAGIC);
 
-const bigEndian = (bytes: Buffer): BinaryReader =>
+export const qtResourceReader = (bytes: Buffer): BinaryReader =>
   new BinaryReader(bytes, false, "qt-rcc");
 
 export const qtResourceHeaderBytes = (version: number): number =>
   version >= 3 ? FLAGGED_HEADER_BYTES : HEADER_FIELDS_BYTES;
 
 export const readQtResourceVersion = (prefix: Buffer): number =>
-  bigEndian(prefix).u32(4);
+  qtResourceReader(prefix).u32(4);
 
 export interface QtResourceHeader {
   readonly version: number;
@@ -38,7 +50,7 @@ export interface QtResourceHeader {
 }
 
 export const readQtResourceHeader = (bytes: Buffer): QtResourceHeader => {
-  const reader = bigEndian(bytes);
+  const reader = qtResourceReader(bytes);
   const version = reader.u32(4);
   return {
     version,
@@ -99,7 +111,7 @@ export const readQtResourceTree = (
   nodeBytes: QtResourceNodeBytes,
   maximumNodes: number,
 ): QtResourceTreeRead => {
-  const reader = bigEndian(bytes);
+  const reader = qtResourceReader(bytes);
   const invalid = (node: number, problem: string): QtResourceTreeRead => ({
     state: "invalid",
     reason: `node ${String(node)} ${problem}`,
@@ -166,6 +178,11 @@ const nameHash = (text: string): number => {
   return hash;
 };
 
+export const qtResourceNameUnits = (
+  reader: BinaryReader,
+  offset: number,
+): number => reader.u16(offset);
+
 export interface QtResourceName {
   readonly text: string;
   readonly end: number;
@@ -176,11 +193,16 @@ export const readQtResourceName = (
   table: Buffer,
   offset: number,
 ): QtResourceName | undefined => {
-  if (offset + NAME_PREFIX_BYTES > table.length) return undefined;
-  const reader = bigEndian(table);
-  const end = offset + NAME_PREFIX_BYTES + reader.u16(offset) * 2;
+  if (offset + QT_RESOURCE_NAME_PREFIX_BYTES > table.length) return undefined;
+  const reader = qtResourceReader(table);
+  const end =
+    offset +
+    QT_RESOURCE_NAME_PREFIX_BYTES +
+    qtResourceNameUnits(reader, offset) * 2;
   if (end > table.length) return undefined;
-  const text = Buffer.from(table.subarray(offset + NAME_PREFIX_BYTES, end))
+  const text = Buffer.from(
+    table.subarray(offset + QT_RESOURCE_NAME_PREFIX_BYTES, end),
+  )
     .swap16()
     .toString("utf16le");
   return { text, end, hashMatches: nameHash(text) === reader.u32(offset + 2) };
@@ -192,6 +214,75 @@ export const qtResourceNameOffsets = (
   [...new Set(nodes.slice(1).map(({ nameOffset }) => nameOffset))].sort(
     (left, right) => left - right,
   );
+
+export const qtResourceRootOffsets = function* (
+  chunk: Buffer,
+): Generator<number> {
+  const reader = qtResourceReader(chunk);
+  const last = chunk.length - QT_RESOURCE_ROOT_BYTES;
+  for (
+    let anchor = chunk.indexOf(ROOT_ANCHOR);
+    anchor >= 0;
+    anchor = chunk.indexOf(ROOT_ANCHOR, anchor + 1)
+  ) {
+    const offset = anchor - ROOT_ANCHOR_OFFSET;
+    if (offset > last) return;
+    if (
+      offset >= 0 &&
+      reader.u32(offset) === 0 &&
+      reader.u8(offset + 4) === 0 &&
+      reader.u32(offset + 6) > 0 &&
+      reader.u32(offset + 10) === 1
+    )
+      yield offset;
+  }
+};
+
+export const qtResourceEntryEnd = (
+  reader: BinaryReader,
+  offset: number,
+): number => offset + ENTRY_LENGTH_BYTES + reader.u32(offset);
+
+export interface QtResourceEntryHeader {
+  readonly end: number;
+  readonly contentOffset: number;
+  readonly size: number | null;
+  readonly signatureMatches: boolean;
+}
+
+const zlibSignature = (reader: BinaryReader, offset: number): boolean =>
+  (reader.u8(offset) & 0x0f) === 8 && reader.u16(offset) % 31 === 0;
+
+export const readQtResourceEntryHeader = (
+  prefix: Buffer,
+  compression: QtResourceCompression,
+): QtResourceEntryHeader | undefined => {
+  if (prefix.length < ENTRY_LENGTH_BYTES) return undefined;
+  const reader = qtResourceReader(prefix);
+  const end = qtResourceEntryEnd(reader, 0);
+  const stored = prefix.subarray(ENTRY_LENGTH_BYTES, end);
+  if (compression === "zlib") {
+    const contentOffset = ENTRY_LENGTH_BYTES + ZLIB_SIZE_BYTES;
+    return {
+      end,
+      contentOffset,
+      size:
+        stored.length < ZLIB_SIZE_BYTES ? null : reader.u32(ENTRY_LENGTH_BYTES),
+      signatureMatches:
+        stored.length >= ZLIB_SIZE_BYTES + 2 &&
+        zlibSignature(reader, contentOffset),
+    };
+  }
+  const plain = compression === "none";
+  return {
+    end,
+    contentOffset: ENTRY_LENGTH_BYTES,
+    size: plain
+      ? end - ENTRY_LENGTH_BYTES
+      : zstandardDeclaredContentBytes(stored),
+    signatureMatches: plain || zstandardFrameMagicStatus(stored, 0) === "zstd",
+  };
+};
 
 export interface QtResourceCollection {
   readonly nodeBytes: QtResourceNodeBytes;

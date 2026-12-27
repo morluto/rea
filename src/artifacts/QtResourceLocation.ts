@@ -1,12 +1,19 @@
 import { setImmediate } from "node:timers/promises";
 
 import type { QtResourceReaderLimits } from "../domain/artifactReaderLimits.js";
-import { BinaryReader } from "../domain/binaryContainer.js";
 import { Budget } from "../domain/budget.js";
 import { readByteSourceSlice, type ByteSource } from "../domain/byteSource.js";
 import {
+  QT_RESOURCE_ENTRY_HEADER_BYTES,
+  QT_RESOURCE_NAME_PREFIX_BYTES,
   QT_RESOURCE_NODE_BYTES,
+  QT_RESOURCE_ROOT_BYTES,
+  qtResourceEntryEnd,
   qtResourceNameOffsets,
+  qtResourceNameUnits,
+  qtResourceReader,
+  qtResourceRootOffsets,
+  readQtResourceEntryHeader,
   readQtResourceName,
   readQtResourceTree,
   type QtResourceCollection,
@@ -27,12 +34,8 @@ const TREE_WINDOW_BYTES = 64 * 1024;
 const MAXIMUM_GAP_BYTES = 63;
 const TABLE_ALIGNMENT = 16;
 const LONGEST_NAME_UNITS = 0xffff;
-const NAME_PREFIX_BYTES = 6;
-const LONGEST_NAME_BYTES = NAME_PREFIX_BYTES + LONGEST_NAME_UNITS * 2;
-const ENTRY_PREFIX_BYTES = 10;
-const ROOT_BYTES = 14;
-const ROOT_ANCHOR_OFFSET = 5;
-const ROOT_ANCHOR = Buffer.from([2, 0]);
+const LONGEST_NAME_BYTES =
+  QT_RESOURCE_NAME_PREFIX_BYTES + LONGEST_NAME_UNITS * 2;
 
 export interface QtResourceAdmission {
   readonly kind: "qt-rcc";
@@ -126,7 +129,7 @@ const locateNames = async (
     windowStart,
     tree.start - windowStart,
   );
-  const reader = new BinaryReader(before, false, "qt-rcc");
+  const reader = qtResourceReader(before);
   let gaps = 0;
   while (
     gaps < MAXIMUM_GAP_BYTES &&
@@ -137,9 +140,9 @@ const locateNames = async (
   for (let units = 1; units <= LONGEST_NAME_UNITS; units++) {
     for (let gap = 0; gap <= gaps; gap++) {
       const end = before.length - gap;
-      const lastName = end - NAME_PREFIX_BYTES - units * 2;
+      const lastName = end - QT_RESOURCE_NAME_PREFIX_BYTES - units * 2;
       if (lastName < last) break;
-      if (reader.u16(lastName) !== units) continue;
+      if (qtResourceNameUnits(reader, lastName) !== units) continue;
       const table = readNameTable(before, lastName - last, offsets);
       if (table !== undefined)
         return {
@@ -173,15 +176,6 @@ const storedEntries = (
   );
 };
 
-const compressedAs = (
-  reader: BinaryReader,
-  compression: QtResourceCompression,
-): boolean =>
-  compression === "zlib"
-    ? (reader.u8(8) & 0x0f) === 8 &&
-      ((reader.u8(8) << 8) | reader.u8(9)) % 31 === 0
-    : compression !== "zstd" || reader.u32(4) === 0x28b52ffd;
-
 const holdsEntries = async (
   source: ByteSource,
   start: number,
@@ -192,20 +186,14 @@ const holdsEntries = async (
   let content = false;
   for (const { offset, compression } of entries) {
     if (start + offset !== next) return false;
-    const prefix = await readByteSourceSlice(source, next, ENTRY_PREFIX_BYTES);
-    if (prefix.length < 4) return false;
-    const reader = new BinaryReader(prefix, false, "qt-rcc");
-    const length = reader.u32(0);
-    next += 4 + length;
+    const header = readQtResourceEntryHeader(
+      await readByteSourceSlice(source, next, QT_RESOURCE_ENTRY_HEADER_BYTES),
+      compression,
+    );
+    if (header === undefined || !header.signatureMatches) return false;
+    next += header.end;
     if (next > end) return false;
-    if (
-      compression !== "none" &&
-      (length < ENTRY_PREFIX_BYTES - 4 ||
-        prefix.length < ENTRY_PREFIX_BYTES ||
-        !compressedAs(reader, compression))
-    )
-      return false;
-    content ||= length > 0;
+    content ||= header.end > header.contentOffset;
   }
   return content;
 };
@@ -258,14 +246,12 @@ const dataBeforeNames = async (
   const maximumGap = Math.min(MAXIMUM_GAP_BYTES, lowestBit(names.start) - 1);
   for (let end = names.start; end - 4 >= lowest;) {
     const start = Math.max(lowest, end - SCAN_CHUNK_BYTES);
-    const reader = new BinaryReader(
+    const reader = qtResourceReader(
       await readByteSourceSlice(source, start, end - start),
-      false,
-      "qt-rcc",
     );
     for (let offset = end - start - 4; offset >= 0; offset--) {
       const entry = start + offset;
-      const entryEnd = entry + 4 + reader.u32(offset);
+      const entryEnd = start + qtResourceEntryEnd(reader, offset);
       const gap = names.start - entryEnd;
       if (gap < 0 || gap > maximumGap) continue;
       if (!isZero(await readByteSourceSlice(source, entryEnd, gap))) continue;
@@ -415,27 +401,6 @@ const collectionAt = async (
   return selected;
 };
 
-const rootOffsets = function* (chunk: Buffer): Generator<number> {
-  const reader = new BinaryReader(chunk, false, "qt-rcc");
-  const last = chunk.length - ROOT_BYTES;
-  for (
-    let anchor = chunk.indexOf(ROOT_ANCHOR);
-    anchor >= 0;
-    anchor = chunk.indexOf(ROOT_ANCHOR, anchor + 1)
-  ) {
-    const offset = anchor - ROOT_ANCHOR_OFFSET;
-    if (offset > last) return;
-    if (
-      offset >= 0 &&
-      reader.u32(offset) === 0 &&
-      reader.u8(offset + 4) === 0 &&
-      reader.u32(offset + 6) > 0 &&
-      reader.u32(offset + 10) === 1
-    )
-      yield offset;
-  }
-};
-
 export const locateEmbeddedQtResources = async (
   source: ByteSource,
   limits: QtResourceReaderLimits,
@@ -447,22 +412,22 @@ export const locateEmbeddedQtResources = async (
     entries: new Budget(limits.entry_count),
   };
   const window = Buffer.alloc(
-    Math.min(source.size, SCAN_CHUNK_BYTES + ROOT_BYTES - 1),
+    Math.min(source.size, SCAN_CHUNK_BYTES + QT_RESOURCE_ROOT_BYTES - 1),
   );
   let floor = 0;
   for (
     let start = 0;
-    start + ROOT_BYTES <= source.size;
+    start + QT_RESOURCE_ROOT_BYTES <= source.size;
     start += SCAN_CHUNK_BYTES
   ) {
     assertArtifactReadActive(signal);
     const chunk = await readByteSourceSlice(
       source,
       start,
-      SCAN_CHUNK_BYTES + ROOT_BYTES - 1,
+      SCAN_CHUNK_BYTES + QT_RESOURCE_ROOT_BYTES - 1,
       window,
     );
-    for (const index of rootOffsets(chunk)) {
+    for (const index of qtResourceRootOffsets(chunk)) {
       const offset = start + index;
       if (offset < floor) continue;
       const found = await collectionAt(source, offset, floor, budgets);
