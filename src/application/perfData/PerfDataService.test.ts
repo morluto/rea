@@ -1,11 +1,14 @@
 import { createHash } from "node:crypto";
-import { writeFile } from "node:fs/promises";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
-import { perfDataSchema } from "../../domain/perfData/perfData.js";
+import {
+  PERF_DATA_MAX_FILE_BYTES,
+  perfDataSchema,
+} from "../../domain/perfData/perfData.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   PERF_HEADER_BYTES,
@@ -112,7 +115,7 @@ it("rejects a non-perf file as verified Evidence with a diagnostic", async () =>
   }
 });
 
-it("refuses a recording larger than the selected file allowance", async () => {
+it("reports the exact file allowance needed to retry a recording", async () => {
   const bytes = buildPerfRecording();
   const { path } = await inputFile(bytes);
   const resources = new ArtifactResourceScope();
@@ -121,20 +124,62 @@ it("refuses a recording larger than the selected file allowance", async () => {
       { path, max_file_bytes: 16 },
       resources,
     );
-    expect(result.ok).toBe(false);
     if (result.ok) throw new Error("expected a resource constraint");
     expect(result.error).toBeInstanceOf(AnalysisResourceConstraintError);
     expect(result.error).toMatchObject({
-      reportedLimits: { boundary: "max_file_bytes", maximum: 16 },
-      limit: { parameter: "max_file_bytes", effective_value: 16 },
+      reportedLimits: {
+        boundary: "max_file_bytes",
+        maximum: 16,
+        required: String(bytes.length),
+      },
+      limit: {
+        parameter: "max_file_bytes",
+        effective_value: 16,
+        required_value: bytes.length,
+      },
       recovery: { retryable: false },
     });
     const projected = projectAnalysisError(result.error);
     expect(projected.details?.refusal).toMatchObject({
       kind: "adjustable_budget",
       control: "max_file_bytes",
+      required_value: bytes.length,
     });
-    expect(projected.remediation.action).toContain("max_file_bytes");
+    const retry = await inspectPerfDataEvidence(
+      { path, max_file_bytes: bytes.length },
+      resources,
+    );
+    if (!retry.ok) throw retry.error;
+    expect(retry.value.observation.bytes).toBe(bytes.length);
+  } finally {
+    await resources.close();
+  }
+});
+
+it("reports the recording ceiling even when a smaller allowance was selected", async () => {
+  const { path } = await inputFile(buildPerfRecording());
+  await truncate(path, PERF_DATA_MAX_FILE_BYTES + 1);
+  const resources = new ArtifactResourceScope();
+  try {
+    const result = await inspectPerfDataEvidence(
+      { path, max_file_bytes: 16 },
+      resources,
+    );
+    if (result.ok) throw new Error("expected a resource constraint");
+    const projected = projectAnalysisError(result.error);
+    expect(projected.details?.refusal).toMatchObject({
+      kind: "fixed_ceiling",
+      allowance_kind: "input",
+      limit: PERF_DATA_MAX_FILE_BYTES,
+      unit: "bytes",
+    });
+    expect(projected.details?.reported_limits).toMatchObject({
+      boundary: "max_file_bytes",
+      maximum: 16,
+      required: String(PERF_DATA_MAX_FILE_BYTES + 1),
+    });
+    expect(projected.details?.limit).toBeUndefined();
+    expect(projected.retry_class).toBe("never");
   } finally {
     await resources.close();
   }

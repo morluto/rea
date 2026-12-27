@@ -126,8 +126,14 @@ their identifiers may be missing from the count. An identifier above
 
 ## Limits
 
-A single recording is admitted up to 64 MiB and 20 000 event attribute groups.
-A recording that exceeds the event allowance reports `event-limit-reached` and
+The reader accepts recordings up to 64 MiB. If a lower file budget blocks a
+recording within that range, retry with `--max-file-bytes` in the CLI or
+`max_file_bytes` over MCP set to `details.limit.required_value`. For a larger
+recording, `details.refusal.kind` is `fixed_ceiling`. Select a complete recording
+within 64 MiB.
+
+The reader admits up to 20,000 event attribute groups. A recording that
+exceeds the event allowance reports `event-limit-reached` and
 keeps the groups it already read. The identifier allowance applies across all
 groups and defaults to 200,000. Increase it to at most 400,000 with
 `--max-identifiers` in the CLI or `max_identifiers` over MCP. A result that reaches

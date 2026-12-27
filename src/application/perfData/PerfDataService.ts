@@ -6,15 +6,12 @@ import {
   readStableArtifact,
 } from "../../resources/index.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import {
-  AnalysisInputError,
-  fixedCeilingConstraint,
-} from "../../domain/analysisErrorCore.js";
-import { fixedProducerInputAllowance } from "../../domain/fixedAllowanceRemediation.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
-import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
+import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
 import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import {
+  artifactFileSizeConstraintFor,
+  offlineArtifactFailureDialect,
+} from "../../providers/offlineArtifactFailure.js";
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
 import {
   PERF_DATA_MAX_FILE_BYTES,
@@ -50,41 +47,16 @@ const readFailure = (failure: unknown, input: InspectPerfDataInput) => {
       path: input.path,
       description: "perf recording",
       fallbackMessage: "perf recording read failed.",
-      fileSize: (cause) =>
-        input.max_file_bytes === PERF_DATA_MAX_FILE_BYTES
-          ? fixedCeilingConstraint(
-              operation,
-              "file-size",
-              cause.message,
-              fixedProducerInputAllowance(
-                PERF_DATA_MAX_FILE_BYTES,
-                "max_file_bytes",
-              ).fixedAllowance,
-              { cause },
-            )
-          : parseLimitConstraint(
-              operation,
-              "file-size",
-              decodeLimit(
-                "perf-data",
-                cause.message,
-                { name: "max_file_bytes", maximum: input.max_file_bytes },
-                { cause },
-              ),
-              {
-                retryable: false,
-                limit: {
-                  control_kind: "parameter",
-                  parameter: "max_file_bytes",
-                  effective_value: input.max_file_bytes,
-                  unit: "bytes",
-                  minimum: 1,
-                  maximum: PERF_DATA_MAX_FILE_BYTES,
-                  default_value: PERF_DATA_MAX_FILE_BYTES,
-                  applies_at: "next_call",
-                },
-              },
-            ),
+      fileSize: artifactFileSizeConstraintFor(operation, "perf-data", () => ({
+        control_kind: "parameter",
+        parameter: "max_file_bytes",
+        effective_value: input.max_file_bytes,
+        unit: "bytes",
+        minimum: 1,
+        maximum: PERF_DATA_MAX_FILE_BYTES,
+        default_value: PERF_DATA_MAX_FILE_BYTES,
+        applies_at: "next_call",
+      })),
     }),
   );
 };
