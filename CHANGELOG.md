@@ -1097,6 +1097,8 @@
 
 - Load the TOON encoder only when the CLI encodes a TOON result. [#23235](https://github.com/morluto/rea/pull/23235). Thanks @XiaoBinGan.
 
+- Report readable extended Java Card applet components as unsupported and keep the ZIP component listing. [#25757](https://github.com/morluto/rea/pull/25757). Thanks @2SinceJuly.
+
 - Report the package and applet AIDs, versions and components of Java Card CAP files. [#3645](https://github.com/morluto/rea/issues/3645).
 
 - Preserve vertical tabs at the edges of Markdown table headers and cells. [#22678](https://github.com/morluto/rea/pull/22678). Thanks @Plastic-time.
