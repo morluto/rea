@@ -335,6 +335,37 @@ it("takes read-ahead ownership only after the request passes admission", async (
   expect(writes).toHaveLength(1);
 });
 
+it("sends as many read-ahead names as the request limit leaves room for", async () => {
+  const params = { procedure: "0x1000" };
+  const request = { id: 1, token: "b".repeat(64), method: "m", params };
+  const names = ["0x1000", '前缀"\\'.repeat(4), "x".repeat(40)];
+  const sentWithin = async (maximum: number) => {
+    const { wire, writes, pending } = harness(limit(maximum));
+    const onAdmitted = vi.fn();
+    const sent = wire.request("m", params, {
+      decompileReadAhead: names,
+      onAdmitted,
+    });
+    expect(pending.settle(1, ok(null))).toBe(true);
+    expect((await sent).ok).toBe(true);
+    const [frame = ""] = writes;
+    expect(Buffer.byteLength(frame) - 1).toBeLessThanOrEqual(maximum);
+    const kept = JSON.parse(frame).decompile_read_ahead;
+    expect(onAdmitted).toHaveBeenCalledWith(1, kept?.length ?? 0);
+    return kept;
+  };
+  for (const count of [1, 2, 3]) {
+    const kept = names.slice(0, count);
+    const exact = Buffer.byteLength(
+      JSON.stringify({ ...request, decompile_read_ahead: kept }),
+    );
+    expect(await sentWithin(exact)).toEqual(kept);
+    expect(await sentWithin(exact - 1)).toEqual(
+      count === 1 ? undefined : names.slice(0, count - 1),
+    );
+  }
+});
+
 it("writes an abandon frame without registering a reply", () => {
   const { wire, writes, pending } = harness(limit(8_192));
   wire.abandonReadAhead();
@@ -404,7 +435,7 @@ it("rejects an invalid timeout before transferring request or reply ownership", 
     expect(writes).toHaveLength(1);
     expect(wire.replyLimit()).toEqual(smallReply);
     const frame = JSON.parse(writes[0]!);
-    expect(onAdmitted).toHaveBeenCalledWith(frame.id);
+    expect(onAdmitted).toHaveBeenCalledWith(frame.id, 0);
     expect(pending.settle(frame.id, ok("done"))).toBe(true);
     await expect(accepted).resolves.toEqual(ok("done"));
     expect(pending.size).toBe(0);
