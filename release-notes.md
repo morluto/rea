@@ -5789,6 +5789,7 @@
 * **ci:** enforce title checks, lint ordering and test selection ([#20450](https://github.com/morluto/rea/issues/20450)) ([624eca3](https://github.com/morluto/rea/commit/624eca32db072848ffc436997e7411f8a63fcdef))
 * **ci:** exercise portable test inventory checks with workflow inputs ([#19804](https://github.com/morluto/rea/issues/19804)) ([5990536](https://github.com/morluto/rea/commit/59905365c0493180425333af0856c0165b012be7))
 * **ci:** exercise the portable test gate with workflow inputs ([#19511](https://github.com/morluto/rea/issues/19511)) ([51e5d62](https://github.com/morluto/rea/commit/51e5d6284caeefd7133007f83bfc7f8519195534))
+* **ci:** expect a truncated ELF header from the C++ class reader ([#25944](https://github.com/morluto/rea/issues/25944)) ([509c32c](https://github.com/morluto/rea/commit/509c32c89fdff4189ba61d2faa1b92222ca2ea41))
 * **ci:** group planner paths with identical expectations ([#18640](https://github.com/morluto/rea/issues/18640)) ([3bcdb57](https://github.com/morluto/rea/commit/3bcdb57ceaa76a5bfa7da8dfa6ed794a7e9be034))
 * **ci:** list lane selection cases in tables ([#24699](https://github.com/morluto/rea/issues/24699)) ([3d345d2](https://github.com/morluto/rea/commit/3d345d29d3d2998fea8300bafeca2e9d268233fc))
 * **ci:** overlap ADB numeric CLI and MCP probes ([#21113](https://github.com/morluto/rea/issues/21113)) ([35630cf](https://github.com/morluto/rea/commit/35630cf50f5be76e2625a021f77b10b8f01f01cc))
