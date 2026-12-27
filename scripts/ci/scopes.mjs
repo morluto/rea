@@ -1129,6 +1129,7 @@ const PATH_SCOPES = {
     OWNED_MCP_STDIO,
     "src/go/**",
     "src/domain/go/**",
+    "src/domain/binaryContainer.ts",
     "src/domain/apple/machoImage.ts",
     "src/domain/dosMz.ts",
     "src/domain/native/elfImage.ts",
