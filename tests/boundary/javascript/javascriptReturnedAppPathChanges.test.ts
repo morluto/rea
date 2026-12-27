@@ -1,9 +1,8 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const cases = [
   {
@@ -76,9 +75,9 @@ const cases = [
   },
 ] as const;
 
-cliTest.for(cases)(
+it.for(cases)(
   "preserves $name path uncertainty for $owners application owners",
-  async ({ setter, owners, changed }, { cli }) => {
+  async ({ setter, owners, changed }) => {
     const root = await createTestTempDirectory("rea-returned-app-path-");
     const files: Record<string, string> = {
       "shared/change.mjs": `throw new Error('Static fixture must never execute');import {app} from 'electron';${setter}`,
@@ -93,11 +92,7 @@ cliTest.for(cases)(
       files[`${directory}/index.html`] = `page-${index}`;
     }
     await writeFixtureFiles(root, files);
-    const { graph, statistics } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      root,
-    );
+    const { graph, statistics } = await analyzeJavaScriptFixtureResult(root);
     expect(statistics.parse_failures).toBe(0);
     const roles = graph.nodes.filter(
       ({ kind }) => kind === "electron-renderer",

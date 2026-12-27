@@ -1,9 +1,8 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const cases = [
   { declared: "sub\\index.html", status: "unavailable", path: null },
@@ -16,9 +15,9 @@ const cases = [
   { declared: "sub\\index\0.html", status: "rejected", path: null },
 ] as const;
 
-cliTest.for(cases)(
+it.for(cases)(
   "preserves loadFile host path semantics: $declared",
-  async ({ declared, status, path }, { cli }) => {
+  async ({ declared, status, path }) => {
     const root = await createTestTempDirectory("rea-windows-loadfile-path-");
     await writeFixtureFiles(root, {
       "app/package.json": JSON.stringify({ main: "main.cjs" }),
@@ -30,11 +29,7 @@ cliTest.for(cases)(
       "app/sub/index.html": "application page",
       "sub/index.html": "artifact-root decoy",
     });
-    const { graph, statistics } = await analyzeJavaScriptDirectory(
-      "stdio MCP",
-      cli,
-      root,
-    );
+    const { graph, statistics } = await analyzeJavaScriptFixtureResult(root);
     expect(statistics.parse_failures).toBe(0);
     const roles = graph.nodes.filter(
       ({ kind }) => kind === "electron-renderer",

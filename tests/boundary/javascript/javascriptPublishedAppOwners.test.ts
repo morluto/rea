@@ -1,11 +1,8 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import {
-  analyzeJavaScriptDirectory,
-  runNodeJsonControl,
-} from "../../support/cli/javascriptApplication.js";
+import { runNodeJsonControl } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
 const cases = [
   {
@@ -37,9 +34,9 @@ const cases = [
     changed: true,
   },
 ] as const;
-cliTest.for(cases)(
+it.for(cases)(
   "retains only the actually published $name app capability",
-  async (test, { cli }) => {
+  async (test) => {
     const { body, changed } = test;
     const esm = "esm" in test && test.esm;
     const root = await createTestTempDirectory("rea-published-app-owner-");
@@ -61,8 +58,8 @@ cliTest.for(cases)(
       "oracle.cjs": `const vm=require('node:vm');let changed=0;const app={setAppPath(){changed++}};const fixtureModule={exports:{}};vm.runInNewContext(${JSON.stringify(oracleBody)},{app,module:fixtureModule,exports:fixtureModule.exports});const value=fixtureModule.exports;if(value.app)value.app.setAppPath('./other');else if(value.change)value.change.call(app,'./other');console.log(JSON.stringify({changed:changed>0}));`,
     });
     expect(await runNodeJsonControl(root, "oracle.cjs")).toEqual({ changed });
-    const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root, {
-      sourcePaths: [
+    const { graph } = await analyzeJavaScriptFixtureResult(root, {
+      source_paths: [
         "app/package.json",
         `app/main.${esm ? "mjs" : "cjs"}`,
         helper,

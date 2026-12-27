@@ -1,17 +1,14 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-cliTest(
-  "preserves hoisted Electron initialization uncertainty",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-electron-initialization-");
-    await writeFixtureFiles(root, {
-      "package.json": JSON.stringify({ main: "early.cjs" }),
-      "early.cjs": `
+it("preserves hoisted Electron initialization uncertainty", async () => {
+  const root = await createTestTempDirectory("rea-electron-initialization-");
+  await writeFixtureFiles(root, {
+    "package.json": JSON.stringify({ main: "early.cjs" }),
+    "early.cjs": `
         const { BrowserWindow } = require("electron");
         createWindow();
         const webPreferences = { nodeIntegration: true };
@@ -23,7 +20,7 @@ cliTest(
         require("./late-loop.cjs");
         throw new Error("must not execute source");
       `,
-      "late.cjs": `
+    "late.cjs": `
         const { BrowserWindow } = require("electron");
         function createWindow() {
           return new BrowserWindow({ webPreferences });
@@ -32,7 +29,7 @@ cliTest(
         createWindow();
         throw new Error("must not execute source");
       `,
-      "early-loop.cjs": `
+    "early-loop.cjs": `
         const { BrowserWindow } = require("electron");
         createWindow();
         const webPreferences = { nodeIntegration: true };
@@ -41,7 +38,7 @@ cliTest(
         }
         throw new Error("must not execute source");
       `,
-      "late-loop.cjs": `
+    "late-loop.cjs": `
         const { BrowserWindow } = require("electron");
         const webPreferences = { nodeIntegration: true };
         function createWindow() {
@@ -50,44 +47,43 @@ cliTest(
         createWindow();
         throw new Error("must not execute source");
       `,
-    });
-    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    expect(result.statistics.parse_failures).toBe(0);
-    const windows = result.graph.nodes.filter(
-      ({ kind }) => kind === "browser-window",
+  });
+  const result = await analyzeJavaScriptFixtureResult(root);
+  expect(result.statistics.parse_failures).toBe(0);
+  const windows = result.graph.nodes.filter(
+    ({ kind }) => kind === "browser-window",
+  );
+  expect(windows).toHaveLength(4);
+  const observations = windows.flatMap(({ observations }) => observations);
+  const inSource = (source: string) =>
+    observations.filter(
+      ({ evidence }) =>
+        evidence.location.available &&
+        evidence.location.value.kind === "source-range" &&
+        evidence.location.value.source === source,
     );
-    expect(windows).toHaveLength(4);
-    const observations = windows.flatMap(({ observations }) => observations);
-    const inSource = (source: string) =>
-      observations.filter(
-        ({ evidence }) =>
-          evidence.location.available &&
-          evidence.location.value.kind === "source-range" &&
-          evidence.location.value.source === source,
-      );
-    for (const source of ["early.cjs", "early-loop.cjs"]) {
-      expect(inSource(source)).toHaveLength(1);
-      expect(inSource(source)[0]?.properties).toMatchObject({
-        web_preferences_status: "dynamic",
-        web_preferences: [],
-      });
-    }
-    for (const source of ["late.cjs", "late-loop.cjs"]) {
-      expect(inSource(source)).toHaveLength(1);
-      expect(inSource(source)[0]?.properties).toMatchObject({
-        web_preferences_status: "object-literal",
-        web_preferences: [
-          {
-            name: "nodeIntegration",
-            value: { status: "literal", value: true },
-          },
-        ],
-      });
-    }
-  },
-);
+  for (const source of ["early.cjs", "early-loop.cjs"]) {
+    expect(inSource(source)).toHaveLength(1);
+    expect(inSource(source)[0]?.properties).toMatchObject({
+      web_preferences_status: "dynamic",
+      web_preferences: [],
+    });
+  }
+  for (const source of ["late.cjs", "late-loop.cjs"]) {
+    expect(inSource(source)).toHaveLength(1);
+    expect(inSource(source)[0]?.properties).toMatchObject({
+      web_preferences_status: "object-literal",
+      web_preferences: [
+        {
+          name: "nodeIntegration",
+          value: { status: "literal", value: true },
+        },
+      ],
+    });
+  }
+});
 
-cliTest.for([
+it.for([
   false,
   true,
   "cached-eval",
@@ -111,7 +107,7 @@ cliTest.for([
   "array-prototype",
 ] as const)(
   "preserves classic global initialization uncertainty (%s)",
-  async (alias, { cli }) => {
+  async (alias) => {
     const root = await createTestTempDirectory(
       "rea-electron-global-initialization-",
     );
@@ -181,7 +177,7 @@ cliTest.for([
       [lateName]: source(false),
       "index.html": `<script src="${earlyName}"></script><script src="${lateName}"></script>`,
     });
-    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    const result = await analyzeJavaScriptFixtureResult(root);
     expect(result.statistics.parse_failures).toBe(0);
     const windows = result.graph.nodes.filter(
       ({ kind }) => kind === "browser-window",
@@ -211,66 +207,64 @@ cliTest.for([
   },
 );
 
-cliTest(
-  "preserves aliased prototype, reflected and parameter activation",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-electron-prototype-parameters-",
-    );
-    const activations = {
-      callerThis: "function boot() { this.createWindow(); } boot();",
-      boundThis:
-        "function boot() { this.createWindow(); } boot.call(globalThis);",
-      numericPrototype:
-        "Object.assign(Object.prototype, globalThis); (0).createWindow();",
-      booleanPrototype:
-        "Object.assign(Object.prototype, globalThis); true.createWindow();",
-      regexpPrototype:
-        "Object.assign(Object.prototype, globalThis); /x/.createWindow();",
-      nestedGlobalPrototype:
-        "Object.setPrototypeOf(globalThis.window.Array.prototype, globalThis); [].createWindow();",
-      taggedCatch:
-        "function fail() { throw globalThis; } try { fail``; } catch ({createWindow:start}) { start(); }",
-      getterCatch:
-        "const box = { get value() { throw globalThis; } }; try { box.value; } catch ({createWindow:start}) { start(); }",
-      reflectedApply:
-        "const args = [globalThis, 'createWindow']; Reflect.get.apply(Reflect, args)();",
-      projectedReceiver:
-        "const { root } = { root: globalThis, createWindow() {} }; const early = root.createWindow; early();",
-      assignedReceiver:
-        "let root; ({ root } = { root: globalThis, createWindow() {} }); const early = root.createWindow; early();",
-      nestedReceiver:
-        "const { nested: { root } } = { nested: { root: globalThis }, createWindow() {} }; root.createWindow();",
-      catchPropagated:
-        "function fail() { throw globalThis; } try { fail(); } catch ({ createWindow: start }) { start(); }",
-      catchNested:
-        "function fail() { throw globalThis; } try { if (true) fail(); } catch ({ createWindow: start }) { start(); }",
-      objectPrototype:
-        "Object.assign(Object.prototype, globalThis); ({}).createWindow();",
-      stringPrototype:
-        "Object.setPrototypeOf(String.prototype, globalThis); ''.createWindow();",
-      lexicalThisPrototype:
-        "Object.setPrototypeOf(this.Array.prototype, globalThis); [].createWindow();",
-      reflectedTemplate:
-        "globalThis[`Reflect`].get(globalThis, 'createWindow')();",
-      reflectedOptional: "Reflect.get?.(globalThis, 'createWindow')();",
-      reflectedNamespace:
-        "const R = Reflect; R.get(globalThis, 'createWindow')();",
-      reflectedMethod:
-        "const read = Reflect.get; read(globalThis, 'createWindow')();",
-      reflectedBound:
-        "const read = Reflect.get.bind(Reflect); read(globalThis, 'createWindow')();",
-      array:
-        "const receiver = []; const alias = receiver; Object.setPrototypeOf(Array.prototype, globalThis); alias.createWindow();",
-      function:
-        "const receiver = function(){}; const alias = receiver; Object.setPrototypeOf(Function.prototype, globalThis); alias.createWindow();",
-      parameter:
-        "function boot({ createWindow: start } = {}) { start(); } boot(globalThis);",
-    };
-    const files: Record<string, string> = {};
-    for (const [kind, activation] of Object.entries(activations)) {
-      for (const early of [true, false]) {
-        files[`${kind}-${early ? "early" : "late"}.js`] = `
+it("preserves aliased prototype, reflected and parameter activation", async () => {
+  const root = await createTestTempDirectory(
+    "rea-electron-prototype-parameters-",
+  );
+  const activations = {
+    callerThis: "function boot() { this.createWindow(); } boot();",
+    boundThis:
+      "function boot() { this.createWindow(); } boot.call(globalThis);",
+    numericPrototype:
+      "Object.assign(Object.prototype, globalThis); (0).createWindow();",
+    booleanPrototype:
+      "Object.assign(Object.prototype, globalThis); true.createWindow();",
+    regexpPrototype:
+      "Object.assign(Object.prototype, globalThis); /x/.createWindow();",
+    nestedGlobalPrototype:
+      "Object.setPrototypeOf(globalThis.window.Array.prototype, globalThis); [].createWindow();",
+    taggedCatch:
+      "function fail() { throw globalThis; } try { fail``; } catch ({createWindow:start}) { start(); }",
+    getterCatch:
+      "const box = { get value() { throw globalThis; } }; try { box.value; } catch ({createWindow:start}) { start(); }",
+    reflectedApply:
+      "const args = [globalThis, 'createWindow']; Reflect.get.apply(Reflect, args)();",
+    projectedReceiver:
+      "const { root } = { root: globalThis, createWindow() {} }; const early = root.createWindow; early();",
+    assignedReceiver:
+      "let root; ({ root } = { root: globalThis, createWindow() {} }); const early = root.createWindow; early();",
+    nestedReceiver:
+      "const { nested: { root } } = { nested: { root: globalThis }, createWindow() {} }; root.createWindow();",
+    catchPropagated:
+      "function fail() { throw globalThis; } try { fail(); } catch ({ createWindow: start }) { start(); }",
+    catchNested:
+      "function fail() { throw globalThis; } try { if (true) fail(); } catch ({ createWindow: start }) { start(); }",
+    objectPrototype:
+      "Object.assign(Object.prototype, globalThis); ({}).createWindow();",
+    stringPrototype:
+      "Object.setPrototypeOf(String.prototype, globalThis); ''.createWindow();",
+    lexicalThisPrototype:
+      "Object.setPrototypeOf(this.Array.prototype, globalThis); [].createWindow();",
+    reflectedTemplate:
+      "globalThis[`Reflect`].get(globalThis, 'createWindow')();",
+    reflectedOptional: "Reflect.get?.(globalThis, 'createWindow')();",
+    reflectedNamespace:
+      "const R = Reflect; R.get(globalThis, 'createWindow')();",
+    reflectedMethod:
+      "const read = Reflect.get; read(globalThis, 'createWindow')();",
+    reflectedBound:
+      "const read = Reflect.get.bind(Reflect); read(globalThis, 'createWindow')();",
+    array:
+      "const receiver = []; const alias = receiver; Object.setPrototypeOf(Array.prototype, globalThis); alias.createWindow();",
+    function:
+      "const receiver = function(){}; const alias = receiver; Object.setPrototypeOf(Function.prototype, globalThis); alias.createWindow();",
+    parameter:
+      "function boot({ createWindow: start } = {}) { start(); } boot(globalThis);",
+  };
+  const files: Record<string, string> = {};
+  for (const [kind, activation] of Object.entries(activations)) {
+    for (const early of [true, false]) {
+      files[`${kind}-${early ? "early" : "late"}.js`] = `
           const { BrowserWindow } = require("electron");
           ${early ? activation : ""}
           const webPreferences = { nodeIntegration: true };
@@ -279,48 +273,47 @@ cliTest(
           createWindow();
           throw new Error("must not execute source");
         `;
-      }
     }
-    files["index.html"] = Object.keys(files)
-      .map((name) => `<script src="${name}"></script>`)
-      .join("");
-    await writeFixtureFiles(root, files);
-    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    expect(result.statistics.parse_failures).toBe(0);
-    const windows = result.graph.nodes.filter(
-      ({ kind }) => kind === "browser-window",
-    );
-    expect(windows).toHaveLength(50);
-    for (const source of Object.keys(files).filter((name) =>
-      name.endsWith(".js"),
-    )) {
-      const observations = windows
-        .flatMap(({ observations }) => observations)
-        .filter(
-          ({ evidence }) =>
-            evidence.location.available &&
-            evidence.location.value.kind === "source-range" &&
-            evidence.location.value.source === source,
-        );
-      expect(observations).toHaveLength(1);
-      const definite =
-        source.endsWith("-late.js") &&
-        !["parameter-", "callerThis-", "boundThis-"].some((prefix) =>
-          source.startsWith(prefix),
-        );
-      expect(observations[0]?.properties).toMatchObject(
-        definite
-          ? {
-              web_preferences_status: "object-literal",
-              web_preferences: [
-                {
-                  name: "nodeIntegration",
-                  value: { status: "literal", value: true },
-                },
-              ],
-            }
-          : { web_preferences_status: "dynamic", web_preferences: [] },
+  }
+  files["index.html"] = Object.keys(files)
+    .map((name) => `<script src="${name}"></script>`)
+    .join("");
+  await writeFixtureFiles(root, files);
+  const result = await analyzeJavaScriptFixtureResult(root);
+  expect(result.statistics.parse_failures).toBe(0);
+  const windows = result.graph.nodes.filter(
+    ({ kind }) => kind === "browser-window",
+  );
+  expect(windows).toHaveLength(50);
+  for (const source of Object.keys(files).filter((name) =>
+    name.endsWith(".js"),
+  )) {
+    const observations = windows
+      .flatMap(({ observations }) => observations)
+      .filter(
+        ({ evidence }) =>
+          evidence.location.available &&
+          evidence.location.value.kind === "source-range" &&
+          evidence.location.value.source === source,
       );
-    }
-  },
-);
+    expect(observations).toHaveLength(1);
+    const definite =
+      source.endsWith("-late.js") &&
+      !["parameter-", "callerThis-", "boundThis-"].some((prefix) =>
+        source.startsWith(prefix),
+      );
+    expect(observations[0]?.properties).toMatchObject(
+      definite
+        ? {
+            web_preferences_status: "object-literal",
+            web_preferences: [
+              {
+                name: "nodeIntegration",
+                value: { status: "literal", value: true },
+              },
+            ],
+          }
+        : { web_preferences_status: "dynamic", web_preferences: [] },
+    );
+  }
+});
