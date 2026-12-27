@@ -1,7 +1,7 @@
 {
   "src/adb/AdbCommand.ts": 1,
   "src/adb/AdbConfiguration.ts": 1,
-  "src/android/AndroidMappingFile.ts": 2,
+  "src/android/AndroidMappingFile.ts": 1,
   "src/android/JadxAnalysis.ts": 1,
   "src/android/JadxFailure.ts": 2,
   "src/android/JadxSession.ts": 2,
