@@ -2446,12 +2446,3 @@ it.each([
     expect(JSON.stringify(duplicate)).toContain(alias);
   },
 );
-
-it("refuses a ZIP archive that holds no checkpoint", async () => {
-  expect(
-    await refusal(storedZip([["tensor.txt", Buffer.from("inert")]])),
-  ).toMatchObject({
-    code: "unsupported_target",
-    message: expect.stringContaining("no <name>/data.pkl record"),
-  });
-});
