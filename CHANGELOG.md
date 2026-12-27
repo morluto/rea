@@ -598,6 +598,8 @@
 
 - Stop scanning for the first divergence in saved process captures when an MCP client cancels the comparison. [#1065](https://github.com/morluto/rea/issues/1065).
 
+- Preserve recorded process-tree events and their endpoint provenance in the first divergence of a saved capture comparison. [#333](https://github.com/morluto/rea/issues/333).
+
 - Mach-O slice selection reports the file offset and available and required command bytes for truncated chained-fixups, dyld-info and dependency commands.
 
 - Preserve line breaks in long indented values when exporting CLI results as YAML.
