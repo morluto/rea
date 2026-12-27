@@ -197,13 +197,15 @@ const holdsEntries = async (
     if (prefix.length < 4) return false;
     const reader = new BinaryReader(prefix, false, "qt-rcc");
     const length = reader.u32(0);
-    if (
-      compression !== "none" &&
-      (length < ENTRY_PREFIX_BYTES - 4 || !compressedAs(reader, compression))
-    )
-      return false;
     next += 4 + length;
     if (next > end) return false;
+    if (
+      compression !== "none" &&
+      (length < ENTRY_PREFIX_BYTES - 4 ||
+        prefix.length < ENTRY_PREFIX_BYTES ||
+        !compressedAs(reader, compression))
+    )
+      return false;
     content ||= length > 0;
   }
   return content;
@@ -320,6 +322,29 @@ const treeAt = async (
   }
 };
 
+const verifiedSignatures = ({
+  nodes,
+  dataOffset,
+}: QtResourceCollection): number =>
+  dataOffset === null
+    ? -1
+    : nodes.filter(
+        (node) => node.kind === "file" && node.compression !== "none",
+      ).length;
+
+const selectReading = <T extends { readonly collection: QtResourceCollection }>(
+  readings: readonly T[],
+): T | undefined => {
+  let selected = readings[0];
+  for (const reading of readings)
+    if (
+      verifiedSignatures(reading.collection) >
+      verifiedSignatures(selected!.collection)
+    )
+      selected = reading;
+  return selected;
+};
+
 const collectionAt = async (
   source: ByteSource,
   offset: number,
@@ -327,6 +352,8 @@ const collectionAt = async (
   budgets: SearchBudgets,
 ): Promise<{ collection: QtResourceCollection; end: number } | undefined> => {
   const { directory } = budgets;
+  const readings: { collection: QtResourceCollection; end: number }[] = [];
+  let charge = 0;
   for (const nodeBytes of QT_RESOURCE_NODE_BYTES) {
     const nodes = await treeAt(source, offset, nodeBytes, budgets);
     if (nodes === undefined) continue;
@@ -340,8 +367,7 @@ const collectionAt = async (
     );
     directory.restore(mark);
     if (names === undefined) continue;
-    chargeDirectory(directory, tree.end - tree.start + names.end - names.start);
-    budgets.entries.tryCharge(nodes.length);
+    charge = Math.max(charge, tree.end - tree.start + names.end - names.start);
     const entries = storedEntries(nodes);
     const dataOffset =
       entries[0]?.offset !== 0
@@ -349,7 +375,7 @@ const collectionAt = async (
         : names.side === "after"
           ? await dataAfterNames(source, tree, names, entries)
           : await dataBeforeNames(source, tree, names, entries, floor);
-    return {
+    readings.push({
       collection: {
         nodeBytes,
         treeOffset: tree.start,
@@ -359,9 +385,13 @@ const collectionAt = async (
         names: names.names,
       },
       end: Math.max(tree.end, names.end),
-    };
+    });
   }
-  return undefined;
+  const selected = selectReading(readings);
+  if (selected === undefined) return undefined;
+  chargeDirectory(directory, charge);
+  budgets.entries.tryCharge(selected.collection.nodes.length);
+  return selected;
 };
 
 const rootOffsets = function* (chunk: Buffer): Generator<number> {
