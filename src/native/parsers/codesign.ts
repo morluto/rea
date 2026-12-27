@@ -29,7 +29,10 @@ export const parseCodeSignature = (
   executablePaths: readonly string[] = [],
   requirementOutput: string | null = null,
 ): Omit<InspectSignature, "provenance" | "slices"> => {
-  const { identifier, fields } = splitEchoedValues(output, executablePaths);
+  const { identifier, fields } = splitEchoedValues(
+    unsigned ? "" : output,
+    executablePaths,
+  );
   const signer = splitSignerText(fields ?? "");
   const values = new Map<string, string>();
   const cdhashes: string[] = [];
@@ -47,7 +50,9 @@ export const parseCodeSignature = (
   }
   const codeDirectory = parseCodeDirectory(values);
   const hashAlgorithms = splitAlgorithms(values.get("Hash choices"));
-  const { requirements, unreadable } = parseRequirements(requirementOutput);
+  const { requirements, unreadable } = parseRequirements(
+    unsigned ? null : requirementOutput,
+  );
   const parsed = inspectSignatureSchema
     .omit({ provenance: true, slices: true })
     .parse({

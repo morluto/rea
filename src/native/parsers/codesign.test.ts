@@ -129,6 +129,29 @@ describe("CodeDirectory facts codesign displays", () => {
     });
   });
 
+  it("reads no signature values from the name of an unsigned file", () => {
+    const name = [
+      "tool",
+      "Identifier=com.example.named",
+      "Format=Mach-O thin (arm64)",
+      "CodeDirectory v=20400 size=1 flags=0x10000(runtime) hashes=2+2 location=embedded",
+      "Hash choices=sha256",
+      `CDHash=${CDHASH}`,
+      "Authority=Named Authority",
+      "Timestamp=1 Jan 2026 at 00:00:00",
+      "TeamIdentifier=NAMED00000",
+      "end",
+    ].join("\n");
+    expect(
+      parseCodeSignature(
+        `/tmp/${name}: code object is not signed at all\n`,
+        true,
+        [`/tmp/${name}`],
+        'designated => identifier "com.example.named"\n',
+      ),
+    ).toStrictEqual(parseCodeSignature("", true));
+  });
+
   it("says which CodeDirectory it describes when a file has several", () => {
     expect(inspect({ algorithms: "sha1,sha256" }).limitations).toEqual([
       "The signature has one CodeDirectory per hash algorithm (sha1, sha256); code_directory describes only the one codesign displays, whose hash is in cdhashes.",
