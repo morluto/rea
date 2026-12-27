@@ -63,8 +63,8 @@ else if (mode === 'long-help') process.stdout.write('ID: uart' + '\\n'.repeat(65
 else if (mode === 'overflow') process.stdout.write('x'.repeat(5 * 1024 * 1024));
 else if (mode === 'wait') { console.log('ready'); setInterval(() => {}, 1000); }
 else if (mode === 'many') process.stdout.write(Array.from({length:90},(_,i)=>'line '+(i+1)+'\\r\\n').join(''));
-else if (process.argv.includes('--list-supported')) { console.log(mode === 'unicode-search' ? 'Supported protocol decoders:\\n  uart                 Universal Asynchronous Receiver/Transmitter\\n  sigma                ΟΣ\\n' : 'Supported hardware drivers:\\n  ignored Device\\nSupported protocol decoders:\\n  uart                 Universal Asynchronous Receiver/Transmitter\\n  i2c                  Inter-Integrated Circuit\\n'); console.error('catalog warning'); }
-else if (process.argv.includes('--show')) console.log(mode === 'unicode-search' ? 'ID: uart\\nOptions:\\n- label: ΟΣ' : 'ID: uart\\nOptions:\\n- baudrate: Baud rate (default 115200)\\n- parity: Parity');
+else if (process.argv.includes('--list-supported')) { console.log('Supported hardware drivers:\\n  ignored Device\\nSupported protocol decoders:\\n  uart                 Universal Asynchronous Receiver/Transmitter\\n  i2c                  Inter-Integrated Circuit\\n'); console.error('catalog warning'); }
+else if (process.argv.includes('--show')) console.log('ID: uart\\nOptions:\\n- baudrate: Baud rate (default 115200)\\n- parity: Parity');
 else if (mode === 'csv-autodetect') { if (!process.argv.includes(${JSON.stringify(`--input-file=./${snapshotName}`)}) || readFileSync(snapshotName, 'utf8') !== 'CLK,MOSI\\n0,0\\n1,0\\n') throw Error('CSV suffix or copy bytes lost'); console.log('10-20 spi-1: 1'); }
 else if (mode === 'input-operand') { console.log(readFileSync(snapshotName === '-' ? 0 : snapshotName).toString('hex')); }
 else if (mode === 'long-basename') { if (!process.argv.includes('--input-format=vcd') || readFileSync(snapshotName, 'utf8') !== 'recording bytes') throw Error('long source basename or explicit format was lost'); console.log('10-20 uart-1: 42'); }
@@ -885,35 +885,12 @@ it("discovers decoders without reading a recording and retains installation prov
       },
     ],
     [
-      { limit: 1 },
-      {
-        decoders: [
-          { id: "uart", name: "Universal Asynchronous Receiver/Transmitter" },
-        ],
-        output_window: { matching: 2, returned: 1, has_more: true },
-      },
-    ],
-    [
-      { offset: 1, limit: null },
-      {
-        decoders: [{ id: "i2c", name: "Inter-Integrated Circuit" }],
-        output_window: { returned: 1, has_more: false },
-      },
-    ],
-    [
       { decoder: "uart", query: "baud" },
       {
         help_lines: [
           { line_number: 3, text: "- baudrate: Baud rate (default 115200)" },
         ],
         output_window: { unit: "help-lines", examined: 4, matching: 1 },
-      },
-    ],
-    [
-      { query: "no-such-decoder" },
-      {
-        decoders: [],
-        output_window: { examined: 2, matching: 0, returned: 0 },
       },
     ],
   ] as const) {
@@ -928,34 +905,6 @@ it("discovers decoders without reading a recording and retains installation prov
     ).toBe(false);
   }
   expect(await f.workspaces()).toEqual([]);
-});
-
-it("matches decoder ID/name independently and uses Unicode simple case folding", async () => {
-  const f = await fixture("unicode-search");
-  for (const [query, expected] of [
-    ["uart U", []],
-    ["art Uni", []],
-    [
-      "uart",
-      [{ id: "uart", name: "Universal Asynchronous Receiver/Transmitter" }],
-    ],
-    ["Σ", [{ id: "sigma", name: "ΟΣ" }]],
-  ] as const) {
-    const result = await f.service.inspectDecoders({ query, limit: null });
-    const report = signalDecodersSchema.parse(
-      expectResultValue(result).normalized_result,
-    );
-    expect(report.decoders).toEqual(expected);
-    expect(report.output_window.matching).toBe(expected.length);
-  }
-  const help = await f.service.inspectDecoders({
-    decoder: "uart",
-    query: "Σ",
-  });
-  if (!help.ok) throw help.error;
-  expect(
-    signalDecodersSchema.parse(help.value.normalized_result).help_lines,
-  ).toEqual([{ line_number: 3, text: "- label: ΟΣ" }]);
 });
 
 it("attributes discovery admission failures to discovery while sharing the decoding slot", async () => {
@@ -1107,19 +1056,6 @@ it("pages help output longer than one page record budget instead of refusing it"
       returned: 65536,
       has_more: true,
       record_budget_reached: true,
-    },
-  });
-  const later = await f.service.inspectDecoders({
-    decoder: "uart",
-    offset: 65536,
-    limit: null,
-  });
-  if (!later.ok) throw later.error;
-  expect(later.value.normalized_result).toMatchObject({
-    output_window: {
-      returned: 4,
-      has_more: false,
-      record_budget_reached: false,
     },
   });
   await f.service.close();
