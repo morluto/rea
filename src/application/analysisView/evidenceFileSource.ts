@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 import { requireAuthenticationHeadroom } from "../JsonAuthenticationHeadroom.js";
 import { authenticateOwnedEvidenceBundleValue } from "../EvidenceBundleFiles.js";
 import type { ArtifactResourceScope } from "../../resources/index.js";
@@ -12,7 +13,7 @@ import { err, ok, type Result } from "../../domain/result.js";
 import type { Evidence } from "../../domain/evidence.js";
 import { jsonStringByteLength } from "../../domain/jsonStringByteLength.js";
 import {
-  safeParseImmutableEvidence,
+  safeParseOwnedImmutableEvidenceSteps,
   unsupportedEvidenceFormatError,
 } from "../../domain/evidenceValidation.js";
 import { isUnsupportedEvidenceFormat } from "../../domain/evidenceFormat.js";
@@ -182,20 +183,32 @@ const readEvidenceFileContents = async (
     description: "Insufficient heap headroom to authenticate the Evidence file",
   });
   if (!headroom.ok) return headroom;
-  const parsed = safeParseImmutableEvidence(value);
-  if (!parsed.ok)
-    return err(
-      isUnsupportedEvidenceFormat(parsed.error)
-        ? unsupportedEvidenceFormatError(parsed.error)
-        : new EvidenceFileError("read", "wrong-kind", {
-            path,
-            cause: parsed.error,
-            contentIssues: boundedContentIssues(parsed.error.issues, value),
-            userMessage:
-              "The selected file does not contain valid Evidence. Repair or recreate the file and try again.",
-          }),
-    );
-  return ok({ kind: "record", record: parsed.value });
+  const steps = safeParseOwnedImmutableEvidenceSteps(value);
+  try {
+    let step = steps.next();
+    while (!step.done) {
+      if (signal !== undefined) await dispatchQueuedInterrupts();
+      if (signal?.aborted) return err(cancelledBy(operation, signal));
+      step = steps.next();
+    }
+    if (signal?.aborted) return err(cancelledBy(operation, signal));
+    const parsed = step.value;
+    if (!parsed.ok)
+      return err(
+        isUnsupportedEvidenceFormat(parsed.error)
+          ? unsupportedEvidenceFormatError(parsed.error)
+          : new EvidenceFileError("read", "wrong-kind", {
+              path,
+              cause: parsed.error,
+              contentIssues: boundedContentIssues(parsed.error.issues, value),
+              userMessage:
+                "The selected file does not contain valid Evidence. Repair or recreate the file and try again.",
+            }),
+      );
+    return ok({ kind: "record", record: parsed.value });
+  } finally {
+    steps.return(undefined as never);
+  }
 };
 
 const selectEvidenceFileSource = async (
