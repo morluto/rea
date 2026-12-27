@@ -4,7 +4,10 @@ import type { BridgeMaxRequestBytes } from "../config/bridgeMaxRequestBytes.js";
 import type { GhidraCancelGrace } from "../config/ghidraCancelGrace.js";
 import type { GhidraCheckpointSaveWait } from "../config/ghidraCheckpointSaveWait.js";
 import type { BridgeMaxReplyBytes } from "../config/bridgeMaxReplyBytes.js";
-import type { UniversalMachOSlice } from "../domain/binaryTargetTypes.js";
+import type {
+  UniversalMachOSlice,
+  MachODebugCompanion,
+} from "../domain/binaryTargetTypes.js";
 import type { Result } from "../domain/result.js";
 import type { LinuxCgroupMemoryState } from "../process/LinuxCgroupMemory.js";
 import type { OwnedFileHandle } from "../filesystem/OwnedFileHandle.js";
@@ -25,7 +28,7 @@ export interface GhidraRequestOptions {
   readonly interrupt?: AbortSignal;
   readonly timeoutMs?: number;
   readonly limits?: GhidraAdmittedLimits;
-  readonly onAdmitted?: () => void;
+  readonly onAdmitted?: (requestId: number) => void;
 }
 
 export interface GhidraAdmittedLimits {
@@ -50,10 +53,12 @@ export type GhidraDiagnostic =
 export interface GhidraClientOptions {
   readonly launcher: GhidraLauncher;
   readonly runId?: string;
+  readonly diagnosticsDir?: string;
   readonly targetPath: string;
   readonly targetSha256: string;
   readonly companionDsymSha256?: string | null;
   readonly existingProject?: boolean;
+  readonly debugCompanion?: MachODebugCompanion;
   readonly checkpoint?: GhidraCheckpointSelection;
   readonly universalSlice?: UniversalMachOSlice;
   readonly universalContainerImport?: boolean;

@@ -1631,25 +1631,40 @@ const walkModuleSources = (
   return "no-match";
 };
 
-const moduleAcquisitionSyntax = new WeakMap<t.Program, boolean>();
+interface ModuleAcquisitionSyntax {
+  readonly dynamicImport: boolean;
+  readonly builtinGetter: boolean;
+}
+
+const moduleAcquisitionSyntax = new WeakMap<
+  t.Program,
+  ModuleAcquisitionSyntax
+>();
+
+const moduleAcquisitionSyntaxOf = (
+  state: JavaScriptSemanticAnalysisState,
+): ModuleAcquisitionSyntax => {
+  const cached = moduleAcquisitionSyntax.get(state.program);
+  if (cached !== undefined) return cached;
+  let dynamicImport = false;
+  let builtinGetter = false;
+  traverseJavaScriptValueAst(state.program, state.erasedSyntaxNodes, {
+    enter: (node) => {
+      if (t.isImportExpression(node)) dynamicImport = true;
+      else if (semanticStaticPropertyKey(node, false) === "getBuiltinModule")
+        builtinGetter = true;
+    },
+  });
+  const found = { dynamicImport, builtinGetter };
+  moduleAcquisitionSyntax.set(state.program, found);
+  return found;
+};
 
 export const hasModuleAcquisitionSyntax = (
   state: JavaScriptSemanticAnalysisState,
 ): boolean => {
-  const cached = moduleAcquisitionSyntax.get(state.program);
-  if (cached !== undefined) return cached;
-  let found = false;
-  traverseJavaScriptValueAst(state.program, state.erasedSyntaxNodes, {
-    enter: (node) => {
-      if (
-        t.isImportExpression(node) ||
-        semanticStaticPropertyKey(node, false) === "getBuiltinModule"
-      )
-        found = true;
-    },
-  });
-  moduleAcquisitionSyntax.set(state.program, found);
-  return found;
+  const { dynamicImport, builtinGetter } = moduleAcquisitionSyntaxOf(state);
+  return dynamicImport || builtinGetter;
 };
 
 export const semanticAcquiredModuleOrigin = (
@@ -1663,7 +1678,10 @@ export const semanticAcquiredModuleOrigin = (
     if (!awaited) return undefined;
     specifier = stringValue(value.source);
     resolutionMode = "import";
-  } else if (t.isCallExpression(value) || t.isOptionalCallExpression(value)) {
+  } else if (
+    (t.isCallExpression(value) || t.isOptionalCallExpression(value)) &&
+    moduleAcquisitionSyntaxOf(state).builtinGetter
+  ) {
     const ambient = createAmbientPathResolver(state, true);
     const interop = semanticModuleInteropWithAmbientWrites(state);
     const invocation = interop.intrinsicInvocation(value, (callee) => {
@@ -2014,6 +2032,19 @@ const isConditionalRequireAt = (
   return !ambientBindingMayObserveWriteAt(state, node, "require");
 };
 
+const isWrapperRequireCall = (
+  callee: t.Identifier,
+  call: t.CallExpression | t.OptionalCallExpression,
+  state: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const binding = resolveSemanticBindingState(state, callee, "require");
+  return binding === undefined
+    ? javaScriptRuntimeContext(state.program) !== "module" &&
+        !semanticResolutionBlocked(state, callee, "require")
+    : isUnmodifiedCommonJsWrapperBinding(callee, "require", state) ||
+        isWrapperRequireInitializerCall(binding, call, state);
+};
+
 export const semanticRequireOriginCandidate = (
   node: t.Node | null | undefined,
   state: JavaScriptSemanticAnalysisState,
@@ -2044,16 +2075,7 @@ export const semanticRequireOriginCandidate = (
           use,
         )
       : commonJsDelegateChangedAt(current, state, use) ||
-        (binding !== undefined &&
-          !isUnmodifiedCommonJsWrapperBinding(
-            current.callee,
-            "require",
-            state,
-          ) &&
-          !isWrapperRequireInitializerCall(binding, current, state)) ||
-        (binding === undefined &&
-          (javaScriptRuntimeContext(state.program) === "module" ||
-            semanticResolutionBlocked(state, current.callee, "require"))) ||
+        !isWrapperRequireCall(current.callee, current, state) ||
         ambientBindingMayObserveWriteAt(state, current, "require")
   )
     return undefined;
@@ -2068,6 +2090,30 @@ export const semanticRequireOriginCandidate = (
           ...(candidate ? { loaderAuthority: "candidate" as const } : {}),
         },
         call: current,
+      };
+};
+
+export const semanticReplaceableRequireOrigin = (
+  node: t.Node,
+  state: JavaScriptSemanticAnalysisState,
+): JavaScriptModuleOrigin | undefined => {
+  const proven = semanticRequireOriginCandidate(node, state)?.origin;
+  if (proven !== undefined) return proven;
+  const call = unwrapJavaScriptExpression(node).node;
+  if (
+    !t.isCallExpression(call) ||
+    !t.isIdentifier(call.callee, { name: "require" }) ||
+    !isWrapperRequireCall(call.callee, call, state)
+  )
+    return undefined;
+  const specifier = stringValue(call.arguments[0]);
+  return specifier === undefined
+    ? undefined
+    : {
+        specifier,
+        importedPath: [],
+        resolutionMode: "require",
+        loaderAuthority: "candidate",
       };
 };
 

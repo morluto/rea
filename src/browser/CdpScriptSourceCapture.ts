@@ -1,4 +1,4 @@
-import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { cancelledBy, isAborted } from "../domain/analysisErrorCore.js";
 import type { BrowserObservationOperation } from "../domain/browserObservationErrors.js";
 import type { CdpConnection } from "./CdpConnection.js";
 import type { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
@@ -31,7 +31,7 @@ export const capturePassiveCdpScriptSource = async (input: {
     );
   };
   const throwIfCancelled = () => {
-    if (input.signal?.aborted === true)
+    if (isAborted(input.signal))
       throw cancelledBy(input.operation, input.signal);
   };
   throwIfCancelled();
@@ -49,7 +49,7 @@ export const capturePassiveCdpScriptSource = async (input: {
     return sourceResult(text);
   } catch (cause: unknown) {
     throwIfCancelled();
-    if (input.sourceBudget.timedOut) return omitForBudget();
+    if (input.sourceBudget.deadlineFailed(cause)) return omitForBudget();
     throw cause;
   }
 };

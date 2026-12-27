@@ -25,6 +25,7 @@ export interface HelpCommandRow {
 
 export interface GlobalOptionsHelp {
   readonly formats: readonly string[];
+  readonly recordStream?: boolean;
   readonly custom?: z.ZodObject | undefined;
   readonly root?:
     | { readonly integrations: readonly HelpCommandRow[] }
@@ -128,34 +129,42 @@ const synopsis = (name: string, args: ReturnType<typeof fields>): string =>
 
 const globalOptionRows = ({
   formats,
+  recordStream,
   root,
 }: GlobalOptionsHelp): HelpCommandRow[] =>
   [
-    optionRow(
-      "filter-output <keys>",
-      "Filter output by key paths (e.g. foo,bar.baz,a[0,3])",
-    ),
     optionRow(`format <${formats.join("|")}>`, "Output format"),
-    ...(formats.some(isTableFormat)
-      ? [
-          optionRow(
-            "columns <fields>",
-            "Comma-separated row fields for --format csv or tsv, in output order",
-          ),
-        ]
-      : []),
     optionRow("help", "Show help"),
-    optionRow("json", "Shorthand for --format json"),
     optionRow("llms, --llms-full", "Print LLM-readable manifest"),
     optionRow("schema", "Show JSON Schema for command"),
-    optionRow("token-count", "Print token count of output (instead of output)"),
-    optionRow("token-limit <n>", "Limit output to n tokens"),
-    optionRow("token-offset <n>", "Skip first n tokens of output"),
-    optionRow("full-output", "Show full output envelope"),
-    optionRow(
-      "no-retain",
-      "Write no over-budget result to the retained-Evidence cache",
-    ),
+    ...(recordStream
+      ? []
+      : [
+          optionRow(
+            "filter-output <keys>",
+            "Filter output by key paths (e.g. foo,bar.baz,a[0,3])",
+          ),
+          ...(formats.some(isTableFormat)
+            ? [
+                optionRow(
+                  "columns <fields>",
+                  "Comma-separated row fields for --format csv or tsv, in output order",
+                ),
+              ]
+            : []),
+          optionRow("json", "Shorthand for --format json"),
+          optionRow(
+            "token-count",
+            "Print token count of output (instead of output)",
+          ),
+          optionRow("token-limit <n>", "Limit output to n tokens"),
+          optionRow("token-offset <n>", "Skip first n tokens of output"),
+          optionRow("full-output", "Show full output envelope"),
+          optionRow(
+            "no-retain",
+            "Write no over-budget result to the retained-Evidence cache",
+          ),
+        ]),
     ...(root === undefined
       ? []
       : [
@@ -219,6 +228,7 @@ export const formatRegisteredCommandHelp = (
     alias: definition.alias,
     globalOptions: {
       ...commandGlobalOptions,
+      recordStream: definition.outputPolicy === "jsonl-stream",
       formats: reportFormatsFor(definition) ?? CLI_OUTPUT_FORMATS,
     },
   });

@@ -9,18 +9,24 @@ import {
 } from "../../src/domain/artifactGraph.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import { optionalZip64Archive } from "../fixtures/optionalZip64.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
 cliTest(
-  "inspects and extracts optional ZIP64 through CLI and MCP without changing source identity",
+  "inspects and extracts optional ZIP64 with a split-disk marker in its comment through CLI and MCP without changing source identity",
   async ({ cli }) => {
     const writer = new ZipWriter(new Uint8ArrayWriter());
     await writer.add("a.txt", new TextReader("alpha\n"), { level: 0 });
     await writer.add("b.txt", new TextReader("bravo\n"), { level: 0 });
+    const comment = Buffer.alloc(22);
+    comment.writeUInt32LE(0x06054b50);
+    comment.writeUInt16LE(1, 4);
+    comment.writeUInt32LE(0xffffffff, 12);
     const { bytes } = optionalZip64Archive(await writer.close(), {
       firstRecordBytes: 76,
+      comment,
     });
     const original = Buffer.from(bytes);
     const root = await createTestTempDirectory("rea-optional-zip64-cli-");
@@ -107,5 +113,50 @@ cliTest(
     } finally {
       expect((await call("close_binary", {})).isError).not.toBe(true);
     }
+  },
+);
+
+cliTest(
+  "distinguishes a cut empty ZIP64 footer from an impossible record size through CLI and MCP",
+  async ({ cli }) => {
+    const writer = new ZipWriter(new Uint8ArrayWriter());
+    const { bytes } = optionalZip64Archive(await writer.close());
+    expect(bytes).toHaveLength(98);
+    const root = await createTestTempDirectory("rea-empty-zip64-");
+    const call = await cli.sharedMcpCall!();
+    const inspect = async (name: string, data: Buffer) => {
+      const path = join(root, name);
+      await writeFile(path, data);
+      const output = await cli.run({
+        arguments: ["inspect-artifact", path, "--json"],
+      });
+      expect(output.exitCode, output.stderr).toBe(1);
+      const { error } = parseMcpToolError(
+        await call("inspect_artifact", { path }),
+      );
+      expect(output.json).toMatchObject({
+        code: error.code,
+        category: error.category,
+        retry_class: error.retry_class,
+      });
+      expect(output.json).toHaveProperty("details", error.details);
+      expect(error).toMatchObject({
+        code: "unsupported_target",
+        details: { format: "zip" },
+      });
+      return error.details;
+    };
+    expect(await inspect("cut.zip", bytes.subarray(0, -1))).toMatchObject({
+      failure_kind: "truncated",
+      offset: 0,
+      field: "directory",
+      available_bytes: 97,
+      required_bytes: 98,
+    });
+    const invalid = Buffer.from(bytes.subarray(0, 56));
+    invalid.writeBigUInt64LE(43n, 4);
+    const details = await inspect("invalid.zip", invalid);
+    expect(details).toMatchObject({ failure_kind: "malformed" });
+    expect(details).not.toHaveProperty("required_bytes");
   },
 );

@@ -29,16 +29,18 @@ describe("mcpInputRefusal", () => {
       if (parsed.success) continue;
       const refusal = mcpInputRefusal({
         tool: "compare_web_captures",
-        validation: { issues: parsed.error.issues, input },
-        text: "",
+        validation: {
+          issues: parsed.error.issues,
+          input,
+          schema: browserCaptureComparisonRequestSchema,
+        },
         budget: 32_768,
         admission: undefined,
       });
-      expect(refusal).toBeDefined();
-      expect(refusal?.userMessage).toBe(
+      expect(refusal.userMessage).toBe(
         "The arguments for MCP tool compare_web_captures do not match its input contract.",
       );
-      expect(refusal?.issues).toEqual([
+      expect(refusal.issues).toEqual([
         {
           path: [],
           reason: "invalid_value",

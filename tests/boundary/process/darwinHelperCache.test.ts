@@ -20,11 +20,11 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeFakeXcrun } from "../../fixtures/darwinHelperToolchain.js";
 import { waitFor } from "../../support/testWait.js";
 import {
-  aclListingGrantsWrite,
   createDarwinHelperCache,
   darwinHelperCacheDirectory,
   defaultDarwinHelperCacheDirectory,
 } from "../../../src/process/DarwinHelperCache.js";
+import { aclListingGrantsWrite } from "../../../src/process/PrivateCacheDirectory.js";
 import { createDarwinProcessRunTokenReader } from "../../../src/process/DarwinProcessRunTokenReader.js";
 import { createSystemProcessOwnershipHost } from "../../../src/process/ProcessOwnershipObservation.js";
 

@@ -21,6 +21,7 @@ const walk = (
   abbrev: Buffer | null,
   extra: {
     readonly str?: Buffer;
+    readonly lineStr?: Buffer;
     readonly strOffsets?: Buffer;
     readonly little?: boolean;
     readonly pageOffset?: number;
@@ -33,7 +34,7 @@ const walk = (
     info,
     abbrev,
     str: extra.str ?? null,
-    lineStr: null,
+    lineStr: extra.lineStr ?? null,
     strOffsets: extra.strOffsets ?? null,
     little: extra.little ?? true,
     infoFileOffset:
@@ -84,6 +85,97 @@ it.each([2, 3, 4])(
   },
 );
 
+it.each([0x15, 0x1b, 0x1f01, 0x22, 0x23])(
+  "distinguishes complete ULEB128 operands from truncation for form %i",
+  (form) => {
+    const abbrev = compileUnitAbbrev([
+      { name: 0x03, form },
+      { name: 0x25, form: 0x08 },
+    ]);
+    const read = (operand: Buffer, suffix = Buffer.from("next\0")) =>
+      walk(compileUnit({ version: 5, attributes: [operand, suffix] }), abbrev)
+        .units[0];
+    for (const operand of [
+      uleb(2 ** 53),
+      Buffer.concat([Buffer.alloc(9, 0x80), Buffer.of(0x7f)]),
+    ]) {
+      expect(read(operand)).toMatchObject({
+        die_complete: true,
+        name: { state: "unresolved", value: null },
+        producer: { state: "present", value: "next" },
+        issues: [
+          {
+            code: "value_out_of_range",
+            detail: "Unsigned LEB128 operand exceeds the exact integer range",
+          },
+        ],
+      });
+    }
+    const padded = Buffer.concat([Buffer.alloc(9, 0x80), Buffer.of(0)]);
+    for (const value of [padded, uleb(0), uleb(Number.MAX_SAFE_INTEGER)]) {
+      expect(read(value)).toMatchObject({
+        die_complete: true,
+        producer: { state: "present", value: "next" },
+        issues: [
+          {
+            code: "string_unresolved",
+            detail: "Attribute form did not carry a string",
+          },
+        ],
+      });
+    }
+    expect(read(Buffer.of(0x80), Buffer.alloc(0))).toMatchObject({
+      die_complete: false,
+      producer: { state: "unknown" },
+      issues: [
+        { code: "truncated_die", detail: "DIE attribute value is truncated" },
+      ],
+    });
+  },
+);
+
+it("keeps the failing operand's meaning for indirect, indexed, and wide forms", () => {
+  const large = uleb(2 ** 53);
+  const offset = Buffer.alloc(8);
+  offset.writeBigUInt64LE(1n << 53n);
+  const read = (name: number, form: number, operand: Buffer) =>
+    walk(
+      compileUnit({ dwarf64: true, version: 5, attributes: [operand] }),
+      compileUnitAbbrev([{ name, form }]),
+    ).units[0]?.issues;
+  const range = (detail: string) => [{ code: "value_out_of_range", detail }];
+  for (const name of [0x13, 0x72])
+    expect(read(name, 0x16, Buffer.concat([uleb(0x15), large]))).toEqual(
+      range("Unsigned LEB128 operand exceeds the exact integer range"),
+    );
+  for (const form of [0x1a, 0x1f02])
+    expect(read(0x03, form, large)).toEqual(
+      range("String index exceeds the exact integer range"),
+    );
+  for (const form of [0x0e, 0x1f])
+    expect(read(0x03, form, offset)).toEqual(
+      range("String offset exceeds the exact integer range"),
+    );
+  expect(read(0x11, 0x1b, large)).toEqual([]);
+});
+
+it("keeps a unit with a reserved zero abbreviation tag incomplete", () => {
+  const abbrev = abbrevTable([
+    { code: 1, tag: 0, children: false, attributes: [] },
+  ]);
+  const parsed = walk(compileUnit({ code: 1 }), abbrev);
+  expect(parsed.units[0]).toMatchObject({
+    tag: null,
+    die_complete: false,
+    issues: [
+      {
+        code: "abbrev_malformed",
+        detail: "Abbreviation tag must be nonzero",
+      },
+    ],
+  });
+});
+
 it("reads a unit DIE and stops when a later length does not frame the next unit", () => {
   const named = namedUnit({ name: "kept.c" });
   const parsed = walk(
@@ -104,20 +196,61 @@ it("reads a unit DIE and stops when a later length does not frame the next unit"
   });
 });
 
-it("records an abbreviation offset past the section and still returns the next framed unit", () => {
-  const first = compileUnit({ abbrevOffset: 0x00ffffff, attributes: [] });
-  const second = namedUnit({ name: "next.c" });
-  const parsed = walk(Buffer.concat([first, second.info]), second.abbrev);
-  expect(parsed.coverage).toEqual({ status: "complete", reason: null });
-  expect(parsed.total_units).toBe(2);
-  expect(parsed.units[0]?.issues.map((issue) => issue.code)).toContain(
-    "abbrev_offset_out_of_range",
-  );
-  expect(parsed.units[1]?.name).toEqual({
-    state: "present",
-    value: "next.c",
-  });
-});
+it.each(["at", "past"] as const)(
+  "reports an abbreviation offset %s the section end and reads the next framed unit",
+  (where) => {
+    const second = namedUnit({ name: "next.c" });
+    const offset = where === "at" ? second.abbrev.length : 0x00ffffff;
+    const first = compileUnit({ abbrevOffset: offset, attributes: [] });
+    const parsed = walk(Buffer.concat([first, second.info]), second.abbrev);
+    expect(parsed.coverage).toEqual({ status: "complete", reason: null });
+    expect(parsed.total_units).toBe(2);
+    expect(parsed.units[0]).toMatchObject({
+      abbrev_offset: offset,
+      die_complete: false,
+      issues: [
+        {
+          code: "abbrev_offset_out_of_range",
+          detail: `Abbreviation offset ${String(offset)} is outside .debug_abbrev`,
+        },
+      ],
+    });
+    expect(parsed.units[1]?.name).toEqual({
+      state: "present",
+      value: "next.c",
+    });
+  },
+);
+
+it.each([0x0e, 0x1f])(
+  "distinguishes an empty string from a missing byte for form %i",
+  (form) => {
+    const abbrev = compileUnitAbbrev([{ name: 0x03, form }]);
+    const read = (section: Buffer, offset: number) =>
+      walk(
+        compileUnit({
+          version: 5,
+          attributes: [Buffer.from([offset, 0, 0, 0])],
+        }),
+        abbrev,
+        form === 0x0e ? { str: section } : { lineStr: section },
+      ).units[0];
+    expect(read(Buffer.from("abc\0"), 3)?.name).toEqual({
+      state: "present",
+      value: "",
+    });
+    expect(read(Buffer.from("abc"), 2)?.issues).toEqual([
+      { code: "string_unresolved", detail: "String is not NUL-terminated" },
+    ]);
+    for (const section of [Buffer.alloc(0), Buffer.from("abc\0")])
+      expect(read(section, section.length)?.issues).toEqual([
+        {
+          code: "string_unresolved",
+          detail: "String offset is outside its section",
+        },
+      ]);
+  },
+);
 
 it("names an unknown form and continues to the next unit", () => {
   const abbrev = abbrevTable([

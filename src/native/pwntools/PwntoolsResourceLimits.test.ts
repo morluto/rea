@@ -3,6 +3,8 @@ import { join } from "node:path";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { OwnedCommandFailure } from "../../process/OwnedCommand.js";
 import type { ProviderProcessSnapshot } from "../../process/ProviderProcess.js";
@@ -32,16 +34,12 @@ it.each([
   async (written, marker) => {
     const root = await createTestTempDirectory("rea-pwntools-marker-");
     await writeFile(join(root, "resource.failure"), written);
-    const resources = new ArtifactResourceScope();
-    try {
-      const evidence = await readPwntoolsFailureEvidence(
-        memoryExit,
-        root,
-        resources,
-      );
-      expect(evidence.marker).toEqual(marker);
-    } finally {
-      await resources.close();
-    }
+    const resources = closedAfterTest(new ArtifactResourceScope());
+    const evidence = await readPwntoolsFailureEvidence(
+      memoryExit,
+      root,
+      resources,
+    );
+    expect(evidence.marker).toEqual(marker);
   },
 );

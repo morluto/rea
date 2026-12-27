@@ -133,6 +133,13 @@ give the same two counts:
   `contextBridge.exposeInMainWorld`, it can report `recovered` with
   `context_bridge_apis: 1`. The two zero counts alone would miss that API.
 
+Also check `normalized_result.summary.unproven`. It appears when REA found
+Electron calls but can't prove that they reach Electron, and counts the windows,
+bridges, IPC operations and main handlers left out of the counts above. One
+cause is a Webpack bundle containing code that can replace a loaded module, such
+as `require-in-the-middle`. Those graph nodes carry
+`loader_authority: "candidate"`. Treat them as leads to check.
+
 For a question about known entry sources, supply exact artifact-relative file
 paths in `source_paths`, or repeat `--source-path` on either CLI route:
 

@@ -254,6 +254,27 @@ describe("Nintendo DS ROM reader", () => {
     ).toBe(true);
   });
 
+  it("reports nonzero bytes in the cartridge unreadable area as unknown coverage", async () => {
+    const rom = ndsRomFixture();
+    rom.write("HIDDEN", 0x1000, "latin1");
+    const result = await read(rom);
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "6 nonzero byte(s) in the DS cartridge unreadable area, the first at offset 4096, were not exposed as entries.",
+        ],
+      },
+    ]);
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "arm9.bin",
+      "arm7.bin",
+      "overlays/arm9/overlay_0000.bin",
+      "data/readme.txt",
+      "data/data/a.bin",
+    ]);
+  });
+
   it("keeps an untrimmed dump padded to the cartridge capacity complete", async () => {
     const base = ndsRomFixture();
     const rom = Buffer.concat([

@@ -36,8 +36,20 @@ async function packedCoverage() {
   const row: unknown[] = JSON.parse(
     zstdDecompressSync(Buffer.from(counters!, "base64")).toString(),
   )["branch.ts"];
+  map.addFileCoverage({
+    path: "empty.json",
+    statementMap: {},
+    s: {},
+    fnMap: {},
+    f: {},
+    branchMap: {},
+    b: {},
+  });
+  const combined = new Reporter({});
+  combined.onCoverage(map);
   return {
     provider,
+    combined: combined.coverage,
     valid: reporter.coverage,
     withCounts: (index: number, counts: unknown[]) => {
       const encoded = JSON.stringify({ "branch.ts": row.with(index, counts) });
@@ -68,4 +80,55 @@ it("preserves Istanbul's fallback for non-numeric scalar counts on either side",
   const statement = { s: { 0: null }, f: { 0: 6 }, b: { 0: [2, 0] } };
   const fn = { s: { 0: 4 }, f: { 0: null }, b: { 0: [2, 0] } };
   expect(results).toEqual([statement, statement, fn, fn]);
+});
+
+it("shares merged line hits and threshold summaries only during read-only reporting", async () => {
+  const { provider, combined: valid } = await packedCoverage();
+  const reporters = [["text"]];
+  Object.assign(provider, { resolveOptions: () => ({ reporter: reporters }) });
+  const failure = new Error("report failed");
+  const retained: Array<() => number | undefined> = [];
+  provider.generateReports = async function (map) {
+    const file = map.fileCoverageFor("branch.ts");
+    const lines = file.getLineCoverage();
+    expect(lines[1]).toBe(4);
+    expect(file.getLineCoverage()).toBe(lines);
+    const summary = file.toSummary();
+    expect(summary.branches).toMatchObject({ covered: 1, total: 2 });
+    const threshold = this.createCoverageMap();
+    threshold.addFileCoverage(file);
+    const copy = threshold.fileCoverageFor(file.path);
+    expect(copy.toSummary()).toBe(summary);
+    const empty = map.fileCoverageFor("empty.json");
+    const htmlSummary = empty.toSummary();
+    htmlSummary.branches.pct = 0;
+    threshold.addFileCoverage(empty);
+    expect(threshold.fileCoverageFor(empty.path).toSummary().branches.pct).toBe(
+      100,
+    );
+    const other = this.createCoverageMap();
+    other.addFileCoverage({ ...file.toJSON(), s: { 0: 0 } });
+    expect(other.getCoverageSummary().statements.covered).toBe(0);
+    retained.push(() => {
+      file.resetHits();
+      expect(file.toSummary().branches.covered).toBe(0);
+      expect(copy.toSummary().branches.covered).toBe(0);
+      return file.getLineCoverage()[1];
+    });
+    if (retained.length === 2) throw failure;
+  };
+  await provider.mergeReports([valid, valid]);
+  await expect(provider.mergeReports([valid, valid])).rejects.toBe(failure);
+  expect(retained.map((read) => read())).toEqual([0, 0]);
+
+  reporters.push(["custom"]);
+  provider.generateReports = async (map) => {
+    const file = map.fileCoverageFor("branch.ts");
+    expect(file.getLineCoverage()[1]).toBe(2);
+    expect(file.toSummary().statements.covered).toBe(1);
+    file.resetHits();
+    expect(file.getLineCoverage()[1]).toBe(0);
+    expect(file.toSummary().statements.covered).toBe(0);
+  };
+  await provider.mergeReports([valid]);
 });

@@ -404,6 +404,7 @@ const graphLimitations = (
   const ipc = ipcContext.records;
   const pairings = ipcContext.states;
   const electronSemantics = electronSemanticsState(context.analysis);
+  const conditional = hasCandidateElectronFindings(context.analysis);
   return [
     ...context.analysis.limitations,
     ...((context.fileSet.source_selection?.unselected_files ?? 0) === 0
@@ -434,9 +435,9 @@ const graphLimitations = (
     "CommonJS and ESM binding relationships were recovered from inert syntax and resolved only within the inventoried artifact container.",
     "Webpack/Rspack factories were recovered from AST literals; REA did not invoke push handlers or bundle bootstrap code.",
     "Static imports, entrypoints, workers, endpoints, and storage relationships do not prove runtime execution.",
-    ...(hasCandidateElectronFindings(context.analysis)
+    ...(conditional
       ? [
-          "Conditional Electron findings are retained in the graph but excluded from proven boundary summary counts; their loader identity remains unknown.",
+          'Conditional Electron findings are retained in the graph but excluded from proven boundary summary counts; their loader identity remains unknown. summary.unproven counts the windows, bridges and IPC calls among them, and their graph nodes carry loader_authority "candidate".',
         ]
       : []),
     ...(context.analysis.files.some(({ javascript }) =>
@@ -444,7 +445,7 @@ const graphLimitations = (
     )
       ? [ELECTRON_IDENTITY_LIMITATION]
       : []),
-    ...(electronSemantics === "empty"
+    ...(electronSemantics === "empty" && !conditional
       ? [
           "Electron modules are referenced but no Electron boundary fact was recovered from inert syntax. Zero IPC operations and zero BrowserWindows here mean empty coverage, not evidence that the application has none.",
         ]

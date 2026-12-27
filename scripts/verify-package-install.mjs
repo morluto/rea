@@ -12,15 +12,17 @@ export const packageInstallEnvironment = (environment) =>
     ? { ...environment, UV_THREADPOOL_SIZE: "4" }
     : environment;
 
+const withSemiSpace = (environment, sizeMiB) => ({
+  ...environment,
+  NODE_OPTIONS: [`--max-semi-space-size=${sizeMiB}`, environment.NODE_OPTIONS]
+    .filter(Boolean)
+    .join(" "),
+});
+
 export const tarballEnvironment = (environment) =>
   isActionsRunner(environment, "macOS") ||
   (isActionsRunner(environment, "Linux") && environment.RUNNER_ARCH === "ARM64")
-    ? {
-        ...environment,
-        NODE_OPTIONS: ["--max-semi-space-size=16", environment.NODE_OPTIONS]
-          .filter(Boolean)
-          .join(" "),
-      }
+    ? withSemiSpace(environment, 16)
     : environment;
 
 export async function verifyPackageInstall({
@@ -104,7 +106,7 @@ export async function verifyPackageInstall({
       );
   };
   const repack = () =>
-    verifyInstalledPackageCanRepack(commands, prefix, npmEnvironment);
+    verifyInstalledPackageCanRepack(commands, prefix, environment);
   if (process.platform === "linux") {
     await runSettledConcurrent(
       [
@@ -130,11 +132,14 @@ const verifyInstalledPackageCanRepack = async (
   prefix,
   environment,
 ) => {
+  const repackEnvironment = isActionsRunner(environment, "macOS")
+    ? { ...withSemiSpace(environment, 8), UV_THREADPOOL_SIZE: "1" }
+    : tarballEnvironment(environment);
   const installedPackageRoot = join(prefix, "lib/node_modules/rea-agents");
   const repackedTarball = (
     await commands.execNpm(["pack", "--silent"], {
       cwd: installedPackageRoot,
-      env: environment,
+      env: repackEnvironment,
     })
   ).stdout.trim();
   await rm(join(installedPackageRoot, repackedTarball), { force: true });

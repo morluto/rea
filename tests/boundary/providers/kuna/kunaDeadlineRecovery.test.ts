@@ -1,4 +1,6 @@
 import { expect, it as test } from "vitest";
+
+import { closedAfterTest } from "../../../support/closedAfterTest.js";
 import { runWithAnalysisOperationSnapshot } from "../../../../src/domain/analysisOperationSnapshot.js";
 import { session } from "./kunaSessionFixture.js";
 
@@ -21,36 +23,28 @@ it.each([
         { REA_KUNA_TIMEOUT_MS: "invalid" },
       ),
     );
-    const client = runWithAnalysisOperationSnapshot(snapshot, () =>
-      fixture.open(),
+    const client = closedAfterTest(
+      runWithAnalysisOperationSnapshot(snapshot, () => fixture.open()),
     );
-    try {
-      const ready = await runWithAnalysisOperationSnapshot(snapshot, () =>
-        client.execute("health", {}),
-      );
-      expect(ready.ok).toBe(true);
-      const refused = await client.execute(operation, parameters);
-      expect(refused).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "ConfigurationError",
-          settings: [
-            { setting: "REA_KUNA_TIMEOUT_MS", update_mode: "runtime" },
-          ],
-          remediationAction: expect.stringContaining(
-            "kuna.function_timeout_ms",
-          ),
-        },
-      });
-      const retried = await runWithAnalysisOperationSnapshot(snapshot, () =>
-        client.execute(operation, parameters, {
-          signal: AbortSignal.timeout(3000),
-        }),
-      );
-      expect(retried).toMatchObject({ ok: true });
-    } finally {
-      await client.close();
-    }
+    const ready = await runWithAnalysisOperationSnapshot(snapshot, () =>
+      client.execute("health", {}),
+    );
+    expect(ready.ok).toBe(true);
+    const refused = await client.execute(operation, parameters);
+    expect(refused).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "ConfigurationError",
+        settings: [{ setting: "REA_KUNA_TIMEOUT_MS", update_mode: "runtime" }],
+        remediationAction: expect.stringContaining("kuna.function_timeout_ms"),
+      },
+    });
+    const retried = await runWithAnalysisOperationSnapshot(snapshot, () =>
+      client.execute(operation, parameters, {
+        signal: AbortSignal.timeout(3000),
+      }),
+    );
+    expect(retried).toMatchObject({ ok: true });
   },
 );
 
@@ -74,34 +68,30 @@ it.each([
         { REA_KUNA_PROJECT_TIMEOUT_MS: "invalid" },
       ),
     );
-    const client = runWithAnalysisOperationSnapshot(snapshot, () =>
-      fixture.open(),
+    const client = closedAfterTest(
+      runWithAnalysisOperationSnapshot(snapshot, () => fixture.open()),
     );
-    try {
-      const ready = await runWithAnalysisOperationSnapshot(snapshot, () =>
-        client.execute("health", {}),
-      );
-      expect(ready.ok).toBe(true);
-      const refused = await client.execute(operation, parameters);
-      expect(refused).toMatchObject({
-        ok: false,
-        error: {
-          _tag: "ConfigurationError",
-          settings: [
-            { setting: "REA_KUNA_PROJECT_TIMEOUT_MS", update_mode: "runtime" },
-          ],
-          remediationAction: expect.stringContaining("kuna.project_timeout_ms"),
-        },
-      });
-      const retried = await runWithAnalysisOperationSnapshot(snapshot, () =>
-        client.execute(operation, parameters, {
-          signal: AbortSignal.timeout(3000),
-        }),
-      );
-      expect(retried).toMatchObject({ ok: true });
-    } finally {
-      await client.close();
-    }
+    const ready = await runWithAnalysisOperationSnapshot(snapshot, () =>
+      client.execute("health", {}),
+    );
+    expect(ready.ok).toBe(true);
+    const refused = await client.execute(operation, parameters);
+    expect(refused).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "ConfigurationError",
+        settings: [
+          { setting: "REA_KUNA_PROJECT_TIMEOUT_MS", update_mode: "runtime" },
+        ],
+        remediationAction: expect.stringContaining("kuna.project_timeout_ms"),
+      },
+    });
+    const retried = await runWithAnalysisOperationSnapshot(snapshot, () =>
+      client.execute(operation, parameters, {
+        signal: AbortSignal.timeout(3000),
+      }),
+    );
+    expect(retried).toMatchObject({ ok: true });
   },
 );
 
@@ -117,29 +107,25 @@ it("refuses analyze_function on a reused export when its call-graph deadline is 
       { REA_KUNA_PROJECT_TIMEOUT_MS: "invalid" },
     ),
   );
-  const client = runWithAnalysisOperationSnapshot(snapshot, () =>
-    fixture.open(),
+  const client = closedAfterTest(
+    runWithAnalysisOperationSnapshot(snapshot, () => fixture.open()),
   );
-  try {
-    const exported = await runWithAnalysisOperationSnapshot(snapshot, () =>
-      client.execute(
-        "procedure_assembly",
-        { procedure: "0x1000" },
-        { signal: AbortSignal.timeout(3000) },
-      ),
-    );
-    expect(exported).toMatchObject({ ok: true });
-    const refused = await client.execute("analyze_function", {
-      procedure: "0x1000",
-    });
-    expect(refused).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "ConfigurationError",
-        settings: [{ setting: "REA_KUNA_PROJECT_TIMEOUT_MS" }],
-      },
-    });
-  } finally {
-    await client.close();
-  }
+  const exported = await runWithAnalysisOperationSnapshot(snapshot, () =>
+    client.execute(
+      "procedure_assembly",
+      { procedure: "0x1000" },
+      { signal: AbortSignal.timeout(3000) },
+    ),
+  );
+  expect(exported).toMatchObject({ ok: true });
+  const refused = await client.execute("analyze_function", {
+    procedure: "0x1000",
+  });
+  expect(refused).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "ConfigurationError",
+      settings: [{ setting: "REA_KUNA_PROJECT_TIMEOUT_MS" }],
+    },
+  });
 });

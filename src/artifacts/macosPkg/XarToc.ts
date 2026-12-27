@@ -73,6 +73,13 @@ export interface XarToc {
   readonly files: readonly XarTocFile[];
   readonly signatures: readonly XarTocSignature[];
   readonly metadataRanges: readonly XarHeapRange[];
+  readonly checksum:
+    | (XarHeapRange & {
+        readonly state: "declared";
+        readonly algorithm: string;
+      })
+    | { readonly state: "invalid_extent" }
+    | null;
   readonly refusals: readonly XarTocRefusal[];
 }
 
@@ -382,11 +389,23 @@ const parseXarTocDocument = (
     parseSignature(signature, "signature"),
     parseSignature(xSignature, "x-signature"),
   ].filter((record): record is XarTocSignature => record !== null);
-  for (const element of [
-    childElement(toc, "checksum"),
-    signature,
-    xSignature,
-  ]) {
+  const checksumElement = childElement(toc, "checksum");
+  let checksum: XarToc["checksum"] = null;
+  if (checksumElement !== undefined) {
+    const range = heapRange(checksumElement, "size");
+    if (range === undefined) checksum = { state: "invalid_extent" };
+    else {
+      state.metadataRanges.push(range);
+      checksum = {
+        ...range,
+        state: "declared",
+        algorithm: (checksumElement.getAttribute("style") ?? "")
+          .trim()
+          .toLowerCase(),
+      };
+    }
+  }
+  for (const element of [signature, xSignature]) {
     const range =
       element === undefined ? undefined : heapRange(element, "size");
     if (range !== undefined) state.metadataRanges.push(range);
@@ -395,6 +414,7 @@ const parseXarTocDocument = (
     files: state.files,
     signatures,
     metadataRanges: state.metadataRanges,
+    checksum,
     refusals: state.refusals,
   });
 };
@@ -408,20 +428,28 @@ export const xarRecordCarriesData = (
 export const heapRangeRefusal = (
   file: XarTocFile,
   heapLength: number,
+  heapOffset: number,
 ): MacosPkgParseError | undefined => {
   const data = file.data;
   if (data === null) return undefined;
-  if (
-    !Number.isSafeInteger(data.offset) ||
-    !Number.isSafeInteger(data.length) ||
-    data.offset < 0 ||
-    data.length < 0 ||
-    data.offset + data.length > heapLength
-  )
+  if (data.offset + data.length > heapLength) {
+    const offset = heapOffset + data.offset;
     return truncatedInput(
       MACOS_PKG_FORMAT,
       `XAR file ${file.path} heap range ${String(data.offset)}+${String(data.length)} exceeds the ${String(heapLength)}-byte heap`,
-      { field: "data" },
+      {
+        field: "data",
+        ...(Number.isSafeInteger(offset) ? { offset } : {}),
+        ...(data.length > 0
+          ? {
+              extent: {
+                availableBytes: Math.max(0, heapLength - data.offset),
+                requiredBytes: data.length,
+              },
+            }
+          : {}),
+      },
     );
+  }
   return undefined;
 };

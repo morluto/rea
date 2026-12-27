@@ -9,12 +9,14 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 import { spawn as spawnPty } from "@lydell/node-pty";
 import { describe, expect, it } from "vitest";
 
+import { runSettledConcurrent } from "../../../scripts/lib/verify-package-core.mjs";
 import { writeCommandStub, writeExecutable } from "../../fixtures/shellStub.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -444,8 +446,11 @@ describe(
         } else if (result.code !== 0 || result.stderr !== "")
           failures.push(`${context}: preamble did not exit quietly`);
       };
-      for (let index = 0; index < offsets.length; index += 16)
-        await Promise.all(offsets.slice(index, index + 16).map(check));
+      await runSettledConcurrent(
+        offsets,
+        Math.min(16, availableParallelism()),
+        check,
+      );
       expect(failures).toEqual([]);
       await expect(readFile(fixture.npmLog, "utf8")).rejects.toMatchObject({
         code: "ENOENT",

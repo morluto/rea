@@ -26,11 +26,9 @@ until adb shell test -x "$prefix/bin/bash"; do
 done
 
 git archive --format=tar HEAD > "$staging/source.tar"
-wait_for_start=()
 app_script=scripts/verify/termux/in-app.sh
 if [[ "${VERIFY_JVM:-false}" == true ]]; then
   app_script=scripts/verify/termux/jvm-in-app.sh
-  wait_for_start=(-W)
   mkdir -p "$staging/jvm"
   for release in 8 21; do
     mkdir -p "$staging/jvm/$release"
@@ -52,7 +50,12 @@ adb shell cp /data/local/tmp/rea-source.tar "$app_home/rea-ci/source.tar"
 adb shell chown -R "$app_uid:$app_uid" "$app_home/rea-ci" "$app_home/.termux"
 adb shell restorecon -RF "$app_home/rea-ci" "$app_home/.termux"
 adb shell am force-stop com.termux
-adb shell am start "${wait_for_start[@]}" -n com.termux/.app.TermuxActivity
+launch=$(adb shell am start -W -n com.termux/.app.TermuxActivity)
+printf '%s\n' "$launch"
+if ! grep -Fxq 'Status: ok' <<< "${launch//$'\r'/}"; then
+  echo 'Termux did not finish launching after reloading its settings' >&2
+  exit 1
+fi
 adb shell am startservice \
   -n com.termux/.app.RunCommandService \
   -a com.termux.RUN_COMMAND \

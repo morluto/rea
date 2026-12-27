@@ -5,6 +5,7 @@ import type {
   TerminalFrame,
   UnverifiedProcessCapture,
 } from "./processCapture.js";
+import { reportedProcessTreeEvent } from "./processTreeEvents.js";
 
 export const comparableTerminalFrame = (frame: TerminalFrame) => ({
   sequence: frame.sequence,
@@ -149,11 +150,14 @@ const projectedRecord = (
           source: "process" as const,
           value: capture.process_samples[location.index],
         };
-      case "process_tree_events":
+      case "process_tree_events": {
+        const event = capture.process_tree?.events[location.index];
         return {
           source: "process_events" as const,
-          value: capture.process_tree?.events[location.index],
+          value:
+            event === undefined ? undefined : reportedProcessTreeEvent(event),
         };
+      }
       case "filesystem_checkpoints":
         return {
           source: "filesystem" as const,

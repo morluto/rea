@@ -1,4 +1,6 @@
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { CdpConnection } from "./CdpConnection.js";
 
 vi.mock("ws", async () => {
@@ -52,23 +54,21 @@ it("cancels before the handshake opens on a shared signal", async () => {
 it("cancels a pending command before its deadline", async () => {
   const caller = sharedCaller();
   const reason = new Error("stop waiting");
-  const connection = await CdpConnection.connect(
-    "ws://127.0.0.1/",
-    "observe_web_session",
-    undefined,
-    { commandTimeoutMs: 100 },
-  );
-  try {
-    const pending = connection.send(
-      "Runtime.enable",
-      {},
+  const connection = closedAfterTest(
+    await CdpConnection.connect(
+      "ws://127.0.0.1/",
+      "observe_web_session",
       undefined,
-      caller.signal,
-    );
-    caller.abort(reason);
-    await expect(pending).rejects.toMatchObject({ cause: reason });
-    expect(connection.isReusable()).toBe(true);
-  } finally {
-    await connection.close();
-  }
+      { commandTimeoutMs: 100 },
+    ),
+  );
+  const pending = connection.send(
+    "Runtime.enable",
+    {},
+    undefined,
+    caller.signal,
+  );
+  caller.abort(reason);
+  await expect(pending).rejects.toMatchObject({ cause: reason });
+  expect(connection.isReusable()).toBe(true);
 });

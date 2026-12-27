@@ -4,6 +4,7 @@ import {
   projectStableArtifactFailure,
   closeArtifactScope,
   readStableArtifact,
+  readAdmittedRange,
   withStableArtifactHandle,
   artifactFileCompletion,
   artifactFilePrimaryFacts,
@@ -21,7 +22,7 @@ import {
 import type { AppleIpsPort } from "../../ports/binaryDiagnostics/AppleIpsPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { parameterFileSizeConstraint } from "../../domain/analysisErrorCore.js";
 import {
   isParseLimit,
   parseLimitConstraint,
@@ -42,6 +43,11 @@ import { resolveAppleIpsJoin } from "./AppleIpsMachOJoin.js";
 
 const OPERATION = "inspect_apple_ips";
 
+type SelectedIpsFile = {
+  readonly path: string;
+  readonly field: "path" | "join_path";
+};
+
 export class AppleIpsProvider implements AppleIpsPort {
   readonly identity = APPLE_IPS_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
@@ -53,8 +59,7 @@ export class AppleIpsProvider implements AppleIpsPort {
   async inspect(input: InspectAppleIpsInput, options?: ExecutionOptions) {
     let completedReport: AppleIps | undefined;
     let candidateJoin: AppleIps | undefined;
-    let activePath = input.path;
-    let activeField: "path" | "join_path" = "path";
+    let active: SelectedIpsFile = { path: input.path, field: "path" };
     let completedSnapshot:
       | StableArtifactSnapshot
       | { readonly sha256: string; readonly bytes: number }
@@ -85,8 +90,7 @@ export class AppleIpsProvider implements AppleIpsPort {
         assertArtifactReadActive(options?.signal);
         if (input.join_path === undefined) return ok(report);
         const joinPath = input.join_path;
-        activePath = joinPath;
-        activeField = "join_path";
+        active = { path: joinPath, field: "join_path" };
         completedSnapshot = undefined;
         completedReport = await withStableArtifactHandle(
           joinPath,
@@ -111,7 +115,12 @@ export class AppleIpsProvider implements AppleIpsPort {
                 ? Promise.resolve(
                     joinHandle.prefix.subarray(offset, offset + length),
                   )
-                : joinHandle.readRange(offset, length);
+                : readAdmittedRange(
+                    "IPS Mach-O join",
+                    joinHandle,
+                    offset,
+                    length,
+                  );
             candidateJoin = {
               ...report,
               join: await resolveAppleIpsJoin(
@@ -138,23 +147,15 @@ export class AppleIpsProvider implements AppleIpsPort {
       )
         completedReport = candidateJoin;
       const facts = artifactFilePrimaryFacts(cause);
-      const activeInput = {
-        ...input,
-        path: activePath,
-        max_file_bytes:
-          activeField === "path" ? input.max_file_bytes : input.max_join_bytes,
-      };
-      const primary = appleIpsFailurePrimary(facts, activeInput, activeField);
+      const primary = appleIpsFailurePrimary(facts, input, active);
       if (completedReport !== undefined) {
         const joinArtifact = completedStableArtifactObservation(
           cause,
-          activePath,
+          active.path,
           completedSnapshot,
         );
         primary.retainPartialObservation(
-          input.join_path !== undefined &&
-            activePath === input.join_path &&
-            joinArtifact !== undefined
+          active.field === "join_path" && joinArtifact !== undefined
             ? ({
                 ...completedReport,
                 join_artifact: joinArtifact,
@@ -165,7 +166,7 @@ export class AppleIpsProvider implements AppleIpsPort {
       const failure = projectStableArtifactFailure(
         cause,
         primary,
-        activePath,
+        active.path,
         APPLE_IPS_PROVIDER.id,
         OPERATION,
         completedSnapshot,
@@ -217,41 +218,32 @@ const resourceRecovery = ({ name, maximum }: LimitRef) =>
 const appleIpsFailurePrimary = (
   facts: ReturnType<typeof artifactFilePrimaryFacts>,
   input: InspectAppleIpsInput,
-  field: "path" | "join_path",
-): AnalysisError =>
-  classifyProviderFailure(
+  { path, field }: SelectedIpsFile,
+): AnalysisError => {
+  const control = field === "path" ? "max_file_bytes" : "max_join_bytes";
+  return classifyProviderFailure(
     facts.cause,
     offlineArtifactFailureDialect(facts, {
       providerId: APPLE_IPS_PROVIDER.id,
       operation: OPERATION,
-      path: input.path,
+      path,
       description: "report",
       field,
       recognise: (failure) =>
         isParseLimit(failure, APPLE_IPS_FORMAT)
           ? parseLimitConstraint(OPERATION, "capacity", failure, {
               ...resourceRecovery(failure.failure.limit),
-              path: input.path,
+              path,
             })
           : undefined,
       fileSize: (failure) =>
-        new AnalysisResourceConstraintError(
+        parameterFileSizeConstraint(
           OPERATION,
-          "file-size",
           failure.message,
-          {
-            [field === "path" ? "max_file_bytes" : "max_join_bytes"]:
-              input.max_file_bytes,
-            selected_input: field,
-          },
-          {
-            cause: failure,
-            retryable: false,
-            limit: appleIpsBudgetLimit(
-              field === "path" ? "max_file_bytes" : "max_join_bytes",
-              input.max_file_bytes,
-            ),
-          },
+          appleIpsBudgetLimit(control, input[control]),
+          failure.observedBytes,
+          { cause: failure, reportedLimitContext: { selected_input: field } },
         ),
     }),
   );
+};

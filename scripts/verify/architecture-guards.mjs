@@ -1,9 +1,9 @@
+import { readFileSync } from "node:fs";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { unmarkedAdapterTestPairs } from "./adapter-test-pair-guard.mjs";
 import { recordPredicateCounts } from "./record-predicate-guard.mjs";
-import { mapWithConcurrency } from "./bounded-file-reads.mjs";
 import {
   compareCountedBaseline,
   recordLoweredBaseline,
@@ -44,13 +44,16 @@ import { findTypedScriptSiblingDeclarations } from "./typed-script-declarations-
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
-const sourceTextByPath = new Map();
-const readSourceText = async (path) => {
-  const cached = sourceTextByPath.get(path);
-  if (cached !== undefined) return cached;
-  const source = await readFile(path, "utf8");
-  sourceTextByPath.set(path, source);
-  return source;
+const sourceFiles = new Map();
+const readSourceFile = (path) => {
+  const cached = sourceFiles.get(path);
+  if (cached) return cached;
+  const file = {
+    path: relative(root, path).split(sep).join("/"),
+    content: readFileSync(path, "utf8"),
+  };
+  sourceFiles.set(path, file);
+  return file;
 };
 
 const isTestSource = (name) => /\.(?:test|spec|fixture)\.ts$/u.test(name);
@@ -69,10 +72,10 @@ const listFiles = async (dir, acceptsName) => {
 };
 
 const sources = await listFiles(join(root, "src"), isTypeScriptSource);
-const files = await mapWithConcurrency(sources, async (path) => {
-  const source = await readSourceText(path);
+const files = sources.map((name) => {
+  const { path, content: source } = readSourceFile(name);
   return {
-    path: relative(root, path).split(sep).join("/"),
+    path,
     content: blankComments(source),
     recordPredicates: recordPredicateCounts(source),
     source,
@@ -95,7 +98,7 @@ check(
     ({ content }) =>
       content.includes("true") && /complete|exhaustive/iu.test(content),
   ),
-  /\b(?:complete|exhaustive|\w+Complete|\w+Exhaustive|\w+_complete|\w+_exhaustive)\w*\s*(?:\?\?\s*true\b|(?::\s*boolean\s*)?=\s*true\s*[,)])/u,
+  /\b(?:complete|exhaustive|\w+(?:Complete|Exhaustive|_complete|_exhaustive))\w*\s*(?:\?\?\s*true\b|(?::\s*boolean\s*)?=\s*true\s*[,)])/u,
 );
 
 check(
@@ -741,17 +744,11 @@ const checkAmbientHostRead = (property, parameter) =>
 checkAmbientHostRead("platform", "platform");
 checkAmbientHostRead("arch", "architecture");
 
-const testFiles = await mapWithConcurrency(
-  [
-    ...(await listFiles(join(root, "src"), isTestSource)),
-    ...(await listFiles(join(root, "tests"), isTypeScriptSource)),
-    ...(await listFiles(join(root, "tests"), isTestSource)),
-  ],
-  async (path) => ({
-    path: relative(root, path).split(sep).join("/"),
-    content: await readSourceText(path),
-  }),
-);
+const testFiles = [
+  ...(await listFiles(join(root, "src"), isTestSource)),
+  ...(await listFiles(join(root, "tests"), isTypeScriptSource)),
+  ...(await listFiles(join(root, "tests"), isTestSource)),
+].map(readSourceFile);
 checkCounted(
   "test redefines process.platform or process.arch (inject the platform: pass it as a parameter or host option, or mock src/platform/HostPlatform)",
   "test-host-platform-stub",
@@ -784,19 +781,19 @@ checkCounted(
   [],
 );
 
-const verifierScripts = await mapWithConcurrency(
-  (await readdir(join(root, "scripts"), { recursive: true }))
-    .map((path) => path.split(sep).join("/"))
-    .filter(
-      (path) =>
-        /^(?:verify-[^/]+|verify\/.+)\.mjs$/u.test(path) &&
-        path !== "verify/architecture-guards.mjs",
-    ),
-  async (path) => ({
-    path: `scripts/${path}`,
-    content: blankComments(await readSourceText(join(root, "scripts", path))),
-  }),
-);
+const verifierScripts = (
+  await readdir(join(root, "scripts"), { recursive: true })
+)
+  .map((path) => path.split(sep).join("/"))
+  .filter(
+    (path) =>
+      /^(?:verify-[^/]+|verify\/.+)\.mjs$/u.test(path) &&
+      path !== "verify/architecture-guards.mjs",
+  )
+  .map((name) => {
+    const { path, content } = readSourceFile(join(root, "scripts", name));
+    return { path, content: blankComments(content) };
+  });
 const verifierRootSubjectsUnderTest = new Map([
   [
     "scripts/verify-windows-native.mjs",
@@ -876,22 +873,12 @@ const vocabularyGuardPath =
   "scripts/verify/retired-target-failure-vocabulary.mjs";
 const vocabularyGuardTestPath =
   "tests/evaluation/retiredTargetFailureVocabulary.test.ts";
-const vocabularyFiles = await mapWithConcurrency(
-  [
-    ...(await listVocabularyFiles(join(root, "src"), [".ts", ".mts", ".py"])),
-    ...(await listVocabularyFiles(join(root, "tests"), [".ts", ".mjs", ".py"])),
-    ...(await listVocabularyFiles(join(root, "scripts"), [
-      ".mjs",
-      ".ts",
-      ".py",
-    ])),
-    ...(await listVocabularyFiles(join(root, "bridge"), [".py"])),
-  ],
-  async (path) => ({
-    path: relative(root, path).split(sep).join("/"),
-    content: await readSourceText(path),
-  }),
-);
+const vocabularyFiles = [
+  ...(await listVocabularyFiles(join(root, "src"), [".ts", ".mts", ".py"])),
+  ...(await listVocabularyFiles(join(root, "tests"), [".ts", ".mjs", ".py"])),
+  ...(await listVocabularyFiles(join(root, "scripts"), [".mjs", ".ts", ".py"])),
+  ...(await listVocabularyFiles(join(root, "bridge"), [".py"])),
+].map(readSourceFile);
 const retiredVocabulary = vocabularyFiles.filter(
   ({ path, content }) =>
     path !== vocabularyGuardPath &&

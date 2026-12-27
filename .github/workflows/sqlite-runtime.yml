@@ -48,6 +48,8 @@ jobs:
           rm rea-test-dist.tar
       - name: Verify SQLite discovery, inspection and cleanup
         shell: bash
+        env:
+          NODE_COMPILE_CACHE: ${{ runner.temp }}/sqlite-bytecode
         run: |
           npm run --ignore-scripts --if-present pretest:sqlite
           npm run test:sqlite:run

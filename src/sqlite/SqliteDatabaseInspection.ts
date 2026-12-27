@@ -16,6 +16,8 @@ import {
 } from "../domain/sqlite/sqliteDatabase.js";
 import {
   SQLITE_DATABASE_LIMITS,
+  SQLITE_ERROR,
+  SQLITE_TOOBIG,
   SqliteColumnEvaluationFailure,
   SqliteColumnLimitFailure,
   SqliteInspectionFailure,
@@ -23,9 +25,6 @@ import {
   sqlitePrimaryResultCode,
 } from "./SqliteDatabaseLimits.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-
-const SQLITE_ERROR = 1;
-const SQLITE_TOOBIG = 18;
 
 const natural = z
   .bigint()

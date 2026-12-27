@@ -25,6 +25,7 @@ import { z } from "zod";
 
 import type { RecordedCliRootCommand } from "../recordedCliCommandRegistrations.js";
 import type { ParsedCliOutputArguments } from "./cliOutput.js";
+import { encodeMarkdownTableCell } from "./cliOutputFormatter.js";
 import type { CliCommandEntry } from "./commandRegistry.js";
 import { optionFlagName } from "./optionFields.js";
 
@@ -72,6 +73,13 @@ const tableType = (property: JsonSchema | undefined): string => {
 const shape = (schema: z.ZodObject): Readonly<Record<string, z.ZodType>> =>
   schema.shape as Readonly<Record<string, z.ZodType>>;
 
+const tableDefault = (value: unknown): string =>
+  typeof value === "string" && value !== ""
+    ? value
+    : (JSON.stringify(value)
+        ?.replaceAll("|", "\\u007c")
+        .replaceAll("`", "\\u0060") ?? "");
+
 export const llmsIndexCommand = ({
   name,
   definition,
@@ -117,7 +125,7 @@ const commandBody = (cli: string, { name, definition }: CliCommandEntry) => {
     const required = new Set(json.required ?? []);
     const rows = Object.entries(shape(definition.args)).map(
       ([key, field]) =>
-        `| \`${key}\` | \`${tableType(json.properties?.[key])}\` | ${required.has(key) ? "yes" : "no"} | ${field.description ?? ""} |`,
+        `| \`${key}\` | \`${tableType(json.properties?.[key])}\` | ${required.has(key) ? "yes" : "no"} | ${encodeMarkdownTableCell(field.description ?? "")} |`,
     );
     sections.push(
       `## Arguments\n\n| Name | Type | Required | Description |\n|------|------|----------|-------------|\n${rows.join("\n")}`,
@@ -125,14 +133,17 @@ const commandBody = (cli: string, { name, definition }: CliCommandEntry) => {
   }
   if (definition.options !== undefined) {
     const json = commandInputJsonSchema(definition.options);
+    const required = new Set(json.required ?? []);
     const rows = Object.entries(shape(definition.options)).map(
       ([key, field]) => {
         const property = json.properties?.[key];
         const fallback =
-          property?.default === undefined ? "" : String(property.default);
-        const text = field.description ?? "";
-        const description =
-          property?.deprecated === true ? `**Deprecated.** ${text}` : text;
+          property?.default === undefined ? "" : tableDefault(property.default);
+        let description = encodeMarkdownTableCell(field.description ?? "");
+        if (required.has(key))
+          description = `**Required.** ${description}`.trimEnd();
+        if (property?.deprecated === true)
+          description = `**Deprecated.** ${description}`;
         return `| \`--${optionFlagName(key)}\` | \`${tableType(property)}\` | ${fallback === "" ? "" : `\`${fallback}\``} | ${description} |`;
       },
     );

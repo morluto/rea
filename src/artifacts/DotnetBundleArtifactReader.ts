@@ -1,4 +1,11 @@
-import { artifactFileByteSource } from "./ArtifactFileRange.js";
+import {
+  artifactFileByteSource,
+  createExactArtifactRead,
+} from "./ArtifactFileRange.js";
+import {
+  PaddingByteCounts,
+  scanArtifactPadding,
+} from "./ArtifactPaddingScan.js";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { addAbortListener } from "node:events";
 import { Readable } from "node:stream";
@@ -29,7 +36,6 @@ import { readerCoverageFromLimitations } from "./ArtifactTraversalObservation.js
 import type { DotnetBundleAdmission } from "./dotnet/DotnetBundleAdmission.js";
 import {
   findDotnetBundleHeader,
-  findNonzeroGapBytes,
   readDotnetBundle,
   type DotnetBundle,
   type DotnetBundleFile,
@@ -110,26 +116,37 @@ export class DotnetBundleArtifactReader implements ArtifactReader {
         "Selected file has no .NET bundle header",
       );
     const bundle = await readDotnetBundle(bytes, header, signal, this.limits);
-    const hidden = await findNonzeroGapBytes(
-      bytes,
-      bundle.interiorGaps,
-      signal,
-    );
+    this.#assertOpen(signal);
+    const limitations: string[] = [];
+    if (bundle.interiorGaps.length > 0) {
+      const counts = new PaddingByteCounts();
+      await scanArtifactPadding({
+        ranges: bundle.interiorGaps.map(({ offset, size }) => ({
+          offset,
+          length: size,
+          counts,
+        })),
+        budget: bundle.headerOffset,
+        read: createExactArtifactRead(
+          this.format,
+          source.handle,
+          bundle.headerOffset,
+          () => this.#assertOpen(signal),
+        ),
+      });
+      if (counts.firstNonzero !== undefined)
+        limitations.push(
+          `${String(counts.nonzeroBytes)} nonzero byte(s) between .NET bundle members or before the manifest, the first at offset ${String(counts.firstNonzero)}, were not exposed as entries.`,
+        );
+    }
     await this.#source.readSelectedPath(signal);
     this.#assertOpen(signal);
     const trailingBytes = source.initial.size - bundle.manifestEnd;
-    this.#coverageLimitations = [
-      ...(hidden === undefined
-        ? []
-        : [
-            `${String(hidden.count)} nonzero byte(s) between .NET bundle members or before the manifest, the first at offset ${String(hidden.firstOffset)}, were not exposed as entries.`,
-          ]),
-      ...(trailingBytes === 0
-        ? []
-        : [
-            `${String(trailingBytes)} byte(s) follow the .NET bundle manifest at offset ${String(bundle.manifestEnd)} and were not examined.`,
-          ]),
-    ];
+    if (trailingBytes > 0)
+      limitations.push(
+        `${String(trailingBytes)} byte(s) follow the .NET bundle manifest at offset ${String(bundle.manifestEnd)} and were not examined.`,
+      );
+    this.#coverageLimitations = limitations;
     this.#indexEntries(bundle);
     this.#admission = undefined;
   }

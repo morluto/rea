@@ -1,6 +1,7 @@
 import { BinaryReader, bufferView } from "../binaryContainer.js";
 import { LC } from "./machoLoadCommandCodes.js";
 import { err, ok, type Result } from "../result.js";
+import type { TruncatedExtent } from "../targetFailure.js";
 import {
   machoLoadCommandAlignment,
   readMachoHeaderPrefixFacts,
@@ -33,18 +34,30 @@ export interface MachoHeaderDeclarations extends MachoLoadCommandTableHeader {
   readonly identity: { readonly cpuType: number; readonly cpuSubtype: number };
 }
 
-const truncatedHeader = (wide: boolean, headerSize: number, fileSize: number) =>
-  `truncated Mach-O header: a ${wide ? 64 : 32}-bit header needs ${headerSize} bytes; the file has ${fileSize}`;
+interface MachoHeaderTruncation {
+  readonly message: string;
+  readonly extent: TruncatedExtent;
+}
+
+const truncatedHeader = (
+  wide: boolean,
+  headerSize: number,
+  availableBytes: number,
+  fileSize: number,
+): MachoHeaderTruncation => ({
+  message: `truncated Mach-O header: a ${wide ? 64 : 32}-bit header needs ${headerSize} bytes; the file has ${fileSize}`,
+  extent: { availableBytes, requiredBytes: headerSize },
+});
 
 export const readMachoHeaderDeclarations = (
   bytes: Uint8Array,
   fileSize: number,
-): Result<MachoHeaderDeclarations | null, string> => {
+): Result<MachoHeaderDeclarations | null, MachoHeaderTruncation> => {
   const prefix = readMachoHeaderPrefixFacts(bytes);
   if (prefix.format === null) return ok(null);
   const { wide, headerSize, littleEndian } = prefix.format;
   if (bytes.byteLength < MACHO_COMMON_HEADER_BYTES || prefix.identity === null)
-    return err(truncatedHeader(wide, headerSize, fileSize));
+    return err(truncatedHeader(wide, headerSize, bytes.byteLength, fileSize));
   const reader = machoWordReader(bytes, littleEndian);
   const commandBytes = reader.u32(20);
   return ok({
@@ -62,12 +75,12 @@ export const readMachoHeaderDeclarations = (
 export const readMachoLoadCommandDeclarations = (
   bytes: Uint8Array,
   fileSize: number,
-): Result<MachoHeaderDeclarations | null, string> => {
+): Result<MachoHeaderDeclarations | null, MachoHeaderTruncation> => {
   const parsed = readMachoHeaderDeclarations(bytes, fileSize);
   if (!parsed.ok || parsed.value === null) return parsed;
   const { wide, headerSize } = parsed.value;
   if (bytes.byteLength < headerSize)
-    return err(truncatedHeader(wide, headerSize, fileSize));
+    return err(truncatedHeader(wide, headerSize, bytes.byteLength, fileSize));
   return parsed;
 };
 
@@ -100,7 +113,8 @@ export const readMachoLoadCommandTableHeader = (
   fileSize: number,
 ): Result<MachoHeaderDeclarations | null, string> => {
   const parsed = readMachoLoadCommandDeclarations(bytes, fileSize);
-  if (!parsed.ok || parsed.value === null) return parsed;
+  if (!parsed.ok) return err(parsed.error.message);
+  if (parsed.value === null) return parsed;
   const issue = machoCommandTableIssue(parsed.value, fileSize);
   return issue === null ? parsed : err(issue.message);
 };
@@ -159,10 +173,18 @@ export const validateMachoLoadCommandFraming = async (
         ? window.subarray(relative, relative + MACHO_LOAD_COMMAND_HEADER_BYTES)
         : new Uint8Array(0),
     );
-    if (!frame.ok) return frame;
+    if (!frame.ok) return err(frame.error.message);
   }
   return commands.finish();
 };
+
+type MachoLoadCommandFailure = {
+  readonly offset: number;
+  readonly message: string;
+} & (
+  | { readonly kind: "truncated"; readonly extent: TruncatedExtent }
+  | { readonly kind: "malformed" }
+);
 
 export class MachoLoadCommandCursor {
   #index = 0;
@@ -186,14 +208,23 @@ export class MachoLoadCommandCursor {
       readonly command: number;
       readonly size: number;
     },
-    string
+    MachoLoadCommandFailure
   > {
     const { commandBytes, littleEndian, wide } = this.table;
-    if (
-      this.#offset + MACHO_LOAD_COMMAND_HEADER_BYTES > commandBytes ||
-      bytes.byteLength < MACHO_LOAD_COMMAND_HEADER_BYTES
-    )
-      return err(`load command ${this.#index} starts beyond sizeofcmds`);
+    const availableBytes = Math.min(
+      commandBytes - this.#offset,
+      bytes.byteLength,
+    );
+    if (availableBytes < MACHO_LOAD_COMMAND_HEADER_BYTES)
+      return err({
+        kind: "truncated",
+        offset: this.#offset,
+        message: `load command ${this.#index} starts beyond sizeofcmds`,
+        extent: {
+          availableBytes,
+          requiredBytes: MACHO_LOAD_COMMAND_HEADER_BYTES,
+        },
+      });
     const reader = machoWordReader(bytes, littleEndian);
     const size = reader.u32(4);
     if (
@@ -201,9 +232,11 @@ export class MachoLoadCommandCursor {
       size % machoLoadCommandAlignment(wide) !== 0 ||
       size > commandBytes - this.#offset
     )
-      return err(
-        `load command ${this.#index} at offset ${this.#offset} has invalid cmdsize ${size}`,
-      );
+      return err({
+        kind: "malformed",
+        offset: this.#offset,
+        message: `load command ${this.#index} at offset ${this.#offset} has invalid cmdsize ${size}`,
+      });
     const frame = {
       index: this.#index,
       offset: this.#offset,
@@ -322,7 +355,7 @@ export const readMachoDyldInfoCommand = (
 ) =>
   decodeMachoWordFields(DYLD_INFO_WORD_FIELDS, body.subarray(8), littleEndian);
 
-type MachoSymtabDeclaration = Readonly<
+export type MachoSymtabDeclaration = Readonly<
   Record<(typeof SYMTAB_WORD_FIELDS)[number], number>
 >;
 

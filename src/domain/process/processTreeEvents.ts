@@ -6,12 +6,7 @@ import {
 } from "../coverage.js";
 import { knownCoverage } from "../coverageAccumulator.js";
 
-export const PROCESS_TREE_EVENT_KINDS = [
-  "spawn",
-  "exec",
-  "exit",
-  "reparent",
-] as const;
+export const PROCESS_TREE_EVENT_KINDS = ["spawn", "exec", "exit"] as const;
 export const PROCESS_TREE_ROOT = 1;
 
 const instanceSchema = z.int().positive();
@@ -49,17 +44,24 @@ const processTreeEventSchema = z.discriminatedUnion("kind", [
     kind: z.literal("exit"),
     basis: z.literal("reported"),
     parent: relatedProcessSchema,
-  }),
-  z.strictObject({
-    ...eventShape,
-    kind: z.literal("reparent"),
-    basis: z.literal("derived"),
-    from: relatedProcessSchema,
-    to: relatedProcessSchema,
-    not_before_ms: z.int().nonnegative(),
+    parent_endpoint_difference: z
+      .strictObject({
+        basis: z.literal("derived"),
+        creator: instanceSchema,
+      })
+      .optional()
+      .describe(
+        "The reported creator and exit parent differ. The exit timestamp identifies the parent observation; intermediate parent history is unknown.",
+      ),
   }),
 ]);
 export type ProcessTreeEvent = Readonly<z.infer<typeof processTreeEventSchema>>;
+
+export const reportedProcessTreeEvent = (event: ProcessTreeEvent) => {
+  if (event.kind !== "exit") return event;
+  const { parent_endpoint_difference: _difference, ...reported } = event;
+  return reported;
+};
 
 export const processTreeGapSchema = z.enum([
   "target_start_unobserved",
@@ -68,7 +70,6 @@ export const processTreeGapSchema = z.enum([
   "cpu_set_changed",
   "privileged_exec",
   "missing_history",
-  "parent_unresolved",
   "capture_interrupted",
 ]);
 export type ProcessTreeGap = z.infer<typeof processTreeGapSchema>;
@@ -93,8 +94,16 @@ const processTreeCoverageSchema = z.discriminatedUnion("state", [
   z.strictObject({
     state: z.literal("observed"),
     source: z.literal("linux_perf_task_events"),
-    completeness: knownCoverageStatusSchema,
-    observed_kinds: z.array(z.enum(PROCESS_TREE_EVENT_KINDS)).min(1),
+    completeness: knownCoverageStatusSchema.describe(
+      "Coverage of reported task records for the listed event kinds.",
+    ),
+    observed_kinds: z
+      .array(z.enum(PROCESS_TREE_EVENT_KINDS))
+      .length(PROCESS_TREE_EVENT_KINDS.length),
+    parent_history: z.strictObject({
+      scope: z.literal("endpoints_only"),
+      unresolved_endpoints: z.boolean(),
+    }),
     start_ms: z.int().nonnegative(),
     end_ms: z.int().nonnegative(),
     lost_records: z.int().nonnegative(),
@@ -110,7 +119,7 @@ export const processTreeObservationSchema = z
     events: z.array(processTreeEventSchema),
   })
   .describe(
-    "Event-backed lifecycle of processes descended from the launched root, separate from process_samples. An absent field means the capture had no event observer. Empty events establish that no descendant event occurred only when coverage.completeness is complete. Events cover the interval from the target's first exec to the end of settlement; root exit stays in exit and cleanup is excluded.",
+    "Reported spawn, exec and exit records for descendants of the launched root, separate from process_samples. An absent field means the capture had no event observer. Complete coverage applies to the reported event kinds from the target's first exec through settlement. Parent history identifies endpoints and leaves intermediate adoptions unknown. Root exit stays in exit and cleanup is excluded.",
   );
 export type ProcessTreeObservation = Readonly<
   z.infer<typeof processTreeObservationSchema>
@@ -143,8 +152,11 @@ const coverageIssue = (tree: ProcessTreeObservation): string | undefined => {
   if (coverage.end_ms < coverage.start_ms)
     return "the observed interval must not end before it starts";
   const kinds = new Set(coverage.observed_kinds);
-  if (kinds.size !== coverage.observed_kinds.length)
-    return "observed kinds must be unique";
+  if (
+    coverage.observed_kinds.length !== PROCESS_TREE_EVENT_KINDS.length ||
+    PROCESS_TREE_EVENT_KINDS.some((kind) => !kinds.has(kind))
+  )
+    return "Linux event coverage requires each reported event kind exactly once";
   return events.every(
     ({ at_ms, kind }) =>
       kinds.has(kind) && at_ms >= coverage.start_ms && at_ms <= coverage.end_ms,
@@ -163,7 +175,7 @@ export const processTreeIssue = (
   const spawned = new Set<number>([PROCESS_TREE_ROOT]);
   const seen = new Set<number>([PROCESS_TREE_ROOT]);
   const exited = new Set<number>();
-  const adoptions = new Map<number, RelatedProcess>();
+  const creators = new Map<number, RelatedProcess>();
   let previous = 0;
   for (const [index, event] of tree.events.entries()) {
     if (event.sequence !== index)
@@ -178,6 +190,7 @@ export const processTreeIssue = (
       if (pidsNormalized !== undefined && pidsNormalized === "pid" in event)
         return "spawn PIDs must be withheld exactly when PID normalization is selected";
       spawned.add(event.process);
+      creators.set(event.process, event.creator);
     } else if (complete && !spawned.has(event.process))
       return "complete coverage requires the spawn of every process instance";
     seen.add(event.process);
@@ -186,9 +199,7 @@ export const processTreeIssue = (
         ? [event.creator]
         : event.kind === "exit"
           ? [event.parent]
-          : event.kind === "reparent"
-            ? [event.from, event.to]
-            : [];
+          : [];
     for (const reference of related) {
       if (reference === event.process)
         return "a process instance cannot be its own parent";
@@ -197,24 +208,21 @@ export const processTreeIssue = (
       if (complete && reference === "unknown")
         return "complete coverage cannot contain an unknown relationship";
     }
-    if (event.kind === "reparent") {
-      if (event.from === event.to || event.not_before_ms > event.at_ms)
-        return "a parent change requires different parents and an ordered interval";
-      adoptions.set(event.process, event.to);
-    }
     if (event.kind === "exit") {
       if (event.process === PROCESS_TREE_ROOT)
         return "root exit belongs to the capture exit observation";
-      const adopter = adoptions.get(event.process);
-      if (adopter !== undefined && adopter !== event.parent)
-        return "a derived parent change must match the parent reported at exit";
-      adoptions.delete(event.process);
+      const difference = event.parent_endpoint_difference;
+      if (
+        difference !== undefined &&
+        (creators.get(event.process) !== difference.creator ||
+          event.parent === "unknown" ||
+          difference.creator === event.parent)
+      )
+        return "a derived parent endpoint difference requires a recorded creator and a different exit parent";
       exited.add(event.process);
     }
   }
-  return adoptions.size === 0
-    ? undefined
-    : "a derived parent change requires the parent reported at exit";
+  return undefined;
 };
 
 const compareLineage = (left: readonly number[], right: readonly number[]) => {
@@ -260,8 +268,9 @@ export const processTreeHistories = (
       observation: {
         process: name(process),
         at_ms: events[0]?.at_ms ?? 0,
-        events: events.map(
-          ({ sequence: _sequence, process: _process, ...event }) => {
+        events: events
+          .map(reportedProcessTreeEvent)
+          .map(({ sequence: _sequence, process: _process, ...event }) => {
             switch (event.kind) {
               case "spawn": {
                 const { pid: _pid, ...spawn } = event;
@@ -271,15 +280,8 @@ export const processTreeHistories = (
                 return event;
               case "exit":
                 return { ...event, parent: name(event.parent) };
-              case "reparent":
-                return {
-                  ...event,
-                  from: name(event.from),
-                  to: name(event.to),
-                };
             }
-          },
-        ),
+          }),
       },
     }))
     .sort((left, right) => compareLineage(left.lineage, right.lineage))
@@ -294,12 +296,7 @@ export const comparableProcessTreeHistory = ({
   ...history
 }: ProcessTreeHistory) => ({
   ...history,
-  events: events.map((event) => {
-    const { at_ms: _eventAtMs, ...facts } = event;
-    if (!("not_before_ms" in facts)) return facts;
-    const { not_before_ms: _notBeforeMs, ...change } = facts;
-    return change;
-  }),
+  events: events.map(({ at_ms: _eventAtMs, ...facts }) => facts),
 });
 
 export const comparableProcessTreeHistories = (
@@ -314,17 +311,21 @@ const GAP_DESCRIPTIONS = {
   privileged_exec:
     "the kernel stopped observing a process at a privileged exec",
   missing_history: "a process appeared without its spawn",
-  parent_unresolved: "a process outlived its creator without a proven parent",
   capture_interrupted: "observation stopped before settlement",
 } as const satisfies Record<ProcessTreeGap, string>;
 
-export const processTreeLimitation = (
-  tree: ProcessTreeObservation,
-): string | undefined => {
+export const processTreeLimitation = (tree: ProcessTreeObservation): string => {
   const { coverage } = tree;
   if (coverage.state === "unavailable")
     return `Process-tree events were not observed: ${coverage.detail}`;
-  return coverage.completeness === "complete"
-    ? undefined
-    : `Process-tree event coverage is partial: ${coverage.gaps.map((gap) => GAP_DESCRIPTIONS[gap]).join("; ")}.`;
+  const limitations = [
+    "Process-tree parent history is limited to the reported creator and exit parent. Intermediate adoptions are unknown.",
+  ];
+  if (coverage.parent_history.unresolved_endpoints)
+    limitations.push("Some process parent endpoints could not be established.");
+  if (coverage.completeness === "partial")
+    limitations.push(
+      `Process-tree event coverage is partial: ${coverage.gaps.map((gap) => GAP_DESCRIPTIONS[gap]).join("; ")}.`,
+    );
+  return limitations.join(" ");
 };

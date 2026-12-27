@@ -364,46 +364,52 @@ export const semanticAmbientArrayIterationUnknown = (
 
 type MemberWrite = JavaScriptSemanticBindingState["memberWrites"][number];
 
-const ambientPathSelections = semanticConsumerMemo<{
-  writes: number;
-  escapes: number;
-  readonly byPath: Map<
-    string,
-    { readonly writes: AmbientEffect[]; readonly escapes: AmbientEffect[] }
-  >;
-}>();
+type AmbientEffectSelection = () => {
+  readonly writes: readonly AmbientEffect[];
+  readonly escapes: readonly AmbientEffect[];
+};
+
+export const selectAmbientEffects = (
+  state: JavaScriptSemanticAnalysisState,
+  selects: (effect: AmbientEffect) => boolean,
+): AmbientEffectSelection => {
+  const appended = (log: readonly AmbientEffect[]) => {
+    const selected: AmbientEffect[] = [];
+    let examined = 0;
+    return (): readonly AmbientEffect[] => {
+      for (; examined < log.length; examined += 1) {
+        const effect = log[examined]!;
+        if (selects(effect)) selected.push(effect);
+      }
+      return selected;
+    };
+  };
+  const writes = appended(state.ambientWriteEffects);
+  const escapes = appended(state.ambientEscapeEffects);
+  return () => ({ writes: writes(), escapes: escapes() });
+};
+
+const ambientPathSelections =
+  semanticConsumerMemo<Map<string, AmbientEffectSelection>>();
 
 const ambientPathEffects = (
   state: JavaScriptSemanticAnalysisState,
   path: readonly string[],
-): { readonly writes: AmbientEffect[]; readonly escapes: AmbientEffect[] } => {
-  let cache = ambientPathSelections.get(state);
-  if (
-    cache === undefined ||
-    cache.writes !== state.ambientWriteEffects.length ||
-    cache.escapes !== state.ambientEscapeEffects.length
-  ) {
-    cache = {
-      writes: state.ambientWriteEffects.length,
-      escapes: state.ambientEscapeEffects.length,
-      byPath: new Map(),
-    };
-    ambientPathSelections.set(state, cache);
+): ReturnType<AmbientEffectSelection> => {
+  let byPath = ambientPathSelections.get(state);
+  if (byPath === undefined) {
+    byPath = new Map();
+    ambientPathSelections.set(state, byPath);
   }
   const key = JSON.stringify(path);
-  let selected = cache.byPath.get(key);
-  if (selected === undefined) {
-    selected = {
-      writes: state.ambientWriteEffects.filter((effect) =>
-        ambientEffectCovers(effect, path),
-      ),
-      escapes: state.ambientEscapeEffects.filter((effect) =>
-        ambientEffectCovers(effect, path),
-      ),
-    };
-    cache.byPath.set(key, selected);
+  let selection = byPath.get(key);
+  if (selection === undefined) {
+    selection = selectAmbientEffects(state, (effect) =>
+      ambientEffectCovers(effect, path),
+    );
+    byPath.set(key, selection);
   }
-  return selected;
+  return selection();
 };
 
 export const ambientPathMayObserveAt = (

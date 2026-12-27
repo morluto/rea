@@ -269,17 +269,17 @@ it
   },
 );
 
+let directory: string | undefined;
+let server: ReturnType<typeof createServer> | undefined;
+
+afterEach(async () => {
+  if (server !== undefined)
+    await new Promise<void>((resolve) => server?.close(() => resolve()));
+  server = undefined;
+  directory = undefined;
+});
+
 describe("CutterBridgeClient: selected POSIX paths", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    server = undefined;
-    directory = undefined;
-  });
-
   it
     .skipIf(process.platform === "win32")
     .each(["explicit", "tilde", "default"] as const)(
@@ -325,16 +325,6 @@ describe("CutterBridgeClient: selected POSIX paths", () => {
 });
 
 describe("CutterBridgeClient: plugin source identity", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    server = undefined;
-    directory = undefined;
-  });
-
   const packagedPlugin = resolve("bridge/cutter/rea_bridge.py");
   const packagedDigest = createHash("sha256")
     .update(readFileSync(packagedPlugin))
@@ -457,16 +447,6 @@ describe("CutterBridgeClient: plugin source identity", () => {
 });
 
 describe("CutterBridgeClient: scenario group 1", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    server = undefined;
-    directory = undefined;
-  });
-
   it("discovers a live bridge using the exact session ID from its descriptor", async () => {
     directory = await createTestTempDirectory("rea-cutter-bridge-test-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
@@ -619,16 +599,6 @@ describe("CutterBridgeClient: scenario group 1", () => {
 });
 
 describe("CutterBridgeClient: scenario group 2", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    server = undefined;
-    directory = undefined;
-  });
-
   it("fails closed when Windows ACL verification is unavailable", async () => {
     directory = await createTestTempDirectory("rea-cutter-windows-insecure-");
 
@@ -749,16 +719,6 @@ describe("CutterBridgeClient: scenario group 2", () => {
 });
 
 describe("CutterBridgeClient: scenario group 3", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    server = undefined;
-    directory = undefined;
-  });
-
   it("reports discovery failure when reading bridge directory entries fails", async () => {
     directory = await createTestTempDirectory("rea-cutter-readdir-error-");
     await vi.resetModules();
@@ -853,16 +813,6 @@ describe("CutterBridgeClient: scenario group 3", () => {
 });
 
 describe("CutterBridgeClient: scenario group 4", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    server = undefined;
-    directory = undefined;
-  });
-
   it("covers command response defaults, failures, malformed data, and generation changes", async () => {
     directory = await createTestTempDirectory("rea-cutter-command-responses-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
@@ -1004,16 +954,6 @@ describe("CutterBridgeClient: scenario group 4", () => {
 });
 
 describe("CutterBridgeClient: scenario group 5", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    server = undefined;
-    directory = undefined;
-  });
-
   it("handles malformed framed JSON and fragmented response frames", async () => {
     directory = await createTestTempDirectory("rea-cutter-framed-response-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
@@ -1113,16 +1053,6 @@ describe("CutterBridgeClient: scenario group 5", () => {
 });
 
 describe("CutterBridgeClient: scenario group 6", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    server = undefined;
-    directory = undefined;
-  });
-
   it("rejects stale sessions and preserves failures before command dispatch", async () => {
     directory = await createTestTempDirectory("rea-cutter-stale-session-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
@@ -1214,16 +1144,6 @@ describe("CutterBridgeClient: scenario group 6", () => {
 });
 
 describe("CutterBridgeClient: scenario group 7", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    server = undefined;
-    directory = undefined;
-  });
-
   it("retains large JSON integer digits in authenticated command evidence", async () => {
     directory = await createTestTempDirectory("rea-cutter-json-output-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";
@@ -1455,16 +1375,6 @@ describe("CutterBridgeClient: conservative platform checks", () => {
 });
 
 describe("CutterBridgeClient: bridge paths and native descriptor reads", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    server = undefined;
-    directory = undefined;
-  });
-
   it("uses the selected caller home for tilde and default bridge discovery", async () => {
     directory = await createTestTempDirectory("rea-cutter-selected-home-");
     const selectedHome = join(directory, "selected-home");
@@ -1608,16 +1518,6 @@ describe("CutterBridgeClient: bridge paths and native descriptor reads", () => {
 });
 
 describe("CutterBridgeClient: scenario group 9", () => {
-  let directory: string | undefined;
-  let server: ReturnType<typeof createServer> | undefined;
-
-  afterEach(async () => {
-    if (server !== undefined)
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
-    server = undefined;
-    directory = undefined;
-  });
-
   it("accepts only the exact completed-command receipt from status", async () => {
     directory = await createTestTempDirectory("rea-cutter-completion-receipt-");
     const sessionId = "27d3e3f1-f1e5-49ae-91ec-95af1f343a5a";

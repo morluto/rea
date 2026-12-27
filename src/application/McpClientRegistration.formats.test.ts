@@ -200,6 +200,34 @@ it.each([
   },
 );
 
+it.each([false, true])(
+  "preserves the effective OpenCode policy tokens when a native row exists=%s",
+  async (native) => {
+    const row = (id: string) =>
+      `{"type":"local","command":["old"],"enabled":false,"future_policy":{"id":${id}}}`;
+    const table = native ? `"rea":${row("9007199254740997")}` : "";
+    const original = `{"mcp":{"rea":${row("9007199254740995")},"rea":${row("9007199254740993")},"servers":{${table}}}}`;
+    const { path } = await settingsFixture(original);
+    const client = globalClient(path, "opencode", "opencode");
+    expect(
+      await registerMcpClientOnHost(client, launcher, undefined, resources),
+    ).toMatchObject({ ok: true, value: { status: "configured" } });
+    const written = await readFile(path, "utf8");
+    expect(written.match(/900719925474099\d/gu)).toEqual([
+      native ? "9007199254740997" : "9007199254740993",
+    ]);
+    const { mcp } = JSON.parse(written);
+    expect(mcp).not.toHaveProperty("rea");
+    expect(mcp.servers.rea.command).toEqual([
+      launcher.command,
+      ...launcher.args,
+    ]);
+    expect(
+      await registerMcpClientOnHost(client, launcher, undefined, resources),
+    ).toMatchObject({ ok: true, value: { status: "unchanged" } });
+  },
+);
+
 it.each([
   { name: "empty entry", entry: "{}", enabled: true, envs: {} },
   {

@@ -1853,18 +1853,14 @@ describe("Ghidra Java probe os.arch extraction", () => {
 
 it("enumerates installed opt aliases without requiring a Homebrew executable", async () => {
   const root = await createTestTempDirectory("rea-ghidra-opt-aliases-");
-  try {
-    await mkdir(join(root, "openjdk@21"));
-    await mkdir(join(root, "unrelated"));
-    const systemHost = systemGhidraInstallationHost();
-    expect(systemHost.directoryEntries?.(root).toSorted()).toEqual([
-      "openjdk@21",
-      "unrelated",
-    ]);
-    expect(systemHost.directoryEntries?.(join(root, "absent"))).toEqual([]);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+  await mkdir(join(root, "openjdk@21"));
+  await mkdir(join(root, "unrelated"));
+  const systemHost = systemGhidraInstallationHost();
+  expect(systemHost.directoryEntries?.(root).toSorted()).toEqual([
+    "openjdk@21",
+    "unrelated",
+  ]);
+  expect(systemHost.directoryEntries?.(join(root, "absent"))).toEqual([]);
 });
 
 it.each(["arm64", "x64"] as const)(

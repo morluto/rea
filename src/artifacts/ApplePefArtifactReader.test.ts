@@ -5,6 +5,8 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ApplePefArtifactReader } from "./ApplePefArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
@@ -74,35 +76,29 @@ it("inventories a PowerPC PEF container and extracts stored sections byte-identi
   });
 
   const directory = await createTestTempDirectory("rea-pef-extract-");
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    const extracted = await extractArtifact({
-      inputPath: path,
-      inputFormat: "apple-pef",
-      outputRoot: join(directory, "out"),
-      environment: process.env,
-      integrityPolicy: "fail",
-      resourceScope,
-    });
-    expect(
-      (
-        await readFile(join(extracted.output_root, "sections/0-code-text.bin"))
-      ).equals(SAMPLE_PPC_CODE),
-    ).toBe(true);
-    expect(
-      (
-        await readFile(
-          join(extracted.output_root, "sections/1-constant-const.bin"),
-        )
-      ).equals(SAMPLE_CONST_DATA),
-    ).toBe(true);
-    const headerBytes = await readFile(
-      join(extracted.output_root, "header.bin"),
-    );
-    expect(headerBytes.subarray(0, 8).toString("ascii")).toBe("Joy!peff");
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  const extracted = await extractArtifact({
+    inputPath: path,
+    inputFormat: "apple-pef",
+    outputRoot: join(directory, "out"),
+    environment: process.env,
+    integrityPolicy: "fail",
+    resourceScope,
+  });
+  expect(
+    (
+      await readFile(join(extracted.output_root, "sections/0-code-text.bin"))
+    ).equals(SAMPLE_PPC_CODE),
+  ).toBe(true);
+  expect(
+    (
+      await readFile(
+        join(extracted.output_root, "sections/1-constant-const.bin"),
+      )
+    ).equals(SAMPLE_CONST_DATA),
+  ).toBe(true);
+  const headerBytes = await readFile(join(extracted.output_root, "header.bin"));
+  expect(headerBytes.subarray(0, 8).toString("ascii")).toBe("Joy!peff");
 });
 
 it("serves pidata as stored opcodes with a limitation and does not expand it", async () => {
@@ -120,25 +116,21 @@ it("serves pidata as stored opcodes with a limitation and does not expand it", a
     ],
   });
   const path = await writePef("LegacyFragment", bytes);
-  const reader = new ApplePefArtifactReader(path);
-  try {
-    const { entries, coverage } = await readAll(reader);
-    expect(entries.map((entry) => entry.path)).toEqual([
-      "header.bin",
-      "sections/0-code.bin",
-      "sections/1-pattern-initialized-data.bin",
-    ]);
-    expect(coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [expect.stringContaining("pidata")],
-      },
-    ]);
-    const stored = await buffer(await reader.open(entries[2]!));
-    expect(stored.equals(SAMPLE_PIDATA)).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ApplePefArtifactReader(path));
+  const { entries, coverage } = await readAll(reader);
+  expect(entries.map((entry) => entry.path)).toEqual([
+    "header.bin",
+    "sections/0-code.bin",
+    "sections/1-pattern-initialized-data.bin",
+  ]);
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [expect.stringContaining("pidata")],
+    },
+  ]);
+  const stored = await buffer(await reader.open(entries[2]!));
+  expect(stored.equals(SAMPLE_PIDATA)).toBe(true);
 });
 
 it("lists an out-of-range section with a truncation limitation and refuses open()", async () => {
@@ -156,28 +148,26 @@ it("lists an out-of-range section with a truncation limitation and refuses open(
     ],
   });
   const path = await writePef("truncated-section.pef", bytes);
-  const reader = new ApplePefArtifactReader(path, undefined, bytes.length);
-  try {
-    const { entries, coverage } = await readAll(reader);
-    const badSection = entries.find(
-      (entry) => entry.path === "sections/0-code-truncated.bin",
-    );
-    expect(badSection).toBeDefined();
-    expect(badSection?.limitations).toEqual([
-      expect.stringContaining("extends past"),
-    ]);
-    expect(coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [expect.stringContaining("extends past")],
-      },
-    ]);
-    await expect(reader.open(badSection!)).rejects.toMatchObject({
-      reason: "unavailable",
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new ApplePefArtifactReader(path, undefined, bytes.length),
+  );
+  const { entries, coverage } = await readAll(reader);
+  const badSection = entries.find(
+    (entry) => entry.path === "sections/0-code-truncated.bin",
+  );
+  expect(badSection).toBeDefined();
+  expect(badSection?.limitations).toEqual([
+    expect.stringContaining("extends past"),
+  ]);
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [expect.stringContaining("extends past")],
+    },
+  ]);
+  await expect(reader.open(badSection!)).rejects.toMatchObject({
+    reason: "unavailable",
+  });
 });
 
 it.each([
@@ -189,20 +179,16 @@ it.each([
     const container = applePefContainer();
     const bytes = Buffer.concat([container, tail]);
     const path = await writePef("trailing-bytes.pef", bytes);
-    const reader = new ApplePefArtifactReader(path);
-    try {
-      const { coverage } = await readAll(reader);
-      expect(coverage).toEqual([
-        {
-          status: "unknown",
-          limitations: [
-            `${String(tail.length)} byte(s) outside the PEF header and section data, starting at offset ${String(container.length)}, were not exposed as entries.`,
-          ],
-        },
-      ]);
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new ApplePefArtifactReader(path));
+    const { coverage } = await readAll(reader);
+    expect(coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          `${String(tail.length)} byte(s) outside the PEF header and section data, starting at offset ${String(container.length)}, were not exposed as entries.`,
+        ],
+      },
+    ]);
   },
 );
 
@@ -225,26 +211,22 @@ it("reports bytes between sections as unknown coverage", async () => {
       sectionOffsetField(index),
     );
   const path = await writePef("interior-gap.pef", bytes);
-  const reader = new ApplePefArtifactReader(path);
-  try {
-    const { entries, coverage } = await readAll(reader);
-    expect(entries.map((entry) => entry.path)).toEqual([
-      "header.bin",
-      "sections/0-code-text.bin",
-      "sections/1-constant-const.bin",
-      "sections/2-loader.bin",
-    ]);
-    expect(coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [
-          `${String(gap.length + 4)} byte(s) outside the PEF header and section data, starting at offset ${String(gapStart)}, were not exposed as entries.`,
-        ],
-      },
-    ]);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ApplePefArtifactReader(path));
+  const { entries, coverage } = await readAll(reader);
+  expect(entries.map((entry) => entry.path)).toEqual([
+    "header.bin",
+    "sections/0-code-text.bin",
+    "sections/1-constant-const.bin",
+    "sections/2-loader.bin",
+  ]);
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        `${String(gap.length + 4)} byte(s) outside the PEF header and section data, starting at offset ${String(gapStart)}, were not exposed as entries.`,
+      ],
+    },
+  ]);
 });
 
 it("reports conflicting section sizes as unknown coverage while preserving raw sizes", async () => {
@@ -269,25 +251,21 @@ it("reports conflicting section sizes as unknown coverage while preserving raw s
     ],
   });
   const path = await writePef("conflicting-sizes.pef", bytes);
-  const reader = new ApplePefArtifactReader(path);
-  try {
-    const { coverage, metadata } = await readAll(reader);
-    expect(coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [
-          "PEF section 0 declares totalSize 1 below unpackedSize 8.",
-          "PEF section 1 code declares packedSize 8 that differs from unpackedSize 1.",
-        ],
-      },
-    ]);
-    expect(metadata?.sections).toMatchObject([
-      { index: 0, total_size: 1, unpacked_size: 8, packed_size: 8 },
-      { index: 1, total_size: 8, unpacked_size: 1, packed_size: 8 },
-    ]);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new ApplePefArtifactReader(path));
+  const { coverage, metadata } = await readAll(reader);
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "PEF section 0 declares totalSize 1 below unpackedSize 8.",
+        "PEF section 1 code declares packedSize 8 that differs from unpackedSize 1.",
+      ],
+    },
+  ]);
+  expect(metadata?.sections).toMatchObject([
+    { index: 0, total_size: 1, unpacked_size: 8, packed_size: 8 },
+    { index: 1, total_size: 8, unpacked_size: 1, packed_size: 8 },
+  ]);
 });
 
 it("charges repeated stored sections against the selected expansion allowance", async () => {
@@ -311,7 +289,7 @@ it("charges repeated stored sections against the selected expansion allowance", 
     }),
   ).rejects.toMatchObject({
     reason: "limit",
-    boundary: "memory",
+    boundary: "capacity",
     readerLimit: {
       parameter: "artifact_limits.expanded_bytes",
       effective_value: required - 1,

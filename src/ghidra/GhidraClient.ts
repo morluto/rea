@@ -46,15 +46,19 @@ import {
   type LinuxCgroupMemoryState,
 } from "../process/LinuxCgroupMemory.js";
 import { PendingOperations } from "../process/PendingOperations.js";
+import type { AttachedLocalSocket } from "../process/LocalSocketConnection.js";
 import {
   JsonLineBridgeReader,
   type JsonLineBridgeFailure,
 } from "../process/JsonLineBridgeReader.js";
-import {
-  BridgeStartupCoordinator,
-  type StartupCloseHandoff,
-} from "../providers/BridgeStartupCoordinator.js";
+import { bridgeReplyFailure } from "../providers/bridgeReplyFailure.js";
+import { BridgeStartupCoordinator } from "../providers/BridgeStartupCoordinator.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
+import {
+  type BridgeRuntimeRoots,
+  bridgeRuntimePaths,
+  closeBridgeRuntimeRoots,
+} from "../providers/BridgeRuntimeRoots.js";
 import { ProviderStartupDeadline } from "../process/ProviderDeadline.js";
 import { ProviderRunLineage } from "../process/ProviderRunLineage.js";
 import {
@@ -65,10 +69,7 @@ import {
 } from "../process/ProviderProcess.js";
 import { DEFAULT_GHIDRA_STARTUP_TIMEOUT_MS } from "../domain/analysisResourceLimits.js";
 import { DEFAULT_BRIDGE_MAX_REQUEST } from "../config/bridgeMaxRequestBytes.js";
-import {
-  bridgeReplyOversizeError,
-  DEFAULT_BRIDGE_MAX_REPLY,
-} from "../config/bridgeMaxReplyBytes.js";
+import { DEFAULT_BRIDGE_MAX_REPLY } from "../config/bridgeMaxReplyBytes.js";
 import type {
   GhidraClientOptions,
   GhidraRequestOptions,
@@ -83,7 +84,12 @@ import {
   GHIDRA_PROCESS_DIAGNOSTIC_BYTES,
   type GhidraDiagnosticsScope,
 } from "./GhidraDiagnostics.js";
-import { GhidraLaunchError, type GhidraLaunch } from "./GhidraLauncher.js";
+import { GhidraAdmissionError } from "./GhidraAdmissionError.js";
+import {
+  GhidraLaunchError,
+  type GhidraLaunch,
+  type GhidraLogPaths,
+} from "./GhidraLauncher.js";
 import { GhidraReadAheadCancellation } from "./GhidraReadAheadCancellation.js";
 import { GhidraRequestQueue } from "./GhidraRequestQueue.js";
 import { DEFAULT_GHIDRA_CANCEL_GRACE } from "../config/ghidraCancelGrace.js";
@@ -119,6 +125,7 @@ import {
   withArtifactRegularFile,
   readArtifactFileChunks,
 } from "../resources/index.js";
+import { stageGhidraDebugCompanion } from "./GhidraDebugCompanion.js";
 import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
 import {
@@ -153,6 +160,7 @@ import {
   ghidraStartupTimeout,
 } from "./GhidraClientStartup.js";
 import { ghidraSessionRoot } from "./GhidraSessionRoot.js";
+import { GhidraDiagnosticExport } from "./GhidraDiagnosticExport.js";
 import {
   GhidraCheckpoint,
   GhidraCheckpointBusyError,
@@ -169,6 +177,8 @@ import { errorMessage } from "../kernel/errorMessage.js";
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 const OUTPUT_DRAIN_MS = 1_000;
 const SESSION_ROOT = ghidraSessionRoot();
+
+class GhidraDiagnosticExportError extends ProviderAdapterError {}
 
 export type GhidraOperation =
   | GhidraInventoryOperation
@@ -193,12 +203,10 @@ export class GhidraClient {
     number,
     Result<JsonValue, GhidraSessionError>
   >();
-  #socket: Socket | undefined;
-  #detachSocket: (() => void) | undefined;
+  #transport: AttachedLocalSocket | undefined;
   #launch: GhidraLaunch | undefined;
   #process: ProviderProcessSupervisor | undefined;
-  #runtimeRoot: PrivateRuntimeRoot | undefined;
-  #socketRoot: PrivateRuntimeRoot | undefined;
+  readonly #roots: BridgeRuntimeRoots = { runtimeRoot: undefined };
   #endpointPath: string | undefined;
   #snapshotPath: string | undefined;
   #memoryCgroupBaseline: LinuxCgroupMemoryState | undefined;
@@ -227,6 +235,12 @@ export class GhidraClient {
   #outputDrainPromise: Promise<boolean> | undefined;
   #outputDrainIncomplete = false;
   #lastDiagnostics: Readonly<Record<string, JsonValue>> = {};
+  #diagnosticExport: GhidraDiagnosticExport | undefined;
+  #launchLogPaths: GhidraLogPaths | undefined;
+  #launchOutputComplete = false;
+  #exportOutcome:
+    | { readonly path: string; readonly failure?: unknown }
+    | undefined;
   readonly #startup = new BridgeStartupCoordinator<
     GhidraSessionInfo,
     GhidraSessionError,
@@ -246,14 +260,15 @@ export class GhidraClient {
         message === GHIDRA_STARTUP_DEADLINE_ELAPSED
       )
         this.#elapsedStartup = { timeoutMs, failure };
+      else if (kind !== "cancelled") this.#startupFailed = true;
     },
     onStartupRejection: (cause) => {
+      this.#startupFailed = true;
       this.#logger.debug(
         { error: errorMessage(cause) },
         "Ghidra startup promise rejected during bookkeeping",
       );
     },
-    activeClose: () => this.#closePromise,
     afterClose: () => ({ kind: "retry" }),
     onCloseRejected: (cause) =>
       GhidraSessionError.create(
@@ -263,12 +278,10 @@ export class GhidraClient {
         { cause, cleanupFailure: this.#cleanupError(cause) },
       ),
   });
+  #startupFailed = false;
   #elapsedStartup:
     | { readonly timeoutMs: number; readonly failure: GhidraSessionError }
     | undefined;
-  #closePromise: Promise<void> | undefined;
-  #closeForced = false;
-  #closeEscalation: AbortController | undefined;
   readonly #failure = bindGhidraSessionFailure(
     (scope) => this.#diagnostics(scope),
     (value, incomplete) => this.#redactAuthentication(value, incomplete),
@@ -300,17 +313,11 @@ export class GhidraClient {
     },
     fail: (failure) => this.#abortReplyStream(failure),
   });
-  readonly #onSocketData = (chunk: Buffer): void => {
-    this.#replies.push(chunk);
-  };
-  readonly #onSocketEnd = (): void => {
-    this.#replies.finish();
-  };
   readonly #onSocketError = (): void => {
     this.#failAll(this.#failure("process", "Ghidra bridge socket failed"));
   };
   readonly #onSocketClose = (): void => {
-    if (!this.#closing)
+    if (this.#pending.size > 0)
       this.#failAll(this.#failure("process", "Ghidra bridge socket closed"));
   };
   constructor(options: GhidraClientOptions) {
@@ -809,7 +816,7 @@ export class GhidraClient {
         if (
           path === undefined ||
           this.#closing ||
-          this.#closePromise !== undefined
+          this.#startup.activeClose !== undefined
         )
           return err(
             this.#failure(
@@ -941,11 +948,26 @@ export class GhidraClient {
       this.#socket !== undefined &&
       !this.#socket.destroyed &&
       !this.#closing &&
-      this.#closePromise === undefined
+      this.#startup.activeClose === undefined
     );
   }
 
+  get cleanupResources(): readonly string[] {
+    return this.#cleanupResources();
+  }
+
+  #cleanupResources(extra: readonly string[] = []): string[] {
+    return [
+      ...(this.#process === undefined ? [] : ["ghidra-process"]),
+      ...extra,
+      ...this.#fileResources.cleanupResources,
+      ...(this.#checkpoint?.cleanupResources ?? []),
+      ...Object.values(bridgeRuntimePaths(this.#roots)),
+    ];
+  }
+
   #cleanupError(cause: unknown): AnalysisError {
+    if (cause instanceof GhidraDiagnosticExportError) return cause;
     if (cause instanceof AnalysisError && cause.cleanupIncomplete)
       return this.#retainCleanupFailure(cause);
     const carried = isGhidraCleanupCarrier(cause)
@@ -953,17 +975,11 @@ export class GhidraClient {
       : undefined;
     const failure = new ProviderCleanupError(
       "ghidra",
-      [
-        ...(this.#process === undefined ? [] : ["ghidra-process"]),
-        ...(cause instanceof ArtifactReaderFailure
-          ? (cause.cleanup?.resources ?? [])
-          : []),
-        ...this.#fileResources.cleanupResources,
-        ...(this.#checkpoint?.cleanupResources ?? []),
-        ...[this.#runtimeRoot, this.#socketRoot].flatMap((root) =>
-          root === undefined ? [] : [root.path],
-        ),
-      ],
+      this.#cleanupResources(
+        cause instanceof ArtifactReaderFailure
+          ? cause.cleanup?.resources
+          : undefined,
+      ),
       {
         reason: errorMessage(cause),
         diagnostics: this.#diagnostics(),
@@ -1023,43 +1039,48 @@ export class GhidraClient {
         refreshed.message,
       ),
     );
+    const withExport = (failure: GhidraSessionError): GhidraSessionError =>
+      failure.withDiagnostics({
+        ...failure.diagnostics,
+        ...this.#exportDiagnostics(),
+      });
     try {
       await this.#cleanup();
-      return err(primary);
+      return err(withExport(primary));
     } catch (cause: unknown) {
-      return err(primary.withCleanupFailure(this.#cleanupError(cause)));
+      if (cause instanceof GhidraDiagnosticExportError)
+        return err(withExport(primary));
+      return err(
+        withExport(primary).withCleanupFailure(this.#cleanupError(cause)),
+      );
     }
   }
 
+  #exportDiagnostics(): Record<string, JsonValue> {
+    const { diagnostics_export_path: path, diagnostics_export_error: error } =
+      this.#diagnostics();
+    return {
+      ...(path === undefined ? {} : { diagnostics_export_path: path }),
+      ...(error === undefined ? {} : { diagnostics_export_error: error }),
+    };
+  }
+
   #requestClose(forceStop: boolean): Promise<void> {
-    const starting = this.#startup.abortForClose();
-    const previous = this.#closePromise;
-    if (previous !== undefined && (!forceStop || this.#closeForced))
-      return previous;
-    if (previous !== undefined) {
-      const escalation = this.#failure(
-        "process",
-        "Ghidra close escalated to a forced stop",
-      );
-      this.#closeEscalation?.abort(escalation);
-      this.#failAll(escalation);
-    }
-    this.#closeForced = forceStop;
-    const escalation = forceStop ? undefined : new AbortController();
-    if (escalation !== undefined) this.#closeEscalation = escalation;
-    const attempt: Promise<void> = (previous ?? Promise.resolve())
-      .catch(() => undefined)
-      .then(() => this.#close(starting, forceStop, escalation?.signal))
-      .finally(() => {
-        if (this.#closeEscalation === escalation)
-          this.#closeEscalation = undefined;
-        if (this.#closePromise === attempt) {
-          this.#closePromise = undefined;
-          this.#closeForced = false;
-        }
-      });
-    this.#closePromise = attempt;
-    return attempt;
+    if (forceStop)
+      return this.#startup.close(() => this.#cleanup(true), "force");
+    const escalation = new AbortController();
+    return this.#startup.close(() => this.#cleanup(false, escalation.signal), {
+      escalate: () => {
+        const failure = this.#failure(
+          "process",
+          "Ghidra close escalated to a forced stop",
+        );
+        escalation.abort(failure);
+        this.#failAll(failure);
+      },
+      releaseStartup: () =>
+        this.#socket === undefined || this.#socket.destroyed,
+    });
   }
 
   get cancellationResets(): number {
@@ -1083,20 +1104,18 @@ export class GhidraClient {
   #retainCleanupFailure<Failure extends AnalysisError>(
     failure: Failure,
   ): Failure {
-    const client = this;
-    failure.bindCleanupResourceOwner({
-      get cleanupResources() {
-        return [
-          ...(client.#process === undefined ? [] : ["ghidra-process"]),
-          ...client.#fileResources.cleanupResources,
-          ...(client.#checkpoint?.cleanupResources ?? []),
-          ...[client.#runtimeRoot, client.#socketRoot].flatMap((root) =>
-            root === undefined ? [] : [root.path],
-          ),
-        ];
-      },
-    });
+    failure.bindCleanupResourceOwner(this);
     return this.#cleanupRelease.bind(failure);
+  }
+
+  get awaitingStart(): boolean {
+    return (
+      !this.#startupFailed &&
+      !this.#startup.hasStartupAttempt &&
+      this.#startup.activeClose === undefined &&
+      !this.#hasOwnedResources() &&
+      this.#repeatedElapsedStartup() === undefined
+    );
   }
 
   operationHealthSnapshot(): ProviderOperationHealth | undefined {
@@ -1125,6 +1144,10 @@ export class GhidraClient {
     return structuredClone(this.#diagnostics());
   }
 
+  requestActivity() {
+    return this.#requestQueue.activity();
+  }
+
   runtimeLineage() {
     return this.#lineage.snapshot();
   }
@@ -1133,7 +1156,11 @@ export class GhidraClient {
     if (signal.aborted) return err(this.#startupWaitCancellation(signal));
     if (this.#hasOwnedResources())
       return err(this.#failure("protocol", "Ghidra client is already started"));
+    this.#startupFailed = false;
     this.#lastDiagnostics = {};
+    this.#exportOutcome = undefined;
+    this.#launchLogPaths = undefined;
+    this.#launchOutputComplete = false;
     this.#processSnapshot = undefined;
     this.#startupOutputCheckpoint = undefined;
     this.#activeOutputCheckpoint = undefined;
@@ -1170,8 +1197,8 @@ export class GhidraClient {
       this.#process !== undefined ||
       this.#launch !== undefined ||
       this.#socket !== undefined ||
-      this.#runtimeRoot !== undefined ||
-      this.#socketRoot !== undefined ||
+      this.#roots.runtimeRoot !== undefined ||
+      this.#roots.socketRoot !== undefined ||
       this.#fileResources.hasPending ||
       this.#checkpoint?.hasResources === true
     );
@@ -1180,6 +1207,17 @@ export class GhidraClient {
   async #startWithin(
     deadline: ProviderStartupDeadline,
   ): Promise<GhidraStartResult> {
+    if (
+      this.#options.existingProject === true &&
+      this.#options.debugCompanion !== undefined
+    )
+      return err(
+        this.#failure(
+          "admission",
+          "Existing Ghidra project sessions cannot stage a dSYM debug companion",
+          new GhidraAdmissionError("existing_project_debug_companion"),
+        ),
+      );
     const limits = this.#wire.admitSessionLimits();
     if (!limits.ok) return limits;
     let packedProgram: GhidraPackedProgram | undefined;
@@ -1204,7 +1242,7 @@ export class GhidraClient {
       );
     }
     try {
-      this.#runtimeRoot = await PrivateRuntimeRoot.create({
+      this.#roots.runtimeRoot = await PrivateRuntimeRoot.create({
         parent: SESSION_ROOT,
         prefix: "rea-ghidra-",
         platform: this.#options.platform,
@@ -1219,12 +1257,12 @@ export class GhidraClient {
     let endpoint: GhidraEndpoint;
     try {
       const allocated = await createGhidraEndpoint(
-        this.#runtimeRoot.path,
+        this.#roots.runtimeRoot.path,
         this.#options.transport,
         this.#options.platform,
       );
       endpoint = allocated.endpoint;
-      this.#socketRoot = allocated.socketRoot;
+      this.#roots.socketRoot = allocated.socketRoot;
       this.#endpointPath = endpoint.path;
     } catch (cause: unknown) {
       const failure = this.#failure(
@@ -1238,7 +1276,7 @@ export class GhidraClient {
     try {
       snapshot = await createGhidraTargetSnapshot(
         this.#options.targetPath,
-        this.#runtimeRoot.path,
+        this.#roots.runtimeRoot.path,
         this.#options.targetSha256,
         {
           signal: deadline.signal,
@@ -1250,7 +1288,8 @@ export class GhidraClient {
                 slice: this.#options.universalSlice,
                 keepContainer: this.#options.universalContainerImport === true,
               }),
-          ...(this.#options.existingProject === true
+          ...(this.#options.existingProject === true ||
+          this.#options.debugCompanion !== undefined
             ? { skipCompanionDsym: true }
             : {}),
         },
@@ -1275,6 +1314,7 @@ export class GhidraClient {
     }
     if (
       this.#options.existingProject !== true &&
+      this.#options.debugCompanion === undefined &&
       snapshot.companionDsymSha256 !==
         (this.#options.companionDsymSha256 ?? null)
     )
@@ -1299,16 +1339,83 @@ export class GhidraClient {
         ),
         deadline,
       );
+    if (this.#options.debugCompanion !== undefined) {
+      let companionAdmission: JsonValue;
+      if (packedProgram === undefined) {
+        try {
+          companionAdmission = await stageGhidraDebugCompanion(
+            this.#options.debugCompanion,
+            this.#roots.runtimeRoot.path,
+            this.#snapshotPath,
+            { signal: deadline.signal, resourceScope: this.#fileResources },
+          );
+        } catch (cause: unknown) {
+          const failure =
+            cause instanceof ArtifactReaderFailure &&
+            cause.reason === "cancelled"
+              ? this.#interruptionFailure(
+                  deadline,
+                  artifactFileCancellationCause(cause),
+                )
+              : this.#failure(
+                  "start",
+                  "Ghidra debug companion staging failed",
+                  cause,
+                );
+          return this.#startupFailure(failure);
+        }
+      } else {
+        companionAdmission = {
+          dsym: {
+            source_path: this.#options.debugCompanion.sourcePath,
+            member_sha256: this.#options.debugCompanion.memberSha256,
+            uuid: this.#options.debugCompanion.uuid,
+            staged_member: null,
+          },
+        };
+      }
+      this.#targetAdmission =
+        this.#targetAdmission === undefined
+          ? companionAdmission
+          : {
+              ...(this.#targetAdmission as Record<string, JsonValue>),
+              ...(companionAdmission as Record<string, JsonValue>),
+            };
+    }
     if (deadline.signal.aborted) return this.#startupInterrupted(deadline);
     this.#token = randomBytes(32).toString("hex");
     this.#authenticationTokens.add(this.#token);
     this.#lineage.reset();
     this.#runId = this.#options.runId ?? randomUUID();
+    if (this.#options.diagnosticsDir !== undefined) {
+      try {
+        this.#diagnosticExport = await GhidraDiagnosticExport.create(
+          this.#options.diagnosticsDir,
+          this.#token,
+          {
+            run_id: this.#runId,
+            target_sha256: this.#options.targetSha256,
+            profile_digest: this.#options.profileDigest,
+          },
+          this.#fileResources,
+        );
+      } catch (cause: unknown) {
+        return this.#startupFailure(
+          this.#failure(
+            "start",
+            "Ghidra diagnostic export allocation failed",
+            cause,
+          ),
+        );
+      }
+    }
+    if (deadline.signal.aborted) return this.#startupInterrupted(deadline);
     this.#memoryCgroupBaseline = await this.#readMemoryCgroup();
+    if (deadline.signal.aborted) return this.#startupInterrupted(deadline);
     const launched = await this.#options.launcher
       .launch(
         {
-          runtimeRoot: this.#runtimeRoot.path,
+          runtimeRoot: this.#roots.runtimeRoot.path,
           transport: endpoint.transport,
           endpointPath: endpoint.path,
           token: this.#token,
@@ -1325,24 +1432,32 @@ export class GhidraClient {
           profileDigest: this.#options.profileDigest,
           ...(packedProgram === undefined ? {} : { packedProgram }),
         },
-        { signal: deadline.signal, resourceScope: this.#fileResources },
+        {
+          signal: deadline.signal,
+          resourceScope: this.#fileResources,
+          attachSupervisor: (launch) => this.#createProcessSupervisor(launch),
+        },
       )
       .catch((cause: unknown) =>
         err(this.#failure("start", "Ghidra launcher failed", cause)),
       );
     if (!launched.ok) {
+      if (launched.error instanceof GhidraLaunchError) {
+        this.#launchLogPaths = launched.error.logPaths;
+        this.#launchOutputComplete = launched.error.outputComplete === true;
+      }
       const partialLaunch =
         launched.error instanceof GhidraLaunchError
           ? launched.error.partialLaunch
           : undefined;
       if (partialLaunch !== undefined) {
         this.#launch = partialLaunch;
-        this.#process = new ProviderProcessSupervisor(partialLaunch, {
-          maxDiagnosticBytes: GHIDRA_PROCESS_DIAGNOSTIC_BYTES,
-          runtime: "jvm",
-          onDiagnostic: (event) => this.#onProcessDiagnostic(event),
-        });
-        this.#startupOutputCheckpoint = this.#process.checkpointOutput();
+        this.#process =
+          partialLaunch.supervisor ??
+          this.#createProcessSupervisor(partialLaunch);
+      } else {
+        this.#processSnapshot = undefined;
+        this.#startupOutputCheckpoint = undefined;
       }
       const producerFailure =
         launched.error instanceof AnalysisCancelledError
@@ -1402,14 +1517,12 @@ export class GhidraClient {
       return this.#startupFailure(reported, deadline);
     }
     this.#launch = launched.value;
-    this.#process = new ProviderProcessSupervisor(launched.value, {
-      maxDiagnosticBytes: GHIDRA_PROCESS_DIAGNOSTIC_BYTES,
-      runtime: "jvm",
-      onDiagnostic: (event) => this.#onProcessDiagnostic(event),
-    });
-    this.#startupOutputCheckpoint = this.#process.checkpointOutput();
+    this.#process =
+      launched.value.supervisor ??
+      this.#createProcessSupervisor(launched.value);
     const completed = await this.#connectAndHandshake(endpoint, deadline);
     if (!completed.ok) return this.#startupFailure(completed.error, deadline);
+    await launched.value.onReady?.(deadline.signal);
     try {
       await this.#lineage.observe(this.#launch);
     } catch (cause: unknown) {
@@ -1453,7 +1566,7 @@ export class GhidraClient {
     leaseSignal: AbortSignal | undefined = signal,
   ): Promise<void> {
     const owner = this.#checkpoint;
-    const runtime = this.#runtimeRoot;
+    const runtime = this.#roots.runtimeRoot;
     if (owner === undefined || runtime === undefined) return;
     await this.#finishCheckpointStaging(signal, leaseSignal);
     const path = join(runtime.path, `checkpoint-${randomUUID()}.gzf`);
@@ -1571,12 +1684,19 @@ export class GhidraClient {
         this.#process?.observedExit() !== undefined
       )
         return completed;
-      this.#detachSocket?.();
-      this.#detachSocket = undefined;
-      this.#socket?.destroy();
-      this.#socket = undefined;
+      this.#releaseSocket();
       this.#replies.reset();
     }
+  }
+
+  get #socket(): Socket | undefined {
+    return this.#transport?.socket;
+  }
+
+  #releaseSocket(): void {
+    this.#transport?.detach();
+    this.#transport?.socket.destroy();
+    this.#transport = undefined;
   }
 
   async #connect(
@@ -1591,15 +1711,13 @@ export class GhidraClient {
       isClosed: () => this.#closing,
       processExited: () => this.#process?.observedExit() !== undefined,
       handlers: {
-        data: this.#onSocketData,
-        end: this.#onSocketEnd,
+        reader: this.#replies,
         error: this.#onSocketError,
         close: this.#onSocketClose,
       },
     });
     if (!connected.ok) return connected;
-    this.#socket = connected.value.socket;
-    this.#detachSocket = connected.value.detach;
+    this.#transport = connected.value;
     return ok(undefined);
   }
 
@@ -1638,20 +1756,6 @@ export class GhidraClient {
         parsed.error,
       ),
     );
-  }
-
-  async #close(
-    starting: StartupCloseHandoff,
-    forceStop: boolean,
-    escalation?: AbortSignal,
-  ): Promise<void> {
-    try {
-      await starting.settle();
-      await this.#cleanup(forceStop, escalation);
-    } finally {
-      if (forceStop || this.#socket === undefined || this.#socket.destroyed)
-        starting.release();
-    }
   }
 
   async #cleanup(forceStop = false, escalation?: AbortSignal): Promise<void> {
@@ -1710,10 +1814,7 @@ export class GhidraClient {
           );
       }
       this.#failAll(this.#failure("process", "Ghidra session closed"));
-      this.#detachSocket?.();
-      this.#detachSocket = undefined;
-      socket?.destroy();
-      this.#socket = undefined;
+      this.#releaseSocket();
       if (this.#process !== undefined) {
         await this.#process.waitForExit(500);
         this.#processSnapshot = this.#process.snapshot();
@@ -1734,6 +1835,26 @@ export class GhidraClient {
           );
         }
       }
+      if (this.#diagnosticExport !== undefined) {
+        const exported = this.#diagnosticExport;
+        let failure: unknown;
+        try {
+          await exported.finish(
+            this.#launch ?? this.#launchLogPaths,
+            this.#process !== undefined
+              ? this.#process.observedOutputClose() &&
+                  this.#processSnapshot?.outputIncomplete !== true
+              : this.#launchOutputComplete,
+          );
+        } catch (cause: unknown) {
+          failure = cause;
+        }
+        this.#exportOutcome = {
+          path: exported.path,
+          ...(failure === undefined ? {} : { failure }),
+        };
+        this.#diagnosticExport = undefined;
+      }
       if (this.#checkpointSaveRefused) {
         this.#releasedUnsaved = this.#discardReport() ?? undefined;
         this.#checkpointSaveRefused = false;
@@ -1741,6 +1862,9 @@ export class GhidraClient {
       this.#lastDiagnostics = this.#diagnostics();
       this.#process = undefined;
       this.#launch = undefined;
+      this.#launchLogPaths = undefined;
+      this.#launchOutputComplete = false;
+      this.#startupOutputCheckpoint = undefined;
       await this.#checkpoint?.retryCleanup();
       await this.#fileResources.retryCleanup();
       try {
@@ -1758,57 +1882,63 @@ export class GhidraClient {
       this.#runId = undefined;
       this.#replies.reset();
       if (forcedStopFailure !== undefined) throw forcedStopFailure.cause;
-      this.#cleanupRelease.confirm();
+      const release = this.#cleanupRelease;
+      release.confirm();
       this.#cleanupRelease = new AnalysisCleanupRelease();
+      const exportFailure = this.#exportOutcome?.failure;
+      this.#exportOutcome = undefined;
+      if (exportFailure !== undefined)
+        throw release.bind(
+          new GhidraDiagnosticExportError("ghidra", "diagnostic_export", {
+            diagnostics: {
+              ...this.#lastDiagnostics,
+              reason: String(exportFailure),
+            },
+            cause: exportFailure,
+          }),
+        );
     } finally {
       this.#closing = false;
     }
   }
 
   async #removeRuntimeRoots(): Promise<void> {
-    const roots = [
-      {
-        root: this.#runtimeRoot,
-        release: () => (this.#runtimeRoot = undefined),
-      },
-      { root: this.#socketRoot, release: () => (this.#socketRoot = undefined) },
-    ];
-    const leftovers: { readonly path: string; readonly reason: string }[] = [];
-    let firstCause: unknown;
-    for (const { root, release } of roots) {
-      if (root === undefined) continue;
-      try {
-        await root.close();
-        release();
-      } catch (cause: unknown) {
-        firstCause ??= cause;
-        leftovers.push({
-          path: root.path,
-          reason: errorMessage(cause),
-        });
-      }
-    }
-    if (leftovers.length > 0) {
-      const failure = new ProviderCleanupError(
+    const { failures, firstCause } = await closeBridgeRuntimeRoots(this.#roots);
+    if (failures.length === 0) return;
+    const paths = failures.map(({ path }) => path);
+    throw this.#retainCleanupFailure(
+      new ProviderCleanupError(
         "ghidra",
-        leftovers.map(({ path }) => path),
+        paths,
         {
           reason:
             "Ghidra's private runtime directory could not be removed; it is retained for a later close.",
-          leftover_paths: leftovers.map(({ path }) => path),
-          failures: leftovers.map(({ path, reason }) => `${path}: ${reason}`),
+          leftover_paths: paths,
+          failures: failures.map(
+            ({ path, cause }) => `${path}: ${errorMessage(cause)}`,
+          ),
+          ...this.#exportDiagnostics(),
         },
         { cause: firstCause },
-      );
-      this.#retainCleanupFailure(failure);
-      throw failure;
-    }
+      ),
+    );
   }
 
   #redactAuthentication(value: string, incomplete = false): string {
     return redactExplicitText(value, [...this.#authenticationTokens], {
       cutOff: incomplete,
     });
+  }
+
+  #createProcessSupervisor(launch: GhidraLaunch): ProviderProcessSupervisor {
+    const supervisor = new ProviderProcessSupervisor(launch, {
+      maxDiagnosticBytes: GHIDRA_PROCESS_DIAGNOSTIC_BYTES,
+      runtime: "jvm",
+      onOutput: (stream, bytes) => this.#diagnosticExport?.write(stream, bytes),
+      onDiagnostic: (event) => this.#onProcessDiagnostic(event),
+    });
+    this.#startupOutputCheckpoint = supervisor.checkpointOutput();
+    return supervisor;
   }
 
   #onProcessDiagnostic(event: ProviderProcessDiagnostic): void {
@@ -1846,41 +1976,15 @@ export class GhidraClient {
   }
 
   #abortReplyStream(failure: JsonLineBridgeFailure): void {
-    switch (failure.kind) {
-      case "reply_oversize": {
-        const oversize = bridgeReplyOversizeError(
-          "Ghidra",
-          this.#wire.replyLimit(),
-          failure.observedBytes,
-        );
-        this.#abortProtocol(oversize.message, oversize);
-        return;
-      }
-      case "utf8":
-        this.#abortProtocol(
-          "Ghidra bridge response is not valid UTF-8",
-          failure.cause,
-        );
-        return;
-      case "envelope":
-        this.#abortProtocol(failure.cause.message, failure.cause);
-        return;
-      case "unknown_id":
-        this.#abortProtocol("Ghidra returned an unknown response id");
-        return;
-      case "connection_rejected":
-        this.#abortProtocol(
-          `Ghidra rejected the connection: ${failure.cause.message}`,
-          failure.cause,
-        );
-    }
-  }
-
-  #abortProtocol(message: string, cause?: Error): void {
+    const { message, cause } = bridgeReplyFailure(
+      "Ghidra",
+      failure,
+      this.#wire.replyLimit().source,
+    );
     this.#readAheadCancellation.stop();
-    const failure = this.#failure("protocol", message, cause);
-    this.#requestQueue.failQueued(failure);
-    this.#failAll(failure);
+    const error = this.#failure("protocol", message, cause);
+    this.#requestQueue.failQueued(error);
+    this.#failAll(error);
     this.#socket?.destroy();
   }
 
@@ -1947,6 +2051,9 @@ export class GhidraClient {
       scoped === undefined
         ? undefined
         : ghidraFailureOutput(scoped, this.#token, this.#outputDrainIncomplete);
+    const exportPath =
+      this.#diagnosticExport?.path ?? this.#exportOutcome?.path;
+    const exportFailure = this.#exportOutcome?.failure;
     return {
       ...createGhidraDiagnostics({
         scope,
@@ -1959,12 +2066,10 @@ export class GhidraClient {
         providerVersion: this.#options.providerVersion,
         profileDigest: this.#options.profileDigest,
         ...(this.#runId === undefined ? {} : { runId: this.#runId }),
-        ...(this.#runtimeRoot === undefined
+        ...bridgeRuntimePaths(this.#roots),
+        ...(exportPath === undefined
           ? {}
-          : { runtimeRoot: this.#runtimeRoot.path }),
-        ...(this.#socketRoot === undefined
-          ? {}
-          : { socketRoot: this.#socketRoot.path }),
+          : { diagnosticsExportPath: exportPath }),
         ...(this.#endpointPath === undefined
           ? {}
           : { endpointPath: this.#endpointPath }),
@@ -1979,6 +2084,13 @@ export class GhidraClient {
       ...(this.#checkpoint === undefined
         ? {}
         : { checkpoint: this.#checkpoint.observation }),
+      ...(exportFailure === undefined
+        ? {}
+        : {
+            diagnostics_export_error: this.#redactAuthentication(
+              String(exportFailure),
+            ),
+          }),
     };
   }
 

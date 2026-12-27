@@ -139,6 +139,27 @@ describe("APK signing block locator", () => {
         limit: { name: "max_signing_block_pairs", maximum: 4096 },
       },
     });
+    const raised = await locateApkSigningBlockFromReader(
+      bufferByteSource(bytes, 4),
+      tail.value,
+      4097,
+    );
+    expect(raised.ok).toBe(true);
+    if (raised.ok) expect(raised.value?.pairs).toHaveLength(4097);
+    const tightened = await locateApkSigningBlockFromReader(
+      bufferByteSource(bytes, 4),
+      tail.value,
+      1,
+    );
+    expect(tightened).toMatchObject({
+      ok: false,
+      error: {
+        kind: "limit",
+        failure: {
+          limit: { name: "max_signing_block_pairs", maximum: 1 },
+        },
+      },
+    });
   });
 
   it("returns null when no block magic precedes the central directory", async () => {

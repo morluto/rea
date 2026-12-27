@@ -15,7 +15,7 @@ import {
   writeOciImageLayoutFixture,
 } from "../../src/oci/OciImageLayout.fixture.js";
 import { OCI_IMAGE_LAYOUT_LIMITATIONS } from "../../src/oci/OciImageLayoutParser.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
+import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { isRecord } from "../../src/kernel/isRecord.js";
 import { createServer } from "../../src/server/createServer.js";
@@ -30,6 +30,8 @@ import { expectInspectionHints } from "../support/mcp/fileInspection.js";
 import { mcpTest, type TestMcp } from "../support/mcp/mcpFixture.js";
 import { testDeliveryEnvironment } from "../support/completeEvidenceByDefault.js";
 import { cliTest, createSharedCliRunner } from "../support/cli/cliFixture.js";
+
+const sharedMcp = lazyLocalToolsMcp();
 
 const layoutContract = contractNamed(
   OCI_IMAGE_LAYOUT_TOOL_CONTRACTS,
@@ -46,8 +48,13 @@ cliTest(
   "matches OCI image layout evidence before and after a layer change across CLI and stdio MCP",
   async ({ cli }) => {
     const path = await createTestTempDirectory("rea-oci-cli-");
-    const { layerDigest } = await writeOciImageLayoutFixture(path);
-    const { call } = await connectLocalToolsMcp();
+    const { layerDigest } = await writeOciImageLayoutFixture(path, {
+      config: {
+        author: "image owner",
+        history: [{ author: "layer builder", created_by: "add files" }],
+      },
+    });
+    const { call } = await sharedMcp();
     const result = await cli.run({
       arguments: ["inspect-oci-image-layout", path, "--json"],
     });
@@ -65,6 +72,8 @@ cliTest(
       architecture: "amd64",
       os: "linux",
       user: "nobody",
+      author: "image owner",
+      history: [{ author: "layer builder", created_by: "add files" }],
     });
     expect(evidence.normalized_result.images[0]?.env).toEqual(
       expect.arrayContaining([
@@ -128,7 +137,7 @@ cliTest(
       join(path, "index.json"),
       serializeIndex([image, { mediaType, digest, size: sbom.length }]),
     );
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const result = await cli.run({
       arguments: ["inspect-oci-image-layout", path, "--json"],
     });
@@ -160,7 +169,7 @@ cliTest(
   async ({ cli }) => {
     const path = await createTestTempDirectory("rea-oci-cli-env-");
     await writeOciImageLayoutFixture(path);
-    const { call } = await connectLocalToolsMcp();
+    const { call } = await sharedMcp();
     const output = await cli.run({
       arguments: [
         "inspect-oci-image-layout",

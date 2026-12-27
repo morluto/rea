@@ -1,6 +1,7 @@
 import {
   MEGA_DRIVE_SMD_BLOCK_BYTES,
   MEGA_DRIVE_SMD_HEADER_BYTES,
+  megaDriveRomWindow,
   megaDriveWordSum,
 } from "./megaDriveRom.js";
 
@@ -73,7 +74,8 @@ export const megaDriveRom = (build: MegaDriveRomBuild = {}): Buffer => {
     image[offset] = offset & 0xff;
   image.writeUInt16BE(
     build.checksum ??
-      megaDriveWordSum(image, (romEnd & 0x00ff_ffff) >>> 0).computed,
+      megaDriveWordSum(image, megaDriveRomWindow(romStart, romEnd).checksumEnd)
+        .computed,
     0x18e,
   );
   return image;

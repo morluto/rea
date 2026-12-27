@@ -50,6 +50,11 @@ to rebuild the preview. On startup, `serve` runs `sync` before preparing the
 site. This can rewrite shared regions in `website/public/`. To review drift
 without changing source files, run `python3 scripts/website.py sync --check`
 before starting the server.
+
+To reopen a preview of an existing `website/_site` without rebuilding, run
+`python3 scripts/website.py serve --reuse-build`. This serves the previous
+build, not any newer source edits. To test the GitHub Pages prefix, add
+`--base-path /rea/` and open <http://127.0.0.1:4173/rea/>.
 Keep the virtual environment active when preparing assets. CairoSVG needs the
 native Cairo library; the sharing card uses DejaVu Sans. On Debian or Ubuntu,
 install them with `sudo apt-get install libcairo2 fonts-dejavu-core`. On an

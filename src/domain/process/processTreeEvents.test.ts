@@ -18,7 +18,8 @@ const observed = {
   state: "observed",
   source: "linux_perf_task_events",
   completeness: "complete",
-  observed_kinds: ["spawn", "exec", "exit", "reparent"],
+  observed_kinds: ["spawn", "exec", "exit"],
+  parent_history: { scope: "endpoints_only", unresolved_endpoints: false },
   start_ms: 0,
   end_ms: 50,
   lost_records: 0,
@@ -170,6 +171,71 @@ describe("comparison", () => {
     expect(compare(empty, empty)).toMatchObject({
       process_events: "unchanged",
       status: "unchanged",
+    });
+  });
+
+  it("compares the recorded exit parent without claiming adoption history", () => {
+    const externalExit = { ...exit, parent: "external" } as const;
+    const withDerivedEvidence: ProcessTreeObservation = {
+      coverage: observed,
+      events: [
+        spawn,
+        {
+          ...externalExit,
+          parent_endpoint_difference: {
+            basis: "derived",
+            creator: spawn.creator,
+          },
+        },
+      ],
+    };
+    const withReportedEndpoints: ProcessTreeObservation = {
+      coverage: observed,
+      events: [spawn, externalExit],
+    };
+    expect(compare(withDerivedEvidence, withReportedEndpoints)).toMatchObject({
+      process_events: "unchanged",
+      limitations: expect.arrayContaining([
+        expect.stringContaining("Intermediate adoptions are unknown"),
+      ]),
+    });
+    const traceSpecification = {
+      events: [
+        { id: "born", exact: spawn },
+        { id: "gone", exact: externalExit },
+      ].map((event) => ({
+        ...event,
+        source: "process_events" as const,
+        cardinality: { kind: "required" as const },
+      })),
+      language: {
+        kind: "finite_traces" as const,
+        variants: [{ id: "reported", trace: ["born", "gone"] }],
+      },
+    };
+    expect(
+      compareUnverifiedProcessCaptures(
+        journal(withDerivedEvidence),
+        journal(withReportedEndpoints),
+        { traceSpecification },
+      ),
+    ).toMatchObject({
+      process_events: "unchanged",
+      trace: { verdict: "equivalent" },
+    });
+    expect(
+      compare(withReportedEndpoints, {
+        coverage: observed,
+        events: [spawn, exit],
+      }),
+    ).toMatchObject({
+      process_events: "changed",
+      first_divergence: {
+        status: "found",
+        dimension: "process_events",
+        left_at_ms: exit.at_ms,
+        right_at_ms: exit.at_ms,
+      },
     });
   });
 
@@ -585,7 +651,7 @@ describe("validation", () => {
       { completeness: "partial", gaps: ["records_lost"] },
     ],
     ["a reversed interval", { start_ms: 60 }],
-    ["an unobserved kind", { observed_kinds: ["exit"] }],
+    ["a repeated reported kind", { observed_kinds: ["exit", "exec", "exit"] }],
     ["events outside the interval", { end_ms: 15 }],
   ])("rejects %s", (_name, change) => {
     const tree = {
@@ -607,20 +673,14 @@ describe("validation", () => {
     ["a disclosed PID", [{ ...spawn, pid: 500 }, exit]],
     ["a root exit", [{ ...exit, sequence: 0, process: 1, parent: "external" }]],
     [
-      "a parent change its exit contradicts",
+      "a parent endpoint difference without different endpoints",
       [
         spawn,
         {
-          sequence: 1,
-          at_ms: 20,
-          process: 2,
-          kind: "reparent",
-          basis: "derived",
-          from: 1,
-          to: "external",
-          not_before_ms: 15,
+          ...exit,
+          parent: 1,
+          parent_endpoint_difference: { basis: "derived", creator: 1 },
         },
-        { ...exit, sequence: 2 },
       ],
     ],
   ])("rejects %s under complete coverage", (_name, events) => {

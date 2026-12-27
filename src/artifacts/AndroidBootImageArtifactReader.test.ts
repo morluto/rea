@@ -3,6 +3,8 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { AndroidBootImageArtifactReader } from "./AndroidBootImageArtifactReader.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -20,17 +22,13 @@ const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-android-boot-", name, bytes);
 
 const openAll = async (path: string): Promise<ReadonlyMap<string, Buffer>> => {
-  const reader = new AndroidBootImageArtifactReader(path);
+  const reader = closedAfterTest(new AndroidBootImageArtifactReader(path));
   const out = new Map<string, Buffer>();
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    for (const entry of entries)
-      out.set(entry.path, await buffer(await reader.open(entry)));
-    return out;
-  } finally {
-    await reader.close();
-  }
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  for (const entry of entries)
+    out.set(entry.path, await buffer(await reader.open(entry)));
+  return out;
 };
 
 it("classifies boot and vendor_boot bytes by content, not by suffix", () => {
@@ -707,3 +705,98 @@ it("refuses a vendor ramdisk table with overlapping entries even when an entry a
     /overlaps entry/u,
   );
 });
+
+it.each([
+  {
+    name: "a v1 boot image with extra header bytes beyond the v1 structure",
+    image: () =>
+      buildBootImage({
+        version: 1,
+        headerSize: 2048,
+        kernel: Buffer.from("kernel"),
+        ramdisk: Buffer.alloc(0),
+      }),
+    children: ["kernel"],
+    limitation: "Header bytes after the v1 structure were not decoded.",
+  },
+  {
+    name: "a v4 boot image with extra header bytes beyond the v4 structure",
+    image: () =>
+      buildBootImage({
+        version: 4,
+        headerSize: 4096,
+        kernel: Buffer.from("kernel"),
+        ramdisk: Buffer.alloc(0),
+      }),
+    children: ["kernel"],
+    limitation: "Header bytes after the v4 structure were not decoded.",
+  },
+  {
+    name: "a v4 vendor boot image with extra header bytes beyond the v4 structure",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        headerSize: 4096,
+        ramdisks: [{ name: "one", bytes: Buffer.from("ramdisk-one") }],
+      }),
+    children: ["vendor_ramdisk/one"],
+    limitation: "Header bytes after the v4 structure were not decoded.",
+  },
+  {
+    name: "a v4 vendor boot image with oversized ramdisk table entries",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        entrySize: 124,
+        ramdisks: [{ name: "one", bytes: Buffer.from("ramdisk-one") }],
+      }),
+    children: ["vendor_ramdisk/one"],
+    limitation:
+      "Vendor ramdisk table entries are longer than the 108-byte v4 structure; trailing entry bytes were not decoded.",
+  },
+  {
+    name: "a v4 vendor boot image whose only oversized table entry is empty",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        entrySize: 124,
+        ramdisks: [{ name: "empty", bytes: Buffer.alloc(0) }],
+      }),
+    children: [],
+    limitation:
+      "Vendor ramdisk table entries are longer than the 108-byte v4 structure; trailing entry bytes were not decoded.",
+  },
+  {
+    name: "an AVB footer with nonzero reserved bytes",
+    image: () => {
+      const base = buildBootImage({
+        version: 0,
+        kernel: Buffer.from("kernel"),
+        ramdisk: Buffer.alloc(0),
+      });
+      const signed = appendAvbFooter(base);
+      signed[signed.length - 20] = 0x7f;
+      return signed;
+    },
+    children: ["kernel"],
+    limitation: (imageBytes: Buffer) =>
+      `1 nonzero byte(s) in AVB footer reserved bytes, the first at offset ${String(imageBytes.length - 20)}, were not decoded.`,
+  },
+])(
+  "keeps coverage unknown for $name",
+  async ({ image, children, limitation }) => {
+    const imageBytes = image();
+    const expectedLimitation =
+      typeof limitation === "function" ? limitation(imageBytes) : limitation;
+    const path = await writeCarrier("undecoded.img", imageBytes);
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations.join(" ")).toContain(expectedLimitation);
+    expect(
+      snapshot.occurrences
+        .filter((row) => row.logical_path !== ".")
+        .map((row) => row.logical_path)
+        .sort(),
+    ).toEqual(children);
+  },
+);

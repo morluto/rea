@@ -81,7 +81,7 @@ const gpuResourceConstraint = (
       ? { minimum_report_bytes: primary.minimumReportBytes }
       : {}),
   };
-  const { name, maximum, required } = primary.failure.limit;
+  const { name, maximum, required, lowerBound } = primary.failure.limit;
   const requiredValue =
     required !== undefined && required <= BigInt(Number.MAX_SAFE_INTEGER)
       ? Number(required)
@@ -93,12 +93,23 @@ const gpuResourceConstraint = (
       retryable: false,
       limit: nativeStructureLimit(maximum),
     });
-  if (parameter !== undefined)
+  if (parameter !== undefined) {
+    const limit = gpuCodeObjectsBudgetLimit(parameter, maximum, requiredValue);
+    const minimum = required ?? lowerBound;
+    if (minimum !== undefined && minimum > limit.maximum)
+      return parseLimitConstraint(OPERATION, "memory", primary, {
+        reportedLimitContext,
+        ...fixedAllowanceOptions(`${parameter} maximum`, "parser", {
+          limit: limit.maximum,
+          unit: limit.unit,
+        }),
+      });
     return parseLimitConstraint(OPERATION, "memory", primary, {
       reportedLimitContext,
       retryable: false,
-      limit: gpuCodeObjectsBudgetLimit(parameter, maximum, requiredValue),
+      limit,
     });
+  }
   if (
     name === GPU_CONTAINER_NESTING_LIMIT ||
     name === GPU_AMD_METADATA_DEPTH_LIMIT

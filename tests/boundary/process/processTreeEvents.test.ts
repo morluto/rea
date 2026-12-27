@@ -217,8 +217,11 @@ observedIt.each(["cli", "mcp"] as const)(
       { kind: "spawn" },
       { kind: "exec", image: "second-image" },
       { kind: "exec", image: "second-image" },
-      { kind: "reparent", from: worker, to: "external" },
-      { kind: "exit", parent: "external" },
+      {
+        kind: "exit",
+        parent: "external",
+        parent_endpoint_difference: { basis: "derived", creator: worker },
+      },
     ]);
     expect(events.filter(({ kind }) => kind === "exit")).toHaveLength(4);
     const live = parseProcessCapture(evidence.normalized_result);

@@ -135,35 +135,32 @@ it("keeps one instance when a secondary thread replaces the image", () => {
   expect(observed.events).toEqual(["spawn:2", "exec:2", "exit:2"]);
 });
 
-it("derives a parent change only from both observed parents", () => {
-  const { tree } = observe([
+it("keeps a derived endpoint difference on the exit without inventing an adoption event", () => {
+  const { tree, coverage } = observe([
     ...started,
     ["f", 101, ROOT],
     ["f", 102, 101],
+    ["f", 103, 102],
+    ["x", 102, 101],
     ["x", 101, ROOT],
-    ["x", 102, INIT],
+    ["x", 103, INIT],
     ["x", ROOT, HOST],
   ]);
-  expect(tree.events.slice(-2)).toEqual([
-    {
-      sequence: 3,
-      at_ms: 6,
-      process: 3,
-      kind: "reparent",
-      basis: "derived",
-      from: 2,
-      to: "external",
-      not_before_ms: 5,
-    },
-    {
-      sequence: 4,
-      at_ms: 6,
-      process: 3,
-      kind: "exit",
-      basis: "reported",
-      parent: "external",
-    },
-  ]);
+  expect(tree.events).toHaveLength(6);
+  expect(tree.events.at(-1)).toEqual({
+    sequence: 5,
+    at_ms: 8,
+    process: 4,
+    kind: "exit",
+    basis: "reported",
+    parent: "external",
+    parent_endpoint_difference: { basis: "derived", creator: 3 },
+  });
+  expect(coverage).toMatchObject({
+    completeness: "complete",
+    observed_kinds: ["spawn", "exec", "exit"],
+    parent_history: { scope: "endpoints_only" },
+  });
 });
 
 it.each([
@@ -177,10 +174,14 @@ it.each([
     ["x", 101, ROOT],
     ...(last === undefined ? [] : [last]),
   ]);
-  expect(observed.events).not.toContain("reparent:3");
+  const exit = observed.tree.events.find(
+    (event) => event.kind === "exit" && event.process === 3,
+  );
+  expect(exit?.kind === "exit" && exit.parent_endpoint_difference).toBeFalsy();
   expect(observed.coverage).toMatchObject({
-    completeness: "partial",
-    gaps: ["parent_unresolved"],
+    completeness: "complete",
+    gaps: [],
+    parent_history: { scope: "endpoints_only", unresolved_endpoints: true },
   });
 });
 
@@ -202,6 +203,23 @@ it("keeps later facts when a spawn record is missing", () => {
     completeness: "partial",
     lost_records: 1,
     gaps: ["missing_history", "records_lost"],
+  });
+});
+
+it("keeps an exit when its creator was unknown at the recorded spawn", () => {
+  const { tree, coverage } = observe(
+    [...started, ["f", 102, 101], ["x", 101, ROOT], ["x", 102, INIT]],
+    { lost_records: 1 },
+  );
+  expect(tree.events[0]).toMatchObject({ kind: "spawn", creator: "unknown" });
+  expect(tree.events.at(-1)).toMatchObject({
+    kind: "exit",
+    parent: "external",
+  });
+  expect(tree.events.at(-1)).not.toHaveProperty("parent_endpoint_difference");
+  expect(coverage).toMatchObject({
+    completeness: "partial",
+    parent_history: { scope: "endpoints_only", unresolved_endpoints: true },
   });
 });
 

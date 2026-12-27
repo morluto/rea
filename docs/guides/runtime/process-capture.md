@@ -486,8 +486,8 @@ captures record it as a limitation; native Windows capture is unavailable.
 
 Sampling reads the process table at intervals, so it can miss a child that
 starts and exits between two reads. On Linux, REA can also record process starts,
-execs, exits and reparenting from kernel events. Captures keep both: samples stay
-in `process_samples`, and events are in `process_tree`.
+execs, and exits from kernel events. Captures keep samples in `process_samples`
+and reported events in `process_tree`.
 
 This requires the Linux process observer, a small helper built from
 `native/linux/src/process_observer.c` with
@@ -509,11 +509,11 @@ keeps the capture without events. REA never starts the command a second time.
 
 `process_tree.coverage` states what the events can prove:
 
-| `state`       | `completeness` | Meaning                                                                         |
-| ------------- | -------------- | ------------------------------------------------------------------------------- |
-| `observed`    | `complete`     | Every event from the first instruction of the command to the end of collection. |
-| `observed`    | `partial`      | Events are missing; `gaps` gives the reasons.                                   |
-| `unavailable` |                | No events; `reason` and `detail` explain why.                                   |
+| `state`       | `completeness` | Meaning                                                                                        |
+| ------------- | -------------- | ---------------------------------------------------------------------------------------------- |
+| `observed`    | `complete`     | Complete coverage of the reported event kinds from the target's first exec through settlement. |
+| `observed`    | `partial`      | Reported coverage has gaps, which are listed in `gaps`.                                        |
+| `unavailable` |                | The `reason` and `detail` fields explain why the observer is unavailable.                      |
 
 An empty `events` list proves that no child started only when completeness is
 `complete`. A capture without `process_tree` predates this observation, and its
@@ -530,17 +530,21 @@ event coverage is unknown.
 Each event names a `process`, an identifier within this capture. `1` is the
 command itself, whose own exit stays in `exit`. PIDs appear only with
 `normalization.pids: false`. `basis: "reported"` marks a kernel record.
-`reparent` events have `basis: "derived"`: REA infers them when a process
-outlives its creator and exits under a different parent, so they carry an
-interval instead of an exact time. When the records do not settle the parent,
-`gaps` contains `parent_unresolved`. A descendant that runs a set-user-ID program
-leaves observation at that point, reported as `privileged_exec`. Collection keeps
-at most 16,384 records per capture, a fixed limit reported as `record_limit`.
+`parent_history.scope` is `endpoints_only`. An exit can include a
+`parent_endpoint_difference` with `basis: "derived"` when the recorded creator
+differs from the reported exit parent. Its timestamp belongs to the exit
+observation. Intermediate adoptions remain unknown, and
+`parent_history.unresolved_endpoints` records uncertainty about the endpoints.
+A descendant that runs a set-user-ID program leaves observation at that point,
+reported as `privileged_exec`. Collection keeps at most 16,384 records per
+capture, a fixed limit reported as `record_limit`.
 Thread creation and process renames are not events.
 
-Comparison matches events by their position in the process tree, not by PID or
-time. `process_events` is `unknown` unless both captures have complete coverage, and
-absent when neither capture observed events.
+Comparison matches events by their position in the process tree. An
+`unchanged` value for `process_events` establishes agreement of the normalized
+reported records and parent endpoints. Intermediate adoptions remain unknown.
+`process_events` is `unknown` unless both captures have complete reported
+coverage, and absent when neither capture observed events.
 When PID normalization is enabled, observed descendant PIDs in image names
 are replaced with `<pid>`.
 
@@ -697,6 +701,10 @@ Every capture requires `truncation_details`, with separate accounting for:
   imply incomplete path enumeration.
 - `process`: sampling limit and whether sampling ended partially. Coverage
   remains `sampled`, including when that limit was not exhausted.
+  Filling `limits.processes` exactly leaves the sampler running. The first
+  new or changed sample that no longer fits sets `sample_limit_reached`
+  and stops further process polling. The capture keeps earlier samples,
+  continues recording the terminal and still performs process cleanup.
   `sampling_failures` counts failed read observations plus at most one
   unfinished pass interrupted by sampler shutdown. `first_sampling_failure`
   retains the first attributed read diagnostic, with shutdown context appended
@@ -814,7 +822,10 @@ REA retains that unresolved owner and blocks further captures in the session.
 
 On Linux, Chromium-based apps can leave a readable process environment without
 `REA_PROCESS_RUN_ID`. Cleanup reports an absent token separately from a token
-belonging to another run. In both cases the token check fails closed.
+belonging to another run. A different token always blocks cleanup. An absent
+token does too, unless REA started the process group itself and the process it
+started has not exited: only that process and its descendants can be in the
+group, so REA can stop the whole group.
 
 On macOS, changing a Node process's `process.title` can make its run token
 unreadable. Node documents that [setting the title overwrites argv memory](https://nodejs.org/download/release/v24.18.0/docs/api/process.html#processtitle).

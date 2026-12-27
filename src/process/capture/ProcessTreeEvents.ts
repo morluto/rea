@@ -35,7 +35,7 @@ interface Instance {
   readonly creator: RelatedProcess;
   readonly threads: Set<number>;
   imageUnmapped: boolean;
-  exit?: { readonly time: bigint; readonly parentPid: number };
+  exitParentPid?: number;
   observationEnded?: boolean;
 }
 
@@ -46,12 +46,10 @@ type EventFacts =
       readonly pid: number;
     }
   | { readonly kind: "exec"; readonly image: string }
-  | { readonly kind: "exit"; readonly parent: RelatedProcess }
   | {
-      readonly kind: "reparent";
-      readonly from: RelatedProcess;
-      readonly to: RelatedProcess;
-      readonly after: bigint;
+      readonly kind: "exit";
+      readonly parent: RelatedProcess;
+      readonly compareParentEndpoints: boolean;
     };
 
 export const projectProcessTreeRecording = (
@@ -79,6 +77,7 @@ export const projectProcessTreeRecording = (
   const byPid = new Map<number, Instance>([[rootPid, root]]);
   const reportedPids = new Set([rootPid]);
   let start: bigint | undefined;
+  let unresolvedParentEndpoints = false;
 
   const instanceFor = (pid: number, creator?: RelatedProcess): Instance => {
     const known = byPid.get(pid);
@@ -98,30 +97,24 @@ export const projectProcessTreeRecording = (
 
   const exited = (instance: Instance, record: ProcessTreeRecord): void => {
     const parent = byPid.get(record.parent_pid)?.id ?? "external";
-    instance.exit = { time: record.time_ns, parentPid: record.parent_pid };
+    instance.exitParentPid = record.parent_pid;
     byPid.delete(record.pid);
     if (instance === root) return;
     const { creator } = instance;
     const former =
       typeof creator === "number" ? instances[creator - 1] : undefined;
-    if (former?.exit !== undefined && parent !== former.id) {
-      if (record.parent_pid === former.exit.parentPid)
-        gaps.add("parent_unresolved");
-      else
-        facts.push({
-          kind: "reparent",
-          process: instance.id,
-          time: record.time_ns,
-          after: former.exit.time,
-          from: former.id,
-          to: parent,
-        });
+    let compareParentEndpoints = false;
+    if (former?.exitParentPid !== undefined && parent !== former.id) {
+      if (record.parent_pid === former.exitParentPid)
+        unresolvedParentEndpoints = true;
+      else compareParentEndpoints = true;
     }
     facts.push({
       kind: "exit",
       process: instance.id,
       time: record.time_ns,
       parent,
+      compareParentEndpoints,
     });
   };
 
@@ -179,14 +172,14 @@ export const projectProcessTreeRecording = (
   if (recording.omitted_records > 0) gaps.add("record_limit");
   if (!recording.cpu_set_stable) gaps.add("cpu_set_changed");
   if (options.interrupted) gaps.add("capture_interrupted");
-  for (const { creator, exit, observationEnded } of instances)
+  for (const { creator, exitParentPid, observationEnded } of instances)
     if (
-      exit === undefined &&
+      exitParentPid === undefined &&
       observationEnded !== true &&
       typeof creator === "number" &&
-      instances[creator - 1]?.exit !== undefined
+      instances[creator - 1]?.exitParentPid !== undefined
     )
-      gaps.add("parent_unresolved");
+      unresolvedParentEndpoints = true;
 
   const milliseconds = (time: bigint): number =>
     normalizeProcessElapsedTime(
@@ -196,6 +189,7 @@ export const projectProcessTreeRecording = (
   const pids = [...reportedPids];
   const imageName = createProcessTextNormalizer(scenario, undefined, pids);
   const observed = new Set([PROCESS_TREE_ROOT]);
+  const creators = new Map<number, RelatedProcess>();
   const observedRelation = (relative: RelatedProcess): RelatedProcess => {
     if (typeof relative !== "number" || observed.has(relative)) return relative;
     gaps.add("missing_history");
@@ -209,14 +203,18 @@ export const projectProcessTreeRecording = (
       process: fact.process,
     };
     switch (fact.kind) {
-      case "spawn":
+      case "spawn": {
+        const creator = observedRelation(fact.creator);
+        unresolvedParentEndpoints ||= creator === "unknown";
+        creators.set(fact.process, creator);
         return {
           ...common,
           kind: "spawn",
           basis: "reported",
-          creator: observedRelation(fact.creator),
+          creator,
           ...(scenario.normalization.pids ? {} : { pid: fact.pid }),
         };
+      }
       case "exec":
         return {
           ...common,
@@ -224,22 +222,29 @@ export const projectProcessTreeRecording = (
           basis: "reported",
           image: imageName(fact.image),
         };
-      case "exit":
+      case "exit": {
+        const parent = observedRelation(fact.parent);
+        const creator = creators.get(fact.process);
+        const difference =
+          fact.compareParentEndpoints &&
+          typeof creator === "number" &&
+          parent !== "unknown" &&
+          creator !== parent
+            ? { basis: "derived" as const, creator }
+            : undefined;
+        unresolvedParentEndpoints ||=
+          parent === "unknown" ||
+          (fact.compareParentEndpoints && difference === undefined);
         return {
           ...common,
           kind: "exit",
           basis: "reported",
-          parent: observedRelation(fact.parent),
+          parent,
+          ...(difference === undefined
+            ? {}
+            : { parent_endpoint_difference: difference }),
         };
-      case "reparent":
-        return {
-          ...common,
-          kind: "reparent",
-          basis: "derived",
-          from: observedRelation(fact.from),
-          to: observedRelation(fact.to),
-          not_before_ms: milliseconds(fact.after),
-        };
+      }
     }
   });
   const orderedGaps = [...gaps].sort();
@@ -251,6 +256,10 @@ export const projectProcessTreeRecording = (
         source: "linux_perf_task_events",
         completeness: processTreeCompleteness(orderedGaps),
         observed_kinds: [...PROCESS_TREE_EVENT_KINDS],
+        parent_history: {
+          scope: "endpoints_only",
+          unresolved_endpoints: unresolvedParentEndpoints,
+        },
         start_ms: milliseconds(start ?? recording.end_ns),
         end_ms: milliseconds(recording.end_ns),
         lost_records: recording.lost_records,

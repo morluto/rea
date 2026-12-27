@@ -9,17 +9,19 @@ import { tmpdir } from "node:os";
 import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
-import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
+import {
+  phaseGate,
+  phaseArrival,
+  settledCause,
+  type PhaseGate,
+  type PhaseArrival,
+} from "../../tests/support/lifecycleHarness.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import { RetainedCommandCleanup } from "./RetainedCommandCleanup.js";
 
 const fixture = vi.hoisted(() => {
-  let start!: () => void;
-  let aborted!: () => void;
-  let release!: () => void;
-  let started: Promise<void>;
-  let stopped: Promise<void>;
-  let gate: Promise<void>;
+  let compiler: PhaseGate;
+  let stopped: PhaseArrival;
   let mode: "failure" | "abort" | "cleanup" | "abort-error";
   let remainingRemovalFailures = 0;
   let calls = 0;
@@ -32,21 +34,15 @@ const fixture = vi.hoisted(() => {
     compilerFailure,
     compilerAbortError,
     configure(
-      selected: "failure" | "abort" | "cleanup" | "abort-error",
+      selected: typeof mode,
       removalFailures = selected === "cleanup" ? 1 : 0,
     ) {
       remainingRemovalFailures = removalFailures;
       mode = selected;
       calls = 0;
-      started = new Promise((resolve) => {
-        start = resolve;
-      });
-      stopped = new Promise((resolve) => {
-        aborted = resolve;
-      });
-      gate = new Promise((resolve) => {
-        release = resolve;
-      });
+      compiler = phaseGate();
+      stopped = phaseArrival();
+      return { compiler, stopped };
     },
     remove() {
       if (remainingRemovalFailures > 0) {
@@ -56,15 +52,6 @@ const fixture = vi.hoisted(() => {
     },
     allowRemoval() {
       remainingRemovalFailures = 0;
-    },
-    get started() {
-      return started;
-    },
-    get stopped() {
-      return stopped;
-    },
-    release() {
-      release();
     },
     get calls() {
       return calls;
@@ -78,9 +65,10 @@ const fixture = vi.hoisted(() => {
         throw new Error("unexpected helper");
       calls++;
       if (calls === 1) {
-        options.signal?.addEventListener("abort", aborted, { once: true });
-        start();
-        await gate;
+        options.signal?.addEventListener("abort", () => stopped.arrive(), {
+          once: true,
+        });
+        await compiler.hold();
         if (mode === "abort-error") throw compilerAbortError;
         if (mode !== "failure")
           throw new ExecFileOutputCancelledError(options.signal?.reason);
@@ -125,7 +113,7 @@ const createFixtureReader = () =>
 it.each(["failure", "abort", "cleanup", "abort-error"] as const)(
   "handles a %s outcome for a waiter joining retirement",
   async (mode) => {
-    fixture.configure(mode);
+    const { compiler, stopped } = fixture.configure(mode);
     const reader = createFixtureReader();
     const controller = new AbortController();
     controller.signal.addEventListener("abort", (event) => {
@@ -134,22 +122,19 @@ it.each(["failure", "abort", "cleanup", "abort-error"] as const)(
     const first = reader.prepare(controller.signal);
     let second: Promise<string> | undefined;
     onTestFinished(async () => {
-      fixture.release();
+      compiler.release();
       await Promise.allSettled([first, second, reader.close()]);
     });
-    await awaitAcknowledgement(fixture.started, first, "compiler startup");
-    controller.abort(new Error("first caller left"));
-    await awaitAcknowledgement(fixture.stopped, first, "compiler cancellation");
+    await compiler.reached(first, "compiler startup");
+    const reason = new Error("first caller left");
+    controller.abort(reason);
+    await stopped.reached(first, "compiler cancellation");
     second = reader.prepare();
-    fixture.release();
-    if (mode === "cleanup")
-      await expect(first).rejects.toMatchObject({
-        cause: expect.objectContaining({ message: "first caller left" }),
-      });
-    else
-      await expect(first).rejects.toMatchObject({
-        reason: expect.objectContaining({ message: "first caller left" }),
-      });
+    compiler.release();
+    await expect(first).rejects.toHaveProperty(
+      mode === "cleanup" ? "cause" : "reason",
+      reason,
+    );
     if (mode === "failure" || mode === "abort-error") {
       await expect(second).rejects.toMatchObject({
         cause:
@@ -159,11 +144,7 @@ it.each(["failure", "abort", "cleanup", "abort-error"] as const)(
       });
       expect(fixture.calls).toBe(1);
     } else if (mode === "cleanup") {
-      const failure = await second.then(
-        () => undefined,
-        (cause: unknown) => cause,
-      );
-      expect(failure).toBeInstanceOf(DarwinProcessOwnershipInspectionError);
+      const failure = await settledCause(second);
       if (!(failure instanceof DarwinProcessOwnershipInspectionError))
         throw new Error("expected cleanup owner");
       expect(failure.cleanupFailure?.cleanupIncomplete).toBe(true);
@@ -201,7 +182,7 @@ it.each(["failure", "abort", "cleanup", "abort-error"] as const)(
           readNativeProcessIdentityMap(rows, host),
           readProcessRunToken(host, 42),
           batch(),
-        ].map((pending) => pending.catch((cause: unknown) => cause)),
+        ].map(settledCause),
       );
       for (const observation of observations) expect(observation).toBe(failure);
       await failure.cleanupOwner?.close();
@@ -214,18 +195,18 @@ it.each(["failure", "abort", "cleanup", "abort-error"] as const)(
 );
 
 it("transfers the same helper root after a second failed cleanup", async () => {
-  fixture.configure("failure", 2);
+  const { compiler } = fixture.configure("failure", 2);
   const reader = createFixtureReader();
   const prepare = reader.prepare();
-  const first = prepare.catch((cause: unknown) => cause);
+  const first = settledCause(prepare);
   onTestFinished(async () => {
-    fixture.release();
+    compiler.release();
     await first;
     fixture.allowRemoval();
     await reader.close();
   });
-  await awaitAcknowledgement(fixture.started, prepare, "compiler startup");
-  fixture.release();
+  await compiler.reached(prepare, "compiler startup");
+  compiler.release();
   const initialFailure = await first;
   if (!(initialFailure instanceof DarwinProcessOwnershipInspectionError))
     throw new Error("Expected the initial inspection cleanup failure", {
@@ -237,7 +218,7 @@ it("transfers the same helper root after a second failed cleanup", async () => {
   expect(initialFailure.cleanupFailure?.cleanupIncomplete).toBe(true);
   await expect(access(root)).resolves.toBeUndefined();
 
-  const retryFailure = await reader.prepare().catch((cause: unknown) => cause);
+  const retryFailure = await settledCause(reader.prepare());
   if (!(retryFailure instanceof DarwinProcessOwnershipInspectionError))
     throw new Error("Expected the retry inspection cleanup failure", {
       cause: retryFailure,

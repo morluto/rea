@@ -113,16 +113,10 @@ export const run = async (
       dependencies.writeStderr(
         `${provider} is unavailable until its settings are corrected; other REA tools still work. ${projectAnalysisError(failure).message}\n`,
       );
-  const recordedOutputCatalog = true;
-  const scopedProgressiveCatalog =
-    config.value.mcpToolFamilies !== undefined &&
-    config.value.mcpToolCatalogProfile === "hot-cold";
   if (
     RECORDED_MCP_CATALOG_SHA256 !== undefined &&
     dependencies.transport !== "http" &&
     config.value.hopperTargetPath === undefined &&
-    recordedOutputCatalog &&
-    !scopedProgressiveCatalog &&
     dependencies.createServer === undefined &&
     dependencies.loadOptionalProviders === undefined
   ) {

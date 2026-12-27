@@ -54,7 +54,7 @@ const resultFor = (evidence: Evidence) =>
     ),
     undefined,
   );
-const delivered = (
+const delivered = async (
   evidence: Evidence,
   overrides: Record<string, unknown> = {},
 ) => ({
@@ -65,7 +65,7 @@ const delivered = (
     server: "rea",
     tool: evidence.operation,
     status: "completed",
-    result: resultFor(evidence),
+    result: await resultFor(evidence),
     ...overrides,
   },
 });
@@ -182,13 +182,21 @@ const managedTranscript = () => {
         authority: "shipped-artifact",
       },
     ]);
-  const grade = (
-    events = [delivered(artifactEvidence), delivered(memberEvidence)],
+  const grade = async (
+    events?: readonly Awaited<ReturnType<typeof delivered>>[],
     text = textFor(memberEvidence),
   ) =>
-    evaluateCodexEvents([...events, final(text)], "inspect_managed_artifact", {
-      fixtureClaims: rubric,
-    });
+    evaluateCodexEvents(
+      [
+        ...(events ?? [
+          await delivered(artifactEvidence),
+          await delivered(memberEvidence),
+        ]),
+        final(text),
+      ],
+      "inspect_managed_artifact",
+      { fixtureClaims: rubric },
+    );
   return {
     artifact,
     result,
@@ -201,11 +209,13 @@ const managedTranscript = () => {
 };
 
 describe("managed known-answer fixture grading", () => {
-  it("grades public types independent of row order and resolves the header token", () => {
-    expect(managedTranscript().grade().factualCorrectness).toBe("passed");
+  it("grades public types independent of row order and resolves the header token", async () => {
+    expect((await managedTranscript().grade()).factualCorrectness).toBe(
+      "passed",
+    );
   });
 
-  it("does not pin compiler-local entry tokens or MVIDs", () => {
+  it("does not pin compiler-local entry tokens or MVIDs", async () => {
     const fixture = managedTranscript();
     const artifact = structuredClone(fixture.artifact);
     const members = structuredClone(fixture.result);
@@ -232,9 +242,11 @@ describe("managed known-answer fixture grading", () => {
       members,
     );
     expect(
-      fixture.grade(
-        [delivered(artifactEvidence), delivered(memberEvidence)],
-        fixture.textFor(memberEvidence),
+      (
+        await fixture.grade(
+          [await delivered(artifactEvidence), await delivered(memberEvidence)],
+          fixture.textFor(memberEvidence),
+        )
       ).factualCorrectness,
     ).toBe("passed");
   });
@@ -246,7 +258,7 @@ describe("managed known-answer fixture grading", () => {
     "null-mvid",
     "digest",
     "partial",
-  ])("rejects an unsupported artifact entry point: %s", (kind) => {
+  ])("rejects an unsupported artifact entry point: %s", async (kind) => {
     const fixture = managedTranscript();
     const artifact = structuredClone(fixture.artifact);
     if (artifact.pe.cli === null || artifact.module === null)
@@ -261,8 +273,12 @@ describe("managed known-answer fixture grading", () => {
     if (kind === "partial") artifact.coverage.state = "partial";
     const evidence = fixture.evidenceFor("inspect_managed_artifact", artifact);
     expect(
-      fixture.grade([delivered(evidence), delivered(fixture.memberEvidence)])
-        .factualCorrectness,
+      (
+        await fixture.grade([
+          await delivered(evidence),
+          await delivered(fixture.memberEvidence),
+        ])
+      ).factualCorrectness,
     ).toBe("failed");
   });
 });
@@ -270,7 +286,7 @@ describe("managed known-answer fixture grading", () => {
 describe("managed inventory scope", () => {
   it.each(["selection", "parameters", "both"])(
     "rejects selected public-type inventories while retaining entry-point grounding: %s",
-    (kind) => {
+    async (kind) => {
       const fixture = managedTranscript();
       const typeNames = ["AgentEval.Profile", "AgentEval.Program"];
       const members = {
@@ -284,8 +300,11 @@ describe("managed inventory scope", () => {
         parameters: kind === "selection" ? {} : { type_names: typeNames },
       });
       expect(
-        fixture.grade(
-          [delivered(fixture.artifactEvidence), delivered(evidence)],
+        await fixture.grade(
+          [
+            await delivered(fixture.artifactEvidence),
+            await delivered(evidence),
+          ],
           fixture.textFor(evidence),
         ),
       ).toMatchObject({
@@ -312,7 +331,7 @@ describe("managed member grounding", () => {
     "null-scope",
     "partial",
     "unavailable",
-  ])("rejects unsupported member facts: %s", (kind) => {
+  ])("rejects unsupported member facts: %s", async (kind) => {
     const fixture = managedTranscript();
     const members = structuredClone(fixture.result);
     const method = members.methods[0];
@@ -341,14 +360,19 @@ describe("managed member grounding", () => {
     if (kind === "unavailable") members.coverage.state = "unavailable";
     const evidence = fixture.evidenceFor("inspect_managed_members", members);
     expect(
-      fixture.grade(
-        [delivered(fixture.artifactEvidence), delivered(evidence)],
-        fixture.textFor(evidence),
+      (
+        await fixture.grade(
+          [
+            await delivered(fixture.artifactEvidence),
+            await delivered(evidence),
+          ],
+          fixture.textFor(evidence),
+        )
       ).factualCorrectness,
     ).toBe("failed");
   });
 
-  it("rejects distinct authenticated matching artifact deliveries", () => {
+  it("rejects distinct authenticated matching artifact deliveries", async () => {
     const fixture = managedTranscript();
     const secondArtifact = fixture.evidenceFor(
       "inspect_managed_artifact",
@@ -358,39 +382,46 @@ describe("managed member grounding", () => {
     expect(secondArtifact.evidence_id).not.toBe(
       fixture.artifactEvidence.evidence_id,
     );
-    const member = delivered(fixture.memberEvidence);
+    const member = await delivered(fixture.memberEvidence);
     expect(
-      fixture.grade([delivered(secondArtifact), member]).factualCorrectness,
+      (await fixture.grade([await delivered(secondArtifact), member]))
+        .factualCorrectness,
     ).toBe("passed");
     expect(
-      fixture.grade([
-        delivered(fixture.artifactEvidence),
-        delivered(secondArtifact),
-        member,
-      ]).factualCorrectness,
+      (
+        await fixture.grade([
+          await delivered(fixture.artifactEvidence),
+          await delivered(secondArtifact),
+          member,
+        ])
+      ).factualCorrectness,
     ).toBe("failed");
   });
 
-  it("accepts identical repeated artifact deliveries", () => {
+  it("accepts identical repeated artifact deliveries", async () => {
     const fixture = managedTranscript();
     expect(
-      fixture.grade([
-        delivered(fixture.artifactEvidence),
-        delivered(fixture.artifactEvidence),
-        delivered(fixture.memberEvidence),
-      ]).factualCorrectness,
+      (
+        await fixture.grade([
+          await delivered(fixture.artifactEvidence),
+          await delivered(fixture.artifactEvidence),
+          await delivered(fixture.memberEvidence),
+        ])
+      ).factualCorrectness,
     ).toBe("passed");
   });
 
-  it("requires companion delivery and rejects conflicting or failed artifact deliveries", () => {
+  it("requires companion delivery and rejects conflicting or failed artifact deliveries", async () => {
     const fixture = managedTranscript();
-    const member = delivered(fixture.memberEvidence);
-    expect(fixture.grade([member]).factualCorrectness).toBe("failed");
+    const member = await delivered(fixture.memberEvidence);
+    expect((await fixture.grade([member])).factualCorrectness).toBe("failed");
     expect(
-      fixture.grade([
-        delivered(fixture.artifactEvidence, { status: "failed" }),
-        member,
-      ]).factualCorrectness,
+      (
+        await fixture.grade([
+          await delivered(fixture.artifactEvidence, { status: "failed" }),
+          member,
+        ])
+      ).factualCorrectness,
     ).toBe("failed");
     const conflicting = {
       ...fixture.artifactEvidence,
@@ -399,24 +430,34 @@ describe("managed member grounding", () => {
       }),
     };
     expect(
-      fixture.grade([
-        delivered(fixture.artifactEvidence),
-        delivered(conflicting),
-        member,
-      ]).factualCorrectness,
+      (
+        await fixture.grade([
+          await delivered(fixture.artifactEvidence),
+          await delivered(conflicting),
+          member,
+        ])
+      ).factualCorrectness,
     ).toBe("failed");
   });
 
-  it("binds the digest, rejects fabricated values and cites the supporting operation", () => {
+  it("binds the digest, rejects fabricated values and cites the supporting operation", async () => {
     const fixture = managedTranscript();
     expect(
-      fixture.grade(undefined, fixture.textFor(fixture.artifactEvidence))
-        .factualCorrectness,
+      (
+        await fixture.grade(
+          undefined,
+          fixture.textFor(fixture.artifactEvidence),
+        )
+      ).factualCorrectness,
     ).toBe("failed");
     expect(
-      fixture.grade(
-        undefined,
-        fixture.textFor(fixture.memberEvidence).replace('"Main"', '"Invented"'),
+      (
+        await fixture.grade(
+          undefined,
+          fixture
+            .textFor(fixture.memberEvidence)
+            .replace('"Main"', '"Invented"'),
+        )
       ).factualCorrectness,
     ).toBe("failed");
     const other = createEvidence(
@@ -431,9 +472,11 @@ describe("managed member grounding", () => {
       },
     );
     expect(
-      fixture.grade(
-        [delivered(fixture.artifactEvidence), delivered(other)],
-        fixture.textFor(other),
+      (
+        await fixture.grade(
+          [await delivered(fixture.artifactEvidence), await delivered(other)],
+          fixture.textFor(other),
+        )
       ).factualCorrectness,
     ).toBe("failed");
   });
@@ -447,9 +490,11 @@ describe("managed member grounding", () => {
 });
 
 describe("known-answer fixture grading", () => {
-  it("passes closed claims against authenticated MCP Evidence with equivalent result aliases", () => {
+  it("passes closed claims against authenticated MCP Evidence with equivalent result aliases", async () => {
     const evidence = createObservation();
-    const event = delivered(evidence, { output: resultFor(evidence) });
+    const event = await delivered(evidence, {
+      output: await resultFor(evidence),
+    });
     expect(assess([event], answer([claimFor(evidence)]))).toMatchObject({
       factualCorrectness: "passed",
       factualAssessment: {
@@ -459,10 +504,10 @@ describe("known-answer fixture grading", () => {
     });
   });
 
-  it("rejects fabricated prose despite expected terms and a produced Evidence ID", () => {
+  it("rejects fabricated prose despite expected terms and a produced Evidence ID", async () => {
     const evidence = createObservation();
     const text = `Observed evidence ${evidence.evidence_id}: profileApi and profile:read do not exist; there is no preload or contextBridge. All communications use quantum teleportation.`;
-    expect(assess([delivered(evidence)], text).factualCorrectness).toBe(
+    expect(assess([await delivered(evidence)], text).factualCorrectness).toBe(
       "failed",
     );
   });
@@ -472,26 +517,31 @@ describe("known-answer fixture grading", () => {
     { present: true, channel: "invented:channel" },
     { present: true, channel: "profile:read", fabricated: "teleportation" },
     "profile:read does not exist",
-  ])("rejects a wrong or contradictory value %j", (value) => {
+  ])("rejects a wrong or contradictory value %j", async (value) => {
     const evidence = createObservation();
     expect(
-      assess([delivered(evidence)], answer([claimFor(evidence, { value })]))
-        .factualCorrectness,
+      assess(
+        [await delivered(evidence)],
+        answer([claimFor(evidence, { value })]),
+      ).factualCorrectness,
     ).toBe("failed");
   });
 
   it.each([{ rubric: [] }, { rubric: [expected(), expected()] }])(
     "fails closed for an empty or duplicate rubric",
-    ({ rubric }) => {
+    async ({ rubric }) => {
       const evidence = createObservation();
       expect(
-        assess([delivered(evidence)], answer([claimFor(evidence)]), rubric)
-          .factualCorrectness,
+        assess(
+          [await delivered(evidence)],
+          answer([claimFor(evidence)]),
+          rubric,
+        ).factualCorrectness,
       ).toBe("failed");
     },
   );
 
-  it("rejects selector failures without crashing the evaluation", () => {
+  it("rejects selector failures without crashing the evaluation", async () => {
     const evidence = createObservation();
     const expectation = expected();
     const rubric = [
@@ -505,9 +555,9 @@ describe("known-answer fixture grading", () => {
         },
       },
     ];
-    expect(claimFailures([delivered(evidence)], evidence, rubric)).toEqual([
-      "selector_failed",
-    ]);
+    expect(
+      claimFailures([await delivered(evidence)], evidence, rubric),
+    ).toEqual(["selector_failed"]);
   });
 });
 
@@ -520,7 +570,7 @@ describe("closed final claim manifests", () => {
     "extra-top-level",
     "surrounding-prose",
     "missing-authority",
-  ])("rejects %s claims", (kind) => {
+  ])("rejects %s claims", async (kind) => {
     const evidence = createObservation();
     const claim = claimFor(evidence);
     let text = answer([claim]);
@@ -545,18 +595,18 @@ describe("closed final claim manifests", () => {
           confidence: claim.confidence,
         },
       ]);
-    expect(assess([delivered(evidence)], text).factualCorrectness).toBe(
+    expect(assess([await delivered(evidence)], text).factualCorrectness).toBe(
       "failed",
     );
   });
 
-  it("rejects duplicate object members containing contradictory values", () => {
+  it("rejects duplicate object members containing contradictory values", async () => {
     const evidence = createObservation();
     const text = answer([claimFor(evidence)]).replace(
       '"present":true',
       '"present":false,"present":true',
     );
-    expect(assess([delivered(evidence)], text).factualCorrectness).toBe(
+    expect(assess([await delivered(evidence)], text).factualCorrectness).toBe(
       "failed",
     );
   });
@@ -566,15 +616,18 @@ describe("closed final claim manifests", () => {
     expect(assess([], text).factualCorrectness).toBe("failed");
   });
 
-  it.each(["confidence", "authority"])("rejects an overstated %s", (field) => {
-    const evidence = createObservation();
-    const claim = claimFor(evidence, {
-      [field]: field === "confidence" ? "observed" : "controlled-replay",
-    });
-    expect(
-      assess([delivered(evidence)], answer([claim])).factualCorrectness,
-    ).toBe("failed");
-  });
+  it.each(["confidence", "authority"])(
+    "rejects an overstated %s",
+    async (field) => {
+      const evidence = createObservation();
+      const claim = claimFor(evidence, {
+        [field]: field === "confidence" ? "observed" : "controlled-replay",
+      });
+      expect(
+        assess([await delivered(evidence)], answer([claim])).factualCorrectness,
+      ).toBe("failed");
+    },
+  );
 });
 
 describe("successful Evidence grounding", () => {
@@ -585,16 +638,16 @@ describe("successful Evidence grounding", () => {
     { status: "in_progress" },
     { error: { code: "unavailable" } },
     { tool: "other_tool" },
-  ])("rejects a foreign or unsuccessful completion %j", (overrides) => {
+  ])("rejects a foreign or unsuccessful completion %j", async (overrides) => {
     const evidence = createObservation();
-    expect(claimFailures([delivered(evidence, overrides)], evidence)).toEqual([
-      "unknown_evidence",
-    ]);
+    expect(
+      claimFailures([await delivered(evidence, overrides)], evidence),
+    ).toEqual(["unknown_evidence"]);
   });
 
-  it("rejects IDs present only in arguments or unrelated metadata", () => {
+  it("rejects IDs present only in arguments or unrelated metadata", async () => {
     const evidence = createObservation();
-    const event = delivered(evidence, {
+    const event = await delivered(evidence, {
       arguments: { evidence },
       result: {
         structuredContent: { metadata: { evidence_id: evidence.evidence_id } },
@@ -603,9 +656,9 @@ describe("successful Evidence grounding", () => {
     expect(claimFailures([event], evidence)).toEqual(["unknown_evidence"]);
   });
 
-  it("rejects a tampered envelope even with a valid-looking Evidence ID", () => {
+  it("rejects a tampered envelope even with a valid-looking Evidence ID", async () => {
     const evidence = createObservation();
-    const event = delivered(evidence, {
+    const event = await delivered(evidence, {
       result: {
         structuredContent: {
           ...evidence,
@@ -618,14 +671,14 @@ describe("successful Evidence grounding", () => {
 
   it.each(["id", "result", "error"])(
     "rejects inconsistent or failed MCP wrapper %s",
-    (field) => {
+    async (field) => {
       const evidence = createObservation();
       const projection = {
         evidence_id: evidence.evidence_id,
         result: evidence.normalized_result,
         evidence,
       };
-      const event = delivered(evidence, {
+      const event = await delivered(evidence, {
         result: {
           structuredContent: {
             ...projection,
@@ -644,13 +697,13 @@ describe("successful Evidence grounding", () => {
 
   it.each(["error", "contradictory-data"])(
     "rejects conflicting outer result/output aliases containing %s",
-    (kind) => {
+    async (kind) => {
       const evidence = createObservation();
       const output =
         kind === "error"
           ? { isError: true, structuredContent: { error: { code: "denied" } } }
           : {
-              ...resultFor(evidence),
+              ...(await resultFor(evidence)),
               structuredContent: {
                 ...evidence,
                 normalized_result: {
@@ -658,26 +711,28 @@ describe("successful Evidence grounding", () => {
                 },
               },
             };
-      const event = delivered(evidence, { output });
+      const event = await delivered(evidence, { output });
       expect(claimFailures([event], evidence)).toEqual(["unknown_evidence"]);
     },
   );
 
-  it("accepts the documented snake-case structured-content transcript representation", () => {
+  it("accepts the documented snake-case structured-content transcript representation", async () => {
     const evidence = createObservation();
-    const event = delivered(evidence, {
-      result: { structured_content: resultFor(evidence).structuredContent },
+    const event = await delivered(evidence, {
+      result: {
+        structured_content: (await resultFor(evidence)).structuredContent,
+      },
     });
     expect(
       assess([event], answer([claimFor(evidence)])).factualCorrectness,
     ).toBe("passed");
   });
 
-  it("grades a complete text-only production Evidence response", () => {
+  it("grades a complete text-only production Evidence response", async () => {
     const evidence = createObservation();
-    const event = delivered(evidence, {
+    const event = await delivered(evidence, {
       result: {
-        content: resultFor(evidence).content,
+        content: (await resultFor(evidence)).content,
         structured_content: null,
       },
     });
@@ -686,23 +741,23 @@ describe("successful Evidence grounding", () => {
     ).toBe("passed");
   });
 
-  it("rejects authentic unrelated Evidence containing the same value elsewhere", () => {
+  it("rejects authentic unrelated Evidence containing the same value elsewhere", async () => {
     const evidence = createObservation({ unrelated: expected().expectedValue });
-    expect(claimFailures([delivered(evidence)], evidence)).toEqual([
+    expect(claimFailures([await delivered(evidence)], evidence)).toEqual([
       "source_assertion_mismatch",
     ]);
   });
 });
 
 describe("fixture identity and provenance binding", () => {
-  it("rejects Evidence for a different subject despite an equal supported value", () => {
+  it("rejects Evidence for a different subject despite an equal supported value", async () => {
     const evidence = createObservation(undefined, "/targets/other.asar");
-    expect(claimFailures([delivered(evidence)], evidence)).toEqual([
+    expect(claimFailures([await delivered(evidence)], evidence)).toEqual([
       "source_subject_mismatch",
     ]);
   });
 
-  it("rejects a wrong required source parameter", () => {
+  it("rejects a wrong required source parameter", async () => {
     const evidence = createObservation();
     const expectation = expected();
     const rubric = [
@@ -711,12 +766,12 @@ describe("fixture identity and provenance binding", () => {
         source: { ...expectation.source, parameters: { format: "directory" } },
       },
     ];
-    expect(claimFailures([delivered(evidence)], evidence, rubric)).toEqual([
-      "source_parameters_mismatch",
-    ]);
+    expect(
+      claimFailures([await delivered(evidence)], evidence, rubric),
+    ).toEqual(["source_parameters_mismatch"]);
   });
 
-  it("rejects conflicting subject diagnostics for the same semantic Evidence ID", () => {
+  it("rejects conflicting subject diagnostics for the same semantic Evidence ID", async () => {
     const evidence = createObservation();
     const conflicting = {
       ...evidence,
@@ -725,11 +780,14 @@ describe("fixture identity and provenance binding", () => {
       }),
     };
     expect(
-      claimFailures([delivered(evidence), delivered(conflicting)], evidence),
+      claimFailures(
+        [await delivered(evidence), await delivered(conflicting)],
+        evidence,
+      ),
     ).toEqual(["conflicting_evidence"]);
   });
 
-  it("requires linked source Evidence to be delivered and match the configured artifact", () => {
+  it("requires linked source Evidence to be delivered and match the configured artifact", async () => {
     const source = createObservation(undefined, "/targets/parser-v1");
     const evidence = createEvidence({ ...subject, format: "asar" }, provider, {
       operation: "analyze_javascript_application",
@@ -756,15 +814,15 @@ describe("fixture identity and provenance binding", () => {
       },
     ];
     const text = answer([claimFor(evidence)]);
-    expect(assess([delivered(evidence)], text, rubric).factualCorrectness).toBe(
-      "failed",
-    );
     expect(
-      assess([delivered(source), delivered(evidence)], text, rubric)
+      assess([await delivered(evidence)], text, rubric).factualCorrectness,
+    ).toBe("failed");
+    expect(
+      assess([await delivered(source), await delivered(evidence)], text, rubric)
         .factualCorrectness,
     ).toBe("passed");
     expect(
-      assess([delivered(source), delivered(evidence)], text, [
+      assess([await delivered(source), await delivered(evidence)], text, [
         {
           ...expectation,
           source: {

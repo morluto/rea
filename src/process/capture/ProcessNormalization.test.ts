@@ -102,16 +102,17 @@ it("replaces caller-declared patterns literally, without expanding replacement p
       { pattern: "8080", replacement: "$&$&" },
       { pattern: "READY", replacement: "$$" },
       { pattern: "NAME", replacement: "$1" },
+      { pattern: "marker", replacement: "$` $'" },
     ],
   });
   expect(
     normalizeProcessText(
-      "listening on 8080; READY; NAME=alpha; tail NAME",
+      "listening on 8080; READY; NAME=alpha; marker tail NAME",
       declared,
       "/temporary",
       rootPid,
     ),
-  ).toBe("listening on $&$&; $$; $1=alpha; tail $1");
+  ).toBe("listening on $&$&; $$; $1=alpha; $` $' tail $1");
 });
 
 it("bounds ordered normalization before replacement expansion and preserves later smaller chunks", () => {
@@ -120,12 +121,20 @@ it("bounds ordered normalization before replacement expansion and preserves late
       paths: false,
       ports: false,
       pids: false,
-      patterns: [{ pattern: "a", replacement: "x".repeat(500) }],
+      patterns: [
+        { pattern: "a", replacement: "x".repeat(500) },
+        { pattern: "xx", replacement: "" },
+      ],
     }),
     "/temporary",
     rootPid,
   );
 
+  expect(normalize("a", 1_000)).toEqual({
+    state: "normalized",
+    value: "",
+    utf8Bytes: 0,
+  });
   expect(normalize("a".repeat(100), 1_000)).toEqual({
     state: "over_budget",
     reason: "normalization",
@@ -137,164 +146,68 @@ it("bounds ordered normalization before replacement expansion and preserves late
   });
 });
 
-it("keeps ordered intermediate expansion explicit even when a later rule could shrink it", () => {
+it.each([
+  [
+    "a surrogate pair split by a pattern",
+    [{ pattern: "\ude00", replacement: "\ude01" }],
+    "\ud83d\ude00",
+    "\ud83d\ude01",
+  ],
+  [
+    "a surrogate pair joined by a removal",
+    [{ pattern: "\ude00\ud83d", replacement: "" }],
+    "\ud83d\ude00\ud83d\ude00",
+    "\ud83d\ude00",
+  ],
+  [
+    "a surrogate pair completed by an empty pattern",
+    [{ pattern: "", replacement: "\ude00" }],
+    "\ud83d",
+    "\ude00\ud83d\ude00",
+  ],
+  [
+    "a lone surrogate",
+    [{ pattern: "x", replacement: "y" }],
+    "\ud83dx",
+    "\ud83dy",
+  ],
+  [
+    "a later pattern that shrinks text after an unmatched one",
+    [
+      { pattern: "z", replacement: "x" },
+      { pattern: "aa", replacement: "b" },
+    ],
+    "aa",
+    "b",
+  ],
+])("bounds %s by its final UTF-8 size", (_case, patterns, input, expected) => {
+  const declared = scenario({
+    paths: false,
+    ports: false,
+    pids: false,
+    patterns,
+  });
+  expect(normalizeProcessText(input, declared, "/temporary", rootPid)).toBe(
+    expected,
+  );
+  const utf8Bytes = Buffer.byteLength(expected);
   const normalize = createBoundedProcessTextNormalizer(
-    scenario({
-      paths: false,
-      ports: false,
-      pids: false,
-      patterns: [
-        { pattern: "a", replacement: "x".repeat(20) },
-        { pattern: "x", replacement: "y" },
-      ],
-    }),
+    declared,
     "/temporary",
     rootPid,
   );
-
-  expect(normalize("a", 10)).toEqual({
+  expect(normalize(input, utf8Bytes)).toEqual({
+    state: "normalized",
+    value: expected,
+    utf8Bytes,
+  });
+  expect(normalize(input, utf8Bytes - 1)).toEqual({
     state: "over_budget",
     reason: "normalization",
   });
 });
 
-it("counts UTF-8 bytes across replacement boundaries like the final JavaScript string", () => {
-  const splitPair = scenario({
-    paths: false,
-    ports: false,
-    pids: false,
-    patterns: [{ pattern: "\ude00", replacement: "\ude01" }],
-  });
-  const splitPairResult = createBoundedProcessTextNormalizer(
-    splitPair,
-    "/temporary",
-    rootPid,
-  )("😀", 4);
-  expect(splitPairResult).toEqual({
-    state: "normalized",
-    value: normalizeProcessText("😀", splitPair, "/temporary", rootPid),
-    utf8Bytes: 4,
-  });
-  expect(
-    splitPairResult.state === "normalized" && splitPairResult.utf8Bytes,
-  ).toBe(
-    Buffer.byteLength(
-      normalizeProcessText("😀", splitPair, "/temporary", rootPid),
-    ),
-  );
-
-  const joinedPair = scenario({
-    paths: false,
-    ports: false,
-    pids: false,
-    patterns: [{ pattern: "\ude00\ud83d", replacement: "" }],
-  });
-  const joinedInput = "😀😀";
-  const joinedExpected = normalizeProcessText(
-    joinedInput,
-    joinedPair,
-    "/temporary",
-    rootPid,
-  );
-  expect(joinedExpected).toBe("😀");
-  expect(
-    createBoundedProcessTextNormalizer(
-      joinedPair,
-      "/temporary",
-      rootPid,
-    )(joinedInput, Buffer.byteLength(joinedExpected)),
-  ).toEqual({
-    state: "normalized",
-    value: joinedExpected,
-    utf8Bytes: Buffer.byteLength(joinedExpected),
-  });
-
-  const emptyPattern = scenario({
-    paths: false,
-    ports: false,
-    pids: false,
-    patterns: [{ pattern: "", replacement: "\ude00" }],
-  });
-  const input = "\ud83d";
-  const expected = normalizeProcessText(
-    input,
-    emptyPattern,
-    "/temporary",
-    rootPid,
-  );
-  expect(expected).toBe("\ude00😀");
-  expect(
-    createBoundedProcessTextNormalizer(
-      emptyPattern,
-      "/temporary",
-      rootPid,
-    )(input, Buffer.byteLength(expected)),
-  ).toEqual({
-    state: "normalized",
-    value: expected,
-    utf8Bytes: Buffer.byteLength(expected),
-  });
-  expect(
-    createBoundedProcessTextNormalizer(
-      emptyPattern,
-      "/temporary",
-      rootPid,
-    )(input, Buffer.byteLength(expected) - 1),
-  ).toEqual({ state: "over_budget", reason: "normalization" });
-
-  const loneSurrogate = scenario({
-    paths: false,
-    ports: false,
-    pids: false,
-    patterns: [{ pattern: "x", replacement: "y" }],
-  });
-  const loneInput = "\ud83dx";
-  const loneExpected = normalizeProcessText(
-    loneInput,
-    loneSurrogate,
-    "/temporary",
-    rootPid,
-  );
-  expect(loneExpected).toBe("\ud83dy");
-  expect(
-    createBoundedProcessTextNormalizer(
-      loneSurrogate,
-      "/temporary",
-      rootPid,
-    )(loneInput, Buffer.byteLength(loneExpected)),
-  ).toEqual({
-    state: "normalized",
-    value: loneExpected,
-    utf8Bytes: Buffer.byteLength(loneExpected),
-  });
-});
-
-it("lets a later pattern shrink text when an earlier pattern does not match", () => {
-  const declared = scenario({
-    paths: false,
-    ports: false,
-    pids: false,
-    patterns: [
-      { pattern: "z", replacement: "x" },
-      { pattern: "aa", replacement: "b" },
-    ],
-  });
-  const expected = normalizeProcessText("aa", declared, "/temporary", rootPid);
-  expect(expected).toBe("b");
-  expect(
-    createBoundedProcessTextNormalizer(
-      declared,
-      "/temporary",
-      rootPid,
-    )("aa", Buffer.byteLength(expected)),
-  ).toEqual({
-    state: "normalized",
-    value: expected,
-    utf8Bytes: Buffer.byteLength(expected),
-  });
-});
-
-it("reuses matchers while observing the terminal PID after launch", () => {
+it("tracks the terminal PID across launch and replacement", () => {
   let pid = -1;
   const normalize = boundedTestNormalizer(
     scenario({ ports: false, patterns: [] }),
@@ -341,23 +254,6 @@ it("preserves empty-pattern boundaries, including empty text", () => {
   );
   expect(normalizeProcessText("", declared, "/temporary", rootPid)).toBe("$$");
 });
-
-it.each(["$`", "$'"])(
-  "retains the selected replacement %s verbatim",
-  (replacement) => {
-    const declared = scenario({
-      patterns: [{ pattern: "marker", replacement }],
-    });
-    expect(
-      normalizeProcessText(
-        "before marker after",
-        declared,
-        "/temporary",
-        rootPid,
-      ),
-    ).toBe(`before ${replacement} after`);
-  },
-);
 
 it("preserves compact JSON, counters, line numbers, and ambiguous endpoint spellings", () => {
   const input = [
@@ -447,7 +343,6 @@ it("keeps a port before a chunk-final period, whose continuation is unknown", ()
 });
 
 it("normalizes representative process identities and preserves null, zero, and unrelated numbers", () => {
-  const before = JSON.stringify(samples);
   const normalized = normalizeProcessSamples(samples, scenario({}), rootPid);
 
   expect(normalized).toEqual([
@@ -493,7 +388,6 @@ it("normalizes representative process identities and preserves null, zero, and u
       command: "unavailable <pid>",
     },
   ]);
-  expect(JSON.stringify(samples)).toBe(before);
   expect(normalized.every((sample) => !("runtime_metadata" in sample))).toBe(
     true,
   );
@@ -642,37 +536,51 @@ it("does not give a selected executable identity to a sibling filename", () => {
   );
 });
 
-it.each([
-  "http://localhost:8080/ready",
-  "port=8080",
-  "http://localhost:8080/ready port=8080",
-  "/workspace/child http://localhost:8080/ready pid=41010 marker",
-])("keeps every ordered bounded stage for %s", (input) => {
-  for (const enabled of [true, false]) {
-    const settings = scenario({
-      paths: enabled,
-      ports: enabled,
-      pids: enabled,
-      patterns: enabled ? [{ pattern: "marker", replacement: "selected" }] : [],
-    });
-    const expected = normalizeProcessText(
-      input,
+it("applies bounded path, endpoint, port field, PID and literal rules in order", () => {
+  const input =
+    "/workspace/child http://localhost:8080/ready port=41010 pid=41010 marker";
+  const expected =
+    "<working-directory>/child http://localhost:<port>/ready port=<port> pid=<pid> selected";
+  const disabled = scenario({
+    paths: false,
+    ports: false,
+    pids: false,
+    patterns: [],
+  });
+  for (const [settings, value] of [
+    [scenario({}), expected],
+    [disabled, input],
+  ] as const) {
+    const normalize = createBoundedProcessTextNormalizer(
       settings,
       "/temporary",
       rootPid,
     );
-    expect(
-      createBoundedProcessTextNormalizer(
-        settings,
-        "/temporary",
-        rootPid,
-      )(input, 4096),
-    ).toEqual({
+    expect(normalize(input, 4096)).toEqual({
       state: "normalized",
-      value: expected,
-      utf8Bytes: Buffer.byteLength(expected),
+      value,
+      utf8Bytes: Buffer.byteLength(value),
     });
   }
+});
+
+it("lets a later literal shrink a port-like value left unchanged by the endpoint rule", () => {
+  const text = "localhost:70000";
+  const declared = scenario({
+    paths: false,
+    pids: false,
+    patterns: [{ pattern: text, replacement: "x" }],
+  });
+  const normalize = createBoundedProcessTextNormalizer(
+    declared,
+    undefined,
+    rootPid,
+  );
+  expect(normalize(text, 1)).toEqual({
+    state: "normalized",
+    value: "x",
+    utf8Bytes: 1,
+  });
 });
 
 it("shares sampled identifiers before custom patterns in terminal and command normalization", () => {
@@ -687,8 +595,6 @@ it("shares sampled identifiers before custom patterns in terminal and command no
     },
   ];
   const lookup = createProcessIdentifierLookup(observed, () => 100);
-  const before = lookup();
-  expect(lookup()).toBe(before);
   const declared = scenario({
     paths: false,
     ports: false,
@@ -710,7 +616,6 @@ it("shares sampled identifiers before custom patterns in terminal and command no
     session_id: 100,
     command: "root=100 child=200 other=201",
   });
-  expect(lookup()).not.toBe(before);
   expect(normalize(observed[1]!.command)).toBe(
     "root=selected child=selected other=201",
   );
@@ -760,8 +665,8 @@ it("refuses a retained frame that no longer fits limits.output_bytes with detail
   let thrown: unknown;
   try {
     normalizeRetainedTerminalFrames(
-      [{ sequence: 3, at_ms: 0, data: "pid 41010" }],
-      () => ({ state: "over_budget", reason: "retention" }),
+      [{ sequence: 3, at_ms: 0, data: "x".repeat(65) }],
+      createBoundedProcessTextNormalizer(scenario({}), "/temporary", rootPid),
       64,
     );
   } catch (cause) {

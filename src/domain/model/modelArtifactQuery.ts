@@ -86,7 +86,7 @@ export const inspectModelArtifactInputSchema = z
       .enum(["header", "full"])
       .default("header")
       .describe(
-        "header reads declarations only; full streams all bytes for SHA-256",
+        "header reads declarations only; full streams all bytes for SHA-256 and checks GGUF padding",
       ),
     max_pickle_opcodes: optionalBudget(
       MODEL_PICKLE_BUDGETS.max_pickle_opcodes,
