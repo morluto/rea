@@ -501,6 +501,41 @@ describe.skipIf(process.platform === "win32")("inspectLinuxApplication", () => {
     expect(paths.filter((path) => /flatpak/iu.test(path))).toEqual([]);
   });
 
+  it("keeps a flatpak option value out of the application id and its state directories", async () => {
+    const { home, bin, environment } = await fixture();
+    await writeFile(join(bin, "flatpak"), "#!/bin/sh\nexit 0\n");
+    await chmod(join(bin, "flatpak"), 0o755);
+    await mkdir(join(home, ".local/share/applications"), { recursive: true });
+    await writeFile(
+      join(home, ".local/share/applications/org.example.Notes.desktop"),
+      [
+        "[Desktop Entry]",
+        "Type=Application",
+        "Name=Notes",
+        "Exec=flatpak run --share-if has-wayland --socket-if !has-usb-device org.example.Notes",
+      ].join("\n"),
+    );
+
+    const inspected = await inspectLinuxApplication({
+      desktopEntry: "org.example.Notes",
+      executable: undefined,
+      arguments: [],
+      environment,
+      home,
+      callerDirectory: home,
+    });
+
+    if (!inspected.ok) throw new Error(inspected.error.reason);
+    const { inventory } = inspected.value;
+    expect(inventory.package).toMatchObject({
+      kind: "flatpak",
+      name: "org.example.Notes",
+    });
+    const paths = inventory.state_directories.map((entry) => entry.path);
+    expect(paths).toContain(join(home, ".var/app/org.example.Notes"));
+    expect(paths.filter((path) => path.includes("has-wayland"))).toEqual([]);
+  });
+
   it("refuses an unknown entry and an executable that is not on PATH", async () => {
     const { home, environment } = await fixture();
     const missingEntry = await inspectLinuxApplication({

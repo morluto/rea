@@ -94,6 +94,10 @@ changed later. Each path records the evidence the capture holds about it:
 | `desktop_service`        | It lies where desktop services and toolkits keep shared files, or caches  |
 | `desktop_trash`          | It lies in the desktop Trash, `~/.local/share/Trash`                      |
 
+A Flatpak launch's state directories include `~/.var/app/<app-id>`. REA reads
+that id from the first operand after Flatpak's options and their values, so a
+value option keeps its value out of the state directory name.
+
 A folder beside a state directory whose name differs from it only in letter
 case counts as that state directory, so a profile the application first
 creates during the capture, such as GIMP's `~/.config/GIMP` beside the
