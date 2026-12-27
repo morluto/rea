@@ -285,8 +285,10 @@ the first source that has the app:
   seeds the stale copy.
 - What the app saved before `seed` under its owned paths, such as a document
   in `~/Documents` or its settings, is part of the seed; files outside those
-  paths are not owned, and lock files and files the capture did not keep are
-  left out. The export reports what it left out (see
+  paths are not owned, and unselected lock files the app holds while it runs
+  and files the capture did not keep are left out. A lock file you name in
+  `state_paths` or that the capture counts as the app's document is seeded.
+  The export reports what it left out (see
   [desktop application export](https://github.com/morluto/rea/blob/main/docs/desktop-application-export.md#the-bundle)).
   A file you move to the Trash is left out, and the export lists it in
   `limitations`. Trash a stray file rather than starting over. JabRef 3.8
