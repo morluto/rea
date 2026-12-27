@@ -336,6 +336,8 @@
 
 - Report the recorded Delphi MAP program entry coordinate and its line in the MAP, including the first conflicting declaration if present. [#2373](https://github.com/morluto/rea/issues/2373)
 
+- Report malformed Delphi MAP entry point declarations with their physical line provenance and keep their failures separate from symbol table coverage. [#2373](https://github.com/morluto/rea/issues/2373).
+
 - Read recorded Delphi MAP segment lengths, module names, and attributes with `inspect_delphi_map` or `rea inspect-delphi-map --collection segments`. [#2373](https://github.com/morluto/rea/issues/2373).
 
 - Read the Delphi MAP linker segment summary with `rea inspect-delphi-map --collection segment_summary`. Each row preserves its recorded start, length, name, class, and MAP line. [#2373](https://github.com/morluto/rea/issues/2373).
