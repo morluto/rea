@@ -48,8 +48,9 @@ Detection reads the bytes, so the file name does not matter:
   by its `mimeType` (`images/<n>.png`). An embedded image therefore gets its
   own content hash. The image must fit within both `buffers[0].byteLength`
   and the BIN chunk. Alignment padding remains in the raw chunk region.
-  If `buffers[0]` declares a byte length and omits `uri`, a missing or
-  shorter BIN chunk makes coverage `unknown` even for models without images.
+  If `buffers[0]` declares a byte length and omits `uri`, GLB 2 permits up to
+  three extra BIN bytes for alignment. A missing, short or excessively padded
+  BIN chunk makes coverage `unknown` even for models without images.
   The inventory still lists readable chunks and images that fit.
   When an image declares both `uri` and `bufferView`, its source is ambiguous.
   Coverage becomes `unknown`. The reader skips that image without counting it
