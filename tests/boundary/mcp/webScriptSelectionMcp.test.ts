@@ -1,17 +1,8 @@
-import { execFile } from "node:child_process";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { promisify } from "node:util";
 
-import { STDIO_DEFAULT_MAX_BUFFER_SIZE } from "@modelcontextprotocol/server";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 
-import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
-import { silentLogger } from "../../../src/logger.js";
-import { EvidenceMcpServer } from "../../../src/server/EvidenceMcpServer.js";
-import { registerServiceTools } from "../../../src/server/serviceToolBindings.js";
-import { createToolResultDelivery } from "../../../src/server/toolResult.js";
-import { readWithoutFifoWriter } from "../../fixtures/fifoInput.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
@@ -20,76 +11,8 @@ import {
 } from "../../fixtures/webScriptCapture.js";
 import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createTestMcp } from "../../support/mcp/mcpFixture.js";
-import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { webScriptExportResultSchema } from "../../../src/domain/webScriptExport.js";
-
-it.skipIf(process.platform === "win32")(
-  "returns a capture_path invalid_request for a named pipe without waiting or publishing output",
-  async () => {
-    const root = await createTestTempDirectory("rea-script-selection-mcp-");
-    const capturePath = join(root, "capture.pipe");
-    const outputDirectory = join(root, "export");
-    await promisify(execFile)("mkfifo", [capturePath]);
-
-    const server = new EvidenceMcpServer(
-      { name: "script-selection", version: "1" },
-      {},
-      undefined,
-      createToolResultDelivery(STDIO_DEFAULT_MAX_BUFFER_SIZE),
-    );
-    const artifactResources = new ArtifactResourceScope();
-    registerServiceTools(
-      server,
-      { webScripts: artifactResources },
-      { logger: silentLogger },
-    );
-    const mcp = createTestMcp();
-    onTestFinished(() =>
-      closeVerifierResources([
-        () => mcp.close(),
-        () => artifactResources.close(),
-      ]),
-    );
-    const client = await mcp.connect(server, {
-      name: "script-selection-test",
-      version: "1",
-    });
-
-    const outcome = await readWithoutFifoWriter(capturePath, () =>
-      client.callTool({
-        name: "export_web_scripts",
-        arguments: {
-          capture_path: capturePath,
-          output_directory: outputDirectory,
-        },
-      }),
-    );
-    expect(outcome.state).toBe("completed");
-    if (outcome.state !== "completed")
-      throw new Error("MCP capture selection waited for a FIFO writer");
-    expect(parseMcpToolError(outcome.result)).toMatchObject({
-      error: {
-        code: "invalid_request",
-        details: {
-          operation: "export_web_scripts",
-          issues: [
-            {
-              path: ["capture_path"],
-              reason: "invalid_value",
-              message: expect.stringContaining("regular file"),
-            },
-          ],
-        },
-      },
-    });
-    expect(JSON.stringify(outcome.result)).toContain(capturePath);
-    await expect(access(outputDirectory)).rejects.toMatchObject({
-      code: "ENOENT",
-    });
-  },
-);
 
 it("publishes script bytes and retains the returned Evidence without starting an analysis provider", async () => {
   const root = await createTestTempDirectory("rea-script-export-retained-mcp-");

@@ -1,3 +1,4 @@
+import { readWithoutFifoWriter } from "../../fixtures/fifoInput.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createCommandCli } from "../../support/cli/commandCli.js";
 import { cliCommand } from "../../../src/cli/commandRegistry.js";
@@ -137,15 +138,35 @@ it("closes export resources when the operation throws", async () => {
   }
 });
 
-cliTest.skipIf(process.platform === "win32")(
-  "exits with a capture_path invalid_request for a named pipe before publishing output",
+cliTest(
+  "refuses a non-regular capture through CLI and stdio MCP before publishing output",
   async ({ cli, processes }) => {
-    const root = await createTestTempDirectory("rea-script-selection-cli-");
-    const capturePath = join(root, "capture.pipe");
+    const root = await createTestTempDirectory("rea-script-selection-");
+    const capturePath = join(root, "capture.json");
     const outputDirectory = join(root, "export");
-    const created = await processes.run("mkfifo", [capturePath]);
-    expect(created.exitCode).toBe(0);
+    const fifo = process.platform !== "win32";
+    if (fifo) {
+      const created = await processes.run("mkfifo", [capturePath]);
+      expect(created.exitCode).toBe(0);
+    } else await mkdir(capturePath);
 
+    const refusal = (parameter: string) => ({
+      code: "invalid_request",
+      details: {
+        operation: "export_web_scripts",
+        issues: [
+          {
+            path: [parameter],
+            reason: "invalid_value",
+            message: expect.stringContaining(
+              fifo
+                ? `regular file: ${capturePath}`
+                : `directory, not a file: ${capturePath}`,
+            ),
+          },
+        ],
+      },
+    });
     const response = await cli.run({
       arguments: ["export-web-scripts", capturePath, outputDirectory, "--json"],
       environment: { REA_LOG_LEVEL: "silent" },
@@ -154,19 +175,27 @@ cliTest.skipIf(process.platform === "win32")(
     expect(response.signal).toBeNull();
     expect(response.json).toMatchObject({
       error: "Script export failed",
-      code: "invalid_request",
-      details: {
-        operation: "export_web_scripts",
-        issues: [
-          {
-            path: ["capturePath"],
-            reason: "invalid_value",
-            message: expect.stringContaining("regular file"),
-          },
-        ],
-      },
+      ...refusal("capturePath"),
     });
-    expect(response.stdout).toContain(capturePath);
+    await expect(access(outputDirectory)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+
+    const call = await cli.sharedMcpCall?.();
+    if (call === undefined) throw new Error("Expected a stdio MCP session");
+    const request = () =>
+      call("export_web_scripts", {
+        capture_path: capturePath,
+        output_directory: outputDirectory,
+      });
+    const outcome = fifo
+      ? await readWithoutFifoWriter(capturePath, request)
+      : ({ state: "completed", result: await request() } as const);
+    if (outcome.state !== "completed")
+      throw new Error("MCP capture selection waited for a FIFO writer");
+    expect(parseMcpToolError(outcome.result).error).toMatchObject(
+      refusal("capture_path"),
+    );
     await expect(access(outputDirectory)).rejects.toMatchObject({
       code: "ENOENT",
     });
