@@ -634,8 +634,8 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
   "har-schema/lossless-json": historicalCapture(
     covered(
       test(
-        "tests/boundary/browser/historicalWebCapture.test.ts",
-        "preserves opaque HAR container fields through CLI and MCP",
+        "src/browser/history/HarCapture.test.ts",
+        "interprets HTTP fields only within HAR entries, preserving document lookalikes",
       ),
     ),
   ),

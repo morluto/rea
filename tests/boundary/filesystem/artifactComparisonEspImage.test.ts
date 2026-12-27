@@ -2,20 +2,22 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 
-import { ESP32C3_APP_SEGMENTS, espImage } from "../fixtures/espImage.js";
-import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
-import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js";
-import { parseEvidence, type Evidence } from "../../src/domain/evidence.js";
+import { ESP32C3_APP_SEGMENTS, espImage } from "../../fixtures/espImage.js";
+import { artifactInventoryResultSchema } from "../../../src/domain/artifactGraph.js";
+import type { Evidence } from "../../../src/domain/evidence.js";
 import {
   historicalInventoryEvidence,
   occurrenceAt,
-} from "../fixtures/artifactEvidence.js";
-import { connectArtifactFixtureComparison } from "../fixtures/artifactComparisonMcp.js";
-import { connectLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
+} from "../../fixtures/artifactEvidence.js";
+import {
+  compareArtifactInventories,
+  createArtifactFixtureComparison,
+  observeArtifact,
+} from "../../fixtures/artifactComparison.js";
+import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 it("reports an ESP segment whose load address alone changed", async () => {
-  const { inspect, compare } = await connectArtifactFixtureComparison(
+  const { inspect, compare } = await createArtifactFixtureComparison(
     "rea-esp-comparison-",
     (segments: typeof ESP32C3_APP_SEGMENTS) => espImage({ segments }),
   );
@@ -75,17 +77,7 @@ it("refuses ESP image inventory Evidence without flash_dump", async () => {
   const root = await createTestTempDirectory("rea-esp-historical-");
   const path = join(root, "app.bin");
   await writeFile(path, espImage({ segments: ESP32C3_APP_SEGMENTS }));
-  const { call } = await connectLocalToolsMcp();
-  const opened = await call("open_binary", { path });
-  expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-  const inspected = await call("inspect_artifact", {});
-  expect(inspected.isError, JSON.stringify(inspected)).not.toBe(true);
-  const current = parseEvidence(
-    artifactInspectionResultSchema
-      .parse(parseEvidence(inspected.structuredContent).normalized_result)
-      .substeps.find(({ operation }) => operation === "inventory_artifact")
-      ?.evidence,
-  );
+  const current = await observeArtifact(path);
   const rootMetadata = artifactInventoryResultSchema
     .parse(current.normalized_result)
     .occurrences.find(
@@ -93,10 +85,7 @@ it("refuses ESP image inventory Evidence without flash_dump", async () => {
     )?.format_metadata;
   expect(rootMetadata).toMatchObject({ kind: "esp-image", flash_dump: null });
 
-  const compared = await call("compare_artifacts", {
-    left: withoutFlashDump(current),
-    right: current,
-  });
-  expect(compared.isError).toBe(true);
-  expect(JSON.stringify(compared.content)).toContain("flash_dump");
+  await expect(
+    compareArtifactInventories(withoutFlashDump(current), current),
+  ).rejects.toThrow("flash_dump");
 });

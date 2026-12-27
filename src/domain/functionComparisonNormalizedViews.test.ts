@@ -1036,6 +1036,42 @@ describe("normalized view address projection", () => {
     },
   );
 
+  it.each([
+    ["", "unchanged", 1],
+    ["overlay:", "changed", 0],
+    ["overlay: ", "changed", 0],
+  ] as const)(
+    "reports relocated generated labels with qualifier %j as %s",
+    (qualifier, status, masked) => {
+      const make = (base: string, target: string, alternate: string) =>
+        syntheticDossier({
+          base,
+          assembly: [`${base}: JMP ${qualifier}${target}`],
+          pseudocode: `return condition ? ${target} : ${alternate};`,
+        });
+      const result = compareSynthetic(
+        make("0x1000", "LAB_00001010", "LAB_00001014"),
+        make("0x2000", "LAB_00002010", "LAB_00002014"),
+      );
+      const counts = {
+        address_derived_identifiers: masked,
+        unmasked_address_derived_identifiers: 1 - masked,
+        corroborated_addresses: 1,
+      };
+      expect(view(result, "assembly_normalized")).toMatchObject({
+        status,
+        masking: { left: counts, right: counts },
+      });
+      expect(view(result, "pseudocode_normalized")).toMatchObject({
+        status: "unchanged",
+        masking: {
+          left: { address_derived_identifiers: 2 },
+          right: { address_derived_identifiers: 2 },
+        },
+      });
+    },
+  );
+
   it("preserves each provider label when multiple forms share one address", () => {
     const result = compareSynthetic(
       syntheticDossier({

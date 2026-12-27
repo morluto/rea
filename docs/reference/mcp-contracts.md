@@ -3249,8 +3249,9 @@ unchanged. Set `include_normalized_views: true` to add separate normalized
 pseudocode and assembly views. These views preserve literals and comments,
 replace recognized address-derived identifiers and evidence-supported address
 operands, and retain exact function-relative offsets. Constants, ambiguous
-operands, and names that the dossier reports with a named symbol origin stay
-visible. Every replacement is delimited by U+0000, so literal provider text
+operands, assembly addresses and labels with explicit address-space qualifiers,
+and names that the dossier reports with a named symbol origin stay visible.
+Every replacement is delimited by U+0000, so literal provider text
 never matches a replacement; text that already contains U+0000 is not
 normalized, and its views are `unknown`. An `unchanged` result means the masked
 text matches, with the same masking counts on both sides; it does not establish
