@@ -92,6 +92,12 @@ size, platform (`os`, `architecture`, `variant`, `os_version`), annotations
 such as `org.opencontainers.image.ref.name`, and `artifact_type` when the
 descriptor declares one.
 
+An entry can omit its platform. When it declares a platform, the
+[OCI image index specification](https://github.com/opencontainers/image-spec/blob/main/image-index.md#image-index-property-descriptions)
+requires both `os` and `architecture`. If either is absent, null or blank,
+REA reports the incomplete platform, keeps the readable fields and marks
+coverage partial. The image remains in the inventory.
+
 `images` lists each image manifest with its `digest`, `media_type` and
 `config_digest`, and the config's `architecture`, `os`, `variant`, `created`,
 `author`, `user`, `env` names and values (set `include_env_values` to false to

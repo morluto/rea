@@ -855,6 +855,8 @@
 
 - Stop OCI image inspection when `oci-layout` declares an unsupported version. Keep the file size and hash so callers can identify the rejected layout. [#24927](https://github.com/morluto/rea/pull/24927) Thanks @XiaoBinGan.
 
+- Report incomplete platform declarations in OCI image indexes while keeping the image and readable fields available. [#25639](https://github.com/morluto/rea/pull/25639). Thanks @ShuaixinHuang.
+
 - Preserve the author recorded for each OCI image history entry in inspection results and saved Evidence. [#25595](https://github.com/morluto/rea/pull/25595). Thanks @2SinceJuly.
 
 - Report an unsupported OCI root filesystem type and omit its layer diff IDs while keeping other image facts. [#25023](https://github.com/morluto/rea/pull/25023). Thanks @XiaoBinGan.
