@@ -66,7 +66,7 @@ import { nativeFunctionMatchingSummaryViewResultSchema } from "./summarySchemas/
 import { nativeFunctionSummaryViewResultSchema } from "./summarySchemas/nativeFunctionSummarySchema.js";
 import { nativeInventorySummaryViewResultSchema } from "./summarySchemas/nativeInventorySummarySchema.js";
 import { nativeLoadImageSummaryViewResultSchema } from "./summarySchemas/nativeLoadImageSummarySchema.js";
-import { nativeObservationSummaryViewResultSchemas } from "./summarySchemas/nativeObservationSummarySchemas.js";
+import { nativeObservationVariants } from "./summarySchemas/nativeObservationSummarySchemas.js";
 import { nativeProcedureReferencesSummaryViewResultSchema } from "./summarySchemas/nativeProcedureReferencesSummarySchema.js";
 import { nativeValueTraceSummaryViewResultSchema } from "./summarySchemas/nativeValueTraceSummarySchema.js";
 import { nugetNupkgSummaryViewResultSchema } from "./summarySchemas/nugetNupkgSummarySchema.js";
@@ -96,14 +96,7 @@ import { webSourceLocationSummaryViewResultSchema } from "./summarySchemas/webSo
 
 const nativeObservationSummaryViewResultSchema = z.discriminatedUnion(
   "parent_operation",
-  [
-    nativeObservationSummaryViewResultSchemas.procedure_address,
-    nativeObservationSummaryViewResultSchemas.procedure_callees,
-    nativeObservationSummaryViewResultSchemas.procedure_callers,
-    nativeObservationSummaryViewResultSchemas.xrefs,
-    nativeObservationSummaryViewResultSchemas.resolve_containing_procedure,
-    nativeObservationSummaryViewResultSchemas.get_call_graph,
-  ],
+  nativeObservationVariants((summary) => summary),
 );
 
 const retainedSummaryViewResultSchemas = {
