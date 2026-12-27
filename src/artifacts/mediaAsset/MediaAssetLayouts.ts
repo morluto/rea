@@ -14,13 +14,18 @@ import type {
   VulkanPipelineCacheMetadata,
 } from "../../domain/formatMetadata/mediaAssetMetadata.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
-import { decodeUtf8PreservingBomOrNull } from "../../domain/strictUtf8.js";
+import {
+  decodeUtf8PreservingBomOrNull,
+  isStrictUtf8,
+  strictUtf8Decoder,
+} from "../../domain/strictUtf8.js";
 import type { MediaAssetReaderLimits } from "../../domain/artifactReaderLimits.js";
 import { artifactReaderLimitFailure } from "../../resources/index.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 import { truncatedInput } from "../../domain/parseFailure.js";
 import {
   OPUS_HEAD,
+  readWaveChunkHeader,
   VK_PIPELINE_CACHE_HEADER_SIZE,
   VK_PIPELINE_CACHE_HEADER_VERSION_ONE,
   WAVE_FORMAT_XMA2,
@@ -67,7 +72,6 @@ const WAVEFORMATEX_BYTES = 18;
 const OPUS_TAGS = Buffer.from("OpusTags", "latin1");
 const OPUS_HEAD_BYTES = 19;
 const MAX_INDEXED_OPUS_HEAD_BYTES = OPUS_HEAD_BYTES + 2 + 0xff;
-const TAGS_PREFIX_LIMIT = 12 + MAX_VENDOR_BYTES;
 
 /** RFC 3533 header_type bits. */
 const OGG_CONTINUED_PACKET = 0x01;
@@ -199,6 +203,16 @@ const opusIndexedRouting = (
     limitations.push("OpusHead family 0 only supports mono or stereo.");
   if (mappingFamily === 1 && channelCount > 8)
     limitations.push("OpusHead family 1 supports at most eight channels.");
+  if (mappingFamily === 2 || mappingFamily === 3) {
+    const ambisonicChannels = Math.floor(Math.sqrt(channelCount)) ** 2;
+    if (
+      channelCount !== ambisonicChannels &&
+      channelCount !== ambisonicChannels + 2
+    )
+      limitations.push(
+        `OpusHead family ${String(mappingFamily)} declares ${String(channelCount)} output channels. RFC 8486 requires a square number of Ambisonic channels with an optional stereo pair.`,
+      );
+  }
   if (mappingFamily !== 1 && mappingFamily !== 2 && mappingFamily !== 255)
     return {};
   const mapStart = OPUS_HEAD_BYTES + 2;
@@ -231,6 +245,108 @@ const opusIndexedRouting = (
       coupled_stream_count: coupled,
       output_channel_map: indices,
     },
+  };
+};
+
+type OpusTagsField =
+  | "vendorLength"
+  | "vendor"
+  | "commentCount"
+  | "commentLength"
+  | "comment";
+
+const OPUS_TAGS_FIELD_NAMES: Readonly<Record<OpusTagsField, string>> = {
+  vendorLength: "vendor length",
+  vendor: "vendor string",
+  commentCount: "comment count",
+  commentLength: "comment length",
+  comment: "comment",
+};
+
+const opusTagsFraming = () => {
+  let field: OpusTagsField | undefined = "vendorLength";
+  let remaining = 4;
+  let word = 0;
+  let wordBytes = 0;
+  let comments = 0;
+  let commentNumber = 1;
+  let invalidComment: number | undefined;
+  let invalidVendor = false;
+  let decoder: TextDecoder | undefined;
+  const validText = (part: Buffer): boolean => {
+    if (decoder === undefined && remaining === 0) return isStrictUtf8(part);
+    decoder ??= strictUtf8Decoder("preserve");
+    try {
+      decoder.decode(part, { stream: remaining !== 0 });
+    } catch {
+      decoder = undefined;
+      return false;
+    }
+    if (remaining === 0) decoder = undefined;
+    return true;
+  };
+  let vendorLength: number | undefined;
+  const vendorChunks: Buffer[] = [];
+  const enter = (next: OpusTagsField | undefined, length = 4): void => {
+    field = next;
+    remaining = length;
+  };
+  const finishFields = (): void => {
+    while (field !== undefined && remaining === 0) {
+      const value = word;
+      word = 0;
+      wordBytes = 0;
+      if (field === "vendorLength") {
+        vendorLength = value;
+        enter("vendor", value);
+      } else if (field === "vendor") enter("commentCount");
+      else if (field === "commentCount") {
+        comments = value;
+        enter(comments > 0 ? "commentLength" : undefined);
+      } else if (field === "commentLength") enter("comment", value);
+      else {
+        comments -= 1;
+        commentNumber += 1;
+        enter(comments > 0 ? "commentLength" : undefined);
+      }
+    }
+  };
+  return {
+    feed(bytes: Buffer): void {
+      let at = 0;
+      while (at < bytes.length && field !== undefined) {
+        const part = bytes.subarray(
+          at,
+          at + Math.min(remaining, bytes.length - at),
+        );
+        at += part.length;
+        remaining -= part.length;
+        if (field === "vendor") {
+          if (vendorLength! <= MAX_VENDOR_BYTES)
+            vendorChunks.push(Buffer.from(part));
+          else invalidVendor ||= !validText(part);
+        } else if (field === "comment") {
+          if (invalidComment === undefined && !validText(part))
+            invalidComment = commentNumber;
+        } else
+          for (const byte of part) {
+            word += byte * 2 ** (8 * wordBytes);
+            wordBytes += 1;
+          }
+        finishFields();
+      }
+    },
+    missing: (): string | undefined =>
+      field === undefined ? undefined : OPUS_TAGS_FIELD_NAMES[field],
+    vendorLength: (): number | undefined => vendorLength,
+    invalidVendor: (): boolean => invalidVendor && field !== "vendor",
+    invalidComment: (): number | undefined => invalidComment,
+    vendor: (): Buffer | undefined =>
+      vendorLength !== undefined &&
+      vendorLength <= MAX_VENDOR_BYTES &&
+      field !== "vendor"
+        ? Buffer.concat(vendorChunks)
+        : undefined,
   };
 };
 
@@ -267,15 +383,15 @@ export const oggOpusLayout = async (
     regions.push(region(path, "ogg-page", offset, length, index));
     return offset + length;
   };
-  const tagsPrefixChunks: Buffer[] = [];
-  let tagsPrefixBytes = 0;
   let headPage: OggPageRecord | undefined;
   let headPacket: Buffer | undefined;
   const limitations: string[] = [];
   let at = 0;
   let cutOff: OggPageCutOff | undefined;
   let lastCommentPage: OggPageRecord | undefined;
+  let firstInvalidTagsGranuleOffset: number | undefined;
   let tagsComplete = false;
+  const tagsFraming = opusTagsFraming();
   let otherStreamPages = 0;
   let brokenHeader = false;
   while (at < fileSize) {
@@ -291,6 +407,21 @@ export const oggOpusLayout = async (
       );
     if ("kind" in page) {
       cutOff = page;
+      break;
+    }
+    if ((page.headerType & 0xf8) !== 0) {
+      limitations.push(
+        `The Ogg page at offset ${String(page.offset)} sets reserved header_type bits 0x${byteToHex(page.headerType & 0xf8)}; RFC 3533 requires them to be zero.`,
+      );
+      if (headPage === undefined) {
+        headPage = page;
+        headPacket = page.payload.subarray(
+          0,
+          Math.min(page.packetLength, MAX_INDEXED_OPUS_HEAD_BYTES),
+        );
+        at = retainPage(page);
+      }
+      brokenHeader = true;
       break;
     }
 
@@ -360,19 +491,11 @@ export const oggOpusLayout = async (
       brokenHeader = true;
       break;
     }
-    const prefixLength =
-      lastCommentPage === undefined && page.packetLength < OPUS_TAGS.length
-        ? 0
-        : Math.min(page.packetLength, TAGS_PREFIX_LIMIT - tagsPrefixBytes);
-    const chunk =
-      prefixLength > 0
-        ? Buffer.from(page.payload.subarray(0, prefixLength))
-        : undefined;
+    const packetStart = lastCommentPage === undefined ? OPUS_TAGS.length : 0;
     if (
       lastCommentPage === undefined &&
-      (chunk === undefined ||
-        chunk.length < OPUS_TAGS.length ||
-        !chunk.subarray(0, OPUS_TAGS.length).equals(OPUS_TAGS))
+      (page.packetLength < OPUS_TAGS.length ||
+        !page.payload.subarray(0, OPUS_TAGS.length).equals(OPUS_TAGS))
     ) {
       // RFC 7845 section 3 requires OpusTags as the stream's second packet.
       brokenHeader = true;
@@ -381,12 +504,11 @@ export const oggOpusLayout = async (
       );
       break;
     }
-    if (chunk !== undefined) {
-      tagsPrefixChunks.push(chunk);
-      tagsPrefixBytes += chunk.length;
-    }
     lastCommentPage = page;
+    tagsFraming.feed(page.payload.subarray(packetStart, page.packetLength));
     at = retainPage(page);
+    if (page.continues && page.granule !== -1n)
+      firstInvalidTagsGranuleOffset ??= page.offset;
     if ((page.headerType & OGG_END_OF_STREAM) !== 0) {
       limitations.push(
         page.continues
@@ -413,7 +535,12 @@ export const oggOpusLayout = async (
     throw malformed("ogg-opus", "no Ogg pages were read", 0);
   }
   let truncated = cutOff !== undefined;
+  const tagsMissing = tagsComplete ? tagsFraming.missing() : undefined;
   const lastTagsPage = tagsComplete ? lastCommentPage : undefined;
+  if (firstInvalidTagsGranuleOffset !== undefined)
+    limitations.push(
+      `The OpusTags granule position must be -1 on pages where no packet ends. The first invalid page starts at offset ${String(firstInvalidTagsGranuleOffset)}.`,
+    );
   if (lastTagsPage?.startsAnotherPacket === true)
     limitations.push(
       `The page at offset ${String(lastTagsPage.offset)} that ends OpusTags also starts another packet; RFC 7845 requires audio to begin on a fresh page.`,
@@ -465,35 +592,31 @@ export const oggOpusLayout = async (
   const mappingFamily = head.u8(18);
 
   let vendor: string | null = null;
-  if (tagsComplete) {
-    const tagsPrefix = Buffer.concat(tagsPrefixChunks, tagsPrefixBytes);
-    if (tagsPrefix.length < 12)
-      limitations.push(
-        "The OpusTags packet ends before its vendor length; the vendor was not read.",
-      );
-    else {
-      const vendorLength = new BinaryReader(tagsPrefix, true, "ogg-opus").u32(
-        8,
-      );
-      if (vendorLength > MAX_VENDOR_BYTES)
-        limitations.push(
-          `The OpusTags vendor string declares ${String(vendorLength)} bytes, above the ${String(MAX_VENDOR_BYTES)}-byte vendor fact bound; the vendor fact was omitted and its bytes stay in the comment page regions.`,
-        );
-      else if (tagsPrefix.length < 12 + vendorLength)
-        limitations.push(
-          `The OpusTags vendor string declares ${String(vendorLength)} bytes, but only ${String(tagsPrefix.length - 12)} were examined; the vendor was not read.`,
-        );
-      else {
-        vendor = decodeUtf8PreservingBomOrNull(
-          tagsPrefix.subarray(12, 12 + vendorLength),
-        );
-        if (vendor === null)
-          limitations.push(
-            "The OpusTags vendor string is not valid UTF-8, which RFC 7845 requires; the vendor fact was omitted.",
-          );
-      }
-    }
-  }
+  const vendorLength = tagsComplete ? tagsFraming.vendorLength() : undefined;
+  const vendorBytes = tagsComplete ? tagsFraming.vendor() : undefined;
+  if (
+    vendorLength !== undefined &&
+    vendorLength > MAX_VENDOR_BYTES &&
+    tagsMissing !== OPUS_TAGS_FIELD_NAMES.vendor
+  )
+    limitations.push(
+      `The OpusTags vendor string declares ${String(vendorLength)} bytes, above the ${String(MAX_VENDOR_BYTES)}-byte vendor fact bound; the vendor fact was omitted and its bytes stay in the comment page regions.`,
+    );
+  else if (vendorBytes !== undefined)
+    vendor = decodeUtf8PreservingBomOrNull(vendorBytes);
+  if (
+    (vendorBytes !== undefined && vendor === null) ||
+    (tagsComplete && tagsFraming.invalidVendor())
+  )
+    limitations.push(
+      "The OpusTags vendor string is not valid UTF-8, which RFC 7845 requires; the vendor fact was omitted.",
+    );
+
+  const invalidComment = tagsFraming.invalidComment();
+  if (invalidComment !== undefined)
+    limitations.push(
+      `OpusTags user comment ${String(invalidComment)} is not valid UTF-8, which RFC 7845 requires.`,
+    );
 
   const pageEnd = at;
   let declaredEnd = pageEnd;
@@ -517,6 +640,10 @@ export const oggOpusLayout = async (
     limitations.push(
       `OpusTags still continues at offset ${String(pageEnd)}; later bytes were not classified as audio.`,
     );
+  } else if (tagsMissing !== undefined && lastTagsPage !== undefined) {
+    limitations.push(
+      `The OpusTags packet ends at offset ${String(lastTagsPage.packetOffset + lastTagsPage.packetLength)} before its ${tagsMissing}; later bytes were not classified as audio.`,
+    );
   } else if (tagsComplete && !brokenHeader && pageEnd < fileSize) {
     const length = fileSize - pageEnd;
     const index = serials.length;
@@ -525,7 +652,7 @@ export const oggOpusLayout = async (
   }
   const fitted = fitRegions("ogg-opus", regions, fileSize, declaredEnd);
   const extent =
-    truncated || fitted.extent === "truncated"
+    truncated || tagsMissing !== undefined || fitted.extent === "truncated"
       ? "truncated"
       : fitted.extent === "trailing-bytes" ||
           (lastCommentPage !== undefined && !tagsComplete)
@@ -619,12 +746,21 @@ export const riffXma2Layout = async (
     throw malformed("riff-xma2", "WAVE form type is missing", 8);
 
   const declaredEnd = 8 + riffDeclaredSize;
+  if (fileSize < 20 && declaredEnd >= 20)
+    throw truncatedInput("riff-xma2", "WAVE fmt chunk header is cut off", {
+      offset: 12,
+      field: "fmt chunk header",
+      extent: { availableBytes: fileSize - 12, requiredBytes: 8 },
+    });
   const containerEnd = Math.min(fileSize, declaredEnd);
   const chunks: RiffXma2Metadata["chunks"] = [];
   const regions: MediaAssetRegion[] = [];
+  let fmt: RiffXma2Metadata["chunks"][number] | undefined;
   let laterFmt = 0;
   let at = 12;
   let incompleteFraming = false;
+  let nonzeroPadBytes = 0;
+  let firstNonzeroPadOffset: number | undefined;
   const limitations: string[] = [];
   while (at + 8 <= containerEnd) {
     admitMediaAssetRegions(chunks.length + 1, limits);
@@ -633,13 +769,33 @@ export const riffXma2Layout = async (
       incompleteFraming = true;
       break;
     }
-    const id = headerBytes.toString("latin1", 0, 4);
-    const size = new BinaryReader(headerBytes, true, "riff-xma2").u32(4);
-    const dataAt = at + 8;
-    const payloadEnd = dataAt + size;
-    const alignedEnd = payloadEnd + (size & 1);
-    if (chunks.length > 0 && id === "fmt ") laterFmt++;
-    chunks.push({ id, offset: dataAt, length: size });
+    const { chunk, payloadEnd, alignedEnd, hasListType } = readWaveChunkHeader(
+      headerBytes,
+      at,
+    );
+    const { id, offset: dataAt, length: size } = chunk;
+    const listType =
+      fmt === undefined && hasListType && dataAt + 4 <= containerEnd
+        ? await readRange(dataAt, 4)
+        : undefined;
+    if (listType === "truncated") {
+      incompleteFraming = true;
+      break;
+    }
+    if (
+      fmt === undefined &&
+      (id === "data" || listType?.toString("latin1") === "wavl")
+    )
+      throw malformed(
+        "riff-xma2",
+        "WAVE audio data precedes the fmt chunk",
+        at,
+      );
+    if (id === "fmt ") {
+      if (fmt === undefined) fmt = chunk;
+      else laterFmt++;
+    }
+    chunks.push(chunk);
     if (payloadEnd > containerEnd) {
       incompleteFraming = true;
       limitations.push(
@@ -657,7 +813,23 @@ export const riffXma2Layout = async (
       at = payloadEnd;
       break;
     }
+    if ((size & 1) === 1) {
+      const pad = await readRange(payloadEnd, 1);
+      if (pad === "truncated") {
+        incompleteFraming = true;
+        break;
+      }
+      if (pad[0] !== 0) {
+        nonzeroPadBytes++;
+        firstNonzeroPadOffset ??= payloadEnd;
+      }
+    }
     at = alignedEnd;
+  }
+  if (nonzeroPadBytes > 0) {
+    limitations.push(
+      `${String(nonzeroPadBytes)} nonzero RIFF chunk alignment pad byte(s), first at offset ${String(firstNonzeroPadOffset)}, were not exposed as entries.`,
+    );
   }
   if (at < containerEnd && at + 8 > containerEnd) {
     incompleteFraming = true;
@@ -666,9 +838,8 @@ export const riffXma2Layout = async (
     );
   }
 
-  const fmt = chunks[0];
-  if (fmt?.id !== "fmt ")
-    throw malformed("riff-xma2", "the first WAVE chunk is not fmt", 12);
+  if (fmt === undefined)
+    throw malformed("riff-xma2", "WAVE fmt chunk is missing", 12);
   if (laterFmt > 0)
     limitations.push(
       `${String(laterFmt)} further fmt chunk(s) follow the first; only the first was interpreted.`,
@@ -781,7 +952,8 @@ export const riffXma2Layout = async (
     },
     regions: fitted.regions,
     limitations: allLimitations,
-    regionsExamined: incompleteFraming ? "unknown" : "complete",
+    regionsExamined:
+      incompleteFraming || nonzeroPadBytes > 0 ? "unknown" : "complete",
   };
 };
 
@@ -790,6 +962,41 @@ const BINK2_KNOWN_REVISIONS = new Set("adfghijk");
 const BINK2_EXTRA_WORD_REVISIONS = new Set("ijk");
 const BINK_MAX_AUDIO_TRACKS = 256;
 const BINK2_UNSETTLED_VIDEO_FLAGS = 0x0000_0004 | 0x0001_0000;
+
+const bink2FrameLimitations = (
+  header: Pick<
+    Bink2Metadata,
+    | "frame_count"
+    | "width"
+    | "height"
+    | "fps_numerator"
+    | "fps_denominator"
+    | "largest_frame_size"
+  >,
+  declaredEnd: number,
+  frameBytes: number | undefined,
+): string[] => {
+  const limitations: string[] = [];
+  if (header.frame_count === 0)
+    limitations.push("Bink 2 declares zero frames.");
+  if (header.width === 0 || header.height === 0)
+    limitations.push(
+      `Bink 2 declares frame dimensions of ${String(header.width)} by ${String(header.height)}. Both dimensions must be nonzero.`,
+    );
+  if (header.fps_numerator === 0 || header.fps_denominator === 0)
+    limitations.push(
+      `Bink 2 declares frame rate ${String(header.fps_numerator)}/${String(header.fps_denominator)}. Both terms must be nonzero.`,
+    );
+  if (header.largest_frame_size > declaredEnd)
+    limitations.push(
+      `Bink 2 declares a largest frame of ${String(header.largest_frame_size)} bytes, exceeding the declared file size of ${String(declaredEnd)} bytes.`,
+    );
+  else if (frameBytes !== undefined && header.largest_frame_size > frameBytes)
+    limitations.push(
+      `Bink 2 declares a largest frame of ${String(header.largest_frame_size)} bytes, exceeding the ${String(frameBytes)} bytes of declared frame data after the offset table.`,
+    );
+  return limitations;
+};
 
 export const bink2Layout = (
   header: Buffer,
@@ -851,6 +1058,16 @@ export const bink2Layout = (
       ? 4
       : 0);
   const tracksEnd = tracksOffset + 12 * audioTrackCount;
+  const tableOffset = tracksEnd;
+  const tableBytes = (frameCount + 1) * 4;
+  const framesOffset = tableOffset + tableBytes;
+  const frameBytes = declaredEnd - framesOffset;
+  const tableBeyondDeclaredEnd = frameBytes < 0;
+  const frameLimitations = bink2FrameLimitations(
+    metadataBase,
+    declaredEnd,
+    unplaced === undefined && !tableBeyondDeclaredEnd ? frameBytes : undefined,
+  );
   if (unplaced !== undefined || tracksEnd > declaredEnd) {
     const fitted = fitRegions("bink2", [], fileSize, declaredEnd);
     return {
@@ -868,6 +1085,7 @@ export const bink2Layout = (
       limitations: [
         unplaced ??
           `Bink 2 audio track tables end at offset ${String(tracksEnd)} but the file declares only ${String(declaredEnd)} bytes; the audio track tables, frame-offset table and frames were not listed.`,
+        ...frameLimitations,
         ...fitted.limitations.filter(
           (line) => !line.includes("follow the last declared"),
         ),
@@ -886,17 +1104,11 @@ export const bink2Layout = (
       track_id: fields.u32(tracksOffset + 8 * audioTrackCount + 4 * index),
     };
   });
-  const tableOffset = tracksEnd;
-  const tableBytes = (frameCount + 1) * 4;
-  const framesOffset = tableOffset + tableBytes;
-  const tableBeyondDeclaredEnd = framesOffset > declaredEnd;
   const regions = [
     region("frame-offsets.bin", "frame-offset-table", tableOffset, tableBytes),
   ];
-  if (framesOffset < declaredEnd)
-    regions.push(
-      region("frames.bin", "frames", framesOffset, declaredEnd - framesOffset),
-    );
+  if (frameBytes > 0)
+    regions.push(region("frames.bin", "frames", framesOffset, frameBytes));
   const fitted = fitRegions("bink2", regions, fileSize, declaredEnd);
   return {
     metadata: {
@@ -910,14 +1122,18 @@ export const bink2Layout = (
     limitations: tableBeyondDeclaredEnd
       ? [
           `Bink 2 header tables end at offset ${String(framesOffset)} but the file declares only ${String(declaredEnd)} bytes; the frame-offset table and frames were not listed.`,
+          ...frameLimitations,
           ...fitted.limitations.filter(
             (line) =>
               !line.includes("follow the last declared") &&
               !line.includes("was not listed"),
           ),
         ]
-      : fitted.limitations,
-    regionsExamined: tableBeyondDeclaredEnd ? "unknown" : "complete",
+      : [...frameLimitations, ...fitted.limitations],
+    regionsExamined:
+      tableBeyondDeclaredEnd || frameLimitations.length > 0
+        ? "unknown"
+        : "complete",
   };
 };
 

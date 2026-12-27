@@ -16,6 +16,7 @@ import {
 import { z } from "zod";
 
 import {
+  UPCOMING_DECOMPILES_NAMED,
   UPCOMING_DECOMPILES_WINDOW,
   type AnalysisExecution,
   type AnalysisOperation,
@@ -112,13 +113,17 @@ const missingPseudocodeError = (pseudocode: JsonValue): AnalysisError =>
       : "provider returned non-text pseudocode",
   );
 
-const batchDecompileResult = (items: BatchDecompileItem[]) => {
+const batchDecompileResult = (
+  items: BatchDecompileItem[],
+  requested: number,
+) => {
   const succeeded = items.filter(({ status }) => status === "ok").length;
   return {
     items,
-    total: items.length,
+    total: requested,
     succeeded,
     failed: items.length - succeeded,
+    remaining: requested - items.length,
   };
 };
 
@@ -350,11 +355,11 @@ export class EnhancedTools {
     ] of ready.entries()) {
       let upcomingDecompiles: readonly string[] | undefined;
       if (index >= namedUntil) {
-        const window = ready
-          .slice(index, index + UPCOMING_DECOMPILES_WINDOW)
+        const named = ready
+          .slice(index, index + UPCOMING_DECOMPILES_NAMED)
           .map((item) => item.providerProcedure);
-        namedUntil = index + window.length;
-        if (window.length > 1) upcomingDecompiles = window;
+        namedUntil = index + UPCOMING_DECOMPILES_WINDOW;
+        if (named.length > 1) upcomingDecompiles = named;
       }
       const observed = await this.#observe(
         "procedure_pseudo_code",
@@ -368,7 +373,7 @@ export class EnhancedTools {
           return items.length > 0 || observed.error.cleanupIncomplete
             ? failedWithPartialResult(
                 observed.error,
-                batchDecompileResult(items),
+                batchDecompileResult(items, ready.length),
               )
             : err(observed.error);
         items.push({
@@ -413,7 +418,7 @@ export class EnhancedTools {
         ...itemLimitations,
       });
     }
-    return ok(batchDecompileResult(items));
+    return ok(batchDecompileResult(items, ready.length));
   }
 
   async #batchProcedureIdentity(

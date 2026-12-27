@@ -19,6 +19,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { z } from "zod";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const validation = createMcpSchemaValidation();
 afterAll(() => validation.clear());
@@ -296,18 +297,11 @@ it("recovers the complete parent when a single reference exceeds the page budget
   const retained = session.recordEvidence(parent);
   if (!retained.ok) throw retained.error;
   const server = createServer({ kind: "session", session });
-  const client = new Client(
-    {
-      name: "oversized-instruction-reference",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "oversized-instruction-reference",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const source = {
       kind: "retained-evidence",
       evidence_id: parent.evidence_id,

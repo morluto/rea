@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { javaClassFile } from "../../../tests/fixtures/javaClassFile.js";
+import { MAX_JVM_CLASS_IDENTITY_BYTES } from "../../domain/java/jvmClassFile.js";
 
 import {
   CPU,
   arArchive,
   fatImage,
+  fatSliceRange,
   machoImage,
 } from "../apple/MachoImage.fixture.js";
 import {
@@ -11,7 +14,7 @@ import {
   classifyArtifactContent,
   createOccurrence,
   indexNonRootParentArtifacts,
-  indexDestinationOccurrencesByPath,
+  indexSourceMapTargets,
   materializeDirectoryNodes,
   resolveOccurrenceParents,
   rekeyOccurrences,
@@ -360,10 +363,6 @@ describe("occurrence parent ownership", () => {
     const child = createOccurrence(entry(childPath, "file"), childPath, null);
 
     const occurrences = [unexpanded, expanded, fact, child];
-    expect(indexDestinationOccurrencesByPath(occurrences).get(path)).toEqual([
-      unexpanded,
-      expanded,
-    ]);
     const resolution = resolveOccurrenceParents(
       occurrences,
       new Set([expanded.occurrence_id, fact.occurrence_id]),
@@ -476,8 +475,17 @@ describe("source-map artifact relationships", () => {
         directory.occurrence_id,
       );
       sourceMap.artifact_id = contentId("3");
+      const metadata = createOccurrence(
+        entry("app/main.js", "metadata"),
+        "app/main.js",
+        directory.occurrence_id,
+      );
+      metadata.artifact_id = contentId("5");
 
-      const occurrences = [directory, ...targets, sourceMap];
+      const occurrences = [directory, sourceMap, metadata, ...targets];
+      expect(indexSourceMapTargets(occurrences)).toEqual(
+        new Map([["app/main.js", targets]]),
+      );
       const result = createArtifactEdges(
         contentId("4"),
         occurrences,
@@ -624,6 +632,35 @@ const expectStreamedFatClassification = (testCase: {
 };
 
 describe("bounded FAT inventory classification", () => {
+  it("keeps a confirmed universal image when its slice count resembles a JVM version", () => {
+    const slice = { cpu: CPU.arm64, bytes: machoImage({ cpu: CPU.arm64 }) };
+    const image = fatImage(Array.from({ length: 45 }, () => slice));
+    const size = MAX_JVM_CLASS_IDENTITY_BYTES + 1;
+    const probe = createArtifactClassificationProbe(undefined, "member");
+    probe.write(image);
+    const padding = Buffer.alloc(64 * 1024);
+    while (probe.length < size)
+      probe.write(padding.subarray(0, size - probe.length));
+    const evidence = probe.finish(size);
+    expect(evidence.jvmClassScanLimited).toBe(true);
+    expect(classifyArtifactContent("native.class", evidence, size)).toEqual({
+      kind: "executable",
+      format: "mach-o-universal",
+      contentFormat: "mach-o-universal",
+      contentArchitecture: null,
+    });
+  });
+
+  it("identifies complete class bytes without relying on a class suffix", () => {
+    const bytes = javaClassFile(0, true);
+    expect(classifyArtifactBytesAtPath("renamed", bytes)).toEqual(
+      classification("resource", "jvm-class"),
+    );
+    expect(
+      classifyArtifactBytesAtPath("truncated.class", bytes.subarray(0, -1)),
+    ).not.toMatchObject({ format: "jvm-class" });
+  });
+
   it("requires the complete table and an observed slice header", () => {
     const bytes = fat();
     for (const length of [4, 7, 8, 27]) {
@@ -864,8 +901,14 @@ it("classifies an ISO 9660 image by its sector 16 descriptor, under any name", (
     classification("container", "iso9660"),
   );
   expect(
-    classifyArtifactBytesAtPath("media/disk", bytes.subarray(0, 32_768 + 7)),
+    classifyArtifactBytesAtPath("media/disk", bytes.subarray(0, 32_768 + 6)),
   ).toEqual(classification("container", "iso9660"));
+  expect(
+    classifyArtifactBytesAtPath(
+      "media/disk.iso",
+      bytes.subarray(0, 32_768 + 5),
+    ),
+  ).toEqual(classification("resource", "file"));
   const splitAt = 32_768 + 3;
   const truncated = createArtifactClassificationProbe();
   truncated.write(bytes.subarray(0, splitAt));
@@ -875,7 +918,7 @@ it("classifies an ISO 9660 image by its sector 16 descriptor, under any name", (
   split.write(bytes.subarray(0, splitAt));
   split.write(bytes.subarray(splitAt));
   expect(split.finish(bytes.length).iso9660Descriptor).toEqual(
-    bytes.subarray(32_768, 32_768 + 7),
+    bytes.subarray(32_768, 32_768 + 6),
   );
 
   const damaged = Buffer.from(bytes);
@@ -906,7 +949,7 @@ it("leaves plain content beginning with FILE unclassified as MFT", () => {
   });
 });
 
-it("classifies a FIT by a /images node within the first 4 KiB", () => {
+it("classifies FIT only with a complete top-level images name in the probe", () => {
   const images = [{ name: "kernel", data: Buffer.from("kernel") }];
   const late = devicetreeFixture({
     name: "",
@@ -924,10 +967,27 @@ it("classifies a FIT by a /images node within the first 4 KiB", () => {
     expect(classifyArtifactBytesAtPath(path, bytes)).toEqual(
       classification("container", "fit"),
     );
-  for (const bytes of [devicetreeFixture(), late])
-    expect(classifyArtifactBytesAtPath("firmware/board.dtb", bytes)).toEqual(
-      classification("resource", "devicetree"),
-    );
+  const split = late.indexOf(Buffer.from("images\0")) + 3;
+  const probe = createArtifactClassificationProbe();
+  probe.write(late.subarray(0, split));
+  expect(
+    classifyArtifactContent(
+      "firmware/boot.itb",
+      probe.finish(late.length),
+      late.length,
+    ).format,
+  ).toBe("devicetree");
+  probe.write(late.subarray(split));
+  expect(
+    classifyArtifactContent(
+      "firmware/board.dtb",
+      probe.finish(late.length),
+      late.length,
+    ),
+  ).toMatchObject(classification("container", "fit"));
+  expect(
+    classifyArtifactBytesAtPath("firmware/board.dtb", devicetreeFixture()),
+  ).toEqual(classification("resource", "devicetree"));
   expect(
     classifyArtifactBytesAtPath(
       "firmware/board.dtb",
@@ -937,6 +997,46 @@ it("classifies a FIT by a /images node within the first 4 KiB", () => {
 });
 
 describe("FAT prefix observation coverage", () => {
+  it("recognizes a preview JVM class with a split header", () => {
+    const bytes = javaClassFile();
+    bytes.writeUInt16BE(0xffff, 4);
+    const probe = createArtifactClassificationProbe(undefined, "member");
+    probe.write(bytes.subarray(0, 8));
+    probe.write(bytes.subarray(8));
+
+    const evidence = probe.finish(bytes.length);
+    expect(evidence.fatHeader).toMatchObject({
+      state: "not-fat",
+      jvmClass: { minor_version: 0xffff },
+    });
+    expect(
+      classifyArtifactContent("renamed", evidence, bytes.length).format,
+    ).toBe("jvm-class");
+  });
+
+  it("observes a FAT table and thin header split across chunks", () => {
+    const bytes = fatImage([{ cpu: CPU.arm64, bytes: machoImage({}) }]);
+    const { offset } = fatSliceRange(bytes, 0);
+    const probe = createArtifactClassificationProbe();
+    let previous = 0;
+    for (const end of [4, 12, offset + 2, offset + 7, bytes.length]) {
+      probe.write(bytes.subarray(previous, end));
+      previous = end;
+    }
+
+    const evidence = probe.finish(bytes.length);
+    expect(evidence.fatHeader.state).toBe("parsed");
+    expect(evidence.fatSliceHeadersByOffset.get(offset)?.magic).toBe(
+      0xcffaedfe,
+    );
+    expect(
+      classifyArtifactContent("native", evidence, bytes.length),
+    ).toMatchObject({
+      format: "mach-o-universal",
+      contentFormat: "mach-o-universal",
+    });
+  });
+
   it("does not invent an observation for a header beyond the retained prefix", () => {
     const bytes = Buffer.alloc(8_224);
     bytes.writeUInt32BE(0xcafebabe, 0);

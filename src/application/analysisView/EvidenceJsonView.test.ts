@@ -1,3 +1,4 @@
+import { analysisViewParentOf } from "./AnalysisViewEvidence.js";
 import { describe, expect, it, vi } from "vitest";
 
 import { createEvidence, type Evidence } from "../../domain/evidence.js";
@@ -14,7 +15,7 @@ import { MINIMUM_AGENT_RESULT_BUDGET_BYTES } from "../../domain/analysisResource
 
 const PAGE_BYTES = 512;
 
-const parentEvidence = (): Evidence =>
+const parentEvidence = (rows = 200): Evidence =>
   createEvidence(
     { path: "/fixture/sample.bin", sha256: "c".repeat(64), format: "elf" },
     { id: "fixture", name: "Fixture", version: "1" },
@@ -22,7 +23,7 @@ const parentEvidence = (): Evidence =>
       operation: "inspect_byte_entropy",
       parameters: {},
       result: {
-        rows: Array.from({ length: 200 }, (_, index) => ({
+        rows: Array.from({ length: rows }, (_, index) => ({
           index,
           label: `row ${String(index)} \u{1F600}`,
         })),
@@ -67,14 +68,14 @@ describe("evidence-json view", () => {
 
     const pages: string[] = [];
     let offset: number | null = 0;
-    let calls = 0;
+
     while (offset !== null) {
       const result = page(ledger, parent.evidence_id, offset, 257);
       expect(result.coverage.total).toBe(expected.length);
       pages.push(result.text);
+      if (result.coverage.next_offset !== null)
+        expect(result.coverage.next_offset).toBeGreaterThan(offset);
       offset = result.coverage.next_offset;
-      calls += 1;
-      expect(calls).toBeLessThan(10_000);
     }
     const joined = pages.join("");
     expect(joined).toBe(expected);
@@ -86,26 +87,23 @@ describe("evidence-json view", () => {
   });
 
   it("pages a record it does not cache from a window, matching the cached pages", () => {
-    const inline = parentEvidence();
+    const inline = parentEvidence(3);
+    const source = analysisViewParentOf(inline);
+    const cache = new EvidenceJsonSerializationCache();
     const ledger = new EvidenceLedger();
-    expect(ledger.record(parentEvidence()).ok).toBe(true);
+    expect(ledger.record(parentEvidence(3)).ok).toBe(true);
     const text = JSON.stringify(inline);
+    expect(text.length).toBeGreaterThan(PAGE_BYTES);
     const streamed = (offset: number, limit: number | undefined) => {
       const projected = projectEvidenceJsonView(
-        {
-          evidenceId: inline.evidence_id,
-          operation: inline.operation,
-          predicateType: inline.predicate_type,
-          normalizedResult: inline.normalized_result,
-          limitations: inline.limitations,
-          evidence: inline,
-        } as never,
+        source,
         {
           kind: "evidence-json",
           offset,
           ...(limit === undefined ? {} : { limit }),
         },
         PAGE_BYTES,
+        cache,
       );
       if (!projected.ok) throw projected.error;
       return projected.value;
@@ -121,9 +119,11 @@ describe("evidence-json view", () => {
           );
         joined += value.text;
         if (value.coverage.next_offset === null) break;
+        expect(value.coverage.next_offset).toBeGreaterThan(offset);
         offset = value.coverage.next_offset;
       }
       expect(joined).toBe(text);
+      expect(cache.holds(inline)).toBe(false);
     }
   });
 
@@ -150,14 +150,7 @@ describe("evidence-json view", () => {
     );
     expect(ledger.record(evidence).ok).toBe(true);
     const retained = ledger.forAnalysis(evidence.evidence_id)!;
-    return {
-      evidenceId: retained.evidence_id,
-      operation: retained.operation,
-      predicateType: retained.predicate_type,
-      normalizedResult: retained.normalized_result,
-      limitations: retained.limitations,
-      evidence: retained,
-    };
+    return { ...analysisViewParentOf(retained), evidence: retained };
   };
 
   const joinPages = (
@@ -169,7 +162,7 @@ describe("evidence-json view", () => {
     let joined = "";
     for (;;) {
       const projected = projectEvidenceJsonView(
-        parent as never,
+        parent,
         { kind: "evidence-json", offset, limit },
         PAGE_BYTES,
         cache,
@@ -193,20 +186,18 @@ describe("evidence-json view", () => {
     }
     expect(cache.holds(parent.evidence)).toBe(false);
     expect(cache.cachedCodeUnits).toBe(0);
-    const page = cache.serialize(parent.evidence as never, 0, 8);
+    const page = cache.serialize(parent.evidence, 0, 8);
     const kept = page.chunks.reduce((units, chunk) => units + chunk.length, 0);
     expect(page.totalLength).toBe(text.length);
     expect(kept).toBeLessThan(text.length / 2);
-    expect(cache.serialize(parent.evidence as never, 0, 4)).toBe(page);
+    expect(cache.serialize(parent.evidence, 0, 4)).toBe(page);
 
     const fullCache = new EvidenceJsonSerializationCache();
     const lastPair = text.lastIndexOf("😀");
     for (const offset of [lastPair, lastPair + 1, text.length + 10, 0]) {
       const view = { kind: "evidence-json", offset, limit: 1 } as const;
-      expect(
-        projectEvidenceJsonView(parent as never, view, PAGE_BYTES, cache),
-      ).toEqual(
-        projectEvidenceJsonView(parent as never, view, PAGE_BYTES, fullCache),
+      expect(projectEvidenceJsonView(parent, view, PAGE_BYTES, cache)).toEqual(
+        projectEvidenceJsonView(parent, view, PAGE_BYTES, fullCache),
       );
     }
   });
@@ -236,6 +227,52 @@ describe("evidence-json view", () => {
     }
   });
 
+  it("keeps a second oversized-window seek usable when the first is cancelled", () => {
+    const { evidence } = retainedParent(
+      new EvidenceLedger(),
+      "two-seeks",
+      4000,
+    );
+    const expected = JSON.stringify(evidence);
+    const cache = new EvidenceJsonSerializationCache(64);
+    cache.serialize(evidence, 0, 1);
+    const far = cache.serializeSteps(evidence, expected.length - 8, 1);
+    const peerOffset = expected.length - 100;
+    const peer = cache.serializeSteps(evidence, peerOffset, 1);
+    expect(far.next().done).toBe(false);
+    expect(peer.next().done).toBe(false);
+    far.return(undefined as never);
+
+    let step = peer.next();
+    while (!step.done) step = peer.next();
+    const document = step.value;
+    const index = document.starts.findLastIndex((start) => start <= peerOffset);
+    expect(document.chunks[index]?.[peerOffset - document.starts[index]!]).toBe(
+      expected[peerOffset],
+    );
+    expect(document.totalLength).toBe(expected.length);
+  });
+
+  it("charges one cached document when cold scans of the same record overlap", () => {
+    const { evidence } = retainedParent(new EvidenceLedger(), "overlap", 4000);
+    const expected = JSON.stringify(evidence);
+    const cache = new EvidenceJsonSerializationCache(expected.length * 3);
+    const first = cache.serializeSteps(evidence, 0, 1);
+    const second = cache.serializeSteps(evidence, expected.length - 1, 1);
+    expect(first.next().done).toBe(false);
+    expect(second.next().done).toBe(false);
+    expect(cache.cachedCodeUnits).toBe(0);
+
+    const cached = cache.serialize(evidence, 0, 1);
+    for (const scan of [first, second]) {
+      let step = scan.next();
+      while (!step.done) step = scan.next();
+      expect(step.value.chunks.join("")).toBe(expected);
+    }
+    expect(cache.cachedCodeUnits).toBe(expected.length);
+    expect(cache.serialize(evidence, 0, 1)).toBe(cached);
+  });
+
   it("evicts the least recently used record to stay within the cache size", () => {
     const ledger = new EvidenceLedger();
     const first = retainedParent(ledger, "rec-a");
@@ -246,7 +283,7 @@ describe("evidence-json view", () => {
     const cache = new EvidenceJsonSerializationCache(size * 2 + 64);
     const read = (parent: typeof first) =>
       projectEvidenceJsonView(
-        parent as never,
+        parent,
         { kind: "evidence-json", offset: 0, limit: 8 },
         PAGE_BYTES,
         cache,
@@ -273,18 +310,8 @@ describe("evidence-json view", () => {
     const unregister = vi.spyOn(FinalizationRegistry.prototype, "unregister");
     try {
       for (let round = 0; round < 4; round += 1) {
-        projectEvidenceJsonView(
-          first as never,
-          { kind: "evidence-json", offset: 0, limit: 8 },
-          PAGE_BYTES,
-          cache,
-        );
-        projectEvidenceJsonView(
-          second as never,
-          { kind: "evidence-json", offset: 0, limit: 8 },
-          PAGE_BYTES,
-          cache,
-        );
+        cache.serialize(first.evidence, 0, 8);
+        cache.serialize(second.evidence, 0, 8);
       }
       expect(unregister).toHaveBeenCalledTimes(7);
       expect(cache.cachedCodeUnits).toBe(size);
@@ -312,7 +339,7 @@ describe("evidence-json view", () => {
         [pair - cap + 1, cap + 8, pair],
       ] as const) {
         const projected = projectEvidenceJsonView(
-          parent as never,
+          parent,
           { kind: "evidence-json", offset },
           budget,
           cache,

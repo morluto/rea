@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { sortRowsSteps } from "./canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import type {
   ArtifactInventoryCoverage,
@@ -52,7 +53,9 @@ const supportsByteIdentity = (
   (node.artifact_id !== inventory.manifest.root_artifact_id ||
     inventory.manifest.root_format !== "directory");
 
-export const buildMemberIndex = (input: {
+const MEMBER_INDEX_BATCH = 256;
+
+export function* buildMemberIndexSteps(input: {
   readonly observed: readonly MemberIndexMember[];
   readonly uniquenessComplete: boolean;
   readonly counted: readonly MemberIndexMember[];
@@ -60,7 +63,7 @@ export const buildMemberIndex = (input: {
   readonly scope: ArtifactInventoryCoverage["scope"] | null;
   readonly budgets: ArtifactFamilyBudgets;
   readonly assemblyBytes?: bigint;
-}): MemberIndex => {
+}): Generator<void, MemberIndex> {
   const nodesExamined = admitArtifactFamilyIndex(
     input.counted,
     input.budgets,
@@ -77,14 +80,19 @@ export const buildMemberIndex = (input: {
   // Omissions are counted whether or not the index is built: an unmeasured
   // count must never publish as an exact zero when the node cap fires or no
   // scope is settled.
+  let visited = 0;
+  const checkpoint = () => ++visited % MEMBER_INDEX_BATCH === 0;
   let nodesWithoutByteIdentity = 0;
   for (const entry of input.counted)
-    for (const node of entry.inventory.nodes)
+    for (const node of entry.inventory.nodes) {
+      if (checkpoint()) yield;
       if (!supportsByteIdentity(node, entry.inventory))
         nodesWithoutByteIdentity += 1;
+    }
   if (input.scope !== null)
     for (const entry of input.observed)
       for (const node of entry.inventory.nodes) {
+        if (checkpoint()) yield;
         if (!supportsByteIdentity(node, entry.inventory)) continue;
         const observation = {
           label: entry.label,
@@ -108,6 +116,7 @@ export const buildMemberIndex = (input: {
   const partiallyShared: MemberIndexRow[] = [];
   const singletons: MemberIndexRow[] = [];
   for (const entry of index.values()) {
+    if (checkpoint()) yield;
     const row: MemberIndexRow = {
       artifact_id: entry.node.artifact_id,
       sha256: entry.node.sha256,
@@ -126,19 +135,27 @@ export const buildMemberIndex = (input: {
     else if (row.member_count >= input.minimum) shared.push(row);
     else partiallyShared.push(row);
   }
-  for (const rows of [shared, partiallyShared, singletons])
-    rows.sort(
-      (left, right) =>
-        right.member_count - left.member_count ||
-        compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
-    );
+  const compareRows = (left: MemberIndexRow, right: MemberIndexRow) =>
+    right.member_count - left.member_count ||
+    compareUnicodeCodePoints(left.artifact_id, right.artifact_id);
+  const sortedShared = yield* sortRowsSteps(shared, compareRows, checkpoint);
+  const sortedPartiallyShared = yield* sortRowsSteps(
+    partiallyShared,
+    compareRows,
+    checkpoint,
+  );
+  const sortedSingletons = yield* sortRowsSteps(
+    singletons,
+    compareRows,
+    checkpoint,
+  );
   return {
     nodesExamined,
     nodesWithoutByteIdentity,
-    shared,
-    partiallyShared,
-    unique: input.uniquenessComplete ? singletons : [],
-    unresolved: input.uniquenessComplete ? [] : singletons,
+    shared: sortedShared,
+    partiallyShared: sortedPartiallyShared,
+    unique: input.uniquenessComplete ? sortedSingletons : [],
+    unresolved: input.uniquenessComplete ? [] : sortedSingletons,
     uniquenessComplete: input.uniquenessComplete,
   };
-};
+}

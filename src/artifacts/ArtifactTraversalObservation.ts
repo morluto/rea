@@ -17,9 +17,14 @@ export const readerCoverageFromLimitations = (
     ? { status: "complete", limitations: [] }
     : { status: "unknown", limitations };
 
-export class ArtifactTraversalLimitFailure extends ArtifactReaderFailure {
+export class ArtifactTraversalTerminalFailure extends ArtifactReaderFailure {
   constructor(cause: ArtifactReaderFailure) {
-    super("limit", cause.message, { ...cause.primaryFacts(), cause });
+    super(
+      cause.reason,
+      cause.message,
+      { ...cause.primaryFacts(), cause },
+      cause.details,
+    );
   }
 }
 

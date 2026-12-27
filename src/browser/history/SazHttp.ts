@@ -37,7 +37,7 @@ export const decodeSazHttp = (bytes: Buffer, request: boolean) => {
     .split(/(\r?\n)/);
   const first = parts[0] ?? "";
   const fields = request
-    ? /^(\S+) +(\S+) +(HTTP\/\d+(?:\.\d+)?)$/.exec(first)
+    ? /^(\S+) +([^\t\v\f\r ]+) +(HTTP\/\d+(?:\.\d+)?)$/.exec(first)
     : /^(HTTP\/\d+(?:\.\d+)?) +(\d{3})(?: (.*))?$/.exec(first);
   if (fields === null) throw malformedHttp("start line is malformed");
   const headers: { name: string; value: string }[] = [];

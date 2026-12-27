@@ -1,5 +1,9 @@
+import { open } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 
+import { createTestTempFile } from "../../../tests/fixtures/temporaryDirectory.js";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+import { OwnedFileHandle } from "../../filesystem/OwnedFileHandle.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
@@ -46,13 +50,17 @@ describe("desktopOperationFailure", () => {
     expect(failure.cleanupResources).toEqual([]);
   });
 
-  it("retains an input descriptor whose cleanup failed", () => {
-    const path = "/tmp/desktop-download-install.json";
-    const owner = { close: async () => {} };
+  it("retains an input descriptor until cleanup releases it", async () => {
+    const path = await createTestTempFile(
+      "desktop-input-",
+      "install.json",
+      "{}",
+    );
+    const owner = closedAfterTest(new OwnedFileHandle(await open(path, "r")));
     const failure = new RetainedRegularFileCleanupFailure(
       new RegularFileCleanupFailure({
         path,
-        owner: owner as never,
+        owner,
         outcome: { kind: "failed", cause: new Error("read failed") },
         cleanupCause: new Error("close failed"),
       }),
@@ -66,6 +74,10 @@ describe("desktopOperationFailure", () => {
     expect(result).toBeInstanceOf(ProviderAdapterError);
     expect(result.cleanupIncomplete).toBe(true);
     expect(result.cleanupResources).toEqual([path]);
+    await failure.cleanupLease.release();
+    expect(owner.handle.fd).toBe(-1);
+    expect(result.cleanupIncomplete).toBe(false);
+    expect(result.cleanupResources).toEqual([]);
   });
   it("keeps reporting a resource that could not be released", async () => {
     const resources = new ArtifactResourceScope();

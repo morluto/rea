@@ -18,6 +18,7 @@ import {
 } from "./summarySchemas/androidSummarySchemas.js";
 import { apiContractSummaryViewResultSchema } from "./summarySchemas/apiContractSummarySchemas.js";
 import { apkSignatureSummaryViewResultSchema } from "./summarySchemas/apkSignatureSummarySchema.js";
+import { jvmSourceSummaryViewResultSchema } from "./summarySchemas/jvmSourceSummarySchema.js";
 import { apktoolResourcesSummaryViewResultSchema } from "./summarySchemas/apktoolResourcesSummarySchemas.js";
 import { artifactExtractionSummaryViewResultSchema } from "./summarySchemas/artifactExtractionSummarySchemas.js";
 import { artifactComparisonSummaryViewResultSchema } from "./summarySchemas/artifactComparisonSummarySchema.js";
@@ -28,6 +29,7 @@ import { bamlDocumentSummaryViewResultSchema } from "./summarySchemas/bamlDocume
 import { batchDecompileSummaryViewResultSchema } from "./summarySchemas/batchDecompileSummarySchema.js";
 import { binaryLayoutSummaryViewResultSchema } from "./summarySchemas/binaryLayoutSummarySchema.js";
 import { browserScenarioSummaryViewResultSchema } from "./summarySchemas/browserScenarioSummarySchema.js";
+import { nativeUiScenarioSummaryViewResultSchema } from "./nativeUiScenarioView.js";
 import { byteEntropySummaryViewResultSchema } from "./summarySchemas/byteEntropySummarySchema.js";
 import { dartAotSummaryViewResultSchema } from "./summarySchemas/dartAotSummarySchema.js";
 import { debPackageSummaryViewResultSchema } from "./summarySchemas/debPackageSummarySchema.js";
@@ -39,6 +41,7 @@ import { erlangBeamSummaryViewResultSchema } from "./summarySchemas/erlangBeamSu
 import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySchema.js";
 import { evmInterfaceSummaryViewResultSchema } from "./summarySchemas/evmInterfaceSummarySchema.js";
 import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchiveSummarySchema.js";
+import { netTraceSummaryViewResultSchema } from "./summarySchemas/netTraceSummarySchema.js";
 import { featureTraceSummaryViewResultSchema } from "./summarySchemas/featureTraceSummarySchemas.js";
 import { firmwareMmioSummaryViewResultSchema } from "./summarySchemas/firmwareMmioSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
@@ -114,6 +117,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_erlang_beam: erlangBeamSummaryViewResultSchema,
   inspect_devicetree: devicetreeSummaryViewResultSchema,
   inspect_evtx_archive: evtxArchiveSummaryViewResultSchema,
+  inspect_nettrace: netTraceSummaryViewResultSchema,
   inspect_esp_nvs: espNvsSummaryViewResultSchema,
   inspect_firmware_mmio: firmwareMmioSummaryViewResultSchema,
   inspect_firmware_vector_table: firmwareVectorTableSummaryViewResultSchema,
@@ -146,6 +150,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_managed_members: managedMemberSummaryViewResultSchema,
   inspect_web_network_capture: webNetworkCaptureSummaryViewResultSchema,
   capture_browser_scenario: browserScenarioSummaryViewResultSchema,
+  capture_native_ui_scenario: nativeUiScenarioSummaryViewResultSchema,
   inspect_android_package: androidPackageSummaryViewResultSchema,
   inspect_android_jni_bindings: androidJniSummaryViewResultSchema,
   inspect_android_class: androidClassSummaryViewResultSchema,
@@ -179,6 +184,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_web_page: webPageSummaryViewResultSchema,
   observe_web_execution: webExecutionSummaryViewResultSchema,
   decode_android_resources: apktoolResourcesSummaryViewResultSchema,
+  decompile_jvm_artifact: jvmSourceSummaryViewResultSchema,
   trace_android_references: androidReferencesSummaryViewResultSchema,
   extract_artifact: artifactExtractionSummaryViewResultSchema,
   inspect_nuget_nupkg: nugetNupkgSummaryViewResultSchema,
@@ -204,7 +210,7 @@ type RetainedSummaryViewResultSchema = Exclude<
 type MisregisteredSummaryOperation = {
   [
     Operation in RetainedViewOperationName
-  ]: (typeof retainedSummaryViewResultSchemas)[Operation] extends RetainedSummaryViewResultSchema
+  ]: (typeof retainedSummaryViewResultSchemas)[Operation] extends z.ZodType
     ? Operation extends z.output<
         (typeof retainedSummaryViewResultSchemas)[Operation]
       >["parent_operation"]

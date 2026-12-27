@@ -41,6 +41,27 @@ describe("walkHomeState", () => {
     expect(walk.truncated).toBe(false);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "keeps child paths under a root that traverses a symlink before ..",
+    async () => {
+      const home = await createTestTempDirectory("desktop-walk-link-");
+      const profiles = join(home, "profiles");
+      await mkdir(join(profiles, "child"), { recursive: true });
+      await mkdir(join(profiles, "settings"));
+      await writeFile(join(profiles, "settings/prefs"), "state");
+      await symlink(join(profiles, "child"), join(home, "current"));
+      const root = `${home}/current/../settings`;
+
+      const walk = await walkHomeState([root], [], 100);
+
+      expect(walk.entries.get(`${root}/prefs`)).toMatchObject({
+        type: "file",
+        size: 5,
+      });
+      expect(walk.listed.has(root)).toBe(true);
+    },
+  );
+
   it("stops at the entry limit and reports truncation", async () => {
     const home = await createTestTempDirectory("desktop-walk-limit-");
     for (const name of ["a", "b", "c", "d"])

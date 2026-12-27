@@ -10,6 +10,7 @@ export const dotnetBundleFixture = (
     bytes: Buffer;
     compressed?: boolean;
     storedBytes?: Buffer;
+    paddingAfter?: Buffer;
     fileType?: number;
     declaredSize?: number;
     declaredOffset?: number;
@@ -57,9 +58,10 @@ export const dotnetBundleFixture = (
       (file.compressed ? deflateRawSync(file.bytes) : file.bytes),
   );
   let offset = host.length;
-  const offsets = payloads.map((bytes) => {
+  const paddings = files.map((file) => file.paddingAfter ?? Buffer.alloc(0));
+  const offsets = payloads.map((bytes, index) => {
     const at = offset;
-    offset += bytes.length;
+    offset += bytes.length + paddings[index]!.length;
     return at;
   });
   const headerOffset = offset;
@@ -96,7 +98,11 @@ export const dotnetBundleFixture = (
     return { offset, size, compressedSize };
   });
   return {
-    bytes: Buffer.concat([host, ...payloads, ...chunks]),
+    bytes: Buffer.concat([
+      host,
+      ...payloads.flatMap((bytes, index) => [bytes, paddings[index]!]),
+      ...chunks,
+    ]),
     headerOffset,
     offsets,
     fields: { entryCount, configuration, entries },

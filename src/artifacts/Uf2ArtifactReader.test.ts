@@ -12,6 +12,7 @@ import {
 } from "../domain/firmware/uf2.fixture.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 
 const INVENTORY_LIMITATION =
   "UF2 inventory decodes main-flash block payloads into address-contiguous regions per familyID. It does not establish CPU, byte order, memory map, or an entry point; a familyID names a target family, and gaps are unwritten, not zero.";
@@ -207,9 +208,47 @@ it.each([
   },
 );
 
-it("leaves short files unrecognized", async () => {
-  const truncated = await scanCanonicalArtifactInventory(
-    await writeImage("short.uf2", ABSOLUTE.subarray(0, 511)),
-  );
-  expect(truncated.manifest.root_format).toBe("file");
+it("reports a file cut inside the first UF2 block as truncated", async () => {
+  for (const [bytes, offset] of [
+    [ABSOLUTE.subarray(0, 511), 511],
+    [ABSOLUTE.subarray(0, 8), 8],
+  ] as const) {
+    expect(
+      await parseBinaryTarget(
+        await writeImage(`short-${String(offset)}.uf2`, bytes),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        constraint: "file_format_rejected",
+        reason: `UF2 block requires 512 bytes; the file ends at offset ${String(offset)}`,
+      },
+    });
+  }
+});
+
+it("leaves files without the start magic or a complete invalid block unrecognized", async () => {
+  const wrongStart = uf2Block({
+    address: 0x1000_0000,
+    payload: [1],
+    blockNo: 0,
+    numBlocks: 1,
+    magics: [0x0a32_4656, 0x9e5d_5157, 0x0ab1_6f30],
+  });
+  const wrongEnd = uf2Block({
+    address: 0x1000_0000,
+    payload: [1],
+    blockNo: 0,
+    numBlocks: 1,
+    magics: [0x0a32_4655, 0x9e5d_5157, 0x0ab1_6f31],
+  });
+  for (const [name, bytes] of [
+    ["short-wrong-start.uf2", wrongStart.subarray(0, 511)],
+    ["complete-wrong-end.uf2", wrongEnd],
+  ] as const) {
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeImage(name, bytes),
+    );
+    expect(snapshot.manifest.root_format).toBe("file");
+  }
 });

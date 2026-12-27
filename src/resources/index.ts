@@ -2,6 +2,7 @@ export {
   admitAsarHeader,
   asarHeaderAdmissionFailure,
   asarHeaderAdmissionRecovery,
+  asarHeaderSlack,
   createAsarHeaderSignatureProbe,
   readAsarHeader,
   resolveAsarHeaderAdmission,
@@ -54,6 +55,7 @@ export {
   truncatedArtifactFor,
   truncatedArtifact,
   unsupportedArtifact,
+  assertArtifactReadLength,
   readFailureError,
   artifactPrimaryCleanupLeases,
   assertProducedEntry,
@@ -61,7 +63,15 @@ export {
   sameArtifactEntry,
   sameArtifactSourceIdentity,
 } from "./ArtifactReader.js";
-export { artifactReaderLimitFailure } from "./ArtifactReaderLimits.js";
+export {
+  artifactReaderLimitFailure,
+  zipPackageConstraint,
+} from "./ArtifactReaderLimits.js";
+export {
+  admitArtifactExpansion,
+  chargeArtifactExpansion,
+  createArtifactExpansionBudget,
+} from "./ArtifactExpansionAdmission.js";
 export type {
   ArtifactEntry,
   ArtifactFixedLimit,
@@ -112,13 +122,18 @@ export {
   completedStableArtifactObservation,
   type CompletedStableArtifact,
 } from "./StableArtifactObservation.js";
-export type { TextFileOverwrite } from "./TextFileWrite.js";
+export type {
+  TextFileOverwrite,
+  TextWriteCancellation,
+} from "./TextFileWrite.js";
 export {
+  checkTextFilePath,
   fileAccessFailureReason,
   writeTextFile,
   writeTextParts,
 } from "./TextFileWrite.js";
 export {
+  admittedByteSource,
   assertStableArtifactState,
   completedStableArtifact,
   completedStableArtifactStream,
@@ -134,10 +149,8 @@ export {
 export type {
   StableArtifactFileSystem,
   StableArtifactHandle,
-  StableArtifactHandleOptions,
   StableArtifactSnapshot,
   StableArtifactStream,
-  StableArtifactStreamOptions,
 } from "./readStableArtifact.js";
 export {
   ArtifactPathRegistry,
@@ -145,10 +158,10 @@ export {
   DestinationPathUnrepresentableFailure,
   absoluteArtifactPathBasename,
   annotateEnglishUnicodeCaseCollisions,
-  currentDirectoryPrefixLimitation,
+  redundantSegmentsLimitation,
   hasDestinationPath,
   normalizeArtifactPath,
-  withoutCurrentDirectoryPrefix,
+  withoutRedundantSegments,
 } from "./ArtifactPaths.js";
 export { readMachoTargetEncryptionLimitations } from "./MachoTargetEncryption.js";
 export {
@@ -156,6 +169,11 @@ export {
   withMachoTargetSource,
 } from "./MachoTargetSource.js";
 export type { MachoTargetSource } from "./MachoTargetSource.js";
+export {
+  assertPathIdentity,
+  readDirectoryIdentity,
+  type DirectoryIdentity,
+} from "./SafeOutputTreeIdentity.js";
 export { SafeOutputTree } from "./SafeOutputTree.js";
 export {
   SafeOutputTreeDestinationRefusal,
@@ -179,6 +197,7 @@ export {
 export {
   isZipFileEntry,
   readBoundedZipMember,
+  readZipMemberData,
   zipMemberSize,
 } from "./boundedZipMember.js";
 export { RandomAccessZipReader } from "./RandomAccessZipReader.js";
@@ -189,9 +208,11 @@ export {
   decodeZipEntryText,
   zipEntryNameLimitations,
   zipEntryPath,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipMemberCoverage,
+  zipReaderListingCoverage,
+  zipListingRecord,
   throwZipPackageFailure,
   ZIP_ZSTANDARD_WINDOW_CEILING,
 } from "./ZipArtifactReader.js";

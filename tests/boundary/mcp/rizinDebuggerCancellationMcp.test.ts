@@ -30,6 +30,7 @@ import {
 } from "../../support/reverseDebuggerMcpTestHelpers.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it.skipIf(process.platform === "win32")(
   "reports Rizin launch provenance and lossy frame decoding through MCP",
@@ -146,15 +147,11 @@ it("admits Rizin startup across a bound analysis session", async () => {
     manager,
     analysisSession,
   );
-  const client = new Client(
-    { name: "rizin-start-admission", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "rizin-start-admission",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const started = await client.callTool({
       name: "start_rizin_debug_session",
       arguments: { path: target, inferior_tty: "/dev/null" },
@@ -209,15 +206,11 @@ process.stdin.on("data", async (chunk) => {
       REA_RIZIN_COMMAND: provider,
     });
     const server = rizinDebugMcpServer("rizin-cancellation", manager);
-    const client = new Client(
-      { name: "rizin-cancellation", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "rizin-cancellation",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const started = await client.callTool({
         name: "start_rizin_debug_session",
         arguments: {

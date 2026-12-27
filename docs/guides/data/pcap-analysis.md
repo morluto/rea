@@ -41,11 +41,17 @@ personal Wireshark configuration is used; this is not an OS sandbox.
 
 ## Inspect only the needed facts
 
-MCP `inspect_pcap_capture` accepts `path` and optional `detail: "summary"`.
-Complete delivery remains the default. Summary commits and retains the same
-complete Evidence, returning identity, capture metadata, observed counts,
-retained counts, source coverage and diagnostic lengths without large lists.
-Then use its `normalized_result.parent_evidence_id` with
+The one-shot CLI command `rea inspect-pcap-capture` returns complete Evidence
+inline and has no `--detail` option.
+
+On MCP, call `inspect_pcap_capture` with `path`. Automatic delivery and recovery
+follow the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
+
+Explicit `detail: "summary"` retains the same complete Evidence and returns
+identity, capture metadata, observed counts, retained counts, source coverage
+and diagnostic lengths without large lists. Use the explicit summary's
+`normalized_result.parent_evidence_id` with
 `inspect_analysis_view` source kind `retained-evidence`:
 
 ```json
@@ -59,8 +65,8 @@ Then use its `normalized_result.parent_evidence_id` with
 Other row facets are `protocols`, `http-uris` and `unattributed-addresses`.
 Defaults are offset 0 and limit 64. A row page can return fewer rows than
 `limit` to fit the 1 MiB analysis-view page budget; continue from
-`coverage.next_offset`. If one row cannot fit, that page is refused and the
-complete parent Evidence remains available. DNS question pages give address counts;
+`coverage.next_offset`. A single row larger than that budget is returned alone,
+with `coverage.next_offset` naming the row that follows. DNS question pages give address counts;
 select one exact retained question to page its addresses. Diagnostic windows
 count UTF-16 code units; other windows count rows. Missing/ambiguous selectors
 fail. Unknown legacy diagnostics remain unknown, not an observed empty stream.
@@ -75,6 +81,13 @@ it does not establish network completeness or recover missing traffic.
 tools read that copy, which is hashed again after analysis. Capture metadata and
 literal field values are producer observations; address/protocol counts and DNS
 associations are derivations. Capture Evidence has historical-reference authority.
+
+A file `capinfos` does not read as a capture is `unsupported_target` with
+`details.format` `pcap`. Wireshark also opens some ordinary files through
+whole-file readers that present the entire file as one record: images and
+executables as `mime`, and files as `mp4`, `json`, `rfc7468` (PEM text),
+`ruby_marshal` or `tnef`. Those file types are refused the same way before
+`tshark` runs, because a single whole-file record is not packet traffic.
 
 `capture_start` and `capture_end` are RFC 3339 UTC instants derived from
 `capinfos -S` epoch seconds, retaining all producer fractional digits (up to
@@ -146,10 +159,11 @@ Each TShark JSON pass is bounded by `producer_limits.output_bytes`, which counts
 8 MiB, at most 128 MiB). Its known five-level selected-field shape and the fixed
 128 MiB graph-expansion estimate across both passes are checked before
 allocation, so raising the output budget does not raise that estimate. Retained
-facts have a separate fixed 16 MiB estimate. A refusal at either producer limit
-reports `details.limit` with `parameter: "producer_limits.<field>"`, the
-effective value, default and range; raise it on the next call. Capinfos output
-and version probes are limited to 64 KiB. Command
+facts have a separate fixed 16 MiB estimate. A refusal at the configurable
+input or output limit reports `details.limit` with the `producer_limits` field,
+effective value, default, and range. Raise that field on the next call if
+needed. For a fixed graph or retained-facts limit, select a smaller capture.
+Capinfos output and version probes are limited to 64 KiB. Command
 wall deadlines are 300 s for dissection, 60 s for metadata and 20 s for probes.
 Native ownership preparation has its own bounded lifecycle.
 

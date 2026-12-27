@@ -37,13 +37,17 @@ import {
   OwnedCommandFailure,
   runOwnedCommand,
 } from "../process/OwnedCommand.js";
-import { retainOwnedCommandCleanup } from "../providers/OwnedCommandCleanup.js";
+import {
+  retainOwnedCommandCleanup,
+  type CommandCleanupScope,
+} from "../providers/OwnedCommandCleanup.js";
 import { assertArtifactCommandPath } from "../process/ArtifactCommandPath.js";
 import type {
   OwnedProviderProcessSpawnOptions,
   ProviderProcessSnapshot,
   SpawnedOwnedProviderProcess,
 } from "../process/ProviderProcess.js";
+import { kunaUnavailable } from "./KunaUnavailable.js";
 import { admitKunaCommand } from "./KunaAdmission.js";
 import {
   kunaFunctionDeadline,
@@ -133,7 +137,7 @@ export interface KunaInstallationOptions {
   readonly platform: NodeJS.Platform;
   readonly signal?: AbortSignal;
   readonly probeTimeoutMs?: number;
-  readonly resourceScope: RetainedResourceScope & {
+  readonly resourceScope: CommandCleanupScope & {
     retainClose?(
       owner: {
         close(): Promise<void>;
@@ -186,7 +190,11 @@ export interface KunaResourceScope {
     operation: string,
   ): AnalysisCancelledError | undefined;
   bindFailure(failure: RegularFileCleanupFailure, error: AnalysisError): void;
-  bindRetainedFailure(error: AnalysisError): void;
+  readonly hasUnconfirmedProbeStop: boolean;
+  readinessError(
+    operation: "health" | "open_binary",
+    failure: KunaReadinessFailure,
+  ): ReturnType<typeof kunaUnavailable>;
 }
 
 export const createKunaResourceScope = (
@@ -211,6 +219,20 @@ export const createKunaResourceScope = (
       ...new Set(pending.flatMap((lease) => lease.cleanupResources ?? [])),
     ];
   };
+  let probeStop: Pick<AnalysisCleanupLease, "released"> | undefined;
+  const pendingCleanup = () => {
+    const pending = pendingLeases();
+    if (pending.length === 0) return {};
+    return {
+      cleanup: {
+        reason:
+          probeStop?.released === false
+            ? "Kuna version-probe process cleanup is unconfirmed."
+            : "Kuna installation cleanup is unconfirmed.",
+        resources: cleanupResources(pending) ?? [],
+      },
+    };
+  };
   const retainClose = (
     owner: {
       close(): Promise<void>;
@@ -229,28 +251,26 @@ export const createKunaResourceScope = (
     get hasPending() {
       return pendingLeases().length > 0;
     },
+    get hasUnconfirmedProbeStop() {
+      return probeStop?.released === false;
+    },
     get cleanupResources() {
       return cleanupResources();
     },
     installationCancellationError: (cause, operation) => {
       const cancellation = kunaInstallationCancellation(cause);
       if (cancellation === undefined) return undefined;
-      const pending = pendingLeases();
       const error = cancelledBy(operation, carriedReason(cancellation.reason), {
         diagnostics: cancellation.diagnostics,
-        ...(pending.length === 0
-          ? {}
-          : {
-              cleanup: {
-                reason: "Kuna version-probe process cleanup is unconfirmed.",
-                resources: cleanupResources(pending) ?? [],
-              },
-            }),
+        ...pendingCleanup(),
       });
       bindPendingFailure(error);
       return error;
     },
     owner: {
+      observeCommandStop: (lease) => {
+        probeStop = lease;
+      },
       retainClose,
       retain: (owner, resource) => {
         retainClose(owner, resource);
@@ -260,7 +280,14 @@ export const createKunaResourceScope = (
     bindFailure: (failure, error) => {
       if (leases.has(failure.owner)) bindPendingFailure(error);
     },
-    bindRetainedFailure: bindPendingFailure,
+    readinessError: (operation, failure) => {
+      const error = kunaUnavailable(operation, failure.reason, {
+        diagnostics: failure.diagnostics,
+        ...pendingCleanup(),
+      });
+      bindPendingFailure(error);
+      return error;
+    },
   };
 };
 

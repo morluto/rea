@@ -15,6 +15,8 @@ import {
 import { estimateBinaryPlistExpansion } from "./propertyListDecodeBudget.js";
 import { parseXmlPropertyList } from "../propertyListKeys.js";
 import { InternalInvariantError } from "../internalInvariant.js";
+import { decodeInfoPlistValue } from "./infoPlist.js";
+import { hasBinaryPlistSignature } from "./appleArchiveFormat.js";
 
 const text = (value: string): Buffer =>
   Buffer.concat([Buffer.from([0x50 | value.length]), Buffer.from(value)]);
@@ -391,4 +393,27 @@ it("reports a plan without its binary source as a defect, not as bad input", () 
   expect(() => decodeBinaryPlistValue(bytes, plan)).toThrow(
     InternalInvariantError,
   );
+});
+
+it("reads a bplist01 header the way CoreFoundation does without rewriting the input", () => {
+  const bytes = Buffer.from(
+    "62706c6973743031d101025c434642756e646c654e616d655544656c7461080b18000000000000010100000000000000030000000000000000000000000000001e",
+    "hex",
+  );
+  const original = Buffer.from(bytes);
+  expect(decodeInfoPlistValue(bytes, ["CFBundleName"])).toEqual({
+    CFBundleName: "Delta",
+  });
+  expect(decode(bytes)).toEqual({ CFBundleName: "Delta" });
+  expect(bytes.equals(original)).toBe(true);
+});
+
+it("recognizes the bplist00 and bplist01 revisions only", () => {
+  const signature = (header: string) =>
+    hasBinaryPlistSignature(Buffer.from(header, "latin1"));
+  expect(signature("bplist00")).toBe(true);
+  expect(signature("bplist01")).toBe(true);
+  expect(signature("bplist02")).toBe(false);
+  expect(signature("bplist10")).toBe(false);
+  expect(signature("bplist0")).toBe(false);
 });

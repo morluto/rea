@@ -8,6 +8,7 @@ import {
   TARBALL_NAME,
   createVerifiedPackageEnvelope,
   parsePositiveInteger,
+  requireQualifiedPackageReleaseTag,
   sha256File,
   validateVerifiedPackageEnvelope,
   workflowPackageIdentity,
@@ -39,11 +40,9 @@ export function createVerifiedPackageMetadata({
 function validateReleaseIntent(manifest) {
   if (valid(manifest.packageVersion) !== manifest.packageVersion)
     throw new Error("Verified package manifest has an invalid package version");
-  if (
-    manifest.schemaVersion === 2 &&
-    releaseNpmTag(manifest.packageVersion) !== manifest.releaseTag
-  )
-    throw new Error("Verified package release tag mismatch");
+  if (manifest.schemaVersion === 2) {
+    requireQualifiedPackageReleaseTag(manifest);
+  }
 }
 
 function createVerifiedPackageManifest(metadata) {

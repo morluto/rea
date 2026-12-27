@@ -88,6 +88,7 @@ import {
   DEFAULT_NATIVE_COMMAND_TIMEOUT_MS,
   readNativeDeadline,
 } from "../domain/native/nativeDeadlines.js";
+import { ParseFailureError } from "../domain/parseFailure.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import {
@@ -1090,7 +1091,10 @@ class NativeMacOSClient implements AnalysisClient {
   ): Result<NativeObservation, AnalysisError> {
     const parsed = parsePlistBinary(fileInput.bytes);
     if (!parsed.ok) {
-      if (parsed.error instanceof UnsupportedBinaryPlistUidError)
+      if (
+        parsed.error instanceof UnsupportedBinaryPlistUidError ||
+        parsed.error instanceof ParseFailureError
+      )
         return err(
           new AnalysisTargetFailureError(
             "inspect_plist",

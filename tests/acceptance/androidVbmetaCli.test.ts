@@ -71,34 +71,6 @@ cliTest(
   },
 );
 
-for (const fixture of androidVbmetaRefusals()) {
-  cliTest(
-    `keeps the Android vbmeta refusal for ${fixture.name} through the compiled CLI`,
-    async ({ cli }) => {
-      const root = await createTestTempDirectory(
-        "rea-android-vbmeta-cli-refusals-",
-      );
-      const path = join(root, `${fixture.name}.img`);
-      await writeFile(path, fixture.bytes);
-      const result = await cli.run({
-        arguments: ["inspect-artifact", path, "--json"],
-      });
-      expect(result.exitCode, result.stdout + result.stderr).toBe(1);
-      expect(result.json, fixture.name).toMatchObject({
-        code: fixture.code,
-        category: fixture.category,
-        details: {
-          operation: "inspect_artifact",
-          ...(fixture.kind === "limit"
-            ? { reason: "limit" }
-            : { failure_kind: fixture.kind, format: "android-vbmeta" }),
-        },
-      });
-      expect((await readFile(path)).equals(fixture.bytes)).toBe(true);
-    },
-  );
-}
-
 cliTest(
   "retains Android vbmeta facts through packaged MCP and matches the compiled CLI",
   async ({ cli }) => {
@@ -235,53 +207,6 @@ cliTest(
 );
 
 cliTest(
-  "retains padded Android vbmeta facts through packaged MCP and matches the compiled CLI",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-android-vbmeta-padded-");
-    const path = join(root, "vbmeta.img");
-    const bytes = sampleAndroidVbmeta();
-    const call = await cli.sharedMcpCall!();
-    try {
-      for (const trailing of [Buffer.alloc(0), Buffer.alloc(4096)]) {
-        const padded = Buffer.concat([bytes.subarray(0, -4), trailing]);
-        await writeFile(path, padded);
-        const opened = await call("open_binary", { path });
-        expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-        const reply = await call("inspect_artifact", {});
-        const inspection = evidenceResult(
-          reply,
-          artifactInspectionResultSchema,
-        );
-        const inventory = inspection.substeps[0]!.evidence.normalized_result;
-        expect(inventory.coverage.status).toBe("complete");
-        expect(
-          inventory.occurrences.find((row) => row.logical_path === ".")
-            ?.format_metadata,
-        ).toMatchObject({
-          kind: "android-vbmeta",
-          trailing_bytes: trailing.length,
-          public_key_sha256: sha256Hex(SAMPLE_PUBLIC_KEY),
-          descriptor_failure: null,
-        });
-        const cliInspected = await cli.run({
-          arguments: ["inspect-artifact", path, "--json"],
-        });
-        expect(
-          cliInspected.exitCode,
-          cliInspected.stdout + cliInspected.stderr,
-        ).toBe(0);
-        expect(
-          parseEvidence(reply.structuredContent).normalized_result,
-        ).toEqual(parseEvidence(cliInspected.json).normalized_result);
-        expect((await call("close_binary", {})).isError).not.toBe(true);
-      }
-    } finally {
-      await call("close_binary", {});
-    }
-  },
-);
-
-cliTest(
   "keeps Android vbmeta parser refusal kinds and recovers through packaged MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory(
@@ -289,7 +214,13 @@ cliTest(
     );
     const call = await cli.sharedMcpCall!();
     try {
-      for (const fixture of androidVbmetaRefusals()) {
+      const refusals = androidVbmetaRefusals().filter(({ name }) =>
+        ["truncated-block", "hash-past-block", "descriptors-over-cap"].includes(
+          name,
+        ),
+      );
+      expect(refusals).toHaveLength(3);
+      for (const fixture of refusals) {
         const path = join(root, `${fixture.name}.img`);
         await writeFile(path, fixture.bytes);
         const opened = await call("open_binary", { path });

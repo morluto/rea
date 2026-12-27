@@ -183,7 +183,6 @@ class TransportUserinfoTests(unittest.TestCase):
         self.assertEqual(capture.without_userinfo("file:///a@b"), "file:///a@b")
 
     def test_file_urls_reject_userinfo_and_keep_their_source(self):
-        # WHATWG rejects an "@" in a file host, so nothing parses as credentials.
         self.assertEqual(
             capture.without_userinfo("file://user:pass@host/x"), "file://user:pass@host/x"
         )

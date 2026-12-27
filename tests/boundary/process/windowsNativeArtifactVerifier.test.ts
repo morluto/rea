@@ -1,10 +1,20 @@
 import { createHash } from "node:crypto";
-import { access, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  access,
+  copyFile,
+  cp,
+  mkdir,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "@babel/parser";
 import { expect } from "vitest";
-import { processTest } from "../../support/process/processFixture.js";
+import {
+  processTest,
+  type TestProcesses,
+} from "../../support/process/processFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { windowsNativeArtifactFixture } from "../../fixtures/windowsNativeArtifact.js";
 
@@ -100,67 +110,78 @@ const delayImportFixture = () => {
   };
 };
 
-for (const mode of ["preinstall source", "packed source-free"]) {
+const prepareVerifier = async (
+  mode: "preinstall source" | "packed source-free",
+  processes: TestProcesses,
+) => {
+  const root = await createTestTempDirectory("rea-native-artifact-verifier-");
+  await mkdir(join(root, "scripts"), { recursive: true });
+  await copyFile(
+    join(repository, "scripts/verify-windows-native-artifact.mjs"),
+    join(root, "scripts/verify-windows-native-artifact.mjs"),
+  );
+  if (mode === "preinstall source")
+    await copyModuleGraph(root, "scripts/lib/verifier-source-loader.mjs");
+  await copyModuleGraph(
+    root,
+    mode === "preinstall source"
+      ? "src/domain/windowsNativeArtifact.ts"
+      : "dist/domain/windowsNativeArtifact.js",
+  );
+  await expect(access(join(root, "node_modules"))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
+  if (mode === "packed source-free") {
+    await expect(access(join(root, "src"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(
+      access(join(root, "scripts/lib/verifier-source-loader.mjs")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  }
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ type: "module", version: "1.0.0" }),
+  );
+  const artifactRoot = join(root, "native/windows/build");
+  await mkdir(artifactRoot, { recursive: true });
+  const fixture = delayImportFixture();
+  const { bytes, manifest } = fixture;
+  const manifestPath = join(artifactRoot, "manifest.json");
+  const writeArtifact = async (artifact = bytes) => {
+    manifest.artifactSha256 = createHash("sha256")
+      .update(artifact)
+      .digest("hex");
+    await writeFile(join(artifactRoot, manifest.artifact), artifact);
+    await writeFile(manifestPath, JSON.stringify(manifest));
+  };
+  const run = (...args: string[]) =>
+    processes.run(
+      process.execPath,
+      [join(root, "scripts/verify-windows-native-artifact.mjs"), ...args],
+      { cwd: root },
+    );
+  return { ...fixture, root, run, writeArtifact, manifestPath };
+};
+
+for (const mode of ["preinstall source", "packed source-free"] as const) {
   processTest(
-    `verifies native artifact identity from ${mode} without installed dependencies`,
+    `compares a rebuilt addon with a separate release manifest from ${mode}`,
     async ({ processes }) => {
-      const root = await createTestTempDirectory(
-        "rea-native-artifact-verifier-",
-      );
-      await mkdir(join(root, "scripts"), { recursive: true });
-      await copyFile(
-        join(repository, "scripts/verify-windows-native-artifact.mjs"),
-        join(root, "scripts/verify-windows-native-artifact.mjs"),
-      );
-      if (mode === "preinstall source")
-        await copyModuleGraph(root, "scripts/lib/verifier-source-loader.mjs");
-      await copyModuleGraph(
-        root,
-        mode === "preinstall source"
-          ? "src/domain/windowsNativeArtifact.ts"
-          : "dist/domain/windowsNativeArtifact.js",
-      );
-      await expect(access(join(root, "node_modules"))).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-      if (mode === "packed source-free") {
-        await expect(access(join(root, "src"))).rejects.toMatchObject({
-          code: "ENOENT",
-        });
-        await expect(
-          access(join(root, "scripts/lib/verifier-source-loader.mjs")),
-        ).rejects.toMatchObject({ code: "ENOENT" });
-      }
-      await writeFile(
-        join(root, "package.json"),
-        JSON.stringify({ type: "module", version: "1.0.0" }),
-      );
-      const artifactRoot = join(root, "native/windows/build");
-      await mkdir(artifactRoot, { recursive: true });
       const {
-        bytes,
+        root,
+        run,
+        manifestPath,
+        writeArtifact,
         manifest,
-        directory,
+        bytes,
         section,
         descriptors,
-        delaySection,
-        delaySlots,
-      } = delayImportFixture();
-      const manifestPath = join(artifactRoot, "manifest.json");
-      const writeArtifact = async (artifact = bytes) => {
-        manifest.artifactSha256 = createHash("sha256")
-          .update(artifact)
-          .digest("hex");
-        await writeFile(join(artifactRoot, manifest.artifact), artifact);
-        await writeFile(manifestPath, JSON.stringify(manifest));
-      };
+      } = await prepareVerifier(mode, processes);
+      const missing = await run();
+      expect(missing.exitCode).not.toBe(0);
+      expect(missing.stderr).toContain("npm run build:windows-native");
       await writeArtifact();
-      const run = () =>
-        processes.run(
-          process.execPath,
-          [join(root, "scripts/verify-windows-native-artifact.mjs")],
-          { cwd: root },
-        );
       const valid = await run();
       expect(valid.exitCode, valid.stderr).toBe(0);
       expect(JSON.parse(valid.stdout)).toEqual({
@@ -168,6 +189,64 @@ for (const mode of ["preinstall source", "packed source-free"]) {
         ...manifest,
         artifactBytes: bytes.length,
       });
+      const reference = "release manifest.json";
+      const compare = () => run("--reference-manifest", reference);
+      const writeReference = (packageVersion: string) =>
+        writeFile(
+          join(root, reference),
+          JSON.stringify({ ...manifest, packageVersion }),
+        );
+      await writeReference("1.0.0");
+      const match = await compare();
+      expect(match.exitCode, match.stderr).toBe(0);
+      expect(JSON.parse(match.stdout)).toEqual({
+        ...JSON.parse(valid.stdout),
+        referenceManifestMatches: true,
+      });
+      const repeated = await run(
+        "--reference-manifest",
+        reference,
+        "--reference-manifest",
+        reference,
+      );
+      expect(repeated.exitCode).not.toBe(0);
+      expect(repeated.stderr).toContain("Pass --reference-manifest once");
+      await writeReference("1.1.0");
+      const stale = await compare();
+      expect(stale.exitCode).not.toBe(0);
+      expect(stale.stderr).toContain("another REA version");
+      await writeReference("1.0.0");
+      const publishedDigest = manifest.artifactSha256;
+      bytes.writeUInt32LE(200, section + 8);
+      bytes.writeUInt32LE(0x10c0, descriptors + 8);
+      await writeArtifact();
+      const mismatch = await compare();
+      expect(mismatch.exitCode).not.toBe(0);
+      expect(mismatch.stdout).toBe("");
+      expect(mismatch.stderr).toContain(publishedDigest);
+      expect(mismatch.stderr).toContain(manifest.artifactSha256);
+      await writeFile(
+        manifestPath,
+        JSON.stringify({ ...manifest, extra: true }),
+      );
+      const invalid = await compare();
+      expect(invalid.exitCode).not.toBe(0);
+      expect(invalid.stderr).toContain("missing or unknown fields");
+    },
+  );
+  processTest(
+    `verifies native artifact identity from ${mode} without installed dependencies`,
+    async ({ processes }) => {
+      const {
+        bytes,
+        directory,
+        section,
+        descriptors,
+        delaySection,
+        delaySlots,
+        writeArtifact,
+        run,
+      } = await prepareVerifier(mode, processes);
       bytes.writeUInt32LE(200, section + 8);
       bytes.writeUInt32LE(0x10c0, descriptors + 8);
       await writeArtifact();
@@ -309,31 +388,79 @@ for (const mode of ["preinstall source", "packed source-free"]) {
       expect(missingDirectory.stderr).toContain(
         "no valid delay-import directory",
       );
-
-      await writeFile(
-        manifestPath,
-        JSON.stringify({ ...manifest, extra: true }),
-      );
-      const invalid = await run();
-      expect(invalid.exitCode).not.toBe(0);
-      expect(invalid.stderr).toContain("missing or unknown fields");
     },
   );
 }
 
+const prepareNativeBuild = async () => {
+  const root = await createTestTempDirectory("rea-native-build-");
+  const entry = "scripts/build-windows-native.mjs";
+  await copyModuleGraph(root, entry);
+  await copyModuleGraph(root, "src/domain/windowsNativeArtifact.ts");
+  await writeFile(
+    join(root, "package.json"),
+    '{"type":"module","version":"1.0.0"}',
+  );
+
+  const cache = join(root, ".cache", "rea-windows-native");
+  const bin = join(root, "bin");
+  await mkdir(cache, { recursive: true });
+  await mkdir(bin);
+  const env = {
+    ...process.env,
+    HOME: root,
+    PATH: `${bin}:${process.env.PATH ?? ""}`,
+  };
+  return { root, entry: join(root, entry), cache, bin, env };
+};
+
+processTest.skipIf(process.platform !== "linux")(
+  "links both Windows addons with checkout-independent output paths",
+  async ({ processes }) => {
+    const { root, entry, bin, env } = await prepareNativeBuild();
+    const headers = join(root, ".cache/node-gyp/22.19.0/include/node");
+    await mkdir(headers, { recursive: true });
+    await writeFile(join(headers, "node_api.h"), "");
+    const sources = "native/windows/src";
+    await cp(join(repository, sources), join(root, sources), {
+      recursive: true,
+    });
+    await writeFile(join(root, "compiled.node"), delayImportFixture().bytes);
+    await writeFile(
+      join(bin, "x86_64-w64-mingw32-dlltool"),
+      "#!/bin/sh\nexit 0\n",
+      { mode: 0o755 },
+    );
+    await writeFile(
+      join(bin, "x86_64-w64-mingw32-g++"),
+      `#!/bin/sh
+[ "$1" = "--version" ] && exit 0
+while [ "$#" -gt 1 ] && [ "$1" != "-o" ]; do shift; done
+echo "$2" > link-output
+exec cp compiled.node "$2"
+`,
+      { mode: 0o755 },
+    );
+    for (const [args, directory] of [
+      [[], "native/windows/build"],
+      [["--inspection-fixture"], ".cache/windows-native-inspection-fixture"],
+    ] as const) {
+      const result = await processes.run(process.execPath, [entry, ...args], {
+        cwd: bin,
+        env,
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect((await readFile(join(root, "link-output"), "utf8")).trim()).toBe(
+        join(directory, "rea-windows-x64.node"),
+      );
+    }
+  },
+);
+
 processTest.skipIf(process.platform !== "linux")(
   "repairs an invalid Node header cache with a verified download",
   async ({ processes }) => {
-    const root = await createTestTempDirectory("rea-native-build-cache-");
-    const entry = "scripts/build-windows-native.mjs";
-    await copyModuleGraph(root, entry);
-    await copyModuleGraph(root, "src/domain/windowsNativeArtifact.ts");
-    await writeFile(join(root, "package.json"), '{"type":"module"}');
-
-    const cache = join(root, ".cache", "rea-windows-native");
-    const bin = join(root, "bin");
-    await mkdir(cache, { recursive: true });
-    await mkdir(bin);
+    const { root, entry, cache, bin, env } = await prepareNativeBuild();
     const name = "node-v22.19.0-headers.tar.gz";
     const archive = join(cache, name);
     const validBytes = "verified header archive fixture";
@@ -362,19 +489,10 @@ processTest.skipIf(process.platform !== "linux")(
       };\n`,
     );
     const run = (download: string) =>
-      processes.run(
-        process.execPath,
-        ["--import", preload, join(root, entry)],
-        {
-          cwd: root,
-          env: {
-            ...process.env,
-            HOME: root,
-            PATH: `${bin}:${process.env.PATH ?? ""}`,
-            HEADER_DOWNLOAD: download,
-          },
-        },
-      );
+      processes.run(process.execPath, ["--import", preload, entry], {
+        cwd: root,
+        env: { ...env, HEADER_DOWNLOAD: download },
+      });
 
     const invalid = await run("bad upstream content");
     expect(invalid.exitCode).not.toBe(0);

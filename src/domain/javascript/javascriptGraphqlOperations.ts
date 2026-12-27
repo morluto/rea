@@ -85,6 +85,46 @@ const skipGraphqlIgnored = (text: string, start: number): number => {
   return index;
 };
 
+const HEX = String.raw`[\dA-Fa-f]`;
+const SCALAR_HEX = `(?:[\\dA-Ca-cEFef]${HEX}{3}|[Dd][0-7]${HEX}{2})`;
+const SURROGATE_PAIR = String.raw`[Dd][89ABab]${HEX}{2}\\u[Dd][C-Fc-f]${HEX}{2}`;
+const CODE_POINT = `(?=${HEX}{1,8}\\})0*(?:${HEX}{1,3}|${SCALAR_HEX}|(?:[1-9A-Fa-f]|10)${HEX}{4})`;
+const GRAPHQL_ESCAPE = new RegExp(
+  String.raw`\\(?:["\\/bfnrt]|u(?:${SCALAR_HEX}|${SURROGATE_PAIR}|\{${CODE_POINT}\}))`,
+  "uy",
+);
+const UNPAIRED_SURROGATE = /\p{Surrogate}/u;
+
+const graphqlStringEnd = (text: string, start: number): number | undefined => {
+  if (text.startsWith('"""', start)) {
+    let close = text.indexOf('"""', start + 3);
+    while (close !== -1 && text.charAt(close - 1) === "\\")
+      close = text.indexOf('"""', close + 3);
+    return close === -1 ? undefined : close + 3;
+  }
+  let index = start + 1;
+  while (index < text.length) {
+    const character = text.charAt(index);
+    if (character === '"') return index + 1;
+    if (character === "\n" || character === "\r") return undefined;
+    if (character === "\\") {
+      GRAPHQL_ESCAPE.lastIndex = index;
+      if (!GRAPHQL_ESCAPE.test(text)) return undefined;
+      index = GRAPHQL_ESCAPE.lastIndex;
+    } else index += 1;
+  }
+  return undefined;
+};
+
+const skipGraphqlDescription = (text: string, start: number): number => {
+  const index = skipGraphqlIgnored(text, start);
+  if (text.charAt(index) !== '"') return index;
+  const end = graphqlStringEnd(text, index);
+  return end === undefined || UNPAIRED_SURROGATE.test(text.slice(index, end))
+    ? index
+    : skipGraphqlIgnored(text, end);
+};
+
 const graphqlNameAt = (
   text: string,
   index: number,
@@ -120,7 +160,7 @@ const graphqlSelectionAt = (text: string, start: number): boolean => {
 const graphqlOperationFromText = (
   text: string,
 ): JavaScriptRpcEndpoint | undefined => {
-  const type = graphqlNameAt(text, skipGraphqlIgnored(text, 0));
+  const type = graphqlNameAt(text, skipGraphqlDescription(text, 0));
   if (type === undefined || !GRAPHQL_OPERATION_TYPES.has(type.value))
     return undefined;
   const name = graphqlNameAt(text, skipGraphqlIgnored(text, type.end));
@@ -129,7 +169,7 @@ const graphqlOperationFromText = (
   const next = text.charAt(index);
   const hasHeader =
     next === "("
-      ? text.charAt(skipGraphqlIgnored(text, index + 1)) === "$"
+      ? text.charAt(skipGraphqlDescription(text, index + 1)) === "$"
       : next === "@"
         ? graphqlNameAt(text, skipGraphqlIgnored(text, index + 1)) !== undefined
         : next === "{" && graphqlSelectionAt(text, index + 1);

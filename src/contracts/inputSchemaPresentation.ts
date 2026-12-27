@@ -115,6 +115,28 @@ const objectBranch = (
     : undefined;
 };
 
+const rootObjectAlternatives = (
+  root: Readonly<Record<string, unknown>>,
+  references: JsonSchemaReferences,
+): readonly Readonly<Record<string, unknown>>[] | undefined => {
+  const alternatives = Array.isArray(root.anyOf) ? root.anyOf : root.oneOf;
+  if (!Array.isArray(alternatives) || alternatives.length === 0)
+    return undefined;
+  const branches = alternatives.map((branch) =>
+    objectBranch(references, branch),
+  );
+  return branches.every((branch) => branch !== undefined)
+    ? branches
+    : undefined;
+};
+
+const isClosedObjectBranch = (
+  branch: Readonly<Record<string, unknown>>,
+): boolean =>
+  branch.additionalProperties === false &&
+  (!isObject(branch.patternProperties) ||
+    Object.keys(branch.patternProperties).length === 0);
+
 const requiredProperties = (
   branch: Readonly<Record<string, unknown>>,
 ): readonly string[] =>
@@ -191,81 +213,153 @@ const inputGroups = (
   });
 };
 
+const inputGroupGuidance = (
+  branches: readonly Readonly<Record<string, unknown>>[],
+  required: readonly string[],
+): string | undefined => {
+  const groups = inputGroups(branches, required);
+  return groups.length > 1
+    ? `Provide a complete input group: ${groups.join("; ")}.`
+    : undefined;
+};
+
+const shallowUnionTypes = new Set([
+  "string",
+  "number",
+  "integer",
+  "boolean",
+  "object",
+  "null",
+]);
+
+const shallowUnionProperty = (
+  name: string,
+  branches: readonly Readonly<Record<string, unknown>>[],
+): Record<string, unknown> | undefined => {
+  const types = new Set<string>();
+  const descriptions = new Set<unknown>();
+  for (const branch of branches) {
+    const properties = isObject(branch.properties) ? branch.properties : {};
+    if (!Object.hasOwn(properties, name)) {
+      if (!isClosedObjectBranch(branch)) return undefined;
+      continue;
+    }
+    const property = properties[name];
+    if (property === false) continue;
+    if (
+      !isObject(property) ||
+      typeof property.type !== "string" ||
+      !shallowUnionTypes.has(property.type)
+    )
+      return undefined;
+    types.add(property.type);
+    descriptions.add(property.description);
+  }
+  const [type] = types;
+  if (type === undefined || (types.size === 1 && type === "null"))
+    return undefined;
+  const [description] = descriptions;
+  return {
+    type: types.size === 1 ? type : [...types],
+    ...(descriptions.size === 1 && typeof description === "string"
+      ? { description }
+      : {}),
+  };
+};
+
+export const rootUnionSchemaForReduction = (
+  root: Record<string, unknown>,
+  references: JsonSchemaReferences,
+  guidanceBudgetBytes: number,
+): Record<string, unknown> => {
+  if (root.properties !== undefined || root.additionalProperties === false)
+    return root;
+  const branches = rootObjectAlternatives(root, references);
+  if (branches === undefined) return root;
+  const names = new Set(
+    branches.flatMap((branch) => Object.keys(branch.properties ?? {})),
+  );
+  const guidance =
+    guidanceBudgetBytes > 0 && names.size > 0
+      ? (inputGroupGuidance(branches, sharedRequiredProperties(branches)) ??
+        `Declared input parameters are ${[...names].join(", ")}.`)
+      : undefined;
+  const description =
+    guidance !== undefined &&
+    Buffer.byteLength(guidance, "utf8") <= guidanceBudgetBytes
+      ? [root.description, guidance]
+          .filter((text) => typeof text === "string")
+          .join(" ")
+      : root.description;
+  return {
+    ...root,
+    description,
+    properties: Object.fromEntries(
+      [...names].flatMap((name) => {
+        const property = shallowUnionProperty(name, branches);
+        return property === undefined ? [] : [[name, property]];
+      }),
+    ),
+  };
+};
+
 const omitNestedDefaults = (
   schema: unknown,
-  kept: ReadonlySet<string> = new Set(),
-  path: readonly string[] = [],
+  referencedOwners: ReadonlySet<object>,
 ): unknown => {
-  const trackPaths = kept.size > 0;
   if (Array.isArray(schema))
-    return schema.map((child, index) =>
-      omitNestedDefaults(
-        child,
-        kept,
-        trackPaths ? [...path, String(index)] : path,
-      ),
-    );
+    return schema.map((child) => omitNestedDefaults(child, referencedOwners));
   if (!isObject(schema)) return schema;
   const output: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(schema)) {
-    const childPath = trackPaths ? [...path, key] : path;
-    if (trackPaths && kept.has(JSON.stringify(childPath))) {
-      setJsonProperty(output, key, value);
-      continue;
-    }
-    if (key === "default") continue;
+    if (key === "default" && !referencedOwners.has(schema)) continue;
     let projected = value;
     if (schemaMaps.has(key) && isObject(value)) {
       const mapped: Record<string, unknown> = {};
-      for (const [name, child] of Object.entries(value)) {
+      for (const [name, child] of Object.entries(value))
         setJsonProperty(
           mapped,
           name,
-          omitNestedDefaults(
-            child,
-            kept,
-            trackPaths ? [...childPath, name] : path,
-          ),
+          omitNestedDefaults(child, referencedOwners),
         );
-      }
       projected = mapped;
     } else if (
       (schemaArrays.has(key) && Array.isArray(value)) ||
       schemaChildren.has(key)
     ) {
-      projected = omitNestedDefaults(value, kept, childPath);
+      projected = omitNestedDefaults(value, referencedOwners);
     }
     setJsonProperty(output, key, projected);
   }
   return output;
 };
 
-const referencedDefaultPaths = (
-  schema: Readonly<Record<string, unknown>>,
-): ReadonlySet<string> => {
-  const kept = new Set<string>();
-  for (const { target } of new JsonSchemaReferences(schema).references()) {
+const referencedDefaultOwners = (
+  references: JsonSchemaReferences,
+): ReadonlySet<object> => {
+  const owners = new Set<object>();
+  for (const { scope, target } of references.references()) {
     if (target.kind !== "target") continue;
     const steps = schemaPointerSteps(target.path);
     const last = steps.at(-1);
     if (last?.kind !== "value" || last.keyword !== "default") continue;
-    kept.add(JSON.stringify(target.path.slice(0, steps.length)));
+    let owner: unknown = (target.scope ?? scope).root;
+    for (const key of target.path.slice(0, steps.length - 1)) {
+      if (owner === null || typeof owner !== "object") break;
+      owner = Reflect.get(owner, key);
+    }
+    if (isObject(owner)) owners.add(owner);
   }
-  return kept;
+  return owners;
 };
 
 const flattenRootObjectUnion = (
   root: Record<string, unknown>,
   references: JsonSchemaReferences,
 ): Record<string, unknown> => {
-  const { anyOf, oneOf, ...rest } = root;
-  const alternatives = Array.isArray(anyOf) ? anyOf : oneOf;
-  if (
-    !Array.isArray(alternatives) ||
-    alternatives.length === 0 ||
-    root.properties !== undefined
-  )
-    return root;
+  if (root.properties !== undefined) return root;
+  const branches = rootObjectAlternatives(root, references);
+  if (branches === undefined) return root;
   for (const { scope, target } of references.references())
     if (
       (target.kind === "unresolved" && target.reason === "dynamic") ||
@@ -276,10 +370,8 @@ const flattenRootObjectUnion = (
           target.path[0] === "oneOf"))
     )
       return root;
-  const branches = alternatives.map((branch) =>
-    objectBranch(references, branch),
-  );
-  if (!branches.every((branch) => branch !== undefined)) return root;
+  if (!branches.every(isClosedObjectBranch)) return root;
+  const { anyOf: _anyOf, oneOf: _oneOf, ...rest } = root;
   const variants = new Map<string, unknown[]>();
   for (const branch of branches)
     for (const [name, schema] of Object.entries(branch.properties ?? {})) {
@@ -289,6 +381,7 @@ const flattenRootObjectUnion = (
       variants.set(name, known);
     }
   const required = sharedRequiredProperties(branches);
+  const referencedOwners = referencedDefaultOwners(references);
   for (const [name, schemas] of variants) {
     const properties = branches.map((branch) =>
       isObject(branch.properties) ? branch.properties[name] : undefined,
@@ -306,15 +399,14 @@ const flattenRootObjectUnion = (
     const withoutDefaults: unknown[] = [];
     for (const schema of schemas) {
       const withoutDefault = ownedByEveryGroup
-        ? isObject(schema) && Object.hasOwn(schema, "default")
+        ? isObject(schema) &&
+          Object.hasOwn(schema, "default") &&
+          !referencedOwners.has(schema)
           ? Object.fromEntries(
               Object.entries(schema).filter(([key]) => key !== "default"),
             )
           : schema
-        : omitNestedDefaults(
-            schema,
-            isObject(schema) ? referencedDefaultPaths(schema) : new Set(),
-          );
+        : omitNestedDefaults(schema, referencedOwners);
       if (
         !withoutDefaults.some((known) =>
           isDeepStrictEqual(known, withoutDefault),
@@ -327,12 +419,9 @@ const flattenRootObjectUnion = (
   const fewestRequired = Math.min(
     ...branches.map((branch) => requiredProperties(branch).length),
   );
-  const groups = inputGroups(branches, required);
   const description = [
     typeof rest.description === "string" ? rest.description : undefined,
-    groups.length > 1
-      ? `Provide a complete input group: ${groups.join("; ")}.`
-      : undefined,
+    inputGroupGuidance(branches, required),
   ].filter((text) => text !== undefined);
   const {
     dependencies: _dependencies,

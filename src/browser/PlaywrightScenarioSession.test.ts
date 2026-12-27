@@ -1,3 +1,4 @@
+import { browserScenarioCaptureSchema } from "../domain/browserScenarioCapture.js";
 import { primaryAnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
@@ -21,11 +22,16 @@ const mocks = vi.hoisted(() => ({
     | {
         initialize: Mock<PlaywrightScenarioStorage["initialize"]>;
         settle: Mock<PlaywrightScenarioStorage["settle"]>;
+        limitations: Mock<PlaywrightScenarioStorage["limitations"]>;
+        recordDiscoveredPopup: Mock<
+          PlaywrightScenarioStorage["recordDiscoveredPopup"]
+        >;
         close: Mock<PlaywrightScenarioStorage["close"]>;
       }
     | undefined,
   finishEvents: vi.fn(),
   hasDiscoveredPopup: vi.fn<() => boolean>(),
+  onPopupDiscovered: undefined as ((page: Page) => void) | undefined,
   policySend: vi.fn(),
   policyTransportClose: vi.fn(),
   policyBeginCleanupGrace: vi.fn(),
@@ -81,6 +87,12 @@ vi.mock("./PlaywrightScenarioStorage.js", () => ({
 
 vi.mock("./PlaywrightScenarioEvents.js", () => ({
   PlaywrightScenarioEvents: class {
+    constructor(options: {
+      readonly onPopupDiscovered?: (page: Page) => void;
+    }) {
+      mocks.onPopupDiscovered = options.onPopupDiscovered;
+    }
+
     finish() {
       return mocks.finishEvents();
     }
@@ -242,6 +254,9 @@ const fixture = () => {
       async () => undefined,
     ),
     settle: vi.fn<PlaywrightScenarioStorage["settle"]>(async () => undefined),
+    limitations: vi.fn<PlaywrightScenarioStorage["limitations"]>(() => []),
+    recordDiscoveredPopup:
+      vi.fn<PlaywrightScenarioStorage["recordDiscoveredPopup"]>(),
     close: vi.fn<PlaywrightScenarioStorage["close"]>(
       async (stopLoading = false) => ({
         loadingStopped: stopLoading,
@@ -337,6 +352,7 @@ beforeEach(() => {
   mocks.policySend.mockReset();
   mocks.policyTransportClose.mockReset();
   mocks.policyEvent = undefined;
+  mocks.onPopupDiscovered = undefined;
   mocks.policySend.mockImplementation(async (method: string) =>
     policyResponse(method),
   );
@@ -384,30 +400,44 @@ it.each(["abort signal", "explicit stop"])(
   },
 );
 
-it.each([true, false])(
-  "assesses late popup storage coverage with seeds configured: %s",
-  async (seeded) => {
+it.each([
+  { mode: "connect" as const, seeded: true },
+  { mode: "connect" as const, seeded: false },
+  { mode: "launch" as const, seeded: true },
+  { mode: "launch" as const, seeded: false },
+])(
+  "assesses late popup storage coverage in $mode mode with seeds configured: $seeded",
+  async ({ mode, seeded }) => {
     const { storage } = fixture();
+    let launchPopupUnknown = false;
     if (!seeded) mocks.storage = undefined;
+    storage.limitations.mockImplementation(() =>
+      launchPopupUnknown
+        ? [
+            "Declared non-cookie storage seeds were controlled for browser-intercepted pages and frames; initialization before the first script is unknown for at least one discovered popup top-level context.",
+          ]
+        : [],
+    );
+    storage.recordDiscoveredPopup.mockImplementation(() => {
+      launchPopupUnknown = true;
+    });
     mocks.hasDiscoveredPopup.mockReturnValue(false);
     mocks.finishEvents.mockImplementationOnce(async () => {
       if (seeded) expect(storage?.close).toHaveBeenCalledTimes(1);
       mocks.hasDiscoveredPopup.mockReturnValue(true);
+      mocks.onPopupDiscovered?.({} as Page);
     });
-    const input = seeded
-      ? scenario
-      : browserScenarioSchema.parse({ ...scenario, storage: {} });
+    const input =
+      mode === "connect"
+        ? connectedScenario("block", seeded ? scenario.storage : {})
+        : seeded
+          ? scenario
+          : browserScenarioSchema.parse({ ...scenario, storage: {} });
     const session = await PlaywrightScenarioSession.open(input, {}, {});
     expect(session.storageLimitations()).toEqual([]);
     await session.close();
     expect(session.storageLimitations()).toEqual(
-      seeded
-        ? [
-            expect.stringContaining(
-              "unknown for discovered popup top-level contexts",
-            ),
-          ]
-        : [],
+      seeded ? [expect.stringContaining("unknown for")] : [],
     );
   },
 );
@@ -2065,6 +2095,28 @@ it.each(
           },
         },
       });
+      if (!cleanupFails) {
+        expect(projectAnalysisError(result.error)).toMatchObject({
+          code: "cancelled",
+          category: "cancelled",
+          details: {
+            partial_observation: { kind: "browser-scenario-observation" },
+          },
+        });
+        const partial = result.error.partialObservation;
+        const capture = browserScenarioCaptureSchema.parse(
+          partial !== undefined &&
+            "kind" in partial &&
+            partial.kind === "browser-scenario-observation"
+            ? partial.capture
+            : undefined,
+        );
+        expect(capture.completeness.status).toBe("incomplete");
+        expect(capture.steps.map(({ step_id }) => step_id)).toEqual([
+          "scenario_start",
+          ...input.actions.map(({ step_id }) => step_id),
+        ]);
+      }
       expect(waitForTimeout).toHaveBeenCalledOnce();
       expect(content).toHaveBeenCalledOnce();
       expect(cleanup.close).toHaveBeenCalledOnce();

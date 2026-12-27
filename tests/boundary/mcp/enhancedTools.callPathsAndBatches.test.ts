@@ -645,6 +645,7 @@ describe("enhanced MCP batches", () => {
       total: 2,
       succeeded: 1,
       failed: 1,
+      remaining: 0,
     });
     expect(empty.isError).toBe(true);
     expect(jsonResult(empty)).toMatchObject({

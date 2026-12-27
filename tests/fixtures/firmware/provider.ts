@@ -8,7 +8,11 @@ import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { createTestTempDirectory } from "../temporaryDirectory.js";
 
-export const firmwareFixture = async (mode = "normal", banner?: string) => {
+export const firmwareFixture = async (
+  mode = "normal",
+  banner?: string,
+  environment: Readonly<Record<string, string>> = {},
+) => {
   const root = await createTestTempDirectory("rea-firmware-test-");
   const path = join(root, "input.bin");
   await writeFile(path, Buffer.from("fixture-input-data"));
@@ -39,6 +43,7 @@ export const firmwareFixture = async (mode = "normal", banner?: string) => {
   const provider = createFirmwareAnalysisProvider(
     {
       ...process.env,
+      ...environment,
       REA_BINWALK_COMMAND: commands.binwalk,
       REA_UNBLOB_COMMAND: commands.unblob,
       REA_FIRMWARE_FIXTURE_MODE: mode,
@@ -46,12 +51,15 @@ export const firmwareFixture = async (mode = "normal", banner?: string) => {
     },
     async (options) => {
       const spawned = await spawnOwnedProviderProcess(options);
+      const limiterProbe =
+        options.arguments.length === 1 &&
+        ["--version", "--help"].includes(options.arguments[0] ?? "");
       launches.push({
         cwd: options.cwd,
         pid: spawned.process.pid,
         args: options.arguments,
       });
-      if (mode === "cleanup-failure") {
+      if (mode === "cleanup-failure" && !limiterProbe) {
         return {
           ...spawned,
           cleanup: () =>

@@ -8,6 +8,10 @@ import {
   readNormalizedText,
   regularFilePaths,
 } from "./lib/generated-file.mjs";
+import {
+  pinPackagedSkill,
+  verifySkillToolCount,
+} from "./lib/packaged-skill.mjs";
 import { importVerifierSource } from "./lib/verifier-source-loader.mjs";
 
 const { addSkillManifestToolCount } = await importVerifierSource(
@@ -22,20 +26,22 @@ const sourceRoot = join(root, ".agents/skills/reverse-engineer-anything");
 const outputRoot = join(root, "skills/reverse-engineer-anything");
 const current = await readNormalizedText(join(sourceRoot, "SKILL.md"));
 const cacheBust = String(Date.now());
-const { DEFAULT_CATALOG_IDENTITY } = await import(
-  `${pathToFileURL(join(root, "dist/contracts/catalog/catalogIdentity.js")).href}?${cacheBust}`
+const { loadDefaultCatalogIdentity } = await import(
+  `${pathToFileURL(join(root, "dist/contracts/catalog/defaultCatalogIdentity.js")).href}?${cacheBust}`
 );
 const { PRODUCT_IDENTITY } = await import(
   `${pathToFileURL(join(root, "dist/identity.js")).href}?${cacheBust}`
 );
 const latestSpecifier = PRODUCT_IDENTITY.packageSpecifier;
 const pinnedSpecifier = PRODUCT_IDENTITY.registrationPackageSpecifier;
-const generated = addSkillManifestToolCount(
-  current,
-  DEFAULT_CATALOG_IDENTITY.counts.mcp_tools,
-);
+const toolCount = (await loadDefaultCatalogIdentity()).counts.mcp_tools;
+const generated = addSkillManifestToolCount(current, toolCount);
 if (!generated.ok) throw generated.error;
-const source = generated.value.replaceAll(latestSpecifier, pinnedSpecifier);
+const source = pinPackagedSkill(
+  generated.value,
+  latestSpecifier,
+  pinnedSpecifier,
+);
 const invalidSkillEntry = (path) =>
   `Skill bundle requires regular files or directories: ${path}`;
 const paths = await regularFilePaths(sourceRoot, invalidSkillEntry);
@@ -61,3 +67,4 @@ if (
   throw new Error(
     "Generated skill file inventory drifted; run npm run docs:generate",
   );
+if (check) await verifySkillToolCount(toolCount);

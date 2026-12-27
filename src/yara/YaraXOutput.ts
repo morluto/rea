@@ -428,7 +428,8 @@ export class YaraXMatchOutputParser implements YaraOutputParser {
 }
 
 const HEADER = /^(error|warning)(?:\[([A-Za-z0-9_]+)\])?: (.*)$/u;
-const CONTINUATION = /^(?:\s|\d+\s*\||\.\.\.)/u;
+const CONTINUATION =
+  /^(?:\s|\d+\s*(?:\||[-+~](?: |$))|\.\.\.|(?:help|note): )/u;
 const LOCATION = /^\s*--> (.+):(\d+):(\d+)$/u;
 const PRIMARY_LABEL = /^\s*\|[\s|_]*\^+ ?(.*)$/u;
 const SUMMARY = /^\d+ error\(s\) found$/u;
@@ -484,14 +485,17 @@ export const parseYaraXDiagnostics = (
   const unrecognized: string[] = [];
   const reportedErrors: string[] = [];
   const blocks: string[][] = [];
+  let current: string[] | undefined;
   for (const raw of stderr.split("\n")) {
     const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
     if (line.trim() === "") continue;
-    const current = blocks.at(-1);
-    if (HEADER.test(line)) blocks.push([line]);
+    if (HEADER.test(line)) blocks.push((current = [line]));
     else if (current !== undefined && CONTINUATION.test(line))
       current.push(line);
-    else unrecognized.push(line);
+    else {
+      unrecognized.push(line);
+      current = undefined;
+    }
   }
   for (const block of blocks) {
     const text = block.join("\n");

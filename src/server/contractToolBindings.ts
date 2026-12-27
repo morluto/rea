@@ -13,6 +13,7 @@ import type {
   EvidenceWriter,
 } from "../application/investigation/InvestigationRecordPort.js";
 import type { AnalysisViewRequest } from "../domain/analysisView/analysisViewRequest.js";
+import type { DerivedComputation } from "./runDerivedOperation.js";
 import {
   toolContractEntry,
   type TOOL_CONTRACTS,
@@ -33,6 +34,7 @@ import {
 } from "../ports/OptionalObservationProviders.js";
 import type { WithAdmittedAnalysis } from "./analysisAdmission.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
+import type { SessionWorkflowRequest } from "../application/SessionWorkflowEvidence.js";
 import type { InvestigationWorkflowExecution } from "../application/investigation/InvestigationWorkflows.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import {
@@ -172,7 +174,7 @@ type DerivedBinding = {
           input: unknown,
           evidenceForAnalysis: BinarySessionPort["evidenceForAnalysis"],
           signal: AbortSignal,
-        ) => Result<InvestigationWorkflowExecution, AnalysisError>;
+        ) => ReturnType<DerivedComputation<InvestigationWorkflowExecution>>;
         readonly acquire?: never;
         readonly resources?: never;
       }
@@ -230,7 +232,7 @@ type AnalysisBinding<Input> = {
 type AnalysisOperation<Input> = (
   input: Input,
   analysis: AnalysisOperationPort,
-  request: ApplicationWorkflowRequest,
+  request: SessionWorkflowRequest,
 ) => Promise<Result<AnalysisWorkflowOutcome, AnalysisError>>;
 
 type ExternalMutationBinding<Input> = {

@@ -10,10 +10,8 @@ module TriageLabels
 
   def self.for_issue(config, title, body)
     type = title[/\A\[([a-z]+)\]/i, 1]&.downcase
-    # GitHub renders a dropdown as a level-three heading and one answer line.
     area = body.to_s[/^### Area[ \t]*\r?\n(?:[ \t]*\r?\n)*([^\r\n]+)/, 1]&.strip
     labels = [config.fetch("issue_types")[type], config.fetch("issue_areas")[area]].compact
-    # Only the leading subject (e.g. "[Perf] Ghidra ...") identifies a provider.
     provider = title[/\A(?:\[[^\]]+\]\s*)?([a-z0-9]+)\b/i, 1]&.downcase
     labels << "provider: #{provider}" if config.fetch("providers").include?(provider)
     labels
@@ -38,7 +36,6 @@ module TriageLabels
       provider = path[%r{\A(?:src|bridge|tests/boundary(?:/providers)?)/([^/]+)/}, 1]
       labels << "provider: #{provider}" if providers.include?(provider)
     end
-    # Closing issue links can identify the product area of a parser-only fix.
     labels.concat(linked_labels.grep(/\A(?:area|provider): /)).uniq
   end
 
@@ -134,7 +131,6 @@ module TriageLabels
     candidates = request.call("repos/#{repo}/pulls", "--method", "GET", "-f", "state=open",
                               "-f", "head=#{owner}:#{branch}", "-f", "per_page=100", "--paginate", "--jq",
                               ".[] | [.number, .state, .base.repo.id, .head.repo.id, .head.ref, .head.sha] | @json")
-    # Fork runs can omit pull_requests. Match current API data to the run's head identity.
     identity = ["open", repository_id, head_repository.fetch("id"), branch, sha]
     candidates.each_line.filter_map do |line|
       number, *candidate_identity = JSON.parse(line)
@@ -174,7 +170,6 @@ module TriageLabels
     missing = labels - existing
     return if missing.empty?
 
-    # The additive endpoint preserves labels written concurrently by maintainers or other automation.
     (request || method(:api)).call("#{issue_path}/labels", "--method", "POST", *missing.flat_map { |label| ["-f", "labels[]=#{label}"] })
     puts "Added labels to ##{number}: #{missing.join(", ")}"
   end
@@ -191,7 +186,6 @@ if $PROGRAM_NAME == __FILE__
               repository_id = Integer(ENV.fetch("GITHUB_REPOSITORY_ID"))
               TriageLabels.pr_numbers(repo, repository_id, event.fetch("workflow_run"), TriageLabels.method(:read_api))
             when "schedule"
-              # Overlap runs so a delayed search index or skipped run can recover on the next pass.
               TriageLabels.recent_pr_numbers(repo, Time.now - 3 * 60 * 60, TriageLabels.method(:read_api))
             else
               []

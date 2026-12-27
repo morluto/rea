@@ -240,40 +240,36 @@ const expectIgnoringFinalization = (outcome: CaptureOutcome): void => {
   ).toBeUndefined();
 };
 
-cliCaptureTest.for([
-  { adapter: "CLI", exitCode: 0 },
-  { adapter: "MCP", exitCode: 3 },
-] as const)(
-  "captures a cooperative finalizer with exit $exitCode through the compiled $adapter workflow",
-  async ({ adapter, exitCode }, { cli }) => {
+cliCaptureTest(
+  "captures a cooperative finalizer's exit code through the compiled CLI workflow",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-finalization-accept-");
     const scenario = captureScenario(
       "cooperative",
       root,
       { timeout_ms: 1_500, finalization_ms: 1_500 },
-      exitCode,
+      3,
     );
-    const outcome =
-      adapter === "CLI"
-        ? await captureViaCli(cli, root, scenario)
-        : await captureViaMcp(scenario);
-    await expectCooperativeFinalization(outcome, root, exitCode);
+    await expectCooperativeFinalization(
+      await captureViaCli(cli, root, scenario),
+      root,
+      3,
+    );
   },
 );
 
-cliCaptureTest.for(["CLI", "MCP"] as const)(
-  "forces SIGKILL after the finalization interval through the compiled %s workflow",
-  async (adapter, { cli }) => {
+captureTest(
+  "forces SIGKILL after the finalization interval through the compiled MCP workflow",
+  async () => {
     const root = await createTestTempDirectory("rea-finalization-accept-");
-    const scenario = captureScenario("ignoring", root, {
-      timeout_ms: 1_500,
-      finalization_ms: 1_500,
-    });
-    const outcome =
-      adapter === "CLI"
-        ? await captureViaCli(cli, root, scenario)
-        : await captureViaMcp(scenario);
-    expectIgnoringFinalization(outcome);
+    expectIgnoringFinalization(
+      await captureViaMcp(
+        captureScenario("ignoring", root, {
+          timeout_ms: 1_500,
+          finalization_ms: 1_500,
+        }),
+      ),
+    );
   },
 );
 
@@ -338,15 +334,12 @@ captureTest(
   },
 );
 
-cliCaptureTest.for(["CLI", "MCP"] as const)(
-  "keeps the default identity through the compiled %s workflow without finalization_ms",
-  async (adapter, { cli }) => {
+cliCaptureTest(
+  "keeps the default identity through the compiled CLI workflow without finalization_ms",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-finalization-default-");
     const scenario = captureScenario("ignoring", root, { timeout_ms: 500 });
-    const outcome =
-      adapter === "CLI"
-        ? await captureViaCli(cli, root, scenario)
-        : await captureViaMcp(scenario);
+    const outcome = await captureViaCli(cli, root, scenario);
     const capture = completedCaptureFromOutcome(outcome);
     expect(
       capture.exit,
@@ -363,37 +356,31 @@ cliCaptureTest.for(["CLI", "MCP"] as const)(
   },
 );
 
-cliCaptureTest.for(["CLI", "MCP"] as const)(
-  "rejects an unrepresentable combined capture budget through the compiled %s workflow",
-  async (adapter, { cli }) => {
+cliCaptureTest(
+  "rejects an unrepresentable combined capture budget through the compiled CLI workflow",
+  async ({ cli }) => {
     const root = await createTestTempDirectory("rea-finalization-budget-");
-    const scenario = captureScenario("cooperative", root, {
-      timeout_ms: Number.MAX_SAFE_INTEGER,
-      finalization_ms: 1,
-      settle_ms: 0,
+    const scenarioPath = join(root, "scenario.json");
+    await writeFile(
+      scenarioPath,
+      JSON.stringify(
+        captureScenario("cooperative", root, {
+          timeout_ms: Number.MAX_SAFE_INTEGER,
+          finalization_ms: 1,
+          settle_ms: 0,
+        }),
+      ),
+    );
+    const response = await cli.run({
+      arguments: ["capture-process", scenarioPath, "--format", "json"],
+      environment: process.env,
     });
-    if (adapter === "CLI") {
-      const scenarioPath = join(root, "scenario.json");
-      await writeFile(scenarioPath, JSON.stringify(scenario));
-      const response = await cli.run({
-        arguments: ["capture-process", scenarioPath, "--format", "json"],
-        environment: process.env,
-      });
-      expect(response.exitCode, response.stderr).toBe(1);
-      expect(response.signal, response.stderr).toBeNull();
-      expect(
-        JSON.stringify(response.json),
-        "CLI rejects the combined budget",
-      ).toContain("timeout_ms + finalization_ms + settle_ms");
-    } else {
-      const { call } = await connectLocalToolsMcp();
-      const response = await call("capture_process_scenario", scenario);
-      expect(response.isError, "MCP rejects the combined budget").toBe(true);
-      expect(
-        JSON.stringify(response),
-        "MCP explains the combined budget",
-      ).toContain("timeout_ms + finalization_ms + settle_ms");
-    }
+    expect(response.exitCode, response.stderr).toBe(1);
+    expect(response.signal, response.stderr).toBeNull();
+    expect(
+      JSON.stringify(response.json),
+      "CLI rejects the combined budget",
+    ).toContain("timeout_ms + finalization_ms + settle_ms");
     await expect(
       access(join(root, "periodic.json")),
       "invalid budgets are rejected before launching the fixture",

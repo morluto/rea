@@ -160,6 +160,9 @@ Netzwerkaktivität ab. Siehe
 [unterstützte Ziele und Voraussetzungen](../reference/supported-targets.md) und
 die [Anleitungen](https://rea.tools/de/guides/).
 
+Dein Agent kann außerdem in ein laufendes Programm hineinsehen, etwa um seinen
+Speicher zu lesen: mit Frida oder unter Linux mit GDB oder Rizin.
+
 <a id="choosing-a-deep-analysis-provider"></a>
 
 Wähle für die native Dekompilierung einen Provider, der dein Zielformat und dein

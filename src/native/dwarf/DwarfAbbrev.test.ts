@@ -5,6 +5,21 @@ import { abbrevTable, compileUnitAbbrev, uleb } from "./DwarfUnits.fixture.js";
 
 const cache = (bytes: Buffer) => new DwarfAbbrevCache(bytes, true);
 
+it("distinguishes a DWARF table terminator from a null abbreviation tag", () => {
+  expect(cache(Buffer.of(0)).get(0)).toMatchObject({
+    kind: "ok",
+    end: 1,
+    entries: new Map(),
+  });
+  const bytes = abbrevTable([
+    { code: 1, tag: 0, children: false, attributes: [] },
+  ]);
+  expect(cache(bytes).get(0)).toMatchObject({
+    kind: "malformed",
+    message: "Abbreviation tag must be nonzero",
+  });
+});
+
 describe("DWARF abbreviation tables", () => {
   const abbrevTableOfSize = (entries: number) =>
     abbrevTable(
@@ -32,7 +47,7 @@ describe("DWARF abbreviation tables", () => {
     });
   });
 
-  it("rejects a duplicate code, a children flag other than 0 or 1, and an offset past the section", () => {
+  it("rejects duplicate codes and a children flag other than 0 or 1", () => {
     const entry = Buffer.concat([
       uleb(7),
       uleb(0x11),
@@ -55,10 +70,13 @@ describe("DWARF abbreviation tables", () => {
       kind: "malformed",
       message: "Abbreviation children flag is not 0 or 1",
     });
-    expect(cache(Buffer.from([0])).get(4)).toMatchObject({
-      kind: "malformed",
-      message: "Abbreviation offset is outside .debug_abbrev",
-    });
+  });
+
+  it("rejects offsets outside the section, including the exact end", () => {
+    const table = cache(Buffer.of(0));
+    for (const offset of [-1, 1, 4])
+      expect(table.get(offset)).toEqual({ kind: "out-of-range" });
+    expect(cache(Buffer.alloc(0)).get(0)).toEqual({ kind: "out-of-range" });
   });
 
   it("stops at the abbreviation entry budget", () => {
@@ -75,6 +93,25 @@ describe("DWARF abbreviation tables", () => {
     );
     const parsed = cache(Buffer.concat(entries)).get(0);
     expect(parsed.kind).toBe("budget");
+  });
+
+  it.each([
+    { name: 0, form: 0x0b },
+    { name: 0x25, form: 0 },
+  ])("rejects a half-zero attribute pair $name/$form", (attribute) => {
+    expect(cache(compileUnitAbbrev([attribute])).get(0)).toMatchObject({
+      kind: "malformed",
+    });
+  });
+
+  it("accepts unknown nonzero attributes before the zero-pair terminator", () => {
+    const attribute = { name: 0x2001, form: 0x0b };
+    const parsed = cache(compileUnitAbbrev([attribute])).get(0);
+    expect(parsed.kind).toBe("ok");
+    if (parsed.kind !== "ok") return;
+    expect(parsed.entries.get(1)?.attributes).toEqual([
+      { ...attribute, implicit: null },
+    ]);
   });
 
   it("applies the entry budget per table and evicts instead of refusing a later table", () => {

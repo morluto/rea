@@ -7,6 +7,7 @@ import {
 import { laterItemFields } from "./environmentStateWriteApply.js";
 import type { WriteDraft, WriteIo } from "./environmentStateWriteEffects.js";
 import type { StateWritePlan } from "./environmentStateWriteRules.js";
+import { requireStampMembers } from "./environmentStateWriteStamps.js";
 
 const renders = (
   plan: StateWritePlan,
@@ -54,7 +55,37 @@ const renders = (
   );
 };
 
+export const noteNumericReceipt = (
+  draft: WriteDraft,
+  io: WriteIo,
+  ordinal: number,
+  id: string,
+): void => {
+  const { effect, response } = draft.plan;
+  if (
+    (effect !== "update" && effect !== "delete") ||
+    response?.shape !== "identity" ||
+    !response.pointer ||
+    (ordinal !== response.ordinal && draft.numericReceipt === undefined)
+  )
+    return;
+  const pointer = response.pointer;
+  const value = io.withBody(ordinal, (body) =>
+    body === undefined ? undefined : at(body, pointer),
+  );
+  if (ordinal === response.ordinal && typeof value === "number")
+    draft.numericReceipt = { first: value, distinct: false, mismatch: false };
+  const receipt = draft.numericReceipt;
+  if (receipt === undefined) return;
+  if (typeof value !== "number" || String(value) !== id)
+    receipt.mismatch = true;
+  else if (value !== receipt.first) receipt.distinct = true;
+};
+
 const steady = (plan: StateWritePlan, draft: WriteDraft): boolean => {
+  const receipt = draft.numericReceipt;
+  if (receipt !== undefined && (!receipt.distinct || receipt.mismatch))
+    return false;
   if (plan.address?.by !== "action") return true;
   const set = plan.rules.flatMap((rule) =>
     rule.rule === "set" ? [rule.field] : [],
@@ -94,6 +125,8 @@ export const writeVerdict = (
     else if (!renders(plan, input)) plan.reason = "incomplete-entities";
   }
   plan.served = plan.reason === null;
+  if (plan.served && plan.effect === "update" && plan.body !== null)
+    requireStampMembers(plan.body, plan.rules);
   plan.checked_record_ordinals = [...new Set(draft.confirmed)];
   return { ...plan };
 };

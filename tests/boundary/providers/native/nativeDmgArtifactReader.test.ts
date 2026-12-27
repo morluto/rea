@@ -33,13 +33,13 @@ import {
   translateArtifactFailure,
 } from "../../../../src/resources/index.js";
 
+const IMAGE = "/tmp/image.dmg";
+
 const createAttachedReader = async (
-  path: string,
-  environment: Readonly<NodeJS.ProcessEnv>,
-  signal?: AbortSignal,
   host?: NativeDmgHost,
+  { path = IMAGE, signal }: { path?: string; signal?: AbortSignal } = {},
 ): Promise<NativeDmgArtifactReader> => {
-  const reader = new NativeDmgArtifactReader(path, environment, host);
+  const reader = new NativeDmgArtifactReader(path, process.env, host);
   try {
     for await (const _entry of reader.entries(signal)) {
       // Force lazy initialization while keeping the existing lifecycle tests concise.
@@ -111,63 +111,104 @@ const createMountFixture = () => {
   };
 };
 
-const createOmittedInventoryHost = () => {
+type DmgEntity = { "dev-entry": string; "mount-point"?: string };
+type DmgCommand = "verify" | "info" | "attach" | "detach";
+type DmgAnswer = Awaited<ReturnType<NativeDmgHost["run"]>>;
+interface MountState {
+  calls: string[][];
+  attached: boolean;
+  mountRoot: string;
+  mountPoint: string;
+}
+const succeeded = (stdout = ""): DmgAnswer => ({ stdout, exitCode: 0 });
+
+const mountedImageHost = ({
+  entities = (mountPoint: string): DmgEntity[] => [
+    { "dev-entry": "/dev/disk24", "mount-point": mountPoint },
+  ],
+  path = IMAGE,
+  contents,
+  on = {},
+}: {
+  entities?: (mountPoint: string) => DmgEntity[];
+  path?: string;
+  contents?: string;
+  on?: Partial<
+    Record<
+      DmgCommand,
+      (
+        arguments_: readonly string[],
+        signal?: AbortSignal,
+      ) => DmgAnswer | undefined | Promise<DmgAnswer | undefined>
+    >
+  >;
+} = {}) => {
   const mount = createMountFixture();
-  const state: {
-    calls: string[][];
-    mountRoot: string | undefined;
-    mountPoint: string | undefined;
-    inventoryMode: "omitted" | "listed";
-    attached: boolean;
-    detachAttempts: number;
-  } = {
+  const state: MountState = {
     calls: [],
-    mountRoot: undefined,
-    mountPoint: undefined,
-    inventoryMode: "omitted",
     attached: false,
-    detachAttempts: 0,
+    mountRoot: "",
+    mountPoint: "",
+  };
+  const mountImage = async (arguments_: readonly string[]) => {
+    Object.assign(state, await mount.createVolume(arguments_, contents));
+    state.attached = true;
   };
   const host: NativeDmgHost = {
-    async run(arguments_) {
-      state.calls.push([...arguments_]);
-      if (arguments_[0] === "info")
-        return {
-          stdout:
-            state.attached &&
-            state.inventoryMode === "listed" &&
-            state.mountPoint !== undefined
-              ? infoPlist("/tmp/image.dmg", [
-                  {
-                    "dev-entry": "/dev/disk24",
-                    "mount-point": state.mountPoint,
-                  },
-                ])
-              : emptyInfoPlist,
-          exitCode: 0,
-        };
-      if (arguments_[0] === "detach") {
-        state.detachAttempts += 1;
-        if (state.detachAttempts < 5)
-          return { stdout: "", stderr: "device busy", exitCode: 1 };
-        state.attached = false;
-        return { stdout: "", exitCode: 0 };
-      }
-      if (arguments_[0] !== "attach") return { stdout: "", exitCode: 0 };
-      const mounted = await mount.createVolume(arguments_, "owned mount");
-      state.mountRoot = mounted.mountRoot;
-      state.mountPoint = mounted.mountPoint;
-      state.attached = true;
-      return {
-        stdout: attachPlist([
-          { "dev-entry": "/dev/disk24", "mount-point": state.mountPoint },
-        ]),
-        exitCode: 0,
-      };
-    },
     delay: () => Promise.resolve(),
+    async run(arguments_, signal) {
+      state.calls.push([...arguments_]);
+      const command = arguments_[0] as DmgCommand;
+      const answer = await on[command]?.(arguments_, signal);
+      if (answer !== undefined) return answer;
+      if (command === "attach") {
+        await mountImage(arguments_);
+        return succeeded(attachPlist(entities(state.mountPoint)));
+      }
+      if (command === "info")
+        return succeeded(
+          state.attached
+            ? infoPlist(path, entities(state.mountPoint))
+            : emptyInfoPlist,
+        );
+      if (command === "detach") state.attached = false;
+      return succeeded();
+    },
   };
-  return { host, state };
+  return {
+    host,
+    state,
+    mount,
+    mountImage,
+    operations: () => state.calls.map(([operation]) => operation),
+    detached: () => state.calls.filter(([operation]) => operation === "detach"),
+  };
+};
+
+const createOmittedInventoryHost = () => {
+  const image = mountedImageHost({
+    contents: "owned mount",
+    on: {
+      info: () =>
+        state.inventoryMode === "omitted"
+          ? succeeded(emptyInfoPlist)
+          : undefined,
+      detach: () => {
+        state.detachAttempts += 1;
+        return state.detachAttempts < 5
+          ? { stdout: "", stderr: "device busy", exitCode: 1 }
+          : undefined;
+      },
+    },
+  });
+  const state: MountState & {
+    inventoryMode: "omitted" | "listed";
+    detachAttempts: number;
+  } = Object.assign(image.state, {
+    inventoryMode: "omitted" as const,
+    detachAttempts: 0,
+  });
+  return { host: image.host, state };
 };
 
 describe("DMG inventory reader ownership", () => {
@@ -178,48 +219,31 @@ describe("DMG inventory reader ownership", () => {
     image.write("koly", 0, "ascii");
     await writeFile(path, image);
 
-    const calls: string[][] = [];
-    const mount = createMountFixture();
-    let attached = false;
-    let mountPoint: string | undefined;
     let infoAvailable = false;
-    const host: NativeDmgHost = {
-      async run(arguments_) {
-        calls.push([...arguments_]);
-        if (arguments_[0] === "verify") return { stdout: "", exitCode: 0 };
-        if (arguments_[0] === "info") {
-          if (!attached) return { stdout: emptyInfoPlist, exitCode: 0 };
-          if (!infoAvailable)
-            return {
-              stdout: "",
-              stderr: "temporary hdiutil info failure",
-              exitCode: 1,
-            };
-          return {
-            stdout: infoPlist(path, [
-              {
-                "dev-entry": "/dev/disk-inventory-owner",
-                ...(mountPoint === undefined
-                  ? {}
-                  : { "mount-point": mountPoint }),
-              },
-            ]),
-            exitCode: 0,
-          };
-        }
-        if (arguments_[0] === "attach") {
-          ({ mountPoint } = await mount.createVolume(arguments_, "owned"));
-          attached = true;
-          return { stdout: "malformed attach plist", exitCode: 0 };
-        }
-        if (arguments_[0] === "detach") {
-          attached = false;
-          return { stdout: "", exitCode: 0 };
-        }
-        throw new Error(`unexpected hdiutil command: ${arguments_[0] ?? ""}`);
+    const mounted = mountedImageHost({
+      path,
+      contents: "owned",
+      entities: (mountPoint) => [
+        {
+          "dev-entry": "/dev/disk-inventory-owner",
+          "mount-point": mountPoint,
+        },
+      ],
+      on: {
+        info: () =>
+          mounted.state.attached && !infoAvailable
+            ? {
+                stdout: "",
+                stderr: "temporary hdiutil info failure",
+                exitCode: 1,
+              }
+            : undefined,
+        attach: async (arguments_) => {
+          await mounted.mountImage(arguments_);
+          return succeeded("malformed attach plist");
+        },
       },
-      delay: () => Promise.resolve(),
-    };
+    });
 
     let reader: NativeDmgArtifactReader | undefined;
     let closeCalls = 0;
@@ -231,7 +255,11 @@ describe("DMG inventory reader ownership", () => {
           path,
           { resourceScope },
           (inputPath, _format, environment) => {
-            reader = new NativeDmgArtifactReader(inputPath, environment, host);
+            reader = new NativeDmgArtifactReader(
+              inputPath,
+              environment,
+              mounted.host,
+            );
             const closeReader = reader.close.bind(reader);
             reader.close = () => {
               closeCalls += 1;
@@ -255,16 +283,15 @@ describe("DMG inventory reader ownership", () => {
     if (reader === undefined)
       throw new Error("Inventory did not construct its DMG reader");
     expect(closeCalls).toBe(1);
-    const mountRoot = mount.root();
-    if (mountRoot === undefined) throw new Error("missing owned mount root");
+    const { mountRoot } = mounted.state;
     expect(await realpath(mountRoot)).toBe(mountRoot);
 
     infoAvailable = true;
     await resourceScope.close();
     expect(closeCalls).toBe(2);
-    expect(attached).toBe(false);
+    expect(mounted.state.attached).toBe(false);
     await expect(realpath(mountRoot)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(calls.map(([operation]) => operation)).toEqual([
+    expect(mounted.operations()).toEqual([
       "verify",
       "info",
       "attach",
@@ -319,48 +346,33 @@ describe("native DMG lazy initialization", () => {
   });
 
   it("waits for a shared attach before close and rejects its pending entries", async () => {
-    const calls: string[][] = [];
-    const mount = createMountFixture();
     let markAttachStarted = (): void => {};
     const attachStarted = new Promise<void>((resolve) => {
       markAttachStarted = resolve;
     });
-    let finishAttach = (_result: {
-      readonly stdout: string;
-      readonly exitCode: number;
-    }): void => {};
-    let attached = false;
-    let mountPoint: string | undefined;
-    const host: NativeDmgHost = {
-      async run(arguments_) {
-        calls.push([...arguments_]);
-        if (arguments_[0] === "info")
-          return {
-            stdout:
-              !attached || mountPoint === undefined
-                ? emptyInfoPlist
-                : infoPlist("/tmp/image.dmg", [
-                    { "dev-entry": "/dev/disk70", "mount-point": mountPoint },
-                  ]),
-            exitCode: 0,
-          };
-        if (arguments_[0] === "attach") {
-          const mounted = await mount.createVolume(arguments_, "owned");
-          mountPoint = mounted.mountPoint;
+    let finishAttach = (): void => {};
+    const attachFinished = new Promise<void>((resolve) => {
+      finishAttach = resolve;
+    });
+    const image = mountedImageHost({
+      contents: "owned",
+      on: {
+        attach: async (arguments_) => {
+          await image.mountImage(arguments_);
           markAttachStarted();
-          return new Promise((resolve) => {
-            finishAttach = resolve;
-          });
-        }
-        if (arguments_[0] === "detach") attached = false;
-        return { stdout: "", exitCode: 0 };
+          await attachFinished;
+          return succeeded(
+            attachPlist([
+              {
+                "dev-entry": "/dev/disk24",
+                "mount-point": image.state.mountPoint,
+              },
+            ]),
+          );
+        },
       },
-    };
-    const reader = new NativeDmgArtifactReader(
-      "/tmp/image.dmg",
-      process.env,
-      host,
-    );
+    });
+    const reader = new NativeDmgArtifactReader(IMAGE, process.env, image.host);
 
     const entries = entryPaths(reader);
     await attachStarted;
@@ -371,80 +383,38 @@ describe("native DMG lazy initialization", () => {
     await Promise.resolve();
     expect(closeFinished).toBe(false);
 
-    attached = true;
-    finishAttach({
-      stdout: attachPlist([
-        { "dev-entry": "/dev/disk70", "mount-point": mountPoint ?? "" },
-      ]),
-      exitCode: 0,
-    });
+    finishAttach();
 
     await expect(entries).rejects.toMatchObject({ reason: "unavailable" });
     await closing;
-    expect(calls.filter(([operation]) => operation === "attach")).toHaveLength(
-      1,
-    );
-    expect(calls.filter(([operation]) => operation === "detach")).toEqual([
-      ["detach", "/dev/disk70"],
-    ]);
     expect(
-      await realpath(mount.root() ?? "").catch(() => undefined),
+      image.operations().filter((operation) => operation === "attach"),
+    ).toHaveLength(1);
+    expect(image.detached()).toEqual([["detach", "/dev/disk24"]]);
+    expect(
+      await realpath(image.state.mountRoot).catch(() => undefined),
     ).toBeUndefined();
   });
 });
 
 describe("native DMG directory ownership", () => {
   it("closes unread member streams and suspended traversal handles before detach", async () => {
-    const calls: string[][] = [];
-    const mount = createMountFixture();
-    let attached = false;
-    let mountPoint: string | undefined;
     let unread: Readable | undefined;
     let unreadHandleRejectedAtDetach = false;
-    const host: NativeDmgHost = {
-      async run(arguments_) {
-        calls.push([...arguments_]);
-        if (arguments_[0] === "info")
-          return {
-            stdout:
-              !attached || mountPoint === undefined
-                ? emptyInfoPlist
-                : infoPlist("/tmp/image.dmg", [
-                    {
-                      "dev-entry": "/dev/disk-unread",
-                      "mount-point": mountPoint,
-                    },
-                  ]),
-            exitCode: 0,
-          };
-        if (arguments_[0] === "detach") {
-          if (unread !== undefined) {
-            try {
-              await unread[Symbol.asyncIterator]().next();
-            } catch {
+    const image = mountedImageHost({
+      contents: "unread bytes",
+      on: {
+        detach: async () => {
+          await unread?.[Symbol.asyncIterator]()
+            .next()
+            .catch(() => {
               unreadHandleRejectedAtDetach = true;
-            }
-          }
-          attached = false;
-          return { stdout: "", exitCode: 0 };
-        }
-        if (arguments_[0] !== "attach") return { stdout: "", exitCode: 0 };
-        ({ mountPoint } = await mount.createVolume(arguments_, "unread bytes"));
-        attached = true;
-        return {
-          stdout: attachPlist([
-            { "dev-entry": "/dev/disk-unread", "mount-point": mountPoint },
-          ]),
-          exitCode: 0,
-        };
+            });
+          return undefined;
+        },
       },
-    };
-    const reader = await createAttachedReader(
-      "/tmp/image.dmg",
-      process.env,
-      undefined,
-      host,
-    );
+    });
+    const reader = await createAttachedReader(image.host);
     let fileEntry: ArtifactEntry | undefined;
     for await (const entry of reader.entries())
       if (entry.path.endsWith("/hello.txt")) fileEntry = entry;
@@ -454,11 +424,9 @@ describe("native DMG directory ownership", () => {
     const first = await iterator.next();
     if (first.done) throw new Error("expected a mounted directory entry");
     await reader.close();
-    expect(calls.filter(([operation]) => operation === "detach")).toEqual([
-      ["detach", "/dev/disk-unread"],
-    ]);
+    expect(image.detached()).toEqual([["detach", "/dev/disk24"]]);
     expect(unreadHandleRejectedAtDetach).toBe(true);
-    await expect(realpath(mount.root() ?? "")).rejects.toMatchObject({
+    await expect(realpath(image.state.mountRoot)).rejects.toMatchObject({
       code: "ENOENT",
     });
     await expect(iterator.next()).rejects.toMatchObject({
@@ -508,12 +476,7 @@ describe("native DMG traversal shutdown", () => {
         }
       });
     try {
-      const reader = await createAttachedReader(
-        "/tmp/image.dmg",
-        process.env,
-        undefined,
-        host,
-      );
+      const reader = await createAttachedReader(host);
       gateAdvance = true;
       const iterator = reader.entries()[Symbol.asyncIterator]();
       const advancing = iterator.next();
@@ -528,7 +491,7 @@ describe("native DMG traversal shutdown", () => {
       });
       await closing;
       expect(state.detachAttempts).toBe(5);
-      await expect(realpath(state.mountRoot ?? "")).rejects.toMatchObject({
+      await expect(realpath(state.mountRoot)).rejects.toMatchObject({
         code: "ENOENT",
       });
     } finally {
@@ -548,12 +511,7 @@ describe("native DMG directory close recovery", () => {
         throw new Error("injected directory close failure");
       });
     try {
-      const reader = await createAttachedReader(
-        "/tmp/image.dmg",
-        process.env,
-        undefined,
-        host,
-      );
+      const reader = await createAttachedReader(host);
       const failure = await reader.close().catch((cause: unknown) => cause);
       expect(failure).toMatchObject({
         reason: "io",
@@ -565,12 +523,12 @@ describe("native DMG directory close recovery", () => {
         },
       });
       expect(state.detachAttempts).toBe(4);
-      expect(await realpath(state.mountRoot ?? "")).toBe(state.mountRoot);
+      expect(await realpath(state.mountRoot)).toBe(state.mountRoot);
 
       await reader.close();
       expect(closeDirectory).toHaveBeenCalledTimes(2);
       expect(state.detachAttempts).toBe(5);
-      await expect(realpath(state.mountRoot ?? "")).rejects.toMatchObject({
+      await expect(realpath(state.mountRoot)).rejects.toMatchObject({
         code: "ENOENT",
       });
     } finally {
@@ -581,50 +539,9 @@ describe("native DMG directory close recovery", () => {
 
 describe("native DMG artifact reader", () => {
   it("uses plist attachment metadata and detaches returned devices", async () => {
-    const calls: string[][] = [];
-    const mount = createMountFixture();
-    let attached = false;
-    let mountPoint: string | undefined;
-    const host: NativeDmgHost = {
-      async run(arguments_) {
-        const args = [...arguments_];
-        calls.push(args);
-        if (args[0] === "info")
-          return {
-            stdout: attached
-              ? infoPlist("/tmp/image.dmg", [
-                  {
-                    "dev-entry": "/dev/disk-fixture",
-                    ...(mountPoint === undefined
-                      ? {}
-                      : { "mount-point": mountPoint }),
-                  },
-                ])
-              : emptyInfoPlist,
-            exitCode: 0,
-          };
-        if (args[0] === "detach") {
-          attached = false;
-          return { stdout: "", exitCode: 0 };
-        }
-        if (args[0] !== "attach") return { stdout: "", exitCode: 0 };
-        ({ mountPoint } = await mount.createVolume(args, "hello"));
-        attached = true;
-        return {
-          stdout: attachPlist([
-            { "dev-entry": "/dev/disk-fixture", "mount-point": mountPoint },
-          ]),
-          exitCode: 0,
-        };
-      },
-    };
-    const reader = await createAttachedReader(
-      "/tmp/image.dmg",
-      process.env,
-      undefined,
-      host,
-    );
-    if (mountPoint === undefined) throw new Error("expected mounted directory");
+    const image = mountedImageHost({ contents: "hello" });
+    const reader = await createAttachedReader(image.host);
+    const { calls, mountPoint } = image.state;
     if (process.platform !== "win32")
       await execFileOutput("mkfifo", [join(mountPoint, "special.pipe")]);
     const entries = [];
@@ -645,37 +562,28 @@ describe("native DMG artifact reader", () => {
     expect(reader.provenance()[0]?.tool).toBe("/usr/bin/hdiutil");
     await reader.close();
     expect(calls).toContainEqual(["verify", "/tmp/image.dmg"]);
-    expect(calls).toContainEqual(["detach", "/dev/disk-fixture"]);
+    expect(calls).toContainEqual(["detach", "/dev/disk24"]);
   });
 
   it("retains the root and reports unknown ownership when recovery discovery fails", async () => {
-    const mount = createMountFixture();
-    const host: NativeDmgHost = {
-      run(arguments_) {
-        if (arguments_[0] === "info") {
-          if (mount.root() === undefined)
-            return Promise.resolve({
-              stdout: emptyInfoPlist,
-              exitCode: 0,
-            });
-          return Promise.resolve({
-            stdout: "unavailable info plist",
-            stderr: "hdiutil info failed",
-            exitCode: 1,
-          });
-        }
-        if (arguments_[0] !== "attach")
-          return Promise.resolve({ stdout: "", exitCode: 0 });
-        mount.rememberRoot(arguments_);
-        return Promise.resolve({
-          stdout: build({ unexpected: true }),
-          exitCode: 0,
-        });
+    const image = mountedImageHost({
+      on: {
+        info: () =>
+          image.mount.root() === undefined
+            ? undefined
+            : {
+                stdout: "unavailable info plist",
+                stderr: "hdiutil info failed",
+                exitCode: 1,
+              },
+        attach: (arguments_) => {
+          image.mount.rememberRoot(arguments_);
+          return succeeded(build({ unexpected: true }));
+        },
       },
-    };
-    await expect(
-      createAttachedReader("/tmp/image.dmg", process.env, undefined, host),
-    ).rejects.toMatchObject({
+    });
+    const { host, mount } = image;
+    await expect(createAttachedReader(host)).rejects.toMatchObject({
       reason: "io",
       cleanup: {
         resources: expect.arrayContaining([
@@ -694,12 +602,7 @@ describe("native DMG artifact reader", () => {
 describe("DMG attach recovery", () => {
   it("keeps attach-output ownership when the first inventory omits the mount", async () => {
     const { host, state } = createOmittedInventoryHost();
-    const reader = await createAttachedReader(
-      "/tmp/image.dmg",
-      process.env,
-      undefined,
-      host,
-    );
+    const reader = await createAttachedReader(host);
     await expect(reader.close()).rejects.toMatchObject({
       reason: "unavailable",
       cleanup: {
@@ -710,85 +613,57 @@ describe("DMG attach recovery", () => {
       },
     });
     expect(state.detachAttempts).toBe(4);
-    expect(await realpath(state.mountRoot ?? "")).toBe(state.mountRoot);
+    expect(await realpath(state.mountRoot)).toBe(state.mountRoot);
 
     state.inventoryMode = "listed";
     await reader.close();
     expect(state.detachAttempts).toBe(5);
     expect(
-      await realpath(state.mountRoot ?? "").catch(() => undefined),
+      await realpath(state.mountRoot).catch(() => undefined),
     ).toBeUndefined();
   });
 });
 
 describe("DMG rooted ownership isolation", () => {
   it("detaches its rooted group while leaving a concurrent foreign image alone", async () => {
-    const calls: string[][] = [];
-    const mount = createMountFixture();
-    let mountPoint: string | undefined;
-    let ownedAttached = false;
-    const host: NativeDmgHost = {
-      async run(arguments_) {
-        calls.push([...arguments_]);
-        if (arguments_[0] === "info")
-          return {
-            stdout:
-              !ownedAttached || mountPoint === undefined
-                ? emptyInfoPlist
-                : build({
-                    images: [
-                      {
-                        "image-path": "/tmp/image.dmg",
-                        "system-entities": [
-                          {
-                            "dev-entry": "/dev/disk26",
-                            "mount-point": mountPoint,
-                          },
-                        ],
-                      },
-                      {
-                        "image-path": "/tmp/foreign.dmg",
-                        "system-entities": [
-                          {
-                            "dev-entry": "/dev/disk99",
-                            "mount-point": "/Volumes/Foreign",
-                          },
-                        ],
-                      },
-                    ],
-                  }),
-            exitCode: 0,
-          };
-        if (arguments_[0] === "detach") {
-          if (arguments_[1] === "/dev/disk26") ownedAttached = false;
-          return { stdout: "", exitCode: 0 };
-        }
-        if (arguments_[0] !== "attach") return { stdout: "", exitCode: 0 };
-        ({ mountPoint } = await mount.createVolume(arguments_));
-        ownedAttached = true;
-        return {
-          stdout: attachPlist([
-            { "dev-entry": "/dev/disk26", "mount-point": mountPoint },
-          ]),
-          exitCode: 0,
-        };
+    const image = mountedImageHost({
+      on: {
+        info: () =>
+          image.state.attached
+            ? succeeded(
+                build({
+                  images: [
+                    {
+                      "image-path": IMAGE,
+                      "system-entities": [
+                        {
+                          "dev-entry": "/dev/disk24",
+                          "mount-point": image.state.mountPoint,
+                        },
+                      ],
+                    },
+                    {
+                      "image-path": "/tmp/foreign.dmg",
+                      "system-entities": [
+                        {
+                          "dev-entry": "/dev/disk99",
+                          "mount-point": "/Volumes/Foreign",
+                        },
+                      ],
+                    },
+                  ],
+                }),
+              )
+            : undefined,
       },
-    };
+    });
 
-    const reader = await createAttachedReader(
-      "/tmp/image.dmg",
-      process.env,
-      undefined,
-      host,
-    );
+    const reader = await createAttachedReader(image.host);
     await reader.close();
-    expect(calls.filter(([operation]) => operation === "detach")).toEqual([
-      ["detach", "/dev/disk26"],
-    ]);
-    expect(ownedAttached).toBe(false);
-    expect(calls).not.toContainEqual(["detach", "/dev/disk99"]);
+    expect(image.detached()).toEqual([["detach", "/dev/disk24"]]);
+    expect(image.state.attached).toBe(false);
     expect(
-      await realpath(mount.root() ?? "").catch(() => undefined),
+      await realpath(image.state.mountRoot).catch(() => undefined),
     ).toBeUndefined();
   });
 });
@@ -822,9 +697,9 @@ describe("DMG failed attach output recovery", () => {
       },
     };
 
-    await expect(
-      createAttachedReader("/tmp/image.dmg", process.env, undefined, host),
-    ).rejects.toThrow(/hdiutil attach failed/u);
+    await expect(createAttachedReader(host)).rejects.toThrow(
+      /hdiutil attach failed/u,
+    );
     expect(calls).toContainEqual(["detach", "/dev/disk25"]);
     expect(
       await realpath(mount.root() ?? "").catch(() => undefined),
@@ -834,58 +709,35 @@ describe("DMG failed attach output recovery", () => {
 
 describe("DMG attach fallback recovery", () => {
   it("recovers a mounted image after the attach plist is malformed", async () => {
-    const calls: string[][] = [];
-    const mount = createMountFixture();
-    let attached = false;
-    let mountPoint: string | undefined;
-    const host: NativeDmgHost = {
-      async run(arguments_) {
-        calls.push([...arguments_]);
-        if (arguments_[0] === "info")
-          return {
-            stdout:
-              !attached || mountPoint === undefined
-                ? emptyInfoPlist
-                : infoPlist("/tmp/image.dmg", [
-                    { "dev-entry": "/dev/disk20" },
-                    {
-                      "dev-entry": "/dev/disk20s1",
-                      "mount-point": mountPoint,
-                    },
-                  ]),
-            exitCode: 0,
-          };
-        if (arguments_[0] === "detach") {
-          attached = false;
-          return { stdout: "", exitCode: 0 };
-        }
-        if (arguments_[0] !== "attach") return { stdout: "", exitCode: 0 };
-        ({ mountPoint } = await mount.createVolume(
-          arguments_,
-          "recovered mount",
-        ));
-        attached = true;
-        return { stdout: "{invalid plist", exitCode: 0 };
+    const image = mountedImageHost({
+      contents: "recovered mount",
+      entities: (mountPoint) => [
+        { "dev-entry": "/dev/disk20" },
+        { "dev-entry": "/dev/disk20s1", "mount-point": mountPoint },
+      ],
+      on: {
+        attach: async (arguments_) => {
+          await image.mountImage(arguments_);
+          return succeeded("{invalid plist");
+        },
       },
-    };
+    });
 
-    await expect(
-      createAttachedReader("/tmp/image.dmg", process.env, undefined, host),
-    ).rejects.toMatchObject({
+    await expect(createAttachedReader(image.host)).rejects.toMatchObject({
       name: "ArtifactReaderFailure",
       reason: "io",
       message: "hdiutil returned a malformed attachment plist",
     });
-    expect(calls.map(([operation]) => operation)).toEqual([
+    expect(image.operations()).toEqual([
       "verify",
       "info",
       "attach",
       "info",
       "detach",
     ]);
-    expect(calls).toContainEqual(["detach", "/dev/disk20"]);
+    expect(image.detached()).toEqual([["detach", "/dev/disk20"]]);
     expect(
-      await realpath(mount.root() ?? "").catch(() => undefined),
+      await realpath(image.state.mountRoot).catch(() => undefined),
     ).toBeUndefined();
   });
 
@@ -913,9 +765,7 @@ describe("DMG attach fallback recovery", () => {
       },
     };
 
-    await expect(
-      createAttachedReader("/tmp/image.dmg", process.env, undefined, host),
-    ).rejects.toMatchObject({
+    await expect(createAttachedReader(host)).rejects.toMatchObject({
       reason: "unavailable",
       cleanup: {
         resources: expect.arrayContaining([
@@ -935,7 +785,6 @@ describe("DMG attach cancellation and preexisting mounts", () => {
   it.each(["owned cancellation", "opaque AbortError"] as const)(
     "waits for an aborted attach result before discovering and detaching its mount (%s)",
     async (kind) => {
-      const calls: string[][] = [];
       const controller = new AbortController();
       const reason = { request: "cancel DMG attach" };
       const commandFailure =
@@ -950,61 +799,33 @@ describe("DMG attach cancellation and preexisting mounts", () => {
               },
             )
           : Object.assign(new Error("attach aborted"), { name: "AbortError" });
-      const mount = createMountFixture();
       let markAttachStarted = (): void => {};
       const attachStarted = new Promise<void>((resolveStarted) => {
         markAttachStarted = resolveStarted;
       });
-      let attached = false;
-      let mountPoint: string | undefined;
-      const host: NativeDmgHost = {
-        async run(arguments_, signal) {
-          calls.push([...arguments_]);
-          if (arguments_[0] === "info")
-            return {
-              stdout:
-                !attached || mountPoint === undefined
-                  ? emptyInfoPlist
-                  : infoPlist("/tmp/image.dmg", [
-                      {
-                        "dev-entry": "/dev/disk21",
-                        "mount-point": mountPoint,
-                      },
-                    ]),
-              exitCode: 0,
-            };
-          if (arguments_[0] === "detach") {
-            attached = false;
-            return { stdout: "", exitCode: 0 };
-          }
-          if (arguments_[0] !== "attach") return { stdout: "", exitCode: 0 };
-          mountPoint = join(mount.rememberRoot(arguments_), "Fixture");
-          markAttachStarted();
-          return new Promise((_, reject) => {
-            signal?.addEventListener(
-              "abort",
-              () => {
-                void mkdir(mountPoint ?? "").then(async () => {
-                  attached = true;
-                  await writeFile(
-                    join(mountPoint ?? "", "hello.txt"),
-                    "after exit",
-                  );
-                  reject(commandFailure);
-                });
-              },
-              { once: true },
-            );
-          });
+      const image = mountedImageHost({
+        contents: "after exit",
+        on: {
+          attach: (arguments_, signal) => {
+            image.mount.rememberRoot(arguments_);
+            markAttachStarted();
+            return new Promise((_resolve, reject) => {
+              signal?.addEventListener(
+                "abort",
+                () =>
+                  void image
+                    .mountImage(arguments_)
+                    .then(() => reject(commandFailure)),
+                { once: true },
+              );
+            });
+          },
         },
-      };
+      });
 
-      const creating = createAttachedReader(
-        "/tmp/image.dmg",
-        process.env,
-        controller.signal,
-        host,
-      );
+      const creating = createAttachedReader(image.host, {
+        signal: controller.signal,
+      });
       await attachStarted;
       controller.abort(reason);
       const failure: unknown = await creating.catch((cause: unknown) => cause);
@@ -1017,16 +838,16 @@ describe("DMG attach cancellation and preexisting mounts", () => {
       if (kind === "owned cancellation")
         expect(failure.cancellation?.reason).toBe(reason);
       else expect(failure.cancellation).toBeUndefined();
-      expect(calls.map(([operation]) => operation)).toEqual([
+      expect(image.operations()).toEqual([
         "verify",
         "info",
         "attach",
         "info",
         "detach",
       ]);
-      expect(calls).toContainEqual(["detach", "/dev/disk21"]);
-      expect(attached).toBe(false);
-      await expect(realpath(mount.root() ?? "")).rejects.toMatchObject({
+      expect(image.detached()).toEqual([["detach", "/dev/disk24"]]);
+      expect(image.state.attached).toBe(false);
+      await expect(realpath(image.state.mountRoot)).rejects.toMatchObject({
         code: "ENOENT",
       });
     },
@@ -1061,9 +882,9 @@ describe("DMG attach cancellation and preexisting mounts", () => {
       },
     };
 
-    await expect(
-      createAttachedReader("/tmp/image.dmg", process.env, undefined, host),
-    ).rejects.toMatchObject({ reason: "path" });
+    await expect(createAttachedReader(host)).rejects.toMatchObject({
+      reason: "path",
+    });
     expect(calls.filter(([operation]) => operation === "detach")).toEqual([]);
     expect(calls.map(([operation]) => operation)).toEqual([
       "verify",
@@ -1103,9 +924,7 @@ describe("native DMG command failure diagnostics", () => {
       },
     };
 
-    await expect(
-      createAttachedReader("/tmp/image.dmg", process.env, undefined, host),
-    ).rejects.toMatchObject({
+    await expect(createAttachedReader(host)).rejects.toMatchObject({
       reason: "unavailable",
       message: expect.stringContaining('"code":"ENOENT"'),
       cleanup: undefined,
@@ -1124,7 +943,7 @@ describe("native DMG command failure diagnostics", () => {
 describe("native DMG command diagnostics", () => {
   it("keeps unknown attach failures unavailable with command evidence", async () => {
     await expect(
-      createAttachedReader("/tmp/image.dmg", process.env, undefined, {
+      createAttachedReader({
         run(arguments_) {
           if (arguments_[0] === "verify")
             return Promise.resolve({ stdout: "", exitCode: 0 });
@@ -1150,7 +969,7 @@ describe("native DMG command diagnostics", () => {
 
   it("distinguishes child launch and host permission failures", async () => {
     await expect(
-      createAttachedReader("/tmp/image.dmg", process.env, undefined, {
+      createAttachedReader({
         run: () =>
           Promise.reject(
             Object.assign(new Error("could not launch hdiutil"), {
@@ -1165,7 +984,7 @@ describe("native DMG command diagnostics", () => {
     });
 
     await expect(
-      createAttachedReader("/tmp/image.dmg", process.env, undefined, {
+      createAttachedReader({
         run: () =>
           Promise.reject(
             Object.assign(new Error("permission denied"), {
@@ -1201,25 +1020,19 @@ describe("native DMG verification resource availability", () => {
     });
     const timeouts: number[] = [];
     let attempts = 0;
-    const reader = await createAttachedReader(
-      "/tmp/image.dmg",
-      process.env,
-      undefined,
-      {
-        ...host,
-        delay: delays,
-        async run(arguments_, signal, options) {
-          if (arguments_[0] === "verify") {
-            attempts += 1;
-            if (options === undefined)
-              throw new Error("missing verify deadline");
-            timeouts.push(options.timeoutMs);
-            if (attempts < 5) return transientFailure;
-          }
-          return host.run(arguments_, signal, options);
-        },
+    const reader = await createAttachedReader({
+      ...host,
+      delay: delays,
+      async run(arguments_, signal, options) {
+        if (arguments_[0] === "verify") {
+          attempts += 1;
+          if (options === undefined) throw new Error("missing verify deadline");
+          timeouts.push(options.timeoutMs);
+          if (attempts < 5) return transientFailure;
+        }
+        return host.run(arguments_, signal, options);
       },
-    );
+    });
     onTestFinished(() => reader.close());
     expect(attempts).toBe(5);
     expect(now).toBeGreaterThan(750);
@@ -1408,9 +1221,7 @@ describe("native DMG localized verification diagnostics", () => {
         'Calculando suma de disco entero (partición desconocida: 0)…\ndisco entero (partición desconocida:: calculado CRC32 $3816B077, esperado   CRC32 $A738EA1C\nhdiutil: verify: checksum of "/tmp/image.dmg" is INVALID\nhdiutil: verify failed - suma no válida\n',
       exitCode: 1,
     }));
-    await expect(
-      createAttachedReader("/tmp/image.dmg", process.env, undefined, { run }),
-    ).rejects.toMatchObject({
+    await expect(createAttachedReader({ run })).rejects.toMatchObject({
       reason: "integrity",
       message: expect.stringContaining("suma no válida"),
     });
@@ -1453,21 +1264,24 @@ describe("native DMG localized verification diagnostics", () => {
     const path = join(root, "image.dmg");
     await writeFile(path, "A disk image that is briefly busy.\n");
     let attempts = 0;
-    const reader = await createAttachedReader(path, process.env, undefined, {
-      ...host,
-      delay: async () => {},
-      async run(arguments_, signal, options) {
-        if (arguments_[0] === "verify") {
-          attempts += 1;
-          if (attempts === 1)
-            return localizedImageRefusal(
-              path,
-              "Recurso no disponible temporalmente",
-            );
-        }
-        return host.run(arguments_, signal, options);
+    const reader = await createAttachedReader(
+      {
+        ...host,
+        delay: async () => {},
+        async run(arguments_, signal, options) {
+          if (arguments_[0] === "verify") {
+            attempts += 1;
+            if (attempts === 1)
+              return localizedImageRefusal(
+                path,
+                "Recurso no disponible temporalmente",
+              );
+          }
+          return host.run(arguments_, signal, options);
+        },
       },
-    });
+      { path },
+    );
     onTestFinished(() => reader.close());
     expect(attempts).toBe(2);
     await reader.close();
@@ -1482,7 +1296,7 @@ describe("native DMG localized verification diagnostics", () => {
     );
     const delay = vi.fn(async () => {});
     await expect(
-      createAttachedReader(path, process.env, undefined, { run, delay }),
+      createAttachedReader({ run, delay }, { path }),
     ).rejects.toMatchObject({
       reason: "io",
       message: expect.stringContaining("No existe este archivo o directorio"),
@@ -1501,10 +1315,13 @@ describe("native DMG localized verification diagnostics", () => {
         localizedImageRefusal(path, "imagen no reconocida"),
       );
       await expect(
-        createAttachedReader(path, process.env, undefined, {
-          run,
-          delay: async () => {},
-        }),
+        createAttachedReader(
+          {
+            run,
+            delay: async () => {},
+          },
+          { path },
+        ),
       ).rejects.toMatchObject({ reason: "unavailable" });
       expect(run).toHaveBeenCalledTimes(3);
     },
@@ -1516,9 +1333,9 @@ describe("native DMG localized verification diagnostics", () => {
       stderr: "hdiutil: verify failed - error desconocido\n",
       exitCode: 1,
     }));
-    await expect(
-      createAttachedReader("/tmp/image.dmg", process.env, undefined, { run }),
-    ).rejects.toMatchObject({ reason: "unavailable" });
+    await expect(createAttachedReader({ run })).rejects.toMatchObject({
+      reason: "unavailable",
+    });
   });
 });
 
@@ -1537,10 +1354,13 @@ describe("native DMG localized verification cleanup", () => {
     });
     const delay = vi.fn(async () => {});
     await expect(
-      createAttachedReader(path, process.env, controller.signal, {
-        run,
-        delay,
-      }),
+      createAttachedReader(
+        {
+          run,
+          delay,
+        },
+        { path, signal: controller.signal },
+      ),
     ).rejects.toMatchObject({ reason: "cancelled" });
     expect(run).toHaveBeenCalledTimes(1);
     expect(delay).not.toHaveBeenCalled();
@@ -1638,7 +1458,7 @@ describe("native DMG real verification diagnostics", () => {
       const root = await createTestTempDirectory("rea-invalid-dmg-");
       const path = join(root, "invalid.dmg");
       await writeFile(path, "This is not a disk image.\n");
-      const failure = await createAttachedReader(path, process.env).catch(
+      const failure = await createAttachedReader(undefined, { path }).catch(
         (cause: unknown) => cause,
       );
       expect(failure).toBeInstanceOf(ArtifactReaderFailure);
@@ -1667,7 +1487,7 @@ describe("native DMG real verification diagnostics", () => {
       try {
         for (const path of [missingPath, unreadablePath]) {
           const expectedDiagnostic = `hdiutil: verify: unable to recognize ${JSON.stringify(path)} as a disk image.`;
-          const failure = await createAttachedReader(path, process.env).catch(
+          const failure = await createAttachedReader(undefined, { path }).catch(
             (cause: unknown) => cause,
           );
           expect(failure).toBeInstanceOf(ArtifactReaderFailure);
@@ -1738,9 +1558,9 @@ describe("native DMG real verification diagnostics", () => {
       image[corruptionOffset] = originalByte ^ 0x01;
       await writeFile(imagePath, image);
 
-      const failure = await createAttachedReader(imagePath, process.env).catch(
-        (cause: unknown) => cause,
-      );
+      const failure = await createAttachedReader(undefined, {
+        path: imagePath,
+      }).catch((cause: unknown) => cause);
       expect(failure).toBeInstanceOf(ArtifactReaderFailure);
       if (!(failure instanceof ArtifactReaderFailure)) return;
       expect(failure.reason).toBe("integrity");
@@ -1760,54 +1580,19 @@ describe("native DMG real verification diagnostics", () => {
 });
 
 it("owns the canonical mount root and detaches each observed whole image once", async () => {
-  const calls: string[][] = [];
-  const mount = createMountFixture();
-  let attached = false;
-  let mountPoint: string | undefined;
-  const host: NativeDmgHost = {
-    async run(arguments_) {
-      calls.push([...arguments_]);
-      if (arguments_[0] === "info")
-        return {
-          stdout:
-            !attached || mountPoint === undefined
-              ? emptyInfoPlist
-              : infoPlist("/tmp/image.dmg", [
-                  { "dev-entry": "/dev/disk41" },
-                  { "dev-entry": "/dev/disk41s1" },
-                  { "dev-entry": "/dev/disk41s2", "mount-point": mountPoint },
-                  { "dev-entry": "/dev/disk42" },
-                  { "dev-entry": "/dev/disk42s1" },
-                ]),
-          exitCode: 0,
-        };
-      if (arguments_[0] === "detach") {
-        attached = false;
-        return { stdout: "", exitCode: 0 };
-      }
-      if (arguments_[0] !== "attach") return { stdout: "", exitCode: 0 };
-      const mounted = await mount.createVolume(arguments_, "hello");
-      expect(mounted.mountRoot).toBe(await realpath(mounted.mountRoot));
-      mountPoint = mounted.mountPoint;
-      attached = true;
-      return {
-        stdout: attachPlist([
-          { "dev-entry": "/dev/disk41" },
-          { "dev-entry": "/dev/disk41s1" },
-          { "dev-entry": "/dev/disk41s2", "mount-point": mountPoint },
-          { "dev-entry": "/dev/disk42" },
-          { "dev-entry": "/dev/disk42s1" },
-        ]),
-        exitCode: 0,
-      };
-    },
-  };
-  const reader = await createAttachedReader(
-    "/tmp/image.dmg",
-    process.env,
-    undefined,
-    host,
-  );
+  const image = mountedImageHost({
+    contents: "hello",
+    entities: (mountPoint) => [
+      { "dev-entry": "/dev/disk41" },
+      { "dev-entry": "/dev/disk41s1" },
+      { "dev-entry": "/dev/disk41s2", "mount-point": mountPoint },
+      { "dev-entry": "/dev/disk42" },
+      { "dev-entry": "/dev/disk42s1" },
+    ],
+  });
+  const reader = await createAttachedReader(image.host);
+  const { mountRoot } = image.state;
+  expect(mountRoot).toBe(await realpath(mountRoot));
   try {
     const entries = [];
     for await (const entry of reader.entries()) entries.push(entry.path);
@@ -1815,7 +1600,7 @@ it("owns the canonical mount root and detaches each observed whole image once", 
   } finally {
     await reader.close();
   }
-  expect(calls.filter((call) => call[0] === "detach")).toEqual([
+  expect(image.detached()).toEqual([
     ["detach", "/dev/disk42"],
     ["detach", "/dev/disk41"],
   ]);
@@ -1889,53 +1674,28 @@ const apfsHost = (
 };
 
 const singleDeviceHost = (busy: (attempt: number) => boolean) => {
-  const mount = createMountFixture();
-  const state = {
-    attached: false,
-    attempts: 0,
-    mountRoot: undefined as string | undefined,
-    waits: [] as number[],
-  };
+  const image = mountedImageHost({
+    contents: "owned observation",
+    on: {
+      detach: () => {
+        state.attempts += 1;
+        return busy(state.attempts)
+          ? {
+              stdout: "",
+              stderr: "hdiutil: detach failed - Resource busy",
+              exitCode: 16,
+            }
+          : undefined;
+      },
+    },
+  });
+  const state: MountState & { attempts: number; waits: number[] } =
+    Object.assign(image.state, { attempts: 0, waits: [] });
   const host: NativeDmgHost = {
+    ...image.host,
     delay: (milliseconds) => {
       state.waits.push(milliseconds);
       return Promise.resolve();
-    },
-    async run(args) {
-      if (args[0] === "attach") {
-        const mounted = await mount.createVolume(args, "owned observation");
-        state.mountRoot = mounted.mountRoot;
-        state.attached = true;
-        return {
-          stdout: attachPlist([
-            { "dev-entry": "/dev/disk7", "mount-point": mounted.mountPoint },
-          ]),
-          exitCode: 0,
-        };
-      }
-      if (args[0] === "info")
-        return {
-          stdout: state.attached
-            ? infoPlist("/tmp/image.dmg", [
-                {
-                  "dev-entry": "/dev/disk7",
-                  "mount-point": join(state.mountRoot ?? "", "Fixture"),
-                },
-              ])
-            : emptyInfoPlist,
-          exitCode: 0,
-        };
-      if (args[0] === "detach") {
-        state.attempts += 1;
-        if (busy(state.attempts))
-          return {
-            stdout: "",
-            stderr: "hdiutil: detach failed - Resource busy",
-            exitCode: 16,
-          };
-        state.attached = false;
-      }
-      return { stdout: "", exitCode: 0 };
     },
   };
   return { host, state };
@@ -1948,12 +1708,7 @@ const closeApfsFixture = async (
   readonly cleanup: readonly string[][];
 }> => {
   const { calls, host } = apfsHost(...listing);
-  const reader = await createAttachedReader(
-    "/tmp/image.dmg",
-    process.env,
-    undefined,
-    host,
-  );
+  const reader = await createAttachedReader(host);
   await reader.close();
   return {
     reader,
@@ -1980,12 +1735,7 @@ describe("APFS disk image detach", () => {
 
   it("still fails when the device that rejected detach remains attached", async () => {
     const { host } = apfsHost(["/dev/disk4", "/dev/disk4s1"]);
-    const reader = await createAttachedReader(
-      "/tmp/image.dmg",
-      process.env,
-      undefined,
-      host,
-    );
+    const reader = await createAttachedReader(host);
     await expect(reader.close()).rejects.toMatchObject({
       reason: "unavailable",
       message: expect.stringContaining("No such file or directory"),
@@ -2001,17 +1751,11 @@ describe("APFS disk image detach", () => {
   it("retains a failed attachment and its mount root until a later close detaches it", async () => {
     let busy = true;
     const { host, state } = singleDeviceHost(() => busy);
-    const reader = await createAttachedReader(
-      "/tmp/image.dmg",
-      process.env,
-      undefined,
-      host,
-    );
+    const reader = await createAttachedReader(host);
     await expect(reader.close()).rejects.toMatchObject({
       reason: "unavailable",
     });
     const { mountRoot } = state;
-    if (mountRoot === undefined) throw new Error("missing owned mount root");
     expect
       .soft(
         await readFile(join(mountRoot, "Fixture", "hello.txt"), "utf8").catch(
@@ -2046,20 +1790,13 @@ describe("DMG detach recheck", () => {
 
   it("detaches a device that was busy on its first attempt within one close", async () => {
     const { host, state } = singleDeviceHost((attempt) => attempt === 1);
-    const reader = await createAttachedReader(
-      "/tmp/image.dmg",
-      process.env,
-      undefined,
-      host,
-    );
+    const reader = await createAttachedReader(host);
     await reader.close();
     expect(state).toMatchObject({
       attempts: 2,
       attached: false,
       waits: [250],
     });
-    if (state.mountRoot === undefined)
-      throw new Error("missing owned mount root");
     await expect(
       readFile(join(state.mountRoot, "Fixture", "hello.txt")),
     ).rejects.toMatchObject({ code: "ENOENT" });

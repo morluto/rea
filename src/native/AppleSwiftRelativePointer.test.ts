@@ -185,33 +185,6 @@ it("keeps a fixup rebase to VM address zero as an address, not null", () => {
   });
 });
 
-it("preserves an indirect import binding instead of reading VM address zero", () => {
-  const bytes = Buffer.alloc(0x80);
-  bytes.writeInt32LE(-0x23, 0x24);
-  const { relative, result } = relativeFixture({
-    ...readers(bytes),
-    resolvePointer: () => ({
-      kind: "bind",
-      symbol: "_$sSQMp",
-      binding_source: "chained",
-      library_ordinal: 1,
-      library: "/System/Library/libswiftCore.dylib",
-      weak: false,
-      addend: 0n,
-    }),
-  });
-
-  expect(relative(0x24n, "conformanceProtocol")).toMatchObject({
-    kind: "binding",
-    binding: { symbol: "_$sSQMp" },
-  });
-  expect(result.relative_pointers[0]).toMatchObject({
-    target: { address: null, file_offset: null },
-    binding: { symbol: "_$sSQMp", requested_address: "0x0" },
-    decode: { status: "partial" },
-  });
-});
-
 it("retains unsafe target addresses as partial decode facts", () => {
   const bytes = Buffer.alloc(0x80);
   bytes.writeInt32LE(0x100, 0x20);

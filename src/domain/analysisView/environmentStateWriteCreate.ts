@@ -747,6 +747,27 @@ const recordedSegments = (
   return segments;
 };
 
+export const visitCheckedCollections = (
+  records: EffectContext["records"],
+  viewOf: EffectContext["viewOf"],
+  type: string,
+  visit: (collection: string, tool: string) => void,
+): void => {
+  const checked = new Map<readonly number[], Set<number>>();
+  for (const record of records) {
+    const view = viewOf(record.ordinal);
+    if (view?.shape !== "list" || view.type !== type) continue;
+    const ordinals = view.checked_record_ordinals;
+    let members = checked.get(ordinals);
+    if (members === undefined) {
+      members = new Set(ordinals);
+      checked.set(ordinals, members);
+    }
+    if (members.has(record.ordinal))
+      visit(collectionPathOf(record, false), view.tool);
+  }
+};
+
 const createCandidates = (context: EffectContext, type: string): string[] => {
   const candidates: string[] = [];
   const seen = new Set<string>();
@@ -758,18 +779,10 @@ const createCandidates = (context: EffectContext, type: string): string[] => {
   for (const entity of context.state.ofType(type)) add(entity.collection);
   for (const collection of context.state.knownCollections(type))
     add(collection);
-  const checked = new Map<readonly number[], Set<number>>();
-  for (const record of context.records) {
-    const view = context.viewOf(record.ordinal);
-    if (view?.shape !== "list" || view.type !== type) continue;
-    const ordinals = view.checked_record_ordinals;
-    let members = checked.get(ordinals);
-    if (members === undefined) {
-      members = new Set(ordinals);
-      checked.set(ordinals, members);
-    }
-    if (members.has(record.ordinal)) add(collectionPathOf(record, false));
-  }
+  if (context.checkedCollections === undefined)
+    visitCheckedCollections(context.records, context.viewOf, type, add);
+  else
+    for (const collection of context.checkedCollections(type)) add(collection);
   return candidates;
 };
 

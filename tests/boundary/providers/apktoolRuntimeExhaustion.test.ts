@@ -55,6 +55,7 @@ it.each([
   ["Metaspace", "metaspace", "memory", false],
   ["Requested array size exceeds VM limit", "array-size", "memory", false],
   ["unable to create native thread", "native-thread", "capacity", true],
+  ["unable to create new native thread", "native-thread", "capacity", true],
 ] as const)(
   "names the memory area a %s report exhausted",
   async (detail, area, resource, retryable) => {

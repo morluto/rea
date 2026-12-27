@@ -1083,6 +1083,12 @@ it("counts each change of a line's membership across a write against the budget"
   );
 });
 
+it("keeps page sizes out of replay keys on both sides of a projection", () => {
+  expect(replayKeys(["?maxSize=1"], ["?fields=id&maxResults=2"])).toEqual([
+    { name: "fields" },
+  ]);
+});
+
 it("counts each replay key it keeps against the budget", () => {
   let retained = 0;
   const names = Array.from(
@@ -1597,6 +1603,35 @@ it("does not let an empty ?page=2 page prove membership all", () => {
   });
 });
 
+const pageSizes = [
+  "maxSize",
+  "maxResults",
+  "max_results",
+  "limit",
+  "count",
+  "itemsPerPage",
+];
+it.each(pageSizes)(
+  "keeps a second page with optional fields when %s sets its size",
+  (name) => {
+    const state = stateOf(
+      captureOf([
+        ["GET", "/api/books?limit=1", [{ id: 1, title: "North" }]],
+        [
+          "GET",
+          `/api/books?offset=1&${name}=1`,
+          [{ id: 2, title: "South", subtitle: "Travel" }],
+        ],
+      ]),
+    );
+    expect(state.entities.map((entity) => entity.id)).toEqual(["1", "2"]);
+    expect(viewOf(state, "get_books")).toMatchObject({
+      checked_record_ordinals: [0, 1],
+      fields: ["id", "title", "subtitle"],
+    });
+  },
+);
+
 it("does not let ?page=2&per_page=1 prove membership all when it lists the collection", () => {
   const state = stateOf(
     captureOf([
@@ -1795,6 +1830,48 @@ it.each(["+00:60", "+24:00", "+99:99"])(
     expect(environmentStateFields.views.safeParse([view]).success).toBe(false);
   },
 );
+
+const recordedBookSort = (query: string) => {
+  const books = [
+    { id: 2, title: "North" },
+    { id: 1, title: "South" },
+  ];
+  return stateOf(
+    captureOf([
+      ["GET", "/api/books", books],
+      ["GET", "/api/books" + query, books.toReversed()],
+    ]),
+  );
+};
+
+const byTitle = "?sorters[0][field]=title&sorters[0][dir]=";
+
+it("learns a bracketed sort direction and reorders the recorded books", () => {
+  const state = recordedBookSort(byTitle + "desc");
+  const view = viewOf(state, "get_books");
+  if (view?.shape !== "list" || view.query === undefined)
+    throw new Error("Expected a learned book query");
+  const { parameters } = view.query;
+  expect(parameters).toEqual({
+    "sorters[0][field]": { role: "sort" },
+    "sorters[0][dir]": { role: "direction" },
+  });
+  const titles = (direction: string) =>
+    evaluateQuery(
+      parameters,
+      singleQueryValues(byTitle + direction)!,
+      state.entities,
+    )?.page.map((book) => book.fields["title"]);
+  expect(titles("desc")).toEqual(["South", "North"]);
+  expect(titles("asc")).toEqual(["North", "South"]);
+});
+
+it("does not learn a query with two bracketed sort fields", () => {
+  const state = recordedBookSort(byTitle + "desc&sorters[1][field]=id");
+  const view = viewOf(state, "get_books");
+  expect(view?.shape).toBe("list");
+  expect(view).not.toHaveProperty("query");
+});
 
 it("keeps learned prototype-named query roles through public result normalization", () => {
   const books = [

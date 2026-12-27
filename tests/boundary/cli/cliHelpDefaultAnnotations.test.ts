@@ -39,6 +39,19 @@ const optionLine = (help: string, option: string): string | undefined => {
   return line?.trim();
 };
 
+it("shows capture help even when the decoder heap setting is invalid", async () => {
+  const cli = createCli({
+    REA_LOG_LEVEL: "silent",
+    REA_CAPTURE_DECODER_OLD_GENERATION_MIB: "7",
+  });
+  const { stdout, exitCode } = await serve(cli, [
+    "inspect-web-network-capture",
+    "--help",
+  ]);
+  expect(exitCode).toBe(0);
+  expect(stdout).toContain("inspect-web-network-capture");
+});
+
 it("explains standalone Evidence import in command help", async () => {
   const { stdout, exitCode } = await serve(createCli({}), [
     "evidence-import",

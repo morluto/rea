@@ -26,6 +26,7 @@ import { parseXmlPropertyList } from "../../domain/propertyListKeys.js";
 import { xmlElementDepthConstraint } from "../../domain/xmlDocument.js";
 import {
   malformedInput,
+  truncatedInput,
   type ParseFailureError,
 } from "../../domain/parseFailure.js";
 import { InternalInvariantError } from "../../domain/internalInvariant.js";
@@ -45,7 +46,12 @@ import {
   isPlistDecodeBudgetFailure,
   preflightPropertyListDecode,
 } from "../../domain/apple/propertyListDecodeBudget.js";
-import { hasBinaryPlistSignature } from "../../domain/apple/appleArchiveFormat.js";
+import {
+  BINARY_PLIST_HEADER_BYTES,
+  endsInsideBinaryPlistMagic,
+  hasBinaryPlistHeaderPrefix,
+  hasBinaryPlistSignature,
+} from "../../domain/apple/appleArchiveFormat.js";
 import {
   decodeXmlPlistText,
   XmlPlistTextDecodeError,
@@ -339,7 +345,23 @@ export const parsePlistBinary = (
   | AnalysisOutputError
   | AnalysisResourceConstraintError
   | UnsupportedBinaryPlistUidError
+  | ParseFailureError<"truncated">
 > => {
+  if (
+    bytes.length < BINARY_PLIST_HEADER_BYTES &&
+    (hasBinaryPlistHeaderPrefix(bytes) ||
+      endsInsideBinaryPlistMagic(bytes, bytes.length))
+  )
+    return err(
+      truncatedInput("plist", "binary plist header is truncated", {
+        offset: 0,
+        field: "header",
+        extent: {
+          availableBytes: bytes.length,
+          requiredBytes: BINARY_PLIST_HEADER_BYTES,
+        },
+      }),
+    );
   try {
     if (!hasBinaryPlistSignature(bytes))
       throw malformedInput(

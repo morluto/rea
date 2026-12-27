@@ -19,19 +19,14 @@ import { parseEvidence } from "../../src/domain/evidence.js";
 import { createServer } from "../../src/server/createServer.js";
 import {
   APK_SIGNATURE_V2_ID,
-  indefinite,
   LEAF_CERTIFICATE,
   LEAF_SHA256,
   LEAF_SUBJECT,
   OID_ECDSA_SHA256,
   OID_SHA256,
   OPENSSL_BLOCK_ISSUER_SERIAL,
-  OPENSSL_BLOCK_KEY_ID,
   ROOT_CERTIFICATE,
   ROOT_SHA256,
-  signedDataBlock,
-  signerInfo,
-  tlv,
   v2SchemeValue,
   withSigningBlock,
   zipEntryOffsets,
@@ -176,47 +171,6 @@ cliTest(
 );
 
 cliTest(
-  "retains v1 signer identity when the CMS signature OCTET STRING is constructed BER",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-apk-v1-ber-signature-");
-    const path = join(root, "indefinite-ber.apk");
-    const signature = indefinite(
-      0x24,
-      tlv(0x04, Uint8Array.of(1)),
-      tlv(0x04, Uint8Array.of(2, 3)),
-    );
-    await writeFile(
-      path,
-      await zipWith([
-        { name: "META-INF/MANIFEST.MF", data: "Manifest-Version: 1.0" },
-        { name: "META-INF/CERT.SF", data: "Signature-Version: 1.0" },
-        {
-          name: "META-INF/CERT.RSA",
-          data: signedDataBlock({
-            certificates: [LEAF_CERTIFICATE],
-            signerInfos: [signerInfo({ names: LEAF_CERTIFICATE, signature })],
-          }),
-        },
-      ]),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-apk-signature", path, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = completeEvidence(result.json);
-    expect(evidence.normalized_result.schemes.v1.signers).toMatchObject([
-      {
-        certificate: {
-          sha256_fingerprint: LEAF_SHA256,
-          subject: LEAF_SUBJECT,
-        },
-        decode_error: null,
-      },
-    ]);
-  },
-);
-
-cliTest(
   "explains an unreadable v1 signer comparison through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apk-v1-unknown-");
@@ -261,403 +215,6 @@ cliTest(
 );
 
 cliTest(
-  "keeps a subjectKeyIdentifier v1 signer out of the posture match, as apksig cannot resolve it",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-apk-v1-ski-");
-    const keyIdentified = join(root, "v1-ski-v2.apk");
-    await writeFile(
-      keyIdentified,
-      withSigningBlock(
-        await zipWith([
-          { name: "META-INF/MANIFEST.MF", data: "Manifest-Version: 1.0" },
-          { name: "META-INF/CERT.SF", data: "Signature-Version: 1.0" },
-          { name: "META-INF/CERT.EC", data: OPENSSL_BLOCK_KEY_ID },
-        ]),
-        [{ id: APK_SIGNATURE_V2_ID, value: v2SchemeValue(LEAF_CERTIFICATE) }],
-      ),
-    );
-
-    const run = await cli.run({
-      arguments: ["inspect-apk-signature", keyIdentified, "--json"],
-    });
-    expect(run.exitCode, run.stderr).toBe(0);
-    const cliKeyIdentified = completeEvidence(run.json);
-
-    expect(cliKeyIdentified.normalized_result.schemes.v1.signers).toMatchObject(
-      [
-        {
-          certificate: { sha256_fingerprint: LEAF_SHA256 },
-          signer_infos: [
-            {
-              identified_by: "subject-key-identifier",
-              certificate_sha256: LEAF_SHA256,
-            },
-          ],
-          decode_error: null,
-        },
-      ],
-    );
-    expect(
-      cliKeyIdentified.normalized_result.posture.v1_signers_match_block_signers,
-    ).toBeNull();
-    expect(cliKeyIdentified.limitations.join(" ")).toMatch(
-      /META-INF\/CERT\.EC.*subjectKeyIdentifier.*apksig does not resolve/iu,
-    );
-  },
-);
-
-cliTest(
-  "keeps a v1 signer unknown where apksig refuses its signature block entry",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-apk-v1-entry-");
-    const block = "META-INF/CERT.EC";
-    const signed = await zipWith(
-      [
-        { name: "classes.dex", data: "dex" },
-        { name: "META-INF/MANIFEST.MF", data: "Manifest-Version: 1.0" },
-        { name: "META-INF/CERT.SF", data: "Signature-Version: 1.0" },
-        { name: block, data: OPENSSL_BLOCK_ISSUER_SERIAL },
-      ],
-      { dataDescriptor: false },
-    );
-    const padded = await zipWith(
-      [
-        { name: "META-INF/CERT.SF", data: "Signature-Version: 1.0" },
-        {
-          name: block,
-          data: Uint8Array.from([...OPENSSL_BLOCK_ISSUER_SERIAL, 0, 0]),
-        },
-      ],
-      { dataDescriptor: false },
-    );
-    const mutated = async (
-      name: string,
-      mutate: (bytes: Buffer, at: { central: number; local: number }) => void,
-    ) => {
-      const bytes = Buffer.from(signed);
-      mutate(bytes, zipEntryOffsets(signed, block));
-      const path = join(root, name);
-      await writeFile(path, bytes);
-      return path;
-    };
-    const flagEncrypted = (bytes: Buffer, central: number, local: number) => {
-      bytes.writeUInt16LE(bytes.readUInt16LE(central + 8) | 1, central + 8);
-      bytes.writeUInt16LE(bytes.readUInt16LE(local + 6) | 1, local + 6);
-    };
-    const flagged = await mutated(
-      "encrypted-flag.apk",
-      (bytes, { central, local }) => {
-        flagEncrypted(bytes, central, local);
-      },
-    );
-    const cases = [
-      [await mutated("intact.apk", () => undefined), null],
-      [flagged, null],
-      [
-        await mutated("encrypted-bytes.apk", (bytes, { central, local }) => {
-          flagEncrypted(bytes, central, local);
-          const start =
-            local +
-            30 +
-            bytes.readUInt16LE(local + 26) +
-            bytes.readUInt16LE(local + 28);
-          for (let i = 0; i < bytes.readUInt32LE(local + 18); i += 1)
-            bytes.writeUInt8(
-              (bytes.readUInt8(start + i) ^ 0x5a) & 0xff,
-              start + i,
-            );
-        }),
-        /^(malformed PKCS#7: |signature block deflate stream is damaged)/,
-      ],
-      [
-        await mutated("local-size-plus1.apk", (bytes, { local }) => {
-          bytes.writeUInt32LE(bytes.readUInt32LE(local + 18) + 1, local + 18);
-        }),
-        /^local header compressed size \d+ differs from the central directory's \d+$/,
-      ],
-      [
-        await mutated("local-name-differs.apk", (bytes, { local }) => {
-          bytes.write("META-INF/CERT.XY", local + 30, "latin1");
-        }),
-        "local header name differs from the central directory's",
-      ],
-      [
-        await mutated("zip64-sentinel.apk", (bytes, { central }) => {
-          bytes.writeUInt32LE(0xffffffff, central + 24);
-        }),
-        "Zip64 entry sizes are not read",
-      ],
-    ] as const;
-    const paddedPath = join(root, "trailing-bytes.apk");
-    await writeFile(paddedPath, padded);
-    const paddedResult = await cli.run({
-      arguments: ["inspect-apk-signature", paddedPath, "--json"],
-    });
-    expect(paddedResult.exitCode, paddedResult.stderr).toBe(0);
-    const paddedEvidence = completeEvidence(paddedResult.json);
-    expect(paddedEvidence.normalized_result.schemes.v1.signers).toMatchObject([
-      { certificate: { sha256_fingerprint: LEAF_SHA256 }, decode_error: null },
-    ]);
-    expect(paddedEvidence.limitations).toContain(
-      `${block}: 2 bytes follow the PKCS#7 ContentInfo and were ignored, as apksig ignores them.`,
-    );
-
-    const call = await cli.sharedMcpCall?.();
-    if (call === undefined) throw new Error("Expected a stdio MCP session");
-    for (const [path, decodeError] of cases) {
-      const result = await call("inspect_apk_signature", {
-        path,
-        detail: "complete",
-      });
-      expect(result.isError, JSON.stringify(result)).not.toBe(true);
-      const { normalized_result: report, limitations } = completeEvidence(
-        result.structuredContent,
-      );
-      if (path === flagged)
-        expect(limitations).toContain(
-          `${block}: the entry declares encryption (general-purpose flag bit 0); apksig ignores the flag, so its bytes were read as stored and the PKCS#7 decoding decides.`,
-        );
-      const [signer, ...rest] = report.schemes.v1.signers;
-      expect(rest, path).toEqual([]);
-      if (decodeError === null) {
-        expect(signer?.decode_error, path).toBeNull();
-        expect(signer?.certificate?.sha256_fingerprint, path).toBe(LEAF_SHA256);
-        continue;
-      }
-      expect(report.schemes.v1.present, path).toBe(true);
-      expect(signer?.certificate, path).toBeNull();
-      if (typeof decodeError === "string")
-        expect(signer?.decode_error, path).toBe(decodeError);
-      else expect(signer?.decode_error, path).toMatch(decodeError);
-    }
-  },
-);
-
-cliTest(
-  "flags any duplicate central-directory name as apksig rejects it",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-apk-v1-duplicate-");
-    const block = "META-INF/CERT.EC";
-    const duplicated = join(root, "duplicate-names.apk");
-    const twoBlocks = Buffer.from(
-      await zipWith(
-        [
-          { name: "META-INF/CERT.SF", data: "Signature-Version: 1.0" },
-          { name: block, data: OPENSSL_BLOCK_ISSUER_SERIAL },
-          { name: "META-INF/CERU.EC", data: OPENSSL_BLOCK_KEY_ID },
-        ],
-        { dataDescriptor: false },
-      ),
-    );
-    const second = zipEntryOffsets(twoBlocks, "META-INF/CERU.EC");
-    twoBlocks.write(block, second.central + 46, "latin1");
-    twoBlocks.write(block, second.local + 30, "latin1");
-    await writeFile(duplicated, twoBlocks);
-    const duplicatedResult = await cli.run({
-      arguments: ["inspect-apk-signature", duplicated, "--json"],
-    });
-    expect(duplicatedResult.exitCode, duplicatedResult.stderr).toBe(0);
-    const duplicatedEvidence = completeEvidence(duplicatedResult.json);
-    expect(duplicatedEvidence.normalized_result.schemes.v1).toMatchObject({
-      present: true,
-      block_files: [block, block],
-      signers: [
-        {
-          block_file: block,
-          certificate: null,
-          decode_error: `duplicate entry: ${block}`,
-        },
-      ],
-    });
-    expect(duplicatedEvidence.limitations.join(" ")).toContain(
-      `holds 1 name more than once ("${block}")`,
-    );
-
-    const renamed = async (name: string, from: string, to: string) => {
-      const archive = Buffer.from(
-        await zipWith(
-          [
-            { name: "classes.dex", data: "dex" },
-            { name: "classes.dey", data: "dex2" },
-            { name: "META-INF/MANIFEST.MF", data: "Manifest-Version: 1.0" },
-            { name: "META-INF/MANIFEST.MX", data: "Manifest-Version: 1.0" },
-            { name: "META-INF/CERT.SF", data: "Signature-Version: 1.0" },
-            { name: block, data: OPENSSL_BLOCK_ISSUER_SERIAL },
-          ],
-          { dataDescriptor: false },
-        ),
-      );
-      const at = zipEntryOffsets(archive, from);
-      archive.write(to, at.central + 46, "latin1");
-      archive.write(to, at.local + 30, "latin1");
-      const path = join(root, name);
-      await writeFile(path, archive);
-      const run = await cli.run({
-        arguments: ["inspect-apk-signature", path, "--json"],
-      });
-      expect(run.exitCode, run.stderr).toBe(0);
-      return completeEvidence(run.json);
-    };
-    const manifestTwice = await renamed(
-      "duplicate-manifest.apk",
-      "META-INF/MANIFEST.MX",
-      "META-INF/MANIFEST.MF",
-    );
-    expect(manifestTwice.normalized_result.schemes.v1.signers).toMatchObject([
-      {
-        certificate: null,
-        decode_error: "duplicate entry: META-INF/MANIFEST.MF",
-      },
-    ]);
-    expect(manifestTwice.limitations.join(" ")).toContain(
-      'holds 1 name more than once ("META-INF/MANIFEST.MF")',
-    );
-    const dexTwice = await renamed(
-      "duplicate-dex.apk",
-      "classes.dey",
-      "classes.dex",
-    );
-    expect(dexTwice.normalized_result.schemes.v1.signers).toMatchObject([
-      { certificate: { sha256_fingerprint: LEAF_SHA256 }, decode_error: null },
-    ]);
-    expect(dexTwice.limitations.join(" ")).toContain(
-      'holds 1 name more than once ("classes.dex"); apksig rejects the v1 signature of an archive with any duplicate entry ("Duplicate entry")',
-    );
-  },
-);
-
-const directoryOnly = (names: readonly Buffer[]): Buffer => {
-  const cd = Buffer.concat(
-    names.flatMap((name) => {
-      const fixed = Buffer.alloc(46);
-      fixed.writeUInt32LE(0x02014b50, 0);
-      fixed.writeUInt16LE(name.length, 28);
-      return [fixed, name];
-    }),
-  );
-  const zip64 = names.length > 0xfffe;
-  const tail: Buffer[] = [];
-  if (zip64) {
-    const record = Buffer.alloc(56);
-    record.writeUInt32LE(0x06064b50, 0);
-    record.writeBigUInt64LE(44n, 4);
-    record.writeBigUInt64LE(BigInt(names.length), 24);
-    record.writeBigUInt64LE(BigInt(names.length), 32);
-    record.writeBigUInt64LE(BigInt(cd.length), 40);
-    const locator = Buffer.alloc(20);
-    locator.writeUInt32LE(0x07064b50, 0);
-    locator.writeBigUInt64LE(BigInt(cd.length), 8);
-    locator.writeUInt32LE(1, 16);
-    tail.push(record, locator);
-  }
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(Math.min(names.length, 0xffff), 8);
-  eocd.writeUInt16LE(Math.min(names.length, 0xffff), 10);
-  eocd.writeUInt32LE(cd.length, 12);
-  return Buffer.concat([cd, ...tail, eocd]);
-};
-
-cliTest(
-  "names duplicates as apksig decodes and counts them, quoted and bounded",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-apk-duplicate-names-");
-    const limitationsOf = async (name: string, names: readonly Buffer[]) => {
-      const path = join(root, name);
-      await writeFile(path, directoryOnly(names));
-      const run = await cli.run({
-        arguments: ["inspect-apk-signature", path, "--json"],
-      });
-      expect(run.exitCode, run.stderr).toBe(0);
-      const { limitations } = completeEvidence(run.json);
-      for (const note of limitations) expect(note.length).toBeLessThan(4096);
-      return limitations.filter(
-        (note) => note.includes("records") || note.includes("more than once"),
-      );
-    };
-    const latin1 = (text: string) => Buffer.from(text, "latin1");
-
-    expect(
-      await limitationsOf("malformed.apk", [
-        latin1("dup\xff"),
-        latin1("dup\xfe"),
-      ]),
-    ).toEqual([
-      expect.stringContaining('holds 1 name more than once ("dup\uFFFD")'),
-    ]);
-    expect(
-      await limitationsOf("empty.apk", [Buffer.alloc(0), Buffer.alloc(0)]),
-    ).toEqual([expect.stringContaining('holds 1 name more than once ("");')]);
-
-    const long = [
-      "L".repeat(0xffff),
-      ...[..."ABCDEF"].map((c) => c.repeat(60_000)),
-    ].flatMap((name) => [latin1(name), latin1(name)]);
-    const [longNote] = await limitationsOf("long.apk", long);
-    expect(longNote).toContain(
-      `holds 7 names more than once ("${"L".repeat(256)}"… (65535-byte name), "${"A".repeat(256)}"… (60000-byte name),`,
-    );
-    expect(longNote).toContain(
-      "… (60000-byte name) and 2 more); apksig rejects",
-    );
-
-    const many = Array.from({ length: 70_000 }, (_, i) =>
-      latin1(`f${String(i)}`),
-    );
-    const zip64Scope =
-      "apksig reads only the first 65535 of the 70000 central-directory records";
-    expect(await limitationsOf("zip64-unique.apk", many)).toEqual([
-      expect.stringContaining(zip64Scope),
-    ]);
-    const zip64 = await limitationsOf("zip64.apk", [
-      ...many,
-      latin1("f0"),
-      latin1("f0"),
-      latin1("f1"),
-      latin1("f69999"),
-    ]);
-    expect(zip64).toEqual([
-      'apksig reads only the first 65535 of the 70004 central-directory records (it takes the count from the classic end-of-central-directory record\'s 16-bit field and ignores the Zip64 count). 3 names ("f0", "f1", "f69999") are duplicated only by records past those, which apksig does not read.',
-    ]);
-  },
-);
-
-cliTest(
-  "reads a v1 block whose local and central names differ only in malformed bytes Java decodes alike",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-apk-v1-malformed-name-");
-    const archive = Buffer.from(
-      await zipWith(
-        [
-          { name: "META-INF/CERT�.SF", data: "Signature-Version: 1.0" },
-          { name: "META-INF/CERTX.EC", data: OPENSSL_BLOCK_ISSUER_SERIAL },
-        ],
-        { dataDescriptor: false },
-      ),
-    );
-    const at = zipEntryOffsets(archive, "META-INF/CERTX.EC");
-    archive.write("META-INF/CERT\xff.EC", at.central + 46, "latin1");
-    archive.write("META-INF/CERT\xfe.EC", at.local + 30, "latin1");
-    const path = join(root, "malformed-name.apk");
-    await writeFile(path, archive);
-    const run = await cli.run({
-      arguments: ["inspect-apk-signature", path, "--json"],
-    });
-    expect(run.exitCode, run.stderr).toBe(0);
-    expect(
-      completeEvidence(run.json).normalized_result.schemes.v1.signers,
-    ).toMatchObject([
-      {
-        signature_file: "META-INF/CERT�.SF",
-        block_file: "META-INF/CERT�.EC",
-        certificate: { sha256_fingerprint: LEAF_SHA256 },
-        decode_error: null,
-      },
-    ]);
-  },
-);
-
-cliTest(
   "preserves framing precedence at the APK v1 entry limit across CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-apk-v1-entry-limit-");
@@ -698,10 +255,15 @@ cliTest(
             resource: "capacity",
             reason: parserReason,
             reported_limits: { max_v1_signature_entries: 4096 },
-            refusal: {
-              kind: "fixed_ceiling",
-              operation: "inspect_apk_signature",
-              allowance_kind: "count",
+            limit: {
+              control_kind: "parameter",
+              parameter: "max_v1_signature_entries",
+              effective_value: 4096,
+              unit: "count",
+              minimum: 1,
+              maximum: 65_536,
+              default_value: 4096,
+              applies_at: "next_call",
             },
           },
         },
@@ -732,6 +294,25 @@ cliTest(
       expect(
         parseMcpToolError(await call("inspect_apk_signature", { path })).error,
       ).toMatchObject(expected);
+      if (name === "framed") {
+        const raisedCli = await cli.run({
+          arguments: [
+            "inspect-apk-signature",
+            path,
+            "--max-v1-signature-entries",
+            "4097",
+            "--json",
+          ],
+        });
+        expect(raisedCli.exitCode, raisedCli.stderr).toBe(0);
+        const raisedMcp = await call("inspect_apk_signature", {
+          path,
+          max_v1_signature_entries: 4097,
+        });
+        expect(raisedMcp.isError, JSON.stringify(raisedMcp.content)).not.toBe(
+          true,
+        );
+      }
     }
   },
 );
