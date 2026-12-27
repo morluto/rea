@@ -318,6 +318,13 @@ export function* prepareReportArrayProjector(
     const result = yield* projectBamlDocumentViewSteps(parent, view);
     return () => result;
   }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "inspect_sqlite_database"
+  ) {
+    const result = yield* projectSqliteDatabaseView.steps(parent, view);
+    return () => result;
+  }
   switch (view.kind) {
     case "artifact-comparison":
       return yield* prepareArtifactComparisonProjector(parent, view);
