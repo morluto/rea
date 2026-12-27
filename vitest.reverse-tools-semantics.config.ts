@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     include: [
       "tests/boundary/providers/CutterBridgeClient.test.ts",
-      "tests/boundary/providers/RizinDebugSessionCoverage.part3.test.ts",
+      "tests/boundary/providers/RizinDebugSessionProtocol.test.ts",
       "tests/boundary/mcp/rizinPendingOutput.test.ts",
     ],
     pool: "forks",
