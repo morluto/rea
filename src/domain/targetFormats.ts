@@ -72,6 +72,7 @@ export const BINARY_TARGET_FORMAT_KINDS = {
   bflt: "archive",
   "esp-flash-image": "archive",
   fit: "archive",
+  "faiss-flat": "archive",
   "windows-prefetch": "archive",
   swf: "archive",
   mcuboot: "archive",

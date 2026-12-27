@@ -8,6 +8,10 @@ import { expect, it } from "vitest";
 
 import type { JsonValue } from "../../../../src/domain/jsonValue.js";
 
+import {
+  flatL2,
+  emptyIP,
+} from "../../../../src/domain/faissFlatIndex.fixture.js";
 import { amigaLoadFile } from "../../../../src/domain/amigaHunk.fixture.js";
 import { PYTHON_RENPY_ARCHIVES } from "../../../../src/domain/renpyArchive.fixture.js";
 import { anvilRegionFixture } from "../../../../src/domain/anvilRegion.fixture.js";
@@ -280,6 +284,8 @@ it.each([
 );
 
 it.each([
+  ["faiss-flat", "vectors.bin", flatL2],
+  ["faiss-flat", "empty.faiss", emptyIP],
   [
     "windows-prefetch",
     "GOOGLE.EXE-1.pf",

@@ -4,6 +4,8 @@
 
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
+- Inspect standalone FAISS `IndexFlatL2` and `IndexFlatIP` files with `inspect-artifact` and `inspect_artifact`. The root occurrence reports the dimensions, vector count, metric and payload extent. [#3667](https://github.com/morluto/rea/issues/3667).
+
 - Stop validating a retained Protobuf descriptor report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Stop validating and summarizing a retained OCI image layout when MCP cancels the request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).

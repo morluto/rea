@@ -9,25 +9,23 @@ import {
   unsupportedInput,
 } from "./parseFailure.js";
 
-const FORMAT = "faiss";
+const FORMAT = "faiss-flat";
 export const FAISS_FLAT_HEADER_BYTES = 45;
 
+export const FAISS_FLAT_KINDS = {
+  IxF2: { indexType: "IndexFlatL2", metric: "squared-l2", metricType: 1 },
+  IxFI: { indexType: "IndexFlatIP", metric: "inner-product", metricType: 0 },
+} as const;
+
+const isFlatTag = (tag: string): tag is keyof typeof FAISS_FLAT_KINDS =>
+  Object.hasOwn(FAISS_FLAT_KINDS, tag);
+
+export const hasFaissFlatMagic = (prefix: Buffer): boolean =>
+  isFlatTag(prefix.toString("latin1", 0, 4));
+
 const flatKind = (tag: string) => {
+  if (isFlatTag(tag)) return { tag, ...FAISS_FLAT_KINDS[tag] };
   switch (tag) {
-    case "IxF2":
-      return {
-        tag,
-        indexType: "IndexFlatL2",
-        metric: "squared-l2",
-        metricType: 1,
-      } as const;
-    case "IxFI":
-      return {
-        tag,
-        indexType: "IndexFlatIP",
-        metric: "inner-product",
-        metricType: 0,
-      } as const;
     case "IxFl":
     case "IwFl":
       throw unsupportedInput(

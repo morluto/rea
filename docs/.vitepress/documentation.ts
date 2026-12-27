@@ -146,6 +146,7 @@ export const documentationSections = [
         "/ntfs-metadata",
         "guides/native/",
       ),
+      guideAtRoute("FAISS flat indexes", "/faiss-flat", "guides/native/"),
       guideAtRoute(
         "Windows Prefetch files",
         "/windows-prefetch",

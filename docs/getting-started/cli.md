@@ -400,6 +400,12 @@ instead of extracting the whole archive.
 
 ### JAR, WAR, and EAR archives
 
+Read the dimensions, vector count and metric of a [FAISS flat index](../guides/native/faiss-flat.md) from the root occurrence.
+
+```sh
+rea inspect-artifact ./vectors.faiss --detail complete --json
+```
+
 List the stored entries in a JAR, WAR or EAR without starting Java:
 
 ```sh

@@ -1,18 +1,7 @@
 import { expect, it } from "vitest";
 import { parseFaissFlatIndex } from "./faissFlatIndex.js";
 import { captureParseFailure } from "./parseFailure.js";
-
-const flatL2 = () =>
-  Buffer.from(
-    "SXhGMgMAAAACAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAABAQAAAAYAAAAAAAAAAAAAAAAAgD8AAABAAABAQAAAgEAAAKBA",
-    "base64",
-  );
-
-const emptyIP = () =>
-  Buffer.from(
-    "SXhGSQUAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAABAAAAAAAAAAAAAAAA",
-    "base64",
-  );
+import { flatL2, emptyIP } from "./faissFlatIndex.fixture.js";
 
 it("reads two 3D vectors from a FAISS 1.12.0 L2 header without the payload", () => {
   const file = flatL2();
@@ -109,7 +98,7 @@ it("reports every short prefix with the exact required and available bytes", () 
     const payload = n >= 45;
     expect(failure(file.subarray(0, n))).toMatchObject({
       kind: "truncated",
-      format: "faiss",
+      format: "faiss-flat",
       offset: payload ? 45 : 0,
       extent: {
         availableBytes: payload ? n - 45 : n,
