@@ -436,6 +436,49 @@ it("does not guess a distribution when the Name header is ambiguous", async () =
   );
 });
 
+it.each([
+  ["7", "8", true],
+  ["007a", "7a", false],
+  ["7a", "7A", true],
+  ["9007199254740992", "9007199254740993", true],
+] as const)(
+  "compares wheel build %s in the file name with Build %s without changing either spelling",
+  async (named, declared, mismatch) => {
+    const bytes = await pythonWheelFixture({
+      members: {
+        [`${DIST_INFO}/WHEEL`]: `Wheel-Version: 1.0\nRoot-Is-Purelib: false\nBuild: ${declared}\nTag: py3-none-any\n`,
+      },
+    });
+    const report = await parse(bytes, {
+      path: `/artifacts/demo_pkg-1.2.3-${named}-py3-none-any.whl`,
+    });
+    expect(report.filename?.build).toBe(named);
+    expect(report.wheel?.build).toBe(declared);
+    expect(report.limitations.includes(WHEEL_LIMITATIONS.buildMismatch)).toBe(
+      mismatch,
+    );
+    expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.tagMismatch);
+    expect(report.coverage.status).toBe("complete");
+  },
+);
+
+it("does not choose a repeated Build field for comparison with the file name", async () => {
+  const bytes = await pythonWheelFixture({
+    members: {
+      [`${DIST_INFO}/WHEEL`]:
+        "Wheel-Version: 1.0\nRoot-Is-Purelib: false\nBuild: 8\nBuild: 9\nTag: py3-none-any\n",
+    },
+  });
+  const report = await parse(bytes, {
+    path: "/artifacts/demo_pkg-1.2.3-7-py3-none-any.whl",
+  });
+  expect(report.wheel?.build).toBeNull();
+  expect(report.limitations).toContain(
+    WHEEL_LIMITATIONS.repeatedFields(`${DIST_INFO}/WHEEL`, ["build"]),
+  );
+  expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.buildMismatch);
+});
+
 it("compares expanded wheel tags without losing their original spelling", async () => {
   const tags = ["py2-NONE-Any", "Py3-none-ANY", "py3-none-any"];
   const bytes = await pythonWheelFixture({
