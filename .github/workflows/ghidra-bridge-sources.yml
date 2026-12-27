@@ -213,3 +213,34 @@ jobs:
             > "${probe_root}/output.log" 2>&1 || { cat "${probe_root}/output.log"; exit 1; }
           cat "${probe_root}/output.log"
           grep -F 'REA_PARAMETER_LIST_OK default=recovered void=signature varargs=variadic one=signature used=recovered one_varargs=variadic' "${probe_root}/output.log"
+      - name: Place Apple arm64 stack arguments for authored signatures
+        shell: bash
+        run: |
+          probe_root="${RUNNER_TEMP}/rea-apple-stack"
+          mkdir -p "${probe_root}/project"
+          {
+            printf '\350\013\100\371\351\027\300\171\352\047\100\071\354\057\100\051' # 0x1000: scalars
+            printf '\355\043\100\071\010\301\051\213\151\175\100\223\137\001\000\161'
+            printf '\010\001\211\232\211\175\100\223\277\001\000\161\000\001\211\232'
+            printf '\300\003\137\326'
+            printf '\037\000\000\161\350\063\000\221\351\043\000\221\050\021\210\232' # 0x1034: floats
+            printf '\000\001\100\275\300\003\137\326'
+            printf '\350\023\200\271\352\047\100\251\111\001\011\313\040\001\010\213' # 0x104c: whole
+            printf '\300\003\137\326'
+            printf '\350\067\300\171\351\003\300\071\352\143\300\071\353\023\100\271' # 0x1060: mixed
+            printf '\354\013\100\271\213\001\013\113\111\175\051\233\050\301\050\313'
+            printf '\000\301\053\213\300\003\137\326'
+            printf '\377\303\000\321\375\173\002\251\375\203\000\221\010\004\000\021' # 0x1088: calls
+            printf '\051\000\000\122\112\001\200\122\352\013\000\371\052\001\200\122'
+            printf '\352\027\000\171\351\047\000\071\341\043\000\071\340\043\000\051'
+            printf '\322\377\377\227\375\173\102\251\377\303\000\221\300\003\137\326'
+          } > "${probe_root}/apple-stack.bin"
+          test "$(wc -c < "${probe_root}/apple-stack.bin")" -eq 200
+          timeout 180s "${GHIDRA_INSTALL_DIR}/support/analyzeHeadless" "${probe_root}/project" AppleStack \
+            -import "${probe_root}/apple-stack.bin" -loader BinaryLoader -loader-baseAddr 0x1000 \
+            -processor AARCH64:LE:64:AppleSilicon -noanalysis -readOnly -deleteProject \
+            -scriptPath "${GITHUB_WORKSPACE}/tests/conformance/ghidra;${GITHUB_WORKSPACE}/bridge/ghidra" \
+            -postScript ReaAppleStackArgumentProbe.java "${GITHUB_WORKSPACE}/bridge/ghidra" \
+            > "${probe_root}/output.log" 2>&1 || { cat "${probe_root}/output.log"; exit 1; }
+          cat "${probe_root}/output.log"
+          grep -F 'REA_APPLE_STACK_ARGUMENTS_OK scalars=packed floats=packed composites=slots registers=unchanged variadic=unchanged' "${probe_root}/output.log"

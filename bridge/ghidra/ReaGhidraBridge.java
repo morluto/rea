@@ -99,12 +99,17 @@ import ghidra.program.model.block.CodeBlockIterator;
 import ghidra.program.model.block.CodeBlockReference;
 import ghidra.program.model.block.CodeBlockReferenceIterator;
 import ghidra.program.model.data.StringDataInstance;
+import ghidra.program.model.data.AbstractFloatDataType;
+import ghidra.program.model.data.Array;
 import ghidra.program.model.data.CategoryPath;
+import ghidra.program.model.data.Composite;
 import ghidra.program.model.data.DataType;
+import ghidra.program.model.data.DataTypeComponent;
 import ghidra.program.model.data.DataTypeConflictHandler;
 import ghidra.program.model.data.DataTypeManager;
 import ghidra.program.model.data.FunctionDefinitionDataType;
 import ghidra.program.model.data.ParameterDefinition;
+import ghidra.program.model.data.TypeDef;
 import ghidra.program.model.data.MutabilitySettingsDefinition;
 import ghidra.program.model.data.Undefined;
 import ghidra.program.model.lang.OperandType;
@@ -122,6 +127,9 @@ import ghidra.program.model.listing.FunctionSignature;
 import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.InstructionIterator;
 import ghidra.program.model.listing.Listing;
+import ghidra.program.model.listing.Parameter;
+import ghidra.program.model.listing.ParameterImpl;
+import ghidra.program.model.listing.ReturnParameterImpl;
 import ghidra.program.model.listing.Variable;
 import ghidra.program.model.listing.VariableStorage;
 import ghidra.program.model.mem.ByteMemBufferImpl;
@@ -3405,6 +3413,77 @@ public final class ReaGhidraBridge extends HeadlessScript {
         if (!matches)
             throw new RequestFailure(code, "Ghidra applied a different prototype at " + entry + " than requested: " +
                 applied.getPrototypeString(false) + "; requested " + prototype.getPrototypeString(false));
+        placeAppleStackArguments(function);
+    }
+
+    private void placeAppleStackArguments(Function function) throws Exception {
+        if (!currentProgram.getLanguageID().getIdAsString().equals("AARCH64:LE:64:AppleSilicon") ||
+            !currentProgram.getCompilerSpec().getDefaultCallingConvention().getName().equals(
+                function.getCallingConventionName()) || function.hasVarArgs()) return;
+        Parameter[] parameters = function.getParameters();
+        VariableStorage[] storage = new VariableStorage[parameters.length];
+        long next = 0;
+        boolean moved = false;
+        for (int index = 0; index < parameters.length; index++) {
+            storage[index] = parameters[index].getVariableStorage();
+            if (storage[index].isAutoStorage() || storage[index].isForcedIndirect()) return;
+            if (!storage[index].hasStackStorage()) continue;
+            DataType type = parameters[index].getDataType();
+            int size = parameters[index].getLength();
+            boolean slots = isAggregate(type) && homogeneousFloat(type) == null;
+            long alignment = slots ? Math.max(8, type.getAlignment()) : naturalAlignment(type);
+            long offset = Math.ceilDiv(next, alignment) * alignment;
+            next = offset + (slots ? Math.ceilDiv(size, 8) * 8L : size);
+            if (storage[index].isStackStorage() && storage[index].getStackOffset() == offset) continue;
+            storage[index] = new VariableStorage(currentProgram, Math.toIntExact(offset), size);
+            moved = true;
+        }
+        if (!moved || function.getReturn().getVariableStorage().isForcedIndirect()) return;
+        List<Variable> placed = new ArrayList<>();
+        for (int index = 0; index < parameters.length; index++)
+            placed.add(new ParameterImpl(parameters[index].getName(), parameters[index].getDataType(),
+                storage[index], currentProgram, SourceType.USER_DEFINED));
+        function.updateFunction(function.getCallingConventionName(),
+            new ReturnParameterImpl(function.getReturnType(), function.getReturn().getVariableStorage(), currentProgram),
+            placed, Function.FunctionUpdateType.CUSTOM_STORAGE, true, SourceType.USER_DEFINED);
+        Parameter[] observed = function.getParameters();
+        for (int index = 0; index < storage.length; index++)
+            if (observed.length != storage.length || !observed[index].getVariableStorage().equals(storage[index]))
+                throw new RequestFailure("invalid_function_signature", "Ghidra did not keep the stack argument storage at " +
+                    canonicalAddress(function.getEntryPoint()));
+    }
+
+    private static DataType untypedef(DataType type) {
+        return type instanceof TypeDef definition ? definition.getBaseDataType() : type;
+    }
+
+    private static boolean isAggregate(DataType type) {
+        DataType base = untypedef(type);
+        return base instanceof Composite || base instanceof Array;
+    }
+
+    private static long naturalAlignment(DataType type) {
+        DataType element = homogeneousFloat(type);
+        return Math.max(1, (element == null ? untypedef(type) : element).getLength());
+    }
+
+    private static DataType homogeneousFloat(DataType type) {
+        DataType element = floatElement(type);
+        return element != null && type.getLength() <= 4 * element.getLength() ? element : null;
+    }
+
+    private static DataType floatElement(DataType type) {
+        DataType base = untypedef(type);
+        if (base instanceof AbstractFloatDataType) return base;
+        if (base instanceof Array array) return floatElement(array.getDataType());
+        if (!(base instanceof Composite composite)) return null;
+        DataType common = null;
+        for (DataTypeComponent component : composite.getDefinedComponents()) {
+            DataType element = floatElement(component.getDataType());
+            if (element == null || common != null && common.getLength() != element.getLength()) return null;
+            common = element;
+        }
+        return common;
     }
 
     private static Map<String, DataType> mergeCallerTypeMaps(
