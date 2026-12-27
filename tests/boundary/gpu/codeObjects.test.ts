@@ -80,11 +80,9 @@ it("refuses a missing GPU file as the shared selected-file input refusal", async
   });
 });
 
-it("continues a retained PTX page before a split Unicode character", async () => {
-  const source = ptxFixture.replace(".target", "// 😀\n.target");
+const retainedPtxPage = async (source: string) => {
   const result = await inspectSuccessfully(Buffer.from(source));
   const artifact = result.value.ptx_artifacts[0]!;
-  const boundary = source.indexOf("😀");
   const parent = {
     predicateType: "rea.analysis",
     evidenceId: `ev_${"b".repeat(64)}`,
@@ -93,7 +91,7 @@ it("continues a retained PTX page before a split Unicode character", async () =>
     sealedResult: true,
     limitations: [],
   } as const;
-  const page = (offset: number, limit: number) =>
+  return (offset: number, limit: number) =>
     projectGpuCodeObjectsView(
       parent,
       gpuCodeObjectsViewRequestSchema.parse({
@@ -104,6 +102,35 @@ it("continues a retained PTX page before a split Unicode character", async () =>
         limit,
       }),
     );
+};
+
+it("fits retained PTX text and metadata into the serialized page allowance", async () => {
+  const source = ptxFixture + "\n// " + "😀".repeat(262000);
+  const page = await retainedPtxPage(source);
+  const first = page(0, source.length);
+  if (!first.ok) throw first.error;
+  if (!("ptx" in first.value) || first.value.ptx === null)
+    throw new Error("Expected a PTX page");
+  const serialized = JSON.stringify({
+    ...first.value,
+    view_digest: "a".repeat(64),
+  });
+  expect(Buffer.byteLength(serialized)).toBeLessThanOrEqual(1_048_576);
+  const next = first.value.coverage.next_offset;
+  expect(next).toBe(first.value.ptx.text.length);
+  if (next === null) throw new Error("Expected a continuation");
+  const second = page(next, source.length);
+  if (!second.ok) throw second.error;
+  if (!("ptx" in second.value) || second.value.ptx === null)
+    throw new Error("Expected a PTX continuation");
+  expect(first.value.ptx.text + second.value.ptx.text).toBe(source);
+  expect(second.value.coverage.next_offset).toBeNull();
+});
+
+it("continues a retained PTX page before a split Unicode character", async () => {
+  const source = ptxFixture.replace(".target", "// 😀\n.target");
+  const page = await retainedPtxPage(source);
+  const boundary = source.indexOf("😀");
   const first = page(0, boundary + 1);
   if (!first.ok) throw first.error;
   if (!("ptx" in first.value) || first.value.ptx === null)
@@ -1689,6 +1716,29 @@ it.each([9, 10])(
     ).toBe(conflict);
   },
 );
+it.each([
+  ["declares no argument records", "", 0],
+  ["declares only a parameter constant bank", "040a08000100000010020800", null],
+  ["declares only constant-bank parameter offsets", "040c040000000000", null],
+] as const)(
+  "reads a CUBIN kernel whose nv.info %s",
+  async (_case, argumentRecords, expected) => {
+    const nvccZeroParameterKernelInfo =
+      "043704007e00000003500000031bff00041c0400100000000436040008000000";
+    const result = await inspectSuccessfully(
+      cubinFixture({
+        kernelInfo: `${nvccZeroParameterKernelInfo}${argumentRecords}`,
+      }),
+    );
+    expect(result.value.kernels[0]).toMatchObject({
+      name: "add_one",
+      parameter_count: expected,
+      parameter_bytes: expected,
+      parameters: [],
+    });
+    expect(result.value.objects[0]!.inspection).toBe("complete");
+  },
+);
 it("iterates flat concatenated fatbins beyond the genuine container nesting limit", async () => {
   const result = await inspectSuccessfully(
     Buffer.concat(Array.from({ length: 20 }, () => cudaFixture())),
@@ -1717,6 +1767,90 @@ it("rejects out-of-range bundle entries without guessing a payload", async () =>
     error: { _tag: "AnalysisTargetFailureError" },
   });
 });
+
+it("reports short Clang bundle, CCOB and CUDA fatbin headers as truncated", async () => {
+  const cases = [
+    [ccobFixture(1, "zlib").subarray(0, 4), "hip-bundle", 4, 20],
+    [ccobFixture(1, "zlib").subarray(0, 19), "hip-bundle", 19, 20],
+    [ccobFixture(2, "zlib").subarray(0, 20), "hip-bundle", 20, 24],
+    [ccobFixture(3, "zlib").subarray(0, 24), "hip-bundle", 24, 32],
+    [hipFixture().subarray(0, 24), "hip-bundle", 24, 32],
+    [hipFixture().subarray(0, 31), "hip-bundle", 31, 32],
+    [cudaFixture().subarray(0, 4), "cuda-fatbin", 4, 16],
+    [cudaFixture().subarray(0, 15), "cuda-fatbin", 15, 16],
+  ] as const;
+  for (const [bytes, format, availableBytes, requiredBytes] of cases) {
+    const result = await inspect(bytes, { analysis: "inventory" });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        failure: {
+          kind: "truncated",
+          format,
+          offset: 0,
+          field: "header",
+          extent: { availableBytes, requiredBytes },
+        },
+      },
+    });
+  }
+});
+
+const cutGpuMagics = [
+  ["cuda-fatbin", "CUDA fatbinary", cudaFixture().subarray(0, 4), 16],
+  [
+    "hip-bundle",
+    "Clang offload bundle",
+    Buffer.from("__CLANG_OFFLOAD_BUNDLE__", "latin1"),
+    32,
+  ],
+  ["hip-bundle", "CCOB", Buffer.from("CCOB", "latin1"), 20],
+] as const;
+
+it.each(
+  cutGpuMagics.flatMap(([format, label, magic, requiredBytes]) =>
+    Array.from({ length: magic.length - 1 }, (_, index) => ({
+      format,
+      label,
+      bytes: magic.subarray(0, index + 1),
+      requiredBytes,
+    })),
+  ),
+)(
+  "reports a $label magic with $bytes.length observed bytes at EOF as truncated",
+  async ({ format, label, bytes, requiredBytes }) => {
+    const result = await inspect(bytes, { analysis: "inventory" });
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisTargetFailureError",
+        failure: {
+          kind: "truncated",
+          format,
+          detail: `${label} header is truncated`,
+          offset: 0,
+          field: "header",
+          extent: { availableBytes: bytes.length, requiredBytes },
+        },
+      },
+    });
+  },
+);
+
+it.each(cutGpuMagics)(
+  "keeps a longer %s file that diverges inside the %s magic unsupported",
+  async (_format, _label, magic) => {
+    const bytes = Buffer.alloc(40);
+    magic.copy(bytes, 0, 0, magic.length - 1);
+    bytes[magic.length - 1] = magic[magic.length - 1]! ^ 0xff;
+    const result = await inspect(bytes, { analysis: "inventory" });
+    expect(result).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "unsupported" } },
+    });
+  },
+);
 
 it("preserves standalone PTX BOM and trailing NUL bytes in the retained text artifact", async () => {
   const bytes = Buffer.from("\uFEFF" + ptxFixture + "\0");
@@ -1999,12 +2133,19 @@ it("distinguishes impossible Clang bundle counts from a framed over-capacity dir
   }
   const result = await inspect(framed, { analysis: "inventory" });
   if (result.ok) throw new Error("Expected directory capacity failure");
-  expect(projectAnalysisError(result.error)).toMatchObject({
+  const projected = projectAnalysisError(result.error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected).toMatchObject({
     code: "resource_constraint",
     retryable: false,
     details: {
       resource: "memory",
-      reported_limits: { boundary: "hip-bundle-entries", maximum: 65_536 },
+      reported_limits: {
+        boundary: "hip-bundle-entries",
+        maximum: 65_536,
+        lower_bound: 65537,
+      },
+      refusal: { kind: "fixed_ceiling", limit: 65536, unit: "count" },
     },
   });
 });
@@ -2020,13 +2161,21 @@ it("checks Clang bundle ID bounds before the retained directory allowance", asyn
   const framed = Buffer.concat([header, Buffer.from(name), Buffer.alloc(1)]);
   const limited = await inspect(framed, { analysis: "inventory" });
   if (limited.ok) throw new Error("Expected a directory capacity failure");
-  expect(projectAnalysisError(limited.error)).toMatchObject({
+  const projected = projectAnalysisError(limited.error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details?.refusal).toMatchObject({
+    kind: "fixed_ceiling",
+    limit: 65536,
+    unit: "bytes",
+  });
+  expect(projected).toMatchObject({
     code: "resource_constraint",
     retryable: false,
     details: {
       resource: "memory",
       reported_limits: {
         boundary: "hip-bundle-id-bytes",
+        required: 65537,
         maximum: 65_536,
         maximum_object_bytes: 134_217_728,
         maximum_report_bytes: 16_777_216,
@@ -2048,40 +2197,120 @@ it("checks Clang bundle ID bounds before the retained directory allowance", asyn
   }
 });
 
-it("reports aggregate Clang directory capacity when every ID fits", async () => {
-  const count = 256;
-  const idBytes = 65_536;
-  const entryBytes = 24 + idBytes;
-  const directoryEnd = 32 + count * entryBytes;
-  const framed = Buffer.alloc(directoryEnd + 1, 0x78);
-  framed.write("__CLANG_OFFLOAD_BUNDLE__");
-  framed.writeBigUInt64LE(BigInt(count), 24);
-  for (let index = 0; index < count; index++) {
-    const row = 32 + index * entryBytes;
-    framed.writeBigUInt64LE(BigInt(directoryEnd), row);
-    framed.writeBigUInt64LE(1n, row + 8);
-    framed.writeBigUInt64LE(BigInt(idBytes), row + 16);
-  }
-  const result = await inspect(framed, { analysis: "inventory" });
-  if (result.ok) throw new Error("Expected directory capacity failure");
-  expect(projectAnalysisError(result.error)).toMatchObject({
-    details: {
+it("keeps Clang directory sizes as report lower bounds even at the last entry", async () => {
+  const id = "x".repeat(2048);
+  const bytes = hipFixture(Buffer.alloc(0), id, [
+    { id, bytes: Buffer.alloc(0) },
+  ]);
+  const partial = await inspect(bytes, {
+    analysis: "inventory",
+    max_report_bytes: 2000,
+  });
+  if (partial.ok) throw new Error("Expected an unfinished directory");
+  const { details } = projectAnalysisError(partial.error);
+  expect(details).toMatchObject({
+    reported_limits: {
+      boundary: "hip-bundle-directory-bytes",
+      lower_bound: bytes.length - id.length,
+    },
+    limit: { parameter: "max_report_bytes", effective_value: 2000 },
+    refusal: { kind: "adjustable_budget" },
+  });
+  expect(details?.reported_limits).not.toHaveProperty("required");
+  expect(details?.limit).not.toHaveProperty("required_value");
+
+  const final = await inspect(bytes, {
+    analysis: "inventory",
+    max_report_bytes: bytes.length - 1,
+  });
+  if (final.ok) throw new Error("Expected the final ID to exceed the budget");
+  const atDirectorySize = await inspect(bytes, {
+    analysis: "inventory",
+    max_report_bytes: bytes.length,
+  });
+  if (atDirectorySize.ok)
+    throw new Error("Expected retained facts to exceed directory bytes");
+  expect(projectAnalysisError(atDirectorySize.error).code).toBe(
+    "resource_constraint",
+  );
+  const last = projectAnalysisError(final.error).details;
+  expect(last).toMatchObject({
+    reported_limits: {
+      boundary: "hip-bundle-directory-bytes",
+      lower_bound: bytes.length,
+    },
+    limit: { parameter: "max_report_bytes", effective_value: bytes.length - 1 },
+  });
+  expect(last?.reported_limits).not.toHaveProperty("required");
+  expect(last?.limit).not.toHaveProperty("required_value");
+  expect(last?.refusal).not.toHaveProperty("required_value");
+  const recovered = await inspectSuccessfully(bytes, { analysis: "inventory" });
+  expect(recovered.value.objects).toHaveLength(3);
+});
+
+it.each([256, 257])(
+  "reports aggregate Clang directory capacity for %i admissible IDs",
+  async (count) => {
+    const idBytes = 65_536;
+    const entryBytes = 24 + idBytes;
+    const directoryEnd = 32 + count * entryBytes;
+    const framed = Buffer.alloc(directoryEnd + 1, 0x78);
+    framed.write("__CLANG_OFFLOAD_BUNDLE__");
+    framed.writeBigUInt64LE(BigInt(count), 24);
+    for (let index = 0; index < count; index++) {
+      const row = 32 + index * entryBytes;
+      framed.writeBigUInt64LE(BigInt(directoryEnd), row);
+      framed.writeBigUInt64LE(1n, row + 8);
+      framed.writeBigUInt64LE(BigInt(idBytes), row + 16);
+    }
+    const result = await inspect(framed, { analysis: "inventory" });
+    if (result.ok) throw new Error("Expected directory capacity failure");
+    const projected = projectAnalysisError(result.error);
+    expect(projected.details).not.toHaveProperty("limit");
+    expect(projected.details).toMatchObject({
       reported_limits: {
         boundary: "hip-bundle-directory-bytes",
         maximum: 16_777_216,
+        lower_bound: count === 256 ? directoryEnd : directoryEnd - idBytes,
       },
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_report_bytes",
-        effective_value: 16_777_216,
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        control: "max_report_bytes",
-      },
-    },
-  });
-});
+      refusal: { kind: "fixed_ceiling", limit: 16_777_216, unit: "bytes" },
+    });
+  },
+);
+
+it.each([
+  ["max_parser_entries", 1, 2, 3],
+  ["max_token_bytes", 25, 31, 51],
+] as const)(
+  "keeps %s open to larger requirements in the next Clang bundle",
+  async (parameter, initial, first, second) => {
+    const bytes = Buffer.concat([
+      hipFixture(Buffer.alloc(0)),
+      hipFixture(Buffer.alloc(0), undefined, [
+        { id: "host-" + "x".repeat(46), bytes: Buffer.alloc(0) },
+      ]),
+    ]);
+    const run = (budget: number) =>
+      inspect(bytes, { analysis: "inventory", [parameter]: budget });
+    const limited = await run(initial);
+    if (limited.ok) throw new Error("Expected a first bundle refusal");
+    const { details } = projectAnalysisError(limited.error);
+    expect(details?.reported_limits).toMatchObject({ lower_bound: first });
+    expect(details?.limit).not.toHaveProperty("required_value");
+    const next = await run(first);
+    if (next.ok) throw new Error("Expected a second bundle refusal");
+    expect(
+      projectAnalysisError(next.error).details?.reported_limits,
+    ).toMatchObject(
+      parameter === "max_parser_entries"
+        ? { lower_bound: second }
+        : { required: second },
+    );
+    const recovered = await run(second);
+    if (!recovered.ok) throw recovered.error;
+    expect(recovered.value.objects).toHaveLength(5);
+  },
+);
 
 it("enforces per-call GPU budgets and recovers when raised", async () => {
   const limitedReport = await inspect(Buffer.from(ptxFixture), {
@@ -2137,9 +2366,22 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
   });
   expect(raisedReport.ok).toBe(true);
 
-  const limitedToken = await inspect(hipFixture(), {
+  const firstId = await inspect(hipFixture(), {
     analysis: "inventory",
     max_token_bytes: 4,
+  });
+  if (firstId.ok) throw new Error("Expected the first ID to exceed the budget");
+  const { details } = projectAnalysisError(firstId.error);
+  expect(details).toMatchObject({
+    reported_limits: { boundary: "hip-bundle-id-bytes", lower_bound: 25 },
+    limit: { parameter: "max_token_bytes", effective_value: 4 },
+  });
+  expect(details?.reported_limits).not.toHaveProperty("required");
+  expect(details?.limit).not.toHaveProperty("required_value");
+
+  const limitedToken = await inspect(hipFixture(), {
+    analysis: "inventory",
+    max_token_bytes: 25,
   });
   if (limitedToken.ok) throw new Error("Expected max_token_bytes refusal");
   expect(projectAnalysisError(limitedToken.error)).toMatchObject({
@@ -2148,7 +2390,8 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
       limit: {
         control_kind: "parameter",
         parameter: "max_token_bytes",
-        effective_value: 4,
+        effective_value: 25,
+        required_value: 31,
         maximum: 65_536,
         unit: "bytes",
       },
@@ -2164,9 +2407,12 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
     max_parser_entries: 1,
   });
   if (limitedEntries.ok) throw new Error("Expected max_parser_entries refusal");
-  expect(projectAnalysisError(limitedEntries.error)).toMatchObject({
+  const projectedEntries = projectAnalysisError(limitedEntries.error);
+  expect(projectedEntries.details?.limit).not.toHaveProperty("required_value");
+  expect(projectedEntries).toMatchObject({
     code: "resource_constraint",
     details: {
+      reported_limits: { lower_bound: 2 },
       limit: {
         control_kind: "parameter",
         parameter: "max_parser_entries",
@@ -2183,8 +2429,8 @@ it("enforces per-call GPU budgets and recovers when raised", async () => {
 
   const recoveredHip = await inspect(hipFixture(), {
     analysis: "inventory",
-    max_parser_entries: 16,
-    max_token_bytes: 128,
+    max_parser_entries: 2,
+    max_token_bytes: 31,
   });
   expect(recoveredHip.ok).toBe(true);
 
@@ -3121,4 +3367,37 @@ it("applies max_structure_bytes independently of max_object_bytes and covers PE,
     max_parser_visits: 4096,
   });
   expect(cubinRecovered.value.objects[0]?.inspection).toBe("complete");
+});
+
+it("separates short GPU container payloads from conflicting declarations", async () => {
+  const cuda = cudaFixture();
+  for (const [container, format, width] of [
+    [cuda, "cuda-fatbin", 16],
+    [ccobFixture(2), "hip-bundle", 24],
+    [ccobFixture(3), "hip-bundle", 32],
+  ] as const) {
+    const cut = container.subarray(0, -2);
+    expect(await inspect(cut, { analysis: "inventory" })).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "truncated",
+          format,
+          field: "payload",
+          offset: width,
+          extent: {
+            availableBytes: cut.length - width,
+            requiredBytes: container.length - width,
+          },
+        },
+      },
+    });
+  }
+  const invalid = ccobFixture(2);
+  invalid.writeUInt32LE(23, 8);
+  for (const input of [invalid, hipFixture().subarray(0, 38)])
+    expect(await inspect(input, { analysis: "inventory" })).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "malformed" } },
+    });
 });

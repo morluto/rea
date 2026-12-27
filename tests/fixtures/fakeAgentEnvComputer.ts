@@ -705,7 +705,7 @@ export const awaitFakeDeployWait = async (
   }
 };
 
-export const parseAgentEnvNotes = (text: string): unknown[] => {
+const parseAgentEnvNotes = (text: string): unknown[] => {
   if (text.length === 0) return [];
   const terminated = text.endsWith("\n");
   const lines = text.split("\n");

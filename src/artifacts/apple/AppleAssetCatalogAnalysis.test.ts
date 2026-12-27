@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -276,6 +276,26 @@ describe("Apple asset catalog application workflow", () => {
       expect.stringContaining("No compiled Assets.car catalog"),
     );
   });
+
+  it("inspects a catalog larger than 64 MiB", async () => {
+    const bundle = await createTestTempDirectory("rea-asset-catalog-large-");
+    const resources = join(bundle, "Contents", "Resources");
+    await mkdir(resources, { recursive: true });
+    const catalog = join(resources, "Assets.car");
+    await writeFile(catalog, "");
+    await truncate(catalog, 64 * 1024 * 1024 + 1);
+    const result = await analyzeFixtureCatalogs(bundle, () =>
+      Promise.resolve(JSON.stringify([{ Name: "Toolbar" }])),
+    );
+    expect(result.catalogs).toMatchObject([
+      {
+        path: "Contents/Resources/Assets.car",
+        sha256:
+          "91990977345985aaf03af1358f4f989d7eaf985b58529efb72f613c588f6599a",
+      },
+    ]);
+    expect(result.catalog_coverage.status).toBe("complete");
+  });
 });
 
 it.skipIf(process.platform === "win32")(
@@ -371,6 +391,83 @@ it.each([1, 2])(
     });
   },
 );
+
+it("joins UIKit NIBArchive image placeholders by their resource name", async () => {
+  const bundle = await createTestTempDirectory("rea-asset-uikit-nib-join-");
+  const resources = join(bundle, "Contents", "Resources");
+  await mkdir(resources, { recursive: true });
+  const archive = encodeNibArchiveFixture({
+    classes: [
+      "NSObject",
+      "NSArray",
+      "UIImageView",
+      "UIImageNibPlaceholder",
+      "NSString",
+    ],
+    objects: [
+      { classIndex: 0, values: { UINibTopLevelObjectsKey: { ref: 1 } } },
+      {
+        classIndex: 1,
+        values: [
+          ["NSInlinedValue", true],
+          ["UINibEncoderEmptyKey", { ref: 2 }],
+          ["UINibEncoderEmptyKey", { ref: 5 }],
+        ],
+      },
+      { classIndex: 2, values: { UIImage: { ref: 3 } } },
+      {
+        classIndex: 3,
+        values: {
+          UIResourceName: { ref: 4 },
+          UISystemSymbolResourceName: null,
+        },
+      },
+      { classIndex: 4, values: { "NS.bytes": "PasscodeEntryNone" } },
+      { classIndex: 2, values: { UIImage: { ref: 6 } } },
+      {
+        classIndex: 3,
+        values: {
+          UIResourceName: { ref: 7 },
+          UISystemSymbolResourceName: { ref: 7 },
+        },
+      },
+      { classIndex: 4, values: { "NS.bytes": "plus.circle" } },
+    ],
+  });
+  await writeFile(join(resources, "Pin.nib"), archive);
+  await writeFile(join(resources, "Assets.car"), "inert catalog fixture");
+  const result = await analyzeFixtureCatalogs(bundle, () =>
+    Promise.resolve(
+      JSON.stringify([
+        { Name: "PasscodeEntryNone", RenditionName: "PasscodeEntryNone.pdf" },
+      ]),
+    ),
+  );
+  const source = {
+    field: "UIResourceName",
+    source_path: "Contents/Resources/Pin.nib",
+    source_archive_sha256: createHash("sha256").update(archive).digest("hex"),
+  };
+  expect(result.resource_key_matches).toEqual([
+    expect.objectContaining({
+      ...source,
+      key: "PasscodeEntryNone",
+      status: "matched",
+      renditions: [
+        expect.objectContaining({
+          record_index: 0,
+          rendition_name: "PasscodeEntryNone.pdf",
+        }),
+      ],
+    }),
+    expect.objectContaining({
+      ...source,
+      key: "plus.circle",
+      status: "unmatched",
+      renditions: [],
+    }),
+  ]);
+});
 
 it("keeps recognized image fields on NIBArchive controls out of resource joins", async () => {
   const bundle = await createTestTempDirectory("rea-asset-nib-control-");

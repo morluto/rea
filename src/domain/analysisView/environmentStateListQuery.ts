@@ -3,7 +3,11 @@ import { uniqueSorted } from "../canonicalOrdering.js";
 import type { JsonValue } from "../jsonValue.js";
 import { compareUnicodeCodePoints as compare } from "../unicodeCodePointOrder.js";
 import { literalSubstringPredicate } from "../analysisSearch.js";
-import { directionOf, orderRole } from "./environmentStateOrderParameters.js";
+import { normalizedFieldName } from "../environment/environmentStateWords.js";
+import {
+  directionOf,
+  orderRole,
+} from "../environment/environmentStateOrderParameters.js";
 import {
   evaluatePostgrestFilter,
   parsePostgrestFilter,
@@ -69,6 +73,16 @@ const LIMIT = new Set([
   "take",
 ]);
 const OFFSET = new Set(["_start", "offset", "skip", "start"]);
+
+export const pagingRole = (
+  name: string,
+): "limit" | "offset" | "page" | undefined => {
+  const key = name.toLowerCase();
+  if (LIMIT.has(key)) return "limit";
+  if (OFFSET.has(key)) return "offset";
+  return key === "page" ? "page" : undefined;
+};
+
 const SEARCH = new Set([
   "keyword",
   "keywords",
@@ -113,9 +127,6 @@ const contains = (
     });
 };
 
-const normalized = (name: string): string =>
-  name.toLowerCase().replace(/[^a-z0-9]/gu, "");
-
 const sortKey = (
   value: string,
   names: readonly string[],
@@ -129,7 +140,7 @@ const sortKey = (
   const field = (spelled: string) => {
     if (names.includes(spelled)) return spelled;
     const found = names.filter(
-      (name) => normalized(name) === normalized(spelled),
+      (name) => normalizedFieldName(name) === normalizedFieldName(spelled),
     );
     return found.length === 1 ? found[0] : undefined;
   };
@@ -159,33 +170,28 @@ const sortKey = (
     : { field: named, descending: suffixed![2]!.toLowerCase() === "desc" };
 };
 
-const ascending = (
-  left: JsonValue | undefined,
-  right: JsonValue | undefined,
-): number => {
-  const absent = (value: JsonValue | undefined) =>
-    value === undefined || value === null;
-  if (absent(left) || absent(right))
-    return absent(left) ? (absent(right) ? 0 : 1) : -1;
-  if (typeof left === "number" && typeof right === "number")
-    return left - right;
-  const a = textOf(left) ?? JSON.stringify(left);
-  const b = textOf(right) ?? JSON.stringify(right);
-  return compare(a.toLowerCase(), b.toLowerCase());
+type SortKey =
+  | { readonly absent: true }
+  | { readonly absent: false; readonly number: number }
+  | { readonly absent: false; readonly text: string };
+
+const sortKeyOf = (value: JsonValue | undefined): SortKey => {
+  if (value === undefined || value === null) return { absent: true };
+  if (typeof value === "number") return { absent: false, number: value };
+  const text = textOf(value) ?? JSON.stringify(value) ?? "";
+  return { absent: false, text: text.toLowerCase() };
 };
 
-const compareSortValues = (
-  left: JsonValue | undefined,
-  right: JsonValue | undefined,
+const compareSortKeys = (
+  left: SortKey,
+  right: SortKey,
   descending: boolean,
   nulls?: "first" | "last",
 ): number => {
-  const absentLeft = left === undefined || left === null;
-  const absentRight = right === undefined || right === null;
-  if (absentLeft || absentRight) {
-    if (absentLeft && absentRight) return 0;
+  if (left.absent || right.absent) {
+    if (left.absent && right.absent) return 0;
     const effectiveNulls = nulls ?? (descending ? "first" : "last");
-    return absentLeft
+    return left.absent
       ? effectiveNulls === "first"
         ? -1
         : 1
@@ -193,7 +199,11 @@ const compareSortValues = (
         ? 1
         : -1;
   }
-  return (descending ? -1 : 1) * ascending(left, right);
+  if ("number" in left && "number" in right)
+    return (descending ? -1 : 1) * (left.number - right.number);
+  const a = "text" in left ? left.text : String(left.number);
+  const b = "text" in right ? right.text : String(right.number);
+  return (descending ? -1 : 1) * compare(a, b);
 };
 
 const integer = (value: string): number | undefined => {
@@ -325,32 +335,34 @@ const sorted = (
     return undefined;
   const descending =
     call.direction === undefined ? key.descending : call.direction === "desc";
-  matched.sort((left, right) =>
-    compareSortValues(
-      ownMember(left.fields, key.field),
-      ownMember(right.fields, key.field),
-      descending,
-      key.nulls,
-    ),
+  const decorated = matched.map((entity) => ({
+    entity,
+    sortKey: sortKeyOf(ownMember(entity.fields, key.field)),
+  }));
+  if (decorated.some(({ sortKey }) => "text" in sortKey)) {
+    for (const entry of decorated) {
+      if ("number" in entry.sortKey)
+        entry.sortKey = { absent: false, text: String(entry.sortKey.number) };
+    }
+  }
+  decorated.sort((left, right) =>
+    compareSortKeys(left.sortKey, right.sortKey, descending, key.nulls),
   );
-  const tied = (
-    left: StateEntity | undefined,
-    right: StateEntity | undefined,
-  ) =>
+  for (const [index, { entity }] of decorated.entries())
+    matched[index] = entity;
+  const tied = (left: SortKey | undefined, right: SortKey | undefined) =>
     left !== undefined &&
     right !== undefined &&
-    compareSortValues(
-      ownMember(left.fields, key.field),
-      ownMember(right.fields, key.field),
-      descending,
-      key.nulls,
-    ) === 0;
+    compareSortKeys(left, right, descending, key.nulls) === 0;
   return {
     entities: matched,
-    positional: matched.filter(
-      (entity, index) =>
-        tied(matched[index - 1], entity) || tied(entity, matched[index + 1]),
-    ),
+    positional: decorated
+      .filter(
+        ({ sortKey }, index) =>
+          tied(decorated[index - 1]?.sortKey, sortKey) ||
+          tied(sortKey, decorated[index + 1]?.sortKey),
+      )
+      .map(({ entity }) => entity),
   };
 };
 
@@ -421,8 +433,8 @@ const filterFields = (
 ): { readonly field: string; readonly syntax?: "postgrest" }[] => {
   if (items.length === 0) return [];
   const byNameSimilarity = (left: string, right: string) =>
-    Number(normalized(right) === normalized(name)) -
-    Number(normalized(left) === normalized(name));
+    Number(normalizedFieldName(right) === normalizedFieldName(name)) -
+    Number(normalizedFieldName(left) === normalizedFieldName(name));
   const literal = Object.keys(items[0]!)
     .filter((field) =>
       items.every((item) => holds(ownMember(item, field), value)),
@@ -477,10 +489,10 @@ const choicesFor = (
   const key = name.toLowerCase();
   const choices: QueryParameter[] = [];
   const number = integer(value);
+  const paging = pagingRole(name);
   if (
-    ((LIMIT.has(key) || OFFSET.has(key) || key === "page") &&
-      (number === undefined ||
-        ((OFFSET.has(key) || key === "page") && number < 0))) ||
+    (paging !== undefined &&
+      (number === undefined || (paging !== "limit" && number < 0))) ||
     (SEARCH.has(key) && !plainSearch(value))
   )
     return [];
@@ -493,9 +505,8 @@ const choicesFor = (
         : [{ role: "sort", syntax: "postgrest" }];
     return [{ role: order }];
   }
-  if (LIMIT.has(key)) choices.push({ role: "limit" });
-  else if (OFFSET.has(key)) choices.push({ role: "offset" });
-  else if (key === "page")
+  if (paging === "limit" || paging === "offset") choices.push({ role: paging });
+  else if (paging === "page")
     choices.push({ role: "page", first: 1 }, { role: "page", first: 0 });
   else if (SEARCH.has(key)) {
     const fields = searchFields(items, value);
@@ -651,7 +662,7 @@ const mergeRoles = (
 };
 
 const namedLike = (field: string, name: string): boolean => {
-  const [left, right] = [normalized(field), normalized(name)];
+  const [left, right] = [normalizedFieldName(field), normalizedFieldName(name)];
   return left === right || right === `${left}id` || left === `${right}id`;
 };
 

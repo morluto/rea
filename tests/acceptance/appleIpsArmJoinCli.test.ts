@@ -1,15 +1,17 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 import {
   fatImage,
   machoImage,
 } from "../../src/artifacts/apple/MachoImage.fixture.js";
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { createAppleIpsService } from "../../src/composition/binaryDiagnostics/appleIps.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
+import { appleIpsSchema } from "../../src/domain/native/appleIps.js";
 import { appleIpsBytes } from "../fixtures/binaryDiagnostics/appleIps.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { closedAfterTest } from "../support/closedAfterTest.js";
 
 const armImage = (subtype: number, withUuid = true): Uint8Array => {
   const text = Buffer.alloc(56);
@@ -28,7 +30,23 @@ const armImage = (subtype: number, withUuid = true): Uint8Array => {
   });
 };
 
-cliTest.for([
+const inspectJoin = async (arch: string, image: Uint8Array) => {
+  const root = await createTestTempDirectory("rea-ips-arm-identity-");
+  const path = join(root, "report.ips");
+  const joinPath = join(root, "image.bin");
+  await writeFile(path, appleIpsBytes({ arch, base: 0x8000 }));
+  await writeFile(joinPath, image);
+  const result = await closedAfterTest(createAppleIpsService()).inspect({
+    path,
+    join_path: joinPath,
+  });
+  if (!result.ok) throw result.error;
+  const report = appleIpsSchema.parse(result.value.normalized_result);
+  if (report.join?.status !== "selected") throw new Error("Missing join");
+  return { images: report.images, join: report.join };
+};
+
+it.each([
   { arch: "armv7", subtype: 9, outcome: "joined" },
   { arch: "armv7s", subtype: 11, outcome: "joined" },
   { arch: "armv7", subtype: 0x80000009, outcome: "joined" },
@@ -43,22 +61,9 @@ cliTest.for([
   { arch: "x86_64", subtype: 99, outcome: "mismatch" },
 ])(
   "joins IPS $arch with ARM subtype $subtype only on established identity ($outcome)",
-  async ({ arch, subtype, outcome }, { cli }) => {
-    const root = await createTestTempDirectory("rea-ips-arm-identity-");
-    const path = join(root, "report.ips");
-    const image = join(root, "image.bin");
-    await writeFile(path, appleIpsBytes({ arch, base: 0x8000 }));
-    await writeFile(image, armImage(subtype));
-    const result = await cli.run({
-      arguments: ["inspect-apple-ips", path, "--join-path", image, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const report = toolContract("inspect_apple_ips").outputSchema.parse(
-      result.json,
-    ).normalized_result;
+  async ({ arch, subtype, outcome }) => {
+    const report = await inspectJoin(arch, armImage(subtype));
     expect(report.images[0]?.arch).toBe(arch);
-    expect(report.join?.status).toBe("selected");
-    if (report.join?.status !== "selected") throw new Error("Missing join");
     expect(report.join.slices[0]).toMatchObject({
       arch: "arm",
       cpu_type: "0xc",
@@ -82,28 +87,16 @@ cliTest.for([
   },
 );
 
-cliTest.for([11, 99])(
+it.each([11, 99])(
   "keeps UUID-less ARM subtype %s relevant unless its identity rules out a match",
-  async (subtype, { cli }) => {
-    const root = await createTestTempDirectory("rea-ips-arm-uuid-");
-    const path = join(root, "report.ips");
-    const image = join(root, "universal.bin");
-    await writeFile(path, appleIpsBytes({ arch: "armv7", base: 0x8000 }));
-    await writeFile(
-      image,
+  async (subtype) => {
+    const report = await inspectJoin(
+      "armv7",
       fatImage([
         { cpu: { type: 12, subtype: 9 }, bytes: armImage(9) },
         { cpu: { type: 12, subtype }, bytes: armImage(subtype, false) },
       ]),
     );
-    const result = await cli.run({
-      arguments: ["inspect-apple-ips", path, "--join-path", image, "--json"],
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const report = toolContract("inspect_apple_ips").outputSchema.parse(
-      result.json,
-    ).normalized_result;
-    if (report.join?.status !== "selected") throw new Error("Missing join");
     expect(report.join.slices).toHaveLength(2);
     expect(report.join.slices[1]?.uuid).toBeNull();
     expect(report.join.image_matches).toHaveLength(subtype === 11 ? 1 : 0);
@@ -138,6 +131,15 @@ cliTest(
     const evidence = parseEvidence(joined.json);
     expect(evidence.caller_input_path).toBe("./report.ips");
     expect(evidence.caller_input_paths).toEqual({ join_path: "./image.bin" });
+    expect(evidence.normalized_result).toMatchObject({
+      join: {
+        slices: [{ arch: "arm", cpu_type: "0xc", cpu_subtype: "0x9" }],
+        frames: [
+          { status: "joined", static_address: { hex: "0x1338" } },
+          ...Array.from({ length: 4 }, () => ({ status: "joined" })),
+        ],
+      },
+    });
     const alone = await cli.run({
       cwd: root,
       arguments: ["inspect-apple-ips", "./report.ips", "--json"],

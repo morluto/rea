@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { runSetup } from "./Setup.js";
 import { manualRegistrationRemediation } from "./SupportedClients.js";
@@ -224,6 +224,30 @@ describe("selected skill admission", () => {
 });
 
 describe("skill plan destinations", () => {
+  it.each(["shared", "claude_code"])(
+    "plans and installs only the missing %s copy while checking both destinations",
+    async (missing) => {
+      const host = new FakeSetupHost();
+      const skillClientIds = ["shared", "claude_code"];
+      host.skillNeedsInstall = async (ids) => ids.includes(missing);
+      const install = vi.spyOn(host, "installSkill");
+      const result = await runSetup(
+        { ...options(true), clientIds: [], skillClientIds },
+        host,
+      );
+
+      expect(result.plannedActions.map(({ id }) => id)).toEqual([
+        missing === "shared" ? "install_skill" : "install_skill:claude_code",
+      ]);
+      expect(install).toHaveBeenCalledExactlyOnceWith([missing]);
+      expect(host.skillDirectoryValidations).toEqual([
+        skillClientIds,
+        skillClientIds,
+      ]);
+      expect(host.doctorScopes.at(-1)?.skillClients).toEqual(skillClientIds);
+    },
+  );
+
   it("plans a Claude-only skill in its personal location", async () => {
     const host = new FakeSetupHost();
     host.clients = [setupClientAt("claude_code", "/claude.json")];

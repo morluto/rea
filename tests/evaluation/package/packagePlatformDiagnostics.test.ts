@@ -38,6 +38,7 @@ const overview = (
 const verifyMacOS = async (
   analyze: unknown,
   inspect: unknown,
+  search: unknown = { operation: "search_strings", normalized_result: [] },
 ): Promise<void> => {
   const outputs: Readonly<Record<string, unknown>> = {
     analyze,
@@ -49,6 +50,7 @@ const verifyMacOS = async (
     },
     xrefs: { operation: "xrefs", normalized_result: ["0x1000"] },
     trace: { operation: "trace_feature" },
+    search,
   };
   await verifyPackagePlatform({
     cli: "fixture-cli",
@@ -159,9 +161,15 @@ describe("packaged Linux failure verification", () => {
   );
 });
 
-describe("packaged analyze and inspect result guards", () => {
+describe("packaged macOS result guards", () => {
   it("accepts positive integer procedure counts for both commands", async () => {
     await verifyMacOS(overview(1), overview(2));
+  });
+
+  it("rejects a search response without a result list", async () => {
+    await expect(
+      verifyMacOS(overview(1), overview(2), { operation: "search_strings" }),
+    ).rejects.toThrow("packaged search CLI failed");
   });
 
   it("reports the stage that refused malformed package overview output", async () => {

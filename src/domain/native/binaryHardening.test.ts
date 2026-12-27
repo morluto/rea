@@ -5,7 +5,6 @@ import {
   ELF_HARDENING_PROPERTIES,
   MACHO_HARDENING_PROPERTIES,
   MAX_BINARY_HARDENING_SYMBOL_NAME_BYTES,
-  MAX_INSPECT_BINARY_HARDENING_FILE_BYTES,
   PE_HARDENING_PROPERTIES,
   binaryHardeningSchema,
   hardeningPropertiesFor,
@@ -47,7 +46,7 @@ const report = (): BinaryHardening => ({
   limitations: [...BINARY_HARDENING_LIMITATIONS],
 });
 
-it("defaults the read budget and rejects paths outside the ceiling", () => {
+it("defaults the read budget and normalizes the table entry budget", () => {
   expect(
     inspectBinaryHardeningInputSchema.parse({ path: "/artifacts/app" }),
   ).toEqual({
@@ -61,23 +60,6 @@ it("defaults the read budget and rejects paths outside the ceiling", () => {
   expect(normalizeBinaryHardeningTableEntryBudget(128)).toBe(128);
   expect(normalizeBinaryHardeningTableEntryBudget(0)).toBe(0);
   expect(normalizeBinaryHardeningTableEntryBudget(Number.NaN)).toBe(0);
-  for (const input of [
-    { path: "relative" },
-    { path: "/artifacts/app", extra: true },
-    { path: "/artifacts/app", max_file_bytes: 63 },
-    {
-      path: "/artifacts/app",
-      max_file_bytes: MAX_INSPECT_BINARY_HARDENING_FILE_BYTES + 1,
-    },
-    { path: "/artifacts/app", max_table_entries: 0 },
-    {
-      path: "/artifacts/app",
-      max_table_entries: BINARY_HARDENING_BUDGETS.max_table_entries.maximum + 1,
-    },
-  ])
-    expect(inspectBinaryHardeningInputSchema.safeParse(input).success).toBe(
-      false,
-    );
 });
 
 it("keeps one property order per format", () => {

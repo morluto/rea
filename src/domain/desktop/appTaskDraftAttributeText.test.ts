@@ -8,10 +8,7 @@ const FILE = "Documents/doc.xml";
 it("checks only covered XML runs and uses the view supplied for each query", () => {
   const frame = "/root/children/[name=frame][@id=headline]";
   const run = frame + "/children/[name=run]";
-  const check = readsText([
-    { element: frame, key: "caption" },
-    { element: frame, key: "CH" },
-  ]);
+  const check = readsText(new Map([[frame, ["caption", "CH"]]]));
   const before = xml(
     '<doc><frame id="headline"><run CH="old" FONT="Regular"/></frame></doc>',
   );
@@ -103,6 +100,19 @@ describe("draftTaskFiles for text an app keeps in an attribute", () => {
     },
   );
 
+  it("checks every run when a frame name spans lines", () => {
+    const named = (runs: readonly string[]) =>
+      flyer(runs).replace("Headline", "Main&#10;Headline");
+    const { suggested } = xmlDraft(
+      named(["Spring ", "Fair"]),
+      named(["Summer ", "Fair"]),
+    );
+    const passes = (...runs: string[]) =>
+      passing(FILE, xml(named(runs)), suggested);
+    expect(passes("Summer ", "Fete")).toEqual([false]);
+    expect(passes("Summer Fair")).toEqual([true]);
+  });
+
   it("keeps a check of a run's formatting the text check does not read, beside it", () => {
     const styled = (first: string, font: string) =>
       `<SCRIBUSUTF8NEW><DOCUMENT><PAGEOBJECT ANNAME="Headline"><StoryText><ITEXT FONT="Regular" CH="${first}"/><ITEXT FONT="${font}" CH="Fair"/></StoryText></PAGEOBJECT><PAGEOBJECT ANNAME="Details"/></DOCUMENT></SCRIBUSUTF8NEW>`;
@@ -191,4 +201,24 @@ describe("draftTaskFiles for a run's formatting", () => {
       },
     ]);
   });
+});
+
+it("checks many covered XML pointers by complete ancestor segments", () => {
+  const entries = Array.from(
+    { length: 4096 },
+    (_, i) => ["/doc/row" + i, ["CH"]] as const,
+  );
+  const check = readsText(
+    new Map<string, readonly string[]>([
+      ...entries,
+      ["/doc/a~1b", ["other", "CH"]],
+    ]),
+  );
+  let count = 0;
+  for (const [element] of entries)
+    if (check(element + "/attributes/CH", null)) count++;
+  expect(count).toBe(entries.length);
+  expect(check("/doc/row10extra/attributes/CH", null)).toBe(false);
+  expect(check("/doc/a~1b/run/attributes/CH", null)).toBe(true);
+  expect(check("/doc/a~1b/run/attributes/other", null)).toBe(true);
 });

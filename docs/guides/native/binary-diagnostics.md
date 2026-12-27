@@ -126,8 +126,14 @@ remain separate boundaries.
 Over MCP, `inspect_binary_layout` with `"detail": "summary"` retains the
 complete layout Evidence in the session and returns only its summary view.
 Its `normalized_result.parent_evidence_id` names the retained layout for later
-section, symbol, mitigation or linkage views. The default `complete` detail and
-CLI output are unchanged.
+section, symbol, mitigation or linkage views. With `detail` omitted,
+`inspect_binary_layout` returns complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and a retained summary for larger layouts when the summary fits and can be
+retained. Otherwise, use `details.reported_limits.agent_budget.next` from
+the MCP `resource_constraint` error to page the retained layout. Budgeted
+delivery requires a retaining session with `inspect_analysis_view`.
+The one-shot CLI command returns complete Evidence inline.
 
 Complete results have a 32 MiB input, 64 MiB reply, 1 MiB combined diagnostics
 and 30-second owned command deadline. `REA_PWNTOOLS_MAX_INPUT_BYTES` is the
@@ -329,15 +335,20 @@ with the original directory range and each path's own entry locations. These
 rows are included in the metadata budget. A present empty root remains distinct
 from an absent resource data directory (`directory: null`, `directories: []`).
 
+Some files hold two leaves with the same type, name and language, such as the
+two version resources in Microsoft's `System.ValueTuple.dll`. REA lists each leaf
+in stored order with its own `index` and does not choose the one Windows would
+load.
+
 RT_GROUP_ICON records expose original image descriptors and RT_ICON candidates.
-A reference resolves only when an icon with the same numeric ID and language
-exists. Missing references, other-language candidates and declared-size mismatch
-remain explicit. Encoded dimensions are preserved (zero denotes 256 pixels).
+A reference resolves only when exactly one icon with the same numeric ID and
+language exists. Missing references, repeated or other-language candidates and
+declared-size mismatch remain explicit. Encoded dimensions are preserved (zero denotes 256 pixels).
 This is static reference inspection; no image decoding, language fallback,
 resource loading or selected-file execution occurs.
 
 An absent resource data directory is a complete empty inventory. Headers follow
-[PE header admission](#pe-header-admission). Truncated tables, cycles, duplicate sibling identities, unbacked or
+[PE header admission](#pe-header-admission). Truncated tables, cycles, duplicate sibling types or names, unbacked or
 ambiguous RVA mappings, nonidentical overlapping ranges and unsupported tree
 shapes fail explicitly, rather than returning partial inventories. Exact shared
 payload ranges are supported. The supported tree has three levels: type, name,
@@ -351,7 +362,11 @@ to 8 MiB (maximum 256 MiB). CLI options are `--max-file-bytes`,
 `--max-entries` and `--max-metadata-bytes`. Exceeding any budget fails without
 truncation.
 Parser refusals report the exhausted limit and enforced maximum in
-`details.reported_limits`.
+`details.reported_limits`. For `max_entries`, `lower_bound` counts entries
+already examined plus the current directory when later directories may add
+more. At the final language directory, the complete count is known and
+`details.limit.required_value` gives the retry value if it fits. A count
+above 65,536 reports `fixed_ceiling` and omits `details.limit`.
 Large Evidence envelopes may require a caller-configured MCP transport receive
 buffer because envelope copies add overhead. Requests honor cancellation during
 snapshot reading, directory traversal and payload hashing. The operation reads
@@ -442,10 +457,16 @@ the file:
 ```
 
 `collection` is `blocks` or `runs`; `limit` defaults to 256. Continue with
-`coverage.next_offset`. Blocks are contiguous from the window start, so the
-block at file offset `x` has index `(x - window.offset) / block_size`; run
-boundaries are always block boundaries. On the CLI, add `--evidence_output
-PATH` to keep the complete record and page it with an `evidence-file` source.
+`coverage.next_offset`. On the CLI, add `--evidence_output PATH` to keep
+the complete record and page it with an `evidence-file` source.
+
+To find the block containing a byte at file offset `x` inside the selected
+window, use `floor((x - window.offset) / block_size)` as the zero-based
+`blocks` view offset. For example, a 513-byte window starting at byte 3
+with 256-byte blocks covers bytes 3 through 515. Byte 260 falls
+in block 1. A page with `offset: 1` and `limit: 1` returns a row starting at file
+offset 259 and `coverage.next_offset: 2`. Use that offset to fetch the final
+one-byte block at byte 515. Runs align with block boundaries.
 
 Reads use one block-sized buffer and a 256-entry histogram. Complete Evidence
 can become very large because it includes one row per selected block, and
@@ -522,10 +543,14 @@ reads as UTF-16BE one byte later.
 past EOF fail. A string that touches a window edge which is not a file edge
 carries `window_edge` (`start`, `end` or `both`) because it may continue
 outside the window. This includes a window edge that splits a UTF-8 character
-or a UTF-16 code unit next to the string. A `value` keeps at most 256 characters and then carries
-`value_truncated: true`; its `offset`, `byte_length` and `length` still cover
-the whole string. SHA-256 always covers the whole file. File identity, size and
-timestamps are checked across the read.
+or a UTF-16 code unit next to the string. A split UTF-16 unit counts only
+when the visible byte permits a printable Latin-1 character. A visible high
+byte must be zero. A visible low byte must be printable.
+
+A `value` keeps at most 256 characters and then carries `value_truncated: true`.
+Its `offset`, `byte_length` and `length` still cover the whole string. SHA-256
+always covers the whole file. File identity, size and timestamps are checked
+across the read.
 
 A window may retain at most 32,768 strings. A larger one fails with a capacity
 error whose `details.limit` names `length` and gives a known fitting window
@@ -536,10 +561,12 @@ framework fit 7,243,718 bytes.
 
 With `detail` omitted, complete Evidence is returned when it fits the
 [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget);
-otherwise the summary. The summary reports the window, settings, `string_count`,
-per-encoding `encoding_counts` and the first 64 strings in offset order.
-`inspect_analysis_view` pages the retained list by index without rereading the
-file:
+larger results can include a summary with the window, settings, `string_count`,
+per-encoding `encoding_counts` and up to 64 strings in file-offset order.
+
+The `file-strings` view uses a string index, unlike the byte offset of the
+scan window. If you received the first 64 strings and want the remaining
+ones, continue at index 64 without rereading the file:
 
 ```json
 {
@@ -548,9 +575,14 @@ file:
 }
 ```
 
-`limit` defaults to 256. Continue with `coverage.next_offset`. On the CLI, add
-`--evidence_output PATH` to keep the complete record and page it with an
-`evidence-file` source.
+If the summary was withheld, start at index **0** to avoid skipping the
+first 64 strings. Use the retained source from `delivery.next.arguments.source`
+on the CLI or `details.reported_limits.agent_budget.next.arguments.source`
+in an MCP budget error. Replace the suggested JSON view with the
+`file-strings` view above, adjusting `offset`. The default `limit` is 256.
+Continue with `coverage.next_offset`. If the CLI saved no copy, repeat the
+scan with `--evidence_output PATH` and use that bundle as an `evidence-file`
+source.
 
 A string is a byte pattern, not a parsed field: it does not show how the file
 uses those bytes. Local measurement (macOS arm64, Node 24.22.1, file in the OS
@@ -578,8 +610,18 @@ rea inspect-native-exports ./runtimes/linux-x64/native/libexample.so --json
 ```
 
 The complete Evidence identifies the stable artifact snapshot by path, byte
-count and SHA-256. Complete delivery remains the default. For a small initial
-MCP reply, select `detail: "summary"`; this retains the complete Evidence and
+count and SHA-256. With `detail` omitted, `inspect_native_exports` returns
+complete Evidence inline when it fits the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget),
+and delivery facts for larger inventories. A summary accompanies those facts
+only when it fits. On the CLI, follow `delivery.next` to page a saved inventory.
+If the CLI saved no copy, use `--evidence_output` with a new path on the next run.
+In a retaining MCP session with `inspect_analysis_view`, a summary that exceeds
+the budget or cannot be retained produces `resource_constraint`. Follow
+`details.reported_limits.agent_budget.next` to read the retained exports.
+
+For a small initial MCP reply, select
+`detail: "summary"`; this retains the complete Evidence and
 returns artifact identity, table coverage and row counts. Use its
 `normalized_result.parent_evidence_id` with `inspect_analysis_view`:
 
@@ -617,7 +659,7 @@ and apply to matching rows in original order.
 View `coverage` describes the selected page; `summary.coverage` or
 `exports.coverage` preserves source-table coverage. An exhausted or empty page
 does not make a partial source complete. Retained views never reopen the file.
-The CLI uses the same projector and requires a durable bundle for a summary:
+The CLI uses the same projector and requires a durable bundle for an explicit summary:
 
 ```sh
 rea inspect-native-exports ./libexample.so --detail summary --evidence_output ./exports.bundle.json --json
@@ -665,7 +707,9 @@ A PE export directory `Size` below its 40-byte table is read at its RVA and
 reported in `header_anomalies`; `Size` still bounds forwarder strings. See
 [PE header admission](#pe-header-admission).
 PE export tables and strings use file-backed headers and declared section
-content. A name's terminating NUL must also fit within those mapped bytes.
+content. A nonempty address, name pointer or name ordinal table with a zero
+RVA makes the directory malformed. Empty tables can have zero RVAs.
+A name's terminating NUL must also fit within those mapped bytes.
 PE export names are bounded null-terminated byte strings and may continue
 across adjacent file-backed section mappings when the virtual bytes are
 unambiguous. Gaps, zero-fill and conflicting mappings remain unreadable names.

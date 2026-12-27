@@ -58,6 +58,7 @@ it("keeps the owned command deadline primary when launcher inspection is stopped
         _tag: "GhidraJavaProbeFailure",
         code: "runtime_unavailable",
         processErrorCode: "ETIMEDOUT",
+        timeoutMs: 20,
       },
     });
     if (result.ok || result.error instanceof AnalysisError)

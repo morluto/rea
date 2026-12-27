@@ -183,6 +183,37 @@ describe("schema constraints", () => {
 });
 
 describe("value requirements and JSON document text", () => {
+  it("checks each allowed conditional value in the parser and advertised schema", () => {
+    const schema = requirePresence(
+      z.strictObject({
+        query: z.string().optional(),
+        table: z.enum(["first", "second", "third"]).optional(),
+      }),
+      [
+        {
+          when: "query",
+          requires: "table",
+          requiresValue: ["first", "second"],
+          message: "select a searchable table",
+        },
+      ],
+    );
+    expectAgreement(schema, [
+      {},
+      { query: "x" },
+      { table: "third" },
+      { query: "x", table: "first" },
+      { query: "x", table: "second" },
+      { query: "x", table: "third" },
+    ]);
+    expect(schema.safeParse({ query: "x", table: "second" }).success).toBe(
+      true,
+    );
+    expect(schema.safeParse({ query: "x", table: "third" }).success).toBe(
+      false,
+    );
+  });
+
   it("declares a rule requiring a value as if/then with a const", () => {
     const schema = requirePresence(
       z.strictObject({

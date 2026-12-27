@@ -68,6 +68,7 @@ def stand_ins():
         "ida_xref", "idautils", "idc",
     )}
     m["ida_auto"].auto_is_ok = lambda: True
+    m["ida_auto"].auto_wait = lambda: True
     m["ida_idaapi"].BADADDR = BADADDR
     m["ida_funcs"].get_func = get_func
     m["ida_funcs"].get_func_name = lambda ea: next((f.name for f in FUNCS if f.start_ea == ea), "")
@@ -300,6 +301,90 @@ class BridgeTest(unittest.TestCase):
             row,
             {"xrefs": [{"addr": "0x1004", "type": "code", "fn": {"addr": "0x1000", "name": "main", "size": "0x18"}}], "more": False},
         )
+
+    def test_health_drains_analysis_queued_by_decompilation(self):
+        auto = sys.modules["ida_auto"]
+        hexrays = sys.modules["ida_hexrays"]
+        decompile = hexrays.decompile
+        ready = True
+
+        def decompile_and_enqueue(ea):
+            nonlocal ready
+            ready = False
+            return decompile(ea)
+
+        def wait():
+            nonlocal ready
+            ready = True
+            return True
+
+        hexrays.decompile = decompile_and_enqueue
+        auto.auto_is_ok = lambda: ready
+        auto.auto_wait = mock.Mock(side_effect=wait)
+
+        self.assertTrue(self.query("server_health", {})["auto_analysis_ready"])
+        auto.auto_wait.assert_not_called()
+        result = self.query("decompile", {"addr": "0x1000", "offset": 0, "max_lines": 10})
+        self.assertNotIn("error", result)
+        self.assertFalse(ready)
+        self.assertTrue(self.query("server_health", {})["auto_analysis_ready"])
+        self.assertTrue(self.query("server_health", {})["auto_analysis_ready"])
+        auto.auto_wait.assert_called_once_with()
+
+    def test_health_drains_each_queue_left_by_repeated_decompilation(self):
+        auto = sys.modules["ida_auto"]
+        hexrays = sys.modules["ida_hexrays"]
+        decompile = hexrays.decompile
+        pending = 0
+
+        def decompile_and_enqueue(ea):
+            nonlocal pending
+            pending += 1
+            return decompile(ea)
+
+        def wait():
+            nonlocal pending
+            pending = 0
+            return True
+
+        hexrays.decompile = decompile_and_enqueue
+        auto.auto_is_ok = lambda: pending == 0
+        auto.auto_wait = mock.Mock(side_effect=wait)
+
+        for rounds in range(1, 4):
+            with self.subTest(rounds=rounds):
+                for _ in range(rounds):
+                    result = self.query("decompile", {"addr": "0x1000", "offset": 0, "max_lines": 10})
+                    self.assertNotIn("error", result)
+                self.assertEqual(pending, rounds)
+                health = self.query("server_health", {})
+                self.assertTrue(health["auto_analysis_ready"])
+                self.assertEqual(pending, 0)
+                self.assertEqual(auto.auto_wait.call_count, rounds)
+        self.assertTrue(self.query("server_health", {})["auto_analysis_ready"])
+        self.assertEqual(auto.auto_wait.call_count, 3)
+
+    def test_health_propagates_an_interrupted_wait(self):
+        auto = sys.modules["ida_auto"]
+        auto.auto_is_ok = mock.Mock(return_value=False)
+        auto.auto_wait = mock.Mock(side_effect=KeyboardInterrupt)
+        with self.assertRaises(KeyboardInterrupt):
+            self.query("server_health", {})
+        auto.auto_wait.assert_called_once_with()
+
+    def test_health_reports_cancelled_or_incomplete_autoanalysis(self):
+        auto = sys.modules["ida_auto"]
+        for completed, queue_empty in ((False, True), (True, False)):
+            with self.subTest(completed=completed, queue_empty=queue_empty):
+                auto.auto_is_ok = mock.Mock(return_value=False)
+
+                def wait():
+                    auto.auto_is_ok.return_value = queue_empty
+                    return completed
+
+                auto.auto_wait = mock.Mock(side_effect=wait)
+                self.assertFalse(self.query("server_health", {})["auto_analysis_ready"])
+                auto.auto_wait.assert_called_once_with()
 
     def test_health_and_survey_shapes(self):
         self.assertEqual(

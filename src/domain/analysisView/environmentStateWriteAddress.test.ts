@@ -65,6 +65,24 @@ describe("bulk writes at a collection", () => {
       ),
     ).toMatchObject({ served: false, reason: "body-unusable" });
   });
+
+  it.each([
+    { reply: { "1": "deleted", "2": "deleted" } },
+    { reply: { results: [{ "2": true }] } },
+  ])("rejects a recorded reply keyed by a target id: $reply", ({ reply }) => {
+    expect(planOf(bothBooksDeleted(reply), "delete_books")).toMatchObject({
+      served: false,
+      reason: "body-unusable",
+    });
+  });
+
+  it("does not treat array indexes as target ids in a recorded reply", () => {
+    const reply = { results: ["accepted", "queued"] };
+    expect(planOf(bothBooksDeleted(reply), "delete_books")).toMatchObject({
+      served: true,
+    });
+  });
+
   it("models no bulk call sent with another query than the exemplar's, which may do something else", () => {
     expect(
       planOf(

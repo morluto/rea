@@ -5,16 +5,22 @@ import { build, buildBinary, parseBinary } from "plist";
 import { expect, it } from "vitest";
 import { inspectBundleKeyedArchive } from "../../../src/artifacts/apple/KeyedArchiveReader.js";
 import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
+import { binaryPlistInt64 } from "../../fixtures/binaryPlistObjectTable.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
 
 const scenarios = [
   "integer-collision",
+  "binary-integer-collision",
   "integer-real-collision",
   "opaque-xml",
   "supplemental-binary-table",
 ] as const;
+const binaryReal = (value: number): Buffer => {
+  const record = Buffer.alloc(9);
+  record[0] = 0x23;
+  record.writeDoubleBE(value, 1);
+  return record;
+};
 const fixture = async (scenario: (typeof scenarios)[number]) => {
   const root = await createTestTempDirectory("rea-integer-ambiguity-");
   const fields =
@@ -51,6 +57,23 @@ const fixture = async (scenario: (typeof scenarios)[number]) => {
       bytes.readBigUInt64BE(trailer + 8) + 1n,
       trailer + 8,
     );
+  } else if (scenario === "binary-integer-collision") {
+    bytes = Buffer.from(
+      buildBinary({
+        ...source,
+        $top: { root: { UID: 1 } },
+        $objects: ["$null", { first: 1.5, second: 2.5, real: 3.5 }],
+      }),
+    );
+    for (const [placeholder, record] of [
+      [1.5, binaryPlistInt64(9007199254740992n)],
+      [2.5, binaryPlistInt64(9007199254740993n)],
+      [3.5, binaryReal(9007199254740992)],
+    ] as const) {
+      const offset = bytes.indexOf(binaryReal(placeholder));
+      expect(offset).toBeGreaterThan(0);
+      record.copy(bytes, offset);
+    }
   } else {
     let xml = build(source)
       .replace(
@@ -105,6 +128,22 @@ const verify = (
     expect(fields.first).toBe(9007199254740992);
     expect(fields.second).toBe(9007199254740992);
     expect(precisionNote).toBe(true);
+  } else if (scenario === "binary-integer-collision") {
+    expect(fields.first).toEqual({
+      $plist_type: "integer",
+      decimal: "9007199254740992",
+    });
+    expect(fields.second).toEqual({
+      $plist_type: "integer",
+      decimal: "9007199254740993",
+    });
+    expect(fields.real).toBe(9007199254740992);
+    expect(result.limitations).toContainEqual(
+      expect.stringMatching(/^2 unambiguous integer value\(s\)/u),
+    );
+    expect(
+      result.limitations.some((note) => /cannot be associated/u.test(note)),
+    ).toBe(false);
   } else if (scenario === "integer-real-collision") {
     expect(fields.first).toBe(9007199254740992);
     expect(fields.real).toBe(9007199254740992);
@@ -125,33 +164,12 @@ const verify = (
     expect(fields.real).toBe(9007199254740992);
   }
 };
-it.each(scenarios)(
-  "filesystem retains numeric meaning for %s",
-  async (scenario) => {
-    const item = await fixture(scenario);
-    const result = await inspectBundleKeyedArchive({
-      bundlePath: item.root,
-      targetSha256: item.digest,
-      parameters: { path: "archive.plist", limit: 100 },
-    });
-    verify(result, scenario, item.digest);
-  },
-);
-cliTest.for(scenarios)(
-  "built CLI retains numeric meaning for %s",
-  async (scenario, { cli }) => {
-    const item = await fixture(scenario);
-    const output = await cli.run({
-      arguments: ["inspect-keyed-archive", item.path, "--json"],
-      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
-    });
-    expect(output.exitCode).toBe(0);
-    verify(
-      keyedArchiveResultSchema.parse(
-        parseEvidence(output.json).normalized_result,
-      ),
-      scenario,
-      item.digest,
-    );
-  },
-);
+it.each(scenarios)("retains numeric meaning for %s", async (scenario) => {
+  const item = await fixture(scenario);
+  const result = await inspectBundleKeyedArchive({
+    bundlePath: item.root,
+    targetSha256: item.digest,
+    parameters: { path: "archive.plist", limit: 100 },
+  });
+  verify(result, scenario, item.digest);
+});

@@ -52,8 +52,6 @@ export const sortableFields = (
   view: Pick<StateItemView | StateListView, "tool" | "fields">,
   entities: readonly StateEntity[],
 ): string[] => {
-  // Every field visits a prefix of the same entities. Keep misses as well as
-  // matches, without resolving entities beyond the longest prefix seen.
   const projections: (JsonObject | undefined)[] = [];
   return view.fields.filter((field) => {
     let distinct = false;
@@ -121,9 +119,13 @@ export class SortedArrays {
     }
   }
 
+  isRetired(tool: string): boolean {
+    return this.#retired.has(tool);
+  }
+
   view(view: StateView): StateView {
     if (view.shape !== "item" && view.shape !== "list") return view;
-    if (this.#retired.has(view.tool))
+    if (this.isRetired(view.tool))
       return {
         tool: view.tool,
         shape: "recorded",

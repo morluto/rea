@@ -123,7 +123,7 @@ class NativeDmgCommandFailure extends ArtifactReaderFailure {
   }
 }
 
-const createSystemHost = (
+export const createNativeDmgSystemHost = (
   environment: Readonly<NodeJS.ProcessEnv>,
 ): NativeDmgHost => {
   const processes = new ArtifactResourceScope();
@@ -214,7 +214,7 @@ export class NativeDmgArtifactReader implements ArtifactReader {
         "unavailable",
         "Native DMG traversal is available only on macOS",
       );
-    this.host = host ?? createSystemHost(environment);
+    this.host = host ?? createNativeDmgSystemHost(environment);
   }
 
   async *entries(

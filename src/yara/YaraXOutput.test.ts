@@ -313,6 +313,56 @@ describe("parseYaraXDiagnostics on recorded yr stderr", () => {
     expect(parsed.unrecognized).toEqual([]);
   });
 
+  const yr125HelpSuggestion = [
+    "warning[text_as_hex]: hex pattern could be written as text literal",
+    " --> /snapshot/h.yar:1:24",
+    "  |",
+    "1 | rule c { strings: $h = { 0A 77 } condition: $h and foo }",
+    "  |                        --------- this pattern can be written as a text literal",
+    "  |",
+    "help: consider the following change",
+    "  |",
+    "1 - rule c { strings: $h = { 0A 77 } condition: $h and foo }",
+    '1 + rule c { strings: $h = "\\nw" condition: $h and foo }',
+    "  |",
+  ].join("\n");
+
+  it("keeps a help suggestion and its patch lines inside the warning", () => {
+    const parsed = parseYaraXDiagnostics(
+      `${yr125HelpSuggestion}\n`,
+      "/snapshot/t.bin",
+    );
+    expect(parsed.warnings).toEqual([yr125HelpSuggestion]);
+    expect(parsed.unrecognized).toEqual([]);
+    expect(parsed.reportedErrors).toEqual([]);
+  });
+
+  it("still reads the compile error that follows a help suggestion", () => {
+    const error = [
+      "error[E009]: unknown identifier `foo`",
+      " --> /snapshot/h.yar:1:52",
+      "  |",
+      "1 | rule c { strings: $h = { 0A 77 } condition: $h and foo }",
+      "  |                                                    ^^^ this identifier has not been declared",
+    ].join("\n");
+    const parsed = parseYaraXDiagnostics(
+      `${yr125HelpSuggestion}\n${error}\nerror: 1 error(s) found\n`,
+      "/snapshot/t.bin",
+    );
+    expect(parsed.warnings).toEqual([yr125HelpSuggestion]);
+    expect(parsed.compileErrors).toEqual([
+      {
+        kind: "undefined",
+        source: "/snapshot/h.yar",
+        line: 1,
+        rule: null,
+        message:
+          "unknown identifier `foo`: this identifier has not been declared",
+      },
+    ]);
+    expect(parsed.unrecognized).toEqual([]);
+  });
+
   it.each([
     [
       "syntax",
@@ -434,6 +484,20 @@ describe("parseYaraXDiagnostics on recorded yr stderr", () => {
       "error: something new happened",
     ]);
     expect(parsed.reportedErrors).toEqual(["error: something new happened"]);
+  });
+
+  it("does not attach a panic note to the diagnostic before the panic", () => {
+    const warning =
+      "warning[text_as_hex]: hex pattern could be written as text literal";
+    const panic = "thread 'main' panicked at src/x.rs:1:1:";
+    const note =
+      "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace";
+    const parsed = parseYaraXDiagnostics(
+      `${warning}\n${panic}\n${note}\n`,
+      "/snapshot/t.bin",
+    );
+    expect(parsed.warnings).toEqual([warning]);
+    expect(parsed.unrecognized).toEqual([panic, note]);
   });
 
   it("quotes a scanned path as Rust's debug formatting does", () => {

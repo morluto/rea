@@ -40,11 +40,7 @@ import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js
 const CONTENT = "registered executable bytes";
 const runFile = promisify(execFile);
 const realXcrunRunner = () =>
-  new XcrunCommandRunner(
-    process.env.DEVELOPER_DIR === undefined
-      ? {}
-      : { DEVELOPER_DIR: process.env.DEVELOPER_DIR },
-  );
+  new XcrunCommandRunner({ ...process.env, xcrun_nocache: "1" });
 const fixture = async () => {
   const directory = await createTestTempDirectory("rea-signature-binding-");
   const path = join(directory, "program");

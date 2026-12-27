@@ -75,10 +75,14 @@ job checks the advertised catalog with every client engine and, in full qualific
 
 To check the archive itself, for example when auditing a release or
 investigating a client report, install the exact qualified archive: the
-`package.tgz` in the release run's `verified-release-package` artifact, which
-the publish job uploads unchanged. A root `npm pack` is not that archive; it
-lacks the release manifest, `npm-shrinkwrap.json` and bundled dependencies. The
-check needs Go and Python 3.10 or later on the host. It runs in a subshell, so
+`package.tgz` in the release run's `verified-release-package` artifact.
+The Linux x64 `package-e2e` job uploads it during full qualification with
+seven days of retention. The npm publisher downloads that same archive.
+If the artifact is missing, check the qualification job and artifact expiry.
+A root `npm pack` lacks the release manifest, `npm-shrinkwrap.json` and bundled
+dependencies.
+
+The check needs Go and Python 3.10 or later on the host. It runs in a subshell, so
 its cleanup trap removes the archive, installed package and Python engines on
 success or failure without replacing your shell's own trap.
 
@@ -419,6 +423,11 @@ Record these outcomes separately:
 
 - GitHub release and tag, including the resolved commit SHA.
 - npm's exact version and integrity, with the published-package canary passed.
+- The Windows x64 addon SHA-256 from the published npm package. Verify the
+  archive against `dist.integrity`, hash `rea-windows-x64.node` and compare
+  the result with `artifactSha256` in its manifest. Add the version and
+  matching digest to the [Windows addon table](https://github.com/morluto/rea/blob/main/native/windows/README.md#published-windows-x64-addon-digests)
+  when updating main after publication.
 - MCP Registry's exact server version and matching npm package version.
 
 A GitHub tag alone does not establish npm or MCP Registry publication.

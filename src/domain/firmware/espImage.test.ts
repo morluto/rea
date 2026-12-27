@@ -71,6 +71,12 @@ describe("ESP image recognition", () => {
     ["an ESP32-C3 app", APP, "esp-image"],
     ["an image cut after its first header", APP.subarray(0, 40), "esp-image"],
     ["a header alone", APP.subarray(0, 24), "esp-image"],
+    ["a header cut one byte before its end", APP.subarray(0, 23), "esp-image"],
+    [
+      "a header cut after both chip ID and possible ESP8266 segment header",
+      APP.subarray(0, 16),
+      "esp-image",
+    ],
     ["an ESP8266 v1 image", esp8266Image(), "esp8266"],
     ["an ESP8266 image led by eboot", esp8266Image(0x4010_f000), "esp8266"],
     ["an ESP8266 v3 image led by IROM", esp8266Image(0x4020_1010), "esp8266"],
@@ -92,7 +98,11 @@ describe("ESP image recognition", () => {
     ["a flash speed outside the enum", changed(3, 0x23)],
     ["a hash_appended byte of 2", changed(23, 2)],
     ["an unaligned first segment length", changed(28, 0x21)],
-    ["fewer than 24 bytes", APP.subarray(0, 23)],
+    ["fewer than four header bytes", APP.subarray(0, 3)],
+    ["only the shared flash fields", APP.subarray(0, 4)],
+    ["a possibly incomplete ESP8266 segment header", APP.subarray(0, 15)],
+    ["an unknown chip in a short header", changed(13, 0xff).subarray(0, 23)],
+    ["a short ESP8266 image header", esp8266Image().subarray(0, 8)],
     [
       "an x86 jump stub",
       Buffer.from([0xe9, 0x0d, 0x01, 0xb4, 0x09, ...Buffer.alloc(59)]),
@@ -169,6 +179,48 @@ describe("ESP image decoding", () => {
 });
 
 describe("ESP image segment classification", () => {
+  it("distinguishes overlapping declarations from padding, empty ranges and adjacent bytes", () => {
+    const first = { address: 0x3ffb_0200, data: pattern(12, 1) };
+    const padding = { address: 0, data: Buffer.alloc(8) };
+    const empty = { address: first.address + 4, data: Buffer.alloc(0) };
+    const tail = { address: first.address + 8, data: pattern(8, 2) };
+    const other = { ...first, address: first.address + 32 };
+    const multiple = image(
+      espImage({ chipId: 0, segments: [first, other, other, tail] }),
+    );
+    expect(multiple.limitations).toEqual([
+      ESP_IMAGE_LIMITATIONS.addressOverlap(0, 3, 0x3ffb_0208),
+    ]);
+    for (const [left, right] of [
+      [first, tail],
+      [tail, first],
+    ] as const) {
+      const segments = [left, padding, empty, padding, right];
+      const decoded = image(espImage({ chipId: 0, segments }));
+      expect(decoded.limitations).toEqual([
+        ESP_IMAGE_LIMITATIONS.addressOverlap(0, 4, 0x3ffb_0208),
+      ]);
+      expect(decoded.coverage).toBe("complete");
+      expect(
+        decoded.segments.map(({ metadata }) => metadata.load_addr),
+      ).toEqual(segments.map(({ address }) => address));
+    }
+    expect(
+      image(
+        espImage({
+          chipId: 0,
+          segments: [
+            first,
+            padding,
+            empty,
+            padding,
+            { ...tail, address: first.address + 12 },
+          ],
+        }),
+      ).limitations,
+    ).toEqual([]);
+  });
+
   it("classifies by the ESP32 memory map and keeps padding unloaded", () => {
     const bytes = espImage({
       chipId: 0,
@@ -857,7 +909,37 @@ const esp8266 = (bytes: Uint8Array, chunkBytes?: number) => {
 
 const ESP8266 = esp8266ImageOf({ segments: ESP8266_SEGMENTS });
 
+it.each([
+  ["ESP32", image, espImage({ segments: [], hashAppended: false }), 29],
+  ["ESP8266", esp8266, ESP8266, 77],
+] as const)(
+  "locates nonzero %s padding without changing the checksum",
+  (_, read, original, offset) => {
+    const clean = read(original);
+    expect(clean.coverage).toBe("complete");
+    const bytes = Buffer.from(original);
+    bytes[offset] = 0x41;
+    bytes[offset + 1] = 0xff;
+    const decoded = read(bytes, 1);
+    expect(decoded).toEqual(read(bytes, bytes.length));
+    expect(decoded.metadata).toEqual(clean.metadata);
+    expect(decoded.coverage).toBe("unknown");
+    expect(decoded.limitations).toContain(
+      `The first nonzero byte in the padding before the ESP image checksum is at file offset 0x${offset.toString(16)}.`,
+    );
+  },
+);
+
 describe("ESP8266 image decoding", () => {
+  it("reports repeated addresses even if both segment payloads are identical", () => {
+    const segment = { address: 0x4010_0000, data: pattern(4, 1) };
+    const result = esp8266(esp8266ImageOf({ segments: [segment, segment] }));
+    expect(result.limitations).toEqual([
+      ESP_IMAGE_LIMITATIONS.addressOverlap(0, 1, 0x4010_0000),
+    ]);
+    expect(result.segments.map((s) => s.dataOffset)).toEqual([16, 28]);
+  });
+
   it("reports header, segment, checksum and coverage facts", () => {
     const decoded = esp8266(ESP8266);
     expect(decoded.metadata).toEqual({
@@ -1045,7 +1127,7 @@ describe("ESP8266 image integrity and refusals", () => {
       esp8266ImageOf({ segments: [], segmentCount: 17 }),
       "malformed",
     ],
-    ["fewer than 8 bytes", ESP8266.subarray(0, 7), "malformed"],
+    ["fewer than 8 bytes", ESP8266.subarray(0, 7), "truncated"],
   ] as const)("refuses %s", (_name, bytes, kind) => {
     expect(decodeEsp8266(bytes)).toMatchObject({ ok: false, error: { kind } });
   });
@@ -1058,9 +1140,18 @@ describe("ESP8266 image integrity and refusals", () => {
     expect(admitEsp8266ImageHeader(ESP8266, 7)).toMatchObject({
       ok: false,
       error: {
-        kind: "malformed",
+        kind: "truncated",
         message: "ESP8266 image header needs 8 bytes; the file holds 7",
+        extent: { availableBytes: 7, requiredBytes: 8 },
       },
+    });
+    expect(admitEsp8266ImageHeader(ESP8266, 0)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
+    });
+    expect(admitEsp8266ImageHeader(pattern(7, 0x5a), 7)).toMatchObject({
+      ok: false,
+      error: { kind: "malformed" },
     });
   });
 });

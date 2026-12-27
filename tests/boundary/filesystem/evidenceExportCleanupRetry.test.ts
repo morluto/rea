@@ -1,5 +1,5 @@
 import { EVIDENCE_FORMAT_REVISION } from "../../../src/domain/evidenceFormat.js";
-import { readdir, rm, writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
@@ -119,6 +119,5 @@ it.each([
     });
   } finally {
     Object.assign(fault, { publication: false, stagingRemovalFailures: 0 });
-    await rm(root, { recursive: true, force: true });
   }
 });

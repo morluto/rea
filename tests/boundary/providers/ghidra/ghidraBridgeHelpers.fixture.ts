@@ -149,6 +149,7 @@ import java.io.Writer;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -607,6 +608,10 @@ const JAVA_GHIDRA_STUBS = String.raw`
     private record LoaderInitializedRelocation(Address address) {}
     private final List<LoaderInitializedRelocation> loaderInitializedRelocations = List.of();
     private boolean isX86_32Program() { return false; }
+    private boolean isXtensaProgram() { return false; }
+    private String hardwareLoopLimitation(Instruction instruction) {
+        throw new AssertionError("No Xtensa instructions in this probe");
+    }
     private TerminalCall terminalCall(Instruction instruction) {
         return new TerminalCall(instruction.caveat(), false);
     }
@@ -904,7 +909,7 @@ const JAVA_PROBE_DRIVER = String.raw`
                 leafName.equals(value) ? value : leafName,
                 List.copyOf(aliases),
                 new ProcedureFacts(false, false, null),
-                new SymbolFacts(true, false, false, "Function", "USER_DEFINED")
+                new SymbolFacts(true, false, false, "Function", "USER_DEFINED", null)
             ));
         }
         procedureInventory = List.copyOf(inventory);
@@ -934,6 +939,14 @@ const JAVA_PROBE_DRIVER = String.raw`
             String cached = formatResolve(query);
             System.out.println(query + "\t" + directResults.get(index) + "\t" + cached);
         }
+    }
+
+    private static void runReadAheadOrder() throws IOException {
+        List<List<Long>> lists = new ArrayList<>();
+        for (String line : readStdinLines())
+            lists.add(Pattern.compile(",").splitAsStream(line).filter(item -> !item.isEmpty())
+                .map(Long::valueOf).toList());
+        System.out.println(decompileAheadOrder(lists.get(0), lists.get(1), Long::longValue, lists.get(2)::contains));
     }
 
     private static void runSpellingMatch() throws IOException {
@@ -976,7 +989,7 @@ const JAVA_PROBE_DRIVER = String.raw`
                     ? List.of()
                     : List.of(new ProcedureAlias(aliasLeaf, aliasQualified)),
                 new ProcedureFacts(false, false, null),
-                new SymbolFacts(true, false, false, "Function", "USER_DEFINED")
+                new SymbolFacts(true, false, false, "Function", "USER_DEFINED", null)
             );
             ProcedureNameMatch result = matchProcedureNames(entry, matcher);
             System.out.println(result.primary() + "|" + String.join(",", result.aliases()) + "|" + calls[0]);
@@ -986,16 +999,18 @@ const JAVA_PROBE_DRIVER = String.raw`
     private static void runStreamInventory() throws IOException {
         StubAddress addr1 = new StubAddress(0x1000L, false);
         StubAddress addr2 = new StubAddress(0x2000L, false);
-        SymbolFacts symFacts = new SymbolFacts(true, false, false, "Function", "USER_DEFINED");
+        SymbolFacts symFacts = new SymbolFacts(true, false, false, "Function", "USER_DEFINED", null);
+        SymbolFacts loaderFacts = new SymbolFacts(true, false, false, "Function", "USER_DEFINED", "entry-point");
         ProcedureFacts procFacts = new ProcedureFacts(false, true, addr2);
         ProcedureFacts procFactsNull = new ProcedureFacts(false, false, null);
-        StringFacts strFacts = new StringFacts("utf-8", true, 12);
+        StringFacts strFacts = new StringFacts("utf-8", true, 12, null, false);
+        StringFacts delphiFacts = new StringFacts("windows-1252", false, 7, "delphi_ansi_literal", true);
 
-        List<NameEntry> names = List.of(new NameEntry(addr1, "ns::sym", symFacts));
+        List<NameEntry> names = List.of(new NameEntry(addr1, "ns::sym", loaderFacts));
         ProcedureEntry proc1 = new ProcedureEntry(null, addr1, "ns::work", "work", true, List.of(), procFacts, symFacts);
         ProcedureEntry proc2 = new ProcedureEntry(null, addr2, "plain", "plain", true, List.of(), procFactsNull, null);
         List<MatchedProcedure> matched = List.of(new MatchedProcedure(proc1, List.of("alt::a", "alt::b")));
-        List<StringEntry> strings = List.of(new StringEntry(addr1, "hi-\ud800-lo-\udfff-end", strFacts));
+        List<StringEntry> strings = List.of(new StringEntry(addr1, "hi-\ud800-lo-\udfff-end", strFacts), new StringEntry(addr2, "Caption", delphiFacts));
 
         StreamingResult[] streams = new StreamingResult[] {
             out -> writeInventoryEntries(out, names, "symbol"),
@@ -1046,6 +1061,7 @@ const JAVA_PROBE_DRIVER = String.raw`
             case "literal-batch" -> runLiteralBatch();
             case "literal-direct" -> runLiteralDirect();
             case "spelling-match" -> runSpellingMatch();
+            case "read-ahead-order" -> runReadAheadOrder();
             case "instruction-scalar-match" -> runInstructionScalarMatch();
             case "write-response" -> runWriteResponse();
             case "stream-inventory" -> runStreamInventory();
@@ -1134,6 +1150,16 @@ const buildBridgeProbeSource = (bridgeSource: string): string => {
       bridgeSource,
       "    private static JsonObject functionBody(Function function) {",
       "    private static String exclusiveEnd(",
+    ),
+    extractBridgeSlice(
+      bridgeSource,
+      "    private static final int DECOMPILE_AHEAD_LARGE_STARTS",
+      "    private static final long DECOMPILE_AHEAD_IDLE_MILLIS",
+    ),
+    extractBridgeSlice(
+      bridgeSource,
+      "    private static <T> List<T> decompileAheadOrder(",
+      "    private void decompileAhead(List<String> selectors)",
     ),
     requestFailureClass,
     JAVA_PROBE_DRIVER,

@@ -8,35 +8,44 @@ import { buildManagedPeFixture } from "../../src/dotnet/ManagedPe.fixture.js";
 import { analysisErrorProjectionSchema } from "../../src/domain/analysisErrorProjectionSchema.js";
 import { workspaceCliTest } from "../support/cli/workspaceCliFixture.js";
 
-const encoderFailure = (value: string, boundary = "") => `
-  if (${value}?.operation === "inspect_managed_artifact" ||
-      ${value}?.data?.operation === "inspect_managed_artifact" ||
-      ${value}?.code === "target_unavailable" ||
-      ${value}?.error?.code === "target_unavailable") {
+const encoderFailure = (
+  readField: (path: readonly string[]) => string,
+  boundary = "",
+) => `
+  if (${readField(["operation"])} === "inspect_managed_artifact" ||
+      ${readField(["data", "operation"])} === "inspect_managed_artifact" ||
+      ${readField(["code"])} === "target_unavailable" ||
+      ${readField(["error", "code"])} === "target_unavailable") {
     process.stderr.write("REA_AUTHORED_FORMAT_CAPACITY${boundary}\\n");
     throw new RangeError("Invalid string length");
   }
 `;
+
+const toonEncoderFailure = (boundary: string) =>
+  encoderFailure((path) => ["input", ...path].join("?."), boundary);
+
 const encoders = [
   {
     file: "/@toon-format/toon/dist/index.mjs",
     boundaries: [
       {
         signature: "function encode(input, options) {",
-        failure: encoderFailure("input", ":encode"),
+        failure: toonEncoderFailure(":encode"),
       },
       {
         signature: "function encodeLines(input, options) {",
-        failure: encoderFailure("input", ":encodeLines"),
+        failure: toonEncoderFailure(":encodeLines"),
       },
     ],
   },
   {
-    file: "/yaml/dist/public-api.js",
+    file: "/yaml/dist/doc/Document.js",
     boundaries: [
       {
-        signature: "function stringify(value, replacer, options) {",
-        failure: encoderFailure("value"),
+        signature: "toString(options = {}) {",
+        failure: encoderFailure(
+          (path) => `this.getIn(${JSON.stringify(path)})`,
+        ),
       },
     ],
   },

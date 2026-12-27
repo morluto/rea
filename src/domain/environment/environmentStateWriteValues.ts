@@ -218,12 +218,14 @@ export const startedSequence = (
 ): number | undefined =>
   start === undefined ? held : Math.max(held ?? start, start);
 
-export const spelledLike = (exemplar: JsonValue, value: number): JsonValue =>
-  maskedCount(exemplar) !== undefined
-    ? fillMask(exemplar as string, value)
-    : typeof exemplar === "string"
-      ? String(value)
-      : value;
+export const spelledLike = (exemplar: JsonValue, value: number): JsonValue => {
+  if (typeof exemplar !== "string") return value;
+  if (maskedCount(exemplar) !== undefined) return fillMask(exemplar, value);
+  const digits = String(value);
+  return /^0\d+$/u.test(exemplar)
+    ? digits.padStart(exemplar.length, "0")
+    : digits;
+};
 
 const MASKED_DIGITS = /^\d{2,}(?:-\d{2,})+$/u;
 
@@ -333,10 +335,13 @@ export const replaceDelimited = (
 export const someJsonScalar = (
   value: JsonValue | undefined,
   test: (scalar: string | number | boolean | null) => boolean,
+  testKey?: (key: string) => boolean,
 ): boolean => {
   const pending: JsonValue[] = value === undefined ? [] : [value];
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     if (typeof next === "object" && next !== null) {
+      if (testKey && !Array.isArray(next) && Object.keys(next).some(testKey))
+        return true;
       for (const child of Array.isArray(next) ? next : Object.values(next))
         pending.push(child);
     } else if (test(next)) return true;

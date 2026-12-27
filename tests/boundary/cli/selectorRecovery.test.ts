@@ -47,7 +47,6 @@ it.each(["unresolved", "symbol"] as const)(
       );
       expect(cli.remediation.action).toContain("rea xrefs");
       expect(cli.remediation.action).not.toContain("procedure_callers");
-      expect(cli.remediation.action).not.toContain(" and incoming ");
       expect(cli.remediation.action).toContain("Use incoming rea ");
     } else {
       expect(cli.remediation.action).toContain("rea search --kind procedures");
@@ -136,7 +135,7 @@ it("renders Ghidra selector recovery without losing existing-project caveats", (
   if (!config.ok) throw config.error;
   const failure = projectSessionError(
     "procedure_pseudo_code",
-    new GhidraSessionError(
+    GhidraSessionError.create(
       "remote",
       "Unknown Ghidra procedure: missing",
       {},

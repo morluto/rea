@@ -14,7 +14,6 @@ import {
   HUNK_RELOC32SHORT,
   amigaHunkPrefixDecision,
   amigaHunkPrefixGrowth,
-  hasAmigaHunkMagic,
   parseAmigaHunk,
   amigaHunkEntryMetadata,
   amigaHunkMetadata,
@@ -102,17 +101,62 @@ it("asks for a unit name the prefix does not yet hold", () => {
   ).toEqual({ state: "recognized" });
 });
 
+it("distinguishes interior header cuts from bounded prefixes", () => {
+  const load = amigaLoadFile({
+    libraries: ["library"],
+    hunks: [{ type: "code", bytes: CODE }],
+  });
+  const object = amigaObjectFile([
+    { name: "object", hunks: [{ type: "code", bytes: CODE }] },
+  ]);
+  const cuts = [
+    { name: "resident library name", bytes: load, length: 9 },
+    { name: "load table size", bytes: load, length: 21 },
+    { name: "load first hunk", bytes: load, length: 26 },
+    { name: "load last hunk", bytes: load, length: 30 },
+    { name: "object unit name", bytes: object, length: 9 },
+    { name: "object block type", bytes: object, length: 17 },
+  ];
+  for (const { name, bytes, length } of cuts) {
+    const prefix = bytes.subarray(0, length);
+    expect(amigaHunkPrefixDecision(prefix), name).toEqual({
+      state: "recognized",
+    });
+    const bounded = amigaHunkPrefixDecision(prefix, bytes.length);
+    expect(bounded?.state, name).toBe("needs-prefix");
+    if (bounded?.state === "needs-prefix") {
+      expect(bounded.bytes, name).toBeGreaterThan(length);
+      expect(bounded.bytes, name).toBeLessThanOrEqual(bytes.length);
+    }
+  }
+});
+
 it("recognizes load and object files from header structure", () => {
   const load = amigaLoadFile({
     libraries: ["dos.library"],
     hunks: [{ type: "code", bytes: CODE }],
   });
-  expect(hasAmigaHunkMagic(load)).toBe(true);
   const object = amigaObjectFile([{ name: "obj.o", hunks: [] }]);
-  expect(hasAmigaHunkMagic(object, object.length)).toBe(true);
-  expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03, 0xf3]))).toBe(false);
-  expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03, 0xf2]))).toBe(false);
-  expect(hasAmigaHunkMagic(Buffer.from([0x00, 0x00, 0x03]))).toBe(false);
+  expect(amigaHunkPrefixDecision(load)).toEqual({ state: "recognized" });
+  expect(amigaHunkPrefixDecision(object)).toEqual({ state: "recognized" });
+});
+
+it.each([0xf3, 0xe7])(
+  "distinguishes a short file from a partial prefix for magic byte %i",
+  (last) => {
+    const magic = Buffer.from([0x00, 0x00, 0x03, last]);
+    expect(amigaHunkPrefixDecision(magic)).toEqual({ state: "recognized" });
+    expect(amigaHunkPrefixDecision(magic, 8)).toEqual({
+      state: "needs-prefix",
+      bytes: 8,
+    });
+  },
+);
+
+it("makes no claim for a different block or incomplete magic", () => {
+  const end = Buffer.from([0x00, 0x00, 0x03, 0xf2]);
+  expect(amigaHunkPrefixDecision(end)).toBeUndefined();
+  expect(amigaHunkPrefixDecision(end.subarray(0, 3))).toBeUndefined();
 });
 
 it("lists one code hunk and extracts its stored bytes", () => {
@@ -235,7 +279,14 @@ it("keeps symbol names and debug presence", () => {
       ],
     }),
   );
-  expect(file.limitations).toEqual([]);
+  expect(file.limitations).toEqual([
+    {
+      kind: "padding",
+      offset: 35,
+      detail:
+        "2 nonzero byte(s) after Amiga Hunk name terminators, the first at offset 35, are not part of any reported name.",
+    },
+  ]);
   expect(file.hunks[0]).toMatchObject({
     name: "ab",
     symbols: [
@@ -916,6 +967,19 @@ it("reports a missing end only when the walk examines the hunk boundary", () => 
   ]);
 });
 
+it("reports the measured bounds of a header shorter than its magic", () => {
+  for (const length of [1, 2, 3]) {
+    const error = limitOf(() => parseAmigaHunk(Buffer.alloc(length)));
+    expect(error.failure).toMatchObject({
+      kind: "truncated",
+      format: "amiga-hunk",
+      offset: 0,
+      field: "magic",
+      extent: { availableBytes: length, requiredBytes: 4 },
+    });
+  }
+});
+
 it("returns no hunks when the header is truncated or first follows last", () => {
   const truncated = parseAmigaHunk(Buffer.from([0x00, 0x00, 0x03, 0xf3]));
   expect(truncated.hunks).toEqual([]);
@@ -1214,7 +1278,7 @@ it("skips advisory records without consuming or changing hunks", () => {
       CODE,
       words(0x3f2),
     ]);
-    expect(hasAmigaHunkMagic(object)).toBe(true);
+    expect(amigaHunkPrefixDecision(object)).toEqual({ state: "recognized" });
     expect(parseAmigaHunk(object).limitations).toEqual([]);
   }
 });

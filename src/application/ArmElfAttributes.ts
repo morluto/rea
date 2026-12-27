@@ -6,7 +6,10 @@ import type {
 import { BinaryReader } from "../domain/binaryContainer.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { readElfHeaderFacts } from "../domain/elfFixedHeader.js";
-import { readElfTableDeclarationsWithPolicy } from "../domain/elfDeclaredRanges.js";
+import {
+  elfDeclarationFailureMessage,
+  readElfTableDeclarationsWithPolicy,
+} from "../domain/elfDeclaredRanges.js";
 import {
   readElfSectionHeader,
   elfSectionHeaderWidth,
@@ -308,7 +311,7 @@ export const readArmElfCpuArch = async (
   const header = await read(0, 52, "ELF32 header");
   if (!header.ok) return header;
   const facts = readElfHeaderFacts(header.value, fileSize);
-  if (!facts.ok) return facts;
+  if (!facts.ok) return err(facts.error.message);
   const { machine, elfClass, byteOrder, type, flags, headerSize } = facts.value;
   if (
     machine !== 40 ||
@@ -325,7 +328,7 @@ export const readArmElfCpuArch = async (
     readElfTableDeclarationsWithPolicy(header.value, fileSize, "observe"),
     checkCancelled,
   );
-  if (!observed.ok) return observed;
+  if (!observed.ok) return err(elfDeclarationFailureMessage(observed.error));
   const { programs, sections } = observed.value.declarations;
   const truncation = observed.value.sectionTruncation;
   const limitations: string[] = [];

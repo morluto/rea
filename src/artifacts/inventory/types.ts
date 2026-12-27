@@ -44,17 +44,21 @@ export interface ArtifactInventoryMemberAccess {
   >;
 }
 
+import type { JvmClassMetadata } from "../../domain/formatMetadata/jvmClassMetadata.js";
+
 export interface ArtifactInventoryOptions {
   readonly acquisitionLimits?:
     | {
         readonly maximumEntries: number;
         readonly maximumBytes: number;
+        readonly whenExceeded?: "record" | "fail";
       }
     | undefined;
   readonly readerLimits?: ArtifactReaderLimits | undefined;
   readonly requestedReaderLimits?: ArtifactReaderLimitsInput | undefined;
   readonly resourceScope: ArtifactResourceScope;
   readonly expectedRootSha256?: string | undefined;
+  readonly admittedJvmClass?: JvmClassMetadata | undefined;
   readonly selectedPath?: string | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly integrity?: ArtifactIntegrityPolicyName | undefined;

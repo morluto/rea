@@ -253,3 +253,89 @@ it.each(["", "\n  \n", "\uFEFF"])(
     });
   },
 );
+
+it.each([
+  {
+    name: "vscode",
+    original: '// {"servers":{"other":{"command":"keep"}}}',
+    eol: "\n",
+  },
+  {
+    name: "zed",
+    original: "\uFEFF/* Keep these notes. */\r\n  // disabled",
+    eol: "\r\n",
+  },
+  { name: "cursor", original: "  /* local preferences */\n", eol: "\n" },
+])(
+  "keeps inactive settings through $name setup and removal",
+  async ({ name, original, eol }) => {
+    const home = await createTestTempDirectory("rea-client-jsonc-comments-");
+    const client = supportedClients(home, "linux", {}).find(
+      (candidate) => candidate.name === name,
+    );
+    if (client?.format === undefined) throw new Error(`missing ${name}`);
+    await mkdir(dirname(client.configPath), { recursive: true });
+    await writeFile(client.configPath, original);
+    const command = [...ownedCommand];
+
+    expect(await inspectClientConfiguration(client, {}, command)).toMatchObject(
+      { status: "update" },
+    );
+    expect(
+      await configureClientConfiguration(client, {}, command),
+    ).toMatchObject({ status: "configured" });
+    const updated = await readFile(client.configPath, "utf8");
+    const prefix = original.endsWith(eol) ? original : original + eol;
+    expect(updated.startsWith(prefix + "{" + eol)).toBe(true);
+    expect(
+      expectResultValue(parseClientConfiguration(updated, client.format))
+        .servers,
+    ).toEqual({
+      rea: expect.objectContaining(
+        clientRegistrationEntry(client.format, command, {}),
+      ),
+    });
+    expect(await configureClientConfiguration(client, {}, command)).toEqual({
+      status: "unchanged",
+    });
+    expect(await readFile(client.configPath, "utf8")).toBe(updated);
+    expect(await systemUninstallHost(home).removeClient(client)).toMatchObject({
+      status: "removed",
+    });
+    const removed = await readFile(client.configPath, "utf8");
+    expect(removed.startsWith(prefix)).toBe(true);
+    expect(
+      expectResultValue(parseClientConfiguration(removed, client.format))
+        .servers,
+    ).toEqual({});
+    expect(await readFile(`${client.configPath}.rea.backup`, "utf8")).toBe(
+      original,
+    );
+  },
+);
+
+it.each([
+  ["vscode", "// notes\n/* unfinished"],
+  ["vscode", "// notes\ninvalid"],
+  ["vscode", "// notes\n[]"],
+  ["claude_code", "// notes"],
+  ["copilot_cli", "// notes"],
+] as const)(
+  "refuses %s input %j without writing a backup",
+  async (name, original) => {
+    const home = await createTestTempDirectory("rea-client-jsonc-invalid-");
+    const client = supportedClients(home, "linux", {}).find(
+      (candidate) => candidate.name === name,
+    );
+    if (client?.format === undefined) throw new Error(`missing ${name}`);
+    await mkdir(dirname(client.configPath), { recursive: true });
+    await writeFile(client.configPath, original);
+    expect(
+      await configureClientConfiguration(client, {}, [...ownedCommand]),
+    ).toMatchObject({ status: "failed" });
+    expect(await readFile(client.configPath, "utf8")).toBe(original);
+    await expect(
+      readFile(`${client.configPath}.rea.backup`),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
