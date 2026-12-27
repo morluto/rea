@@ -18,6 +18,7 @@ export const semanticAliasSelectionChoices = (
     : [key];
 
 const selection = (choices: readonly PropertyKey[]): SemanticAliasSelection => {
+  if (choices.length === 1) return choices[0]!;
   if (choices.includes(null)) return null;
   const alternatives = [
     ...new Map(choices.map((choice) => [JSON.stringify(choice), choice])),
