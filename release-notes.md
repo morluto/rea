@@ -3465,6 +3465,7 @@
 * **ci:** reuse dense coverage table sizes during merge ([#24162](https://github.com/morluto/rea/issues/24162)) ([9771b59](https://github.com/morluto/rea/commit/9771b59e728cb4d2824c1fdbe5bddf88dc5d9cd5))
 * **ci:** reuse each coverage branch row while adding hits ([#24113](https://github.com/morluto/rea/issues/24113)) ([0711e2d](https://github.com/morluto/rea/commit/0711e2d4dc07727ceee640502928e6b2676e04ce))
 * **ci:** reuse Go builds across schema checks ([#24004](https://github.com/morluto/rea/issues/24004)) ([495a427](https://github.com/morluto/rea/commit/495a427b1ae37016d6de41d0483c35a0e69c3f5c))
+* **ci:** reuse HTML coverage links within each output directory ([#25978](https://github.com/morluto/rea/issues/25978)) ([897ef24](https://github.com/morluto/rea/commit/897ef24a295a1c756e27f9c419cf1409fcc38ec1))
 * **ci:** reuse identical coverage locations across shard reports ([#23324](https://github.com/morluto/rea/issues/23324)) ([2ad07ab](https://github.com/morluto/rea/commit/2ad07abd280d2880dc59b8aaa005bfde2cbd101f))
 * **ci:** reuse immutable blob reads across failure comparisons ([#20618](https://github.com/morluto/rea/issues/20618)) ([6d63005](https://github.com/morluto/rea/commit/6d6300523bacf0a43b214b8181097d9e03aa16b5))
 * **ci:** reuse job-local bytecode across CLI test workers ([#23982](https://github.com/morluto/rea/issues/23982)) ([218fb9f](https://github.com/morluto/rea/commit/218fb9fbe30788b90beb2e8d587ffe943beab97c))
