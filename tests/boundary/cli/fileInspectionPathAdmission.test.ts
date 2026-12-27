@@ -28,12 +28,13 @@ const fileInspectionCommands = [
   "inspect-native-data-type",
 ] as const;
 
+const cli = createCli({});
 const nulFreePattern = "^[^\\x00]*$";
 
 const serveJson = async (
   argv: readonly string[],
 ): Promise<{ exitCode: number; json: Record<string, unknown> }> => {
-  const result = await serveInProcessCli(createCli({}), [...argv, "--json"]);
+  const result = await serveInProcessCli(cli, [...argv, "--json"]);
   return {
     exitCode: result.exitCode,
     json: JSON.parse(result.stdout) as Record<string, unknown>,

@@ -28,6 +28,8 @@ import {
 import * as guidanceAccess from "../../../src/application/GuidanceAccess.js";
 import { MANAGED_SKILL_FILES } from "../../../src/application/SetupSkill.js";
 
+const cli = createCli({});
+
 afterAll(async () => closeCliResources());
 
 const connectGuidance = async (mcp: TestMcp) => {
@@ -323,7 +325,7 @@ mcpTest(
 );
 
 const run = (arguments_: readonly string[]) =>
-  serveInProcessCli(createCli({}), [...arguments_, "--json"]);
+  serveInProcessCli(cli, [...arguments_, "--json"]);
 
 it("searches and reads packaged guidance through the provider-free CLI", async () => {
   const found = await run(["guidance", "--query", "exact JavaScript module"]);

@@ -21,6 +21,8 @@ import type { CallToAction } from "../../../src/cli/outputEnvelope.js";
 import { parseCliGlobalArguments } from "../../../src/cliBuiltinArguments.js";
 import { serveCli } from "./cliServeHarness.js";
 
+const cli = createCli({});
+
 const render = (flags: readonly string[], cta?: CallToAction): string => {
   const cli = createCommandCli();
   registerCliCommand(cli, "doctor", {
@@ -98,7 +100,6 @@ it.for([
 ])(
   "keeps batch validation errors in one JSONL record on a terminal with $label",
   ({ flags }) => {
-    const cli = createCli({});
     const entry = cliCommand(cli, "batch")!;
     const global = parseRegisteredCliArguments(cli, [
       "batch",

@@ -5,6 +5,8 @@ import { createCli } from "../../../src/cli.js";
 import { MAX_SELECTED_LOCALES } from "../../../src/domain/apktool/apktoolResourceAnalysis.js";
 import { serveCli } from "./cliServeHarness.js";
 
+const cli = createCli({});
+
 it.each([
   ["analyze"],
   ["decompile"],
@@ -13,7 +15,6 @@ it.each([
 ])(
   "keeps correction fields and concise guidance for invalid CLI arguments: %j",
   async (...argv) => {
-    const cli = createCli({});
     const { stdout: text, exitCode: exit } = await serveInProcessCli(cli, [
       ...argv,
       "--json",
