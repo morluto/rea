@@ -2219,6 +2219,8 @@
 
 - Report unknown GLB image coverage for competing URI and buffer-view declarations while retaining unambiguous sibling images. [#25546](https://github.com/morluto/rea/pull/25546). Thanks @2SinceJuly.
 
+- Mark GLB image coverage unknown when an embedded image uses an empty buffer view or its buffer declares a non-string URI. Keep the raw chunks and valid sibling images. [#25759](https://github.com/morluto/rea/pull/25759). Thanks @ShuaixinHuang.
+
 - Report unknown GLB region coverage when a BIN chunk exceeds its embedded buffer by more than three bytes, while retaining the raw chunk and readable images. [#25647](https://github.com/morluto/rea/pull/25647). Thanks @2SinceJuly.
 
 - Report a binary glTF model cut inside its four-byte `glTF` magic as truncated.
