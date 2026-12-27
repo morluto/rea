@@ -5734,6 +5734,7 @@
 * **boundary:** mark failure budget CLI and MCP suites as distinct adapters ([#20789](https://github.com/morluto/rea/issues/20789)) ([b35d50b](https://github.com/morluto/rea/commit/b35d50bc3a5c5dd7429c8b188e07a5fb088a2747))
 * **boundary:** mark process snapshot cleanup CLI and MCP suites as distinct adapters ([#20799](https://github.com/morluto/rea/issues/20799)) ([46b6de1](https://github.com/morluto/rea/commit/46b6de1f0263cd8f82d9a53553ad0feb9b7b3bde))
 * **browser:** check capture correspondence on the comparison function ([#25611](https://github.com/morluto/rea/issues/25611)) ([958f3ec](https://github.com/morluto/rea/commit/958f3ec60417902d3f6c241a8fe9d7fd05174946))
+* **browser:** check worker scope filtering in the providers ([#25901](https://github.com/morluto/rea/issues/25901)) ([c9e5204](https://github.com/morluto/rea/commit/c9e5204b128040e9c8cded2fe36cf6c8a1d95380))
 * **browser:** compare web bundle timeout evidence across CLI and MCP ([#20092](https://github.com/morluto/rea/issues/20092)) ([605c196](https://github.com/morluto/rea/commit/605c1960040d33d0a3c9932a777700191e04d90c))
 * **browser:** control late launch settlement with the scenario clock ([#25320](https://github.com/morluto/rea/issues/25320)) ([f2a6869](https://github.com/morluto/rea/commit/f2a6869e9569a3777d9f5c87a5e5fadee453932a))
 * **browser:** import projectAnalysisError once in the web bundle worker test ([3b846cd](https://github.com/morluto/rea/commit/3b846cddfb7ba02906520b9c82f8713639c4331f))
