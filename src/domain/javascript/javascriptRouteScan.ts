@@ -411,6 +411,48 @@ const bindingEffectsUnmodifiedAt = (
   }
   return true;
 };
+const moduleSlotReferenceUnmodified = (
+  current: t.Node,
+  origin: JavaScriptModuleOrigin,
+  factoryKind: "app" | "router",
+  site: t.Node,
+  index: JavaScriptBindingIndex,
+): boolean => {
+  const targetPath = expressFactoryImportedPath(origin);
+  const modified = moduleOriginWrites(index, current).some(
+    (write) =>
+      write.specifier === origin.specifier &&
+      isPropertyPathPrefix(write.path, targetPath) &&
+      semanticEffectTiming(site, write.node, index.bindings) !== "after",
+  );
+  if (modified) return false;
+  let rootNode: t.Node = current;
+  while (
+    t.isMemberExpression(rootNode) ||
+    t.isOptionalMemberExpression(rootNode)
+  )
+    rootNode = unwrapJavaScriptExpression(rootNode.object).node;
+  if (!t.isIdentifier(rootNode)) return true;
+  const binding = index.bindingForReferenceAt(rootNode);
+  if (binding === undefined) return false;
+  const rootOrigin = expressFactoryOrigin(rootNode, index);
+  const rootPath =
+    rootOrigin === undefined ? [] : expressFactoryImportedPath(rootOrigin);
+  if (
+    rootPath.length > targetPath.length ||
+    !rootPath.every((key, i) => targetPath[i] === key)
+  )
+    return false;
+  const relativePath = targetPath.slice(rootPath.length);
+  return bindingEffectsUnmodifiedAt(
+    rootNode,
+    binding,
+    site,
+    relativePath,
+    factoryKind,
+    index,
+  );
+};
 const expressFactoryReferenceUnmodified = (
   node: t.Node,
   site: t.Node,
@@ -420,51 +462,18 @@ const expressFactoryReferenceUnmodified = (
 ): boolean => {
   if (depth >= EXPRESS_PROVENANCE_MAX_DEPTH) return false;
   const current = unwrapJavaScriptExpression(node).node;
-  if (
-    !t.isIdentifier(current) &&
-    !t.isMemberExpression(current) &&
-    !t.isOptionalMemberExpression(current)
-  )
-    return true;
   const origin = expressFactoryOrigin(current, index);
   const factoryKind =
     origin === undefined ? undefined : expressFactoryOriginKind(origin);
   if (origin === undefined || factoryKind === undefined) return false;
-  const targetPath = expressFactoryImportedPath(origin);
-  const modified = moduleOriginWrites(index, current).some(
-    (write) =>
-      write.specifier === origin.specifier &&
-      isPropertyPathPrefix(write.path, targetPath) &&
-      semanticEffectTiming(site, write.node, index.bindings) !== "after",
-  );
-  if (modified) return false;
-  if (t.isMemberExpression(current) || t.isOptionalMemberExpression(current)) {
-    let rootNode: t.Node = current;
-    while (
-      t.isMemberExpression(rootNode) ||
-      t.isOptionalMemberExpression(rootNode)
-    )
-      rootNode = unwrapJavaScriptExpression(rootNode.object).node;
-    if (!t.isIdentifier(rootNode)) return true;
-    const binding = index.bindingForReferenceAt(rootNode);
-    if (binding === undefined || seen.has(binding.bindingId)) return false;
-    const rootOrigin = expressFactoryOrigin(rootNode, index);
-    const rootPath =
-      rootOrigin === undefined ? [] : expressFactoryImportedPath(rootOrigin);
-    const relativePath =
-      rootPath.length <= targetPath.length &&
-      rootPath.every((key, i) => targetPath[i] === key)
-        ? targetPath.slice(rootPath.length)
-        : targetPath;
-    return bindingEffectsUnmodifiedAt(
-      rootNode,
-      binding,
-      site,
-      relativePath,
+  if (!t.isIdentifier(current))
+    return moduleSlotReferenceUnmodified(
+      current,
+      origin,
       factoryKind,
+      site,
       index,
     );
-  }
   const binding = index.bindingForReferenceAt(current);
   if (binding === undefined || seen.has(binding.bindingId)) return false;
   if (
@@ -478,12 +487,34 @@ const expressFactoryReferenceUnmodified = (
   if (initializer === undefined) return true;
   const nextSeen = new Set(seen);
   nextSeen.add(binding.bindingId);
-  return expressFactoryReferenceUnmodified(
+  if (initializer.projection.length === 0)
+    return expressFactoryReferenceUnmodified(
+      initializer.node,
+      initializer.node,
+      index,
+      depth + 1,
+      nextSeen,
+    );
+  if (
+    !initializer.projection.every(
+      (entry): entry is string => typeof entry === "string",
+    )
+  )
+    return false;
+  const baseOrigin = expressFactoryOrigin(initializer.node, index);
+  if (baseOrigin === undefined) return false;
+  const slotOrigin: JavaScriptModuleOrigin = {
+    ...baseOrigin,
+    importedPath: [...baseOrigin.importedPath, ...initializer.projection],
+  };
+  const slotKind = expressFactoryOriginKind(slotOrigin);
+  if (slotKind === undefined || slotKind !== factoryKind) return false;
+  return moduleSlotReferenceUnmodified(
     initializer.node,
+    slotOrigin,
+    slotKind,
     initializer.node,
     index,
-    depth + 1,
-    nextSeen,
   );
 };
 const isExpressRouteReceiver = (

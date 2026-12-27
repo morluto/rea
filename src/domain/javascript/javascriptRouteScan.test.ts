@@ -1912,6 +1912,60 @@ it("keeps repeated router factory calls through a module alias", () => {
   ).toEqual(["/one", "/two"]);
 });
 
+it.each([
+  `const express = require("express"); const makeRouter = express.Router; express.Router = () => ({ get() {} }); const r = makeRouter(); r.get("/real", h);`,
+  `const e = require("express"); const makeRouter = e.Router; e.Router = custom; const r = makeRouter(); r.get("/real", h);`,
+  `const express = require("express"); const a = express.Router; const b = a; express.Router = custom; const r = b(); r.get("/real", h);`,
+])(
+  "keeps CommonJS router factories saved before later Router rewrites: %s",
+  (source) => {
+    const facts = analyze(source, undefined, "server.cjs");
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(["/real"]);
+    expect(facts.unresolved).toEqual([]);
+  },
+);
+
+it.each([
+  [
+    `const { Router } = require("express"); express.Router = custom; const r = Router(); r.get("/real", h);`,
+    ["/real"],
+  ],
+  [
+    `const { Router: makeRouter } = require("express"); require("express").Router = custom; const r = makeRouter(); r.get("/real", h);`,
+    ["/real"],
+  ],
+  [
+    `import express from "express"; const { Router } = express; express.Router = custom; const r = Router(); r.get("/real", h);`,
+    ["/real"],
+  ],
+  [
+    `const express = require("express"); express.Router = () => ({ get() {} }); const { Router } = express; const r = Router(); r.get("/fake", h);`,
+    [],
+  ],
+  [
+    `require("express").Router = () => ({ get() {} }); const { Router } = require("express"); const r = Router(); r.get("/fake", h);`,
+    [],
+  ],
+])(
+  "checks destructured Router bindings against the export at destructuring time: %s",
+  (source, expected) => {
+    const facts = analyze(
+      source,
+      undefined,
+      source.includes("require(") ? "server.cjs" : undefined,
+    );
+    expect(
+      facts.candidates
+        .filter(({ mechanism }) => mechanism === "router-call")
+        .map(({ path }) => path),
+    ).toEqual(expected);
+  },
+);
+
 it("keeps repeated inline require router calls and writes that follow the factory call", () => {
   const clean = analyze(
     `const a = require("express").Router(); const b = require("express").Router(); a.get("/one", h); b.get("/two", h);`,
