@@ -2354,6 +2354,8 @@
 
 - Hash the release archive once per package update check and reuse its digest for repeated npm metadata requests.
 
+- Apply update metadata deadlines while waiting for an earlier command to stop. Closing the update runner cancels queued installs and joins pending cleanup.
+
 - Reuse the verified package name so npm can skip unpacking the archive to discover it during CI install checks.
 
 - Run the relative path and output capture checks together in separate PowerShell sessions during Windows portable verification.
