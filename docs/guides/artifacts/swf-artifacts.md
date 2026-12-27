@@ -876,7 +876,9 @@ handler must refer to that same type when they prepare and store the
 caught value. The reader keeps the package name where present. If a
 handler overwrites a typed catch register, the new value may have a
 different type. The reader leaves that handler opaque. A hidden
-type name or multiple handlers can prevent reconstruction.
+type name or multiple handlers can prevent reconstruction. A compiler can
+also record an empty `try` as a range that protects no bytes. That method
+reports `unsupported`, and the rest of the block stays readable.
 
 For a handler built with `newcatch`, the ABC exception table can supply
 both the original binding and a public exception type. For example, a
