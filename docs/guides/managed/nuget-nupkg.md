@@ -59,7 +59,9 @@ element is absent or holds other text. Missing fields are `null`. In
 the `.nuspec` and OPC relationships, XML end-of-line handling maps CRLF and
 lone CR to LF. When no `.nuspec` can be selected, `identity` is `null`.
 
-A missing package ID can occur after successful manifest selection.
+When REA reads the metadata, one limitation lists any [required fields](https://learn.microsoft.com/en-us/nuget/reference/nuspec#required-metadata-elements)
+with no readable value. These are `id`, `version`, `authors` and `description`.
+ZIP inventory coverage can still be complete even when the package ID is missing.
 For example, inspect a package whose only member is `Demo.nuspec`
 with `rea inspect-nuget-nupkg mixed.nupkg --detail complete --json`.
 

@@ -169,6 +169,45 @@ it("reads identity, license, repository, dependency groups and folder roles", as
   );
 });
 
+it.each([
+  {
+    fields:
+      "<Id>Demo</Id><version>1.0</version><authors>Me</authors><description>Test</description>",
+    expected: { id: null, version: "1.0", authors: "Me", description: "Test" },
+    missing: ["id"],
+  },
+  {
+    fields: "<id>Demo</id><version> </version><description/>",
+    expected: { id: "Demo", version: null, authors: null, description: null },
+    missing: ["version", "authors", "description"],
+  },
+  {
+    fields: "",
+    expected: { id: null, version: null, authors: null, description: null },
+    missing: ["id", "version", "authors", "description"],
+  },
+])(
+  "reports unusable required metadata $missing without losing the inventory",
+  async ({ fields, expected, missing }) => {
+    const full = await parseFixtureReport(await nugetNupkgFixture());
+    const report = await parseFixtureReport(
+      await nugetNupkgFixture({
+        nuspec: `<package><metadata>${fields}</metadata></package>`,
+      }),
+    );
+    expect(report.identity).toEqual({
+      ...expected,
+      development_dependency: null,
+    });
+    expect(report.nuspec?.path).toBe("Demo.Package.nuspec");
+    expect(report.coverage.status).toBe("complete");
+    expect(report.limitations).toEqual([
+      ...full.limitations,
+      NUPKG_LIMITATIONS.missingRequiredFields(missing),
+    ]);
+  },
+);
+
 it("keeps the stored ZIP member name beside its logical path", async () => {
   const bytes = await nugetNupkgFixture({
     extraMembers: { "./lib/net8.0/Extra.txt": "x" },
