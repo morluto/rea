@@ -6490,6 +6490,7 @@
 * share the Interface Builder bundle setup ([#24175](https://github.com/morluto/rea/issues/24175)) ([e039e70](https://github.com/morluto/rea/commit/e039e7067562603d306db9d519967e9c463bb78b))
 * shorten Electron page observation setup ([#24180](https://github.com/morluto/rea/issues/24180)) ([8574a8c](https://github.com/morluto/rea/commit/8574a8c1edb38fe95606c5c339e9c4ae10adb98c))
 * shorten normalized function comparison setup ([#24176](https://github.com/morluto/rea/issues/24176)) ([3d5895f](https://github.com/morluto/rea/commit/3d5895f368ab6f843ccc41a14c60548b29a33992))
+* **signals:** classify sigrok refusals without launching the tool ([#25946](https://github.com/morluto/rea/issues/25946)) ([12481ee](https://github.com/morluto/rea/commit/12481eea442ef373d4656b465ecc286c9fc22996))
 * **snapshot:** make the replay Evidence copy editable ([#20491](https://github.com/morluto/rea/issues/20491)) ([2fa0326](https://github.com/morluto/rea/commit/2fa03267b0c95d86f6555fea14030bdd97861858))
 * **snapshots:** give the replay fixture its plumbing ([#25878](https://github.com/morluto/rea/issues/25878)) ([43af050](https://github.com/morluto/rea/commit/43af050d64f11e0558ccb612d93f40ae274ab47f))
 * **source-maps:** check indexed map rules on the codec ([#25280](https://github.com/morluto/rea/issues/25280)) ([456a955](https://github.com/morluto/rea/commit/456a9557ae8b9d24fd4e9d041235a74f610c7ac1))
