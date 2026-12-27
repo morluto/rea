@@ -457,6 +457,7 @@ const checkedFitExtent = (
   const storeStart = align4(totalsize);
   let previous: FitImageDeclaration | undefined;
   let end = totalsize;
+  const placed: FitImageDeclaration[] = [];
   const interiorGaps: FitInteriorGap[] = [];
   for (const image of ranges) {
     if (image.start < end) {
@@ -486,17 +487,52 @@ const checkedFitExtent = (
             : mkimagePaddingLengths(previous.size, image).includes(bytes),
       });
     }
+    placed.push(image);
     previous = image;
     end = image.start + image.size;
   }
+  const blockSizes = mkimageBlockSizes(placed, totalsize);
   return {
     extent: end,
     trailingPaddingLengths:
       previous === undefined
         ? [0]
-        : mkimagePaddingLengths(previous.size, previous),
-    interiorGaps,
+        : [
+            ...mkimagePaddingLengths(previous.size, previous),
+            ...blockSizes.map((block) => paddingTo(end, block)),
+          ],
+    interiorGaps:
+      blockSizes.length === 0
+        ? interiorGaps
+        : interiorGaps.map((gap) =>
+            gap.start === totalsize ? gap : { ...gap, mkimageFill: true },
+          ),
   };
+};
+
+const paddingTo = (offset: number, block: number): number =>
+  Math.ceil(offset / block) * block - offset;
+
+const mkimageBlockSizes = (
+  placed: readonly Pick<FitImageDeclaration, "start" | "size">[],
+  totalsize: number,
+): number[] => {
+  const blocks: number[] = [];
+  if (placed.length < 2) return blocks;
+  for (
+    let block = 8;
+    totalsize % block === 0 && placed.every(({ start }) => start % block === 0);
+    block *= 2
+  ) {
+    const followsBlocks = placed.every(({ start }, index) => {
+      const before = placed[index - 1];
+      if (before === undefined) return true;
+      const end = before.start + before.size;
+      return start === end + paddingTo(end, block);
+    });
+    if (followsBlocks) blocks.push(block);
+  }
+  return blocks;
 };
 
 const mkimagePaddingLengths = (
