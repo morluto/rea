@@ -110,7 +110,7 @@ const tryTokenTable = async (
       region.subarray(start, terminator),
       ...backward,
       ...forward,
-    ].map((token) => Buffer.from(token));
+    ];
     const offsets = tokenOffsets(tokens);
     if (offsets[1] !== length + 1) continue;
     const variants: TokenTableFound[] = [];
@@ -134,7 +134,9 @@ const tryTokenTable = async (
             alignment,
           });
     }
-    if (variants.length > 0) return variants;
+    if (variants.length === 0) continue;
+    const retained = tokens.map((token) => Buffer.from(token));
+    return variants.map((variant) => ({ ...variant, tokens: retained }));
   }
   return [];
 };
