@@ -253,7 +253,14 @@ source bytes decoded for recorded module names.
 
 `inspect_privacy_manifests` stops and reports `details.limit` when an app exceeds `max_entries` or `max_total_bytes`, because a partial read cannot show that a manifest is absent. A file over `max_manifest_bytes` or `max_executable_bytes` is left out and named with its budget, and the rest of the report stays.
 
-`inspect_provisioning_profile` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). An IPA executable over `max_executable_bytes` leaves the profile in the result and names the budget as the reason the entitlements were not compared.
+`inspect_provisioning_profile` reports `details.limit` for adjustable per-call
+budgets (`max_file_bytes`, `max_profile_bytes` and `max_entries`). When the
+known requirement exceeds the parameter maximum, the refusal is
+`fixed_ceiling` and omits `details.limit`. For example, a standalone profile
+or a profile inside an IPA can use up to 16 MiB. Above that size, increasing
+`max_profile_bytes` cannot admit it. An IPA executable over
+`max_executable_bytes` leaves the profile in the result and names the budget
+as the reason the entitlements were not compared.
 
 `inspect_baml` reports `details.limit` for its per-call budgets (`max_file_bytes`, `max_records`, `max_elements` and `max_text_bytes`).
 
