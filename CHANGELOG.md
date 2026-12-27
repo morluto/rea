@@ -43,6 +43,8 @@
 
 - **Breaking** `rea config --set` refuses conflicting values for the same setting before writing `rea.json`. Pass one intended value per setting. [#25619](https://github.com/morluto/rea/pull/25619). Thanks @ShuaixinHuang.
 
+- Keep the final SQLite row count in desktop task drafts after bulk edits. [#25693](https://github.com/morluto/rea/pull/25693). Thanks @ShuaixinHuang.
+
 - Compare complete SQLite rows after a primary key migration so generated desktop task checks detect the actual row edits. Reuse row counts for values such as BLOBs. [#25673](https://github.com/morluto/rea/pull/25673). Thanks @ShuaixinHuang.
 
 - Report Maven POM dependency versions written as `LATEST` or `RELEASE` as dynamic selectors, preserving the authored values. [#25667](https://github.com/morluto/rea/pull/25667). Thanks @2SinceJuly.

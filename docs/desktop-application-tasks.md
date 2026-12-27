@@ -151,8 +151,8 @@ operation `describe_desktop_application_task` and predicate type
   removals, even when hundreds of rows were cleared. When a bulk edit changes
   the row count and leaves rows in the table, the draft reserves one check
   for the total. This catches extra deletions and incomplete inserts even
-  when the individual row checks fill the remaining slots. A primary key identifies
-  a row only when all its columns are non-null. For example, a SQLite
+  when the individual row checks fill the remaining slots. A primary key
+  identifies a row only when all its columns are non-null. For example, a SQLite
   table `items(id TEXT PRIMARY KEY, body TEXT NOT NULL)` can contain both
   `(NULL, 'alpha')` and `(NULL, 'beta')`. Replacing `alpha` with `gamma`
   produces a removal and an addition. The draft can suggest `row_absent`

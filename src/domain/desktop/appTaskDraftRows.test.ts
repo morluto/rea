@@ -677,7 +677,7 @@ it("distinguishes full keyless row counts from projected matches", () => {
 });
 
 it.each([{ primary_key: [] }, { primary_key: ["id"] }])(
-  "requires the retained rows after a bulk deletion with primary key $primary_key",
+  "checks table cardinality after a bulk deletion with primary key $primary_key",
   ({ primary_key }) => {
     const notes = (rows: JsonValue[][]) =>
       database({ notes: { ...table(""), primary_key, rows } });
