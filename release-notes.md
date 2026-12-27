@@ -6524,6 +6524,7 @@
 * **snapshot:** make the replay Evidence copy editable ([#20491](https://github.com/morluto/rea/issues/20491)) ([2fa0326](https://github.com/morluto/rea/commit/2fa03267b0c95d86f6555fea14030bdd97861858))
 * **snapshots:** give the replay fixture its plumbing ([#25878](https://github.com/morluto/rea/issues/25878)) ([43af050](https://github.com/morluto/rea/commit/43af050d64f11e0558ccb612d93f40ae274ab47f))
 * **source-maps:** check indexed map rules on the codec ([#25280](https://github.com/morluto/rea/issues/25280)) ([456a955](https://github.com/morluto/rea/commit/456a9557ae8b9d24fd4e9d041235a74f610c7ac1))
+* split three bundled parser and provider cases ([#25987](https://github.com/morluto/rea/issues/25987)) ([4d9f64b](https://github.com/morluto/rea/commit/4d9f64ba14ee8d1d7735c8b9ff9587bdb34eb8cf))
 * **sqlite:** check inspection rules below the CLI ([#25269](https://github.com/morluto/rea/issues/25269)) ([d1fb181](https://github.com/morluto/rea/commit/d1fb181af8a0dc7cb462e86a88092862e4847aad))
 * **sqlite:** drop packaged repeats of row checks ([#25625](https://github.com/morluto/rea/issues/25625)) ([b8ec883](https://github.com/morluto/rea/commit/b8ec883fc8ccbdf7bb24ef283182745c3ac7745f))
 * **swf:** accept variable U30 pushshort operands ([#24772](https://github.com/morluto/rea/issues/24772)) ([a6a7876](https://github.com/morluto/rea/commit/a6a787674f6e7e4d328487f904761572d34c3927))
