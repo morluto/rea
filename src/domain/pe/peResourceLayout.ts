@@ -158,7 +158,7 @@ class PeResourceTree {
     if (!this.contains(rowsAt, rowsBytes)) return err("unreadable");
     const required = this.#examined + entryCount;
     if (required > this.maxEntries)
-      return err(peResourceEntryFailure(required, this.maxEntries, "exact"));
+      return err(peResourceEntryFailure(required, this.maxEntries, "minimum"));
     this.#examined = required;
     const rows = await this.relative(rowsAt, rowsBytes);
     return rows === undefined ? err("unreadable") : ok(rows);
