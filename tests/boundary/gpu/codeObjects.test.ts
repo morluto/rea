@@ -3008,7 +3008,8 @@ it.each([
     analysis: "inventory",
     max_work_bytes: work,
   });
-  expect(value.objects.map((o) => o.inspection)).not.toContain("capacity");
+  for (const { inspection } of value.objects)
+    expect(["capacity", "partial"]).not.toContain(inspection);
   const selected = value.objects.filter((o) => o.kind === kind);
   expect(selected.length).toBeGreaterThan(0);
   for (const { inspection } of selected) expect(inspection).toBe("complete");
