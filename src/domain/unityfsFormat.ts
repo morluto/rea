@@ -47,7 +47,7 @@ const unityfsHeaderAligned = (
 type UnityFsRevision = readonly [major: number, minor: number, patch: number];
 
 const parseUnityFsRevision = (value: string): UnityFsRevision | undefined => {
-  const match = /^([1-9]\d*)\.(\d+)\.(\d+)(?:[abfp]\d+(?:c\d+)?)?$/u.exec(
+  const match = /^([1-9]\d*)\.(\d+)\.(\d+)(?:[abfpt]\d+(?:c\d+)?)?$/u.exec(
     value,
   );
   if (match === null) return undefined;

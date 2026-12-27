@@ -82,6 +82,8 @@ on the declared revision.
 - `0.0.0` gives `unsupported-layout` because the flag meaning is ambiguous.
 - `2021.3.32f1c1` uses the bit for padding. A readable directory gives
   `available` and exposes its members.
+- `2022.3.62t19` comes from Tuanjie, the Unity edition for China. REA reads its
+  flags like those of Unity 2022.3.
 
 In the first two cases, `block_count`, `data_start` and `data_hash` are
 `null`. The inventory leaves the bundle's contents unknown.

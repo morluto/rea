@@ -3632,6 +3632,8 @@
 
 - Report Bun standalone inventory coverage as unknown when declared module-graph bytes are not referenced by any module, the module table, or `compile_exec_argv`, while keeping referenced modules available. [#20354](https://github.com/morluto/rea/issues/20354). Thanks @PCTEJA.
 
+- List and extract the members of UnityFS bundles built with Tuanjie, the Unity edition for China. Its versions, such as `2022.3.62t19`, were not recognized. Thanks @Plastic-time.
+
 - Report UnityFS inventory coverage as unknown when bundle bytes are unaccounted for, while keeping readable members available. [#19834](https://github.com/morluto/rea/pull/19834). Thanks @PCTEJA.
 
 - Report incomplete UnityFS headers as truncated and include how many bytes the reader has and needs. [#20949](https://github.com/morluto/rea/pull/20949). Thanks @2SinceJuly.

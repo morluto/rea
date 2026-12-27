@@ -117,6 +117,33 @@ describe("UnityFsArtifactReader", () => {
     );
   });
 
+  it.each([
+    { engineVersion: "2022.3.62t19", flags: 0x243, status: "available" },
+    { engineVersion: "2022.3.62t19", flags: 0x1443, status: "encrypted" },
+    {
+      engineVersion: "2022.3.62x1",
+      flags: 0x243,
+      status: "unsupported-layout",
+    },
+  ])(
+    "reads flags $flags of $engineVersion as $status",
+    async ({ engineVersion, flags, status }) => {
+      await withReader(
+        buildUnityFs(members, { engineVersion, flags }),
+        async (reader) => {
+          const entries = await collectEntries(reader);
+          expect(entries.map(({ path }) => path)).toEqual(
+            status === "available" ? members.map(({ path }) => path) : [],
+          );
+          expect(reader.formatMetadata()).toMatchObject({
+            engine_version: engineVersion,
+            directory_status: status,
+          });
+        },
+      );
+    },
+  );
+
   it("leaves ambiguous producer flag semantics unknown", async () => {
     await withReader(
       buildUnityFs(members, { engineVersion: "0.0.0", flags: 0x243 }),
