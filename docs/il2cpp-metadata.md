@@ -21,9 +21,10 @@ layouts, and the assumed layout has not been verified against a real producer fi
 versions are rejected as unsupported. Version 24 covers three record layouts:
 the 264-byte header used by the cited Unity 2019.4 build, and two older ones
 with a 272-byte header, reported as `version_layout` `24.0` (seen in a Unity
-2018.2.14f1 build) and `24.1` (Unity 2018.4.22f1). A 272-byte header whose
-record tables fit neither older layout is refused as `unsupported-layout`. The path
-must name a regular file; directories and symbolic links are rejected.
+2018.2.14f1 build) and `24.1` (Unity 2018.4.22f1). The record tables must
+fit exactly one of those layouts. Matching both or neither produces
+`unsupported-layout`. The path must name a regular file; directories and
+symbolic links are rejected.
 
 With `binary_path`, the tool reads the selected native binary and reports
 addresses for method slots resolved to executable code. See [Native method addresses](#native-method-addresses).
@@ -614,7 +615,7 @@ validate. Other unsupported versions return `unsupported-version` without
 partial observations.
 
 `unsupported-layout` means a version 24 file has a 272-byte header, but its
-record tables fit neither `24.0` nor `24.1`. The file may be intact.
+record tables fit both or neither of `24.0` and `24.1`. The file may be intact.
 
 Giving `binary_path` with one of those two layouts is an `invalid_input` error
 on `binary_path`. Those builds keep one method pointer table for all images; REA

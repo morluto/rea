@@ -562,6 +562,30 @@ describe("IL2CPP global-metadata version 24 with a 272-byte header", () => {
     );
     rejects(fixture.bytes.subarray(0, 270), "truncated-header", "truncated");
   });
+
+  it("rejects a header whose record table sizes fit both early layouts", () => {
+    const fixture = createIl2cppMetadataFixture({ earlyLayout: "24.0" });
+    const bytes = mutated((target, output) => {
+      const recordTables = [
+        "typeDefinitions",
+        "images",
+        "methods",
+        "fields",
+        "properties",
+        "events",
+        "parameters",
+      ] as const;
+      for (const table of recordTables) {
+        output.writeInt32LE(0, target.header(table, "size"));
+      }
+    }, fixture);
+
+    expect(failure(bytes)).toMatchObject({
+      reason: "unsupported-layout",
+      kind: "unsupported",
+      message: expect.stringContaining("record tables of this file fit both"),
+    });
+  });
 });
 
 describe("IL2CPP global-metadata versions 29 and 31", () => {
