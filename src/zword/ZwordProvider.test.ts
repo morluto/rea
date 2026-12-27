@@ -1,0 +1,158 @@
+import { afterEach, expect, it, vi } from "vitest";
+import { existsSync } from "node:fs";
+import * as runner from "../process/ExecFileOutput.js";
+import { ZwordProvider } from "./ZwordProvider.js";
+
+const target = {
+  path: "/sample",
+  format: "elf",
+  kind: "executable",
+  architecture: "x86_64",
+  availableArchitectures: ["x86_64"],
+  sha256: "a".repeat(64),
+} as const;
+const provider = new ZwordProvider(process.execPath);
+const sweep_id = "b".repeat(64);
+const binary_id = target.sha256;
+function mockEngine(change: Record<string, unknown> = {}) {
+  const calls: string[] = [];
+  let store = "";
+  vi.spyOn(runner, "execFileOutput").mockImplementation(
+    async (_command, args) => {
+      const op = args[0] ?? "";
+      calls.push(op);
+      if (args.includes("--store")) store = args.at(-1) ?? "";
+      const offset = Number(args[args.indexOf("--offset") + 1]);
+      const output: Record<string, unknown> = {
+        import: { binary_id },
+        "sweep-prepare": {
+          binary_id,
+          sweep_id,
+          discovery_status: "partial",
+          candidate_count: 2,
+        },
+        "sweep-page": {
+          binary_id,
+          sweep_id,
+          offset,
+          entries: [
+            {
+              candidate: {
+                address: 16 + offset,
+                name: offset === 0 ? "first" : "last",
+              },
+            },
+          ],
+          next_offset: offset === 0 ? 1 : null,
+        },
+        decompile: {
+          binary_id,
+          address: "0x11",
+          complete_text: true,
+          status: "complete",
+          analysis_status: "complete",
+          pseudocode: "return 3;",
+          decompilation: { status: "complete", artifact_id: sweep_id },
+        },
+        ...change,
+      };
+      const stdout =
+        op === "--version" ? "zword 0.2.4" : JSON.stringify(output[op]);
+      return { stdout, stderr: "", stdoutBytes: stdout.length, stderrBytes: 0 };
+    },
+  );
+  return { calls, store: () => store };
+}
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+async function open() {
+  const resolution = await provider.resolveAnalysisProfile(target);
+  if (!resolution.ok) throw resolution.error;
+  return provider.createClient(target, resolution.value.profile);
+}
+it("reports partial discovery, reuses the pinned inventory and removes the private store", async () => {
+  const mock = mockEngine();
+  const client = await open();
+  try {
+    const result = await client.execute("list_procedures", {});
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        result: [
+          { address: "0x10", value: "first" },
+          { address: "0x11", value: "last" },
+        ],
+        limitations: expect.arrayContaining([
+          expect.stringContaining("partial"),
+        ]),
+      },
+    });
+    expect(
+      await client.execute("procedure_address", { procedure: "last" }),
+    ).toMatchObject({ ok: true, value: { result: "0x11" } });
+    expect(
+      await client.execute("procedure_pseudo_code", { procedure: "0x0011" }),
+    ).toMatchObject({
+      ok: true,
+      value: { result: "return 3;", provider: { id: "zword" } },
+    });
+    expect(mock.calls).toEqual([
+      "--version",
+      "import",
+      "sweep-prepare",
+      "sweep-page",
+      "sweep-page",
+      "decompile",
+    ]);
+    expect(existsSync(mock.store())).toBe(true);
+  } finally {
+    await client.close();
+  }
+  expect(existsSync(mock.store())).toBe(false);
+  expect((await client.execute("list_documents", {})).ok).toBe(false);
+});
+it.each([
+  { import: { binary_id: "f".repeat(64) } },
+  {
+    "sweep-page": {
+      binary_id,
+      sweep_id,
+      offset: 0,
+      entries: [],
+      next_offset: 0,
+    },
+  },
+  { decompile: { binary_id, status: "partial", complete_text: false } },
+])("rejects unverified engine output %o", async (change) => {
+  mockEngine(change);
+  const client = await open();
+  try {
+    expect(
+      (await client.execute("procedure_pseudo_code", { procedure: "last" })).ok,
+    ).toBe(false);
+  } finally {
+    await client.close();
+  }
+});
+it("does not run an unavailable command or a cancelled lookup", async () => {
+  const mock = mockEngine();
+  expect(new ZwordProvider("").inspectAvailability().status).toBe(
+    "unavailable",
+  );
+  const client = await open();
+  try {
+    expect(
+      (
+        await client.execute(
+          "list_procedures",
+          {},
+          { signal: AbortSignal.abort() },
+        )
+      ).ok,
+    ).toBe(false);
+    expect(mock.calls).toEqual(["--version"]);
+  } finally {
+    await client.close();
+  }
+});

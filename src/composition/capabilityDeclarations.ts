@@ -1,5 +1,6 @@
 import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
 // oxlint-disable max-lines -- Keep the exhaustive static provenance bindings together; this table has no execution or host-availability logic.
+import { ZWORD, ZWORD_OPERATIONS } from "../zword/ZwordProviderMetadata.js";
 import { UEFI_PROVIDER_IDENTITY } from "../uefi/UefiProviderIdentity.js";
 import type { ProviderIdentity } from "../ports/AnalysisProvider.js";
 import type {
@@ -166,6 +167,7 @@ const singleOperation = <const Operation extends CanonicalOperationName>(
 ) => ({ providers: [providerBinding(identity, [operation])] }) as const;
 
 export const CAPABILITY_DECLARATIONS = {
+  zword: { providers: [providerBinding(ZWORD, ZWORD_OPERATIONS)] },
   adbDevice: {
     providers: [
       providerBinding(ADB_PROVIDER_IDENTITY, { group: "ADB_TOOL_CONTRACTS" }),

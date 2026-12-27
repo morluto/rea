@@ -203,6 +203,8 @@ or update either provider.
 
 ## Choosing a deep analysis provider
 
+This fork adds an optional [Zword provider](../providers/zword.md) for native function discovery and decompilation.
+
 Native formats and host support vary by provider. See
 [Hopper and Ghidra setup](../getting-started/installation.md#hopper), the
 [IDA guide](../providers/ida-provider.md) (including an optional native MCP bridge), the

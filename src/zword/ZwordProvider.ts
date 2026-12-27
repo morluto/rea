@@ -1,0 +1,150 @@
+import { isAbsolute } from "node:path";
+import { accessSync, constants } from "node:fs";
+import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
+import type {
+  AnalysisProviderCandidate,
+  ProviderAvailability,
+  ProviderTargetSupport,
+  CapabilityDescriptor,
+  AnalysisProfileResolutionOptions,
+} from "../ports/AnalysisProvider.js";
+import {
+  createAnalysisProfile,
+  type AnalysisProfileCommitment,
+} from "../domain/analysisProfile.js";
+import { cancelledBy } from "../domain/analysisErrorCore.js";
+import { ProviderAdapterError } from "../domain/providerAdapterError.js";
+import { ok, err } from "../domain/result.js";
+import { ZWORD, ZWORD_OPERATIONS } from "./ZwordProviderMetadata.js";
+import { ZwordClient, runZword } from "./ZwordClient.js";
+
+export class ZwordProvider implements AnalysisProviderCandidate {
+  constructor(private readonly command: string) {}
+  identity() {
+    return ZWORD;
+  }
+  inspectAvailability(): ProviderAvailability {
+    const diagnostics = { command: this.command };
+    if (!isAbsolute(this.command))
+      return {
+        status: "unavailable",
+        code: "not_configured",
+        reason: "Zword needs an absolute executable path.",
+        remediation: "Set REA_ZWORD_COMMAND to the absolute path of zword.",
+        diagnostics,
+      };
+    try {
+      accessSync(this.command, constants.X_OK);
+    } catch {
+      return {
+        status: "unavailable",
+        code: "executable_missing",
+        reason: "Cannot execute Zword.",
+        remediation: "Check REA_ZWORD_COMMAND and file permissions.",
+        diagnostics,
+      };
+    }
+    return { status: "available", code: null, reason: null, diagnostics };
+  }
+  capabilities(): readonly CapabilityDescriptor[] {
+    const a = this.inspectAvailability();
+    return ZWORD_OPERATIONS.map((operation) => ({
+      provider: ZWORD,
+      operation,
+      ...(a.status === "available"
+        ? { available: true as const, reason: null }
+        : {
+            available: false as const,
+            reason: a.reason,
+            availabilityCode: a.code,
+            remediation: a.remediation,
+          }),
+      effects: {
+        mutatesArtifact: false,
+        launchesProcess: true,
+        mayShowUi: false,
+        mayAccessNetwork: false,
+        mayWriteFilesystem: true,
+        changesPermissions: false,
+        requiresRoot: false,
+      },
+      limitations: [
+        "Zword infers function boundaries and pseudocode from native bytes.",
+      ],
+    }));
+  }
+  inspectTargetSupport(target: BinaryTarget): ProviderTargetSupport {
+    const diagnostics = { format: target.format };
+    if (target.kind !== "executable")
+      return {
+        status: "unsupported",
+        code: "target_kind_unsupported",
+        reason: "Zword requires a native executable.",
+        diagnostics,
+      };
+    if (!["mach-o", "elf", "pe"].includes(target.format))
+      return {
+        status: "unsupported",
+        code: "target_format_unsupported",
+        reason: "Select a thin Mach-O, ELF or PE image.",
+        diagnostics,
+      };
+    if (
+      target.format === "pe" &&
+      (target.managed || target.executableRole === "non-executable")
+    )
+      return {
+        status: "unsupported",
+        code: target.managed
+          ? "managed_target_unsupported"
+          : "target_role_unsupported",
+        reason: "Zword requires a native executable PE image.",
+        diagnostics,
+      };
+    if (target.architecture !== "arm64" && target.architecture !== "x86_64")
+      return {
+        status: "unsupported",
+        code: "architecture_unsupported",
+        reason: "Select an x86-64 or ARM64 image.",
+        diagnostics,
+      };
+    return { status: "supported", code: null, reason: null, diagnostics };
+  }
+  async resolveAnalysisProfile(
+    _target: BinaryTarget,
+    options?: AnalysisProfileResolutionOptions,
+  ) {
+    try {
+      const build = (
+        await runZword(this.command, ["--version"], options?.signal)
+      ).trim();
+      const match = /^zword (0\.2\.4)(?: |$)/u.exec(build);
+      if (!match) throw new Error("Expected zword 0.2.4");
+      return ok({
+        profile: createAnalysisProfile(
+          { ...ZWORD, version: "0.2.4" },
+          { command: this.command, build },
+        ),
+      });
+    } catch (cause) {
+      if (options?.signal?.aborted)
+        return err(cancelledBy("zword:profile", options.signal));
+      return err(
+        new ProviderAdapterError("zword", "resolve_analysis_profile", {
+          cause,
+          userMessage:
+            "Could not verify Zword 0.2.4. Check REA_ZWORD_COMMAND points to zword, not zword-mcp.",
+        }),
+      );
+    }
+  }
+  createClient(target: BinaryTarget, profile?: AnalysisProfileCommitment) {
+    if (
+      !profile ||
+      profile.provider.id !== ZWORD.id ||
+      profile.parameters.command !== this.command
+    )
+      throw new Error("Zword requires its resolved profile.");
+    return new ZwordClient(this.command, target, profile);
+  }
+}
