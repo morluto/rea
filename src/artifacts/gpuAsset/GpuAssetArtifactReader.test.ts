@@ -243,11 +243,14 @@ describe("DDS headers", () => {
     { dxgiFormat: 66, width: 9, pitch: 2, mips: 2, layers: 2, expected: 14 },
     { dxgiFormat: 68, width: 6, pitch: 12, mips: 2, layers: 1, expected: 44 },
     { dxgiFormat: 69, width: 6, pitch: 12, mips: 2, layers: 1, expected: 44 },
+    { dxgiFormat: 100, width: 3, pitch: 12, mips: 1, layers: 1, expected: 36 },
+    { dxgiFormat: 101, width: 3, pitch: 12, mips: 1, layers: 2, expected: 72 },
+    { dxgiFormat: 102, width: 3, pitch: 24, mips: 1, layers: 2, expected: 144 },
     { dxgiFormat: 107, width: 6, pitch: 12, mips: 1, layers: 1, expected: 36 },
     { dxgiFormat: 108, width: 6, pitch: 24, mips: 1, layers: 1, expected: 72 },
     { dxgiFormat: 109, width: 6, pitch: 24, mips: 1, layers: 1, expected: 72 },
   ])(
-    "rounds each mip row of packed DXGI format $dxgiFormat before sizing the payload",
+    "sizes packed DXGI format $dxgiFormat by row, mip and layer",
     async ({ dxgiFormat, width, pitch, mips, layers, expected }) => {
       for (const [delta, extent] of [
         [-1, "truncated"],
@@ -262,15 +265,15 @@ describe("DDS headers", () => {
           layers,
         });
         const result = await read("dds", bytes);
-        expect(result.coverage[0]?.status).toBe(
-          delta === 0 ? "complete" : "unknown",
-        );
         expect(result.metadata).toMatchObject({
           dx10: { dxgi_format: dxgiFormat, array_size: layers },
           expected_payload_bytes: expected,
           payload_bytes: expected + delta,
           extent_check: extent,
         });
+        expect(result.coverage[0]?.status).toBe(
+          delta === 0 ? "complete" : "unknown",
+        );
         expect(
           result.contents.get("payload.bin")?.equals(bytes.subarray(148)),
         ).toBe(true);
@@ -384,6 +387,7 @@ describe("DDS headers", () => {
 
   it.each([
     { dxgiFormat: 66, width: 9, pitch: 4, payload: 12 },
+    { dxgiFormat: 100, width: 3, pitch: 16, payload: 48 },
     { dxgiFormat: 108, width: 6, pitch: 32, payload: 96 },
   ])(
     "leaves a padded pitch for packed DXGI format $dxgiFormat unresolved",
@@ -406,7 +410,7 @@ describe("DDS headers", () => {
   );
 
   it.each([
-    [100, 17, "consistent"],
+    [103, 17, "consistent"],
     [114, 17, "consistent"],
     [103, 0, "truncated"],
   ] as const)(

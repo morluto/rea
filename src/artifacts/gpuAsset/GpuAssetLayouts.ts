@@ -54,6 +54,9 @@ const DXGI_NAMES = new Map<number, string>([
   [96, "BC6H_SF16"],
   [98, "BC7_UNORM"],
   [99, "BC7_UNORM_SRGB"],
+  [100, "AYUV"],
+  [101, "Y410"],
+  [102, "Y416"],
 ]);
 const DDPF_FOURCC = 0x4;
 const DDPF_UNCOMPRESSED = 0x2 | 0x40 | 0x200 | 0x20000;
@@ -104,8 +107,13 @@ const DDS_STORAGE_UNITS = new Map<number | string, DdsStorageUnit>([
   ),
   ...storageUnits(dxgiRange(1, 4), 1, 1, 16),
   ...storageUnits(dxgiRange(5, 8), 1, 1, 12),
-  ...storageUnits(dxgiRange(9, 22), 1, 1, 8),
-  ...storageUnits([...dxgiRange(23, 47), 67, ...dxgiRange(87, 93)], 1, 1, 4),
+  ...storageUnits([...dxgiRange(9, 22), 102], 1, 1, 8),
+  ...storageUnits(
+    [...dxgiRange(23, 47), 67, ...dxgiRange(87, 93), 100, 101],
+    1,
+    1,
+    4,
+  ),
   ...storageUnits([...dxgiRange(48, 59), 85, 86, 115, 191], 1, 1, 2),
   ...storageUnits(dxgiRange(60, 65), 1, 1, 1),
   [66, { width: 8, height: 1, bytes: 1 }],
