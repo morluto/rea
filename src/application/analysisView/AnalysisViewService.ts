@@ -424,9 +424,12 @@ const projectInterruptibleResolvedView = async (
       parent.operation === "inspect_deb_package" ||
       parent.operation === "inspect_oci_image_layout" ||
       parent.operation === "inspect_sqlite_database" ||
+      parent.operation === "recover_protobuf_descriptors" ||
       parent.operation === "inspect_desktop_application" ||
+      parent.operation === "inspect_evtx_archive" ||
       parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "inspect_python_wheel" ||
+      parent.operation === "inspect_nettrace" ||
       parent.operation === "compare_source_to_bundle" ||
       parent.operation === "inventory_managed_features" ||
       parent.operation === "inspect_baml" ||

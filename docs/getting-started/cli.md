@@ -1461,6 +1461,15 @@ When exporting `normalized_result.events` from `inspect-evtx-archive` or
 `inspect-nettrace`, `pagination.returned` counts events on this page and
 `pagination.total` counts events across all pages. Pass `pagination.next_offset`
 to `--offset` on the same input until it is `null`. These offsets apply only to events.
+The same continuation rule applies to `normalized_result.ranges` from
+`inspect-elf-unwind-ranges`, `entries` from `inspect-pe-unwind-ranges`,
+`classes` from `inspect-mfc-classes`, `units` from `inspect-dwarf-units`
+and `rows` from `inspect-delphi-map`. Keep the original filters and use a
+positive limit. Only the named array carries its report's page metadata.
+For DWARF units, `pagination.returned` counts the units in this export and
+`pagination.total` gives the report's `total_units` across all pages.
+For a Delphi MAP, check `pagination.status` and `pagination.table_present`
+before interpreting `pagination.observed_matches`.
 For `inspect-macho-function-starts`, the `pagination` fields `returned`, `total`
 and `next_offset` refer to the selected table, either `normalized_result.starts`
 or `normalized_result.data_in_code_entries`. Check `kind` to see which tables

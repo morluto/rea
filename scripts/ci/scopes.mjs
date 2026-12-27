@@ -43,6 +43,10 @@ const RIZIN_SHARED_INPUTS = [
   "src/process/ownedDebuggerSession.ts",
   "src/process/ProviderProcess.ts",
 ];
+const GHIDRA_VERIFIER_INTERRUPTION =
+  "scripts/lib/verifier-command-interruption.mjs";
+const GHIDRA_FIXTURE_TOOLCHAIN =
+  "tests/conformance/ghidra/fixture-toolchain.mjs";
 const GHIDRA_ARM_INPUTS = [
   "scripts/verify-real-ghidra-arm.mjs",
   "scripts/lib/arm-objcopy.*",
@@ -161,7 +165,10 @@ const PATH_SCOPES = {
     "tests/boundary/mcp/packetCaptureMcp.test.ts",
     "tests/boundary/pcap/**",
     "tests/acceptance/pcapVerifier.test.ts",
+    "tests/fixtures/pcap/capinfos-stub.sh",
+    "tests/fixtures/pcap/inspectConfiguredPcapStubs.ts",
     "tests/fixtures/pcap/offlineHttpCapture.ts",
+    "tests/fixtures/pcap/tshark-stub.sh",
     "src/captures/**",
     "src/pcap/**",
     "src/domain/pcap/**",
@@ -871,6 +878,7 @@ const PATH_SCOPES = {
     OWNED_MCP_STDIO,
     VERIFIER_SOURCE_LOADER,
     ".github/workflows/real-javascript-recovery.yml",
+    "src/javascript/analysis/**",
     "src/javascript/recovery/**",
     "src/domain/javascript/**",
     "src/application/javascript/JavaScriptApplicationService.ts",
@@ -878,7 +886,9 @@ const PATH_SCOPES = {
     "src/application/javascript/JavaScriptArtifactReconstruction.ts",
     "src/application/javascript/JavaScriptRecovery*.ts",
     "src/ports/javascript/JavaScriptRecovery*.ts",
+    "src/composition/javascriptAnalysisWorkerProcess.ts",
     "src/composition/javascriptRecovery.ts",
+    "src/composition/javascriptSourceAnalysis.ts",
     "src/contracts/javascript/javascriptRecoveryToolContracts.ts",
     "src/cli/javascriptRecoveryCommands.ts",
     "src/cli/javascriptApplicationAnalysis.ts",
@@ -1117,6 +1127,8 @@ const PATH_SCOPES = {
     "src/providers/BridgeStartupCoordinator.ts",
     "scripts/verify-ghidra-bridge-sources.mjs",
     "scripts/verify-real-ghidra-xtensa.mjs",
+    GHIDRA_FIXTURE_TOOLCHAIN,
+    GHIDRA_VERIFIER_INTERRUPTION,
     "scripts/verify-ghidra-prototype-conflicts.mjs",
     "tests/conformance/ghidra/ReaInstructionContextProbe.java",
     "tests/conformance/ghidra/ReaComputedCallCoverageProbe.java",
@@ -1311,6 +1323,8 @@ export const CI_LANES = {
     earlyInputs: [
       ...GHIDRA_PROJECT_COVERAGE_INPUTS,
       ...GHIDRA_ARM_INPUTS,
+      GHIDRA_FIXTURE_TOOLCHAIN,
+      GHIDRA_VERIFIER_INTERRUPTION,
       CANONICAL_OUTPUT_SCHEMA,
     ],
   }),

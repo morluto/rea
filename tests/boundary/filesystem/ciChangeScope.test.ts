@@ -988,6 +988,8 @@ it.each([
   const head = await change(directory, [path], "updated fixture");
   expect(await runPlanScript(directory, base, head)).toMatchObject({
     package: false,
+    packet_capture: !windows,
+    signal_recording: false,
     windowsTestFiles: windows ? suites : [],
     ...(windows ? { testSelection: { mode: "selected", files: suites } } : {}),
   });
@@ -996,6 +998,20 @@ it.each([
       confirmed: { mode: "selected", files: suites, shards: 1 },
     });
 });
+
+it.each([
+  ["inspectConfiguredPcapStubs.ts", true],
+  ["offlineHttpCapture.ts", true],
+  ["README.md", false],
+])(
+  "routes packet capture fixture %s to hosted verification",
+  async (file, selected) => {
+    expect(await classifyPaths([`tests/fixtures/pcap/${file}`])).toMatchObject({
+      packet_capture: selected,
+      signal_recording: false,
+    });
+  },
+);
 
 const windowsOnlyTest =
   'it.skipIf(process.platform !== "win32")("runs on Windows", () => {});\n';
@@ -2454,6 +2470,14 @@ it.each([
     "scripts/verify-real-ghidra.mjs",
     { code: true, runtime: false, package: false, apple: false, evm: false },
   ],
+  ...scopeCases(
+    { ghidra_bridge: true },
+    "tests/conformance/ghidra/fixture-toolchain.mjs",
+    "tests/conformance/ghidra/arm-fixture.mjs",
+    "scripts/lib/verifier-command-interruption.mjs",
+  ),
+  ["tests/conformance/ghidra/ppc-fixture.mjs", { ghidra_bridge: false }],
+  ["scripts/lib/package-command-owner.mts", { ghidra_bridge: false }],
   [
     "scripts/verify-real-ghidra-xtensa.mjs",
     { code: true, ghidra_bridge: true, runtime: false, package: false },
@@ -2646,6 +2670,10 @@ it.each([
     "src/application/javascript/JavaScriptApplicationService.ts",
     "src/application/javascript/JavaScriptArtifactAnalysis.ts",
     "src/application/javascript/JavaScriptArtifactReconstruction.ts",
+    "src/composition/javascriptAnalysisWorkerProcess.ts",
+    "src/composition/javascriptSourceAnalysis.ts",
+    "src/javascript/analysis/JavaScriptSourceAnalysis.ts",
+    "src/javascript/analysis/JavaScriptAnalysisWorkerServer.ts",
     "src/server/javascriptRecoveryToolBindings.ts",
     "src/cli/javascriptRecoveryCommands.ts",
   ),
@@ -3346,6 +3374,9 @@ it.each([
   ["src/cli/artifactCommands.ts", true],
   ["src/contracts/artifactToolContracts.ts", true],
   ["src/artifacts/JvmMemberReader.ts", true],
+  ["src/domain/desktop/zipArchive.fixture.ts", true],
+  ["tests/fixtures/jvm/Probe.java", true],
+  ["tests/fixtures/jvm/ArchiveFixture.java", false],
   [".github/workflows/real-jvm-class-identity.yml", true],
   ["src/cli/artifactComparisonCommand.ts", false],
 ] as const)(
