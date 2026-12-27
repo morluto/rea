@@ -85,20 +85,26 @@ it("reports a malformed private Claude server table with the resolved project an
   expect(await readFile(configPath, "utf8")).toBe(original);
 });
 
-it.each([true, false])(
-  "reports the correct recovery for a stale local Claude Code registration with REA disabled=%s",
-  async (disabled) => {
-    const home = await createTestTempDirectory("rea-claude-local-recovery-");
+it.each([
+  { scope: "local", disabled: true, guidance: "/mcp" },
+  { scope: "local", disabled: false, guidance: "--scope local" },
+  { scope: "user", disabled: true, guidance: "/mcp" },
+])(
+  "reports recovery for a stale Claude Code $scope registration with REA disabled=$disabled",
+  async ({ scope, disabled, guidance }) => {
+    const home = await createTestTempDirectory("rea-claude-project-recovery-");
     const directory = claudeCodeProjectKey(
       await realpath(home),
       HOST_PLATFORM.platform,
     );
     const configPath = join(home, ".claude.json");
+    const mcpServers = { rea: ownedPackageRegistration };
     const original = JSON.stringify({
+      ...(scope === "user" ? { mcpServers } : {}),
       projects: {
         [directory]: {
           disabledMcpServers: disabled ? ["rea", "peer"] : ["peer"],
-          mcpServers: { rea: ownedPackageRegistration },
+          ...(scope === "local" ? { mcpServers } : {}),
         },
       },
     });
@@ -112,11 +118,11 @@ it.each([true, false])(
     const status = statuses.find(({ client }) => client === "claude_code");
     expect(status).toMatchObject({
       state: "stale",
-      scope: "local",
+      scope,
       project_directory: directory,
-      remediation: expect.stringContaining(disabled ? "/mcp" : "--scope local"),
+      remediation: expect.stringContaining(guidance),
     });
-    if (disabled) expect(status?.remediation).not.toContain("--scope local");
+    if (disabled) expect(status?.remediation).not.toContain("rea setup");
     expect(await readFile(configPath, "utf8")).toBe(original);
   },
 );

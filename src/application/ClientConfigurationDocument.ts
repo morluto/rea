@@ -807,7 +807,6 @@ export const claudeCodeProjectReenableGuidance = (
   parsed: ClientConfigurationDocument,
 ): string | undefined =>
   parsed.dialect === "claude_code" &&
-  parsed.serversPath[0] === "projects" &&
   clientServerListedDisabled(parsed, PRODUCT_IDENTITY.mcpServerKey)
     ? "REA is disabled in this Claude Code project. Open the project in Claude Code and use /mcp to re-enable REA."
     : undefined;
