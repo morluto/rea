@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   TextReader,
@@ -51,15 +51,18 @@ const store = (bytes: Uint8Array, name = "archive.zip") =>
 const extract = async (
   inputPath: string,
   integrityPolicy: "fail" | "record-and-continue" = "fail",
-  environment: NodeJS.ProcessEnv = {},
+  parent?: string,
 ) => {
-  const outputRoot = join(await createTestTempDirectory("rea-zip-out-"), "out");
+  const outputRoot = join(
+    parent ?? (await createTestTempDirectory("rea-zip-out-")),
+    "out",
+  );
   const result = await withArtifactResourceScope((resourceScope) =>
     extractArtifact({
       inputPath,
       inputFormat: "zip",
       outputRoot,
-      environment,
+      environment: {},
       integrityPolicy,
       resourceScope,
     }),
@@ -270,25 +273,15 @@ it("keeps NFC-colliding members distinct and refuses to extract them under eithe
       )
       .sort(),
   ).toEqual(["NFC bytes", "NFD bytes"].map((bytes) => sha256(bytes)).sort());
-  const temporary = join(
-    await createTestTempDirectory("rea-zip-collision-"),
-    "temporary",
-  );
-  await mkdir(temporary);
+  const parent = await createTestTempDirectory("rea-zip-collision-");
   for (const policy of ["fail", "record-and-continue"] as const) {
-    await expect(
-      extract(path, policy, {
-        TMPDIR: temporary,
-        TEMP: temporary,
-        TMP: temporary,
-      }),
-    ).rejects.toMatchObject({
+    await expect(extract(path, policy, parent)).rejects.toMatchObject({
       reason: "path",
       message: expect.stringContaining(
         'Artifact extraction path collision: "café.txt"',
       ),
     });
-    expect(await readdir(temporary)).toEqual([]);
+    expect(await readdir(parent)).toEqual([]);
   }
 });
 
