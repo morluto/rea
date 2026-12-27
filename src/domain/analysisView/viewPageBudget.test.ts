@@ -405,13 +405,11 @@ const beamImports = (): PagedView => {
       .map((row, index) => ({ ...row, source_index: index + 1 })),
     compact: {
       fields: ["module", "arity"],
-      rows: imports
-        .slice(1, -1)
-        .map(({ module, arity }, index) => ({
-          module,
-          arity,
-          source_index: index + 1,
-        })),
+      rows: imports.slice(1, -1).map(({ module, arity }, index) => ({
+        module,
+        arity,
+        source_index: index + 1,
+      })),
     },
   };
 };
