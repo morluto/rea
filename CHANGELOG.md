@@ -78,6 +78,8 @@
 - Read Git path inventories larger than the default Node.js subprocess buffer when planning CI. [#24326](https://github.com/morluto/rea/pull/24326). Thanks @MalikAhed.
 
 - Run real Android CLI and MCP verification on Linux and Windows x64 when Android provider or verifier inputs change. [#740](https://github.com/morluto/rea/issues/740).
+- Use `binary-ninja` to inspect a file already open in the Binary Ninja GUI. REA checks the file identity, reads code across page boundaries and restores the previous view when the session closes. [GUI provider](https://github.com/morluto/rea/pull/5794). Thanks @ewrogers, @BigLongs0 and @coygeek.
+
 - Set `REA_GHIDRA_DIAGNOSTICS_DIR` to keep Ghidra logs after a session closes. A manifest records which logs were saved, incomplete or unavailable. [#8199](https://github.com/morluto/rea/pull/8199).
 - Report optional Cargo development dependencies as invalid declarations. Keep the dependency and its source location in the manifest report. [#25573](https://github.com/morluto/rea/pull/25573). Thanks @ShuaixinHuang.
 
