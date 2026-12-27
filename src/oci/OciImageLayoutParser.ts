@@ -239,6 +239,11 @@ const descriptorMetadataDefects = (
         defects.push(
           `platform ${bad.join(", ")} ${bad.length === 1 ? "is" : "are"} not a string; ${bad.length === 1 ? "it is" : "they are"} omitted`,
         );
+      const missing = ["os", "architecture"].filter(
+        (name) => !bad.includes(name) && nonempty(platform[name]) === null,
+      );
+      if (missing.length > 0)
+        defects.push(`platform lacks nonempty ${missing.join(", ")}`);
     }
   }
   if (annotationDefect !== undefined) defects.push(annotationDefect);

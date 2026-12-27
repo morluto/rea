@@ -566,6 +566,38 @@ it.each([
   },
 );
 
+it.each([
+  [{}, "os, architecture"],
+  [{ os: "linux", architecture: null }, "architecture"],
+  [{ architecture: "arm64", os: "  " }, "os"],
+])(
+  "reports an incomplete platform %j without dropping the descriptor",
+  async (platform, missing) => {
+    const { root } = await layoutFixture();
+    await editIndex(root, (_index, entry) => {
+      entry.platform = { ...platform, variant: "v8" };
+    });
+    const report = await inspectLayout(root);
+    expect(report.findings).toEqual([
+      malformedFinding(`manifests[0] platform lacks nonempty ${missing}.`),
+    ]);
+    expect(report.coverage.status).toBe("partial");
+    expect(report.indexes[0]?.entries[0]?.platform?.variant).toBe("v8");
+    expect(report.images).toHaveLength(1);
+  },
+);
+
+it("allows a descriptor to omit the entire platform", async () => {
+  const { root } = await layoutFixture();
+  await editIndex(root, (_index, entry) => {
+    delete entry.platform;
+  });
+  const report = await inspectLayout(root);
+  expect(report.indexes[0]?.entries[0]?.platform).toBeNull();
+  expect(report.findings).toEqual([]);
+  expect(report.coverage.status).toBe("complete");
+});
+
 it("keeps readable index entry annotations and platform without findings", async () => {
   const { root } = await layoutFixture();
   const platform = { os: "linux", architecture: "amd64" };
