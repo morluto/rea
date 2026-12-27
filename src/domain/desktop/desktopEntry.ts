@@ -26,7 +26,7 @@ export interface DesktopEntry {
   readonly categories: readonly string[];
   readonly mime_types: readonly string[];
   readonly terminal: boolean;
-  readonly hidden: boolean;
+  readonly hidden: boolean | null;
   readonly malformed_line?: number;
 }
 
@@ -41,8 +41,12 @@ const ENTRY = new RegExp(
   "su",
 );
 const valueEscape = new RegExp(DESKTOP_VALUE_ESCAPE, "gu");
-const BOOLEAN_TRUE = /^[ \t\f\r]*(?:true|1)[ \t\f\r]*$/u;
-const BOOLEAN_FALSE = /^[ \t\f\r]*(?:false|0)[ \t\f\r]*$/u;
+const BOOLEAN_VALUE = /^[ \t\f\r]*(true|false|1|0)[ \t\f\r]*$/u;
+
+const readBoolean = (value: string): boolean | null => {
+  const token = BOOLEAN_VALUE.exec(value)?.[1];
+  return token === undefined ? null : token === "true" || token === "1";
+};
 
 const unescapeValue = (value: string): string =>
   value.replace(
@@ -104,7 +108,11 @@ const readDesktopEntryFields = (text: string) => {
   const parts = text.split(LINE_WITH_SEPARATOR);
   const fields = new Map<
     string,
-    { readonly value: string; readonly part: number }
+    {
+      readonly value: string;
+      readonly part: number;
+      readonly booleanValue: boolean | null | undefined;
+    }
   >();
   let group: string | undefined;
   let found = false;
@@ -135,15 +143,13 @@ const readDesktopEntryFields = (text: string) => {
       continue;
     const { key, value } = entry.groups;
     if (key !== undefined && value !== undefined) {
-      if (
-        (key === "Terminal" || key === "Hidden") &&
-        !BOOLEAN_TRUE.test(value) &&
-        !BOOLEAN_FALSE.test(value)
-      )
-        malformedLine ??= index / 2 + 1;
+      const booleanValue =
+        key === "Terminal" || key === "Hidden" ? readBoolean(value) : undefined;
+      if (booleanValue === null) malformedLine ??= index / 2 + 1;
       fields.set(key, {
         value: key === "Type" ? value.trimEnd() : value,
         part: index,
+        booleanValue,
       });
     }
   }
@@ -160,6 +166,7 @@ export const parseDesktopEntry = (
     const value = rawField(key);
     return value === undefined ? null : unescapeValue(value);
   };
+  const hidden = fields.get("Hidden")?.booleanValue;
   return ok({
     type: field("Type"),
     name: field("Name"),
@@ -170,8 +177,8 @@ export const parseDesktopEntry = (
     startup_wm_class: field("StartupWMClass"),
     categories: listValue(rawField("Categories")),
     mime_types: listValue(rawField("MimeType")),
-    terminal: BOOLEAN_TRUE.test(rawField("Terminal") ?? ""),
-    hidden: BOOLEAN_TRUE.test(rawField("Hidden") ?? ""),
+    terminal: fields.get("Terminal")?.booleanValue ?? false,
+    hidden: hidden === undefined ? false : hidden,
     ...(malformedLine === undefined ? {} : { malformed_line: malformedLine }),
   });
 };

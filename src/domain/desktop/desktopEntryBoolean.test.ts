@@ -8,7 +8,14 @@ it.each(["Hidden", "Terminal"])(
     const entry = parseDesktopEntry(
       `[Desktop Entry]\nType=Application\nName=Example\n${key}=yes\n`,
     );
-    expect(entry).toMatchObject({ ok: true, value: { malformed_line: 4 } });
+    expect(entry).toMatchObject({
+      ok: true,
+      value: {
+        malformed_line: 4,
+        terminal: false,
+        hidden: key === "Hidden" ? null : false,
+      },
+    });
   },
 );
 
