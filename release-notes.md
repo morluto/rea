@@ -6518,6 +6518,7 @@
 * **v8:** match cache headers and budget refusals across CLI and MCP ([#20484](https://github.com/morluto/rea/issues/20484)) ([0fb3db4](https://github.com/morluto/rea/commit/0fb3db4ed4f447c76eac14d255861281606d3b23))
 * validate browser comparison policies in the catalog ([#22658](https://github.com/morluto/rea/issues/22658)) ([1e8594d](https://github.com/morluto/rea/commit/1e8594d04db41c4f3a84f7ba9d7d34afe7e71c4f))
 * **verification:** force out-of-order file reads without timing assumptions ([#19307](https://github.com/morluto/rea/issues/19307)) ([5cd4789](https://github.com/morluto/rea/commit/5cd4789a9b7897a2a1e7d98c5433f0f10af45a7a))
+* **verify:** check shared setup plan rules directly ([#25949](https://github.com/morluto/rea/issues/25949)) ([15a2bad](https://github.com/morluto/rea/commit/15a2bad03429e467d82a029a1d04d16070ea07a2))
 * **verify:** own auxiliary MCP processes through fixture cleanup ([#24969](https://github.com/morluto/rea/issues/24969)) ([fe5cdb6](https://github.com/morluto/rea/commit/fe5cdb62cbabd665133483b088dc0d7aade79a05))
 * **verify:** own JavaScript verifier MCP processes ([#13887](https://github.com/morluto/rea/issues/13887)) ([e4608e2](https://github.com/morluto/rea/commit/e4608e2bcf0c63e95452c7f5863048ba40f494c3))
 * **verify:** own MCP processes in pcap, Flutter, and recorded-crash verifiers ([#23445](https://github.com/morluto/rea/issues/23445)) ([8ae9dfa](https://github.com/morluto/rea/commit/8ae9dfa4f6fe08f0fc986a819bfcc7ee92f3208e))
