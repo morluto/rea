@@ -111,6 +111,7 @@ const storageType = (name: string | null): ElementType | undefined => {
     : undefined;
 };
 
+const REBUILD_QTENSOR = "torch._utils._rebuild_qtensor";
 const REBUILD_TENSOR_V3 = "torch._utils._rebuild_tensor_v3";
 const TENSOR_REBUILDERS = new Set([
   REBUILD_TENSOR_V3,
@@ -122,7 +123,7 @@ const PARAMETER_REBUILDERS = new Set([
   "torch._utils._rebuild_parameter_with_state",
 ]);
 const UNREAD_REBUILDERS = new Set([
-  "torch._utils._rebuild_qtensor",
+  REBUILD_QTENSOR,
   "torch._utils._rebuild_sparse_tensor",
   "torch._utils._rebuild_nested_tensor",
   "torch._utils._rebuild_meta_tensor_no_storage",
@@ -333,7 +334,26 @@ interface TensorCall {
   readonly shape: bigint[];
   readonly stride: bigint[];
   readonly dtype: string | null;
+  readonly quantizer?: PickleNode;
 }
+
+const readableQuantizedTensor = (
+  args: readonly PickleNode[] | undefined,
+  storage: StorageReference | undefined,
+): boolean => {
+  if (args?.length !== 7) return false;
+  const type = storageType(storage?.storageType ?? null)?.dtype;
+  if (type !== "qint8" && type !== "quint8" && type !== "qint32") return false;
+  const params = tupleItems(args[4]);
+  if (params?.[0] === undefined) return false;
+  const scheme = calleeName(params[0]);
+  if (scheme === "torch.per_tensor_affine") return params.length === 3;
+  return (
+    (scheme === "torch.per_channel_affine" ||
+      scheme === "torch.per_channel_affine_float_qparams") &&
+    params.length === 4
+  );
+};
 
 type TensorReading = TensorCall | "uninterpretable" | undefined;
 
@@ -366,7 +386,10 @@ const readTensor = (
       current = data;
       continue;
     }
-    if (name === null || !TENSOR_REBUILDERS.has(name)) {
+    if (
+      name === null ||
+      (name !== REBUILD_QTENSOR && !TENSOR_REBUILDERS.has(name))
+    ) {
       reading = wrappers.length === 0 ? undefined : "uninterpretable";
       memo.set(current, undefined);
       break;
@@ -394,6 +417,9 @@ const rebuildCall = (
 ): TensorReading => {
   const storage =
     args?.[0] === undefined ? undefined : storageReference(args[0]);
+  if (rebuilder === REBUILD_QTENSOR && !readableQuantizedTensor(args, storage))
+    return undefined;
+  const quantizer = rebuilder === REBUILD_QTENSOR ? args?.[4] : undefined;
   const storageOffset = exactInt(args?.[1]);
   const shape = counts(args?.[2]);
   const stride = counts(args?.[3]);
@@ -413,7 +439,15 @@ const rebuildCall = (
     dtype === undefined
   )
     return "uninterpretable";
-  return { call, storage, storageOffset, shape, stride, dtype };
+  return {
+    call,
+    storage,
+    storageOffset,
+    shape,
+    stride,
+    dtype,
+    ...(quantizer === undefined ? {} : { quantizer }),
+  };
 };
 
 type Edge = { readonly parent: PickleNode; readonly label: string | null };
@@ -510,6 +544,7 @@ export const placeTensors = (
       }
       if (reading !== undefined) {
         found.push(reading);
+        if (reading.quantizer !== undefined) enqueue(reading.quantizer);
         continue;
       }
       const callee = node.kind === "call" ? calleeName(node.callable) : null;
