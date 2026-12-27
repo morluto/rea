@@ -50,6 +50,9 @@ Detection reads the bytes, so the file name does not matter:
   If `buffers[0]` declares a byte length and omits `uri`, a missing or
   shorter BIN chunk makes coverage `unknown` even for models without images.
   The inventory still lists readable chunks and images that fit.
+  When an image declares both `uri` and `bufferView`, its source is ambiguous.
+  Coverage becomes `unknown`. The reader skips that image without counting it
+  as external and preserves the indices of other images.
   `external_images` counts images stored outside the GLB, either named by a
   non-`data:` URI or held in a buffer with a non-`data:` URI. These are not
   regions of the file and do not make coverage unknown. An image whose `uri`

@@ -601,6 +601,40 @@ describe("declared-extent edge cases", () => {
     },
   );
 
+  it("omits GLB images with competing sources while preserving unambiguous siblings", async () => {
+    const embedded = { bufferView: 0, mimeType: "image/png" };
+    const json = JSON.stringify({
+      asset: { version: "2.0" },
+      buffers: [{ byteLength: GLB_IMAGE.length }],
+      bufferViews: [{ buffer: 0, byteLength: GLB_IMAGE.length }],
+      images: [
+        { ...embedded, uri: "other.png" },
+        { ...embedded, uri: "data:image/png;base64,AA==" },
+        embedded,
+        { uri: "external.png" },
+      ],
+    });
+    const result = await read("glb", glbWithJson(json));
+    expect(result.entries.map((entry) => entry.path)).toEqual([
+      "chunks/0.json",
+      "chunks/1.bin",
+      "images/2.png",
+    ]);
+    expect(result.contents.get("images/2.png")).toEqual(GLB_IMAGE);
+    expect(result.metadata).toMatchObject({
+      counts: { images: 4 },
+      external_images: 1,
+    });
+    expect(result.coverage).toEqual([
+      {
+        status: "unknown",
+        limitations: [
+          "2 GLB image(s) declare both uri and bufferView. Their sources are ambiguous and were not listed.",
+        ],
+      },
+    ]);
+  });
+
   it("keeps coverage unknown when a GLB image does not resolve", async () => {
     const bytes = glbFixture();
     const at = bytes.indexOf('"bufferView":1');
