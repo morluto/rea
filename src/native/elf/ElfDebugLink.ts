@@ -248,6 +248,14 @@ const parseDebuglink = async (
   const crcOffset = Math.ceil((nul + 1) / 4) * 4;
   if (crcOffset + DEBUGLINK_CRC_BYTES > location.bytes)
     return closedDebuglink("malformed", "debuglink_truncated", location);
+  const paddingBytes = crcOffset - (nul + 1);
+  const padding = await readLinkTail(
+    source,
+    prefix,
+    location.offset,
+    nul + 1,
+    paddingBytes,
+  );
   const crcBytes = await readLinkTail(
     source,
     prefix,
@@ -256,10 +264,12 @@ const parseDebuglink = async (
     DEBUGLINK_CRC_BYTES,
   );
   const crc = new BinaryReader(crcBytes, little, "elf").u32(0);
+  const paddingNonzero = padding.some((byte) => byte !== 0);
   let reason: Report["debuglink"]["reason"] = null;
   if (nul === 0) reason = "debuglink_empty_name";
   else if (nul > MAX_ELF_DEBUG_LINK_NAME_BYTES)
     reason = "debuglink_name_exceeds_limit";
+  else if (paddingNonzero) reason = "debuglink_nonzero_padding";
   return {
     status: reason === null ? "present" : "malformed",
     location,
