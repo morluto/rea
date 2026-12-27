@@ -3359,6 +3359,7 @@
 * **ci:** defer coverage line indexing for ordered ranges ([#24031](https://github.com/morluto/rea/issues/24031)) ([8feef47](https://github.com/morluto/rea/commit/8feef47a9cb2c20aab440a370f4bd2f9c04c12ea))
 * **ci:** defer loading tool contracts until after package installation ([#24182](https://github.com/morluto/rea/issues/24182)) ([13512b7](https://github.com/morluto/rea/commit/13512b7c6ea70022c13c626147cae2e7e6caedb3))
 * **ci:** defer the tool catalog until package metadata validation ([13512b7](https://github.com/morluto/rea/commit/13512b7c6ea70022c13c626147cae2e7e6caedb3))
+* **ci:** defer tool contracts until package canary verification ([#25959](https://github.com/morluto/rea/issues/25959)) ([7fafe2c](https://github.com/morluto/rea/commit/7fafe2c3892a6c74ec6e561aafcb07e1f2187d5a))
 * **ci:** derive matching binary coverage spans from their operands ([#23877](https://github.com/morluto/rea/issues/23877)) ([13992ed](https://github.com/morluto/rea/commit/13992ed38c96a584ae1a21a14b946708f52cf46d))
 * **ci:** discover Apple test phases in one pass ([#24002](https://github.com/morluto/rea/issues/24002)) ([7d21227](https://github.com/morluto/rea/commit/7d21227d3b323126757d1382f703d2a0d2ac24a1))
 * **ci:** encode coverage lines as per-file deltas ([#23407](https://github.com/morluto/rea/issues/23407)) ([7003cff](https://github.com/morluto/rea/commit/7003cff8708c8932cfe202ebe5724e895dba2506))
