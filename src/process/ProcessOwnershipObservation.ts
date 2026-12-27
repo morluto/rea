@@ -1,5 +1,6 @@
 import { readProcessInspectionFile } from "./ProcessInspectionFile.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { linuxCompatiblePlatform } from "./LinuxCompatibleHost.js";
 import {
   describeSystemPs,
   PROCESS_INVENTORY_PS_ARGUMENTS,
@@ -1150,7 +1151,7 @@ const procfsEntryVanished = (cause: unknown): boolean =>
   (cause.code === "ENOENT" || cause.code === "ESRCH");
 
 export const createSystemProcessOwnershipHost = (
-  platform: NodeJS.Platform,
+  hostPlatform: NodeJS.Platform,
   hostEnvironment: NodeJS.ProcessEnv = process.env,
   options: {
     readonly darwinCompiler?: DarwinProcessReaderCompiler;
@@ -1159,9 +1160,10 @@ export const createSystemProcessOwnershipHost = (
     readonly linuxPsLocations?: readonly string[];
   } = {},
 ): ProcessOwnershipHost => {
+  const platform = linuxCompatiblePlatform(hostPlatform, hostEnvironment);
   const selectPs = () =>
     resolveSystemPs(
-      platform,
+      hostPlatform,
       options.linuxPsLocations === undefined
         ? {}
         : { linuxLocations: options.linuxPsLocations },
@@ -1202,12 +1204,14 @@ export const createSystemProcessOwnershipHost = (
       : undefined;
   const listProcessesWith = async (ps: SystemPs, signal?: AbortSignal) => {
     let stdout: string;
+    let completedPid: number | undefined;
     try {
-      ({ stdout } = await execFileOutput(
+      ({ stdout, completedPid } = await execFileOutput(
         ps.command,
         PROCESS_INVENTORY_PS_ARGUMENTS,
         {
           env: hostEnvironment,
+          includeCompletedPid: true,
           stopSignal: "SIGTERM",
           ...(signal === undefined ? {} : { signal }),
         },
@@ -1216,20 +1220,31 @@ export const createSystemProcessOwnershipHost = (
       rethrowInspectionFailure(cause);
       throw cause;
     }
-    return stdout
-      .split("\n")
-      .map((line) =>
-        /\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)/u.exec(line),
+    const processes: ProcessTableEntry[] = [];
+    for (const line of stdout.split("\n")) {
+      const match = /\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)/u.exec(
+        line,
+      );
+      if (match === null) continue;
+      const pid = Number(match[1]);
+      const parentPid = Number(match[2]);
+      const processGroupId = Number(match[3]);
+      if (
+        pid === completedPid &&
+        parentPid === process.pid &&
+        processGroupId === pid
       )
-      .filter((match): match is RegExpExecArray => match !== null)
-      .map((match) => ({
-        pid: Number(match[1]),
-        parentPid: Number(match[2]),
-        processGroupId: Number(match[3]),
+        continue;
+      processes.push({
+        pid,
+        parentPid,
+        processGroupId,
         uid: Number(match[4]),
         state: match[5] ?? "",
         command: match[6] ?? "",
-      }));
+      });
+    }
+    return processes;
   };
   const processIdentities: NonNullable<
     ProcessOwnershipHost["processIdentities"]
@@ -1580,7 +1595,12 @@ export const createSystemProcessOwnershipHost = (
     signal?: AbortSignal,
   ): Promise<ProcessOwnershipBaseline> => {
     if (platform !== "linux" && darwinTokens === undefined) return [];
-    const processes = liveProcesses(await safeListProcesses(signal));
+    assertProcessOwnershipInspectionActive(signal);
+    const prepared = await host.prepare(signal, "launch");
+    assertProcessOwnershipInspectionActive(signal);
+    const processes = liveProcesses(
+      prepared ?? (await safeListProcesses(signal)),
+    );
     let identities = await processIdentities(processes, signal);
     const unreadable = processes.filter(
       ({ pid }) => identities.get(pid)?.state !== "readable",
@@ -1617,19 +1637,19 @@ export const createSystemProcessOwnershipHost = (
       };
     });
   };
-  return {
+  const host = {
     platform,
     prepare: async (signal, purpose) => {
       if (purpose === "discovery")
         await darwinTokens?.checkPrerequisites(signal);
       else await darwinTokens?.prepare(signal);
-      if (platform === "linux") {
-        const processes = await safeListProcesses(signal);
-        if (!processes.some(({ pid }) => pid === process.pid))
-          throw new LinuxOwnedProcessPrerequisiteError(
-            new ProcessAdmissionError("current_process_unreported"),
-          );
-      }
+      if (platform !== "linux") return undefined;
+      const processes = await safeListProcesses(signal);
+      if (!processes.some(({ pid }) => pid === process.pid))
+        throw new LinuxOwnedProcessPrerequisiteError(
+          new ProcessAdmissionError("current_process_unreported"),
+        );
+      return processes;
     },
     listProcesses,
     async environment(pid, signal) {
@@ -1708,7 +1728,8 @@ export const createSystemProcessOwnershipHost = (
     signalGroup(processGroupId, signal) {
       process.kill(-processGroupId, signal);
     },
-  };
+  } satisfies ProcessOwnershipHost;
+  return host;
 };
 
 export const systemProcessOwnershipHost = createSystemProcessOwnershipHost(
@@ -1876,7 +1897,10 @@ export class LinuxOwnedProcessPrerequisiteError extends AnalysisCapabilityUnavai
       admissionCode !== undefined
         ? processOwnershipAdmissionRecovery(admissionCode, "linux")
         : isMissing || typeof rawCode === "number"
-          ? LINUX_PROCESS_OWNERSHIP_REMEDIATION
+          ? options.ps?.source === "path" &&
+            options.ps.checkedLocations.length === 0
+            ? "Install a procps-compatible ps in REA's PATH, then retry."
+            : LINUX_PROCESS_OWNERSHIP_REMEDIATION
           : processOwnershipAdmissionRecovery(
               "baseline_unavailable",
               "linux",

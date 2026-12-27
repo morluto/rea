@@ -31,6 +31,8 @@ import {
 } from "./espImageStructures.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 
+const ESP32_RESERVED_HEADER_OFFSET = 19;
+const ESP32_RESERVED_HEADER_BYTES = 4;
 const SIGNATURE_SLOTS = 3;
 
 export interface EspImageSegment {
@@ -68,6 +70,7 @@ export interface EspImageObservations {
   readonly segments: readonly ObservedSegmentHeader[];
   readonly descriptorBytes: Uint8Array;
   readonly checksum: number;
+  readonly firstNonzeroPadding: number | undefined;
   readonly checksumOffset: number | undefined;
   readonly storedChecksum: number | undefined;
   readonly imageSha256: string | undefined;
@@ -161,6 +164,19 @@ export const ESP_IMAGE_LIMITATIONS = {
     `${String(bytes)} bytes after the ESP8266 image, from offset ${offsetText(firstOffset)}, are not described by its header or erased flash. They may be other flash contents, or the SHA-256 that esptool appends to a version 3 image.`,
 } as const;
 
+const imageCoverage = (
+  observed: EspImageObservations,
+  limitations: string[],
+): CoverageAccumulator => {
+  const coverage = new CoverageAccumulator().recordComplete();
+  if (observed.firstNonzeroPadding !== undefined) {
+    const detail = `The first nonzero byte in the padding before the ESP image checksum is at file offset ${offsetText(observed.firstNonzeroPadding)}.`;
+    limitations.push(detail);
+    coverage.recordUnknown(detail);
+  }
+  return coverage;
+};
+
 export const deriveEspImage = (observed: EspImageObservations): EspImage => {
   const limitations: string[] = [];
   const chipId = espImageHeaderChipId(observed.header);
@@ -196,7 +212,18 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
         firstUndescribed.offset,
       ),
     );
-  const coverageAccumulator = new CoverageAccumulator().recordComplete();
+  const coverageAccumulator = imageCoverage(observed, limitations);
+  const reserved = observed.header.subarray(
+    ESP32_RESERVED_HEADER_OFFSET,
+    ESP32_RESERVED_HEADER_OFFSET + ESP32_RESERVED_HEADER_BYTES,
+  );
+  const firstNonzeroReserved = reserved.findIndex((byte) => byte !== 0);
+  if (firstNonzeroReserved >= 0) {
+    const offset = ESP32_RESERVED_HEADER_OFFSET + firstNonzeroReserved;
+    const detail = `The first nonzero reserved byte in the ESP image header is at file offset ${offsetText(offset)}.`;
+    limitations.push(detail);
+    coverageAccumulator.recordUnknown(detail);
+  }
   if (truncated) coverageAccumulator.recordUnknown("ESP image is truncated");
   if (!imageComplete(observed))
     coverageAccumulator.recordUnknown("ESP image metadata is incomplete");
@@ -211,7 +238,7 @@ export const deriveEspImage = (observed: EspImageObservations): EspImage => {
   return {
     metadata: {
       kind: "esp-image",
-      header: headerFacts(observed.header),
+      header: headerFacts(observed.header, reserved),
       chip:
         chip === undefined
           ? null
@@ -283,7 +310,7 @@ export const deriveEsp8266Image = (
         first,
       ),
     );
-  const coverageAccumulator = new CoverageAccumulator().recordComplete();
+  const coverageAccumulator = imageCoverage(observed, limitations);
   if (truncated)
     coverageAccumulator.recordUnknown("ESP8266 image is truncated");
   if (!imageComplete(observed))
@@ -320,7 +347,10 @@ const commonHeaderFacts = (
   entry_addr: u32(header, 4),
 });
 
-const headerFacts = (header: Uint8Array): EspImageMetadata["header"] => ({
+const headerFacts = (
+  header: Uint8Array,
+  reserved: Uint8Array,
+): EspImageMetadata["header"] => ({
   ...commonHeaderFacts(header),
   wp_pin: header[8] ?? 0,
   spi_pin_drv: hex(header.subarray(9, 12)),
@@ -328,7 +358,7 @@ const headerFacts = (header: Uint8Array): EspImageMetadata["header"] => ({
   min_chip_rev: header[14] ?? 0,
   min_chip_rev_full: u16(header, 15),
   max_chip_rev_full: u16(header, 17),
-  reserved: hex(header.subarray(19, 23)),
+  reserved: hex(reserved),
   hash_appended: header[23] === 1,
 });
 

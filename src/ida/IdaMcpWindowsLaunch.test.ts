@@ -9,6 +9,7 @@ const files = vi.hoisted(() => ({
   present: new Set<string>(),
   heldStats: new Map<string, () => Promise<{ isFile(): boolean }>>(),
   denied: new Set<string>(),
+  links: new Map<string, string>(),
 }));
 vi.mock("node:fs/promises", async (original) => ({
   ...(await original<typeof import("node:fs/promises")>()),
@@ -20,11 +21,21 @@ vi.mock("node:fs/promises", async (original) => ({
       throw Object.assign(new Error("denied"), { code: "EACCES" });
     throw Object.assign(new Error("missing"), { code: "ENOENT" });
   },
+  lstat: async (path: string) => ({
+    isSymbolicLink: () => files.links.has(path),
+  }),
+  readlink: async (path: string) => {
+    const target = files.links.get(path);
+    if (target === undefined)
+      throw Object.assign(new Error("not a link"), { code: "EINVAL" });
+    return target;
+  },
 }));
 beforeEach(() => {
   files.present.clear();
   files.heldStats.clear();
   files.denied.clear();
+  files.links.clear();
 });
 
 const observeLaunch = async (
@@ -111,6 +122,26 @@ it("reports an uninspectable Windows command candidate with its path and code, n
     'candidate "C:\\\\Tools\\\\ida-mcp.EXE" could not be inspected (EACCES)',
   );
   expect(String(failure)).not.toContain("was not found");
+});
+
+it("reports a Store-alias-only python registration with a non-Store remedy", async () => {
+  const alias =
+    "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps\\python.EXE";
+  files.denied.add(alias);
+  files.links.set(
+    alias,
+    "C:\\Program Files\\WindowsApps\\PythonSoftwareFoundation.Python.3.13\\python.exe",
+  );
+  const { launches, failure } = await observeLaunch("python", {
+    SYSTEMROOT: "C:\\Windows",
+    LOCALAPPDATA: "C:\\Users\\saim\\AppData\\Local",
+    PATH: "C:\\Users\\saim\\AppData\\Local\\Microsoft\\WindowsApps",
+    PATHEXT: ".EXE",
+  });
+  expect(launches).toEqual([]);
+  expect(String(failure)).toContain("Microsoft Store app execution alias");
+  expect(String(failure)).toContain("install a non-Store version");
+  expect(String(failure)).not.toContain("could not be inspected");
 });
 
 it("snapshots the child's environment with the injected platform's name semantics", async () => {

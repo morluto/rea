@@ -1,11 +1,11 @@
 import * as t from "@babel/types";
 import {
+  intrinsicPrototypeMemberMayHaveChanged,
   semanticAmbientEffectGeneration,
   semanticBindingEffectGeneration,
   semanticMemberWriteSources,
 } from "./javascriptSemanticEffectLog.js";
 import { semanticGlobalCodeSites } from "./javascriptSemanticEffectRecord.js";
-import { intrinsicPrototypeMemberMayHaveChanged } from "./javascriptSemanticIntrinsicInstances.js";
 
 import {
   semanticStaticPropertyKey,

@@ -1,6 +1,5 @@
 import { PROMPT_CONTRACTS, type PromptContract } from "./promptContracts.js";
-import { toolFamilyId } from "./toolFamilies.js";
-import { isToolFamilyAdvertised } from "./toolFamilyIds.js";
+import { selectsTool } from "./toolFamilies.js";
 
 export const requiredPromptTools = (contract: PromptContract): string[] =>
   contract.steps
@@ -12,8 +11,7 @@ export const promptsForToolFamilies = (
   contracts: readonly PromptContract[] = PROMPT_CONTRACTS,
 ): readonly PromptContract[] => {
   if (selection === undefined) return contracts;
-  const advertises = (tool: string) =>
-    isToolFamilyAdvertised(selection, toolFamilyId(tool));
+  const advertises = (tool: string) => selectsTool(selection, tool);
   return contracts.flatMap((contract) => {
     if (!requiredPromptTools(contract).every(advertises)) return [];
     const steps = contract.steps.filter(

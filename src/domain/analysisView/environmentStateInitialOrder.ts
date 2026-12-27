@@ -1,7 +1,7 @@
 import { appendToMapList } from "../appendToMapList.js";
 import { parseUrlQueryParameterNames } from "../recordedTransportUrl.js";
 import type { ObservedEntity } from "./environmentStateMerge.js";
-import { appliesOrder } from "./environmentStateOrderParameters.js";
+import { appliesOrder } from "../environment/environmentStateOrderParameters.js";
 
 const RANDOM = new Set(["random", "rand", "shuffle", "seed"]);
 

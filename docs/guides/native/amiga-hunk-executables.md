@@ -179,6 +179,8 @@ Anything else leaves coverage `unknown` and keeps the facts that still hold:
   an object-file relocation whose target is outside its unit, or a
   relocation whose offset does not fit in the hunk;
 - trailing bytes after the last hunk;
+- nonzero bytes after the NUL that ends a library, unit, hunk or symbol name
+  (one entry counts them all and gives the first offset);
 - a header problem (first hunk after last, a block past the listed hunks, or
   the file ending before every listed hunk);
 - a relocation, symbol or end block with no open hunk.

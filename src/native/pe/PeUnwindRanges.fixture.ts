@@ -7,7 +7,7 @@ export const PE_UNWIND_FIXTURE = {
 } as const;
 
 const FILE_HEADER_BYTES = 0x400;
-const fileOffsetOf = (rva: number): number =>
+export const fileOffsetOf = (rva: number): number =>
   FILE_HEADER_BYTES + (rva - PE_UNWIND_FIXTURE.textRva);
 
 export interface PeUnwindFixtureEntry {
@@ -18,6 +18,7 @@ export interface PeUnwindFixtureEntry {
 
 export interface PeUnwindFixtureOptions {
   readonly entries: readonly PeUnwindFixtureEntry[];
+  readonly table?: Buffer;
   readonly blobs?: readonly { readonly rva: number; readonly bytes: Buffer }[];
   readonly machine?: number;
   readonly directorySize?: number;
@@ -95,7 +96,9 @@ export const peUnwindImage = (options: PeUnwindFixtureOptions): Buffer => {
     directories + 24,
   );
   bytes.writeUInt32LE(
-    options.directorySize ?? options.entries.length * 12,
+    options.directorySize ??
+      options.table?.length ??
+      options.entries.length * 12,
     directories + 28,
   );
   const sections = optional + optionalSize;
@@ -120,6 +123,7 @@ export const peUnwindImage = (options: PeUnwindFixtureOptions): Buffer => {
       fileOffsetOf(layout.pdataRva) + index * 12,
     );
   });
+  options.table?.copy(bytes, fileOffsetOf(layout.pdataRva));
   for (const blob of options.blobs ?? [])
     blob.bytes.copy(bytes, fileOffsetOf(blob.rva));
   return options.truncateTo === undefined

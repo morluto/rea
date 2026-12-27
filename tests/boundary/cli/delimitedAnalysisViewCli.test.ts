@@ -4,6 +4,10 @@ import { join } from "node:path";
 import { expect } from "vitest";
 
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../../src/contracts/artifactComparisonExample.js";
+import {
+  analysisViewCaptureEvidence,
+  environmentStateCaptureFixture,
+} from "../../fixtures/analysisView.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
@@ -80,6 +84,54 @@ cliTest(
         ".",
         expect.stringMatching(/^art_[a-f0-9]{64}$/u),
       ]);
+    }
+  },
+);
+
+cliTest(
+  "keeps unselected uncertainty statements out of CSV and TSV metadata",
+  async ({ cli }) => {
+    const root = await createTestTempDirectory("rea-delimited-unknowns-");
+    const request = join(root, "view.json");
+    const parent = analysisViewCaptureEvidence(
+      environmentStateCaptureFixture(),
+    );
+    await writeFile(
+      request,
+      JSON.stringify({
+        source: { kind: "inline", evidence: parent },
+        view: { kind: "environment-state" },
+      }),
+    );
+    for (const format of ["csv", "tsv"] as const) {
+      const result = await cli.run({
+        arguments: [
+          "inspect-analysis-view",
+          request,
+          "--format",
+          format,
+          "--filter-output",
+          "normalized_result.unknowns",
+          "--columns",
+          "kind",
+        ],
+      });
+      expect(result.exitCode, result.stdout).toBe(0);
+      const [metadata, ...lines] = result.stdout.trimEnd().split(/\r?\n/u);
+      expect(lines).toEqual([
+        "kind",
+        "authorization-model",
+        "response-semantics",
+        "state-transition",
+      ]);
+      expect(
+        JSON.parse(metadata!.slice("# rea-delimited-v1 ".length)),
+      ).toMatchObject({
+        selected_path: ["normalized_result", "unknowns"],
+        unknowns: null,
+        provenance: { parent_evidence_id: parent.evidence_id },
+      });
+      expect(result.stdout).not.toContain('"statement"');
     }
   },
 );

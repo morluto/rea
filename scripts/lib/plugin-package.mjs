@@ -1,3 +1,6 @@
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+
 export function pluginPackageMetadata(manifest, lock) {
   if (
     lock.lockfileVersion !== 3 ||
@@ -165,4 +168,41 @@ export async function packPluginPlatforms(packages, directory, commands) {
       );
     return { path: locked.path, filename: archive.filename };
   });
+}
+
+export async function extractPluginPlatforms(
+  archives,
+  directory,
+  stagingDirectory,
+  commands,
+) {
+  const pairs = [];
+  for (const { path, filename } of archives) {
+    const archive = join(directory, filename);
+    const destination = join(stagingDirectory, path);
+    await mkdir(destination, { recursive: true });
+    if (process.platform === "win32") {
+      await commands.exec("tar", [
+        "-xzf",
+        archive,
+        "-C",
+        destination,
+        "--strip-components=1",
+      ]);
+    } else pairs.push(archive, destination);
+  }
+  if (pairs.length === 0) return;
+  await commands.exec("/bin/sh", [
+    "-c",
+    `while [ "$#" -gt 0 ]; do
+  tar -xzf "$1" -C "$2" --strip-components=1 || {
+    status=$?
+    printf 'Failed to extract %s into %s\\n' "$1" "$2" >&2
+    exit "$status"
+  }
+  shift 2
+done`,
+    "extract-plugin-platforms",
+    ...pairs,
+  ]);
 }

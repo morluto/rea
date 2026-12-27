@@ -18,6 +18,7 @@ import {
   fingerprintGhidraProject,
   resolveGhidraProject,
 } from "../../../../src/ghidra/GhidraProjectSnapshot.js";
+import { parseEnvironment } from "../../../../src/config/environment.js";
 import { parseConfig } from "../../../../src/config/parseConfig.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
@@ -91,8 +92,8 @@ it("parses an opt-in project once for shared CLI/MCP configuration and rejects i
     { REA_GHIDRA_SEED_FILE: join(process.cwd(), "seeds") },
     { REA_GHIDRA_PROGRAM_NAME: "*" },
   ])
-    expect(parseConfig({ ...environment, ...extra }).ok).toBe(false);
-  expect(parseConfig({ REA_GHIDRA_PROGRAM_NAME: "program.elf" }).ok).toBe(
+    expect(parseEnvironment({ ...environment, ...extra }).ok).toBe(false);
+  expect(parseEnvironment({ REA_GHIDRA_PROGRAM_NAME: "program.elf" }).ok).toBe(
     false,
   );
 });

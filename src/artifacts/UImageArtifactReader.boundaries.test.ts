@@ -6,6 +6,8 @@ import {
 import { writeFile } from "node:fs/promises";
 import { buffer } from "node:stream/consumers";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { openRegularFile } from "../filesystem/RegularFile.js";
 import { UImageArtifactReader } from "./UImageArtifactReader.js";
@@ -205,25 +207,21 @@ it("verifies CRC through short positional reads into reused storage", async () =
 it("checks a multi-chunk stored payload incrementally and preserves read cancellation", async () => {
   const bytes = buildUImage({ payload: Buffer.alloc(2 * 1024 * 1024, 0x61) });
   const path = await fixture(bytes);
-  const reader = new UImageArtifactReader(path);
-  try {
-    const [entry] = await collectEntries(reader);
-    const controller = new AbortController(),
-      reason = new Error("cancel member bytes");
-    const stream = await reader.open(entry!, controller.signal);
-    const iterator = stream[Symbol.asyncIterator]();
-    await iterator.next();
-    controller.abort(reason);
-    await expect(iterator.next()).rejects.toMatchObject({
-      reason: "cancelled",
-      cause: reason,
-    });
-    expect(
-      (await buffer(await reader.open(entry!))).equals(bytes.subarray(64)),
-    ).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new UImageArtifactReader(path));
+  const [entry] = await collectEntries(reader);
+  const controller = new AbortController(),
+    reason = new Error("cancel member bytes");
+  const stream = await reader.open(entry!, controller.signal);
+  const iterator = stream[Symbol.asyncIterator]();
+  await iterator.next();
+  controller.abort(reason);
+  await expect(iterator.next()).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
+  expect(
+    (await buffer(await reader.open(entry!))).equals(bytes.subarray(64)),
+  ).toBe(true);
 });
 
 artifactReaderLifecycleCases({
@@ -239,36 +237,28 @@ it("reports impossible over-cap component extents as malformed", async () => {
   const payload = Buffer.alloc(UIMAGE_MULTI_TABLE_WINDOW);
   for (let offset = 0; offset < payload.length; offset += 4)
     payload.writeUInt32BE(1, offset);
-  const reader = new UImageArtifactReader(
-    await fixture(buildUImage({ type: 4, payload })),
+  const reader = closedAfterTest(
+    new UImageArtifactReader(await fixture(buildUImage({ type: 4, payload }))),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "malformed",
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(collectEntries(reader)).rejects.toMatchObject({
+    reason: "malformed",
+  });
 });
 
 it("reports a uImage header cut short after its magic as truncated", async () => {
-  const reader = new UImageArtifactReader(
-    await fixture(buildUImage().subarray(0, 12)),
+  const reader = closedAfterTest(
+    new UImageArtifactReader(await fixture(buildUImage().subarray(0, 12))),
   );
-  try {
-    await expect(collectEntries(reader)).rejects.toMatchObject({
-      reason: "truncated",
-      parseFailure: {
-        kind: "truncated",
-        format: "uimage",
-        offset: 0,
-        field: "header",
-        extent: { availableBytes: 12, requiredBytes: UIMAGE_HEADER_SIZE },
-      },
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(collectEntries(reader)).rejects.toMatchObject({
+    reason: "truncated",
+    parseFailure: {
+      kind: "truncated",
+      format: "uimage",
+      offset: 0,
+      field: "header",
+      extent: { availableBytes: 12, requiredBytes: UIMAGE_HEADER_SIZE },
+    },
+  });
 });
 
 artifactPreparationRecoveryCases({

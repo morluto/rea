@@ -200,6 +200,34 @@ it.each([
   },
 );
 
+it.each([false, true])(
+  "preserves the effective OpenCode policy tokens when a native row exists=%s",
+  async (native) => {
+    const row = (id: string) =>
+      `{"type":"local","command":["old"],"enabled":false,"future_policy":{"id":${id}}}`;
+    const table = native ? `"rea":${row("9007199254740997")}` : "";
+    const original = `{"mcp":{"rea":${row("9007199254740995")},"rea":${row("9007199254740993")},"servers":{${table}}}}`;
+    const { path } = await settingsFixture(original);
+    const client = globalClient(path, "opencode", "opencode");
+    expect(
+      await registerMcpClientOnHost(client, launcher, undefined, resources),
+    ).toMatchObject({ ok: true, value: { status: "configured" } });
+    const written = await readFile(path, "utf8");
+    expect(written.match(/900719925474099\d/gu)).toEqual([
+      native ? "9007199254740997" : "9007199254740993",
+    ]);
+    const { mcp } = JSON.parse(written);
+    expect(mcp).not.toHaveProperty("rea");
+    expect(mcp.servers.rea.command).toEqual([
+      launcher.command,
+      ...launcher.args,
+    ]);
+    expect(
+      await registerMcpClientOnHost(client, launcher, undefined, resources),
+    ).toMatchObject({ ok: true, value: { status: "unchanged" } });
+  },
+);
+
 it.each([
   { name: "empty entry", entry: "{}", enabled: true, envs: {} },
   {
@@ -282,6 +310,152 @@ it.runIf(process.platform === "win32")(
     ).toMatchObject({ ok: true, value: { status: "unchanged" } });
     expect(await readFile(path, "utf8")).toBe(published);
     expect((await stat(path)).ino).toBe(before.ino);
+  },
+);
+
+const copilotProject = (path: string, directory: string) => ({
+  ...globalClient(path, "copilot_cli_project", "github-copilot-cli"),
+  scope: "project" as const,
+  projectRoot: directory,
+  readOnlyConfigPaths: [],
+});
+const oldCopilotEntry = {
+  type: "stdio",
+  command: "npx",
+  args: ["-y", "rea-agents@5.0.0", "mcp"],
+  tools: ["keep"],
+};
+const newCopilotLauncher = {
+  command: "npx",
+  args: ["-y", "rea-agents@latest", "mcp"],
+};
+it.each([
+  { form: "bare", extra: {}, wrapped: false, tool: "bare" },
+  {
+    form: "inactive bare",
+    extra: { mcpServers: {} },
+    wrapped: true,
+    tool: "bare",
+  },
+  {
+    form: "both owned",
+    extra: { mcpServers: { rea: oldCopilotEntry } },
+    wrapped: true,
+    tool: "keep",
+  },
+])(
+  "keeps one owned registration in a mixed Copilot project with $form entries",
+  async ({ extra, wrapped, tool }) => {
+    const siblings = { peer: null, $schema: "project.json" };
+    const original = JSON.stringify({
+      ...siblings,
+      rea: { ...oldCopilotEntry, tools: ["bare"] },
+      ...extra,
+    });
+    const { path, directory } = await settingsFixture(original);
+    const register = () =>
+      registerMcpClientOnHost(
+        copilotProject(path, directory),
+        newCopilotLauncher,
+        undefined,
+        resources,
+      );
+    expect(await register()).toMatchObject({
+      ok: true,
+      value: { status: "configured" },
+    });
+    const rea = { ...oldCopilotEntry, ...newCopilotLauncher, tools: [tool] };
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({
+      ...siblings,
+      ...(wrapped ? { mcpServers: { rea } } : { rea }),
+    });
+    expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+    expect(await register()).toMatchObject({
+      ok: true,
+      value: { status: "unchanged" },
+    });
+  },
+);
+
+it("leaves a foreign duplicate behind an owned Copilot project entry untouched", async () => {
+  const owned = JSON.stringify(oldCopilotEntry);
+  const original = `{"rea":{"command":"foreign"},"rea":${owned},"mcpServers":{"rea":${owned}}}`;
+  const { path, directory } = await settingsFixture(original);
+  const result = await registerMcpClientOnHost(
+    copilotProject(path, directory),
+    newCopilotLauncher,
+    undefined,
+    resources,
+  );
+  expect(result).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining("ownership") },
+  });
+  expect(await readFile(path, "utf8")).toBe(original);
+});
+
+it.each([false, true])(
+  "preserves effective Copilot policy tokens with an existing wrapped entry=%s",
+  async (wrapped) => {
+    const row = (id: string) =>
+      `${JSON.stringify(oldCopilotEntry).slice(0, -1)},"metadata":{"id":${id},"scale":1e+03}}`;
+    const table = wrapped ? `"rea":${row("9007199254740997")}` : "";
+    const original = `{"rea":${row("9007199254740995")},"rea":${row("9007199254740993")},"mcpServers":{${table}}}`;
+    const { path, directory } = await settingsFixture(original);
+    const register = () =>
+      registerMcpClientOnHost(
+        copilotProject(path, directory),
+        newCopilotLauncher,
+        undefined,
+        resources,
+      );
+    expect(await register()).toMatchObject({
+      ok: true,
+      value: { status: "configured" },
+    });
+    const written = await readFile(path, "utf8");
+    expect(written.match(/900719925474099\d/gu)).toEqual([
+      wrapped ? "9007199254740997" : "9007199254740993",
+    ]);
+    expect(written).toContain("1e+03");
+    const document = JSON.parse(written);
+    expect(document).not.toHaveProperty("rea");
+    expect(document.mcpServers.rea).toMatchObject(newCopilotLauncher);
+    expect(await readFile(`${path}.rea.backup`, "utf8")).toBe(original);
+    expect(await register()).toMatchObject({
+      ok: true,
+      value: { status: "unchanged" },
+    });
+  },
+);
+
+it.each([
+  { rea: { command: "old" }, peer: null },
+  { $schema: "project.json", rea: { url: "https://fixture.invalid" } },
+  { rea: { command: "old" }, mcpServers: {} },
+  { rea: { type: "stdio" } },
+  { rea: { type: "stdio" }, mcpServers: { rea: oldCopilotEntry } },
+  { rea: oldCopilotEntry, mcpServers: { rea: { command: "other" } } },
+  { rea: { command: "old" }, mcpServers: { rea: oldCopilotEntry } },
+])(
+  "leaves mixed Copilot entries with unverified ownership untouched",
+  async (document) => {
+    const original = JSON.stringify(document);
+    const { path, directory } = await settingsFixture(original);
+    const result = await registerMcpClientOnHost(
+      copilotProject(path, directory),
+      launcher,
+      undefined,
+      resources,
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining("ownership") },
+    });
+    expect(await readFile(path, "utf8")).toBe(original);
+    await expect(readFile(`${path}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
   },
 );
 

@@ -6,9 +6,13 @@ import {
   sameRegularFileState,
 } from "../filesystem/RegularFile.js";
 import { readFileHandleRange } from "../filesystem/readFileHandleRange.js";
+import type { ByteSource, PrefixedByteSource } from "../domain/byteSource.js";
 import { invariantViolation } from "../domain/internalInvariant.js";
 import { ParseFailureError } from "../domain/parseFailure.js";
-import { ArtifactReaderFailure } from "./ArtifactReader.js";
+import {
+  assertArtifactReadLength,
+  ArtifactReaderFailure,
+} from "./ArtifactReader.js";
 import { budgetArtifactReads } from "./artifactReadBudget.js";
 import type { ArtifactReadBudget } from "../domain/artifactReadBudget.js";
 import type { ArtifactResourceScope } from "./ArtifactResourceScope.js";
@@ -165,7 +169,7 @@ interface StableArtifactChunkOptions {
   readonly resourceScope?: ArtifactResourceScope | undefined;
 }
 
-export interface StableArtifactStreamOptions extends StableArtifactChunkOptions {
+interface StableArtifactStreamOptions extends StableArtifactChunkOptions {
   readonly onChunk: (chunk: Buffer) => void | Promise<void>;
 }
 
@@ -206,17 +210,32 @@ export const readAdmittedRange = async (
   length: number,
 ): Promise<Buffer> => {
   const bytes = await source.readRange(offset, length);
-  if (bytes.length !== length)
-    throw new ArtifactReaderFailure(
-      "integrity",
-      `${format} read at offset ${String(offset)} ended before its ${String(length)} admitted bytes.`,
-      { integrityCheck: "read-coverage" },
-    );
+  assertArtifactReadLength(format, offset, length, bytes.length);
   return bytes;
 };
 
-export interface StableArtifactHandleOptions<
-  Value = unknown,
+export function admittedByteSource(
+  format: string,
+  source: PrefixedByteSource,
+): PrefixedByteSource;
+export function admittedByteSource(
+  format: string,
+  source: ByteSource,
+): ByteSource;
+export function admittedByteSource(
+  format: string,
+  source: ByteSource,
+): ByteSource {
+  return {
+    size: source.size,
+    ...(source.prefix === undefined ? {} : { prefix: source.prefix }),
+    readRange: (offset, length) =>
+      readAdmittedRange(format, source, offset, length),
+  };
+}
+
+interface StableArtifactHandleOptions<
+  Value,
 > extends StableArtifactChunkOptions {
   readonly onIdentity?: (identity: {
     readonly sha256: string;

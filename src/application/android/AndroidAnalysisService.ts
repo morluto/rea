@@ -34,9 +34,9 @@ export class AndroidAnalysisService {
       return err(
         analysisOperationInputErrorFromIssues(
           operation,
-          request.error.issues,
-          input,
           request.error,
+          input,
+          androidRequestSchema,
         ),
       );
     const target = await parseBinaryTarget(

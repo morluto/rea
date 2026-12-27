@@ -1,5 +1,9 @@
-import { setImmediate } from "node:timers/promises";
 import { ArtifactReaderFailure } from "../../resources/index.js";
+
+import {
+  runAnalysisSteps,
+  yieldAnalysis,
+} from "./JavaScriptAnalysisScheduler.js";
 
 export const assertJavaScriptAnalysisActive = (signal?: AbortSignal): void => {
   if (signal?.aborted === true)
@@ -10,33 +14,16 @@ export const assertJavaScriptAnalysisActive = (signal?: AbortSignal): void => {
     );
 };
 
-export const checkpointJavaScriptAnalysis = async (
-  signal?: AbortSignal,
-): Promise<void> => {
-  assertJavaScriptAnalysisActive(signal);
-  await setImmediate();
-  assertJavaScriptAnalysisActive(signal);
-};
+const cancellationCheck = (signal?: AbortSignal) =>
+  signal === undefined
+    ? undefined
+    : () => assertJavaScriptAnalysisActive(signal);
 
-export const completeJavaScriptAnalysisSteps = async <Value>(
+export const checkpointJavaScriptAnalysis = (
+  signal?: AbortSignal,
+): Promise<void> => yieldAnalysis(cancellationCheck(signal));
+
+export const completeJavaScriptAnalysisSteps = <Value>(
   steps: Iterator<void, Value, void>,
   signal?: AbortSignal,
-): Promise<Value> => {
-  let deadline = performance.now() + 8;
-  try {
-    for (;;) {
-      assertJavaScriptAnalysisActive(signal);
-      const step = steps.next();
-      if (step.done) {
-        assertJavaScriptAnalysisActive(signal);
-        return step.value;
-      }
-      if (performance.now() >= deadline) {
-        await checkpointJavaScriptAnalysis(signal);
-        deadline = performance.now() + 8;
-      }
-    }
-  } finally {
-    steps.return?.();
-  }
-};
+): Promise<Value> => runAnalysisSteps(steps, cancellationCheck(signal));

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, symlink, truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -275,6 +275,26 @@ describe("Apple asset catalog application workflow", () => {
     expect(result.limitations).not.toContainEqual(
       expect.stringContaining("No compiled Assets.car catalog"),
     );
+  });
+
+  it("inspects a catalog larger than 64 MiB", async () => {
+    const bundle = await createTestTempDirectory("rea-asset-catalog-large-");
+    const resources = join(bundle, "Contents", "Resources");
+    await mkdir(resources, { recursive: true });
+    const catalog = join(resources, "Assets.car");
+    await writeFile(catalog, "");
+    await truncate(catalog, 64 * 1024 * 1024 + 1);
+    const result = await analyzeFixtureCatalogs(bundle, () =>
+      Promise.resolve(JSON.stringify([{ Name: "Toolbar" }])),
+    );
+    expect(result.catalogs).toMatchObject([
+      {
+        path: "Contents/Resources/Assets.car",
+        sha256:
+          "91990977345985aaf03af1358f4f989d7eaf985b58529efb72f613c588f6599a",
+      },
+    ]);
+    expect(result.catalog_coverage.status).toBe("complete");
   });
 });
 

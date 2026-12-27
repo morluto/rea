@@ -22,7 +22,7 @@ export const parsePythonWheelHeaders = (
     if (line === "") break;
     if (line.startsWith(" ") || line.startsWith("\t")) {
       if (currentLines === undefined) unparsedLines += 1;
-      else currentLines.push(line.trim());
+      else currentLines.push(line);
       continue;
     }
     const colon = line.indexOf(":");
@@ -33,12 +33,18 @@ export const parsePythonWheelHeaders = (
       unparsedLines += 1;
       continue;
     }
-    currentLines = [line.slice(colon + 1).trim()];
+    currentLines = [line.slice(colon + 1)];
     folded.push({ name: name.toLowerCase(), lines: currentLines });
   }
   const fields = folded.map(({ name, lines }) => ({
     name,
-    value: lines.join("\n").trim(),
+    value:
+      name === "license-file"
+        ? lines.join("").replace(/^[ \t]+/u, "")
+        : lines
+            .map((line) => line.trim())
+            .join("\n")
+            .trim(),
   }));
   return { fields: keyedBy(fields, ({ name }) => name), unparsedLines };
 };
@@ -47,15 +53,18 @@ export const pythonWheelHeaderValue = (
   fields: PythonWheelHeaders,
   name: string,
   repeated: string[],
+  missing?: string[],
 ): string | null => {
   const selected = uniqueKeyed(fields, name);
   if (!selected.ok) {
     repeated.push(name);
     return null;
   }
-  return selected.value === undefined || selected.value.value === ""
-    ? null
-    : selected.value.value;
+  if (selected.value === undefined || selected.value.value === "") {
+    missing?.push(name);
+    return null;
+  }
+  return selected.value.value;
 };
 
 export const pythonWheelHeaderValues = (
@@ -117,16 +126,25 @@ const recordSize = (text: string): PythonWheelRecordRow["size"] => {
 
 /** Fields a RECORD row has; a row keeps no more than these while it is read. */
 const RECORD_FIELDS = 3;
+const RECORD_SCAN_BATCH_LENGTH = 4_096;
+export const PYTHON_WHEEL_RECORD_CHECKPOINT = Symbol(
+  "Python wheel RECORD checkpoint",
+);
 
 function* csvRows(
   text: string,
-): Generator<{ readonly fields: string[]; readonly count: number }, void> {
+): Generator<
+  | { readonly fields: string[]; readonly count: number }
+  | typeof PYTHON_WHEEL_RECORD_CHECKPOINT,
+  void
+> {
   let fields: string[] = [];
   let count = 0;
   let field = "";
   let quoted = false;
   let fieldStarted = false;
   let rowStarted = false;
+  let nextCheckpoint = RECORD_SCAN_BATCH_LENGTH;
   const endField = () => {
     if (count < RECORD_FIELDS) fields.push(field);
     count += 1;
@@ -134,6 +152,10 @@ function* csvRows(
     fieldStarted = false;
   };
   for (let index = 0; index < text.length; index += 1) {
+    if (index >= nextCheckpoint) {
+      nextCheckpoint += RECORD_SCAN_BATCH_LENGTH;
+      yield PYTHON_WHEEL_RECORD_CHECKPOINT;
+    }
     const char = text[index]!;
     if (quoted) {
       if (char !== '"') field += char;
@@ -170,10 +192,18 @@ function* csvRows(
   }
 }
 
-export function* pythonWheelRecordRows(
+export function* pythonWheelRecordSteps(
   text: string,
-): Generator<PythonWheelRecordRow | undefined, void> {
-  for (const { fields, count } of csvRows(text)) {
+): Generator<
+  PythonWheelRecordRow | undefined | typeof PYTHON_WHEEL_RECORD_CHECKPOINT,
+  void
+> {
+  for (const row of csvRows(text)) {
+    if (row === PYTHON_WHEEL_RECORD_CHECKPOINT) {
+      yield row;
+      continue;
+    }
+    const { fields, count } = row;
     const [path, hash, size] = fields;
     const equals = hash?.indexOf("=") ?? -1;
     if (

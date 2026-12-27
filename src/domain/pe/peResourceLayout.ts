@@ -2,7 +2,7 @@ import {
   PE_RESOURCE_DATA_ENTRY_BYTES,
   PE_RESOURCE_DIRECTORY_BYTES,
   PE_RESOURCE_ENTRY_BYTES,
-  PE_RESOURCE_ENTRY_LIMIT,
+  peResourceEntryFailure,
   PE_RESOURCE_NAME_PREFIX_BYTES,
   peResourceRangeFits,
   readPeResourceDataEntryFacts,
@@ -16,7 +16,7 @@ import {
   BinaryMappingFailure,
   createFileMappingIndex,
 } from "../binaryContainer.js";
-import { decodeLimit, ParseFailureError } from "../parseFailure.js";
+import { ParseFailureError } from "../parseFailure.js";
 import {
   peDeclaredFileMappings,
   readPeImage,
@@ -158,13 +158,7 @@ class PeResourceTree {
     if (!this.contains(rowsAt, rowsBytes)) return err("unreadable");
     const required = this.#examined + entryCount;
     if (required > this.maxEntries)
-      return err(
-        decodeLimit(
-          "pe",
-          `PE resource directory needs at least ${required} entries; the inspection allowance is ${this.maxEntries}.`,
-          { name: PE_RESOURCE_ENTRY_LIMIT, maximum: this.maxEntries, required },
-        ),
-      );
+      return err(peResourceEntryFailure(required, this.maxEntries, "minimum"));
     this.#examined = required;
     const rows = await this.relative(rowsAt, rowsBytes);
     return rows === undefined ? err("unreadable") : ok(rows);

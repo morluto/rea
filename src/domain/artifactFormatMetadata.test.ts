@@ -1,5 +1,7 @@
 import { expect, it } from "vitest";
 
+import { formatMetadataDeclaration } from "./artifactFormatMetadata.js";
+import { swfScriptMetadataSchema } from "./formatMetadata/swfMetadata.js";
 import { artifactInventoryResultSchema } from "./artifactGraph.js";
 
 const digest = (character: string) => character.repeat(64);
@@ -125,4 +127,44 @@ it("rejects an explicit undefined checksum entry count", () => {
       ),
     ).success,
   ).toBe(false);
+});
+
+it("compares SWF script headers independently of layout and inferred text", () => {
+  const script = swfScriptMetadataSchema.parse({
+    kind: "swf-script",
+    tag_code: 82,
+    init_sprite_id: null,
+    abc_name: "app",
+    abc_flags: 1,
+    normalized_tag_offset: 16,
+    normalized_payload_offset: 26,
+  });
+  const before = formatMetadataDeclaration(script);
+  expect(before).toBeDefined();
+  for (const edit of [
+    { tag_code: 72 },
+    { abc_name: "app2" },
+    { abc_flags: 0 },
+  ] as const)
+    expect(formatMetadataDeclaration({ ...script, ...edit })).not.toEqual(
+      before,
+    );
+  const init = {
+    ...script,
+    tag_code: 59 as const,
+    init_sprite_id: 4,
+    abc_flags: null,
+    abc_name: null,
+  };
+  expect(formatMetadataDeclaration({ ...init, init_sprite_id: 5 })).not.toEqual(
+    formatMetadataDeclaration(init),
+  );
+  expect(
+    formatMetadataDeclaration({
+      ...init,
+      normalized_tag_offset: 32,
+      normalized_payload_offset: 36,
+      reconstruction: { status: "limited", offset: 0 },
+    }),
+  ).toEqual(formatMetadataDeclaration(init));
 });

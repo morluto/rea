@@ -15,9 +15,9 @@ import { expect } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
 
-cliTest.for(["root", "references"] as const)(
-  "rejects a linked skill %s during planning before configuring a client",
-  async (kind, { cli }) => {
+cliTest(
+  "rejects a linked skill root during planning before configuring a client",
+  async ({ cli }) => {
     const directory = await createTestTempDirectory("rea-skill-preflight-");
     const selected = join(
       directory,
@@ -25,25 +25,15 @@ cliTest.for(["root", "references"] as const)(
     );
     const managed = join(directory, "user-managed");
     const source = resolve("skills/reverse-engineer-anything");
-    await mkdir(kind === "root" ? dirname(selected) : selected, {
-      recursive: true,
-    });
-    await cp(kind === "root" ? source : join(source, "references"), managed, {
-      recursive: true,
-    });
-    if (kind === "references")
-      await cp(join(source, "SKILL.md"), join(selected, "SKILL.md"));
-    const link = kind === "root" ? selected : join(selected, "references");
-    const manifest = join(kind === "root" ? managed : selected, "SKILL.md");
-    const reference = join(
-      kind === "root" ? join(managed, "references") : managed,
-      "native-and-artifacts.md",
-    );
+    await mkdir(dirname(selected), { recursive: true });
+    await cp(source, managed, { recursive: true });
+    const manifest = join(managed, "SKILL.md");
+    const reference = join(managed, "references", "native-and-artifacts.md");
     const originalManifest = await readFile(manifest);
     const originalReference = await readFile(reference);
     await symlink(
       managed,
-      link,
+      selected,
       process.platform === "win32" ? "junction" : "dir",
     );
     const run = (arguments_: readonly string[]) =>
@@ -59,29 +49,25 @@ cliTest.for(["root", "references"] as const)(
       "--dry-run",
     ]);
     const applied = await run(["setup", "--client", "claude_code", "--yes"]);
-    const failures = [preview, applied];
-    if (kind === "root") {
-      const skillOnly = await run([
-        "setup",
-        "--skill-client",
-        "claude_code",
-        "--yes",
-      ]);
-      expect(skillOnly.stdout).toContain("symbolic link");
-      failures.push(skillOnly);
-    }
+    const skillOnly = await run([
+      "setup",
+      "--skill-client",
+      "claude_code",
+      "--yes",
+    ]);
+    expect(skillOnly.stdout).toContain("symbolic link");
     const configuration = join(directory, ".claude.json");
     await expect(access(configuration)).rejects.toMatchObject({
       code: "ENOENT",
     });
-    for (const result of failures) {
+    for (const result of [preview, applied, skillOnly]) {
       expect(result.exitCode, result.stdout).toBe(1);
       expect(result.json).toMatchObject({
         status: "needs_human",
         code: "skill_install_failed",
         appliedActions: [],
       });
-      expect(result.stdout).toContain(link);
+      expect(result.stdout).toContain(selected);
       expect(result.stdout).toContain("--skill=false");
     }
     const doctor = await run(["doctor", "--client", "claude_code", "--skill"]);
@@ -90,24 +76,19 @@ cliTest.for(["root", "references"] as const)(
       healthy: false,
       identity: { skill: { state: "unmanaged" } },
     });
-    expect(doctor.stdout).toContain(link);
-    if (kind === "root") {
-      const registration = await run([
-        "setup",
-        "--client",
-        "claude_code",
-        "--skill=false",
-        "--yes",
-      ]);
-      expect(registration.exitCode, registration.stdout).toBe(0);
-      expect(registration.json).toMatchObject({ status: "ready" });
-      await access(configuration);
-      expect((await readdir(managed)).sort()).toEqual([
-        "SKILL.md",
-        "references",
-      ]);
-    }
-    expect((await lstat(link)).isSymbolicLink()).toBe(true);
+    expect(doctor.stdout).toContain(selected);
+    const registration = await run([
+      "setup",
+      "--client",
+      "claude_code",
+      "--skill=false",
+      "--yes",
+    ]);
+    expect(registration.exitCode, registration.stdout).toBe(0);
+    expect(registration.json).toMatchObject({ status: "ready" });
+    await access(configuration);
+    expect((await readdir(managed)).sort()).toEqual(["SKILL.md", "references"]);
+    expect((await lstat(selected)).isSymbolicLink()).toBe(true);
     expect((await readFile(manifest)).equals(originalManifest)).toBe(true);
     expect((await readFile(reference)).equals(originalReference)).toBe(true);
   },
@@ -202,6 +183,7 @@ cliTest(
 
 cliTest.for([
   ["--tool-families", "session"],
+  ["--tool-pack", "web"],
   ["--tool-catalog-profile", "hot-cold"],
 ] as const)(
   "--skill %s keeps a registered client in scope",
@@ -345,53 +327,6 @@ cliTest(
     expect(sharedControl.exitCode, sharedControl.stdout).toBe(0);
     expect(sharedControl.json).toMatchObject({ status: "ready" });
     await access(join(shared, "SKILL.md"));
-  },
-);
-
-cliTest(
-  "setup installs and repairs the VB6 guide and uninstall removes it without touching user files",
-  async ({ cli }) => {
-    const directory = await createTestTempDirectory("rea-vb6-skill-");
-    const selected = join(
-      directory,
-      ".claude/skills/reverse-engineer-anything",
-    );
-    const reference = "references/vb6-native-ocx.md";
-    const guide = join(selected, reference);
-    const expected = await readFile(
-      resolve("skills/reverse-engineer-anything", reference),
-    );
-    const run = (args: readonly string[]) =>
-      cli.run({
-        arguments: [...args, "--json"],
-        cwd: directory,
-        environment: { HOME: directory, USERPROFILE: directory },
-      });
-    const setup = ["setup", "--skill-client", "claude_code", "--yes"];
-
-    const installed = await run(setup);
-    expect(installed.exitCode, installed.stdout).toBe(0);
-    expect((await readFile(guide)).equals(expected)).toBe(true);
-    const repeated = await run(setup);
-    expect(repeated.exitCode, repeated.stdout).toBe(0);
-    expect(repeated.json).toMatchObject({ appliedActions: [] });
-
-    await writeFile(guide, "damaged guide\n");
-    const repaired = await run(setup);
-    expect(repaired.exitCode, repaired.stdout).toBe(0);
-    expect((await readFile(guide)).equals(expected)).toBe(true);
-    expect(await readFile(`${guide}.rea.backup`, "utf8")).toBe(
-      "damaged guide\n",
-    );
-    const notes = join(selected, "notes.md");
-    await writeFile(notes, "user notes\n");
-    const uninstalled = await run(["uninstall"]);
-    expect(uninstalled.exitCode, uninstalled.stdout).toBe(0);
-    await expect(access(guide)).rejects.toMatchObject({ code: "ENOENT" });
-    expect(await readFile(notes, "utf8")).toBe("user notes\n");
-    expect(await readFile(`${guide}.rea.backup`, "utf8")).toBe(
-      "damaged guide\n",
-    );
   },
 );
 

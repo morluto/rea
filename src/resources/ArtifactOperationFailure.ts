@@ -6,6 +6,7 @@ import {
 } from "../domain/compression/zstandardFrameAllowance.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { AnalysisTargetFailureError } from "../domain/analysisErrorCore.js";
+import { artifactReaderParameterLimit } from "../domain/artifactReaderLimits.js";
 import { ArtifactOperationError } from "../domain/artifactOperationError.js";
 import { InternalInvariantError } from "../domain/internalInvariant.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
@@ -89,6 +90,10 @@ export const translateArtifactOperationFailure = (
         ? {}
         : { required_value: cause.admission.requiredBytes }),
     });
+  else if (cause.readerLimit !== undefined) {
+    const limit = artifactReaderParameterLimit(cause.readerLimit);
+    if (limit !== undefined) error.bindLimit(limit);
+  }
   bindArtifactFileCleanup(cause, error);
   return error;
 };

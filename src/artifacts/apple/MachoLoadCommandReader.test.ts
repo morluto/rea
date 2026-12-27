@@ -895,7 +895,50 @@ it("reports a hidden ARM64 FAT row declared past the end of the file as truncate
   });
 });
 
+it("does not resolve a dylib by the last of two LC_ID_DYLIB commands", async () => {
+  const root = await createTestTempDirectory("rea-dylib-duplicate-id-");
+  const name = "@loader_path/lib.dylib";
+  const executable = machoImage({
+    commands: [buildVersionCommand(1), dylibCommand(LC.LOAD_DYLIB, name)],
+  });
+  const candidate = machoImage({
+    fileType: FILE_TYPE.dylib,
+    commands: [
+      buildVersionCommand(1),
+      dylibCommand(LC.ID_DYLIB, "@rpath/other.dylib"),
+      dylibCommand(LC.ID_DYLIB, name),
+    ],
+  });
+  await writeFile(join(root, "App"), executable);
+  await writeFile(join(root, "lib.dylib"), candidate);
+  const trace = await traceDylibResolution({
+    rootPath: root,
+    targetPath: join(root, "App"),
+    targetSha256: createHash("sha256").update(executable).digest("hex"),
+    enumerateRoots: false,
+    parameters: { roots: ["App"] },
+  });
+  expect(trace.edges).toMatchObject([
+    {
+      candidates: [{ outcome: "malformed" }],
+      resolution: { image: null },
+      install_name_matches: null,
+    },
+  ]);
+});
+
 describe("Mach-O load command reader: decodes thin-image load commands", () => {
+  it("rejects repeated LC_ID_DYLIB even when both names agree", async () => {
+    const id = dylibCommand(LC.ID_DYLIB, "@rpath/lib.dylib");
+    const bytes = machoImage({ fileType: FILE_TYPE.dylib, commands: [id, id] });
+    expect(await read(bytes)).toMatchObject(
+      expectedReadFailure(
+        "malformed",
+        expect.stringMatching(/load command 1.*LC_ID_DYLIB/u),
+      ),
+    );
+  });
+
   it("preserves leading U+FEFF in load-command strings", async () => {
     const image = machoImage({
       commands: [
@@ -973,13 +1016,16 @@ describe("Mach-O load command reader: decodes thin-image load commands", () => {
     });
   });
 
-  it("decodes modern flags while retaining the classic lazy dependency", async () => {
+  it("reads marked dylib flags only on load and weak load commands", async () => {
     const image = machoImage({
       commands: [
         dylibUseCommand(LC.LOAD_DYLIB, "@rpath/delay", 0x8),
         dylibUseCommand(LC.LOAD_DYLIB, "@rpath/weakup", 0x1 | 0x4),
         dylibUseCommand(LC.LOAD_DYLIB, "@rpath/reexport", 0x2),
+        dylibUseCommand(LC.LOAD_WEAK_DYLIB, "@rpath/weak", 0x09),
         dylibUseCommand(LC.LAZY_LOAD_DYLIB, "@rpath/lazy", 0x09),
+        dylibUseCommand(LC.REEXPORT_DYLIB, "@loader_path/libre.dylib", 0x09),
+        dylibUseCommand(LC.LOAD_UPWARD_DYLIB, "@rpath/libup.dylib", 0x02),
       ],
     });
     const facts = await read(image);
@@ -995,7 +1041,10 @@ describe("Mach-O load command reader: decodes thin-image load commands", () => {
       ["LC_LOAD_DYLIB", "@rpath/delay", "dylib_use_command"],
       ["LC_LOAD_DYLIB", "@rpath/weakup", "dylib_use_command"],
       ["LC_LOAD_DYLIB", "@rpath/reexport", "dylib_use_command"],
+      ["LC_LOAD_WEAK_DYLIB", "@rpath/weak", "dylib_use_command"],
       ["LC_LAZY_LOAD_DYLIB", "@rpath/lazy", "dylib_command"],
+      ["LC_REEXPORT_DYLIB", "@loader_path/libre.dylib", "dylib_command"],
+      ["LC_LOAD_UPWARD_DYLIB", "@rpath/libup.dylib", "dylib_command"],
     ]);
     expect(
       dependencies?.map(({ weak, upward, reexport, delayed_init }) => [
@@ -1008,7 +1057,10 @@ describe("Mach-O load command reader: decodes thin-image load commands", () => {
       [false, false, false, true],
       [true, true, false, false],
       [false, false, true, false],
+      [true, false, false, true],
       [false, false, false, false],
+      [false, false, true, false],
+      [false, true, false, false],
     ]);
   });
 });
@@ -1914,7 +1966,26 @@ describe("Mach-O load command reader failures", () => {
     const invalid = rpathCommand("ab");
     invalid[12] = 0xff;
     const atEnd = rpathCommand("ab");
+    const buildVersion = (tools: number, size = 24) => {
+      const command = new Uint8Array(size);
+      command.set(buildVersionCommand(1).subarray(0, size));
+      const view = new DataView(command.buffer);
+      view.setUint32(4, size, true);
+      if (size > 16) view.setUint32(20, tools, true);
+      return command;
+    };
+    const oversizedMinimum = new Uint8Array(24);
+    oversizedMinimum.set(versionMinCommand(LC.VERSION_MIN_IPHONEOS));
+    new DataView(oversizedMinimum.buffer).setUint32(4, 24, true);
+    expect(
+      await read(machoImage({ commands: [buildVersion(1, 32)] })),
+    ).toMatchObject({ status: "parsed" });
     for (const [command, issue] of [
+      [buildVersion(1), /LC_BUILD_VERSION/u],
+      [buildVersion(0xffffffff), /LC_BUILD_VERSION/u],
+      [buildVersion(2, 32), /LC_BUILD_VERSION/u],
+      [buildVersion(0, 16), /LC_BUILD_VERSION/u],
+      [oversizedMinimum, /version-min/u],
       [short, /too short.*LC_CODE_SIGNATURE/iu],
       [shortRpath, /too short.*string offset/iu],
       [unterminated, /unterminated/iu],

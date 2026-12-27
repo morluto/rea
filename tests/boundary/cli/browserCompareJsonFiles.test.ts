@@ -6,9 +6,14 @@ import { deflateSync } from "node:zlib";
 import { describe, expect } from "vitest";
 
 import { createWebScreenshotArtifact } from "../../../src/domain/webScreenshot.js";
+import { encodePng } from "../../../src/domain/pngEncoder.js";
 import { cliTest, type TestCli } from "../../support/cli/cliFixture.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
+import {
+  grayscale16Png,
+  pngChunk,
+  pngFromIdat,
+} from "../../fixtures/pngChunk.js";
 
 const COMMAND_LINE_LIMIT_BYTES = 1024 * 1024;
 
@@ -20,6 +25,35 @@ const noisePng = (width: number, height: number): Buffer => {
 };
 
 describe("browser comparison JSON file inputs", () => {
+  cliTest(
+    "compares a grayscale mask from the PNG encoder with its RGB equivalent",
+    async ({ cli }) => {
+      const gray = encodePng(2, 1, 0, Buffer.from([0, 45, 240]));
+      const rgb = encodePng(
+        2,
+        1,
+        2,
+        Buffer.from([0, 45, 45, 45, 240, 240, 240]),
+      );
+      const result = await cli.run({
+        arguments: [
+          "compare-web-screenshots",
+          JSON.stringify(createWebScreenshotArtifact(gray)),
+          JSON.stringify(createWebScreenshotArtifact(rgb)),
+          "--json",
+        ],
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.json).toMatchObject({
+        normalized_result: {
+          status: "identical",
+          compared_pixels: 2,
+          maximum_channel_delta: 0,
+        },
+      });
+    },
+  );
+
   cliTest(
     "preserves empty and omitted regions and identifies invalid region JSON",
     async ({ cli }) => {
@@ -39,6 +73,8 @@ describe("browser comparison JSON file inputs", () => {
           artifact,
           "--regions",
           "[]",
+          "--max-working-memory-bytes",
+          "1048576",
           "--json",
         ],
       });
@@ -207,8 +243,9 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
   const damagedBytes = noisePng(1, 1);
   damagedBytes[29] = (damagedBytes[29] ?? 0) ^ 1;
   const damaged = JSON.stringify(createWebScreenshotArtifact(damagedBytes));
+  const valid = JSON.stringify(createWebScreenshotArtifact(noisePng(1, 1)));
   const damagedPng = await cli.run({
-    arguments: ["compare-web-screenshots", damaged, damaged, "--json"],
+    arguments: ["compare-web-screenshots", valid, damaged, "--json"],
     environment: process.env,
   });
   expect(damagedPng.exitCode, damagedPng.stderr).toBe(1);
@@ -218,7 +255,11 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
     details: {
       operation: "compare_web_screenshots",
       issues: [
-        { path: [], reason: "invalid_format", message: expect.any(String) },
+        {
+          path: ["afterJson", "data_base64"],
+          reason: "invalid_format",
+          message: expect.any(String),
+        },
       ],
     },
   });
@@ -238,12 +279,7 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
     ),
   );
   const malformedDeflatePng = await cli.run({
-    arguments: [
-      "compare-web-screenshots",
-      malformedDeflate,
-      malformedDeflate,
-      "--json",
-    ],
+    arguments: ["compare-web-screenshots", malformedDeflate, valid, "--json"],
     environment: process.env,
   });
   expect(malformedDeflatePng.exitCode, malformedDeflatePng.stderr).toBe(1);
@@ -252,14 +288,18 @@ const assertPngInputErrorProjections = async (cli: TestCli): Promise<void> => {
     code: "invalid_request",
     details: {
       operation: "compare_web_screenshots",
-      issues: [{ path: [], reason: "invalid_format" }],
+      issues: [
+        {
+          path: ["beforeJson", "data_base64"],
+          reason: "invalid_format",
+          message: "Invalid PNG image data",
+        },
+      ],
     },
   });
 
   const grayscale = JSON.stringify(
-    createWebScreenshotArtifact(
-      pngFromIdat(1, 1, 0, deflateSync(Buffer.from([0, 30]))),
-    ),
+    createWebScreenshotArtifact(grayscale16Png()),
   );
   const unsupportedPng = await cli.run({
     arguments: ["compare-web-screenshots", grayscale, grayscale, "--json"],

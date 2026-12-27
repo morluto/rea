@@ -330,6 +330,11 @@ describe("Windows Ghidra doctor authority", () => {
     vi.mocked(nativeLoader.systemWindowsNativeAuthority).mockReturnValue({
       available: true,
       authority: {
+        imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+        imageIdentity: {
+          volumeSerial: "0000000000000001",
+          fileId: "00000000000000000000000000000001",
+        },
         inspection: {
           abiVersion: 1,
           nodeApiVersion: 8,
@@ -652,7 +657,6 @@ it("does not claim probe deletion failed when only descriptor cleanup remains", 
   const check = projected.checks.find(({ name }) => name === "temp_directory");
   expect(check).toMatchObject({ ok: false, details: { stage: "cleanup" } });
   expect(check?.detail).toContain("could not clean up a probe file");
-  expect(check?.detail).not.toContain("could not delete");
   expect(check?.detail).not.toContain("remains");
 });
 

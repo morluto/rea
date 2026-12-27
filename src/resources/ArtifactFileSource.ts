@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import { isAborted } from "../domain/analysisErrorCore.js";
 import { lstat, type FileHandle } from "node:fs/promises";
 import { artifactIntegrityDetails } from "../domain/artifactIntegrity.js";
@@ -49,6 +50,8 @@ export const assertArtifactFileSelectedSource = async (
       { integrityCheck: "container-identity" },
     );
 };
+
+const CANCELLED_ADMISSION_WAIT = Symbol("cancelled artifact admission wait");
 
 export class ArtifactFileSource {
   readonly #scope = new ArtifactResourceScope();
@@ -206,8 +209,24 @@ export class ArtifactFileSource {
         signal,
         promise: this.#admit(signal),
       });
+      let listener: ReturnType<typeof addAbortListener> | undefined;
       try {
-        return await pending.promise;
+        if (
+          signal === undefined ||
+          pending.signal === signal ||
+          this.#owner !== undefined ||
+          this.admitted !== undefined
+        )
+          return await pending.promise;
+        const cancellation = new Promise<typeof CANCELLED_ADMISSION_WAIT>(
+          (resolve) => {
+            listener = addAbortListener(signal, () =>
+              resolve(CANCELLED_ADMISSION_WAIT),
+            );
+          },
+        );
+        const observed = await Promise.race([pending.promise, cancellation]);
+        if (observed !== CANCELLED_ADMISSION_WAIT) return observed;
       } catch (cause: unknown) {
         if (this.#owner === undefined && this.#opening === pending)
           this.#opening = undefined;
@@ -219,7 +238,12 @@ export class ArtifactFileSource {
         )
           continue;
         throw cause;
+      } finally {
+        listener?.[Symbol.dispose]();
       }
+      throw new ArtifactReaderFailure("cancelled", "Artifact read cancelled", {
+        cause: signal.reason,
+      });
     }
   }
 

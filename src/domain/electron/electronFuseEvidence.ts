@@ -2,11 +2,11 @@ import { BINARY_ARCHITECTURES } from "../binaryTargetTypes.js";
 import { createEvidence, type Evidence } from "../evidence.js";
 import type {
   ElectronFuseReport,
-  InspectElectronFusesInput,
+  InspectElectronFusesRequest,
 } from "./electronFuses.js";
 
 export const createElectronFuseEvidence = (
-  input: InspectElectronFusesInput,
+  input: InspectElectronFusesRequest,
   value: ElectronFuseReport,
   provider: Evidence["provider"],
 ): Evidence => {

@@ -86,17 +86,19 @@ image is unsigned in every catalog or overlay sense.
 
 ## Limits and failures
 
-With at least two bytes present, a signature other than `MZ` returns
+A file whose bytes differ from `MZ`, even a one-byte file, returns
 `unsupported_target` with `details.failure_kind` `unrecognized` and
 `details.format` `native-binary`. Select a reader for the observed format or
 supply the intended PE file.
 
-A file shorter than two bytes, such as one containing only `M`, has an
-incomplete signature. It returns `unsupported_target` with
-`details.failure_kind` `malformed` and `details.format` `native-binary`.
-The same classification covers a truncated DOS header, invalid DOS page
-counts, and invalid PE declarations. `details.partial_observation` carries
-the file size and SHA-256 when the reader hashed the file before refusal.
+A file shorter than the 28-byte DOS fixed header whose bytes match `MZ` so
+far, such as one containing only `M` or `MZ`, returns `unsupported_target`
+with `details.failure_kind` `truncated`, `details.offset` 0,
+`details.field` `header`, `details.available_bytes` and
+`details.required_bytes` 28. Invalid DOS page counts and invalid PE
+declarations are `malformed`. Both use `details.format` `native-binary`.
+`details.partial_observation` carries the file size and SHA-256 when the
+reader hashed the file before refusal.
 
 The distinction is visible in the CLI result:
 
@@ -105,7 +107,7 @@ rea inspect-pe-certificates /artifacts/not-pe.bin --json
 rea inspect-pe-certificates /artifacts/truncated-mz.exe --json
 ```
 
-The first reports `unrecognized`; the second reports `malformed`.
+The first reports `unrecognized`; the second reports `truncated`.
 
 Confirmed DOS-only MZ files and declared NE, LE, or LX signatures are outside
 this PE32/PE32+ workflow and return `unsupported_target` with target-selection

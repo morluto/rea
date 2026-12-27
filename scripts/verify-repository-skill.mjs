@@ -13,8 +13,7 @@ import {
   runSettledConcurrent,
 } from "./lib/verify-package-core.mjs";
 
-const lockedSkillsCli = async (commands, root, workspace) => {
-  const tool = join(workspace, "skills-cli");
+const installSkillsCli = async (commands, root, tool) => {
   await mkdir(tool, { recursive: true });
   for (const file of ["package.json", "package-lock.json"])
     await cp(join(root, "scripts/verify-tools/skills", file), join(tool, file));
@@ -22,15 +21,39 @@ const lockedSkillsCli = async (commands, root, workspace) => {
     ["ci", "--prefer-offline", "--ignore-scripts", "--no-audit", "--no-fund"],
     { cwd: tool, timeout: 120_000 },
   );
-  const installed = join(tool, "node_modules/skills");
-  const manifest = JSON.parse(
-    await readFile(join(installed, "package.json"), "utf8"),
-  );
-  return {
-    version: manifest.version,
-    entry: join(installed, manifest.bin.skills),
-  };
 };
+
+async function copySnapshot({ root, snapshot, consumer, home, tracked }) {
+  const directories = new Set();
+  const filesToCopy = [];
+  for (const entry of tracked) {
+    const mode = entry.slice(0, 6);
+    const path = entry.slice(7);
+    if (mode === "160000") {
+      directories.add(path);
+      continue;
+    }
+    directories.add(dirname(path));
+    filesToCopy.push(path);
+  }
+  await runSettledConcurrent(
+    [
+      consumer,
+      home,
+      ...Array.from(directories, (path) => join(snapshot, path)),
+    ],
+    32,
+    (directory) => mkdir(directory, { recursive: true }),
+  );
+  await runSettledConcurrent(filesToCopy, 32, async (path) => {
+    const source = join(root, path);
+    const destination = join(snapshot, path);
+    if ((await lstat(source)).isFile()) await copyFile(source, destination);
+    else await cp(source, destination, { verbatimSymlinks: true });
+  });
+  if (await pathExists(join(snapshot, "skills")))
+    throw new Error("repository skill check must run without generated skills");
+}
 
 export async function verifyRepositorySkill({ root, workspace, commands }) {
   const snapshot = join(workspace, "repository");
@@ -45,39 +68,21 @@ export async function verifyRepositorySkill({ root, workspace, commands }) {
   ).stdout
     .split("\0")
     .filter(Boolean);
-  const directories = new Set();
-  const filesToCopy = [];
-  for (const entry of tracked) {
-    const mode = entry.slice(0, 6);
-    const path = entry.slice(7);
-    const destination = join(snapshot, path);
-    if (mode === "160000") {
-      directories.add(destination);
-      continue;
-    }
-    directories.add(dirname(destination));
-    filesToCopy.push({ source: join(root, path), destination });
-  }
+  const tool = join(workspace, "skills-cli");
   await runSettledConcurrent(
-    [consumer, home, ...directories],
-    32,
-    (directory) => mkdir(directory, { recursive: true }),
+    [
+      () => copySnapshot({ root, snapshot, consumer, home, tracked }),
+      () => installSkillsCli(commands, root, tool),
+    ],
+    2,
+    (prepare) => prepare(),
   );
-  await runSettledConcurrent(
-    filesToCopy,
-    32,
-    async ({ source, destination }) => {
-      if ((await lstat(source)).isFile()) await copyFile(source, destination);
-      else await cp(source, destination, { verbatimSymlinks: true });
-    },
+  const installed = join(tool, "node_modules/skills");
+  const manifest = JSON.parse(
+    await readFile(join(installed, "package.json"), "utf8"),
   );
-  if (await pathExists(join(snapshot, "skills")))
-    throw new Error("repository skill check must run without generated skills");
-  const { version: skillsVersion, entry } = await lockedSkillsCli(
-    commands,
-    root,
-    workspace,
-  );
+  const skillsVersion = manifest.version;
+  const entry = join(installed, manifest.bin.skills);
   await commands.exec(
     process.execPath,
     [
