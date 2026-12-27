@@ -278,6 +278,23 @@ describe.skipIf(process.platform === "win32")(
       });
     });
 
+    it("refuses an invalid Hidden value during application ID lookup", async () => {
+      const { inspect, file } = await userOverride(
+        "[Desktop Entry]\nType=Application\nName=User notes\nExec=notes-app\nHidden=yes\n",
+      );
+      expect(await inspect()).toMatchObject({
+        ok: false,
+        error: {
+          reason: "desktop_entry_invalid",
+          detail: expect.stringContaining("line 5"),
+        },
+      });
+      expect(await inspect(file)).toMatchObject({
+        ok: true,
+        value: { inventory: { desktop_entry: { name: "User notes" } } },
+      });
+    });
+
     it.each([
       { before: "", extra: "this is not a key\n", invalidLine: 3 },
       { before: "[Other]\nName=Other\n", extra: "", invalidLine: 1 },
@@ -285,6 +302,7 @@ describe.skipIf(process.platform === "win32")(
       { header: "[Desktop Entry]\u00a0", invalidLine: 1 },
       { before: "", extra: "\u00a0Name=Injected\n", invalidLine: 3 },
       { before: "", extra: "\u00a0\n", invalidLine: 3 },
+      { trailing: "Terminal=yes\n", invalidLine: 6 },
       {
         before: "",
         extra: "",
