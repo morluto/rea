@@ -90,7 +90,7 @@ const sortCooperatively = async (
   return source;
 };
 
-const markOverlaps = async (
+export const markOverlaps = async (
   header: UnwindInfoHeader,
   starts: Uint32Array,
   ends: Uint32Array,

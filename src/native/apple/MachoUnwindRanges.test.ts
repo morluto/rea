@@ -28,6 +28,7 @@ import {
 } from "./MachoUnwindRanges.fixture.js";
 import { readUnwindInfoHeader } from "./MachoUnwindInfo.js";
 import { parseMachoUnwindRangesFromHandle } from "./MachoUnwindRanges.js";
+import { markOverlaps } from "./MachoUnwindTable.js";
 
 const SHA = "a".repeat(64);
 
@@ -709,5 +710,61 @@ describe("Mach-O unwind refusals", () => {
     ).rejects.toMatchObject({ cause: reason });
     const header = await readUnwindInfoHeader(reader);
     expect(header.index.count).toBe(4201);
+  });
+});
+
+describe("page overlap scan", () => {
+  const pages = 20_000;
+  const scan = async (abortAtTurn?: number) => {
+    const section = unwindInfoSection({
+      pages: [
+        {
+          kind: "regular",
+          functionOffset: 0x1000,
+          functions: [[0x1000, 0] as const],
+        },
+      ],
+      end: 0x1001,
+    });
+    const header = await readUnwindInfoHeader(
+      new BinaryReader(section, true, "macho"),
+    );
+    const starts = Uint32Array.from(
+      { length: pages },
+      (_, at) => 0x10_0000 + (pages - at) * 8,
+    );
+    const ends = starts.map((start) => start + 8);
+    const controller = new AbortController();
+    let turns = 0;
+    let finished = false;
+    const tick = (): void => {
+      if (finished) return;
+      turns += 1;
+      if (turns === abortAtTurn) controller.abort(new Error("caller stopped"));
+      setImmediate(tick);
+    };
+    setImmediate(tick);
+    try {
+      const overlapping = await markOverlaps(
+        header,
+        starts,
+        ends,
+        new Uint8Array(pages + 1),
+        controller.signal,
+      );
+      return { overlapping, turns };
+    } finally {
+      finished = true;
+    }
+  };
+
+  it("finishes, and stops during both the sort and the sweep", async () => {
+    const control = await scan();
+    expect(control.overlapping).toBe(0);
+    expect(control.turns).toBeGreaterThan(4);
+    for (const turn of [1, control.turns - 1])
+      await expect(scan(turn)).rejects.toMatchObject({
+        cause: { message: "caller stopped" },
+      });
   });
 });
