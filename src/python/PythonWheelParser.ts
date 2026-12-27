@@ -98,6 +98,8 @@ export const WHEEL_LIMITATIONS = {
     "No nonempty Tag field was read from WHEEL. The file name's compatibility tags could not be checked.",
   distributionMismatch:
     "The distribution name in the wheel file name differs from the Name field in METADATA after normalization.",
+  versionMismatch:
+    "The numeric release in the wheel file name differs from the Version field in METADATA.",
   buildMismatch:
     "The build tag in the file name differs from the Build field in WHEEL.",
   tagMismatch:
@@ -162,8 +164,27 @@ const RECORD_STATE_COUNTS: Readonly<
 const normalizedDistribution = (name: string): string =>
   name.toLowerCase().replace(/[-_.]+/gu, "-");
 
-const normalizedBuild = (build: string): string =>
-  build.replace(/^0+(?=\d)/u, "");
+const normalizeLeadingDigits = (value: string): string =>
+  value.replace(/^0+(?=\d)/u, "");
+
+const plainRelease = (version: string): boolean =>
+  /^\d[\d.]*$/u.test(version) &&
+  !version.endsWith(".") &&
+  !version.includes("..");
+
+const differentReleases = (named: string, declared: string): boolean => {
+  if (named === declared || !plainRelease(named) || !plainRelease(declared))
+    return false;
+  const left = named.matchAll(/\d+/gu);
+  const right = declared.matchAll(/\d+/gu);
+  for (;;) {
+    const a = left.next().value?.[0];
+    const b = right.next().value?.[0];
+    if (a === undefined && b === undefined) return false;
+    if (normalizeLeadingDigits(a ?? "0") !== normalizeLeadingDigits(b ?? "0"))
+      return true;
+  }
+};
 
 const compatibilityTagSet = (tags: readonly string[]): Set<string> => {
   const identities = new Set<string>();
@@ -457,6 +478,12 @@ export const parsePythonWheel = async (
       )
         limitations.push(WHEEL_LIMITATIONS.distributionMismatch);
       if (
+        filename !== null &&
+        metadata.version !== null &&
+        differentReleases(filename.version, metadata.version)
+      )
+        limitations.push(WHEEL_LIMITATIONS.versionMismatch);
+      if (
         distInfo !== null &&
         requiresLicenseFiles(metadata.metadata_version)
       ) {
@@ -505,7 +532,8 @@ export const parsePythonWheel = async (
         filename !== null &&
         filename.build !== null &&
         wheel.build !== null &&
-        normalizedBuild(filename.build) !== normalizedBuild(wheel.build)
+        normalizeLeadingDigits(filename.build) !==
+          normalizeLeadingDigits(wheel.build)
       )
         limitations.push(WHEEL_LIMITATIONS.buildMismatch);
       if (wheel.tags.length === 0) limitations.push(WHEEL_LIMITATIONS.noTags);

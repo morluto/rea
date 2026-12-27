@@ -558,6 +558,36 @@ it("flags a renamed distribution even when the tags and RECORD still match", asy
   expect(report.record_states.hash_mismatch).toBe(0);
 });
 
+it.each([
+  ["1.2.4", "1.2.3", true],
+  ["1.2", "1.2.0.1", true],
+  ["9007199254740992", "9007199254740993", true],
+  ["01.002.0.0", "1.2", false],
+  ["0", "00.0", false],
+  ["1.2", "1.3rc1", false],
+  ["1.3+local", "1.2", false],
+  ["1.3", "1..2", false],
+] as const)(
+  "compares plain wheel release %s with METADATA Version %s",
+  async (named, declared, mismatch) => {
+    const bytes = await pythonWheelFixture({
+      members: {
+        [`${DIST_INFO}/METADATA`]: `Metadata-Version: 2.1\nName: demo-pkg\nVersion: ${declared}\n`,
+      },
+    });
+    const report = await parse(bytes, {
+      path: `/artifacts/${PYTHON_WHEEL_FIXTURE_NAME.replace("1.2.3", named)}`,
+    });
+    expect(report.filename?.version).toBe(named);
+    expect(report.metadata?.version).toBe(declared);
+    expect(report.limitations.includes(WHEEL_LIMITATIONS.versionMismatch)).toBe(
+      mismatch,
+    );
+    expect(report.coverage.status).toBe("complete");
+    expect(report.record_states.hash_mismatch).toBe(0);
+  },
+);
+
 it("compares distribution names after folding case and runs of separators", async () => {
   const bytes = await pythonWheelFixture({
     members: {

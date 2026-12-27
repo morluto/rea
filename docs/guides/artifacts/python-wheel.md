@@ -65,6 +65,13 @@ or periods do not distinguish projects. For example, `Demo.Pkg` matches
 both spellings. Renaming a wheel can leave every recorded file digest
 intact, so the comparison is independent of `RECORD` verification.
 
+When the file name and the single `Version` field both contain only
+dot-separated decimal components, REA also reports a release mismatch.
+Following the [Python release segment rules](https://packaging.python.org/en/latest/specifications/version-specifiers/#release-segment),
+`1.02` and `1.2.0` compare equal. Both spellings remain in the report.
+REA skips this comparison for other forms, including epochs, pre-releases,
+post-releases, development releases and local versions.
+
 For metadata version 2.4 and later, the [wheel format](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#the-dist-info-licenses-directory)
 places each `License-File` under `.dist-info/licenses/`, preserving its relative
 path. REA unfolds continued lines before removing the spaces and tabs
