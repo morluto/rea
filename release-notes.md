@@ -6041,6 +6041,7 @@
 * **flutter:** mark the CLI and MCP boundary suites as distinct adapters ([#20659](https://github.com/morluto/rea/issues/20659)) ([5be87a1](https://github.com/morluto/rea/commit/5be87a1865a53ee99206e896ba90d5d8338f6cda))
 * fold boundary cases that differ only in their input ([#25952](https://github.com/morluto/rea/issues/25952)) ([9ac4ba7](https://github.com/morluto/rea/commit/9ac4ba7d69adb96da80778374518ae081ccf8777))
 * fold nine more groups of near-identical cases ([#25955](https://github.com/morluto/rea/issues/25955)) ([f6343a9](https://github.com/morluto/rea/commit/f6343a9cccdc07e123a504e442e2a3e109ce4917))
+* fold twelve pairs of near-identical cases ([#25956](https://github.com/morluto/rea/issues/25956)) ([675e714](https://github.com/morluto/rea/commit/675e7148d2f84933133e0686b277abb9600ec251))
 * follow the host in the Hopper doctor and SQLite view fixtures ([#19484](https://github.com/morluto/rea/issues/19484)) ([757a639](https://github.com/morluto/rea/commit/757a63968c8578fc65378a14ea6bf0c42925d5e1))
 * **freebuff:** share the disabled registration fixture ([#19370](https://github.com/morluto/rea/issues/19370)) ([c41fbf1](https://github.com/morluto/rea/commit/c41fbf182ffeba4b4b80976738d1264cf3b31eb2))
 * **frida:** consolidate instrumentation service cases ([#24267](https://github.com/morluto/rea/issues/24267)) ([f4be902](https://github.com/morluto/rea/commit/f4be902132c0e3c4deb8f9c56e904a6238d90087))
