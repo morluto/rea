@@ -969,6 +969,7 @@ const bink2FrameLimitations = (
     | "largest_frame_size"
   >,
   declaredEnd: number,
+  frameBytes: number | undefined,
 ): string[] => {
   const limitations: string[] = [];
   if (header.frame_count === 0)
@@ -984,6 +985,10 @@ const bink2FrameLimitations = (
   if (header.largest_frame_size > declaredEnd)
     limitations.push(
       `Bink 2 declares a largest frame of ${String(header.largest_frame_size)} bytes, exceeding the declared file size of ${String(declaredEnd)} bytes.`,
+    );
+  else if (frameBytes !== undefined && header.largest_frame_size > frameBytes)
+    limitations.push(
+      `Bink 2 declares a largest frame of ${String(header.largest_frame_size)} bytes, exceeding the ${String(frameBytes)} bytes of declared frame data after the offset table.`,
     );
   return limitations;
 };
@@ -1042,13 +1047,22 @@ export const bink2Layout = (
     audio_track_count: audioTrackCount,
     declared_size_field: declaredSizeField,
   };
-  const frameLimitations = bink2FrameLimitations(metadataBase, declaredEnd);
   const tracksOffset =
     BINK2_FIXED_HEADER_BYTES +
     (revisionChar !== null && BINK2_EXTRA_WORD_REVISIONS.has(revisionChar)
       ? 4
       : 0);
   const tracksEnd = tracksOffset + 12 * audioTrackCount;
+  const tableOffset = tracksEnd;
+  const tableBytes = (frameCount + 1) * 4;
+  const framesOffset = tableOffset + tableBytes;
+  const frameBytes = declaredEnd - framesOffset;
+  const tableBeyondDeclaredEnd = frameBytes < 0;
+  const frameLimitations = bink2FrameLimitations(
+    metadataBase,
+    declaredEnd,
+    unplaced === undefined && !tableBeyondDeclaredEnd ? frameBytes : undefined,
+  );
   if (unplaced !== undefined || tracksEnd > declaredEnd) {
     const fitted = fitRegions("bink2", [], fileSize, declaredEnd);
     return {
@@ -1085,17 +1099,11 @@ export const bink2Layout = (
       track_id: fields.u32(tracksOffset + 8 * audioTrackCount + 4 * index),
     };
   });
-  const tableOffset = tracksEnd;
-  const tableBytes = (frameCount + 1) * 4;
-  const framesOffset = tableOffset + tableBytes;
-  const tableBeyondDeclaredEnd = framesOffset > declaredEnd;
   const regions = [
     region("frame-offsets.bin", "frame-offset-table", tableOffset, tableBytes),
   ];
-  if (framesOffset < declaredEnd)
-    regions.push(
-      region("frames.bin", "frames", framesOffset, declaredEnd - framesOffset),
-    );
+  if (frameBytes > 0)
+    regions.push(region("frames.bin", "frames", framesOffset, frameBytes));
   const fitted = fitRegions("bink2", regions, fileSize, declaredEnd);
   return {
     metadata: {

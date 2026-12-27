@@ -772,6 +772,36 @@ it("keeps custom XML elements separate from VSIX metadata and assets", async () 
   ]);
 });
 
+it("reports conflicting VSIX property values even when the first agrees with package.json", async () => {
+  const report = await inspect({
+    vsixmanifest: defaultVsixManifest.replace(
+      "</Properties>",
+      `<Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.90.0"/>
+       <Property Id="Microsoft.VisualStudio.Code.Engine" Value="^1.91.0"/>
+       <Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value="extra.dep"/>
+       <Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value="demo.pack-a"/>
+       <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value=""/>
+       </Properties>`,
+    ),
+  });
+  expect(report.engine).toMatchObject({
+    vsixmanifest: "^1.74.0",
+    disagreement: false,
+  });
+  expect(report.extension_dependencies).toMatchObject({
+    vsixmanifest: ["other.dep"],
+    disagreement: false,
+  });
+  expect(
+    report.limitations.filter((line) => line.includes("conflicting values")),
+  ).toEqual([
+    expect.stringContaining("Microsoft.VisualStudio.Code.Engine"),
+    expect.stringContaining(
+      "Microsoft.VisualStudio.Code.ExtensionDependencies",
+    ),
+  ]);
+});
+
 it("inventories a package whose vsixmanifest is not well-formed XML", async () => {
   const bytes = await vsixPackageMalformedManifestFixture();
   const report = await parseReport(bytes);

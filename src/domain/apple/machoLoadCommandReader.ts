@@ -731,6 +731,12 @@ const decodeCommand = (
   | LazyLoadDylibInfoCommand
   | undefined => {
   if (command === LC.ID_DYLIB) {
+    if (slice.install_name !== null)
+      throw new MachoReadError(
+        machoFailure.malformed(
+          `load command ${index} repeats LC_ID_DYLIB in the same slice`,
+        ),
+      );
     slice.install_name = commandString(body, 24, index);
     return;
   }
