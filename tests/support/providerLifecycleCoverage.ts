@@ -1563,7 +1563,7 @@ export const PROVIDER_LIFECYCLE_COVERAGE: Readonly<
     covered(
       test(
         "src/firmware/mmio/FirmwareMmioLiteralPoolProvider.test.ts",
-        "honors cancellation during literal-pool scanning and returns typed failures",
+        "honors cancellation before and during literal-pool scanning",
       ),
       test(
         "src/firmware/mmio/FirmwareMmioProvider.test.ts",
