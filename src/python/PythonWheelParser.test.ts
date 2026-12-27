@@ -352,12 +352,15 @@ License-File: body-only
 
 it("unfolds License-File paths without collapsing spaces in the ZIP name", async () => {
   const root = `${DIST_INFO}/licenses/`;
+  const longPath = `vendor/${"a".repeat(62)}/COPYING`;
   const bytes = await pythonWheelFixture({
     members: {
       [`${DIST_INFO}/METADATA`]: [
         "Metadata-Version: 2.4",
         "Name: demo-pkg",
         "Version: 1.2.3",
+        "License-File: ",
+        ` ${longPath}`,
         "License-File: vendor/Third",
         " Party.txt",
         "license-file: two",
@@ -368,6 +371,7 @@ it("unfolds License-File paths without collapsing spaces in the ZIP name", async
         "License-File: vendor/PRESENT ",
         "License-File: vendor/MISSING\u00a0",
       ].join("\r\n"),
+      [`${root}${longPath}`]: "present",
       [`${root}vendor/Third Party.txt`]: "present",
       [`${root}two  spaces.txt`]: "present",
       [`${root}one space.txt`]: "different path",
@@ -379,7 +383,10 @@ it("unfolds License-File paths without collapsing spaces in the ZIP name", async
   expect(
     report.limitations.filter((line) => line.includes("License-File")),
   ).toEqual([
-    `License-File entries missing from "${root}": "one  space.txt", "vendor/MISSING\u00a0".`,
+    WHEEL_LIMITATIONS.missingLicenses(root, [
+      "one  space.txt",
+      "vendor/MISSING\u00a0",
+    ]),
   ]);
 });
 

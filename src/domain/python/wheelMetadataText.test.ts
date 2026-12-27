@@ -51,6 +51,15 @@ it("preserves edge whitespace in a license path after removing the header separa
   expect(pythonWheelHeaderValues(fields, "license-file")).toEqual([path]);
 });
 
+it("removes a folded separator before the first license path character", () => {
+  const { fields } = parsePythonWheelHeaders(
+    "License-File: \r\n\tvendor/COPYING \r\nLicense-File:\n \t\n\n",
+  );
+  expect(pythonWheelHeaderValues(fields, "license-file")).toEqual([
+    "vendor/COPYING ",
+  ]);
+});
+
 it("leaves a repeated single-use field unread and names it", () => {
   const { fields } = parsePythonWheelHeaders("Name: one\nName: two\n");
   const repeated: string[] = [];
