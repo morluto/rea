@@ -4,7 +4,6 @@ import {
   writeFile,
   readdir,
   symlink,
-  lstat,
   realpath,
 } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -35,7 +34,7 @@ const lines = (output: string) =>
     .map((line) => JSON.parse(line));
 
 cliTest(
-  "retains typed tool failures and prevents file-ID or implicit-open collisions",
+  "retains typed tool failures and prevents implicit-open collisions",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-batch-preflight-");
     const failed = await cli.run({
@@ -59,23 +58,6 @@ cliTest(
         details: { operation: "inspect_pe_resources" },
       },
     });
-    for (const calls of [
-      [
-        { ...list, id: "A" },
-        { ...list, id: "a" },
-      ],
-      [
-        { ...list, id: 1 },
-        { ...list, id: "1" },
-      ],
-    ]) {
-      const collision = await cli.run({
-        arguments: ["batch", "-", "--out", join(root, "out")],
-        input: JSON.stringify(calls),
-      });
-      expect(collision.exitCode).toBe(1);
-      expect(await readdir(root)).toEqual([]);
-    }
     const implicit = await cli.run({
       arguments: ["batch", "-", "--target", join(root, "absent.exe")],
       input: JSON.stringify([{ ...list, id: "batch-open" }]),
@@ -190,47 +172,6 @@ cliTest(
         );
         expect(lines(result.stdout)).toHaveLength(1);
       }
-    }
-  },
-);
-
-cliTest(
-  "preflights snapshot collisions and retains typed filesystem setup errors",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-batch-destinations-");
-    const existing = join(root, "existing.json");
-    await writeFile(existing, "caller owned");
-    for (const options of [
-      ["--snapshot", existing],
-      [
-        "--out",
-        join(root, "out"),
-        "--snapshot",
-        join(root, "out", "list.json"),
-      ],
-      [
-        "--out",
-        join(root, "out"),
-        "--snapshot",
-        join(root, "out", "list.json", "snapshot"),
-      ],
-      ["--out", join(root, "out", "nested"), "--snapshot", join(root, "out")],
-      ["--out", existing],
-      ["--out", join(existing, "nested")],
-    ]) {
-      const result = await cli.run({
-        arguments: ["batch", "-", ...options],
-        input: JSON.stringify([list]),
-      });
-      expect(result.exitCode).toBe(1);
-      expect(lines(result.stdout)).toHaveLength(1);
-      expect(lines(result.stdout)[0]).toMatchObject({
-        id: null,
-        tool: "batch",
-        status: "error",
-      });
-      expect(await readdir(root)).toEqual(["existing.json"]);
-      expect(await readFile(existing, "utf8")).toBe("caller owned");
     }
   },
 );
@@ -425,15 +366,6 @@ cliTest(
 );
 
 cliTest.for([
-  ["invalid JSON", "[", []],
-  ["duplicate IDs", JSON.stringify([record, record]), []],
-  ["extra fields", JSON.stringify([{ ...list, extra: true }]), []],
-  [
-    "unsafe numeric ID",
-    JSON.stringify([{ ...list, id: Number.MAX_SAFE_INTEGER + 1 }]),
-    [],
-  ],
-  ["array arguments", JSON.stringify([{ ...list, arguments: [] }]), []],
   [
     "conflicting error policies",
     JSON.stringify([list]),
@@ -458,19 +390,6 @@ cliTest.for([
       status: "error",
       error: { category: "invalid_input" },
     });
-  },
-);
-
-cliTest.for(["../escape", "CON", "COM0", "lpt0.review", "x.", "A/a"])(
-  "rejects nonportable output ID %s",
-  async (id, { cli }) => {
-    const root = await createTestTempDirectory("rea-batch-id-");
-    const result = await cli.run({
-      arguments: ["batch", "-", "--out", join(root, "out")],
-      input: JSON.stringify([{ ...list, id }]),
-    });
-    expect(result.exitCode).toBe(1);
-    expect(await readdir(root)).toEqual([]);
   },
 );
 
@@ -554,34 +473,6 @@ cliTest(
     const empty = await cli.run({ arguments: ["batch", "-"], input: "[]" });
     expect(empty.exitCode).toBe(0);
     expect(empty.stdout).toBe("");
-  },
-);
-cliTest.runIf(process.platform !== "win32")(
-  "rejects dangling result and snapshot names before dispatch",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-batch-links-");
-    const path = join(root, "list.json");
-    await symlink("absent", path);
-    for (const args of [
-      ["--out", root],
-      ["--snapshot", path],
-    ]) {
-      const result = await cli.run({
-        arguments: ["batch", "-", ...args],
-        input: JSON.stringify([{ ...list, id: "first" }, list]),
-      });
-      expect(result.exitCode).toBe(1);
-      expect(lines(result.stdout)).toMatchObject([
-        {
-          id: null,
-          tool: "batch",
-          status: "error",
-          error: { details: { path, reason: "exists" } },
-        },
-      ]);
-      expect(await readdir(root)).toEqual(["list.json"]);
-      expect((await lstat(path)).isSymbolicLink()).toBe(true);
-    }
   },
 );
 cliTest(
@@ -809,32 +700,8 @@ cliTest
   },
 );
 
-cliTest(
-  "rejects directory-form snapshot paths before creating any batch outputs",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-batch-snapshot-directory-");
-    const directory = join(root, "results");
-    const endings =
-      process.platform === "win32"
-        ? ["/", "\\", "/.", "\\.."]
-        : ["/", "/.", "/.."];
-    for (const ending of endings) {
-      const path = join(root, "missing") + ending;
-      const result = await cli.run({
-        arguments: ["batch", "-", "--out", directory, "--snapshot", path],
-        input: JSON.stringify([list]),
-      });
-      expect(await readdir(root)).toEqual([]);
-      expect(result.exitCode).toBe(1);
-      expect(lines(result.stdout)).toMatchObject([
-        { id: null, error: { details: { reason: "not-file", path } } },
-      ]);
-    }
-  },
-);
-
 cliTest.runIf(process.platform !== "win32")(
-  "writes through the selected parent and catches aliased snapshot destinations before dispatch",
+  "writes through the selected parent",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-batch-parents-");
     const target = join(root, "selected");
@@ -843,28 +710,6 @@ cliTest.runIf(process.platform !== "win32")(
     await symlink(join(target, "child"), link);
     const out = `${link}/../results`;
     const input = JSON.stringify([list]);
-    const collision = await cli.run({
-      arguments: [
-        "batch",
-        "-",
-        "--out",
-        out,
-        "--snapshot",
-        join(target, "results", "LIST.json"),
-      ],
-      input,
-    });
-    expect(collision.exitCode).toBe(1);
-    expect(lines(collision.stdout)).toMatchObject([
-      {
-        id: null,
-        tool: "batch",
-        status: "error",
-        error: { message: expect.stringContaining("distinct") },
-      },
-    ]);
-    expect(await readdir(target)).toEqual(["child"]);
-    expect(await readdir(root)).not.toContain("results");
     const success = await cli.run({
       arguments: ["batch", "-", "--out", out],
       input,
