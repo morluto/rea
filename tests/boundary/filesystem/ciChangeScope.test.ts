@@ -640,6 +640,7 @@ it.each([
 const fixtureLifecycleLanes = {
   apple: true,
   binary_layout: true,
+  browser: true,
   evm: true,
   apk_signature: true,
   javascript_recovery: true,
@@ -692,14 +693,13 @@ it.each([
     "scripts/lib/verifier-cleanup.mjs",
     {
       ...fixtureLifecycleLanes,
-      browser: true,
       web_runtime: true,
       web_source_map: true,
     },
   ],
   ["scripts/lib/verifier-file-sha256.mjs", { apple: true }],
   ["scripts/lib/verifier-fixture.mjs", fixtureLifecycleLanes],
-  ["scripts/lib/fixture-download.mjs", { apple: false }],
+  ["scripts/lib/fixture-download.mjs", { apple: false, browser: false }],
   ["tests/conformance/interface-builder/Main.xib", { apple: true }],
   ["tests/conformance/interface-builder/fixture.c", { apple: true }],
   ["tests/conformance/native/Assets.xcassets/Contents.json", { apple: true }],
