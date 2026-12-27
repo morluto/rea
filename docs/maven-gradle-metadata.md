@@ -200,6 +200,11 @@ non-null field among `requires`, `strictly` and `prefers`, in that order.
 `version_kind` describes that one string. Check `gradle_version` for the
 full declaration before comparing two dependencies.
 
+`unresolved` includes property references in all three selectors and in
+every `rejects` entry, even when the displayed version is literal. Repeating
+the same property across selectors in one row produces one `version` record.
+A constraint that mentions it again gets its own record.
+
 For example, a row with `requires: "1.+"`, `strictly: "[1,2)"` and
 `prefers: "1.4"` reports `version: "1.+"` and `version_kind: "dynamic"`.
 Omitting `requires` makes the displayed version the range `[1,2)`. This
