@@ -75,10 +75,13 @@ established; an access's basis follows from its `region_kind` and whether
   such as `UART[0]` and `UART[1]` for `UART[%s]`. `peripheral_name`,
   `peripheral_base` and `register_offset` are set; split-immediate
   architectures also bind the exact `<register>` name, including each
-  instance of a register array, such as `CH0` and `CH1` for `CH%s`. Registers
-  inside a `<cluster>` stay unnamed. Evidence records
-  `parameters.svd_xml_sha256` instead of the XML text. Competing declarations
-  that cover the same address leave the name `null` and add an anomaly.
+  instance of a register array, such as `CH0` and `CH1` for `CH%s`. A register
+  inside a `<cluster>` is named by its path, such as `CH0.CTRL`. Clusters that
+  use `derivedFrom` are not expanded, so their registers stay unnamed. A
+  register offset declared under competing names also stays unnamed. Evidence
+  records `parameters.svd_xml_sha256` instead of the XML text. Competing
+  declarations that cover the same address leave the name `null` and add an
+  anomaly.
 - `observed_bounds`: the address points back into
   `[base_address, base_address + file_bytes)` (`region_kind: "mapped_image"`,
   clearing Thumb bit 0 for `arm-thumb`).

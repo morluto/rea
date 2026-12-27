@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Name registers inside CMSIS-SVD clusters in `inspect_firmware_mmio` for split-immediate architectures by their path, such as `CH0.CTRL`. Before, they had no register name. Thanks @keithdawson.
+
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Honor cancellation while `inspect_keyed_archive` closes its bundle reader. Keep the decoded archive in the cancellation details and preserve pending cleanup if the close fails. [#1065](https://github.com/morluto/rea/issues/1065).

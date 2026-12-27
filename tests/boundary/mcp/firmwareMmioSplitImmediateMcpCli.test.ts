@@ -212,16 +212,17 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
     ).toBe(true);
   });
 
-  it("attributes accesses to each instance of CMSIS-SVD peripheral and register arrays through CLI and MCP", async () => {
+  it("attributes accesses to each instance of CMSIS-SVD peripheral, register and cluster arrays through CLI and MCP", async () => {
     const dir = await createTestTempDirectory("rea-fw-mmio-array-");
     const fwPath = join(dir, "riscv-array.bin");
-    const img = Buffer.alloc(16, 0);
+    const img = Buffer.alloc(20, 0);
     img.writeUInt32LE(0x400147b7, 0);
     img.writeUInt32LE(0x0047a703, 4);
     img.writeUInt32LE(0x0147a703, 8);
+    img.writeUInt32LE(0x0347a703, 12);
     await writeFile(fwPath, img);
     const svdXml =
-      "<device><peripherals><peripheral><dim>2</dim><dimIncrement>0x1000</dimIncrement><name>USART[%s]</name><baseAddress>0x40013000</baseAddress><registers><register><name>SR</name><addressOffset>0x0</addressOffset><size>32</size></register><register><name>DR</name><addressOffset>0x4</addressOffset><size>32</size></register><register><dim>2</dim><dimIncrement>4</dimIncrement><name>BUF%s</name><addressOffset>0x10</addressOffset><size>32</size></register></registers></peripheral></peripherals></device>";
+      "<device><peripherals><peripheral><dim>2</dim><dimIncrement>0x1000</dimIncrement><name>USART[%s]</name><baseAddress>0x40013000</baseAddress><registers><register><name>SR</name><addressOffset>0x0</addressOffset><size>32</size></register><register><name>DR</name><addressOffset>0x4</addressOffset><size>32</size></register><register><dim>2</dim><dimIncrement>4</dimIncrement><name>BUF%s</name><addressOffset>0x10</addressOffset><size>32</size></register><cluster><dim>2</dim><dimIncrement>0x10</dimIncrement><name>CH%s</name><addressOffset>0x20</addressOffset><register><name>CTRL</name><addressOffset>0x4</addressOffset><size>32</size></register></cluster></registers></peripheral></peripherals></device>";
 
     const client = await connectFirmwareInspectionClient("fw-mmio-array-test");
     const mcpRes = await client.callTool({
@@ -253,6 +254,13 @@ describe("inspect_firmware_mmio split-immediate CLI and MCP parity", () => {
         peripheral_base: "0x40014000",
         register_offset: "0x14",
         register_name: "BUF1",
+      },
+      {
+        address: "0x40014034",
+        peripheral_name: "USART[1]",
+        peripheral_base: "0x40014000",
+        register_offset: "0x34",
+        register_name: "CH1.CTRL",
       },
     ]);
 

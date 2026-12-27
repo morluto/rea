@@ -558,6 +558,116 @@ describe("CMSIS-SVD peripherals", () => {
     ]);
   });
 
+  it("names registers inside nested cluster arrays and leaves overlapping cluster registers unnamed", () => {
+    const svd = svdMap(`
+      <device><peripherals>
+        <peripheral>
+          <name>DMA</name><baseAddress>0x40000000</baseAddress>
+          <registers>
+            <cluster>
+              <dim>2</dim><dimIncrement>0x1000</dimIncrement>
+              <name>CH[%s]</name><addressOffset>0x100</addressOffset>
+              <register><name>CTRL</name><addressOffset>0x0</addressOffset></register>
+              <register>
+                <dim>2</dim><dimIncrement>4</dimIncrement>
+                <name>BUF%s</name><addressOffset>0x8</addressOffset>
+              </register>
+              <cluster>
+                <name>IRQ</name><addressOffset>0x20</addressOffset>
+                <register><name>MASK</name><addressOffset>0x4</addressOffset></register>
+              </cluster>
+            </cluster>
+            <cluster>
+              <name>SPI</name><addressOffset>0x40</addressOffset>
+              <register><name>CFG</name><addressOffset>0x0</addressOffset></register>
+              <register><name>SPEED</name><addressOffset>0x4</addressOffset></register>
+            </cluster>
+            <cluster>
+              <name>I2C</name><addressOffset>0x40</addressOffset>
+              <register><name>CFG</name><addressOffset>0x0</addressOffset></register>
+            </cluster>
+            <cluster>
+              <dim>2</dim>
+              <name>BAD[%s]</name><addressOffset>0x60</addressOffset>
+              <register><name>X</name><addressOffset>0x0</addressOffset></register>
+            </cluster>
+            <cluster derivedFrom="SPI"><name>COPY</name><addressOffset>0x70</addressOffset></cluster>
+            <cluster>
+              <name>PARTIAL</name><addressOffset>0x80</addressOffset>
+              <register><name>LOST</name></register>
+            </cluster>
+          </registers>
+        </peripheral>
+        <peripheral derivedFrom="DMA"><name>DMA2</name><baseAddress>0x40010000</baseAddress></peripheral>
+      </peripherals></device>
+    `);
+    const registerAt = (address: bigint) => {
+      const match = matchSvdAddress(svd.peripherals, address);
+      return match && `${match.peripheralName}.${match.registerName}`;
+    };
+    expect(
+      [
+        0x4000_0100n,
+        0x4000_010cn,
+        0x4000_0124n,
+        0x4000_1100n,
+        0x4000_1124n,
+        0x4001_1108n,
+        0x4000_0040n,
+        0x4000_0044n,
+        0x4000_0060n,
+        0x4000_0070n,
+      ].map(registerAt),
+    ).toEqual([
+      "DMA.CH[0].CTRL",
+      "DMA.CH[0].BUF1",
+      "DMA.CH[0].IRQ.MASK",
+      "DMA.CH[1].CTRL",
+      "DMA.CH[1].IRQ.MASK",
+      "DMA2.CH[1].BUF0",
+      "DMA.null",
+      "DMA.SPI.SPEED",
+      "DMA.null",
+      "DMA.null",
+    ]);
+    expect(svd.skipped).toEqual([
+      "Skipped CMSIS-SVD <cluster> array BAD[%s] in DMA without a valid positive <dim> and <dimIncrement>.",
+      "Skipped CMSIS-SVD <cluster> COPY in DMA because cluster derivedFrom inheritance is not resolved.",
+      "Skipped <register> (LOST) in DMA.PARTIAL without a valid <addressOffset>.",
+    ]);
+  });
+
+  it("charges nested cluster arrays and stops them at the end of the address space", () => {
+    const clusterOf = (dim: string, offset: string, inner: string) =>
+      `<device><peripherals><peripheral><name>P</name><baseAddress>0</baseAddress><registers><cluster><dim>${dim}</dim><dimIncrement>4</dimIncrement><name>C%s</name><addressOffset>${offset}</addressOffset>${inner}</cluster></registers></peripheral></peripherals></device>`;
+    const register =
+      "<register><name>R</name><addressOffset>0</addressOffset></register>";
+    const outOfRange = register.replace(
+      "<addressOffset>0<",
+      "<addressOffset>0xfffffffffffffffc<",
+    );
+    for (const inner of [
+      register,
+      `<cluster><dim>4294967295</dim><dimIncrement>4</dimIncrement><name>D%s</name><addressOffset>4</addressOffset>${outOfRange}</cluster>`,
+    ]) {
+      expect(
+        parseSvdPeripheralMap(clusterOf("4294967295", "0", inner)),
+      ).toMatchObject({
+        ok: false,
+        error: {
+          failure: { kind: "limit", limit: { name: "max_svd_expanded_chars" } },
+        },
+      });
+    }
+    expect([
+      ...svdMap(clusterOf("4", "0xfffffffffffffff8", register)).peripherals[0]!
+        .registers,
+    ]).toEqual([
+      [0xffff_ffff_ffff_fff8n, { name: "C0.R", sizeBits: null }],
+      [0xffff_ffff_ffff_fffcn, { name: "C1.R", sizeBits: null }],
+    ]);
+  });
+
   it("charges each register array instance and stops arrays at the end of the address space", () => {
     const arrayOf = (dim: string, offset: string) =>
       `<device><peripherals><peripheral><name>P</name><baseAddress>0</baseAddress><registers><register><dim>${dim}</dim><dimIncrement>4</dimIncrement><name>R[%s]</name><addressOffset>${offset}</addressOffset></register></registers></peripheral></peripherals></device>`;

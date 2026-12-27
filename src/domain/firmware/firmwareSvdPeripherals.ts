@@ -225,6 +225,119 @@ const readSvdDimArray = (el: Element, rawName: string): SvdDimArray | null => {
   };
 };
 
+const svdRegisterBytes = (sizeBits: number | null): bigint =>
+  BigInt(Math.max(1, (sizeBits ?? 32) >> 3));
+
+interface SvdRegisterItem {
+  readonly offset: bigint;
+  readonly array: SvdDimArray;
+  readonly content:
+    | { readonly kind: "register"; readonly sizeBits: number | null }
+    | { readonly kind: "cluster"; readonly items: readonly SvdRegisterItem[] };
+}
+
+const readSvdRegisterItems = (
+  containerEl: Element,
+  owner: string,
+  skipped: string[],
+): readonly SvdRegisterItem[] => {
+  const skip = (diagnostic: string): void => {
+    if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) skipped.push(diagnostic);
+  };
+  const items: SvdRegisterItem[] = [];
+  for (const kind of ["register", "cluster"] as const) {
+    for (const el of xmlChildrenNamed(containerEl, kind)) {
+      const name = xmlFirstChildTrimmedText(el, "name");
+      const offset = parseBigUint(
+        xmlFirstChildTrimmedText(el, "addressOffset"),
+      );
+      if (name === null || offset === null) {
+        skip(
+          `Skipped <${kind}> (${name ?? "unnamed"}) in ${owner} without a valid <addressOffset>.`,
+        );
+        continue;
+      }
+      if (kind === "cluster" && el.hasAttribute("derivedFrom")) {
+        skip(
+          `Skipped CMSIS-SVD <cluster> ${name} in ${owner} because cluster derivedFrom inheritance is not resolved.`,
+        );
+        continue;
+      }
+      const array = readSvdDimArray(el, name);
+      if (array === null) {
+        skip(
+          `Skipped CMSIS-SVD <${kind}> array ${name} in ${owner} without a valid positive <dim> and <dimIncrement>.`,
+        );
+        continue;
+      }
+      if (kind === "register") {
+        const size = parseBigUint(xmlFirstChildTrimmedText(el, "size"));
+        const sizeBits = size !== null && size <= 64n ? Number(size) : null;
+        if (offset + svdRegisterBytes(sizeBits) > MAX_ADDR_SPACE_END) {
+          skip(
+            `Skipped <register> (${name}) in ${owner} without a valid <addressOffset>.`,
+          );
+          continue;
+        }
+        items.push({ offset, array, content: { kind, sizeBits } });
+        continue;
+      }
+      const children = readSvdRegisterItems(el, `${owner}.${name}`, skipped);
+      if (children.length > 0) {
+        items.push({ offset, array, content: { kind, items: children } });
+      }
+    }
+  }
+  return items;
+};
+
+interface SvdRegisterLayout {
+  readonly registers: ReadonlyMap<bigint, SvdRegisterDescriptor>;
+  readonly maxRegEnd: bigint;
+}
+
+const expandSvdRegisters = (
+  rootItems: readonly SvdRegisterItem[],
+  chargeName: (nameLength: number) => SvdPeripheralParseError | null,
+): Result<SvdRegisterLayout, SvdPeripheralParseError> => {
+  const registers = new Map<bigint, SvdRegisterDescriptor>();
+  let maxRegEnd = 4n;
+  const expand = (
+    items: readonly SvdRegisterItem[],
+    base: bigint,
+    prefix: string,
+  ): SvdPeripheralParseError | null => {
+    for (const { offset: itemOffset, array, content } of items) {
+      const minimumBytes =
+        content.kind === "register" ? svdRegisterBytes(content.sizeBits) : 1n;
+      for (let idx = 0; idx < array.count; idx += 1) {
+        const offset = base + itemOffset + BigInt(idx) * array.increment;
+        const end = offset + minimumBytes;
+        if (end > MAX_ADDR_SPACE_END) break;
+        const limitErr = chargeName(prefix.length + array.names.lengthAt(idx));
+        if (limitErr !== null) return limitErr;
+        const name = `${prefix}${array.names.nameAt(idx)}`;
+        if (content.kind === "cluster") {
+          const nestedErr = expand(content.items, offset, `${name}.`);
+          if (nestedErr !== null) return nestedErr;
+          continue;
+        }
+        if (end > maxRegEnd) maxRegEnd = end;
+        const { sizeBits } = content;
+        const prior = registers.get(offset);
+        if (prior !== undefined && prior.name !== name) {
+          registers.set(offset, { name: null, sizeBits });
+        } else if (prior === undefined) {
+          registers.set(offset, { name, sizeBits });
+        }
+      }
+    }
+    return null;
+  };
+  const limitErr = expand(rootItems, 0n, "");
+  return limitErr === null ? ok({ registers, maxRegEnd }) : err(limitErr);
+};
+
 export const parseSvdPeripheralMap = (
   svdXml: string,
   options?: SvdParseOptions,
@@ -347,58 +460,12 @@ export const parseSvdPeripheralMap = (
       ownAddressBlocks = coalesceAddressBlocks(rawBlocks);
     }
 
-    const ownRegisters = new Map<bigint, SvdRegisterDescriptor>();
-    let ownMaxRegEnd = 4n;
     const regsEl = xmlFirstChildNamed(pEl, "registers");
-    if (regsEl !== undefined) {
-      for (const rEl of xmlChildrenNamed(regsEl, "register")) {
-        const rName = xmlFirstChildTrimmedText(rEl, "name");
-        const rOff = parseBigUint(
-          xmlFirstChildTrimmedText(rEl, "addressOffset"),
-        );
-        const rSize = parseBigUint(xmlFirstChildTrimmedText(rEl, "size"));
-        const sizeBits = rSize !== null && rSize <= 64n ? Number(rSize) : null;
-        const byteWidth = BigInt(Math.max(1, (sizeBits ?? 32) >> 3));
-        if (
-          rName === null ||
-          rOff === null ||
-          rOff + byteWidth > MAX_ADDR_SPACE_END
-        ) {
-          if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
-            skipped.push(
-              `Skipped <register> (${rName ?? "unnamed"}) in ${pName} without a valid <addressOffset>.`,
-            );
-          }
-          continue;
-        }
-        const registerArray = readSvdDimArray(rEl, rName);
-        if (registerArray === null) {
-          if (skipped.length < MAX_SKIPPED_DIAGNOSTICS) {
-            skipped.push(
-              `Skipped CMSIS-SVD <register> array ${rName} in ${pName} without a valid positive <dim> and <dimIncrement>.`,
-            );
-          }
-          continue;
-        }
-        for (let idx = 0; idx < registerArray.count; idx += 1) {
-          const offset = rOff + BigInt(idx) * registerArray.increment;
-          const registerEnd = offset + byteWidth;
-          if (registerEnd > MAX_ADDR_SPACE_END) break;
-          const limitErr = chargeExpandedChars(
-            pName.length + registerArray.names.lengthAt(idx) + 1,
-          );
-          if (limitErr !== null) return err(limitErr);
-          if (registerEnd > ownMaxRegEnd) ownMaxRegEnd = registerEnd;
-          const name = registerArray.names.nameAt(idx);
-          const prior = ownRegisters.get(offset);
-          if (prior !== undefined && prior.name !== name) {
-            ownRegisters.set(offset, { name: null, sizeBits });
-          } else if (prior === undefined) {
-            ownRegisters.set(offset, { name, sizeBits });
-          }
-        }
-      }
-    }
+    const ownLayout = expandSvdRegisters(
+      regsEl === undefined ? [] : readSvdRegisterItems(regsEl, pName, skipped),
+      (nameLength) => chargeExpandedChars(pName.length + nameLength + 1),
+    );
+    if (!ownLayout.ok) return ownLayout;
 
     const derivedAttr = pEl.getAttribute("derivedFrom");
     const instancesErr = addInstances(pName, base, array, {
@@ -407,8 +474,8 @@ export const parseSvdPeripheralMap = (
           ? derivedAttr.trim()
           : null,
       ownAddressBlocks,
-      ownRegisters,
-      ownMaxRegEnd,
+      ownRegisters: ownLayout.value.registers,
+      ownMaxRegEnd: ownLayout.value.maxRegEnd,
     });
     if (instancesErr !== null) return err(instancesErr);
   }
