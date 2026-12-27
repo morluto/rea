@@ -10,6 +10,7 @@ import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
 import { extractArtifact } from "./extraction/ArtifactExtraction.js";
 import { ApplePefArtifactReader } from "./ApplePefArtifactReader.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
+import { PEF_MAX_INLINE_IMPORTED_SYMBOLS } from "../domain/apple/pef.js";
 import {
   SAMPLE_CONST_DATA,
   SAMPLE_PIDATA,
@@ -191,6 +192,62 @@ it.each([
     ]);
   },
 );
+
+it("reports a PEF re-export past the imported symbol table without losing the loader records", async () => {
+  const bytes = applePefContainer({
+    loader: {
+      exportedSymbols: [
+        { name: "Last", sectionIndex: -3, symbolValue: 2 },
+        { name: "Missing", sectionIndex: -3, symbolValue: 3 },
+        { name: "Absolute", sectionIndex: -2, symbolValue: 3 },
+      ],
+    },
+  });
+  const path = await writePef("reexports.pef", bytes);
+  const { coverage, metadata } = await readAll(
+    closedAfterTest(new ApplePefArtifactReader(path)),
+  );
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        "PEF exported symbol 1 re-exports index 3 outside the 3-entry imported symbol table.",
+      ],
+    },
+  ]);
+  expect(metadata?.loader?.exported_symbols).toMatchObject([
+    { name: "Last", section_index: -3, symbol_value: 2 },
+    { name: "Missing", section_index: -3, symbol_value: 3 },
+    { name: "Absolute", section_index: -2, symbol_value: 3 },
+  ]);
+});
+
+it("accepts a PEF re-export of an import omitted by the inline ceiling", async () => {
+  const count = PEF_MAX_INLINE_IMPORTED_SYMBOLS + 1;
+  const bytes = applePefContainer({
+    loader: {
+      importedLibraries: [{ name: "Lib", importedSymbolCount: count }],
+      importedSymbols: Array.from({ length: count }, (_, i) => ({
+        name: `imp${i}`,
+      })),
+      exportedSymbols: [
+        { name: "Last", sectionIndex: -3, symbolValue: count - 1 },
+      ],
+    },
+  });
+  const path = await writePef("omitted-import.pef", bytes);
+  const { coverage } = await readAll(
+    closedAfterTest(new ApplePefArtifactReader(path)),
+  );
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        expect.stringContaining("1 omitted past the inline ceiling"),
+      ],
+    },
+  ]);
+});
 
 it("reports bytes between sections as unknown coverage", async () => {
   const container = applePefContainer();

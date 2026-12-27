@@ -108,7 +108,9 @@ and reports the following fields:
 - `exported_symbols`: export key table lengths combined with 10-byte export
   records giving symbol name, `symbol_class`, `symbol_value`, and signed
   `section_index` (`-2` absolute, `-3` re-exported import, or container section
-  index).
+  index). For a re-export, `symbol_value` is a zero-based index into the
+  imported symbol table. An index at or above `total_imported_symbol_count`
+  leaves the export visible and makes coverage `unknown`.
 - `omitted_imported_libraries`, `omitted_imported_symbols`, and
   `omitted_exported_symbols` record counts past the inline retention ceilings
   or truncated past the end of the loader section.

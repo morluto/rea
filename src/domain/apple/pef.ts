@@ -424,10 +424,12 @@ const checkLoaderEntryPointSection = (
   );
 };
 
-const checkExportedSymbolSection = (
+const checkExportedSymbolReference = (
   symbolIndex: number,
   sectionIndex: number,
+  symbolValue: number,
   containerSectionCount: number,
+  totalImportedSymbolCount: number,
   notes: Notes,
 ): void => {
   if (sectionIndex >= 0) {
@@ -437,7 +439,14 @@ const checkExportedSymbolSection = (
     );
     return;
   }
-  if (sectionIndex === -2 || sectionIndex === -3) return;
+  if (sectionIndex === -2) return;
+  if (sectionIndex === -3) {
+    if (symbolValue >= totalImportedSymbolCount)
+      notes.add(
+        `PEF exported symbol ${symbolIndex} re-exports index ${symbolValue} outside the ${totalImportedSymbolCount}-entry imported symbol table.`,
+      );
+    return;
+  }
   notes.add(
     `PEF exported symbol ${symbolIndex} has unknown special section index ${sectionIndex}.`,
   );
@@ -759,10 +768,12 @@ const parseLoaderSection = (
         notes.add(
           `PEF exported symbol ${index} has unknown symbol class ${symbolClassCode}.`,
         );
-      checkExportedSymbolSection(
+      checkExportedSymbolReference(
         index,
         sectionIndexWord,
+        symbolValue,
         containerSectionCount,
+        totalImportedSymbolCount,
         notes,
       );
       const nameOffset = classAndName & 0x00ff_ffff;
