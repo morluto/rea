@@ -6539,6 +6539,7 @@
 * **swf:** keep clip handlers readable across bitmap cache values ([#23883](https://github.com/morluto/rea/issues/23883)) ([887ef3b](https://github.com/morluto/rea/commit/887ef3bff348850c29d9a5042f3b7ceaa7c2a1ba))
 * **swf:** round-trip a typed ActionScript class through CLI and MCP ([#23698](https://github.com/morluto/rea/issues/23698)) ([329142f](https://github.com/morluto/rea/commit/329142ff4026a4542ec60cdf6d62c3ecfb2e57f1))
 * **swf:** use the test deadline for preview processes ([#25063](https://github.com/morluto/rea/issues/25063)) ([172d561](https://github.com/morluto/rea/commit/172d5615bb20c9cd931604fa5ff0c335cdb49724))
+* table repeated refusal and format cases ([#25989](https://github.com/morluto/rea/issues/25989)) ([bdd31fa](https://github.com/morluto/rea/commit/bdd31fa2eb1090e7744ba7573603b5866d83a111))
 * **targets:** drop file repeats of parser rules ([#25837](https://github.com/morluto/rea/issues/25837)) ([6445666](https://github.com/morluto/rea/commit/6445666d3aaf58eca6e4fd904977b4ef53f3ff51))
 * **uefi:** cover suppressed abort during worker startup ([#19774](https://github.com/morluto/rea/issues/19774)) ([f4fbec9](https://github.com/morluto/rea/commit/f4fbec9624c54760f0fde4f10d42ca473cbb777d))
 * **uefi:** share the provider fixture across extraction cases ([#24834](https://github.com/morluto/rea/issues/24834)) ([9422a63](https://github.com/morluto/rea/commit/9422a6386a1fdcb3d04b2a7cea5854b20ca2992e))
