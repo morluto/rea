@@ -122,6 +122,19 @@ export const parsePsxExe = (
     limitations.push(
       `PS-X EXE header reserved bytes at 0x38..0x4B contain ${String(reserved.filter((byte) => byte !== 0).length)} nonzero byte(s), the first at offset 0x${(0x38 + firstReservedNonzero).toString(16)}; they are not interpreted.`,
     );
+  const markerField = header.subarray(
+    PSX_EXE_FIELD.regionMarker,
+    PSX_EXE_HEADER_BYTES,
+  );
+  const markerEnd = markerField.indexOf(0);
+  if (markerEnd >= 0) {
+    const tail = markerField.subarray(markerEnd + 1);
+    const firstTailNonzero = tail.findIndex((byte) => byte !== 0);
+    if (firstTailNonzero >= 0)
+      limitations.push(
+        `PS-X EXE header region marker has ${String(tail.filter((byte) => byte !== 0).length)} nonzero byte(s) after its terminator, the first at offset 0x${(PSX_EXE_FIELD.regionMarker + markerEnd + 1 + firstTailNonzero).toString(16)}; they are not interpreted.`,
+      );
+  }
 
   const text = {
     address: word(PSX_EXE_FIELD.textAddress),
@@ -148,9 +161,7 @@ export const parsePsxExe = (
     base: word(PSX_EXE_FIELD.stackBase),
     offset: word(PSX_EXE_FIELD.stackOffset),
   };
-  const marker = nulTerminatedPrintableAscii(
-    header.subarray(PSX_EXE_FIELD.regionMarker, PSX_EXE_HEADER_BYTES),
-  );
+  const marker = nulTerminatedPrintableAscii(markerField);
   const region = REGIONS.get(marker) ?? null;
   const textLength = Math.min(text.size, available);
 

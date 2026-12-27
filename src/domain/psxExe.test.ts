@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { recognizeFullBuffer as recognize } from "../../tests/fixtures/artifactFormatRecognition.js";
 import { psxExeMetadataSchema } from "./formatMetadata/psxExeMetadata.js";
-import { parsePsxExe, PSX_EXE_MAGIC } from "./psxExe.js";
+import { parsePsxExe, PSX_EXE_HEADER_BYTES, PSX_EXE_MAGIC } from "./psxExe.js";
 import { psxExe } from "./psxExe.fixture.js";
 
 const parse = (exe: Buffer) => parsePsxExe(exe, exe.length);
@@ -99,6 +99,24 @@ describe("PS-X EXE header", () => {
     expect(parse(exe).limitations).toEqual([
       "PS-X EXE header reserved bytes at 0x38..0x4B contain 2 nonzero byte(s), the first at offset 0x38; they are not interpreted.",
     ]);
+  });
+
+  it("reports nonzero bytes after the region marker terminator", () => {
+    const exe = psxExe({ marker: "homebrew" });
+    exe[0x55] = 0x7f;
+    exe[0x7ff] = 0x01;
+    const image = parse(exe);
+    expect(image.metadata.region_marker).toBe("homebrew");
+    expect(image.limitations).toEqual([
+      "PS-X EXE header region marker has 2 nonzero byte(s) after its terminator, the first at offset 0x55; they are not interpreted.",
+    ]);
+  });
+
+  it("keeps a marker that fills its field without a terminator", () => {
+    const marker = "A".repeat(PSX_EXE_HEADER_BYTES - 0x4c);
+    const image = parse(psxExe({ marker }));
+    expect(image.metadata.region_marker).toBe(marker);
+    expect(image.limitations).toEqual([]);
   });
 
   it("refuses a non-integer file size", () => {
