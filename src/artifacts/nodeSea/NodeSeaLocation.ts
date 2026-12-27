@@ -69,7 +69,6 @@ import {
 } from "../../domain/apple/machoContainer.js";
 import { readElfFixedHeader } from "../../domain/elfFixedHeader.js";
 import {
-  MACHO_LOAD_COMMAND_HEADER_BYTES,
   MachoLoadCommandCursor,
   readMachoLoadCommandTableHeader,
 } from "../../domain/apple/machoLoadCommands.js";
@@ -434,19 +433,16 @@ const locateThinMachO = async (
   const cursor = new MachoLoadCommandCursor(framing.value);
   while (cursor.nextOffset !== null) {
     abortIfNeeded(carrier.signal);
-    const start = cursor.nextOffset;
-    const remaining = commands.subarray(start);
-    const read = cursor.read(remaining);
+    const read = cursor.read(commands.subarray(cursor.nextOffset));
     if (!read.ok) {
       if (found.length === 0) break;
-      if (remaining.length < MACHO_LOAD_COMMAND_HEADER_BYTES)
+      if (read.error.kind === "truncated")
         throw truncatedArtifact("node-sea", NODE_SEA_MACHO_COMMANDS_TRUNCATED, {
           field: "load_command",
-          offset: base + headerSize + start,
-          availableBytes: remaining.length,
-          requiredBytes: MACHO_LOAD_COMMAND_HEADER_BYTES,
+          offset: base + headerSize + read.error.offset,
+          ...read.error.extent,
         });
-      throw formatFailure(`Mach-O Node SEA ${read.error}`);
+      throw formatFailure(`Mach-O Node SEA ${read.error.message}`);
     }
     const { command: cmd, offset, size } = read.value;
     if (cmd === LC.SEGMENT || cmd === LC.SEGMENT_64) {
