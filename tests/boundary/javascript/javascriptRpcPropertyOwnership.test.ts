@@ -1,19 +1,14 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import {
-  analyzeJavaScriptDirectory,
-  runNodeJsonControl,
-} from "../../support/cli/javascriptApplication.js";
+import { runNodeJsonControl } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-cliTest(
-  "retains standalone GraphQL sources and only suppresses owned copies",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-graphql-source-");
-    await writeFixtureFiles(root, {
-      "classic.js": `
+it("retains standalone GraphQL sources and only suppresses owned copies", async () => {
+  const root = await createTestTempDirectory("rea-graphql-source-");
+  await writeFixtureFiles(root, {
+    "classic.js": `
         const document = {
           kind: "OperationDefinition", operation: "query",
           name: { kind: "Name", value: "ClassicSource" },
@@ -23,7 +18,7 @@ cliTest(
           } },
         };
       `,
-      "entry.mjs": `
+    "entry.mjs": `
         const source = {
           body: "query Standalone { viewer { id } }",
           locationOffset: { line: 1, column: 1 },
@@ -65,48 +60,45 @@ cliTest(
         };
         exposedDocument.loc.source = {};
       `,
-    });
-    const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
-    const operations = result.graph.nodes
-      .filter((node) => node.kind === "endpoint")
-      .flatMap((node) => node.observations)
-      .filter(({ properties }) => properties.mechanism === "graphql:query");
-    expect(operations.map(({ properties }) => properties.value).sort()).toEqual(
-      [
-        "ChangedSource",
-        "ChangedSource",
-        "ClassicSource",
-        "ClassicSource",
-        "Compiled",
-        "ExposedSource",
-        "ExposedSource",
-        "Independent",
-        "Independent",
-        "Standalone",
-      ],
-    );
-    for (const observation of operations)
-      expect(observation.evidence).toMatchObject({
-        authority: "ast-static-analysis",
-        state: "observed",
-        artifact: { available: true },
-        location: {
-          available: true,
-          value: {
-            kind: "source-range",
-            source:
-              observation.properties.value === "ClassicSource"
-                ? "classic.js"
-                : "entry.mjs",
-          },
+  });
+  const result = await analyzeJavaScriptFixtureResult(root);
+  const operations = result.graph.nodes
+    .filter((node) => node.kind === "endpoint")
+    .flatMap((node) => node.observations)
+    .filter(({ properties }) => properties.mechanism === "graphql:query");
+  expect(operations.map(({ properties }) => properties.value).sort()).toEqual([
+    "ChangedSource",
+    "ChangedSource",
+    "ClassicSource",
+    "ClassicSource",
+    "Compiled",
+    "ExposedSource",
+    "ExposedSource",
+    "Independent",
+    "Independent",
+    "Standalone",
+  ]);
+  for (const observation of operations)
+    expect(observation.evidence).toMatchObject({
+      authority: "ast-static-analysis",
+      state: "observed",
+      artifact: { available: true },
+      location: {
+        available: true,
+        value: {
+          kind: "source-range",
+          source:
+            observation.properties.value === "ClassicSource"
+              ? "classic.js"
+              : "entry.mjs",
         },
-      });
-    expect(result.statistics.parse_failures).toBe(0);
-    expect(result.graph.coverage.status).toBe("complete");
-  },
-);
+      },
+    });
+  expect(result.statistics.parse_failures).toBe(0);
+  expect(result.graph.coverage.status).toBe("complete");
+});
 
-cliTest("retains only final known RPC object properties", async ({ cli }) => {
+it("retains only final known RPC object properties", async () => {
   const root = await createTestTempDirectory("rea-rpc-properties-");
   await writeFixtureFiles(root, {
     "entry.mjs": `
@@ -139,7 +131,7 @@ cliTest("retains only final known RPC object properties", async ({ cli }) => {
     "mutation",
     "Current",
   ]);
-  const { graph } = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const { graph } = await analyzeJavaScriptFixtureResult(root);
   const endpoints = graph.nodes
     .filter((node) => node.kind === "endpoint")
     .flatMap((node) => node.observations)

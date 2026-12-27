@@ -1,11 +1,10 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-cliTest("preserves route flags and lexical RPC names", async ({ cli }) => {
+it("preserves route flags and lexical RPC names", async () => {
   const root = await createTestTempDirectory("rea-route-rpc-identity-");
   await writeFixtureFiles(root, {
     "entry.ts": `
@@ -22,7 +21,7 @@ cliTest("preserves route flags and lexical RPC names", async ({ cli }) => {
         }
       `,
   });
-  const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const result = await analyzeJavaScriptFixtureResult(root);
   expect(result.statistics.parse_failures).toBe(0);
   const inventory = result.route_inventory;
   expect(inventory?.routes).toMatchObject([
@@ -56,7 +55,7 @@ cliTest("preserves route flags and lexical RPC names", async ({ cli }) => {
   expect(operations).toEqual(["archive", "history.list"]);
 });
 
-cliTest("retains anchored reserved-prefix route constants", async ({ cli }) => {
+it("retains anchored reserved-prefix route constants", async () => {
   const root = await createTestTempDirectory("rea-route-reserved-prefix-");
   const patterns = [
     ["/_next/status", "/_next/help"],
@@ -79,7 +78,7 @@ cliTest("retains anchored reserved-prefix route constants", async ({ cli }) => {
           "/unanchored/noise",
         ])};`,
   });
-  const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const result = await analyzeJavaScriptFixtureResult(root);
   const inventory = result.route_inventory;
   const routes = inventory?.routes ?? [];
   expect(routes.map(({ path }) => path).sort()).toEqual(patterns.flat().sort());
