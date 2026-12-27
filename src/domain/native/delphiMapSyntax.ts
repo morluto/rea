@@ -12,7 +12,7 @@ type DelphiMapHeader =
         | "by_name"
         | "by_value"
         | "segments"
-        | "structure"
+        | "segment_summary"
         | "resource-end"
         | "malformed-lines";
     }
@@ -21,7 +21,7 @@ type DelphiMapHeader =
 
 const SOURCE_PREFIX = "Line numbers for";
 const SOURCE_SECTION = /\)[ \t]+segment[ \t]+/gu;
-const NON_LOOKUP_HEADER = /^Start[ \t]+Length[ \t]+Name[ \t]+Class$/iu;
+const SEGMENT_SUMMARY_HEADER = /^Start[ \t]+Length[ \t]+Name[ \t]+Class$/iu;
 const ENTRY_POINT = /^Program entry point at[ \t]+([0-9a-f]+:[0-9a-f]+)$/iu;
 
 export const delphiMapLines = (text: string) =>
@@ -58,7 +58,7 @@ export const parseDelphiMapHeader = (
   if (/^Address[ \t]+Publics by Value$/u.test(line))
     return { kind: "by_value" };
   if (/^Detailed map of segments$/iu.test(line)) return { kind: "segments" };
-  if (NON_LOOKUP_HEADER.test(line)) return { kind: "structure" };
+  if (SEGMENT_SUMMARY_HEADER.test(line)) return { kind: "segment_summary" };
   const entryAddress = ENTRY_POINT.exec(line)?.[1];
   if (entryAddress !== undefined)
     return { kind: "entry-point", address: entryAddress };

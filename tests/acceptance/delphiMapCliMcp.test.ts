@@ -254,6 +254,86 @@ fileInspectionTest(
 );
 
 fileInspectionTest(
+  "reports the linker segment summary independently of detailed MAP segments",
+  async ({ client }) => {
+    const text = [
+      "Start Length Name Class",
+      "0001:00404000 00000080H .text CODE",
+      "0002:00410000 BADLENGTH .bad DATA",
+      "0003:00412000 00000020H .data DATA",
+      "Detailed map of segments",
+      "0001:0000 0002 C=CODE S=.text G=(none) M=UnitA ACBP=79",
+    ].join("\r\n");
+    const path = await createTestTempFile(
+      "rea-delphi-summary-",
+      "program.map",
+      text,
+    );
+    const args = { path, collection: "segment_summary", limit: 1 };
+    const result = await runCli(path, [
+      "--collection",
+      args.collection,
+      "--limit",
+      "1",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const summary = await callStructured(client, operation, args);
+    expectCliMcpEvidenceParity(result.json, summary, path);
+    const report = schema.parse(summary).normalized_result;
+    expect(report).toMatchObject({
+      executable_association: "unverified",
+      collection: "segment_summary",
+      tables: {
+        segment_summary: {
+          first_header_line: 1,
+          malformed_rows: 1,
+          first_malformed_line: 3,
+        },
+      },
+      rows: [
+        {
+          kind: "segment_summary",
+          address: "0001:00404000",
+          length_hex: "00000080",
+          segment_name: ".text",
+          segment_class: "CODE",
+          map_line: 2,
+        },
+      ],
+      page: {
+        status: "partial",
+        table_present: true,
+        observed_matches: 2,
+        next_offset: 1,
+      },
+    });
+    expect(report.tables).not.toHaveProperty("segments");
+    const next = schema.parse(
+      await callStructured(client, operation, { ...args, offset: 1 }),
+    ).normalized_result;
+    expect(next.rows).toMatchObject([
+      { address: "0003:00412000", map_line: 4 },
+    ]);
+    expect(next.page.next_offset).toBeNull();
+
+    const fromStart = schema.parse(
+      await callStructured(client, operation, { ...args, address: "3:412000" }),
+    ).normalized_result;
+    expect(fromStart.page.observed_matches).toBe(1);
+    expect(fromStart.rows).toMatchObject([{ address: "0003:00412000" }]);
+
+    const detailed = schema.parse(
+      await callStructured(client, operation, { path, collection: "segments" }),
+    ).normalized_result;
+    expect(detailed.tables).not.toHaveProperty("segment_summary");
+    expect(detailed.page.status).toBe("complete");
+    expect(detailed.rows).toMatchObject([
+      { kind: "segment", address: "0001:0000", module: "UnitA", map_line: 6 },
+    ]);
+  },
+);
+
+fileInspectionTest(
   "keeps delimited MAP source pairs after malformed line numbers and coordinates",
   async ({ client }) => {
     const path = await createTestTempFile(
