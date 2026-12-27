@@ -8,7 +8,10 @@ import {
   type RttiClasses,
 } from "../../domain/native/cppClasses.js";
 import { readMsvcTypeName } from "../../domain/native/msvcTypeName.js";
-import { cppRecordBudget, type AdmitCppRecords } from "./CppRecordBudget.js";
+import {
+  cppRecordBudget,
+  type AdmitCppRecords,
+} from "../cpp/CppRecordBudget.js";
 import {
   readRttiBases,
   readRttiLocator,

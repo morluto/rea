@@ -401,7 +401,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_cpp_classes", evidenceEffects),
     kind: "native-provider",
     description:
-      "List the C++ classes in an x86, x64 or ARM64 PE image from its MSVC RTTI: names, bases, and vftables with their virtual functions, jump thunks followed. kind mfc reads MFC CRuntimeClass records, which exist without RTTI: object size, schema number, CreateObject, base, vftables and Serialize. mfc-serializable finds the classes that define a saved-file format. No execution or disassembler.",
+      "List the C++ classes in a PE image (MSVC RTTI) or an ELF program or library such as an Android .so (GCC or Clang RTTI): names, bases, and vftables with their virtual functions. For PE, kind mfc reads MFC CRuntimeClass records, which exist without RTTI: object size, schema number, CreateObject, base, vftables and Serialize. mfc-serializable finds the classes that define a saved-file format. No execution or disassembler.",
     inputSchema: inspectCppClassesInputSchema,
     outputSchema: evidenceResultOf(cppClassesSchema),
     examples: [

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 
 import { toolContract } from "../../src/contracts/toolContracts.js";
+import { buildItaniumImage } from "../fixtures/itaniumImage.js";
 import { buildMfcImage } from "../fixtures/mfcImage.js";
 import { buildRttiImage } from "../fixtures/rttiImage.js";
 import {
@@ -109,6 +110,57 @@ cliTest(
         ownerResponse.structuredContent,
       ).normalized_result,
     ).toEqual(ownerReport);
+
+    const libraryPath = join(root, "libshape.so");
+    const library = buildItaniumImage([
+      { type: "5Shape", vftables: [{ slots: ["code"] }] },
+      {
+        type: "6Circle",
+        bases: [{ type: "5Shape" }],
+        vftables: [{ slots: ["code", { symbol: "draw" }] }],
+      },
+    ]);
+    await writeFile(libraryPath, library.bytes);
+    const elf = await cli.run({
+      arguments: [
+        "inspect-cpp-classes",
+        libraryPath,
+        "--name",
+        "Circle",
+        "--slots",
+        "--json",
+      ],
+    });
+    expect(elf.exitCode, elf.stderr).toBe(0);
+    const elfEvidence = toolContract("inspect_cpp_classes").outputSchema.parse(
+      elf.json,
+    );
+    expect(elfEvidence).toMatchObject({
+      subject: { identity: { format: "elf", architecture: "x86_64" } },
+      normalized_result: {
+        source: "itanium-rtti",
+        page: { total: 1 },
+        classes: [
+          {
+            name: "Circle",
+            bases: [{ index: 0, name: "Shape" }],
+            vftables: [
+              { slot_count: 2, imported_slots: [{ slot: 1, symbol: "draw" }] },
+            ],
+          },
+        ],
+      },
+    });
+    const elfResponse = await call("inspect_cpp_classes", {
+      path: libraryPath,
+      name: "Circle",
+      slots: true,
+    });
+    expect(
+      toolContract("inspect_cpp_classes").outputSchema.parse(
+        elfResponse.structuredContent,
+      ).normalized_result,
+    ).toEqual(elfEvidence.normalized_result);
 
     const truncated = join(root, "truncated.exe");
     await writeFile(truncated, bytes.subarray(0, 0x2000));

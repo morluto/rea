@@ -1,16 +1,19 @@
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import type { Evidence } from "../../domain/evidence.js";
+import { elfArchitecture } from "../../domain/elfFixedHeader.js";
+import type { Evidence, EvidenceProvider } from "../../domain/evidence.js";
 import {
   cppClassesSchema,
   inspectCppClassesInputSchema,
   type CppClasses,
   type InspectCppClassesInput,
+  type ItaniumClasses,
 } from "../../domain/native/cppClasses.js";
 import type { Result } from "../../domain/result.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { CppClassesPort } from "../../ports/binaryDiagnostics/CppClassesPort.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
 import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
+import { observedFileEvidence } from "../observedFileEvidence.js";
 import { observedPeEvidence } from "./observedPeEvidence.js";
 
 const OPERATION = "inspect_cpp_classes";
@@ -31,13 +34,27 @@ export class CppClassesService extends BinaryDiagnosticService<CppClassesPort> {
           "C++ class provider returned malformed output or changed artifact identity.",
         validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) =>
-          observedPeEvidence(value, identity, OPERATION, parameters),
+          value.format === "elf"
+            ? observedElfEvidence(value, identity, parameters)
+            : observedPeEvidence(value, identity, OPERATION, parameters),
       },
       rawInput,
       options,
     );
   }
 }
+
+const observedElfEvidence = (
+  report: ItaniumClasses,
+  provider: EvidenceProvider,
+  parameters: unknown,
+): Evidence => {
+  const architecture = elfArchitecture(report.machine);
+  return observedFileEvidence(report, provider, OPERATION, parameters, [], {
+    format: "elf",
+    ...(architecture === undefined ? {} : { architecture }),
+  });
+};
 
 const validReport = (
   report: CppClasses,
@@ -62,7 +79,7 @@ const validReport = (
       Math.min(input.limit, Math.max(0, page.total - input.offset)) &&
     page.next_offset === (end < page.total ? end : null) &&
     classes.every(({ index }) => index < coverage.total_classes) &&
-    (report.source === "msvc-rtti"
+    (report.source !== "mfc"
       ? report.classes.every(({ vftables }) =>
           vftables.every(
             ({ slot_count: count, slots }) =>
