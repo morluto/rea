@@ -144,7 +144,11 @@ operation `describe_desktop_application_task` and predicate type
   records share a `type`, `kind`, `format` or `category` field, as `/nodes`
   matching `[format=BOOK]`, and a count guard of the innermost array an edit
   went through, as for XML; SQLite tables gain rows added,
-  changed and removed, plus their new row count. A primary key identifies
+  changed and removed, plus their new row count. When an edit empties a
+  table, the draft checks for zero rows and a complete view of that table
+  together. A missing table also counts as zero rows, so the second check
+  keeps a dropped table from passing. These two checks replace the individual
+  removals, even when hundreds of rows were cleared. A primary key identifies
   a row only when all its columns are non-null. For example, a SQLite
   table `items(id TEXT PRIMARY KEY, body TEXT NOT NULL)` can contain both
   `(NULL, 'alpha')` and `(NULL, 'beta')`. Replacing `alpha` with `gamma`
