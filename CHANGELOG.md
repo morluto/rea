@@ -4198,6 +4198,8 @@
 - Report a browser response's Content-Length when the same value is sent more than once, and keep it unknown when the repeated values differ. Thanks @mvanhorn.
 - Read a pickle whose STOP runs with a MARK still open, as Python and `torch.load` do, returning the value above the mark instead of reporting the checkpoint as malformed and hiding its callables. Thanks @mvanhorn.
 
+- Mark romfs inventory coverage unknown when a file header sets a field that its entry type reserves, while keeping its entries readable. [#25660](https://github.com/morluto/rea/pull/25660). Thanks @XiaoBinGan.
+
 - Roll back shared HTML changes if page replacement fails, and report interrupted cleanup with its recovery path. [#22256](https://github.com/morluto/rea/pull/22256). Thanks @ShuaixinHuang.
 
 - Report unresolved properties in every part of a Gradle rich version constraint while keeping the displayed dependency version. [#25633](https://github.com/morluto/rea/pull/25633). Thanks @ShuaixinHuang.
