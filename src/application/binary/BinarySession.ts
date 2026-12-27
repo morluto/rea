@@ -992,7 +992,12 @@ export class BinarySession
       const statistics = this.investigationStatistics();
       let saved: ResetInvestigationReceipt["saved_bundle"];
       if (options.savePath !== undefined) {
-        const bundle = this.immutableEvidenceBundle();
+        const snapshot = await this.snapshotEvidenceBundle(
+          "reset_investigation",
+          options.signal,
+        );
+        if (!snapshot.ok) return snapshot;
+        const bundle = snapshot.value;
         const written = await writeEvidenceBundle(
           bundle,
           options.savePath,
