@@ -147,7 +147,10 @@ it("reports a fixed reader allowance as a limit with the partial report", async 
   await writeFile(
     path,
     debPackageFixture({
-      controlText: `${DEFAULT_CONTROL_TEXT}Depends: ${Array(65_537).fill("a").join("|")}\n`,
+      controlText: DEFAULT_CONTROL_TEXT.replace(
+        /^Depends:.*$/mu,
+        `Depends: ${Array(65_537).fill("a").join("|")}`,
+      ),
     }),
   );
   const result = await createDebPackageService().inspect({ path });
