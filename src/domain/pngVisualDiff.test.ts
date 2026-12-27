@@ -105,6 +105,64 @@ describe("PNG visual diff", () => {
     ).toMatchObject({ status: "dimension_mismatch", compared_pixels: 0 });
   });
 
+  it.each([
+    [1, [1, 0xbf, 2, 0xa0]],
+    [2, [1, 0x47, 2, 0xcc]],
+    [4, [1, 0x10, 15, 2, 0xf1, 0xf0]],
+    [8, [1, 1, 255, 1, 2, 255, 1, 255]],
+  ] as const)(
+    "unfilters %i-bit palette bytes before skipping row padding",
+    (depth, rows) => {
+      const palette = Buffer.from([10, 20, 30, 60, 70, 80]);
+      const indexed = createWebScreenshotArtifact(
+        pngFromIdat(
+          3,
+          2,
+          3,
+          deflateSync(Buffer.from(rows)),
+          Buffer.of(0),
+          depth,
+          palette,
+        ),
+      );
+      const a = [10, 20, 30, 0];
+      const b = [60, 70, 80, 255];
+      const rgba = artifact(3, 2, [...b, ...a, ...b, ...a, ...b, ...a]);
+      for (const [before, after] of [
+        [indexed, rgba],
+        [rgba, indexed],
+      ] as const)
+        expect(compareFixture({ before, after })).toMatchObject({
+          status: "identical",
+          compared_pixels: 6,
+          maximum_channel_delta: 0,
+        });
+    },
+  );
+
+  it("rejects palette indexes outside the supplied entries", () => {
+    const image = createWebScreenshotArtifact(
+      pngFromIdat(
+        1,
+        1,
+        3,
+        deflateSync(Buffer.of(0, 0x80)),
+        undefined,
+        2,
+        Buffer.alloc(6),
+      ),
+    );
+    expect(() =>
+      compareFixture({ before: artifact(1, 1, [0, 0, 0, 255]), after: image }),
+    ).toThrow(
+      expect.objectContaining({
+        field: "after",
+        message: "Invalid PNG palette index",
+      }),
+    );
+    expect(isOneColourPng(image.data_base64)).toBeUndefined();
+  });
+
   it("unfilters grayscale scanlines before applying a transparency key", () => {
     const gray = createWebScreenshotArtifact(
       pngFromIdat(
@@ -247,6 +305,21 @@ describe("PNG visual diff", () => {
 });
 
 describe("isOneColourPng", () => {
+  it("compares palette colors and alpha even when their indexes differ", () => {
+    const frame = (alpha?: Buffer) =>
+      pngFromIdat(
+        2,
+        1,
+        3,
+        deflateSync(Buffer.of(0, 0x40)),
+        alpha,
+        1,
+        Buffer.alloc(6),
+      ).toString("base64");
+    expect(isOneColourPng(frame())).toBe(true);
+    expect(isOneColourPng(frame(Buffer.of(254)))).toBe(false);
+  });
+
   it("checks both intensity and alpha in grayscale frames", () => {
     const frame = (colorType: number, samples: number[]) =>
       pngFromIdat(
@@ -289,6 +362,15 @@ describe("isOneColourPng", () => {
 });
 
 describe("PNG comparison memory budget", () => {
+  it("reserves the expanded palette frames before inflating packed scanlines", () => {
+    const image = createWebScreenshotArtifact(
+      pngFromIdat(6000, 5500, 3, Buffer.of(0), undefined, 1, Buffer.alloc(3)),
+    );
+    expect(() => compareFixture({ before: image, after: image })).toThrow(
+      AnalysisResourceConstraintError,
+    );
+  });
+
   it("reserves the second grayscale expansion before inflating either image", () => {
     const image = createWebScreenshotArtifact(
       pngFromIdat(6000, 4900, 0, Buffer.from([0])),
@@ -631,19 +713,25 @@ describe("PNG chunk ordering", () => {
     const indexedHeader = Buffer.from(header);
     indexedHeader[8] = 1;
     indexedHeader[9] = 3;
-    const emptyTransparency = image(
-      pngChunk("IHDR", indexedHeader),
-      pngChunk("PLTE", Buffer.from([10, 20, 30])),
-      pngChunk("tRNS", Buffer.alloc(0)),
-      pngChunk("IDAT", deflateSync(Buffer.from([0, 0]))),
-      iend,
-    );
+    const indexed = (...chunks: Buffer[]) =>
+      image(
+        pngChunk("IHDR", indexedHeader),
+        ...chunks,
+        pngChunk("IDAT", deflateSync(Buffer.from([0, 0]))),
+        iend,
+      );
     expect(() =>
-      compareFixture({
-        before: emptyTransparency,
-        after: original,
-      }),
-    ).toThrow("Unsupported PNG transparency");
+      compareFixture({ before: indexed(), after: original }),
+    ).toThrow("Missing PNG palette");
+    for (const invalid of [
+      indexed(palette, pngChunk("tRNS", Buffer.alloc(0))),
+      indexed(palette, pngChunk("tRNS", Buffer.alloc(2))),
+      indexed(pngChunk("tRNS", Buffer.of(0)), palette),
+    ]) {
+      expect(() =>
+        compareFixture({ before: invalid, after: original }),
+      ).toThrow("Unsupported PNG transparency");
+    }
     for (const valid of [
       image(ihdr, palette, idat, iend),
       image(ihdr, ancillary, idat, iend),

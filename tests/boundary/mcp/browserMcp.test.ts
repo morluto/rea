@@ -617,6 +617,32 @@ const verifyScreenshotTools = async (
   await assertScreenshotPngFailures(client);
 };
 
+it("reports an alpha-only change from an indexed screenshot", async () => {
+  const { client } = await connectBrowser();
+  const indexed = createWebScreenshotArtifact(
+    pngFromIdat(
+      1,
+      1,
+      3,
+      deflateSync(Buffer.of(0, 0)),
+      Buffer.of(127),
+      8,
+      Buffer.from([10, 20, 30]),
+    ),
+  );
+  const change = await client.callTool({
+    name: "compare_web_screenshots",
+    arguments: { before: singlePixelScreenshot([10, 20, 30]), after: indexed },
+  });
+  expect(change.structuredContent).toMatchObject({
+    normalized_result: {
+      changed_pixels: 1,
+      maximum_channel_delta: 128,
+      mean_absolute_channel_delta: 32,
+    },
+  });
+});
+
 it("preserves a grayscale PNG's alpha through screenshot comparison", async () => {
   const { client } = await connectBrowser();
   const grayAlpha = createWebScreenshotArtifact(

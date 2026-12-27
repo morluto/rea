@@ -26,6 +26,42 @@ const noisePng = (width: number, height: number): Buffer => {
 
 describe("browser comparison JSON file inputs", () => {
   cliTest(
+    "compares indexed screenshots by color across reordered palettes",
+    async ({ cli }) => {
+      const frame = (row: number, palette: number[]) =>
+        JSON.stringify(
+          createWebScreenshotArtifact(
+            pngFromIdat(
+              2,
+              1,
+              3,
+              deflateSync(Buffer.of(0, row)),
+              undefined,
+              1,
+              Buffer.from(palette),
+            ),
+          ),
+        );
+      const result = await cli.run({
+        arguments: [
+          "compare-web-screenshots",
+          frame(0x40, [10, 20, 30, 40, 50, 60]),
+          frame(0x80, [40, 50, 60, 10, 20, 30]),
+          "--json",
+        ],
+      });
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(result.json).toMatchObject({
+        normalized_result: {
+          status: "identical",
+          compared_pixels: 2,
+          maximum_channel_delta: 0,
+        },
+      });
+    },
+  );
+
+  cliTest(
     "compares a grayscale mask from the PNG encoder with its RGB equivalent",
     async ({ cli }) => {
       const gray = encodePng(2, 1, 0, Buffer.from([0, 45, 240]));

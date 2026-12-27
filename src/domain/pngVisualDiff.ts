@@ -57,12 +57,20 @@ interface DecodedPng {
   readonly rgba: Buffer;
 }
 
+interface IndexedPng {
+  readonly bitDepth: number;
+  readonly palette: Buffer;
+  readonly alpha: Buffer | undefined;
+}
+
 interface ParsedPng {
   readonly field: PngField;
   readonly bytes: Buffer;
   readonly width: number;
   readonly height: number;
   readonly channels: number;
+  readonly rowBytes: number;
+  readonly indexed: IndexedPng | undefined;
   readonly compressed: Buffer | readonly Buffer[];
   readonly transparentColor: readonly number[] | undefined;
   readonly expectedRawBytes: bigint;
@@ -218,9 +226,9 @@ const parsePng = (
   let header: PngIhdrFacts | undefined;
   const compressed: Buffer[] = [];
   let sawEnd = false;
-  let sawPalette = false;
+  let palette: Buffer | undefined;
+  let paletteAlpha: Buffer | undefined;
   let imageDataEnded = false;
-  let paletteEntries = 0;
   let transparentColor: readonly number[] | undefined;
   let sawTransparency = false;
   let sawAnimationControl = false;
@@ -268,18 +276,17 @@ const parsePng = (
         ].map((value) => value & sampleMask);
       } else if (
         header.colorType === 3 &&
-        sawPalette &&
+        palette !== undefined &&
         data.length > 0 &&
-        data.length <= paletteEntries
+        data.length <= palette.length / 3
       ) {
-        unsupportedReason ??=
-          "PNG transparency for this color type is not supported.";
+        paletteAlpha = data;
       } else {
         throw invalid("Unsupported PNG transparency");
       }
     } else if (type === "PLTE") {
       if (
-        sawPalette ||
+        palette !== undefined ||
         sawTransparency ||
         compressed.length > 0 ||
         length === 0 ||
@@ -291,8 +298,7 @@ const parsePng = (
           header.colorType !== 6)
       )
         throw invalid("Invalid PNG palette");
-      sawPalette = true;
-      paletteEntries = length / 3;
+      palette = data;
     } else if (type === "IDAT") {
       if (imageDataEnded) throw invalid("Nonconsecutive PNG image data");
       compressed.push(data);
@@ -308,8 +314,11 @@ const parsePng = (
   }
   if (header === undefined || !sawEnd || compressed.length === 0)
     throw invalid("Incomplete PNG");
-  if (header.colorType === 3 && !sawPalette)
-    throw invalid("Missing PNG palette");
+  let indexed: IndexedPng | undefined;
+  if (header.colorType === 3) {
+    if (palette === undefined) throw invalid("Missing PNG palette");
+    indexed = { bitDepth: header.bitDepth, palette, alpha: paletteAlpha };
+  }
   if (unsupportedReason !== undefined)
     throw unsupportedTarget(
       "compare_web_screenshots",
@@ -318,8 +327,7 @@ const parsePng = (
       unsupportedReason,
     );
   if (
-    header.bitDepth !== 8 ||
-    header.colorType === 3 ||
+    (indexed === undefined && header.bitDepth !== 8) ||
     header.interlaceMethod !== 0
   )
     throw unsupportedTarget(
@@ -329,16 +337,18 @@ const parsePng = (
       "PNG encoding is not supported for pixel comparison.",
     );
   const pixels = BigInt(header.width) * BigInt(header.height);
-  const colorSamples = (header.colorType & 2) === 0 ? 1 : 3;
+  const colorSamples = header.colorType === 2 || header.colorType === 6 ? 3 : 1;
   const channels = colorSamples + ((header.colorType & 4) === 0 ? 0 : 1);
-  const expectedRawBytes =
-    (BigInt(header.width) * BigInt(channels) + 1n) * BigInt(header.height);
+  const rowBytes = Math.ceil((header.width * channels * header.bitDepth) / 8);
+  const expectedRawBytes = BigInt(rowBytes + 1) * BigInt(header.height);
   return {
     field,
     bytes,
     width: header.width,
     height: header.height,
     channels,
+    rowBytes,
+    indexed,
     compressed: compressed.length === 1 ? compressed[0]! : compressed,
     transparentColor,
     expectedRawBytes,
@@ -365,7 +375,10 @@ const decodePng = (
   return {
     width: plan.width,
     height: plan.height,
-    rgba: expandRgba(samples, plan.channels, plan.transparentColor),
+    rgba:
+      plan.indexed === undefined
+        ? expandRgba(samples, plan.channels, plan.transparentColor)
+        : expandPalette(samples, plan, plan.indexed),
   };
 };
 
@@ -563,12 +576,11 @@ const unfilter = (
   decoded: Buffer,
   {
     field,
-    width,
+    rowBytes,
     height,
     channels,
-  }: Pick<ParsedPng, "field" | "width" | "height" | "channels">,
+  }: Pick<ParsedPng, "field" | "rowBytes" | "height" | "channels">,
 ): void => {
-  const rowBytes = width * channels;
   for (let row = 0; row < height; row += 1) {
     const rawOffset = row * (rowBytes + 1);
     const sourceOffset = rawOffset + 1;
@@ -632,6 +644,31 @@ const unfilter = (
         throw new InvalidPngError(field, "Unsupported PNG filter");
     }
   }
+};
+
+const expandPalette = (
+  samples: Buffer,
+  { field, width, rowBytes, rgbaBytes }: ParsedPng,
+  { bitDepth, palette, alpha }: IndexedPng,
+): Buffer => {
+  const rgba = Buffer.alloc(Number(rgbaBytes));
+  const mask = (1 << bitDepth) - 1;
+  let target = 0;
+  for (let row = 0; row < samples.length; row += rowBytes) {
+    for (let x = 0; x < width; x += 1) {
+      const bit = x * bitDepth;
+      const packed = samples[row + Math.floor(bit / 8)]!;
+      const index = (packed >> (8 - bitDepth - (bit % 8))) & mask;
+      const offset = index * 3;
+      if (offset >= palette.length)
+        throw new InvalidPngError(field, "Invalid PNG palette index");
+      rgba[target++] = palette[offset]!;
+      rgba[target++] = palette[offset + 1]!;
+      rgba[target++] = palette[offset + 2]!;
+      rgba[target++] = alpha?.[index] ?? 255;
+    }
+  }
+  return rgba;
 };
 
 const expandRgba = (
@@ -698,6 +735,6 @@ const dimensions = ({ width, height }: DecodedPng) => ({ width, height });
 
 const limitations = (): string[] => [
   "Pixel comparison does not perform OCR, semantic layout analysis, or perceptual color correction.",
-  "Only non-interlaced 8-bit grayscale and RGB PNG screenshots, with or without alpha, are accepted.",
-  "PNG tRNS transparency is accepted only as a two-byte grayscale or six-byte RGB color key. On grayscale with alpha or RGBA, or with another length, tRNS is rejected.",
+  "Static, non-interlaced PNGs can use 8-bit grayscale or RGB with optional alpha, or 1-, 2-, 4- or 8-bit palette indexes.",
+  "PNG tRNS is accepted only as a two-byte grayscale or six-byte RGB color key, or as one or more alpha values up to the palette size. On grayscale with alpha or RGBA, or with another length, tRNS is rejected.",
 ];
