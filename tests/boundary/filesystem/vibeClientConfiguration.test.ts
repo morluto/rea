@@ -87,19 +87,19 @@ const readVibeStatus = async (
   ).find(({ client: id }) => id === "vibe");
 
 describe("Mistral Vibe CLI configuration boundary", () => {
-  it("resolves ~/.vibe/config.toml by default, honors VIBE_HOME, and refuses relative overrides", async () => {
-    const home = await createTestTempDirectory("rea-vibe-paths-");
+  it("resolves ~/.vibe/config.toml by default, honors VIBE_HOME, and refuses relative overrides", () => {
+    const home = "/Users/analyst";
     const defaultClient = vibeClientFor(home, {}, "darwin");
-    expect(defaultClient.configPath).toBe(join(home, ".vibe", "config.toml"));
-    expect(defaultClient.markerPath).toBe(join(home, ".vibe"));
+    expect(defaultClient.configPath).toBe(`${home}/.vibe/config.toml`);
+    expect(defaultClient.markerPath).toBe(`${home}/.vibe`);
 
-    const customHome = join(home, "custom-vibe");
+    const customHome = `${home}/custom-vibe`;
     const customClient = vibeClientFor(
       home,
       { VIBE_HOME: customHome },
       "darwin",
     );
-    expect(customClient.configPath).toBe(join(customHome, "config.toml"));
+    expect(customClient.configPath).toBe(`${customHome}/config.toml`);
     expect(customClient.markerPath).toBe(customHome);
 
     const tildeClient = vibeClientFor(
@@ -107,9 +107,7 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       { VIBE_HOME: "~/profiles/vibe" },
       "darwin",
     );
-    expect(tildeClient.configPath).toBe(
-      join(home, "profiles", "vibe", "config.toml"),
-    );
+    expect(tildeClient.configPath).toBe(`${home}/profiles/vibe/config.toml`);
 
     for (const VIBE_HOME of [" /profiles/vibe", "~\\profiles\\vibe"]) {
       expect(
@@ -148,6 +146,8 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       "trailing space",
       "missing directory",
       "missing after a symlink",
+      "dangling relative symlink",
+      "dangling absolute symlink",
     ] as const)(
     "uses the VIBE_HOME profile selected by a %s path throughout registration",
     async (kind) => {
@@ -164,11 +164,24 @@ describe("Mistral Vibe CLI configuration boundary", () => {
         await mkdir(child);
         await symlink(child, join(home, "via"), "dir");
       }
+      if (
+        kind === "dangling relative symlink" ||
+        kind === "dangling absolute symlink"
+      ) {
+        const missing = join("profiles", "absent");
+        await symlink(
+          kind === "dangling relative symlink" ? missing : join(home, missing),
+          join(home, "via"),
+          "dir",
+        );
+      }
       const overrides = {
         tilde: "~/via/../vibe",
         "trailing space": target,
         "missing directory": "~/missing/../profiles/vibe",
         "missing after a symlink": "~/via/missing/../../vibe",
+        "dangling relative symlink": "~/via/../vibe",
+        "dangling absolute symlink": "~/via/../vibe",
       };
       const env = { VIBE_HOME: overrides[kind] };
       const selected = join(target, "config.toml");
@@ -201,6 +214,22 @@ describe("Mistral Vibe CLI configuration boundary", () => {
       await expect(access(`${unrelated}.rea.backup`)).rejects.toMatchObject({
         code: "ENOENT",
       });
+      await expect(
+        access(join(home, "profiles", "absent")),
+      ).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "rejects a loop while resolving a Vibe parent component",
+    async () => {
+      const home = await createTestTempDirectory("rea-vibe-loop-");
+      await symlink("second", join(home, "first"), "dir");
+      await symlink("first", join(home, "second"), "dir");
+      const client = vibeClientFor(home, { VIBE_HOME: "~/first/../vibe" });
+      expect(client.configPathError).toContain("Symlink loop");
     },
   );
 

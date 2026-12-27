@@ -7,7 +7,13 @@ import type {
 } from "./ClientRegistrationProfile.js";
 import { join, posix, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import {
+  lstatSync,
+  readdirSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { err, ok, type Result } from "../domain/result.js";
 import { compareUnicodeCodePoints } from "../domain/unicodeCodePointOrder.js";
 import {
@@ -920,27 +926,32 @@ const resolveVibeParentTraversal = (
   )
     return ok(path);
 
-  let directory = "/";
-  try {
-    for (const segment of path.split("/")) {
+  const links = new Map<string, string | null>();
+  const walk = (target: string, parent: string): string => {
+    let directory = posix.isAbsolute(target) ? "/" : parent;
+    for (const segment of target.split("/")) {
       if (segment === "" || segment === ".") continue;
       if (segment === "..") {
         directory = posix.dirname(directory);
         continue;
       }
       const next = posix.join(directory, segment);
-      try {
-        directory = realpathSync.native(next);
-      } catch (cause: unknown) {
-        if (
-          !isEnoentError(cause) ||
-          lstatSync(next, { throwIfNoEntry: false }) !== undefined
-        )
-          throw cause;
+      const resolved = links.get(next);
+      if (resolved === null) throw new Error(`Symlink loop at ${next}`);
+      if (resolved !== undefined) {
+        directory = resolved;
+      } else if (lstatSync(next, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        links.set(next, null);
+        directory = walk(readlinkSync(next), directory);
+        links.set(next, directory);
+      } else {
         directory = next;
       }
     }
-    return ok(directory);
+    return directory;
+  };
+  try {
+    return ok(walk(path, "/"));
   } catch (cause: unknown) {
     return err({
       path,
