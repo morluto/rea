@@ -26,6 +26,7 @@ export class KernelSymbolsService extends BinaryDiagnosticService<KernelSymbolsP
         inputSchema: inspectKernelSymbolsInputSchema,
         outputSchema: kernelSymbolsSchema,
         provider: this.provider,
+        retainCompletedReport: true,
         invalidOutputMessage:
           "Kernel symbols provider returned malformed output or changed artifact identity.",
         validateReport: inspection.reportAtPath(validReport),

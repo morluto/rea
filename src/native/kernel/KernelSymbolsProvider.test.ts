@@ -3,6 +3,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { KernelSymbolsService } from "../../application/binaryDiagnostics/KernelSymbolsService.js";
+import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
+import { parseEvidence } from "../../domain/evidence.js";
+import { err } from "../../domain/result.js";
 import {
   inspectKernelSymbolsInputSchema,
   type KernelSymbols,
@@ -145,5 +149,27 @@ describe("kallsyms refusals", () => {
     expect(error).toMatchObject({
       failure: { kind: "malformed", format: "kallsyms" },
     });
+  });
+});
+
+describe("completed reports", () => {
+  it("keeps Evidence for a report carried by a late failure", async () => {
+    const completed = await report(kallsymsImage());
+    const service = new KernelSymbolsService({
+      identity: new KernelSymbolsProvider().identity,
+      inspect: () =>
+        Promise.resolve(
+          err(
+            new AnalysisCancelledError("inspect_kernel_symbols", {
+              partialObservation: completed,
+            }),
+          ),
+        ),
+    });
+    const result = await service.inspect({ path: completed.artifact.path });
+    if (result.ok) throw new Error("Expected the carried failure");
+    expect(
+      parseEvidence(result.error.partialObservation).normalized_result,
+    ).toEqual(completed);
   });
 });
