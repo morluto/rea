@@ -113,6 +113,94 @@ const compareViaCli = async (
   );
 };
 
+it("preserves observed differences but leaves first divergence unknown with lost process events", async () => {
+  const saved = (side: "left" | "right") => {
+    const base = capture({
+      frames: [{ ...terminal, data: side }],
+      process_samples: [],
+      event_journal: [{ collection: "frames", index: 0 }],
+    });
+    const lost = side === "left";
+    return captureEvidence(
+      side,
+      {},
+      PROCESS_PROVIDER,
+      parseProcessCapture({
+        ...base,
+        process_tree: {
+          coverage: {
+            state: "observed",
+            source: "linux_perf_task_events",
+            completeness: lost ? "partial" : "complete",
+            observed_kinds: ["spawn", "exec", "exit"],
+            parent_history: {
+              scope: "endpoints_only",
+              unresolved_endpoints: false,
+            },
+            start_ms: 0,
+            end_ms: base.settlement.elapsed_ms,
+            lost_records: lost ? 1 : 0,
+            omitted_records: 0,
+            gaps: lost ? ["records_lost"] : [],
+          },
+          events: [],
+        },
+      }),
+    );
+  };
+  const left = saved("left");
+  const right = saved("right");
+  const cli = parseEvidence(await compareViaCli(left, right));
+  const client = await connect();
+  const response = await client.callTool({
+    name: "compare_process_captures",
+    arguments: { left, right },
+  });
+  expect(response.isError).not.toBe(true);
+  expect(parseEvidence(response.structuredContent)).toEqual(cli);
+  expect(cli.evidence_links).toEqual([left.evidence_id, right.evidence_id]);
+  const expected = {
+    status: "changed",
+    terminal: "changed",
+    process_events: "unknown",
+    first_divergence: { status: "unknown" },
+  };
+  expect(cli.normalized_result).toMatchObject(expected);
+  const result = parseProcessCapture(left.normalized_result);
+  const withTrace = await client.callTool({
+    name: "compare_process_captures",
+    arguments: {
+      left,
+      right,
+      trace_spec: {
+        events: [
+          {
+            id: "exit",
+            source: "lifecycle",
+            exact: { event: "exit", ...result.exit },
+          },
+          {
+            id: "settled",
+            source: "lifecycle",
+            exact: { event: "settlement", ...result.settlement },
+          },
+        ],
+        language: {
+          kind: "finite_traces",
+          variants: [{ id: "lifecycle", trace: ["exit", "settled"] }],
+        },
+      },
+    },
+  });
+  expect(withTrace.isError).not.toBe(true);
+  expect(
+    parseEvidence(withTrace.structuredContent).normalized_result,
+  ).toMatchObject({
+    ...expected,
+    trace: { verdict: "equivalent" },
+  });
+});
+
 it("stops scanning the terminal prefix after SDK cancellation", async () => {
   const frameCount = 520;
   const frameMarker = "comparison fixture frame ";

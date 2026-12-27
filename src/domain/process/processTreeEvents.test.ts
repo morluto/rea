@@ -174,6 +174,37 @@ describe("comparison", () => {
     });
   });
 
+  it.each([
+    ["lost events", lossy, child, "unknown", "unknown"],
+    ["one observer", undefined, child, "unknown", "unknown"],
+    ["complete events", child, child, "unchanged", "found"],
+    ["sampled only", undefined, undefined, undefined, "found"],
+  ] as const)(
+    "locates the first divergence only with comparable coverage for %s",
+    (_name, left, right, processEvents, firstStatus) => {
+      const terminal = (
+        tree: ProcessTreeObservation | undefined,
+        data: string,
+      ) =>
+        accountFullyObservedProcessCapture({
+          ...capture(tree),
+          frames: [{ sequence: 0, at_ms: 30, data }],
+        });
+      const result = compareUnverifiedProcessCaptures(
+        terminal(left, "left"),
+        terminal(right, "right"),
+      );
+      expect(result.status).toBe("changed");
+      expect(result.terminal).toBe("changed");
+      expect(result.process_events).toBe(processEvents);
+      expect(result.first_divergence).toMatchObject(
+        firstStatus === "found"
+          ? { status: firstStatus, dimension: "terminal", left_at_ms: 30 }
+          : { status: firstStatus },
+      );
+    },
+  );
+
   it("compares the recorded exit parent without claiming adoption history", () => {
     const externalExit = { ...exit, parent: "external" } as const;
     const withDerivedEvidence: ProcessTreeObservation = {
