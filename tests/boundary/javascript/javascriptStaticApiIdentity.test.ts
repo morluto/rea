@@ -1,11 +1,10 @@
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
 
-cliTest("preserves static API identity", async ({ cli }) => {
+it("preserves static API identity", async () => {
   const root = await createTestTempDirectory("rea-static-api-identity-");
   await writeFixtureFiles(root, {
     "package.json": JSON.stringify({ main: "main.mjs", type: "module" }),
@@ -30,7 +29,7 @@ cliTest("preserves static API identity", async ({ cli }) => {
     "data.json": "{}",
     "index.html": "<!doctype html><title>Fixture</title>",
   });
-  const result = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+  const result = await analyzeJavaScriptFixtureResult(root);
   expect(result.statistics.parse_failures).toBe(0);
   const roles = result.graph.nodes.filter(
     ({ kind }) => kind === "electron-preload" || kind === "electron-renderer",

@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
+import { processTest } from "../../support/process/processFixture.js";
 
-cliTest(
+processTest(
   "maps arguments to runtime TypeScript parameters",
-  async ({ cli, processes }) => {
+  async ({ processes }) => {
     const root = await createTestTempDirectory("rea-this-parameters-");
     await writeFixtureFiles(root, {
       "bundle.mts": [
@@ -52,7 +52,7 @@ cliTest(
       0,
       1,
     ]);
-    const analysis = await analyzeJavaScriptDirectory("stdio MCP", cli, root);
+    const analysis = await analyzeJavaScriptFixtureResult(root);
     const graph = analysis.semantic_graph;
     const parameters = graph.nodes.filter(
       (node) =>

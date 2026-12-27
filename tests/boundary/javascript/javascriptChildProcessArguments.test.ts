@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { expect } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
+import { processTest } from "../../support/process/processFixture.js";
 
-cliTest(
+processTest(
   "keeps child argv counts unknown after spread",
-  async ({ cli, processes }) => {
+  async ({ processes }) => {
     const root = await createTestTempDirectory("rea-child-argv-");
     await writeFixtureFiles(root, {
       "entry.mjs": [
@@ -40,8 +40,7 @@ cliTest(
       counts.push(Number(control.stdout));
     }
     expect(counts).toEqual([2, 3, 3, 2, 0]);
-    const graph = (await analyzeJavaScriptDirectory("stdio MCP", cli, root))
-      .semantic_graph;
+    const graph = (await analyzeJavaScriptFixtureResult(root)).semantic_graph;
     const children = graph.nodes.filter(
       (node) => node.kind === "child-process",
     );

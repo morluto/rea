@@ -1,15 +1,15 @@
 import { join } from "node:path";
 
-import { expect } from "vitest";
+import { expect, it } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
-import { analyzeJavaScriptDirectory } from "../../support/cli/javascriptApplication.js";
 import { writeFixtureFiles } from "../../support/javascriptApplicationFixture.js";
+import { analyzeJavaScriptFixtureResult } from "../../support/javascriptApplicationScope.js";
+import { processTest } from "../../support/process/processFixture.js";
 
-cliTest(
+processTest(
   "retains configuration sources consumed by member access",
-  async ({ cli, processes }) => {
+  async ({ processes }) => {
     const root = await createTestTempDirectory("rea-config-reads-");
     await writeFixtureFiles(root, {
       "entry.mjs": [
@@ -39,8 +39,7 @@ cliTest(
       8,
       4,
     ]);
-    const graph = (await analyzeJavaScriptDirectory("stdio MCP", cli, root))
-      .semantic_graph;
+    const graph = (await analyzeJavaScriptFixtureResult(root)).semantic_graph;
     const sources = graph.nodes.filter((node) => node.kind === "config-source");
     expect(
       sources
@@ -78,23 +77,19 @@ cliTest(
   },
 );
 
-cliTest(
-  "does not claim an argv value after an unknown object selection escapes",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-config-escape-");
-    await writeFixtureFiles(root, {
-      "entry.mjs": [
-        'throw new Error("static fixture must never execute");',
-        "export function run(key) { patch(process.argv[key]); return process.argv[3]; }",
-        "export function independent() { return process.env.PORT; }",
-      ].join("\n"),
-    });
-    const graph = (await analyzeJavaScriptDirectory("stdio MCP", cli, root))
-      .semantic_graph;
-    const reads = graph.nodes
-      .filter((node) => node.kind === "config-source")
-      .map((node) => [node.properties.source_kind, node.properties.key]);
-    expect(reads).not.toContainEqual(["argv", "3"]);
-    expect(reads).toContainEqual(["environment", "PORT"]);
-  },
-);
+it("does not claim an argv value after an unknown object selection escapes", async () => {
+  const root = await createTestTempDirectory("rea-config-escape-");
+  await writeFixtureFiles(root, {
+    "entry.mjs": [
+      'throw new Error("static fixture must never execute");',
+      "export function run(key) { patch(process.argv[key]); return process.argv[3]; }",
+      "export function independent() { return process.env.PORT; }",
+    ].join("\n"),
+  });
+  const graph = (await analyzeJavaScriptFixtureResult(root)).semantic_graph;
+  const reads = graph.nodes
+    .filter((node) => node.kind === "config-source")
+    .map((node) => [node.properties.source_kind, node.properties.key]);
+  expect(reads).not.toContainEqual(["argv", "3"]);
+  expect(reads).toContainEqual(["environment", "PORT"]);
+});

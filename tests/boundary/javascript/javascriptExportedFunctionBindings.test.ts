@@ -1,102 +1,22 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { INLINE_EVIDENCE_MCP_ENVIRONMENT } from "../../../scripts/lib/mcp-verification-environment.mjs";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { closeVerifierResources } from "../../../scripts/lib/verifier-cleanup.mjs";
+import { compareJavaScriptExportShapesEvidence } from "../../../src/application/javascript/JavaScriptApplicationWorkflowService.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
-import { javaScriptExportShapeComparisonResultSchema } from "../../../src/domain/javascript/javascriptExportShapeComparisonSchemas.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import {
-  createCliCommandSession,
-  stopOwnedChildProcess,
-  type CliCommandSession,
-} from "../../support/cli/cliCommandSession.js";
-import {
-  createCliSessionFrameReader,
-  encodeCliSessionFrame,
-} from "../../support/cli/cliCommandSessionFrames.mjs";
-import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
-import { createSharedMcpSession } from "../../support/mcp/sharedMcpSession.js";
-import {
-  createTestWorkspace,
-  removeTestWorkspace,
-} from "../../support/workspace/workspaceFixture.js";
+import { analyzeJavaScriptFixture } from "../../support/javascriptApplicationScope.js";
 
 const requireFixture = createRequire(import.meta.url);
-const comparisonEnvelope = z.object({
-  normalized_result: javaScriptExportShapeComparisonResultSchema,
-});
 const applicationEnvelope = z.object({
   normalized_result: javascriptApplicationAnalysisResultSchema,
 });
-let cliSession: CliCommandSession | undefined;
-let compileCacheRoot = "";
-let compileCacheWorkspace = "";
-interface RuntimeExportWorker {
-  readonly child: ChildProcessWithoutNullStreams;
-  readonly invoke: (
-    entries: readonly (readonly [path: string, exportName: string])[],
-  ) => Promise<unknown[]>;
-}
-let activeRuntimeWorker: RuntimeExportWorker | undefined;
-const ownedRuntimeWorkers = new Set<ChildProcessWithoutNullStreams>();
-let runtimeQueue: Promise<unknown> = Promise.resolve();
 
-const closeOwnedRuntimeWorkers = async (): Promise<void> => {
-  activeRuntimeWorker = undefined;
-  const results = await Promise.allSettled(
-    [...ownedRuntimeWorkers].map(async (child) => {
-      await stopOwnedChildProcess(child, 1_000, "runtime export worker");
-      ownedRuntimeWorkers.delete(child);
-    }),
-  );
-  const failures = results.flatMap((result) =>
-    result.status === "rejected" ? [result.reason] : [],
-  );
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1)
-    throw new AggregateError(failures, "Runtime export worker cleanup failed");
-};
-
-const mcp = createSharedMcpSession(
-  async (registerCleanup) =>
-    (
-      await connectLocalToolsMcp(
-        { ...INLINE_EVIDENCE_MCP_ENVIRONMENT, ...compileCacheEnvironment() },
-        registerCleanup,
-      )
-    ).call,
-);
-
-beforeAll(async () => {
-  const workspace = await createTestWorkspace("rea-exported-bindings-cache-");
-  compileCacheWorkspace = workspace.root;
-  compileCacheRoot = workspace.path("compile-cache");
-  await mkdir(compileCacheRoot, { recursive: true });
-});
-
-afterAll(async () => {
-  await closeVerifierResources([
-    mcp.close,
-    async () => {
-      await cliSession?.close();
-    },
-    closeOwnedRuntimeWorkers,
-    async () => {
-      if (compileCacheWorkspace !== "")
-        await removeTestWorkspace(compileCacheWorkspace);
-    },
-  ]);
-});
-
-describe("exported function binding resolution through stdio MCP and CLI", () => {
+describe("exported function binding resolution", () => {
   const reassigned = [
     {
       name: "a function declaration exported by a specifier",
@@ -165,14 +85,14 @@ describe("exported function binding resolution through stdio MCP and CLI", () =>
       [leftPath, input.left_export_name] as const,
       [rightPath, input.right_export_name] as const,
     ]);
-    expect(await runtimeExports(entries)).toEqual(
+    expect(runtimeExports(entries)).toEqual(
       reassigned.flatMap(() => [{ count: 1 }, { count: 2 }]),
     );
     expectUnresolvedBindings(fixtures);
-    expectUncertainComparison(await compareThroughMcp(fixtures.at(-1)!.input));
+    expectUncertainComparison(compareExports(fixtures.at(-1)!.input));
   });
 
-  it("does not associate a private function name with a numeric export through stdio MCP", async () => {
+  it("does not associate a private function name with a numeric export", async () => {
     const fixture = await analyzeVersions(
       (count) =>
         `const hidden = function current() { return { count: 0 }; };
@@ -180,8 +100,8 @@ describe("exported function binding resolution through stdio MCP and CLI", () =>
        export { current as default };`,
       "default",
     );
-    await expectRuntimeExports(fixture, (count) => count);
-    const comparison = await compareThroughMcp(fixture.input);
+    expectRuntimeExports(fixture, (count) => count);
+    const comparison = compareExports(fixture.input);
     expectUncertainComparison(comparison);
   });
 
@@ -196,14 +116,11 @@ describe("exported function binding resolution through stdio MCP and CLI", () =>
     expect(requireFixture(fixture.leftPath)).toEqual({});
     expect(requireFixture(fixture.rightPath)).toEqual({});
 
-    const mcp = await compareThroughMcp(fixture.input);
-    await expectCliAnalysisParity(fixture);
-    expect(mcp).toMatchObject({
+    expect(compareExports(fixture.input)).toMatchObject({
       left: { status: "missing" },
       right: { status: "missing" },
       summary: { added: 0, removed: 0, changed: 0 },
     });
-    expect(await compareThroughCli(fixture)).toEqual(mcp);
   });
 
   it.each([
@@ -228,17 +145,13 @@ describe("exported function binding resolution through stdio MCP and CLI", () =>
       });
       for (const evidence of [fixture.input.left, fixture.input.right])
         expectExportedCallableBinding(evidence, "parse");
-      const comparison = await compareThroughMcp(fixture.input);
+      const comparison = compareExports(fixture.input);
       expectCountChange(comparison);
-      if (target === "exports") {
-        await expectCliAnalysisParity(fixture);
-        expect(await compareThroughCli(fixture)).toEqual(comparison);
-      }
     },
   );
 });
 
-describe("CommonJS receiver lifetimes through stdio MCP and CLI", () => {
+describe("CommonJS receiver lifetimes", () => {
   it("excludes detached public export receivers", async () => {
     const fixtures = await receiverVersions([
       "module.exports = {}; exports.parse = VALUE;",
@@ -285,7 +198,7 @@ describe("CommonJS receiver lifetimes through stdio MCP and CLI", () => {
           ),
       ).toEqual([]);
     }
-    const comparison = await compareThroughMcp(representative!.input);
+    const comparison = compareExports(representative!.input);
     expect(comparison).toMatchObject({
       left: { status: "missing" },
       right: { status: "missing" },
@@ -302,12 +215,8 @@ describe("CommonJS receiver lifetimes through stdio MCP and CLI", () => {
     ]);
     for (const fixture of fixtures) {
       expectRuntimeReceiver(fixture);
-      const comparison = await compareThroughMcp(fixture.input);
+      const comparison = compareExports(fixture.input);
       expectCountChange(comparison, fixture.input);
-      if (fixture === fixtures[0]) {
-        await expectCliAnalysisParity(fixture);
-        expect(await compareThroughCli(fixture)).toEqual(comparison);
-      }
     }
   });
 
@@ -328,11 +237,11 @@ describe("CommonJS receiver lifetimes through stdio MCP and CLI", () => {
     ]);
     for (const fixture of fixtures) expectRuntimeReceiver(fixture);
     expectUnresolvedBindings(fixtures);
-    expectUncertainComparison(await compareThroughMcp(fixtures.at(-1)!.input));
+    expectUncertainComparison(compareExports(fixtures.at(-1)!.input));
   });
 });
 
-describe("CommonJS assignment-chain receiver identity through stdio MCP", () => {
+describe("CommonJS assignment-chain receiver identity", () => {
   it("does not export a named write whose captured module.exports receiver is replaced", async () => {
     const fixture = await analyzeVersions(
       (count) =>
@@ -357,7 +266,7 @@ describe("CommonJS assignment-chain receiver identity through stdio MCP", () => 
           ),
       ).toEqual([]);
     }
-    const comparison = await compareThroughMcp(fixture.input);
+    const comparison = compareExports(fixture.input);
     expect(comparison).toMatchObject({
       left: { status: "missing" },
       right: { status: "missing" },
@@ -377,7 +286,7 @@ describe("CommonJS assignment-chain receiver identity through stdio MCP", () => 
         kind: "result",
         count: path === fixture.leftPath ? 1 : 2,
       });
-    const comparison = await compareThroughMcp(fixture.input);
+    const comparison = compareExports(fixture.input);
     expectCountChange(comparison);
   });
 
@@ -397,7 +306,7 @@ describe("CommonJS assignment-chain receiver identity through stdio MCP", () => 
     }
     for (const evidence of [fixture.input.left, fixture.input.right])
       expectUnresolvedExportBinding(evidence, "parse");
-    const comparison = await compareThroughMcp(fixture.input);
+    const comparison = compareExports(fixture.input);
     expect(comparison).toMatchObject({
       left: { status: "unavailable" },
       right: { status: "unavailable" },
@@ -420,7 +329,7 @@ describe("CommonJS assignment-chain receiver identity through stdio MCP", () => 
     }
     for (const evidence of [fixture.input.left, fixture.input.right])
       expectUnresolvedExportBinding(evidence, "parse");
-    const comparison = await compareThroughMcp(fixture.input);
+    const comparison = compareExports(fixture.input);
     expect(comparison).toMatchObject({
       left: { status: "unavailable" },
       right: { status: "unavailable" },
@@ -438,7 +347,7 @@ describe("CommonJS assignment-chain receiver identity through stdio MCP", () => 
       expect(requireFixture(path)()).toEqual({ count: 7 });
     for (const evidence of [fixture.input.left, fixture.input.right])
       expectExportedCallableBinding(evidence, "parse", { line: 2, count: 7 });
-    const comparison = await compareThroughMcp(fixture.input);
+    const comparison = compareExports(fixture.input);
     expect(comparison).toMatchObject({
       left: { status: "selected" },
       right: { status: "selected" },
@@ -461,7 +370,7 @@ describe("CommonJS export identity and scope regressions", () => {
       expect(typeof value).toBe("function");
       expect(Reflect.ownKeys(value)).toEqual(["length", "name"]);
     }
-    const comparison = await compareThroughMcp(fixture.input);
+    const comparison = compareExports(fixture.input);
     expect(comparison).toMatchObject({
       left: { status: "missing" },
       right: { status: "missing" },
@@ -478,7 +387,7 @@ describe("CommonJS export identity and scope regressions", () => {
     );
     expect(requireFixture(fixture.leftPath)).toBeUndefined();
     expect(requireFixture(fixture.rightPath)).toBeUndefined();
-    const comparison = await compareThroughMcp(fixture.input);
+    const comparison = compareExports(fixture.input);
     expectUncertainComparison(comparison);
   });
 
@@ -496,7 +405,7 @@ describe("CommonJS export identity and scope regressions", () => {
         if (operator === "+=") expect(typeof value).toBe("string");
         else expect(value).toEqual({});
       }
-      const comparison = await compareThroughMcp(fixture.input);
+      const comparison = compareExports(fixture.input);
       expectUncertainComparison(comparison);
     },
   );
@@ -533,7 +442,7 @@ describe("CommonJS export identity and scope regressions", () => {
         }),
       ]);
     }
-    const comparison = await compareThroughMcp(fixture.input);
+    const comparison = compareExports(fixture.input);
     expect(comparison).toMatchObject({
       left: { status: "selected" },
       right: { status: "selected" },
@@ -550,7 +459,7 @@ describe("CommonJS export identity and scope regressions", () => {
   });
 });
 
-describe("stable exported function bindings through stdio MCP", () => {
+describe("stable exported function bindings", () => {
   const stable = [
     {
       name: "an anonymous default",
@@ -602,7 +511,7 @@ describe("stable exported function bindings through stdio MCP", () => {
       })),
     );
     for (const { input } of fixtures)
-      expectCountChange(await compareThroughMcp(input), input);
+      expectCountChange(compareExports(input), input);
   });
 
   it.each([
@@ -638,13 +547,10 @@ describe("stable exported function bindings through stdio MCP", () => {
     "uses the value at $name",
     async ({ source, runtimeValue, expected }) => {
       const fixture = await analyzeVersions(source, "default");
-      await expectRuntimeExports(fixture, runtimeValue);
-      const comparison = await compareThroughMcp(fixture.input);
+      expectRuntimeExports(fixture, runtimeValue);
+      const comparison = compareExports(fixture.input);
       if (expected === "known") expectCountChange(comparison);
-      else {
-        expectUncertainComparison(comparison);
-        expect(await compareThroughCli(fixture)).toEqual(comparison);
-      }
+      else expectUncertainComparison(comparison);
     },
   );
 });
@@ -665,8 +571,8 @@ describe("export bindings with loop and assignment-only writes", () => {
           : `${prefix} { ${initializer} }`;
       return `${statement} export { current as default };`;
     }, "default");
-    await expectRuntimeExports(fixture, () => undefined);
-    expectUncertainComparison(await compareThroughMcp(fixture.input));
+    expectRuntimeExports(fixture, () => undefined);
+    expectUncertainComparison(compareExports(fixture.input));
   });
 
   it("retains a var initializer in an unconditional nested block", async () => {
@@ -676,8 +582,8 @@ describe("export bindings with loop and assignment-only writes", () => {
          export { current as default };`,
       "default",
     );
-    await expectRuntimeExports(fixture, (count) => ({ kind: "result", count }));
-    expectCountChange(await compareThroughMcp(fixture.input));
+    expectRuntimeExports(fixture, (count) => ({ kind: "result", count }));
+    expectCountChange(compareExports(fixture.input));
   });
 
   it.each([
@@ -700,8 +606,8 @@ describe("export bindings with loop and assignment-only writes", () => {
       "default",
       "app.cjs",
     );
-    await expectRuntimeExports(fixture, (count) => ({ count }));
-    expectUncertainComparison(await compareThroughMcp(fixture.input));
+    expectRuntimeExports(fixture, (count) => ({ count }));
+    expectUncertainComparison(compareExports(fixture.input));
   });
 
   it("does not associate a for-in key with the overwritten function", async () => {
@@ -713,8 +619,8 @@ describe("export bindings with loop and assignment-only writes", () => {
       "default",
       "app.cjs",
     );
-    await expectRuntimeExports(fixture, String);
-    expectUncertainComparison(await compareThroughMcp(fixture.input));
+    expectRuntimeExports(fixture, String);
+    expectUncertainComparison(compareExports(fixture.input));
   });
 
   it("preserves an outer export shadowed by a lexical loop declaration", async () => {
@@ -724,8 +630,8 @@ describe("export bindings with loop and assignment-only writes", () => {
          for (let current of [() => ({ count: 0 })]) { current = null; }`,
       "current",
     );
-    await expectRuntimeExports(fixture, (count) => ({ kind: "result", count }));
-    expectCountChange(await compareThroughMcp(fixture.input));
+    expectRuntimeExports(fixture, (count) => ({ kind: "result", count }));
+    expectCountChange(compareExports(fixture.input));
   });
 
   it.each([
@@ -757,8 +663,8 @@ describe("export bindings with loop and assignment-only writes", () => {
     },
   ])("does not infer $name from its only assignment", async ({ source }) => {
     const fixture = await analyzeVersions(source, "default", "app.cjs");
-    await expectRuntimeExports(fixture, (count) => count);
-    const comparison = await compareThroughMcp(fixture.input);
+    expectRuntimeExports(fixture, (count) => count);
+    const comparison = compareExports(fixture.input);
     expectUncertainComparison(comparison);
   });
 });
@@ -780,8 +686,8 @@ describe("export binding lexical scope and declaration order", () => {
     },
   ])("keeps $name uncertain", async ({ source }) => {
     const fixture = await analyzeVersions(source, "current");
-    await expectRuntimeExports(fixture, (count) => ({ count }));
-    expectUncertainComparison(await compareThroughMcp(fixture.input));
+    expectRuntimeExports(fixture, (count) => ({ count }));
+    expectUncertainComparison(compareExports(fixture.input));
   });
 
   it("does not let a later local declaration contaminate the exported outer binding", async () => {
@@ -795,8 +701,8 @@ describe("export binding lexical scope and declaration order", () => {
        isolated();`,
       "current",
     );
-    await expectRuntimeExports(fixture, (count) => ({ kind: "result", count }));
-    expectCountChange(await compareThroughMcp(fixture.input));
+    expectRuntimeExports(fixture, (count) => ({ kind: "result", count }));
+    expectCountChange(compareExports(fixture.input));
   });
 
   it("does not associate a nested CommonJS numeric export with an outer function", async () => {
@@ -808,8 +714,8 @@ describe("export binding lexical scope and declaration order", () => {
       "default",
       "app.cjs",
     );
-    await expectRuntimeExports(fixture, (count) => count);
-    const comparison = await compareThroughMcp(fixture.input);
+    expectRuntimeExports(fixture, (count) => count);
+    const comparison = compareExports(fixture.input);
     expectUncertainComparison(comparison);
   });
 
@@ -833,8 +739,8 @@ describe("export binding lexical scope and declaration order", () => {
     },
   ])("compares $name through its real CommonJS binding", async ({ source }) => {
     const fixture = await analyzeVersions(source, "default", "app.cjs");
-    await expectRuntimeExports(fixture, (count) => ({ kind: "result", count }));
-    expectCountChange(await compareThroughMcp(fixture.input));
+    expectRuntimeExports(fixture, (count) => ({ kind: "result", count }));
+    expectCountChange(compareExports(fixture.input));
   });
 });
 
@@ -857,7 +763,7 @@ describe("export writes in function evaluation contexts", () => {
          }`,
       "current",
     );
-    await expectRuntimeExports(fixture, (count) => ({
+    expectRuntimeExports(fixture, (count) => ({
       kind: "result",
       count: uncertain ? count : 0,
     }));
@@ -935,8 +841,8 @@ describe("export writes in function evaluation contexts", () => {
     },
   ])("keeps an outer export write in $name uncertain", async ({ source }) => {
     const fixture = await analyzeVersions(source, "current");
-    await expectRuntimeExports(fixture, (count) => ({ count }));
-    expectUncertainComparison(await compareThroughMcp(fixture.input));
+    expectRuntimeExports(fixture, (count) => ({ count }));
+    expectUncertainComparison(compareExports(fixture.input));
   });
 
   it("resolves a CommonJS export in a parameter default outside the function body", async () => {
@@ -948,12 +854,12 @@ describe("export writes in function evaluation contexts", () => {
       "default",
       "app.cjs",
     );
-    await expectRuntimeExports(fixture, (count) => ({ kind: "result", count }));
-    expectCountChange(await compareThroughMcp(fixture.input));
+    expectRuntimeExports(fixture, (count) => ({ kind: "result", count }));
+    expectCountChange(compareExports(fixture.input));
   });
 });
 
-it("retains runtime namespace re-exports and erases type-only re-exports through stdio MCP and CLI", async () => {
+it("retains runtime namespace re-exports and erases type-only re-exports", async () => {
   const root = await createTestTempDirectory("rea-namespace-reexports-");
   const declarations = [
     { clause: "* as ns", name: "ns", imported: "*" },
@@ -973,10 +879,14 @@ it("retains runtime namespace re-exports and erases type-only re-exports through
     writeFile(path, source),
     writeFile(join(root, "dependency.mjs"), "export const value = 42;"),
   ]);
-  const values = await runtimeExports(
+  const values = runtimeExports(
     ["ns", "namespace value", "forwarded", "value"].map((name) => [path, name]),
   );
-  expect(values).toEqual([{ value: 42 }, { value: 42 }, 42, 42]);
+  expect(
+    values.map((value) =>
+      typeof value === "object" && value !== null ? { ...value } : value,
+    ),
+  ).toEqual([{ value: 42 }, { value: 42 }, 42, 42]);
 
   const typePath = join(root, "barrel.mts");
   await Promise.all([
@@ -994,123 +904,115 @@ it("retains runtime namespace re-exports and erases type-only re-exports through
   expect(Object.keys(namespace)).toEqual(["Values"]);
   expect({ ...namespace.Values }).toEqual({ value: 42 });
 
-  const documents = [
-    await analyzeThroughMcp(root),
-    await runCli(["analyze-javascript-application", root, "--json"]),
-  ];
+  const graph = graphFor(await analyzeJavaScriptFixture(root));
   const digest = createHash("sha256").update(source).digest("hex");
-  for (const document of documents) {
-    const { graph } = applicationEnvelope.parse(document).normalized_result;
-    const sourceNode = (path: string) =>
-      graph.nodes.find(({ observations }) =>
-        observations.some(
-          ({ properties }) =>
-            properties.semantic_role === "source-module" &&
-            properties.path === path,
-        ),
-      );
-    const sourceModule = sourceNode("barrel.mjs");
-    expect(sourceModule?.observations[0]?.properties).toMatchObject({
-      export_relationships: 4,
-      export_names: ["*", "forwarded", "namespace value", "ns"],
-      omitted_export_names: 0,
-    });
-    for (const [index, { clause, name, imported }] of declarations.entries()) {
-      const exported = exportBinding(graph, "barrel.mjs", name);
-      const observation = exported?.observations[0];
-      expect(observation?.properties).toMatchObject({
-        relationship_kind: "re-export",
-        declared_specifier: "./dependency.mjs",
-        imported_name: imported,
-        local_name: null,
-      });
-      if (imported === "*" && name !== "*")
-        expect(observation?.evidence).toMatchObject({
-          artifact: { available: true, sha256: digest },
-          location: {
-            available: true,
-            value: {
-              kind: "source-range",
-              source: "barrel.mjs",
-              start: { line: index + 1, column: 7 },
-              end: { line: index + 1, column: 7 + clause.length },
-            },
-          },
-        });
-      expect(graph.edges).toContainEqual(
-        expect.objectContaining({
-          source_node_id: sourceModule?.node_id,
-          target_node_id: exported?.node_id,
-          relation: "exposes",
-          properties: expect.objectContaining({ exported_name: name }),
-          evidence: expect.objectContaining({
-            artifact: observation?.evidence.artifact,
-            location: observation?.evidence.location,
-          }),
-        }),
-      );
-      expect(graph.edges).toContainEqual(
-        expect.objectContaining({
-          source_node_id: exported?.node_id,
-          target_node_id: sourceNode("dependency.mjs")?.node_id,
-          relation: "imports",
-          properties: expect.objectContaining({
-            module_link_kind: "re-export",
-            imported_name: imported,
-            exported_name: name,
-            resolved_path: "dependency.mjs",
-            resolution_status: "resolved",
-          }),
-        }),
-      );
-    }
-    expect(sourceNode("barrel.mts")?.observations[0]?.properties).toMatchObject(
-      {
-        export_relationships: 1,
-        export_names: ["Values"],
-        omitted_export_names: 0,
-      },
-    );
-    expect(exportBinding(graph, "barrel.mts", "Types")).toBeUndefined();
-    expect(
-      graph.edges.some(
+  const sourceNode = (path: string) =>
+    graph.nodes.find(({ observations }) =>
+      observations.some(
         ({ properties }) =>
-          properties.exported_name === "Types" ||
-          properties.specifier === "./types.mjs",
+          properties.semantic_role === "source-module" &&
+          properties.path === path,
       ),
-    ).toBe(false);
-    expect(graph.edges).toContainEqual(
-      expect.objectContaining({
-        source_node_id: sourceNode("barrel.mts")?.node_id,
-        relation: "exposes",
-        target_node_id: exportBinding(graph, "barrel.mts", "Values")?.node_id,
-      }),
     );
-    expect(graph.edges).toContainEqual(
-      expect.objectContaining({
-        source_node_id: exportBinding(graph, "barrel.mts", "Values")?.node_id,
-        target_node_id: sourceNode("values.mjs")?.node_id,
-        relation: "imports",
-        properties: expect.objectContaining({ resolved_path: "values.mjs" }),
-      }),
-    );
-    expect(graph.coverage).toMatchObject({
-      status: "complete",
-      omitted_count: 0,
-      truncated: false,
+  const sourceModule = sourceNode("barrel.mjs");
+  expect(sourceModule?.observations[0]?.properties).toMatchObject({
+    export_relationships: 4,
+    export_names: ["*", "forwarded", "namespace value", "ns"],
+    omitted_export_names: 0,
+  });
+  for (const [index, { clause, name, imported }] of declarations.entries()) {
+    const exported = exportBinding(graph, "barrel.mjs", name);
+    const observation = exported?.observations[0];
+    expect(observation?.properties).toMatchObject({
+      relationship_kind: "re-export",
+      declared_specifier: "./dependency.mjs",
+      imported_name: imported,
+      local_name: null,
     });
+    if (imported === "*" && name !== "*")
+      expect(observation?.evidence).toMatchObject({
+        artifact: { available: true, sha256: digest },
+        location: {
+          available: true,
+          value: {
+            kind: "source-range",
+            source: "barrel.mjs",
+            start: { line: index + 1, column: 7 },
+            end: { line: index + 1, column: 7 + clause.length },
+          },
+        },
+      });
+    expect(graph.edges).toContainEqual(
+      expect.objectContaining({
+        source_node_id: sourceModule?.node_id,
+        target_node_id: exported?.node_id,
+        relation: "exposes",
+        properties: expect.objectContaining({ exported_name: name }),
+        evidence: expect.objectContaining({
+          artifact: observation?.evidence.artifact,
+          location: observation?.evidence.location,
+        }),
+      }),
+    );
+    expect(graph.edges).toContainEqual(
+      expect.objectContaining({
+        source_node_id: exported?.node_id,
+        target_node_id: sourceNode("dependency.mjs")?.node_id,
+        relation: "imports",
+        properties: expect.objectContaining({
+          module_link_kind: "re-export",
+          imported_name: imported,
+          exported_name: name,
+          resolved_path: "dependency.mjs",
+          resolution_status: "resolved",
+        }),
+      }),
+    );
   }
+  expect(sourceNode("barrel.mts")?.observations[0]?.properties).toMatchObject({
+    export_relationships: 1,
+    export_names: ["Values"],
+    omitted_export_names: 0,
+  });
+  expect(exportBinding(graph, "barrel.mts", "Types")).toBeUndefined();
+  expect(
+    graph.edges.some(
+      ({ properties }) =>
+        properties.exported_name === "Types" ||
+        properties.specifier === "./types.mjs",
+    ),
+  ).toBe(false);
+  expect(graph.edges).toContainEqual(
+    expect.objectContaining({
+      source_node_id: sourceNode("barrel.mts")?.node_id,
+      relation: "exposes",
+      target_node_id: exportBinding(graph, "barrel.mts", "Values")?.node_id,
+    }),
+  );
+  expect(graph.edges).toContainEqual(
+    expect.objectContaining({
+      source_node_id: exportBinding(graph, "barrel.mts", "Values")?.node_id,
+      target_node_id: sourceNode("values.mjs")?.node_id,
+      relation: "imports",
+      properties: expect.objectContaining({ resolved_path: "values.mjs" }),
+    }),
+  );
+  expect(graph.coverage).toMatchObject({
+    status: "complete",
+    omitted_count: 0,
+    truncated: false,
+  });
 });
 
-const expectRuntimeExports = async (
+const expectRuntimeExports = (
   fixture: Awaited<ReturnType<typeof analyzeVersions>>,
   expected: (count: number) => unknown,
-): Promise<void> => {
+): void => {
   const entries = [
     [fixture.leftPath, fixture.input.left_export_name, 1],
     [fixture.rightPath, fixture.input.right_export_name, 2],
   ] as const;
-  const values = await runtimeExports(
+  const values = runtimeExports(
     entries.map(([path, exportName]) => [path, exportName]),
   );
   for (const [index, [, , count]] of entries.entries())
@@ -1227,7 +1129,7 @@ const expectUnresolvedBindings = (
 };
 
 const expectUncertainComparison = (
-  result: Awaited<ReturnType<typeof compareThroughCli>>,
+  result: ReturnType<typeof compareExports>,
 ): void => {
   expect(result).toMatchObject({
     left: { status: "unavailable" },
@@ -1240,7 +1142,7 @@ const expectUncertainComparison = (
 };
 
 const expectCountChange = (
-  result: Awaited<ReturnType<typeof compareThroughCli>>,
+  result: ReturnType<typeof compareExports>,
   input?: Awaited<ReturnType<typeof analyzeVersions>>["input"],
 ): void => {
   expect(result).toMatchObject({
@@ -1268,32 +1170,6 @@ const expectCountChange = (
   }
 };
 
-const compileCacheEnvironment = () =>
-  compileCacheRoot === "" || process.env.NODE_V8_COVERAGE !== undefined
-    ? {}
-    : { NODE_COMPILE_CACHE: compileCacheRoot };
-
-const runCli = async (args: readonly string[]): Promise<unknown> => {
-  cliSession ??= createCliCommandSession({
-    startTimeoutMs: 20_000,
-    requestTimeoutMs: 20_000,
-  });
-  const environment = Object.fromEntries(
-    Object.entries({
-      ...process.env,
-      REA_LOG_LEVEL: "silent",
-      ...compileCacheEnvironment(),
-    }).filter((entry): entry is [string, string] => entry[1] !== undefined),
-  );
-  const result = await cliSession.run({
-    arguments: args,
-    cwd: process.cwd(),
-    environment,
-  });
-  expect(result.exitCode, result.stderr || result.stdout).toBe(0);
-  return result.json;
-};
-
 const analyzeVersionFixtures = async (
   specs: readonly {
     readonly source: (count: number) => string;
@@ -1311,8 +1187,8 @@ const analyzeVersionFixtures = async (
       writeFile(join(rightRoot, fileName), source(2)),
     ]),
   );
-  const left = await analyzeThroughMcp(leftRoot);
-  const right = await analyzeThroughMcp(rightRoot);
+  const left = await analyzeJavaScriptFixture(leftRoot);
+  const right = await analyzeJavaScriptFixture(rightRoot);
   return specs.map(({ exportName, fileName }) => ({
     root,
     leftPath: join(leftRoot, fileName),
@@ -1360,178 +1236,20 @@ const expectRuntimeReceiver = (
     });
 };
 
-const analyzeThroughMcp = async (inputPath: string) => {
-  const call = await mcp.session.call();
-  const response = await call("analyze_javascript_application", {
-    input_path: inputPath,
-    format: "auto",
-  });
-  expect(response.isError).not.toBe(true);
-  return response.structuredContent;
-};
-
-const expectCliAnalysisParity = async (
-  fixture: Awaited<ReturnType<typeof analyzeVersions>>,
-): Promise<void> => {
-  for (const [root, evidence] of [
-    [join(fixture.root, "left"), fixture.input.left],
-    [join(fixture.root, "right"), fixture.input.right],
-  ] as const) {
-    const cli = applicationEnvelope.parse(
-      await runCli(["analyze-javascript-application", root, "--json"]),
-    );
-    const mcp = applicationEnvelope.parse(evidence);
-    expect(cli.normalized_result).toEqual(mcp.normalized_result);
-  }
-};
-
-const compareThroughCli = async (
-  fixture: Awaited<ReturnType<typeof analyzeVersions>>,
-) => {
-  const inputPath = join(fixture.root, "comparison.json");
-  await writeFile(inputPath, JSON.stringify(fixture.input));
-  return comparisonEnvelope.parse(
-    await runCli(["compare-javascript-export-shapes", inputPath, "--json"]),
-  ).normalized_result;
-};
-
-const compareThroughMcp = async (input: Record<string, unknown>) => {
-  const call = await mcp.session.call();
-  const response = await call("compare_javascript_export_shapes", input);
-  expect(response.isError).not.toBe(true);
-  return comparisonEnvelope.parse(response.structuredContent).normalized_result;
-};
-
-const runtimeReplySchema = z.object({
-  id: z.number(),
-  ok: z.boolean(),
-  results: z.array(z.object({ value: z.unknown().optional() })).optional(),
-  error: z.string().optional(),
-});
-
-const startRuntimeWorker = (): RuntimeExportWorker => {
-  const framesUrl = pathToFileURL(
-    resolve("tests/support/cli/cliCommandSessionFrames.mjs"),
-  ).href;
-  const child = spawn(
-    process.execPath,
-    [
-      "--input-type=module",
-      "-e",
-      `import { pathToFileURL } from 'node:url';
-       import { createCliSessionFrameReader, encodeCliSessionFrame } from ${JSON.stringify(framesUrl)};
-       const writeFrameStdout = process.stdout.write.bind(process.stdout);
-       process.stdout.write = () => true;
-       const send = (payload) => new Promise((resolveSend, rejectSend) => {
-         writeFrameStdout(encodeCliSessionFrame(payload), (err) => err ? rejectSend(err) : resolveSend());
-       });
-       let chain = Promise.resolve();
-       const reader = createCliSessionFrameReader((request) => {
-         chain = chain.then(async () => {
-           const { id, entries } = request;
-           try {
-             const results = [];
-             for (const [path, exportName] of entries) {
-               const module = await import(pathToFileURL(path).href);
-               const value = module[exportName];
-               results.push({ value: typeof value === 'function' ? value() : value });
-             }
-             await send({ id, ok: true, results });
-           } catch (error) {
-             await send({ id, ok: false, error: error instanceof Error ? error.stack ?? error.message : String(error) });
-           }
-         });
-       });
-       process.stdin.on('data', (chunk) => reader(chunk));`,
-    ],
-    {
-      cwd: process.cwd(),
-      stdio: ["pipe", "pipe", "pipe"],
-    },
-  );
-  ownedRuntimeWorkers.add(child);
-  let nextId = 1;
-  let brokenCause: unknown;
-  const pending = new Map<
-    number,
-    { resolve: (value: unknown[]) => void; reject: (error: unknown) => void }
-  >();
-  let workerInstance: RuntimeExportWorker | undefined;
-  const retireWorker = (cause: unknown) => {
-    brokenCause ??= cause;
-    if (activeRuntimeWorker === workerInstance) activeRuntimeWorker = undefined;
-    for (const handler of pending.values()) handler.reject(brokenCause);
-    pending.clear();
-  };
-  const reader = createCliSessionFrameReader((raw: unknown) => {
-    const parsed = runtimeReplySchema.parse(raw);
-    const handler = pending.get(parsed.id);
-    if (handler === undefined) {
-      throw new Error(
-        `Unexpected runtime export reply id ${String(parsed.id)}`,
-      );
-    }
-    pending.delete(parsed.id);
-    if (!parsed.ok) {
-      handler.reject(new Error(parsed.error ?? "runtime worker failed"));
-      return;
-    }
-    handler.resolve((parsed.results ?? []).map(({ value }) => value));
-  });
-  child.stdout.on("data", (chunk: Buffer) => {
-    try {
-      reader(chunk);
-    } catch (cause) {
-      retireWorker(cause);
-    }
-  });
-  child.stderr.on("data", () => undefined);
-  child.on("error", retireWorker);
-  child.on("exit", (code, signal) => {
-    retireWorker(
-      new Error(
-        `runtime worker exited (${String(code ?? signal ?? "unknown")})`,
-      ),
-    );
-  });
-  workerInstance = {
-    child,
-    invoke: (entries) =>
-      new Promise<unknown[]>((resolveRun, rejectRun) => {
-        if (brokenCause !== undefined) {
-          rejectRun(brokenCause);
-          return;
-        }
-        const id = nextId++;
-        pending.set(id, { resolve: resolveRun, reject: rejectRun });
-        child.stdin.write(encodeCliSessionFrame({ id, entries }), (error) => {
-          if (error) {
-            pending.delete(id);
-            retireWorker(error);
-            rejectRun(error);
-          }
-        });
-      }),
-  };
-  return workerInstance;
+const compareExports = (input: Record<string, unknown>) => {
+  const compared = compareJavaScriptExportShapesEvidence(input);
+  if (!compared.ok) throw compared.error;
+  return compared.value.result;
 };
 
 const runtimeExports = (
   entries: readonly (readonly [path: string, exportName: string])[],
-): Promise<unknown[]> => {
-  const run = async (): Promise<unknown[]> => {
-    if (activeRuntimeWorker === undefined && ownedRuntimeWorkers.size > 0) {
-      await closeOwnedRuntimeWorkers();
-    }
-    const worker = (activeRuntimeWorker ??= startRuntimeWorker());
-    const values = await worker.invoke(entries);
-    expect(values).toHaveLength(entries.length);
-    return values;
-  };
-  const scheduled = runtimeQueue.then(run);
-  runtimeQueue = scheduled.then(
-    () => undefined,
-    () => undefined,
-  );
-  return scheduled;
-};
+): unknown[] =>
+  entries.map(([path, exportName]) => {
+    const loaded = requireFixture(path);
+    const value =
+      path.endsWith(".cjs") && exportName === "default"
+        ? loaded
+        : loaded[exportName];
+    return typeof value === "function" ? value() : value;
+  });

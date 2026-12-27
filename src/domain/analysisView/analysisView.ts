@@ -276,6 +276,10 @@ export function* prepareReportArrayProjector(
     const result = yield* projectVsixPackageViewSteps(parent, view);
     return () => result;
   }
+  if (view.kind === "summary" && parent.operation === "inspect_evtx_archive") {
+    const result = yield* projectEvtxArchiveView.steps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_python_wheel") {
     const result = yield* projectPythonWheelViewSteps(parent, view);
     return () => result;
@@ -327,6 +331,13 @@ export function* prepareReportArrayProjector(
     parent.operation === "inspect_sqlite_database"
   ) {
     const result = yield* projectSqliteDatabaseView.steps(parent, view);
+    return () => result;
+  }
+  if (
+    view.kind === "summary" &&
+    parent.operation === "recover_protobuf_descriptors"
+  ) {
+    const result = yield* projectProtobufDescriptorsView.steps(parent, view);
     return () => result;
   }
   switch (view.kind) {
