@@ -52,6 +52,11 @@ descriptor set terminator is malformed. The descriptor's root record must be
 a single-extent directory with identifier 0x00 on this volume, whose data
 length agrees in both halves.
 
+Nonzero bytes in unused or reserved fields of the primary descriptor, selected
+Joliet descriptor, version 1 partition descriptor or descriptor set terminator
+make coverage `unknown`. The limitation gives the count and first byte offset.
+The reader still lists the directory tree.
+
 Every directory record names its volume. A volume sequence number of 0 or
 above the declared volume set size names no volume and is malformed. Another
 volume within the set returns `unsupported_target`, because REA reads one

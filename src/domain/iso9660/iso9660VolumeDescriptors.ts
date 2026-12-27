@@ -67,19 +67,54 @@ const JOLIET_ESCAPE_OFFSET = 88;
 const JOLIET_ESCAPE_BYTES = 3;
 const JOLIET_ESCAPE_FIELD_END = 120;
 
-const reservedDescriptorLimitations = (
-  label: "primary" | "Joliet supplementary",
+const descriptorFieldLimitations = (
+  location: string,
   sector: Buffer,
   base: number,
+  ranges: readonly (readonly [number, number])[],
 ): string[] => {
   const counts = new NonzeroByteCounts();
-  for (const [start, end] of RESERVED_DESCRIPTOR_RANGES)
+  for (const [start, end] of ranges)
     counts.observe(sector.subarray(start, end), base + start);
   return counts.firstNonzero === undefined
     ? []
     : [
-        `${String(counts.nonzeroBytes)} nonzero byte(s) in the ISO 9660 ${label} volume descriptor reserved fields, the first at offset ${String(counts.firstNonzero)}, were not interpreted.`,
+        `${String(counts.nonzeroBytes)} nonzero byte(s) ${location}, the first at offset ${String(counts.firstNonzero)}, were not interpreted.`,
       ];
+};
+
+const volumeDescriptorLimitations = (
+  label: "primary" | "Joliet supplementary",
+  sector: Buffer,
+  base: number,
+): string[] => {
+  const descriptor = `in the ISO 9660 ${label} volume descriptor`;
+  const unused = descriptorFieldLimitations(
+    `${descriptor} unused fields`,
+    sector,
+    base,
+    label === "primary"
+      ? [
+          [7, 8],
+          [72, 80],
+          [88, 120],
+        ]
+      : [[72, 80]],
+  );
+  const reserved = descriptorFieldLimitations(
+    `${descriptor} reserved fields`,
+    sector,
+    base,
+    RESERVED_DESCRIPTOR_RANGES,
+  );
+  if (label === "primary") return [...unused, ...reserved];
+  const padding = descriptorFieldLimitations(
+    "after the Joliet escape sequence in the supplementary volume descriptor",
+    sector,
+    base,
+    [[JOLIET_ESCAPE_OFFSET + JOLIET_ESCAPE_BYTES, JOLIET_ESCAPE_FIELD_END]],
+  );
+  return [...unused, ...padding, ...reserved];
 };
 
 const textField = (bytes: Buffer, start: number, end: number): string =>
@@ -203,17 +238,6 @@ const jolietLevel = (sector: Buffer): 1 | 2 | 3 | null => {
   return null;
 };
 
-const jolietEscapePadding = (sector: Buffer, base: number): string[] => {
-  const start = JOLIET_ESCAPE_OFFSET + JOLIET_ESCAPE_BYTES;
-  const counts = new NonzeroByteCounts();
-  counts.observe(sector.subarray(start, JOLIET_ESCAPE_FIELD_END), base + start);
-  return counts.firstNonzero === undefined
-    ? []
-    : [
-        `${String(counts.nonzeroBytes)} nonzero byte(s) after the Joliet escape sequence in the supplementary volume descriptor, the first at offset ${String(counts.firstNonzero)}, were not interpreted.`,
-      ];
-};
-
 const primaryVolume = (sector: Buffer, base: number) => {
   if (sector[6] !== 1)
     throw iso9660Malformed(
@@ -264,7 +288,7 @@ interface DescriptorState {
   bootCatalog: { readonly sector: number; readonly offset: number } | null;
   readonly skippedJoliet: string[];
   readonly unwalkedTrees: string[];
-  readonly reservedLimitations: string[];
+  readonly fieldLimitations: string[];
 }
 
 const jolietIneligibility = (sector: Buffer): string | null => {
@@ -317,12 +341,23 @@ const recordDescriptor = (
     }
     state.primarySector = sector;
     state.primary = primaryVolume(sector, base);
-    state.reservedLimitations.push(
-      ...reservedDescriptorLimitations("primary", sector, base),
+    state.fieldLimitations.push(
+      ...volumeDescriptorLimitations("primary", sector, base),
     );
     return;
   }
-  if (type === 3) return;
+  if (type === 3) {
+    if (sector[6] === 1)
+      state.fieldLimitations.push(
+        ...descriptorFieldLimitations(
+          "in the ISO 9660 volume partition descriptor unused field",
+          sector,
+          base,
+          [[7, 8]],
+        ),
+      );
+    return;
+  }
   if (type !== 2)
     throw iso9660Malformed(
       `reserved volume descriptor type ${String(type)}`,
@@ -354,9 +389,8 @@ const recordDescriptor = (
     volumeSequenceNumber: set.sequence,
     root: rootRecord(sector, base, set, "joliet"),
   };
-  state.reservedLimitations.push(
-    ...jolietEscapePadding(sector, base),
-    ...reservedDescriptorLimitations("Joliet supplementary", sector, base),
+  state.fieldLimitations.push(
+    ...volumeDescriptorLimitations("Joliet supplementary", sector, base),
   );
 };
 
@@ -409,7 +443,7 @@ const completedSet = (
           `${String(fileSize - volumeBytes)} byte(s) after the declared ISO 9660 volume space, starting at offset ${String(volumeBytes)}, were not exposed as entries.`,
         ]
       : []),
-    ...state.reservedLimitations,
+    ...state.fieldLimitations,
     ...state.skippedJoliet,
     ...(state.joliet === null && state.skippedJoliet.length > 0
       ? [
@@ -466,7 +500,7 @@ export const parseIso9660VolumeDescriptors = (
       bootCatalog: null,
       skippedJoliet: [],
       unwalkedTrees: [],
-      reservedLimitations: [],
+      fieldLimitations: [],
     };
     const sectors = Math.floor(bytes.length / ISO9660_SECTOR_BYTES);
     const limit = ISO9660_LIMITS.descriptors;
@@ -499,6 +533,14 @@ export const parseIso9660VolumeDescriptors = (
             base + 6,
             "version",
           );
+        state.fieldLimitations.push(
+          ...descriptorFieldLimitations(
+            "in the ISO 9660 volume descriptor set terminator reserved field",
+            sector,
+            base,
+            [[7, ISO9660_SECTOR_BYTES]],
+          ),
+        );
         return completedSet(state, base, index + 1, fileSize);
       }
       recordDescriptor(state, sector, base);

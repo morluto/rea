@@ -71,7 +71,22 @@ it("accepts a volume partition descriptor and rejects reserved types", () => {
   const { bytes, layout } = buildIso9660Image({ joliet: true });
   const offset = layout.primaryDescriptor + ISO9660_SECTOR_BYTES;
   bytes[offset] = 3;
-  expect(descriptors(bytes).ok).toBe(true);
+  expect(descriptors(bytes)).toMatchObject({
+    ok: true,
+    value: { treeCoverage: "complete" },
+  });
+  bytes[offset + 7] = 1;
+  expect(descriptors(bytes)).toMatchObject({
+    ok: true,
+    value: {
+      treeCoverage: "unknown",
+      limitations: [
+        expect.stringContaining(
+          `partition descriptor unused field, the first at offset ${String(offset + 7)}`,
+        ),
+      ],
+    },
+  });
   for (const type of [4, 254]) {
     bytes[offset] = type;
     expect(descriptors(bytes)).toMatchObject({
@@ -106,6 +121,30 @@ it.each([
       treeCoverage: "unknown",
       limitations: [
         `3 nonzero byte(s) in the ISO 9660 ${label} volume descriptor reserved fields, the first at offset ${String(base + 882)}, were not interpreted.`,
+        ...clean.value.limitations,
+      ],
+    });
+  },
+);
+
+it.each([
+  { label: "primary", index: 0, offsets: [7, 72, 79, 88, 119] },
+  { label: "Joliet supplementary", index: 1, offsets: [72, 79] },
+])(
+  "reports unused fields of the $label descriptor",
+  ({ label, index, offsets }) => {
+    const { bytes, layout } = buildIso9660Image({ joliet: index === 1 });
+    const base = layout.primaryDescriptor + index * ISO9660_SECTOR_BYTES;
+    const clean = descriptors(bytes);
+    if (!clean.ok) throw clean.error;
+    for (const offset of offsets) bytes[base + offset] = 1;
+    const changed = descriptors(bytes);
+    if (!changed.ok) throw changed.error;
+    expect(changed.value).toEqual({
+      ...clean.value,
+      treeCoverage: "unknown",
+      limitations: [
+        `${String(offsets.length)} nonzero byte(s) in the ISO 9660 ${label} volume descriptor unused fields, the first at offset ${String(base + offsets[0]!)}, were not interpreted.`,
         ...clean.value.limitations,
       ],
     });

@@ -221,6 +221,28 @@ it("reads a Joliet tree whose .. records describe their own directory, as libiso
   ).rejects.toMatchObject({ reason: "malformed" });
 });
 
+it("reports nonzero terminator bytes while retaining the file inventory", async () => {
+  const { bytes, layout } = buildIso9660Image({
+    files: [{ path: "README.TXT", bytes: Buffer.from("notes") }],
+  });
+  const terminator = layout.primaryDescriptor + SECTOR;
+  bytes[terminator + 7] = 1;
+  bytes[terminator + SECTOR - 1] = 2;
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("terminator.iso", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations.join(" ")).toContain(
+    `2 nonzero byte(s) in the ISO 9660 volume descriptor set terminator reserved field, the first at offset ${String(terminator + 7)}`,
+  );
+  expect(snapshot.occurrences).toContainEqual(
+    expect.objectContaining({
+      logical_path: "README.TXT",
+      hash_status: "verified",
+    }),
+  );
+});
+
 it("inventories volume facts and classifies an extracted executable child", async () => {
   const path = await writeCarrier(
     "installer.iso",
