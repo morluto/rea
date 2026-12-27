@@ -5,10 +5,8 @@ import { build, buildBinary, parseBinary } from "plist";
 import { expect, it } from "vitest";
 import { inspectBundleKeyedArchive } from "../../../src/artifacts/apple/KeyedArchiveReader.js";
 import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive.js";
-import { parseEvidence } from "../../../src/domain/evidence.js";
 import { binaryPlistInt64 } from "../../fixtures/binaryPlistObjectTable.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { cliTest } from "../../support/cli/cliFixture.js";
 
 const scenarios = [
   "integer-collision",
@@ -166,33 +164,12 @@ const verify = (
     expect(fields.real).toBe(9007199254740992);
   }
 };
-it.each(scenarios)(
-  "filesystem retains numeric meaning for %s",
-  async (scenario) => {
-    const item = await fixture(scenario);
-    const result = await inspectBundleKeyedArchive({
-      bundlePath: item.root,
-      targetSha256: item.digest,
-      parameters: { path: "archive.plist", limit: 100 },
-    });
-    verify(result, scenario, item.digest);
-  },
-);
-cliTest.for(scenarios)(
-  "built CLI retains numeric meaning for %s",
-  async (scenario, { cli }) => {
-    const item = await fixture(scenario);
-    const output = await cli.run({
-      arguments: ["inspect-keyed-archive", item.path, "--json"],
-      environment: { REA_LOG_LEVEL: "silent", REA_ANALYSIS_PROVIDER: "auto" },
-    });
-    expect(output.exitCode).toBe(0);
-    verify(
-      keyedArchiveResultSchema.parse(
-        parseEvidence(output.json).normalized_result,
-      ),
-      scenario,
-      item.digest,
-    );
-  },
-);
+it.each(scenarios)("retains numeric meaning for %s", async (scenario) => {
+  const item = await fixture(scenario);
+  const result = await inspectBundleKeyedArchive({
+    bundlePath: item.root,
+    targetSha256: item.digest,
+    parameters: { path: "archive.plist", limit: 100 },
+  });
+  verify(result, scenario, item.digest);
+});

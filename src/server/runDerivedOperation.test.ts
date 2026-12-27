@@ -73,46 +73,28 @@ describe("derived MCP operation boundary", () => {
 });
 
 describe("derived MCP operation progress and cancellation", () => {
-  it("cancels before computation and never evaluates the operation", async () => {
-    const controller = new AbortController();
-    const reason = Object.freeze({ requested: "pre-compute-stop" });
-    controller.abort(reason);
-    let computed = false;
-    const result = await runDerivedOperation(
-      context(controller),
-      "compare",
-      () => {
-        computed = true;
-        return ok("impossible");
-      },
-    );
-
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError" },
-    });
-    expect(result.ok ? undefined : result.error.cause).toBe(reason);
-    expect(computed).toBe(false);
-  });
-
-  it("preserves the request's abort reason when cancellation wins after computation", async () => {
-    const controller = new AbortController();
-    const reason = Object.freeze({ requested: "post-compute-stop" });
-    const result = await runDerivedOperation(
-      context(controller),
-      "compare",
-      () => {
-        controller.abort(reason);
-        return ok("must-not-publish");
-      },
-    );
-
-    expect(result).toMatchObject({
-      ok: false,
-      error: { _tag: "AnalysisCancelledError" },
-    });
-    expect(result.ok ? undefined : result.error.cause).toBe(reason);
-  });
+  it.each(["before", "after"] as const)(
+    "preserves the abort reason %s computation",
+    async (stage) => {
+      const controller = new AbortController();
+      const reason = Object.freeze({ requested: stage });
+      if (stage === "before") controller.abort(reason);
+      let computed = false;
+      const result = await runDerivedOperation(
+        context(controller),
+        "compare",
+        () => {
+          computed = true;
+          controller.abort(reason);
+          return ok("must-not-publish");
+        },
+      );
+      expect(computed).toBe(stage === "after");
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error._tag).toBe("AnalysisCancelledError");
+      expect(result.error.cause).toBe(reason);
+    },
+  );
 
   it("emits monotonic progress with one terminal state", async () => {
     const controller = new AbortController();

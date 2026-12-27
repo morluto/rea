@@ -43,19 +43,21 @@ const scenarios = [
   },
   {
     name: "compare_application_versions",
-    input: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE,
+    input: JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input,
     sourceIds: [
-      JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.left.evidence_id,
-      JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.right.evidence_id,
+      JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.left.evidence_id,
+      JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.right.evidence_id,
     ],
     facts: {
       left: {
         evidence_id:
-          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.left.evidence_id,
+          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.left
+            .evidence_id,
       },
       right: {
         evidence_id:
-          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.right.evidence_id,
+          JAVASCRIPT_APPLICATION_VERSION_COMPARISON_EXAMPLE.input.right
+            .evidence_id,
       },
     },
   },
@@ -72,10 +74,10 @@ const scenarios = [
   },
   {
     name: "compare_javascript_export_shapes",
-    input: JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE,
+    input: JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.input,
     sourceIds: [
-      JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.left.evidence_id,
-      JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.right.evidence_id,
+      JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.input.left.evidence_id,
+      JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE.input.right.evidence_id,
     ],
     facts: { coverage: { status: "partial" } },
   },

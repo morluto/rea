@@ -83,6 +83,52 @@ describe("Android super image coverage", () => {
     },
   );
 
+  it.each([
+    ["template", 4096],
+    ["primary", 12288],
+  ] as const)(
+    "reports undefined %s metadata header flag bits as unknown coverage",
+    async (copy, offset) => {
+      const bytes =
+        copy === "template"
+          ? androidSuperFixture("template")
+          : rawWithExpandedHeaders();
+      const control = await inventory(bytes);
+      expect(control.coverage.status).toBe("complete");
+      bytes.writeUInt32LE(3, offset + 128);
+      rehashSuperMetadata(bytes, offset);
+      const known = await inventory(bytes);
+      expect(known.coverage.status).toBe("complete");
+      bytes.writeUInt32LE(7, offset + 128);
+      rehashSuperMetadata(bytes, offset);
+      const graph = await inventory(bytes);
+      const partitions = (rows: ReturnType<typeof partitionRows>) =>
+        rows.filter(
+          (row) => row.format_metadata?.kind === "android-super-partition",
+        );
+      for (const [observed, flags] of [
+        [known, 3],
+        [graph, 7],
+      ] as const) {
+        expect(partitions(partitionRows(observed))).toEqual(
+          partitions(partitionRows(control)),
+        );
+        const header = partitionRows(observed).find(
+          (row) => row.format_metadata?.kind === "android-super-image",
+        )?.format_metadata;
+        assert(header?.kind === "android-super-image");
+        expect(
+          header.copies.find((item) => item.metadata_offset === offset),
+        ).toMatchObject({ copy, flags });
+      }
+      expect(graph.coverage.status).toBe("unknown");
+      expect(graph.limitations).toEqual([
+        ANDROID_SUPER_INVENTORY_SCOPE,
+        "Android super metadata header flags set undefined bits 0x4; they are reported but not interpreted.",
+      ]);
+    },
+  );
+
   it("ignores the reserved area of an unused backup", async () => {
     const bytes = rawWithExpandedHeaders();
     const control = await inventory(bytes);

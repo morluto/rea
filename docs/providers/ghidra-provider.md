@@ -68,6 +68,16 @@ hand-written code never sets `LITBASE`. Processor extensions and
 calling-convention compatibility remain specific to the selected Ghidra
 language; family recognition alone does not establish them.
 
+Xtensa code, such as an ESP32's, repeats short stretches with a `loop`, `loopgtz`
+or `loopnez` instruction instead of a jump back. Ghidra 12.2 shows such a stretch
+without the repeat ([Ghidra issue 9027](https://github.com/NationalSecurityAgency/ghidra/issues/9027)).
+After a fresh import's analysis, REA connects the end of a loop to its start, so
+pseudocode, basic blocks and references show the repeat. A session limitation gives
+the counts. REA leaves a loop alone when its body does not decode in one piece, changes
+the loop's own registers, or ends in an instruction that Ghidra would leave another way.
+Assemblers write the second kind for bodies over 256 bytes. In existing-project mode REA
+changes nothing. A result for a function with such a loop names it.
+
 Retained process diagnostics can report termination by `SIGKILL`; the signal alone
 cannot establish an OOM kill. REA gives neutral recovery guidance and preserves the
 signal. Confirm resource causes from process output or host/container records;
@@ -606,6 +616,13 @@ existing project (`REA_GHIDRA_PROJECT_PATH`) keeps the flags its analysis
 already stored. A flag without that bookmark keeps an unknown origin; REA does
 not treat it as declared. Analysis profiles version this observation contract so older
 snapshots cannot replay unqualified results.
+
+Ghidra starts its Swift demangler once for every Swift symbol. On macOS, a fresh
+import passes Ghidra the `swift-demangle` that `xcrun --find` selects, because
+Ghidra's own choice, `/usr/bin/swift`, starts several times slower and returns
+the same names. Set `GHIDRA_SWIFT_DEMANGLER` in the environment that starts REA
+to choose another demangler. When `xcrun` finds none, Ghidra keeps its own
+lookup.
 
 On non-Windows hosts, the ephemeral import repair clears no-return flags on the
 known returning external ABI names `malloc`, `__tls_get_addr`, `memcpy`, `memset`,

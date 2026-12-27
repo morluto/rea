@@ -176,6 +176,37 @@ it.each([
   },
 );
 
+it("gives equal embedded image-data one artifact at two locations", async () => {
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeFit(
+      "shared.itb",
+      fitFixture({
+        images: [
+          { name: "target", data: Buffer.from("AAAA") },
+          {
+            name: "linked",
+            data: Buffer.from("AAAA"),
+            properties: { "image-data": dtString("target") },
+          },
+        ],
+      }),
+    ),
+  );
+  const [target, linked] = ["target", "linked"].map((name) =>
+    snapshot.occurrences.find(
+      (row) => row.logical_path === `images/${name}.bin`,
+    ),
+  );
+  expect(linked?.format_metadata).toMatchObject({ image_data: "target" });
+  expect(target?.artifact_id).toEqual(expect.any(String));
+  expect(linked?.artifact_id).toBe(target?.artifact_id);
+  expect(linked?.source_location?.offset).toEqual(expect.any(Number));
+  expect(target?.source_location?.offset).toEqual(expect.any(Number));
+  expect(linked?.source_location?.offset).not.toBe(
+    target?.source_location?.offset,
+  );
+});
+
 it.each(["crc32", "md5", "sha1", "sha256", "sha384", "sha512"])(
   "fails a %s hash mismatch naming the image, node and algorithm",
   async (algo) => {
@@ -425,34 +456,31 @@ it("isolates returned declaration arrays from saved FIT facts", async () => {
 
 it("rejects forged entries and changed carrier identity, then closes idempotently", async () => {
   const path = await writeFit("identity.itb", FIT_EXTERNAL);
-  const reader = new FitArtifactReader(path);
-  try {
-    const entry = await firstEntry(reader);
-    if (entry.formatMetadata?.kind !== "fit-image")
-      throw new Error("Missing FIT image metadata");
-    await expect(
-      reader.open({
-        ...entry,
-        formatMetadata: {
-          ...entry.formatMetadata,
-          unreadable_fields: ["load"],
-        },
-      }),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    await expect(
-      reader.open({ ...entry, byteOffset: 0 }),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    await expect(
-      reader.open({ ...entry, adapterKey: "fit:9" }),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    await writeFile(path, FIT_EMBEDDED);
-    await expect(reader.open(entry)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-  } finally {
-    await reader.close();
-    await reader.close();
-  }
+  const reader = closedAfterTest(new FitArtifactReader(path));
+  const entry = await firstEntry(reader);
+  if (entry.formatMetadata?.kind !== "fit-image")
+    throw new Error("Missing FIT image metadata");
+  await expect(
+    reader.open({
+      ...entry,
+      formatMetadata: {
+        ...entry.formatMetadata,
+        unreadable_fields: ["load"],
+      },
+    }),
+  ).rejects.toMatchObject({ reason: "integrity" });
+  await expect(reader.open({ ...entry, byteOffset: 0 })).rejects.toMatchObject({
+    reason: "integrity",
+  });
+  await expect(
+    reader.open({ ...entry, adapterKey: "fit:9" }),
+  ).rejects.toMatchObject({ reason: "integrity" });
+  await writeFile(path, FIT_EMBEDDED);
+  await expect(reader.open(entry)).rejects.toMatchObject({
+    reason: "integrity",
+  });
+  await reader.close();
+  await reader.close();
 });
 
 it("settles an active image stream when closed", async () => {

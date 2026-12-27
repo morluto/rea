@@ -703,6 +703,19 @@ const mimoCodeNativeServers = (
     }),
   );
 
+const effectiveServerEntries = (source: ClientConfigurationDocument) =>
+  [
+    ...new Set([
+      ...Object.keys(source.legacyServers),
+      ...Object.keys(source.servers),
+    ]),
+  ].flatMap((name) => {
+    const entry = effectiveClientServer(source, name);
+    return entry === undefined && source.dialect === "copilot_cli_project"
+      ? []
+      : [[name, entry] as const];
+  });
+
 export const mergeClientConfigurationDocuments = (
   documents: readonly ClientConfigurationDocument[],
   platform: NodeJS.Platform,
@@ -716,13 +729,8 @@ export const mergeClientConfigurationDocuments = (
     return replacedServerConfiguration(documents);
   const servers: Record<string, unknown> = Object.create(null);
   for (const document of documents) {
-    const names = new Set([
-      ...Object.keys(document.legacyServers),
-      ...Object.keys(document.servers),
-    ]);
-    for (const name of names) {
+    for (const [name, next] of effectiveServerEntries(document)) {
       const previous = servers[name];
-      const next = effectiveClientServer(document, name);
       const goose = document.dialect === "goose";
       const merged = goose
         ? isRecord(previous) && isRecord(next)
@@ -1832,16 +1840,7 @@ const replacedServerConfiguration = (
 ): ClientConfigurationDocument | undefined => {
   const last = sources.at(-1);
   if (last === undefined) return undefined;
-  const servers = Object.fromEntries(
-    sources.flatMap((source) =>
-      [
-        ...new Set([
-          ...Object.keys(source.legacyServers),
-          ...Object.keys(source.servers),
-        ]),
-      ].map((name) => [name, effectiveClientServer(source, name)]),
-    ),
-  );
+  const servers = Object.fromEntries(sources.flatMap(effectiveServerEntries));
   return {
     ...last,
     dialect: clientWriteDialect(last.dialect, sources),

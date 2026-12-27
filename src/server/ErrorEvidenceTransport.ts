@@ -36,6 +36,7 @@ import {
   type ResourceConstraintRecovery,
 } from "../domain/analysisErrorCore.js";
 import type { ExclusiveLimitOrRemediation } from "../domain/analysisErrorBase.js";
+import { excerptEnd } from "../domain/excerpt.js";
 import { failureEvidence } from "../domain/agentBudgetFailure.js";
 import { ownedJsonObjectSchema, type JsonValue } from "../domain/jsonValue.js";
 import {
@@ -45,8 +46,8 @@ import {
 import { toolReturnsTargetContent } from "../contracts/toolEffects.js";
 import {
   carriesTargetContentMarker,
-  encodeToolResult,
-  measureMcpResultWithinBudget,
+  encodeToolResultCooperatively,
+  measureMcpResultWithinBudgetCooperatively,
   mcpResultStringAllowance,
   TARGET_CONTENT_RESULT_META,
 } from "./toolResultEncoding.js";
@@ -89,6 +90,14 @@ interface InFlightMcpRequest {
 }
 
 const currentInFlight = new AsyncLocalStorage<InFlightMcpRequest>();
+
+const diagnosticPreview = (text: string, maximum: number) => {
+  const prefix = text.slice(0, excerptEnd(text, maximum));
+  return {
+    diagnostic_preview: prefix,
+    diagnostic_truncated: prefix.length < text.length,
+  };
+};
 
 const replaceToolResultPayload = (
   original: CallToolResult,
@@ -358,6 +367,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         : undefined;
     const tool = owner?.toolRequest?.tool;
     const request = this.toolRequestForReply(id, owner);
+    const signal = request?.cancellation.signal;
     const toolList = owner?.toolList;
     request?.beginPublication();
     try {
@@ -373,9 +383,15 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
                 ),
               }
             : message;
-        if (isAborted(request?.cancellation.signal)) return;
-        const recovered = await this.recoverError(reply, tool, request);
+        if (isAborted(signal)) return;
+        const recovered = await this.recoverError(reply, tool, request).catch(
+          (cause: unknown) => {
+            if (isAborted(signal) && cause === signal.reason) return undefined;
+            throw cause;
+          },
+        );
         if (
+          recovered === undefined ||
           (toolList?.cancellation ?? owner?.completion)?.signal.aborted === true
         )
           return;
@@ -503,7 +519,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     message: JSONRPCMessage,
     tool: string | undefined,
     request: McpToolRequest | undefined,
-  ): Promise<JSONRPCMessage> {
+  ): Promise<JSONRPCMessage | undefined> {
     if (
       !isJSONRPCResultResponse(message) ||
       !isCallToolResult(message.result) ||
@@ -511,6 +527,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     )
       return message;
     const budget = this.delivery.resultBudgetBytes;
+    const signal = request?.cancellation.signal;
     const targetContent =
       carriesTargetContentMarker(message.result) ||
       (tool !== undefined && toolReturnsTargetContent(tool));
@@ -561,12 +578,18 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     const diagnostic = !isStructured
       ? message.result.content.find((item) => item.type === "text")?.text
       : inputDiagnostic;
+    const measureUnencoded = (wire: CallToolResult, value?: JsonValue) =>
+      value === undefined
+        ? measureMcpResultWithinBudgetCooperatively(wire, budget, signal)
+        : encodeToolResultCooperatively(value, budget, {
+            representations: "error-text",
+            targetContent,
+            signal,
+          });
     let encoded =
-      preencodedOverflow !== undefined
-        ? preencodedOverflow.encoding
-        : structured !== undefined
-          ? encodeToolResult(structured, budget, "error-text", targetContent)
-          : measureMcpResultWithinBudget(sdkResultWithMarker, budget);
+      preencodedOverflow?.encoding ??
+      (await measureUnencoded(sdkResultWithMarker, structured));
+    if (encoded === undefined || isAborted(signal)) return undefined;
     const refusal =
       encoded.ok &&
       tool !== undefined &&
@@ -583,16 +606,14 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
         await this.transportConstraintResult(refusal, targetContent),
       );
       const { structuredContent, ...wireResult } = normalized;
-      if (isAborted(request?.cancellation.signal)) return message;
-      encoded =
+      if (isAborted(signal)) return undefined;
+      encoded = await measureUnencoded(
+        wireResult,
         normalized.content.length === 0
-          ? encodeToolResult(
-              ownedJsonObjectSchema.parse(structuredContent),
-              budget,
-              "error-text",
-              targetContent,
-            )
-          : measureMcpResultWithinBudget(wireResult, budget);
+          ? ownedJsonObjectSchema.parse(structuredContent)
+          : undefined,
+      );
+      if (encoded === undefined || isAborted(signal)) return undefined;
       if (encoded.ok) return { ...message, result: normalized };
     }
     if (encoded.ok) return message;
@@ -610,12 +631,7 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
       ? analysisErrorProjectionSchema.safeParse(structured?.["error"])
       : undefined;
     const preview =
-      diagnostic === undefined
-        ? undefined
-        : {
-            diagnostic_preview: diagnostic.slice(0, 256),
-            diagnostic_truncated: diagnostic.length > 256,
-          };
+      diagnostic === undefined ? undefined : diagnosticPreview(diagnostic, 256);
     const evidence = failureEvidence(
       "mcp",
       operation,
@@ -706,17 +722,14 @@ export class ErrorEvidenceTransport extends ForwardingTransport {
     let fittedLength = -1;
     while (low <= high) {
       const length = Math.floor((low + high) / 2);
-      const candidate = await deliver({
-        ...limits,
-        diagnostic_preview: preview.slice(0, length),
-        diagnostic_truncated: true,
-      });
+      const shortened = diagnosticPreview(preview, length);
+      const candidate = await deliver({ ...limits, ...shortened });
       if (isAborted(signal)) return candidate;
       if (candidate.content.length > 0) {
         fitted = candidate;
-        fittedLength = length;
+        fittedLength = shortened.diagnostic_preview.length;
         low = length + 1;
-      } else high = length - 1;
+      } else high = shortened.diagnostic_preview.length - 1;
     }
     if (fitted !== undefined && fittedLength > 0) return fitted;
     const { diagnostic_preview: _preview, ...withoutPreview } = limits;

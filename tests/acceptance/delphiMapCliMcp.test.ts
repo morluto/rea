@@ -3,6 +3,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, expect, it } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
+import { delphiMapSchema } from "../../src/domain/native/delphiMap.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
@@ -46,7 +47,8 @@ const mapText = [
   "Line numbers for UnitA(VDisk\\Sample project (local)\\UnitA.pas) segment .text",
   " 0012 0001:0020 13 0001:0024",
   " 0012 0002:0020",
-  " 17 0001:NOTHEX",
+  " 16x 0001:0024 17 0001:NOTHEX 18 0001:0020 19 NOTHEX:0000 20 0001:0020",
+  " 21 0001:0020 22 23 0001:0020",
   "Bound resource files",
   "UnitA.DFM",
   "Program entry point at 0001:0020",
@@ -88,6 +90,10 @@ fileInspectionTest(
       artifact: { sha256: createHash("sha256").update(mapText).digest("hex") },
       compiler: null,
       executable_association: "unverified",
+      program_entry_point: {
+        first_declaration: { address: "0001:0020", map_line: 22 },
+        declarations: 1,
+      },
       page: { status: "complete", observed_matches: 2, next_offset: 1 },
       rows: [
         {
@@ -99,6 +105,9 @@ fileInspectionTest(
         },
       ],
     });
+    const { program_entry_point: _added, ...legacyReport } =
+      evidence.normalized_result;
+    expect(delphiMapSchema.parse(legacyReport)).toEqual(legacyReport);
     const second = schema.parse(
       await callStructured(client, operation, { ...args, offset: 1 }),
     );
@@ -114,6 +123,37 @@ fileInspectionTest(
         (row) => row.kind === "public" && row.symbol,
       ),
     ).toEqual(["UnitA.Fóo", "UnitA.Alias", "UnitB.Fóo"]);
+  },
+);
+
+fileInspectionTest(
+  "keeps the first conflicting MAP entry declaration and its physical line",
+  async ({ client }) => {
+    const text = [
+      "Program entry point at 000A:000F",
+      "program entry point at a:f",
+      "",
+      "Program entry point at 000a:0010",
+      "Program entry point at 000b:0100",
+    ].join("\n");
+    const path = await createTestTempFile(
+      "rea-delphi-entry-",
+      "program.map",
+      text,
+    );
+    const result = await runCli(path);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const reply = await callStructured(client, operation, { path });
+    expectCliMcpEvidenceParity(result.json, reply, path);
+    expect(schema.parse(reply).normalized_result).toMatchObject({
+      executable_association: "unverified",
+      program_entry_point: {
+        first_declaration: { address: "000A:000F", map_line: 1 },
+        declarations: 4,
+        conflicting_declaration: { address: "000a:0010", map_line: 4 },
+      },
+      page: { table_present: false },
+    });
   },
 );
 
@@ -151,6 +191,7 @@ fileInspectionTest(
     expect(schema.parse(first).normalized_result).toMatchObject({
       artifact: { sha256: createHash("sha256").update(text).digest("hex") },
       executable_association: "unverified",
+      program_entry_point: null,
       tables: {
         segments: {
           first_header_line: 1,
@@ -213,19 +254,101 @@ fileInspectionTest(
 );
 
 fileInspectionTest(
-  "preserves recorded source positions and partial coverage",
+  "reports the linker segment summary independently of detailed MAP segments",
+  async ({ client }) => {
+    const text = [
+      "Start Length Name Class",
+      "0001:00404000 00000080H .text CODE",
+      "0002:00410000 BADLENGTH .bad DATA",
+      "0003:00412000 00000020H .data DATA",
+      "Detailed map of segments",
+      "0001:0000 0002 C=CODE S=.text G=(none) M=UnitA ACBP=79",
+    ].join("\r\n");
+    const path = await createTestTempFile(
+      "rea-delphi-summary-",
+      "program.map",
+      text,
+    );
+    const args = { path, collection: "segment_summary", limit: 1 };
+    const result = await runCli(path, [
+      "--collection",
+      args.collection,
+      "--limit",
+      "1",
+    ]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    const summary = await callStructured(client, operation, args);
+    expectCliMcpEvidenceParity(result.json, summary, path);
+    const report = schema.parse(summary).normalized_result;
+    expect(report).toMatchObject({
+      executable_association: "unverified",
+      collection: "segment_summary",
+      tables: {
+        segment_summary: {
+          first_header_line: 1,
+          malformed_rows: 1,
+          first_malformed_line: 3,
+        },
+      },
+      rows: [
+        {
+          kind: "segment_summary",
+          address: "0001:00404000",
+          length_hex: "00000080",
+          segment_name: ".text",
+          segment_class: "CODE",
+          map_line: 2,
+        },
+      ],
+      page: {
+        status: "partial",
+        table_present: true,
+        observed_matches: 2,
+        next_offset: 1,
+      },
+    });
+    expect(report.tables).not.toHaveProperty("segments");
+    const next = schema.parse(
+      await callStructured(client, operation, { ...args, offset: 1 }),
+    ).normalized_result;
+    expect(next.rows).toMatchObject([
+      { address: "0003:00412000", map_line: 4 },
+    ]);
+    expect(next.page.next_offset).toBeNull();
+
+    const fromStart = schema.parse(
+      await callStructured(client, operation, { ...args, address: "3:412000" }),
+    ).normalized_result;
+    expect(fromStart.page.observed_matches).toBe(1);
+    expect(fromStart.rows).toMatchObject([{ address: "0003:00412000" }]);
+
+    const detailed = schema.parse(
+      await callStructured(client, operation, { path, collection: "segments" }),
+    ).normalized_result;
+    expect(detailed.tables).not.toHaveProperty("segment_summary");
+    expect(detailed.page.status).toBe("complete");
+    expect(detailed.rows).toMatchObject([
+      { kind: "segment", address: "0001:0000", module: "UnitA", map_line: 6 },
+    ]);
+  },
+);
+
+fileInspectionTest(
+  "keeps delimited MAP source pairs after malformed line numbers and coordinates",
   async ({ client }) => {
     const path = await createTestTempFile(
       "rea-delphi-lines-",
       "program.map",
       mapText,
     );
-    const args = { path, collection: "lines", address: "0001:20" };
+    const args = { path, collection: "lines", address: "0001:20", limit: 2 };
     const result = await runCli(path, [
       "--collection",
       "lines",
       "--address",
       args.address,
+      "--limit",
+      "2",
     ]);
     expect(result.exitCode, result.stderr).toBe(0);
     const reply = await callStructured(client, operation, args);
@@ -234,7 +357,7 @@ fileInspectionTest(
       tables: {
         lines: {
           first_header_line: 15,
-          malformed_rows: 1,
+          malformed_rows: 2,
           first_malformed_line: 18,
         },
       },
@@ -246,6 +369,13 @@ fileInspectionTest(
           header_line: 15,
           map_line: 16,
         },
+        {
+          kind: "line",
+          address: "0001:0020",
+          source_line: "18",
+          header_line: 15,
+          map_line: 18,
+        },
       ],
       source_tables: [
         {
@@ -255,7 +385,19 @@ fileInspectionTest(
           section: ".text",
         },
       ],
-      page: { status: "partial", observed_matches: 1, next_offset: null },
+      page: { status: "partial", observed_matches: 4, next_offset: 2 },
+    });
+    const next = schema.parse(
+      await callStructured(client, operation, { ...args, offset: 2 }),
+    ).normalized_result;
+    expect(next.rows).toMatchObject([
+      { address: "0001:0020", source_line: "20", map_line: 18 },
+      { address: "0001:0020", source_line: "21", map_line: 19 },
+    ]);
+    expect(next.page).toMatchObject({
+      status: "partial",
+      observed_matches: 4,
+      next_offset: null,
     });
   },
 );

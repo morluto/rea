@@ -17,6 +17,8 @@ import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
 import { createSharedCliRunner } from "../support/cli/cliFixture.js";
 import { testDeliveryEnvironment } from "../support/completeEvidenceByDefault.js";
 import { expectInspectionHints } from "../support/mcp/fileInspection.js";
+import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
+import { observeToolCall } from "../support/mcpToolCallObserver.js";
 import {
   callStructured,
   mcpTest,
@@ -227,6 +229,120 @@ mcpTest(
     expect(
       completeEvidenceSchema.parse(complete).normalized_result.elements,
     ).toHaveLength(601);
+  },
+);
+
+mcpTest(
+  "cancels an explicit retained BAML summary during its element counts",
+  async ({ mcp }) => {
+    const { client, session } = await connectBudgeted(mcp);
+    const namedCount = 600;
+    const path = await write("cancel-summary.baml", gridDocument(namedCount));
+    const parent = completeEvidenceSchema.parse(
+      await callStructured(client, operation, { path, detail: "complete" }),
+    );
+    expect(parent.normalized_result.elements).toHaveLength(namedCount + 1);
+    const recordIds = () =>
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+    const originalRecords = recordIds();
+    expect(originalRecords).toContain(parent.evidence_id);
+    const args = {
+      source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+      view: { kind: "summary" },
+    };
+    const request = { name: "inspect_analysis_view", arguments: args };
+    const controller = new AbortController();
+    const reason = new Error("cancel retained BAML counts");
+    const queued = phaseArrival();
+    const observed = observeToolCall(request.name, { kind: "none" });
+    let visited = 0;
+    const isFixture = (rows: readonly unknown[]) =>
+      rows.length === namedCount + 1 &&
+      isRecord(rows[0]) &&
+      rows[0].type === "System.Windows.Controls.Grid" &&
+      isRecord(rows[1]) &&
+      rows[1].name === "Label0" &&
+      isRecord(rows[namedCount]) &&
+      rows[namedCount].name === "Label599";
+    const visit = () => {
+      if (++visited !== 1) return;
+      setImmediate(() => controller.abort(reason));
+      queued.arrive();
+    };
+    const filter = Array.prototype.filter;
+    const iterate = Array.prototype[Symbol.iterator];
+    Object.defineProperty(Array.prototype, "filter", {
+      value(
+        this: unknown[],
+        callback: (...items: unknown[]) => unknown,
+        context: unknown,
+      ) {
+        if (!isFixture(this))
+          return Reflect.apply(filter, this, [callback, context]);
+        return Reflect.apply(filter, this, [
+          (...items: unknown[]) => {
+            visit();
+            return Reflect.apply(callback, context, items);
+          },
+          context,
+        ]);
+      },
+    });
+    Object.defineProperty(Array.prototype, Symbol.iterator, {
+      value(this: unknown[]) {
+        const source = iterate.call(this);
+        if (!isFixture(this)) return source;
+        return (function* () {
+          for (const row of source) {
+            visit();
+            yield row;
+          }
+        })();
+      },
+    });
+
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    try {
+      await queued.reached(
+        pending,
+        "cancel while counting retained BAML elements",
+      );
+      expect(await pending).toMatchObject({
+        code: "REQUEST_TIMEOUT",
+        message: expect.stringContaining(reason.message),
+      });
+      await observed.settled(
+        new Promise<never>(() => undefined),
+        "BAML summary cancellation",
+      );
+      expect.soft(visited).toBeLessThan(namedCount + 1);
+      expect.soft(observed.replies).toEqual([]);
+      expect(recordIds()).toEqual(originalRecords);
+    } finally {
+      controller.abort();
+      await pending;
+      Object.defineProperty(Array.prototype, Symbol.iterator, {
+        value: iterate,
+      });
+      Object.defineProperty(Array.prototype, "filter", { value: filter });
+      observed.restore();
+    }
+    await expect(client.ping()).resolves.toEqual({});
+    const retry = toolContract("inspect_analysis_view").outputSchema.parse(
+      await callStructured(client, request.name, args),
+    );
+    expect(retry.normalized_result).toMatchObject({
+      parent_evidence_id: parent.evidence_id,
+      kind: "summary",
+      summary: {
+        element_count: namedCount + 1,
+        named_element_count: namedCount,
+        keyed_element_count: 0,
+        connection_count: 0,
+      },
+    });
   },
 );
 

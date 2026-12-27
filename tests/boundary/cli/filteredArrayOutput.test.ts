@@ -8,6 +8,7 @@ import { createCommandCli } from "../../support/cli/commandCli.js";
 import { captureResultOutput } from "../../support/cli/capturedOutput.js";
 import { Writable } from "node:stream";
 
+import { decode as decodeToon } from "@toon-format/toon";
 import { estimateTokenCount } from "tokenx";
 import { expect, it } from "vitest";
 import { parseAllDocuments } from "yaml";
@@ -78,6 +79,27 @@ const runFilteredCli = (
   );
 
 it.each([
+  [9007199254740993n, "9007199254740993"],
+  [-9007199254740993n, "-9007199254740993"],
+  [9007199254740991n, Number.MAX_SAFE_INTEGER],
+] as const)(
+  "preserves TOON integer %s when selecting a single field",
+  async (count, expected) => {
+    const result = { count };
+    const complete = await runFilteredCli(result, "toon");
+    const selected = await runFilteredCli(result, "toon", "count");
+    const repeated = await runFilteredCli(
+      result,
+      "toon",
+      "count, count,.count",
+    );
+    expect(decodeToon(complete)).toEqual({ count: expected });
+    expect(decodeToon(selected)).toBe(expected);
+    expect(repeated).toBe(selected);
+  },
+);
+
+it.each([
   "report\n",
   "report\n\n",
   "\n",
@@ -116,6 +138,47 @@ it.each([" \n", "  \n \n", " \t\n", " \n\t\n"])(
   },
 );
 
+it("keeps YAML path spellings and distinct keys in readers with implicit scalar types", async () => {
+  const rows = ["on", "off", "2026-02-23", "12:33", "1_000"].map(
+    (logical_path) => ({ logical_path, enabled: false, count: 2 }),
+  );
+  const names = { yes: "first", on: "second", no: "third", off: "fourth" };
+  const output = await runFilteredCli({ rows, names }, "yaml", "rows,names");
+  for (const version of ["1.1", "1.2"] as const) {
+    const documents = parseAllDocuments(output, { version });
+    expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+    expect(documents.map((doc) => doc.toJSON())).toEqual([{ rows, names }]);
+  }
+});
+
+it("keeps Unicode line breaks distinct from spaces in YAML keys and paths", async () => {
+  const value = {
+    paths: {
+      "a\u0085b": "first\u2028file",
+      "a b": "second\u2029file",
+      "a\tb": "tab\tfile",
+      "a\u2028b": "third\u0085file",
+      "a\u2029b": "fourth\\Nfile",
+    },
+  };
+  const output = await runFilteredCli(value, "yaml", "paths");
+  for (const text of [output, renderCliDocument(value, "yaml", false)]) {
+    expect(text).not.toMatch(/[\t\u0085\u2028\u2029]/u);
+    const documents = parseAllDocuments(text);
+    expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+    expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
+  }
+});
+
+it("escapes controls in a selected YAML scalar without changing literal backslashes", async () => {
+  const text = "\\L\u0085\u009b31mabc\u2028def\u2029\ufffe\uffff";
+  const output = await runFilteredCli({ text }, "yaml", "text");
+  expect(output).not.toMatch(/[\u007f-\u009f\u2028\u2029\ufffe\uffff]/u);
+  const [document] = parseAllDocuments(output);
+  expect(document?.errors).toEqual([]);
+  expect(document?.toJSON()).toBe(text);
+});
+
 it("round-trips YAML rows that share the same coverage object", async () => {
   const coverage = Object.freeze({ complete: true });
   const rows = Array.from({ length: 128 }, (_, id) => ({ id, coverage }));
@@ -133,6 +196,19 @@ it("preserves line breaks around long indented YAML fields", async () => {
   expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
   expect(documents.map((doc) => doc.toJSON())).toEqual([value]);
 });
+
+it.each(["--- next section", "..."])(
+  "keeps %s inside a long YAML scalar after field selection",
+  async (suffix) => {
+    const text = `${"Sample report ".repeat(5)}truncated ${suffix}`;
+    const result = await runFilteredCli({ text }, "yaml", "text");
+    for (const yaml of [result, renderCliDocument(text, "yaml", false)]) {
+      const documents = parseAllDocuments(yaml);
+      expect(documents.flatMap((doc) => doc.errors)).toEqual([]);
+      expect(documents.map((doc) => doc.toJSON())).toEqual([text]);
+    }
+  },
+);
 
 it("preserves a leading byte order mark in the first YAML key", async () => {
   const value = { "\ufeffname": "file", name: "other" };
@@ -180,6 +256,35 @@ it("selects fields after comma and space in CLI output", async () => {
   expect(JSON.parse(output)).toEqual({ name: "sample", source: "local" });
 });
 
+it.each(["json", "jsonl"] as const)(
+  "keeps a repeated field selection scalar in %s rows",
+  async (format) => {
+    const once = await runFilteredCli(source, format, "selected");
+    expect(
+      await runFilteredCli(source, format, "selected, selected,.selected"),
+    ).toBe(once);
+  },
+);
+
+it.each(["csv", "tsv"] as const)(
+  "exports one collection for a repeated %s path after resolving separator spaces",
+  async (format) => {
+    const value = { page: namedRowsDocument };
+    const filter = "page.rows, page.rows";
+    const output = await runFilteredCli(value, format, filter, ["name"]);
+    const [meta, ...lines] = output.trimEnd().split(/\r?\n/u);
+    expect(JSON.parse(meta!.slice("# rea-delimited-v1 ".length))).toMatchObject(
+      {
+        selected_path: ["page", "rows"],
+      },
+    );
+    expect(lines).toEqual(["name", "first", "second", "third"]);
+    const distinct = { ...value, " page": namedRowsDocument };
+    const error = await runFilteredCli(distinct, format, filter, ["name"], 1);
+    expect(JSON.parse(error)).toMatchObject({ code: "invalid_request" });
+  },
+);
+
 it("preserves exact whitespace keys in a multi-field filter", async () => {
   const value = {
     setting: "example",
@@ -221,6 +326,11 @@ it.each([
   ["rows[1,].name", ["second", "third"]],
   ["rows[-1,].name", ["third"]],
   ["rows[,2].name", ["first", "second"]],
+  ["rows[0,1.99999999999999999].name", ["first"]],
+  ["rows[1.99999999999999999,].name", ["second", "third"]],
+  ["rows[-1.99999999999999999,].name", ["third"]],
+  ["rows[ -.99999999999999999 , 1. ].name", ["first"]],
+  ["rows[.9,-.9].name", []],
   ["rows[-9,2].name", ["first", "second"]],
   ["rows[2,1].name", []],
   ["rows[].name", ["first", "second", "third"]],
@@ -740,6 +850,20 @@ it("projects sibling fields over the same open slice without losing empty rows",
   });
 });
 
+it("keeps whole fields and own prototype names in sorted multi-field rows", async () => {
+  const rows = freezeRecursively<unknown[]>([
+    { name: "a", ["__proto__"]: { id: 1, extra: true }, skip: 2 },
+    { name: "b", constructor: null },
+  ]);
+  const fields = ["name", "__proto__.id", "constructor", "__proto__", "name"];
+  for (const order of [fields, fields.toReversed()]) {
+    const filter = order.map((field) => `rows[].${field}`).join(",");
+    expect(await runFilteredCli({ rows }, "json", filter)).toBe(
+      '{"rows":[{"__proto__":{"id":1,"extra":true},"name":"a"},{"constructor":null,"name":"b"}]}\n',
+    );
+  }
+});
+
 it("expires whole-row and field selections at shared boundaries and skips gaps", async () => {
   const rows = Array.from({ length: 8 }, (_, id) => ({
     id,
@@ -767,6 +891,16 @@ it("expires whole-row and field selections at shared boundaries and skips gaps",
       ],
     });
   }
+});
+
+it.each([
+  "values[0,1][0,1].value,values[0,1].1.value",
+  "values[0,1].1.value,values[0,1][0,1].value",
+])("unions a nested slice with a numeric cell path: %s", async (filter) => {
+  const values = [[{ value: "left", type: "text" }, { value: "right" }, {}]];
+  expect(JSON.parse(await runFilteredCli({ values }, "json", filter))).toEqual({
+    values: [[{ value: "left" }, { value: "right" }]],
+  });
 });
 
 it("reports conflicting nested properties in selector order even when their slices start later", async () => {

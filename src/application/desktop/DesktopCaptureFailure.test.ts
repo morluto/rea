@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { AnalysisCleanupLease } from "../../resources/AnalysisCleanupLease.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
 import { expectResultError } from "../../../tests/support/expectResultValue.js";
@@ -46,7 +47,9 @@ const storeWithFailedClose = async (closeFailures: number) => {
   await mkdir(join(root, "capture"));
   await writeFile(path, "count=0\n");
   const { entries } = await walkHomeState([join(root, "files")], [], 100);
-  const store = new DesktopContentStore(join(root, "capture"), 1024, 1024);
+  const store = closedAfterTest(
+    new DesktopContentStore(join(root, "capture"), 1024, 1024),
+  );
   await store.prepare();
   const close = vi.spyOn(OwnedFileHandle.prototype, "close");
   for (let failure = 0; failure < closeFailures; failure += 1)
@@ -66,71 +69,49 @@ afterEach(() => {
 
 describe("publishedCaptureCleanup", () => {
   it.each([
-    { processes: "released", closeFailures: 1, incomplete: [] },
-    { processes: "released", closeFailures: 2, incomplete: ["handles"] },
-    { processes: "unreleased", closeFailures: 1, incomplete: ["processes"] },
-    {
-      processes: "unreleased",
-      closeFailures: 2,
-      incomplete: ["processes", "handles"],
-    },
+    { processes: false, closeFailures: 1 },
+    { processes: false, closeFailures: 2 },
+    { processes: true, closeFailures: 1 },
+    { processes: true, closeFailures: 2 },
   ])(
-    "reports only what stays owned: processes $processes, handle close failing $closeFailures times",
-    async ({ processes, closeFailures, incomplete }) => {
+    "reports published capture ownership through retry (process pending: $processes, close failures: $closeFailures)",
+    async ({ processes, closeFailures }) => {
       const { path, store } = await storeWithFailedClose(closeFailures);
-
-      const error = await publishedCaptureCleanup(
-        "/out/capture.json",
-        store,
-        processes === "released" ? undefined : unreleasedProcesses(0),
-      );
-
-      const expected = {
-        processes: { reason: PROCESS_REASON, resources: PROCESS_RESOURCES },
-        handles: { reason: HANDLE_REASON, resources: [path] },
-      };
-      const left = incomplete.map(
-        (owner) => expected[owner as keyof typeof expected],
-      );
-      expect(error?.cleanup).toEqual(
-        left.length === 0
-          ? undefined
-          : {
-              reason: left.map((entry) => entry.reason).join("; "),
-              resources: left.flatMap((entry) => entry.resources),
-            },
-      );
-      expect(error?.userMessage).toEqual(
-        left.length === 0
-          ? undefined
-          : expect.stringContaining("The capture was written to"),
-      );
+      const pending = processes ? unreleasedProcesses(1) : undefined;
+      const published = "/out/capture.json";
+      const error = await publishedCaptureCleanup(published, store, pending);
+      if (!pending && closeFailures === 1) {
+        expect(error).toBeUndefined();
+        return;
+      }
+      if (!error) throw new Error("Expected incomplete cleanup");
+      const handles = closeFailures === 2;
+      const resources = [
+        ...(processes ? PROCESS_RESOURCES : []),
+        ...(handles ? [path] : []),
+      ];
+      expect(error.cleanup).toEqual({
+        reason: [processes && PROCESS_REASON, handles && HANDLE_REASON]
+          .filter(Boolean)
+          .join("; "),
+        resources,
+      });
+      expect(error.cleanupResources).toEqual(resources);
+      expect(error.userMessage).toContain("The capture was written to");
+      expect(error.diagnostics).toMatchObject({ capture_file: published });
       await store.close();
+      if (pending) {
+        expect(error.cleanupIncomplete).toBe(true);
+        expect(error.cleanupResources).toEqual(PROCESS_RESOURCES);
+        const [lease] = pending.leases;
+        await expect(lease!.release()).rejects.toThrow("still running");
+        expect(error.cleanupIncomplete).toBe(true);
+        await lease!.release();
+      }
+      expect(error.cleanupIncomplete).toBe(false);
+      expect(error.cleanupResources).toEqual([]);
     },
   );
-
-  it("keeps the error incomplete until every retained owner releases", async () => {
-    const { path, store } = await storeWithFailedClose(2);
-    const processes = unreleasedProcesses(1);
-
-    const error = await publishedCaptureCleanup(
-      "/out/capture.json",
-      store,
-      processes,
-    );
-
-    expect(error?.cleanupResources).toEqual([...PROCESS_RESOURCES, path]);
-    await store.close();
-    expect(error?.cleanupIncomplete).toBe(true);
-    expect(error?.cleanupResources).toEqual(PROCESS_RESOURCES);
-    await expect(processes.leases[0]?.release()).rejects.toThrow(
-      "still running",
-    );
-    expect(error?.cleanupIncomplete).toBe(true);
-    await processes.leases[0]?.release();
-    expect(error?.cleanupIncomplete).toBe(false);
-    expect(error?.cleanupResources).toEqual([]);
-  });
 });
 
 describe("discardFailedCapture", () => {
@@ -162,7 +143,7 @@ describe("discardFailedCapture", () => {
     const root = await createTestTempDirectory("desktop-failure-publish-");
     const store = new DesktopContentStore(root, 1024, 1024);
     await store.prepare();
-    const captureFile = new CaptureFile(root);
+    const captureFile = closedAfterTest(new CaptureFile(root));
     const close = vi.spyOn(OwnedFileHandle.prototype, "close");
     close.mockRejectedValueOnce(new Error("close denied"));
     close.mockRejectedValueOnce(new Error("close denied"));

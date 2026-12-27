@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, truncate, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
@@ -671,6 +671,32 @@ it("retains the exact empty source observation without claiming a decoded invent
   });
 });
 
+it("reads an older version 24 layout and refuses to link a binary to it", async () => {
+  const { path, binary_path } = await linkedPair(
+    createIl2cppMetadataFixture({ earlyLayout: "24.0" }).bytes,
+    createIl2cppBinaryFixture(),
+  );
+  const read = await metadataProvider().inspect({ path });
+  if (!read.ok) throw read.error;
+  expect(il2cppMetadataSchema.parse(read.value)).toMatchObject({
+    metadata_version: 24,
+    version_layout: "24.0",
+    binary: null,
+  });
+  const linked = await metadataProvider().inspect({ path, binary_path });
+  if (linked.ok) throw new Error("Expected the binary to be refused");
+  expect(linked.error).toMatchObject({
+    _tag: "AnalysisInputError",
+    issues: [
+      {
+        path: ["binary_path"],
+        message: expect.stringContaining("Omit binary_path"),
+      },
+    ],
+    partialObservation: { normalized_result: { artifact: { path } } },
+  });
+});
+
 it("retains the exact source when recognized magic has no complete version", async () => {
   const bytes = Buffer.alloc(7);
   bytes.writeUInt32LE(0xfab11baf, 0);
@@ -1130,6 +1156,42 @@ it("reports generic method instances only when generic_instances is set", async 
   );
 });
 
+it.each([
+  ["unreadable", { methodSpecs: 0xffffffffffffffffn }, [null, null, null]],
+  ["recorded-negative", { firstSpecMethod: -1 }, [-1, 2, 4]],
+] as const)(
+  "reports %s generic method identities in the public result",
+  async (_name, genericMethods, methods) => {
+    const { path, binary_path } = await linkedPair(
+      createIl2cppMetadataFixture({ version: 31, genericOwners: true }).bytes,
+      createElfFixture(createIl2cppBinaryFixture({ genericMethods })),
+    );
+    const result = await metadataProvider().inspect({
+      path,
+      binary_path,
+      generic_instances: true,
+    });
+    if (!result.ok) throw result.error;
+    expect(
+      il2cppMetadataSchema
+        .parse(result.value)
+        .generic_method_instances?.map(({ method }) => method),
+    ).toEqual(methods);
+  },
+);
+
+it("states that ELF symbol bindings do not establish runtime interposition", async () => {
+  const pair = await linkedPair(
+    createLinkedIl2cppMetadataFixture().bytes,
+    createElfFixture(createIl2cppBinaryFixture()),
+  );
+  const result = await metadataProvider().inspect(pair);
+  if (!result.ok) throw result.error;
+  expect(result.value.limitations).toContainEqual(
+    expect.stringContaining("runtime symbol interposition"),
+  );
+});
+
 it("names the metadata, not the binary, when linking reads a malformed metadata name", async () => {
   const fixture = createLinkedIl2cppMetadataFixture({ version: 39 });
   const parameterAt = fixture.bytes.length;
@@ -1294,6 +1356,41 @@ it("reports the exceeded native-link maximum in the public refusal", async () =>
   });
   expect(raised.ok).toBe(true);
 });
+
+it.each([
+  { field: "path", parameter: "max_file_bytes", maximum: 256 * 1024 * 1024 },
+  {
+    field: "binary_path",
+    parameter: "max_binary_bytes",
+    maximum: 1024 * 1024 * 1024,
+  },
+] as const)(
+  "does not recommend a $parameter above the schema maximum",
+  async ({ field, parameter, maximum }) => {
+    const pair = await linkedPair(
+      createLinkedIl2cppMetadataFixture().bytes,
+      Buffer.alloc(0),
+    );
+    await truncate(pair[field], maximum + 1);
+    const result = await metadataProvider().inspect({
+      ...pair,
+      [parameter]: 4096,
+    });
+    if (result.ok) throw new Error("Expected a file-size refusal");
+    const failure = projectAnalysisError(result.error);
+    expect(failure.details).not.toHaveProperty("limit");
+    expect(failure.details).toMatchObject({
+      resource: "file-size",
+      reported_limits: {
+        [parameter]: 4096,
+        observed_file_bytes: maximum + 1,
+        maximum_input_bytes: 4096,
+        required: String(maximum + 1),
+      },
+      refusal: { kind: "fixed_ceiling", limit: maximum, unit: "bytes" },
+    });
+  },
+);
 
 it.each([
   {

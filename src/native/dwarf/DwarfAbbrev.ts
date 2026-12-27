@@ -55,7 +55,9 @@ export class DwarfAbbrevCache {
     readonly little: boolean,
   ) {}
 
-  get(offset: number): DwarfAbbrevTable {
+  get(offset: number): DwarfAbbrevTable | { readonly kind: "out-of-range" } {
+    if (offset < 0 || offset >= this.bytes.length)
+      return { kind: "out-of-range" };
     const cached = this.#cache.get(offset);
     if (cached !== undefined) {
       this.#cache.delete(offset);
@@ -95,11 +97,6 @@ const parseAbbrevTable = (
   offset: number,
   work: AbbrevWorkBudget,
 ): DwarfAbbrevTable => {
-  if (offset < 0 || offset > bytes.length)
-    return {
-      kind: "malformed",
-      message: "Abbreviation offset is outside .debug_abbrev",
-    };
   const cursor = new DwarfCursor(bytes, little);
   cursor.offset = offset;
   const entries = new Map<number, DwarfAbbrevEntry>();

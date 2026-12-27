@@ -36,6 +36,7 @@ import {
   parseClientConfiguration,
   serializeClientConfiguration,
   clientServerPath,
+  legacyClientServerPath,
   effectiveClientServer,
   type ClientConfigurationDocument,
   type ClientConfigurationFormat,
@@ -1549,7 +1550,9 @@ const removeClient = async (
             readback.dialect === "dsh" &&
             dshDocument(readback.document).carriesEntry
           ) &&
-          !(removeLegacy && Object.hasOwn(readback.legacyServers, name))
+          !(
+            removeLegacy && legacyClientServerPath(readback, name) !== undefined
+          )
         )
           return item(
             client.name,

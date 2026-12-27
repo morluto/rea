@@ -1,5 +1,4 @@
 import { jsonPointerTokens } from "../../domain/jsonPointer.js";
-import { segmentsOf } from "../../domain/analysisView/environmentStateRules.js";
 import {
   createdFields,
   documentBodyProblem,
@@ -56,6 +55,7 @@ import {
   decodedSegment,
   isObject,
   scalarText,
+  segmentsOf,
   type JsonObject,
   type StateEntity,
 } from "../../domain/analysisView/environmentStateRules.js";

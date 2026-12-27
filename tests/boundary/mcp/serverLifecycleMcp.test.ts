@@ -18,7 +18,7 @@ import {
   StdioServerTransport,
 } from "@modelcontextprotocol/server/stdio";
 import pino from "pino";
-import { createManagedBinarySession } from "../../../src/composition/binary.js";
+import { createManagedBinarySession } from "../../../src/composition/managedSession.js";
 import { startMcpTransport } from "../../../src/main/transport.js";
 import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";

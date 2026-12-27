@@ -131,6 +131,10 @@ describe("kernel module stable filesystem boundary", () => {
     if (tooSmall.ok) throw new Error("Expected resource budget failure");
     expect(tooSmall.error._tag).toBe("AnalysisResourceConstraintError");
     expect(projectAnalysisError(tooSmall.error).details).toMatchObject({
+      reported_limits: {
+        max_file_bytes: 64,
+        observed_file_bytes: bytes.length,
+      },
       limit: {
         control_kind: "parameter",
         parameter: "max_file_bytes",

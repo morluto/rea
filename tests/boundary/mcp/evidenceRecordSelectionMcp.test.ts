@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterAll, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { createAnalysisProfile } from "../../../src/domain/analysisProfile.js";
+import * as operationIndex from "../../../src/domain/appendToMapList.js";
 import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
 import {
   MCP_TRANSPORT_EVIDENCE_RECORDS,
@@ -136,6 +137,86 @@ const recordWithLinks = (evidenceLinks: readonly string[]) =>
     result: { inspected: 1 },
     evidenceLinks,
   });
+
+it("cancels while indexing retained records for an operation-filtered summary", async () => {
+  const records = Array.from({ length: 520 }, (_, index) =>
+    createEvidence(target("a"), GHIDRA, {
+      operation: index < 2 ? "address_name" : "trace_feature",
+      parameters: { address: `0x${(0x2000 + index).toString(16)}` },
+      result: { index },
+    }),
+  );
+  const { client, reply } = await connect({ records });
+  const fixtureIds = new Set(records.map((record) => record.evidence_id));
+  const args = {
+    detail: "summary",
+    filters: { operation: "address_name" },
+    limit: 1,
+  };
+  const controller = new AbortController();
+  const append = operationIndex.appendToMapList;
+  let visited = 0;
+  const indexing = vi
+    .spyOn(operationIndex, "appendToMapList")
+    .mockImplementation((...args) => {
+      const record = args[2];
+      if (
+        typeof record === "object" &&
+        record !== null &&
+        "evidence_id" in record &&
+        typeof record.evidence_id === "string" &&
+        fixtureIds.has(record.evidence_id) &&
+        ++visited === 1
+      )
+        setImmediate(() =>
+          controller.abort(new Error("cancel operation index")),
+        );
+      return append(...args);
+    });
+  const observed = observeToolCall("get_evidence_bundle", { kind: "none" });
+  const summarize = async () => {
+    const result = await reply(args);
+    expect(result.isError, JSON.stringify(result)).not.toBe(true);
+    return evidenceBundleSummarySchema.parse(
+      z.object({ result: z.unknown() }).parse(result.structuredContent).result,
+    );
+  };
+  try {
+    const outcome = await reply(args, controller.signal).then(
+      () => "completed",
+      (error: unknown) => error,
+    );
+    await observed.settled(
+      new Promise<never>(() => undefined),
+      "cancelled operation index",
+    );
+    expect.soft(visited).toBeGreaterThan(0);
+    expect.soft(visited).toBeLessThan(records.length);
+    expect(outcome).toMatchObject({
+      message: expect.stringContaining("cancel operation index"),
+    });
+    expect(observed.replies).toHaveLength(0);
+    const interruptedVisits = visited;
+    const completed = await summarize();
+    expect(completed).toMatchObject({
+      total_retained_records: records.length,
+      matching_records: 2,
+      records: [
+        { evidence_id: canonical(records.slice(0, 2))[0]!.evidence_id },
+      ],
+      page: { next_offset: 1 },
+    });
+    expect(visited - interruptedVisits).toBe(records.length);
+    const completedVisits = visited;
+    expect(await summarize()).toEqual(completed);
+    expect(visited).toBe(completedVisits);
+  } finally {
+    controller.abort();
+    indexing.mockRestore();
+    observed.restore();
+    await client.close();
+  }
+});
 
 it("interrupts direct-link membership for one selected record on SDK cancellation", async () => {
   const links = [
@@ -276,8 +357,8 @@ it.each(["records", "summary"] as const)(
     });
 
     const controller = new AbortController();
-    const inspection = session.evidenceInspectionRecords.bind(session);
-    const ordered = inspection().records;
+    const inspection = session.evidenceInspectionRecordsSteps.bind(session);
+    const ordered = session.evidenceInspectionRecords().records;
     const first = ordered[0]!;
     const last = ordered.at(-1)!;
     const readFirstSubject = vi
@@ -294,9 +375,9 @@ it.each(["records", "summary"] as const)(
       [last.evidence_id, readLastSubject],
     ]);
     const roster = vi
-      .spyOn(session, "evidenceInspectionRecords")
-      .mockImplementation((operation) => {
-        const snapshot = inspection(operation);
+      .spyOn(session, "evidenceInspectionRecordsSteps")
+      .mockImplementation(function* (checkpoint) {
+        const snapshot = yield* inspection(checkpoint);
         return {
           ...snapshot,
           records: snapshot.records.map((record) => {
@@ -353,11 +434,11 @@ it("keeps record counts and link membership on the same snapshot across a filter
   const { session, select } = await connect({
     records: [...records, pseudocode],
   });
-  const inspection = session.evidenceInspectionRecords.bind(session);
+  const inspection = session.evidenceOperationInspectionSteps.bind(session);
   const roster = vi
-    .spyOn(session, "evidenceInspectionRecords")
-    .mockImplementationOnce((operation) => {
-      const snapshot = inspection(operation);
+    .spyOn(session, "evidenceOperationInspectionSteps")
+    .mockImplementationOnce((operation, checkpoint) => {
+      const snapshot = inspection(operation, checkpoint);
       setImmediate(() => session.recordEvidence(unretainedSource));
       return snapshot;
     });
@@ -383,8 +464,8 @@ it("keeps record counts and link membership on the same snapshot across a filter
       records: [],
       next_offset: null,
     });
-    expect(roster.mock.calls).toEqual(
-      Array.from({ length: 3 }, () => [args.filters.operation]),
+    expect(roster.mock.calls.map(([operation]) => operation)).toEqual(
+      Array.from({ length: 3 }, () => args.filters.operation),
     );
   } finally {
     roster.mockRestore();
@@ -403,11 +484,11 @@ it("keeps summary counts and link membership on the same snapshot across a filte
   const { session, reply } = await connect({
     records: [...records, pseudocode],
   });
-  const inspection = session.evidenceInspectionRecords.bind(session);
+  const inspection = session.evidenceOperationInspectionSteps.bind(session);
   const roster = vi
-    .spyOn(session, "evidenceInspectionRecords")
-    .mockImplementationOnce((operation) => {
-      const snapshot = inspection(operation);
+    .spyOn(session, "evidenceOperationInspectionSteps")
+    .mockImplementationOnce((operation, checkpoint) => {
+      const snapshot = inspection(operation, checkpoint);
       setImmediate(() => session.recordEvidence(unretainedSource));
       return snapshot;
     });
@@ -438,7 +519,10 @@ it("keeps summary counts and link membership on the same snapshot across a filte
       total_retained_records: records.length + 2,
       missing_direct_links: 0,
     });
-    expect(roster.mock.calls).toEqual([[operation], [operation]]);
+    expect(roster.mock.calls.map(([operation]) => operation)).toEqual([
+      operation,
+      operation,
+    ]);
   } finally {
     roster.mockRestore();
   }
@@ -518,6 +602,7 @@ it("finds saved edits by the refreshed procedure identity across all record sele
 it("looks up exact record pages without enumerating inspection records", async () => {
   const { select, session } = await connect();
   const bundle = vi.spyOn(session, "evidenceInspectionRecords");
+  const roster = vi.spyOn(session, "evidenceInspectionRecordsSteps");
   try {
     const filters = { evidence_id: trace.evidence_id };
     const found = await select({ filters, limit: 1 });
@@ -548,10 +633,114 @@ it("looks up exact record pages without enumerating inspection records", async (
       next_offset: null,
     });
     expect(bundle).not.toHaveBeenCalled();
+    expect(roster).not.toHaveBeenCalled();
   } finally {
     bundle.mockRestore();
+    roster.mockRestore();
   }
 });
+
+it.each(["cancel", "write"] as const)(
+  "handles %s during a cold unfiltered Evidence roster sort",
+  async (action) => {
+    const late = unretainedSource;
+    const records = canonical(
+      Array.from({ length: 520 }, (_, index) =>
+        createEvidence(target("a"), GHIDRA, {
+          operation: "fixture_observation",
+          parameters: { index },
+          result: { index },
+          evidenceLinks: [late.evidence_id],
+        }),
+      ),
+    );
+    const ids = new Set(records.map(({ evidence_id }) => evidence_id));
+    const { client, session, reply, select } = await connect({
+      records: records.toReversed(),
+    });
+    const controller = new AbortController();
+    let wrote = false;
+    const visited = new Set<string>();
+    const fixtureId = (value: unknown): string | undefined =>
+      typeof value === "object" &&
+      value !== null &&
+      "evidence_id" in value &&
+      typeof value.evidence_id === "string" &&
+      ids.has(value.evidence_id)
+        ? value.evidence_id
+        : undefined;
+    const sortArray = Array.prototype.sort;
+    const sort = vi.spyOn(Array.prototype, "sort").mockImplementation(function (
+      this: unknown[],
+      compare,
+    ) {
+      if (compare === undefined || fixtureId(this[0]) === undefined)
+        return sortArray.call(this, compare);
+      return sortArray.call(this, (left, right) => {
+        if (visited.size === 0)
+          setImmediate(() => {
+            if (action === "cancel")
+              controller.abort(new Error("cancel unfiltered record ordering"));
+            else wrote = session.recordEvidence(late).ok;
+          });
+        for (const value of [left, right]) {
+          const id = fixtureId(value);
+          if (id !== undefined) visited.add(id);
+        }
+        return compare(left, right);
+      });
+    });
+    const observed = observeToolCall("get_evidence_bundle", { kind: "none" });
+
+    try {
+      if (action === "cancel") {
+        const outcome = await reply(
+          { detail: "records", limit: 1 },
+          controller.signal,
+        ).then(
+          () => "completed",
+          (error: unknown) => error,
+        );
+        expect.soft(outcome).toMatchObject({
+          message: expect.stringContaining("cancel unfiltered record ordering"),
+        });
+        await observed.settled(
+          new Promise<never>(() => undefined),
+          "cancelled roster sort",
+        );
+        expect.soft(visited.size).toBeGreaterThan(0);
+        expect.soft(visited.size).toBeLessThan(records.length);
+        expect(observed.replies).toEqual([]);
+      } else {
+        const { selection } = await select({ limit: 1 });
+        expect(wrote).toBe(true);
+        expect(selection).toMatchObject({
+          total_retained_records: records.length,
+          matching_records: records.length,
+          next_offset: 1,
+          records: [records[0]],
+          missing_evidence_links: [late.evidence_id],
+        });
+      }
+      sort.mockRestore();
+      const expected =
+        action === "write" ? canonical([...records, late]) : records;
+      const { selection } = await select({ limit: 1 });
+      expect(selection).toMatchObject({
+        total_retained_records: expected.length,
+        matching_records: expected.length,
+        next_offset: 1,
+        records: [expected[0]],
+        missing_evidence_links: action === "write" ? [] : [late.evidence_id],
+      });
+    } finally {
+      controller.abort();
+      sort.mockRestore();
+      observed.restore();
+      await client.close();
+    }
+  },
+);
 
 it("reads only the requested unfiltered record page", async () => {
   const { client, select, session } = await connect();
@@ -568,8 +757,14 @@ it("reads only the requested unfiltered record page", async () => {
     },
   });
   const inspection = vi
-    .spyOn(session, "evidenceInspectionRecords")
-    .mockReturnValue({ ...snapshot, records });
+    .spyOn(session, "evidenceInspectionRecordsSteps")
+    .mockImplementation(function* () {
+      yield;
+      return { ...snapshot, records };
+    });
+  const owns = vi
+    .spyOn(session, "ownsEvidenceMembership")
+    .mockImplementation((roster) => roster === records);
   const hasEvidence = vi.spyOn(session, "hasEvidence");
   try {
     const { selection } = await select({ filters: {}, offset, limit: 1 });
@@ -600,6 +795,7 @@ it("reads only the requested unfiltered record page", async () => {
   } finally {
     hasEvidence.mockRestore();
     inspection.mockRestore();
+    owns.mockRestore();
     await client.close();
   }
 });
