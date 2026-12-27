@@ -62,6 +62,9 @@ Detection reads the bytes, so the file name does not matter:
   the JSON chunk; it is not counted as external or listed as a region, and
   coverage stays unchanged. An image whose `bufferView` resolves to neither the
   BIN chunk nor a URI-backed buffer is not listed, and coverage is `unknown`.
+  This includes a zero-length view into the BIN chunk or a view of a buffer
+  with a non-string `uri`, such as `null`. Only a buffer that omits `uri` can
+  supply embedded image bytes from the BIN chunk.
 - **KTX 1.1**: endianness, the GL type and format fields, dimensions, array
   elements, faces, mip levels and key/value byte count. Regions are the
   key/value data and one region per mip level. The level region holds the
