@@ -1302,6 +1302,77 @@ const iconDifference = (
     : undefined;
 };
 
+it("reads fixed fields through a terminator in their last slot", async () => {
+  const ansi = "x".repeat(259);
+  const unicode = "A\u0100" + "文".repeat(257);
+  const machineId = "m".repeat(15);
+  const report = await parse(
+    windowsShortcutBytes({
+      extraData: [
+        { kind: "environment", ansi, unicode },
+        { kind: "icon_environment", ansi, unicode },
+        { kind: "tracker", machineId },
+      ],
+    }),
+  );
+  expect(report.coverage.status).toBe("complete");
+  expect(report.extra_data.blocks.map(({ decoded }) => decoded)).toMatchObject([
+    {
+      kind: "environment_variable",
+      target_ansi: ansi,
+      target_unicode: unicode,
+    },
+    { kind: "icon_environment", target_ansi: ansi, target_unicode: unicode },
+    { kind: "tracker", machine_id: machineId },
+  ]);
+});
+
+it.each(["ansi", "unicode"] as const)(
+  "keeps an unreadable %s environment target unknown in icon comparisons",
+  async (field) => {
+    const valid = windowsShortcutBytes({
+      idList: null,
+      linkInfo: { localBasePath: "C:\\Other\\app.exe" },
+      iconLocation: "C:\\Tools\\app.exe",
+      extraData: [
+        {
+          kind: "environment",
+          ansi: "C:\\Tools\\app.exe",
+          unicode: "C:\\Tools\\app.exe",
+        },
+      ],
+    });
+    const control = await parse(valid);
+    expect(iconDifference(control)).toBe(false);
+    const block = control.extra_data.blocks[0];
+    if (block === undefined) throw new Error("Expected environment block");
+    const bytes = Buffer.from(valid);
+    const start = block.offset + (field === "ansi" ? 8 : 268);
+    if (field === "ansi") bytes.fill(0x41, start, start + 260);
+    else bytes.fill(Buffer.from([0x41, 0, 0, 1]), start, start + 520);
+    const report = await parse(bytes);
+    expect(report.coverage.status).toBe("partial");
+    expect(report.extra_data.blocks[0]?.decoded.kind).toBe("raw");
+    expect(iconDifference(report)).toBeNull();
+  },
+);
+
+it("keeps a known icon match when an additional environment target is unreadable", async () => {
+  const valid = windowsShortcutBytes({
+    idList: null,
+    linkInfo: { localBasePath: "C:\\Tools\\app.exe" },
+    iconLocation: "C:\\Tools\\app.exe",
+    extraData: [{ kind: "environment" }],
+  });
+  const initial = await parse(valid);
+  const block = initial.extra_data.blocks[0];
+  if (block === undefined) throw new Error("Expected environment block");
+  valid.fill(0x41, block.offset + 8, block.offset + 268);
+  const report = await parse(valid);
+  expect(report.coverage.status).toBe("partial");
+  expect(iconDifference(report)).toBe(false);
+});
+
 it("leaves the icon comparison unknown when only a filename is stored", async () => {
   const report = await parse(
     windowsShortcutBytes({
