@@ -2205,6 +2205,7 @@ it.each([
   ],
   ...scopeCases(
     { code: true, go_binary: true },
+    "src/domain/binaryContainer.ts",
     "src/domain/native/elfImage.ts",
     "src/domain/native/peImage.ts",
     "src/domain/apple/machoImage.ts",
