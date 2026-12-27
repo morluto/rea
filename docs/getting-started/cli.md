@@ -1458,9 +1458,10 @@ For paged `inspect-evidence-bundle` summary `records`, repeat the same request
 with `offset` set to `pagination.next_offset` until that field is `null`.
 `pagination.matching_records` counts records matching the filters across all pages.
 When exporting `normalized_result.events` from `inspect-evtx-archive` or
-`inspect-nettrace`, `pagination.returned` counts events on this page and
-`pagination.total` counts events across all pages. Pass `pagination.next_offset`
-to `--offset` on the same input until it is `null`. These offsets apply only to events.
+`inspect-nettrace`, or `normalized_result.records` from `inspect-packetlogger`,
+`pagination.returned` counts rows on this page and `pagination.total` counts
+matching rows across all pages. Pass `pagination.next_offset` to `--offset` on
+the same input until it is `null`. These offsets apply only to the paged rows.
 The same continuation rule applies to `normalized_result.ranges` from
 `inspect-elf-unwind-ranges`, `entries` from `inspect-pe-unwind-ranges`,
 `classes` from `inspect-cpp-classes`, `units` from `inspect-dwarf-units`

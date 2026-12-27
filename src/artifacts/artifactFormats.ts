@@ -815,6 +815,7 @@ const NON_ZIP_FORMATS = {
     createReader: (path, options) =>
       new HeaderOnlyArtifactReader(path, "nettrace", sourceOf(options)),
   }),
+  packetlogger: described("packetlogger", plain),
   "windows-minidump": described("windows-minidump", {
     ...headerOnly,
     createReader: (path, options) =>

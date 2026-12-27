@@ -3,6 +3,7 @@ import { API_CONTRACT_TOOL_CONTRACTS } from "./apiContractToolContracts.js";
 import { CARGO_MANIFEST_TOOL_CONTRACTS } from "./cargoManifestToolContracts.js";
 import { EVTX_ARCHIVE_TOOL_CONTRACTS } from "./evtxArchiveToolContracts.js";
 import { NETTRACE_TOOL_CONTRACTS } from "./netTraceToolContracts.js";
+import { PACKETLOGGER_TOOL_CONTRACTS } from "./packetLoggerToolContracts.js";
 import { NTFS_JOURNAL_TOOL_CONTRACTS } from "./ntfsJournalToolContracts.js";
 import { applicationInventoryProjectionInputSchema } from "../domain/mobileApplicationGraphProjection.js";
 import { z } from "zod";
@@ -119,6 +120,7 @@ export const APPLICATION_TOOL_CONTRACTS = [
   ...CARGO_MANIFEST_TOOL_CONTRACTS,
   ...EVTX_ARCHIVE_TOOL_CONTRACTS,
   ...NETTRACE_TOOL_CONTRACTS,
+  ...PACKETLOGGER_TOOL_CONTRACTS,
   ...NTFS_JOURNAL_TOOL_CONTRACTS,
   ...PLAYWRIGHT_TRACE_TOOL_CONTRACTS,
   {

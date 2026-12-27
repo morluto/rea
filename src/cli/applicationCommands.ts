@@ -3,6 +3,7 @@ import { registerPlaywrightTraceCommand } from "./playwrightTraceCommand.js";
 import { registerApiContractCommand } from "./apiContractCommand.js";
 import { registerEvtxArchiveCommand } from "./evtxArchiveCommand.js";
 import { registerNetTraceCommand } from "./netTraceCommand.js";
+import { registerPacketLoggerCommand } from "./packetLoggerCommand.js";
 import { registerNtfsJournalCommand } from "./ntfsJournalCommand.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
 import type { CliInstance } from "./types.js";
@@ -78,6 +79,7 @@ export const registerApplicationCommands = (
   registerApiContractCommand(cli, logger);
   registerEvtxArchiveCommand(cli, logger);
   registerNetTraceCommand(cli, logger);
+  registerPacketLoggerCommand(cli, logger);
   registerNtfsJournalCommand(cli, logger);
   registerEvidenceJsonCommand({
     cli,

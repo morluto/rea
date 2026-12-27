@@ -55,6 +55,7 @@ import { traceJavaScriptSemanticsEvidence } from "../application/javascript/Java
 import { compareStaticAndObservedEndpointsEvidence } from "../application/javascript/StaticObservedEndpointComparisonService.js";
 import { inspectEvtxArchiveEvidence } from "../application/evtxArchive/EvtxArchiveService.js";
 import { inspectNetTraceEvidence } from "../application/netTrace/NetTraceService.js";
+import { inspectPacketLoggerEvidence } from "../application/packetLogger/PacketLoggerService.js";
 import { inspectNtfsJournalEvidence } from "../application/ntfs/NtfsJournalService.js";
 import { inspectCargoManifestEvidence } from "../application/cargoManifest/CargoManifestService.js";
 import { evaluateReconstructionCoverage } from "../application/ReconstructionCoverageService.js";
@@ -405,6 +406,11 @@ export const bindApplicationWorkflowTools = (
       admission: "application",
       summary: (input, options) =>
         inspectNetTraceEvidence(input, resources, options),
+    },
+    inspect_packetlogger: {
+      admission: "application",
+      summary: (input, options) =>
+        inspectPacketLoggerEvidence(input, resources, options),
     },
     inspect_playwright_trace: {
       admission: "sdk",

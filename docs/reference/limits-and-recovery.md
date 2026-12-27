@@ -156,6 +156,14 @@ source bytes examined for runtime exception payloads on the page. If a
 payload exceeds the remaining allowance, its event reports
 `byte-budget-exceeded` and retains the recorded offset and length.
 
+`inspect_packetlogger` reads Apple PacketLogger (`.pklg`) captures up to
+`max_file_bytes` (default and maximum 64 MiB), counts and summarizes every
+record across connections, GATT discovery tables, ATT handle routes, and
+advertised devices, and lists at most `max_records` (default and maximum
+20,000) matching records from zero-based `offset` with `page.next_offset`.
+Opt-in ATT value hex extraction uses `max_att_payload_bytes` (1 byte through
+1 MiB); see the [PacketLogger capture guide](../guides/data/packetlogger-captures.md).
+
 `inspect_electron_fuses` accepts per-call `max_file_bytes` (default 1 GiB /
 `1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
 (default `32`, range `1..4096`, per slice in universal binaries), and
@@ -336,7 +344,8 @@ refusal naming that fixed allowance, which `max_file_bytes` does not raise.
 When the measured file size fits a JavaScript safe integer,
 `details.reported_limits.observed_file_bytes` gives that size separately from
 the read budget. The same field records the file size for `inspect_plist`,
-`inspect_evtx_archive` and `inspect_nettrace` size refusals. A plist that grows
+`inspect_evtx_archive`, `inspect_nettrace` and `inspect_packetlogger` size
+refusals. A plist that grows
 past its allowance during a read reports the size observed after the read.
 
 Those readers also report `details.limit` for their per-call inventory budgets:

@@ -1131,6 +1131,17 @@ selected page. The reader never contacts a running process. See
 [saved .NET traces](../guides/data/dotnet-traces.md) for supported versions,
 payloads, loss and coverage.
 
+## Apple PacketLogger Bluetooth captures
+
+Call `inspect_packetlogger` with a local `.pklg` file on macOS, Linux, or
+Windows. The reader decodes big-endian and little-endian PacketLogger records,
+HCI commands/events, LE advertising reports, ACL connections, L2CAP channels,
+BLE ATT operations, correlated GATT service/characteristic/descriptor tables,
+and per-handle ATT traffic summaries without TShark or live Bluetooth access.
+Set `max_att_payload_bytes` to extract hex ATT values on the selected page.
+See [Apple PacketLogger Bluetooth captures](../guides/data/packetlogger-captures.md)
+for filters, paging, and coverage.
+
 ## Retained application Evidence inputs
 
 `analyze_javascript_application`, `inspect_binary_layout`, `inspect_artifact`,

@@ -242,6 +242,14 @@ explicit path or endpoint and do not need it.
   [packet summaries](https://github.com/morluto/rea/blob/main/docs/guides/data/pcap-analysis.md).
   Select an exact DNS question for address pages; page exhaustion does not prove
   network completeness. This reads recordings and does not acquire traffic.
+- Saved Apple PacketLogger Bluetooth captures (`.pklg`, including iOS
+  `sysdiagnose` `bluetoothd-hci-latest.pklg`): `inspect_packetlogger` works
+  offline on macOS, Linux, and Windows without TShark or live Bluetooth access.
+  Decodes HCI commands/events, LE advertisers, ACL connections, L2CAP/ATT
+  traffic, and correlated GATT discovery tables; set `max_att_payload_bytes`
+  for opt-in hex ATT values on the listed page. Encrypted traffic is never
+  decrypted; see
+  [PacketLogger captures](https://github.com/morluto/rea/blob/main/docs/guides/data/packetlogger-captures.md).
 - Decoder discovery: `inspect_signal_decoders` searches installed decoder IDs
   or selected decoder help, including channels and options. Query and page the
   relevant details before choosing settings; this does not scan hardware.

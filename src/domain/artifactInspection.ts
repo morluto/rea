@@ -784,6 +784,7 @@ const DIRECTORY_MEMBER_FORMATS: readonly ArtifactInventoryResult["manifest"]["ro
     "sqlite",
     "evtx",
     "nettrace",
+    "packetlogger",
     "windows-minidump",
     "python-pyc",
     "delphi-map",
@@ -922,6 +923,11 @@ const STANDALONE_FORMAT_READERS = {
     operation: "inspect_nettrace",
     rationale:
       "List the .NET runtime events recorded in this saved trace, with counts by provider and any events the recorder lost, without contacting a running process.",
+  },
+  packetlogger: {
+    operation: "inspect_packetlogger",
+    rationale:
+      "Decode Apple PacketLogger (.pklg) Bluetooth HCI/ACL/L2CAP/ATT records, GATT service and characteristic discovery, and per-handle ATT traffic offline without TShark or live Bluetooth access.",
   },
   "windows-minidump": {
     operation: "inspect_windows_minidump",

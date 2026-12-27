@@ -211,6 +211,7 @@ The [REA website](https://rea.tools/) has worked examples and product pages.
 - [SQLite database snapshots](guides/data/sqlite-databases.md)
 - [Recorded packet capture inspection](guides/data/packet-captures.md)
 - [Packet capture summaries](guides/data/pcap-analysis.md)
+- [Apple PacketLogger Bluetooth captures](guides/data/packetlogger-captures.md)
 - [Offline Cargo manifests](guides/data/cargo-manifests.md)
 - [Offline Windows event logs](guides/data/evtx-archives.md)
 - [Saved .NET traces](guides/data/dotnet-traces.md)

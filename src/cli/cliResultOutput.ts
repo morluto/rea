@@ -867,6 +867,7 @@ const resolveDelimitedRows = (
 const countedPageRows = new Map([
   ["inspect_evtx_archive", "events"],
   ["inspect_nettrace", "events"],
+  ["inspect_packetlogger", "records"],
   ["inspect_elf_unwind_ranges", "ranges"],
   ["inspect_pe_unwind_ranges", "entries"],
   ["inspect_cpp_classes", "classes"],

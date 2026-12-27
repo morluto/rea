@@ -10,6 +10,7 @@ import {
 import { projectArtifactFamilyClusteringView } from "./artifactFamilyClusteringView.js";
 import { projectEvtxArchiveView } from "./evtxArchiveView.js";
 import { projectNetTraceView } from "./netTraceView.js";
+import { projectPacketLoggerView } from "./packetLoggerView.js";
 import { projectWebSourceLocationView } from "./webSourceLocationView.js";
 import { projectNativeProcedureReferencesView } from "./nativeProcedureReferencesView.js";
 import { projectPlaywrightTraceView } from "./playwrightTraceView.js";
@@ -308,6 +309,10 @@ export function* prepareReportArrayProjector(
     const result = yield* projectNetTraceView.steps(parent, view);
     return () => result;
   }
+  if (view.kind === "summary" && parent.operation === "inspect_packetlogger") {
+    const result = yield* projectPacketLoggerView.steps(parent, view);
+    return () => result;
+  }
   if (
     parent.operation === "compare_bundles" &&
     (view.kind === "bundle-comparison" || view.kind === "summary")
@@ -485,6 +490,7 @@ const retainedViewProjectors: {
   inspect_pcap_capture: projectPcapCaptureView,
   inspect_evtx_archive: projectEvtxArchiveView,
   inspect_nettrace: projectNetTraceView,
+  inspect_packetlogger: projectPacketLoggerView,
   procedure_pseudo_code: projectProcedurePseudocodeView,
   read_bytes: projectNativeByteReadView,
   inspect_native_instruction: projectNativeInstructionReferencesView,

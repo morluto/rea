@@ -111,6 +111,7 @@ export const PE_OVERLAY_LEADING_FORMATS = [
   "vulkan-pipeline-cache",
   "evtx",
   "nettrace",
+  "packetlogger",
   "windows-minidump",
   "sqlite",
   "windows-shortcut",

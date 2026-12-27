@@ -101,6 +101,7 @@ import { observePythonBytecodePrefix } from "./python/pythonBytecodeIdentity.js"
 import { hasEvtxHeader } from "./evtxArchive/evtxArchiveFormat.js";
 import { hasWindowsMinidumpSignature } from "./native/windowsMinidumpFormat.js";
 import { hasNetTraceHeader } from "./netTrace/netTraceFormat.js";
+import { hasPacketLoggerHeader } from "./packetLogger/packetLoggerFormat.js";
 import { hasSqliteHeader } from "./sqliteFormat.js";
 import {
   hasTarMarkerInShortFile,
@@ -130,6 +131,7 @@ import { hasZipSignature } from "./zipPackageFormat.js";
 export const STANDALONE_ARTIFACT_FORMATS = [
   "evtx",
   "nettrace",
+  "packetlogger",
   "windows-minidump",
   "sqlite",
   "windows-shortcut",
@@ -595,6 +597,11 @@ export const ARTIFACT_FORMAT_RECOGNIZERS = [
     hasAnvilRegionHeader(prefix, fileSize) &&
     !claimsExecutableHeader(prefix, fileSize)
       ? { state: "recognized", format: "anvil-region" }
+      : undefined,
+  ({ prefix, fileSize }) =>
+    hasPacketLoggerHeader(prefix, fileSize) &&
+    !claimsExecutableHeader(prefix, fileSize)
+      ? { state: "recognized", format: "packetlogger" }
       : undefined,
   recognizeArtifactDocument,
 ] as const satisfies readonly ArtifactFormatRecognizer<ArtifactFormatId>[];

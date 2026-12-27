@@ -629,6 +629,11 @@ export const documentationSections = [
         "guides/data/",
       ),
       guideAtRoute("Saved .NET traces", "/dotnet-traces", "guides/data/"),
+      guideAtRoute(
+        "Apple PacketLogger Bluetooth captures",
+        "/packetlogger-captures",
+        "guides/data/",
+      ),
     ],
   },
   {

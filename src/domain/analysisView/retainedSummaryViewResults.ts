@@ -42,6 +42,7 @@ import { espNvsSummaryViewResultSchema } from "./summarySchemas/espNvsSummarySch
 import { evmInterfaceSummaryViewResultSchema } from "./summarySchemas/evmInterfaceSummarySchema.js";
 import { evtxArchiveSummaryViewResultSchema } from "./summarySchemas/evtxArchiveSummarySchema.js";
 import { netTraceSummaryViewResultSchema } from "./summarySchemas/netTraceSummarySchema.js";
+import { packetLoggerSummaryViewResultSchema } from "./summarySchemas/packetLoggerSummarySchema.js";
 import { featureTraceSummaryViewResultSchema } from "./summarySchemas/featureTraceSummarySchemas.js";
 import { firmwareMmioSummaryViewResultSchema } from "./summarySchemas/firmwareMmioSummarySchema.js";
 import { firmwareVectorTableSummaryViewResultSchema } from "./summarySchemas/firmwareVectorTableSummarySchema.js";
@@ -118,6 +119,7 @@ const retainedSummaryViewResultSchemas = {
   inspect_devicetree: devicetreeSummaryViewResultSchema,
   inspect_evtx_archive: evtxArchiveSummaryViewResultSchema,
   inspect_nettrace: netTraceSummaryViewResultSchema,
+  inspect_packetlogger: packetLoggerSummaryViewResultSchema,
   inspect_esp_nvs: espNvsSummaryViewResultSchema,
   inspect_firmware_mmio: firmwareMmioSummaryViewResultSchema,
   inspect_firmware_vector_table: firmwareVectorTableSummaryViewResultSchema,
