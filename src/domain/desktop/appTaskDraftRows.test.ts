@@ -243,6 +243,64 @@ it("compares wide reordered rows with a newly added field", () => {
   ]);
 });
 
+describe("SQLite rebuilds that reorder composite keys", () => {
+  const notes = (key: string[], rows: JsonValue[][]) =>
+    database({
+      notes: {
+        columns: ["parent", "item", "body"],
+        primary_key: key,
+        rows,
+        truncated: false,
+      },
+    });
+  const rows = [
+    [1, 2, "alpha"],
+    [2, 1, "beta"],
+  ];
+  const seed = notes(["parent", "item"], rows);
+  const reversed = ["item", "parent"];
+
+  it("does not turn a new key order into row edits", () => {
+    expect(draft(seed, notes(reversed, rows))).toBeUndefined();
+  });
+
+  it("checks the edited body even if it now equals the other row's body", () => {
+    const end = notes(reversed, [
+      [1, 2, "beta"],
+      [2, 1, "beta"],
+    ]);
+    const file = draft(seed, end);
+    const checks = file?.suggested ?? [];
+    expect(passing(FILE, seed, checks, "sqlite")).toContain(false);
+    expect(file?.change).toMatchObject({
+      changed: ["notes:[2,1]"],
+      added: [],
+      removed: [],
+    });
+    expect(checks).toEqual([
+      {
+        kind: "row_present",
+        file: FILE,
+        table: "notes",
+        where: { parent: 1, item: 2, body: "beta" },
+      },
+    ]);
+    expect(passing(FILE, end, checks, "sqlite")).toEqual([true]);
+  });
+
+  it("reports removed keys in the same order as added keys", () => {
+    const end = notes(reversed, [
+      [1, 2, "alpha"],
+      [3, 4, "gamma"],
+    ]);
+    expect(draft(seed, end)?.change).toMatchObject({
+      added: ["notes:[4,3]"],
+      removed: ["notes:[1,2]"],
+      changed: [],
+    });
+  });
+});
+
 describe("new SQLite links", () => {
   const playlists = (...rows: number[][]) =>
     database({
