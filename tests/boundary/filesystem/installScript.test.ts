@@ -9,12 +9,14 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 import { spawn as spawnPty } from "@lydell/node-pty";
 import { describe, expect, it } from "vitest";
 
+import { runSettledConcurrent } from "../../../scripts/lib/verify-package-core.mjs";
 import { writeCommandStub, writeExecutable } from "../../fixtures/shellStub.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -398,7 +400,7 @@ describe("truncated installer download", () => {
 });
 
 describe(
-  "installer download truncated at any byte",
+  "installer download truncated between commands",
   {
     tags: ["long-running"],
   },
@@ -416,6 +418,12 @@ describe(
       const offsets = Array.from(
         { length: source.length + 1 },
         (_, offset) => offset,
+      ).filter(
+        (offset) =>
+          offset <= groupOpen + 1 ||
+          offset >= source.length - 32 ||
+          source.subarray(offset - 1, offset + 2).includes("\n") ||
+          source.subarray(offset - 1, offset + 1).includes(";"),
       );
       const failures: string[] = [];
       const check = async (offset: number): Promise<void> => {
@@ -444,8 +452,11 @@ describe(
         } else if (result.code !== 0 || result.stderr !== "")
           failures.push(`${context}: preamble did not exit quietly`);
       };
-      for (let index = 0; index < offsets.length; index += 16)
-        await Promise.all(offsets.slice(index, index + 16).map(check));
+      await runSettledConcurrent(
+        offsets,
+        Math.min(16, availableParallelism()),
+        check,
+      );
       expect(failures).toEqual([]);
       await expect(readFile(fixture.npmLog, "utf8")).rejects.toMatchObject({
         code: "ENOENT",

@@ -260,6 +260,7 @@ const envBindingSchema = z.strictObject({
 const historyEntrySchema = z.strictObject({
   created: nullableText,
   created_by: z.string().nullable(),
+  author: z.string().exactOptional(),
   empty_layer: z.boolean().nullable(),
   comment: z.string().nullable(),
 });

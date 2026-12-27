@@ -1,6 +1,7 @@
 import type { ChangePlanRepository } from "./change-plan.mjs";
 
 export function gitRepository(cwd?: string): ChangePlanRepository & {
+  readonly gitPath: (path: string) => string;
   readonly readChangedBlobs: (
     ids: readonly string[],
     staged: boolean,

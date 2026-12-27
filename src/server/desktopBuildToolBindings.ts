@@ -21,6 +21,12 @@ import {
   type DesktopBuildToolComputers,
 } from "./desktopBuildDelivery.js";
 
+const smallerBuildScreenshot = {
+  operation: "act_on_build_computer",
+  guidance:
+    'Call act_on_build_computer with action "screenshot" and the computer_id from details.result. Select a smaller region or request JPEG with lower quality.',
+};
+
 type DesktopBuildTool =
   | "start_build_computer"
   | "act_on_build_computer"
@@ -71,7 +77,15 @@ export const bindDesktopBuildTools = (
     result: Result<ForwardedResult<JsonValue>, AnalysisError>,
   ): ValueOutcome =>
     result.ok
-      ? ok(new ForwardedValue(result.value.value, result.value.content))
+      ? ok(
+          new ForwardedValue(
+            result.value.value,
+            result.value.content,
+            result.value.content.some((block) => block.type === "image")
+              ? smallerBuildScreenshot
+              : undefined,
+          ),
+        )
       : result;
   return {
     start_build_computer: tool(

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { offset, sha256Hex, uint32 } from "./primitives.js";
+import { offset, sha256Hex, truncatedExtent, uint32 } from "./primitives.js";
 
 const byteCount = z.string().regex(/^(?:0|[1-9][0-9]*)$/u);
 
@@ -66,9 +66,7 @@ const copyFailureSchema = z.strictObject({
     z.strictObject({
       ...failureFacts,
       kind: z.literal("truncated"),
-      extent: z
-        .strictObject({ availableBytes: offset, requiredBytes: offset })
-        .exactOptional(),
+      extent: truncatedExtent.exactOptional(),
     }),
     z.strictObject({
       ...failureFacts,

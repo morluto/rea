@@ -37,7 +37,13 @@ export interface DotnetBundle {
   readonly minorVersion: number;
   readonly headerOffset: number;
   readonly manifestEnd: number;
+  readonly interiorGaps: readonly DotnetBundleGap[];
   readonly files: readonly DotnetBundleFile[];
+}
+
+interface DotnetBundleGap {
+  readonly offset: number;
+  readonly size: number;
 }
 
 export const findDotnetBundleHeader = async (
@@ -209,12 +215,18 @@ export const readDotnetBundle = async (
   const ranges = files
     .filter((file) => file.storedSize > 0)
     .toSorted((a, b) => a.offset - b.offset);
-  let end = 0;
+  const interiorGaps: DotnetBundleGap[] = [];
+  let end = ranges[0]?.offset ?? headerOffset;
+  const gapUntil = (offset: number): void => {
+    if (offset > end) interiorGaps.push({ offset: end, size: offset - end });
+  };
   for (const file of ranges) {
     if (file.offset < end)
       fail(`Overlapping .NET bundle entries: ${file.path}`);
+    gapUntil(file.offset);
     end = file.offset + file.storedSize;
   }
+  gapUntil(headerOffset);
   for (const item of configuration) {
     if (item.offset === 0 && item.size === 0) continue;
     if (
@@ -233,6 +245,7 @@ export const readDotnetBundle = async (
     minorVersion,
     headerOffset,
     manifestEnd: cursor.position,
+    interiorGaps,
     files,
   };
 };

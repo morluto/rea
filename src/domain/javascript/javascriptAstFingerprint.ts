@@ -265,14 +265,13 @@ const collectCallExports = (
     unresolved();
     return;
   }
-  if (definePropertyCall) {
-    const name = stringValue(call.arguments[1]);
-    if (name !== undefined) addExport(output, name);
+  const declarations = call.arguments[1];
+  if (!definePropertyCall && t.isObjectExpression(declarations)) {
+    collectObjectKeys(declarations, output);
     return;
   }
-  const declarations = call.arguments[1];
-  if (t.isObjectExpression(declarations))
-    collectObjectKeys(declarations, output);
+  const name = stringValue(declarations);
+  if (name !== undefined) addExport(output, name);
 };
 
 const memberRoot = (node: t.Node | null | undefined): t.Node | null => {

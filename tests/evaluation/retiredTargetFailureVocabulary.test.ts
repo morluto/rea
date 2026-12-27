@@ -12,6 +12,10 @@ it.each([
   ],
   ["the Mach-O issue struct", "type T = MachoReadIssue | null;"],
   ["the FAT range issue struct", "const r: FatSliceRangeIssue = x;"],
+  [
+    "a standalone name after a longer identifier",
+    "type ExtendedMachoReadIssue = MachoReadIssue;",
+  ],
   ["the retired detail field", "details.format_failure"],
   ["a TypeScript format reason", '{ reason: "format", detail }'],
   ["a format reason comparison", 'if (failure.reason === "format") {}'],
@@ -24,6 +28,7 @@ it.each([
     "the old ESP failure declaration",
     'readonly kind: "format" | "unsupported";',
   ],
+  ["a single-quoted format reason", "details = { reason: 'format' }"],
   ["a format kind after a model kind", 'type K = "truncated" | "format";'],
   [
     "a Python format reason equality",
@@ -58,6 +63,9 @@ it.each([
 });
 
 it.each([
+  ["a longer issue name", "type ExtendedMachoReadIssue = unknown;"],
+  ["a longer detail field", "details.format_failure_count"],
+  ["an unrelated reason prefix", "reason: 'formatting'"],
   ["a desktop draft change kind", 'return { kind: "format" };'],
   ["a field list", 'Pick<ArtifactNode, "format" | "architecture">'],
   ["a CLI option union", 'option: "format" | "filter-output"'],

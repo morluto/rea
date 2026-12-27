@@ -4,7 +4,6 @@ import {
   countDebianRelationshipItems,
   debArMemberRole,
   debArchiveCompressionFromName,
-  inspectDebPackageInputSchema,
   MAX_DEB_RELATIONSHIP_ALTERNATIVES,
   parseDebianDependency,
   parseDebianRelationshipField,
@@ -25,6 +24,17 @@ it.each([
     expect(parseDebianVersion(raw)).toEqual({
       version: { raw, epoch, upstream, revision },
       issue: null,
+    });
+  },
+);
+
+it.each([" ", "\t"])(
+  "reports internal Debian version whitespace %j",
+  (space) => {
+    const raw = `1:1.2${space}beta-3`;
+    expect(parseDebianVersion(` ${raw} `)).toEqual({
+      version: { raw, epoch: 1, upstream: `1.2${space}beta`, revision: "3" },
+      issue: "Version contains internal whitespace.",
     });
   },
 );
@@ -103,21 +113,6 @@ it("classifies ar member roles and compression from stored names", () => {
   expect(debArchiveCompressionFromName("data.tar.gz")).toBe("gzip");
   expect(debArchiveCompressionFromName("control.tar.zst")).toBe("zstd");
   expect(debArchiveCompressionFromName("data.tar.xz")).toBe("xz");
-});
-
-it("requires an absolute path and rejects extra inspection arguments", () => {
-  expect(
-    inspectDebPackageInputSchema.safeParse({ path: "hello.deb" }).success,
-  ).toBe(false);
-  expect(
-    inspectDebPackageInputSchema.safeParse({
-      path: "/artifacts/hello.deb",
-      extra: true,
-    }).success,
-  ).toBe(false);
-  expect(
-    inspectDebPackageInputSchema.parse({ path: "/artifacts/hello.deb" }).path,
-  ).toBe("/artifacts/hello.deb");
 });
 
 it("reads hyphenated architecture qualifiers", () => {

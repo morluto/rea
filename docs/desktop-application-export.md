@@ -163,7 +163,12 @@ The class declares:
 - The seed's document, opened at launch, so the app shows it rather than its
   start screen: when the seed holds exactly one file the state view gives the
   `document` role, and the desktop entry's `Exec` takes files (a `%f`, `%F`,
-  `%u` or `%U` field code), its path under `$HOME` is appended to the command.
+  `%u` or `%U` field code), export uses the file slot to place the document's
+  path under `$HOME`. A standalone slot at the end appends the path. For an
+  interior slot, the expanded `Exec` arguments must match the corresponding
+  captured arguments. If the slot cannot be matched, the app launches with
+  the captured argument order and leaves the document unopened. The README
+  and the result's limitations say why.
   A command that already names a document, absolute or from its working
   directory, as one captured with `--argument <file>` does, is kept as it is;
   a settings path under the home does not count. A seed with no document launches

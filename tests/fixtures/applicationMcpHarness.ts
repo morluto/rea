@@ -18,6 +18,7 @@ import { testDeliveryEnvironment } from "../support/completeEvidenceByDefault.js
 
 export interface ApplicationMcpHarness {
   readonly client: Client;
+  readonly server: ReturnType<typeof createServer>;
   readonly session: BinarySession;
   readonly close: () => Promise<void>;
 }
@@ -84,7 +85,7 @@ export async function createApplicationMcpHarness(
       options.schemaValidator,
       options.testDelivery,
     );
-    return { client, session, close };
+    return { client, server, session, close };
   } catch (cause) {
     try {
       await close();

@@ -24,7 +24,9 @@ The root occurrence's `format_metadata` (`kind: "romfs"`) records:
 - `volume_name` and `volume_name_hex`: the NUL-terminated volume name padded to
   a 16-byte boundary. Valid UTF-8 names populate `volume_name` (`volume_name_hex: null`);
   non-UTF-8 byte sequences set `volume_name: null` and preserve the raw bytes in
-  `volume_name_hex`.
+  `volume_name_hex`. If the alignment padding after a volume or entry name
+  contains nonzero bytes, the inventory reports one such file offset and marks
+  coverage `unknown` even when both checksums are valid.
 - `full_size`, `file_size`, and `trailing_bytes`: the declared 32-bit big-endian
   filesystem size from the superblock, the observed carrier file size, and any
   bytes following `full_size`. Zero padding ending at the next 1024-byte

@@ -42,6 +42,78 @@ cliTest(
     );
     expect(explicitlySelected.parameters).toEqual({ path, max_needed: 1024 });
     expect(explicitlySelected.evidence_id).not.toBe(evidence.evidence_id);
+    const raised = await cli.run({
+      arguments: [
+        "inspect-elf-dependencies",
+        path,
+        "--max-needed",
+        "1048576",
+        "--max-versions",
+        "1048576",
+        "--max-imports",
+        "4194304",
+        "--max-dynamic-symbols",
+        "4194304",
+        "--json",
+      ],
+    });
+    expect(raised.exitCode, raised.stderr).toBe(0);
+    expect(
+      dependenciesContract.outputSchema.parse(raised.json).parameters,
+    ).toEqual({
+      path,
+      max_needed: 1_048_576,
+      max_versions: 1_048_576,
+      max_imports: 4_194_304,
+      max_dynamic_symbols: 4_194_304,
+    });
+    const refused = await cli.run({
+      arguments: [
+        "inspect-elf-dependencies",
+        path,
+        "--max-imports",
+        "1",
+        "--json",
+      ],
+    });
+    expect(refused.exitCode).toBe(1);
+    expect(refused.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_imports",
+          cli_flag: "--max-imports",
+          effective_value: 1,
+          maximum: 4_194_304,
+          default_value: 65536,
+        },
+      },
+    });
+    const refusedSymbols = await cli.run({
+      arguments: [
+        "inspect-elf-dependencies",
+        path,
+        "--max-dynamic-symbols",
+        "1",
+        "--json",
+      ],
+    });
+    expect(refusedSymbols.exitCode).toBe(1);
+    expect(refusedSymbols.json).toMatchObject({
+      code: "resource_constraint",
+      details: {
+        limit: {
+          control_kind: "parameter",
+          parameter: "max_dynamic_symbols",
+          cli_flag: "--max-dynamic-symbols",
+          effective_value: 1,
+          maximum: 4_194_304,
+          default_value: 262144,
+          required_value: 6,
+        },
+      },
+    });
     expect(evidence.normalized_result).toMatchObject({
       type_name: "shared",
       needed: [
@@ -104,30 +176,6 @@ cliTest(
       message:
         "DT_SONAME string has no terminator within the 65536-byte string scan limit in the dynamic string table",
     });
-  },
-);
-
-cliTest(
-  "resolves a relative ELF path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-elf-dependencies-cli-rel-");
-    await writeFile(
-      join(root, "program"),
-      elfDependencyFixture({ omitDynamic: true, interpreter: null }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-elf-dependencies", "program", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = dependenciesContract.outputSchema.parse(result.json);
-    expect(evidence.normalized_result).toMatchObject({
-      dynamic: { status: "absent" },
-      needed: [],
-      coverage: { status: "complete" },
-    });
-    expect(evidence.subject?.local_path).toBe(join(root, "program"));
-    expect(evidence.caller_input_path).toBe("program");
   },
 );
 

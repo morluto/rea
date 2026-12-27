@@ -167,6 +167,25 @@ describe.each([32, 64] as const)("PE%s load configuration", (bits) => {
       expect(report.load_config?.guard_flags?.raw).toBe(0x500);
     },
   );
+  it.each([
+    { textVirtualSize: 0x20, fileOffset: 0x1610, section: ".text" },
+    { textVirtualSize: 0, fileOffset: 0x1610, section: ".text" },
+    { textVirtualSize: 0x10, fileOffset: null, section: null },
+  ])(
+    "maps a TLS template by a section virtual size of $textVirtualSize",
+    async ({ textVirtualSize, fileOffset, section }) => {
+      const report = await parse({
+        bits,
+        textVirtualSize,
+        rawDataRange: [0x2010, 0x2020],
+      });
+      expect(report.tls).toMatchObject({
+        raw_data_size: 0x10,
+        raw_data_file_offset: fileOffset,
+        raw_data_section: section,
+      });
+    },
+  );
   it("honors Size even when directory bytes contain newer fields", async () => {
     const report = await parse({
       bits,
@@ -577,3 +596,44 @@ it("reads the full callback allowance in bounded windows with the terminator", a
     (callbackCount + 1) * 8,
   );
 });
+
+it.each([32, 64] as const)(
+  "reports short PE%s header, TLS, callback and load configuration reads as integrity failures",
+  async (bits) => {
+    const bytes = peLoadConfigImage({ bits });
+    const artifact = {
+      path: input.path,
+      sha256: "a".repeat(64),
+      bytes: bytes.length,
+    };
+    const source = bufferByteSource(bytes, 64);
+    const { dataFile, dataRva, callbackArrayRva, tlsRva } =
+      PE_LOAD_CONFIG_FIXTURE;
+    for (const shortAt of [
+      bytes.readUInt32LE(60),
+      dataFile + tlsRva - dataRva,
+      dataFile + callbackArrayRva - dataRva,
+      LOAD_CONFIG_AT,
+    ]) {
+      await expect(
+        parsePeLoadConfigFromHandle(
+          {
+            ...source,
+            sha256: artifact.sha256,
+            readRange: async (offset, length) => {
+              const slice = await source.readRange(offset, length);
+              return offset === shortAt
+                ? slice.subarray(0, Math.max(0, length - 1))
+                : slice;
+            },
+          },
+          artifact,
+          input,
+        ),
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        integrityCheck: "read-coverage",
+      });
+    }
+  },
+);

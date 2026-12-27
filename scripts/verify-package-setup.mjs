@@ -652,16 +652,23 @@ export async function verifyPackageSetup({
     unchangedPaths,
   };
   await verifyInteractiveSetup(terminalOptions);
-  await verifyRedirectedStdoutSetup(terminalOptions);
-  await verifySetupPlan({
-    ...cliOptions,
-    claudeConfig,
-    cursorConfig,
-    codexTarget,
-    opencodeConfig,
-    opencodeOriginal: OPENCODE_ORIGINAL,
-    supportedSetupHost,
-  });
+  await runSettledConcurrent(
+    [
+      () => verifyRedirectedStdoutSetup(terminalOptions),
+      () =>
+        verifySetupPlan({
+          ...cliOptions,
+          claudeConfig,
+          cursorConfig,
+          codexTarget,
+          opencodeConfig,
+          opencodeOriginal: OPENCODE_ORIGINAL,
+          supportedSetupHost,
+        }),
+    ],
+    2,
+    (verify) => verify(),
+  );
   const doctorExecution = await verifySetupApply({
     ...cliOptions,
     home,

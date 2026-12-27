@@ -14,10 +14,7 @@ import {
 } from "./appTaskDraftAttributeText.js";
 import { draftCounts } from "./appTaskDraftCounts.js";
 import { nestedRecordChecks } from "./appTaskDraftNested.js";
-import {
-  generatedIdsInAdditions,
-  generatedRecordId,
-} from "./appTaskDraftJson.js";
+import { type generatedValue, jsonRemovals } from "./appTaskDraftJson.js";
 import {
   generatedReferenceNotes,
   type FileNote,
@@ -49,6 +46,8 @@ import {
 import { isXmlElement, locatePointer, resolvePointer } from "./viewPointer.js";
 import {
   ARCHIVE,
+  checkEntryFormat,
+  completeJsonEntry,
   referenceRoots,
   valueFormat,
   type CheckTree,
@@ -138,6 +137,7 @@ const MAX_FLAGGED = 3;
 const MAX_GUARDS = 4;
 
 export interface NamedOptions {
+  readonly generated: ReturnType<typeof generatedValue>;
   readonly limit: { readonly suggestions: number; readonly chars: number };
   readonly document: boolean;
 }
@@ -149,8 +149,7 @@ interface CollectContext {
   readonly limit: NamedOptions["limit"];
   readonly texts: WholeTextSuggestions;
   readonly noise: (pointer: string) => NoiseReason | undefined;
-  readonly generatedId: (pointer: string) => boolean;
-  readonly generatedIds: ReadonlySet<string>;
+  readonly generated: NamedOptions["generated"];
   readonly generatedReferences: string[];
 }
 
@@ -239,22 +238,19 @@ const equals = (
     collapseWhitespace(value) === collapseWhitespace(before) &&
     /\/children\/[^/]+$/u.test(pointer) &&
     tree.xml(ends.final, pointer);
-  const generatedReference =
-    typeof value === "string" &&
-    collected.context.generatedIds.has(value) &&
-    Array.isArray(
-      resolvePointer(ends.final, pointer.replace(/\/[^/]+$/u, ""), "zip"),
-    );
-  if (generatedReference) collected.context.generatedReferences.push(pointer);
+  const identity =
+    valueFormat(tree, ends.final, pointer) === "json"
+      ? collected.context.generated(pointer, value)
+      : undefined;
+  if (identity === "reference")
+    collected.context.generatedReferences.push(pointer);
   if (
     !room(collected, list) ||
     texts.covers(pointer) ||
     value === undefined ||
     (isRecord(value) && Object.keys(value).length > 0) ||
     isStamp(value) ||
-    (valueFormat(tree, ends.final, pointer) === "json" &&
-      collected.context.generatedId(pointer)) ||
-    generatedReference ||
+    identity !== undefined ||
     (tree.xml(ends.final, pointer) && inSplitDate(ends.final, pointer)) ||
     isLayoutText(tree, ends.final, pointer, value) ||
     relaid
@@ -444,8 +440,21 @@ const collectChecks = (
       equals(collected, pointer, resolveEndValue(tree, ends, "final", pointer));
       if (context.noise(pointer) === undefined) renamedFrom(collected, pointer);
     }
-  for (const pointer of change.removed.filter((at) => !runs(at, ends.baseline)))
-    removedCheck(collected, pointer);
+  const removed = change.removed.filter((at) => !runs(at, ends.baseline));
+  const readableJson = (view: JsonValue, list: string) =>
+    completeJsonEntry(view, list) && named(collected, view, list);
+  const removals =
+    tree === ARCHIVE
+      ? jsonRemovals(
+          context.file,
+          ends,
+          removed,
+          (list) =>
+            readableJson(ends.baseline, list) && readableJson(ends.final, list),
+        )
+      : { checks: [], remaining: removed };
+  take(collected, "values", removals.checks);
+  for (const pointer of removals.remaining) removedCheck(collected, pointer);
   return { ...collected, runs };
 };
 
@@ -504,18 +513,6 @@ const namedDraftWithin = (
     ends.final,
     tree === ARCHIVE ? "zip" : "xml",
   );
-  const generatedId =
-    tree === ARCHIVE ? generatedRecordId(ends, "zip") : () => false;
-  const generatedIds =
-    tree === ARCHIVE
-      ? generatedIdsInAdditions(
-          ends,
-          "zip",
-          change.added,
-          (pointer) => valueFormat(tree, ends.final, pointer) === "json",
-          generatedId,
-        )
-      : new Set<string>();
   const generatedReferences: string[] = [];
   const noise = changeNoise(change, ends, (view, pointer) =>
     valueFormat(tree, view, pointer),
@@ -538,8 +535,7 @@ const namedDraftWithin = (
       limit: options.limit,
       texts,
       noise,
-      generatedId,
-      generatedIds,
+      generated: options.generated,
       generatedReferences,
     },
     change,
@@ -605,12 +601,13 @@ const namedDraftWithin = (
         .slice(0, MAX_GUARDS)
         .concat(counts.guards)
     : [];
+  const forEntry = (check: Suggestion) => checkEntryFormat(ends.final, check);
   return {
-    suggested,
+    suggested: tree === ARCHIVE ? suggested.map(forEntry) : suggested,
     values,
     valuesCut: cut,
-    guards,
-    notes: generatedReferenceNotes(file, generatedReferences),
+    guards: tree === ARCHIVE ? guards.map(forEntry) : guards,
+    notes: generatedReferenceNotes(file, innermost(generatedReferences)),
     facts: factsOf(checks, texts, {
       listed,
       noise,

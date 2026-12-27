@@ -40,6 +40,11 @@ Bytes after the end of the manifest, such as the Authenticode certificate
 table of a signed Windows apphost, are not examined: members stay listed and
 extractable, but coverage is `unknown` with a limitation naming the trailing
 byte count and offset.
+The bundler zero-fills the padding that aligns members. A nonzero byte between
+the first stored member and the manifest that no manifest row declares also
+makes coverage `unknown`; the limitation gives the nonzero byte count and the
+first offset. Bytes before the first member belong to the host executable and
+are not reported as a gap.
 Encrypted/protected wrappers and recovering their payloads are outside this
 reader's scope.
 

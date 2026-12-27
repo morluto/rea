@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { AsarArtifactReader } from "../../../src/artifacts/AsarArtifactReader.js";
 import {
   ArtifactEntryContentUnavailable,
@@ -90,7 +92,7 @@ it("does not attach signing facts from a different same-sized second read", asyn
   const { archive, addon, signed } = await createSignedAfterPackingAsarAddon();
   const first = Buffer.from(signed);
   first[0x100] = (first[0x100] ?? 0) ^ 1;
-  const reader = new AsarArtifactReader(archive);
+  const reader = closedAfterTest(new AsarArtifactReader(archive));
   const open = reader.open.bind(reader);
   let reads = 0;
   vi.spyOn(reader, "open").mockImplementation(async (entry, signal) => {
@@ -98,24 +100,15 @@ it("does not attach signing facts from a different same-sized second read", asyn
     reads += 1;
     return Readable.from([reads === 1 ? first : signed]);
   });
-  try {
-    const result = await scanReader(
-      reader,
-      [],
-      undefined,
-      "record-and-continue",
-    );
-    const mismatch = result.pendingContradictions.find(
-      ({ occurrence }) => occurrence.logical_path === addon,
-    );
-    expect(reads).toBe(2);
-    expect(mismatch?.integrity).toMatchObject({
-      observed_sha256: createHash("sha256").update(first).digest("hex"),
-    });
-    expect(mismatch?.signingExplanation).toBeUndefined();
-  } finally {
-    await reader.close();
-  }
+  const result = await scanReader(reader, [], undefined, "record-and-continue");
+  const mismatch = result.pendingContradictions.find(
+    ({ occurrence }) => occurrence.logical_path === addon,
+  );
+  expect(reads).toBe(2);
+  expect(mismatch?.integrity).toMatchObject({
+    observed_sha256: createHash("sha256").update(first).digest("hex"),
+  });
+  expect(mismatch?.signingExplanation).toBeUndefined();
 });
 
 it.each(["fail", "record-and-continue"] as const)(
@@ -123,7 +116,7 @@ it.each(["fail", "record-and-continue"] as const)(
   async (policy) => {
     const { archive, addon, observedSha256 } =
       await createSignedAfterPackingAsarAddon();
-    const reader = new AsarArtifactReader(archive);
+    const reader = closedAfterTest(new AsarArtifactReader(archive));
     const open = reader.open.bind(reader);
     let reads = 0;
     vi.spyOn(reader, "open").mockImplementation(async (entry, signal) => {
@@ -134,37 +127,33 @@ it.each(["fail", "record-and-continue"] as const)(
         );
       return open(entry, signal);
     });
-    try {
-      if (policy === "fail")
-        await expect(
-          scanReader(reader, [], undefined, policy),
-        ).rejects.toMatchObject({
-          reason: "integrity",
-          cause: { limitation: "companion unavailable" },
-        });
-      else {
-        const result = await scanReader(reader, [], undefined, policy);
-        expect(result.pendingContradictions).toHaveLength(1);
-        expect(result.pendingContradictions[0]?.integrity).toMatchObject({
-          observed_sha256: observedSha256,
-        });
-        expect(
-          result.occurrences.find(({ logical_path }) => logical_path === addon)
-            ?.limitations,
-        ).toContain("Signing explanation unavailable: companion unavailable");
-        expect(
-          result.pendingContradictions[0]?.signingExplanation,
-        ).toBeUndefined();
-      }
-    } finally {
-      await reader.close();
+    if (policy === "fail")
+      await expect(
+        scanReader(reader, [], undefined, policy),
+      ).rejects.toMatchObject({
+        reason: "integrity",
+        cause: { limitation: "companion unavailable" },
+      });
+    else {
+      const result = await scanReader(reader, [], undefined, policy);
+      expect(result.pendingContradictions).toHaveLength(1);
+      expect(result.pendingContradictions[0]?.integrity).toMatchObject({
+        observed_sha256: observedSha256,
+      });
+      expect(
+        result.occurrences.find(({ logical_path }) => logical_path === addon)
+          ?.limitations,
+      ).toContain("Signing explanation unavailable: companion unavailable");
+      expect(
+        result.pendingContradictions[0]?.signingExplanation,
+      ).toBeUndefined();
     }
   },
 );
 
 it("retains cleanup failure when cancellation arrives during the optional second read", async () => {
   const { archive, addon } = await createSignedAfterPackingAsarAddon();
-  const reader = new AsarArtifactReader(archive);
+  const reader = closedAfterTest(new AsarArtifactReader(archive));
   const open = reader.open.bind(reader);
   const controller = new AbortController();
   const reason = new Error("stop during explanation");
@@ -179,23 +168,19 @@ it("retains cleanup failure when cancellation arrives during the optional second
     }
     return open(entry, signal);
   });
-  try {
-    await expect(
-      scanReader(reader, [], controller.signal, "record-and-continue"),
-    ).rejects.toMatchObject({
-      reason: "cancelled",
-      cancellation: { reason },
-      cleanup: { reason: "close failed", resources: ["companion handle"] },
-    });
-  } finally {
-    await reader.close();
-  }
+  await expect(
+    scanReader(reader, [], controller.signal, "record-and-continue"),
+  ).rejects.toMatchObject({
+    reason: "cancelled",
+    cancellation: { reason },
+    cleanup: { reason: "close failed", resources: ["companion handle"] },
+  });
 });
 
 it("retains the first mismatch when the optional read encounters an I/O failure", async () => {
   const { archive, addon, observedSha256 } =
     await createSignedAfterPackingAsarAddon();
-  const reader = new AsarArtifactReader(archive);
+  const reader = closedAfterTest(new AsarArtifactReader(archive));
   const open = reader.open.bind(reader);
   let reads = 0;
   vi.spyOn(reader, "open").mockImplementation(async (entry, signal) => {
@@ -203,29 +188,20 @@ it("retains the first mismatch when the optional read encounters an I/O failure"
       throw new ArtifactReaderFailure("io", "companion read failed");
     return open(entry, signal);
   });
-  try {
-    const result = await scanReader(
-      reader,
-      [],
-      undefined,
-      "record-and-continue",
-    );
-    expect(result.pendingContradictions[0]?.integrity).toMatchObject({
-      observed_sha256: observedSha256,
-    });
-    expect(
-      result.occurrences.find(({ logical_path }) => logical_path === addon)
-        ?.limitations,
-    ).toContain("Signing explanation unavailable: companion read failed");
-  } finally {
-    await reader.close();
-  }
+  const result = await scanReader(reader, [], undefined, "record-and-continue");
+  expect(result.pendingContradictions[0]?.integrity).toMatchObject({
+    observed_sha256: observedSha256,
+  });
+  expect(
+    result.occurrences.find(({ logical_path }) => logical_path === addon)
+      ?.limitations,
+  ).toContain("Signing explanation unavailable: companion read failed");
 });
 
 it("preserves the first mismatch digest pair when explanation cleanup also fails", async () => {
   const { archive, addon, declaredSha256, observedSha256 } =
     await createSignedAfterPackingAsarAddon();
-  const reader = new AsarArtifactReader(archive);
+  const reader = closedAfterTest(new AsarArtifactReader(archive));
   const open = reader.open.bind(reader);
   let reads = 0;
   vi.spyOn(reader, "open").mockImplementation(async (entry, signal) => {
@@ -236,10 +212,8 @@ it("preserves the first mismatch digest pair when explanation cleanup also fails
       );
     return open(entry, signal);
   });
-  try {
-    await expect(
-      scanReader(reader, [], undefined, "fail"),
-    ).rejects.toMatchObject({
+  await expect(scanReader(reader, [], undefined, "fail")).rejects.toMatchObject(
+    {
       reason: "integrity",
       integrityCheck: "declared-digest",
       details: {
@@ -248,10 +222,8 @@ it("preserves the first mismatch digest pair when explanation cleanup also fails
         calculatedSha256: observedSha256,
       },
       cleanup: { reason: "close failed", resources: ["companion handle"] },
-    });
-  } finally {
-    await reader.close();
-  }
+    },
+  );
 });
 
 it("skips the signing explanation when the acquisition byte budget is exhausted", async () => {

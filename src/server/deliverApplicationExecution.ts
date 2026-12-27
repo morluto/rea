@@ -1,6 +1,6 @@
 import { setImmediate } from "node:timers/promises";
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { inspectAnalysisViewValidated } from "../application/analysisView/AnalysisViewService.js";
+import { inspectAnalysisViewValidatedInterruptibly } from "../application/analysisView/AnalysisViewService.js";
 import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import type {
   EvidenceUnknownWriter,
@@ -36,24 +36,8 @@ export const deliverApplicationExecution = async (
 ): Promise<CallToolResult> => {
   const retained = "retainedEvidence" in execution;
   const parent = retained ? execution.retainedEvidence : execution.evidence;
-  const selected =
-    view === undefined
-      ? ok(parent)
-      : inspectAnalysisViewValidated(
-          {
-            source: {
-              kind: "retained-evidence",
-              evidence_id: parent.evidence_id,
-            },
-            view,
-          },
-          (id) =>
-            id === parent.evidence_id ? parent : records.evidenceById?.(id),
-          delivery.agentBudgetSeed,
-        );
-  await setImmediate();
-  if (isAborted(signal))
-    return delivery.toErrorToolResult(
+  const cancelled = () =>
+    delivery.toErrorToolResult(
       cancelledBy(
         contract.name,
         signal,
@@ -68,6 +52,25 @@ export const deliverApplicationExecution = async (
       ),
       contract.returnsTargetContent,
     );
+  if (view !== undefined && !isAborted(signal)) await setImmediate();
+  if (isAborted(signal)) return cancelled();
+  const selected =
+    view === undefined
+      ? ok(parent)
+      : await inspectAnalysisViewValidatedInterruptibly(
+          {
+            source: {
+              kind: "retained-evidence",
+              evidence_id: parent.evidence_id,
+            },
+            view,
+          },
+          (id) =>
+            id === parent.evidence_id ? parent : records.evidenceById?.(id),
+          { agentBudgetSeed: delivery.agentBudgetSeed, signal },
+        );
+  await setImmediate();
+  if (isAborted(signal)) return cancelled();
   if (!selected.ok) return delivery.toCallToolResult(selected, contract);
   if (!retained) {
     const sources = recordEvidenceSources(
@@ -83,7 +86,7 @@ export const deliverApplicationExecution = async (
       ? records.recordEvidence?.(parent)
       : records.recordEvidenceWithUnknown?.(parent, execution.unknown);
   if (view === undefined)
-    return delivery.toEvidenceToolResult(
+    return delivery.toSummarizableEvidenceToolResult(
       parent,
       contract,
       saved,
@@ -94,7 +97,11 @@ export const deliverApplicationExecution = async (
     return delivery.toCallToolResult(saved, contract);
   return delivery.toSelectedViewToolResult(
     selected.value,
-    { parent, request: ownedJsonValueSchema.parse(view) },
+    {
+      parent,
+      parentRetained: retained || saved?.ok === true,
+      request: ownedJsonValueSchema.parse(view),
+    },
     contract,
     records.recordEvidence?.(selected.value),
   );

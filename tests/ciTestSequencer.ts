@@ -81,6 +81,11 @@ export async function readTestDurations(
 }
 
 function medianDuration(values: number[]): number {
+  if (values.length === 3) {
+    const lower = Math.min(values[0]!, values[1]!);
+    const upper = Math.max(values[0]!, values[1]!);
+    return Math.max(lower, Math.min(upper, values[2]!));
+  }
   values.sort((left, right) => left - right);
   const lower = values[Math.floor((values.length - 1) / 2)]!;
   return lower + (values[Math.floor(values.length / 2)]! - lower) / 2;
@@ -95,19 +100,21 @@ export async function readTestHistory(
       readTestDurations(join(directory, slot, "test-results.json"), root),
     ),
   );
+  const available = reports.filter((report) => report !== undefined);
+  if (available.length < 2) return available[0];
+
   const samples = new Map<string, number[]>();
-  for (const report of reports) {
-    if (!report) continue;
+  for (const report of available) {
     for (const [path, duration] of report) {
       const values = samples.get(path);
       if (values) values.push(duration);
       else samples.set(path, [duration]);
     }
   }
-  if (!samples.size) return undefined;
-  return new Map(
-    Array.from(samples, ([path, values]) => [path, medianDuration(values)]),
-  );
+  const durations = new Map<string, number>();
+  for (const [path, values] of samples)
+    durations.set(path, medianDuration(values));
+  return durations;
 }
 
 type TimedItem<T> = {

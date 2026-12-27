@@ -8,28 +8,24 @@ import {
 } from "../domain/evidenceErrors.js";
 import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import { withInheritedCleanupOwnership } from "../domain/analysisErrorCleanup.js";
-import {
-  AnalysisInputError,
-  cancelledBy,
-} from "../domain/analysisErrorCore.js";
+import { cancelledBy } from "../domain/analysisErrorCore.js";
 import { indexEvidenceById, type Evidence } from "../domain/evidence.js";
 import type { EvidenceBundle } from "../domain/evidenceBundle.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 import { ownedJsonValueSchema } from "../domain/jsonValue.js";
 import { err, ok, type Result } from "../domain/result.js";
-import {
-  compareBundles,
-  type BundleRecordPair,
-} from "../domain/bundleComparison.js";
+import type { BundleRecordPair } from "../domain/bundleComparison.js";
 import { ArtifactResourceScope } from "../resources/index.js";
 import {
   readEvidenceBundle,
+  readEvidenceImport,
   readImmutableEvidenceBundle,
   readComparisonEvidenceBundles,
   writeEvidenceBundle,
   evidenceBundleExportResult,
 } from "./EvidenceBundleFiles.js";
 import { inspectEvidenceBundle } from "./investigation/InspectEvidenceBundle.js";
+import { compareBundleSources } from "./investigation/BundleComparisonEvidence.js";
 import {
   finalizedResult,
   runOwned,
@@ -38,15 +34,16 @@ import {
 
 export const importEvidenceBundleCommand = async (
   path: string,
+  snapshot: boolean,
   signal?: AbortSignal,
 ): Promise<Result<JsonValue, AnalysisError>> => {
   return withBundleReadResources(
     async (resources) => {
-      const loaded = await readEvidenceBundle(
+      const loaded = await readEvidenceImport(
         path,
+        { snapshot },
         signal,
         resources,
-        "import_evidence_bundle",
       );
       if (!loaded.ok) return loaded;
       return ok({
@@ -211,17 +208,13 @@ export const compareEvidenceBundlesCommand = async (input: {
         resources,
       );
       if (!loaded.ok) return loaded;
-      const { left, right } = loaded.value;
-      try {
-        return ok(
-          ownedJsonValueSchema.parse(
-            compareBundles(left, right, input.recordPairs),
-          ),
-        );
-      } catch (cause: unknown) {
-        if (cause instanceof AnalysisInputError) return err(cause);
-        throw cause;
-      }
+      const compared = await compareBundleSources(
+        { ...loaded.value, recordPairs: input.recordPairs },
+        input.signal,
+      );
+      return compared.ok
+        ? ok(ownedJsonValueSchema.parse(compared.value))
+        : compared;
     },
     "compare_bundles",
     input.signal,
@@ -242,7 +235,9 @@ export const inspectEvidenceBundleCommand = async (
         resources,
         "get_evidence_bundle",
       );
-      return loaded.ok ? inspectEvidenceBundle(loaded.value, input) : loaded;
+      return loaded.ok
+        ? inspectEvidenceBundle(loaded.value, input, signal)
+        : loaded;
     },
     "get_evidence_bundle",
     signal,

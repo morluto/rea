@@ -142,6 +142,9 @@ runCommand "rea-installed-check" { nativeBuildInputs = [ jq ]; } ''
   JS
   checkMovie plain FWS abc
   cmp extracted-plain/scripts/1.abc extracted-abc/scripts/1.abc
+  echo 'RldTCl4AAABwAAyAAAB9AAAYAQA4CCkAcAAMgAAAfQABABRktP8AEBXAyASxsK8PHwrwDhPErw8KiDx1EAXD6AyB4EsHiGQeG1B4+cAAigMrADgDAAAAAID/QAAAAA==' | base64 --decode > media.swf
+  fromClient "$cli" inspect-artifact media.swf --detail complete --json > media-inventory.json
+  fromClient "$cli" extract-artifact media.swf --output-root "$PWD/extracted-media" --json > media-extraction.json
   fromClient ${nodejs}/bin/node ${./installed-mcp.mjs} ${rea}
   cmp before.json "$config"
   touch "$out"

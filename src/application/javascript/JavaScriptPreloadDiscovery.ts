@@ -16,7 +16,10 @@ import {
   checkpointJavaScriptAnalysis,
   completeJavaScriptAnalysisSteps,
 } from "./JavaScriptAnalysisControl.js";
-import { createJavaScriptPackageTypeLookup } from "./JavaScriptArtifactAnalysis.js";
+import {
+  createJavaScriptPackageTypeLookupSteps,
+  type JavaScriptPackageTypeLookup,
+} from "./JavaScriptArtifactAnalysis.js";
 import { JavaScriptJsonDocuments } from "./JavaScriptJsonDocuments.js";
 import { resolveArtifactPathByContext } from "./JavaScriptArtifactPathResolution.js";
 
@@ -27,7 +30,7 @@ export interface JavaScriptPreloadDiscovery {
 
 function* requiresPreloadDiscovery(
   fileSet: JavaScriptArtifactFileSet,
-  packageTypeFor: ReturnType<typeof createJavaScriptPackageTypeLookup>,
+  packageTypeFor: JavaScriptPackageTypeLookup,
 ): Generator<void, boolean, void> {
   for (const file of fileSet.files) {
     if (
@@ -47,10 +50,9 @@ async function preparePreloadDiscovery(
   jsonDocuments: JavaScriptJsonDocuments,
   signal?: AbortSignal,
 ) {
-  assertJavaScriptAnalysisActive(signal);
-  const packageTypeFor = createJavaScriptPackageTypeLookup(
-    fileSet,
-    jsonDocuments,
+  const packageTypeFor = await completeJavaScriptAnalysisSteps(
+    createJavaScriptPackageTypeLookupSteps(fileSet, jsonDocuments),
+    signal,
   );
   const required = await completeJavaScriptAnalysisSteps(
     requiresPreloadDiscovery(fileSet, packageTypeFor),

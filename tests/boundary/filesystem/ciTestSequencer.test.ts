@@ -3,6 +3,8 @@ import { join, resolve } from "node:path";
 
 import { fc, it } from "@fast-check/vitest";
 import { describe, expect } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { createVitest } from "vitest/node";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -19,29 +21,27 @@ import {
 it("starts isolated Windows projects earlier without crossing sequence groups", async () => {
   const root = await createTestTempDirectory("rea-ci-windows-order-");
   await writeFile(join(root, "sample.test.ts"), "");
-  const vitest = await createVitest({
-    root,
-    config: false,
-    watch: false,
-    projects: [
-      { test: { name: "process-boundary", sequence: { groupOrder: 1 } } },
-      { test: { name: "cli-boundary", isolate: false } },
-      { test: { name: "process-global" } },
-      { test: { name: "boundary" } },
-    ],
-  });
-  try {
-    const files = await vitest.globTestSpecifications();
-    const ordered = await new WindowsCuratedSequencer(vitest).sort(files);
-    expect(ordered.map((file) => file.project.name)).toEqual([
-      "boundary",
-      "process-global",
-      "cli-boundary",
-      "process-boundary",
-    ]);
-  } finally {
-    await vitest.close();
-  }
+  const vitest = closedAfterTest(
+    await createVitest({
+      root,
+      config: false,
+      watch: false,
+      projects: [
+        { test: { name: "process-boundary", sequence: { groupOrder: 1 } } },
+        { test: { name: "cli-boundary", isolate: false } },
+        { test: { name: "process-global" } },
+        { test: { name: "boundary" } },
+      ],
+    }),
+  );
+  const files = await vitest.globTestSpecifications();
+  const ordered = await new WindowsCuratedSequencer(vitest).sort(files);
+  expect(ordered.map((file) => file.project.name)).toEqual([
+    "boundary",
+    "process-global",
+    "cli-boundary",
+    "process-boundary",
+  ]);
 });
 
 it("requires a successful v1 timing report and finite durations", () => {
@@ -64,6 +64,19 @@ it("requires a successful v1 timing report and finite durations", () => {
   ).toBeUndefined();
 });
 
+it("uses the middle of three large timings without overflowing", () => {
+  const large = Number.MAX_VALUE;
+  const items = [
+    { item: "slow", key: "slow", duration: large },
+    { item: "mid", key: "mid", duration: large * 0.75 },
+    { item: "fast", key: "fast", duration: 1 },
+    { item: "new", key: "new", duration: undefined },
+  ];
+  expect(allocateByDuration(items, 1)).toEqual([
+    ["slow", "mid", "new", "fast"],
+  ]);
+});
+
 describe("CI test history", () => {
   it("uses median file costs across trusted reports with partial samples", async () => {
     const root = await createTestTempDirectory("rea-ci-sequencer-");
@@ -84,13 +97,19 @@ describe("CI test history", () => {
     const unstable = "tests/unstable.test.ts";
     const older = "tests/older.test.ts";
     const newest = "tests/new.test.ts";
+    await writeReport("previous-3", [sample(unstable, 20), sample(older, 40)]);
+    expect(await readTestHistory(root, root)).toEqual(
+      new Map([
+        [unstable, 20],
+        [older, 40],
+      ]),
+    );
     await writeReport("", [sample(unstable, 900), sample(newest, 24)]);
     await writeReport("previous-2", [
       sample(join(root, unstable), 30),
       sample(unstable, 25),
       sample(older, 60),
     ]);
-    await writeReport("previous-3", [sample(unstable, 20), sample(older, 40)]);
     expect(await readTestHistory(root, root)).toEqual(
       new Map([
         [unstable, 30],

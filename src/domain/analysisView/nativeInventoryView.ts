@@ -1,3 +1,4 @@
+import { asRecord } from "../../kernel/isRecord.js";
 import { completeSummaryView } from "./analysisViewBase.js";
 import { nativeViewParentContext } from "./nativeViewContext.js";
 import { z } from "zod";
@@ -23,6 +24,7 @@ import {
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import {
+  INSPECT_ANALYSIS_VIEW_OPERATION,
   analysisViewInputError,
   analysisViewPageTooLarge,
   invalidAnalysisView,
@@ -65,6 +67,39 @@ export const nativeInventoryAliasViewRequestSchema = z.strictObject({
   offset: z.int().nonnegative().default(0),
   limit: z.int().positive().default(32),
 });
+
+const aliasPageForRow = (
+  record: unknown,
+  sourceIndex: number,
+): z.input<typeof nativeInventoryAliasViewRequestSchema> | undefined => {
+  const names = asRecord(record)?.matched_aliases;
+  return Array.isArray(names) && names.length > 1
+    ? { kind: "native-inventory-aliases", source_index: sourceIndex }
+    : undefined;
+};
+
+export const smallerProcedureSelection = (
+  operation: string,
+  delivered: unknown,
+): z.input<typeof nativeInventoryAliasViewRequestSchema> | undefined => {
+  if (operation === searchProceduresFact.operation)
+    return Array.isArray(delivered) && delivered.length === 1
+      ? aliasPageForRow(delivered[0], 0)
+      : undefined;
+  if (operation !== INSPECT_ANALYSIS_VIEW_OPERATION) return undefined;
+  const page = asRecord(delivered);
+  if (
+    page?.kind !== "native-inventory" ||
+    page.parent_operation !== searchProceduresFact.operation ||
+    !Array.isArray(page.rows) ||
+    page.rows.length !== 1
+  )
+    return undefined;
+  const row = asRecord(page.rows[0]);
+  return typeof row?.source_index === "number"
+    ? aliasPageForRow(row.record, row.source_index)
+    : undefined;
+};
 
 export const nativeInventoryAliasItemsSchema = z.discriminatedUnion("state", [
   z.strictObject({

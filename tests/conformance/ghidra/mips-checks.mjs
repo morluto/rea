@@ -230,7 +230,7 @@ export async function inspectMipsReadelf(
 export async function inspectLegacyMipsReadelf(
   path,
   byteOrder,
-  recordlessAbi,
+  expectedFlags,
   run,
 ) {
   const command = fixtureCommand(FIXTURE_TOOLS.mipsReadelf);
@@ -266,8 +266,8 @@ export async function inspectLegacyMipsReadelf(
   const flags = field(/^\s*Flags:\s*(0x[\da-f]+)\b.*$/gmu, "flags");
   assert.equal(
     Number(flags),
-    recordlessAbi === "unspecified" ? 0x50000001 : 0x50001007,
-    "Recordless fixture must carry EF_MIPS_ARCH_32 and the requested ABI field",
+    expectedFlags,
+    "Recordless fixture must carry the requested ISA and ABI fields",
   );
   const abi = await run(command, ["-A", path], options);
   assert.equal(abi.stderr.trim(), "", `readelf diagnostics: ${abi.stderr}`);

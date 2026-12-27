@@ -136,6 +136,24 @@ describe("directory inspection probes", () => {
     ]);
   });
 
+  it("finds document readers past the first block and ignores misleading names", async () => {
+    const root = await createTestTempDirectory("rea-artifact-documents-");
+    const padding = " ".repeat(16 * 1024);
+    await writeFixtureFiles(root, {
+      "pom.xml": "<project><name>Other</name></project>",
+      "openapi.json": '{"info":{"openapi":"3.0.0"}}',
+    });
+    expect(await probeOperations(root)).toEqual([]);
+    await writeFixtureFiles(root, {
+      "build.data": `<project><!--${padding}--><artifactId>demo</artifactId></project>`,
+      "api.data": `{"paths":{},${padding}"openapi":"3.2.0"}`,
+    });
+    expect(await probeOperations(root)).toEqual([
+      "inspect_maven_gradle_metadata",
+      "inspect_api_contract",
+    ]);
+  });
+
   it("suggests inspection when the only WebAssembly candidate uses uppercase .WASM", async () => {
     const root = await createTestTempDirectory("rea-artifact-wasm-");
     await writeFile(

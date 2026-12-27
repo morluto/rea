@@ -2,14 +2,13 @@ import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
 
 import { expect, it, onTestFinished } from "vitest";
 
 import { readSqliteStateView } from "../../../src/application/desktop/DesktopSqliteState.js";
 import { SqliteDatabaseService } from "../../../src/application/sqlite/SqliteDatabaseService.js";
+import { launchSqliteWorker } from "../../fixtures/sqlite/worker.js";
 import { SqliteDatabaseProvider } from "../../../src/sqlite/SqliteDatabaseProvider.js";
-import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import {
   PYTHON_IMPORTS,
   renderPythonHelpers,
@@ -48,17 +47,7 @@ const sqliteReaders = async (populate: (db: DatabaseSync) => void) => {
     db.close();
   }
   const before = await readFile(path);
-  const worker = fileURLToPath(
-    new URL("../../../dist/sqlite/SqliteDatabaseWorker.js", import.meta.url),
-  );
-  const provider = new SqliteDatabaseProvider(process.env, (spawn) =>
-    spawnOwnedProviderProcess({
-      ...spawn,
-      arguments: spawn.arguments.map((argument, index) =>
-        index === 1 ? worker : argument,
-      ),
-    }),
-  );
+  const provider = new SqliteDatabaseProvider(process.env, launchSqliteWorker);
   const service = new SqliteDatabaseService(provider);
   onTestFinished(async () => {
     await provider.close();

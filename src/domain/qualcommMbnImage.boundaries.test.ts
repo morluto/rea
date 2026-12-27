@@ -170,19 +170,19 @@ describe("hostile ELF program header tables", () => {
   });
 });
 
+const coverageOf = (bytes: Buffer) => {
+  const inspection = inspectQualcommMbnImage(bytes);
+  if (inspection.kind !== "elf") throw new Error("not elf");
+  return {
+    coverage: qualcommMbnInventoryCoverage(inspection),
+    limitations: inspection.limitations,
+  };
+};
+
 describe("ELF layout ranges against the file end", () => {
   const image = mbnElfWithHashSegment({ loads: 2 });
   const hashRow = PHOFF + PHENT;
   const loadRow = PHOFF + 2 * PHENT;
-
-  const coverageOf = (bytes: Buffer) => {
-    const inspection = inspectQualcommMbnImage(bytes);
-    if (inspection.kind !== "elf") throw new Error("not elf");
-    return {
-      coverage: qualcommMbnInventoryCoverage(inspection),
-      limitations: inspection.limitations,
-    };
-  };
 
   it("keeps a clean ELF layout complete", () => {
     expect(coverageOf(image)).toEqual({
@@ -276,6 +276,33 @@ describe("ELF layout ranges against the file end", () => {
     },
   );
 
+  it("keeps layout findings when the hash header is refused early", () => {
+    const bytes = patched(image, (copy) => {
+      copy.writeUInt32LE(16, hashRow + 16);
+      copy.writeUInt32LE(100_000, loadRow + 16);
+    });
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "unknown",
+      limitations: [
+        "hash segment program header 1 declares 16 file bytes, fewer than a 40-byte MBN header",
+        "program header 2 segment range 720+100000 exceeds the 848-byte file",
+      ],
+    });
+  });
+
+  it("ignores the p_offset of a zero-size segment", () => {
+    const bytes = patched(image, (copy) =>
+      copy.writeUInt32LE(999_999, PHOFF + 4),
+    );
+    expect(coverageOf(bytes)).toEqual({
+      coverage: "complete",
+      limitations: [],
+    });
+  });
+});
+
+describe("ELF section ranges against the file end", () => {
+  const image = mbnElfWithHashSegment({ loads: 2 });
   it("reports a section header table past the file end", () => {
     const bytes = patched(image, (copy) => {
       copy.writeUInt32LE(image.length - 10, 32);
@@ -345,30 +372,21 @@ describe("ELF layout ranges against the file end", () => {
       ],
     });
   });
+});
 
-  it("keeps layout findings when the hash header is refused early", () => {
-    const bytes = patched(image, (copy) => {
-      copy.writeUInt32LE(16, hashRow + 16);
-      copy.writeUInt32LE(100_000, loadRow + 16);
-    });
-    expect(coverageOf(bytes)).toEqual({
-      coverage: "unknown",
-      limitations: [
-        "hash segment program header 1 declares 16 file bytes, fewer than a 40-byte MBN header",
-        "program header 2 segment range 720+100000 exceeds the 848-byte file",
-      ],
-    });
+it("keeps the full uint32 payload boundary without wrapping larger region totals", () => {
+  const bytes = Buffer.alloc(41);
+  bytes.writeUInt32LE(5, 4);
+  bytes.writeUInt32LE(0xffff_ffff, 16);
+  bytes.writeUInt32LE(1, 20);
+  bytes.writeUInt32LE(0xffff_fffe, 36);
+  expect(inspectQualcommMbnImage(bytes)).toMatchObject({
+    kind: "legacy",
+    ranges: { certificateChain: { offset: 41, length: 0xffff_fffe } },
   });
-
-  it("ignores the p_offset of a zero-size segment", () => {
-    const bytes = patched(image, (copy) =>
-      copy.writeUInt32LE(999_999, PHOFF + 4),
-    );
-    expect(coverageOf(bytes)).toEqual({
-      coverage: "complete",
-      limitations: [],
-    });
-  });
+  bytes.writeUInt32LE(0xffff_ffff, 36);
+  bytes.writeUInt32LE(0, 16);
+  expect(inspectQualcommMbnImage(bytes).kind).toBe("unrecognized");
 });
 
 describe("hash segment headers cut short", () => {
@@ -451,6 +469,15 @@ it("reports v6 metadata that crosses the ELF hash segment boundary", () => {
     facet: { ranges: { code: { offset: 164, length: 32 } } },
     limitations: [
       "12 byte(s) after the examined MBN ELF segment and header-table ranges at offset 196 were not exposed as entries.",
+    ],
+  });
+  const extended = patched(image, (copy) =>
+    copy.writeUInt32LE(data.length + 12, PHOFF + 16),
+  );
+  expect(inspectQualcommMbnImage(extended)).toMatchObject({
+    kind: "elf",
+    limitations: [
+      "12 byte(s) after the declared MBN image at offset 196 were not exposed as entries.",
     ],
   });
   const bytes = patched(image, (copy) => copy.writeUInt32LE(56, PHOFF + 16));

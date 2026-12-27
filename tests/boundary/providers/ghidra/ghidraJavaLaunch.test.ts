@@ -28,7 +28,11 @@ import { OwnedFileHandle } from "../../../../src/filesystem/OwnedFileHandle.js";
 import { AnalysisCancelledError } from "../../../../src/domain/analysisErrorCore.js";
 
 import { ghidraJavaObservation } from "../../../fixtures/ghidraJavaObservation.js";
-import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import {
+  createTestTempDirectory,
+  createTestTempFile,
+} from "../../../fixtures/temporaryDirectory.js";
+import { sha256 } from "../../../support/sha256.js";
 import { createGhidraDiagnostics } from "../../../../src/ghidra/GhidraDiagnostics.js";
 import {
   GhidraHeadlessLauncher,
@@ -191,6 +195,8 @@ if (mode === "env-failure" || (probe === "-vmargs" && mode === "vm-failure")) {
         ? "-Dos.name=Windows\\n"
         : mode === "heap-override"
           ? "-Xmx128M\\n"
+          : mode === "thread-override"
+            ? "-Dcpu.core.override=2\\n"
           : "-Dfile.encoding=UTF8\\n";
   process.stdout.write(vmArguments);
 }
@@ -351,6 +357,36 @@ describe.skipIf(process.platform === "win32")(
         configured_jvm_max_heap: "1G",
         configured_jvm_max_heap_source: "GHIDRA_MAXMEM",
       });
+    });
+
+    it("sets the analysis thread count after a local override, but not to restore a program", async () => {
+      const { session, launcher, analysisArguments, resources } =
+        await fixture("thread-override");
+      const program = await createTestTempFile("rea-packed-", "p.gzf", "saved");
+      const limited = new GhidraHeadlessLauncher({
+        ...launcher.options,
+        analysisThreads: 1,
+      });
+      const packedProgram = { path: program, sha256: sha256("saved") };
+      for (const change of [{}, { packedProgram }]) {
+        const launched = await limited.launch(
+          {
+            ...session,
+            runtimeRoot: await createTestTempDirectory("rea-threads-"),
+            ...change,
+          },
+          { resourceScope: resources },
+        );
+        if (!launched.ok) throw launched.error;
+      }
+      expect(
+        analysisArguments.map((launched) =>
+          launched.filter((argument) => argument.startsWith("-Dcpu.core")),
+        ),
+      ).toEqual([
+        ["-Dcpu.core.override=2", "-Dcpu.core.override=1"],
+        ["-Dcpu.core.override=2"],
+      ]);
     });
 
     it.each(["Eclipse OpenJ9 VM", "unrecognized VM", ""])(

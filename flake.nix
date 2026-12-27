@@ -36,7 +36,7 @@
           rea = pkgs.callPackage ./nix/package.nix { inherit nodejs; };
           default = rea;
           nixos-test = import ./nix/test-vm.nix {
-            inherit pkgs;
+            inherit pkgs nodejs;
             rea = self;
           };
         }

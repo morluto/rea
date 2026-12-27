@@ -2,11 +2,12 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
 import {
   APT_LOCATIONS,
+  type AptLocations,
   inspectAptRepositories,
   resolveAptLocations,
 } from "./AptRepositoryInventory.js";
@@ -23,6 +24,60 @@ import {
   declaredPackageFiles,
   parseAptIndexTargets,
 } from "../domain/desktop/aptRepositories.js";
+
+const indexTarget = (target: {
+  readonly source: string;
+  readonly file: string;
+  readonly position?: number;
+  readonly repoUri: string;
+  readonly baseUri: string;
+  readonly packages: string;
+  readonly release?: string;
+  readonly suite?: string;
+  readonly component?: string | null;
+}): string =>
+  [
+    `Description: ${target.source}`,
+    `Sourcesentry: ${target.file}:${target.position ?? 1}`,
+    `Repo-URI: ${target.repoUri}`,
+    `Release: ${target.release ?? "stable"}`,
+    ...(target.suite === undefined ? [] : [`Suite: ${target.suite}`]),
+    ...(target.component === null
+      ? []
+      : [`Component: ${target.component ?? "main"}`]),
+    `Base-URI: ${target.baseUri}`,
+    `Filename: ${target.packages}`,
+  ].join("\n");
+
+const answering =
+  (targets: string, gpgv?: (argv: readonly string[]) => void): QueryRunner =>
+  async (command, argv) => {
+    if (command === "apt-get") return { stdout: targets, exitCode: 0 };
+    if (command !== "gpgv" || gpgv === undefined)
+      throw new Error(`Unexpected query ${command}`);
+    gpgv(argv);
+    return { stdout: GPGV_A_ONLY, exitCode: 2 };
+  };
+
+const inspectVendor = (
+  sources: readonly string[],
+  runQuery: QueryRunner,
+  root: string,
+  apt: Partial<AptLocations> = {},
+) =>
+  inspectAptRepositories(
+    { sources, origins: sources.map(() => "Vendor") },
+    {
+      runQuery,
+      apt: {
+        lists: root,
+        trustedParts: root,
+        trusted: join(root, "trusted.gpg"),
+        ...apt,
+      },
+    },
+    undefined,
+  );
 
 describe.skipIf(
   process.platform !== "linux" || !existsSync("/usr/bin/apt-get"),
@@ -103,13 +158,11 @@ describe.skipIf(
           join(lists, `${aptListFileName(target.baseUri)}InRelease`),
           SIGNED_BY_BOTH,
         );
-      const facts = await inspectAptRepositories(
-        {
-          sources: selected.map((target) => target.description),
-          origins: selected.map(() => "Vendor"),
-        },
-        { runQuery: query, apt: { lists, trustedParts: root, trusted: key } },
-        undefined,
+      const facts = await inspectVendor(
+        selected.map((target) => target.description),
+        query,
+        root,
+        { lists, trusted: key },
       );
       expect(facts.repositories).toEqual(
         uris.map((uri) =>
@@ -180,31 +233,15 @@ it.each([
     const file = join(root, "vendor.list");
     await writeFile(file, `deb ${authored} stable main\n`);
     const source = "https://vendor.invalid/a stable/main arm64 Packages";
-    const output = [
-      `Description: ${source}`,
-      `Sourcesentry: ${file}:1`,
-      `Repo-URI: ${observed}`,
-      "Release: stable",
-      "Component: main",
-      "Base-URI: https://vendor.invalid/dists/stable/",
-      `Filename: ${join(root, "Packages")}`,
-    ].join("\n");
-    const runQuery: QueryRunner = async (command) => {
-      if (command !== "apt-get") throw new Error(`Unexpected query ${command}`);
-      return { stdout: output, exitCode: 0 };
-    };
-    const facts = await inspectAptRepositories(
-      { sources: [source], origins: ["Vendor"] },
-      {
-        runQuery,
-        apt: {
-          lists: root,
-          trustedParts: root,
-          trusted: join(root, "trusted.gpg"),
-        },
-      },
-      undefined,
-    );
+    const output = indexTarget({
+      source,
+      file,
+      repoUri: observed,
+      baseUri: "https://vendor.invalid/dists/stable/",
+      packages: join(root, "Packages"),
+    });
+    const runQuery = answering(output);
+    const facts = await inspectVendor([source], runQuery, root);
     expect(facts.repositories[0]).toMatchObject({
       uri: retained,
       repo_uri: observed.replace(/^https:\/\/[^/]*@/u, "https://"),
@@ -246,29 +283,22 @@ it.skipIf(process.platform === "win32").each([
     );
     const output = effective
       .map((component, index) =>
-        [
-          `Description: ${descriptions[index]}`,
-          `Sourcesentry: ${file}:1`,
-          `Repo-URI: ${uri}/`,
-          "Release: stable",
-          "Suite: stable",
-          `Component: ${component}`,
-          `Base-URI: ${baseUri}`,
-          `Filename: ${join(root, "Packages")}`,
-        ].join("\n"),
+        indexTarget({
+          source: descriptions[index]!,
+          file,
+          repoUri: `${uri}/`,
+          baseUri,
+          packages: join(root, "Packages"),
+          suite: "stable",
+          component,
+        }),
       )
       .join("\n\n");
-    const runQuery: QueryRunner = async (command) => {
-      if (command === "apt-get") return { stdout: output, exitCode: 0 };
-      if (command === "gpgv") return { stdout: GPGV_A_ONLY, exitCode: 2 };
-      throw new Error(`Unexpected query ${command}`);
-    };
+    const runQuery = answering(output, () => undefined);
     const sources = descriptions.slice(0, 1);
-    const facts = await inspectAptRepositories(
-      { sources, origins: ["Vendor"] },
-      { runQuery, apt: { lists: root, trustedParts: root, trusted: key } },
-      undefined,
-    );
+    const facts = await inspectVendor(sources, runQuery, root, {
+      trusted: key,
+    });
     expect(facts.repositories).toEqual([
       expect.objectContaining({
         uri: `"${uri}"`,
@@ -328,31 +358,19 @@ it("records an expanded APT source suite separately from the authored suite", as
     `Types: deb\nURIs: ${uri}\nSuites: ${suite} fallback/\n`,
   );
   const source = `${uri.slice(0, -1)} ${repoSuite} Packages`;
-  const output = [
-    `Description: ${source}`,
-    `Sourcesentry: ${file}:1`,
-    `Repo-URI: ${uri}`,
-    `Release: ${repoSuite}`,
-    `Base-URI: ${uri}${repoSuite}`,
-    `Filename: ${join(root, "Packages")}`,
-  ].join("\n");
-  const runQuery: QueryRunner = async (command) => {
-    if (command !== "apt-get") throw new Error(`Unexpected query ${command}`);
-    return { stdout: output, exitCode: 0 };
-  };
-  const facts = await inspectAptRepositories(
-    { sources: [source], origins: ["Vendor"] },
-    {
-      runQuery,
-      apt: {
-        lists: root,
-        trustedParts: root,
-        trusted: join(root, "trusted.gpg"),
-        configuredArchitecture: "x86_64",
-      },
-    },
-    undefined,
-  );
+  const output = indexTarget({
+    source,
+    file,
+    repoUri: uri,
+    baseUri: `${uri}${repoSuite}`,
+    packages: join(root, "Packages"),
+    release: repoSuite,
+    component: null,
+  });
+  const runQuery = answering(output);
+  const facts = await inspectVendor([source], runQuery, root, {
+    configuredArchitecture: "x86_64",
+  });
   expect(facts.repositories[0]).toMatchObject({
     suite,
     repo_suite: repoSuite,
@@ -388,29 +406,16 @@ it.each([
       sources,
       `Types: deb\nURIs: ${authored}\nSuites: stable\nComponents: main\nSigned-By: ${key}\n`,
     );
-    const targets = [
-      `Description: ${source}`,
-      `Sourcesentry: ${sources}:1`,
-      `Repo-URI: ${repoUri}`,
-      "Release: stable",
-      "Suite: stable",
-      "Component: main",
-      `Base-URI: ${baseUri}`,
-      `Filename: ${join(lists, "Packages")}`,
-    ].join("\n");
-    const runQuery: QueryRunner = async (command) => {
-      if (command === "apt-get") return { stdout: targets, exitCode: 0 };
-      if (command !== "gpgv") throw new Error(`Unexpected query ${command}`);
-      return { stdout: GPGV_A_ONLY, exitCode: 2 };
-    };
-    const facts = await inspectAptRepositories(
-      { sources: [source], origins: ["Vendor"] },
-      {
-        runQuery,
-        apt: { lists, trustedParts: root, trusted: join(root, "trusted.gpg") },
-      },
-      undefined,
-    );
+    const targets = indexTarget({
+      source,
+      file: sources,
+      repoUri,
+      baseUri,
+      packages: join(lists, "Packages"),
+      suite: "stable",
+    });
+    const runQuery = answering(targets, () => undefined);
+    const facts = await inspectVendor([source], runQuery, root, { lists });
 
     expect(facts.repositories).toEqual([
       expect.objectContaining({
@@ -445,15 +450,14 @@ it("withholds an undecodable APT index and preserves an intact peer", async () =
   const bad = "https://bad.invalid/a\ufffdb stable/main arm64 Packages";
   const good = "https://good.invalid/a\ufffdb stable/main arm64 Packages";
   const paragraph = (source: string, uri: string, position: number) =>
-    [
-      `Description: ${source}`,
-      `Sourcesentry: ${file}:${position}`,
-      `Repo-URI: ${uri}`,
-      "Release: stable",
-      "Component: main",
-      `Base-URI: ${uri}dists/stable/`,
-      `Filename: ${join(root, "Packages")}`,
-    ].join("\n");
+    indexTarget({
+      source,
+      file,
+      position,
+      repoUri: uri,
+      baseUri: `${uri}dists/stable/`,
+      packages: join(root, "Packages"),
+    });
   const bytes = Buffer.from(
     `${paragraph(bad.replace("\ufffd", "ÿ"), "https://bad.invalid/aÿb/", 1)}\n\n`,
     "latin1",
@@ -475,18 +479,7 @@ it("withholds an undecodable APT index and preserves an intact peer", async () =
       options,
     );
   };
-  const facts = await inspectAptRepositories(
-    { sources: [bad, good], origins: ["Vendor", "Vendor"] },
-    {
-      runQuery: query,
-      apt: {
-        lists: root,
-        trustedParts: root,
-        trusted: join(root, "trusted.gpg"),
-      },
-    },
-    undefined,
-  );
+  const facts = await inspectVendor([bad, good], query, root);
   expect([...facts.indexTargets.keys()]).toEqual([good]);
   expect(facts.repositories[0]).toMatchObject({
     uri: null,
@@ -516,22 +509,17 @@ it.each(["list", "sources"] as const)(
       "controlled release",
     );
     const source = "https://vendor.example/repo stable/main amd64 Packages";
-    const targets = [
-      `Description: ${source}`,
-      `Sourcesentry: ${sources}:1`,
-      "Repo-URI: https://vendor.example/repo/",
-      "Release: stable",
-      "Component: main",
-      "Base-URI: https://vendor.example/repo/",
-      `Filename: ${join(root, "Packages")}`,
-    ].join("\n");
+    const targets = indexTarget({
+      source,
+      file: sources,
+      repoUri: "https://vendor.example/repo/",
+      baseUri: "https://vendor.example/repo/",
+      packages: join(root, "Packages"),
+    });
     let verifications = 0;
-    const runQuery: QueryRunner = async (command) => {
-      if (command === "apt-get") return { stdout: targets, exitCode: 0 };
-      if (command !== "gpgv") throw new Error(`Unexpected query ${command}`);
+    const runQuery = answering(targets, () => {
       verifications += 1;
-      return { stdout: GPGV_A_ONLY, exitCode: 1 };
-    };
+    });
     const inspect = async (signedBy: string) => {
       await writeFile(
         sources,
@@ -539,14 +527,10 @@ it.each(["list", "sources"] as const)(
           ? `deb [signed-by=${signedBy.replaceAll(" ", ",")}] https://vendor.example/repo stable main\n`
           : `Types: deb\nURIs: https://vendor.example/repo\nSuites: stable\nComponents: main\nSigned-By: ${signedBy}\n`,
       );
-      return inspectAptRepositories(
-        { sources: [source], origins: ["Vendor"] },
-        {
-          runQuery,
-          apt: { lists: root, trustedParts, trusted: key },
-        },
-        undefined,
-      );
+      return inspectVendor([source], runQuery, root, {
+        trustedParts,
+        trusted: key,
+      });
     };
     const pathOnly = await inspect(key);
     expect(pathOnly.repositories[0]?.signing_key).toMatchObject({
@@ -576,144 +560,89 @@ it.each(["list", "sources"] as const)(
   },
 );
 
-describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-  "an InRelease the check cannot reach beside a readable detached pair",
-  () => {
-    it("keeps the release.gpg and Release files apt still holds", async () => {
-      const root = await createTestTempDirectory("apt-inrelease-");
-      const lists = join(root, "lists");
-      const sources = join(root, "vendor.list");
-      const key = join(root, "vendor.gpg");
-      const trustedParts = join(root, "trusted.gpg.d");
-      const denied = join(root, "denied");
-      await mkdir(lists);
-      await mkdir(trustedParts);
-      await mkdir(denied);
-      await writeFile(key, VENDOR_A.key);
-      const released = "vendor.example_repo_";
-      await writeFile(
-        join(denied, `${released}InRelease`),
-        "controlled release",
-      );
-      await symlink(
-        join(denied, `${released}InRelease`),
-        join(lists, `${released}InRelease`),
-      );
-      await writeFile(join(lists, `${released}Release.gpg`), "signature");
-      await writeFile(join(lists, `${released}Release`), "controlled release");
-      await chmod(denied, 0o000);
-      try {
-        const source = "https://vendor.example/repo stable/main amd64 Packages";
-        const targets = [
-          `Description: ${source}`,
-          `Sourcesentry: ${sources}:1`,
-          "Repo-URI: https://vendor.example/repo/",
-          "Release: stable",
-          "Component: main",
-          "Base-URI: https://vendor.example/repo/",
-          `Filename: ${join(lists, `${released}Packages`)}`,
-        ].join("\n");
-        const verified: string[][] = [];
-        const runQuery: QueryRunner = async (command, argv) => {
-          if (command === "apt-get") return { stdout: targets, exitCode: 0 };
-          if (command !== "gpgv")
-            throw new Error(`Unexpected query ${command}`);
-          verified.push(argv.slice(argv.indexOf("--keyring") + 2));
-          return { stdout: GPGV_A_ONLY, exitCode: 1 };
-        };
-        await writeFile(
-          sources,
-          `deb [signed-by=${key}] https://vendor.example/repo stable main\n`,
-        );
-        const result = await inspectAptRepositories(
-          { sources: [source], origins: ["Vendor"] },
-          {
-            runQuery,
-            apt: { lists, trustedParts, trusted: key },
+it
+  .skipIf(process.platform === "win32" || process.getuid?.() === 0)
+  .each([true, false])(
+  "does not report an InRelease it cannot reach as absent (detached pair: %s)",
+  async (detached) => {
+    const root = await createTestTempDirectory("apt-inrelease-");
+    const lists = join(root, "lists");
+    const sources = join(root, "vendor.list");
+    const key = join(root, "vendor.gpg");
+    const trustedParts = join(root, "trusted.gpg.d");
+    const denied = join(root, "denied");
+    for (const folder of [lists, trustedParts, denied]) await mkdir(folder);
+    await writeFile(key, VENDOR_A.key);
+    await writeFile(
+      sources,
+      `deb [signed-by=${key}] https://vendor.example/repo stable main\n`,
+    );
+    const release = join(lists, "vendor.example_repo_");
+    const unreachable = join(denied, "InRelease");
+    await writeFile(unreachable, "controlled release");
+    await symlink(unreachable, `${release}InRelease`);
+    if (detached) {
+      await writeFile(`${release}Release.gpg`, "signature");
+      await writeFile(`${release}Release`, "controlled release");
+    }
+    await chmod(denied, 0o000);
+    onTestFinished(() => chmod(denied, 0o755));
+    const source = "https://vendor.example/repo stable/main amd64 Packages";
+    const verified: string[][] = [];
+    const { repositories } = await inspectVendor(
+      [source],
+      answering(
+        indexTarget({
+          source,
+          file: sources,
+          repoUri: "https://vendor.example/repo/",
+          baseUri: "https://vendor.example/repo/",
+          packages: `${release}Packages`,
+        }),
+        (argv) => verified.push(argv.slice(argv.indexOf("--keyring") + 2)),
+      ),
+      root,
+      { lists, trustedParts, trusted: key },
+    );
+    expect(verified).toEqual(
+      detached ? [[`${release}Release.gpg`, `${release}Release`]] : [],
+    );
+    expect(repositories[0]).toMatchObject(
+      detached
+        ? { signing_key: { fingerprint: VENDOR_A.fingerprint } }
+        : {
+            signing_key: null,
+            signing_key_reason: expect.stringContaining("could not be checked"),
           },
-          undefined,
-        );
-        expect(result.repositories[0]?.signing_key).toMatchObject({
-          fingerprint: VENDOR_A.fingerprint,
-        });
-        expect(verified).toEqual([
-          [
-            join(lists, `${released}Release.gpg`),
-            join(lists, `${released}Release`),
-          ],
-        ]);
-      } finally {
-        await chmod(denied, 0o755);
-      }
-    });
-  },
-);
-
-describe.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-  "an InRelease the check cannot reach with no detached pair beside it",
-  () => {
-    it("leaves the signed release unknown instead of reporting none", async () => {
-      const root = await createTestTempDirectory("apt-inrelease-unknown-");
-      const lists = join(root, "lists");
-      const sources = join(root, "vendor.list");
-      const key = join(root, "vendor.gpg");
-      const trustedParts = join(root, "trusted.gpg.d");
-      const denied = join(root, "denied");
-      await mkdir(lists);
-      await mkdir(trustedParts);
-      await mkdir(denied);
-      await writeFile(key, VENDOR_A.key);
-      const released = "vendor.example_repo_";
-      await writeFile(
-        join(denied, `${released}InRelease`),
-        "controlled release",
-      );
-      await symlink(
-        join(denied, `${released}InRelease`),
-        join(lists, `${released}InRelease`),
-      );
-      await chmod(denied, 0o000);
-      try {
-        const source = "https://vendor.example/repo stable/main amd64 Packages";
-        const targets = [
-          `Description: ${source}`,
-          `Sourcesentry: ${sources}:1`,
-          "Repo-URI: https://vendor.example/repo/",
-          "Release: stable",
-          "Component: main",
-          "Base-URI: https://vendor.example/repo/",
-          `Filename: ${join(lists, `${released}Packages`)}`,
-        ].join("\n");
-        const runQuery: QueryRunner = async (command) => {
-          if (command === "apt-get") return { stdout: targets, exitCode: 0 };
-          throw new Error(`Unexpected query ${command}`);
-        };
-        await writeFile(
-          sources,
-          `deb [signed-by=${key}] https://vendor.example/repo stable main\n`,
-        );
-        const result = await inspectAptRepositories(
-          { sources: [source], origins: ["Vendor"] },
-          {
-            runQuery,
-            apt: { lists, trustedParts, trusted: key },
-          },
-          undefined,
-        );
-        expect(result.repositories[0]?.signing_key).toBeNull();
-        expect(result.repositories[0]?.signing_key_reason).toContain(
-          "could not be checked",
-        );
-      } finally {
-        await chmod(denied, 0o755);
-      }
-    });
+    );
   },
 );
 
 describe.skipIf(
   process.platform !== "linux" || !existsSync("/usr/bin/apt-config"),
 )("resolveAptLocations with apt-config", () => {
+  const resolveConfigured = (
+    selected: Record<"lists" | "trustedParts" | "trusted" | "status", string>,
+    architecture: string,
+  ) =>
+    resolveAptLocations(
+      (command, argv, signal) =>
+        runHostQuery(
+          command,
+          [
+            `Dir::State::Lists=${selected.lists}`,
+            `Dir::Etc::TrustedParts=${selected.trustedParts}`,
+            `Dir::Etc::Trusted=${selected.trusted}`,
+            `Dir::State::status=${selected.status}`,
+            `APT::Architecture=${architecture}`,
+          ]
+            .flatMap((option) => ["-o", option])
+            .concat(argv),
+          signal,
+        ),
+      undefined,
+    );
+
   it("preserves newline paths printed by the real apt-config command", async () => {
     const root = await createTestTempDirectory("apt-config-newline-");
     const selected = {
@@ -722,25 +651,7 @@ describe.skipIf(
       trusted: `${root}/trusted\nkeys.gpg`,
       status: `${root}/installed\nstatus`,
     };
-    const configured: QueryRunner = (command, argv, signal) =>
-      runHostQuery(
-        command,
-        [
-          "-o",
-          `Dir::State::Lists=${selected.lists}`,
-          "-o",
-          `Dir::Etc::TrustedParts=${selected.trustedParts}`,
-          "-o",
-          `Dir::Etc::Trusted=${selected.trusted}`,
-          "-o",
-          `Dir::State::status=${selected.status}`,
-          "-o",
-          "APT::Architecture=armhf",
-          ...argv,
-        ],
-        signal,
-      );
-    expect(await resolveAptLocations(configured, undefined)).toEqual({
+    expect(await resolveConfigured(selected, "armhf")).toEqual({
       ...selected,
       configuredArchitecture: "armhf",
     });
@@ -761,26 +672,7 @@ describe.skipIf(
         trusted: `${root}/trusted.gpg`,
         status: `${root}/status`,
       };
-      const configuredQuery: QueryRunner = (command, argv, signal) =>
-        runHostQuery(
-          command,
-          [
-            "-o",
-            `Dir::State::Lists=${selected.lists}`,
-            "-o",
-            `Dir::Etc::TrustedParts=${selected.trustedParts}`,
-            "-o",
-            `Dir::Etc::Trusted=${selected.trusted}`,
-            "-o",
-            `Dir::State::status=${selected.status}`,
-            "-o",
-            `APT::Architecture=${configured}`,
-            ...argv,
-          ],
-          signal,
-        );
-      const locations = await resolveAptLocations(configuredQuery, undefined);
-      expect(locations).toEqual(
+      expect(await resolveConfigured(selected, configured)).toEqual(
         kept === undefined
           ? selected
           : { ...selected, configuredArchitecture: kept },

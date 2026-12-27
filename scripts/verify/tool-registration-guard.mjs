@@ -21,7 +21,7 @@ export const TOOL_REGISTRATION_OWNERS = new Map([
     "Forwards SDK registration to track in-flight requests.",
   ],
   [
-    "src/server/environment/serveEnvironment.ts",
+    "src/server/environment/environmentMcpServer.ts",
     "The agent environment server serves its own catalog, not REA's.",
   ],
 ]);

@@ -11,7 +11,7 @@ import { join, sep } from "node:path";
 
 import { expect } from "vitest";
 
-import { supportsNodeVersion } from "../../../src/domain/runtimeVersion.js";
+import { supportsNodeVersion } from "../../../src/domain/runtimeSupport.js";
 import {
   analysisViewCaptureEvidence,
   analysisViewCaptureFixture,

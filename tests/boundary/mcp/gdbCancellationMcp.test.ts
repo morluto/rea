@@ -2,7 +2,6 @@ import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it } from "vitest";
@@ -38,8 +37,8 @@ import {
   fakeGdbModeledReplies,
   fakeGdbStartupPreamble,
 } from "../providers/gdbTestHelpers.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it.skipIf(process.platform === "win32")(
   "keeps a failed GDB startup closed through MCP and retries its retained owner before console admission",
@@ -84,15 +83,11 @@ process.stdin.on("data", (chunk) => {
       },
     });
     const server = gdbMcpServer("gdb-startup-readiness", manager);
-    const client = new Client(
-      { name: "gdb-startup-readiness", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "gdb-startup-readiness",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const started = await client.callTool({
         name: "start_gdb_session",
         arguments: {},
@@ -189,15 +184,11 @@ process.stdin.on("data", async (chunk) => {
       },
     });
     const server = gdbMcpServer("gdb-cancellation", manager);
-    const client = new Client(
-      { name: "gdb-cancellation", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "gdb-cancellation",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const started = await client.callTool({
         name: "start_gdb_session",
         arguments: {},
@@ -289,15 +280,11 @@ process.stdin.on("data", (chunk) => {
       environment: { REA_GDB_COMMAND: provider },
     });
     const server = gdbMcpServer("gdb-inferior-tty", manager);
-    const client = new Client(
-      { name: "gdb-inferior-tty", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "gdb-inferior-tty",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const contract = toolContract("start_gdb_session");
       expect(contract.inputSchema.safeParse({}).success).toBe(true);
       expect(
@@ -375,15 +362,11 @@ process.stdin.on("data", (chunk) => {
       environment: { REA_GDB_COMMAND: provider },
     });
     const server = gdbMcpServer("gdb-mi-utf8", manager);
-    const client = new Client(
-      { name: "gdb-mi-utf8", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
-    );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
+    const client = await linkFixtureClient(server, {
+      name: "gdb-mi-utf8",
+      version: "1",
+    });
     try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
       const started = await client.callTool({
         name: "start_gdb_session",
         arguments: {},
@@ -493,15 +476,11 @@ it("records partial GDB Evidence from an MCP command error", async () => {
       return ok("added");
     },
   });
-  const client = new Client(
-    { name: "gdb-partial-evidence", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "gdb-partial-evidence",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const response = await client.callTool({
       name: "gdb_console",
       arguments: {
@@ -549,15 +528,11 @@ it("recovers only the owning debugger cleanup and reopens admitted analysis", as
     retryCleanupFailures: async () => ok(null),
   } satisfies GdbToolOptions["manager"];
   const server = gdbMcpServer("gdb-owned-cleanup", manager, analysisSession);
-  const client = new Client(
-    { name: "gdb-owned-cleanup", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "gdb-owned-cleanup",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const command = await client.callTool({
       name: "gdb_console",
       arguments: { session_id: ownerId, command: "shell writer" },
@@ -662,18 +637,11 @@ it("records partial GDB startup Evidence from an MCP start error", async () => {
       },
     },
   );
-  const client = new Client(
-    {
-      name: "gdb-startup-partial-evidence",
-      version: "1",
-    },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "gdb-startup-partial-evidence",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const response = await client.callTool({
       name: "start_gdb_session",
       arguments: {},

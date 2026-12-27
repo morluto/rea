@@ -272,6 +272,7 @@ export const pytorchZipFixture = (
 const LEGACY_MAGIC = 0x1950a86a20f9469cfc6cn;
 
 const STORAGE_ITEMSIZES: Readonly<Record<string, number>> = {
+  ByteStorage: 1,
   FloatStorage: 4,
   HalfStorage: 2,
 };

@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -76,10 +77,8 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
       },
     ]);
 
-    let cliStdout = "";
-    let cliExitCode = 0;
-    await createCli({}).serve(
-      [
+    const { stdout: cliStdout, exitCode: cliExitCode } =
+      await serveInProcessCli(createCli({}), [
         "inspect-firmware-mmio",
         fwPath,
         "--architecture",
@@ -90,17 +89,7 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
         MINI_SVD,
         "--format",
         "json",
-      ],
-      {
-        env: {},
-        exit: (code) => {
-          cliExitCode = code;
-        },
-        stdout: (chunk) => {
-          cliStdout += chunk;
-        },
-      },
-    );
+      ]);
     expect(cliExitCode).toBe(0);
     const cliParsed = JSON.parse(cliStdout) as {
       normalized_result: typeof mcpStructured.normalized_result;
@@ -262,9 +251,8 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
       { source_index: 2, address: "0xe000edd0" },
     ]);
 
-    let cliExit = 0;
-    let cliOut = "";
-    await createCli({}).serve(
+    const { stdout: cliOut, exitCode: cliExit } = await serveInProcessCli(
+      createCli({}),
       [
         "inspect-firmware-mmio",
         fwPath,
@@ -279,15 +267,6 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
         "--format",
         "json",
       ],
-      {
-        env: {},
-        exit: (c) => {
-          cliExit = c;
-        },
-        stdout: (s) => {
-          cliOut += s;
-        },
-      },
     );
     expect(cliExit).toBe(0);
     expect(JSON.parse(cliOut)).toHaveProperty("summary");
@@ -296,9 +275,8 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
     };
     expect(savedBundle.records[0]?.normalized_result.accesses).toHaveLength(3);
 
-    let errOut = "";
-    let errExit = 0;
-    await createCli({}).serve(
+    const { stdout: errOut, exitCode: errExit } = await serveInProcessCli(
+      createCli({}),
       [
         "inspect-firmware-mmio",
         fwPath,
@@ -309,17 +287,8 @@ describe("inspect_firmware_mmio literal-pool CLI and MCP parity", () => {
         "--format",
         "json",
       ],
-      {
-        env: {},
-        exit: (c) => {
-          errExit = c;
-        },
-        stdout: (s) => {
-          errOut += s;
-        },
-      },
     );
-    expect(errExit).toBe(0);
+    expect(errExit).toBe(1);
     expect(JSON.parse(errOut)).toMatchObject({
       code: "invalid_request",
       details: {
