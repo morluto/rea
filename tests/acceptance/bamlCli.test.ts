@@ -237,86 +237,181 @@ mcpTest(
   },
 );
 
+const verifyBamlCancellation = async (
+  mcp: TestMcp,
+  fixture: {
+    readonly bytes: Buffer;
+    readonly reason: string;
+    readonly itemCount: number;
+    readonly monitor: (visit: (key: number | string) => void) => () => void;
+  },
+) => {
+  const { client } = await connectBudgeted(mcp);
+  const path = await write("cancel-records.baml", fixture.bytes);
+  const request = {
+    name: operation,
+    arguments: { path, detail: "complete" },
+  };
+  const controller = new AbortController();
+  const reason = new Error(fixture.reason);
+  const queued = phaseArrival();
+  const observed = observeToolCall(request.name, { kind: "none" });
+  const delivery = vi.spyOn(
+    ToolResultDelivery.prototype,
+    "toPartialErrorToolResult",
+  );
+  const visited = new Set<number | string>();
+  const stop = fixture.monitor((key) => {
+    if (visited.size === 0) {
+      setImmediate(() => controller.abort(reason));
+      queued.arrive();
+    }
+    visited.add(key);
+  });
+  const restore = () => {
+    stop();
+    delivery.mockRestore();
+    observed.restore();
+  };
+  onTestFinished(() => {
+    controller.abort();
+    restore();
+  });
+
+  const pending = settledCause(
+    client.callTool(request, { signal: controller.signal }),
+  );
+  await queued.reached(pending, reason.message);
+  expect.soft(await pending).toMatchObject({
+    code: "REQUEST_TIMEOUT",
+    message: expect.stringContaining(reason.message),
+  });
+  await observed.settled(new Promise<never>(() => undefined), request.name);
+  const [prepared] = delivery.mock.results;
+  restore();
+  expect.soft(visited.size).toBeLessThan(fixture.itemCount);
+  expect(observed.replies).toHaveLength(0);
+  if (prepared?.type !== "return")
+    throw new Error("Expected cancellation delivery");
+  const error = parseCancelledMcpDelivery(await prepared.value);
+  expect(error.details?.partial_observation).toEqual({
+    kind: "file-snapshot-hash",
+    path,
+    sha256: createHash("sha256").update(fixture.bytes).digest("hex"),
+    bytes: fixture.bytes.length,
+  });
+  await expect(client.ping()).resolves.toEqual({});
+
+  return completeEvidenceSchema.parse(
+    await callStructured(client, request.name, request.arguments),
+  ).normalized_result;
+};
+
 mcpTest(
   "stops decoding BAML records when the MCP caller cancels",
   async ({ mcp }) => {
-    const { client } = await connectBudgeted(mcp);
     const names = Array.from({ length: 600 }, (_, index) => `Label${index}`);
     const labels = new Set(names);
-    const bytes = gridDocument(names.length);
-    const path = await write("cancel-records.baml", bytes);
-    const request = {
-      name: operation,
-      arguments: { path, detail: "complete" },
-    };
-    const controller = new AbortController();
-    const reason = new Error("cancel BAML record decoding");
-    const queued = phaseArrival();
-    const observed = observeToolCall(request.name, { kind: "none" });
-    const delivery = vi.spyOn(
-      ToolResultDelivery.prototype,
-      "toPartialErrorToolResult",
-    );
-    const push = Array.prototype.push;
-    const projected = new Set<string>();
-    const scan = vi.spyOn(Array.prototype, "push").mockImplementation(function (
-      this: unknown[],
-      ...values: unknown[]
-    ) {
-      const item = values.length === 1 ? values[0] : undefined;
-      if (
-        isRecord(item) &&
-        item.value_kind === "literal" &&
-        item.converter === null &&
-        typeof item.value === "string" &&
-        labels.has(item.value)
-      ) {
-        if (projected.size === 0) {
-          setImmediate(() => controller.abort(reason));
-          queued.arrive();
-        }
-        projected.add(item.value);
-      }
-      return Reflect.apply(push, this, values) as number;
+    const report = await verifyBamlCancellation(mcp, {
+      bytes: gridDocument(names.length),
+      reason: "cancel BAML record decoding",
+      itemCount: names.length,
+      monitor: (visit) => {
+        const push = Array.prototype.push;
+        const scan = vi
+          .spyOn(Array.prototype, "push")
+          .mockImplementation(function (this: unknown[], ...values: unknown[]) {
+            const item = values.length === 1 ? values[0] : undefined;
+            if (
+              isRecord(item) &&
+              item.value_kind === "literal" &&
+              item.converter === null &&
+              typeof item.value === "string" &&
+              labels.has(item.value)
+            )
+              visit(item.value);
+            return Reflect.apply(push, this, values) as number;
+          });
+        return () => scan.mockRestore();
+      },
     });
-    const restore = () => {
-      scan.mockRestore();
-      delivery.mockRestore();
-      observed.restore();
-    };
-    onTestFinished(() => {
-      controller.abort();
-      restore();
-    });
-
-    const pending = settledCause(
-      client.callTool(request, { signal: controller.signal }),
-    );
-    await queued.reached(pending, reason.message);
-    expect.soft(await pending).toMatchObject({
-      code: "REQUEST_TIMEOUT",
-      message: expect.stringContaining(reason.message),
-    });
-    await observed.settled(new Promise<never>(() => undefined), request.name);
-    const [prepared] = delivery.mock.results;
-    restore();
-    expect.soft(projected.size).toBeLessThan(names.length);
-    expect(observed.replies).toHaveLength(0);
-    if (prepared?.type !== "return")
-      throw new Error("Expected cancellation delivery");
-    const error = parseCancelledMcpDelivery(await prepared.value);
-    expect(error.details?.partial_observation).toEqual({
-      kind: "file-snapshot-hash",
-      path,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    });
-    await expect(client.ping()).resolves.toEqual({});
-
-    const report = completeEvidenceSchema.parse(
-      await callStructured(client, request.name, request.arguments),
-    ).normalized_result;
     expect(report.elements.map(({ name }) => name)).toEqual([null, ...names]);
+  },
+);
+
+const deferredDictionaryDocument = (names: readonly string[]) => {
+  const declarations = [
+    baml.attributeInfo(
+      0,
+      knownType("System.Windows.FrameworkElement"),
+      3,
+      "Name",
+    ),
+    ...names.map((_, index) => baml.stringInfo(index, `Key${index}`)),
+    baml.elementStart(knownType("System.Windows.ResourceDictionary")),
+  ];
+  const values = names.map((name) =>
+    Buffer.concat([
+      baml.elementStart(knownType("System.Windows.Controls.TextBlock")),
+      baml.property(0, name),
+      baml.elementEnd(),
+    ]),
+  );
+  let totalValueBytes = 0;
+  const positions = values.map((value) => {
+    const offset = totalValueBytes;
+    totalValueBytes += value.length;
+    return offset;
+  });
+  const keys = positions.map((offset, index) => baml.keyString(index, offset));
+  const section = baml.deferable(...keys, ...values);
+  const sectionOffset =
+    bamlDocument(...declarations).length - baml.documentEnd().length;
+  const valuesOffset = sectionOffset + section.length - totalValueBytes;
+  return {
+    bytes: bamlDocument(...declarations, section, baml.elementEnd()),
+    sectionOffset,
+    offsets: new Set(positions.map((position) => valuesOffset + position)),
+  };
+};
+
+mcpTest(
+  "stops scanning a deferred BAML dictionary when the MCP caller cancels",
+  async ({ mcp }) => {
+    const names = Array.from(
+      { length: 600 },
+      (_, index) => `DeferredLabel${index}`,
+    );
+    const { bytes, sectionOffset, offsets } = deferredDictionaryDocument(names);
+    const report = await verifyBamlCancellation(mcp, {
+      bytes,
+      reason: "cancel BAML deferred dictionary scan",
+      itemCount: names.length,
+      monitor: (visit) => {
+        const set = Map.prototype.set;
+        const scan = vi
+          .spyOn(Map.prototype, "set")
+          .mockImplementation(function (
+            this: Map<unknown, unknown>,
+            key: unknown,
+            value: unknown,
+          ) {
+            if (
+              typeof key === "number" &&
+              offsets.has(key) &&
+              value === sectionOffset
+            )
+              visit(key);
+            return set.call(this, key, value);
+          });
+        return () => scan.mockRestore();
+      },
+    });
+    expect(report.elements.map(({ name }) => name)).toEqual([null, ...names]);
+    expect(report.elements.map(({ key }) => key)).toEqual([
+      null,
+      ...names.map((_, index) => `Key${index}`),
+    ]);
   },
 );
 
