@@ -423,6 +423,7 @@ const projectInterruptibleResolvedView = async (
       parent.operation === "inspect_nuget_nupkg" ||
       parent.operation === "inspect_oci_image_layout" ||
       parent.operation === "inspect_desktop_application" ||
+      parent.operation === "inspect_evtx_archive" ||
       parent.operation === "inspect_il2cpp_metadata" ||
       parent.operation === "inspect_python_wheel" ||
       parent.operation === "compare_source_to_bundle" ||

@@ -273,6 +273,10 @@ export function* prepareReportArrayProjector(
     const result = yield* projectVsixPackageViewSteps(parent, view);
     return () => result;
   }
+  if (view.kind === "summary" && parent.operation === "inspect_evtx_archive") {
+    const result = yield* projectEvtxArchiveView.steps(parent, view);
+    return () => result;
+  }
   if (view.kind === "summary" && parent.operation === "inspect_python_wheel") {
     const result = yield* projectPythonWheelViewSteps(parent, view);
     return () => result;
