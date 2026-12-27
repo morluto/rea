@@ -2140,6 +2140,11 @@ it.each([
     "tests/module/example.test.ts",
     { code: true, runtime: false, browser: false, package: false },
   ],
+  ["src/domain/sqliteFormat.ts", { code: true, runtime: true, sqlite: true }],
+  [
+    "src/domain/zipPackageFormat.ts",
+    { code: true, runtime: true, sqlite: false },
+  ],
   [
     "tests/fixtures/sqlite/database.ts",
     { code: true, sqlite: true, runtime: false },

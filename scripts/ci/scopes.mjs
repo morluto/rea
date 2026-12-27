@@ -624,6 +624,7 @@ const PATH_SCOPES = {
   sqlite: [
     "src/sqlite/**",
     "src/domain/sqlite/**",
+    "src/domain/sqliteFormat.ts",
     "src/contracts/sqlite/**",
     "src/application/sqlite/**",
     "src/ports/sqlite/**",
