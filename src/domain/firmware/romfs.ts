@@ -911,6 +911,14 @@ export async function inventoryRomfsImage(
           prefetchedSymlinkTarget,
         } = header.value;
         pointerField = "next_filehdr";
+        if (
+          (rawType === 2 || rawType === 3 || rawType === 6 || rawType === 7) &&
+          specInfo !== 0
+        ) {
+          nonzeroSpecInfoCount += 1;
+          firstNonzeroSpecInfoOffset ??= currentOffset + 4;
+        }
+
         const sourceNameFacts =
           sourceNameBytesHex === null
             ? {}
@@ -954,14 +962,6 @@ export async function inventoryRomfsImage(
               { offset: currentOffset + ROMFS_HEADER_BYTES, field: "name" },
             ),
           );
-
-        if (
-          (rawType === 2 || rawType === 3 || rawType === 6 || rawType === 7) &&
-          specInfo !== 0
-        ) {
-          nonzeroSpecInfoCount += 1;
-          firstNonzeroSpecInfoOffset ??= currentOffset + 4;
-        }
 
         const specialKind = SPECIAL_OMISSION_KINDS[rawType];
         if (specialKind !== undefined) {
@@ -1279,10 +1279,10 @@ export async function inventoryRomfsImage(
     };
   });
 
-  if (nonzeroSpecInfoCount > 0) {
+  if (firstNonzeroSpecInfoOffset !== undefined) {
     complete = false;
     limitations.push(
-      `romfs contains ${String(nonzeroSpecInfoCount)} file header${nonzeroSpecInfoCount === 1 ? "" : "s"} whose spec_info must be zero for its type but is nonzero; the first is at offset ${formatHex32(firstNonzeroSpecInfoOffset ?? 0)} and was not interpreted.`,
+      `romfs contains ${String(nonzeroSpecInfoCount)} file header${nonzeroSpecInfoCount === 1 ? "" : "s"} with nonzero spec_info where the field must be zero; the first observed field is at offset ${formatHex32(firstNonzeroSpecInfoOffset)} and was not interpreted.`,
     );
   }
   if (invalidHardlinkTargetCount > 0) {

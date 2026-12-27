@@ -113,6 +113,8 @@ describe("romfs domain parser", () => {
       entries: [
         { kind: "file", name: "a", content: "abc" },
         { kind: "socket", name: "s" },
+        { kind: "symlink", name: "l", target: "a" },
+        { kind: "fifo", name: "f" },
       ],
     });
     const clean = await parseRomfsImage(
@@ -130,7 +132,10 @@ describe("romfs domain parser", () => {
       );
       return offset + 4;
     };
-    const first = Math.min(setSpecInfo("a", 0x100), setSpecInfo("s", 1));
+    const first = setSpecInfo("a", 0x100);
+    setSpecInfo("s", 1);
+    setSpecInfo("l", 1);
+    setSpecInfo("f", 1);
     const result = await parseRomfsImage(
       built.bytes.length,
       bufferReader(built.bytes),
@@ -140,8 +145,12 @@ describe("romfs domain parser", () => {
       ok: true,
       value: {
         complete: false,
+        entries: [
+          { path: "a", entryType: "file", size: 3, specInfo: 0x100 },
+          { path: "l", entryType: "symlink", size: 1, specInfo: 1 },
+        ],
         limitations: [
-          `romfs contains 2 file headers whose spec_info must be zero for its type but is nonzero; the first is at offset 0x${first.toString(16).padStart(8, "0")} and was not interpreted.`,
+          `romfs contains 4 file headers with nonzero spec_info where the field must be zero; the first observed field is at offset 0x${first.toString(16).padStart(8, "0")} and was not interpreted.`,
         ],
       },
     });
