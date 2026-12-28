@@ -17,21 +17,21 @@ const hitMaps = [
   ["b", "branchMap"],
 ];
 
-function matchingBranchCounts(left, right) {
-  if (
-    !Array.isArray(left) ||
-    !Array.isArray(right) ||
-    left.length !== right.length
-  )
-    return false;
-  for (let i = 0; i < left.length; i++) {
-    if (
-      (!Number.isSafeInteger(left[i]) && i in left) ||
-      (!Number.isSafeInteger(right[i]) && i in right)
-    )
-      return false;
+function validBranchCounts(counts) {
+  for (let i = 0; i < counts.length; i++) {
+    if (!Number.isSafeInteger(counts[i]) && i in counts) return false;
   }
   return true;
+}
+
+function matchingBranchCounts(left, right, packed) {
+  return (
+    Array.isArray(left) &&
+    Array.isArray(right) &&
+    left.length === right.length &&
+    validBranchCounts(left) &&
+    (packed || validBranchCounts(right))
+  );
 }
 
 function recordRange(range, seen) {
@@ -119,7 +119,7 @@ function alignedIds(merged, map, counters, { firstPair, packed, counterIds }) {
     if (hits === "b") {
       for (let i = 0; i < table.size; i++) {
         const key = counterId(table, i);
-        if (!matchingBranchCounts(current[key], next[key])) return;
+        if (!matchingBranchCounts(current[key], next[key], packed)) return;
       }
     } else {
       for (let i = 0; i < table.size; i++) {
@@ -191,13 +191,15 @@ function unpackColumns(columns) {
       throw new Error("Invalid coverage locations");
     maps[name] = [statements[i], functions[i], branches[i]];
   }
-  return maps;
+  return { maps, names };
 }
 
 function decodeLocations(raw, grouped) {
   const decoded = JSON.parse(raw.toString());
-  const maps = grouped ? unpackColumns(decoded) : decoded;
-  for (const name of Object.keys(maps)) {
+  const { maps, names } = grouped
+    ? unpackColumns(decoded)
+    : { maps: decoded, names: Object.keys(decoded) };
+  for (const name of names) {
     const map = maps[name];
     if (!Array.isArray(map)) continue;
     const path = map.length === 3 ? name : map.shift();
@@ -216,7 +218,11 @@ function decodeLocations(raw, grouped) {
       branchMap: expand(branches),
     };
   }
-  return maps;
+  return {
+    maps,
+    names: grouped ? names.sort() : names,
+    keyedByPath: grouped || names.every((name) => maps[name]?.path === name),
+  };
 }
 
 function unpackBranchHits(values, branchPairs, reuse) {
@@ -224,7 +230,7 @@ function unpackBranchHits(values, branchPairs, reuse) {
   for (let i = 0; i < values.length; i++) {
     const left = values[i];
     if (Array.isArray(left)) {
-      if (left.some((value) => !Number.isSafeInteger(value)))
+      if (!validBranchCounts(left))
         throw new Error("Invalid coverage counters");
       values[written++] = left;
       continue;
@@ -299,7 +305,7 @@ function readLocations(previous, encoded, grouped) {
   return {
     encoded,
     grouped,
-    maps: decodeLocations(raw, grouped),
+    ...decodeLocations(raw, grouped),
     remaining,
     merged: 0,
   };
@@ -330,13 +336,10 @@ function indexedCounters(data, paths) {
 }
 
 function counterRows(files, previous) {
-  if (previous.grouped) {
-    previous.paths ??= Object.keys(previous.maps).sort();
-    return indexedCounters(files, previous.paths);
-  }
+  if (previous.grouped) return indexedCounters(files, previous.names);
   const names = Object.keys(files);
   if (
-    names.length !== Object.keys(previous.maps).length ||
+    names.length !== previous.names.length ||
     names.some((name) => !Object.hasOwn(previous.maps, name))
   )
     throw new Error("Mismatched coverage files");
@@ -382,8 +385,7 @@ function createCoverageMerger(coverage, reportCount) {
     const files = JSON.parse(decode(counters, previous.remaining).toString());
     const { names, rows } = counterRows(files, previous);
     const targets =
-      previous.merged > 0 &&
-      names.every((name) => previous.maps[name].path === name)
+      previous.merged > 0 && previous.keyedByPath
         ? coverage.toJSON()
         : undefined;
     const pending = Object.create(null);
@@ -406,6 +408,7 @@ function createCoverageMerger(coverage, reportCount) {
 
 const readOnlyReporters = new Set([
   "text",
+  "text-summary",
   fileURLToPath(new URL("./coverage-files-reporter.mjs", import.meta.url)),
 ]);
 

@@ -452,15 +452,18 @@ const trimDeb822Line = (value: string): string =>
 export const deb822Paragraphs = (
   text: string | Buffer,
   limit = Number.POSITIVE_INFINITY,
+  onDuplicate?: (name: string) => void,
+  { keepFieldless = false }: { readonly keepFieldless?: boolean } = {},
 ): ReadonlyMap<string, string>[] => {
   if (limit <= 0) return [];
   const found: Map<string, string>[] = [];
   let current = new Map<string, string>();
   let last: string | undefined;
   let readable = true;
+  let hasContent = false;
   const finish = () => {
     if (!readable) found.push(new Map());
-    else if (current.size > 0) {
+    else if (current.size > 0 || hasContent) {
       for (const [name, value] of current) {
         const trimmed = trimTrailing(value, (character) => character === "\n");
         if (trimmed !== value) current.set(name, trimmed);
@@ -470,6 +473,7 @@ export const deb822Paragraphs = (
     current = new Map();
     last = undefined;
     readable = true;
+    hasContent = false;
   };
   for (const line of strictLfRows(text, true)) {
     if (line === undefined) {
@@ -480,8 +484,11 @@ export const deb822Paragraphs = (
     if (afterLeadingCr.length === 0) {
       finish();
       if (found.length >= limit) return found;
-    } else if (line.startsWith("#")) continue;
-    else if (/^[ \t\v\f]/u.test(afterLeadingCr) && last !== undefined) {
+      continue;
+    }
+    hasContent ||= keepFieldless && trimDeb822Line(line).length > 0;
+    if (line.startsWith("#")) continue;
+    if (/^[ \t\v\f]/u.test(afterLeadingCr) && last !== undefined) {
       const content = trimDeb822Line(line);
       const previous = current.get(last) ?? "";
       current.set(
@@ -494,6 +501,7 @@ export const deb822Paragraphs = (
       const colon = line.indexOf(":");
       if (colon <= 0) continue;
       last = trimDeb822Line(line.slice(0, colon)).toLowerCase();
+      if (onDuplicate !== undefined && current.has(last)) onDuplicate(last);
       current.set(last, trimDeb822Line(line.slice(colon + 1)));
     }
   }

@@ -24,15 +24,16 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   appleIps: { cases: ["tests/acceptance/appleIpsArmJoinCli.test.ts"] },
   applicationWorkflows: {
-    cases: [
-      "tests/acceptance/applications/applicationVersionMatchingCli.test.ts",
-    ],
+    cases: ["tests/acceptance/applications/applicationWorkflowCli.test.ts"],
   },
   artifactGraph: {
     cases: ["tests/acceptance/artifactAdmittedIdentityMcp.test.ts"],
   },
   binaryHardening: { cases: ["tests/acceptance/binaryHardeningCli.test.ts"] },
   binaryLayout: { cases: ["tests/boundary/mcp/binaryDiagnosticsMcp.test.ts"] },
+  binaryNinja: {
+    cases: ["tests/acceptance/providers/binaryNinjaVerifier.test.ts"],
+  },
   browserObservation: {
     cases: ["tests/acceptance/browser/observationDurationCli.test.ts"],
   },
@@ -152,9 +153,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   },
   modelArtifact: { cases: ["tests/acceptance/modelArtifactCli.test.ts"] },
   nativeExports: {
-    cases: [
-      "tests/acceptance/applications/nativeExportsDynamicSegment.test.ts",
-    ],
+    cases: ["tests/acceptance/applications/nativeExportsViews.test.ts"],
   },
   nativeInitializers: {
     cases: ["tests/acceptance/nativeInitializersCli.test.ts"],
@@ -173,7 +172,7 @@ export const PROVIDER_CAPABILITY_CONFORMANCE: Readonly<
   peCertificates: { cases: ["tests/acceptance/peCertificatesCli.test.ts"] },
   peImports: { cases: ["tests/acceptance/peImportsCli.test.ts"] },
   peLoadConfig: { cases: ["tests/acceptance/peLoadConfigCli.test.ts"] },
-  mfcClasses: { cases: ["tests/acceptance/mfcClassesCli.test.ts"] },
+  cppClasses: { cases: ["tests/acceptance/cppClassesCli.test.ts"] },
   peUnwindRanges: { cases: ["tests/acceptance/peUnwindRangesCli.test.ts"] },
   machoFunctionStarts: {
     cases: ["tests/acceptance/machoFunctionStartsCli.test.ts"],

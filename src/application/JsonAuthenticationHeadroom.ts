@@ -9,6 +9,7 @@ import { err, ok, type Result } from "../domain/result.js";
 
 const AUTHENTICATION_COPIES = 2;
 const MAX_JSON_UTF16_EXPANSION = 6;
+const STORAGE_VISITS_PER_CHECKPOINT = 4096;
 
 export const estimateJsonArrayScalarEntry = (
   value: string | null,
@@ -34,13 +35,32 @@ type StorageFrame =
       index: number;
     };
 
+interface StorageEstimateOptions {
+  readonly maximumValueBytes?: number;
+  readonly includeSerialized?: boolean;
+}
+
+interface StorageEstimate {
+  valueBytes: number;
+  serializedUtf16Bytes: number;
+}
+
+const completeSteps = <Value>(steps: Iterator<void, Value>): Value => {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
 export const estimateJsonStorage = (
   value: unknown,
-  options: {
-    readonly maximumValueBytes?: number;
-    readonly includeSerialized?: boolean;
-  } = {},
-): { valueBytes: number; serializedUtf16Bytes: number } => {
+  options: StorageEstimateOptions = {},
+): StorageEstimate => completeSteps(estimateJsonStorageSteps(value, options));
+
+function* estimateJsonStorageSteps(
+  value: unknown,
+  options: StorageEstimateOptions,
+  checkpoint?: () => boolean,
+): Generator<void, StorageEstimate> {
   const maximum = options.maximumValueBytes ?? Number.POSITIVE_INFINITY;
   const serialized = options.includeSerialized !== false;
   let valueBytes = 0;
@@ -82,6 +102,7 @@ export const estimateJsonStorage = (
   };
   visit(value);
   while (stack.length > 0 && valueBytes <= maximum) {
+    if (checkpoint?.()) yield;
     const frame = stack[stack.length - 1]!;
     if (frame.kind === "array") {
       if (frame.index >= frame.value.length) {
@@ -109,43 +130,64 @@ export const estimateJsonStorage = (
     }
   }
   return { valueBytes, serializedUtf16Bytes: serializedCharacters * 2 };
-};
+}
+
+interface AuthenticationHeadroomOptions {
+  readonly operation: string;
+  readonly path: string;
+  readonly description: string;
+  readonly availableBytes?: number;
+  readonly serializedCodeUnitLimit?: number;
+  readonly additional?: StorageEstimate;
+}
 
 export const requireAuthenticationHeadroom = (
   value: unknown,
-  options: {
-    readonly operation: string;
-    readonly path: string;
-    readonly description: string;
-    readonly availableBytes?: number;
-    readonly serializedCodeUnitLimit?: number;
-    readonly additional?: {
-      readonly valueBytes: number;
-      readonly serializedUtf16Bytes: number;
-    };
-  },
-): Result<void, AnalysisResourceConstraintError> => {
-  const availableBytes =
+  options: AuthenticationHeadroomOptions,
+): Result<void, AnalysisResourceConstraintError> =>
+  completeSteps(requireAuthenticationHeadroomSteps(value, options, false));
+
+export function* requireAuthenticationHeadroomSteps(
+  value: unknown,
+  options: AuthenticationHeadroomOptions,
+  cooperative: boolean,
+): Generator<void, Result<void, AnalysisResourceConstraintError>> {
+  let visits = 0;
+  const checkpoint = cooperative
+    ? () => ++visits % STORAGE_VISITS_PER_CHECKPOINT === 0
+    : undefined;
+  const availableHeap = () =>
     options.availableBytes ?? getHeapStatistics().total_available_size;
+  const initialAvailableBytes = availableHeap();
   const reservedValueBytes = options.additional?.valueBytes ?? 0;
   const reservedSerializedBytes = options.additional?.serializedUtf16Bytes ?? 0;
   const serializedByteLimit =
     (options.serializedCodeUnitLimit ?? Number.POSITIVE_INFINITY) * 2;
-  const maximumValueBytes = Math.min(
-    (availableBytes / AUTHENTICATION_COPIES -
-      reservedValueBytes -
-      reservedSerializedBytes) /
-      (1 + MAX_JSON_UTF16_EXPANSION),
-    (serializedByteLimit - reservedSerializedBytes) / MAX_JSON_UTF16_EXPANSION,
-  );
-  if (
-    maximumValueBytes >= 0 &&
-    estimateJsonStorage(value, { maximumValueBytes, includeSerialized: false })
-      .valueBytes <= maximumValueBytes
-  )
-    return ok(undefined);
+  const fastScanMaximum = (availableBytes: number) =>
+    Math.min(
+      (availableBytes / AUTHENTICATION_COPIES -
+        reservedValueBytes -
+        reservedSerializedBytes) /
+        (1 + MAX_JSON_UTF16_EXPANSION),
+      (serializedByteLimit - reservedSerializedBytes) /
+        MAX_JSON_UTF16_EXPANSION,
+    );
+  const maximumValueBytes = fastScanMaximum(initialAvailableBytes);
+  if (maximumValueBytes >= 0) {
+    const fastEstimate = yield* estimateJsonStorageSteps(
+      value,
+      { maximumValueBytes, includeSerialized: false },
+      checkpoint,
+    );
+    if (
+      fastEstimate.valueBytes <= maximumValueBytes &&
+      (!cooperative ||
+        fastEstimate.valueBytes <= fastScanMaximum(availableHeap()))
+    )
+      return ok(undefined);
+  }
 
-  const estimate = estimateJsonStorage(value);
+  const estimate = yield* estimateJsonStorageSteps(value, {}, checkpoint);
   const valueBytes = estimate.valueBytes + reservedValueBytes;
   const serializedUtf16Bytes =
     estimate.serializedUtf16Bytes + reservedSerializedBytes;
@@ -177,6 +219,7 @@ export const requireAuthenticationHeadroom = (
     );
   const requiredBytes =
     (valueBytes + serializedUtf16Bytes) * AUTHENTICATION_COPIES;
+  const availableBytes = cooperative ? availableHeap() : initialAvailableBytes;
   if (requiredBytes <= availableBytes) return ok(undefined);
   return err(
     new AnalysisResourceConstraintError(
@@ -197,4 +240,4 @@ export const requireAuthenticationHeadroom = (
       },
     ),
   );
-};
+}

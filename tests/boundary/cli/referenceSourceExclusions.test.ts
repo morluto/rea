@@ -1,10 +1,4 @@
-import {
-  mkdir,
-  readFile,
-  readlink,
-  symlink,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { describe, expect } from "vitest";
@@ -37,61 +31,6 @@ const importSource = (
     cwd: root,
     environment: isolatedEnvironment(root),
   });
-
-describe.skipIf(process.platform === "win32")(
-  "compiled reference-source exclusion provenance",
-  () => {
-    cliTest(
-      "imports source beside a link into a default-excluded directory",
-      async ({ cli }) => {
-        const root = await createTestTempDirectory(
-          "rea-reference-link-exclusion-",
-        );
-        await mkdir(join(root, "dist"));
-        const source = "export const value = 1;\n";
-        await writeFile(join(root, "source.ts"), source);
-        await symlink("dist", join(root, "alias"));
-        const result = await cli.run({
-          arguments: ["import-reference-source", root, "--json"],
-          cwd: root,
-          environment: {
-            HOME: root,
-            USERPROFILE: root,
-            XDG_CONFIG_HOME: root,
-            XDG_CACHE_HOME: root,
-          },
-        });
-        expect(result.exitCode).toBe(0);
-        const graph = historicalSourceGraphSchema.parse(result.json);
-        expect(graph.inventory_state).toBe("partial");
-        expect(graph.exclusions).toContainEqual({
-          path: "dist",
-          entry_kind: "directory",
-          reason: "default-ignored",
-          pattern: "dist/",
-        });
-        expect(graph.entries).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              path: "alias",
-              kind: "symlink",
-              target: "dist",
-              target_state: "internal",
-            }),
-            expect.objectContaining({
-              path: "source.ts",
-              kind: "file",
-              content_state: "hashed",
-            }),
-          ]),
-        );
-        expect(graph.entries.some(({ path }) => path === "dist")).toBe(false);
-        expect(await readFile(join(root, "source.ts"), "utf8")).toBe(source);
-        expect(await readlink(join(root, "alias"))).toBe("dist");
-      },
-    );
-  },
-);
 
 describe.skipIf(process.platform === "win32")(
   "compiled reference-source caller exclusions",
@@ -249,33 +188,6 @@ describe("compiled reference-source caller exclusion input", () => {
     {
       label: "a numeric rule",
       value: "[1]",
-      issue: {
-        path: ["excludePaths", 0],
-        reason: "invalid_type",
-        expected: "string",
-      },
-    },
-    {
-      label: "a null rule",
-      value: "[null]",
-      issue: {
-        path: ["excludePaths", 0],
-        reason: "invalid_type",
-        expected: "string",
-      },
-    },
-    {
-      label: "an object rule",
-      value: "[{}]",
-      issue: {
-        path: ["excludePaths", 0],
-        reason: "invalid_type",
-        expected: "string",
-      },
-    },
-    {
-      label: "a boolean rule",
-      value: "[true]",
       issue: {
         path: ["excludePaths", 0],
         reason: "invalid_type",

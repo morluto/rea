@@ -10,10 +10,11 @@ import {
   MODEL_HEADER_BYTES,
   MODEL_JSON_NESTING,
   MODEL_METADATA_NESTING,
-  MODEL_REPORT_BYTES,
+  ModelReportBudget,
   modelCapacityConstraint,
   modelCapacityFailure,
 } from "../../../src/model/ModelFormat.js";
+import { MODEL_ARTIFACT_BUDGETS } from "../../../src/domain/model/modelArtifactQuery.js";
 import { readSafetensorsHeader } from "../../../src/model/SafetensorsHeader.js";
 import { ParseFailureError } from "../../../src/domain/parseFailure.js";
 import { GgufHeader } from "../../../src/model/GgufHeader.js";
@@ -34,6 +35,12 @@ import {
 const MALFORMED_TARGET = {
   _tag: "AnalysisTargetFailureError",
   operation: "inspect_model_artifact",
+} as const;
+
+const REPORT_LIMIT = {
+  control_kind: "parameter",
+  parameter: "max_report_bytes",
+  effective_value: MODEL_ARTIFACT_BUDGETS.max_report_bytes.default_value,
 } as const;
 
 const writeModelFixture = async (bytes: Buffer) => {
@@ -360,7 +367,7 @@ it.each([67_324_752, 67_324_760, 99_999_993, 100_000_000])(
     if (result.ok) throw new Error("Representation limit was bypassed");
     expect(result.error).toMatchObject({
       _tag: "AnalysisResourceConstraintError",
-      reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+      limit: REPORT_LIMIT,
     });
   },
 );
@@ -522,6 +529,33 @@ it("returns unknown lengths for unknown GGUF types without inventing storage siz
   });
   expect(report.coverage.tensor_ranges).toBe("partial");
   expect(report.totals.tensor_bytes).toBeNull();
+});
+
+it("reads GGUF tensor names longer than the specified 64 bytes", async () => {
+  const longName =
+    "model.diffusion_model.output_blocks.11.1.transformer_blocks.0.attn2.to_out.0.weight";
+  const namesOf = async (name: string) => {
+    const report = await readFixtureHeader(
+      ggufFixture({
+        tensors: [{ name, type: 0, shape: [2n], offset: 0n, bytes: 8 }],
+      }).bytes,
+    );
+    return {
+      name: report.tensors[0]?.name,
+      ranges: report.coverage.tensor_ranges,
+      noted: report.limitations.filter((line) =>
+        line.includes("longer than the 64 bytes"),
+      ).length,
+    };
+  };
+  expect(await namesOf(longName)).toEqual({
+    name: longName,
+    ranges: "complete",
+    noted: 1,
+  });
+  expect(await namesOf("n".repeat(65))).toMatchObject({ noted: 1 });
+  expect(await namesOf("n".repeat(64))).toMatchObject({ noted: 0 });
+  expect(await namesOf("é".repeat(33))).toMatchObject({ noted: 1 });
 });
 
 it("keeps a GGUF with no unindexed tail at complete tensor ranges", async () => {
@@ -1158,20 +1192,6 @@ it.each([
     "bytes",
   ],
   [
-    "report-bytes",
-    { maximum_report_bytes: MODEL_REPORT_BYTES },
-    `report allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
-    "bytes",
-    "bytes",
-  ],
-  [
-    "representation-bytes",
-    { maximum_representation_bytes: MODEL_REPORT_BYTES },
-    `representation allowance is ${String(MODEL_REPORT_BYTES)} bytes`,
-    "bytes",
-    "bytes",
-  ],
-  [
     "exact-offset",
     { maximum_exact_offset: Number.MAX_SAFE_INTEGER },
     `offset precision stops at ${String(Number.MAX_SAFE_INTEGER)}`,
@@ -1212,17 +1232,7 @@ it.each([
     expect(error.fixedAllowance?.unit).toBe(unit);
     expect(error.remediationAction).toBeUndefined();
     expect(error.reportedLimits).toEqual(reportedLimits);
-    const narrowing =
-      kind === "bytes"
-        ? "Use any partial Evidence returned with this refusal only for the facts decoded before the limit, and select a smaller complete model artifact when a complete report is needed."
-        : undefined;
-    expect(error.fixedAllowance?.narrowing).toBe(narrowing);
     const projected = projectAnalysisError(error);
-    expect(projected.remediation.action).not.toContain(
-      "does not leave a completed report or Evidence record",
-    );
-    if (narrowing !== undefined)
-      expect(projected.remediation.action).toContain(narrowing);
     expect(projected.details?.refusal).toEqual({
       kind: "fixed_ceiling",
       operation: "inspect_model_artifact",
@@ -1230,7 +1240,6 @@ it.each([
       allowance_kind: kind,
       limit: Object.values(reportedLimits)[0],
       ...(unit === undefined ? {} : { unit }),
-      ...(narrowing === undefined ? {} : { narrowing }),
     });
   },
 );
@@ -1526,6 +1535,131 @@ it("reports safetensors tensor data that ends before its declared extent as trun
   });
 });
 
+it.each([
+  ["truncated", 4, 8, 6],
+  ["overlap", 0, 4, 8],
+  ["gap", 5, 9, 9],
+  ["trailing bytes", 4, 8, 9],
+] as const)(
+  "keeps safetensors declarations separate from verified ranges on %s",
+  async (reason, start, end, size) => {
+    const fixture = safetensorsFixture(
+      JSON.stringify({
+        __metadata__: { format: "pt" },
+        "b/weight~": { dtype: "F32", shape: [1], data_offsets: [start, end] },
+        a: { dtype: "F16", shape: [2], data_offsets: [0, 4] },
+      }),
+      Buffer.alloc(size),
+    );
+    const result = await inspectFixtureHeader(fixture.bytes);
+    if (result.ok) throw new Error("Invalid storage was accepted");
+    expect(result.error).toMatchObject({
+      ...MALFORMED_TARGET,
+      failure: { kind: reason === "truncated" ? "truncated" : "malformed" },
+    });
+    if (reason !== "truncated")
+      expect(result.error).toMatchObject({
+        failure: {
+          detail: expect.stringContaining(
+            reason === "trailing bytes" ? "unindexed trailing data" : reason,
+          ),
+        },
+      });
+    const evidence = parseEvidence(result.error.partialObservation);
+    expect(evidence.subject.identity.kind).toBe("unknown");
+    expect(evidence.normalized_result).toMatchObject({
+      format: "safetensors",
+      artifact: {
+        file_identity: "unverified",
+        header_sha256: null,
+        sha256: null,
+      },
+      declared_tensor_count: 2,
+      declared_metadata_count: 1,
+      metadata: [{ key: "format", value: "pt" }],
+      coverage: { header: "partial", metadata: "complete", tensors: "partial" },
+      tensors: [],
+      tensor_declarations: [
+        { name: "a", storage_validation: "not-established", shape: ["2"] },
+        {
+          name: "b/weight~",
+          json_pointer: "/b~1weight~0",
+          data_offset: start,
+          byte_length: 4,
+          file_offset:
+            reason === "truncated" ? null : fixture.dataOffset + start,
+          storage_validation: "not-established",
+        },
+      ],
+    });
+  },
+);
+
+it.each([
+  [1, true],
+  [180_000, false],
+] as const)(
+  "preserves safetensors truncation and bounds partial Evidence for %i metadata entries",
+  async (count, retained) => {
+    const entries = Array.from(
+      { length: count },
+      (_, index) => `"m${String(index)}":""`,
+    );
+    const fixture = safetensorsFixture(
+      `{"__metadata__":{${entries.join(",")}},"weight":{"dtype":"F32","shape":[2],"data_offsets":[0,8]}}`,
+      Buffer.alloc(2),
+    );
+    const result = await inspectFixtureHeader(fixture.bytes);
+    if (result.ok) throw new Error("Truncated tensor admitted");
+    expect(result.error).toMatchObject({
+      ...MALFORMED_TARGET,
+      failure: {
+        kind: "truncated",
+        field: "tensors.weight.data_offsets",
+        offset: fixture.dataOffset,
+        extent: { availableBytes: 2, requiredBytes: 8 },
+      },
+    });
+    expect(result.error.partialObservation !== undefined).toBe(retained);
+    if (retained)
+      expect(
+        parseEvidence(result.error.partialObservation).normalized_result,
+      ).toMatchObject({
+        metadata: [{ key: "m0", value: "" }],
+        tensor_declarations: [{ name: "weight", file_offset: null }],
+      });
+  },
+);
+
+it.each([1, 2])(
+  "preserves the first short range with a second defect (shape %i)",
+  async (dimension) => {
+    const fixture = safetensorsFixture(
+      JSON.stringify({
+        a: { dtype: "F32", shape: [dimension], data_offsets: [0, 8] },
+        b: { dtype: "F32", shape: [1] },
+      }),
+      Buffer.alloc(2),
+    );
+    const result = await inspectFixtureHeader(fixture.bytes);
+    if (result.ok) throw new Error("Truncated tensor admitted");
+    expect(result.error).toMatchObject({
+      failure: {
+        kind: "truncated",
+        field: "tensors.a.data_offsets",
+        extent: { availableBytes: 2, requiredBytes: 8 },
+      },
+    });
+    const partial = modelArtifactPartialSchema.parse(
+      parseEvidence(result.error.partialObservation).normalized_result,
+    );
+    expect(partial.declared_tensor_count).toBe(2);
+    expect(partial.tensor_declarations.map((row) => row.name)).toEqual(
+      dimension === 1 ? [] : ["a"],
+    );
+  },
+);
+
 it.each([1, 2, 3, 4, 5, 7, 8, 12, 16, 23])(
   "reports a GGUF file cut to %i bytes as a truncated header",
   async (length) => {
@@ -1588,6 +1722,56 @@ it.each([
         kind: "unrecognized",
         format: "model",
         detail: "File does not contain a GGUF or safetensors header",
+      },
+    });
+  },
+);
+
+const lfsId = `sha256:${"a".repeat(64)}`;
+const lfsPointer = (version: string) =>
+  `version ${version}\noid ${lfsId}\nsize 9007199254740993\n`;
+
+it.each([
+  "https://git-lfs.github.com/spec/v1",
+  "https://hawser.github.com/spec/v1",
+  "http://git-media.io/v/2",
+])(
+  "identifies an unmaterialized Git LFS pointer for %s without relying on a file extension",
+  async (version) => {
+    const result = await inspectFixtureHeader(Buffer.from(lfsPointer(version)));
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        ...MALFORMED_TARGET,
+        failure: {
+          kind: "unsupported",
+          format: "model",
+          detail: `Git LFS pointer for ${lfsId} (9007199254740993 bytes). Materialize the model file and retry.`,
+        },
+      },
+    });
+  },
+);
+
+const currentPointer = lfsPointer("https://git-lfs.github.com/spec/v1");
+
+it.each([
+  ["unknown version", lfsPointer("https://example.test/spec/v1")],
+  ["incomplete object id", currentPointer.replace(lfsId, "sha256:abc")],
+  ["extra payload", currentPointer + "other data"],
+  [
+    "oversize",
+    currentPointer.replace("oid ", `ext-0-${"x".repeat(1024)} ${lfsId}\noid `),
+  ],
+] as const)(
+  "leaves a Git LFS lookalike with %s unrecognized",
+  async (_name, text) => {
+    const result = await inspectFixtureHeader(Buffer.from(text));
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        ...MALFORMED_TARGET,
+        failure: { kind: "unrecognized", format: "model" },
       },
     });
   },
@@ -1801,6 +1985,31 @@ it("reports a GGUF tensor whose derived byte length alone exceeds the file as tr
   });
 });
 
+it("uses the declaration index in long-name GGUF extent errors and retains the name", async () => {
+  const name = "layer.".repeat(512);
+  const fixture = ggufFixture({
+    metadata: [],
+    tensors: [{ name, type: 0, shape: [4n], offset: 0n, bytes: 12 }],
+  });
+  const result = await inspectFixtureHeader(fixture.bytes);
+  if (result.ok) throw new Error("Truncated GGUF tensor data was accepted");
+  const error = projectAnalysisError(result.error);
+  expect(error).toMatchObject({
+    code: "unsupported_target",
+    details: {
+      failure_kind: "truncated",
+      field: "tensors[0].data_offset",
+      available_bytes: 12,
+      required_bytes: 16,
+    },
+  });
+  expect(error.message).toContain("tensors[0].data_offset");
+  expect(error.message.length).toBeLessThan(name.length);
+  expect(
+    parseEvidence(result.error.partialObservation).normalized_result,
+  ).toMatchObject({ tensor_declarations: [{ index: 0, name }] });
+});
+
 it("retains GGUF representation capacity when declared string bytes can fit", async () => {
   const base = ggufFixture({ tensors: [] });
   const bytes = ggufFixture({
@@ -1813,7 +2022,7 @@ it("retains GGUF representation capacity when declared string bytes can fit", as
   if (result.ok) throw new Error("Oversized representation was accepted");
   expect(result.error).toMatchObject({
     _tag: "AnalysisResourceConstraintError",
-    reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+    limit: REPORT_LIMIT,
   });
 });
 
@@ -1900,7 +2109,7 @@ it.each([
       if (limited.ok) throw new Error("Oversized representation was accepted");
       expect(limited.error).toMatchObject({
         _tag: "AnalysisResourceConstraintError",
-        reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+        limit: REPORT_LIMIT,
       });
     } finally {
       await handle.close();
@@ -1919,13 +2128,11 @@ it("retains GGUF representation capacity when the declared directory can fit", a
   if (result.ok) throw new Error("Oversized representation was accepted");
   expect(result.error).toMatchObject({
     _tag: "AnalysisResourceConstraintError",
-    reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+    limit: REPORT_LIMIT,
   });
   expect(result.error.partialObservation).toBeDefined();
-  const remediation = projectAnalysisError(result.error).remediation.action;
-  expect(remediation).toContain("partial Evidence");
-  expect(remediation).not.toContain(
-    "does not leave a completed report or Evidence record",
+  expect(projectAnalysisError(result.error).remediation.action).toContain(
+    "max_report_bytes",
   );
 });
 
@@ -2160,8 +2367,9 @@ it.each([
       await file.close();
     });
     const reader = new ModelHeaderReader(file, fixture.bytes.length);
-    if (format === "GGUF") await new GgufHeader(reader).read();
-    else await readSafetensorsHeader(reader);
+    if (format === "GGUF")
+      await new GgufHeader(reader, new ModelReportBudget()).read();
+    else await readSafetensorsHeader(reader, new ModelReportBudget());
     expect(await reader.finish(false)).toEqual({
       bytes_read: fixture.header.length,
       header_sha256: hash(fixture.header),
@@ -2450,13 +2658,14 @@ it("retains checked shard mappings when a later mapping exceeds report capacity"
     { length: 80_000 },
     (_, index) => `"t${String(index)}":"one.safetensors"`,
   );
-  const result = await inspectFixtureHeader(
+  const { provider, path } = await providerAt(
     Buffer.from(`{"weight_map":{${entries.join(",")}}}`),
   );
+  const result = await provider.inspect({ path, hash: "header" });
   if (result.ok) throw new Error("Oversized shard index was accepted");
   expect(result.error).toMatchObject({
     _tag: "AnalysisResourceConstraintError",
-    reportedLimits: { maximum_representation_bytes: MODEL_REPORT_BYTES },
+    limit: REPORT_LIMIT,
   });
   const partial = modelArtifactPartialSchema.parse(
     parseEvidence(result.error.partialObservation).normalized_result,
@@ -2475,6 +2684,13 @@ it("retains checked shard mappings when a later mapping exceeds report capacity"
     key: `weight_map.t${String(partial.metadata.length - 1)}`,
     value: "one.safetensors",
   });
+  const complete = await provider.inspect({
+    path,
+    hash: "header",
+    max_report_bytes: 64 * 1024 * 1024,
+  });
+  if (!complete.ok) throw complete.error;
+  expect(complete.value.shard_index?.tensor_count).toBe(entries.length);
 });
 
 it("retains checked shard mappings when a later reference is refused", async () => {

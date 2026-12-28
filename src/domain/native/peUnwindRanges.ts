@@ -19,16 +19,21 @@ export const MAX_INSPECT_PE_UNWIND_PAGE = 4096;
 export const MAX_PE_UNWIND_CHAIN_DEPTH = 32;
 
 export const PE_X64_RUNTIME_FUNCTION_BYTES = 12;
+export const PE_ARM64_RUNTIME_FUNCTION_BYTES = 8;
 
 export const PE_UNWIND_LIMITATIONS = {
   codes:
     "Unwind codes are counted, not evaluated; handler and frame facts are not decoded.",
+  arm64Codes:
+    "ARM64 unwind codes and epilog scopes are counted, not evaluated. A fragment does not name the function it continues.",
   leaf: "Leaf functions that need no unwind data have no entry, so a missing entry does not establish that no function starts there.",
   absent: "The image declares no exception directory (data directory 3).",
   machine:
-    "Only the x64 RUNTIME_FUNCTION layout is decoded; this machine's exception directory uses another entry format.",
+    "Only the x64 and ARM64 entry layouts are decoded; this machine's exception directory uses another entry format.",
   trailing:
     "Trailing bytes shorter than one 12-byte RUNTIME_FUNCTION entry at the end of the exception directory were not decoded.",
+  arm64Trailing:
+    "Trailing bytes shorter than one 8-byte ARM64 entry at the end of the exception directory were not decoded.",
 } as const;
 
 export const PE_UNWIND_ENTRY_BUDGET = {
@@ -94,6 +99,8 @@ export const peUnwindIssueSchema = z.enum([
   "chain_parent_missing",
   "chain_parent_mismatch",
   "chain_cycle",
+  "unwind_form_unknown",
+  "range_overflow",
 ]);
 
 const parentSchema = z.strictObject({
@@ -103,11 +110,37 @@ const parentSchema = z.strictObject({
   index: uint.nullable(),
 });
 
+const hexWord = z.string().regex(/^0x[0-9a-f]+$/u);
+const arm64UnwindSchema = z.discriminatedUnion("form", [
+  z.strictObject({
+    form: z.literal("packed"),
+    unwind_word: hexWord,
+    reg_f: z.number().int().min(0).max(7),
+    reg_i: z.number().int().min(0).max(15),
+    homes_parameters: z.boolean(),
+    cr: z.number().int().min(0).max(3),
+    frame_bytes: z.number().int().min(0).max(8176),
+  }),
+  z.strictObject({
+    form: z.literal("xdata"),
+    unwind_word: hexWord,
+    has_handler: z.boolean(),
+    epilog_packed: z.boolean(),
+    epilog_scope_count: z.number().int().min(0).max(65535),
+    packed_epilog_code_index: z.number().int().min(0).max(65535).nullable(),
+    unwind_code_bytes: z.number().int().min(0).max(1020),
+    handler_rva: hexRva.nullable(),
+    handler_data_rva: hexRva.nullable(),
+  }),
+  z.strictObject({ form: z.literal("undecoded"), unwind_word: hexWord }),
+]);
+export type PeArm64Unwind = z.infer<typeof arm64UnwindSchema>;
+
 export const peUnwindEntrySchema = z.strictObject({
   index: uint,
   begin_rva: hexRva,
-  end_rva: hexRva,
-  unwind_rva: hexRva,
+  end_rva: hexRva.nullable(),
+  unwind_rva: hexRva.nullable(),
   kind: z.enum(["primary", "chained", "unknown"]),
   unwind_version: z.number().int().min(0).max(7).nullable(),
   unwind_flags: z
@@ -117,6 +150,7 @@ export const peUnwindEntrySchema = z.strictObject({
   parent: parentSchema.nullable(),
   primary_index: uint.nullable(),
   issues: z.array(peUnwindIssueSchema),
+  arm64: arm64UnwindSchema.exactOptional(),
 });
 export type PeUnwindEntry = z.infer<typeof peUnwindEntrySchema>;
 

@@ -1,33 +1,14 @@
-import { WindowsChangeTimeConfigurationError } from "../config/windowsChangeTimeSettle.js";
 import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
+import { readProviderRegistration } from "../providers/ReadProviderRegistration.js";
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { jsonRecordSchema } from "../domain/jsonRecord.js";
-import { AnalysisCleanupLease } from "../resources/index.js";
 import type { RetainedResourceScope } from "../ports/AnalysisProvider.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
-import {
-  AnalysisCancelledError,
-  cancelledBy,
-  carriedReason,
-} from "../domain/analysisErrorCore.js";
 import type { AnalysisInputIssue } from "../domain/analysisErrorCore.js";
 import { projectInputIssues } from "../domain/inputIssueProjection.js";
 import { err, ok, type Result } from "../domain/result.js";
-import {
-  withOwnedRegularFile,
-  regularFileCancellation,
-  RegularFileCancelled,
-  RegularFileCleanupFailure,
-  type RegularFileOperationOutcome,
-} from "../filesystem/OwnedRegularFile.js";
-import {
-  RegularFileOperationCancelled,
-  NonRegularFileReadError,
-} from "../filesystem/RegularFile.js";
-import { readBoundedFileBytes } from "../process/BoundedFileBytes.js";
-import { errorMessage } from "../kernel/errorMessage.js";
 
 export const DEFAULT_IDA_REQUEST_TIMEOUT_MS = 300_000;
 const MIN_IDA_REQUEST_TIMEOUT_MS = 1;
@@ -75,15 +56,19 @@ const registrationSchema = z
       .object({
         ...common,
         type: z.literal("http").optional(),
-        url: z.url().refine((value) => {
-          const url = new URL(value);
-          return (
-            ["http:", "https:"].includes(url.protocol) &&
-            LOCAL_IDA_HTTP_HOSTS.has(url.hostname) &&
-            url.username === "" &&
-            url.password === ""
-          );
-        }, "IDA MCP must use a local HTTP endpoint without URL credentials"),
+        url: z
+          .string()
+          .trim()
+          .refine((value) => {
+            const url = URL.parse(value);
+            if (url === null) return false;
+            return (
+              ["http:", "https:"].includes(url.protocol) &&
+              LOCAL_IDA_HTTP_HOSTS.has(url.hostname) &&
+              url.username === "" &&
+              url.password === ""
+            );
+          }, "IDA MCP must use a local HTTP endpoint without URL credentials"),
         headers: jsonRecordSchema(z.string()).default({}),
       })
       .strict(),
@@ -167,39 +152,11 @@ export const readIdaConfiguration = (
     readonly resourceScope: RetainedResourceScope;
   },
 ): Promise<Result<IdaConfiguration, ConfigurationError>> =>
-  options.resourceScope.run(async () => {
-    let closeLease: AnalysisCleanupLease | undefined;
-    try {
-      const text = await withOwnedRegularFile<
-        Result<string, ConfigurationError>
-      >(
-        path,
-        {
-          ...(options.signal === undefined ? {} : { signal: options.signal }),
-          retainFailedClose: (owner) => {
-            closeLease = AnalysisCleanupLease.forCloseOwner(owner, path);
-            options.resourceScope.retain(closeLease.asCloseOwner(), path);
-          },
-        },
-        async ({ handle, initial: metadata }) => {
-          if (metadata.size > MAXIMUM_REGISTRATION_BYTES)
-            return err(registrationTooLarge());
-          const bytes = await readBoundedFileBytes(
-            handle,
-            MAXIMUM_REGISTRATION_BYTES,
-            {
-              signal: options.signal,
-              expectedSize: metadata.size,
-              cancellationFailure: (reason) =>
-                new RegularFileOperationCancelled(reason),
-            },
-          );
-          if (bytes === undefined) return err(registrationTooLarge());
-          return ok(bytes.toString("utf8").replace(/^\uFEFF/u, ""));
-        },
-      );
-      if (!text.ok) return text;
-      const input: unknown = JSON.parse(text.value);
+  readProviderRegistration(path, options, {
+    setting: "REA_IDA_MCP_CONFIG",
+    label: "IDA MCP",
+    operation: "ida:registration",
+    parse: (input) => {
       const envelope = z
         .object({ mcpServers: z.object({ "ida-pro-mcp": z.unknown() }) })
         .safeParse(input);
@@ -234,112 +191,8 @@ export const readIdaConfiguration = (
           },
         ),
       );
-    } catch (cause: unknown) {
-      if (cause instanceof WindowsChangeTimeConfigurationError)
-        return err(cause);
-      const rejection =
-        cause instanceof RegularFileCancelled ||
-        cause instanceof RegularFileCleanupFailure
-          ? completedRegistrationRejection(cause.outcome)
-          : undefined;
-      const cancellation = regularFileCancellation(cause);
-      if (cause instanceof RegularFileCancelled && rejection !== undefined)
-        return err(
-          rejection.retainSecondaryFailure(
-            cancelledBy("ida:registration", carriedReason(cause.reason)),
-          ),
-        );
-      if (cause instanceof NonRegularFileReadError)
-        return err(
-          idaConfigurationError(
-            `REA_IDA_MCP_CONFIG must select a regular JSON file: ${path}`,
-            cause,
-          ),
-        );
-      if (cause instanceof AnalysisCancelledError) throw cause;
-      if (cancellation !== undefined && rejection === undefined) {
-        if (cause instanceof RegularFileCleanupFailure) {
-          const error = cancelledBy(
-            "ida:registration",
-            carriedReason(cancellation.reason),
-            {
-              cleanup: {
-                reason: errorMessage(cause.cleanupCause),
-                resources: [path],
-              },
-            },
-          );
-          closeLease?.bindCleanupError(error);
-          throw error;
-        }
-        throw cancelledBy(
-          "ida:registration",
-          carriedReason(cancellation.reason),
-        );
-      }
-      if (cause instanceof RegularFileCleanupFailure) {
-        const primary =
-          cause.outcome.kind === "failed"
-            ? cause.outcome.cause
-            : (rejection ?? cause.cleanupCause);
-        const primaryMessage =
-          primary instanceof ConfigurationError
-            ? primary.message
-            : cause.outcome.kind === "failed"
-              ? primary instanceof NonRegularFileReadError
-                ? `REA_IDA_MCP_CONFIG must select a regular JSON file: ${path}`
-                : `Cannot read IDA MCP registration ${path}: ${errorMessage(primary)}`
-              : `Cannot close IDA MCP registration ${path}; provide a readable JSON configuration.`;
-        const error = new ConfigurationError(primaryMessage, {
-          cause,
-          cleanup: {
-            reason: errorMessage(cause.cleanupCause),
-            resources: [path],
-          },
-          settings: [
-            {
-              setting: "REA_IDA_MCP_CONFIG",
-              constraint: `Close remains incomplete for ${path}`,
-            },
-          ],
-        });
-        if (cancellation !== undefined)
-          error.retainSecondaryFailure(
-            cancelledBy("ida:registration", carriedReason(cancellation.reason)),
-          );
-        closeLease?.bindCleanupError(error);
-        return err(error);
-      }
-      return err(
-        idaConfigurationError(
-          `Cannot read IDA MCP registration ${path}; provide a readable JSON configuration.`,
-          cause,
-        ),
-      );
-    }
+    },
   });
-
-const MAXIMUM_REGISTRATION_BYTES = 65_536;
-
-const registrationTooLarge = (): ConfigurationError =>
-  idaConfigurationError(
-    "REA_IDA_MCP_CONFIG exceeds the 64 KiB registration size.",
-  );
-
-const completedRegistrationRejection = (
-  outcome: RegularFileOperationOutcome<unknown>,
-): ConfigurationError | undefined => {
-  if (outcome.kind !== "completed") return undefined;
-  const value: unknown = outcome.value;
-  return typeof value === "object" &&
-    value !== null &&
-    "ok" in value &&
-    value.ok === false &&
-    "error" in value &&
-    value.error instanceof ConfigurationError
-    ? value.error
-    : undefined;
-};
 
 export const idaRegistrationTimeoutGuidance = (
   timeoutMs: number,

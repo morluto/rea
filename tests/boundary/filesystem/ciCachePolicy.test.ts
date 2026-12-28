@@ -18,6 +18,7 @@ import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   packageScriptNames,
+  packageVerificationCommand,
   stepConditionValue,
 } from "../../support/workflowSteps.js";
 
@@ -100,7 +101,7 @@ const assertRetentionPolicy = (expression: string): void => {
 
 const repository = process.cwd();
 const actionPath = join(repository, ".github/actions/npm-cache/action.yml");
-const readAction = async () =>
+const readAction = async (path = actionPath) =>
   z
     .object({
       inputs: z
@@ -123,7 +124,7 @@ const readAction = async () =>
         ),
       }),
     })
-    .parse(parse(await readFile(actionPath, "utf8")));
+    .parse(parse(await readFile(path, "utf8")));
 
 const readWorkflows = async () => {
   const directory = join(repository, ".github/workflows");
@@ -749,9 +750,22 @@ it("keeps npm audits on the build and shards on other platforms", () => {
 const expectSnapshotPolicy = (
   job: string,
   id: string,
-  conditions: { restore: unknown; check: unknown; save: unknown },
+  conditions: {
+    restore: unknown;
+    context: unknown;
+    check: unknown;
+    stage: unknown;
+    save: unknown;
+  },
 ) => {
+  const stage = z.string().parse(conditions.stage);
   const save = z.string().parse(conditions.save);
+  for (const outcome of ["success", "failure", "skipped"]) {
+    const steps = { "stage-static": { outcome } };
+    expect(evaluatePolicy(save, { steps, success: () => true })).toBe(
+      outcome === "success",
+    );
+  }
   for (const [tier, code] of [
     ["full", true],
     ["fast", true],
@@ -760,30 +774,34 @@ const expectSnapshotPolicy = (
   ] as const) {
     if (job === "static-deep" && tier !== "full") continue;
     const needs = { changes: { outputs: { tier, code: String(code) } } };
-    for (const step of ["restore", "check"] as const) {
+    for (const step of ["restore", "context", "check"] as const) {
       const condition = z.string().parse(conditions[step] ?? "true");
       expect(
         evaluatePolicy(condition, { needs, success: () => true }),
         `${step} with tier=${tier}, code=${code}`,
       ).toBe(code);
     }
-    for (const [success, allowed] of [
-      [true, true],
-      [false, true],
-      [true, false],
+    for (const [success, allowed, recorded] of [
+      [true, true, true],
+      [false, true, true],
+      [true, false, true],
+      [true, true, false],
     ] as const) {
       for (const hit of ["", "false", "true"]) {
         expect(
-          evaluatePolicy(save, {
+          evaluatePolicy(stage, {
             success: () => success,
             needs,
             steps: {
               "npm-cache": { outputs: { "can-save": String(allowed) } },
+              "static-context": {
+                outcome: !code ? "skipped" : recorded ? "success" : "failure",
+              },
               [id]: { outputs: { "cache-hit": hit } },
             },
           }),
-          `save with tier=${tier}, code=${code}, success=${success}, allowed=${allowed}, hit=${JSON.stringify(hit)}`,
-        ).toBe(code && success && allowed && hit !== "true");
+          `stage with tier=${tier}, code=${code}, success=${success}, allowed=${allowed}, recorded=${recorded}, hit=${JSON.stringify(hit)}`,
+        ).toBe(code && success && allowed && recorded && hit !== "true");
       }
     }
   }
@@ -798,7 +816,7 @@ it.each([
     const id = "static-cache";
     const ci = workflows.find(({ file }) => file === "ci.yml");
     const steps = ci?.workflow.jobs?.[job]?.steps ?? [];
-    const path = ".turbo/cache/";
+    const path = ".cache/ci-build-cache/";
     const restore = steps.find((step) => step.id === id);
     if (!restore) throw new Error(`Missing ${id} restore in ${job}`);
     expect(restore.uses).toMatch(/^actions\/cache\/restore@/u);
@@ -822,12 +840,27 @@ it.each([
     ).toBe("npm-cache");
 
     const check = steps.findIndex((step) => step.run === command);
-    expect(check).toBeGreaterThan(steps.indexOf(restore));
-    expect(check).toBeLessThan(steps.indexOf(save));
+    const hydrate = steps[steps.indexOf(restore) + 1];
+    expect(hydrate?.if).toBe(
+      "steps.static-cache.outputs.cache-matched-key != ''",
+    );
+    expect(hydrate?.run).toContain(`cp -R ${path}. .turbo/cache/`);
+    const context = steps.findIndex((step) => step.id === "static-context");
+    expect(context).toBeGreaterThan(steps.indexOf(restore) + 1);
+    expect(check).toBeGreaterThan(context);
+    const stage = steps.findIndex((step) => step.id === "stage-static");
+    expect(stage).toBeGreaterThan(check);
+    expect(stage).toBeLessThan(steps.indexOf(save));
+    expect(steps[stage]).toMatchObject({
+      "continue-on-error": true,
+      run: "node scripts/ci/portable-build-cache.mjs static .cache/static-checks/static-task-context.json",
+    });
     expect(steps[check]?.["continue-on-error"] ?? false).toBe(false);
     expectSnapshotPolicy(job, id, {
       restore: restore.if,
+      context: steps[context]?.if,
       check: steps[check]?.if,
+      stage: steps[stage]?.if,
       save: save.if,
     });
     expect(
@@ -840,7 +873,7 @@ it("checks unused code after preparing the build without transferring Knip metad
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const steps = ci?.workflow.jobs?.build?.steps ?? [];
   const prepare = steps.findIndex(
-    (step) => step.run === "npm run test:prepare",
+    (step) => step.run === "node --run test:prepare",
   );
   const check = steps.findIndex(
     (step) => step.run === "node scripts/run-turbo.mjs run knip",
@@ -1009,6 +1042,50 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   expect(String(windowsNativeKey?.run)).toContain("ImageOS");
   expect(String(windowsNativeKey?.run)).toContain("ImageVersion");
   expect(String(windowsNativeKey?.run)).toContain("date -u +%Y-%m-%d");
+});
+
+it("stages only the current build plan once for a cross-run cache miss", async () => {
+  const action = await readAction(
+    join(repository, ".github/actions/portable-build-cache/action.yml"),
+  );
+  const caches = action.runs.steps.filter((step) =>
+    step.uses?.startsWith("actions/cache"),
+  );
+  expect(caches.map((step) => step.with?.path)).toEqual([
+    ".cache/ci-build-cache/",
+    ".cache/ci-build-cache/",
+  ]);
+  const needsSnapshot = z
+    .string()
+    .parse(action.outputs["needs-snapshot"]?.value);
+  const build = workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs
+    ?.build;
+  const stages = build?.steps?.filter((step) =>
+    String(step.run).includes("portable-build-cache.mjs snapshot"),
+  );
+  expect(stages).toHaveLength(2);
+  expect(stages?.[1]?.run).toBe(stages?.[0]?.run);
+  for (const [save, hit, artifact, expected] of [
+    ["true", "", "", true],
+    ["true", "false", "", true],
+    ["true", "true", "", false],
+    ["false", "", "", false],
+    ["true", "", "rea-build-cache", false],
+  ] as const) {
+    const needed = evaluatePolicy(needsSnapshot, {
+      inputs: { save, build_cache_artifact: artifact },
+      steps: { shared: { outputs: { "cache-hit": hit } } },
+    });
+    for (const outcome of ["skipped", "success"]) {
+      const steps = {
+        "portable-cache": { outputs: { "needs-snapshot": String(needed) } },
+        "stage-portable": { outcome },
+      };
+      expect(evaluatePolicy(String(stages?.[1]?.if), { steps })).toBe(
+        expected && outcome === "skipped",
+      );
+    }
+  }
 });
 
 it("shares the portable build cache for confirmed Windows tests", () => {
@@ -1189,7 +1266,7 @@ it("passes the npm cache owner's selected path to package installation", async (
   );
   expect(steps[cacheIndex]?.id).toBe("npm-cache");
   const consumerIndex = steps.findIndex(
-    (step) => step.run === "node --run verify:package",
+    (step) => step.run === packageVerificationCommand,
   );
   expect(consumerIndex).toBeGreaterThan(cacheIndex);
   expect(
@@ -1222,6 +1299,10 @@ it("requires an explicit cache policy wherever a workflow runs Turbo", async () 
     }
   }
   expect(runsTurboCommand("node --run verify:package")).toBe(true);
+  expect(runsTurboCommand(packageVerificationCommand)).toBe(true);
+  expect(packageScripts["verify:package"]).toBe(
+    packageVerificationCommand.replace("node --run", "npm run"),
+  );
   const checkedPolicies = new Set<string>();
   const explicitGrant = z.object({
     workflow_call: z.object({
