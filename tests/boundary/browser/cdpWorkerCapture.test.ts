@@ -12,10 +12,8 @@ import {
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { reconcileJavaScriptRuntimeEvidence } from "../../../src/application/javascript/JavaScriptRuntimeReconciliationService.js";
 import { javascriptRuntimeReconciliationResultSchema } from "../../../src/domain/javascript/javascriptRuntimeReconciliationSchemas.js";
-import {
-  applicationFixture,
-  analyzeFixture,
-} from "../../fixtures/javascriptRuntimeReconciliation.js";
+import { applicationFixture } from "../../fixtures/javascriptRuntimeReconciliation.js";
+import { analyzeJavaScriptFixture as analyzeFixture } from "../../support/javascriptApplicationScope.js";
 import { execFile } from "node:child_process";
 import { access, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";

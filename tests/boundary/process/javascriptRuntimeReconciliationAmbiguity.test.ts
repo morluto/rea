@@ -16,9 +16,9 @@ import { reconcileJavaScriptRuntimeInputSchema } from "../../../src/domain/javas
 import {
   SOURCE,
   applicationFixture,
-  analyzeFixture,
   electronRuntimeEvidence,
 } from "../../fixtures/javascriptRuntimeReconciliation.js";
+import { analyzeJavaScriptFixture as analyzeFixture } from "../../support/javascriptApplicationScope.js";
 
 const reconcileInput = (input: unknown) => {
   const result = readRuntimeReconciliationInput(
