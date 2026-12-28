@@ -3375,6 +3375,7 @@
 * **ci:** fetch the PR merge commit with classifier history ([#26033](https://github.com/morluto/rea/issues/26033)) ([843b25d](https://github.com/morluto/rea/commit/843b25db8e1f8541cea6c2b22761e1c80a237292))
 * **ci:** focus fast checks for PR health reporting ([#21355](https://github.com/morluto/rea/issues/21355)) ([a63b99f](https://github.com/morluto/rea/commit/a63b99f18cf636c93f4af59e215fda6df3c32ba3))
 * **ci:** focus package hosts on selected test-only pull requests ([#26054](https://github.com/morluto/rea/issues/26054)) ([ce63630](https://github.com/morluto/rea/commit/ce6363053442236ddcefca4f41a04b98fa88df92))
+* **ci:** focus portable tests on lane path changes ([#26096](https://github.com/morluto/rea/issues/26096)) ([978a0ac](https://github.com/morluto/rea/commit/978a0ac34f2a45bfb6c9dc1499fce2ec56e3aee9))
 * **ci:** give full typed lint more room before garbage collection ([#23359](https://github.com/morluto/rea/issues/23359)) ([ab4ad15](https://github.com/morluto/rea/commit/ab4ad15bbe3c5a366b9538a3f425067c53d5dddc))
 * **ci:** give the Windows application typecheck four CPUs ([#20640](https://github.com/morluto/rea/issues/20640)) ([49a9f0a](https://github.com/morluto/rea/commit/49a9f0ac201e35fa95264fc425f3e8299709c794))
 * **ci:** group coverage locations by table across shard files ([#23924](https://github.com/morluto/rea/issues/23924)) ([fc3b132](https://github.com/morluto/rea/commit/fc3b1323b469446a36baa75474adaddb51c47dbf))
