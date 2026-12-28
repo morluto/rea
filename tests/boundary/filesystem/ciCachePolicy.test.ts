@@ -16,6 +16,8 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
+import { sparseCheckoutFiles } from "../../support/workflowGit.js";
 import {
   packageScriptNames,
   packageVerificationCommand,
@@ -1111,6 +1113,59 @@ it("shares the portable build cache for confirmed Windows tests", () => {
     expect(
       portableCache?.map((step) => evaluatePolicy(String(step.if), context)),
     ).toEqual([expected, expected]);
+  }
+});
+
+it("keeps Windows build and verifier inputs in every standalone native checkout", async () => {
+  const inputs = [
+    ".gitattributes",
+    ".npmrc",
+    ".nvmrc",
+    "package.json",
+    ".github/actions/windows-cross-compiler/action.yml",
+    ".github/actions/ubuntu-archive/action.yml",
+    ".github/actions/host-apt-packages/action.yml",
+    "native/windows/src/addon.cc",
+    "native/windows/src/authority.hpp",
+    "src/domain/dosMz.test.ts",
+    "src/domain/peCoffHeader.test.ts",
+    "src/domain/peOptionalHeader.test.ts",
+    "src/domain/peSectionHeader.test.ts",
+    "src/domain/windowsNativeArtifact.test.ts",
+    ...(await scriptImportClosure([
+      "scripts/build-windows-native.mjs",
+      "scripts/verify-windows-native-artifact.mjs",
+    ])),
+  ];
+  const inspection = "tests/fixtures/windows-native-inspection-failure.cc";
+  const boundary = "tests/fixtures/windows/processBoundary.cc";
+  for (const [file, job, ...fixtures] of [
+    ["ci.yml", "windows-native-build", inspection, boundary],
+    ["real-android-metadata.yml", "windows-native"],
+    ["real-client-registration.yml", "opencode-windows-native"],
+    ["real-cutter.yml", "windows-native-artifact"],
+    ["real-ghidra-windows.yml", "native-artifact", boundary],
+    ["real-jvm-source.yml", "windows-native"],
+  ] as const) {
+    const entry = workflows.find((item) => item.file === file);
+    const steps = entry?.workflow.jobs?.[job]?.steps;
+    const checkout = steps?.find((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    )?.with;
+    expect(checkout?.["sparse-checkout-cone-mode"], file).toBe(false);
+    const rules = z.string().parse(checkout?.["sparse-checkout"]);
+    const root = await createTestTempDirectory("rea-windows-checkout-");
+    const selected = await sparseCheckoutFiles(root, rules, [
+      ...inputs,
+      inspection,
+      boundary,
+      "scripts/prepare.mjs",
+      "scripts/lib/test-projects.mjs",
+      "src/domain/sqlite/other.ts",
+      "tests/fixtures/temporaryDirectory.ts",
+      "website/worker.mjs",
+    ]);
+    expect(selected, file).toEqual([...inputs, ...fixtures].toSorted());
   }
 });
 
