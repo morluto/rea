@@ -11,8 +11,10 @@ export const PR_CI_HEALTH_INPUTS = [
 ];
 
 export const FULL_COVERAGE_REPORT_INPUTS = [
+  "scripts/ci/coverage-blob-reporter.mjs",
   "scripts/ci/coverage-files-reporter.mjs",
   "scripts/ci/coverage-merge-provider.mjs",
+  "scripts/ci/coverage-ranges.mjs",
 ];
 
 export const SHARED_BOUNDARY =

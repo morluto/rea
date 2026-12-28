@@ -357,8 +357,10 @@ it("selects the policy tests for changes to the pull request title workflow", ()
 });
 
 it.each([
+  "scripts/ci/coverage-blob-reporter.mjs",
   "scripts/ci/coverage-files-reporter.mjs",
   "scripts/ci/coverage-merge-provider.mjs",
+  "scripts/ci/coverage-ranges.mjs",
 ])("selects the full-coverage report tests for %s", (path) => {
   const owners = [
     "tests/boundary/filesystem/ciChangeScope.test.ts",
@@ -383,8 +385,7 @@ it.each([
     );
   }
   for (const shared of [
-    "scripts/ci/coverage-blob-reporter.mjs",
-    "scripts/ci/coverage-ranges.mjs",
+    "scripts/ci/test-blob-reporter.mjs",
     "scripts/ci/junit-reporter.mjs",
     "scripts/ci/test-timing-reporter.mjs",
   ])
