@@ -1618,6 +1618,7 @@ it("passes every lane result and only the required outputs to the gate", async (
     changes: [
       "tier",
       "test_mode",
+      "test_shard_job",
       "confirm_apple_tests",
       "qualification_run_id",
       ...(await scopeFlags()),
