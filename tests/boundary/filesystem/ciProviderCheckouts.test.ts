@@ -64,10 +64,13 @@ it("keeps package, build and fixture inputs for runtime verifier checkouts", asy
     "package.json",
     "package-lock.json",
     "scripts/ci/install-npm-toolchain.mjs",
+    "scripts/ci/portable-build-cache.mjs",
+    "scripts/ci/static-task-context.mjs",
     "scripts/fixtures/javascript-recovery/package-lock.json",
     "scripts/fixtures/web-source-map-toolchain/package-lock.json",
     "scripts/prepare.mjs",
     "scripts/verify-browser-runtime.mjs",
+    "scripts/verify/managed/conformance.mjs",
     "src/main.ts",
     "tests/conformance/c/arm.c",
     "tests/conformance/ghidra/fixture-toolchain.mjs",
@@ -84,8 +87,11 @@ it("keeps package, build and fixture inputs for runtime verifier checkouts", asy
   const unrelated = [
     "CHANGELOG.md",
     "docs/releases/notes.json",
+    "scripts/lint/bindings.mjs",
     "scripts/test-website.py",
     "scripts/verify/advertised-schemas/tools/example.json",
+    "scripts/verify/architecture-guards.mjs",
+    "src/domain/desktop/zipArchive.fixture.ts",
     "src/domain/unrelated.test.ts",
     "tests/acceptance/unrelated.test.ts",
     "tests/conformance/ghidra/unrelated.test.ts",
@@ -103,13 +109,17 @@ it("keeps package, build and fixture inputs for runtime verifier checkouts", asy
   const sourceInputs = [...inputs].filter(
     (path) => !publication.some((prefix) => path.startsWith(prefix)),
   );
+  const javascript = "scripts/verify/javascript/recovery.mjs";
+  const recordedCrash = "scripts/verify/recorded-crash/public.mjs";
   for (const [rules, expected] of [
-    [source, sourceInputs],
-    [packaged, [...inputs]],
+    [source, [...sourceInputs, javascript]],
+    [packaged, [...inputs, recordedCrash]],
   ] as const) {
     const root = await createTestTempDirectory("rea-provider-checkout-");
     const selected = await sparseCheckoutFiles(root, [...rules][0]!, [
       ...inputs,
+      javascript,
+      recordedCrash,
       ...unrelated,
     ]);
     expect(selected).toEqual(expected.toSorted());

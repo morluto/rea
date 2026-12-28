@@ -29,7 +29,11 @@ jobs:
             /website/public/assets/licenses/
             !/CHANGELOG.md
             !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            !/scripts/lint/
+            !/scripts/verify/
+            /scripts/verify/managed/
+            /scripts/verify/recorded-crash/
+            !/src/**/*.fixture.ts
             !/tests/
             /tests/conformance/
             /tests/fixtures/historicalHar.ts
