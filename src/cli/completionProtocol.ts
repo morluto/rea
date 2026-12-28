@@ -203,12 +203,19 @@ export const completionScript = (
 const isFlagOption = (field: z.ZodType): boolean =>
   isCountOption(field) || declaredOptionType(field) instanceof z.ZodBoolean;
 
-const enumValues = (field: z.ZodType): readonly string[] | undefined => {
-  const option = declaredOptionType(field);
-  const type = option instanceof z.ZodArray ? option.element : option;
-  return type instanceof z.ZodEnum
-    ? type.options.map((value) => String(value))
-    : undefined;
+const enumValues = (type: unknown): readonly string[] | undefined => {
+  if (type instanceof z.ZodArray) return enumValues(type.element);
+  if (type instanceof z.ZodPreprocess) return enumValues(type.out);
+  if (type instanceof z.ZodEnum) return type.options.map(String);
+  if (type instanceof z.ZodLiteral) return Array.from(type.values, String);
+  if (!(type instanceof z.ZodUnion)) return undefined;
+  const values = new Set<string>();
+  for (const option of type.options) {
+    const candidates = enumValues(option);
+    if (candidates === undefined) return undefined;
+    for (const candidate of candidates) values.add(candidate);
+  }
+  return [...values];
 };
 
 const optionKey = (
@@ -250,7 +257,7 @@ const valueCandidates = (
   const key = optionKey(option, options, alias);
   if (key === undefined) return undefined;
   const field = (options.shape as Record<string, z.ZodType>)[key]!;
-  const values = enumValues(field);
+  const values = enumValues(declaredOptionType(field));
   if (values !== undefined)
     return values
       .filter((value) => value.startsWith(current))
