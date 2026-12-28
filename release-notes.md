@@ -3407,6 +3407,7 @@
 * **ci:** narrow ambient host guard scans ([#23941](https://github.com/morluto/rea/issues/23941)) ([b952d22](https://github.com/morluto/rea/commit/b952d2262ecd9648eac501a1c2f2048d774b6983))
 * **ci:** narrow SQLite runtime checkouts ([#26018](https://github.com/morluto/rea/issues/26018)) ([0b718fc](https://github.com/morluto/rea/commit/0b718fc039b4355909a7583b69544e1ff07b0b01))
 * **ci:** narrow the portable report checkout ([#23525](https://github.com/morluto/rea/issues/23525)) ([35aa0ab](https://github.com/morluto/rea/commit/35aa0ab98c65bc537d6193633c0bd59904aa7e50))
+* **ci:** narrow the report checkout after a passing fast suite ([#26024](https://github.com/morluto/rea/issues/26024)) ([a155cec](https://github.com/morluto/rea/commit/a155cecd96e1b93a838cc278d74d9c9b45b06276))
 * **ci:** narrow Windows native build checkouts ([#20707](https://github.com/morluto/rea/issues/20707)) ([2b07685](https://github.com/morluto/rea/commit/2b076855aad93fcde52b00e22bdb5afcb89361c0))
 * **ci:** narrow Windows native build checkouts ([#26023](https://github.com/morluto/rea/issues/26023)) ([45101a4](https://github.com/morluto/rea/commit/45101a4e7cdeefdfa274ff237396bfad106266b8))
 * **ci:** omit duplicate file paths in coverage shards ([#23765](https://github.com/morluto/rea/issues/23765)) ([927c8a0](https://github.com/morluto/rea/commit/927c8a06dcfa4515c70dda1b9ff64a0217917fbd))
