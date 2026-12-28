@@ -9,7 +9,7 @@ import {
   xmlDraft,
 } from "./appTaskDraft.fixture.js";
 
-describe("bulk edits beyond the draft's suggestion limit", () => {
+describe("counts across independently edited lists", () => {
   it("checks a cleared list inside a ZIP even when ten fields change", () => {
     const file = "Documents/notes.zip";
     const archive = (value: string, inbox: string[]) =>
@@ -51,6 +51,71 @@ describe("bulk edits beyond the draft's suggestion limit", () => {
     expect(suggested).toHaveLength(10);
   });
 
+  it.each(["json", "zip", "xml"] as const)(
+    "checks a growing %s list alongside a change of kinds in another list",
+    (format) => {
+      const file = `Documents/board.${format}`;
+      const board = (types: string[], links: number) => {
+        const cards = types.map((type, i) => ({ id: type + String(i), type }));
+        const saved = Array.from({ length: links }, () => ({ type: "link" }));
+        if (format === "json") return { cards, saved };
+        if (format === "zip") return jsonStateArchive({ cards, saved });
+        return xml(
+          `<board><cards>${cards.map(({ id, type }) => `<item id="${id}" type="${type}"/>`).join("")}</cards><saved>${'<item type="link"/>'.repeat(links)}</saved></board>`,
+        );
+      };
+      const before = ["note", "note", "task", "task"];
+      const after = ["note", "note", "note", "task"];
+      const { suggested, guards } = draftFile(
+        file,
+        format,
+        board(before, 1),
+        board(after, 3),
+      );
+      const accepts = (types: string[], links: number) =>
+        passing(
+          file,
+          board(types, links),
+          [...suggested, ...guards],
+          format,
+        ).every(Boolean);
+      expect(accepts(after, 3)).toBe(true);
+      expect(accepts(after, 1)).toBe(false);
+      expect(accepts(before, 3)).toBe(false);
+    },
+  );
+
+  it("keeps a changed total when two kinds share a slot, but both kinds when they fit", () => {
+    const file = "Documents/board.json";
+    const note = { type: "note" };
+    const task = { type: "task" };
+    const before = { cards: [note, note, task, task], saved: [] };
+    const cards = [...before.cards, note, task];
+    const replay = (saved: string[]) => {
+      const { suggested, guards } = draftFile(file, "json", before, {
+        cards,
+        saved,
+      });
+      return (items: typeof cards) =>
+        passing(
+          file,
+          { cards: items, saved },
+          [...suggested, ...guards],
+          "json",
+        ).every(Boolean);
+    };
+    const both = replay(["one", "two"]);
+    expect(both(cards)).toBe(true);
+    expect(both([...before.cards, note])).toBe(false);
+    expect(both([...before.cards, task])).toBe(false);
+    const alone = replay(["one"]);
+    expect(alone(cards)).toBe(true);
+    expect(alone([...before.cards, note, note])).toBe(false);
+    expect(alone([...before.cards, task, task])).toBe(false);
+  });
+});
+
+describe("bulk edits beyond the draft's suggestion limit", () => {
   it.each(["json", "zip", "xml"] as const)(
     "keeps a %s total when an import spans more kinds than count slots",
     (format) => {

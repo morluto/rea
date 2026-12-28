@@ -102,7 +102,8 @@ operation `describe_desktop_application_task` and predicate type
   removing a line from a list requires keeping the list itself.
   For bulk edits to JSON arrays or XML lists, including those in readable
   ZIP entries, the draft reserves space for member counts within the ten
-  checks per file. If several kinds change and their individual counts cannot
+  checks per file. It gives separate lists a count each before using both
+  count slots for different kinds in one list. If individual counts cannot
   all be suggested, the draft prefers a changed total for the array or XML
   tag. For example, importing 15 cards of three kinds and replaying only 14
   fails the total even if the individual card checks all pass.

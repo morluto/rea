@@ -46,24 +46,37 @@ export const changedMemberCounts = <
   const groups = groupByNonNullKey(ordered, ({ list, tag }) =>
     JSON.stringify([list, tag]),
   );
-  const checks: Suggestion[] = [];
+  const eligible: {
+    size: number;
+    matching: Suggestion[];
+    total: Suggestion | undefined;
+  }[] = [];
   for (const group of groups.values()) {
     const matching: Suggestion[] = [];
     for (const item of group) {
       if (item.kind === undefined) continue;
       const specific = check(item);
       if (specific !== undefined) matching.push(specific);
-      if (matching.length + checks.length === MAX_COUNTS) break;
+      if (matching.length + eligible.length === MAX_COUNTS) break;
     }
+    const total =
+      group.length > 1 || group[0]!.kind === undefined
+        ? check(unfiltered(group[0]!))
+        : undefined;
+    if (total === undefined && matching.length === 0) continue;
+    eligible.push({ size: group.length, matching, total });
+    if (eligible.length === MAX_COUNTS) break;
+  }
+  const checks: Suggestion[] = [];
+  for (const [index, { size, matching, total }] of eligible.entries()) {
+    const reserved = eligible.length - index - 1;
+    const limit = MAX_COUNTS - reserved;
     if (
-      group[0]!.kind === undefined ||
-      (group.length > 1 && matching.length < group.length)
-    ) {
-      const total = check(unfiltered(group[0]!));
-      if (total !== undefined) checks.push(total);
-    }
-    checks.push(...boundedList(matching, MAX_COUNTS - checks.length).items);
-    if (checks.length >= MAX_COUNTS) break;
+      total !== undefined &&
+      (matching.length < size || checks.length + size > limit)
+    )
+      checks.push(total);
+    checks.push(...boundedList(matching, limit - checks.length).items);
   }
   return checks;
 };
