@@ -1,6 +1,16 @@
 import { execFile } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { createHash } from "node:crypto";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { createRequire } from "node:module";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { runInNewContext } from "node:vm";
 import { parse as parseToml } from "smol-toml";
@@ -309,32 +319,232 @@ it("keeps verifier sources in both read-only package checkouts", async () => {
     "sparse-checkout-cone-mode": false,
   });
   const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const closure = await scriptImportClosure([
+    "scripts/prepare.mjs",
+    "scripts/ci/verified-package.mjs",
+    "scripts/verify-release-artifact.mjs",
+    "scripts/ci/npm-release.mjs",
+    "scripts/verify-published-package.mjs",
+  ]);
+  expect(closure).toEqual(
+    expect.arrayContaining([
+      "scripts/release-npm-tag.mjs",
+      "scripts/verify-package-home.mjs",
+      "scripts/lib/package-command-owner.mts",
+      "scripts/lib/verifier-command-owner.mts",
+      "src/process/PrivateRuntimeRoot.ts",
+      "src/process/OwnedMcpStdioTransport.ts",
+      "src/providers/OwnedCommandCleanup.ts",
+      "src/resources/ArtifactResourceScope.ts",
+      "src/windows/WindowsOwnedProcess.ts",
+    ]),
+  );
   const inputs = [
-    ".nvmrc",
-    ".npmrc",
-    "package.json",
-    "package-lock.json",
-    ".github/actions/prepare-release-package/action.yml",
-    "patches/release-please+17.11.2.patch",
-    "src/main.ts",
-    ...(await scriptImportClosure([
-      "scripts/prepare.mjs",
-      "scripts/ci/verified-package.mjs",
-      "scripts/verify-release-artifact.mjs",
-      "scripts/ci/npm-release.mjs",
-      "scripts/verify-published-package.mjs",
-    ])),
+    ...new Set([
+      ".gitattributes",
+      ".nvmrc",
+      ".npmrc",
+      "package.json",
+      "package-lock.json",
+      "tsconfig.json",
+      ".github/actions/prepare-release-package/action.yml",
+      "patches/release-please+17.11.2.patch",
+      "scripts/verify-package-home.d.mts",
+      "scripts/lib/verifier-artifact-scope.mjs",
+      "src/main.ts",
+      ...closure,
+    ]),
   ];
-  const root = await createTestTempDirectory("rea-verify-checkout-");
-  const selected = await sparseCheckoutFiles(root, rules, [
-    ...inputs,
+  const contents = Object.fromEntries(
+    await Promise.all(
+      inputs.map(async (path) => [
+        path,
+        await readFile(new URL(`../../../${path}`, import.meta.url), "utf8"),
+      ]),
+    ),
+  );
+  const excluded = [
+    "CHANGELOG.md",
+    "src/application/InstalledReaPackage.ts",
+    "src/cli/adbCommands.ts",
+    "src/composition/binary.ts",
+    "scripts/verify/architecture-guards.mjs",
+    "scripts/fixtures/browser-module-site.mjs",
+    "tests/support/workflowGit.ts",
+    "native/windows/src/addon.cc",
+    "bridge/hopper_bridge.py",
+    ".agents/skills/reverse-engineer-anything/SKILL.md",
     "docs/releases/notes.json",
     "website/worker.mjs",
     "src/domain/skillManifest.test.ts",
     "tests/example.test.ts",
+  ];
+  const source = await createTestTempDirectory("rea-verify-checkout-source-");
+  await commitWorkflowInputs(source, {
+    ...contents,
+    ...Object.fromEntries(excluded.map((path) => [path, "excluded input"])),
+  });
+  const root = await createTestTempDirectory("rea-verify-checkout-");
+  await filteredWorkflowCheckout(source, root, rules, [
+    "--depth=1",
+    "--filter=blob:none",
   ]);
-  expect(selected).toEqual(inputs.toSorted());
+  await workflowGit(root, ["config", "protocol.allow", "never"]);
+  const head = await workflowGit(source, ["rev-parse", "HEAD"]);
+  expect(await workflowGit(root, ["rev-parse", "HEAD"])).toBe(head);
+  expect(
+    (await listFixtureFiles(root)).filter((path) => !path.startsWith(".git/")),
+  ).toEqual(inputs.toSorted());
+  for (const [path, content] of Object.entries(contents))
+    expect(await readFile(join(root, path), "utf8")).toBe(content);
+  await verifySparseReleasePreparation(root);
+  await rm(join(root, "node_modules"), { recursive: true });
+  for (const directory of ["node_modules", "dist"])
+    await symlink(
+      fileURLToPath(new URL(`../../../${directory}`, import.meta.url)),
+      join(root, directory),
+      "junction",
+    );
+  await verifySparseReleaseProvenance(root, head);
+  await verifySparseReleaseRuntime(root);
 });
+
+async function verifySparseReleasePreparation(root: string) {
+  const require = createRequire(import.meta.url);
+  const upstream = dirname(require.resolve("release-please/package.json"));
+  const dependency = join(root, "node_modules/release-please");
+  const patch = join(root, "patches/release-please+17.11.2.patch");
+  const members = [
+    ...(await readFile(patch, "utf8")).matchAll(/^\+\+\+ b\/(.+)$/gmu),
+  ].map((match) => z.string().parse(match[1]));
+  for (const member of ["package.json", ...members]) {
+    await mkdir(dirname(join(dependency, member)), { recursive: true });
+    await copyFile(join(upstream, member), join(dependency, member));
+  }
+  await workflowGit(dependency, ["apply", "--reverse", patch]);
+  const prepare = () =>
+    execFileAsync(process.execPath, ["scripts/prepare.mjs"], {
+      cwd: root,
+      env: { ...process.env, HUSKY: "0", GIT_ALLOW_PROTOCOL: "" },
+    });
+  await prepare();
+  await workflowGit(dependency, ["apply", "--check", "--reverse", patch]);
+  await prepare();
+  const metadata = join(dependency, "package.json");
+  const original = await readFile(metadata, "utf8");
+  await writeFile(metadata, JSON.stringify({ version: "0.0.0" }));
+  await expect(prepare()).rejects.toMatchObject({
+    stderr: expect.stringContaining("requires release-please 17.11.2"),
+  });
+  await writeFile(metadata, original);
+  const member = z.string().parse(members[0]);
+  await writeFile(join(dependency, member), "mismatched dependency\n");
+  await expect(prepare()).rejects.toMatchObject({
+    stderr: expect.stringContaining("does not match the installed source"),
+  });
+}
+
+async function verifySparseReleaseProvenance(root: string, head: string) {
+  const { version } = z
+    .object({ version: z.string() })
+    .parse(JSON.parse(await readFile(join(root, "package.json"), "utf8")));
+  const directory = join(root, ".cache/verified-package");
+  const archive = "retained package fixture";
+  const manifest = {
+    schemaVersion: 2,
+    sourceSha: head,
+    runId: 123,
+    runAttempt: 2,
+    platform: "linux",
+    architecture: "x64",
+    packageVersion: version,
+    nodeVersion: process.version,
+    releaseTag: version.includes("-") ? "next" : "latest",
+    sha256: createHash("sha256").update(archive).digest("hex"),
+  };
+  await writeFixtureFiles(directory, { "package.tgz": archive });
+  const output = join(root, "github-output");
+  const validate = () =>
+    execFileAsync(
+      process.execPath,
+      ["scripts/ci/verified-package.mjs", "validate", directory],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          GIT_ALLOW_PROTOCOL: "",
+          GITHUB_SHA: head,
+          GITHUB_RUN_ID: "123",
+          GITHUB_RUN_ATTEMPT: "2",
+          GITHUB_OUTPUT: output,
+        },
+      },
+    );
+  await writeFile(join(directory, "manifest.json"), JSON.stringify(manifest));
+  await writeFile(output, "");
+  expect((await validate()).stdout.trim()).toBe(join(directory, "package.tgz"));
+  expect(await readFile(output, "utf8")).toBe(
+    `tarball=${join(directory, "package.tgz")}\nversion=${version}\n`,
+  );
+  for (const [override, diagnostic] of [
+    [{ sourceSha: "c".repeat(40) }, "source SHA mismatch"],
+    [{ runId: 124 }, "workflow run ID mismatch"],
+    [{ runAttempt: 3 }, "workflow run attempt is from the future"],
+    [{ nodeVersion: "v0.0.0" }, "Node.js version mismatch"],
+    [{ sha256: "c".repeat(64) }, "tarball SHA-256 mismatch"],
+    [
+      { releaseTag: manifest.releaseTag === "latest" ? "next" : "latest" },
+      "release tag mismatch",
+    ],
+  ] as const) {
+    await writeFile(
+      join(directory, "manifest.json"),
+      JSON.stringify({ ...manifest, ...override }),
+    );
+    await writeFile(output, "");
+    await expect(validate()).rejects.toMatchObject({
+      stderr: expect.stringContaining(diagnostic),
+    });
+    expect(await readFile(output, "utf8")).toBe("");
+  }
+}
+
+async function verifySparseReleaseRuntime(root: string) {
+  await expect(
+    execFileAsync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+globalThis.fetch = async () => { throw new Error("Unexpected network request"); };
+const { PACKAGE_METADATA } = await import("#dist/generatedPackageMetadata.js");
+const metadata = JSON.parse(await readFile("package.json", "utf8"));
+assert.equal(PACKAGE_METADATA.version, metadata.version);
+const { withVerifierArtifactScope } = await import("./scripts/lib/verifier-artifact-scope.mjs");
+assert.equal(await withVerifierArtifactScope(async () => "restored runtime"), "restored runtime");
+await import("./scripts/lib/release-package-canary.mjs");
+const { VerifierFixture } = await import("./scripts/lib/verifier-fixture.mjs");
+const fixture = await VerifierFixture.open({ parent: process.cwd(), prefix: "owned-source-" });
+await fixture.release();
+const { createOwnedMcpStdioTransport } = await import("./scripts/lib/owned-mcp-stdio.mjs");
+const transport = await createOwnedMcpStdioTransport({ command: process.execPath, arguments: [] });
+await transport.close();
+const { withPackageVerifierCommands } = await import("./scripts/lib/verify-package-commands.mjs");
+let released = false;
+await withPackageVerifierCommands({ path: process.cwd(), close: async () => { released = true; } }, async (commands) => {
+  const result = await commands.exec(process.execPath, ["-e", "process.stdout.write('loaded source owner')"]);
+  assert.equal(result.stdout, "loaded source owner");
+});
+assert.equal(released, true);
+`,
+      ],
+      { cwd: root, env: { ...process.env, GIT_ALLOW_PROTOCOL: "" } },
+    ),
+  ).resolves.toMatchObject({ stdout: "" });
+}
 
 it("sizes proposals offline without fetching historical trees", async () => {
   const { steps } = (await readReleaseWorkflow()).jobs["release-proposal"];
