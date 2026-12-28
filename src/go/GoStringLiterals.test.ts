@@ -516,6 +516,7 @@ it("indexes 25,000 Mach-O load regions and sections without quadratic stalls and
       offset,
       size: slotBytes,
       file_backed: true,
+      read_only_declared: index === 0,
       read_only: index === 0,
       compressed: false,
     });
@@ -735,6 +736,7 @@ it.each([
           offset: 0,
           size: 16,
           file_backed: true,
+          read_only_declared: true,
           read_only: true,
           compressed: false,
         },
@@ -753,6 +755,7 @@ it.each([
           offset: 16,
           size: 16,
           file_backed: true,
+          read_only_declared: false,
           read_only: false,
           compressed: false,
         },

@@ -435,7 +435,7 @@ export class GpuInventory {
         this.examined_sections++;
         if (
           section.format !== "macho" ||
-          !section.read_only ||
+          !section.read_only_declared ||
           section.declared_range.size === 0n
         )
           continue;

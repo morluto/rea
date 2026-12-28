@@ -235,6 +235,7 @@ const readMachoImageCore = (
             fileBytes,
             section: parsedSection.value,
             protection,
+            segmentName: name,
             segmentMapping: mapping ?? null,
             segmentUnmapped: unmapped,
             unmapped: unmapped || mapping === undefined,
@@ -277,6 +278,7 @@ const machoImageSection = ({
   fileBytes,
   section,
   protection,
+  segmentName,
   segmentMapping,
   segmentUnmapped,
   unmapped,
@@ -285,6 +287,7 @@ const machoImageSection = ({
   readonly fileBytes: number;
   readonly section: MachoSectionHeader;
   readonly protection: number;
+  readonly segmentName: string;
   readonly segmentMapping: FileMapping | null;
   readonly segmentUnmapped: boolean;
   readonly unmapped: boolean;
@@ -304,7 +307,9 @@ const machoImageSection = ({
     ? { offset: 0, size: 0, file_backed: false }
     : declaredRange;
   const fileBacked = range.file_backed && backing.issue === null;
-  const readOnly =
+  const readOnlyDeclared =
+    !segmentUnmapped &&
+    segmentName !== "__PAGEZERO" &&
     (protection & 1) !== 0 &&
     (protection & 2) === 0 &&
     (flags & 0x80000400) === 0 &&
@@ -326,7 +331,8 @@ const machoImageSection = ({
     ...range,
     file_backed: fileBacked,
     on_disk: declaredRange.file_backed && backing.onDisk,
-    read_only: readOnly,
+    read_only_declared: readOnlyDeclared,
+    read_only: fileBacked && readOnlyDeclared,
     compressed: false,
   };
 };
