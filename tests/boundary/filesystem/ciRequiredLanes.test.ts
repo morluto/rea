@@ -932,23 +932,25 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     }),
   });
   const plan = await readFile(output, "utf8");
-  expect(plan).toContain("test_shards_built_only=true\n");
+  const shardRules = z
+    .string()
+    .min(1)
+    .parse(plan.match(/^test_shard_checkout=(.+)$/mu)?.[1]);
   const checkout = plan.match(/^test_x64_checkout=(.+)$/mu)?.[1];
   const sourceRules = z
     .string()
     .min(1)
     .parse(plan.match(/^test_source_checkout=(.+)$/mu)?.[1]);
   expect(jobs.changes?.outputs).toMatchObject({
-    test_shards_built_only: "${{ steps.plan.outputs.test_shards_built_only }}",
+    test_shard_checkout: "${{ steps.plan.outputs.test_shard_checkout }}",
     test_source_checkout: "${{ steps.plan.outputs.test_source_checkout }}",
     test_x64_checkout: "${{ steps.plan.outputs.test_x64_checkout }}",
   });
   const selection = (
     job: string,
-    builtOnly: string,
+    shards = shardRules,
     arch = "ARM64",
     patterns = "",
-    mode = "full",
     sources = sourceRules,
   ) => {
     const context = {
@@ -958,8 +960,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       needs: {
         changes: {
           outputs: {
-            test_shards_built_only: builtOnly,
-            test_mode: mode,
+            test_shard_checkout: shards,
             test_source_checkout: sources,
             test_x64_checkout: patterns,
             test_shard_job: job === "test-shard-broad" ? job : "test-shard",
@@ -976,19 +977,19 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       .filter(Boolean)
       .join("\n");
   };
-  const all = selection("test-shard", "false");
-  const built = selection("test-shard", "true");
-  const x64 = selection("test-shard", "true", "X64", checkout);
+  const all = selection("test-shard", "");
+  const built = selection("test-shard");
+  const x64 = selection("test-shard", shardRules, "X64", checkout);
   for (const job of allTestJobs)
-    expect(selection(job, "true", "X64", checkout)).toBe(all);
+    expect(selection(job, shardRules, "X64", checkout)).toBe(all);
   expect(selection("test-shard", "", "X64")).toBe(all);
-  expect(selection("test-shard", "true", "X64")).toBe(built);
-  expect(selection("test-shard-broad", "true", "ARM64", checkout)).toBe(built);
-  expect(selection("test-shard-broad", "true", "X64", checkout)).toBe(x64);
-  const sourceOnly = selection("test-source", "true");
-  for (const job of ["test-shard", "test-shard-broad"])
-    expect(selection(job, "false", "ARM64", "", "selected")).toBe(sourceOnly);
-  expect(selection("test-source", "true", "ARM64", "", "full", "")).toBe(all);
+  expect(selection("test-shard", shardRules, "X64")).toBe(built);
+  expect(selection("test-shard-broad", shardRules, "ARM64", checkout)).toBe(
+    built,
+  );
+  expect(selection("test-shard-broad", shardRules, "X64", checkout)).toBe(x64);
+  const sourceOnly = selection("test-source");
+  expect(selection("test-source", shardRules, "ARM64", "", "")).toBe(all);
   const sourceInputs = [
     "src/application/Update.test.ts",
     "tests/evaluation/providerLifecycleCoverage.test.ts",
@@ -1068,7 +1069,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   ];
   for (const [paths, suites] of [
     [
-      selection("static", "true", "X64", checkout),
+      selection("static", shardRules, "X64", checkout),
       [contributions, ...sourceTests, ...otherTests],
     ],
     [all, [...sourceTests, ...otherTests]],
