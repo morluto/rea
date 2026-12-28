@@ -1759,10 +1759,12 @@ For edits to the Nix checks and VM fixtures listed in `NIX_CHECK_INPUTS`,
 fast PRs run the archive, registration, toolchain and Nix workflow tests
 alongside affected tests. The Nix workflow still checks both Linux
 architectures. Only test files, `CHANGELOG.md`, `CONTRIBUTING.md` and the
-installation guide may accompany these edits. When only affected tests
-require macOS, that host runs the selected tests. Direct Apple inputs keep
-both native jobs. Package definitions, modules, toolchain inputs, unknown
-paths and missing checks keep the full portable suite.
+installation guide may accompany these edits. With a complete selection,
+the Nix checks do not trigger the Linux npm package baseline. Direct
+package tests still require it. When only affected tests require macOS,
+that host runs the selected tests. Direct Apple inputs keep both native
+jobs. Package definitions, modules, toolchain inputs, unknown paths and
+missing checks keep the full portable suite and package baseline.
 
 Verifier scripts (`scripts/verify-*.mjs`, `scripts/verify/**/*.mjs`) and shared
 script libraries (`scripts/lib/*`, when no untraced consumer imports or names
