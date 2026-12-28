@@ -298,6 +298,7 @@ jobs:
             ${{ github.job != 'static' && github.job != 'static-deep' && '!/docs/*.md' || '' }}
             /docs/apk-signature.md
             /docs/ci-analysis.md
+            ${{ github.job != 'static' && github.job != 'static-deep' && github.job != 'build' && '!/scripts/verify/advertised-schemas/tools/' || '' }}
             ${{ github.job != 'static' && github.job != 'static-deep' && '!/docs/guides/' || '' }}
             /docs/guides/runtime/process-capture.md
             /docs/guides/web/browser-scenario-contract.md
