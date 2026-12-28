@@ -258,15 +258,22 @@ export const publishCliEvidenceOutcome = async (
 
 export const budgetUndeliveredFailure = async (
   outcome: CliOutcome,
-  input: Pick<
-    CliEvidencePublication,
-    "operation" | "signal" | "callerInputPath"
-  >,
+  {
+    operation,
+    signal,
+    values,
+  }: Pick<CliEvidencePublication, "operation" | "signal"> & {
+    readonly values: Readonly<Record<string, unknown>>;
+  },
 ): Promise<CliOutcome> =>
-  outcome instanceof CliAnalysisFailure
+  outcome instanceof CliAnalysisFailure && values.sensitiveValue === undefined
     ? publishCliEvidenceOutcome(outcome, {
-        ...input,
-        detail: undefined,
+        operation,
+        signal,
+        ...(typeof values.path === "string"
+          ? { callerInputPath: values.path }
+          : {}),
+        detail: values.detail === "complete" ? "complete" : undefined,
         evidenceOutput: undefined,
         rerunRecoversResult: false,
       })

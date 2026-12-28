@@ -8,6 +8,7 @@ import {
 } from "../cliLogging.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { err } from "../domain/result.js";
+import { budgetUndeliveredFailure } from "./analysisEvidenceDelivery.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { describeContractCommand } from "./contractCliDescription.js";
 import { withoutDefault } from "./contractCliSchemaProjection.js";
@@ -317,7 +318,12 @@ export const registerRoutedCommand = (
               signal,
               sharedJson,
             );
-            if (!shared.ok) return shared.error;
+            if (!shared.ok)
+              return budgetUndeliveredFailure(shared.error, {
+                operation: routes[0]!.description.contract.name,
+                signal,
+                values,
+              });
             let route = routes.at(-1)!;
             for (const candidate of routes)
               if (
@@ -353,7 +359,12 @@ export const registerRoutedCommand = (
                 remainingJson: ownJsonInputs(description, sharedJson),
               },
             );
-            if (!admitted.ok) return admitted.error;
+            if (!admitted.ok)
+              return budgetUndeliveredFailure(admitted.error, {
+                operation: description.contract.name,
+                signal,
+                values,
+              });
             return finishContractOutcome(
               await route.run(admitted.value.input, {
                 signal,

@@ -794,8 +794,9 @@ the caller chose `detail: "complete"` (CLI `--detail complete` or
 retained or paged (CLI retention off or failed): the budget never withholds
 a failure. Input refusals the MCP SDK builds are budgeted the same way. CLI
 analysis commands without `--detail`, such as `rea inspect-pcap-capture`,
-budget their failures too; their successful results stay complete. Add
-`--no-retain` to print such a failure whole.
+budget their failures too; their successful results stay complete. A
+refusal of any command's input is budgeted the same way. Add `--no-retain` to
+print such a failure whole.
 
 Recovery: pass `detail: "complete"` (CLI `--detail complete`) for everything
 inline on one call, or raise the setting for the runtime with

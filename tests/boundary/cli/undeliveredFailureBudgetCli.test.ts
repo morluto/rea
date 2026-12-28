@@ -4,7 +4,11 @@ import pino from "pino";
 import { expect, it } from "vitest";
 
 import { inspectAnalysisView } from "../../../src/application/analysisView/AnalysisViewService.js";
+import { createCli } from "../../../src/cli.js";
+import { budgetUndeliveredFailure } from "../../../src/cli/analysisEvidenceDelivery.js";
+import { withCliEvidencePublication } from "../../../src/cli/cliEvidencePublication.js";
 import { createCliShell } from "../../../src/cli/cliShell.js";
+import { cliFailureOutcome } from "../../../src/cliLogging.js";
 import { cliRetainedEvidenceDirectory } from "../../../src/cli/cliEvidenceRetention.js";
 import { registerPcapCommands } from "../../../src/cli/pcapCommands.js";
 import {
@@ -132,3 +136,82 @@ it.each([
     expect(await retained()).toEqual([]);
   },
 );
+
+const unfinished = Array.from({ length: 1000 }, () => ({ kind: "wait" }));
+
+it.each([
+  [
+    "capture-native-ui-scenario",
+    [
+      "/nonexistent/app",
+      "--pid",
+      "1",
+      "--window-id",
+      "1",
+      "--steps",
+      JSON.stringify(unfinished),
+    ],
+  ],
+  ["validate-browser-scenario", [JSON.stringify({ actions: unfinished })]],
+] as const)(
+  "bounds an over-budget input refusal of %s",
+  async (command, argv) => {
+    const root = await createTestTempDirectory("rea-input-refusal-");
+    const environment = {
+      HOME: root,
+      XDG_CACHE_HOME: join(root, "cache"),
+      NO_UPDATE_NOTIFIER: "1",
+    };
+    const previous = process.exitCode;
+    let stdout = "";
+    try {
+      await createCli(environment).serve([command, ...argv, "--json"], {
+        env: environment,
+        exit: () => undefined,
+        stdout: (text) => {
+          stdout += text;
+        },
+      });
+    } finally {
+      process.exitCode = previous;
+    }
+    const failure = JSON.parse(stdout) as Failure;
+    expect(failure.code).toBe("invalid_request");
+    expect(Buffer.byteLength(JSON.stringify(failure))).toBeLessThanOrEqual(
+      DEFAULT_AGENT_RESULT_BUDGET_BYTES,
+    );
+    expect(failure.details).toMatchObject({
+      [OMITTED_FAILURE_DETAILS]: ["issues"],
+      [FAILURE_DELIVERY]: { retained: "cache-file" },
+    });
+  },
+);
+
+it.each([
+  ["the caller asked for complete detail", { detail: "complete" }],
+  ["the caller marked a value sensitive", { sensitiveValue: ["secret"] }],
+])("keeps the failure whole and unsaved when %s", async (_, values) => {
+  const directory = join(
+    await createTestTempDirectory("rea-whole-failure-"),
+    "evidence",
+  );
+  const outcome = cliFailureOutcome(
+    new AnalysisResourceConstraintError(
+      "inspect_pcap_capture",
+      "capacity",
+      "The fixture reader stopped at its output limit.",
+      { captured_stdout: CAPTURED },
+    ),
+  );
+  const finished = await withCliEvidencePublication(
+    () =>
+      budgetUndeliveredFailure(outcome, {
+        operation: "inspect_pcap_capture",
+        signal: new AbortController().signal,
+        values,
+      }),
+    { retention: { directory, capBytes: 1024 * 1024 * 1024 } },
+  );
+  expect(finished.value).toEqual(outcome.value);
+  await expect(readdir(directory)).rejects.toMatchObject({ code: "ENOENT" });
+});

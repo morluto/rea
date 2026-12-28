@@ -84,7 +84,7 @@ const admitDirectory = async (
   rejectResolvedDirectory: ((path: string) => string | undefined) | undefined,
 ): Promise<Result<string, string>> => {
   const target =
-    inputPath === undefined ? undefined : await realpath(inputPath);
+    inputPath === undefined ? undefined : await canonicalCallerPath(inputPath);
   const reject = (path: string) =>
     target !== undefined && isPathWithinRoot(target, path)
       ? "The retained-Evidence cache is inside the input directory. Choose a cache outside the input or use --detail complete."

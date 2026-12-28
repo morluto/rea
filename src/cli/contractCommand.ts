@@ -134,17 +134,13 @@ export const finishContractOutcome = async (
     signal,
     delivery,
   }: Pick<ContractCommandContext, "operation" | "signal" | "delivery">,
-  { path }: Readonly<Record<string, unknown>>,
+  values: Readonly<Record<string, unknown>>,
   binding: Parameters<typeof projectCliResult>[1],
   outputSchema?: z.ZodType,
 ): Promise<CliOutcome> =>
   projectCliResult(
     delivery === undefined
-      ? await budgetUndeliveredFailure(outcome, {
-          operation,
-          signal,
-          ...(typeof path === "string" ? { callerInputPath: path } : {}),
-        })
+      ? await budgetUndeliveredFailure(outcome, { operation, signal, values })
       : outcome,
     binding,
     outputSchema,
@@ -321,7 +317,12 @@ export const registerContractCommand = <
               values,
               signal,
             );
-            if (!admitted.ok) return admitted.error;
+            if (!admitted.ok)
+              return budgetUndeliveredFailure(admitted.error, {
+                operation: selected.contract.name,
+                signal,
+                values,
+              });
             const operations = contractDescriptionOperations(selected);
             const resultBinding =
               description.evidenceTargets === undefined
