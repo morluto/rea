@@ -1617,6 +1617,12 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   expect(output).toContain("test_shard_job=test-shard\n");
   expect(output).toContain('test_shards=["1/1"]\n');
   expect(output).toContain("test_x64_checkout=\n");
+  const checkout = JSON.stringify(
+    ["!/src/*/", "!/tests/*/", ...selected.map((path) => `/${path}`)].join(
+      "\n",
+    ),
+  );
+  expect(output).toContain(`test_report_checkout=${checkout}\n`);
 
   expect(
     await runPlanScript(directory, base, head, { full: true }),
@@ -1665,6 +1671,33 @@ it("selects the tests a pull request affects and runs everything when it cannot 
       reason: "No test imports, names or sits beside a changed path",
     },
   });
+});
+
+it("keeps the report checkout broad for symlinks and sparse pattern characters", async () => {
+  const { directory, base } = await fixture();
+  const source = join(directory, ".git", "target");
+  await writeFile(source, "provider.ts");
+  const blob = (await git(directory, ["hash-object", "-w", source])).trim();
+  let parent = base;
+  for (const [mode, path] of [
+    ["120000", "tests/composition/link.test.ts"],
+    ["100644", "tests/composition/[item].test.ts"],
+  ] as const) {
+    await git(directory, [
+      "update-index",
+      "--add",
+      "--cacheinfo",
+      `${mode},${blob},${path}`,
+    ]);
+    const head = await commitIndex(directory);
+    expect(await runPlanScript(directory, parent, head)).toMatchObject({
+      testSelection: { mode: "selected", files: [path] },
+    });
+    expect(await readFile(join(directory, "scope-output"), "utf8")).toContain(
+      "test_report_checkout=\n",
+    );
+    parent = head;
+  }
 });
 
 it("records an over-cap prediction separately and shards a smaller change", async () => {

@@ -107,6 +107,23 @@ export const gitRepository = (
       return changes;
     },
     readFile: (revision, path) => git("show", `${revision}:${path}`),
+    regularFilesAtHead: (paths) => {
+      const modes = git(
+        "--literal-pathspecs",
+        "ls-tree",
+        "-rz",
+        "--format=%(objectmode)",
+        "HEAD",
+        "--",
+        ...paths,
+      )
+        .split("\0")
+        .filter(Boolean);
+      return (
+        modes.length === paths.length &&
+        modes.every((mode) => mode === "100644" || mode === "100755")
+      );
+    },
     listFiles: (revision, directories) =>
       git("ls-tree", "-r", "-z", "--name-only", revision, "--", ...directories)
         .split("\0")

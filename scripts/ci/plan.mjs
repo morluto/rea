@@ -109,6 +109,21 @@ if (process.env.GITHUB_OUTPUT)
             (path) => projectForTest(path).group === "built",
           )),
       test_x64_shards: JSON.stringify(linuxX64TestShards(tier, testSelection)),
+      test_report_checkout:
+        tier === "fast" &&
+        testSelection.mode === "selected" &&
+        testSelection.files.every((path) =>
+          /^(src|tests)\/[\w./-]+\.test\.ts$/u.test(path),
+        ) &&
+        repository.regularFilesAtHead(testSelection.files)
+          ? JSON.stringify(
+              [
+                "!/src/*/",
+                "!/tests/*/",
+                ...testSelection.files.map((path) => `/${path}`),
+              ].join("\n"),
+            )
+          : "",
       test_x64_checkout:
         tier === "fast" && testSelection.mode === "full"
           ? JSON.stringify(
