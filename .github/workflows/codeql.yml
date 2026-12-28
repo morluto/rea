@@ -42,7 +42,7 @@ jobs:
        (vars.REA_CODEQL_ADVANCED == '' && github.repository == 'morluto/rea' &&
         github.event.pull_request.head.repo.fork))
     name: Select production languages
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       languages: ${{ steps.scope.outputs.languages }}
