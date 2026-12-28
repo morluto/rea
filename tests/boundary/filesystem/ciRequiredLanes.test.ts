@@ -1014,6 +1014,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
         ...sourceInputs,
         "tests/acceptance/unrelated.test.ts",
         "tests/boundary/filesystem/unrelated.test.ts",
+        "tests/conformance/providers/hopper/realHopperSearch.test.ts",
         "tests/process-global/unrelated.test.ts",
       ],
     ),
@@ -1067,6 +1068,10 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   const sourceTests = [
     "src/domain/example.test.ts",
     "src/application/other.test.ts",
+    "src/application/Setup.test.ts",
+    "src/contracts/unrelated.test.ts",
+    "tests/composition/unrelated.test.ts",
+    "tests/evaluation/ciTestSelection.test.ts",
   ];
   const inputs = [
     ".github/actions/npm-cache/action.yml",
@@ -1102,9 +1107,10 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "src/windows/WindowsNativeLoader.test.ts",
     "tests/acceptance/example.test.ts",
     "tests/boundary/example.test.ts",
-    "tests/process-global/example.test.ts",
+    "tests/composition/reverseEngineering.test.ts",
     "tests/conformance/providers/hopper/realHopperSearch.test.ts",
-    "tests/evaluation/ciTestSelection.test.ts",
+    "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+    "tests/process-global/example.test.ts",
   ];
   const contributions = "docs/releases/7.1.0.contributions.json";
   const published = [
