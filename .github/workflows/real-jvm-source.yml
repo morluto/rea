@@ -126,8 +126,11 @@ jobs:
             /*
             !/docs/
             !/website/
+            !/.cursor-plugin/
+            !/.github/workflows/
             !/CHANGELOG.md
             !/assets/rea-plugin.png
+            !/licenses/
             !/scripts/*website*.py
             !/scripts/verify/advertised-schemas/
             !/src/**/*.test.ts
