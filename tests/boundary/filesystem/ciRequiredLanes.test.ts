@@ -1227,15 +1227,14 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   for (const suite of ["capabilities", "portable", "package"])
     expect(checkout("windows-curated", suite)).toEqual(source);
   const deep = checkout("static-deep");
-  expect(checkout("windows-curated", "typecheck")).toEqual(deep);
   expect(checkout("static")).toEqual({
     ...deep,
     "fetch-depth": expect.any(String),
   });
   const build = checkout("build");
+  expect(checkout("windows-curated", "typecheck")).toEqual(build);
   for (const profile of [source, build, deep])
     expect(profile?.["sparse-checkout-cone-mode"]).toBe(false);
-  const buildRules = z.string().parse(build?.["sparse-checkout"]);
   const output = join(await createTestTempDirectory("rea-shard-plan-"), "plan");
   await executeWorkflowFixture(process.execPath, ["scripts/ci/plan.mjs"], {
     env: workflowFixtureEnvironment({
@@ -1382,7 +1381,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     });
   const portable = selection("windows-curated", { suite: "portable" });
   const typecheck = selection("windows-curated", { suite: "typecheck" });
-  expect(typecheck).toBe(selection("static-deep", x64Inputs));
+  const buildRules = selection("build");
   const windows = selection("windows-curated", { suite: "capabilities" });
   const packaged = selection("windows-curated", { suite: "package" });
   expect(
@@ -1467,7 +1466,11 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     ...LINUX_X64_BUILT_TEST_FILES,
     "tests/boundary/support.ts",
     "src/domain/support.ts",
-    "tests/fixtures/images/example.jpg",
+    "tests/fixtures/worker.mjs",
+    "tests/conformance/native/helper.mts",
+    "tests/support/example.jsx",
+    "tests/support/package.json",
+    "tests/fixtures/data.json",
     "docs/.vitepress/config.ts",
     "docs/.vitepress/documentation.ts",
     "README.md",
@@ -1481,7 +1484,14 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "website/README.md",
     "website/locales/languages.json",
   ];
+  const runtimeFixtures = [
+    "tests/fixtures/images/example.jpg",
+    "tests/fixtures/openapi/example.txt",
+    "tests/conformance/android/Example.java",
+    "tests/support/example.py",
+  ];
   const publicationInputs = [
+    ...runtimeFixtures,
     ...portableInputs,
     "assets/README.md",
     "docs/releases/notes.md",
@@ -1533,8 +1543,9 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   for (const [paths, suites] of [
     [selection("static", x64Inputs), [contributions, ...formatted]],
     [
-      typecheck,
+      selection("static-deep", x64Inputs),
       [
+        ...runtimeFixtures,
         ...siteRuntimeInputs,
         ...siteChecks,
         ...sharedSiteInputs,
@@ -1544,6 +1555,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       ],
     ],
     [buildRules, [toolSummary, ...sourceTests, ...otherTests]],
+    [typecheck, [...sourceTests, ...otherTests]],
     [all, complete],
     [built, builtInputs],
     [x64, publicationInputs],
