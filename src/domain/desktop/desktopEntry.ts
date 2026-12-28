@@ -364,6 +364,11 @@ const FLATPAK_RUN_VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--nousb",
   "--usb-list",
   "--usb-list-file",
+  "--allow-if",
+  "--device-if",
+  "--share-if",
+  "--socket-if",
+  "--a11y-own-name",
 ]);
 
 const flatpakApplicationId = (ref: string | undefined): string | null => {
