@@ -1241,14 +1241,17 @@ it("keeps the JVM build, Java fixtures and named suites in each matrix checkout"
       "native/windows/src/addon.cc",
       "scripts/prepare.mjs",
       "scripts/lib/verifier-source-loader.mjs",
-      "scripts/verify-jvm.mjs",
-      "scripts/verify/jvm/fetch-vineflower.sh",
       "src/main.ts",
       "src/application/java/JvmDebugMetadataService.ts",
       "tsconfig.build.json",
       "turbo.json",
       ...requested,
     ];
+    const verifiers = [
+      "scripts/verify-jvm.mjs",
+      "scripts/verify-windows-native-artifact.mjs",
+    ];
+    const fetcher = "scripts/verify/jvm/fetch-vineflower.sh";
     const support = [
       "src/domain/desktop/zipArchive.fixture.ts",
       "tests/ciTestSequencer.ts",
@@ -1264,6 +1267,9 @@ it("keeps the JVM build, Java fixtures and named suites in each matrix checkout"
     const selected = await sparseCheckoutFiles(root, rules, [
       ...inputs,
       ...support,
+      ...verifiers,
+      fetcher,
+      "scripts/verify-packet-capture.mjs",
       ".cursor-plugin/plugin.json",
       ".github/workflows/ci.yml",
       "licenses/npm-dependencies.txt",
@@ -1284,7 +1290,8 @@ it("keeps the JVM build, Java fixtures and named suites in each matrix checkout"
       "src/adb/AdbCommand.test.ts",
       "tests/acceptance/applications/unrelated.test.ts",
     ]);
-    if (job !== "source") inputs.push(...support);
+    inputs.push(...(job === "source" ? verifiers : support));
+    if (job !== "archive-selection") inputs.push(fetcher);
     expect(selected, file).toEqual(inputs.toSorted());
   }
 });

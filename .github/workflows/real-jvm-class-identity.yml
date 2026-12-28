@@ -72,6 +72,7 @@ jobs:
             !/scripts/*website*.py
             !/scripts/*/
             /scripts/lib/
+            !/scripts/verify-*.mjs
             /scripts/verify/jvm/
             !/src/**/*.test.ts
             !/tests/*/
