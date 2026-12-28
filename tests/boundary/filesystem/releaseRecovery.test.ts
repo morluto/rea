@@ -581,9 +581,11 @@ it("keeps recovery controller inputs and complete tagged metadata with a real ma
     (await listFixtureFiles(root)).filter((path) => !path.startsWith(".git/")),
   ).toEqual(inputs.toSorted());
   for (const path of inputs) {
-    expect(await readFile(join(root, path))).toEqual(
-      await readFile(join(remote, path)),
-    );
+    expect(
+      (await readFile(join(root, path))).equals(
+        await readFile(join(remote, path)),
+      ),
+    ).toBe(true);
     expect((await stat(join(root, path))).mode & 0o111).toBe(
       (await stat(join(remote, path))).mode & 0o111,
     );
