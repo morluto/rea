@@ -132,7 +132,7 @@ describe("DWARF compile-unit schema", () => {
     ["one unit in compressed info", {}, []],
     [
       "a debug section it calls absent",
-      { debug_info: "absent" },
+      { debug_info: "absent", units: [], total_units: 0 },
       ["debug_info"],
     ],
     [
