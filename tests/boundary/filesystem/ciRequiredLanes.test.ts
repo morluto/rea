@@ -1957,7 +1957,9 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
         const context = {
           needs: {
             changes: { result: "success", outputs },
+            static: { result: "success" },
             build: { outputs: { windows_curated: outputs.package } },
+            "windows-native-build": { result: "success" },
           },
           cancelled: () => false,
         };
