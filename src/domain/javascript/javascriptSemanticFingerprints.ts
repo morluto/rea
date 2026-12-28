@@ -200,6 +200,7 @@ const normalizedNodeToken = (node: t.Node, parent: t.Node | null): string => {
     primitiveAttribute(node, "computed"),
     primitiveAttribute(node, "optional"),
     primitiveAttribute(node, "async"),
+    primitiveAttribute(node, "await"),
     primitiveAttribute(node, "generator"),
     primitiveAttribute(node, "delegate"),
     primitiveAttribute(node, "prefix"),

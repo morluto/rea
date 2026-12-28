@@ -29,3 +29,27 @@ it("keeps formatting and local renames normalized", () => {
     ),
   ).toBe(normalizedSyntaxFingerprint("function sample(i) { return i++; }"));
 });
+
+it("distinguishes async iteration in for-await loops from synchronous for-of loops", () => {
+  expect(
+    normalizedSyntaxFingerprint(
+      "async function sample(items) { for await (const item of items) use(item); }",
+    ),
+  ).not.toBe(
+    normalizedSyntaxFingerprint(
+      "async function sample(items) { for (const item of items) use(item); }",
+    ),
+  );
+});
+
+it("keeps formatting and local renames normalized in for-await loops", () => {
+  expect(
+    normalizedSyntaxFingerprint(
+      "async function renamed(values) {\n for await (const entry of values) {\n use(entry);\n }\n }",
+    ),
+  ).toBe(
+    normalizedSyntaxFingerprint(
+      "async function sample(items) { for await (const item of items) { use(item); } }",
+    ),
+  );
+});
