@@ -645,6 +645,8 @@ export async function inventoryRomfsImage(
   let unreadSymlinkEncountered = false;
   let nonzeroSpecInfoCount = 0;
   let firstNonzeroSpecInfoOffset: number | undefined;
+  let nonzeroSizeCount = 0;
+  let firstNonzeroSizeOffset: number | undefined;
 
   const maxHeaderRead = ROMFS_HEADER_BYTES + maxPaddedNameBytes;
   const readHeader = async (
@@ -699,6 +701,10 @@ export async function inventoryRomfsImage(
     const rawType = nextFilehdr & 0x07;
     const specInfo = headerReader.u32(4);
     const size = headerReader.u32(8);
+    if (rawType !== 2 && rawType !== 3 && size !== 0) {
+      nonzeroSizeCount += 1;
+      firstNonzeroSizeOffset ??= currentOffset + 8;
+    }
 
     const nameRegion = headerBuf.subarray(ROMFS_HEADER_BYTES);
     const nameNul = nameRegion.indexOf(0);
@@ -1283,6 +1289,12 @@ export async function inventoryRomfsImage(
     complete = false;
     limitations.push(
       `romfs contains ${String(nonzeroSpecInfoCount)} file header${nonzeroSpecInfoCount === 1 ? "" : "s"} with nonzero spec_info where the field must be zero; the first observed field is at offset ${formatHex32(firstNonzeroSpecInfoOffset)} and was not interpreted.`,
+    );
+  }
+  if (firstNonzeroSizeOffset !== undefined) {
+    complete = false;
+    limitations.push(
+      `romfs contains ${String(nonzeroSizeCount)} file header${nonzeroSizeCount === 1 ? "" : "s"} with a nonzero size where only regular files and symlinks carry data; the first observed field is at offset ${formatHex32(firstNonzeroSizeOffset)} and was not interpreted.`,
     );
   }
   if (invalidHardlinkTargetCount > 0) {
