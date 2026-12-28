@@ -3453,6 +3453,7 @@
 * **ci:** list package members during full Linux extraction ([#23458](https://github.com/morluto/rea/issues/23458)) ([8e46ead](https://github.com/morluto/rea/commit/8e46ead1d9e55ec16b0b30ec44ff16fb1c89fac9))
 * **ci:** load platform gate checks only for skipped test sources ([#23508](https://github.com/morluto/rea/issues/23508)) ([00d58d4](https://github.com/morluto/rea/commit/00d58d4026a074193c8d08931b7c1b10d46016ca))
 * **ci:** load test sources in batches when the planner needs them ([#26127](https://github.com/morluto/rea/issues/26127)) ([74aae2d](https://github.com/morluto/rea/commit/74aae2dae2444b4de325201b36a5963829f6568f))
+* **ci:** load the DeepSeek fixture catalog only for chat ([#26303](https://github.com/morluto/rea/issues/26303)) ([cc5cefd](https://github.com/morluto/rea/commit/cc5cefd7984206bf3e97fd4d0148383c7b8616a5))
 * **ci:** load the doctor fixture catalog only for skill checks ([#26294](https://github.com/morluto/rea/issues/26294)) ([098ff27](https://github.com/morluto/rea/commit/098ff278c6d8d64de0c08bf35dc080e691e7f83a))
 * **ci:** lower GraphQL cost for release proposal history ([#26227](https://github.com/morluto/rea/issues/26227)) ([d458b06](https://github.com/morluto/rea/commit/d458b06e688c4be3287c674a1d584d0dbf688cda))
 * **ci:** lower npm peak memory during source package checks ([#23979](https://github.com/morluto/rea/issues/23979)) ([64baee6](https://github.com/morluto/rea/commit/64baee6025b378b2707a19a7ffa38a655f8650ae))
