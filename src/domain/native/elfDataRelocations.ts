@@ -24,6 +24,7 @@ const ABSOLUTE_DATA_KINDS: readonly AbsoluteDataKinds[] = [
   { machine: 243, bits: 32, word32: [1] },
   { machine: 243, bits: 64, word32: [1], word64: [2] },
   { machine: 247, bits: 64, word32: [3], word64: [2] },
+  { machine: 258, bits: 32, word32: [1] },
   { machine: 258, bits: 64, word32: [1], word64: [2] },
 ];
 
