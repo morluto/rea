@@ -4022,6 +4022,7 @@
 * **tests:** skip bundle name construction for unrelated CLI imports ([#23370](https://github.com/morluto/rea/issues/23370)) ([d05581a](https://github.com/morluto/rea/commit/d05581a35a8c34e2bce75396f4c9710390ab62e0))
 * **tests:** speed up isolated CLI dispatcher fixture setup ([#24131](https://github.com/morluto/rea/issues/24131)) ([b1952f6](https://github.com/morluto/rea/commit/b1952f6cf955e0dae6090fd849f7797c24091839))
 * **tests:** speed up release canary fixture copies ([#24117](https://github.com/morluto/rea/issues/24117)) ([3de989b](https://github.com/morluto/rea/commit/3de989b9753dc1782e95d26daf43073d5e1016af))
+* **test:** stage isolated JavaScript inputs before reconstruction ([#26102](https://github.com/morluto/rea/issues/26102)) ([a76a822](https://github.com/morluto/rea/commit/a76a82299f2314e77bb68fbb07cfb265f18a4337))
 * **test:** trim JavaScript route checkpoint fixture ([#20298](https://github.com/morluto/rea/issues/20298)) ([64c73c8](https://github.com/morluto/rea/commit/64c73c83e9df9a8e3beb2c5dceb3883829f78989))
 * **uf2:** bound retained numbering diagnostics ([#17914](https://github.com/morluto/rea/issues/17914)) ([cd691d9](https://github.com/morluto/rea/commit/cd691d95da0b65b14610397046c599ade28b7ff2))
 * **uimage:** batch payload CRC reads ([#20305](https://github.com/morluto/rea/issues/20305)) ([fa6e593](https://github.com/morluto/rea/commit/fa6e59332d6eb89417c7ef01f2f0cb12b049861f))
