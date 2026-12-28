@@ -51,7 +51,7 @@ export const captureDesignTokens = async (
   let omitted = 0;
   for (const { name, value } of styles.value.computedStyle) {
     if (!name.startsWith("--")) continue;
-    if (properties.length >= 256 || name.length > 128 || value.length > 64) {
+    if (name.length > 128 || value.length > 64) {
       omitted++;
       continue;
     }
@@ -61,7 +61,7 @@ export const captureDesignTokens = async (
   }
   if (omitted)
     limitations.push(
-      "Some root custom properties exceeded the inventory limits or had unsupported names or values.",
+      "Some root custom properties had unsupported names or values.",
     );
   return { root_custom_properties: properties, omitted };
 };

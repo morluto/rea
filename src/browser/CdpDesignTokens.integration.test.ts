@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { projectAnalysisView } from "../domain/analysisView/analysisView.js";
+import { webPageSummarySchema } from "../domain/analysisView/webPageView.js";
 import { startFakeCdpBrowser } from "../../tests/fixtures/fakeCdpBrowser.js";
 import { createBrowserObservationProvider } from "../composition/browserObservation.js";
 import { inspectWebPage } from "../application/BrowserObservationService.js";
@@ -160,12 +161,33 @@ it.each([
         "No document root was available for CSS custom properties.",
       );
     } else {
-      expect(page.design_tokens?.root_custom_properties).toHaveLength(256);
+      expect(page.design_tokens?.root_custom_properties).toHaveLength(257);
       expect(page.design_tokens?.root_custom_properties.at(-1)).toEqual({
-        name: "--size255",
-        value: "255px",
+        name: "--size256",
+        value: "256px",
       });
-      expect(page.design_tokens?.omitted).toBe(1);
+      expect(page.design_tokens?.omitted).toBe(0);
+      const evidence = result.value;
+      const view = projectAnalysisView(
+        {
+          evidenceId: evidence.evidence_id,
+          operation: evidence.operation,
+          predicateType: evidence.predicate_type,
+          normalizedResult: evidence.normalized_result,
+          limitations: evidence.limitations,
+        },
+        { kind: "summary" },
+      );
+      if (!view.ok) throw view.error;
+      if (!("summary" in view.value)) throw new Error("Missing summary");
+      expect(
+        webPageSummarySchema.parse(view.value.summary).design_tokens,
+      ).toEqual({
+        root_custom_properties:
+          page.design_tokens?.root_custom_properties.slice(0, 256),
+        omitted: 0,
+        additional_supported: 1,
+      });
     }
     expect(
       browser.commands

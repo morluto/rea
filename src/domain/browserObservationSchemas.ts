@@ -344,7 +344,7 @@ export const rootTokenSchema = z.strictObject({
 export const webPageInspectionSchema = z.object({
   design_tokens: z
     .strictObject({
-      root_custom_properties: z.array(rootTokenSchema).max(256),
+      root_custom_properties: z.array(rootTokenSchema),
       omitted: z.int().nonnegative(),
     })
     .optional(),
