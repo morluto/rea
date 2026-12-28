@@ -28,6 +28,7 @@ import {
   readWorkflow,
   stepConditionValue,
   stepsSchema,
+  workflowTestPaths,
 } from "../../support/workflowSteps.js";
 
 const readRepoFile = (path: string): Promise<string> =>
@@ -110,9 +111,7 @@ it("keeps each provider's focused tests and their build inputs in the checkout",
       expect(checkout("real-evm-interface")).toEqual(options);
     expect(options?.["sparse-checkout-cone-mode"], file).toBe(false);
     const rules = z.string().parse(options?.["sparse-checkout"]);
-    const requested = steps.flatMap(
-      (step) => step.run?.match(/\b(?:src|tests)\/[\w./-]+\.test\.ts/gu) ?? [],
-    );
+    const requested = workflowTestPaths(steps);
     expect(requested.length, file).toBeGreaterThan(0);
     const inputs = new Set([
       ...requested,
