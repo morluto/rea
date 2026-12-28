@@ -347,6 +347,13 @@ describe("Game Boy Advance cartridge header", () => {
     expect(valid.limitations).toEqual([]);
   });
 
+  it("keeps a cartridge entry whose last instruction byte is the last ROM byte", () => {
+    const rom = gbaRom({ length: 0x1004, entryWord: 0xea00_03fe });
+    const image = parseGbaRom(rom, rom.length);
+    expect(image.metadata.entry.target_offset).toBe(0x1000);
+    expect(image.limitations).toEqual([]);
+  });
+
   it("decodes backward branches and leaves a non-branch entry unknown", () => {
     expect(armBranchTarget(0xeaff_fffe, 0xc0)).toBe(0xc0);
     expect(armBranchTarget(0xe1a0_0000, 0)).toBeNull();
