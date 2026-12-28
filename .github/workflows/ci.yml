@@ -485,6 +485,10 @@ jobs:
   test-shard:
     name: Test shard (${{ matrix.shard }})
     needs: [changes, build]
+    outputs:
+      reported: >-
+        ${{ steps.single_results.outcome == 'success' &&
+            steps.single_results.outputs['artifact-id'] != '' }}
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' && needs.changes.outputs.test_shard_job == 'test-shard'
     runs-on: &portable-shard-runner >-
       ${{ needs.changes.outputs.tier == 'fast' &&
@@ -571,6 +575,49 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 7
+      - name: Merge the single selected shard on its test runner
+        id: single_merge
+        if: >-
+          steps.selected.outcome == 'success' && matrix.shard == '1/1' &&
+          strategy['job-total'] == 1 &&
+          runner.arch == 'ARM64' && needs.build.outputs.windows_curated == 'false' &&
+          needs.changes.outputs.test_shadow_id == ''
+        env: &fast-merge-env
+          NODE_OPTIONS: "--max-semi-space-size=32"
+        run: &fast-merge-command >-
+          node node_modules/vitest/vitest.mjs --merge-reports
+          --reporter=minimal --silent=false
+          --reporter=./scripts/ci/junit-reporter.mjs
+          --reporter=json
+          --reporter=./scripts/ci/test-timing-reporter.mjs
+          --outputFile.junit=test-results.xml
+          --outputFile.json=test-results.json
+      - name: Verify the selected inventory and summarize timings
+        id: single_inventory
+        if: steps.single_merge.outcome == 'success'
+        env:
+          SHARD_RESULT: ${{ steps.selected.outcome }}
+          MERGE_RESULT: ${{ steps.single_merge.outcome }}
+          CI_VERIFY_TEST_INVENTORY: "true"
+          CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
+          CI_APPLE_SELECTED: &apple-selected ${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}
+        run: |
+          node scripts/ci/test-report.mjs
+          test -s test-results.xml
+          test -s test-results.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: single_results
+        if: steps.single_inventory.outcome == 'success'
+        with:
+          name: test-results
+          compression-level: *report-compression
+          overwrite: true
+          path: |
+            test-results.xml
+            test-results.json
+            test-timings.json
+          if-no-files-found: error
+          retention-days: 30
 
   test-shard-broad:
     name: Test shard (${{ matrix.shard }})
@@ -832,6 +879,9 @@ jobs:
     timeout-minutes: 10
     env:
       SHARD_RESULT: ${{ needs[needs.changes.outputs.test_shard_job].result }}
+      REPORT_READY: >-
+        ${{ needs['test-shard'].result == 'success' &&
+            needs['test-shard'].outputs.reported == 'true' }}
     steps:
       - name: Require portable test inputs
         id: inputs
@@ -849,7 +899,7 @@ jobs:
             exit 1
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: needs.changes.outputs.code == 'true' && success()
+        if: &prepare-report needs.changes.outputs.code == 'true' && success() && env.REPORT_READY != 'true'
         with:
           sparse-checkout: |
             .github
@@ -857,15 +907,15 @@ jobs:
             src
             tests
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: needs.changes.outputs.code == 'true' && success()
+        if: *prepare-report
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
       - name: Cache npm package downloads
-        if: needs.changes.outputs.code == 'true' && success()
+        if: *prepare-report
         id: npm-cache
         uses: ./.github/actions/npm-cache
-      - if: needs.changes.outputs.code == 'true' && success()
+      - if: *prepare-report
         env:
           npm_config_ignore_scripts: "true"
           UV_THREADPOOL_SIZE: "1"
@@ -873,7 +923,7 @@ jobs:
         run: npm ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         id: report_blobs
-        if: success() && !cancelled()
+        if: success() && !cancelled() && env.REPORT_READY != 'true'
         with:
           path: .vitest/blob
           pattern: vitest-report-*
@@ -900,17 +950,9 @@ jobs:
         id: merge-fast
         if: >-
           success() && !cancelled() &&
-          needs.changes.outputs.tier == 'fast'
-        env:
-          NODE_OPTIONS: "--max-semi-space-size=32"
-        run: >-
-          node node_modules/vitest/vitest.mjs --merge-reports
-          --reporter=minimal --silent=false
-          --reporter=./scripts/ci/junit-reporter.mjs
-          --reporter=json
-          --reporter=./scripts/ci/test-timing-reporter.mjs
-          --outputFile.junit=test-results.xml
-          --outputFile.json=test-results.json
+          needs.changes.outputs.tier == 'fast' && env.REPORT_READY != 'true'
+        env: *fast-merge-env
+        run: *fast-merge-command
       - name: Download the classifier's affected-test prediction
         id: shadow-download
         if: ${{ !cancelled() && needs.changes.outputs.test_shadow_id != '' && hashFiles('test-timings.json') != '' }}
@@ -930,7 +972,7 @@ jobs:
           CI_VERIFY_TEST_INVENTORY: "true"
           CI_COMPARE_TEST_SHADOW: ${{ steps.shadow-download.outcome == 'success' }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
-          CI_APPLE_SELECTED: ${{ needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false' }}
+          CI_APPLE_SELECTED: *apple-selected
           CI_WINDOWS_SELECTED: ${{ needs.build.outputs.windows_curated == 'true' }}
           CI_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
