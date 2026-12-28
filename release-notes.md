@@ -3487,6 +3487,7 @@
 * **ci:** preserve npm cache headers in package update checks ([#26007](https://github.com/morluto/rea/issues/26007)) ([f93a2e3](https://github.com/morluto/rea/commit/f93a2e3db5d28b7f91d72638f8403d97dd19546b))
 * **ci:** reach the MinGW fallback sooner on slow Azure downloads ([#26080](https://github.com/morluto/rea/issues/26080)) ([11fa2b8](https://github.com/morluto/rea/commit/11fa2b866c99df02fcb22e5a8c9599581e063b61))
 * **ci:** read changed paths with pull request labels ([#20520](https://github.com/morluto/rea/issues/20520)) ([55d05be](https://github.com/morluto/rea/commit/55d05be462467c12826925623c4ebd322dafb2f9))
+* **ci:** read failed PR attempts in pairs ([#26149](https://github.com/morluto/rea/issues/26149)) ([1fc910b](https://github.com/morluto/rea/commit/1fc910b085b9416af436f1291208b82ea22f3dab))
 * **ci:** read lint sources synchronously in sequential guards ([#23946](https://github.com/morluto/rea/issues/23946)) ([f7fe238](https://github.com/morluto/rea/commit/f7fe238956e370838227ce34683e4d4d6c0dc1cd))
 * **ci:** read module sources synchronously in the sequential verifier ([#22590](https://github.com/morluto/rea/issues/22590)) ([f08af3a](https://github.com/morluto/rea/commit/f08af3a2fe5f0dd88d2f7d502be0d68cc56f64b5))
 * **ci:** read package metadata from the extracted plugin ([#23403](https://github.com/morluto/rea/issues/23403)) ([fb1d416](https://github.com/morluto/rea/commit/fb1d4165a749694c633171b556f84832580a1ac0))
