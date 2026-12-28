@@ -129,3 +129,46 @@ export const svdDimNames = (
     nameAt: (index) => formatSvdDimName(rawName, tokenAt(index)),
   };
 };
+
+const SVD_HEX_UINT = /^\+?0[xX]([0-9a-fA-F]+)$/u;
+const SVD_DEC_UINT = /^\+?([0-9]+)$/u;
+const MAX_SVD_UINT64 = 0xffff_ffff_ffff_ffffn;
+const MAX_SVD_UINT32 = 0xffff_ffffn;
+const MAX_HEX_SIGNIFICANT_DIGITS = 17;
+const MAX_DEC_SIGNIFICANT_DIGITS = 20;
+
+const stripSvdLeadingZeros = (digits: string): string => {
+  let idx = 0;
+  while (idx < digits.length - 1 && digits.charCodeAt(idx) === 0x30) {
+    idx += 1;
+  }
+  return digits.slice(idx);
+};
+
+export const parseSvdUnsignedBigInt = (
+  text: string | null,
+  maxAllowed: bigint = MAX_SVD_UINT64,
+): bigint | null => {
+  if (text === null) return null;
+  const trimmed = text.trim();
+  const hexMatch = SVD_HEX_UINT.exec(trimmed);
+  if (hexMatch !== null) {
+    const sig = stripSvdLeadingZeros(hexMatch[1]!);
+    if (sig.length > MAX_HEX_SIGNIFICANT_DIGITS) return null;
+    const value = BigInt(`0x${sig}`);
+    return value <= maxAllowed ? value : null;
+  }
+  const decMatch = SVD_DEC_UINT.exec(trimmed);
+  if (decMatch !== null) {
+    const sig = stripSvdLeadingZeros(decMatch[1]!);
+    if (sig.length > MAX_DEC_SIGNIFICANT_DIGITS) return null;
+    const value = BigInt(sig);
+    return value <= maxAllowed ? value : null;
+  }
+  return null;
+};
+
+export const parseSvdUnsigned32 = (raw: string): number | null => {
+  const value = parseSvdUnsignedBigInt(raw, MAX_SVD_UINT32);
+  return value === null ? null : Number(value);
+};

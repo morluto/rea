@@ -1080,4 +1080,54 @@ describe("CMSIS-SVD expansion limits", () => {
     expect(spans(xml, 200_000).intervals).toHaveLength(12_000);
     expect(performance.now() - started).toBeLessThan(5000);
   });
+
+  it("parses CMSIS-SVD 0X hex prefixes and leading plus signs in peripheral spans", () => {
+    const xml = device(`
+      <peripheral>
+        <name>GPIOD</name>
+        <baseAddress>0X40020C00</baseAddress>
+        <addressBlock>
+          <offset>+0X0</offset>
+          <size>+0X400</size>
+          <usage>registers</usage>
+        </addressBlock>
+      </peripheral>
+      <peripheral derivedFrom="GPIOD">
+        <name>GPIOE</name>
+        <baseAddress>+0x40021000</baseAddress>
+      </peripheral>
+      <peripheral>
+        <name>TIM2</name>
+        <baseAddress>+1073741824</baseAddress>
+        <addressBlock>
+          <offset>+0</offset>
+          <size>+1024</size>
+          <usage>registers</usage>
+        </addressBlock>
+      </peripheral>
+    `);
+    const profile = spans(xml);
+    const bytes = image(
+      12,
+      { 0: 0x4801, 2: 0x6801, 4: 0x4770, 6: 0xbf00 },
+      { 8: 0x4002_0c14 },
+    );
+    const report = scan("arm-thumb", "0x08000000", bytes, {
+      svdProfile: profile,
+    });
+    expect(report.accesses).toHaveLength(1);
+    expect(report.accesses[0]).toMatchObject({
+      address: "0x40020c14",
+      peripheral_name: "GPIOD",
+      register_offset: "0x14",
+    });
+    expect(findSvdMatch(0x4002_1014, profile)).toEqual({
+      name: "GPIOE",
+      baseAddress: 0x4002_1000,
+    });
+    expect(findSvdMatch(0x4000_0004, profile)).toEqual({
+      name: "TIM2",
+      baseAddress: 0x4000_0000,
+    });
+  });
 });
