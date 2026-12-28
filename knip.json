@@ -17,6 +17,7 @@
     "scripts/verify/termux/jvm.mjs",
     "scripts/verify-real-ghidra-noreturn.mjs",
     "scripts/package-portable-windows.mjs",
+    "scripts/plan-browser-screenshots.mjs",
     "scripts/preview-swf.mjs",
     "scripts/lib/portable-node-bootstrap.mjs",
     "scripts/verify-real-ghidra-batch.mjs",

@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { browserScenarioSchema } from "./browserScenario.js";
+import { ok, err, type Result } from "./result.js";
+import {
+  browserScenarioSchema,
+  type BrowserScenario,
+} from "./browserScenario.js";
 import {
   browserScenarioBrowserSchema,
   browserScenarioUrlSchema,
@@ -42,13 +46,38 @@ const screenshotMatrixSchema = z
       });
   });
 
-export function planScreenshotMatrix(request: unknown) {
+type MatrixCell = {
+  readonly cell_id: string;
+  readonly scenario: BrowserScenario;
+};
+type MatrixFailure = {
+  readonly _tag: "InvalidScreenshotMatrix";
+  readonly path: string;
+  readonly reason: string;
+};
+
+function invalid(error: z.ZodError): Result<never, MatrixFailure> {
+  const issue = error.issues[0];
+  const path = issue?.path.map(String).join(".") || "matrix";
+  const reason =
+    issue?.code === "custom" &&
+    (path === "browser" || path === "viewports" || path === "color_schemes")
+      ? issue.message
+      : (issue?.code ?? "invalid_input");
+  return err({ _tag: "InvalidScreenshotMatrix", path, reason });
+}
+
+export function planScreenshotMatrix(
+  request: unknown,
+): Result<MatrixCell[], MatrixFailure> {
+  const input = screenshotMatrixSchema.safeParse(request);
+  if (!input.success) return invalid(input.error);
   const { browser, start_url, ready_selector, viewports, color_schemes } =
-    screenshotMatrixSchema.parse(request);
-  return viewports.flatMap(({ width, height }) =>
-    color_schemes.map((color_scheme) => ({
-      cell_id: width + "x" + height + "-" + color_scheme,
-      scenario: browserScenarioSchema.parse({
+    input.data;
+  const cells: MatrixCell[] = [];
+  for (const { width, height } of viewports) {
+    for (const color_scheme of color_schemes) {
+      const scenario = browserScenarioSchema.safeParse({
         browser,
         start_url,
         environment: {
@@ -64,7 +93,13 @@ export function planScreenshotMatrix(request: unknown) {
           },
         ],
         capture: { at_end: ["screenshot"] },
-      }),
-    })),
-  );
+      });
+      if (!scenario.success) return invalid(scenario.error);
+      cells.push({
+        cell_id: width + "x" + height + "-" + color_scheme,
+        scenario: scenario.data,
+      });
+    }
+  }
+  return ok(cells);
 }

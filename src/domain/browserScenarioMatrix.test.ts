@@ -1,5 +1,4 @@
 import { resolve } from "node:path";
-import { ZodError } from "zod";
 import { expect, it } from "vitest";
 import { browserScenarioSchema } from "./browserScenario.js";
 import { planScreenshotMatrix } from "./browserScenarioMatrix.js";
@@ -16,7 +15,9 @@ const request = {
 };
 
 it("creates four independently usable launch scenarios in caller order", () => {
-  const cells = planScreenshotMatrix(request);
+  const result = planScreenshotMatrix(request);
+  if (!result.ok) throw new Error(result.error.path);
+  const cells = result.value;
   expect(cells.map((c) => c.cell_id)).toEqual([
     "390x844-light",
     "390x844-dark",
@@ -66,7 +67,24 @@ it.each([
   },
   { actions: [{ action: "click" }] },
 ])("rejects an unsafe or ambiguous matrix %j", (override) => {
-  expect(() => planScreenshotMatrix({ ...request, ...override })).toThrow(
-    ZodError,
-  );
+  const result = planScreenshotMatrix({ ...request, ...override });
+  expect(result).toMatchObject({
+    ok: false,
+    error: { _tag: "InvalidScreenshotMatrix" },
+  });
+});
+it("reports the exact invalid size without echoing the input", () => {
+  expect(
+    planScreenshotMatrix({
+      ...request,
+      viewports: [{ width: "private", height: 720 }],
+    }),
+  ).toEqual({
+    ok: false,
+    error: {
+      _tag: "InvalidScreenshotMatrix",
+      path: "viewports.0.width",
+      reason: "invalid_type",
+    },
+  });
 });
