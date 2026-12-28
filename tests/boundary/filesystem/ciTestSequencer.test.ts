@@ -255,15 +255,16 @@ it("checks timed assignments against Git and only runs the assigned tests", asyn
     Array.from({ length: 9 }, (_, i) => `${i + 1}/10`),
   );
   for (const { files, inputs } of shards) {
+    const readsScope = files.split("\n").includes(scope);
     const expected = [
+      ...(readsScope ? [input] : []),
       "!/licenses/",
-      "!/docs/readme/",
+      ...(readsScope ? [] : ["!/docs/readme/"]),
       "!/docs/development/",
       "!/docs/getting-started/",
       "!/docs/providers/",
       "!/docs/reference/",
     ];
-    if (files.split("\n").includes(scope)) expected.unshift(input);
     expect(inputs.split("\n")).toEqual(expected);
   }
   const specs = await vitest.globTestSpecifications();

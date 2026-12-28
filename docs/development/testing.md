@@ -1437,8 +1437,8 @@ checkout and the Git fixture in `ciRequiredLanes.test.ts`.
 
 The test planner keeps publication files with the tests that read them. The
 source job reads the changelog, plugin and allocation report. The package
-notice test needs the license inventory. Both the README and product catalog
-tests read translations. The catalog test also scans the development,
+notice test needs the license inventory. The change scope, README and product
+catalog tests read translations. The catalog test also scans the development,
 getting started, provider and reference pages. Tests that check an example
 or table keep the directory containing that page. Update
 `publicationInputs` in `scripts/ci/test-selection.mjs` when a test starts

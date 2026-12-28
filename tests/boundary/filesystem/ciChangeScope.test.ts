@@ -944,13 +944,14 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
   });
   const output = join(directory, "scope-output");
   const builtOutput = await readFile(output, "utf8");
+  const inputs = [...owners, ...checked, "docs/readme/README_zh.md"];
   expect(
     await sparseCheckoutFiles(
       await createTestTempDirectory("rea-health-checkout-", onTestFinished),
       ["/*", shardCheckout(builtOutput)].join("\n"),
-      [...owners, ...checked, unrelated],
+      [...inputs, unrelated, "docs/development/testing.md"],
     ),
-  ).toEqual([...owners, ...checked].toSorted());
+  ).toEqual(inputs.toSorted());
   expect(builtOutput).toContain("test_source_checkout=\n");
   expect(
     await runPlanScript(directory, base, head, { full: true }),

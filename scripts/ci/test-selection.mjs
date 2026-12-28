@@ -109,7 +109,7 @@ const publicationInputs = {
   "assets/rea-plugin.png": [cursorPlugin],
   ".cursor-plugin/": [releaseConfiguration, cursorPlugin],
   "licenses/": ["tests/boundary/process/packageNoticeLinks.test.ts"],
-  "docs/readme/": [readmeConsistency, productCatalog],
+  "docs/readme/": [readmeConsistency, productCatalog, CI_CHANGE_SCOPE_TEST],
   "docs/verification/analysis-efficiency/": [readmeConsistency],
   "docs/development/": [productCatalog],
   "docs/getting-started/": [
