@@ -426,13 +426,38 @@ it("requires a published report and a passing shard before skipping report setup
   }
 });
 
-it.each([true, false])(
-  "installs only reporting tools for a passing suite and keeps the full diagnostic install (passed=%s)",
-  async (passed) => {
-    const { steps } = (await workflow()).test;
+it.each([
+  ["full", "success", "suite"],
+  ["selected", "success", "selected"],
+  ["selected", "failure", "diagnostic"],
+  ["full", "failure", "diagnostic"],
+] as const)(
+  "installs the right report tools for %s shards after %s",
+  async (mode, shard, scope) => {
+    const { steps, env } = (await workflow()).test;
     const install = steps.find(
       (step) => step.name === "Run npm ci for portable reports",
     );
+    const needs = {
+      changes: {
+        outputs: { tier: "fast", test_mode: mode, test_shard_job: "shard" },
+      },
+      shard: { result: shard },
+      "test-source": { result: mode === "full" ? "success" : "skipped" },
+    };
+    const suite = needsValue(env.SUITE_PASSED, needs);
+    const reporting = conditionValue(install?.env?.REPORT_TOOLS, {
+      needs,
+      env: {
+        SUITE_PASSED: suite,
+        SHARD_RESULT: needsValue(env.SHARD_RESULT, needs),
+      },
+    });
+    expect(
+      steps.find((step) => step.uses === "./.github/actions/npm-cache")?.with?.[
+        "reports-only"
+      ],
+    ).toBe(install?.env?.REPORT_TOOLS);
     const root = await createTestTempDirectory("rea-report-install-");
     const tools = {
       dependencies: { zod: "1.0.0" },
@@ -444,10 +469,26 @@ it.each([true, false])(
       engines: { node: ">=22" },
       overrides: { example: "4.0.0" },
     };
+    const selected = {
+      ...tools,
+      dependencies: {
+        ...tools.dependencies,
+        "@babel/parser": "8.0.0",
+        "@babel/types": "8.1.0",
+      },
+      devDependencies: {
+        vitest: tools.devDependencies.vitest,
+        "@babel/traverse": "8.2.0",
+      },
+    };
     const manifest = {
       ...tools,
-      dependencies: { ...tools.dependencies, runtime: "5.0.0" },
-      devDependencies: { ...tools.devDependencies, compiler: "6.0.0" },
+      dependencies: { ...selected.dependencies, runtime: "5.0.0" },
+      devDependencies: {
+        ...tools.devDependencies,
+        ...selected.devDependencies,
+        compiler: "6.0.0",
+      },
       optionalDependencies: { native: "7.0.0" },
     };
     const source = JSON.stringify(manifest);
@@ -468,12 +509,19 @@ it.each([true, false])(
       ${z.string().parse(install?.run)}
     `,
       ],
-      { cwd: root, env: { ...process.env, SUITE_PASSED: String(passed) } },
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          SUITE_PASSED: suite,
+          REPORT_TOOLS: String(reporting),
+        },
+      },
     );
     const installed = (name: string) =>
       readFile(join(root, "node_modules", name), "utf8");
     expect(JSON.parse(await installed("package.json"))).toEqual(
-      passed ? tools : manifest,
+      { suite: tools, selected, diagnostic: manifest }[scope],
     );
     expect(await installed("package-lock.json")).toBe("locked");
     expect(await installed(".npmrc")).toBe("engine-strict=true");

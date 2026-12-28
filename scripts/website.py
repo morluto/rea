@@ -633,6 +633,27 @@ class PageMetadata(HeadTitleParser):
             )
 
 
+class BodyStarted(Exception):
+    pass
+
+
+class HeadOnlyMetadata(PageMetadata):
+    """Read head fields and their insertion point without walking the body."""
+
+    def __init__(self, source, *, finalize):
+        super().__init__()
+        try:
+            self.feed(source)
+            if finalize:
+                self.close()
+        except BodyStarted:
+            pass
+
+    def _start_body(self):
+        super()._start_body()
+        raise BodyStarted
+
+
 def guide_edition(site, path, language):
     parts = path.parent.relative_to(site).parts
     language = (language or "").lower()

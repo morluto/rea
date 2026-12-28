@@ -16,6 +16,12 @@ import {
   TIMING_BATCH_REPORT_INPUTS,
 } from "./lanes.mjs";
 import {
+  CACHE_RETENTION_SCRIPT,
+  CACHE_RETENTION_WORKFLOW,
+  LANE_PATHS,
+  PLATFORM_GATE_INPUTS,
+} from "./scopes.mjs";
+import {
   SELECTION_CAP,
   planTestSelection,
   testShards,
@@ -31,7 +37,7 @@ const GUARDED_WORKFLOWS = new Set([
   ".github/workflows/real-ghidra-windows.yml",
   ".github/workflows/sqlite-runtime.yml",
   ".github/workflows/ci-timings.yml",
-  ".github/workflows/cache-retention.yml",
+  CACHE_RETENTION_WORKFLOW,
   ".github/workflows/mutation.yml",
 ]);
 const FIXTURE_SOURCES = [
@@ -44,6 +50,12 @@ const FIXTURE_SOURCES = [
   "tests/conformance/swift/**",
   "tests/conformance/versions/**",
 ];
+const CI_ROUTING_SCRIPTS = new Set([
+  LANE_PATHS,
+  "scripts/ci/test-selection.mjs",
+  ...PLATFORM_GATE_INPUTS,
+  CACHE_RETENTION_SCRIPT,
+]);
 const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/artifacts.d.mts",
   "scripts/ci/artifacts.mjs",
@@ -334,7 +346,12 @@ export function planChanges(request, repository) {
         : requestedFull
           ? "full"
           : "fast";
-  const classifyFile = (file, base, head) => {
+  const fastPullRequest = event === "pull_request" && tier === "fast";
+  let checkedOutFiles;
+  const listCheckedOutFiles = () =>
+    (checkedOutFiles ??= repository.listFiles("HEAD", []));
+  const snapshot = testSelectionSnapshot(repository, listCheckedOutFiles);
+  const classifyFile = (file, base, head, routingOnly) => {
     for (const [owner, { paths, earlyAll, earlyInputs = [] }] of Object.entries(
       CI_LANES,
     ))
@@ -405,8 +422,9 @@ export function planChanges(request, repository) {
       return;
     }
     if (SHARED_BOUNDARY.test(file)) {
-      selectRuntime(`Shared boundary on fast tier: ${file}`);
       const owners = owningLanes(file, true);
+      if (routingOnly && owners.length <= 1) selected.code = true;
+      else selectRuntime(`Shared boundary on fast tier: ${file}`);
       if (owners.length === 1) selected[owners[0]] = true;
       return;
     }
@@ -496,15 +514,25 @@ export function planChanges(request, repository) {
         );
       if (commentsOnly)
         reasons.push("Verified standalone TypeScript comment removals");
-      else for (const file of files) classifyFile(file, base, head);
+      else {
+        const routingOnly =
+          fastPullRequest &&
+          files.some((path) => CI_ROUTING_SCRIPTS.has(path)) &&
+          files.every(
+            (path) =>
+              snapshot.has(path) &&
+              (CI_ROUTING_SCRIPTS.has(path) ||
+                path === CACHE_RETENTION_WORKFLOW ||
+                path === "CHANGELOG.md" ||
+                path === "docs/development/testing.md" ||
+                isTestFileExcludedFromBuild(path)),
+          );
+        for (const file of files) classifyFile(file, base, head, routingOnly);
+      }
     }
     if (event === "schedule") selected.code = true;
   }
   selected.runtime ||= selected.package;
-  let checkedOutFiles;
-  const listCheckedOutFiles = () =>
-    (checkedOutFiles ??= repository.listFiles("HEAD", []));
-  const snapshot = testSelectionSnapshot(repository, listCheckedOutFiles);
   const testSelection = planTestSelection({
     files,
     event,
@@ -516,7 +544,6 @@ export function planChanges(request, repository) {
   const changedTests = commentsOnly
     ? new Map()
     : readChangedTests(repository, request.head, files);
-  const fastPullRequest = event === "pull_request" && tier === "fast";
   const selectedTestsOnly =
     fastPullRequest &&
     testSelection.mode === "selected" &&
