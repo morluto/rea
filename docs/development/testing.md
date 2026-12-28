@@ -1458,6 +1458,13 @@ uses the Vitest sequencer to divide the remaining tests among the ARM64
 shards. Each shard checks out its assigned tests and any files those tests
 inspect. Only assigned tests run. A missing assignment path fails the shard.
 
+For a complete fast run, the build includes the CLI detail command list and
+canonical MCP schemas in `rea-test-runtime`. The list comes from the built
+CLI and the schemas come from the source contracts. Each ARM64 shard with
+acceptance tests writes the schemas to its Vitest project directory. Isolated
+workers read just the schemas they need. Vitest removes the files on close.
+Selected tests and coverage runs still derive their schemas in the worker.
+
 If timings are unavailable, paths cannot be represented safely or the plan
 does not match the tracked inventory, ARM64 shards keep the built projects
 and the source tests inspected by the change scope and curated Windows

@@ -738,6 +738,22 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   expect(uploads).toHaveLength(1);
   const upload = uploads[0]!;
   expect(upload.uses).toMatch(/^actions\/upload-artifact@/u);
+  const prepareData = build.find((step) =>
+    step.run?.includes("scripts/ci/prepare-fast-test-data.mjs"),
+  );
+  const built = stepsSchema
+    .parse(jobs["test-shard"]?.steps)
+    .find((step) => step.run?.includes("test-group.mjs fast-built"));
+  const preparesData = (code: string, tier: string, mode: string) =>
+    stepConditionValue(prepareData?.if, {
+      needs: { changes: { outputs: { code, tier, test_mode: mode } } },
+    });
+  expect(preparesData("true", "fast", "full")).toBe(true);
+  expect(preparesData("false", "fast", "full")).toBe(false);
+  expect(preparesData("true", "fast", "selected")).toBe(false);
+  expect(preparesData("true", "full", "full")).toBe(false);
+  const data = z.string().parse(built?.env?.REA_CI_FAST_TEST_DATA);
+  expect(z.string().parse(upload.with?.path).split("\n")).toContain(data);
   const pack = build[build.indexOf(upload) - 1]!;
   expect(pack.id).toBe("runtime");
   expect(pack.if).toBe(upload.if);
