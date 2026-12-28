@@ -784,18 +784,20 @@ it("requires each named SQLite compatibility test while retaining both directory
 
 it("keeps portable test inputs while skipping published media, translations and release records", async () => {
   const { jobs } = await workflow();
-  const [source, shard, broad] = [
+  const [source, ...consumers] = [
     "test-source",
     "test-shard",
     "test-shard-broad",
+    "apple-artifacts",
+    "windows-curated",
+    "reverse-tools-quality",
   ].map(
     (name) =>
       stepsSchema
         .parse(jobs[name]?.steps)
         .find((step) => step.uses?.startsWith("actions/checkout@"))?.with,
   );
-  expect(shard).toEqual(source);
-  expect(broad).toEqual(source);
+  for (const checkout of consumers) expect(checkout).toEqual(source);
   expect(source?.["sparse-checkout-cone-mode"]).toBe(false);
   const rules = z.string().parse(source?.["sparse-checkout"]);
   const inputs = [
@@ -809,7 +811,9 @@ it("keeps portable test inputs while skipping published media, translations and 
     "docs/assets/rea-showcases.svg",
     "docs/releases/notes.md",
     "docs/getting-started/installation.md",
+    "docs/getting-started/portable-windows.md",
     "README.md",
+    "website/README.md",
     "website/locales/languages.json",
     "website/public/assets/main.js",
     "website/public/assets/theme.js",
