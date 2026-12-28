@@ -146,13 +146,15 @@ cliTest(
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-export-rv32-");
     const path = join(root, "example.elf");
+    const EM_RISCV = 243;
+    const ET_EXEC = 2;
     const bytes = elfExportImage({
       bits: 32,
       little: true,
-      machine: 243, // EM_RISCV, shared by 32-bit and 64-bit objects.
+      machine: EM_RISCV,
       symbols: [{ name: "example" }],
     });
-    bytes.writeUInt16LE(2, 16); // ET_EXEC rather than the default ET_DYN.
+    bytes.writeUInt16LE(ET_EXEC, 16);
     await writeFile(path, bytes);
     const args = ["inspect-native-exports", path, "--json"];
     const complete = await cli.run({ arguments: args });
