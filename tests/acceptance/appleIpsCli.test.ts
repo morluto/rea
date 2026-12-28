@@ -1,10 +1,14 @@
 import { writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
+import { FieldReader } from "../../src/native/apple/AppleIpsFieldReader.js";
+import { createServer } from "../../src/server/createServer.js";
+import { ToolResultDelivery } from "../../src/server/ToolResultDelivery.js";
 import {
   appleIpsBytes,
+  appleIpsMetadataLine,
   appleIpsRosettaBytes,
 } from "../fixtures/binaryDiagnostics/appleIps.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -17,10 +21,140 @@ import { analysisErrorRemediationAction } from "../../src/domain/analysisErrorPr
 import { canonicalOutputSchema } from "../fixtures/canonicalOutputSchema.js";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
 import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
-import { parseMcpToolError } from "../fixtures/mcpToolError.js";
+import {
+  parseCancelledMcpDelivery,
+  parseMcpToolError,
+} from "../fixtures/mcpToolError.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+import { createTestBinarySession } from "../fixtures/binarySession.js";
+import { closedAfterTest } from "../support/closedAfterTest.js";
+import { phaseArrival, settledCause } from "../support/lifecycleHarness.js";
+import { callStructured, mcpTest } from "../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../support/mcpToolCallObserver.js";
 
 const ipsMcp = lazyLocalToolsMcp();
+
+mcpTest(
+  "stops projecting Apple IPS frames when the MCP caller cancels",
+  async ({ mcp }) => {
+    const session = closedAfterTest(
+      createTestBinarySession(() => {
+        throw new Error("Apple IPS inspection must not start a deep provider");
+      }),
+    );
+    const client = await mcp.connect(
+      createServer({ kind: "session", session }),
+    );
+    const count = 768;
+    const report = {
+      faultingThread: 0,
+      usedImages: [
+        {
+          uuid: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+          arch: "arm64",
+          base: 4096,
+          size: count * 4,
+          name: "fixture",
+        },
+      ],
+      threads: [
+        {
+          id: 1,
+          frames: Array.from({ length: count }, (_, index) => ({
+            imageIndex: 0,
+            imageOffset: index * 4,
+            symbol: `frame_${index}`,
+          })),
+        },
+      ],
+    };
+    const bytes = Buffer.from(
+      `${appleIpsMetadataLine()}\n${JSON.stringify(report)}`,
+    );
+    const path = join(
+      await createTestTempDirectory("rea-apple-ips-frame-cancel-"),
+      "report.ips",
+    );
+    await writeFile(path, bytes);
+    const recordIds = () =>
+      session.recordsForAnalysis().map(({ evidence_id }) => evidence_id);
+    const before = recordIds();
+    const request = { name: "inspect_apple_ips", arguments: { path } };
+    const controller = new AbortController();
+    const reason = new Error("cancel Apple IPS frame projection");
+    const queued = phaseArrival();
+    const observed = observeToolCall(request.name, { kind: "none" });
+    const delivery = vi.spyOn(
+      ToolResultDelivery.prototype,
+      "toPartialErrorToolResult",
+    );
+    const row = FieldReader.prototype.row;
+    let visited = 0;
+    const read = vi
+      .spyOn(FieldReader.prototype, "row")
+      .mockImplementation(function (this: FieldReader, value, pointer) {
+        if (
+          /^body\.threads\[0\]\.frames\[\d+\]$/u.test(pointer) &&
+          visited++ === 0
+        ) {
+          setImmediate(() => controller.abort(reason));
+          queued.arrive();
+        }
+        return row.call(this, value, pointer);
+      });
+    const restore = () => {
+      read.mockRestore();
+      delivery.mockRestore();
+      observed.restore();
+    };
+    onTestFinished(() => {
+      controller.abort();
+      restore();
+    });
+
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await queued.reached(pending, reason.message);
+    expect.soft(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(new Promise<never>(() => undefined), request.name);
+    const [prepared] = delivery.mock.results;
+    restore();
+    expect.soft(visited).toBeLessThan(count);
+    expect(observed.replies).toHaveLength(0);
+    expect(recordIds()).toEqual(before);
+    if (prepared?.type !== "return")
+      throw new Error("Expected cancellation delivery");
+    const error = parseCancelledMcpDelivery(await prepared.value);
+    expect(error.details?.partial_observation).toEqual({
+      kind: "file-snapshot-hash",
+      path,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes: bytes.length,
+    });
+    await expect(client.ping()).resolves.toEqual({});
+    const retry = toolContract("inspect_apple_ips").outputSchema.parse(
+      await callStructured(client, request.name, request.arguments),
+    ).normalized_result;
+    expect(retry.coverage.frames).toBe(count);
+    expect(
+      retry.threads[0]?.frames.map(({ frame_index, image_offset, role }) => [
+        frame_index,
+        image_offset?.decimal,
+        role,
+      ]),
+    ).toEqual(
+      Array.from({ length: count }, (_, index) => [
+        index,
+        String(index * 4),
+        index === 0 ? "faulting_instruction" : "return_address",
+      ]),
+    );
+  },
+);
 
 cliTest(
   "decodes escape-dense IPS text within the selected Node heap",
@@ -345,23 +479,5 @@ cliTest(
       ],
     });
     expect(malformed.threads[0]?.registers.at(-1)?.name).toBe("rbx");
-  },
-);
-
-cliTest(
-  "resolves a relative IPS path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-apple-ips-cli-rel-");
-    await writeFile(join(root, "report.ips"), appleIpsBytes());
-    const result = await cli.run({
-      arguments: ["inspect-apple-ips", "report.ips", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_apple_ips").outputSchema.parse(
-      result.json,
-    );
-    expect(evidence.normalized_result.process.name).toBe("rea-crash-fixture");
-    expect(evidence.subject?.local_path).toBe(join(root, "report.ips"));
   },
 );

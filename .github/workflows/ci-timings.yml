@@ -24,17 +24,11 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
-          sparse-checkout: |
-            .github/actions/npm-cache
-            scripts/ci
+          sparse-checkout: scripts/ci
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
-      - name: Cache npm package downloads
-        id: npm-cache
-        continue-on-error: true
-        uses: ./.github/actions/npm-cache
       - name: Diagnose missing and startup-failed PR CI
         continue-on-error: true
         env:

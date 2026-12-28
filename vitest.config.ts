@@ -10,7 +10,10 @@ import {
   SOURCE_TEST_PROJECTS,
 } from "./scripts/lib/test-projects.mjs";
 
-import { CiTestSequencer } from "./tests/ciTestSequencer.js";
+import {
+  CiTestSequencer,
+  WindowsCuratedSequencer,
+} from "./tests/ciTestSequencer.js";
 import {
   COVERAGE_DEADLINE_SCALE,
   HOSTED_RUNNER_DEADLINE_SCALE,
@@ -128,8 +131,16 @@ const projects = TEST_PROJECTS.map((project) => {
   };
 });
 
+const sequencer =
+  process.env.REA_CI_WINDOWS_CURATED === "1"
+    ? WindowsCuratedSequencer
+    : process.env.REA_CI_TEST_HISTORY_DIRECTORY
+      ? CiTestSequencer
+      : undefined;
+
 export default defineConfig({
   test: {
+    fsModuleCachePath: join(import.meta.dirname, ".cache", "vitest"),
     env: {
       TMPDIR: CANONICAL_TEMPORARY_DIRECTORY,
       REA_AGENT_RESULT_BUDGET_BYTES: String(10 * 1024 * 1024),
@@ -137,9 +148,7 @@ export default defineConfig({
     },
     maxWorkers: MAX_TEST_WORKERS,
     projects,
-    ...(process.env.REA_CI_TEST_HISTORY_DIRECTORY
-      ? { sequence: { sequencer: CiTestSequencer } }
-      : {}),
+    ...(sequencer ? { sequence: { sequencer } } : {}),
     retry: 0,
     reporters: ["default"],
     runner: "./tests/processOwnershipRunner.ts",
@@ -147,6 +156,13 @@ export default defineConfig({
     hookTimeout: TEST_DEADLINE_MS.source,
     expect: { poll: pollPolicy(TEST_DEADLINE_MS.source) },
     provide: { testDeadlineScale: DEADLINE_SCALE },
+    server: {
+      deps: {
+        external: [
+          /\/dist\/(?:cli|cli\/(?:argvParser|commandRegistry|coreBinaryCommands))\.js$/,
+        ],
+      },
+    },
     tags: [
       {
         name: "long-running",
@@ -191,5 +207,6 @@ export default defineConfig({
 declare module "vitest" {
   export interface ProvidedContext {
     readonly testDeadlineScale: number;
+    readonly cliDetailCommands?: readonly string[];
   }
 }

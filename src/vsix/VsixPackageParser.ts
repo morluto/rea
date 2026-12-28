@@ -4,7 +4,6 @@ import { getNodeValue, parseTree, stripComments, visit } from "jsonc-parser";
 import { addToMapSet } from "../domain/addToMapSet.js";
 import { isDirectoryPathForm } from "../domain/artifactPathSyntax.js";
 import { isRecord } from "../kernel/isRecord.js";
-import { accountZipMemberRegion } from "../domain/zip/zipMemberRegion.js";
 import {
   decodeLimit,
   hostRangeErrorKind,
@@ -22,6 +21,7 @@ import {
 
 import {
   ArtifactReaderFailure,
+  checkZipPackageShortfall,
   zipDirectoryRecords,
   zipEntryNameLimitations,
   throwZipPackageFailure,
@@ -29,8 +29,8 @@ import {
   Zip64TailReader,
   ZIP_ZSTANDARD_WINDOW_CEILING,
   zipEntryPath,
-  zipListingCoverage,
-  zipLocalRecord,
+  zipReaderListingCoverage,
+  zipListingRecord,
   isZipFileEntry,
   readBoundedZipMember,
   zipMemberSize,
@@ -43,6 +43,10 @@ import {
   xmlTrimmedAttribute,
   xmlTrimmedDirectText,
 } from "../domain/xmlDocument.js";
+import {
+  findDuplicateJsonMember,
+  parseJsonWithDuplicatePolicy,
+} from "../domain/jsonDuplicateMember.js";
 import { jsonStringByteLength } from "../domain/jsonStringByteLength.js";
 import { countJsonValues } from "../domain/jsonValue.js";
 import { decodeXmlPlistText } from "../domain/propertyListXmlText.js";
@@ -57,8 +61,6 @@ import { Budget } from "../domain/budget.js";
 import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import { boundedList } from "../domain/boundedList.js";
 import {
-  MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-  MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
   VSIX_COMMANDS_CAP,
   VSIX_PACKAGE_FORMAT,
   isVsixInterestingMemberKind,
@@ -84,12 +86,14 @@ export const VSIX_LIMITATIONS = {
   noPackageJson: "No extension/package.json was selected.",
   malformedPackageJson:
     "The selected extension/package.json is not well-formed JSON.",
+  repeatedJsonKey: (path: string, offset: number): string =>
+    `Member ${JSON.stringify(path)} has a repeated JSON key at UTF-16 offset ${String(offset)}. REA uses the last value of each repeated key.`,
   oversizedMainDirectoryPackageJson: (path: string, limit: number): string =>
     `Member ${JSON.stringify(path)} exceeds the ${String(limit)}-byte manifest budget and was not read, so the directory main is unresolved; its index files were not used.`,
   unreadMainDirectoryPackageJson: (path: string): string =>
     `Member ${JSON.stringify(path)} is encrypted or duplicated and was not read, so the directory main is unresolved; its index files were not used.`,
   overgrownMainDirectoryPackageJson: (path: string, limit: number): string =>
-    `Member ${JSON.stringify(path)} holds more than ${String(limit)} JSON values and was not parsed, so the directory main is unresolved; its index files were not used.`,
+    `Member ${JSON.stringify(path)} exceeds max_json_values (${String(limit)}). The directory main is unresolved and its index files were skipped.`,
   malformedMainDirectoryPackageJson: (path: string): string =>
     `Member ${JSON.stringify(path)} is not a JSON object, so the directory main does not resolve; its index files were not used.`,
   entryPointCaseOnlyMatch: (path: string, member: string): string =>
@@ -194,45 +198,51 @@ const commandTitleKey = (title: string | null): string | undefined =>
 const addDefaultCommandTitles = (
   contributes: VsixPackage["contributes"],
   text: string,
-  maximum: number,
+  budgets: Pick<
+    InspectVsixPackageInput,
+    "max_json_values" | "max_manifest_bytes"
+  >,
   limitations: string[],
 ): VsixPackage["contributes"] => {
-  let messages: unknown;
+  const maximum = budgets.max_manifest_bytes;
   if (
-    countJsonValues(
-      stripComments(text, " "),
-      MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-    ) <= MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
+    countJsonValues(stripComments(text, " "), budgets.max_json_values) >
+    budgets.max_json_values
   ) {
+    limitations.push(
+      `Default command titles from ${DEFAULT_COMMAND_TITLES_PATH} exceed max_json_values (${String(budgets.max_json_values)}). The original titles are retained.`,
+    );
+    return contributes;
+  }
+  let messages: unknown;
+  try {
+    messages = JSON.parse(text) as unknown;
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
     try {
-      messages = JSON.parse(text) as unknown;
-    } catch (error) {
-      if (!(error instanceof SyntaxError)) throw error;
-      try {
-        visit(
-          text,
-          {
-            onError: () => {
-              throw new InvalidCommandTitleCatalog();
-            },
+      visit(
+        text,
+        {
+          onError: () => {
+            throw new InvalidCommandTitleCatalog();
           },
-          CATALOG_JSONC_OPTIONS,
-        );
-        const root = parseTree(text, undefined, CATALOG_JSONC_OPTIONS);
-        if (root?.type === "object") messages = getNodeValue(root);
-      } catch (cause) {
-        if (cause instanceof InvalidCommandTitleCatalog) {
-          limitations.push(
-            `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: invalid JSONC.`,
-          );
-          return contributes;
-        }
-        if (hostRangeErrorKind(cause) !== "stack-overflow") throw cause;
+        },
+        CATALOG_JSONC_OPTIONS,
+      );
+      const root = parseTree(text, undefined, CATALOG_JSONC_OPTIONS);
+      if (root?.type === "object") messages = getNodeValue(root);
+    } catch (cause) {
+      if (cause instanceof InvalidCommandTitleCatalog) {
         limitations.push(
-          `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the JSONC nesting capacity.`,
+          `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH}: invalid JSONC.`,
         );
         return contributes;
       }
+      if (hostRangeErrorKind(cause) !== "stack-overflow") throw cause;
+      limitations.push(
+        `Could not parse default command titles from ${DEFAULT_COMMAND_TITLES_PATH} within the JSONC nesting capacity.`,
+      );
+      return contributes;
     }
   }
   if (!isRecord(messages)) {
@@ -332,7 +342,10 @@ type PackageJsonEntry =
   | { readonly kind: "resolved"; readonly path: string }
   | { readonly kind: "escaped"; readonly path: string };
 
-const packageJsonEntryPath = (value: unknown): PackageJsonEntry | null => {
+const packageJsonEntryPath = (
+  field: "main" | "browser",
+  value: unknown,
+): PackageJsonEntry | null => {
   if (typeof value !== "string" || value === "") return null;
   const relative = value.replace(/^\/+/u, "");
   const segments: string[] = [];
@@ -342,10 +355,11 @@ const packageJsonEntryPath = (value: unknown): PackageJsonEntry | null => {
     else if (segments.pop() === undefined)
       return { kind: "escaped", path: `extension/${relative}` };
   }
+  const path =
+    segments.length === 0 ? "extension" : `extension/${segments.join("/")}`;
   return {
     kind: "resolved",
-    path:
-      segments.length === 0 ? "extension" : `extension/${segments.join("/")}`,
+    path: field === "browser" && value.endsWith("/") ? `${path}/` : path,
   };
 };
 
@@ -394,22 +408,35 @@ type DirectoryManifestMain =
 const directoryMainStopsLookup = (main: DirectoryManifestMain): boolean =>
   main.kind === "malformed" || main.kind === "unread";
 
+const parsePackageObject = (
+  text: string,
+  path: string,
+  limitations: string[],
+): Record<string, unknown> | undefined => {
+  const parsed = parseJsonWithDuplicatePolicy(text, "last-wins");
+  if (!parsed.ok || !isRecord(parsed.value)) return undefined;
+  const duplicate = findDuplicateJsonMember(text);
+  if (duplicate !== undefined) {
+    const warning = VSIX_LIMITATIONS.repeatedJsonKey(path, duplicate.offset);
+    if (!limitations.includes(warning)) limitations.push(warning);
+  }
+  return parsed.value;
+};
+
 const directoryManifestMain = (
   directory: string,
   text: string,
+  maximumValues: number,
+  limitations: string[],
 ): DirectoryManifestMain => {
-  if (
-    countJsonValues(text, MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES) >
-    MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES
-  )
+  if (countJsonValues(text, maximumValues) > maximumValues)
     return { kind: "unread" };
-  let record: unknown;
-  try {
-    record = JSON.parse(text);
-  } catch {
-    return { kind: "malformed" };
-  }
-  if (!isRecord(record)) return { kind: "malformed" };
+  const record = parsePackageObject(
+    text,
+    `${directory}/package.json`,
+    limitations,
+  );
+  if (record === undefined) return { kind: "malformed" };
   const main = record.main;
   if (typeof main !== "string" || main === "") return { kind: "none" };
   if (main.startsWith("/")) return { kind: "none" };
@@ -489,6 +516,7 @@ interface ParsedVsixManifest {
 
 const parseVsixManifestDocument = (
   xml: string,
+  maximumNodes: number,
   limitations: string[],
   foldedMemberPaths: ReadonlyMap<string, string>,
 ): ParsedVsixManifest => {
@@ -501,7 +529,7 @@ const parseVsixManifestDocument = (
     assets: [],
   };
   const parsed = parseXmlDocumentWithinNodeLimit(xml, {
-    maximumNodes: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_XML_NODES,
+    maximumNodes,
     lineEndings: "normalize",
   });
   if (!parsed.ok && parsed.error.kind === "limit") throw parsed.error;
@@ -512,7 +540,7 @@ const parseVsixManifestDocument = (
       {
         name: "xml_nodes",
         maximum: parsed.error.maximum,
-        required: parsed.error.required,
+        lowerBound: parsed.error.required,
       },
     );
   if (!parsed.ok) {
@@ -539,6 +567,7 @@ const parseVsixManifestDocument = (
   const identityElement = metadataChild("Identity");
   const properties = metadataChild("Properties");
   const propertyById = new Map<string, string>();
+  const conflicting = new Set<string>();
   if (properties !== undefined)
     for (const property of xmlChildrenNamed(
       properties,
@@ -547,9 +576,18 @@ const parseVsixManifestDocument = (
     )) {
       const id = xmlTrimmedAttribute(property, "Id");
       const value = xmlTrimmedAttribute(property, "Value");
-      if (id !== null && value !== null && !propertyById.has(id))
-        propertyById.set(id, value);
+      if (id === null || value === null) continue;
+      const first = propertyById.get(id);
+      if (first === undefined) propertyById.set(id, value);
+      else if (first !== value) conflicting.add(id);
     }
+  const propertyValue = (id: string) => {
+    if (conflicting.has(id))
+      limitations.push(
+        `The extension.vsixmanifest property ${id} has conflicting values. REA uses the first nonempty value.`,
+      );
+    return propertyById.get(id);
+  };
   const assetsElement = xmlFirstChildNamed(root, "Assets", namespace);
   const assets: VsixPackage["assets"] =
     assetsElement === undefined
@@ -586,15 +624,15 @@ const parseVsixManifestDocument = (
             display_name: displayName,
             description,
           },
-    engine: propertyById.get("Microsoft.VisualStudio.Code.Engine") ?? null,
+    engine: propertyValue("Microsoft.VisualStudio.Code.Engine") ?? null,
     extensionDependencies: parseExtensionList(
-      propertyById.get("Microsoft.VisualStudio.Code.ExtensionDependencies"),
+      propertyValue("Microsoft.VisualStudio.Code.ExtensionDependencies"),
     ),
     extensionPack: parseExtensionList(
-      propertyById.get("Microsoft.VisualStudio.Code.ExtensionPack"),
+      propertyValue("Microsoft.VisualStudio.Code.ExtensionPack"),
     ),
     extensionKind: parseExtensionList(
-      propertyById.get("Microsoft.VisualStudio.Code.ExtensionKind"),
+      propertyValue("Microsoft.VisualStudio.Code.ExtensionKind"),
     ),
     assets,
   };
@@ -619,14 +657,12 @@ const parsePackageJsonDocument = (
   text: string,
   limitations: string[],
 ): ParsedPackageJson | undefined => {
-  let record: unknown;
-  try {
-    record = JSON.parse(text) as unknown;
-  } catch {
-    limitations.push(VSIX_LIMITATIONS.malformedPackageJson);
-    return undefined;
-  }
-  if (!isRecord(record)) {
+  const record = parsePackageObject(
+    text,
+    "extension/package.json",
+    limitations,
+  );
+  if (record === undefined) {
     limitations.push(VSIX_LIMITATIONS.malformedPackageJson);
     return undefined;
   }
@@ -664,10 +700,10 @@ const parsePackageJsonDocument = (
       version: nonempty(record.version),
     },
     engine,
-    main: packageJsonEntryPath(record.main),
+    main: packageJsonEntryPath("main", record.main),
     mainDirectoryOnly:
       typeof record.main === "string" && isDirectoryPathForm(record.main),
-    browser: packageJsonEntryPath(record.browser),
+    browser: packageJsonEntryPath("browser", record.browser),
     activationEvents: asLiteralStringArray(record.activationEvents),
     contributes: {
       keys,
@@ -766,8 +802,9 @@ export const parseVsixPackage = async (
       VSIX_PACKAGE_FORMAT,
       "Selected file is not a ZIP archive (VS Code .vsix).",
     );
+  const zipSource = new Uint8ArrayReader(bytes);
   const reader = new ZipReader(
-    new Zip64TailReader(new Uint8ArrayReader(bytes)),
+    new Zip64TailReader(zipSource),
     ZIP_READER_OPTIONS,
   );
   const limitations: string[] = [...BASE_LIMITATIONS];
@@ -791,17 +828,20 @@ export const parseVsixPackage = async (
         entries.push(entry);
       }
     } catch (cause: unknown) {
+      await checkZipPackageShortfall(
+        cause,
+        zipSource,
+        VSIX_PACKAGE_FORMAT,
+        input.max_entries,
+        signal,
+      );
       return wrapZipFailure(cause, signal);
     }
-    const directoryOffset = reader.directoryOffset;
-    const listing = zipListingCoverage(
-      directoryOffset === undefined
-        ? undefined
-        : await accountZipMemberRegion(
-            entries.map(zipLocalRecord),
-            directoryOffset,
-            (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
-          ),
+    const listing = await zipReaderListingCoverage(
+      reader,
+      entries.map(zipListingRecord),
+      bytes.length,
+      (at, length) => Promise.resolve(bytes.subarray(at, at + length)),
     );
     limitations.push(...listing.limitations);
     const files: InventoriedMember[] = [];
@@ -908,7 +948,12 @@ export const parseVsixPackage = async (
     const vsixParsed =
       vsix?.text === undefined
         ? undefined
-        : parseVsixManifestDocument(vsix.text, limitations, foldedMemberPaths);
+        : parseVsixManifestDocument(
+            vsix.text,
+            input.max_xml_nodes,
+            limitations,
+            foldedMemberPaths,
+          );
     const packageManifest = await readManifest(
       packageMember,
       VSIX_LIMITATIONS.noPackageJson,
@@ -917,18 +962,15 @@ export const parseVsixPackage = async (
     const packageText = packageManifest?.text;
     let packageParsed: ParsedPackageJson | undefined;
     if (packageText !== undefined) {
-      const values = countJsonValues(
-        packageText,
-        MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-      );
-      if (values > MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)
+      const values = countJsonValues(packageText, input.max_json_values);
+      if (values > input.max_json_values)
         throw decodeLimit(
           VSIX_PACKAGE_FORMAT,
-          `Selected extension/package.json holds more than ${String(MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES)} JSON values, above the value allowance for its parsed document.`,
+          `Selected extension/package.json holds more than ${String(input.max_json_values)} JSON values, above the value allowance for its parsed document.`,
           {
             name: "json_values",
-            maximum: MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
-            required: values,
+            maximum: input.max_json_values,
+            lowerBound: values,
           },
         );
       packageParsed = parsePackageJsonDocument(packageText, limitations);
@@ -947,7 +989,7 @@ export const parseVsixPackage = async (
             contributes = addDefaultCommandTitles(
               contributes,
               localized.text,
-              input.max_manifest_bytes,
+              input,
               limitations,
             );
         } catch (cause: unknown) {
@@ -1124,12 +1166,17 @@ export const parseVsixPackage = async (
         mainDirectoryMain =
           text === undefined
             ? { kind: "malformed" }
-            : directoryManifestMain(mainPath, text);
+            : directoryManifestMain(
+                mainPath,
+                text,
+                input.max_json_values,
+                limitations,
+              );
         if (mainDirectoryMain.kind === "unread")
           limitations.push(
             VSIX_LIMITATIONS.overgrownMainDirectoryPackageJson(
               mainManifest.path,
-              MAX_INSPECT_VSIX_PACKAGE_MANIFEST_JSON_VALUES,
+              input.max_json_values,
             ),
           );
         if (mainDirectoryMain.kind === "malformed")
@@ -1204,7 +1251,7 @@ export const parseVsixPackage = async (
     const browserEntry =
       browserDeclared === null
         ? null
-        : browserPath === null
+        : browserPath === null || browserPath === "extension"
           ? { path: browserDeclared.path, present: false }
           : resolve(browserPath, [[browserPath, [browserSuffix]]]);
     const signatures = {

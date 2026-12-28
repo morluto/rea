@@ -1,3 +1,4 @@
+import { yamlStringTag } from "../domain/yamlString.js";
 import { isWordCharacter } from "../domain/wordCharacter.js";
 import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 /*
@@ -26,8 +27,6 @@ import { hasUnpairedSurrogate } from "../kernel/hasUnpairedSurrogate.js";
 import { createRequire } from "node:module";
 import { edgeSpan } from "../kernel/trimEdges.js";
 
-import { encode as encodeToon } from "@toon-format/toon";
-
 import type { CliOutputFormat } from "./cliOutput.js";
 import type { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { invalidAnalysisInputValue } from "../domain/inputIssueProjection.js";
@@ -36,6 +35,7 @@ import { err, ok, type Result } from "../domain/result.js";
 import { isRecord } from "../kernel/isRecord.js";
 
 type Yaml = typeof import("yaml");
+type Toon = typeof import("@toon-format/toon");
 
 export interface CliDelimitedOutputOptions {
   readonly fields: readonly string[];
@@ -139,19 +139,16 @@ let yaml: Yaml | undefined;
 const loadYaml = (): Yaml =>
   (yaml ??= createRequire(import.meta.url)("yaml") as Yaml);
 
+let toon: Toon | undefined;
+export const loadToonEncoder = (): Toon =>
+  (toon ??= createRequire(import.meta.url)("@toon-format/toon") as Toon);
+
 const formatYaml = (value: unknown): string => {
   const { Document, isMap, isScalar, Scalar } = loadYaml();
-  const document = new Document(value, (_key: unknown, item: unknown) => {
-    if (
-      typeof item !== "string" ||
-      !item.endsWith("\n") ||
-      !item.includes(" ") ||
-      /[^ \t\n]/u.test(item)
-    )
-      return item;
-    const scalar = new Scalar(item);
-    scalar.type = Scalar.QUOTE_DOUBLE;
-    return scalar;
+  const document = new Document(value, {
+    customTags: (tags) => tags.map(yamlStringTag),
+    aliasDuplicateObjects: false,
+    compat: "yaml-1.1",
   });
   const root = document.contents;
   const first = isMap(root) ? root.items[0]?.key : root;
@@ -161,7 +158,11 @@ const formatYaml = (value: unknown): string => {
     (first.value.startsWith("\ufeff") || first.value.includes("\n"))
   )
     first.type = Scalar.QUOTE_DOUBLE;
-  return document.toString({ doubleQuotedAsJSON: true });
+  return document.toString({
+    blockQuote: "literal",
+    doubleQuotedAsJSON: true,
+    ...(isScalar(root) ? { lineWidth: 0 } : {}),
+  });
 };
 
 const formatDocument = (
@@ -179,9 +180,11 @@ const formatDocument = (
         ? value.map((item) => stringifyJson(item)).join("\n")
         : stringifyJson(value);
     case "toon":
-      return typeof value !== "string" && isScalar(value)
+      return typeof value !== "string" &&
+        typeof value !== "bigint" &&
+        isScalar(value)
         ? String(value)
-        : encodeToon(value);
+        : loadToonEncoder().encode(value);
   }
 };
 
@@ -384,7 +387,7 @@ const markdownHeading = (path: readonly string[]): string =>
 
 const markdownEdgeWhitespace = /\s/u;
 
-const encodeMarkdownTableCell = (value: string): string =>
+export const encodeMarkdownTableCell = (value: string): string =>
   encodeMarkdownEdges(escapeTableCell(value));
 
 const MAX_TABLE_EXPANSION = 4;

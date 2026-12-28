@@ -251,11 +251,13 @@ const classifyX86PortIo = (
       target_basis: port.basis,
     };
   }
-  if (/^(?:ins|outs)[bwdl]?$/u.test(mnemonic)) {
+  const stringIo = /^((?:ins|outs)[bwdl]?)(?:\.rep)?$/u.exec(mnemonic);
+  if (stringIo !== null) {
+    const operation = stringIo[1]!;
     return {
-      mnemonic,
+      mnemonic: operation,
       category: "port_io",
-      direction: mnemonic.startsWith("ins") ? "read" : "write",
+      direction: operation.startsWith("ins") ? "read" : "write",
       target: null,
       target_description: "String I/O port indexed by DX",
       target_basis: "unresolved_register",

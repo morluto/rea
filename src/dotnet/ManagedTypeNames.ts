@@ -2,7 +2,7 @@ import type { ManagedTypeReferenceLookup } from "../domain/managed/managedTypeRe
 import type { ManagedParseIssue } from "../domain/managed/managedArtifact.js";
 import {
   fullName,
-  specSignatureFacts,
+  typeSpecSignatureFacts,
   type SignatureTypeName,
   type TypeRange,
 } from "../domain/managed/managedMemberInspectorCore.js";
@@ -10,12 +10,7 @@ import {
   metadataRowOffset,
   type ManagedMetadataLayout,
 } from "../domain/managed/managedMetadataLayout.js";
-import {
-  metadataRowCursor,
-  type MetadataTokenFact,
-  metadataToken,
-  readMetadataBlob,
-} from "../domain/managed/managedMetadataHeaps.js";
+import type { MetadataTokenFact } from "../domain/managed/managedMetadataHeaps.js";
 import { readManagedValue } from "../domain/managed/managedReaderFailure.js";
 
 export const typeNameLookup = (
@@ -43,21 +38,10 @@ export const typeNameLookup = (
       : fullName(reference.namespace, reference.name);
   };
   const specName = (row: number): Facts => {
-    const cursor = metadataRowCursor(bytes, layout, 27, row);
-    const spec = readMetadataBlob(
+    const { nominalGenericType, resolvedSha256 } = typeSpecSignatureFacts(
       bytes,
       layout,
-      cursor.readIndex(layout.blobIndexSize),
-    );
-    const owner = {
-      form: "type",
-      scope: `metadata.TypeSpec:${metadataToken(27, row)}`,
-      offset: cursor.start,
-    } as const;
-    const { nominalGenericType, resolvedSha256 } = specSignatureFacts(
-      layout,
-      spec,
-      owner,
+      row,
       signatureTypeName,
     );
     return {

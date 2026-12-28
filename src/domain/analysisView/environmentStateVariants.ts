@@ -22,8 +22,6 @@ const OTHER_PAGING = new Set([
   "cursor",
   "pagenumber",
   "pageindex",
-  "skip",
-  "take",
   "top",
   "$top",
   "$skip",

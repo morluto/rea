@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -87,20 +88,11 @@ mcpTest(
       confidence: "derived",
     });
 
-    let stdout = "";
-    let exitCode = 0;
-    await createCli({}).serve(
-      ["inspect-firmware-architecture-candidates", blobPath, "--json"],
-      {
-        env: {},
-        exit: (code) => {
-          exitCode = code;
-        },
-        stdout: (chunk) => {
-          stdout += chunk;
-        },
-      },
-    );
+    const { stdout, exitCode } = await serveInProcessCli(createCli({}), [
+      "inspect-firmware-architecture-candidates",
+      blobPath,
+      "--json",
+    ]);
     expect(exitCode).toBe(0);
     const cliEvidence = toolContract(
       "inspect_firmware_architecture_candidates",
@@ -121,6 +113,48 @@ mcpTest(
     expect(JSON.stringify(refused)).toContain("max_file_bytes");
   },
 );
+
+it("applies --max-pointer-comparisons and says what finishes the check", async () => {
+  const directory = await createTestTempDirectory("rea-fw-arch-budget-");
+  const path = join(directory, "controller.bin");
+  const image = Buffer.alloc(0x200);
+  for (const [index, word] of [
+    0x20008000, 0x08000101, 0x08000121, 0x08000121,
+  ].entries())
+    image.writeUInt32LE(word, index * 4);
+  for (const offset of [0x100, 0x120]) image.writeUInt16LE(0xb510, offset);
+  await writeFile(path, image);
+  const inspect = async (comparisons: string) => {
+    let stdout = "";
+    await createCli({}).serve(
+      [
+        "inspect-firmware-architecture-candidates",
+        path,
+        "--max-pointer-comparisons",
+        comparisons,
+        "--json",
+      ],
+      {
+        env: {},
+        exit: (code) => expect(code).toBe(0),
+        stdout: (chunk) => {
+          stdout += chunk;
+        },
+      },
+    );
+    return toolContract(
+      "inspect_firmware_architecture_candidates",
+    ).outputSchema.parse(JSON.parse(stdout));
+  };
+  const stopped = await inspect("3");
+  expect(stopped.parameters).toMatchObject({ max_pointer_comparisons: 3 });
+  expect(stopped.limitations).toContainEqual(
+    expect.stringContaining("Raise max_pointer_comparisons to 4"),
+  );
+  expect((await inspect("4")).normalized_result.coverage.status).toBe(
+    "complete",
+  );
+});
 
 it("returns typed resource and cancellation failures", async () => {
   const dir = await createTestTempDirectory("rea-fw-arch-lifecycle-");

@@ -48,6 +48,7 @@ export class KunaReferenceQueries {
     this.#graph = new KunaSessionScan(work, {
       operation: "kuna:call-graph",
       arguments: (input) => ["decompile-graph", input, "--functions", ""],
+      functionBounds: "map",
       reader: () => new KunaCallGraphReader(),
     });
   }

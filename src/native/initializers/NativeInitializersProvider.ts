@@ -1,7 +1,6 @@
 import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
   closeArtifactScope,
-  ArtifactReaderFailure,
   assertArtifactReadActive,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
@@ -14,7 +13,7 @@ import { nativeStructureConstraint } from "../../domain/native/nativeStructureBu
 import type { NativeInitializersPort } from "../../ports/binaryDiagnostics/NativeInitializersPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisResourceConstraintError } from "../../domain/analysisErrorCore.js";
+import { parameterFileSizeConstraint } from "../../domain/analysisErrorCore.js";
 import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   nativeInitializersFileLimit,
@@ -161,31 +160,16 @@ const nativeInitializersFailure = (
       operation: OPERATION,
       path: input.path,
       description: "image",
-      recognise: (failure, origin) => {
-        const structure = nativeStructureConstraint(
+      recognise: (failure) =>
+        nativeStructureConstraint(OPERATION, failure, input.path),
+      fileSize: (failure) =>
+        parameterFileSizeConstraint(
           OPERATION,
-          failure,
-          input.path,
-        );
-        if (structure !== undefined) return structure;
-        if (
-          origin === "owned-or-classified" &&
-          failure instanceof ArtifactReaderFailure &&
-          failure.reason === "limit"
-        )
-          return new AnalysisResourceConstraintError(
-            OPERATION,
-            "file-size",
-            failure.message,
-            { max_file_bytes: input.max_file_bytes },
-            {
-              cause: failure,
-              retryable: false,
-              limit: nativeInitializersFileLimit(input.max_file_bytes),
-            },
-          );
-        return undefined;
-      },
+          failure.message,
+          nativeInitializersFileLimit(input.max_file_bytes),
+          failure.observedBytes,
+          { cause: failure },
+        ),
     },
     snapshot,
   );

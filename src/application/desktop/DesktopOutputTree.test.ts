@@ -5,13 +5,11 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { AnalysisCancelledError } from "../../domain/analysisErrorCore.js";
 import { planOutputTree, writeOutputTree } from "./DesktopOutputTree.js";
 
+const refusal = { operation: "export_desktop_application", field: "directory" };
+
 it("does not create output parents or invoke the writer after cancellation", async () => {
   const root = await createTestTempDirectory("rea-output-cancel-");
   const directory = join(root, "new-parent", "output");
-  const refusal = {
-    operation: "export_desktop_application",
-    field: "directory",
-  };
   const plan = await planOutputTree(directory, refusal);
   const controller = new AbortController();
   const reason = new Error("cancelled before output acquisition");
@@ -38,10 +36,6 @@ it("keeps a caller's file when an accepted directory is no longer empty", async 
   const root = await createTestTempDirectory("rea-output-late-file-");
   const directory = join(root, "output");
   await mkdir(directory);
-  const refusal = {
-    operation: "export_desktop_application",
-    field: "directory",
-  };
   const plan = await planOutputTree(directory, refusal);
   const keep = join(directory, "keep");
   await writeFile(keep, "existing");
@@ -74,14 +68,7 @@ it("refuses a regular file in the output parent path instead of failing a host w
   const root = await createTestTempDirectory("rea-output-file-parent-");
   await writeFile(join(root, "file"), "not a directory");
   const directory = join(root, "file", "nested", "output");
-  const refusal = {
-    operation: "export_desktop_application",
-    field: "directory",
-  };
-  const failure = await planOutputTree(directory, refusal)
-    .then((plan) => writeOutputTree(plan, async () => {}, refusal, undefined))
-    .catch((cause: unknown) => cause);
-  expect(failure).toMatchObject({
+  await expect(planOutputTree(directory, refusal)).rejects.toMatchObject({
     _tag: "AnalysisInputError",
     operation: refusal.operation,
     issues: [expect.objectContaining({ path: [refusal.field] })],
@@ -89,24 +76,24 @@ it("refuses a regular file in the output parent path instead of failing a host w
   expect(await readdir(root)).toEqual(["file"]);
 });
 
+const buildRefusal = {
+  operation: "export_build_environment",
+  field: "directory",
+};
+
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
   "refuses an unwritable folder or parent at planning, before anything is created",
   async () => {
     const root = await createTestTempDirectory("rea-output-unwritable-");
     const locked = join(root, "locked");
     await mkdir(locked, { mode: 0o500 });
-    const refusal = {
-      operation: "export_build_environment",
-      field: "directory",
-    };
     for (const directory of [locked, join(locked, "nested", "output")]) {
-      const failure = await planOutputTree(directory, refusal).catch(
-        (cause: unknown) => cause,
-      );
-      expect(failure).toMatchObject({
+      await expect(
+        planOutputTree(directory, buildRefusal),
+      ).rejects.toMatchObject({
         _tag: "AnalysisInputError",
-        operation: refusal.operation,
-        issues: [expect.objectContaining({ path: [refusal.field] })],
+        operation: buildRefusal.operation,
+        issues: [expect.objectContaining({ path: [buildRefusal.field] })],
       });
     }
     expect(await readdir(locked)).toEqual([]);
@@ -120,18 +107,16 @@ it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
     const parent = join(root, "parent");
     await mkdir(join(parent, "empty"), { recursive: true });
     await chmod(parent, 0o300);
-    const refusal = {
-      operation: "export_build_environment",
-      field: "directory",
-    };
     try {
       for (const directory of [join(parent, "empty"), join(parent, "absent")])
-        await expect(planOutputTree(directory, refusal)).rejects.toMatchObject({
+        await expect(
+          planOutputTree(directory, buildRefusal),
+        ).rejects.toMatchObject({
           _tag: "AnalysisInputError",
-          issues: [expect.objectContaining({ path: [refusal.field] })],
+          issues: [expect.objectContaining({ path: [buildRefusal.field] })],
         });
       await expect(
-        planOutputTree(join(parent, "absent", "output"), refusal),
+        planOutputTree(join(parent, "absent", "output"), buildRefusal),
       ).resolves.toMatchObject({ requested: join(parent, "absent", "output") });
     } finally {
       await chmod(parent, 0o700);

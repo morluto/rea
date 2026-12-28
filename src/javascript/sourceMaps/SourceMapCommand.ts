@@ -49,7 +49,10 @@ import {
 } from "../../domain/runtimeControlUnavailableError.js";
 import { ProviderStartupDeadline } from "../../process/ProviderDeadline.js";
 import { javaScriptWorkerMemoryLimitBytes } from "../../process/JavaScriptWorkerMemoryLimit.js";
-import { cleanupOwnedProcessGroup } from "../../process/ProcessOwnership.js";
+import {
+  cleanupOwnedProcessGroup,
+  type ProcessOwnershipHost,
+} from "../../process/ProcessOwnership.js";
 import {
   ProviderProcessSupervisor,
   spawnOwnedProviderProcess,
@@ -80,7 +83,7 @@ export interface SourceMapDecoderDependencies {
   readonly launcher?: SourceMapCodecLauncher;
   readonly createRuntime?: () => Promise<SourceMapCodecRuntime>;
   readonly environment?: Readonly<NodeJS.ProcessEnv>;
-  readonly prepareOwnership?: (signal?: AbortSignal) => Promise<void>;
+  readonly prepareOwnership?: ProcessOwnershipHost["prepare"];
 }
 
 export interface SourceMapCodecSession {

@@ -6,10 +6,20 @@ import { ParseFailureError, unsupportedInput } from "./parseFailure.js";
 export const EVIDENCE_FORMAT_REVISION = 2;
 
 export const RECREATE_EVIDENCE_GUIDANCE =
-  "Recreate observations with the current REA release; re-exporting an earlier bundle does not update its format or identities.";
+  "Recreate observations with the current REA release. Re-exporting an earlier bundle does not update its format or identities.";
+
+const evidenceFormatGuidance = (found: unknown): string => {
+  if (found === undefined) return RECREATE_EVIDENCE_GUIDANCE;
+  if (typeof found !== "number" || !Number.isSafeInteger(found) || found < 1)
+    return "Request an unmodified copy of the original export.";
+  return found > EVIDENCE_FORMAT_REVISION
+    ? "Keep the original export and open it with a REA reader that supports this revision."
+    : RECREATE_EVIDENCE_GUIDANCE;
+};
 
 export const evidenceFormatSchema = z.literal(EVIDENCE_FORMAT_REVISION, {
-  error: `evidence_format must be ${String(EVIDENCE_FORMAT_REVISION)}. ${RECREATE_EVIDENCE_GUIDANCE}`,
+  error: ({ input }) =>
+    `evidence_format must be ${String(EVIDENCE_FORMAT_REVISION)}. ${evidenceFormatGuidance(input)}`,
 });
 
 const EVIDENCE_BUNDLE_FORMAT = "evidence-bundle";
@@ -38,7 +48,7 @@ const admitFormat = (
       found === undefined
         ? `This ${noun} predates format revision ${String(EVIDENCE_FORMAT_REVISION)}`
         : `${noun} format ${JSON.stringify(found)} is not format ${String(EVIDENCE_FORMAT_REVISION)}`
-    }, which this REA release reads. ${RECREATE_EVIDENCE_GUIDANCE}`,
+    }, which this REA release reads. ${evidenceFormatGuidance(found)}`,
     { field: "evidence_format", undecodedContent: true },
   );
 };

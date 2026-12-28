@@ -25,11 +25,7 @@ import {
   type TraceEvent,
 } from "../../../domain/playwrightTrace/playwrightTrace.js";
 import { captureObject } from "../CaptureRedaction.js";
-import {
-  CAPTURE_FORMAT,
-  CAPTURE_LIMITS,
-  CaptureFormatError,
-} from "../CaptureFormatError.js";
+import { CAPTURE_FORMAT, CaptureFormatError } from "../CaptureFormatError.js";
 import {
   parseCaptureJsonForRetainedTypes,
   type SelectiveCaptureJsonResult,
@@ -330,10 +326,13 @@ class TraceStreamRead {
       ([type, count]) => ({ type, count }),
     );
     inventory.retain(this.stream);
-    for (const event of this.pending) inventory.events.push(event);
     return this.stream;
   }
 }
 
-export const readTraceStream = (input: TraceStreamInput) =>
-  new TraceStreamRead(input).read();
+export const readTraceStream = async (input: TraceStreamInput) => {
+  const reading = new TraceStreamRead(input);
+  const stream = await reading.read();
+  await input.inventory.commitStream(stream, reading.pending, input.signal);
+  return stream;
+};

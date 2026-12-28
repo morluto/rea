@@ -4,6 +4,8 @@ import type { FileHandle } from "node:fs/promises";
 import { open } from "node:fs/promises";
 
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import {
   collectArtifactTraversal as collect,
@@ -302,14 +304,10 @@ it("does not follow a symlink and refuses to open it", async () => {
 it("reports the caller's cancellation before preparing the inventory", async () => {
   const reason = Symbol("cancel inventory");
   const path = await writeCarrier("cancel", denoElf());
-  const reader = new DenoStandaloneArtifactReader(path);
-  try {
-    await expect(
-      reader.entries(AbortSignal.abort(reason))[Symbol.asyncIterator]().next(),
-    ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new DenoStandaloneArtifactReader(path));
+  await expect(
+    reader.entries(AbortSignal.abort(reason))[Symbol.asyncIterator]().next(),
+  ).rejects.toMatchObject({ reason: "cancelled", cause: reason });
 });
 
 it.each(["missing", "invalid UTF-8"] as const)(
@@ -495,19 +493,15 @@ it("keeps complete coverage when listed members tile the virtual filesystem regi
     "tiled-vfs",
     denoElf(buildDenoSection({ vfsFileData: contents })),
   );
-  const reader = new DenoStandaloneArtifactReader(path);
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
-    const metadata = reader.formatMetadata();
-    const member = entries.find((entry) => entry.path === "main.ts");
-    expect(member).toMatchObject({
-      byteOffset: metadata && vfsDataStart(metadata),
-      declaredSize: contents.length,
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new DenoStandaloneArtifactReader(path));
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
+  const metadata = reader.formatMetadata();
+  const member = entries.find((entry) => entry.path === "main.ts");
+  expect(member).toMatchObject({
+    byteOffset: metadata && vfsDataStart(metadata),
+    declaredSize: contents.length,
+  });
 });
 
 it("reports virtual filesystem bytes outside every member as unaccounted", async () => {
@@ -521,28 +515,22 @@ it("reports virtual filesystem bytes outside every member as unaccounted", async
       }),
     ),
   );
-  const reader = new DenoStandaloneArtifactReader(path);
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    const dataStart = vfsDataStart(reader.formatMetadata()!);
-    expect(coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [
-          `${String(filler.length - 100)} byte(s) in 1 range(s), the first at offset ${String(dataStart + 100)}, lie outside every Deno virtual filesystem member and were not exposed as entries.`,
-        ],
-      },
-    ]);
-    const member = entries.find((entry) => entry.path === "main.ts");
-    expect(member).toMatchObject({ byteOffset: dataStart, declaredSize: 100 });
-    expect(
-      (await buffer(await reader.open(member!))).equals(
-        filler.subarray(0, 100),
-      ),
-    ).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new DenoStandaloneArtifactReader(path));
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  const dataStart = vfsDataStart(reader.formatMetadata()!);
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        `${String(filler.length - 100)} byte(s) in 1 range(s), the first at offset ${String(dataStart + 100)}, lie outside every Deno virtual filesystem member and were not exposed as entries.`,
+      ],
+    },
+  ]);
+  const member = entries.find((entry) => entry.path === "main.ts");
+  expect(member).toMatchObject({ byteOffset: dataStart, declaredSize: 100 });
+  expect(
+    (await buffer(await reader.open(member!))).equals(filler.subarray(0, 100)),
+  ).toBe(true);
 });
 
 it("reports the declared npm snapshot as bytes outside the inventory", async () => {
@@ -552,30 +540,26 @@ it("reports the declared npm snapshot as bytes outside the inventory", async () 
     "npm-snapshot",
     denoElf(buildDenoSection({ npmSnapshot, vfsFileData: contents })),
   );
-  const reader = new DenoStandaloneArtifactReader(path);
-  try {
-    const { entries, coverage } = await collectEntriesWithCoverage(reader);
-    const metadata = reader.formatMetadata();
-    expect(metadata?.npm_snapshot_byte_length).toBe(npmSnapshot.length);
-    const snapshotStart =
-      metadata!.section_offset +
-      24 +
-      Buffer.byteLength(JSON.stringify(defaultDenoMetadata()));
-    expect(coverage).toEqual([
-      {
-        status: "unknown",
-        limitations: [
-          `${String(npmSnapshot.length)} byte(s) of declared npm snapshot, starting at offset ${String(snapshotStart)}, were not decoded and were not exposed as entries.`,
-        ],
-      },
-    ]);
-    const member = entries.find((entry) => entry.path === "main.ts");
-    expect((await buffer(await reader.open(member!))).equals(contents)).toBe(
-      true,
-    );
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new DenoStandaloneArtifactReader(path));
+  const { entries, coverage } = await collectEntriesWithCoverage(reader);
+  const metadata = reader.formatMetadata();
+  expect(metadata?.npm_snapshot_byte_length).toBe(npmSnapshot.length);
+  const snapshotStart =
+    metadata!.section_offset +
+    24 +
+    Buffer.byteLength(JSON.stringify(defaultDenoMetadata()));
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        `${String(npmSnapshot.length)} byte(s) of declared npm snapshot, starting at offset ${String(snapshotStart)}, were not decoded and were not exposed as entries.`,
+      ],
+    },
+  ]);
+  const member = entries.find((entry) => entry.path === "main.ts");
+  expect((await buffer(await reader.open(member!))).equals(contents)).toBe(
+    true,
+  );
 });
 
 it("indexes a remote specifier whose component exceeds the filesystem name limit", async () => {
@@ -1489,51 +1473,42 @@ it("keeps a PE resource read failure when the caller aborts with that same error
   ).rejects.toBe(failure);
 });
 
-it("fails closed when a readable D3N0L4ND resource sits beside an unreadable RT_RCDATA branch", async () => {
-  const fixture = peResourceFixture(
-    true,
-    [
-      { type: 10, name: "D3N0L4ND", language: 1, payload: buildDenoSection() },
-      { type: 11, name: "OTHER", language: 1, payload: Buffer.from("x") },
-    ],
-    1024 * 1024,
-  );
-  await expect(
-    locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
-  ).resolves.toMatchObject(presentLocation({ carrier: "pe" }));
-  const duplicate = 0x400 + 16 + 8;
-  fixture.bytes.writeUInt32LE(10, duplicate);
-  fixture.bytes.writeUInt32LE(0xffff_fff0, duplicate + 4);
-  await expect(
-    locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
-  ).resolves.toMatchObject({
-    status: "present",
-    failure: { reason: "malformed" },
-  });
-});
-
-it("fails closed when a readable D3N0L4ND resource sits beside a non-directory RT_RCDATA branch", async () => {
-  const fixture = peResourceFixture(
-    true,
-    [
-      { type: 10, name: "D3N0L4ND", language: 1, payload: buildDenoSection() },
-      { type: 11, name: "OTHER", language: 1, payload: Buffer.from("x") },
-    ],
-    1024 * 1024,
-  );
-  const duplicate = 0x400 + 16 + 8;
-  fixture.bytes.writeUInt32LE(10, duplicate);
-  fixture.bytes.writeUInt32LE(
-    fixture.bytes.readUInt32LE(duplicate + 4) & 0x7fff_ffff,
-    duplicate + 4,
-  );
-  await expect(
-    locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
-  ).resolves.toMatchObject({
-    status: "present",
-    failure: { reason: "malformed" },
-  });
-});
+it.each([
+  ["an unreadable", () => 0xffff_fff0],
+  ["a non-directory", (offset: number) => offset & 0x7fff_ffff],
+] as const)(
+  "fails closed when a readable D3N0L4ND resource sits beside %s RT_RCDATA branch",
+  async (_name, branch) => {
+    const fixture = peResourceFixture(
+      true,
+      [
+        {
+          type: 10,
+          name: "D3N0L4ND",
+          language: 1,
+          payload: buildDenoSection(),
+        },
+        { type: 11, name: "OTHER", language: 1, payload: Buffer.from("x") },
+      ],
+      1024 * 1024,
+    );
+    await expect(
+      locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
+    ).resolves.toMatchObject(presentLocation({ carrier: "pe" }));
+    const duplicate = 0x400 + 16 + 8;
+    fixture.bytes.writeUInt32LE(10, duplicate);
+    fixture.bytes.writeUInt32LE(
+      branch(fixture.bytes.readUInt32LE(duplicate + 4)),
+      duplicate + 4,
+    );
+    await expect(
+      locateDenoStandalone(bytesHandle(fixture.bytes), fixture.bytes.length),
+    ).resolves.toMatchObject({
+      status: "present",
+      failure: { reason: "malformed" },
+    });
+  },
+);
 
 it("fails closed when a D3N0L4ND payload is not file-backed", async () => {
   const fixture = peResourceFixture(true, [

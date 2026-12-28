@@ -155,6 +155,7 @@ register("rea_native_declarations", ({ path }) => {
       mode === "partial-native-inventory"
         ? ["Controlled unreadable second DEX member"]
         : [],
+    jna_registrations: [],
     manifest_splits: {
       status: "observed",
       required_split_types: [],

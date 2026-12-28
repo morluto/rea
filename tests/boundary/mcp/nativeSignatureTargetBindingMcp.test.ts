@@ -4,6 +4,8 @@ import { lstat, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { NativeMacOSProvider } from "../../../src/native/NativeMacOSProvider.js";
 import {
@@ -18,6 +20,7 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { NativeFixtureRunner } from "../../fixtures/nativeCommands.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("keeps admitted bundle facts in a completed signature report when cleanup must retry", async () => {
   const root = await createTestTempDirectory("rea-bundle-signature-retry-");
@@ -53,15 +56,11 @@ it("keeps admitted bundle facts in a completed signature report when cleanup mus
     kind: "session",
     session: createTestBinarySession(provider),
   });
-  const client = new Client(
-    { name: "bundle-signature-cleanup-test", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "bundle-signature-cleanup-test",
+    version: "1",
+  });
   try {
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     const opened = await client.callTool({
       name: "open_binary",
       arguments: { path: bundle },
@@ -232,49 +231,42 @@ it.each(["mach-o", "mach-o-universal"] as const)(
     const session = createTestBinarySession(
       new NativeMacOSProvider({}, new NativeFixtureRunner(), "darwin"),
     );
-    const server = createServer({ kind: "session", session });
-    const client = new Client(
-      { name: "signature-binding-test", version: "1" },
-      { jsonSchemaValidator: createMcpSchemaValidation() },
+    const server = closedAfterTest(createServer({ kind: "session", session }));
+    const client = closedAfterTest(
+      await linkFixtureClient(server, {
+        name: "signature-binding-test",
+        version: "1",
+      }),
     );
-    const [clientTransport, serverTransport] =
-      InMemoryTransport.createLinkedPair();
-    try {
-      await server.connect(serverTransport);
-      await client.connect(clientTransport);
-      const open = () =>
-        client.callTool({ name: "open_binary", arguments: { path } });
-      const opened = await open();
-      expect(opened.isError).not.toBe(true);
-      expect(
-        toolContract("open_binary").outputSchema.parse(opened.structuredContent)
-          .result,
-      ).toMatchObject({ format });
-      await writeFile(path, image([rpathCommand("new-version")]));
-      const changed = await client.callTool({
-        name: "inspect_signature",
-        arguments: {},
-      });
-      expect(changed.isError).toBe(true);
-      expect(parseMcpToolError(changed)).toMatchObject({
-        error: { code: "artifact_changed", details: { path } },
-      });
-      expect((await open()).isError).not.toBe(true);
-      const inspected = await client.callTool({
-        name: "inspect_signature",
-        arguments: {},
-      });
-      expect(
-        inspected.isError,
-        JSON.stringify(inspected.structuredContent),
-      ).not.toBe(true);
-      expect(inspected.structuredContent).toMatchObject({
-        subject: { identity: { kind: "file", format } },
-        normalized_result: { signed: true, identifier: "com.example.fixture" },
-      });
-    } finally {
-      await client.close();
-      await server.close();
-    }
+    const open = () =>
+      client.callTool({ name: "open_binary", arguments: { path } });
+    const opened = await open();
+    expect(opened.isError).not.toBe(true);
+    expect(
+      toolContract("open_binary").outputSchema.parse(opened.structuredContent)
+        .result,
+    ).toMatchObject({ format });
+    await writeFile(path, image([rpathCommand("new-version")]));
+    const changed = await client.callTool({
+      name: "inspect_signature",
+      arguments: {},
+    });
+    expect(changed.isError).toBe(true);
+    expect(parseMcpToolError(changed)).toMatchObject({
+      error: { code: "artifact_changed", details: { path } },
+    });
+    expect((await open()).isError).not.toBe(true);
+    const inspected = await client.callTool({
+      name: "inspect_signature",
+      arguments: {},
+    });
+    expect(
+      inspected.isError,
+      JSON.stringify(inspected.structuredContent),
+    ).not.toBe(true);
+    expect(inspected.structuredContent).toMatchObject({
+      subject: { identity: { kind: "file", format } },
+      normalized_result: { signed: true, identifier: "com.example.fixture" },
+    });
   },
 );

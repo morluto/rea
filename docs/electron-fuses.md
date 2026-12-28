@@ -99,8 +99,20 @@ application code.
 
 The selected file must be a regular file, or a bundle that resolves to one.
 Symlinks are followed only inside `Electron Framework.framework`. The reader
-admits at most 1 GiB, searches with 256 KiB windows, and keeps at most 32
-sentinels per slice. A real nine-fuse, one-slice result is about 1,200 CLI
-tokens; a two-slice result is about 1,300 tokens. Exact size varies with path
-lengths and limitations. This inspection creates no temporary files and does
-not modify the selected bytes.
+accepts per-call `max_file_bytes` (CLI `--max-file-bytes`, default 1 GiB /
+`1073741824` bytes, range `1..4294967296` bytes), `max_sentinels_per_slice`
+(CLI `--max-sentinels-per-slice`, default `32`, range `1..4096`), and
+`max_fuses` (CLI `--max-fuses`, default `65536`, range `1..262144`, across all
+slices), and searches with 256 KiB windows. Exceeding a budget returns a
+non-retryable `resource_constraint`. For a file within the 4 GiB ceiling,
+`details.limit.required_value` gives the byte budget needed on the next call.
+Above that ceiling, `details.refusal.kind` is `fixed_ceiling` and there is no
+`details.limit`. Select a smaller file. Both cases report the measured size
+in `details.reported_limits.observed_file_bytes` when it is a safe integer.
+The count parameters `max_sentinels_per_slice` and `max_fuses` stop at the
+first excess and omit `required_value`. Omitted budget defaults stay omitted from
+`evidence.parameters`. The limitations text reports the effective byte,
+sentinel, and decoded-fuse caps for the call. A real nine-fuse, one-slice
+result is about 1,200 CLI tokens; a two-slice result is about 1,300 tokens.
+Exact size varies with path lengths and limitations. This inspection creates no
+temporary files and does not modify the selected bytes.

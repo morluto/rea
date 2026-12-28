@@ -50,3 +50,57 @@ it("rejects incomplete artifacts when repacking without source", async () => {
   expect(missingLauncher.status).toBe(1);
   expect(missingLauncher.stderr).toContain("rea.mjs");
 });
+
+it("uses the compiled version only for an unqualified bare version request", async () => {
+  const root = await createTestTempDirectory("rea-bare-version-");
+  await mkdir(join(root, "scripts/lib"), { recursive: true });
+  const runtime = join(root, "dist/cli-runtime");
+  await mkdir(runtime, { recursive: true });
+  for (const file of [
+    "scripts/rea.mjs",
+    "scripts/lib/cli-compiled-runtime.mjs",
+    "scripts/lib/cli-process-environment.mjs",
+    "scripts/lib/runtime-admission.mjs",
+  ])
+    await copyFile(file, join(root, file));
+  await writeFile(
+    join(root, "package.json"),
+    JSON.stringify({ type: "module", version: "9.8.7" }),
+  );
+  await writeFile(
+    join(root, "dist/generatedPackageMetadata.js"),
+    'export const PACKAGE_METADATA = { version: "1.2.3" };',
+  );
+  await writeFile(
+    join(runtime, "cliBuiltinArguments.js"),
+    "export const classifyCliEntrypoint = () => undefined;",
+  );
+  for (const file of ["cli.js", "cliOneShot.js", "cliResultOutput.js"])
+    await writeFile(join(runtime, file), 'throw new Error("loaded");');
+  const env = { ...process.env };
+  delete env.COMPLETE;
+  delete env.REA_LOG_LEVEL;
+  const version = (extra: Record<string, string> = {}) => {
+    const result = spawnSync(
+      process.execPath,
+      ["scripts/rea.mjs", "--version"],
+      {
+        cwd: root,
+        encoding: "utf8",
+        env: { ...env, ...extra },
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toBe("");
+    return result.stdout;
+  };
+  expect(version()).toBe("1.2.3\n");
+  await writeFile(
+    join(runtime, "cliOneShot.js"),
+    'export const runOneShotCli = () => process.stdout.write("one-shot\\n");',
+  );
+  expect(version({ COMPLETE: "bash" })).toBe("one-shot\n");
+  expect(version({ REA_LOG_LEVEL: "invalid" })).toBe("one-shot\n");
+  await rm(join(root, "dist/generatedPackageMetadata.js"));
+  expect(version()).toBe("one-shot\n");
+});

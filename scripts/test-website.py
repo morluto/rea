@@ -1851,7 +1851,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
     def test_interrupted_refresh_reports_retained_stage(self):
         for during_cleanup in (False, True):
             with self.subTest(during_cleanup=during_cleanup), tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
+                root = Path(directory).resolve()
                 snapshot = root / "website/public/contributors/people.json"
                 snapshot.parent.mkdir(parents=True)
                 snapshot.write_bytes(b"old snapshot")
@@ -2521,7 +2521,7 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
         for command in ("sync", "serve"):
             for after_publish in (False, True):
                 with self.subTest(command=command, after_publish=after_publish), tempfile.TemporaryDirectory() as directory:
-                    root = Path(directory)
+                    root = Path(directory).resolve()
                     site = root / "website/public"
                     site.mkdir(parents=True)
                     first, last = site / "a.html", site / "z.html"
@@ -4382,6 +4382,47 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                     with self.subTest(boundary=boundary, reference=reference):
                         self.assertIn(f"index.html: reference leaves the website: {reference}", VERIFY.check_site(boundary)[3])
 
+    def test_preview_only_reuses_output_when_requested_and_available(self):
+        for reuse, has_build in ((False, True), (True, True), (True, False)):
+            with self.subTest(reuse=reuse, has_build=has_build), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                site = root / "website/_site"
+                if has_build:
+                    site.mkdir(parents=True)
+                    (site / "index.html").write_text("<h1>Existing build</h1>", encoding="utf-8")
+                args = ["website.py", "serve", "--base-path", "/rea/", "--port", "0"]
+                if reuse:
+                    args.append("--reuse-build")
+                stdout = io.StringIO()
+                stderr = io.StringIO()
+                with (
+                    patch.object(WEBSITE, "__file__", str(root / "scripts/website.py")),
+                    patch.object(sys, "argv", args),
+                    patch.object(WEBSITE, "sync_pages") as sync,
+                    patch.object(WEBSITE, "run_script") as build,
+                    patch.object(WEBSITE, "ThreadingHTTPServer") as server,
+                    contextlib.redirect_stdout(stdout),
+                    contextlib.redirect_stderr(stderr),
+                ):
+                    result = WEBSITE.main()
+                if not reuse:
+                    sync.assert_called_once_with(root)
+                    build.assert_called_once_with(root, "prepare-website.py")
+                else:
+                    sync.assert_not_called()
+                    build.assert_not_called()
+                if reuse and not has_build:
+                    self.assertEqual(result, 1)
+                    self.assertIn("Run python3 scripts/website.py serve first.", stderr.getvalue())
+                    server.assert_not_called()
+                else:
+                    self.assertEqual(result, 0)
+                    address, handler = server.call_args.args
+                    self.assertEqual(address, ("127.0.0.1", 0))
+                    self.assertEqual(handler.keywords["directory"], str(site))
+                    server.return_value.__enter__.return_value.serve_forever.assert_called_once()
+                    self.assertEqual("source changes are not rebuilt" in stdout.getvalue(), reuse)
+
     def test_preview_preserves_pages_prefix_for_assets_and_directory_redirects(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)
@@ -4568,7 +4609,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             with self.subTest(attr=attr):
                 source = f'<html lang="en"{attr}><head></head><body dir="ltr"></body></html>'
                 output = website_i18n.rewrite_edition_tags(
-                    root, page, source, {"code": "ar", "dir": "rtl"}, metadata=WEBSITE.PageMetadata(),
+                    root, page, source, {"code": "ar", "dir": "rtl"}, translated=True,
                 )
                 self.assertEqual(output.split(">")[0].lower(), '<html lang="ar" dir="rtl"')
                 self.assertIn('<body dir="ltr">', output)
@@ -4579,8 +4620,8 @@ class WebsiteTranslationChecks(unittest.TestCase):
             page = root / "website/public/guide/index.html"
             source = ('<meta name="Twitter:URL" content="https://rea.tools/guide/">'
                       '<meta name="twitter:image" content="https://rea.tools/card.png">')
-            for metadata in (None, WEBSITE.PageMetadata()):
-                result = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"}, metadata=metadata)
+            for translated in (False, True):
+                result = website_i18n.rewrite_edition_tags(root, page, source, {"code": "fr"}, translated=translated)
                 self.assertEqual(result, source.replace("/guide/", "/fr/guide/"))
 
     def test_edition_metadata_matches_head_tokens_case_insensitively(self):
@@ -4599,20 +4640,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
             ("page:guide/index.html", "Cover image"): "Titelbild",
         }
         translated = website_i18n.render_attributes(source, "guide/index.html", messages)
-        metadata = WEBSITE.PageMetadata()
-        metadata.feed(translated)
-        for edition, head in ((translated, metadata), (source, None)):
-            with self.subTest(fallback=head is None):
+        for edition, complete in ((translated, True), (source, False)):
+            with self.subTest(fallback=not complete):
                 rendered = website_i18n.rewrite_edition_tags(
-                    root, page, edition, {"code": "de", "dir": "ltr"}, metadata=head,
+                    root, page, edition, {"code": "de", "dir": "ltr"}, translated=complete,
                 )
                 parsed = VERIFY.HtmlReferences()
                 parsed.feed(rendered)
                 self.assertEqual(parsed.canonicals, ["https://rea.tools/de/guide/"])
                 self.assertEqual(parsed.properties["og:url"], parsed.canonicals)
-                self.assertEqual(parsed.meta["twitter:title"], ["Guide" if head else "Original"])
-                description = "Beschreibung" if head else "Original description"
-                image_alt = "Titelbild" if head else "Cover image"
+                self.assertEqual(parsed.meta["twitter:title"], ["Guide" if complete else "Original"])
+                description = "Beschreibung" if complete else "Original description"
+                image_alt = "Titelbild" if complete else "Cover image"
                 self.assertEqual(parsed.meta["description"], [description])
                 self.assertEqual(parsed.meta["twitter:description"], [description])
                 self.assertEqual(parsed.properties["og:description"], [description])
@@ -4696,12 +4735,11 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
                 '<meta http-equiv="refresh" content="5">'
                 '<meta http-equiv="refresh " content="5; URL=../downloads/guide.pdf">'
+                '<meta name="description" content="Localized description">'
                 '<meta name="description" content="5; URL=../downloads/guide.pdf">'
                 '<meta property="og:description" content="5; URL=../downloads/guide.pdf">'
             )
-            metadata = WEBSITE.PageMetadata()
-            metadata.feed('<meta name="description" content="Localized description">')
-            output = rewrite_edition_tags(root, page, source, {"code": "zh-CN"}, metadata=metadata)
+            output = rewrite_edition_tags(root, page, source, {"code": "zh-CN"}, translated=True)
         self.assertEqual(
             output,
             '<meta http-equiv="refresh" content="5; URL=../../downloads/guide.pdf">'
@@ -4710,6 +4748,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
             '<meta http-equiv="refresh" content="0; url=https://example.com/guide.pdf">'
             '<meta http-equiv="refresh" content="5">'
             '<meta http-equiv="refresh " content="5; URL=../downloads/guide.pdf">'
+            '<meta name="description" content="Localized description">'
             '<meta name="description" content="5; URL=../downloads/guide.pdf">'
             '<meta property="og:description" content="Localized description">',
         )
@@ -6189,6 +6228,43 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 result = website_i18n.render_page(root, page, language, {}, set(), set(), {"de"}, runtime_labels=[])
                 self.assertIn(f"<template>{marker}</template>", result)
 
+    @contextlib.contextmanager
+    def head_scan_tags(self):
+        scanned = []
+        original = website_i18n.HeadTitleParser.handle_element_start
+
+        def observe(scanner, tag, attrs):
+            scanned.append(tag)
+            return original(scanner, tag, attrs)
+
+        with patch.object(website_i18n.HeadTitleParser, "handle_element_start", observe):
+            yield scanned
+
+    def test_edition_reuses_the_translated_head_without_scanning_body_metadata(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            page = root / "website/public/index.html"
+            page.parent.mkdir(parents=True)
+            page.write_text(
+                '<html lang="en"><title>Guide</title><meta name="description" content="Welcome">'
+                '<meta property="og:title" content="Guide"><meta name="twitter:description" content="Welcome">'
+                '<main></main><details class="language-picker"></details></html>'
+            )
+            messages = {
+                ("page:index.html", "Guide"): "Hilfe & Tipps",
+                ("page:index.html", "Welcome"): "Willkommen",
+            }
+            with self.head_scan_tags() as scanned, patch.object(website_i18n, "language_markup", return_value=("", "")):
+                output = website_i18n.render_page(
+                    root, page, {"code": "de", "dir": "ltr"}, messages, set(), set(), {"de"}, runtime_labels=[],
+                )
+            self.assertIn("main", scanned)
+            self.assertNotIn("details", scanned)
+            parsed = VERIFY.HtmlReferences()
+            parsed.feed(output)
+            self.assertEqual(parsed.properties["og:title"], ["Hilfe & Tipps"])
+            self.assertEqual(parsed.meta["twitter:description"], ["Willkommen"])
+
     def test_edition_head_insertions_leave_script_text_intact(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -6625,6 +6701,18 @@ class WebsiteTranslationChecks(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<main><p><em>One<div>Two</div></main>")
+
+    def test_translation_head_scan_leaves_body_to_the_full_parser(self):
+        source = "<html><title>Guide</title><body><main><p>Read this</p></main></body></html>"
+        with self.head_scan_tags() as scanned:
+            document = Document(source)
+        self.assertEqual(scanned, ["html", "title", "body"])
+        self.assertEqual([node.tag for node in document.nodes], [
+            "html", "head", "title", "body", "main", "p",
+        ])
+        self.assertEqual([text for _, text, *_ in prose_units(source, "guide")], [
+            "Read this", "Guide",
+        ])
 
     def test_omitted_head_and_body_end_tags_keep_pages_translatable(self):
         body = '<main><p>Read <em>this</em></p></main>'
@@ -7260,16 +7348,37 @@ class WebsiteTranslationChecks(unittest.TestCase):
             self.assertIn('data-translation-fallback="true"', (site / "zh-CN/examples/dino-lab/index.html").read_text())
             self.assertNotIn('data-translation-fallback="true"', (site / "zh-CN/faq/index.html").read_text())
 
-    def test_all_readme_editions_preserve_code_targets_downloads_and_reciprocal_routes(self):
+    def test_reading_pages_preserve_evidence_routes_theme_and_script_loading(self):
         site = ROOT / "website/_site"
         english_pages = reading_pages(ROOT / "website/public")
+        self.assertTrue(english_pages)
+
+        def check_theme_and_scripts(path, doc):
+            with self.subTest(page=str(path.relative_to(ROOT)), check="theme and scripts"):
+                colors = [node for node in doc.nodes if node.tag == "meta" and node.attrs.get("name") == "theme-color"]
+                self.assertEqual(len(colors), 1)
+                self.assertEqual(colors[0].attrs.get("content"), "#0b0e11")
+                self.assertNotIn("media", colors[0].attrs)
+                scripts = [node for node in doc.nodes if node.tag == "script"]
+                for node in scripts:
+                    if node.attrs.get("src"):
+                        self.assertTrue("defer" in node.attrs or "async" in node.attrs or node.attrs.get("type") == "module")
+                stylesheet = next(node for node in doc.nodes if node.tag == "link" and node.attrs.get("rel") == "stylesheet")
+                self.assertTrue(any(node.start < stylesheet.start and "src" not in node.attrs and "type" not in node.attrs for node in scripts))
+                toggle = [node for node in doc.nodes if "data-theme-toggle" in node.attrs]
+                self.assertEqual(len(toggle), 1)
+                self.assertEqual(toggle[0].tag, "button")
+                self.assertNotIn("hidden", toggle[0].attrs)
+
         def evidence(document):
             return sorted(document.source[node.start:node.end] for node in document.nodes if node.tag in {"pre", "code", "kbd"} or node.attrs.get("translate") == "no")
 
         inventory = languages(ROOT)
         for original in english_pages:
             relative = original.relative_to(ROOT / "website/public")
-            original_evidence = evidence(Document(original.read_text()))
+            authored = Document(original.read_text())
+            check_theme_and_scripts(original, authored)
+            original_evidence = evidence(authored)
             english = VERIFY.HtmlReferences()
             english.feed((site / relative).read_text())
             for language in inventory:
@@ -7277,6 +7386,7 @@ class WebsiteTranslationChecks(unittest.TestCase):
                 path = site / relative if code == "en" else site / code / relative
                 with self.subTest(language=code, page=str(relative)):
                     translated = Document(path.read_text())
+                    check_theme_and_scripts(path, translated)
                     self.assertEqual(original_evidence, evidence(translated))
                     parser = VERIFY.HtmlReferences()
                     parser.feed(translated.source)
@@ -7306,31 +7416,6 @@ class WebsiteTranslationChecks(unittest.TestCase):
         arabic = VERIFY.HtmlReferences()
         arabic.feed((site / "ar/faq/index.html").read_text())
         self.assertEqual(arabic.lang, "ar")
-
-    def test_reading_pages_set_the_initial_theme_and_defer_external_scripts(self):
-        site = ROOT / "website/_site"
-        english_pages = reading_pages(ROOT / "website/public")
-        self.assertTrue(english_pages)
-        editions = [site if language["code"] == "en" else site / language["code"] for language in languages(ROOT)]
-        for original in english_pages:
-            relative = original.relative_to(ROOT / "website/public")
-            for path in [original, *(edition / relative for edition in editions)]:
-                with self.subTest(page=str(path.relative_to(ROOT))):
-                    doc = Document(path.read_text())
-                    colors = [node for node in doc.nodes if node.tag == "meta" and node.attrs.get("name") == "theme-color"]
-                    self.assertEqual(len(colors), 1)
-                    self.assertEqual(colors[0].attrs.get("content"), "#0b0e11")
-                    self.assertNotIn("media", colors[0].attrs)
-                    scripts = [node for node in doc.nodes if node.tag == "script"]
-                    for node in scripts:
-                        if node.attrs.get("src"):
-                            self.assertTrue("defer" in node.attrs or "async" in node.attrs or node.attrs.get("type") == "module")
-                    stylesheet = next(node for node in doc.nodes if node.tag == "link" and node.attrs.get("rel") == "stylesheet")
-                    self.assertTrue(any(node.start < stylesheet.start and "src" not in node.attrs and "type" not in node.attrs for node in scripts))
-                    toggle = [node for node in doc.nodes if "data-theme-toggle" in node.attrs]
-                    self.assertEqual(len(toggle), 1)
-                    self.assertEqual(toggle[0].tag, "button")
-                    self.assertNotIn("hidden", toggle[0].attrs)
 
 
 if __name__ == "__main__":

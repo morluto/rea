@@ -1,6 +1,8 @@
 import {
+  Parser,
   defaultTreeAdapter,
   parse,
+  type DefaultTreeAdapterMap,
   type DefaultTreeAdapterTypes,
 } from "parse5";
 
@@ -116,15 +118,50 @@ const baseHrefForScript = (
   return bases[low]?.href ?? null;
 };
 
-export const htmlArtifactReferences = (
-  text: string,
-): {
+interface HtmlArtifactReferences {
   readonly scripts: readonly HtmlScriptReference[];
   readonly inlineScripts: readonly HtmlInlineScript[];
   readonly inlineScriptCount: number;
-} => {
-  const pending: DefaultTreeAdapterTypes.Node[] = [
+}
+
+export const htmlArtifactReferences = (
+  text: string,
+): HtmlArtifactReferences => {
+  const steps = collectHtmlArtifactReferences(
     parse(text, { sourceCodeLocationInfo: true }),
+  );
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+};
+
+const HTML_PARSE_CHUNK_SIZE = 16 * 1024;
+const HTML_TRAVERSAL_BATCH_SIZE = 256;
+
+export function* htmlArtifactReferenceSteps(
+  text: string,
+): Generator<void, HtmlArtifactReferences> {
+  const parser = new Parser<DefaultTreeAdapterMap>({
+    sourceCodeLocationInfo: true,
+  });
+  for (let offset = 0; offset < text.length; offset += HTML_PARSE_CHUNK_SIZE) {
+    parser.tokenizer.write(
+      text.slice(offset, offset + HTML_PARSE_CHUNK_SIZE),
+      false,
+    );
+    yield;
+  }
+  parser.tokenizer.write("", true);
+  yield;
+  return yield* collectHtmlArtifactReferences(parser.document);
+}
+
+function* collectHtmlArtifactReferences(
+  document: DefaultTreeAdapterTypes.Document,
+): Generator<void, HtmlArtifactReferences> {
+  const pending: Iterator<DefaultTreeAdapterTypes.Node>[] = [
+    [document].values(),
   ];
   const scripts: (Omit<HtmlScriptReference, "baseHref"> & {
     readonly startOffset: number;
@@ -132,9 +169,18 @@ export const htmlArtifactReferences = (
   const inlineScripts: HtmlInlineScript[] = [];
   let inlineScriptCount = 0;
   const bases: LocatedBaseHref[] = [];
+  let remainingBatch = HTML_TRAVERSAL_BATCH_SIZE;
   while (pending.length > 0) {
-    const node = pending.pop();
-    if (node === undefined) continue;
+    if (--remainingBatch === 0) {
+      yield;
+      remainingBatch = HTML_TRAVERSAL_BATCH_SIZE;
+    }
+    const next = pending.at(-1)!.next();
+    if (next.done) {
+      pending.pop();
+      continue;
+    }
+    const node = next.value;
     if (
       defaultTreeAdapter.isElementNode(node) &&
       (node.namespaceURI === "http://www.w3.org/1999/xhtml" ||
@@ -176,19 +222,26 @@ export const htmlArtifactReferences = (
         }
       }
     }
-    if ("childNodes" in node) {
-      for (const child of node.childNodes.toReversed()) pending.push(child);
-    }
+    if ("childNodes" in node && node.childNodes.length > 0)
+      pending.push(node.childNodes.values());
   }
-  return {
-    scripts: scripts.map(({ startOffset, ...script }) => ({
+  const resolvedScripts: HtmlScriptReference[] = [];
+  for (const { startOffset, ...script } of scripts) {
+    if (--remainingBatch === 0) {
+      yield;
+      remainingBatch = HTML_TRAVERSAL_BATCH_SIZE;
+    }
+    resolvedScripts.push({
       ...script,
       baseHref: baseHrefForScript(bases, startOffset),
-    })),
+    });
+  }
+  return {
+    scripts: resolvedScripts,
     inlineScripts,
     inlineScriptCount,
   };
-};
+}
 
 const inlineScriptBody = (
   node: DefaultTreeAdapterTypes.Element,

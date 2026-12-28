@@ -1,6 +1,9 @@
 import { RetryableClose } from "../kernel/RetryableClose.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
-import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
+import {
+  providerCleanupErrorFromFailures,
+  withInheritedCleanupOwnership,
+} from "../domain/analysisErrorCleanup.js";
 import {
   createAnalysisExecution,
   type AnalysisExecution,
@@ -77,9 +80,13 @@ interface PendingSnapshotCleanup {
   readonly output: AnalysisCapturedOutput | undefined;
   readonly rootFailure: AnalysisError;
   readonly rootRelease: AnalysisCleanupRelease;
-  readonly processFailure: AnalysisError | undefined;
-  readonly processRelease: AnalysisCleanupRelease;
-  process: ProviderProcessSupervisor | undefined;
+  worker:
+    | {
+        readonly process: ProviderProcessSupervisor;
+        readonly failure: AnalysisError;
+        readonly release: AnalysisCleanupRelease;
+      }
+    | undefined;
 }
 const sqliteCleanupFailures = (failures: readonly AnalysisError[]) =>
   providerCleanupErrorFromFailures(
@@ -198,8 +205,8 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
   async #cleanupPending(): Promise<Result<null, AnalysisError>> {
     const failures: AnalysisError[] = [];
     for (const [root, pending] of [...this.#pendingCleanup]) {
-      if (pending.process !== undefined) {
-        const stopped = await pending.process.stop();
+      if (pending.worker !== undefined) {
+        const stopped = await pending.worker.process.stop();
         if (stopped.status === "incomplete" || stopped.status === "not-owned") {
           const reason =
             stopped.status === "incomplete"
@@ -207,7 +214,8 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
               : "SQLite worker ownership remains unresolved.";
           const failure = sqliteCleanupFailure(
             [
-              pending.process.launch.ownership?.runId ?? "owned-sqlite-worker",
+              pending.worker.process.launch.ownership?.runId ??
+                "owned-sqlite-worker",
               root.path,
             ],
             reason,
@@ -215,17 +223,17 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
             pending.input,
             pending.output,
           );
-          failure.bindCleanupDependencies(
-            [pending.processFailure, pending.rootFailure].filter(
-              (dependency): dependency is AnalysisError =>
-                dependency !== undefined,
+          failures.push(
+            withInheritedCleanupOwnership(
+              failure,
+              pending.worker.failure,
+              pending.rootFailure,
             ),
           );
-          failures.push(failure);
           continue;
         }
-        pending.process = undefined;
-        pending.processRelease.confirm();
+        pending.worker.release.confirm();
+        pending.worker = undefined;
       }
       const cleaned = await cleanupSqliteRoot(
         root,
@@ -237,8 +245,9 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         pending.rootRelease.confirm();
         this.#pendingCleanup.delete(root);
       } else {
-        cleaned.error.bindCleanupDependencies([pending.rootFailure]);
-        failures.push(cleaned.error);
+        failures.push(
+          withInheritedCleanupOwnership(cleaned.error, pending.rootFailure),
+        );
       }
     }
     if (failures.length === 1 && failures[0] !== undefined)
@@ -348,13 +357,6 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
     }
     if (root !== undefined && processOwner !== undefined) {
       const signal = options?.signal;
-      const withLateCancellation = (failure: AnalysisError): AnalysisError =>
-        isAborted(signal)
-          ? analysisErrorWithCancellation(
-              failure,
-              cancelledBy(operation, signal),
-            )
-          : failure;
       const ownership = processOwner.launch.ownership;
       const rootRelease = new AnalysisCleanupRelease();
       const rootFailure = rootRelease.bind(sqliteRootFailure(root));
@@ -377,10 +379,23 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         output: retainedOutput,
         rootFailure,
         rootRelease,
-        processFailure,
-        processRelease,
-        process: processOwner,
+        worker: {
+          process: processOwner,
+          failure: processFailure,
+          release: processRelease,
+        },
       });
+      const pendingFailure = (failure: AnalysisError): SqliteOutcome => {
+        withInheritedCleanupOwnership(failure, processFailure, rootFailure);
+        return err(
+          isAborted(signal)
+            ? analysisErrorWithCancellation(
+                failure,
+                cancelledBy(operation, signal),
+              )
+            : failure,
+        );
+      };
       if (processCleanup !== undefined) {
         const failure = sqliteCleanupFailure(
           ownership === undefined
@@ -409,12 +424,10 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
                     }),
               },
         );
-        failure.bindCleanupDependencies([processFailure, rootFailure]);
-        return err(withLateCancellation(failure));
+        return pendingFailure(failure);
       }
       if (!result.ok) {
-        result.error.bindCleanupDependencies([processFailure, rootFailure]);
-        return err(withLateCancellation(result.error));
+        return pendingFailure(result.error);
       }
       const failure = sqliteCleanupFailure(
         [
@@ -428,8 +441,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         input,
         retainedOutput,
       );
-      failure.bindCleanupDependencies([processFailure, rootFailure]);
-      return err(withLateCancellation(failure));
+      return pendingFailure(failure);
     }
     const finalized = await runOwned(async () => result, {
       providerId: SQLITE_PROVIDER_IDENTITY.id,
@@ -448,16 +460,14 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         if (cleaned.ok) return;
         const rootRelease = new AnalysisCleanupRelease();
         const rootFailure = rootRelease.bind(sqliteRootFailure(root));
-        cleaned.error.bindCleanupDependencies([rootFailure]);
+        withInheritedCleanupOwnership(cleaned.error, rootFailure);
         this.#pendingCleanup.set(root, {
           input,
           result,
           output: retainedOutput,
           rootFailure,
           rootRelease,
-          processFailure: undefined,
-          processRelease: new AnalysisCleanupRelease(),
-          process: undefined,
+          worker: undefined,
         });
         throw cleaned.error;
       },

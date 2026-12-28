@@ -1,5 +1,12 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -18,15 +25,24 @@ async function fixture(eol = "\n") {
   const root = await createTestTempDirectory("rea-generated-skill-");
   await copyScriptsWithImports(["scripts/generate-skill-metadata.mjs"], root);
   await mkdir(join(root, "node_modules"));
-  await cp(
+  await symlink(
     join(repositoryRoot, "node_modules/yaml"),
     join(root, "node_modules/yaml"),
-    { recursive: true },
+    "junction",
   );
   const sourceRoot = join(root, ".agents/skills/reverse-engineer-anything");
   const outputRoot = join(root, "skills/reverse-engineer-anything");
   await mkdir(join(sourceRoot, "references"), { recursive: true });
-  await mkdir(join(root, "dist/contracts/catalog"), { recursive: true });
+  const catalog = join(root, "dist/contracts/catalog");
+  await mkdir(catalog, { recursive: true });
+  await copyFile(
+    join(repositoryRoot, "dist/contracts/catalog/defaultCatalogIdentity.js"),
+    join(catalog, "defaultCatalogIdentity.js"),
+  );
+  await writeFile(
+    join(catalog, "catalogIdentity.js"),
+    'throw new Error("Unexpected live catalog import");\n',
+  );
   await writeFile(join(root, "package.json"), '{"type":"module"}\n');
   await writeFile(
     join(root, "dist/identity.js"),
@@ -39,18 +55,50 @@ async function fixture(eol = "\n") {
   );
   const identity = async (count: number, digest: string) =>
     writeFile(
-      join(root, "dist/contracts/catalog/catalogIdentity.js"),
-      `export const DEFAULT_CATALOG_IDENTITY = ${JSON.stringify({ counts: { mcp_tools: count }, digests: { combined_sha256: digest } })};\n`,
+      join(catalog, "recordedCatalogDigests.js"),
+      `export const RECORDED_DEFAULT_CATALOG_IDENTITY = ${JSON.stringify({ counts: { mcp_tools: count }, digests: { combined_sha256: digest } })};\n`,
+    );
+  const liveCount = (count: number) =>
+    writeFile(
+      join(catalog, "../toolContracts.js"),
+      `export const TOOL_CONTRACTS = Array(${count});\n`,
     );
   await identity(139, "a".repeat(64));
+  await liveCount(139);
   const generate = (...args: string[]) =>
     exec(
       process.execPath,
       [join(root, "scripts/generate-skill-metadata.mjs"), ...args],
       { cwd: root },
     );
-  return { sourceRoot, outputRoot, identity, generate };
+  return { sourceRoot, outputRoot, catalog, identity, liveCount, generate };
 }
+
+it("rejects a matching skill and recording when the live tool count differs", async () => {
+  const f = await fixture();
+  await rm(join(f.catalog, "../toolContracts.js"));
+  await f.generate();
+  await f.liveCount(140);
+  await expect(f.generate("--check")).rejects.toMatchObject({
+    stderr: expect.stringContaining("recorded and live tool counts differ"),
+  });
+});
+
+it("uses the live tool count when no default identity was recorded", async () => {
+  const f = await fixture();
+  await writeFile(
+    join(f.catalog, "recordedCatalogDigests.js"),
+    "export const RECORDED_DEFAULT_CATALOG_IDENTITY = undefined;\n",
+  );
+  await writeFile(
+    join(f.catalog, "catalogIdentity.js"),
+    "export const DEFAULT_CATALOG_IDENTITY = { counts: { mcp_tools: 141 } };\n",
+  );
+  await f.generate();
+  expect(await readFile(join(f.outputRoot, "SKILL.md"), "utf8")).toContain(
+    "tool_count: 141",
+  );
+});
 
 it.each(["\n", "\r\n"])(
   "generates revision-specific metadata without rewriting authored instructions (%j)",
@@ -70,6 +118,7 @@ it.each(["\n", "\r\n"])(
     await f.generate();
     expect(await readFile(join(f.outputRoot, "SKILL.md"), "utf8")).toBe(first);
     await f.identity(140, "b".repeat(64));
+    await f.liveCount(140);
     await expect(f.generate("--check")).rejects.toMatchObject({
       stderr: expect.stringContaining("missing or stale"),
     });

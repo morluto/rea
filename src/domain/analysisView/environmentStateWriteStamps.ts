@@ -16,7 +16,7 @@ import {
 } from "./environmentStateWriteObserve.js";
 import { singleQueryValues } from "../recordedTransportUrl.js";
 import { queryKey } from "./environmentStateCheckedLines.js";
-import type { FieldRule } from "./environmentStateWriteRules.js";
+import type { FieldRule, WriteBody } from "./environmentStateWriteRules.js";
 import {
   containsDelimited,
   someJsonScalar,
@@ -479,6 +479,39 @@ const creatorOf = (field: string): string | undefined => {
     : undefined;
 };
 
+const stampReferent = (name: string): string =>
+  referentOf(name).replace(/^last /u, "");
+
+export const staleActorFields = (
+  fields: readonly string[],
+  accepted: readonly string[],
+): string[] => {
+  const actors = new Set<string>();
+  for (const member of accepted) {
+    const actor = stampReferent(member);
+    if (creatorOf(member) !== undefined || actor === "created by")
+      actors.add(actor);
+  }
+  return actors.size === 0
+    ? []
+    : fields.filter((field) => actors.has(stampReferent(field)));
+};
+
+export const requireStampMembers = (
+  body: WriteBody,
+  rules: readonly FieldRule[],
+): void => {
+  if (body.fixed.length === 0) return;
+  const actors = new Set<string>();
+  for (const rule of rules)
+    if (rule.rule === "stamp") actors.add(stampReferent(rule.field));
+  if (actors.size === 0) return;
+  const required = new Set(body.required);
+  for (const { member } of body.fixed)
+    if (!required.has(member) && actors.has(stampReferent(member)))
+      body.required.push(member);
+};
+
 export const stampRule = (
   evidence: ChangeEvidence,
   field: string,
@@ -486,12 +519,6 @@ export const stampRule = (
   const after = ownMember(evidence.after, field);
   const creator = creatorOf(field);
   if (typeof after !== "string" || after.length === 0 || creator === undefined)
-    return undefined;
-  if (
-    Object.keys(evidence.call.body).some(
-      (member) => referentOf(member) === referentOf(field),
-    )
-  )
     return undefined;
   return Object.entries(evidence.before).some(
     ([other, value]) => value === after && wordsOf(other).join(" ") === creator,

@@ -167,7 +167,9 @@ const reservedElfDynamicSymbolNote = (
 ): string | null => {
   const parsed = readElfSymbol(bytes, bits, littleEndian);
   if (!parsed.ok)
-    throw new BinaryFormatFailure(parsed.error.kind, parsed.error.message);
+    throw new BinaryFormatFailure(parsed.error.kind, parsed.error.message, {
+      extent: parsed.error.extent,
+    });
   const symbol = parsed.value;
   if (
     symbol.binding !== 0 ||
@@ -442,6 +444,7 @@ function* projectElfExports(
       throw new BinaryFormatFailure(
         parsedSymbol.error.kind,
         parsedSymbol.error.message,
+        { extent: parsedSymbol.error.extent },
       );
     const symbol = parsedSymbol.value;
     const binding = elfSymbolExportBinding(symbol.binding);
@@ -703,11 +706,21 @@ function* parsePeExportSteps(
   const ordinalBase = headerReader.u32(16);
   const functionCount = headerReader.u32(20);
   const nameCount = headerReader.u32(24);
-  const functionsRva = headerReader.u32(28);
-  const namesRva = headerReader.u32(32);
-  const ordinalsRva = headerReader.u32(36);
   rowBudget(functionCount, "PE export address table", budgets.rows);
   rowBudget(nameCount, "PE export name table", budgets.rows);
+  const tableRva = (offset: number, field: string, count: number) => {
+    const rva = headerReader.u32(offset);
+    if (count > 0 && rva === 0)
+      throw new BinaryFormatFailure(
+        "malformed",
+        `PE export directory ${field} is zero for a table with ${String(count)} entries`,
+        { format: "pe", field, offset: headerOffset + offset },
+      );
+    return rva;
+  };
+  const functionsRva = tableRva(28, "AddressOfFunctions", functionCount);
+  const namesRva = tableRva(32, "AddressOfNames", nameCount);
+  const ordinalsRva = tableRva(36, "AddressOfNameOrdinals", nameCount);
   const functionsOffset =
     functionCount === 0 ? 0 : map(functionsRva, functionCount * 4);
   const namesOffset = nameCount === 0 ? 0 : map(namesRva, nameCount * 4);
@@ -734,16 +747,40 @@ function* parsePeExportSteps(
     "pe",
   );
   const issues: NativeExportIssue[] = [];
-  let dllName: string | null = null;
-  try {
-    dllName = (yield* cStringBytes(dllNameRva)).toString("latin1");
-  } catch (cause) {
-    issues.push({
-      code: "name_unreadable",
-      location: hex(dllNameRva),
-      message: `Export directory DLL name: ${failureMessage(cause)}`,
-    });
+  const directoryRva = directory.address;
+  function* exportName(
+    rva: number,
+    index?: number,
+  ): Generator<PeExportRead, Buffer | null, Buffer | undefined> {
+    if (rva === 0) {
+      issues.push({
+        code: "malformed_entry",
+        location: hex(
+          index === undefined ? directoryRva : namesRva + index * 4,
+        ),
+        message:
+          index === undefined
+            ? "Export directory DLL name RVA is zero; the DLL name is unknown"
+            : `Export name ${String(index)} has a zero name RVA`,
+      });
+      return null;
+    }
+    try {
+      return yield* cStringBytes(rva);
+    } catch (cause) {
+      const message = failureMessage(cause);
+      issues.push({
+        code: "name_unreadable",
+        location: hex(rva),
+        message:
+          index === undefined
+            ? `Export directory DLL name: ${message}`
+            : message,
+      });
+      return null;
+    }
   }
+  const dllName = (yield* exportName(dllNameRva))?.toString("latin1") ?? null;
   const retain = createRetention(budgets);
   const namesByFunction = new Map<number, string[]>();
   const namedFunctions = new Set<number>();
@@ -760,19 +797,12 @@ function* parsePeExportSteps(
       continue;
     }
     namedFunctions.add(functionIndex);
-    try {
-      const nameBytes = yield* cStringBytes(nameRva);
-      if (functionsReader.u32(functionIndex * 4) === 0) continue;
-      const name = nameBytes.toString("latin1");
-      retain.text(name);
-      appendToMapList(namesByFunction, functionIndex, name);
-    } catch (cause) {
-      issues.push({
-        code: "name_unreadable",
-        location: hex(nameRva),
-        message: failureMessage(cause),
-      });
-    }
+    const nameBytes = yield* exportName(nameRva, index);
+    if (nameBytes === null || functionsReader.u32(functionIndex * 4) === 0)
+      continue;
+    const name = nameBytes.toString("latin1");
+    retain.text(name);
+    appendToMapList(namesByFunction, functionIndex, name);
   }
   const forwarderEnd = directory.address + directory.size;
   const exports: PeExport[] = [];

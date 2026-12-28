@@ -26,6 +26,7 @@ type LocalReference =
       readonly kind: "target";
       readonly value: unknown;
       readonly path: readonly string[];
+      readonly scope?: JsonSchemaScope;
     }
   | { readonly kind: "anchor" }
   | {
@@ -267,14 +268,53 @@ export class JsonSchemaReferences {
     let cachedByRef = this.#resolved.get(scope);
     if (cachedByRef !== undefined) {
       const cached = cachedByRef.get(reference);
-      if (cached !== undefined) return cached;
+      if (
+        cached !== undefined &&
+        !(cached.kind === "unresolved" && cached.reason === "external")
+      )
+        return cached;
     } else {
       cachedByRef = new Map();
       this.#resolved.set(scope, cachedByRef);
     }
-    const resolved = resolveLocalReference(scope, reference);
+    let resolved = resolveLocalReference(scope, reference);
+    if (resolved.kind === "unresolved" && resolved.reason === "external") {
+      const resource = this.#embeddedResourceScope(scope, reference);
+      if (resource !== undefined) {
+        const fragment = reference.split("#", 2)[1] ?? "";
+        const local = resolveLocalReference(resource, `#${fragment}`);
+        if (local.kind === "target") resolved = local;
+      }
+    }
     cachedByRef.set(reference, resolved);
     return resolved;
+  }
+
+  #embeddedResourceScope(
+    scope: JsonSchemaScope,
+    reference: string,
+  ): JsonSchemaScope | undefined {
+    let resource: URL | undefined;
+    try {
+      resource = new URL(reference, scope.baseUri);
+      resource.hash = "";
+    } catch {}
+    const found =
+      resource !== undefined
+        ? this.#identities.get(resource.href)
+        : scope.baseUri === undefined
+          ? this.#relativeIdentities
+              .get(scope)
+              ?.get(reference.split("#", 1)[0]!)
+          : undefined;
+    if (found === undefined) return undefined;
+    for (
+      let current: JsonSchemaScope | undefined = found;
+      current !== undefined;
+      current = current.parent
+    )
+      if (this.#ambiguous.has(current)) return undefined;
+    return found;
   }
 }
 
@@ -290,7 +330,8 @@ const resolveLocalReference = (
   } catch {
     return { kind: "unresolved", reason: "fragment" };
   }
-  if (fragment === "") return { kind: "target", value: scope.root, path: [] };
+  if (fragment === "")
+    return { kind: "target", value: scope.root, path: [], scope };
   if (!fragment.startsWith("/")) return { kind: "anchor" };
   let value: unknown = scope.root;
   if (jsonPointerSyntaxProblem(fragment) !== null)
@@ -313,5 +354,5 @@ const resolveLocalReference = (
     }
     value = Reflect.get(value, key);
   }
-  return { kind: "target", value, path };
+  return { kind: "target", value, path, scope };
 };

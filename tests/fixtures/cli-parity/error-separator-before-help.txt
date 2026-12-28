@@ -1,0 +1,7 @@
+$ rea inspect-byte-entropy <workspace>/sample.bin --json -- --help
+exit: 1
+--- stdout
+{"code":"PARSE_ERROR","message":"Unexpected positional arguments: \"--help\". Use 'rea inspect-byte-entropy --help' for the declared argument shape.","retryable":false}
+<end>
+--- stderr
+<end>

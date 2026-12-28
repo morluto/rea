@@ -161,6 +161,20 @@ it("traces relative Vitest imports through helpers and type arguments", () => {
   expect(selectedFiles(result)).toEqual([direct, actual, mocked]);
 });
 
+it("revisits earlier helpers as encoded imports reach new module names", () => {
+  const changed = "src/domain/input.ts";
+  const consumer = "tests/evaluation/consumer.test.ts";
+  const result = plan([changed], {
+    [changed]: "",
+    [consumer]: 'import "../support/wrapper.mjs";',
+    "tests/support/wrapper.mts": 'export { read } from "./reader.mjs";',
+    "tests/support/reader.mts":
+      'export { read } from "../../src/domain/%69nput.js";',
+    "tests/evaluation/unrelated.test.ts": 'import "../other/wrapper.mjs";',
+  });
+  expect(selectedFiles(result)).toEqual([consumer]);
+});
+
 it("selects the policy tests for changes to the pull request title workflow", () => {
   const workflow = ".github/workflows/pr-title.yml";
   const titles = "tests/boundary/filesystem/ciPrEvents.test.ts";
@@ -624,6 +638,33 @@ it("selects adapter and packaging tests for every owned bridge group and fails c
   );
 });
 
+it("selects ZIP64 consumer tests after a shared tail reader change", () => {
+  const reader = "src/resources/Zip64TailReader.ts";
+  const unitTest = "src/artifacts/Zip64TailReader.test.ts";
+  const consumerTests = [
+    "src/artifacts/Zip64TailCompatibility.test.ts",
+    "src/artifacts/ZipArtifactReader.test.ts",
+    "src/artifacts/ZipMemberRegion.test.ts",
+    "tests/acceptance/artifactZipLeadingBytes.test.ts",
+    "tests/acceptance/artifactZipOptionalZip64.test.ts",
+    "tests/boundary/filesystem/artifactZipIntegrity.test.ts",
+    "tests/boundary/filesystem/zip64LeadingBytes.test.ts",
+    "tests/boundary/filesystem/zipArchiveContents.test.ts",
+    "tests/boundary/providers/desktopEmptyZip.test.ts",
+    "tests/boundary/providers/desktopZipComments.test.ts",
+    "tests/boundary/providers/desktopZipPython.test.ts",
+  ];
+  const sources = {
+    [reader]: "",
+    [unitTest]: 'import "../resources/Zip64TailReader.js";',
+    ...Object.fromEntries(consumerTests.map((path) => [path, ""])),
+    "tests/acceptance/unrelatedArtifact.test.ts": "",
+  };
+  expect(selectedFiles(plan([reader], sources))).toEqual(
+    [unitTest, ...consumerTests].toSorted(),
+  );
+});
+
 it("includes the declared integration test for managed pointer row changes", () => {
   const changed = "src/domain/managed/managedMemberPointers.ts";
   const direct = "src/dotnet/ManagedMemberPointerBudget.test.ts";
@@ -639,6 +680,45 @@ it("includes the declared integration test for managed pointer row changes", () 
   expectFullPlan(
     plan([changed], sources),
     `Missing test owner ${owner} for ${changed}`,
+  );
+});
+
+it.each([
+  "scripts/verify-example.mjs",
+  "scripts/lib/example.mjs",
+  "scripts/lib/example.js",
+  "scripts/lib/example.ts",
+])(
+  "includes the verifier CDP inventory when selecting tests for %s",
+  (path) => {
+    const inventory = "tests/evaluation/verifierCdpCommands.test.ts";
+    const consumer = "tests/boundary/filesystem/verifier.test.ts";
+    const sources = {
+      [inventory]: "",
+      [consumer]: `import "../../../${path}";`,
+      [path]: "",
+    };
+
+    expect(selectedFiles(plan([path], sources))).toEqual([consumer, inventory]);
+  },
+);
+
+it("preserves full selection and skips scripts outside the CDP inventory", () => {
+  const consumer = "tests/boundary/filesystem/verifier.test.ts";
+  const sources = {
+    "tests/evaluation/verifierCdpCommands.test.ts": "",
+    [consumer]: 'import "../../../scripts/lib/example.mts";',
+    "scripts/lib/example.mts": "",
+    "scripts/verify-unused.mjs": "",
+  };
+
+  expect(selectedFiles(plan(["scripts/lib/example.mts"], sources))).toEqual([
+    consumer,
+  ]);
+  expect(selectedFiles(plan([consumer], sources))).toEqual([consumer]);
+  expectFullPlan(
+    plan(["scripts/verify-unused.mjs"], sources),
+    "No test imports, names or sits beside a changed path",
   );
 });
 

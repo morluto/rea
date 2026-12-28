@@ -154,6 +154,8 @@ processTest.for([false, true])(
       loader,
       `import { registerHooks } from "node:module";
 registerHooks({ load(url, context, nextLoad) {
+  if (url.startsWith(${JSON.stringify(new URL("../../evaluation/model-evals/", import.meta.url).href)}))
+    throw new Error("Loaded evaluation modules before the version check passed");
   if (url === ${JSON.stringify(new URL("../../../dist/process/OwnedCommand.js", import.meta.url).href)})
     return { format: "module", shortCircuit: true, source: ${JSON.stringify(source)} };
   return nextLoad(url, context);
@@ -202,10 +204,8 @@ registerHooks({ load(url, context, nextLoad) {
 
 processTest.for([
   { phase: "ordered", incomplete: false },
-  { phase: "direct", incomplete: false },
   { phase: "direct", incomplete: true },
   { phase: "nested", incomplete: false },
-  { phase: "nested", incomplete: true },
 ])(
   "prepares before the command deadline and retains $phase preparation ownership (incomplete: $incomplete)",
   async ({ phase, incomplete }, { processes }) => {

@@ -3,6 +3,8 @@ import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 import type { OwnedMcpLauncher } from "../process/OwnedMcpStdioTransport.js";
 import type { ProviderProcessHandle } from "../process/ProviderProcess.js";
@@ -46,26 +48,24 @@ it("reports startup stderr drained after the handshake write fails", async () =>
     },
     cleanup: async () => ({ cleaned: true, signaled: false }),
   });
-  const connection = createIdaMcpConnection(
-    {
-      command: "/opt/ida-mcp/server",
-      args: [],
-      env: {},
-      protocol: "modern",
-      mode: "headless",
-      timeoutMs: 1000,
-    },
-    {},
-    { platform: "darwin", launcher },
+  const connection = closedAfterTest(
+    createIdaMcpConnection(
+      {
+        command: "/opt/ida-mcp/server",
+        args: [],
+        env: {},
+        protocol: "modern",
+        mode: "headless",
+        timeoutMs: 1000,
+      },
+      {},
+      { platform: "darwin", launcher },
+    ),
   );
-  try {
-    await expect(connection.connect()).rejects.toMatchObject({
-      _tag: "ProviderAdapterError",
-      capturedOutput: { stderr: diagnostic, truncated: false },
-    });
-  } finally {
-    await connection.close();
-  }
+  await expect(connection.connect()).rejects.toMatchObject({
+    _tag: "ProviderAdapterError",
+    capturedOutput: { stderr: diagnostic, truncated: false },
+  });
 });
 
 it("keeps a failed handshake's incomplete cleanup observable with the redacted server tail", async () => {

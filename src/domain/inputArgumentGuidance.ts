@@ -1,61 +1,21 @@
+import { z } from "zod";
 import type { AnalysisInputIssue } from "./analysisErrorCore.js";
 
-export interface ArgumentMistakeGuidance {
+const argumentType = (schema: unknown): unknown => {
+  if (
+    schema instanceof z.ZodOptional ||
+    schema instanceof z.ZodDefault ||
+    schema instanceof z.ZodNullable
+  )
+    return argumentType(schema.unwrap());
+  return schema;
+};
+
+interface ArgumentMistakeGuidance {
   readonly expected: string;
   readonly message: string;
-  readonly remediation: string;
+  readonly argumentRemediation: string;
 }
-
-const PROCEDURE_OPERATIONS: ReadonlySet<string> = new Set([
-  "analyze_function",
-  "annotate_native_function",
-  "inspect_native_api",
-  "inspect_procedure_hardware_instructions",
-  "procedure_address",
-  "procedure_assembly",
-  "procedure_callees",
-  "procedure_callers",
-  "procedure_info",
-  "procedure_pseudo_code",
-  "procedure_references",
-  "read_function_instructions",
-  "trace_native_values",
-]);
-
-const ADDRESS_OPERATIONS: ReadonlySet<string> = new Set([
-  "address_name",
-  "address_to_file_offset",
-  "comment",
-  "get_call_graph",
-  "goto_address",
-  "inline_comment",
-  "inspect_address_context",
-  "inspect_native_instruction",
-  "next_address",
-  "prev_address",
-  "read_bytes",
-  "resolve_containing_procedure",
-  "resolve_native_call_targets",
-  "set_address_name",
-  "set_bookmark",
-  "set_comment",
-  "set_inline_comment",
-  "unset_bookmark",
-  "xrefs",
-]);
-
-const PATTERN_OPERATIONS: ReadonlySet<string> = new Set([
-  "analyze_swift_types",
-  "get_objc_classes",
-  "search_bytes",
-  "search_procedures",
-  "search_strings",
-]);
-
-const QUERY_OPERATIONS: ReadonlySet<string> = new Set([
-  "search_guidance",
-  "trace_feature",
-]);
 
 const argumentCorrection = (
   given: string,
@@ -64,7 +24,7 @@ const argumentCorrection = (
 ): ArgumentMistakeGuidance => ({
   expected,
   message: `Unrecognized argument '${given}'; did you mean '${expected}'?`,
-  remediation: `Use '${expected}'${detail} instead of '${given}'.`,
+  argumentRemediation: `Use '${expected}'${detail} instead of '${given}'.`,
 });
 
 const PROCEDURE_INSTEAD_OF_ADDRESS = argumentCorrection(
@@ -76,6 +36,15 @@ const ADDRESS_INSTEAD_OF_PROCEDURE = argumentCorrection("procedure", "address");
 const PATTERN_INSTEAD_OF_QUERY = argumentCorrection("query", "pattern");
 const QUERY_INSTEAD_OF_PATTERN = argumentCorrection("pattern", "query");
 
+const semanticQueryAction =
+  "Supply a 'query' object with 'seed' and 'direction'.";
+
+const SEMANTIC_QUERY: ArgumentMistakeGuidance = {
+  expected: "query",
+  message: `Unrecognized argument 'pattern'. ${semanticQueryAction}`,
+  argumentRemediation: semanticQueryAction,
+};
+
 const INSTRUCTION_QUERY_ALIASES: ReadonlySet<string> = new Set([
   "pattern",
   "query",
@@ -84,58 +53,74 @@ const INSTRUCTION_QUERY_ALIASES: ReadonlySet<string> = new Set([
   "value",
 ]);
 
-const instructionQueryInstead = (
-  argumentName: string,
-): ArgumentMistakeGuidance => ({
-  expected: "scalar",
-  message: `Unrecognized argument '${argumentName}'; search_instructions takes mnemonic, operand, or scalar.`,
-  remediation:
-    "Use 'scalar' for an immediate value, 'mnemonic' for the instruction name, or 'operand' for operand text.",
-});
-
-export const knownArgumentMistakeGuidance = (
-  operation: string | undefined,
+const textCorrection = (
   argumentName: string,
 ): ArgumentMistakeGuidance | undefined => {
-  if (operation === undefined) return undefined;
+  switch (argumentName) {
+    case "address":
+      return PROCEDURE_INSTEAD_OF_ADDRESS;
+    case "procedure":
+      return ADDRESS_INSTEAD_OF_PROCEDURE;
+    case "query":
+      return PATTERN_INSTEAD_OF_QUERY;
+    case "pattern":
+      return QUERY_INSTEAD_OF_PATTERN;
+    default:
+      return undefined;
+  }
+};
+
+export const knownArgumentMistakeGuidance = (
+  operation: string,
+  argumentName: string,
+  schema: z.ZodType | undefined,
+): ArgumentMistakeGuidance | undefined => {
+  if (!(schema instanceof z.ZodObject)) return undefined;
+  const fields: Readonly<Record<string, unknown>> = schema.shape;
+  if (Object.hasOwn(fields, argumentName)) return undefined;
   if (
     operation === "search_instructions" &&
-    INSTRUCTION_QUERY_ALIASES.has(argumentName)
+    INSTRUCTION_QUERY_ALIASES.has(argumentName) &&
+    ["mnemonic", "operand", "scalar"].every((key) => Object.hasOwn(fields, key))
   )
-    return instructionQueryInstead(argumentName);
-  if (argumentName === "address" && PROCEDURE_OPERATIONS.has(operation))
-    return PROCEDURE_INSTEAD_OF_ADDRESS;
-  if (argumentName === "procedure" && ADDRESS_OPERATIONS.has(operation))
-    return ADDRESS_INSTEAD_OF_PROCEDURE;
-  if (argumentName === "query" && PATTERN_OPERATIONS.has(operation))
-    return PATTERN_INSTEAD_OF_QUERY;
-  if (argumentName === "pattern" && QUERY_OPERATIONS.has(operation))
-    return QUERY_INSTEAD_OF_PATTERN;
-  return undefined;
+    return {
+      expected: "scalar",
+      message: `Unrecognized argument '${argumentName}'; search_instructions takes mnemonic, operand, or scalar.`,
+      argumentRemediation:
+        "Use 'scalar' for an immediate value, 'mnemonic' for the instruction name, or 'operand' for operand text.",
+    };
+  if (
+    operation === "trace_javascript_semantics" &&
+    argumentName === "pattern"
+  ) {
+    const query = argumentType(fields.query);
+    if (
+      query instanceof z.ZodObject &&
+      Object.hasOwn(query.shape, "seed") &&
+      Object.hasOwn(query.shape, "direction")
+    )
+      return SEMANTIC_QUERY;
+  }
+  const correction = textCorrection(argumentName);
+  return correction !== undefined &&
+    argumentType(fields[correction.expected]) instanceof z.ZodString
+    ? correction
+    : undefined;
 };
 
 export const knownArgumentMistakeRemediation = (
-  operation: string,
   issues: readonly AnalysisInputIssue[],
 ): string | undefined => {
-  const hints: string[] = [];
-  const seen = new Set<string>();
+  const hints = new Set<string>();
   for (const issue of issues) {
-    if (issue.reason !== "unknown_argument" || issue.path.length !== 1)
-      continue;
-    const key = issue.path[0];
-    if (typeof key !== "string") continue;
-    const guidance = knownArgumentMistakeGuidance(operation, key);
     if (
-      guidance !== undefined &&
-      issue.expected === guidance.expected &&
-      !seen.has(guidance.remediation)
-    ) {
-      seen.add(guidance.remediation);
-      hints.push(guidance.remediation);
-    }
+      issue.reason === "unknown_argument" &&
+      issue.path.length === 1 &&
+      issue.argumentRemediation !== undefined
+    )
+      hints.add(issue.argumentRemediation);
   }
-  return hints.length === 0 ? undefined : hints.join(" ");
+  return hints.size === 0 ? undefined : [...hints].join(" ");
 };
 
 export interface ViewMistakeGuidance {

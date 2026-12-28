@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildUImage } from "../../../tests/fixtures/uimage.js";
 import {
   FIRMWARE_DETECTOR_IDS,
+  DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS,
   firmwareArchitectureCandidatesSchema,
   buildRawBinarySuggestion,
 } from "./firmwareArchitectureCandidates.js";
@@ -10,8 +11,10 @@ import {
   MAX_RETAINED_ELF_TALLIES,
   MAX_RETAINED_UIMAGE_HEADERS,
   MAX_RETAINED_VECTOR_TABLES,
+  scanCortexMVectorTableCandidates,
   scanUImageHeaders,
 } from "./firmwareArchitectureHeaderDetectors.js";
+import { admitRawBinary } from "../rawBinary.js";
 import { scanFirmwareArchitectureCandidates } from "./firmwareArchitectureScanner.js";
 
 const buildMinimalElfHeader = (options: {
@@ -300,6 +303,579 @@ describe("scanFirmwareArchitectureCandidates Cortex-M vector tables", () => {
         (c) => c.detector === "cortex-m-vector-table",
       ),
     ).toBe(false);
+  });
+});
+
+const buildLinkedImage = (options: {
+  readonly base: number;
+  readonly functions?: number;
+  readonly functionBytes?: (index: number) => number;
+}): Buffer => {
+  const functions = options.functions ?? 48;
+  const start = 0x200;
+  const offsets: number[] = [];
+  let end = start;
+  for (let index = 0; index < functions; index += 1) {
+    offsets.push(end);
+    end += options.functionBytes?.(index) ?? 8 + ((index * index * 6) % 74);
+  }
+  end = Math.ceil(end / 4) * 4;
+  const image = Buffer.alloc(end + functions * 4 + 16, 0);
+  for (const [index, offset] of offsets.entries()) {
+    image.writeUInt16LE(index % 3 === 0 ? 0xe92d : 0xb510, offset);
+    if (index % 3 === 0) image.writeUInt16LE(0x41f0, offset + 2);
+    image.writeUInt16LE(0x4770, offset + 6);
+    image.writeUInt32LE((options.base + offset) | 1, end + index * 4);
+  }
+  const handler = (index: number) => (options.base + offsets[index]!) | 1;
+  image.writeUInt32LE(0x2000bbe0, 0);
+  for (const [slot, index] of [
+    [1, 20],
+    [2, 0],
+    [3, 1],
+    [11, 2],
+    [14, 3],
+    [15, 4],
+  ] as const)
+    image.writeUInt32LE(handler(index), slot * 4);
+  return image;
+};
+
+const vectorTableCandidate = async (image: Buffer) => {
+  const report = await scanFixture("/tmp/linked.bin", "8", image);
+  expect(firmwareArchitectureCandidatesSchema.safeParse(report).success).toBe(
+    true,
+  );
+  return report.candidates.find((c) => c.detector === "cortex-m-vector-table");
+};
+
+describe("scanFirmwareArchitectureCandidates load address after a bootloader", () => {
+  it.each([
+    ["nRF52 application after a SoftDevice", 0x1c000],
+    ["SAMD21 application", 0x2000],
+    ["STM32 application", 0x08008000],
+    ["STM32 application at a 1 KiB page", 0x08004400],
+    ["image that fits no common window", 0x0802f000],
+    ["image linked at the flash start", 0x08000000],
+  ])("places an %s by its function pointers", async (_name, base) => {
+    const candidate = await vectorTableCandidate(buildLinkedImage({ base }));
+    expect(candidate?.load_base_candidates).toEqual([
+      expect.objectContaining({
+        base_address: `0x${base.toString(16)}`,
+        basis: "function-pointers",
+        function_pointers: {
+          examined: 48,
+          at_function_start: 48,
+          best_other_base: expect.any(Number),
+        },
+      }),
+    ]);
+    expect(candidate?.raw_binary_support).toMatchObject({
+      open_binary_arguments: {
+        base_address: `0x${base.toString(16)}`,
+        entry_point_required: false,
+      },
+      note: expect.not.stringContaining("guess"),
+    });
+    expect(candidate?.rationale).toContain("48 of 48 possible code pointers");
+  });
+
+  it("keeps a vector table whose HardFault handler runs from RAM", async () => {
+    const image = buildLinkedImage({ base: 0x10000000 });
+    image.writeUInt32LE(0x200000c1, 12);
+    const candidate = await vectorTableCandidate(image);
+    expect(candidate?.load_base_candidates?.[0]).toMatchObject({
+      base_address: "0x10000000",
+      valid_exception_vectors: 5,
+    });
+    for (const outside of [0x080000c1, 0x40000001]) {
+      image.writeUInt32LE(outside, 12);
+      expect(await vectorTableCandidate(image)).toBeUndefined();
+    }
+  });
+
+  it("asks for Reset as the entry when the table address cannot be a VTOR value", async () => {
+    const image = buildLinkedImage({ base: 0x8020 });
+    const candidate = await vectorTableCandidate(image);
+    const placed = candidate?.load_base_candidates?.[0];
+    expect(placed).toMatchObject({
+      base_address: "0x8020",
+      vector_table_address: "0x8020",
+    });
+    const support = candidate?.raw_binary_support;
+    expect(support?.open_binary_arguments).toEqual({
+      format: "raw-binary",
+      architecture: "arm",
+      architecture_variant_required: true,
+      base_address: "0x8020",
+      entry_point_required: true,
+    });
+    expect(support?.note).toContain(
+      `Set entry_point to ${String(placed?.reset_code_address)}`,
+    );
+    const admitted = admitRawBinary({
+      architecture: "arm",
+      architectureVariant: "armv7e-m",
+      baseAddress: "0x8020",
+      entryPoint: placed?.reset_code_address,
+      fileBytes: image.length,
+    });
+    expect(admitted.ok).toBe(true);
+  });
+
+  it("calls the address a guess when evenly spaced functions fit many bases", async () => {
+    const candidate = await vectorTableCandidate(
+      buildLinkedImage({ base: 0x1c000, functionBytes: () => 32 }),
+    );
+    expect(candidate).toBeUndefined();
+    const flash = await vectorTableCandidate(
+      buildLinkedImage({ base: 0x08000000, functionBytes: () => 32 }),
+    );
+    expect(flash?.load_base_candidates).toEqual([
+      expect.objectContaining({
+        base_address: "0x8000000",
+        basis: "standard-flash-window",
+        function_pointers: null,
+      }),
+    ]);
+    expect(flash?.raw_binary_support.note).toContain("base_address is a guess");
+    expect(flash?.rationale).toContain("do not confirm it");
+  });
+
+  it.each([
+    [0x2000, 0x08001000, "0x7fff000"],
+    [0x2020, 0x08001000, "0x7ffefe0"],
+    [0x10020, 0x0800f000, "0x7ffefe0"],
+  ])(
+    "places a bootloader and an application at offset %i by their own handlers",
+    async (at, linkedAt, applicationBase) => {
+      const bootloader = buildLinkedImage({ base: 0x08000000, functions: 24 });
+      const application = buildLinkedImage({
+        base: linkedAt,
+        functionBytes: (index) => 8 + ((index * index * 10 + index * 4) % 70),
+      });
+      const dump = Buffer.alloc(at + application.length, 0x5a);
+      bootloader.copy(dump);
+      application.copy(dump, at);
+      const candidate = await vectorTableCandidate(dump);
+      expect(candidate?.raw_binary_support).toMatchObject({
+        admitted_today: false,
+        open_binary_arguments: null,
+        note: expect.stringContaining("several vector tables"),
+      });
+      expect(
+        candidate?.load_base_candidates?.map((item) => [
+          item.table_file_offset,
+          item.base_address,
+          item.vector_table_address,
+          item.function_pointers?.at_function_start,
+          item.function_pointers?.best_other_base,
+        ]),
+      ).toEqual([
+        [0, "0x8000000", "0x8000000", 24, 48],
+        [at, applicationBase, `0x${linkedAt.toString(16)}`, 48, 24],
+      ]);
+    },
+  );
+
+  it("keeps a table when a later record cannot belong to any program", async () => {
+    const image = buildLinkedImage({ base: 0x1c000 });
+    for (const [slot, word] of [0x20008000, 0x0800f001, 0x08000301].entries())
+      image.writeUInt32LE(word, 0x100 + slot * 4);
+    image.fill(0, 0x10c, 0x140);
+    const candidate = await vectorTableCandidate(image);
+    expect(candidate?.load_base_candidates).toEqual([
+      expect.objectContaining({
+        table_file_offset: 0,
+        base_address: "0x1c000",
+        basis: "function-pointers",
+      }),
+    ]);
+  });
+
+  it("lists a confirmed table before guesses that fill the retained list", async () => {
+    const program = buildLinkedImage({ base: 0x08000400 });
+    const image = Buffer.alloc(0x400 + program.length, 0x5a);
+    image.fill(0, 0, 0x400);
+    for (let record = 0; record < 8; record += 1)
+      for (const [slot, word] of [0x20008000, 0x08000601, 0x08000601].entries())
+        image.writeUInt32LE(word, record * 128 + slot * 4);
+    program.copy(image, 0x400);
+    const candidate = await vectorTableCandidate(image);
+    expect(candidate?.load_base_candidates?.[0]).toMatchObject({
+      table_file_offset: 0x400,
+      base_address: "0x8000000",
+      basis: "function-pointers",
+    });
+  });
+
+  const revisionPair = (
+    secondAt: number,
+    secondSlot8?: number,
+    linkedAt = 0x08000000,
+  ) => {
+    const revision = (functions: number): Buffer => {
+      const image = Buffer.alloc(0x800, 0x5a);
+      image.fill(0, 0, 0x100);
+      for (const [slot, word] of [
+        [0, 0x20008000],
+        [1, linkedAt + 0x101],
+        [2, linkedAt + 0x121],
+        [3, linkedAt + 0x121],
+      ] as const)
+        image.writeUInt32LE(word, slot * 4);
+      image.writeUInt16LE(0x4801, 0x100);
+      image.writeUInt16LE(0xe7fe, 0x120);
+      for (let index = 0; index < functions; index += 1) {
+        image.writeUInt16LE(0xb510, 0x200 + index * 34);
+        image.writeUInt32LE(
+          (linkedAt + 0x200 + index * 34) | 1,
+          0x600 + index * 4,
+        );
+      }
+      return image;
+    };
+    const file = Buffer.alloc(secondAt + 0x800, 0x5a);
+    revision(0).copy(file);
+    const second = revision(12);
+    if (secondSlot8 !== undefined) second.writeUInt32LE(secondSlot8, 32);
+    second.copy(file, secondAt);
+    return file;
+  };
+
+  const confirmedTableOffsets = async (image: Buffer) =>
+    ((await vectorTableCandidate(image))?.load_base_candidates ?? [])
+      .filter(({ basis }) => basis === "function-pointers")
+      .map(({ table_file_offset }) => table_file_offset);
+
+  it.each([
+    [0x2020, undefined, 0x08008020],
+    [0x2020, 0x12345678, 0x08008020],
+    [0x2000, 0x12345678, 0x08008000],
+  ])(
+    "does not place a table at a later revision's address (offset %i, reserved slot %s, linked at %i)",
+    async (secondAt, slot8, linkedAt) => {
+      expect(
+        await confirmedTableOffsets(revisionPair(secondAt, slot8, linkedAt)),
+      ).not.toContain(0);
+    },
+  );
+
+  it.each([
+    [0x2020, undefined],
+    [0x10020, undefined],
+    [0x2000, undefined],
+    [0x2020, 0x12345678],
+  ])(
+    "never ties a table to another revision of its program at offset %i",
+    async (secondAt, slot8) => {
+      const candidate = await vectorTableCandidate(
+        revisionPair(secondAt, slot8),
+      );
+      const first = candidate?.load_base_candidates?.find(
+        ({ table_file_offset }) => table_file_offset === 0,
+      );
+      expect(first).toMatchObject({
+        base_address: "0x8000000",
+        basis: "standard-flash-window",
+        function_pointers: null,
+      });
+    },
+  );
+
+  it("does not tie a table to a later revision whose own table it cannot confirm", async () => {
+    const file = revisionPair(0x2000);
+    for (const at of [0, 0x2000])
+      for (let offset = 0; offset + 4 <= 0x800; offset += 4) {
+        const word = file.readUInt32LE(at + offset);
+        if (word >>> 12 === 0x08000)
+          file.writeUInt32LE(word + 0x8000, at + offset);
+      }
+    file.writeUInt32LE(0x08008141, 0x2000 + 15 * 4);
+    file.writeUInt16LE(0xbf40, 0x2140);
+    file.writeUInt16LE(0x4770, 0x2142);
+    const candidate = await vectorTableCandidate(file);
+    expect(
+      candidate?.load_base_candidates?.some(
+        ({ basis }) => basis === "function-pointers",
+      ) ?? false,
+    ).toBe(false);
+  });
+
+  it("never ties a table to a different program whose own table is not 128-byte aligned", async () => {
+    const file = revisionPair(0x2020, undefined, 0x08008020);
+    file.writeUInt32LE(0x08008161, 4);
+    file.writeUInt16LE(0x4801, 0x2020 + 0x140);
+    expect(await confirmedTableOffsets(file)).not.toContain(0);
+  });
+
+  it("does not count a later revision's pointers into an earlier one as the earlier one's evidence", async () => {
+    const file = revisionPair(0x2000, undefined, 0x08008000);
+    for (let index = 0; index < 12; index += 1) {
+      file.writeUInt16LE(0xb510, 0x1000 + 38 * index);
+      file.writeUInt32LE(0x08007001 + 38 * index, 0x2680 + 4 * index);
+    }
+    expect(await confirmedTableOffsets(file)).toEqual([0x2000]);
+  });
+
+  it("does not place a table past another one whose handlers it cannot read as code", async () => {
+    const file = revisionPair(0x2000, undefined, 0x08008000);
+    file.writeUInt32LE(0x080080ff, 0x2004);
+    file.writeUInt16LE(0xb672, 0x20fe);
+    file.writeUInt32LE(0x08008141, 0x2000 + 15 * 4);
+    file.writeUInt16LE(0xbf40, 0x2140);
+    file.writeUInt16LE(0x4770, 0x2142);
+    expect(await confirmedTableOffsets(file)).not.toContain(0);
+  });
+
+  it("counts pointers that reach the compared bytes only from a nearby base", async () => {
+    const file = revisionPair(0x2000, undefined, 0x08008000);
+    for (let index = 0; index < 8; index += 1) {
+      const own = 0x800 + 34 * index;
+      const nearby = 0x1e10 + 34 * index;
+      file.writeUInt16LE(0xb510, own);
+      file.writeUInt16LE(0xb510, nearby);
+      file.writeUInt32LE((0x08006000 + own) | 1, 0x600 + 4 * index);
+      file.writeUInt32LE((0x08006200 + nearby) | 1, 0x640 + 4 * index);
+    }
+    expect(await confirmedTableOffsets(file)).not.toContain(0);
+  });
+
+  it("does not accept bytes that support the bases next to it just as well", async () => {
+    const file = revisionPair(0x2000, undefined, 0x08008000);
+    for (let index = 0; index < 24; index += 1)
+      file.writeUInt16LE(0xb510, 0x800 + 32 * index);
+    for (let index = 0; index < 8; index += 1)
+      file.writeUInt32LE(0x08006901 + 32 * index, 0x600 + 4 * index);
+    expect(await confirmedTableOffsets(file)).toEqual([0x2000]);
+  });
+
+  it("keeps a program that repeats its stack pointer and Reset outside a table", async () => {
+    const image = buildLinkedImage({ base: 0x1c000 });
+    image.writeUInt32LE(0x20008000, 0x100);
+    image.copy(image, 0x104, 4, 8);
+    expect(await confirmedTableOffsets(image)).toEqual([0]);
+  });
+
+  it("places a program whose own data looks like another vector table", async () => {
+    const irregular = (factor: number) => (index: number) =>
+      8 + ((Math.imul(index + 1, factor) >>> 20) % 48) * 2;
+    const image = buildLinkedImage({
+      base: 0x08000000,
+      functions: 96,
+      functionBytes: irregular(0x9e3779b1),
+    });
+    const target = (offset: number) => image.readUInt32LE(offset);
+    const pointers = image.length - 16 - 96 * 4;
+    const lookalike = Math.ceil(pointers / 256) * 128 + 32;
+    const late = [90, 91, 92, 93, 94, 95].map((index) =>
+      target(pointers + index * 4),
+    );
+    image.fill(0, lookalike, lookalike + 64);
+    image.writeUInt32LE(0x2000dff4, lookalike);
+    for (const [index, slot] of [1, 2, 3, 11, 14, 15].entries())
+      image.writeUInt32LE(late[index]!, lookalike + slot * 4);
+    image.writeUInt32LE(late[5]!, 4);
+    expect(await confirmedTableOffsets(image)).toEqual([]);
+    image.copy(image, 0x180, pointers, pointers + 24 * 4);
+    expect(await confirmedTableOffsets(image)).toEqual([0]);
+
+    const second = buildLinkedImage({
+      base: 0x08040000,
+      functions: 200,
+      functionBytes: irregular(0x85ebca77),
+    });
+    const at = Math.ceil(image.length / 0x1000) * 0x1000;
+    const dump = Buffer.alloc(at + second.length, 0x5a);
+    image.copy(dump);
+    second.copy(dump, at);
+    expect(await confirmedTableOffsets(dump)).toEqual([0, at]);
+  });
+
+  it("keeps a placed table behind a prefix of 64 KiB or more", async () => {
+    const program = buildLinkedImage({ base: 0x08018020 });
+    const candidate = await vectorTableCandidate(
+      Buffer.concat([Buffer.alloc(0x10020, 0x5a), program]),
+    );
+    expect(candidate?.load_base_candidates).toEqual([
+      expect.objectContaining({
+        table_file_offset: 0x10020,
+        base_address: "0x8008000",
+        vector_table_address: "0x8018020",
+        basis: "function-pointers",
+      }),
+    ]);
+    expect(candidate?.raw_binary_support.open_binary_arguments).toMatchObject({
+      base_address: "0x8008000",
+      entry_point_required: true,
+    });
+  });
+
+  it("offers no address that puts Reset on blank bytes, and confirms none it did not read", async () => {
+    const image = buildLinkedImage({ base: 0x08000000 });
+    const reset = (image.readUInt32LE(4) & ~1) - 0x08000000;
+    const blank = Buffer.from(image);
+    blank.fill(0, reset, reset + 4);
+    expect(await vectorTableCandidate(blank)).toBeUndefined();
+
+    image.writeUInt32LE(0x08001201, 4);
+    const file = Buffer.concat([image, Buffer.alloc(8192 - image.length)]);
+    const partial = await scanFirmwareArchitectureCandidates({
+      artifact: {
+        path: "/tmp/partial.bin",
+        sha256: "6".repeat(64),
+        bytes: file.length,
+      },
+      prefixBytes: image,
+    });
+    expect(
+      partial.candidates.find((c) => c.detector === "cortex-m-vector-table")
+        ?.load_base_candidates,
+    ).toEqual([
+      expect.objectContaining({
+        basis: "standard-flash-window",
+        function_pointers: null,
+      }),
+    ]);
+  });
+
+  it("does not choose between two addresses whose code both fit the handlers", async () => {
+    const image = buildLinkedImage({ base: 0x08004000 });
+    const copies = Buffer.concat([
+      image,
+      Buffer.alloc(0x1000 - image.length, 0x5a),
+      image.subarray(0x200),
+    ]);
+    const candidate = await vectorTableCandidate(copies);
+    expect(
+      candidate?.load_base_candidates?.some(
+        ({ basis }) => basis === "function-pointers",
+      ) ?? false,
+    ).toBe(false);
+  });
+
+  it("places a table behind a header that is not a multiple of 128 bytes", async () => {
+    const program = buildLinkedImage({ base: 0x08020200 });
+    const update = Buffer.concat([Buffer.alloc(0x240, 0x5a), program]);
+    const candidate = await vectorTableCandidate(update);
+    expect(candidate?.raw_binary_support.open_binary_arguments).toMatchObject({
+      base_address: "0x801ffc0",
+      vector_table_address: "0x8020200",
+      entry_point_required: false,
+    });
+    const evenlySpaced = buildLinkedImage({
+      base: 0x08000240,
+      functionBytes: () => 32,
+    });
+    expect(
+      await vectorTableCandidate(
+        Buffer.concat([Buffer.alloc(0x240, 0x5a), evenlySpaced]),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("places a table that follows records which cannot start a program", async () => {
+    const program = buildLinkedImage({ base: 0x1c400 });
+    const image = Buffer.alloc(0x400 + program.length);
+    for (let record = 0; record < 8; record += 1)
+      for (const [slot, word] of [0x20008000, 0x5, 0x5].entries())
+        image.writeUInt32LE(word, record * 128 + slot * 4);
+    program.copy(image, 0x400);
+    const candidate = await vectorTableCandidate(image);
+    expect(candidate?.load_base_candidates).toEqual([
+      expect.objectContaining({
+        table_file_offset: 0x400,
+        base_address: "0x1c000",
+        basis: "function-pointers",
+      }),
+    ]);
+  });
+
+  it("names the budget that stopped the pointer check and the value that finishes it", async () => {
+    const image = buildLinkedImage({ base: 0x1c000 });
+    const scan = (maxPointerComparisons: number) =>
+      scanFirmwareArchitectureCandidates({
+        artifact: {
+          path: "/tmp/budget.bin",
+          sha256: "8".repeat(64),
+          bytes: image.length,
+        },
+        prefixBytes: image,
+        maxPointerComparisons,
+      });
+    const stopped = await scan(1);
+    const note = stopped.limitations.find((text) =>
+      text.includes("max_pointer_comparisons is 1,"),
+    );
+    const needed = Number(
+      /Raise max_pointer_comparisons to (\d+)/u.exec(note ?? "")?.[1],
+    );
+    expect(needed).toBeGreaterThan(48);
+    expect(stopped.coverage.status).toBe("partial");
+    expect(
+      stopped.candidates.some((c) => c.detector === "cortex-m-vector-table"),
+    ).toBe(false);
+    expect((await scan(needed - 1)).coverage.status).toBe("partial");
+    const finished = await scan(needed);
+    expect(finished.coverage.status).toBe("complete");
+    expect(finished.limitations.join(" ")).not.toContain(
+      "max_pointer_comparisons",
+    );
+    expect(
+      finished.candidates.find((c) => c.detector === "cortex-m-vector-table")
+        ?.load_base_candidates?.[0],
+    ).toMatchObject({ base_address: "0x1c000", basis: "function-pointers" });
+  });
+
+  it("places a program among more than a thousand records that look like tables", async () => {
+    const program = buildLinkedImage({ base: 0x08020000 });
+    const programAt = 2048 * 128;
+    const image = Buffer.alloc(programAt + program.length, 0);
+    program.copy(image, programAt);
+    for (let record = 0; record < 2048; record += 1)
+      for (const [slot, word] of [0x20008000, 0x00000201, 0x00000301].entries())
+        image.writeUInt32LE(word, record * 128 + slot * 4);
+    expect(await confirmedTableOffsets(image)).toEqual([programAt]);
+  });
+
+  it("counts the fault handlers among the table's handlers", async () => {
+    const image = buildLinkedImage({ base: 0x1c000 });
+    expect(
+      (await vectorTableCandidate(image))?.load_base_candidates?.[0]?.basis,
+    ).toBe("function-pointers");
+    for (const [index, slot] of [4, 5, 6, 12].entries())
+      image.writeUInt32LE((0x1c000 + 0x60 + index * 4) | 1, slot * 4);
+    expect(await vectorTableCandidate(image)).toBeUndefined();
+  });
+
+  it("lets the caller cancel at each stage of the table search", async () => {
+    const image = Buffer.alloc(64 * 1024);
+    for (let record = 0; record < 512; record += 1)
+      for (const [slot, word] of [0x20008000, 0x08010201, 0x08010201].entries())
+        image.writeUInt32LE(word, record * 128 + 32 + slot * 4);
+    let calls = 0;
+    const scan = (checkActive: () => void) =>
+      scanCortexMVectorTableCandidates(
+        image,
+        128 * 1024,
+        DEFAULT_FIRMWARE_ARCH_POINTER_COMPARISONS,
+        checkActive,
+      );
+    await scan(() => {
+      calls += 1;
+    });
+    expect(calls).toBeGreaterThan(4);
+    const cancelled = new Error("cancelled");
+    for (let stopAt = 1; stopAt <= calls; stopAt += 1) {
+      let seen = 0;
+      await expect(
+        scan(() => {
+          seen += 1;
+          if (seen === stopAt) throw cancelled;
+        }),
+      ).rejects.toBe(cancelled);
+      expect(seen).toBe(stopAt);
+    }
   });
 });
 
@@ -691,6 +1267,7 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
 
     const totalTables = MAX_RETAINED_VECTOR_TABLES + 2;
     const vtImage = Buffer.alloc(4096, 0);
+    vtImage.fill(Buffer.from([0x00, 0xbf]), 2048);
     for (let t = 0; t < totalTables; t += 1) {
       const vt = t * 128;
       vtImage.writeUInt32LE(0x20020000, vt + 0);
@@ -720,289 +1297,230 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     expect(vtCandidate?.omitted_locations).toBe(2);
   });
 
-  it("recognizes x86_64 leave;ret functions, keeps uImage ppc width unknown, and preserves MIPS n32 ELF declarations", async () => {
-    const x64LeaveBlob = Buffer.alloc(128, 0x90);
-    for (let i = 0; i < 5; i += 1) {
-      const fn = i * 16;
-      Buffer.from([0x55, 0x48, 0x89, 0xe5]).copy(x64LeaveBlob, fn);
-      Buffer.from([0xc9, 0xc3]).copy(x64LeaveBlob, fn + 8);
-    }
-    const x64Report = await scanFixture(
-      "/tmp/x64-leave.bin",
-      "a",
-      x64LeaveBlob,
-    );
-    expect(x64Report.instruction_census.leader_profile_id).toBe("x86_64-le");
-    expect(x64Report.candidates[0]).toMatchObject({
-      cpu_family: "x86_64",
-      word_size: 64,
-      byte_order: "little",
-      detector: "instruction-signature-census",
+  const repeated = (stride: number, count: number, bytes: Buffer, fill = 0) => {
+    const image = Buffer.alloc(128, fill);
+    for (let index = 0; index < count; index += 1)
+      bytes.copy(image, index * stride);
+    return image;
+  };
+  const words = (order: "LE" | "BE", ...values: readonly number[]) => {
+    const bytes = Buffer.alloc(values.length * 4);
+    for (const [index, value] of values.entries())
+      if (order === "LE") bytes.writeUInt32LE(value, index * 4);
+      else bytes.writeUInt32BE(value, index * 4);
+    return bytes;
+  };
+  const elf32 = (machine: number, littleEndian: boolean, flags?: number) =>
+    buildMinimalElfHeader({
+      elfClass: 32,
+      littleEndian,
+      machine,
+      ...(flags === undefined ? {} : { flags }),
     });
-    const x86Profile = x64Report.instruction_census.profiles.find(
-      (p) => p.profile_id === "x86-le",
-    );
-    expect(x86Profile).toMatchObject({
-      distinct_signatures_matched: 1,
-      meets_threshold: false,
+  const uImage = (arch: number, loadAddress: number, entryPoint: number) =>
+    buildUImage({
+      arch,
+      compression: 0,
+      loadAddress,
+      entryPoint,
+      payload: Buffer.alloc(16),
     });
+  const unsupported = { admitted_today: false, rizin_decoder_hint: null };
+  const armUnknownMode = {
+    cpu_family: "arm",
+    isa_mode: "unknown",
+    raw_binary_support: { ...unsupported, open_binary_arguments: null },
+  };
+  const MIPS = 8;
+  const mipsN32 = elf32(MIPS, false, 0x8000_0020);
+  const mips16 = elf32(MIPS, false, 0x7400_1000);
 
-    const endingsOnly = Buffer.alloc(128, 0x90);
-    for (let i = 0; i < 6; i += 1) {
-      Buffer.from([0xc9, 0xc3, 0x5d, 0xc3]).copy(endingsOnly, i * 8);
-    }
-    const endingsReport = await scanFixture(
+  it.each([
+    {
+      name: "x86_64 functions ending in leave and ret",
+      image: repeated(
+        16,
+        5,
+        Buffer.from([
+          0x55, 0x48, 0x89, 0xe5, 0x90, 0x90, 0x90, 0x90, 0xc9, 0xc3,
+        ]),
+        0x90,
+      ),
+      leader: "x86_64-le",
+      runnerUp: {
+        profile_id: "x86-le",
+        distinct_signatures_matched: 1,
+        meets_threshold: false,
+      },
+      candidate: {
+        cpu_family: "x86_64",
+        word_size: 64,
+        byte_order: "little",
+        detector: "instruction-signature-census",
+      },
+    },
+    {
+      name: "big-endian MIPS code without a width",
+      image: repeated(12, 6, words("BE", 0x27bdffe0, 0x03e00008)),
+      leader: "mips-be",
+      candidate: {
+        cpu_family: "mips",
+        word_size: "unknown",
+        byte_order: "big",
+        detector: "instruction-signature-census",
+        raw_binary_support: unsupported,
+      },
+    },
+    {
+      name: "little-endian MIPS code without a width",
+      image: repeated(12, 6, words("LE", 0x27bdffe0, 0x03e00008)),
+      leader: "mips-le",
+      candidate: {
+        cpu_family: "mips",
+        word_size: "unknown",
+        byte_order: "little",
+        raw_binary_support: { rizin_decoder_hint: null },
+      },
+    },
+    {
+      name: "A32 code with its mode",
+      image: repeated(12, 5, words("LE", 0xe92d4010, 0xe8bd8010, 0xe12fff1e)),
+      leader: "arm-a32-le",
+      candidate: {
+        cpu_family: "arm",
+        isa_mode: "arm",
+        word_size: 32,
+        byte_order: "little",
+        raw_binary_support: {
+          admitted_today: true,
+          open_binary_arguments: {
+            format: "raw-binary",
+            architecture: "arm",
+            entry_point_required: true,
+          },
+          rizin_decoder_hint: { asm_arch: "arm", asm_bits: 32 },
+        },
+      },
+    },
+    {
+      name: "a PowerPC uImage without a width",
+      image: uImage(7, 0, 0),
+      candidate: {
+        cpu_family: "powerpc",
+        word_size: "unknown",
+        byte_order: "big",
+        detector: "uimage-header",
+        raw_binary_support: unsupported,
+      },
+    },
+    {
+      name: "an ARM uImage without a mode",
+      image: uImage(2, 0x08000000, 0x08000101),
+      candidate: { ...armUnknownMode, detector: "uimage-header" },
+    },
+    {
+      name: "an ARM ELF without a mode",
+      image: elf32(40, true),
+      candidate: {
+        ...armUnknownMode,
+        word_size: 32,
+        byte_order: "little",
+        detector: "embedded-elf-census",
+      },
+    },
+    {
+      name: "a MIPS n32 ELF as 64-bit",
+      image: mipsN32,
+      tally: {
+        machine: MIPS,
+        cpu_family: "mips",
+        elf_class: 32,
+        byte_order: "big",
+        mips_declarations: {
+          arch_bits: 64,
+          abi: "n32",
+          mode_32bit: false,
+          raw_arch_abi_flags: "0x80000020",
+        },
+      },
+      candidate: {
+        cpu_family: "mips",
+        word_size: 64,
+        byte_order: "big",
+        detector: "embedded-elf-census",
+        raw_binary_support: {
+          rizin_decoder_hint: { asm_arch: "mips", asm_bits: 64 },
+        },
+      },
+    },
+    {
+      name: "a MIPS16 ELF without a mode",
+      image: mips16,
+      tally: {
+        mips_declarations: {
+          arch_bits: 32,
+          abi: "o32",
+          isa_encoding: "mips16",
+          raw_arch_abi_flags: "0x74001000",
+        },
+      },
+      candidate: {
+        cpu_family: "mips",
+        isa_mode: "unknown",
+        word_size: 32,
+        raw_binary_support: unsupported,
+      },
+    },
+    {
+      name: "a MIPS ELF with contradictory flags without a width",
+      image: elf32(MIPS, false, 0x5000_0020),
+      candidate: {
+        cpu_family: "mips",
+        word_size: "unknown",
+        raw_binary_support: { rizin_decoder_hint: null },
+      },
+    },
+  ])("reports $name", async ({ image, leader, runnerUp, tally, candidate }) => {
+    const report = await scanFixture("/tmp/candidate.bin", "a", image);
+    expect(report.candidates[0]).toMatchObject(candidate);
+    if (leader !== undefined)
+      expect(report.instruction_census.leader_profile_id).toBe(leader);
+    if (tally !== undefined)
+      expect(report.elf_census.tallies[0]).toMatchObject(tally);
+    if (runnerUp !== undefined)
+      expect(report.instruction_census.profiles).toContainEqual(
+        expect.objectContaining(runnerUp),
+      );
+  });
+
+  it("does not name an architecture from function endings alone", async () => {
+    const report = await scanFixture(
       "/tmp/endings-only.bin",
       "b",
-      endingsOnly,
+      repeated(8, 6, Buffer.from([0xc9, 0xc3, 0x5d, 0xc3]), 0x90),
     );
-    expect(endingsReport.status).toBe("unknown");
-
-    const ppcUImage = buildUImage({
-      arch: 7, // IH_ARCH_PPC
-      compression: 0,
-      loadAddress: 0x0000_0000,
-      entryPoint: 0x0000_0000,
-      payload: Buffer.alloc(16, 0),
-    });
-    const ppcUImageReport = await scanFixture(
-      "/tmp/ppc.uimage",
-      "c",
-      ppcUImage,
-    );
-    expect(ppcUImageReport.candidates[0]).toMatchObject({
-      cpu_family: "powerpc",
-      word_size: "unknown",
-      byte_order: "big",
-      detector: "uimage-header",
-      raw_binary_support: {
-        admitted_today: false,
-        rizin_decoder_hint: null,
-      },
-    });
-
-    const mipsN32 = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: false,
-      machine: 8, // EM_MIPS
-      flags: 0x8000_0020,
-    });
-    const n32Report = await scanFixture("/tmp/mips-n32.elf", "d", mipsN32);
-    expect(n32Report.elf_census.tallies[0]).toMatchObject({
-      machine: 8,
-      cpu_family: "mips",
-      elf_class: 32,
-      byte_order: "big",
-      mips_declarations: {
-        arch_bits: 64,
-        abi: "n32",
-        mode_32bit: false,
-        raw_arch_abi_flags: "0x80000020",
-      },
-    });
-    expect(n32Report.candidates[0]).toMatchObject({
-      cpu_family: "mips",
-      word_size: 64,
-      byte_order: "big",
-      detector: "embedded-elf-census",
-      raw_binary_support: {
-        rizin_decoder_hint: { asm_arch: "mips", asm_bits: 64 },
-      },
-    });
-
-    const mipsO32 = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: false,
-      machine: 8,
-      flags: 0x5000_1001, // EF_MIPS_ARCH_32 | EF_MIPS_ABI_O32 | EF_MIPS_NOREORDER
-    });
-    const mixedMips = Buffer.concat([mipsO32, Buffer.alloc(32, 0), mipsN32]);
-    const mixedMipsReport = await scanFixture(
-      "/tmp/mixed-mips-o32-n32.bin",
-      "e",
-      mixedMips,
-    );
-    expect(mixedMipsReport.elf_census).toMatchObject({
-      total_valid_headers: 2,
-      distinct_buckets: 2,
-      consensus: "mixed",
-    });
-    expect(
-      mixedMipsReport.candidates.some(
-        (c) => c.detector === "embedded-elf-census",
-      ),
-    ).toBe(false);
-
-    const badMipsFlags = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: false,
-      machine: 8,
-      flags: 0x5000_0020,
-    });
-    const badMipsReport = await scanFixture(
-      "/tmp/contradictory-mips.elf",
-      "f",
-      badMipsFlags,
-    );
-    expect(badMipsReport.candidates[0]).toMatchObject({
-      cpu_family: "mips",
-      word_size: "unknown",
-      raw_binary_support: { rizin_decoder_hint: null },
-    });
+    expect(report.status).toBe("unknown");
   });
 
-  it("keeps MIPS instruction-census word_size unknown and separates ARM header ambiguity from A32 census mode", async () => {
-    const mipsBeCode = Buffer.alloc(128, 0);
-    const mipsLeCode = Buffer.alloc(128, 0);
-    for (let i = 0; i < 6; i += 1) {
-      const off = i * 12;
-      mipsBeCode.writeUInt32BE(0x27bdffe0, off);
-      mipsBeCode.writeUInt32BE(0x03e00008, off + 4);
-      mipsLeCode.writeUInt32LE(0x27bdffe0, off);
-      mipsLeCode.writeUInt32LE(0x03e00008, off + 4);
-    }
-    const mipsBeReport = await scanFixture(
-      "/tmp/mips-be-code.bin",
-      "1",
-      mipsBeCode,
-    );
-    expect(mipsBeReport.instruction_census.leader_profile_id).toBe("mips-be");
-    expect(mipsBeReport.candidates[0]).toMatchObject({
-      cpu_family: "mips",
-      word_size: "unknown",
-      byte_order: "big",
-      detector: "instruction-signature-census",
-      raw_binary_support: {
-        admitted_today: false,
-        rizin_decoder_hint: null,
-      },
-    });
-    const mipsLeReport = await scanFixture(
-      "/tmp/mips-le-code.bin",
-      "2",
-      mipsLeCode,
-    );
-    expect(mipsLeReport.instruction_census.leader_profile_id).toBe("mips-le");
-    expect(mipsLeReport.candidates[0]).toMatchObject({
-      cpu_family: "mips",
-      word_size: "unknown",
-      byte_order: "little",
-      raw_binary_support: { rizin_decoder_hint: null },
-    });
-
-    const armLeElf = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: true,
-      machine: 40, // EM_ARM
-    });
-    const armElfReport = await scanFixture(
-      "/tmp/cortexm-or-a32.elf",
-      "3",
-      armLeElf,
-    );
-    expect(armElfReport.candidates[0]).toMatchObject({
-      cpu_family: "arm",
-      isa_mode: "unknown",
-      word_size: 32,
-      byte_order: "little",
-      detector: "embedded-elf-census",
-      raw_binary_support: {
-        admitted_today: false,
-        open_binary_arguments: null,
-        rizin_decoder_hint: null,
-      },
-    });
-
-    const armUImage = buildUImage({
-      arch: 2, // IH_ARCH_ARM
-      compression: 0,
-      loadAddress: 0x08000000,
-      entryPoint: 0x08000101,
-      payload: Buffer.alloc(16, 0),
-    });
-    const armUImageReport = await scanFixture(
-      "/tmp/arm.uimage",
-      "4",
-      armUImage,
-    );
-    expect(armUImageReport.candidates[0]).toMatchObject({
-      cpu_family: "arm",
-      isa_mode: "unknown",
-      detector: "uimage-header",
-      raw_binary_support: {
-        admitted_today: false,
-        open_binary_arguments: null,
-        rizin_decoder_hint: null,
-      },
-    });
-
-    const armA32Code = Buffer.alloc(128, 0);
-    for (let i = 0; i < 5; i += 1) {
-      const off = i * 12;
-      armA32Code.writeUInt32LE(0xe92d4010, off);
-      armA32Code.writeUInt32LE(0xe8bd8010, off + 4);
-      armA32Code.writeUInt32LE(0xe12fff1e, off + 8);
-    }
-    const armA32Report = await scanFixture("/tmp/a32.bin", "5", armA32Code);
-    expect(armA32Report.instruction_census.leader_profile_id).toBe(
-      "arm-a32-le",
-    );
-    expect(armA32Report.candidates[0]).toMatchObject({
-      cpu_family: "arm",
-      isa_mode: "arm",
-      word_size: 32,
-      byte_order: "little",
-      raw_binary_support: {
-        admitted_today: true,
-        open_binary_arguments: {
-          format: "raw-binary",
-          architecture: "arm",
-          entry_point_required: true,
-        },
-        rizin_decoder_hint: { asm_arch: "arm", asm_bits: 32 },
-      },
-    });
-
-    const mips16Elf = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: false,
-      machine: 8, // EM_MIPS
-      flags: 0x7400_1000, // EF_MIPS_ARCH_32R2 | EF_MIPS_ARCH_ASE_M16 | EF_MIPS_ABI_O32
-    });
-    const mips16Report = await scanFixture("/tmp/mips16.elf", "6", mips16Elf);
-    expect(mips16Report.elf_census.tallies[0]).toMatchObject({
-      mips_declarations: {
-        arch_bits: 32,
-        abi: "o32",
-        isa_encoding: "mips16",
-        raw_arch_abi_flags: "0x74001000",
-      },
-    });
-    expect(mips16Report.candidates[0]).toMatchObject({
-      cpu_family: "mips",
-      isa_mode: "unknown",
-      word_size: 32,
-      raw_binary_support: {
-        admitted_today: false,
-        rizin_decoder_hint: null,
-      },
-    });
-    const mipsStd32r2 = buildMinimalElfHeader({
-      elfClass: 32,
-      littleEndian: false,
-      machine: 8,
-      flags: 0x7000_1000, // EF_MIPS_ARCH_32R2 | EF_MIPS_ABI_O32
-    });
-    const mixedMips16 = Buffer.concat([
-      mipsStd32r2,
-      Buffer.alloc(32, 0),
-      mips16Elf,
-    ]);
-    const mixedMips16Report = await scanFixture(
-      "/tmp/mixed-mips16.bin",
-      "7",
-      mixedMips16,
-    );
-    expect(mixedMips16Report.elf_census.consensus).toBe("mixed");
-  });
+  it.each([
+    ["ABI", elf32(MIPS, false, 0x5000_1001), mipsN32],
+    ["encoding", elf32(MIPS, false, 0x7000_1000), mips16],
+  ])(
+    "keeps MIPS headers that differ in %s apart",
+    async (_name, one, other) => {
+      const report = await scanFixture(
+        "/tmp/mixed-mips.bin",
+        "e",
+        Buffer.concat([one, Buffer.alloc(32), other]),
+      );
+      expect(report.elf_census).toMatchObject({
+        total_valid_headers: 2,
+        distinct_buckets: 2,
+        consensus: "mixed",
+      });
+      expect(report.candidates.map(({ detector }) => detector)).not.toContain(
+        "embedded-elf-census",
+      );
+    },
+  );
 });
