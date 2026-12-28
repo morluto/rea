@@ -436,7 +436,9 @@ environment with `pip install --require-hashes -r` and set
 as not verified rather than passed; `REA_REQUIRE_SCHEMA_ENGINES=1` turns it
 into a failure. CI's build job sets it after uploading the build, using the
 runner's Go and a virtual environment cached by the requirements file's
-digest, so every code change runs every engine. The pre-push hook runs the
+digest. Fast PRs skip these engines for test files excluded from the build
+and for [selected tests and helpers](../testing-lanes.md#native-platform-baseline-in-ci).
+The pre-push hook runs the
 check, after a cached build, when the branch changes non-test files under
 `src/`, and refuses the push while the regenerated summaries are uncommitted.
 `--package-root=DIR` lists
@@ -1691,6 +1693,11 @@ required-job tests alongside affected tests. The planner still applies the
 path rules to all jobs. A missing input or test owner, a change to job
 requirements in `scripts/ci/lanes.mjs`, or any other accompanying edit
 keeps the full portable suite.
+
+When a [test-only PR](../testing-lanes.md#native-platform-baseline-in-ci)
+includes helpers and only affected tests trigger macOS verification, fast CI
+keeps both native test phases and skips the Apple format verifiers. Direct
+Apple inputs still run the format checks.
 
 When tests alone trigger macOS verification for a Ghidra change, fast PRs
 with a selected portable suite run both native test phases and skip the
