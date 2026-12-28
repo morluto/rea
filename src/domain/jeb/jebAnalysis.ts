@@ -2,6 +2,9 @@ import { z } from "zod";
 import { knownCoverageStatusSchema } from "../coverage.js";
 import { localPathStringSchema } from "../localPath.js";
 
+const codeItemKind = z.enum(["type", "method"]);
+const listingIndex = z.int32().nonnegative();
+
 export const jebInputSchemas = {
   inspect_jeb_client: z.strictObject({}),
   open_jeb_project: z.strictObject({
@@ -35,6 +38,29 @@ export const jebInputSchemas = {
         "Maximum results to return; the engine protocol caps pages at 100",
       ),
   }),
+  list_jeb_code_items: z.strictObject({
+    unit_path: z
+      .string()
+      .min(1)
+      .describe("Code unit path exactly as returned by list_jeb_units"),
+    item_kind: codeItemKind.describe("Kind of code item to list"),
+    filter: z
+      .string()
+      .optional()
+      .describe("Wildcard filter matched against item references; '*' allowed"),
+    index: listingIndex
+      .default(0)
+      .describe("Zero-based index of the first result to return"),
+    count: z
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .default(100)
+      .describe(
+        "Maximum results to return; the engine protocol caps pages at 100",
+      ),
+  }),
   decompile_jeb_item: z.strictObject({
     unit_path: z
       .string()
@@ -47,9 +73,9 @@ export const jebInputSchemas = {
       .string()
       .min(1)
       .describe(
-        "Type or method address within the unit, as listed by the engine",
+        "Type or method reference within the unit, exactly as returned by list_jeb_code_items",
       ),
-    item_kind: z.enum(["type", "method"]).describe("Kind of item to decompile"),
+    item_kind: codeItemKind.describe("Kind of item to decompile"),
   }),
 } as const;
 
@@ -73,6 +99,10 @@ export const jebRequestSchema = z.discriminatedUnion("operation", [
   z.strictObject({
     operation: z.literal("list_jeb_units"),
     input: jebInputSchemas.list_jeb_units,
+  }),
+  z.strictObject({
+    operation: z.literal("list_jeb_code_items"),
+    input: jebInputSchemas.list_jeb_code_items,
   }),
   z.strictObject({
     operation: z.literal("decompile_jeb_item"),
@@ -120,11 +150,23 @@ export const jebResultSchemas = {
     units: z.array(unit),
     coverage: knownCoverageStatusSchema,
   }),
+  list_jeb_code_items: z.strictObject({
+    engine,
+    unit_path: z.string(),
+    item_kind: codeItemKind,
+    filter: z.string().nullable(),
+    index: z.number().int().nonnegative(),
+    count: z.number().int().positive(),
+    item_addresses: z.array(z.string()),
+    end_of_results: z.boolean(),
+    next_index: z.number().int().nonnegative().nullable(),
+    coverage: knownCoverageStatusSchema,
+  }),
   decompile_jeb_item: z.strictObject({
     engine,
     unit_path: z.string().nullable(),
     item_address: z.string(),
-    item_kind: z.enum(["type", "method"]),
+    item_kind: codeItemKind,
     text: z.string(),
   }),
 } as const;

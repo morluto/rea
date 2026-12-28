@@ -58,6 +58,16 @@ export const registerJebCommands = (
   registerContractCommand(
     cli,
     logger,
+    contract("list_jeb_code_items"),
+    {
+      description: "List type or method references in one JEB code unit",
+      positionals: ["unit_path", "item_kind"],
+    },
+    analyzeWithService(run("list_jeb_code_items"), "jeb"),
+  );
+  registerContractCommand(
+    cli,
+    logger,
     contract("decompile_jeb_item"),
     {
       description: "Decompile one JEB type or method to engine pseudo-code",

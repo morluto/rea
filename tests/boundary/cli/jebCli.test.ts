@@ -62,6 +62,24 @@ it.each(
       input: { count: 2, index: 0 },
     },
     {
+      operation: "list_jeb_code_items",
+      tool: "list_code_items",
+      argv: [
+        "list-jeb-code-items",
+        "sample.dex",
+        "method",
+        "--count",
+        "2",
+        "--json",
+      ],
+      input: {
+        unit_path: "sample.dex",
+        item_kind: "method",
+        index: 0,
+        count: 2,
+      },
+    },
+    {
       operation: "decompile_jeb_item",
       tool: "decompile_code_item",
       input: {
@@ -160,3 +178,87 @@ it.each(
     }
   },
 );
+
+it.each([
+  {
+    argv: ["list-jeb-code-items", "sample.dex", "method", "--json"],
+    forwarded: {
+      unit_path: "sample.dex",
+      item_kind: "method",
+      index: 0,
+      count: 100,
+    },
+  },
+  {
+    argv: [
+      "list-jeb-code-items",
+      "app.apk/Bytecode:1\\classes $1",
+      "type",
+      "--filter",
+      "L*Main$[*];",
+      "--index",
+      "4",
+      "--count",
+      "1",
+      "--json",
+    ],
+    forwarded: {
+      unit_path: "app.apk/Bytecode:1\\classes $1",
+      item_kind: "type",
+      filter: "L*Main$[*];",
+      index: 4,
+      count: 1,
+    },
+  },
+])(
+  "forwards $forwarded.item_kind code-item arguments and returns pagination",
+  async ({ argv, forwarded }) => {
+    const reference = "Lsample/Main$Inner;->run([I)V";
+    const fixture = await startJebMcpFixture((name) =>
+      name === "list_code_items"
+        ? { success: true, results: [reference] }
+        : jebPrimaryResponses[name]!,
+    );
+    const processes = createTestProcessRegistry();
+    const cli = createTestCli(processes);
+    try {
+      const home = await createTestTempDirectory("rea-jeb-code-items-cli-");
+      const result = await cli.run({
+        arguments: argv,
+        environment: { HOME: home, REA_JEB_MCP_URL: fixture.endpoint },
+      });
+      expect(result.exitCode).toBe(0);
+      const full = forwarded.count === 1;
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        operation: "list_jeb_code_items",
+        normalized_result: {
+          item_addresses: [reference],
+          end_of_results: !full,
+          next_index: full ? forwarded.index + 1 : null,
+          coverage: full ? "partial" : "complete",
+        },
+      });
+      expect(fixture.requests[0]).toEqual({
+        name: "list_code_items",
+        arguments: forwarded,
+      });
+    } finally {
+      await processes.shutdown();
+      await fixture.close();
+    }
+  },
+);
+
+it.each([
+  { argv: ["sample.dex", "field"], path: "itemKind" },
+  { argv: ["", "method"], path: "unitPath" },
+  { argv: ["sample.dex", "method", "--count", "101"], path: "count" },
+  { argv: ["sample.dex", "method", "--index", "2147483648"], path: "index" },
+])("rejects invalid code-item $path before contacting JEB", async (input) => {
+  const result = await serve(["list-jeb-code-items", ...input.argv, "--json"]);
+  expect(result.exitCode).toBe(1);
+  expect(JSON.parse(result.stdout)).toMatchObject({
+    code: "VALIDATION_ERROR",
+    fieldErrors: [{ path: input.path }],
+  });
+});

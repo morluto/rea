@@ -170,6 +170,10 @@ describe("JebProvider live availability", () => {
         "decompile_jeb_item",
       ],
     });
+    tools = ["get_client_information", "list_code_items"];
+    expect(await provider.inspectAvailability()).toMatchObject({
+      supportedOperations: ["inspect_jeb_client", "list_jeb_code_items"],
+    });
     tools = ["get_client_information", "open_project"];
     expect(await provider.inspectAvailability()).toMatchObject({
       supportedOperations: ["inspect_jeb_client", "open_jeb_project"],
@@ -179,6 +183,7 @@ describe("JebProvider live availability", () => {
       supportedOperations: ["inspect_jeb_client"],
     });
     expect(connection.calls).toEqual([
+      ["get_client_information", {}],
       ["get_client_information", {}],
       ["get_client_information", {}],
       ["get_client_information", {}],
@@ -468,23 +473,38 @@ it("refuses remote endpoints before constructing a connection", () => {
   expect(connectionFactory).not.toHaveBeenCalled();
 });
 
-it.each(["list_jeb_units", "decompile_jeb_item"] as const)(
+it.each([
+  "list_jeb_units",
+  "list_jeb_code_items",
+  "decompile_jeb_item",
+] as const)(
   "rejects an omitted successful payload for %s",
   async (operation) => {
     const provider = providerWith(
       scriptedConnection({
         get_client_information: { success: true, version: "5.48.0" },
         list_units: { success: true },
+        list_code_items: { success: true },
         decompile_code_item: { success: true },
       }),
     );
     const result = await provider.execute(
       operation === "list_jeb_units"
         ? { operation, input: { count: 10, index: 0 } }
-        : {
-            operation,
-            input: { item_address: "LTest;->x()V", item_kind: "method" },
-          },
+        : operation === "list_jeb_code_items"
+          ? {
+              operation,
+              input: {
+                unit_path: "sample.dex",
+                item_kind: "method",
+                count: 10,
+                index: 0,
+              },
+            }
+          : {
+              operation,
+              input: { item_address: "LTest;->x()V", item_kind: "method" },
+            },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error).toBeInstanceOf(AnalysisProtocolError);
@@ -1018,4 +1038,160 @@ describe("JEB refusal recovery and presentation", () => {
       }
     },
   );
+});
+
+const listedReferences = Array.from(
+  { length: 23 },
+  (_, position) => `Lsample/Main;->item${22 - position}()V`,
+);
+
+const inventoryConnection = () => {
+  const connection = scriptedConnection({
+    get_client_information: { success: true, version: "5.48.0" },
+  });
+  const call = connection.call.bind(connection);
+  connection.call = async (name, args, signal) => {
+    if (name !== "list_code_items") return call(name, args, signal);
+    connection.calls.push([name, args]);
+    const { index, count } = args as { index: number; count: number };
+    return {
+      success: true,
+      results: listedReferences.slice(index, index + count),
+    };
+  };
+  return connection;
+};
+
+const listPage = (provider: JebProvider, index: number, count: number) =>
+  provider.execute({
+    operation: "list_jeb_code_items",
+    input: { unit_path: "sample.dex", item_kind: "method", index, count },
+  });
+
+it("follows code-item continuations without skipping or claiming coverage early", async () => {
+  const connection = inventoryConnection();
+  const provider = providerWith(connection);
+  const page = async (index: number) => {
+    const result = await listPage(provider, index, 10);
+    if (!result.ok) throw result.error;
+    return jebResultSchemas.list_jeb_code_items.parse(result.value.result);
+  };
+  const first = await page(0);
+  const second = await page(first.next_index!);
+  const third = await page(second.next_index!);
+  const past = await page(30);
+  expect([
+    ...first.item_addresses,
+    ...second.item_addresses,
+    ...third.item_addresses,
+  ]).toEqual(listedReferences);
+  expect(
+    [first, second, third, past].map((value) => [
+      value.next_index,
+      value.end_of_results,
+      value.coverage,
+    ]),
+  ).toEqual([
+    [10, false, "partial"],
+    [20, false, "partial"],
+    [null, true, "partial"],
+    [null, true, "partial"],
+  ]);
+  expect(past.item_addresses).toEqual([]);
+  expect(
+    connection.calls.filter(([name]) => name === "list_code_items"),
+  ).toHaveLength(4);
+  await provider.close();
+});
+
+it.each([
+  { results: [], count: 10, coverage: "complete", next: null },
+  { results: ["a", "a"], count: 10, coverage: "complete", next: null },
+  { results: ["a", "b"], count: 2, coverage: "partial", next: 2 },
+])(
+  "reports $coverage coverage for a first page of $results.length of $count",
+  async ({ results, count, coverage, next }) => {
+    const provider = providerWith(
+      scriptedConnection({
+        get_client_information: { success: true },
+        list_code_items: { success: true, results },
+      }),
+    );
+    const result = await listPage(provider, 0, count);
+    if (!result.ok) throw result.error;
+    expect(result.value.result).toMatchObject({
+      item_addresses: results,
+      coverage,
+      next_index: next,
+    });
+    await provider.close();
+  },
+);
+
+it("never offers a code-item continuation past the engine's integer range", async () => {
+  const provider = providerWith(
+    scriptedConnection({
+      get_client_information: { success: true },
+      list_code_items: { success: true, results: ["a"] },
+    }),
+  );
+  const result = await listPage(provider, 2_147_483_647, 1);
+  if (!result.ok) throw result.error;
+  expect(result.value.result).toMatchObject({
+    end_of_results: false,
+    next_index: null,
+    coverage: "partial",
+  });
+  expect(result.value.limitations).toContain(
+    "The next index is outside the engine's integer range, so this selection cannot be continued.",
+  );
+  await provider.close();
+});
+
+it.each([
+  { name: "a missing result list", response: { success: true } },
+  { name: "a non-string entry", response: { success: true, results: [1] } },
+  { name: "an empty reference", response: { success: true, results: [""] } },
+  {
+    name: "more entries than requested",
+    response: { success: true, results: ["a", "b", "c"] },
+  },
+  { name: "no envelope", response: { results: ["a"] } },
+])("rejects a code-item reply with $name", async ({ response }) => {
+  const provider = providerWith(
+    scriptedConnection({
+      get_client_information: { success: true },
+      list_code_items: response,
+    }),
+  );
+  const result = await listPage(provider, 0, 2);
+  if (result.ok) throw new Error("Expected a protocol failure");
+  expect(result.error).toBeInstanceOf(AnalysisProtocolError);
+  await provider.close();
+});
+
+it("attributes a code-item refusal to the listing and keeps its selection", async () => {
+  const refusal = { success: false, message: "Unknown unit" };
+  const connection = scriptedConnection({ list_code_items: refusal });
+  const provider = providerWith(connection);
+  const result = await listPage(provider, 0, 2);
+  if (result.ok) throw new Error("Expected refusal");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "execution_failure",
+    message: "Unknown unit",
+    details: {
+      operation: "list_jeb_code_items",
+      diagnostics: {
+        upstream_response: refusal,
+        input: {
+          unit_path: "sample.dex",
+          item_kind: "method",
+          index: 0,
+          count: 2,
+        },
+      },
+    },
+  });
+  expect(connection.calls).toHaveLength(1);
+  await provider.close();
 });

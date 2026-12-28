@@ -74,6 +74,32 @@ export const JEB_TOOL_CONTRACTS = [
     ],
   },
   {
+    name: "list_jeb_code_items",
+    cli: true,
+    ...toolContractMetadata(
+      "list_jeb_code_items",
+      toolEffects({
+        mutatesSession: true,
+        accessesNetwork: true,
+      }),
+    ),
+    description:
+      "List the type or method references in one JEB code unit, with optional wildcard filter and pagination. Take unit_path from list_jeb_units, then pass a returned reference unchanged, with the same unit_path and item_kind, to decompile_jeb_item. Continue with next_index; the engine caps pages at 100. Read-only.",
+    kind: "jeb-provider",
+    inputSchema: jebInputSchemas.list_jeb_code_items,
+    outputSchema: evidenceResultOf(jebResultSchemas.list_jeb_code_items),
+    examples: [
+      {
+        title: "Find methods in a DEX unit",
+        input: {
+          unit_path: "classes.dex",
+          item_kind: "method",
+          filter: "*onCreate*",
+        },
+      },
+    ],
+  },
+  {
     name: "decompile_jeb_item",
     cli: true,
     ...toolContractMetadata(
@@ -84,7 +110,7 @@ export const JEB_TOOL_CONTRACTS = [
       }),
     ),
     description:
-      "Decompile one type or method to engine pseudo-code using its decompiler (Dalvik, Java, or native). item_address comes from the engine's code item listing; unit_path defaults to the engine's first code unit and stays unknown when omitted. Read-only with respect to the target file.",
+      "Decompile one type or method to engine pseudo-code using its decompiler (Dalvik, Java, or native). item_address comes from list_jeb_code_items; unit_path defaults to the engine's first code unit and stays unknown when omitted. Read-only with respect to the target file.",
     kind: "jeb-provider",
     inputSchema: jebInputSchemas.decompile_jeb_item,
     outputSchema: evidenceResultOf(jebResultSchemas.decompile_jeb_item),

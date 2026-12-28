@@ -98,6 +98,7 @@ export const jebPrimaryResponses: Readonly<Record<string, JsonValue>> = {
     success: true,
     units: [{ unit_path: "sample.dex", unit_type: "dex" }],
   },
+  list_code_items: { success: true, results: ["LSample;->value()I"] },
   decompile_code_item: { success: true, text: "int value() { return 1; }" },
   open_project: { success: true, name: "sample", input_files: [], units: [] },
 };

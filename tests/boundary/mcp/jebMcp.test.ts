@@ -78,7 +78,7 @@ it("discovers current JEB operation support and recovery through binary_session"
     ).filter((tool) => tool.surface === "jeb-provider");
   };
   const unavailable = await read();
-  expect(unavailable).toHaveLength(4);
+  expect(unavailable).toHaveLength(5);
   expect(
     unavailable.every(
       (tool) =>
@@ -356,6 +356,16 @@ it.each(
   [
     { operation: "list_jeb_units", tool: "list_units", input: { count: 2 } },
     {
+      operation: "list_jeb_code_items",
+      tool: "list_code_items",
+      input: {
+        unit_path: "sample.dex",
+        item_kind: "method",
+        index: 0,
+        count: 2,
+      },
+    },
+    {
       operation: "decompile_jeb_item",
       tool: "decompile_code_item",
       input: {
@@ -476,3 +486,72 @@ it.each(
     }
   },
 );
+
+it("decompiles a method reference discovered through MCP", async () => {
+  const reference = "Lsample/Main$Inner;->run([Ljava/lang/String;)V";
+  const fixture = await startJebMcpFixture(
+    (name) =>
+      name === "list_code_items"
+        ? { success: true, results: [reference] }
+        : jebPrimaryResponses[name]!,
+    {
+      tools: [
+        "get_client_information",
+        "list_units",
+        "list_code_items",
+        "decompile_code_item",
+      ].map((name) => ({ name, inputSchema: { type: "object" } })),
+    },
+  );
+  onTestFinished(() => fixture.close());
+  const provider = new JebProvider({
+    environment: { REA_JEB_MCP_URL: fixture.endpoint },
+  });
+  const { client } = await createApplicationMcpHarness({
+    session: createTestBinarySession(() => {
+      throw new Error("JEB must not start a deep provider");
+    }),
+    serverOptions: { jebAnalysis: provider, environment: {} },
+    clientIdentity: { name: "jeb-discovery", version: "1" },
+    schemaValidator: schemaValidation,
+  });
+  const invoke = async (name: string, args: Record<string, unknown>) => {
+    const called = await client.callTool({ name, arguments: args });
+    const text = called.content
+      .map((block) => (block.type === "text" ? block.text : ""))
+      .join("");
+    expect(called.isError, text).not.toBe(true);
+    return parseEvidence(JSON.parse(text)).normalized_result;
+  };
+  const units = z
+    .object({ units: z.array(z.object({ unit_path: z.string() })) })
+    .parse(await invoke("list_jeb_units", {}));
+  const unit_path = units.units[0]!.unit_path;
+  const listed = z
+    .object({ item_addresses: z.array(z.string()) })
+    .parse(
+      await invoke("list_jeb_code_items", { unit_path, item_kind: "method" }),
+    );
+  await invoke("decompile_jeb_item", {
+    unit_path,
+    item_kind: "method",
+    item_address: listed.item_addresses[0]!,
+  });
+  expect(fixture.requests.map(({ name }) => name)).toEqual([
+    "list_units",
+    "get_client_information",
+    "list_code_items",
+    "decompile_code_item",
+  ]);
+  expect(fixture.requests[2]!.arguments).toEqual({
+    unit_path,
+    item_kind: "method",
+    index: 0,
+    count: 100,
+  });
+  expect(fixture.requests[3]!.arguments).toEqual({
+    unit_path,
+    item_kind: "method",
+    item_address: reference,
+  });
+});
