@@ -44,7 +44,13 @@ jobs:
             !/assets/rea-plugin.png
             !/licenses/
             !/scripts/*website*.py
-            !/scripts/verify/advertised-schemas/
+            !/scripts/*/
+            /scripts/lib/
+            /scripts/ci/portable-build-cache.mjs
+            /scripts/ci/static-task-context.mjs
+            /scripts/ci/require-provider-tests.mjs
+            /scripts/fixtures/managed/
+            /scripts/verify/managed/
             !/src/**/*.test.ts
             !/tests/*/
             /tests/support/

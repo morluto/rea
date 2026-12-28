@@ -116,7 +116,17 @@ const unusedVerificationInputs = [
   "tests/support/cli/unrelated.test.ts",
 ];
 
+const providerBuildScripts = [
+  "scripts/ci/portable-build-cache.mjs",
+  "scripts/ci/static-task-context.mjs",
+  "scripts/fixtures/managed/pe.mjs",
+  "scripts/verify/managed/manifest.mjs",
+];
+
 const unusedProviderInputs = [
+  "scripts/ci/plan.mjs",
+  "scripts/verify/clients/workspace.mjs",
+  "scripts/lint/new-comments.mjs",
   ...unusedVerificationInputs,
   ".cursor-plugin/plugin.json",
   ".github/workflows/ci.yml",
@@ -129,7 +139,11 @@ it("keeps each provider's focused tests and their build inputs in the checkout",
     [
       "real-evm-interface.yml",
       "compiler-artifact-portability",
-      ["tests/fixtures/evm/interface.ts"],
+      [
+        "tests/fixtures/evm/interface.ts",
+        "scripts/fixtures/evm-fixture-toolchain/package-lock.json",
+        "scripts/fixtures/solidity/compiler-artifacts.mjs",
+      ],
     ],
     [
       "real-packet-capture.yml",
@@ -184,6 +198,7 @@ it("keeps each provider's focused tests and their build inputs in the checkout",
       ".agents/skills/reverse-engineer-anything/SKILL.md",
       "package.json",
       "package-lock.json",
+      ...providerBuildScripts,
       "scripts/ci/require-provider-tests.mjs",
       "scripts/prepare.mjs",
       "scripts/run-exact-tests.mjs",
@@ -2659,6 +2674,7 @@ it("checks out the Android bridge once and adds the REA build only on verificati
     ...(await trackedWorkflowFiles("patches")),
     "scripts/prepare.mjs",
     "scripts/run-exact-tests.mjs",
+    ...providerBuildScripts,
     "scripts/verify/android/analysis.mjs",
     "scripts/verify-windows-native-artifact.mjs",
     "src/main.ts",
