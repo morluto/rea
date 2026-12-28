@@ -1415,9 +1415,10 @@ or qualify the release revision for mutation coverage.
 
 Static checks skip published images, videos and translation catalogs. They
 keep the release contribution JSON for formatting. Before checking comments,
-Git summarizes the staged changes against each baseline. This fetches missing
-versions together, including changed media, so the checker can read the old
-source without a separate request per file.
+Git batches requests for missing versions by summarizing staged changes
+against each baseline. This prefetch skips Markdown, gettext catalogs, JSON
+and PNG files. The comment checker still examines the full staged diff for
+renames and reads the source files it needs.
 
 The build and deep static jobs skip release contribution records and keep
 every test for platform detection, Knip and test discovery. The build job
