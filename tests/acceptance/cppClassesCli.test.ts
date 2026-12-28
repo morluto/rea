@@ -2,7 +2,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import { buildItaniumImage } from "../fixtures/itaniumImage.js";
 import { buildMfcImage } from "../fixtures/mfcImage.js";
 import { buildRttiImage } from "../fixtures/rttiImage.js";
@@ -12,6 +13,11 @@ import {
 } from "../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
+
+const cppClassesOutput = contractNamed(
+  BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+  "inspect_cpp_classes",
+).outputSchema;
 
 cliTest(
   "lists RTTI and MFC classes identically over CLI and MCP",
@@ -40,9 +46,7 @@ cliTest(
       ],
     });
     expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_cpp_classes").outputSchema.parse(
-      result.json,
-    );
+    const evidence = cppClassesOutput.parse(result.json);
     expect(evidence.normalized_result).toMatchObject({
       coverage: { status: "complete", total_classes: 3 },
       classes: [{ name: "CShape", vftable_link: "exact" }],
@@ -55,9 +59,7 @@ cliTest(
     });
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
     expect(
-      toolContract("inspect_cpp_classes").outputSchema.parse(
-        response.structuredContent,
-      ).normalized_result,
+      cppClassesOutput.parse(response.structuredContent).normalized_result,
     ).toEqual(evidence.normalized_result);
     expect((await readFile(path)).equals(bytes)).toBe(true);
 
@@ -83,9 +85,7 @@ cliTest(
       ],
     });
     expect(owner.exitCode, owner.stderr).toBe(0);
-    const ownerReport = toolContract("inspect_cpp_classes").outputSchema.parse(
-      owner.json,
-    ).normalized_result;
+    const ownerReport = cppClassesOutput.parse(owner.json).normalized_result;
     expect(ownerReport).toMatchObject({
       source: "msvc-rtti",
       coverage: { status: "complete", total_classes: 2, vftables: 2 },
@@ -106,9 +106,7 @@ cliTest(
       slots: true,
     });
     expect(
-      toolContract("inspect_cpp_classes").outputSchema.parse(
-        ownerResponse.structuredContent,
-      ).normalized_result,
+      cppClassesOutput.parse(ownerResponse.structuredContent).normalized_result,
     ).toEqual(ownerReport);
 
     const libraryPath = join(root, "libshape.so");
@@ -132,9 +130,7 @@ cliTest(
       ],
     });
     expect(elf.exitCode, elf.stderr).toBe(0);
-    const elfEvidence = toolContract("inspect_cpp_classes").outputSchema.parse(
-      elf.json,
-    );
+    const elfEvidence = cppClassesOutput.parse(elf.json);
     expect(elfEvidence).toMatchObject({
       subject: { identity: { format: "elf", architecture: "x86_64" } },
       normalized_result: {
@@ -157,9 +153,7 @@ cliTest(
       slots: true,
     });
     expect(
-      toolContract("inspect_cpp_classes").outputSchema.parse(
-        elfResponse.structuredContent,
-      ).normalized_result,
+      cppClassesOutput.parse(elfResponse.structuredContent).normalized_result,
     ).toEqual(elfEvidence.normalized_result);
 
     const truncated = join(root, "truncated.exe");

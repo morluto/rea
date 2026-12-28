@@ -3,7 +3,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
 
-import { toolContract } from "../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../src/cli/contractCliDescription.js";
+import { BINARY_DIAGNOSTICS_TOOL_CONTRACTS } from "../../src/contracts/native/binaryDiagnosticsToolContracts.js";
 import {
   coreAuxvNote,
   coreFileNote,
@@ -178,7 +179,10 @@ cliTest(
     const response = await call("inspect_elf_notes", { path });
     expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
 
-    const schema = toolContract("inspect_elf_notes").outputSchema;
+    const schema = contractNamed(
+      BINARY_DIAGNOSTICS_TOOL_CONTRACTS,
+      "inspect_elf_notes",
+    ).outputSchema;
     for (const raw of [output.json, response.structuredContent]) {
       const evidence = schema.parse(raw);
       expect(evidence.subject).toMatchObject({
