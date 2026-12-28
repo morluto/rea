@@ -16,7 +16,9 @@ import {
 import {
   CACHE_RETENTION_SCRIPT,
   CACHE_RETENTION_WORKFLOW,
+  CHANGE_PLAN_INPUTS,
   CI_CHANGE_SCOPE_TEST,
+  CI_TEST_DOCS,
   CI_TEST_SELECTION_TEST,
   CURATED_WINDOWS_TEST,
   LANE_PATHS,
@@ -268,11 +270,6 @@ const ROUTING_TESTS = [
   CI_TEST_SELECTION_TEST,
   CURATED_WINDOWS_TEST,
 ];
-const CI_TEST_DOCS = new Set([
-  "CHANGELOG.md",
-  "docs/development/testing.md",
-  "docs/testing-lanes.md",
-]);
 const CI_TEST_GROUPS = [
   {
     kind: "module owners",
@@ -294,7 +291,7 @@ const CI_TEST_GROUPS = [
   },
   {
     kind: "change planner",
-    inputs: ["scripts/ci/change-plan.mjs", "scripts/ci/change-plan.d.mts"],
+    inputs: CHANGE_PLAN_INPUTS,
     tests: [...SHARED_WORKFLOW_TESTS, ...ROUTING_TESTS],
   },
   {

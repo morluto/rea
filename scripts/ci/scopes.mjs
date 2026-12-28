@@ -1,6 +1,15 @@
 export const LANE_PATHS = "scripts/ci/scopes.mjs";
 export const TEST_OWNERS = "scripts/ci/test-owners.mjs";
 export const TEST_REFERENCES = "scripts/ci/test-references.mjs";
+export const CHANGE_PLAN_INPUTS = [
+  "scripts/ci/change-plan.mjs",
+  "scripts/ci/change-plan.d.mts",
+];
+export const CI_TEST_DOCS = new Set([
+  "CHANGELOG.md",
+  "docs/development/testing.md",
+  "docs/testing-lanes.md",
+]);
 export const CACHE_RETENTION_WORKFLOW = ".github/workflows/cache-retention.yml";
 export const CACHE_RETENTION_SCRIPT = "scripts/ci/cache-retention.mjs";
 export const CI_CHANGE_SCOPE_TEST =

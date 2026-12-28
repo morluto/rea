@@ -868,7 +868,10 @@ it("keeps platform checks without packaging for fast CI routing edits", async ()
   const { directory, base } = await fixture();
   const scripts = [
     "scripts/ci/scopes.mjs",
+    "scripts/ci/change-plan.mjs",
+    "scripts/ci/change-plan.d.mts",
     "scripts/ci/test-selection.mjs",
+    "scripts/ci/test-selection.d.mts",
     "scripts/ci/test-owners.mjs",
     "scripts/ci/test-references.mjs",
     "scripts/ci/darwin-gate-candidates.mjs",
@@ -880,6 +883,7 @@ it("keeps platform checks without packaging for fast CI routing edits", async ()
     ".github/workflows/cache-retention.yml",
     "CHANGELOG.md",
     "docs/development/testing.md",
+    "docs/testing-lanes.md",
     "tests/evaluation/ciTestSelection.test.ts",
   ]);
   expect(await classify(directory, base, head)).toMatchObject({
@@ -902,6 +906,10 @@ it("keeps platform checks without packaging for fast CI routing edits", async ()
   expect(await classify(directory, base, mixed)).toMatchObject({
     runtime: true,
   });
+  const entry = await change(directory, ["scripts/ci/plan.mjs"]);
+  expect(await classify(directory, mixed, entry)).toMatchObject({
+    runtime: true,
+  });
   const packaged = await change(
     directory,
     [
@@ -910,7 +918,7 @@ it("keeps platform checks without packaging for fast CI routing edits", async ()
     ],
     "Package check update\n",
   );
-  expect(await classify(directory, mixed, packaged)).toMatchObject({
+  expect(await classify(directory, entry, packaged)).toMatchObject({
     runtime: true,
     package: true,
   });
