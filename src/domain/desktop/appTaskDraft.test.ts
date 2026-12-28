@@ -167,6 +167,24 @@ describe("draftTaskFiles", () => {
     },
   );
 
+  it.each([{ added: [] }, { added: ["closed"] }])(
+    "rejects a partial bulk text deletion with added lines $added",
+    ({ added }) => {
+      const file = "Documents/queue.txt";
+      const old = Array.from({ length: 11 }, (_, i) => `job ${String(i)}`);
+      const before = text("header", ...old);
+      const after = text("header", ...added);
+      const { suggested } = draftFile(file, "text", before, after);
+      const passes = (view: JsonValue) =>
+        passingChecks(file, view, suggested, "text").every(Boolean);
+      expect(passes(after)).toBe(true);
+      expect(passes(text("header", ...added, "job 0"))).toBe(false);
+      expect(passes(text(...added))).toBe(false);
+      expect(passes(before)).toBe(false);
+      if (added.length > 0) expect(passes(text("header", "job 0"))).toBe(false);
+    },
+  );
+
   it("retains the file check within a full page of removals", () => {
     const file = "Documents/settings.json";
     const before = Object.fromEntries(

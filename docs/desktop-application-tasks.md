@@ -110,6 +110,10 @@ operation `describe_desktop_application_task` and predicate type
   Clearing a text file gives `file_present` and a single `line_count` with
   `contains: ""` and `equals: 0`, even when more than ten lines were removed.
   Every line contains the empty string, so even a blank line fails this check.
+  When more than ten distinct lines disappear and the file gets shorter,
+  the draft also uses the empty string to count the remaining lines if
+  both views are complete. This catches a leftover line or an extra deletion.
+  The count alone cannot tell which lines survived.
   A new line holding an XML attribute
   REA recognizes as generated, such as a named epoch time or `ID_329023692`, gets a
   `line_count` of the lines `contains` its text up to that value, as

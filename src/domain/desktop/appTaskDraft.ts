@@ -141,7 +141,6 @@ const textSuggestions = (
   const after = countValues(afterLines);
   const added = [...after.keys()].filter((line) => !before.has(line));
   const gone = [...before.keys()].filter((line) => !after.has(line));
-  const suggestions: Suggestion[] = [];
   const truncated = [baseline, final].some(
     (version) => isRecord(version.view) && version.view.truncated === true,
   );
@@ -153,7 +152,7 @@ const textSuggestions = (
           { added, counted: !truncated },
         )
       : { wholeLines: [], checks: [], notes: [] };
-  suggestions.push(...gained.checks);
+  const suggestions: Suggestion[] = [...gained.checks];
   const formatNotes = readAsTextNotes(file, afterLines);
   const unreadableAttributes = gained.notes.find(
     ({ code }) => code === "read_as_text",
@@ -171,11 +170,13 @@ const textSuggestions = (
               },
         )),
   ];
-  if (gone.length > 0 && isRecord(final.view) && final.view.line_count === 0) {
-    suggestions.push({ kind: "line_count", file, contains: "", equals: 0 });
-  } else if (!truncated) {
-    if (gone.length > 0 && gone.length <= MAX_SUGGESTIONS)
+  const empty = isRecord(final.view) && final.view.line_count === 0;
+  if (!truncated || empty) {
+    const equals = afterLines.length;
+    if (!empty && gone.length > 0 && gone.length <= MAX_SUGGESTIONS)
       suggestions.push({ kind: "lines_absent", file, lines: gone });
+    else if (gone.length > 0 && equals < beforeLines.length)
+      suggestions.unshift({ kind: "line_count", file, contains: "", equals });
     for (const { line, final: n } of sharedLineCounts(before, after).filter(
       ({ line }) => /\p{L}/u.test(line),
     ))
