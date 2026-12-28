@@ -1,22 +1,6 @@
-import { fileURLToPath } from "node:url";
-import { expect } from "vitest";
+import { smallStackTest } from "../../support/process/smallStackTest.js";
 
-import { processTest } from "../../support/process/processFixture.js";
-
-processTest(
+smallStackTest(
   "retains a fingerprint list wider than call arguments allow, projected directly or transferred",
-  async ({ processes }) => {
-    const result = await processes.run(process.execPath, [
-      "--stack-size=224",
-      "--import",
-      "tsx",
-      fileURLToPath(
-        new URL(
-          "./semanticFingerprintAccumulation.fixture.ts",
-          import.meta.url,
-        ),
-      ),
-    ]);
-    expect(result, result.stderr).toMatchObject({ exitCode: 0, signal: null });
-  },
+  new URL("./semanticFingerprintAccumulation.fixture.ts", import.meta.url),
 );

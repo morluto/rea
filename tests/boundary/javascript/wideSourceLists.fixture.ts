@@ -12,6 +12,7 @@ import { parseJavaScriptSource } from "../../../src/domain/javascript/javascript
 import { analyzeJavaScriptStaticSource } from "../../fixtures/javascriptStaticAnalysis.js";
 import { inspectBundlerRegistration } from "../../../src/domain/javascript/javascriptStaticAnalysisBundler.js";
 import { createJavaScriptAnalysisAccumulator } from "../../../src/domain/javascript/javascriptStaticAnalysisState.js";
+import { runNamedChecks } from "../../support/runNamedChecks.js";
 import { javascriptAsyncChunkCapacity } from "../../fixtures/javascriptAsyncChunkCapacity.js";
 
 const count = 30_000;
@@ -23,7 +24,7 @@ assert.throws(
   "The fixture must exceed V8's call argument capacity",
 );
 
-const cases: Record<string, () => void> = {
+runNamedChecks({
   "nested bridge members": () => {
     const members = lines((index) => `m${String(index)}(){}`).join(",");
     const { electron } = analyzeJavaScriptStaticSource(
@@ -116,12 +117,4 @@ const cases: Record<string, () => void> = {
       },
     });
   },
-};
-
-for (const [name, check] of Object.entries(cases))
-  try {
-    check();
-  } catch (error: unknown) {
-    console.error(name, error);
-    process.exitCode = 1;
-  }
+});
