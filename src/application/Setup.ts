@@ -837,19 +837,7 @@ const summarizeDoctor = (report: DoctorReport): SetupDoctorSummary => ({
           report.scope.plugin_clients?.some((id) => name === `plugin:${id}`),
         ),
       }),
-  availableProviders: [
-    ...(report.hopperPath !== undefined &&
-    report.checks
-      .filter(({ name }) => name.startsWith("hopper"))
-      .every(({ ok }) => ok)
-      ? ["hopper"]
-      : []),
-    ...(report.providerInspections ?? [])
-      .filter(
-        ({ available, checks }) => available && checks.every(({ ok }) => ok),
-      )
-      .map(({ id }) => id),
-  ],
+  availableProviders: report.availableProviders,
   ...(report.hopperPath === undefined ? {} : { hopperPath: report.hopperPath }),
   ...(report.providerInspections === undefined
     ? {}

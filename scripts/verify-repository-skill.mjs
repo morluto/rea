@@ -5,6 +5,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  writeFile,
 } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 
@@ -23,33 +24,78 @@ const installSkillsCli = async (commands, root, tool) => {
   );
 };
 
-async function copySnapshot({ root, snapshot, consumer, home, tracked }) {
+async function cloneSnapshotFiles(commands, root, snapshot, paths) {
+  const entries = new Set(["."]);
+  for (const path of paths) {
+    let entry = "./" + path;
+    while (!entries.has(entry)) {
+      entries.add(entry);
+      entry = dirname(entry);
+    }
+  }
+  const list = join(dirname(snapshot), "snapshot-paths");
+  const bom = join(dirname(snapshot), "snapshot.bom");
+  await writeFile(list, [...entries].sort().join("\n") + "\n");
+  await commands.exec("/usr/bin/mkbom", ["-s", "-i", list, bom]);
+  await commands.exec("/usr/bin/ditto", [
+    "--clone",
+    "--norsrc",
+    "--noacl",
+    "--noqtn",
+    "--noextattr",
+    "--bom",
+    bom,
+    root,
+    snapshot,
+  ]);
+  await runSettledConcurrent(paths, 32, async (path) => {
+    const destination = join(snapshot, path);
+    if (!(await pathExists(destination)))
+      await copyFile(join(root, path), destination);
+  });
+}
+
+async function copySnapshot({
+  root,
+  snapshot,
+  consumer,
+  home,
+  tracked,
+  commands,
+}) {
   const directories = new Set();
   const filesToCopy = [];
   for (const entry of tracked) {
     const mode = entry.slice(0, 6);
     const path = entry.slice(7);
-    const destination = join(snapshot, path);
     if (mode === "160000") {
-      directories.add(destination);
+      directories.add(path);
       continue;
     }
-    directories.add(dirname(destination));
-    filesToCopy.push({ source: join(root, path), destination });
+    directories.add(dirname(path));
+    filesToCopy.push(path);
   }
   await runSettledConcurrent(
-    [consumer, home, ...directories],
+    [
+      consumer,
+      home,
+      ...Array.from(directories, (path) => join(snapshot, path)),
+    ],
     32,
     (directory) => mkdir(directory, { recursive: true }),
   );
-  await runSettledConcurrent(
-    filesToCopy,
-    32,
-    async ({ source, destination }) => {
-      if ((await lstat(source)).isFile()) await copyFile(source, destination);
-      else await cp(source, destination, { verbatimSymlinks: true });
-    },
-  );
+  const clones = [];
+  await runSettledConcurrent(filesToCopy, 32, async (path) => {
+    const source = join(root, path);
+    const destination = join(snapshot, path);
+    if (!(await lstat(source)).isFile())
+      await cp(source, destination, { verbatimSymlinks: true });
+    else if (process.platform === "darwin" && !/[\r\n\t]/u.test(path))
+      clones.push(path);
+    else await copyFile(source, destination);
+  });
+  if (clones.length > 0)
+    await cloneSnapshotFiles(commands, root, snapshot, clones);
   if (await pathExists(join(snapshot, "skills")))
     throw new Error("repository skill check must run without generated skills");
 }
@@ -70,7 +116,7 @@ export async function verifyRepositorySkill({ root, workspace, commands }) {
   const tool = join(workspace, "skills-cli");
   await runSettledConcurrent(
     [
-      () => copySnapshot({ root, snapshot, consumer, home, tracked }),
+      () => copySnapshot({ root, snapshot, consumer, home, tracked, commands }),
       () => installSkillsCli(commands, root, tool),
     ],
     2,

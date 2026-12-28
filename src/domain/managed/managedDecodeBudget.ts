@@ -107,14 +107,34 @@ export class ManagedDecodeBudget {
     this.#transient = 0;
   }
 
-  withTransientScope<Value>(run: () => Value): Value {
+  #enterTransientScope(): number {
     const outer = this.#transient;
     this.#transient = 0;
+    return outer;
+  }
+
+  #leaveTransientScope(outer: number): void {
+    this.releaseTransient();
+    this.#transient = outer;
+  }
+
+  withTransientScope<Value>(run: () => Value): Value {
+    const outer = this.#enterTransientScope();
     try {
       return run();
     } finally {
-      this.releaseTransient();
-      this.#transient = outer;
+      this.#leaveTransientScope(outer);
+    }
+  }
+
+  *withTransientScopeSteps<Value>(
+    run: () => Generator<void, Value>,
+  ): Generator<void, Value> {
+    const outer = this.#enterTransientScope();
+    try {
+      return yield* run();
+    } finally {
+      this.#leaveTransientScope(outer);
     }
   }
 

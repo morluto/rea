@@ -137,19 +137,41 @@ describe("bounded Ghidra MIPS admission", () => {
     },
   );
   it.each([
-    [{ flags: 0x1005 }, "Explicit o32 requires EF_MIPS_ARCH_32R2"],
-    [{ flags: 0x50001807 }, "only the NOREORDER, PIC and CPIC"],
-    [{ flags: 0x50001107 }, "only the NOREORDER, PIC and CPIC"],
-    [{ flags: 0x50001047 }, "only the NOREORDER, PIC and CPIC"],
+    [{ flags: 0x1005, type: 1 }, "MIPS-I relocatable objects"],
+    [{ flags: 0x10001005, type: 1 }, "MIPS-II relocatable objects"],
+    [
+      {
+        flags: 0x10001005,
+        type: 1,
+        gnuAttributes: { fpAbi: 3, msa: null },
+      },
+      "MIPS-II relocatable objects",
+    ],
+    [
+      { flags: 0x7, gnuAttributes: { fpAbi: 5, msa: null } },
+      "needs MIPS-II or later",
+    ],
+    [
+      { flags: 0x60001001, gnuAttributes: { fpAbi: 5, msa: null } },
+      "ISA revision without verified GNU FPXX support",
+    ],
+    [{ flags: 0x50001807 }, "option bits 0x800"],
+    [{ flags: 0x50001107 }, "option bits 0x100"],
+    [{ flags: 0x50001047 }, "option bits 0x40"],
+    [{ flags: 0x10001107 }, "option bits 0x100"],
     [{ flags: 0x50001027 }, "requires an explicit o32 ABI"],
     [{ type: 1 }, "requires a GNU soft-float attribute"],
-    [{ type: 3 }, "Explicit o32 requires EF_MIPS_ARCH_32R2"],
-    [abi({ isaRevision: 1 }), "record-bearing images"],
-    [abi({ isaRevision: 1, cpr1Size: 0, fpAbi: 3 }), "record-bearing images"],
-    [abi({ isaRevision: 2 }), "record-bearing images"],
+    [{ type: 3 }, "complete dynamic relocation inspection"],
+    [abi({ isaRevision: 2 }), "agree with the MIPS32 Release 1 ISA"],
+    [abi({ isaRevision: 1, fpAbi: 2 }), "single-float"],
+    [{ gnuAttributes: { fpAbi: 2, msa: null } }, "attribute value 2"],
     [
-      { gnuAttributes: { fpAbi: 3, msa: null } },
-      "GNU soft-float declaration without a MIPS ABI flags record",
+      { flags: 0x1007, gnuAttributes: { fpAbi: 5, msa: null } },
+      "needs MIPS-II or later",
+    ],
+    [
+      { flags: 0x1007, ...abi({ isaLevel: 1, isaRevision: 0, fpAbi: 5 }) },
+      "needs MIPS-II or later",
     ],
     [
       {
@@ -171,7 +193,7 @@ describe("bounded Ghidra MIPS admission", () => {
     },
   );
   it.each([
-    [0x50001007, "its absence is unknown"],
+    [0x50001007, "confirmed absence"],
     [0x70001005, "confirmed absence"],
   ] as const)(
     "refuses an uninspected ABI flags record for ELF flags %i",
@@ -276,14 +298,16 @@ describe("bounded Ghidra MIPS admission", () => {
     [{ flags: 0x72001001 }, "ASE"],
     [{ flags: 0x74001001 }, "ASE"],
     [{ flags: 0x70911001 }, "Machine-specific"],
-    [{ flags: 0x60001001 }, "32R2"],
-    [{ flags: 0x00001001 }, "recordless legacy admission"],
-    [{ flags: 0x10000001 }, "other ISA revisions"],
+    [{ flags: 0x60001001 }, "other ISA revisions"],
+    [{ flags: 0x90001001 }, "other ISA revisions"],
+    [{ flags: 0x00001001 }, "agree with the MIPS-I ISA"],
+    [{ flags: 0x10001001 }, "agree with the MIPS-II ISA"],
+    [{ flags: 0x10000001, abiFlags: null }, "must declare the o32 ABI"],
     [{ flags: 0x70001201 }, "EF_MIPS_FP64"],
     [{ flags: 0x70001401 }, "EF_MIPS_NAN2008"],
     [
-      { abiFlags: null },
-      "requires an explicit, supported GNU floating-point ABI attribute",
+      { type: 1, abiFlags: null },
+      "require an explicit, supported GNU floating-point ABI attribute",
     ],
     [abi({ cpr1Size: 0, fpAbi: 1 }), "soft-float without CPR1"],
     [abi({ cpr1Size: 1, fpAbi: 3 }), "soft-float without CPR1"],
@@ -418,7 +442,7 @@ describe("recordless legacy MIPS admission", () => {
       },
       "unsupported e_flags bits (0x800)",
     ],
-    [{ flags: 0x60000001 }, "32R2"],
+    [{ flags: 0x60000001 }, "other ISA revisions"],
     [
       {
         flags: 0x50000001,
@@ -552,6 +576,7 @@ describe("recordless legacy MIPS admission", () => {
       expect.arrayContaining([
         expect.stringContaining("declares the MIPS-I ISA"),
         expect.stringContaining("generic 32-bit MIPS language"),
+        expect.stringContaining("loads take effect one instruction late"),
       ]),
     );
   });
@@ -1316,9 +1341,9 @@ describe("MIPS32 shared-image profile", () => {
       },
       "position-independent executables",
     ],
-    [{ abiFlags: null }, "explicit, supported GNU"],
     [{ flags: 0x72001007 }, "ET_EXEC and ET_REL"],
-    [{ flags: 0x50001007 }, "32R2"],
+    [{ flags: 0x74001007 & ~0x20000000 }, "MIPS32 Release 2 header"],
+    [{ flags: 0x50001007 }, "agree with the MIPS32 Release 1 ISA"],
   ] satisfies [Partial<MipsElfMetadata>, string][])(
     "refuses %j",
     (change, reason) => {
@@ -1333,6 +1358,12 @@ describe("MIPS32 shared-image profile", () => {
 
 describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () => {
   it.each([
+    [2, 0x00001007, 3, "big", "elf32-exec-o32-arch1-standard"],
+    [3, 0x00001007, 3, "big", "elf32-dyn-o32-arch1-standard"],
+    [2, 0x10001005, 1, "little", "elf32-exec-o32-arch2-standard"],
+    [3, 0x10001007, 5, "little", "elf32-dyn-o32-arch2-standard"],
+    [2, 0x50001005, 3, "little", "elf32-exec-o32-arch32-standard"],
+    [3, 0x50001007, 1, "big", "elf32-dyn-o32-arch32-standard"],
     [2, 0x70001005, 1, "little", "elf32-exec-o32-arch32r2-standard"],
     [2, 0x70001001, 5, "big", "elf32-exec-o32-arch32r2-standard"],
     [3, 0x70001007, 3, "little", "elf32-dyn-o32-arch32r2-standard"],
@@ -1376,9 +1407,15 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
       );
       expect(health.value.limitations).toContainEqual(
         expect.stringContaining(
-          lane === "elf32-rel-o32-arch32-standard"
-            ? "The ELF header declares the MIPS32 Release 1 encoding"
-            : "the exact ISA revision is unknown",
+          lane.includes("arch32r2")
+            ? "the exact ISA revision is unknown"
+            : `The ELF header declares the ${
+                lane.includes("arch32-")
+                  ? "MIPS32 Release 1"
+                  : lane.includes("arch2-")
+                    ? "MIPS-II"
+                    : "MIPS-I"
+              } encoding`,
         ),
       );
       expect(
@@ -1392,65 +1429,159 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
           { ...profile.parameters, mips_fp_abi_basis: undefined },
           false,
         ),
-      ).toContain("different target");
+      ).toContain("a different target or by another REA version");
     },
   );
 
-  it("requires the default compiler and one analysis thread in the handshake with a matching language-only override", async () => {
-    const languageId = "MIPS:LE:32:default";
-    const binary = target({
-      abiFlags: null,
-      gnuAttributes: { fpAbi: 5, msa: null },
-    });
-    const launchOptions: GhidraClientOptions[] = [];
-    const { profile, client } = await session(
-      binary,
-      undefined,
-      binary,
-      await installedMipsConfig(languageId),
-      (options) => launchOptions.push(options),
-    );
-    const health = await client.execute("health", {});
-    if (!health.ok) throw health.error;
-    const [options] = launchOptions;
-    if (options === undefined) throw new Error("expected session startup");
-    const identity = {
-      runId: "11111111-1111-4111-8111-111111111111",
-      profileDigest: options.profileDigest,
-      targetSha256: options.targetSha256,
-      providerVersion: options.providerVersion,
-    };
-    const observed = jsonObjectSchema.parse(
-      fakeGhidraSessionInfo({
-        ...identity,
-        transport: "unix-socket",
-        timedOut: false,
-      }),
-    );
-    const commitment = { ...options, ...identity };
-    const reply = {
-      ...observed,
-      analysis_threads: 1,
-      target: {
-        ...jsonObjectSchema.parse(observed.target),
-        language_id: languageId,
+  it.each([
+    [2, 0x10001007, null, "elf32-exec-o32-arch2-standard", "MIPS-II"],
+    [3, 0x10001007, null, "elf32-dyn-o32-arch2-standard", "MIPS-II"],
+    [2, 0x00001007, 0, "elf32-exec-o32-arch1-standard", "MIPS-I"],
+    [2, 0x50001007, null, "elf32-exec-o32-arch32-standard", null],
+    [2, 0x70001005, null, "elf32-exec-o32-arch32r2-standard", null],
+    [3, 0x70001007, 0, "elf32-dyn-o32-arch32r2-standard", null],
+  ] as const)(
+    "admits ELF type %i with flags %i whose floating-point ABI is undeclared (%s)",
+    async (type, flags, fpAbi, lane, earlierIsa) => {
+      const metadata = {
+        type,
+        flags,
+        abiFlags: null,
+        gnuAttributes: fpAbi === null ? null : { fpAbi, msa: null },
+      };
+      const binary = type === 3 ? library(metadata) : target(metadata);
+      const { profile, client } = await session(binary, undefined);
+      expect(profile.parameters).toMatchObject({
+        language_id: "MIPS:LE:32:default",
         compiler_spec_id: "default",
-      },
-    };
-    for (const mismatch of [
-      { target: { ...reply.target, compiler_spec_id: "other" } },
-      { analysis_threads: 2 },
-    ])
+        mips_support_lane: lane,
+        mips_abi_basis: "declared-o32-header",
+      });
+      expect(profile.parameters).not.toHaveProperty("mips_fp_abi_basis");
+      expect(profile.parameters).not.toHaveProperty("mips_soft_float_storage");
+      const health = await client.execute("health", {});
+      if (!health.ok) throw health.error;
+      const limitations = health.value.limitations.join(" ");
+      expect(limitations).toContain(
+        "says how the program passes floating-point values",
+      );
+      expect(limitations.includes("the exact ISA revision is unknown")).toBe(
+        lane.includes("arch32r2"),
+      );
+      expect(limitations.includes("ISA. REA pins the generic")).toBe(
+        earlierIsa !== null,
+      );
+      if (earlierIsa !== null)
+        expect(limitations).toContain(`declares the ${earlierIsa} ISA`);
       expect(
-        parseGhidraSessionInfo({ ...reply, ...mismatch }, commitment),
-      ).toMatchObject({ ok: false, error: { code: "handshake_identity" } });
-    expect(parseGhidraSessionInfo(reply, commitment).ok).toBe(true);
-    expect(profile.parameters).toMatchObject({
-      language_id: languageId,
-      language_selection: "configured",
-      compiler_spec_id: "default",
-    });
-  });
+        limitations.includes("loads take effect one instruction late"),
+      ).toBe(earlierIsa === "MIPS-I");
+    },
+  );
+
+  it.each([
+    [0x00001007, { isaLevel: 1, isaRevision: 0, fpAbi: 1 }, "arch1"],
+    [0x10001007, { isaLevel: 2, isaRevision: 0 }, "arch2"],
+    [0x50001007, { isaRevision: 1 }, "arch32"],
+    [0x50001007, { isaRevision: 1, cpr1Size: 0, fpAbi: 3 }, "arch32"],
+  ] as const)(
+    "pins the language for flags %i with an ABI flags record that agrees",
+    async (flags, record, isa) => {
+      const ghidra = new GhidraProvider(config, silentLogger, {}, host);
+      const resolved = await ghidra.resolveAnalysisProfile(
+        target({ flags, ...abi(record) }),
+      );
+      if (!resolved.ok) throw resolved.error;
+      expect(resolved.value.profile?.parameters).toMatchObject({
+        language_id: "MIPS:LE:32:default",
+        mips_support_lane: `elf32-exec-o32-${isa}-standard`,
+      });
+      expect(resolved.value.profile?.parameters).not.toHaveProperty(
+        "mips_abi_basis",
+      );
+    },
+  );
+
+  it.each<[string, Partial<MipsElfMetadata>]>([
+    [
+      "a Release 2 file with only a GNU declaration",
+      { abiFlags: null, gnuAttributes: { fpAbi: 5, msa: null } },
+    ],
+    [
+      "a MIPS-II file with an ABI flags record",
+      { flags: 0x10001007, ...abi({ isaLevel: 2, isaRevision: 0 }) },
+    ],
+    [
+      "a MIPS16 shared library",
+      {
+        type: 3,
+        flags: 0x74001005,
+        ...abi({ ases: 0x400 }),
+        sharedLoad: {
+          status: "complete",
+          relocationCount: 0,
+          relocationTypes: [],
+          symbolRelativeCount: 0,
+          loadAddresses: [{ headerIndex: 0, virtualAddress: 0 }],
+          prelinkBase: null,
+        },
+      },
+    ],
+  ])(
+    "requires the default compiler and one analysis thread in the handshake with a matching language-only override for %s",
+    async (_name, change) => {
+      const languageId = "MIPS:LE:32:default";
+      const binary = target(change);
+      const launchOptions: GhidraClientOptions[] = [];
+      const { profile, client } = await session(
+        binary,
+        undefined,
+        binary,
+        await installedMipsConfig(languageId),
+        (options) => launchOptions.push(options),
+      );
+      const health = await client.execute("health", {});
+      if (!health.ok) throw health.error;
+      const [options] = launchOptions;
+      if (options === undefined) throw new Error("expected session startup");
+      const identity = {
+        runId: "11111111-1111-4111-8111-111111111111",
+        profileDigest: options.profileDigest,
+        targetSha256: options.targetSha256,
+        providerVersion: options.providerVersion,
+      };
+      const observed = jsonObjectSchema.parse(
+        fakeGhidraSessionInfo({
+          ...identity,
+          transport: "unix-socket",
+          timedOut: false,
+        }),
+      );
+      const commitment = { ...options, ...identity };
+      const reply = {
+        ...observed,
+        analysis_threads: 1,
+        target: {
+          ...jsonObjectSchema.parse(observed.target),
+          language_id: languageId,
+          compiler_spec_id: "default",
+        },
+      };
+      for (const mismatch of [
+        { target: { ...reply.target, compiler_spec_id: "other" } },
+        { analysis_threads: 2 },
+      ])
+        expect(
+          parseGhidraSessionInfo({ ...reply, ...mismatch }, commitment),
+        ).toMatchObject({ ok: false, error: { code: "handshake_identity" } });
+      expect(parseGhidraSessionInfo(reply, commitment).ok).toBe(true);
+      expect(profile.parameters).toMatchObject({
+        language_id: languageId,
+        language_selection: "configured",
+        compiler_spec_id: "default",
+      });
+    },
+  );
 
   it("combines GNU float admission with the shared-library interpreter and SONAME rule", async () => {
     const binary = library({
@@ -1485,8 +1616,6 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
   });
 
   it.each([
-    [{ gnuAttributes: null }, "explicit, supported GNU"],
-    [{ gnuAttributes: { fpAbi: 0, msa: null } }, "explicit, supported GNU"],
     [
       { gnuAttributes: { fpAbi: 6, msa: null } },
       "attribute value 6 is unsupported",
@@ -1497,10 +1626,6 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     [
       { flags: 0x70001805, gnuAttributes: { fpAbi: 3, msa: null } },
       "option bits 0x800",
-    ],
-    [
-      { flags: 0x50001005, gnuAttributes: { fpAbi: 3, msa: null } },
-      "MIPS32r2 profile",
     ],
     [{ flags: 0x70001205 }, "EF_MIPS_FP64"],
     [{ flags: 0x70001405 }, "EF_MIPS_NAN2008"],
@@ -1545,7 +1670,7 @@ describe("o32 MIPS ELF with a GNU FP declaration and no ABI flags record", () =>
     ],
     [{ gnuAttributes: { fpAbi: 3, msa: 1 } }, "GNU MIPS MSA"],
     [abi({ isaRevision: 1, cpr1Size: 0, fpAbi: 3 }), "record-bearing objects"],
-    [{ type: 3 }, "GNU soft-float declaration"],
+    [{ type: 3 }, "complete dynamic relocation inspection"],
     [{ flags: 0x50000001 }, "GNU soft-float declaration"],
     [{ flags: 0x50001801 }, "option bits 0x800"],
     [

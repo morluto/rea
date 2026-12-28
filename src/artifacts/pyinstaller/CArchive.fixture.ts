@@ -210,14 +210,19 @@ export const pyzArchive = (input: {
   return Buffer.concat([header, ...blobs, toc]);
 };
 
+export const storedMember = (
+  name: string,
+  typeCode: string,
+  payload: Buffer = Buffer.alloc(0),
+): CArchiveFixtureMember => ({ name, typeCode, payload, compress: false });
+
 export const storedPyzMember = (
   input: Parameters<typeof pyzArchive>[0],
-): CArchiveFixtureMember => ({
-  name: "PYZ.pyz",
-  typeCode: "z",
-  payload: pyzArchive(input),
-  compress: false,
-});
+): CArchiveFixtureMember => storedMember("PYZ.pyz", "z", pyzArchive(input));
+
+export const python309Archive = (
+  ...members: readonly CArchiveFixtureMember[]
+): Buffer => cArchiveExecutable({ layout: "2.1", pythonVersion: 309, members });
 
 export interface PyzFixtureModule {
   readonly internedName?: boolean;

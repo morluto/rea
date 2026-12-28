@@ -101,10 +101,7 @@ it("updates caller spellings independently while preserving the semantic record"
     "other",
     "operations_path",
   ]);
-  expect(importRecord(reordered)).toMatchObject({
-    ok: true,
-    value: { changed: false, replacements: [] },
-  });
+  expect(importRecord(reordered)).toEqual(unchangedImport());
   const unannotated = withEvidenceCallerInputPath(evidence, "./selected-alias");
   expectReplacement(rebound, unannotated);
   expect(ledger.get(original.evidence_id)?.caller_input_paths).toBeUndefined();
@@ -208,17 +205,16 @@ describe("evidence ledger recording", () => {
     ];
     const ledger = new EvidenceLedger();
     for (const record of records) expect(ledger.record(record).ok).toBe(true);
+    const relocated = healthEvidence({ ...TARGET, path: "/relocated/fixture" });
+    expect(relocated.evidence_id).toBe(first.evidence_id);
+    const bundle = createEvidenceBundle([relocated]);
     const pending = ledger.snapshotBundle(
       "export_evidence_bundle",
       new AbortController().signal,
     );
-    const relocated = healthEvidence({ ...TARGET, path: "/relocated/fixture" });
-    expect(relocated.evidence_id).toBe(first.evidence_id);
-    expect(ledger.import(createEvidenceBundle([relocated]))).toEqual(
-      metadataReplacementImport(first, relocated),
-    );
-
+    const imported = ledger.import(bundle);
     const captured = await pending;
+    expect(imported).toEqual(metadataReplacementImport(first, relocated));
     expect(captured).toEqual({
       ok: true,
       value: createEvidenceBundle(records),
@@ -348,7 +344,10 @@ describe("evidence ledger metadata imports", () => {
         parameters: { index },
         result: true,
       });
-      expect(ledger.record(record)).toEqual({ ok: true, value: "added" });
+      const added = ledger.record(record);
+      if (!added.ok) throw added.error;
+      if (added.value !== "added")
+        throw new Error(`Unexpected duplicate at ${index}`);
     }
     expect(ledger.export().records).toHaveLength(10_001);
   });
@@ -414,6 +413,20 @@ describe("evidence bundle imports", () => {
   });
 });
 
+const withSelection = (record: Evidence) =>
+  withEvidenceProviderSelection(record, {
+    selection_source: "request",
+    candidates: [
+      {
+        provider: PROVIDER,
+        selected: true,
+        availability: "available",
+        target_support: "supported",
+        rejection_codes: [],
+      },
+    ],
+  });
+
 it("reports actual duplicate metadata and preserves retained caller choices", () => {
   const original = withEvidenceCallerInputPath(
     healthEvidence(),
@@ -421,20 +434,8 @@ it("reports actual duplicate metadata and preserves retained caller choices", ()
   );
   const ledger = new EvidenceLedger();
   expect(ledger.record(original).ok).toBe(true);
-  const supplied = withEvidenceProviderSelection(
+  const supplied = withSelection(
     healthEvidence({ ...TARGET, path: "/relocated/fixture" }),
-    {
-      selection_source: "request",
-      candidates: [
-        {
-          provider: PROVIDER,
-          selected: true,
-          availability: "available",
-          target_support: "supported",
-          rejection_codes: [],
-        },
-      ],
-    },
   );
   const changed = ledger.recordWithMetadata(supplied);
   if (!changed.ok) throw changed.error;
@@ -466,18 +467,7 @@ it("retains the original record when duplicate metadata exceeds capacity", () =>
     maximumRepresentationBytes: probe.statistics().retainedRepresentationBytes,
   });
   expect(ledger.record(original).ok).toBe(true);
-  const supplied = withEvidenceProviderSelection(original, {
-    selection_source: "request",
-    candidates: [
-      {
-        provider: PROVIDER,
-        selected: true,
-        availability: "available",
-        target_support: "supported",
-        rejection_codes: [],
-      },
-    ],
-  });
+  const supplied = withSelection(original);
   const refused = ledger.recordWithMetadata(supplied);
   expect(refused.ok).toBe(false);
   if (refused.ok) return;

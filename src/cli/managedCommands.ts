@@ -1,5 +1,4 @@
 import { registerContractDocumentCommand } from "./contractDocumentCommand.js";
-import { cliOutcomeFromResult } from "../cliLogging.js";
 import { executeManagedMemberComparison } from "../application/managed/ManagedMemberComparisonService.js";
 import { executeManagedNativeBoundaries } from "../application/managed/ManagedNativeVerificationService.js";
 import { importManagedReconstructionEvidence } from "../application/managed/ManagedReconstructionService.js";
@@ -8,10 +7,7 @@ import type { EvidenceLookup } from "../application/EvidenceInputResolver.js";
 import { MANAGED_WORKFLOW_TOOL_CONTRACTS } from "../contracts/managed/managedWorkflowToolContracts.js";
 import { contractNamed } from "./contractCliDescription.js";
 import { registerContractCommand } from "./contractCommand.js";
-import {
-  runOnEvidenceTargets,
-  runOnSessionTarget,
-} from "./contractCommandRunners.js";
+import { runOnEvidenceTargets } from "./contractCommandRunners.js";
 import type { DirectAnalysis } from "../composition/directAnalysis.js";
 import { ok } from "../domain/result.js";
 import {
@@ -23,66 +19,7 @@ import type { CliInstance } from "./types.js";
 import { MANAGED_TOOL_CONTRACTS } from "../contracts/managed/managedToolContracts.js";
 import type { JsonValue } from "../domain/jsonValue.js";
 
-const managedTarget = {
-  sessionTarget: { description: "Managed PE executable or assembly path" },
-  omit: { path: "The CLI selects the managed target as its first argument" },
-} as const;
-
-export const registerManagedCommands = (
-  cli: CliInstance,
-  logger: Logger,
-  {
-    runProviderAnalysis,
-    runManagedProviderEvidence,
-  }: Pick<DirectAnalysis, "runProviderAnalysis" | "runManagedProviderEvidence">,
-): void => {
-  const run = runOnSessionTarget(runProviderAnalysis, logger);
-  registerContractCommand(
-    cli,
-    logger,
-    contractNamed(MANAGED_TOOL_CONTRACTS, "inspect_managed_artifact"),
-    {
-      description: "Inspect PE/CLI identity without loading target code",
-      ...managedTarget,
-      evidenceDelivery: true,
-    },
-    run,
-  );
-  registerContractCommand(
-    cli,
-    logger,
-    contractNamed(MANAGED_TOOL_CONTRACTS, "inspect_managed_members"),
-    {
-      description:
-        "Inspect PE/CLI metadata members, signatures, CIL anchors, and ldstr string literals without loading target code",
-      ...managedTarget,
-      evidenceDelivery: true,
-      fields: {
-        type_names: {
-          name: "type",
-          description:
-            "Inspect only members declared by this exact type full name, and the string literals they load, such as System.Threading.Monitor; a nested type is named by its bare name, which selects every nested type of that name (repeatable)",
-        },
-      },
-    },
-    run,
-  );
-  registerContractCommand(
-    cli,
-    logger,
-    contractNamed(MANAGED_TOOL_CONTRACTS, "inspect_managed_native_boundaries"),
-    {
-      description:
-        "Inspect PE/CLI PInvoke and native implementation boundary declarations without loading target code",
-      ...managedTarget,
-    },
-    run,
-  );
-  registerCompareManagedMembers(cli, logger, runManagedProviderEvidence);
-  registerManagedWorkflowCommands(cli, logger);
-};
-
-const registerCompareManagedMembers = (
+export const registerManagedWorkflowCommands = (
   cli: CliInstance,
   logger: Logger,
   runManagedProviderEvidence: DirectAnalysis["runManagedProviderEvidence"],
@@ -147,6 +84,7 @@ const registerCompareManagedMembers = (
       },
     ),
   );
+  registerManagedDocumentCommands(cli, logger);
 };
 
 const MANAGED_WORKFLOWS = [
@@ -188,7 +126,7 @@ const MANAGED_WORKFLOWS = [
   },
 ] as const;
 
-const registerManagedWorkflowCommands = (
+const registerManagedDocumentCommands = (
   cli: CliInstance,
   logger: Logger,
 ): void => {
@@ -202,11 +140,9 @@ const registerManagedWorkflowCommands = (
         document,
         cliOptions: { evidenceBundle: evidenceBundleOption },
       },
-      (input, { signal, operation, frame, cliOptions }) =>
-        runEvidenceInputCommand(
-          input,
-          { operation, signal, frame, cliOptions },
-          (lookup) => Promise.resolve(workflow(input, lookup, signal)),
-        ).then(cliOutcomeFromResult),
+      (input, context) =>
+        runEvidenceInputCommand(input, context, (lookup) =>
+          Promise.resolve(workflow(input, lookup, context.signal)),
+        ),
     );
 };

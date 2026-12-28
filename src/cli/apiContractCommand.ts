@@ -38,6 +38,10 @@ export const registerApiContractCommand = (
           description:
             "Local operation/fragment document, only with --contract-format graphql-sdl",
         },
+        max_fact_bytes: {
+          description:
+            "Maximum estimated retained-fact bytes (default 32 MiB, up to 128 MiB)",
+        },
         view: {
           description:
             "JSON api-contract or graphql-contract page; requires --detail summary and --evidence_output",

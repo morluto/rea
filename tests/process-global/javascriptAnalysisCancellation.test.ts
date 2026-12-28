@@ -7,10 +7,8 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { createEvidence } from "../../src/domain/evidence.js";
 import { createServer } from "../../src/server/createServer.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../fixtures/binarySession.js";
+import { createTestBinarySession } from "../fixtures/binarySession.js";
+import { createDeferred } from "../fixtures/deferred.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import type { ProgressUpdate } from "../../src/ports/ProgressReporter.js";
 import { linkFixtureClient } from "../support/mcp/mcpFixture.js";

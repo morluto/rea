@@ -2026,22 +2026,6 @@ export function* parseSvdPeripheralSpansSteps(
   });
 }
 
-export const parseSvdPeripheralSpans = (
-  svdXml: string,
-  maxSvdNodes: number = SVD_PARAMETER_BUDGETS.max_svd_xml_nodes.default_value,
-  maxExpandedChars: number = SVD_PARAMETER_BUDGETS.max_svd_expanded_chars
-    .default_value,
-): Result<SvdPeripheralProfile, SvdPeripheralParseError> => {
-  const steps = parseSvdPeripheralSpansSteps(
-    svdXml,
-    maxSvdNodes,
-    maxExpandedChars,
-  );
-  let next = steps.next();
-  while (!next.done) next = steps.next();
-  return next.value;
-};
-
 const CORTEX_M_EXACT_REGISTERS: ReadonlyMap<number, string> = new Map([
   [0xe000_ed08, "SCB.VTOR"],
   [0xe000_ed0c, "SCB.AIRCR"],

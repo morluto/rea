@@ -36,6 +36,29 @@ it("rejects malformed catalogs and the wrong decoder identity", () => {
   ).toThrow("Decoder help does not identify the selected decoder");
 });
 
+const CATALOG =
+  "Supported hardware drivers:\n  ignored Device\nSupported protocol decoders:\n  uart   Universal Asynchronous Receiver/Transmitter\n  sigma  ΟΣ\n";
+
+it.each([
+  [{ query: "UART" }, ["uart"], { matching: 1, has_more: false }],
+  [{ query: "uart U" }, [], { matching: 0, has_more: false }],
+  [{ query: "art Uni" }, [], { matching: 0, has_more: false }],
+  [{ query: "Σ" }, ["sigma"], { matching: 1, has_more: false }],
+  [{ limit: 1 }, ["uart"], { matching: 2, has_more: true }],
+  [{ offset: 1, limit: null }, ["sigma"], { matching: 2, has_more: false }],
+])("selects catalog decoders for %j", (input, ids, window) => {
+  const result = parseDecoderDiscovery(
+    CATALOG,
+    inspectSignalDecodersInputSchema.parse(input),
+  );
+  expect(result.decoders.map(({ id }) => id)).toEqual(ids);
+  expect(result.output_window).toMatchObject({
+    examined: 2,
+    returned: ids.length,
+    ...window,
+  });
+});
+
 it("keeps help line ordinals, blank lines and literal special characters through selection", () => {
   const text = "ID: uart\r\nOptions:\r\n\r\n- mode: A[0] (default 'x')\r\n";
   const result = parseDecoderDiscovery(

@@ -198,3 +198,33 @@ it.each(["inventory", "install", "readback"] as const)(
     expect(message.length).toBeLessThan(3000);
   },
 );
+
+it.each([
+  ["a launcher that cannot start", true, "broken"],
+  ["no launcher on PATH", false, "absent"],
+] as const)("reports %s as %s", async (_label, installed, status) => {
+  const resources = new ArtifactResourceScope();
+  onTestFinished(() => resources.close());
+  const directory = await createTestTempDirectory("rea-plugin-probe-");
+  if (installed)
+    await writeFile(join(directory, "claude"), "#!/missing/interpreter\n", {
+      mode: 0o755,
+    });
+  const path = directory.replace(/^[A-Za-z]:/u, "").replaceAll("\\", "/");
+  const client = new SetupPluginClient(
+    "claude",
+    { PATH: path },
+    resources,
+    "linux",
+    () =>
+      Promise.resolve({
+        exitCode: null,
+        signal: null,
+        stdout: "",
+        stderr: "",
+        timedOut: false,
+        spawnError: "spawn claude ENOENT",
+      }),
+  );
+  expect(await client.probe()).toMatchObject({ status });
+});

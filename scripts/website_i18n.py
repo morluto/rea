@@ -19,7 +19,7 @@ from urllib.parse import quote, unquote, urlunsplit
 import html5lib
 import polib
 
-from website import ElementContext, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, PageMetadata, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
+from website import ElementContext, HeadOnlyMetadata, HeadTitleParser, HTML_RAW_TEXT, HTML_TEXT_WITH_ENTITIES, SITE_ORIGIN, first_attributes, is_css_style, remove_publication_staging
 from website_references import (
     css_references, rewrite_stylesheet_urls, SVG_URL_PRESENTATION_ATTRIBUTES, svg_presentation_urls,
     declaration_urls, local_reference, reference_attributes, refresh_target, rewrite_declaration_urls,
@@ -195,23 +195,6 @@ class Node:
         )
 
 
-class BodyStarted(Exception):
-    pass
-
-
-class TranslationHead(PageMetadata):
-    def _start_body(self):
-        raise BodyStarted
-
-    def __init__(self, source):
-        super().__init__()
-        try:
-            self.feed(source)
-            self.close()
-        except BodyStarted:
-            pass
-
-
 class Document(HTMLParser):
     """Parse structure while retaining original start tags, text and source positions."""
 
@@ -227,7 +210,7 @@ class Document(HTMLParser):
         self.stack, self.nodes = [self.root], []
         self.elements = ElementContext()
         self.element_nodes, self.dom_stack = [], [self.root]
-        self.head = TranslationHead(source)
+        self.head = HeadOnlyMetadata(source, finalize=True)
         self.feed(source)
         self.close()
         while (

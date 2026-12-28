@@ -77,11 +77,16 @@ import {
   copyableProviderRegistrationSettings,
   registrationSpelledSettings,
 } from "./SetupRegistrationEnvironment.js";
-import { collectDoctorDiagnostics } from "./DoctorDiagnostics.js";
+import {
+  collectDoctorDiagnostics,
+  type DoctorDiagnostics,
+} from "./DoctorDiagnostics.js";
 import {
   clientRegistrationCheck,
   configuredDoctorScope,
   doctorHealthy,
+  doctorProviderSummary,
+  type DoctorProviderSummary,
   normalizeDoctorScope,
   scopeDoctorChecks,
   selectConfiguredDoctorScope,
@@ -194,7 +199,7 @@ export type StaticDoctorProviderSettings = Readonly<
   >
 >;
 
-export interface DoctorReport {
+export interface DoctorReport extends DoctorProviderSummary {
   readonly healthy: boolean;
   readonly environment_healthy: boolean;
   readonly scope: DoctorScopeReport;
@@ -319,6 +324,7 @@ const inspectDoctor = async (
   return {
     healthy: scope.mode === "audit-wide" ? environmentHealthy : scoped.healthy,
     environment_healthy: environmentHealthy,
+    ...providers.summary,
     scope,
     ...(scope.mode === "audit-wide"
       ? {}
@@ -352,18 +358,19 @@ const collectDoctorFacts = async (
   host: DoctorHost,
   scope: DoctorScopeReport,
 ): Promise<DoctorFacts> => {
+  const diagnostics = await collectDoctorDiagnostics(
+    target,
+    host,
+    scope.clients,
+  );
   const {
     checks: diagnosticChecks,
     hopperPath,
     configuredHopperPath,
     staticProviderSettings,
     providerInspections,
-  } = await collectDoctorDiagnostics(target, host, scope.clients);
-  const providers = doctorProviderState(diagnosticChecks, {
-    hopperPath,
-    configuredHopperPath,
-    providerInspections,
-  });
+  } = diagnostics;
+  const providers = doctorProviderState(diagnostics);
   const { hopperAvailable } = providers;
   const selections = providerSettingSelections(
     providerInspections,
@@ -399,24 +406,17 @@ const collectDoctorFacts = async (
 };
 
 const doctorProviderState = (
-  checks: readonly DoctorCheck[],
-  diagnostics: {
-    readonly hopperPath?: string | undefined;
-    readonly configuredHopperPath?: string | undefined;
-    readonly providerInspections?:
-      | readonly DoctorProviderInspection[]
-      | undefined;
-  },
-): DoctorProviderState => ({
-  hopperAvailable:
-    diagnostics.hopperPath !== undefined &&
-    checks
-      .filter(({ name }) => name.startsWith("hopper"))
-      .every(({ ok }) => ok),
-  hopperConfigured: diagnostics.configuredHopperPath !== undefined,
-  hopperDiscovered: diagnostics.hopperPath !== undefined,
-  providerInspections: diagnostics.providerInspections,
-});
+  diagnostics: DoctorDiagnostics,
+): DoctorProviderState => {
+  const summary = doctorProviderSummary(diagnostics);
+  return {
+    summary,
+    hopperAvailable: summary.availableProviders.includes("hopper"),
+    hopperConfigured: diagnostics.configuredHopperPath !== undefined,
+    hopperDiscovered: diagnostics.hopperPath !== undefined,
+    providerInspections: diagnostics.providerInspections,
+  };
+};
 
 const inspectConfiguredScope = async (
   target: string | undefined,
@@ -467,7 +467,7 @@ const collectClientFacts = async (
         ? []
         : [skillIdentityCheck(skillIdentity, toolCount)]),
     ],
-    providers: doctorProviderState(diagnostics.checks, diagnostics),
+    providers: doctorProviderState(diagnostics),
     skillIdentity,
   };
 };
@@ -906,14 +906,16 @@ const packageRunnerCacheShim = (
   );
 };
 
-export interface RetainedProviderRequestBudgetResolver {
+export interface RetainedProviderRequestBudgetResolver extends Pick<
+  ProviderRequestBudgetResolver,
+  "budgetSettings"
+> {
   (
     provider: Parameters<ProviderRequestBudgetResolver>[0],
     environment: Parameters<ProviderRequestBudgetResolver>[1],
     resources: RetainedResourceScope,
     signal: AbortSignal,
   ): ReturnType<ProviderRequestBudgetResolver>;
-  readonly budgetSettings?: ProviderRequestBudgetResolver["budgetSettings"];
 }
 
 export interface SystemDoctorHostOptions {
@@ -1187,13 +1189,13 @@ export const systemDoctorHost = (
     ...terminalProbeHost,
     macosVersion: () =>
       readMacosVersion(hostExecFileOutput, commandEnvironment),
-    linuxDistribution: () => readLinuxDistribution(architecture),
+    linuxDistribution: () =>
+      readLinuxDistribution(architecture, platform, environment),
     ...(packageRunner === undefined ? {} : { packageRunner }),
     runtime: javaScriptRuntime(process.versions),
     async inspectTarget(path) {
       const { parseBinaryTarget } = await import("./BinaryTargetResolver.js");
       const result = await parseBinaryTarget(path, {
-        cwd: process.cwd(),
         hostArchitecture: architecture,
       });
       if (result.ok)

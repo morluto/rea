@@ -42,6 +42,11 @@ export class AbcCursor {
     return (raw << 8) >> 8;
   }
 
+  branchTarget(): number {
+    const delta = this.signed24();
+    return this.offset + delta;
+  }
+
   take(length: number): Buffer {
     const data = this.reader.range(this.offset, length, "ABC field");
     this.offset += length;

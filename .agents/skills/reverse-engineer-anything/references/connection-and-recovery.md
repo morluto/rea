@@ -68,8 +68,9 @@ deadline does not change this server budget. For static JavaScript,
 --analysis-timeout-ms <milliseconds>`) controls each source's
 startup, analysis and transfer deadline in **milliseconds**. Increase that
 budget or reduce semantic work / select exact inventoried `source_paths` when
-the task permits. Omit `source_paths` for all sources; `[]` is invalid.
-`detail: "summary"` reduces delivery, not analysis work. A per-source budget
+the task permits; see
+[source selection](javascript-applications.md#javascript-and-electron-application-artifacts).
+A per-source budget
 does not bound the elapsed time for an entire multi-source application.
 Partial-Evidence inspection can avoid recomputation; an unavailable reader is
 not itself a reason to block a corrected static-analysis retry.

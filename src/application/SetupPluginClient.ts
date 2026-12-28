@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ArtifactResourceScope } from "../resources/index.js";
+import { lookupExecutable } from "../process/ExecutableLookup.js";
 import type { SetupPluginCommandLauncher } from "./SetupPluginCommand.js";
 import {
   SetupPluginCommands,
@@ -36,6 +37,9 @@ const claudePlugins = z.array(
 );
 
 export class SetupPluginClient extends SetupPluginCommands {
+  private readonly hostEnvironment: Readonly<NodeJS.ProcessEnv>;
+  private readonly hostPlatform: NodeJS.Platform;
+
   constructor(
     readonly command: PluginClientCommand,
     environment: Readonly<NodeJS.ProcessEnv>,
@@ -44,11 +48,28 @@ export class SetupPluginClient extends SetupPluginCommands {
     launch?: SetupPluginCommandLauncher,
   ) {
     super(environment, resources, platform, launch);
+    this.hostEnvironment = environment;
+    this.hostPlatform = platform;
   }
 
-  async isAbsent(): Promise<boolean> {
+  async probe(): Promise<
+    | { readonly status: "absent" | "present" }
+    | { readonly status: "broken"; readonly remediation: string }
+  > {
     const result = await this.run(this.command, ["--version"], 30_000);
-    return /ENOENT/u.test(result.spawnError ?? "");
+    if (!/ENOENT/u.test(result.spawnError ?? "")) return { status: "present" };
+    if (this.hostPlatform === "win32") return { status: "absent" };
+    const found = await lookupExecutable(
+      this.command,
+      () => process.cwd(),
+      this.hostEnvironment,
+      { platform: this.hostPlatform },
+    );
+    if (found.status === "missing") return { status: "absent" };
+    return {
+      status: "broken",
+      remediation: `${this.command} could not be started: ${pluginCommandFailure(result)}. Repair or reinstall the client, then rerun setup.`,
+    };
   }
 
   async inspect(): Promise<PluginInspection> {

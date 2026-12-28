@@ -51,7 +51,10 @@ const capture = (
     signal === undefined ? {} : { signal },
   );
 
-const fixture = async (onCapture?: () => void) => {
+const fixture = async (
+  onCapture?: () => void,
+  options: { readonly notice?: string } = {},
+) => {
   const root = await createTestTempDirectory("rea-adb-screen-cancel-");
   const binary = join(root, "adb");
   const stdout = `Android Debug Bridge version 1.0.41\nVersion 34.0.5-stub\nInstalled as ${binary}\n`;
@@ -65,9 +68,13 @@ const fixture = async (onCapture?: () => void) => {
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
     "base64",
   );
+  const screencap =
+    options.notice === undefined
+      ? png
+      : Buffer.concat([Buffer.from(`${options.notice}\n`), png]);
   adbDouble.device.mockImplementationOnce(async () => {
     onCapture?.();
-    return { stdout: png, stderr: Buffer.alloc(0) };
+    return { stdout: screencap, stderr: Buffer.alloc(0) };
   });
   const output = join(root, "captures");
   const destination = join(output, "screen.png");
@@ -257,10 +264,16 @@ test("retains the committed receipt and cleanup observation when cancellation ra
 });
 
 test("publishes screen captures when the output filesystem does not support hard links", async () => {
-  const f = await fixture();
+  const notice =
+    "[Warning] Multiple displays were found, but no display id was specified!";
+  const f = await fixture(undefined, { notice });
   vi.mocked(link).mockRejectedValueOnce(hardLinksUnsupported());
   const result = await capture(f.provider, f.output);
-  expect(result.ok).toBe(true);
+  if (!result.ok) throw result.error;
+  expect(result.value.rawResult).toEqual({ screencap_notice: notice });
+  expect(result.value.limitations).toContain(
+    "screencap printed a notice before the PNG; screen.png contains only the PNG. When several displays exist, screencap chooses one itself. The full notice is in raw_result.screencap_notice",
+  );
   await f.expectPublished();
   await f.provider.close();
 });

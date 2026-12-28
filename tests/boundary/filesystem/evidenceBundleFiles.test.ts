@@ -15,19 +15,27 @@ import { getHeapStatistics } from "node:v8";
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import {
-  inventoryArtifact,
-  withArtifactResourceScope,
-} from "../../fixtures/artifactInventory.js";
+import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createArtifactInspection } from "../../../src/domain/artifactInspection.js";
 
 import {
+  authenticateOwnedEvidenceBundleValue,
   readEvidenceBundle,
+  readEvidenceImport,
   readImmutableEvidenceBundle,
   writeEvidenceBundle,
 } from "../../../src/application/EvidenceBundleFiles.js";
 import { publishEvidenceDelivery } from "../../../src/application/EvidenceBundleCommands.js";
 import { EvidenceLedger } from "../../../src/application/investigation/EvidenceLedger.js";
+import {
+  snapshotBinding,
+  snapshotTarget,
+} from "../../../src/domain/analysisSnapshot.js";
+import {
+  ANALYSIS_SNAPSHOT_PROFILE,
+  ANALYSIS_SNAPSHOT_TARGET,
+} from "../../../src/domain/analysisSnapshot.fixture.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
 import { OwnedFileHandle } from "../../../src/filesystem/OwnedFileHandle.js";
 import { OwnedStagedOutput } from "../../../src/filesystem/OwnedStagedOutput.js";
@@ -77,6 +85,98 @@ const bundle = (result = true) =>
       { operation: "health", parameters: {}, result },
     ),
   ]);
+
+it("uses current heap headroom after a cooperative bundle scan", async () => {
+  const source = createEvidenceBundle([
+    createEvidence(
+      unknownTarget("not-observed"),
+      { id: "fixture", name: "Fixture", version: "1" },
+      {
+        operation: "headroom_fixture",
+        parameters: {},
+        result: { rows: Array.from({ length: 8192 }, (_, index) => index) },
+      },
+    ),
+  ]);
+  const heap = getHeapStatistics();
+  const heapStats = vi.mocked(getHeapStatistics);
+  let available = heap.total_available_size;
+  heapStats.mockImplementation(() => ({
+    ...heap,
+    total_available_size: available,
+  }));
+  const concurrentAllocation = setImmediate().then(() => {
+    available = 0;
+  });
+  try {
+    const admitted = await authenticateOwnedEvidenceBundleValue(
+      source,
+      "bundle.json",
+      {
+        operation: "import_evidence_bundle",
+        signal: new AbortController().signal,
+      },
+    );
+    expect(admitted).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        operation: "import_evidence_bundle",
+        resource: "memory",
+        reportedLimits: { available_heap_bytes: 0 },
+      },
+    });
+  } finally {
+    await concurrentAllocation;
+    heapStats.mockRestore();
+  }
+});
+
+it("reports the import operation when snapshot input exceeds available headroom", async () => {
+  const root = await createTestTempDirectory("rea-snapshot-import-headroom-");
+  const path = join(root, "history.json");
+  const evidence = createEvidence(
+    ANALYSIS_SNAPSHOT_TARGET,
+    ANALYSIS_SNAPSHOT_PROFILE.provider,
+    { operation: "historical", parameters: {}, result: "x".repeat(512 * 1024) },
+  );
+  const bundle = createEvidenceBundle([evidence]);
+  const encoded = JSON.stringify({
+    target: snapshotTarget(ANALYSIS_SNAPSHOT_TARGET),
+    binding: snapshotBinding(ANALYSIS_SNAPSHOT_PROFILE),
+    entries: [],
+    workflow_entries: [],
+    evidence_bundle: bundle,
+  });
+  await writeFile(path, encoded);
+
+  const heap = getHeapStatistics();
+  const heapStats = vi.mocked(getHeapStatistics);
+  heapStats.mockReturnValue({ ...heap, total_available_size: 0 });
+  try {
+    expect(
+      await withArtifactResourceScope((resources) =>
+        readEvidenceImport(path, { snapshot: true }, undefined, resources),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        operation: "import_evidence_bundle",
+        resource: "memory",
+        reportedLimits: { input_path: path, available_heap_bytes: 0 },
+      },
+    });
+  } finally {
+    heapStats.mockRestore();
+  }
+  expect(
+    await withArtifactResourceScope((resources) =>
+      readEvidenceImport(path, { snapshot: true }, undefined, resources),
+    ),
+  ).toEqual({ ok: true, value: bundle });
+  expect(await readFile(path, "utf8")).toBe(encoded);
+});
 
 it.each(["cycle", "accessor"] as const)(
   "rejects an unowned bundle containing a %s before estimating or publishing it",
@@ -1108,7 +1208,9 @@ it.each([true, false])(
 );
 
 describe("evidence bundle filesystem adapter", () => {
-  it.skipIf(process.platform === "win32").each(["/", "/."])(
+  const suffixes = ["/", "/.", "/missing/.."];
+  if (process.platform === "win32") suffixes.push("\\", "\\.", "\\missing\\..");
+  it.each(suffixes)(
     "preserves the directory requirement of a missing output ending in %s",
     async (suffix) => {
       const directory = await createTestTempDirectory(
@@ -1117,9 +1219,31 @@ describe("evidence bundle filesystem adapter", () => {
       const selected = `${join(directory, "report.json")}${suffix}`;
       expect(await writeBundle(bundle(), selected, false)).toMatchObject({
         ok: false,
-        error: { _tag: "EvidenceFileError", reason: "not-file" },
+        error: {
+          _tag: "EvidenceFileError",
+          reason: "not-file",
+          path: selected,
+        },
       });
       expect(await readdir(directory)).toEqual([]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "writes a literal trailing backslash on POSIX",
+    async () => {
+      const directory = await createTestTempDirectory(
+        "rea-evidence-backslash-",
+      );
+      const selected = join(directory, "report.json\\");
+      const value = bundle();
+      expect(await writeBundle(value, selected, false)).toMatchObject({
+        ok: true,
+        value: { path: selected },
+      });
+      expect(await readFile(selected, "utf8")).toBe(
+        serializeEvidenceBundle(value),
+      );
     },
   );
 

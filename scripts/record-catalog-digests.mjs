@@ -2,8 +2,10 @@ import { writeFile } from "node:fs/promises";
 
 import {
   createCatalogDigestProfiles,
+  createCatalogIdentity,
   DEFAULT_CATALOG_IDENTITY,
 } from "#dist/contracts/catalog/catalogIdentity.js";
+import { RECORDED_CATALOG_DIGEST_PROFILES } from "#dist/contracts/catalog/recordedCatalogDigests.js";
 import { MCP_TOOL_PACKS } from "#dist/contracts/mcpToolPacks.js";
 import { contractsForToolFamilies } from "#dist/contracts/toolFamilies.js";
 import { promptsForToolFamilies } from "#dist/contracts/promptToolFamilyScope.js";
@@ -19,7 +21,14 @@ const frozenProfiles = (profiles) => {
   return `Object.freeze({${entries}})`;
 };
 
-const digestProfiles = createCatalogDigestProfiles();
+const digestProfiles =
+  RECORDED_CATALOG_DIGEST_PROFILES === undefined
+    ? {
+        off: DEFAULT_CATALOG_IDENTITY.digests,
+        compact: createCatalogIdentity({ outputSchemaProfile: "compact" })
+          .digests,
+      }
+    : createCatalogDigestProfiles();
 const packs = MCP_TOOL_PACKS.filter(({ id }) => id !== "all").map(
   ({ families }) => {
     const selection = new Set(families);

@@ -1,3 +1,5 @@
+import { AnalysisCancelledError } from "../domain/analysisErrorCore.js";
+import { BrowserObservationError } from "../domain/browserObservationError.js";
 import { Budget } from "../domain/budget.js";
 import {
   noRuntimeOverrideSentence,
@@ -16,31 +18,64 @@ export const cdpScriptSourceDeadlineOmissionReason = (
   `script source was omitted because the ${String(timeoutMs)} ms command_timeout_ms source collection deadline elapsed (deadlineExpired). This is not the caller observation window. ${noRuntimeOverrideSentence(`The ${String(WEB_RUNTIME_LIMITS.sourceBytes)}-byte source budget stays fixed.`, "command_timeout_ms")}`;
 
 export class CdpScriptSourceBudget {
-  readonly #deadline: ProviderStartupDeadline;
-  readonly commandTimeoutMs: number;
+  #active:
+    | { readonly deadline: ProviderStartupDeadline; readonly startedAt: number }
+    | undefined;
+  #remainingMs: number;
   readonly #retained = new Budget(WEB_RUNTIME_LIMITS.sourceBytes);
 
   constructor(
-    signal?: AbortSignal,
-    commandTimeoutMs: number = selectedCdpCommandTimeoutMs(undefined),
+    private readonly callerSignal?: AbortSignal,
+    readonly commandTimeoutMs: number = selectedCdpCommandTimeoutMs(undefined),
   ) {
-    this.commandTimeoutMs = commandTimeoutMs;
-    this.#deadline = new ProviderStartupDeadline(commandTimeoutMs, signal);
+    this.#remainingMs = commandTimeoutMs;
+    this.beginCollection();
   }
 
-  get signal(): AbortSignal {
-    return this.#deadline.signal;
+  beginCollection(): void {
+    if (this.#active !== undefined || this.#remainingMs === 0) return;
+    this.#active = {
+      startedAt: performance.now(),
+      deadline: new ProviderStartupDeadline(
+        this.#remainingMs,
+        this.callerSignal,
+      ),
+    };
+  }
+
+  get signal(): AbortSignal | undefined {
+    return this.#active?.deadline.signal;
   }
 
   get timedOut(): boolean {
-    return this.#deadline.interruption === "timeout";
+    return (
+      this.#remainingMs === 0 ||
+      this.#active?.deadline.interruption === "timeout"
+    );
+  }
+
+  deadlineFailed(cause: unknown): boolean {
+    if (
+      cause instanceof BrowserObservationError &&
+      cause.reason === "timeout"
+    ) {
+      this.#remainingMs = 0;
+      return true;
+    }
+    return this.timedOut && cause instanceof AnalysisCancelledError;
   }
 
   admit(text: string): boolean {
     return this.#retained.tryCharge(Buffer.byteLength(text, "utf8"));
   }
 
-  dispose(): void {
-    this.#deadline.dispose();
+  endCollection(): void {
+    const active = this.#active;
+    if (active === undefined) return;
+    this.#remainingMs = this.timedOut
+      ? 0
+      : Math.max(0, this.#remainingMs - (performance.now() - active.startedAt));
+    active.deadline.dispose();
+    this.#active = undefined;
   }
 }

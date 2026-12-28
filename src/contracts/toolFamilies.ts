@@ -1,5 +1,5 @@
 import { TOOL_CONTRACT_GROUPS, TOOL_CONTRACTS } from "./toolContracts.js";
-import type { ToolFamilyId } from "./toolFamilyIds.js";
+import { isToolAdvertised, type ToolFamilyId } from "./toolFamilyIds.js";
 
 export interface ToolFamilyDefinition {
   readonly id: ToolFamilyId;
@@ -58,6 +58,7 @@ export const TOOL_FAMILY_DEFINITIONS = [
       ...TOOL_CONTRACT_GROUPS.ERLANG_BEAM_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.V8_CODE_CACHE_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.MAVEN_GRADLE_METADATA_TOOL_CONTRACTS,
+      ...TOOL_CONTRACT_GROUPS.JVM_DEBUG_METADATA_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.WASM_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.APK_SIGNATURE_TOOL_CONTRACTS,
       ...TOOL_CONTRACT_GROUPS.SQLITE_TOOL_CONTRACTS,
@@ -172,12 +173,14 @@ for (const { id, contracts } of TOOL_FAMILY_DEFINITIONS)
 export const toolFamilyId = (name: string): ToolFamilyId | undefined =>
   familyByTool.get(name);
 
+export const selectsTool = (
+  selection: ReadonlySet<string> | undefined,
+  name: string,
+): boolean => isToolAdvertised(selection, name, toolFamilyId(name));
+
 export const contractsForToolFamilies = (
   selection: ReadonlySet<string> | undefined,
 ): readonly (typeof TOOL_CONTRACTS)[number][] =>
   selection === undefined
     ? TOOL_CONTRACTS
-    : TOOL_CONTRACTS.filter(({ name }) => {
-        const family = toolFamilyId(name);
-        return family !== undefined && selection.has(family);
-      });
+    : TOOL_CONTRACTS.filter(({ name }) => selectsTool(selection, name));

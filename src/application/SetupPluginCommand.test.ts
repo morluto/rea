@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ArtifactResourceScope } from "../resources/index.js";
 import { spawnOwnedProviderProcess } from "../process/ProviderProcess.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
-import { createDeferred } from "../../tests/fixtures/binarySession.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { failedInspectionDescriptor } from "../../tests/fixtures/processInspectionCleanup.js";
 
 import { launchSetupPluginCommand } from "./SetupPluginCommand.js";

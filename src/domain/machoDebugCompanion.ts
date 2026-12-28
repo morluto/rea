@@ -202,7 +202,7 @@ export function* machoUuidReads(
     const frame = commands.read(commandHeader);
     if (!frame.ok)
       return err(
-        malformedInput(MACHO_FORMAT, frame.error, {
+        malformedInput(MACHO_FORMAT, frame.error.message, {
           offset: commandOffset,
           field: "load_command",
         }),

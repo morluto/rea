@@ -694,15 +694,16 @@ describe("JavaScript export matching uncertain projections", () => {
     ["optional call", "mutate?.(result);"],
     ["constructor", "new Mutator(result);"],
     ["tagged template", "tag`${result}`;"],
+    ["awaited alias", "mutate(await result);", "async "],
   ])(
     "does not infer an addition after %s can mutate the return value",
-    async (_description, invocation) => {
+    async (_description, invocation, modifier = "") => {
       const graphs = await analyzeSources({
         left: `
         function mutate(value) { (value.value ?? value).extra = 1; }
         function Mutator(value) { value.extra = 1; }
         function tag(_strings, value) { value.extra = 1; }
-        export default function make() {
+        export default ${modifier}function make() {
           const result = { kind: "record" };
           ${invocation}
           return result;
@@ -777,6 +778,127 @@ describe("JavaScript export matching uncertain projections", () => {
       ).toBe(true);
     },
   );
+});
+
+describe("JavaScript export copy and capture boundaries", () => {
+  it.each([
+    {
+      description: "values excluded from escaped rest and spread copies",
+      fields: ["objectRest", "arrayRest", "objectSpread", "arraySpread"],
+      left: `export default function make() {
+        function mutate(value) { value.changed = true; }
+        const objectRest = { only: { value: "TOKEN" } };
+        const { only, ...restObject } = objectRest;
+        mutate(restObject);
+        const arrayRest = [{ value: "TOKEN" }];
+        const [head, ...restArray] = arrayRest;
+        mutate(restArray);
+        const objectSpread = { child: { value: "TOKEN" } };
+        const spreadObject = { ...objectSpread, child: {} };
+        mutate(spreadObject.child);
+        const arraySpread = [{ value: "TOKEN" }];
+        const spreadArray = [{}, ...arraySpread];
+        mutate(spreadArray[0]);
+        return {
+          kind: "copy-boundary",
+          objectRest: objectRest.only.value,
+          arrayRest: arrayRest[0].value,
+          objectSpread: objectSpread.child.value,
+          arraySpread: arraySpread[0].value,
+        };
+      }`,
+    },
+    {
+      description: "captured primitives after their aliases are replaced",
+      fields: [
+        "rebound",
+        "rest",
+        "snapshot",
+        "destructured",
+        "objectSnapshot",
+        "arraySnapshot",
+        "unusedFallback",
+        "nestedSnapshot",
+        "declaratorSnapshot",
+      ],
+      left: `export default function make() {
+        function mutate(value) { value.value = "MUTATED"; }
+        const original = {value: "TOKEN"};
+        let alias = original;
+        alias = {};
+        mutate(alias);
+        const child = {value: "TOKEN"};
+        let {...rest} = {child};
+        rest = {child: {}};
+        rest.child.value = "MUTATED";
+        const source = {value: "TOKEN"};
+        const snapshot = source.value;
+        const {value: destructured} = source;
+        const objectSnapshot = {value: source.value};
+        const arraySnapshot = [source.value];
+        mutate(source);
+        const fallback = {value: "TOKEN"};
+        const container = {child: {}};
+        const {child: selected = fallback} = container;
+        mutate(selected);
+        const nestedSource = {value: "TOKEN"};
+        const nestedSnapshot = nestedSource.value;
+        const ignored = mutate(nestedSource);
+        const declaratorSource = {value: "TOKEN"},
+          declaratorSnapshot = declaratorSource.value,
+          declaratorIgnored = mutate(declaratorSource);
+        return {
+          kind: "capture-boundary",
+          rebound: original.value, rest: child.value,
+          snapshot, destructured,
+          objectSnapshot: objectSnapshot.value, arraySnapshot: arraySnapshot[0],
+          unusedFallback: fallback.value, nestedSnapshot, declaratorSnapshot,
+        };
+      }`,
+    },
+    {
+      description: "primitives through a local spread copy",
+      fields: ["value"],
+      left: `export default () => {
+        const source = { value: "TOKEN" }; const box = { ...source };
+        return { kind: "spread-copy", value: box.value };
+      }`,
+    },
+  ])("compares $description", async ({ fields, left }) => {
+    const url = `data:text/javascript,${encodeURIComponent(left)}`;
+    const observed = (
+      (await import(url)) as {
+        default: () => Record<string, unknown>;
+      }
+    ).default();
+    const { kind, ...values } = observed;
+    expect(values).toEqual(
+      Object.fromEntries(fields.map((field) => [field, "TOKEN"])),
+    );
+    const updated = Object.fromEntries(
+      fields.map((field) => [field, "UPDATED"]),
+    );
+    const result = compare(
+      ...(await analyzeSources({
+        left,
+        right: `export default () => (${JSON.stringify({ kind, ...updated })});`,
+      })),
+    );
+    expect(result.summary).toEqual(expectedSummary({ changed: fields.length }));
+    expect(result.coverage.status).toBe("complete-within-inputs");
+    expect(result.changes).toEqual(
+      expect.arrayContaining(
+        fields.map((field) =>
+          expect.objectContaining({
+            path: `/${field}`,
+            status: "changed",
+            left: { availability: "literal", value: "TOKEN" },
+            right: { availability: "literal", value: "UPDATED" },
+          }),
+        ),
+      ),
+    );
+  });
 });
 
 describe("JavaScript export localized mutation uncertainty", () => {

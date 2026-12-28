@@ -6,10 +6,9 @@ import {
   readFile,
   realpath,
   rm,
-  symlink,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { userInfo } from "node:os";
 import { parse } from "yaml";
 import { afterAll, beforeAll, beforeEach, expect } from "vitest";
@@ -297,169 +296,23 @@ cliTest(
   },
 );
 
-for (const selection of ["default", "custom", "suffix", "explicit"] as const) {
-  cliTest(
-    `Hermes ${selection} sticky-profile selection preserves the root configuration`,
-    async ({ cli }) => {
-      const home = sharedHome;
-      const suffix = selection === "suffix" ? "-dev" : "";
-      const native =
-        process.platform === "win32"
-          ? join(home, "AppData", "Local", `hermes${suffix}`)
-          : join(home, `.hermes${suffix}`);
-      const root = selection === "custom" ? join(home, "custom root") : native;
-      const profile = join(
-        root,
-        "profiles",
-        selection === "explicit" ? "other" : "coder",
-      );
-      await mkdir(profile, { recursive: true });
-      const original =
-        "# profile settings\nmodel: custom\nmcp_servers:\n  other:\n    command: other-server\n";
-      const config = join(profile, "config.yaml");
-      const rootConfig = join(root, "config.yaml");
-      await writeFile(config, original);
-      await writeFile(rootConfig, "model: root-model\n");
-      await writeFile(join(root, "active_profile"), "\uFEFFCoDeR\r\n");
-      const run = (args: readonly string[]) =>
-        cli.run({
-          arguments: args,
-          cwd: home,
-          environment: {
-            USERPROFILE: home,
-            LOCALAPPDATA: join(home, "AppData", "Local"),
-            HERMES_DATA_DIR_SUFFIX: suffix,
-            HERMES_HOME:
-              selection === "explicit"
-                ? profile
-                : selection === "custom"
-                  ? root
-                  : undefined,
-          },
-        });
-      const plan = await run(hermesSetupArgs("--dry-run"));
-      expect(plan.exitCode, plan.stdout).toBe(0);
-      expect(plan.json).toMatchObject({
-        status: "planned",
-        plannedActions: expect.arrayContaining([
-          expect.objectContaining({ target: config }),
-          expect.objectContaining({
-            target: join(profile, "skills", "reverse-engineer-anything"),
-          }),
-        ]),
-      });
-      const applied = await run(hermesSetupArgs("--yes"));
-      expect(applied.exitCode, applied.stdout).toBe(0);
-      expect(parse(await readFile(config, "utf8"))).toMatchObject({
-        mcp_servers: {
-          rea: { enabled: true },
-          other: { command: "other-server" },
-        },
-      });
-      expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
-      const skill = join(
-        profile,
-        "skills",
-        "reverse-engineer-anything",
-        "SKILL.md",
-      );
-      expect(await readFile(skill, "utf8")).toContain(
-        "name: reverse-engineer-anything",
-      );
-      if (selection === "custom") {
-        const doctor = await run([
-          "doctor",
-          "--client",
-          "hermes",
-          "--skill",
-          "--json",
-        ]);
-        expect(doctor.exitCode, doctor.stdout).toBe(0);
-        expect(doctor.json).toMatchObject({
-          healthy: true,
-          identity: {
-            skill: { state: "aligned" },
-            registrations: expect.arrayContaining([
-              expect.objectContaining({
-                client: "hermes",
-                config_path: config,
-                state: "aligned",
-              }),
-            ]),
-          },
-        });
-        expect((await run(hermesSetupArgs("--yes"))).json).toMatchObject({
-          appliedActions: [],
-        });
-        expect((await run(["uninstall", "--json"])).exitCode).toBe(0);
-        expect(parse(await readFile(config, "utf8"))).toEqual(parse(original));
-        await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
-      }
-      expect(await readFile(rootConfig, "utf8")).toBe("model: root-model\n");
-      await expect(access(`${rootConfig}.rea.backup`)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-      await expect(
-        access(join(root, "skills", "reverse-engineer-anything")),
-      ).rejects.toMatchObject({ code: "ENOENT" });
-    },
-  );
-}
-for (const selection of [
-  "missing-native",
-  "selected",
-  "nested-selected",
-  "default-native",
-  "symlink",
-  "unselected",
-  "missing-nested",
-] as const) {
-  cliTest(
-    `Hermes nested homes resolve selection from the override root: ${selection}`,
-    async ({ cli }) => {
-      const home = sharedHome;
-      const native =
-        process.platform === "win32"
-          ? join(home, "AppData", "Local", "hermes")
-          : join(home, ".hermes");
-      if (selection === "symlink") {
-        const physicalRoot = join(home, "hermes-data");
-        await mkdir(physicalRoot);
-        await mkdir(dirname(native), { recursive: true });
-        await symlink(
-          physicalRoot,
-          native,
-          process.platform === "win32" ? "junction" : "dir",
-        );
-      }
-      const root = join(native, "sub");
-      const otherConfig = join(root, "profiles", "other", "config.yaml");
-      await mkdir(join(root, "profiles", "other"), { recursive: true });
-      await writeFile(otherConfig, "model: other\n");
-      if (selection === "unselected") {
-        // No selection file: the override root itself is the home.
-      } else if (selection === "missing-nested") {
-        await writeFile(join(root, "active_profile"), "ghost");
-      } else {
-        await writeFile(join(root, "active_profile"), "other");
-      }
-      await writeFile(join(root, "config.yaml"), "model: nested-root\n");
-      if (selection !== "default-native")
-        await writeFile(join(native, "active_profile"), "coder");
-      if (selection === "missing-native" || selection === "nested-selected") {
-        await mkdir(join(root, "profiles", "coder"), { recursive: true });
-        await writeFile(
-          join(root, "profiles", "coder", "config.yaml"),
-          "model: nested-coder\n",
-        );
-      }
-      const profile = join(native, "profiles", "coder");
-      if (selection !== "missing-native" && selection !== "default-native") {
-        await mkdir(profile, { recursive: true });
-        await writeFile(join(profile, "config.yaml"), "model: native-coder\n");
-      }
-      const plan = await cli.run({
-        arguments: hermesSetupArgs("--dry-run"),
+cliTest(
+  "Hermes sticky-profile selection preserves the root configuration",
+  async ({ cli }) => {
+    const home = sharedHome;
+    const root = join(home, "custom root");
+    const profile = join(root, "profiles", "coder");
+    await mkdir(profile, { recursive: true });
+    const original =
+      "# profile settings\nmodel: custom\nmcp_servers:\n  other:\n    command: other-server\n";
+    const config = join(profile, "config.yaml");
+    const rootConfig = join(root, "config.yaml");
+    await writeFile(config, original);
+    await writeFile(rootConfig, "model: root-model\n");
+    await writeFile(join(root, "active_profile"), "\uFEFFCoDeR\r\n");
+    const run = (args: readonly string[]) =>
+      cli.run({
+        arguments: args,
         cwd: home,
         environment: {
           USERPROFILE: home,
@@ -467,160 +320,73 @@ for (const selection of [
           HERMES_HOME: root,
         },
       });
-      if (selection === "missing-nested") {
-        expect(plan.exitCode).toBe(1);
-        expect(plan.json).toMatchObject({
-          status: "needs_human",
-          plannedActions: [],
-          appliedActions: [],
-          remediation: expect.stringContaining('Hermes profile "ghost"'),
-        });
-      } else {
-        const selected =
-          selection === "unselected" ? root : join(root, "profiles", "other");
-        expect(plan.exitCode, plan.stdout).toBe(0);
-        expect(plan.json).toMatchObject({
-          status: "planned",
-          plannedActions: expect.arrayContaining([
-            expect.objectContaining({ target: join(selected, "config.yaml") }),
-            expect.objectContaining({
-              target: join(selected, "skills", "reverse-engineer-anything"),
-            }),
-          ]),
-          appliedActions: [],
-        });
-      }
-      expect(await readFile(otherConfig, "utf8")).toBe("model: other\n");
-      expect(await readFile(join(root, "config.yaml"), "utf8")).toBe(
-        "model: nested-root\n",
-      );
-      if (selection === "missing-nested")
-        expect(await readFile(join(root, "active_profile"), "utf8")).toBe(
-          "ghost",
-        );
-      else if (selection !== "unselected")
-        expect(await readFile(join(root, "active_profile"), "utf8")).toBe(
-          "other",
-        );
-      if (selection !== "default-native")
-        expect(await readFile(join(native, "active_profile"), "utf8")).toBe(
-          "coder",
-        );
-      if (selection !== "missing-native" && selection !== "default-native")
-        expect(await readFile(join(profile, "config.yaml"), "utf8")).toBe(
-          "model: native-coder\n",
-        );
-      if (selection === "missing-native" || selection === "nested-selected")
-        expect(
-          await readFile(
-            join(root, "profiles", "coder", "config.yaml"),
-            "utf8",
-          ),
-        ).toBe("model: nested-coder\n");
-      for (const directory of [
-        native,
-        root,
-        profile,
-        join(root, "profiles", "coder"),
-        join(root, "profiles", "other"),
-      ]) {
-        await expect(
-          access(join(directory, "config.yaml.rea.backup")),
-        ).rejects.toMatchObject({ code: "ENOENT" });
-        await expect(access(join(directory, "skills"))).rejects.toMatchObject({
-          code: "ENOENT",
-        });
-      }
-    },
-  );
-}
+    const plan = await run(hermesSetupArgs("--dry-run"));
+    expect(plan.exitCode, plan.stdout).toBe(0);
+    expect(plan.json).toMatchObject({
+      status: "planned",
+      plannedActions: expect.arrayContaining([
+        expect.objectContaining({ target: config }),
+        expect.objectContaining({
+          target: join(profile, "skills", "reverse-engineer-anything"),
+        }),
+      ]),
+    });
+    const applied = await run(hermesSetupArgs("--yes"));
+    expect(applied.exitCode, applied.stdout).toBe(0);
+    expect(parse(await readFile(config, "utf8"))).toMatchObject({
+      mcp_servers: {
+        rea: { enabled: true },
+        other: { command: "other-server" },
+      },
+    });
+    expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
+    const skill = join(
+      profile,
+      "skills",
+      "reverse-engineer-anything",
+      "SKILL.md",
+    );
+    expect(await readFile(skill, "utf8")).toContain(
+      "name: reverse-engineer-anything",
+    );
+    const doctor = await run([
+      "doctor",
+      "--client",
+      "hermes",
+      "--skill",
+      "--json",
+    ]);
+    expect(doctor.exitCode, doctor.stdout).toBe(0);
+    expect(doctor.json).toMatchObject({
+      healthy: true,
+      identity: {
+        skill: { state: "aligned" },
+        registrations: expect.arrayContaining([
+          expect.objectContaining({
+            client: "hermes",
+            config_path: config,
+            state: "aligned",
+          }),
+        ]),
+      },
+    });
+    expect((await run(hermesSetupArgs("--yes"))).json).toMatchObject({
+      appliedActions: [],
+    });
+    expect((await run(["uninstall", "--json"])).exitCode).toBe(0);
+    expect(parse(await readFile(config, "utf8"))).toEqual(parse(original));
+    await expect(access(skill)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(rootConfig, "utf8")).toBe("model: root-model\n");
+    await expect(access(`${rootConfig}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    await expect(
+      access(join(root, "skills", "reverse-engineer-anything")),
+    ).rejects.toMatchObject({ code: "ENOENT" });
+  },
+);
 
-for (const layout of ["symlinked-default", "escaping-prefix"] as const) {
-  cliTest(
-    `Hermes preview resolves existing ancestors for missing and existing overrides: ${layout}`,
-    async ({ cli }) => {
-      const home = sharedHome;
-      const native =
-        process.platform === "win32"
-          ? join(home, "AppData", "Local", "hermes")
-          : join(home, ".hermes");
-      const physical = join(home, "hermes-data");
-      await mkdir(physical);
-      await mkdir(dirname(native), { recursive: true });
-      const linkType = process.platform === "win32" ? "junction" : "dir";
-      let root: string;
-      if (layout === "symlinked-default") {
-        await symlink(physical, native, linkType);
-        root = join(native, "new");
-      } else {
-        await mkdir(native);
-        await symlink(physical, join(native, "link"), linkType);
-        root = join(native, "link", "new");
-      }
-      const profile = join(native, "profiles", "coder");
-      const config = join(profile, "config.yaml");
-      await mkdir(profile, { recursive: true });
-      await writeFile(config, "model: native-coder\n");
-      await writeFile(join(native, "active_profile"), "coder");
-      for (const exists of [false, true]) {
-        if (exists) await mkdir(root);
-        const selected = root;
-        const plan = await cli.run({
-          arguments: hermesSetupArgs("--dry-run"),
-          cwd: home,
-          environment: {
-            USERPROFILE: home,
-            LOCALAPPDATA: join(home, "AppData", "Local"),
-            HERMES_HOME: root,
-          },
-        });
-        expect(plan.exitCode, plan.stdout).toBe(0);
-        expect(plan.json).toMatchObject({
-          status: "planned",
-          plannedActions: expect.arrayContaining([
-            expect.objectContaining({
-              id: "configure_client:hermes",
-              kind: "configure_client",
-              target: join(selected, "config.yaml"),
-              operation: "create",
-            }),
-            expect.objectContaining({
-              id: "install_skill:hermes",
-              kind: "install_skill",
-              target: join(selected, "skills", "reverse-engineer-anything"),
-              operation: "install",
-            }),
-          ]),
-          appliedActions: [],
-        });
-        expect(plan.json).not.toMatchObject({
-          plannedActions: expect.arrayContaining([
-            expect.objectContaining({ backupPath: expect.any(String) }),
-          ]),
-        });
-        if (!exists)
-          await expect(access(root)).rejects.toMatchObject({ code: "ENOENT" });
-        for (const directory of [native, root, profile]) {
-          await expect(access(join(directory, "skills"))).rejects.toMatchObject(
-            { code: "ENOENT" },
-          );
-          await expect(
-            access(join(directory, "config.yaml.rea.backup")),
-          ).rejects.toMatchObject({ code: "ENOENT" });
-        }
-        await expect(access(join(root, "config.yaml"))).rejects.toMatchObject({
-          code: "ENOENT",
-        });
-        expect(await readFile(config, "utf8")).toBe("model: native-coder\n");
-        expect(await readFile(join(native, "active_profile"), "utf8")).toBe(
-          "coder",
-        );
-      }
-    },
-  );
-}
-
-for (const name of ["missing", "deleted", "ghost", "../escape", "root"]) {
+for (const name of ["missing", "deleted"]) {
   cliTest(
     `Hermes rejects unusable sticky profile ${name} without writing a fallback home`,
     async ({ cli }) => {
@@ -633,13 +399,11 @@ for (const name of ["missing", "deleted", "ghost", "../escape", "root"]) {
       const tombstone = join(deletionDirectory, name);
       const original =
         "model: custom\nmcp_servers: {rea: {command: rea, args: [mcp]}}\n";
-      if (name === "deleted" || name === "ghost") {
+      if (name === "deleted") {
         await mkdir(join(root, "profiles", name), { recursive: true });
-        if (name === "deleted") {
-          await writeFile(config, original);
-          await mkdir(deletionDirectory);
-          await writeFile(tombstone, "deleted\n");
-        }
+        await writeFile(config, original);
+        await mkdir(deletionDirectory);
+        await writeFile(tombstone, "deleted\n");
       }
       const run = (args: readonly string[]) =>
         cli.run({

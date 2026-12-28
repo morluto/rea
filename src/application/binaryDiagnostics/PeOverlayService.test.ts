@@ -48,17 +48,17 @@ const other = (
   ...overrides,
 });
 
-const absent = (): PeOverlay => ({
+const baseReport = (bytes = 0x400): PeOverlay => ({
   artifact: {
     path: "/artifacts/app.exe",
     sha256: "a".repeat(64),
-    bytes: 0x400,
+    bytes,
   },
   format: "pe32",
   machine: 0x14c,
   size_of_headers: 0x200,
   image_end: 0x400,
-  file_size: 0x400,
+  file_size: bytes,
   present: false,
   raw_pointer_rounding: { alignment: 512, direction: "down" },
   sections: [section()],
@@ -69,10 +69,8 @@ const absent = (): PeOverlay => ({
 });
 
 const budgeted = (): PeOverlay => ({
-  ...absent(),
-  artifact: { ...absent().artifact, bytes: 0x500 },
+  ...baseReport(0x500),
   image_end: 0x500,
-  file_size: 0x500,
   sections: Array.from({ length: PE_OVERLAY_MAX_REPORTED_SECTIONS }, (_, i) =>
     section({ index: i }),
   ),
@@ -84,20 +82,16 @@ const budgeted = (): PeOverlay => ({
   limitations: [...limitations(), peOverlaySectionBudgetLimitation(100)],
 });
 
-const appended = (): PeOverlay => ({
-  ...absent(),
-  artifact: { ...absent().artifact, bytes: 0x600 },
-  file_size: 0x600,
+const appended = (bytes = 0x600): PeOverlay => ({
+  ...baseReport(bytes),
   present: true,
-  ranges: [other(0x400, 0x200)],
+  ranges: [other(0x400, bytes - 0x400)],
 });
 
 const signed = (): PeOverlay => ({
-  ...absent(),
+  ...baseReport(0x300),
   security_directory: { status: "table", offset: 0x200, size: 0x80 },
-  artifact: { ...absent().artifact, bytes: 0x300 },
   image_end: 0x200,
-  file_size: 0x300,
   present: true,
   sections: [
     section({
@@ -116,10 +110,8 @@ const signed = (): PeOverlay => ({
 });
 
 const noncanonical = (): PeOverlay => ({
-  ...absent(),
-  artifact: { ...absent().artifact, bytes: 0x610 },
+  ...baseReport(0x610),
   image_end: 0x610,
-  file_size: 0x610,
   sections: [
     section({
       pointer_to_raw_data: 0x410,
@@ -129,20 +121,19 @@ const noncanonical = (): PeOverlay => ({
   ],
 });
 
-const service = (value: PeOverlay = absent()) =>
+const service = (value: PeOverlay) =>
   new PeOverlayService({
     identity: PE_OVERLAY_PROVIDER,
     inspect: () => Promise.resolve(ok(value)),
   });
 
 it("retains an absent overlay and artifact provenance", async () => {
-  const report = absent();
+  const report = baseReport();
   const result = await service(report).inspect({ path: report.artifact.path });
   if (!result.ok) throw result.error;
   expect(result.value).toMatchObject({
     confidence: "derived",
     subject: { identity: { format: "pe", architecture: "x86" } },
-    parameters: { path: report.artifact.path },
     normalized_result: report,
     locations: [{ kind: "artifact-path", path: report.artifact.path }],
   });
@@ -157,6 +148,20 @@ it("retains an absent overlay and artifact provenance", async () => {
     path: report.artifact.path,
     max_file_bytes: 4096,
   });
+});
+
+it("applies the default file budget to a valid overlay", async () => {
+  const bytes = 67_108_865;
+  const value = appended(bytes);
+  const reader = service(value);
+  const path = value.artifact.path;
+  expect(await reader.inspect({ path })).toMatchObject({
+    ok: false,
+    error: { _tag: "AnalysisOutputError" },
+  });
+  const exact = await reader.inspect({ path, max_file_bytes: bytes });
+  if (!exact.ok) throw exact.error;
+  expect(exact.value.normalized_result).toEqual(value);
 });
 
 it("locates every overlay range", async () => {
@@ -243,22 +248,16 @@ it.each([
     ],
   },
   {
-    ...absent(),
-    artifact: { ...absent().artifact, path: "/another.exe" },
+    ...baseReport(),
+    artifact: { ...baseReport().artifact, path: "/another.exe" },
   },
+  { ...baseReport(), file_size: 0x401 },
   {
-    ...absent(),
-    artifact: { ...absent().artifact, bytes: 67108865 },
-    file_size: 67108865,
-    image_end: 67108865,
-  },
-  { ...absent(), file_size: 0x401 },
-  {
-    ...absent(),
+    ...baseReport(),
     sections: [section({ extends_image: false })],
   },
   {
-    ...absent(),
+    ...baseReport(),
     sections: [section({ rounded_pointer_to_raw_data: 0x100 })],
   },
   {
@@ -292,7 +291,7 @@ it.each([
     },
   },
   {
-    ...absent(),
+    ...baseReport(),
     section_coverage: { status: "partial" as const, declared: 2, reported: 1 },
     limitations: [...limitations(), peOverlaySectionBudgetLimitation(2)],
   },
@@ -305,7 +304,7 @@ it.each([
   },
 ])("rejects inconsistent provider output", async (value) => {
   const result = await service(value).inspect({
-    path: absent().artifact.path,
+    path: baseReport().artifact.path,
   });
   expect(result.ok).toBe(false);
   if (!result.ok) expect(result.error._tag).toBe("AnalysisOutputError");

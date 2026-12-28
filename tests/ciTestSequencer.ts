@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { BaseSequencer, type TestSpecification } from "vitest/node";
+import {
+  BaseSequencer,
+  type TestSpecification,
+  type Vitest,
+} from "vitest/node";
 import { isRecord } from "../src/kernel/isRecord.js";
 
 function testPath(root: string, name: string): string {
@@ -305,17 +309,76 @@ export class WindowsCuratedSequencer extends BaseSequencer {
   }
 }
 
+const parallelDurationsByRun = new WeakMap<
+  Vitest,
+  WeakMap<TestSpecification, number>
+>();
+
 export class CiTestSequencer extends BaseSequencer {
+  override async sort(
+    files: TestSpecification[],
+  ): Promise<TestSpecification[]> {
+    const ordered = await super.sort(files);
+    const durations = parallelDurationsByRun.get(this.ctx);
+    if (!durations) return ordered;
+    const priority = (file: TestSpecification) =>
+      durations.get(file) ?? Number.MAX_VALUE;
+    const projects = new Map(ordered.map((file, i) => [file.project, i]));
+    return ordered.sort(
+      (a, b) =>
+        projects.get(a.project)! - projects.get(b.project)! ||
+        priority(b) - priority(a),
+    );
+  }
+
   override async shard(
     files: TestSpecification[],
   ): Promise<TestSpecification[]> {
-    const historyDirectory = process.env.REA_CI_TEST_HISTORY_DIRECTORY;
     const shard = this.ctx.config.shard;
-    if (!historyDirectory || !shard) return super.shard(files);
+    if (!shard) {
+      parallelDurationsByRun.delete(this.ctx);
+      return super.shard(files);
+    }
+
+    const assignment = process.env.REA_CI_SHARD_TESTS;
+    delete process.env.REA_CI_SHARD_TESTS;
+    if (assignment) {
+      const byPath = new Map(
+        files.map((file) => [
+          testPath(this.ctx.config.root, file.moduleId),
+          file,
+        ]),
+      );
+      if (byPath.size !== files.length)
+        throw new Error("Ambiguous test inventory for this shard");
+      const selected = assignment.split("\n").map((path) => {
+        const file = byPath.get(path);
+        if (!file) throw new Error("Missing assigned test: " + path);
+        byPath.delete(path);
+        return file;
+      });
+      await this.timedFiles(selected);
+      return selected;
+    }
+
+    const shards = await this.planShards(files, shard.count);
+    return shards?.[shard.index - 1] ?? super.shard(files);
+  }
+
+  async planShards(files: TestSpecification[], count: number) {
+    const weighted = await this.timedFiles(files);
+    return weighted && allocateByDuration(weighted, count);
+  }
+
+  private async timedFiles(files: TestSpecification[]) {
+    parallelDurationsByRun.delete(this.ctx);
+    const historyDirectory = process.env.REA_CI_TEST_HISTORY_DIRECTORY;
+    if (!historyDirectory) return undefined;
     const root = this.ctx.config.root;
     const durations = await readTestHistory(historyDirectory, root);
-    if (!durations) return super.shard(files);
+    if (!durations) return undefined;
 
+    const parallelDurations = new WeakMap<TestSpecification, number>();
     const weighted = files.map((item) => {
       const path = testPath(root, item.moduleId);
       const projectWorkers = item.project.config.maxWorkers;
@@ -325,15 +388,19 @@ export class CiTestSequencer extends BaseSequencer {
         projectWorkers >= 1
           ? projectWorkers
           : 1;
+      const duration = durations.get(path);
+      if (laneWidth > 1 && duration !== undefined)
+        parallelDurations.set(item, duration);
       return {
         item,
         key: path + "\0" + item.project.name + "\0" + item.pool,
-        duration: durations.get(path),
+        duration,
         laneWidth,
         groupOrder: item.project.config.sequence.groupOrder,
       };
     });
-    const shards = allocateByDuration(weighted, shard.count);
-    return shards ? shards[shard.index - 1]! : super.shard(files);
+    if (weighted.some(({ duration }) => duration !== undefined))
+      parallelDurationsByRun.set(this.ctx, parallelDurations);
+    return weighted;
   }
 }

@@ -1,10 +1,10 @@
-import { writeFile } from "node:fs/promises";
+import { readdir, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { OwnedCommandFailure } from "../../../src/process/OwnedCommand.js";
 import { PrivateRuntimeRoot } from "../../../src/process/PrivateRuntimeRoot.js";
 import { spawnOwnedProviderProcess } from "../../../src/process/ProviderProcess.js";
 import { readStableArtifact } from "../../../src/resources/readStableArtifact.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { spawnFailure } from "./spawnFailure.js";
 
 export const createArtifactProducerFaults = ({
@@ -134,6 +134,10 @@ export const createArtifactProducerFaults = ({
     createRuntime,
     readArtifact,
     controls: {
+      workspaces: async () =>
+        (await readdir(directory)).filter((name) =>
+          name.startsWith("decoder-"),
+        ),
       controller,
       calls: () => calls,
       acquired: acquired.promise,

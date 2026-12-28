@@ -1,6 +1,7 @@
+import { dirname } from "node:path";
 import { create } from "@vitest/istanbul-lib-report";
 
-const BATCH_CHARACTERS = 64 * 1024;
+const BATCH_CHARACTERS = 256 * 1024;
 
 function bufferedWriter(writer, open) {
   const buffered = Object.create(writer);
@@ -36,6 +37,32 @@ function bufferedWriter(writer, open) {
   return buffered;
 }
 
+function directoryLinks(mapper) {
+  const cached = Object.create(mapper);
+  const links = new Map();
+  let pageNode;
+  let pagePath;
+  let directory;
+  cached.getPath = (source) => {
+    if (source === pageNode || source === pagePath) return pagePath;
+    pagePath = mapper.getPath(source);
+    pageNode = source;
+    const dir = dirname(pagePath);
+    if (dir !== directory) {
+      links.clear();
+      directory = dir;
+    }
+    return pagePath;
+  };
+  cached.relativePath = (source, target) => {
+    const from = cached.getPath(source);
+    if (!links.has(target))
+      links.set(target, mapper.relativePath(from, target));
+    return links.get(target);
+  };
+  return cached;
+}
+
 export default class CoverageFilesReporter {
   constructor(options) {
     this.options = options;
@@ -48,7 +75,9 @@ export default class CoverageFilesReporter {
     const errors = [];
     try {
       create("json-summary", this.options).execute(buffered);
-      create("lcov", this.options).execute(buffered);
+      const lcov = create("lcov", this.options);
+      lcov.html.linkMapper = directoryLinks(lcov.html.linkMapper);
+      lcov.execute(buffered);
     } catch (error) {
       errors.push(error);
     }

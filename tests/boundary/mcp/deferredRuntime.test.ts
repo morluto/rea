@@ -81,10 +81,13 @@ const withCompileCache = (environment: NodeJS.ProcessEnv): NodeJS.ProcessEnv =>
     ? environment
     : { NODE_COMPILE_CACHE: compileCache, ...environment };
 
+type NegotiationMode = "legacy" | "auto";
+
 const connect = async (
-  mode: "legacy" | "auto",
+  mode: NegotiationMode,
   environment: Record<string, string> = {},
   nodeArguments: readonly string[] = [],
+  registerCleanup: typeof onTestFinished = onTestFinished,
 ) => {
   const transport = new StdioClientTransport({
     command: process.execPath,
@@ -107,7 +110,7 @@ const connect = async (
     { name: "deferred-runtime-boundary", version: "1" },
     { versionNegotiation: { mode }, jsonSchemaValidator: schemaValidation },
   );
-  onTestFinished(async () => {
+  registerCleanup(async () => {
     await closeVerifierResources([
       () => client.close(),
       () => transport.close(),
@@ -282,8 +285,15 @@ const analysisModules = [
   "contracts/toolContracts.js",
 ];
 
-const observeRuntimeModules = async () => {
-  const directory = await createTestTempDirectory("rea-mcp-module-loads-");
+const connectObservedRuntime = async (
+  mode: NegotiationMode,
+  environment: Record<string, string>,
+  registerCleanup: typeof onTestFinished,
+) => {
+  const directory = await createTestTempDirectory(
+    "rea-mcp-module-loads-",
+    registerCleanup,
+  );
   const log = join(directory, "loaded.jsonl");
   await writeFile(log, "");
   const hook = `data:text/javascript,${encodeURIComponent(`
@@ -303,8 +313,15 @@ registerHooks({
   },
 });
 `)}`;
+  const { client, stderr } = await connect(
+    mode,
+    environment,
+    [`--import=${hook}`],
+    registerCleanup,
+  );
   return {
-    nodeArguments: [`--import=${hook}`],
+    client,
+    stderr,
     loadedModules: async () =>
       new Set(
         (await readFile(log, "utf8"))
@@ -318,7 +335,19 @@ registerHooks({
 
 const withoutDirect = TOOL_FAMILY_IDS.filter((id) => id !== "direct").join(",");
 
-it.each([
+it("warns before work starts when the scoped catalog excludes session records", async () => {
+  const { client } = await connect("legacy", {
+    REA_MCP_TOOL_FAMILIES: "direct,electron,application",
+  });
+  expect(client.getInstructions()).toContain("cannot list Unknowns");
+  for (const name of ["list_unknowns", "export_evidence_bundle"]) {
+    await expect(client.callTool({ name, arguments: {} })).rejects.toThrow(
+      /disabled/u,
+    );
+  }
+});
+
+it.concurrent.for([
   { name: "deferred", environment: {} },
   {
     name: "family-scoped deferred",
@@ -365,14 +394,14 @@ it.each([
   },
 ])(
   "loads compiled analysis at the intended phase for $name startup",
-  async ({ environment, scope }) => {
-    const { nodeArguments, loadedModules } = await observeRuntimeModules();
-    const { client, stderr } = await connect(
+  async ({ environment, scope }, { onTestFinished }) => {
+    const { client, stderr, loadedModules } = await connectObservedRuntime(
       "legacy",
       environment,
-      nodeArguments,
+      onTestFinished,
     );
     const instructions = client.getInstructions();
+    expect(instructions).not.toContain("cannot list Unknowns");
     if (scope !== undefined) {
       expect(instructions).toContain(`REA_MCP_TOOL_FAMILIES=${scope} `);
       expect(instructions).toContain("#choosing-families-for-common-workflows");
@@ -408,14 +437,13 @@ it.each([
   },
 );
 
-it.each(["get", "complete"] as const)(
+it.concurrent.for(["get", "complete"] as const)(
   "loads the scoped stdio runtime on the first prompt %s request",
-  async (operation) => {
-    const { nodeArguments, loadedModules } = await observeRuntimeModules();
-    const { client, stderr } = await connect(
+  async (operation, { onTestFinished }) => {
+    const { client, stderr, loadedModules } = await connectObservedRuntime(
       "auto",
       { REA_MCP_TOOL_FAMILIES: "artifact,session" },
-      nodeArguments,
+      onTestFinished,
     );
     const listing = await client.listPrompts();
     expect(listing.prompts.map(({ name }) => name)).toEqual([

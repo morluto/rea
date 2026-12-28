@@ -28,6 +28,30 @@ jobs:
           - { node: "^26.12.1", runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/*/
+            !/CHANGELOG.md
+            /.github/actions/npm-cache/
+            /patches/
+            /scripts/
+            !/scripts/*website*.py
+            !/scripts/verify/advertised-schemas/
+            /src/
+            !/src/**/*.test.ts
+            /src/application/sqlite/**
+            /tests/*.ts
+            /tests/support/
+            !/tests/support/**/*.test.ts
+            /tests/fixtures/*.ts
+            !/tests/fixtures/*.test.ts
+            /tests/fixtures/providerProcess.mjs
+            /tests/fixtures/sqlite/
+            /tests/acceptance/sqliteDatabaseCli.test.ts
+            /tests/boundary/mcp/serverLifecycleMcp.test.ts
+            /tests/boundary/sqlite/
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
