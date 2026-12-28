@@ -1494,7 +1494,7 @@ it.for([
   },
 );
 
-it("focuses macOS on selected tests for Nix checks unless an Apple input changes", async () => {
+it("focuses Nix checks while keeping direct Apple and package coverage", async () => {
   const { directory } = await fixture();
   const owners = [
     "tests/boundary/filesystem/ciBuildArchives.test.ts",
@@ -1515,19 +1515,38 @@ it("focuses macOS on selected tests for Nix checks unless an Apple input changes
     "docs/getting-started/installation.md",
   ]);
   expect(await classify(directory, base, head)).toMatchObject({
+    code: true,
+    runtime: false,
     apple: true,
     appleTestFiles: [reader],
     appleSuites: ["selected"],
     testSelection: { mode: "selected", files: [...owners, reader] },
   });
+  expect(await classify(directory, base, head, "push")).toMatchObject({
+    runtime: true,
+  });
   const direct = await change(directory, [
     "tests/boundary/filesystem/inesArtifact.test.ts",
   ]);
   expect(await classify(directory, base, direct)).toMatchObject({
+    runtime: false,
     apple: true,
     appleTestFiles: [],
     appleSuites: ["tests", "formats"],
     testSelection: { mode: "selected" },
+  });
+  const packaged = await change(directory, [
+    "tests/boundary/mcp/packageCatalogVerification.test.ts",
+  ]);
+  expect(await classify(directory, base, packaged)).toMatchObject({
+    runtime: true,
+    package: true,
+  });
+  await git(directory, ["rm", "--", "nix/test-home-manager.nix"]);
+  const removed = await commitIndex(directory);
+  expect(await classify(directory, packaged, removed)).toMatchObject({
+    runtime: true,
+    testSelection: { mode: "full" },
   });
 });
 

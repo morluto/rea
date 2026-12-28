@@ -367,6 +367,7 @@ export function planChanges(request, repository) {
   const listCheckedOutFiles = () =>
     (checkedOutFiles ??= repository.listFiles("HEAD", []));
   const snapshot = testSelectionSnapshot(repository, listCheckedOutFiles);
+  const nixChecks = [];
   const classifyFile = (file, base, head, routingOnly) => {
     for (const [owner, { paths, earlyAll, earlyInputs = [] }] of Object.entries(
       CI_LANES,
@@ -479,6 +480,8 @@ export function planChanges(request, repository) {
     ) {
       selected.runtime = true;
       selected.docs = true;
+    } else if (fastPullRequest && isNixCheckInput(file)) {
+      nixChecks.push(file);
     } else {
       selectRuntime(`Unclassified input: ${file}`);
     }
@@ -556,6 +559,8 @@ export function planChanges(request, repository) {
     packageChecks: selected.package,
     snapshot,
   });
+  if (testSelection.mode !== "selected")
+    for (const file of nixChecks) selectRuntime(`Unclassified input: ${file}`);
   const changedTests = commentsOnly
     ? new Map()
     : readChangedTests(repository, request.head, files);
@@ -662,7 +667,7 @@ export function planChanges(request, repository) {
     appleTestFiles,
     appleSuites:
       (selected.apple && selectedTestsOnly) ||
-      (gatedSelection && files.some(isNixCheckInput))
+      (gatedSelection && nixChecks.length > 0)
         ? ["selected"]
         : ghidraTestGate ||
             (selectedTestInputsOnly && appleTestFiles.length > 0)
