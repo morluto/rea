@@ -7,13 +7,17 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { createPackageWithOptions } from "@electron/asar";
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { closedAfterTest } from "../../../support/closedAfterTest.js";
 import { AnalysisError } from "../../../../src/domain/analysisErrorBase.js";
 import { projectAnalysisError } from "../../../../src/domain/analysisErrorProjection.js";
 
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
+import {
+  createTestWorkspace,
+  removeTestWorkspace,
+} from "../../../support/workspace/workspaceFixture.js";
 
 import {
   reconstructJavaScriptArtifact,
@@ -295,133 +299,147 @@ it("returns static and application facts without semantic analysis in structure-
   expect(comparison.summary.removed).toBe(0);
 });
 
-it.each([
-  "unselected",
-  "unavailable",
-  "dynamic",
-  "unavailable-json",
-  "unavailable-package-json",
-  "unavailable-uppercase-json",
-  "unavailable-main",
-  "unavailable-default-main",
-  "unavailable-json-main",
-  "resolved-html",
-  "resolved-uppercase-json",
-  "resolved-json",
-  "resolved-package-json",
-  "resolved-html-main",
-  "unavailable-package-metadata",
-  "unavailable-directory-main",
-] as const)(
-  "distinguishes hidden imports from inert data through %s",
-  async (omission) => {
-    const root = await createTestTempDirectory("rea-competing-gap-");
-    const targetPaths: Partial<Record<typeof omission, string>> = {
-      "unavailable-default-main": "b/index.js",
-      "unavailable-json-main": "b/config.json",
-      "unavailable-main": "b/main.cjs",
-      "unavailable-json": "b/config.json",
-      "unavailable-package-json": "b/node_modules/pkg/package.json",
-      "unavailable-uppercase-json": "shared/bridge.JSON",
-      "resolved-html": "shared/bridge.html",
-      "resolved-uppercase-json": "shared/bridge.JSON",
-      "resolved-json": "b/config.json",
-      "resolved-package-json": "b/node_modules/pkg/package.json",
-      "resolved-html-main": "b/main.html",
-      "unavailable-package-metadata": "b/node_modules/pkg/package.json",
-      "unavailable-directory-main": "b/node_modules/pkg/package.json",
-    };
-    const targetPath = targetPaths[omission] ?? "shared/bridge.cjs";
-    const inertJson = [
-      "unavailable-json",
-      "unavailable-package-json",
-      "unavailable-json-main",
-      "resolved-json",
-      "resolved-package-json",
-    ].includes(omission);
-    await writeFixtureFiles(root, {
-      "a/package.json": JSON.stringify({ main: "main.cjs" }),
-      "b/package.json": JSON.stringify(
-        omission === "unavailable-default-main"
-          ? {}
-          : {
-              main:
-                omission === "unavailable-directory-main"
-                  ? "node_modules/pkg"
-                  : omission === "resolved-html-main"
-                    ? "main.html"
-                    : omission === "unavailable-json-main"
-                      ? "config.json"
-                      : "main.cjs",
-            },
-      ),
-      "b/index.js": 'require("../shared/window.cjs");',
-      "b/main.html": 'require("../shared/window.cjs");',
-      "a/main.cjs": 'require("../shared/window.cjs");',
-      "b/main.cjs":
-        omission === "unavailable-package-metadata"
-          ? 'require("pkg");'
-          : omission === "unavailable-main"
-            ? 'require("../shared/window.cjs");'
-            : omission === "dynamic"
-              ? "require(process.env.CHILD);"
-              : `require(${JSON.stringify(targetPath.startsWith("b/") ? `./${targetPath.slice(2)}` : `../${targetPath}`)});`,
-      "b/config.json": "{}",
-      "b/node_modules/pkg/package.json": "{}",
-      "b/node_modules/pkg/index.js": 'require("../../../shared/window.cjs");',
-      "shared/bridge.JSON": 'require("./window.cjs");',
-      "shared/bridge.html": 'require("./window.cjs");',
-      "shared/bridge.cjs": 'require("./window.cjs");',
-      "shared/window.cjs":
-        'const {BrowserWindow} = require("electron"); const w = new BrowserWindow(); w.loadFile("index.html");',
-      "a/index.html": "wrong unique owner",
-      "b/index.html": "competing owner",
-      "index.html": "root decoy",
-    });
-    const { snapshot, read } = await openArtifact(root);
-    const files = await read(
-      omission === "unselected"
-        ? [
-            "a/package.json",
-            "b/package.json",
-            "a/main.cjs",
-            "b/main.cjs",
-            "shared/window.cjs",
-          ]
-        : undefined,
-    );
-    const bridge = files.files.find(({ path }) => path === targetPath);
-    if (bridge === undefined) throw new Error("Missing bridge");
-    const partial = !omission.startsWith("unavailable")
-      ? files
-      : withoutBytes(files, bridge);
-    const graph = await immutableArtifactGraph(
-      snapshot,
-      partial,
-      (await analyzeArtifactFiles(partial)).analysis,
-    );
-    const roles = graph.nodes.filter(
-      ({ kind }) => kind === "electron-renderer",
-    );
-    expect(roles).toHaveLength(1);
-    expect(roles[0]?.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            resolved_path: inertJson ? "a/index.html" : null,
-            resolution_status: inertJson ? "resolved" : "unavailable",
+describe("competing application fixtures", () => {
+  const omissions = [
+    "unselected",
+    "unavailable",
+    "dynamic",
+    "unavailable-json",
+    "unavailable-package-json",
+    "unavailable-uppercase-json",
+    "unavailable-main",
+    "unavailable-default-main",
+    "unavailable-json-main",
+    "resolved-html",
+    "resolved-uppercase-json",
+    "resolved-json",
+    "resolved-package-json",
+    "resolved-html-main",
+    "unavailable-package-metadata",
+    "unavailable-directory-main",
+  ] as const;
+  const targetPaths: Partial<Record<(typeof omissions)[number], string>> = {
+    "unavailable-default-main": "b/index.js",
+    "unavailable-json-main": "b/config.json",
+    "unavailable-main": "b/main.cjs",
+    "unavailable-json": "b/config.json",
+    "unavailable-package-json": "b/node_modules/pkg/package.json",
+    "unavailable-uppercase-json": "shared/bridge.JSON",
+    "resolved-html": "shared/bridge.html",
+    "resolved-uppercase-json": "shared/bridge.JSON",
+    "resolved-json": "b/config.json",
+    "resolved-package-json": "b/node_modules/pkg/package.json",
+    "resolved-html-main": "b/main.html",
+    "unavailable-package-metadata": "b/node_modules/pkg/package.json",
+    "unavailable-directory-main": "b/node_modules/pkg/package.json",
+  };
+  const targetFor = (omission: (typeof omissions)[number]) =>
+    targetPaths[omission] ?? "shared/bridge.cjs";
+  let root = "";
+  beforeAll(async () => {
+    root = (await createTestWorkspace("rea-competing-gap-")).root;
+    for (const omission of omissions) {
+      const targetPath = targetFor(omission);
+      await writeFixtureFiles(join(root, omission), {
+        "a/package.json": JSON.stringify({ main: "main.cjs" }),
+        "b/package.json": JSON.stringify(
+          omission === "unavailable-default-main"
+            ? {}
+            : {
+                main:
+                  omission === "unavailable-directory-main"
+                    ? "node_modules/pkg"
+                    : omission === "resolved-html-main"
+                      ? "main.html"
+                      : omission === "unavailable-json-main"
+                        ? "config.json"
+                        : "main.cjs",
+              },
+        ),
+        "b/index.js": 'require("../shared/window.cjs");',
+        "b/main.html": 'require("../shared/window.cjs");',
+        "a/main.cjs": 'require("../shared/window.cjs");',
+        "b/main.cjs":
+          omission === "unavailable-package-metadata"
+            ? 'require("pkg");'
+            : omission === "unavailable-main"
+              ? 'require("../shared/window.cjs");'
+              : omission === "dynamic"
+                ? "require(process.env.CHILD);"
+                : `require(${JSON.stringify(targetPath.startsWith("b/") ? `./${targetPath.slice(2)}` : `../${targetPath}`)});`,
+        "b/config.json": "{}",
+        "b/node_modules/pkg/package.json": "{}",
+        "b/node_modules/pkg/index.js": 'require("../../../shared/window.cjs");',
+        "shared/bridge.JSON": 'require("./window.cjs");',
+        "shared/bridge.html": 'require("./window.cjs");',
+        "shared/bridge.cjs": 'require("./window.cjs");',
+        "shared/window.cjs":
+          'const {BrowserWindow} = require("electron"); const w = new BrowserWindow(); w.loadFile("index.html");',
+        "a/index.html": "wrong unique owner",
+        "b/index.html": "competing owner",
+        "index.html": "root decoy",
+      });
+    }
+  });
+  afterAll(async () => {
+    if (root) await removeTestWorkspace(root);
+  });
+  it.each(omissions)(
+    "distinguishes hidden imports from inert data through %s",
+    async (omission) => {
+      const targetPath = targetFor(omission);
+      const inertJson = [
+        "unavailable-json",
+        "unavailable-package-json",
+        "unavailable-json-main",
+        "resolved-json",
+        "resolved-package-json",
+      ].includes(omission);
+      const { snapshot, read } = await openArtifact(join(root, omission));
+      const files = await read(
+        omission === "unselected"
+          ? [
+              "a/package.json",
+              "b/package.json",
+              "a/main.cjs",
+              "b/main.cjs",
+              "shared/window.cjs",
+            ]
+          : undefined,
+      );
+      const bridge = files.files.find(({ path }) => path === targetPath);
+      if (bridge === undefined) throw new Error("Missing bridge");
+      const partial = !omission.startsWith("unavailable")
+        ? files
+        : withoutBytes(files, bridge);
+      const graph = await immutableArtifactGraph(
+        snapshot,
+        partial,
+        (await analyzeArtifactFiles(partial)).analysis,
+      );
+      const roles = graph.nodes.filter(
+        ({ kind }) => kind === "electron-renderer",
+      );
+      expect(roles).toHaveLength(1);
+      expect(roles[0]?.observations).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            properties: expect.objectContaining({
+              resolved_path: inertJson ? "a/index.html" : null,
+              resolution_status: inertJson ? "resolved" : "unavailable",
+            }),
           }),
-        }),
-      ]),
-    );
-    expect(
-      graph.edges.filter(
-        ({ source_node_id, relation }) =>
-          source_node_id === roles[0]?.node_id && relation === "maps_to",
-      ),
-    ).toHaveLength(inertJson ? 1 : 0);
-  },
-);
+        ]),
+      );
+      expect(
+        graph.edges.filter(
+          ({ source_node_id, relation }) =>
+            source_node_id === roles[0]?.node_id && relation === "maps_to",
+        ),
+      ).toHaveLength(inertJson ? 1 : 0);
+    },
+  );
+});
 
 it.each(["unselected", "unavailable"] as const)(
   "keeps imported loadFile ownership unknown across an %s module",

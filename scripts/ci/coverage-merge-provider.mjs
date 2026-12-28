@@ -17,21 +17,21 @@ const hitMaps = [
   ["b", "branchMap"],
 ];
 
-function matchingBranchCounts(left, right) {
-  if (
-    !Array.isArray(left) ||
-    !Array.isArray(right) ||
-    left.length !== right.length
-  )
-    return false;
-  for (let i = 0; i < left.length; i++) {
-    if (
-      (!Number.isSafeInteger(left[i]) && i in left) ||
-      (!Number.isSafeInteger(right[i]) && i in right)
-    )
-      return false;
+function validBranchCounts(counts) {
+  for (let i = 0; i < counts.length; i++) {
+    if (!Number.isSafeInteger(counts[i]) && i in counts) return false;
   }
   return true;
+}
+
+function matchingBranchCounts(left, right, packed) {
+  return (
+    Array.isArray(left) &&
+    Array.isArray(right) &&
+    left.length === right.length &&
+    validBranchCounts(left) &&
+    (packed || validBranchCounts(right))
+  );
 }
 
 function recordRange(range, seen) {
@@ -72,8 +72,12 @@ function counterId(table, index) {
   return table.sparse?.[index] ?? index;
 }
 
-function hasCanonicalLocations(hits, map, { size, sparse }) {
-  if (sparse || Array.isArray(map) || Object.keys(map).length !== size)
+function hasCanonicalLocations(hits, map, { size, sparse, complete }) {
+  if (
+    sparse ||
+    Array.isArray(map) ||
+    (!complete && Object.keys(map).length !== size)
+  )
     return false;
   return (
     checkLocations(hits, map, size) ??
@@ -119,7 +123,7 @@ function alignedIds(merged, map, counters, { firstPair, packed, counterIds }) {
     if (hits === "b") {
       for (let i = 0; i < table.size; i++) {
         const key = counterId(table, i);
-        if (!matchingBranchCounts(current[key], next[key])) return;
+        if (!matchingBranchCounts(current[key], next[key], packed)) return;
       }
     } else {
       for (let i = 0; i < table.size; i++) {
@@ -230,7 +234,7 @@ function unpackBranchHits(values, branchPairs, reuse) {
   for (let i = 0; i < values.length; i++) {
     const left = values[i];
     if (Array.isArray(left)) {
-      if (left.some((value) => !Number.isSafeInteger(value)))
+      if (!validBranchCounts(left))
         throw new Error("Invalid coverage counters");
       values[written++] = left;
       continue;
@@ -347,11 +351,17 @@ function counterRows(files, previous) {
 }
 
 function createCoverageMerger(coverage, reportCount) {
+  let previous;
   const alignmentByTable = new WeakMap();
   const expandCounts = (values, locations) => {
     const counts = expand(values);
-    if (locations && values.every((_, i) => locations[i]))
-      alignmentByTable.set(counts, { locations, size: values.length });
+    const size = values.length;
+    const complete =
+      previous.grouped &&
+      (size === 0 || Object.hasOwn(locations, size - 1)) &&
+      !Object.hasOwn(locations, size);
+    if (complete || (locations && values.every((_, i) => locations[i])))
+      alignmentByTable.set(counts, { locations, size, complete });
     return counts;
   };
   const counterIds = (table, current, next, size) => {
@@ -374,7 +384,6 @@ function createCoverageMerger(coverage, reportCount) {
       alignmentByTable.set(table, alignment);
     return alignment;
   };
-  let previous;
   return (report) => {
     if (typeof report !== "string") return coverage.merge(report);
     const [version, encoded, counters] = report.split(":");
@@ -408,6 +417,7 @@ function createCoverageMerger(coverage, reportCount) {
 
 const readOnlyReporters = new Set([
   "text",
+  "text-summary",
   fileURLToPath(new URL("./coverage-files-reporter.mjs", import.meta.url)),
 ]);
 
