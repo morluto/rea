@@ -17,7 +17,10 @@ import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { scriptImportClosure } from "../../support/scriptImportClosure.js";
-import { sparseCheckoutFiles, workflowGit } from "../../support/workflowGit.js";
+import {
+  sparseCheckoutFiles,
+  trackedWorkflowFiles,
+} from "../../support/workflowGit.js";
 import {
   packageScriptNames,
   packageVerificationCommand,
@@ -1150,6 +1153,7 @@ it("shares the portable build cache for confirmed Windows tests", () => {
 });
 
 it("keeps the JVM build, Java fixtures and named suites in each matrix checkout", async () => {
+  const patches = await trackedWorkflowFiles("patches");
   for (const [file, job] of [
     ["real-jvm-archives.yml", "archive-selection"],
     ["real-jvm-class-identity.yml", "class-identity"],
@@ -1174,7 +1178,7 @@ it("keeps the JVM build, Java fixtures and named suites in each matrix checkout"
       ".github/actions/npm-cache/action.yml",
       ".agents/skills/reverse-engineer-anything/SKILL.md",
       "package-lock.json",
-      "patches/release-please.patch",
+      ...patches,
       "scripts/prepare.mjs",
       "scripts/verify-jvm.mjs",
       "scripts/verify/jvm/fetch-vineflower.sh",
@@ -1203,11 +1207,7 @@ it("keeps the JVM build, Java fixtures and named suites in each matrix checkout"
 });
 
 it("keeps Windows build and verifier inputs in every standalone native checkout", async () => {
-  const nativeFiles = (
-    await workflowGit(repository, ["ls-files", "-z", "--", "native/windows"])
-  )
-    .split("\0")
-    .filter(Boolean);
+  const nativeFiles = await trackedWorkflowFiles("native/windows");
   expect(nativeFiles.length).toBeGreaterThan(0);
   const inputs = [
     ".gitattributes",

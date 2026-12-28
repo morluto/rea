@@ -21,8 +21,8 @@ import {
   runRequiredGate,
   scopeFlags,
   sparseCheckoutFiles,
+  trackedWorkflowFiles,
   workflowFixtureEnvironment,
-  workflowGit,
 } from "../../support/workflowGit.js";
 import {
   conditionValue,
@@ -743,7 +743,7 @@ it("requires each named SQLite compatibility test while retaining both directory
     "npm-shrinkwrap.json",
     ".npmrc",
     ".github/actions/npm-cache/action.yml",
-    "patches/release-please.patch",
+    ...(await trackedWorkflowFiles("patches")),
     "scripts/prepare.mjs",
     "scripts/lib/release-proposal.mjs",
     "scripts/run-exact-tests.mjs",
@@ -802,7 +802,7 @@ it("keeps portable test inputs while skipping published media, translations and 
   const inputs = [
     ".github/actions/npm-cache/action.yml",
     "package-lock.json",
-    "patches/release-please.patch",
+    ...(await trackedWorkflowFiles("patches")),
     "scripts/ci/test-group.mjs",
     "src/domain/example.test.ts",
     "tests/boundary/example.test.ts",
@@ -1923,27 +1923,23 @@ it("checks out the Android bridge once and adds the REA build only on verificati
   expect(steps.map((step) => step.run).join("\n")).not.toContain(
     "git sparse-checkout",
   );
-  const fixtures = await workflowGit(process.cwd(), [
-    "ls-files",
-    "-z",
-    "--",
-    "bridge/android",
-    "tests/conformance/android",
-    "tests/fixtures/android",
-  ]);
   const bridge = [
     ".gitattributes",
     ".nvmrc",
     "package.json",
     ...(await scriptImportClosure(["scripts/fixtures/android/fetch.mjs"])),
-    ...fixtures.split("\0").filter(Boolean),
+    ...(await trackedWorkflowFiles(
+      "bridge/android",
+      "tests/conformance/android",
+      "tests/fixtures/android",
+    )),
   ];
   const runtime = [
     ".github/actions/portable-build-cache/action.yml",
     ".npmrc",
     ".agents/skills/reverse-engineer-anything/SKILL.md",
     "package-lock.json",
-    "patches/release-please.patch",
+    ...(await trackedWorkflowFiles("patches")),
     "scripts/prepare.mjs",
     "scripts/run-exact-tests.mjs",
     "scripts/verify/android/analysis.mjs",
