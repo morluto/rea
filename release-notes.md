@@ -3372,6 +3372,7 @@
 * **ci:** discover Apple test phases in one pass ([#24002](https://github.com/morluto/rea/issues/24002)) ([7d21227](https://github.com/morluto/rea/commit/7d21227d3b323126757d1382f703d2a0d2ac24a1))
 * **ci:** encode coverage lines as per-file deltas ([#23407](https://github.com/morluto/rea/issues/23407)) ([7003cff](https://github.com/morluto/rea/commit/7003cff8708c8932cfe202ebe5724e895dba2506))
 * **ci:** fetch PR mergeability details concurrently ([#20151](https://github.com/morluto/rea/issues/20151)) ([e476126](https://github.com/morluto/rea/commit/e4761263a76fd4462b0131526dfe99d638373265))
+* **ci:** fetch release proposal history without old trees ([#26116](https://github.com/morluto/rea/issues/26116)) ([a612736](https://github.com/morluto/rea/commit/a6127362aa1358a3c620d1f868a5fdf5d0338f9f))
 * **ci:** fetch the PR merge commit with classifier history ([#26033](https://github.com/morluto/rea/issues/26033)) ([843b25d](https://github.com/morluto/rea/commit/843b25db8e1f8541cea6c2b22761e1c80a237292))
 * **ci:** focus fast checks for PR health reporting ([#21355](https://github.com/morluto/rea/issues/21355)) ([a63b99f](https://github.com/morluto/rea/commit/a63b99f18cf636c93f4af59e215fda6df3c32ba3))
 * **ci:** focus fast tests for scheduled timing and failure reports ([#26117](https://github.com/morluto/rea/issues/26117)) ([93eb431](https://github.com/morluto/rea/commit/93eb4317ebca0326b1e38bea23ef4f1fe7fd92d4))
