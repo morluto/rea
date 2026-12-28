@@ -962,7 +962,10 @@ jobs:
             /*
             !/*/
             /.github/
-            /scripts/
+            ${{ env.SUITE_PASSED == 'true' && '/scripts/ci/' || '/scripts/' }}
+            /scripts/lib/cli-process-environment.mjs
+            /scripts/lib/test-projects.mjs
+            /scripts/verify/source-tokens.mjs
             /src/
             ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'fast' && '!/src/*/' || '' }}
             /src/kernel/
