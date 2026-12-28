@@ -22,7 +22,7 @@ const screenshotMatrixSchema = z
     ),
     start_url: browserScenarioUrlSchema,
     ready_selector: z.string().trim().min(1),
-    viewports: z.array(viewport).min(1).max(8),
+    viewports: z.array(viewport).min(1),
     color_schemes: z
       .array(z.enum(["light", "dark"]))
       .min(1)
@@ -62,14 +62,8 @@ function matrixReason(
 ): string {
   if (!issue) return "invalid_input";
   if (path === "viewports" || path === "color_schemes") {
-    const label = path === "viewports" ? "viewports" : "color schemes";
-    if (issue.code === "too_big") {
-      const recovery =
-        path === "viewports"
-          ? "Split larger requests into separate matrices."
-          : "Use light and dark at most once each.";
-      return `Choose at most ${String(issue.maximum)} ${label}. ${recovery}`;
-    }
+    if (path === "color_schemes" && issue.code === "too_big")
+      return `Choose at most ${String(issue.maximum)} color schemes. Use light and dark at most once each.`;
     if (issue.code === "too_small")
       return path === "viewports"
         ? "Choose at least one viewport."

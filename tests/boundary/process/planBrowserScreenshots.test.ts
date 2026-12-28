@@ -33,6 +33,24 @@ it("prints a usable plan without starting the browser", async () => {
   ]);
 });
 
+it("prints every requested size and theme in caller order", async () => {
+  const viewports = Array.from({ length: 9 }, (_, i) => ({
+    width: 390 + i,
+    height: 844,
+  }));
+  const result = await run(
+    JSON.stringify({ ...matrix, viewports, color_schemes: ["light", "dark"] }),
+  );
+  expect(result.status).toBe(0);
+  expect(result.stderr).toBe("");
+  expect(JSON.parse(result.stdout)).toMatchObject(
+    viewports.flatMap(({ width }) => [
+      { cell_id: width + "x844-light" },
+      { cell_id: width + "x844-dark" },
+    ]),
+  );
+});
+
 it.each([
   [undefined, "file: ENOENT"],
   ['{"private":', "file: invalid JSON"],
@@ -50,16 +68,6 @@ it.each([
       },
     }),
     "start_url.query.0.value: Use an individual browser scenario to declare secret references.",
-  ],
-  [
-    JSON.stringify({
-      ...matrix,
-      viewports: Array.from({ length: 9 }, (_, i) => ({
-        width: 390 + i,
-        height: 844,
-      })),
-    }),
-    "viewports: Choose at most 8 viewports. Split larger requests into separate matrices.",
   ],
   [
     JSON.stringify({ ...matrix, start_url: { url: "file:///private" } }),

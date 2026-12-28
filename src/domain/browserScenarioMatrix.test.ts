@@ -50,12 +50,7 @@ it.each([
   { color_schemes: [] },
   { color_schemes: ["dark", "dark"] },
   { viewports: [...request.viewports, ...request.viewports] },
-  {
-    viewports: Array.from({ length: 9 }, (_, i) => ({
-      width: 320 + i,
-      height: 720,
-    })),
-  },
+  { viewports: [] },
   { viewports: [{ width: 0, height: 720 }] },
   { ready_selector: " " },
   {
