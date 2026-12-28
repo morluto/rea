@@ -48,7 +48,7 @@ import { runInNewContext } from "node:vm";
 for (const scenario of ${JSON.stringify(cases)}) {
   const failure = new Error("selected bridge rejected");
   const errors = [];
-  let action, deepLink, finish, text = "";
+  let action, deepLink, finish, text = "", exports = 0;
   let reply = () => Promise.reject(failure);
   const output = {
     get textContent() { return text; },
@@ -58,7 +58,7 @@ for (const scenario of ${JSON.stringify(cases)}) {
     assert.equal(type, "click"); action = callback;
   }};
   const api = scenario.api === "notes"
-    ? { exportCsv: () => reply() }
+    ? { exportCsv: () => { exports++; return reply(); } }
     : { echo: (value) => { assert.equal(value, "renderer"); return reply(); },
         onDeepLink: (callback) => { deepLink = callback; } };
   runInNewContext(readFileSync(scenario.path, "utf8"), {
@@ -69,14 +69,21 @@ for (const scenario of ${JSON.stringify(cases)}) {
     window: { [scenario.api]: api },
     console: { error: (...arguments_) => errors.push(arguments_) },
   }, { filename: scenario.path });
+  if (scenario.api === "notes") {
+    const canceled = new Event("click", { cancelable: true });
+    canceled.preventDefault();
+    action(canceled);
+    assert.equal(exports, 0);
+    assert.equal(text, "");
+  }
   let completed = new Promise((resolve) => { finish = resolve; });
-  action(); // DOM event dispatch ignores any callback return value.
+  action(new Event("click"));
   await completed;
   assert.equal(text, scenario.failure);
   assert.deepEqual(errors, [[scenario.diagnostic, failure]]);
   reply = () => Promise.resolve(scenario.successfulReply);
   completed = new Promise((resolve) => { finish = resolve; });
-  action();
+  action(new Event("click"));
   await completed;
   assert.equal(text, scenario.success);
   assert.equal(errors.length, 1);
