@@ -2380,7 +2380,7 @@ describe("headless IDA open rejection", () => {
     const result = await client.execute("health", {});
     if (result.ok) throw new Error("Expected the open to be rejected");
     expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "execution_failure",
+      code: "unreadable_output",
       details: {
         diagnostics: { reason: "Input was rejected before creating a session" },
       },
