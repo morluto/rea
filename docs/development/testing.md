@@ -1831,6 +1831,13 @@ the checked-out revision. On older Git or a private repository, checkout
 provides the inputs instead. Both paths disable lazy fetching during
 archive creation. Windows and Termux still build from working files.
 
+Client and Termux archives omit TypeScript tests, their fixture modules and
+unrelated verifier directories. They keep the shared script library, the
+client and emulator helpers, and the npm installer and integrity manifest
+used inside Termux. The Nix archive keeps test and fixture modules and
+CI scripts so the installation check can verify that Nix excludes them
+from the package source.
+
 For edits to the Nix checks and VM fixtures listed in `NIX_CHECK_INPUTS`,
 fast PRs run the archive, registration, toolchain and Nix workflow tests
 alongside affected tests. The Nix workflow still checks both Linux
