@@ -3428,6 +3428,7 @@
 * **ci:** pack short open coverage ranges as integers ([#23597](https://github.com/morluto/rea/issues/23597)) ([2c2d1b6](https://github.com/morluto/rea/commit/2c2d1b66f675ab60996afeebdf842a829dbf5332))
 * **ci:** pack source coordinates in coverage shard reports ([#23394](https://github.com/morluto/rea/issues/23394)) ([2ff539b](https://github.com/morluto/rea/commit/2ff539b809a9a16a782bde223287a8b4d61ff57f))
 * **ci:** pack two-arm coverage branches inline ([#23750](https://github.com/morluto/rea/issues/23750)) ([f15c404](https://github.com/morluto/rea/commit/f15c404b6449dd14bf8fdda1c18d3a56b769161c))
+* **ci:** parse test references only for possible consumers ([#26013](https://github.com/morluto/rea/issues/26013)) ([ed984e5](https://github.com/morluto/rea/commit/ed984e5c9e069fbcd87b16c1629f953ada045f18))
 * **ci:** preload built-in modules for portable PowerShell sessions ([#23335](https://github.com/morluto/rea/issues/23335)) ([c7300b3](https://github.com/morluto/rea/commit/c7300b3d063ab6836bed320e1b746da2ff8493d3))
 * **ci:** preload PowerShell Utility for portable pipeline checks ([#23333](https://github.com/morluto/rea/issues/23333)) ([0f3a1e3](https://github.com/morluto/rea/commit/0f3a1e3f36f74cfa2b499e4725b6d0b2b25ce554))
 * **ci:** prepare timing history fixture responses once ([#23561](https://github.com/morluto/rea/issues/23561)) ([bf7edeb](https://github.com/morluto/rea/commit/bf7edeb7805e5867ae9feb9f92fb9cdd7554e7c7))
