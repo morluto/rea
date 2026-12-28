@@ -1363,11 +1363,40 @@ const requiredNeeds = async () => {
   return { jobs, needs: z.array(z.string()).parse(jobs.required?.needs) };
 };
 
-it("makes the required gate wait for every CI lane, including future additions", async () => {
+it("passes every lane result and only the required outputs to the gate", async () => {
   const { jobs, needs } = await requiredNeeds();
   expect(new Set(needs)).toEqual(
     new Set(Object.keys(jobs).filter((name) => name !== "required")),
   );
+  const gate = stepsSchema
+    .parse(jobs.required?.steps)
+    .find((step) => step.run === "node scripts/ci/required.mjs");
+  const template = z.string().parse(gate?.env?.CI_JOBS);
+  const fields = {
+    changes: [
+      "tier",
+      "test_mode",
+      "confirm_apple_tests",
+      "qualification_run_id",
+      ...(await scopeFlags()),
+    ],
+    build: ["apple_test_gate", "windows_curated"],
+    test: ["windows_test_files"],
+  };
+  const expected = Object.fromEntries(
+    needs.map((job) => [job, { result: `needs.${job}.result` }]),
+  );
+  for (const [job, keys] of Object.entries(fields))
+    Object.assign(expected[job]!, {
+      outputs: Object.fromEntries(
+        keys.map((key) => [key, `needs.${job}.outputs.${key}`]),
+      ),
+    });
+  const bindings = template.replace(
+    /\$\{\{ toJSON\((needs\.[\w.-]+)\) \}\}/gu,
+    '"$1"',
+  );
+  expect(JSON.parse(bindings)).toEqual(expected);
 });
 
 it("runs architecture guards after installing their dependencies", async () => {
