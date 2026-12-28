@@ -3,6 +3,7 @@ name: Notes commands on Windows
 on:
   pull_request:
     paths:
+      - .nvmrc
       - .github/workflows/website-notes-windows.yml
       - website/notes-commands.test.mjs
       - website/public/faq/index.html
