@@ -3504,6 +3504,7 @@
 * **ci:** reduce ZIP compression for fast test reports ([#23949](https://github.com/morluto/rea/issues/23949)) ([6cf82d2](https://github.com/morluto/rea/commit/6cf82d2be674dfbe571862ac4234440c3736b2d5))
 * **ci:** reduce ZIP compression for full coverage reports ([#23358](https://github.com/morluto/rea/issues/23358)) ([0621212](https://github.com/morluto/rea/commit/06212122edbb47011262a7f9b83a29e140836fad))
 * **ci:** reduce ZIP compression for full coverage shard reports ([#23368](https://github.com/morluto/rea/issues/23368)) ([8555c4d](https://github.com/morluto/rea/commit/8555c4d448fe8ffce53cff655f5a99ea6ddefb80))
+* **ci:** reduce Zstandard compression work for indexed coverage reports ([#26142](https://github.com/morluto/rea/issues/26142)) ([c9bda78](https://github.com/morluto/rea/commit/c9bda782df38457f4a6355ade2a6a65bc313af52))
 * **ci:** reduce Zstandard search work for coverage locations ([#26002](https://github.com/morluto/rea/issues/26002)) ([c9fd287](https://github.com/morluto/rea/commit/c9fd28726ba3ebc30a392d86e160ae3c3a30d523))
 * **ci:** release Babel traversal caches between test inventory files ([#24646](https://github.com/morluto/rea/issues/24646)) ([a3f4a73](https://github.com/morluto/rea/commit/a3f4a7370fa570bf6b4e8807b9183881bdb40092))
 * **ci:** resolve coverage tables once per counter group ([#23444](https://github.com/morluto/rea/issues/23444)) ([6e5be6a](https://github.com/morluto/rea/commit/6e5be6a953d74f11108639da642bc39db7823559))
