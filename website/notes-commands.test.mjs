@@ -55,14 +55,19 @@ test(
       join(cwd, "npx.cmd"),
       [
         "@echo off",
-        'if "%3"=="analyze-javascript-application" type fixture.json',
+        'if "%3"=="analyze-javascript-application" if "%~4"==".\\Notes folder" type fixture.json',
         'if "%3"=="trace-application-feature" node -e "process.stdin.pipe(process.stdout)"',
       ].join("\r\n"),
     );
     for (const id of ["javascript-analysis-win", "javascript-trace-win"]) {
       execFileSync(
         "powershell.exe",
-        ["-NoProfile", "-NonInteractive", "-Command", sample(id)],
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          sample(id).replace(".\\notes-example", ".\\Notes folder"),
+        ],
         {
           cwd,
           timeout: 15000,
