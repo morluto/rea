@@ -198,6 +198,7 @@ const timingReportTests = [
   "tests/boundary/filesystem/ciJobTimingsBatch.test.ts",
 ];
 const jobTimings = "scripts/ci/job-timings.mjs";
+const testingGuides = ["docs/development/testing.md", "docs/testing-lanes.md"];
 const routingTests = [
   "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
   "tests/boundary/filesystem/ciChangeScope.test.ts",
@@ -250,6 +251,7 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
   const consumer = "tests/boundary/filesystem/checkouts.test.ts";
   const changed = "tests/evaluation/extra.test.ts";
   const notes = "tests/boundary/filesystem/releaseNotes.test.ts";
+  const guideReader = "tests/evaluation/guideReader.test.ts";
   const common = [
     "tests/boundary/filesystem/ciCachePolicy.test.ts",
     "tests/boundary/filesystem/ciChangeScope.test.ts",
@@ -314,6 +316,8 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
     [changed]: "",
     "CHANGELOG.md": "",
     [notes]: 'readFile("CHANGELOG.md");',
+    ...Object.fromEntries(testingGuides.map((path) => [path, ""])),
+    [guideReader]: 'readFile("docs/testing-lanes.md");',
     "tests/evaluation/unrelated.test.ts": "",
   };
   for (const name of workflows) {
@@ -336,9 +340,17 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
   expect(selectedFiles(plan(paths, sources))).toEqual(
     [...common, checkout, download, consumer, changed].toSorted(),
   );
-  const withNotes = [...paths, "CHANGELOG.md"];
+  const withNotes = [...paths, "CHANGELOG.md", ...testingGuides];
   expect(selectedFiles(plan(withNotes, sources))).toEqual(
-    [...common, checkout, download, consumer, changed, notes].toSorted(),
+    [
+      ...common,
+      checkout,
+      download,
+      consumer,
+      changed,
+      notes,
+      guideReader,
+    ].toSorted(),
   );
   for (const path of withNotes) {
     const { [path]: _removed, ...rest } = sources;
@@ -493,6 +505,8 @@ it.each([
         jobTimings,
         other,
         "CHANGELOG.md",
+        ...testingGuides,
+        "docs/unrelated.md",
         "src/value.ts",
       ].map((file) => [file, ""]),
     );
@@ -506,7 +520,7 @@ it.each([
         );
       }
     }
-    const changed = [...inputs, other, "CHANGELOG.md"];
+    const changed = [...inputs, other, "CHANGELOG.md", ...testingGuides];
     expect(selectedFiles(plan(changed, sources))).toEqual(
       [...owners, other].toSorted(),
     );
@@ -523,7 +537,7 @@ it.each([
           `Missing ${kind} input: ${missing}`,
         );
     }
-    for (const missing of [other, "CHANGELOG.md"]) {
+    for (const missing of [other, "CHANGELOG.md", ...testingGuides]) {
       const { [missing]: _missing, ...rest } = sources;
       expectFullPlan(
         plan(changed, rest),
@@ -540,10 +554,11 @@ it.each([
         plan([...inputs, shared], sources),
         `Shared boundary: ${shared}`,
       );
-    expectFullPlan(
-      plan([...inputs, "src/value.ts"], sources),
-      `Mixed ${kind} change: src/value.ts`,
-    );
+    for (const path of ["src/value.ts", "docs/unrelated.md"])
+      expectFullPlan(
+        plan([...changed, path], sources),
+        `Mixed ${kind} change: ${path}`,
+      );
     for (const otherGroup of [unrelated, jobTimings])
       if (!inputs.includes(otherGroup))
         expect(plan([...inputs, otherGroup], sources)).toMatchObject({
