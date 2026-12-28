@@ -11,6 +11,7 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { compareSelectionShadow } from "./selection-shadow.mjs";
 import { summaryCell, summaryTextLine } from "./summary-text.mjs";
+import { writeTestHistory } from "./test-history-file.mjs";
 import { parseTestSelection } from "./test-selection.mjs";
 
 function parseTimingReport(contents) {
@@ -292,14 +293,8 @@ if (process.env.GITHUB_STEP_SUMMARY) {
 if (workflowPassed && !passed)
   throw new Error("Merged test report does not confirm successful tests");
 
-if (publishesHistory) {
-  await mkdir(historyDirectory, { recursive: true });
-  await writeFile(
-    historyPath,
-    JSON.stringify({
-      version: 1,
-      success: true,
-      files: files.map(({ name, durationMs }) => ({ name, durationMs })),
-    }),
+if (publishesHistory)
+  await writeTestHistory(
+    historyDirectory,
+    files.map(({ name, durationMs }) => ({ name, durationMs })),
   );
-}

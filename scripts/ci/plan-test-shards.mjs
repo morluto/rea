@@ -9,6 +9,7 @@ import {
   projectForTest,
 } from "../lib/test-projects.mjs";
 import { gitRepository } from "./git-repository.mjs";
+import { writeTestHistory } from "./test-history-file.mjs";
 import {
   additionalCheckoutTests,
   isCheckoutTest,
@@ -17,8 +18,16 @@ import {
   testShards,
 } from "./test-selection.mjs";
 
-export async function planTestShardInputs(vitest, tier) {
+export async function planTestShardInputs(vitest, tier, historyOutput) {
   if (tier !== "fast" && tier !== "full") return;
+  const sequencer = new vitest.config.sequence.sequencer(vitest);
+  const durations = await sequencer.readHistory();
+  if (!durations) return;
+  if (historyOutput)
+    await writeTestHistory(
+      historyOutput,
+      Array.from(durations, ([name, durationMs]) => ({ name, durationMs })),
+    );
   const full = tier === "full";
   const root = vitest.config.root;
   const repository = gitRepository(root);
@@ -41,8 +50,7 @@ export async function planTestShardInputs(vitest, tier) {
   const ids = testShards(tier, { mode: "full" }).filter(
     (id) => full || planFastBuiltShard(id).architecture === "arm64",
   );
-  const sequencer = new vitest.config.sequence.sequencer(vitest);
-  const shards = await sequencer.planShards(specs, ids.length);
+  const shards = sequencer.planShards(specs, ids.length, durations);
   if (
     !shards ||
     shards.length !== ids.length ||
@@ -91,7 +99,11 @@ if (import.meta.main) {
       : { project: BUILT_TEST_PROJECTS.map(({ name }) => name) }),
   });
   try {
-    const inputs = await planTestShardInputs(vitest, tier);
+    const inputs = await planTestShardInputs(
+      vitest,
+      tier,
+      process.env.CI_TIMING_OUTPUT_DIRECTORY,
+    );
     if (inputs) process.stdout.write("inputs=" + inputs + "\n");
   } finally {
     await vitest.close();

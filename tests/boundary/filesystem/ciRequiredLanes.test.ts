@@ -993,6 +993,9 @@ it.each([
     expect(plansTests("full", [])).toBe(false);
     expect(plansTests("selected", ["42"])).toBe(false);
     expect(plan?.env?.REA_CI_TEST_HISTORY_DIRECTORY).toBe(
+      ".cache/ci-test-samples",
+    );
+    expect(plan?.env?.CI_TIMING_OUTPUT_DIRECTORY).toBe(
       ".cache/ci-test-history",
     );
     expect(jobs.build?.outputs).toMatchObject({

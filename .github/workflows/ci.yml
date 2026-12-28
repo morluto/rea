@@ -913,7 +913,7 @@ jobs:
           name: ${{ steps.history.outputs.artifact-name }}
           run-id: ${{ fromJSON(steps.history.outputs.run-ids)[0] }}
           github-token: ${{ github.token }}
-          path: .cache/ci-test-history
+          path: ${{ needs.changes.outputs.test_mode == 'full' && '.cache/ci-test-samples' || '.cache/ci-test-history' }}
       - name: Download second timing artifact
         if: fromJSON(steps.history.outputs.run-ids || '[]')[1] != null
         continue-on-error: true
@@ -922,7 +922,7 @@ jobs:
           name: ${{ steps.history.outputs.artifact-name }}
           run-id: ${{ fromJSON(steps.history.outputs.run-ids)[1] }}
           github-token: ${{ github.token }}
-          path: .cache/ci-test-history/previous-2
+          path: .cache/ci-test-samples/previous-2
       - name: Download third timing artifact
         if: fromJSON(steps.history.outputs.run-ids || '[]')[2] != null
         continue-on-error: true
@@ -931,7 +931,7 @@ jobs:
           name: ${{ steps.history.outputs.artifact-name }}
           run-id: ${{ fromJSON(steps.history.outputs.run-ids)[2] }}
           github-token: ${{ github.token }}
-          path: .cache/ci-test-history/previous-3
+          path: .cache/ci-test-samples/previous-3
       - name: Plan portable test checkouts
         id: shards
         if: >-
@@ -939,7 +939,8 @@ jobs:
           needs.changes.outputs.test_mode == 'full' &&
           fromJSON(steps.history.outputs['run-ids'] || '[]')[0] != null
         env:
-          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
+          REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-samples
+          CI_TIMING_OUTPUT_DIRECTORY: .cache/ci-test-history
           CI_TIMING_TIER: ${{ needs.changes.outputs.tier }}
         run: node scripts/ci/plan-test-shards.mjs >> "$GITHUB_OUTPUT"
       - name: Prepare the test distribution
@@ -971,7 +972,6 @@ jobs:
             ${{ steps.runtime.outputs.path }}
             skills/
             .cache/ci-test-history/test-results.json
-            .cache/ci-test-history/previous-*/test-results.json
             docs/public/product-catalog.json
             docs/verification/managed-conformance-*.json
           include-hidden-files: true

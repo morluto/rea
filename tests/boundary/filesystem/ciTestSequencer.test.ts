@@ -164,7 +164,21 @@ async function timedCheckout(
       files: names.map((name) => ({ name, durationMs: 1 })),
     }),
   );
-  const encoded = await planTestShardInputs(vitest, tier);
+  const historyOutput = join(root, "staged");
+  await mkdir(join(root, "previous-2"));
+  await writeFile(
+    join(root, "previous-2", "test-results.json"),
+    JSON.stringify({
+      version: 1,
+      success: true,
+      files: [{ name: names[0], durationMs: 7 }],
+    }),
+  );
+  const encoded = await planTestShardInputs(vitest, tier, historyOutput);
+  const weights = await readTestHistory(historyOutput, root);
+  expect(weights).toEqual(await readTestHistory(root, root));
+  expect(weights?.get(names[0]!)).toBe(4);
+  vi.stubEnv("REA_CI_TEST_HISTORY_DIRECTORY", historyOutput);
   const plan = z
     .record(z.string(), z.object({ files: z.string(), inputs: z.string() }))
     .parse(JSON.parse(encoded ?? "null"));
@@ -212,7 +226,7 @@ it("includes nested test inputs only on the coverage shard that reads them", asy
   }
 });
 
-it("checks timed assignments against Git and only runs the assigned tests", async ({
+it("runs only assigned tests and preserves weights when Git requires a full checkout", async ({
   onTestFinished,
 }) => {
   onTestFinished(() => {
@@ -253,7 +267,13 @@ it("checks timed assignments against Git and only runs the assigned tests", asyn
   }
   await workflowGit(root, ["rm", "--cached", scope]);
   await workflowGit(root, ["commit", "-qm", "leave an untracked test"]);
-  await expect(planTestShardInputs(vitest, "fast")).resolves.toBeUndefined();
+  const fallback = join(root, "fallback");
+  await expect(
+    planTestShardInputs(vitest, "fast", fallback),
+  ).resolves.toBeUndefined();
+  expect(await readTestHistory(fallback, root)).toEqual(
+    await readTestHistory(root, root),
+  );
 });
 
 it("requires a successful v1 timing report and finite durations", () => {
