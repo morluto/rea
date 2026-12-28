@@ -809,14 +809,18 @@ it("reports a member with an unsupported compression method as unavailable and k
 });
 
 cliTest(
-  "names an unreadable ZIP member and extracts its readable siblings by occurrence ID",
+  "names an unreadable ZIP member and extracts the other files by following the advice",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-zip-unreadable-member-");
     const path = join(root, "mixed.zip");
+    const readable = Array.from(
+      { length: 40 },
+      (_, index) => `file-${String(index)}.txt`,
+    ).sort();
     await writeFile(
       path,
       zipArchive([
-        { name: "good.txt", data: "readable bytes" },
+        ...readable.map((name) => ({ name, data: `bytes of ${name}` })),
         { name: "packed.txt", data: "opaque bytes", method: 12 },
         { name: "sealed.jar", data: "opaque bytes", method: 14 },
       ]),
@@ -832,19 +836,24 @@ cliTest(
           "--json",
         ],
       });
-    const occurrenceId = (name: string): string => {
-      const occurrence = inventory.occurrences.find(
-        ({ logical_path }) => logical_path === name,
-      );
-      if (occurrence === undefined) throw new Error(`Expected ${name}`);
-      return occurrence.occurrence_id;
-    };
-    const inventory = await inventoryArtifact(path);
+    const inspected = await cli.run({
+      arguments: ["inspect-artifact", path, "--detail", "complete", "--json"],
+    });
+    expect(inspected.exitCode, inspected.stdout + inspected.stderr).toBe(0);
+    const { occurrences } = artifactInventoryResultSchema.parse(
+      artifactInspectionResultSchema.parse(
+        parseEvidence(inspected.json).normalized_result,
+      ).substeps[0]?.evidence?.normalized_result,
+    );
+    const sealed = occurrences.find(
+      ({ logical_path }) => logical_path === "sealed.jar",
+    );
+    if (sealed === undefined) throw new Error("Expected sealed.jar");
 
     const refusedRoot = join(root, "refused");
     for (const [selection, name, method] of [
       [[], "packed.txt", "method 12"],
-      [[occurrenceId("sealed.jar")], "sealed.jar", "method 14"],
+      [[sealed.occurrence_id], "sealed.jar", "method 14"],
     ] as const) {
       const refused = await extract(refusedRoot, selection);
       expect(refused.exitCode, refused.stdout + refused.stderr).toBe(1);
@@ -852,6 +861,7 @@ cliTest(
       for (const text of [failure.message, failure.remediation.action]) {
         expect(text).toContain(name);
         expect(text).toContain(method);
+        expect(text).toContain("rea inspect-artifact with detail complete");
         expect(text).toContain("--occurrence-id");
       }
       await expect(readdir(refusedRoot)).rejects.toMatchObject({
@@ -860,11 +870,21 @@ cliTest(
     }
 
     const outputRoot = join(root, "extracted");
-    const extracted = await extract(outputRoot, [occurrenceId("good.txt")]);
+    const extracted = await extract(
+      outputRoot,
+      occurrences
+        .filter(
+          ({ entry_kind, hash_status, logical_path }) =>
+            entry_kind === "file" &&
+            hash_status !== "unavailable" &&
+            logical_path !== ".",
+        )
+        .map(({ occurrence_id }) => occurrence_id),
+    );
     expect(extracted.exitCode, extracted.stdout + extracted.stderr).toBe(0);
-    expect(await readdir(outputRoot)).toEqual(["good.txt"]);
-    expect(await readFile(join(outputRoot, "good.txt"), "utf8")).toBe(
-      "readable bytes",
+    expect((await readdir(outputRoot)).sort()).toEqual(readable);
+    expect(await readFile(join(outputRoot, "file-7.txt"), "utf8")).toBe(
+      "bytes of file-7.txt",
     );
   },
 );
@@ -892,7 +912,8 @@ it("keeps the recovery advice when the unreadable ZIP member has a long multi-li
   const { message } = projectAnalysisError(result.error);
   expect(message).toContain(String.raw`"first\nsecond`);
   expect(message).toContain("method 12");
-  expect(message).toContain("inspect_artifact as occurrence_ids");
+  expect(message).toContain("inspect_artifact with detail complete");
+  expect(message).toContain("occurrence_ids");
   expect(message.length).toBeLessThan(1_000);
 });
 

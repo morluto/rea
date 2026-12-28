@@ -345,14 +345,15 @@ const unavailableFileMessage = (
   const selector = spelling.control("occurrence_ids", "extract_artifact");
   const inspect =
     spelling.operationLabel?.("inspect_artifact") ?? "inspect_artifact";
+  const reasons = limitations.map((text) =>
+    /[.!?]$/u.test(text) ? text : `${text}.`,
+  );
   return [
     `Nothing was extracted because ${quotedExcerpt(path, 128)} cannot be read.`,
-    ...(limitations.length === 0
-      ? []
-      : [ellipsisExcerpt(limitations.join(" "), 512)]),
+    ...(reasons.length === 0 ? [] : [ellipsisExcerpt(reasons.join(" "), 512)]),
     available.some(({ artifact_id: id }) => id !== null)
-      ? `To extract the readable files, pass their occurrence IDs from ${inspect} as ${selector}, leaving out files whose hash_status is unavailable.`
-      : "This artifact has no readable file to extract.",
+      ? `To extract the other files, run ${inspect} with detail complete and pass their occurrence IDs as ${selector}. Leave out the root ".", files inside nested archives and files whose hash_status is unavailable.`
+      : "No other file in this artifact could be read.",
   ].join(" ");
 };
 
