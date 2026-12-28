@@ -685,7 +685,9 @@ printf '%s\n' 'C:\Users\runner with spaces\AppData\Local\npm-cache'
           expect(step.if).toBe(setup?.if);
           const npmCiIndex = steps.findIndex(
             (candidate, candidateIndex) =>
-              candidateIndex > index && candidate.run === "npm ci",
+              candidateIndex > index &&
+              typeof candidate.run === "string" &&
+              candidate.run.split("\n").includes("npm ci"),
           );
           expect(
             npmCiIndex,
