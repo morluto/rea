@@ -1418,10 +1418,10 @@ text license files. They also skip the changelog, which Oxfmt ignores.
 The formatter still checks release contribution JSON, license metadata and
 Markdown guides.
 
-Before checking comments, Git batches requests for missing versions by
-summarizing staged changes against each baseline. This prefetch skips
-Markdown, gettext catalogs, JSON and PNG files. The checker still examines
-the full staged diff for renames and reads the source files it needs.
+The comment checker examines the full staged diff for renames. CI then
+batches Git reads for just the source paths the checker needs from each
+baseline and the index. Git may still need other files to detect renames.
+Paths with line breaks skip the batch and are read by object ID.
 
 Deep static checks and Windows typechecking share a checkout. They keep all
 tests, website JavaScript and VitePress source. They skip published pages,
