@@ -894,27 +894,33 @@ it.each([
   },
 );
 
-it("checks unused code after preparing the build without transferring Knip metadata", () => {
+it("prepares test artifacts once and checks unused code only for code builds", async () => {
   const ci = workflows.find(({ file }) => file === "ci.yml");
   const steps = ci?.workflow.jobs?.build?.steps ?? [];
-  const prepare = steps.findIndex(
-    (step) => step.run === "node --run test:prepare",
+  const prepare = "node --run test:prepare";
+  const combined = prepare + " -- knip --continue=dependencies-successful";
+  const builds = steps.filter(
+    (step) =>
+      typeof step.run === "string" &&
+      (step.run.startsWith(prepare) || /\bknip\b/u.test(step.run)),
   );
-  const check = steps.findIndex(
-    (step) => step.run === "node scripts/run-turbo.mjs run knip",
-  );
-  expect(prepare).toBeGreaterThanOrEqual(0);
-  expect(check).toBeGreaterThan(prepare);
-  expect(steps[check]?.["continue-on-error"] ?? false).toBe(false);
-  const condition = z.string().parse(steps[check]?.if);
+  expect(builds.map((step) => step.run)).toEqual([combined, prepare]);
+  for (const step of builds)
+    expect(step["continue-on-error"] ?? false).toBe(false);
   for (const tier of ["fast", "warm", "full"]) {
     for (const code of [true, false]) {
       const needs = { changes: { outputs: { tier, code: String(code) } } };
-      expect(evaluatePolicy(condition, { needs, success: () => true })).toBe(
-        code,
+      const selected = builds.filter((step) =>
+        stepConditionValue(z.string().parse(step.if), { needs }),
       );
+      expect(selected.map((step) => step.run)).toEqual([
+        code ? combined : prepare,
+      ]);
     }
   }
+  expect(JSON.parse(await readFile("turbo.json", "utf8"))).toMatchObject({
+    tasks: { knip: { dependsOn: expect.arrayContaining(["compile"]) } },
+  });
   expect(
     steps.some((step) => step.with?.path === "node_modules/.cache/knip"),
   ).toBe(false);
