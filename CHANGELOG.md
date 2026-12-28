@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Inventory the base block, hive bins and cell framing of a primary Windows registry hive with `inspect_artifact`. Dirty state, a checksum mismatch and incomplete coverage are reported as diagnostics with file offsets, and each hive bin can be extracted. Keys and values are not decoded. [#9424](https://github.com/morluto/rea/issues/9424).
+- Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
+
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Honor cancellation while `inspect_keyed_archive` closes its bundle reader. Keep the decoded archive in the cancellation details and preserve pending cleanup if the close fails. [#1065](https://github.com/morluto/rea/issues/1065).

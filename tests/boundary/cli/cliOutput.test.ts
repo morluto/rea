@@ -521,7 +521,7 @@ describe("CLI output valued-flag parsing", () => {
       ] as const) {
         const result = await cli.run({ arguments: arguments_ });
         expect(result.exitCode).toBe(1);
-        expect(result.stdout).toContain("Unknown flag: --");
+        expect(result.stdout).toContain("Unexpected positional arguments:");
         expect(result.stdout.startsWith("{")).toBe(json);
       }
     },

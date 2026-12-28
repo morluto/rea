@@ -9,7 +9,8 @@ import {
 } from "./lib/test-projects.mjs";
 
 const args = process.argv.slice(2);
-const ciSelected = args[0] === "ci-selected";
+const ciWindowsCurated = args[0] === "ci-windows-curated";
+const ciSelected = args[0] === "ci-selected" || ciWindowsCurated;
 const ciFastBuilt = args[0] === "ci-fast-built";
 const ciWindowsGated = args[0] === "ci-windows-gated";
 const ciInventory = ciFastBuilt || ciWindowsGated;
@@ -24,11 +25,17 @@ if (ciFastBuilt && filter.length > 0)
   throw new Error("Fast built test groups use the configured test inventory");
 if (ciWindowsGated && filter.length > 0)
   throw new Error("Windows-gated test groups use the tracked test inventory");
-const requested = ciWindowsGated
+let requested = ciWindowsGated
   ? (await import("./ci/darwin-gated-tests.mjs")).windowsX64GatedTests(
       process.cwd(),
     )
   : filter;
+if (ciWindowsCurated && process.env.CI_CURATED_WINDOWS_SELECTION) {
+  const { parseTestSelection } = await import("./ci/test-selection.mjs");
+  const plan = parseTestSelection(process.env.CI_CURATED_WINDOWS_SELECTION);
+  if (plan.mode === "selected" && plan.shards === 1)
+    requested = [...new Set([...filter, ...plan.files])];
+}
 const vitest = await createVitest({ ...options, watch: false });
 const signalExitCodes = { SIGINT: 130, SIGTERM: 143 };
 let shutdownSignal;

@@ -103,9 +103,10 @@ export const materializeArtifactInventory = (
 
 export const withArtifactResourceScope = async <T>(
   operation: (resourceScope: ArtifactResourceScope) => Promise<T>,
+  registerCleanup: typeof onTestFinished = onTestFinished,
 ): Promise<T> => {
   const resourceScope = new ArtifactResourceScope();
-  onTestFinished(() => resourceScope.close());
+  registerCleanup(() => resourceScope.close());
   let outcome:
     | { readonly kind: "completed"; readonly value: T }
     | { readonly kind: "failed"; readonly cause: unknown };

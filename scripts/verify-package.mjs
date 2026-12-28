@@ -41,7 +41,7 @@ const fixture = await VerifierFixture.open({
   private: false,
 });
 const workspace = fixture.path;
-if (process.platform === "darwin" && process.arch === "arm64")
+if (process.platform === "darwin")
   fixture.releaseAfter(() => removePackageSubdirectories(workspace));
 const evidenceRoot = join(workspace, "evidence");
 const referenceRoot = join(workspace, "reference-source");
