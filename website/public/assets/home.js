@@ -263,11 +263,26 @@ function initializeShowcaseTabs() {
     if (root.matches(":hover")) animation.pause();
   };
 
+  const activate = (index, focus) => {
+    stopForInteraction();
+    const previous = tabs[current];
+    select(index, focus);
+    const tab = tabs[current];
+    if (tab === previous) return;
+    const target = homeFragmentTarget(window.location.hash);
+    if (!target) return;
+    const url = new URL(window.location.href);
+    if (target === previous) url.hash = tab.id;
+    else if (target.id === previous.getAttribute("aria-controls"))
+      url.hash = tab.getAttribute("aria-controls");
+    else return;
+    window.history.replaceState(window.history.state, "", url);
+  };
+
   tabs.forEach((tab, index) => {
     tab.addEventListener("click", (event) => {
       if (event.defaultPrevented) return;
-      stopForInteraction();
-      select(index, false);
+      activate(index, false);
     });
     tab.addEventListener("keydown", (event) => {
       if (event.defaultPrevented) return;
@@ -282,8 +297,7 @@ function initializeShowcaseTabs() {
       }[event.key];
       if (target === undefined) return;
       event.preventDefault();
-      stopForInteraction();
-      select(target, true);
+      activate(target, true);
     });
   });
   const syncPlayback = () => {
