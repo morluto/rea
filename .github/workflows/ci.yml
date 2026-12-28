@@ -1904,6 +1904,7 @@ jobs:
             /*
             !/CHANGELOG.md
             !/assets/rea-plugin.png
+            !/docs/releases/*.contributions.json
             !/scripts/*website*.py
             !/scripts/verify/advertised-schemas/
             !/website/artwork/*.png

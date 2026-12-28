@@ -944,7 +944,7 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
     "tests/support/analysis-efficiency/mcp-integer-report.mjs",
     "docs/.vitepress/config.ts",
     "docs/assets/readme/hero.jpg",
-    "docs/releases/7.1.0.contributions.json",
+    "docs/releases/notes.md",
     "docs/verification/analysis-efficiency/mcp-integer-allocation.json",
     "website/locales/languages.json",
     "website/public/index.html",
@@ -954,6 +954,7 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
   const selected = await sparseCheckoutFiles(root, rules, [
     ...inputs,
     ...unusedVerificationInputs,
+    "docs/releases/7.1.0.contributions.json",
     "src/application/unrelated.test.ts",
     "tests/boundary/unrelated.test.ts",
     "website/artwork/rea-social-preview.png",
