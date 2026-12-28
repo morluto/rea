@@ -1,9 +1,11 @@
-import { readFile, statfs, writeFile } from "node:fs/promises";
+import { readFile, rm, statfs, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { setImmediate } from "node:timers/promises";
 import { join } from "node:path";
 import { expect, it, vi, onTestFinished } from "vitest";
 import { expectRemoved } from "../support/expectRemoved.js";
+import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
+import { ProviderCleanupError } from "../../src/domain/providerCleanupError.js";
 import { createEvidence } from "../../src/domain/evidence.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
 import type { ArtifactResourceScope } from "../../src/resources/index.js";
@@ -219,6 +221,85 @@ it("reserves disk blocks across workers and drains active inspections before cle
   expect(finished).toEqual(["b", "c", "a"]);
   expect(removedEarly).toBe(false);
 });
+
+const completedReport = {
+  summary: { total: 3, succeeded: 3, failed: 0 },
+  items: manifest.items.map(({ id, path }) => ({
+    id,
+    path,
+    status: "ok",
+    result: evidence,
+  })),
+};
+
+it("stops readback on cancellation and retains the ordered records already read", async () => {
+  const { options, controller, directory } = batchFixture();
+  const reads = vi
+    .spyOn(options.host, "readFile")
+    .mockImplementationOnce(async (path) => {
+      const data = await readFile(path);
+      controller.abort();
+      return data;
+    });
+  const outcome = await runArtifactBatch(manifest, options);
+  await expectRemoved(directory());
+  expect(reads).toHaveBeenCalledTimes(1);
+  if (outcome.ok) throw new Error("Expected readback cancellation");
+  expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(outcome.error).toMatchObject({
+    operation: "batch-artifacts",
+    cause: controller.signal.reason,
+    cleanupIncomplete: false,
+  });
+  expect(outcome.error.partialObservation).toEqual({
+    summary: completedReport.summary,
+    items: completedReport.items.slice(0, 1),
+  });
+});
+
+it("retains the completed report when cancellation arrives during successful cleanup", async () => {
+  const { options, controller, directory } = batchFixture();
+  vi.spyOn(options.host, "rm").mockImplementationOnce(async (path, flags) => {
+    controller.abort();
+    await rm(path, flags);
+  });
+  const outcome = await runArtifactBatch(manifest, options);
+  await expectRemoved(directory());
+  if (outcome.ok) throw new Error("Expected cleanup cancellation");
+  expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(outcome.error.cleanupIncomplete).toBe(false);
+  expect(outcome.error.partialObservation).toEqual(completedReport);
+});
+
+it.each([false, true])(
+  "retains the completed report and retries failed cleanup with cancellation=%s",
+  async (cancel) => {
+    const { options, controller, directory } = batchFixture();
+    vi.spyOn(options.host, "rm").mockImplementationOnce(async () => {
+      if (cancel) controller.abort();
+      throw new Error("busy");
+    });
+    const outcome = await runArtifactBatch(manifest, options);
+    if (outcome.ok) throw new Error("Expected cleanup failure");
+    const { error } = outcome;
+    expect(error.cleanupIncomplete).toBe(true);
+    expect(error.cleanupResources).toEqual([directory()]);
+    if (cancel) {
+      expect(error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
+      expect(error.cleanupPrimary?.cause).toBe(controller.signal.reason);
+    } else {
+      expect(error).toBeInstanceOf(ProviderCleanupError);
+    }
+    expect(error.partialObservation).toEqual(completedReport);
+    await options.retainCleanup.mock.calls[0]?.[0].close();
+    await expectRemoved(directory());
+    expect(error.cleanupIncomplete).toBe(false);
+    if (cancel)
+      expect(error.cleanupPrimary?.partialObservation).toBe(
+        error.partialObservation,
+      );
+  },
+);
 
 it("retains the stage for retry when reading fails and cancellation arrives during failed cleanup", async () => {
   const { options, controller, directory } = batchFixture();

@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSingleEntryZip } from "../../tests/fixtures/zipNames.js";
 import { serveInProcessCli } from "../../tests/support/cli/serveInProcessCli.js";
+import { expectRemoved } from "../../tests/support/expectRemoved.js";
 import {
   createTestWorkspace,
   removeTestWorkspace,
   type TestWorkspace,
 } from "../../tests/support/workspace/workspaceFixture.js";
+import * as batch from "../application/artifacts/ArtifactBatch.js";
 import { createDirectAnalysis } from "../composition/directAnalysis.js";
 import { analysisErrorProjectionSchema } from "../domain/analysisErrorProjectionSchema.js";
 import { CLI_COMMAND_REGISTRATIONS } from "./cliCommandRegistrations.js";
 import { createCliShell } from "./cliShell.js";
+import { closeCliResources } from "./cliResources.js";
 
 let workspace: TestWorkspace;
 
@@ -95,6 +98,41 @@ it("returns ordered Evidence after a failed item and exits nonzero", async () =>
       artifact_limits: valid.artifact_limits,
     },
   ]);
+});
+
+it("emits the completed report in the cleanup error and retries staging removal", async () => {
+  const { run } = await command();
+  const item = { id: "missing", path: workspace.path("missing.zip") };
+  const host = batch.createArtifactBatchHost();
+  const remove = vi.spyOn(host, "rm").mockRejectedValueOnce(new Error("busy"));
+  const runBatch = batch.runArtifactBatch;
+  const spy = vi
+    .spyOn(batch, "runArtifactBatch")
+    .mockImplementationOnce((manifest, options) =>
+      runBatch(manifest, { ...options, host }),
+    );
+  try {
+    const { stdout, exitCode } = await run(
+      JSON.stringify({ items: [item] }),
+      "--json",
+    );
+    expect(exitCode).toBe(1);
+    expect(JSON.parse(stdout)).toMatchObject({
+      code: "cleanup_incomplete",
+      details: {
+        partial_observation: {
+          summary: { total: 1, succeeded: 0, failed: 1 },
+          items: [
+            { ...item, status: "error", error: { code: "target_unavailable" } },
+          ],
+        },
+      },
+    });
+  } finally {
+    spy.mockRestore();
+    await closeCliResources();
+  }
+  await expectRemoved(remove.mock.calls[0]?.[0].toString());
 });
 
 it("succeeds with no items and with a directory using the default concurrency", async () => {

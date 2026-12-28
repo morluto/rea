@@ -10,7 +10,9 @@ import type {
   ArtifactBatchManifest,
 } from "../../domain/artifactBatchManifest.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { analysisErrorWithCancellation } from "../../domain/analysisErrorCancellation.js";
 import { analysisErrorWithCleanupDependencies } from "../../domain/analysisErrorCleanup.js";
+import { InternalInvariantError } from "../../domain/internalInvariant.js";
 import {
   AnalysisOutputError,
   cancelledBy,
@@ -131,7 +133,7 @@ const requireReportHeadroom = (bytes: number, host: BatchHost) => {
     );
 };
 
-const inspectBatch = async (
+const stageBatch = async (
   directory: string,
   manifest: ArtifactBatchManifest,
   { concurrency, signal, inspect }: BatchOptions,
@@ -142,6 +144,7 @@ const inspectBatch = async (
   const file = (index: number) => join(directory, `${index}.json`);
   const pending = manifest.items.entries();
   let succeeded = 0;
+  let cancelledDuringInspection = false;
   let bytes = 0;
   let blocks = 0;
   let failure: { cause: unknown } | undefined;
@@ -150,6 +153,8 @@ const inspectBatch = async (
       for (const [index, item] of pending) {
         if (failure) return;
         const record = await inspectItem(item, signal, inspect);
+        cancelledDuringInspection ||=
+          record.status === "error" && record.error.code === "cancelled";
         if (failure) return;
         const size = jsonByteLength(record);
         bytes += size;
@@ -184,18 +189,18 @@ const inspectBatch = async (
   );
   if (failure) throw failure.cause;
   requireReportHeadroom(bytes, host);
-  const items: ArtifactBatchRecord[] = [];
-  for (const [index] of manifest.items.entries()) {
-    const path = file(index);
-    const parsed = parseUtf8Json(await host.readFile(path), operation, path);
-    if (!parsed.ok) throw parsed.cause;
-    items.push(recordSchema.parse(parsed.value));
-  }
-  return { summary: { total, succeeded, failed: total - succeeded }, items };
+  return {
+    summary: { total, succeeded, failed: total - succeeded },
+    file,
+    cancelledDuringInspection,
+  };
 };
 
 type BatchOutcome = Result<
-  Awaited<ReturnType<typeof inspectBatch>>,
+  {
+    summary: { total: number; succeeded: number; failed: number };
+    items: ArtifactBatchRecord[];
+  },
   AnalysisError
 >;
 
@@ -209,11 +214,32 @@ export const runArtifactBatch = async (
   let directory: string | undefined;
   let outcome: BatchOutcome;
   let cleanup: ProviderCleanupError | undefined;
+  let finalizationSignal: AbortSignal | undefined;
+  let partialSummary:
+    | { total: number; succeeded: number; failed: number }
+    | undefined;
+  const items: ArtifactBatchRecord[] = [];
   try {
     directory = await host.mkdtemp(join(tmpdir(), "rea-artifact-report-"));
-    outcome = ok(await inspectBatch(directory, manifest, options, host));
+    const { summary, file, cancelledDuringInspection } = await stageBatch(
+      directory,
+      manifest,
+      options,
+      host,
+    );
+    partialSummary = summary;
+    if (!cancelledDuringInspection) finalizationSignal = options.signal;
+    for (const [index] of manifest.items.entries()) {
+      if (finalizationSignal?.aborted) break;
+      const path = file(index);
+      const parsed = parseUtf8Json(await host.readFile(path), operation, path);
+      if (!parsed.ok) throw parsed.cause ?? new Error(parsed.error);
+      items.push(recordSchema.parse(parsed.value));
+    }
+    outcome = ok({ summary, items });
   } catch (cause: unknown) {
-    outcome = err(
+    if (cause instanceof InternalInvariantError) throw cause;
+    const failure =
       cause instanceof AnalysisError
         ? cause
         : new AnalysisOutputError(
@@ -224,7 +250,11 @@ export const runArtifactBatch = async (
               remediationAction:
                 "Check free space and permissions in the temporary directory and retry.",
             },
-          ),
+          );
+    outcome = err(
+      partialSummary !== undefined && items.length > 0
+        ? failure.retainPartialObservation({ summary: partialSummary, items })
+        : failure,
     );
   } finally {
     if (directory !== undefined) {
@@ -252,10 +282,23 @@ export const runArtifactBatch = async (
       }
     }
   }
+  if (finalizationSignal?.aborted)
+    outcome = outcome.ok
+      ? err(
+          cancelledBy(operation, finalizationSignal, {
+            partialObservation: outcome.value,
+          }),
+        )
+      : err(
+          analysisErrorWithCancellation(
+            outcome.error,
+            cancelledBy(operation, finalizationSignal),
+          ),
+        );
   if (cleanup === undefined) return outcome;
   return err(
     outcome.ok
-      ? cleanup
+      ? cleanup.retainPartialObservation(outcome.value)
       : analysisErrorWithCleanupDependencies(outcome.error, cleanup, operation),
   );
 };
