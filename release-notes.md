@@ -6328,6 +6328,7 @@
 * **http3:** verify reset and partial-response capture semantics ([#4924](https://github.com/morluto/rea/issues/4924)) ([6fc8ab1](https://github.com/morluto/rea/commit/6fc8ab1a35951e130899a44946f8c85bbce93f17))
 * **ida:** check registration constraints on the doctor function ([#25966](https://github.com/morluto/rea/issues/25966)) ([fdbc040](https://github.com/morluto/rea/commit/fdbc040a543a7a3b050500a45f36dd05e6d0dff0))
 * **ida:** check verifier values without launching the verifier ([#25957](https://github.com/morluto/rea/issues/25957)) ([dca6eb2](https://github.com/morluto/rea/commit/dca6eb2516dfbe3f87558c7283f9c6cfe341d4b1))
+* **ida:** check why session requests are refused ([#26306](https://github.com/morluto/rea/issues/26306)) ([e8e6862](https://github.com/morluto/rea/commit/e8e6862c2b8e9778a2b41a98bd60c78920101f4f))
 * **ida:** share the transport failure steps ([#24876](https://github.com/morluto/rea/issues/24876)) ([1bacf83](https://github.com/morluto/rea/commit/1bacf8374ee66eeaf2c9d3f785805d825c01545c))
 * **ida:** share Windows fixture cleanup ([4e1766f](https://github.com/morluto/rea/commit/4e1766f4030d3123277710ff3809410a81237570))
 * **il2cpp:** reuse schema checks and verify native report identity ([#25172](https://github.com/morluto/rea/issues/25172)) ([a21f919](https://github.com/morluto/rea/commit/a21f91987949ed382ce2b91a96370f5cd2e5e3bb))
