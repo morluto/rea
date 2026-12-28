@@ -2782,13 +2782,14 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   );
   await writeFile(
     join(root, "vitest.config.mjs"),
-    'export default { test: { globals: true, fsModuleCache: false, coverage: { include: ["logic.js", "nested/unused.js"] } } };',
+    'export default { test: { globals: true, fsModuleCache: false, coverage: { include: ["logic.js", "nested/logic.js", "nested/unused.js"] } } };',
   );
   await writeFile(
     join(root, "logic.js"),
     "export const sign = x => x > 0 ? 1 : -1;",
   );
   await mkdir(join(root, "nested"));
+  await writeFile(join(root, "nested/logic.js"), "export const answer = 42;");
   const unusedName = "unused".repeat(48_000);
   await writeFile(
     join(root, "nested/unused.js"),
@@ -2872,6 +2873,10 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   expect(page).toContain("東京🚀");
   const index = await readPage("index.html");
   expect(index).toContain("logic.js");
+  const detail = await readPage("logic.js.html");
+  const nestedIndex = await readPage("nested/index.html");
+  const nestedDetail = await readPage("nested/logic.js.html");
+  expect(nestedDetail).not.toBe(detail);
   await rm(join(root, "coverage"), { recursive: true });
   await expect(
     run([
@@ -2888,6 +2893,9 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
   expect(await readFile(summaryPath, "utf8")).toBe(summaryText);
   expect(await readFile(join(root, "coverage/lcov.info"), "utf8")).toBe(info);
   expect(await readPage("index.html")).toBe(index);
+  expect(await readPage("logic.js.html")).toBe(detail);
+  expect(await readPage("nested/index.html")).toBe(nestedIndex);
+  expect(await readPage("nested/logic.js.html")).toBe(nestedDetail);
   expect(await readPage("nested/unused.js.html")).toBe(page);
 });
 

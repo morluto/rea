@@ -40,15 +40,24 @@ function bufferedWriter(writer, open) {
 function directoryLinks(mapper) {
   const cached = Object.create(mapper);
   const links = new Map();
+  let pageNode;
+  let pagePath;
   let directory;
-  cached.relativePath = (source, target) => {
-    const dir = dirname(mapper.getPath(source));
+  cached.getPath = (source) => {
+    if (source === pageNode || source === pagePath) return pagePath;
+    pagePath = mapper.getPath(source);
+    pageNode = source;
+    const dir = dirname(pagePath);
     if (dir !== directory) {
       links.clear();
       directory = dir;
     }
+    return pagePath;
+  };
+  cached.relativePath = (source, target) => {
+    const from = cached.getPath(source);
     if (!links.has(target))
-      links.set(target, mapper.relativePath(source, target));
+      links.set(target, mapper.relativePath(from, target));
     return links.get(target);
   };
   return cached;
