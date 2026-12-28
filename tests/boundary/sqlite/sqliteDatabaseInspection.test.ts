@@ -1488,3 +1488,108 @@ it("omits index terms by default and returns ordered pragma_index_xinfo terms wh
     expect(Array.isArray(index.terms)).toBe(true);
   }
 });
+
+const createAttachedSchemaDatabase = async (sql: string): Promise<string> => {
+  const workspace = await createTestWorkspace("rea-sqlite-attached-");
+  onTestFinished(() => removeTestWorkspace(workspace.root));
+  const path = workspace.path("attached.db");
+  const application = new DatabaseSync(":memory:");
+  try {
+    application.prepare("ATTACH ? AS app").run(path);
+    application.exec(`
+      CREATE TABLE app.messages(id INTEGER PRIMARY KEY, body TEXT);
+      CREATE INDEX app.messages_body ON messages(body);
+      INSERT INTO app.messages VALUES (1, 'kept');
+      ${sql}
+      CREATE TABLE app.later(value TEXT UNIQUE);
+    `);
+  } finally {
+    application.close();
+  }
+  return path;
+};
+
+it.each([
+  {
+    kind: "view",
+    sql: "CREATE VIEW app.recent AS SELECT body FROM app.messages;",
+    stored: {
+      views: [
+        {
+          name: "recent",
+          sql: "CREATE VIEW recent AS SELECT body FROM app.messages",
+        },
+      ],
+      triggers: [],
+    },
+  },
+  {
+    kind: "trigger",
+    sql: "CREATE TRIGGER app.recent AFTER INSERT ON messages BEGIN SELECT body FROM app.messages; END;",
+    stored: {
+      views: [],
+      triggers: [
+        {
+          name: "recent",
+          table: "messages",
+          sql: "CREATE TRIGGER recent AFTER INSERT ON messages BEGIN SELECT body FROM app.messages; END",
+        },
+      ],
+    },
+  },
+])(
+  "reads tables and rows when a $kind names the schema its application attaches",
+  async ({ kind, sql, stored }) => {
+    const path = await createAttachedSchemaDatabase(sql);
+    const result = inspectFixture(path, {
+      schema_scope: "database",
+      table: "messages",
+    });
+    expect(result.schema).toMatchObject({
+      tables: [{ name: "messages" }, { name: "later" }],
+      indexes: [{ name: "messages_body" }, { table: "later" }],
+      ...stored,
+    });
+    expect(result.rows?.values.map(rowValues)).toEqual([["1", "kept"]]);
+    expect(result.limitations).toContainEqual(
+      expect.stringContaining(
+        `${kind} recent cannot reference objects in database app`,
+      ),
+    );
+  },
+);
+
+it.each([
+  { type: "table", name: "later", sql: "CREATE TABLE later(" },
+  {
+    type: "index",
+    name: "messages_body",
+    sql: "CREATE INDEX messages_body ON messages(absent)",
+  },
+])(
+  "still reports a malformed $type behind a view naming an attached schema",
+  async ({ type, name, sql }) => {
+    const path = await createAttachedSchemaDatabase(
+      "CREATE VIEW app.recent AS SELECT body FROM app.messages;",
+    );
+    const editor = new DatabaseSync(path, { defensive: false });
+    try {
+      editor.exec("PRAGMA writable_schema = ON");
+      editor
+        .prepare("UPDATE sqlite_schema SET sql = ? WHERE name = ?")
+        .run(sql, name);
+      if (type === "index")
+        editor.exec(
+          "UPDATE sqlite_schema SET rowid = 1000 WHERE name = 'messages_body'",
+        );
+    } finally {
+      editor.close();
+    }
+    expect(() => inspectFixture(path)).toThrowError(
+      expect.objectContaining({
+        reason: "malformed",
+        message: `SQLite cannot load stored ${type} "${name}"`,
+      }),
+    );
+  },
+);

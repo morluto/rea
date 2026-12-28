@@ -15,6 +15,7 @@ import {
   type SqliteValue,
 } from "../domain/sqlite/sqliteDatabase.js";
 import {
+  SQLITE_CORRUPT,
   SQLITE_DATABASE_LIMITS,
   SQLITE_ERROR,
   SQLITE_TOOBIG,
@@ -1070,13 +1071,61 @@ const readRows = (
   return rows;
 };
 
+const FOREIGN_SCHEMA_REFERENCE =
+  /^malformed database schema \(.*\) - (?:view|trigger) .* cannot reference objects in database /su;
+
+const foreignSchemaReference = (cause: unknown): string | undefined => {
+  if (sqlitePrimaryResultCode(cause) !== SQLITE_CORRUPT) return undefined;
+  const message = errorMessage(cause);
+  return FOREIGN_SCHEMA_REFERENCE.test(message) ? message : undefined;
+};
+
+const requireLoadedTablesAndIndexes = (db: DatabaseSync): void => {
+  const missing = z
+    .object({ type: z.string(), name: z.string() })
+    .optional()
+    .parse(
+      db
+        .prepare(
+          `SELECT type, name FROM main.sqlite_schema AS stored
+           WHERE (type = 'table' AND name NOT IN (
+             SELECT name FROM temp.pragma_table_list
+             WHERE schema = 'main' AND type <> 'view'
+           )) OR (type = 'index' AND NOT EXISTS (
+             SELECT 1 FROM temp.pragma_index_xinfo(stored.name, 'main')
+           )) LIMIT 1`,
+        )
+        .get(),
+    );
+  if (missing !== undefined)
+    throw new SqliteInspectionFailure(
+      "malformed",
+      `SQLite cannot load stored ${missing.type} ${JSON.stringify(missing.name)}`,
+    );
+};
+
 export const inspectSqliteDatabaseSnapshot = (
   snapshotPath: string,
   input: InspectSqliteDatabaseInput,
 ): Inspection => {
   if (statSync(snapshotPath).size === 1) throw new SqliteNotADatabaseFailure();
+  try {
+    return inspectSnapshot(snapshotPath, input);
+  } catch (cause: unknown) {
+    const reference = foreignSchemaReference(cause);
+    if (reference === undefined) throw cause;
+    return inspectSnapshot(snapshotPath, input, reference);
+  }
+};
+
+const inspectSnapshot = (
+  snapshotPath: string,
+  input: InspectSqliteDatabaseInput,
+  foreignReference?: string,
+): Inspection => {
   const db = new DatabaseSync(snapshotPath, {
     readOnly: true,
+    ...(foreignReference === undefined ? {} : { defensive: false }),
     allowExtension: false,
     readBigInts: true,
     enableDoubleQuotedStringLiterals: false,
@@ -1099,6 +1148,7 @@ export const inspectSqliteDatabaseSnapshot = (
         "unavailable",
         "SQLite inspection requires the native DatabaseSync.limits API to bound untrusted values and SQL. Run REA on a supported Node.js 24.x or 26.x runtime.",
       );
+    if (foreignReference !== undefined) db.exec("PRAGMA writable_schema=ON;");
     db.exec(
       "PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA mmap_size=0; PRAGMA cell_size_check=ON; BEGIN;",
     );
@@ -1116,6 +1166,12 @@ export const inspectSqliteDatabaseSnapshot = (
       "Selected rows are a bounded sample; rows.order names the order they were read in, and rows.next_row_offset is null either when the window reaches the end or when rows.order is unspecified, so a truncated sample with no stated order cannot be paged further. Text display may replace invalid sequences; bytes_hex and encoding preserve SQLite's text byte representation, not original on-disk page offsets.",
       `Resource boundaries: at most two concurrent inspections per provider; combined input ${String(input.producer_limits?.input_bytes ?? DEFAULT_SQLITE_INPUT_BYTES)} bytes per inspection (producer_limits.input_bytes), complete worker JSON 16 MiB, native SQLite value/record and SQL statement lengths 16 MiB, owned-worker JavaScript heap ${String(SQLITE_DATABASE_LIMITS.workerHeapMiB)} MiB. The parent applies a separate supervised worker deadline, reported in worker_timeout_ms. These are distinct from total resident memory; an overall native SQLite heap cap is not claimed. Failures return no partial success.`,
     ];
+    if (foreignReference !== undefined) {
+      requireLoadedTablesAndIndexes(db);
+      limitations.push(
+        `SQLite cannot load every view or trigger when this file is opened on its own: ${foreignReference}. An application normally attaches it under that schema name. Tables and indexes were loaded; stored view and trigger statements are reported without checking that SQLite accepts them.`,
+      );
+    }
     const budget = new OutputBudget();
     const { schema, selectedTable } = readSchema(db, input, {
       budget,
