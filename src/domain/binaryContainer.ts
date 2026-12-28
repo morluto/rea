@@ -301,6 +301,9 @@ export type ImageSection = {
     }
 );
 
+export const isFileBackedReadOnlySection = (section: ImageSection): boolean =>
+  section.file_backed && section.read_only;
+
 export const imageSectionHoldsInstructions = (
   section: ImageSection,
 ): boolean => {

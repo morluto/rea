@@ -317,11 +317,15 @@ export class GpuInventory {
         (row.target !== null && this.#selectedTargets.has(row.target)))
     );
   }
-  #stopShaderScan(parameter: string, limit: number): void {
-    const message = `Shader candidate discovery stopped at ${parameter} (${String(limit)}). Inspect a smaller host or raise ${parameter} within its supported range.`;
+  #limitDiscovery(message: string): void {
     this.#retain(message);
     this.limitations.push(message);
     this.discovery = "partial";
+  }
+  #stopShaderScan(parameter: string, limit: number): void {
+    this.#limitDiscovery(
+      `Shader candidate discovery stopped at ${parameter} (${String(limit)}). Inspect a smaller host or raise ${parameter} within its supported range.`,
+    );
     this.#shaderScanStopped = true;
   }
   async #shaders(
@@ -429,13 +433,24 @@ export class GpuInventory {
       );
       for (const [index, section] of image.sections.entries()) {
         this.examined_sections++;
-        if (section.format === "macho" && section.read_only)
-          await this.#shaders(source, {
-            index,
-            name: section.section_name,
-            offset: section.offset,
-            size: section.size,
-          });
+        if (
+          section.format !== "macho" ||
+          !section.read_only ||
+          section.declared_range.size === 0n
+        )
+          continue;
+        if (!section.file_backed) {
+          this.#limitDiscovery(
+            `Read-only Mach-O section ${String(index)} has a range outside its segment or file and was skipped during shader discovery.`,
+          );
+          continue;
+        }
+        await this.#shaders(source, {
+          index,
+          name: section.section_name,
+          offset: section.offset,
+          size: section.size,
+        });
       }
       return "macho";
     }
@@ -481,10 +496,9 @@ export class GpuInventory {
           }
           if (!isGpuSection(section.name)) continue;
           if (!section.file_backed || section.compressed) {
-            this.discovery = "partial";
-            const message = `GPU section ${section.index} has no supported uncompressed file range`;
-            this.#retain(message);
-            this.limitations.push(message);
+            this.#limitDiscovery(
+              `GPU section ${section.index} has no supported uncompressed file range`,
+            );
             continue;
           }
           const offset = gpuCount(section.offset),
@@ -560,6 +574,7 @@ export class GpuInventory {
           }
         }
         for (const section of directory.sections) {
+          if (section.size === 0n) continue;
           if (section.name !== null && isGpuSection(section.name)) continue;
           if (
             !(elf
@@ -568,10 +583,9 @@ export class GpuInventory {
           )
             continue;
           if (!section.file_backed || section.compressed) {
-            this.discovery = "partial";
-            const message = `Read-only section ${String(section.index)} has no uncompressed file range for shader discovery.`;
-            this.#retain(message);
-            this.limitations.push(message);
+            this.#limitDiscovery(
+              `Read-only section ${String(section.index)} has no uncompressed file range for shader discovery.`,
+            );
             continue;
           }
           await this.#shaders(source, {

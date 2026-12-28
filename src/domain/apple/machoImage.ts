@@ -305,10 +305,10 @@ const machoImageSection = ({
     : declaredRange;
   const fileBacked = range.file_backed && backing.issue === null;
   const readOnly =
-    fileBacked &&
     (protection & 1) !== 0 &&
     (protection & 2) === 0 &&
-    (flags & 0x80000400) === 0;
+    (flags & 0x80000400) === 0 &&
+    !backing.zeroFill;
   return {
     format: "macho",
     name,

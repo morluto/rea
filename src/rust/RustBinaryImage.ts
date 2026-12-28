@@ -1,6 +1,7 @@
-import type {
-  BinaryContainer,
-  ImageSection,
+import {
+  isFileBackedReadOnlySection,
+  type BinaryContainer,
+  type ImageSection,
 } from "../domain/binaryContainer.js";
 import { malformedInput, unsupportedInput } from "../domain/parseFailure.js";
 import { keyedBy, uniqueKeyed } from "../domain/keyedCollection.js";
@@ -217,7 +218,7 @@ const nativeLayoutFromContainer = (
                 : undefined,
           },
     compiler_strings: [
-      ...container.sections.filter((section) => section.read_only),
+      ...container.sections.filter(isFileBackedReadOnlySection),
       ...(container.format === "elf"
         ? (container.load_regions ?? [])
             .filter((region) => region.read && !region.write && !region.execute)

@@ -22,6 +22,23 @@ const inspect = async (
   return { inventory, format };
 };
 
+const peSection = 64 + 24 + 240;
+const readOnlyPe = (payload: Buffer) => {
+  const bytes = peGpuFixture(payload);
+  bytes.write(".rdata\0\0", peSection);
+  bytes.writeUInt32LE(0x40000040, peSection + 36);
+  return bytes;
+};
+
+const machoSection = 32 + 72;
+const readOnlyMacho = () => {
+  const { bytes, headerOffset } = createGoBinaryFixture({ format: "macho" });
+  bytes.writeUInt32LE(1, 92);
+  bytes.write("__const\0", machoSection);
+  dxbcFixture().copy(bytes, headerOffset);
+  return { bytes, headerOffset };
+};
+
 it("finds unaligned and split headers in PE read-only data and rejects invalid lookalikes", async () => {
   const badSpirv = spirvFixture(),
     badDxbc = dxbcFixture();
@@ -29,7 +46,7 @@ it("finds unaligned and split headers in PE read-only data and rejects invalid l
   badDxbc.writeUInt32LE(0xffffffff, 28);
   const shortDxbc = dxbcFixture().subarray(0, 32);
   const start = CONTAINER_SCAN_CHUNK_BYTES - 3;
-  const bytes = peGpuFixture(
+  const bytes = readOnlyPe(
     Buffer.concat([
       Buffer.alloc(start),
       dxbcFixture(),
@@ -39,9 +56,6 @@ it("finds unaligned and split headers in PE read-only data and rejects invalid l
       shortDxbc,
     ]),
   );
-  const section = 64 + 24 + 240;
-  bytes.write(".rdata\0\0", section);
-  bytes.writeUInt32LE(0x40000040, section + 36);
   const { inventory } = await inspect(bytes);
   expect(inventory.discovery).toBe("complete");
   expect(inventory.objects).toMatchObject([
@@ -64,7 +78,7 @@ it("finds unaligned and split headers in PE read-only data and rejects invalid l
   expect(
     (await inspect(bytes, { max_work_bytes: 1024 })).inventory.discovery,
   ).toBe("partial");
-  bytes.writeUInt32LE(0xc0000040, section + 36);
+  bytes.writeUInt32LE(0xc0000040, peSection + 36);
   expect((await inspect(bytes)).inventory.objects).toEqual([]);
 });
 it("charges rejected shader headers against the visit budget", async () => {
@@ -103,12 +117,10 @@ it("scans ELF allocated read-only data and skips writable or executable sections
   ]);
 });
 it("uses the thin Mach-O segment protections and section range", async () => {
-  const { bytes, headerOffset } = createGoBinaryFixture({ format: "macho" });
-  bytes.writeUInt32LE(1, 92);
-  bytes.write("__const\0", 104);
-  dxbcFixture().copy(bytes, headerOffset);
+  const { bytes, headerOffset } = readOnlyMacho();
   const { inventory, format } = await inspect(bytes);
   expect(format).toBe("macho");
+  expect(inventory.discovery).toBe("complete");
   expect(inventory.objects).toMatchObject([
     {
       kind: "dxbc-candidate",
@@ -118,3 +130,51 @@ it("uses the thin Mach-O segment protections and section range", async () => {
   bytes.writeUInt32LE(3, 92);
   expect((await inspect(bytes)).inventory.objects).toEqual([]);
 });
+
+it.each(["segment", "file"])(
+  "reports a read-only Mach-O section extending beyond the %s",
+  async (extent) => {
+    const { bytes, headerOffset } = readOnlyMacho();
+    if (extent === "segment")
+      bytes.writeBigUInt64LE(BigInt(headerOffset + 512), 32 + 48);
+    else bytes.writeUInt32LE(bytes.length - 1, machoSection + 48);
+    const { inventory } = await inspect(bytes);
+    expect(inventory.discovery).toBe("partial");
+    expect(inventory.objects).toEqual([]);
+    expect(inventory.limitations).toContainEqual(
+      expect.stringMatching(
+        /Mach-O section 0.*range outside its segment or file.*shader discovery/i,
+      ),
+    );
+  },
+);
+
+it("excludes Mach-O zero-fill data without losing shader coverage", async () => {
+  const { bytes } = readOnlyMacho();
+  bytes.writeUInt32LE(1, machoSection + 64);
+  const { inventory } = await inspect(bytes);
+  expect(inventory.discovery).toBe("complete");
+  expect(inventory.objects).toEqual([]);
+});
+
+it.each(["ELF", "PE", "Mach-O"])(
+  "keeps discovery complete for an empty read-only %s section",
+  async (format) => {
+    let bytes: Buffer;
+    if (format === "ELF")
+      bytes = elfFixture(62, [
+        { name: ".rodata", flags: 2n, bytes: Buffer.alloc(0) },
+      ]);
+    else if (format === "PE") bytes = readOnlyPe(Buffer.alloc(0));
+    else {
+      bytes = readOnlyMacho().bytes;
+      bytes.writeBigUInt64LE(0n, machoSection + 40);
+    }
+    const { inventory } = await inspect(bytes);
+    expect(inventory.discovery).toBe("complete");
+    expect(inventory.objects).toEqual([]);
+    expect(inventory.limitations).not.toContainEqual(
+      expect.stringMatching(/shader discovery/i),
+    );
+  },
+);
