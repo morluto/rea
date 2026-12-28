@@ -56,14 +56,38 @@ type MatrixFailure = {
   readonly reason: string;
 };
 
+function matrixReason(
+  issue: z.core.$ZodIssue | undefined,
+  path: string,
+): string {
+  if (!issue) return "invalid_input";
+  if (path === "viewports" || path === "color_schemes") {
+    const label = path === "viewports" ? "viewports" : "color schemes";
+    if (issue.code === "too_big") {
+      const recovery =
+        path === "viewports"
+          ? "Split larger requests into separate matrices."
+          : "Use light and dark at most once each.";
+      return `Choose at most ${String(issue.maximum)} ${label}. ${recovery}`;
+    }
+    if (issue.code === "too_small")
+      return path === "viewports"
+        ? "Choose at least one viewport."
+        : "Choose light, dark or both.";
+    if (issue.code === "custom") return issue.message;
+  }
+  if (
+    issue.code === "custom" &&
+    (path === "browser" || path === "start_url.url")
+  )
+    return issue.message;
+  return issue.code;
+}
+
 function invalid(error: z.ZodError): Result<never, MatrixFailure> {
   const issue = error.issues[0];
   const path = issue?.path.map(String).join(".") || "matrix";
-  const reason =
-    issue?.code === "custom" &&
-    (path === "browser" || path === "viewports" || path === "color_schemes")
-      ? issue.message
-      : (issue?.code ?? "invalid_input");
+  const reason = matrixReason(issue, path);
   return err({ _tag: "InvalidScreenshotMatrix", path, reason });
 }
 

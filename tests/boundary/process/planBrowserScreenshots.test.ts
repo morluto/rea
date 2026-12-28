@@ -39,6 +39,32 @@ it.each([
   [
     JSON.stringify({
       ...matrix,
+      viewports: Array.from({ length: 9 }, (_, i) => ({
+        width: 390 + i,
+        height: 844,
+      })),
+    }),
+    "viewports: Choose at most 8 viewports. Split larger requests into separate matrices.",
+  ],
+  [
+    JSON.stringify({ ...matrix, start_url: { url: "file:///private" } }),
+    "start_url.url: Browser URLs must be HTTP(S) and omit credentials",
+  ],
+  [
+    JSON.stringify({ ...matrix, color_schemes: ["light", "dark", "light"] }),
+    "color_schemes: Choose at most 2 color schemes. Use light and dark at most once each.",
+  ],
+  [
+    JSON.stringify({ ...matrix, viewports: [] }),
+    "viewports: Choose at least one viewport.",
+  ],
+  [
+    JSON.stringify({ ...matrix, color_schemes: [] }),
+    "color_schemes: Choose light, dark or both.",
+  ],
+  [
+    JSON.stringify({
+      ...matrix,
       viewports: [{ width: "private", height: 844 }],
     }),
     "viewports.0.width: invalid_type",
