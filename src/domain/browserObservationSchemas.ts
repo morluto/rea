@@ -328,7 +328,26 @@ const storageFingerprintShape = {
   complete: z.boolean(),
 };
 
+export const rootTokenSchema = z.strictObject({
+  name: z
+    .string()
+    .max(128)
+    .regex(/^--[A-Za-z_][A-Za-z0-9_-]*$/u),
+  value: z
+    .string()
+    .max(64)
+    .regex(
+      /^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%|vh|vw|deg|ms|s)?)$/iu,
+    ),
+});
+
 export const webPageInspectionSchema = z.object({
+  design_tokens: z
+    .strictObject({
+      root_custom_properties: z.array(rootTokenSchema).max(256),
+      omitted: z.int().nonnegative(),
+    })
+    .optional(),
   browser: browserVersionSchema,
   target: browserTargetSchema,
   capture_window: z.object({

@@ -78,6 +78,10 @@ export const registerBrowserCommands = (
         include_script_sources: {
           description: "Include JavaScript source text",
         },
+        include_design_tokens: {
+          description:
+            "Include root CSS custom property names and simple numeric or hex values",
+        },
         include_storage_keys: {
           description: "Include storage key names without values",
         },

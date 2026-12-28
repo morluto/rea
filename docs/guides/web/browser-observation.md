@@ -23,6 +23,16 @@ authority are validated independently before selection and connection.
 
 - `list_browser_targets` / `rea list-browser-targets` discovers all eligible page targets at the endpoint by default, with an optional exact-origin filter.
 - `inspect_web_page` / `rea inspect-web-page` captures DOM structure, accessibility nodes, scripts, resources, safe response/DOM metadata, attach-window network and console metadata, WebSocket frame sizes, workers, quota, and optionally selected storage key names, redacted storage-content fingerprints, or script sources.
+  Set `include_design_tokens: true` (CLI `--include-design-tokens`) to read the
+  main document root's computed CSS custom properties. The complete result
+  includes up to 256 entries in `design_tokens.root_custom_properties`.
+  Names use simple ASCII identifiers up to 128 characters. Values up to 64
+  characters can be hex colors, numbers, percentages or dimensions in px,
+  em, rem, vh, vw, deg, ms or s. Check `design_tokens.omitted` for skipped
+  properties and `limitations` if the browser cannot supply a root inventory.
+  Names and values can contain private page data. This option runs no page
+  script and fetches no stylesheets or fonts.
+
   An MCP call that omits `detail` returns the capture inline when its Evidence
   fits the [agent result budget](../../reference/limits-and-recovery.md#agent-result-budget). A larger capture is retained, and the call returns a
   summary with the small sections and counts. On a local page with 2,000 list
