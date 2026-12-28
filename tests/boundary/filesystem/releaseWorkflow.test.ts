@@ -9,13 +9,11 @@ import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { scriptImportClosure } from "../../support/scriptImportClosure.js";
-import { workflowGit } from "../../support/workflowGit.js";
+import { sparseCheckoutFiles } from "../../support/workflowGit.js";
 import {
   conditionValue,
   stepConditionValue,
 } from "../../support/workflowSteps.js";
-import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
-import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 const execFileAsync = promisify(execFile);
 const runStep = (
@@ -319,22 +317,10 @@ it("checks out the proposal inputs with complete commit history", async () => {
     "tests/example.test.ts",
   ];
   const root = await createTestTempDirectory("rea-proposal-checkout-");
-  await workflowGit(root, ["init", "-q", "--template="]);
-  await writeFixtureFiles(
-    root,
-    Object.fromEntries([...inputs, ...excluded].map((path) => [path, ""])),
-  );
-  await workflowGit(root, ["add", "--force", "."]);
-  await workflowGit(root, ["commit", "-qm", "proposal inputs"]);
-  await workflowGit(root, [
-    "sparse-checkout",
-    "set",
-    "--no-cone",
-    ...rules.trim().split("\n"),
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    ...excluded,
   ]);
-  const selected = (await listFixtureFiles(root)).filter(
-    (path) => !path.startsWith(".git/"),
-  );
   expect(selected).toEqual(inputs.toSorted());
 });
 
