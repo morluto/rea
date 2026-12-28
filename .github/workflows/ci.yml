@@ -998,6 +998,11 @@ jobs:
     if: needs.changes.outputs.runtime == 'true' || needs.build.outputs.windows_curated == 'true' || needs.changes.outputs.evm == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
+    env:
+      WINDOWS_CONTROLS_ONLY: >-
+        ${{ github.event_name == 'pull_request' &&
+            needs.changes.outputs.test_mode == 'selected' &&
+            needs.build.outputs.windows_curated == 'false' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1036,16 +1041,19 @@ jobs:
       - if: steps.windows-native-cache.outputs.cache-hit != 'true'
         run: npm run build:windows-native
       - run: node --run verify:windows-native:artifact
-      - if: steps.windows-native-cache.outputs.cache-hit != 'true'
+      - if: &build-windows-fixtures >-
+          steps.windows-native-cache.outputs.cache-hit != 'true' &&
+          env.WINDOWS_CONTROLS_ONLY != 'true'
         run: node scripts/build-windows-native.mjs --inspection-fixture
       - name: Build Windows process boundary fixture
-        if: steps.windows-native-cache.outputs.cache-hit != 'true'
+        if: *build-windows-fixtures
         run: |
           mkdir -p .cache/windows-process-boundary
           x86_64-w64-mingw32-g++ -municode -std=c++17 -O2 -static -Wall -Wextra \
             -o .cache/windows-process-boundary/process-boundary.exe \
             tests/fixtures/windows/processBoundary.cc -ladvapi32
       - name: Verify cross-built Windows test fixtures
+        if: steps.windows-native-cache.outputs.cache-hit == 'true' || env.WINDOWS_CONTROLS_ONLY != 'true'
         run: >-
           node -e "const fs = require('node:fs');
           for (const p of ['.cache/windows-native-inspection-fixture/manifest.json', '.cache/windows-process-boundary/process-boundary.exe']) {

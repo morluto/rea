@@ -1543,9 +1543,13 @@ separate cache for the official compiler's typecheck in
 `.turbo/windows-typecheck/`. `windows-native-build` caches
 cross-compiled MinGW outputs keyed by source/fixture hashes, runner
 `ImageOS`/`ImageVersion`, and UTC date (bounding lifetime to 24 hours so
-upstream toolchain updates refresh daily) while running
-`npm run verify:windows-native:artifact` unconditionally on every cache hit. The
-key parser retains the validated `test:prepare` task identities in
+upstream toolchain updates refresh daily). It always runs
+`node --run verify:windows-native:artifact` and checks both fixtures on every
+cache hit. On a miss, only pull requests with selected tests and no Windows
+curated job skip the two fixture builds. Trusted cache writers build and verify
+the complete set before saving it.
+
+The key parser retains the validated `test:prepare` task identities in
 `.cache/ci-build-plan.json`; staging reads this plan without starting another
 Turbo run that could evict cache entries. The producer stages matching archives,
 metadata, and available manifests into `.cache/ci-build-cache/`.

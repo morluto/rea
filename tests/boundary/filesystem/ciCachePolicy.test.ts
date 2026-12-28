@@ -1114,6 +1114,56 @@ it("shares the portable build cache for confirmed Windows tests", () => {
   }
 });
 
+it("skips unused Windows fixture builds only on selected PR cache misses", () => {
+  const native = workflows.find(({ file }) => file === "ci.yml")?.workflow
+    .jobs?.["windows-native-build"];
+  const steps = native?.steps ?? [];
+  const controlsOnly = z.string().parse(native?.env?.WINDOWS_CONTROLS_ONLY);
+  const builds = steps.filter(
+    (step) =>
+      step.run ===
+        "node scripts/build-windows-native.mjs --inspection-fixture" ||
+      step.name === "Build Windows process boundary fixture",
+  );
+  expect(builds).toHaveLength(2);
+  const verify = steps.find(
+    (step) => step.name === "Verify cross-built Windows test fixtures",
+  );
+  for (const [event, mode, curated, hit, build, check] of [
+    ["pull_request", "selected", "false", "", false, false],
+    ["pull_request", "selected", "false", "false", false, false],
+    ["pull_request", "selected", "false", "true", false, true],
+    ["pull_request", "selected", "true", "", true, true],
+    ["pull_request", "selected", "true", "true", false, true],
+    ["pull_request", "selected", "", "", true, true],
+    ["pull_request", "full", "false", "", true, true],
+    ["pull_request", "", "false", "", true, true],
+    ["push", "selected", "false", "", true, true],
+    ["schedule", "selected", "false", "", true, true],
+    ["workflow_dispatch", "selected", "false", "", true, true],
+  ] as const) {
+    const only = evaluatePolicy(controlsOnly, {
+      github: { event_name: event },
+      needs: {
+        changes: { outputs: { test_mode: mode } },
+        build: { outputs: { windows_curated: curated } },
+      },
+    });
+    const context = {
+      env: { WINDOWS_CONTROLS_ONLY: String(only) },
+      steps: { "windows-native-cache": { outputs: { "cache-hit": hit } } },
+    };
+    const runs = (condition: unknown) =>
+      evaluatePolicy(z.string().parse(condition), context);
+    const label = JSON.stringify({ event, mode, curated, hit });
+    expect(
+      builds.map((step) => runs(step.if)),
+      label,
+    ).toEqual([build, build]);
+    expect(runs(verify?.if), label).toBe(check);
+  }
+});
+
 it("publishes verified Windows artifacts only for selected consumers", () => {
   const jobs = workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs;
   if (!jobs) throw new Error("Missing CI jobs");
