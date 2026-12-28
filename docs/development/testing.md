@@ -1729,12 +1729,19 @@ runs. Changes to the shared test blob or JUnit reporters still run the
 complete fast suite. Use `ci:full` to collect and merge coverage across the
 whole repository.
 
-For edits confined to the scheduled timing batch collector, failure reporter
-and its declaration, fast PRs run the tests for both ends of the batch manifest,
-the job parser and workflow routing. Tests and `CHANGELOG.md` may change with
-them. A missing input, workflow or test owner restores the complete suite.
-Changes to the shared `job-timings.mjs` parser still run it because test
-history also uses that parser.
+Fast PRs can also focus on one of these groups along with tests and
+`CHANGELOG.md`:
+
+- The scheduled timing workflow, batch collector, failure reporter and its
+  declaration cover both ends of the batch manifest, job parsing and routing.
+- The cache retention workflow and script cover retention and cache policy.
+- The Darwin gate candidate and detection scripts cover test discovery,
+  reporting and selection. The native macOS tests and formats jobs still
+  run, and Windows confirmation still applies.
+
+Each group includes the shared workflow checks. Crossing groups or losing
+an input or test owner restores the complete fast suite. Changes to
+`job-timings.mjs` still run it because test history also uses that parser.
 
 The PR falls back to the complete fast suite when it cannot decide:
 
