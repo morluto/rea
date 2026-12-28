@@ -197,7 +197,7 @@ mcpTest(
     );
     assertRecordedMcpEvidence(
       response,
-      "inspect_evm_interface",
+      toolContract("inspect_evm_interface"),
       session,
       value,
       "inferred",
