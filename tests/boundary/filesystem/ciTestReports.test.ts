@@ -858,7 +858,7 @@ it("requires portable report validation even when the timing report is missing",
   }
 });
 
-it("uses lighter ZIP compression only for full coverage shards", async () => {
+it("sets ZIP compression by suite for shards and merged test results", async () => {
   const jobs = await workflow();
   const source = jobs["test-source"].steps.find(
     (step) => step.with?.name === "vitest-report-source",
@@ -872,18 +872,16 @@ it("uses lighter ZIP compression only for full coverage shards", async () => {
   const single = jobs["test-shard"].steps.find(
     (step) => step.with?.name === "test-results",
   );
-  const blobLevel = z.string().parse(shard?.with?.["compression-level"]);
-  const reportLevel = z.string().parse(results?.with?.["compression-level"]);
-  expect(source?.with?.["compression-level"]).toBe(blobLevel);
-  expect(single?.with?.["compression-level"]).toBe(reportLevel);
-  for (const [tier, test_mode, blob, report] of [
-    ["fast", "selected", 6, 6],
-    ["fast", "full", 5, 5],
-    ["full", "full", 2, 4],
+  const compression = z.string().parse(shard?.with?.["compression-level"]);
+  for (const step of [source, single, results])
+    expect(step?.with?.["compression-level"]).toBe(compression);
+  for (const [tier, test_mode, level] of [
+    ["fast", "selected", 6],
+    ["fast", "full", 5],
+    ["full", "full", 2],
   ] as const) {
     const context = { needs: { changes: { outputs: { tier, test_mode } } } };
-    expect(conditionValue(blobLevel, context)).toBe(blob);
-    expect(conditionValue(reportLevel, context)).toBe(report);
+    expect(conditionValue(compression, context)).toBe(level);
   }
 });
 
