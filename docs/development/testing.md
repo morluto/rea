@@ -1639,6 +1639,11 @@ at 23:23 UTC. The scheduled sweep can warm the cache before midnight while
 keeping the daily toolchain refresh. A delayed or skipped sweep can leave the
 cache cold until the next trusted build.
 
+The six Windows cross-build jobs check out the TypeScript paths in the
+native cache key, including matching tests. When the verifier gains a source
+dependency, update the key and all six checkouts together. The Git fixtures
+in `ciCachePolicy.test.ts` check the paths against the verifier imports.
+
 With the standard direct build and verification commands, edits to unrelated
 npm scripts reuse the same key. Changing either command or adding a build
 lifecycle hook puts the entire scripts table back in the key. The job always runs

@@ -1057,12 +1057,15 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   );
 });
 
+const windowsNativeBuild = () =>
+  workflows.find(({ file }) => file === "ci.yml")?.workflow.jobs?.[
+    "windows-native-build"
+  ];
+const windowsNativeKey = () =>
+  windowsNativeBuild()?.steps?.find((step) => step.id === "windows-native-key");
+
 it("keys Windows native builds on their package inputs and the 23:23 UTC sweep", async () => {
-  const ci = workflows.find(({ file }) => file === "ci.yml")?.workflow;
-  const steps = ci?.jobs?.["windows-native-build"]?.steps;
-  const run = z
-    .string()
-    .parse(steps?.find((step) => step.id === "windows-native-key")?.run);
+  const run = z.string().parse(windowsNativeKey()?.run);
   const root = await createTestTempDirectory("rea-windows-cache-key-");
   const output = join(root, "output");
   const scripts = {
@@ -1274,6 +1277,22 @@ it("keeps Windows build and verifier inputs in every standalone native checkout"
   ];
   const inspection = "tests/fixtures/windows-native-inspection-failure.cc";
   const boundary = "tests/fixtures/windows/processBoundary.cc";
+  const { SOURCE_HASH } = z
+    .object({ SOURCE_HASH: z.string() })
+    .parse(windowsNativeKey()?.env);
+  const patterns = Array.from(
+    SOURCE_HASH.matchAll(/'([^']+)'/gu),
+    (match) => match[1]!,
+  );
+  for (const path of [...inputs, inspection, boundary])
+    expect(
+      patterns.some((pattern) => posix.matchesGlob(path, pattern)),
+      path,
+    ).toBe(path !== "package.json");
+  const sourceRules = patterns
+    .filter((path) => path.startsWith("src/"))
+    .map((path) => "/" + path)
+    .toSorted();
   for (const [file, job, ...fixtures] of [
     ["ci.yml", "windows-native-build", inspection, boundary],
     ["real-android-metadata.yml", "windows-native"],
@@ -1284,25 +1303,18 @@ it("keeps Windows build and verifier inputs in every standalone native checkout"
   ] as const) {
     const entry = workflows.find((item) => item.file === file);
     const steps = entry?.workflow.jobs?.[job]?.steps;
-    if (job === "windows-native-build") {
-      const { SOURCE_HASH } = z
-        .object({ SOURCE_HASH: z.string() })
-        .parse(steps?.find((step) => step.id === "windows-native-key")?.env);
-      const patterns = Array.from(
-        SOURCE_HASH.matchAll(/'([^']+)'/gu),
-        (match) => match[1]!,
-      );
-      for (const path of [...inputs, ...fixtures])
-        expect(
-          patterns.some((pattern) => posix.matchesGlob(path, pattern)),
-          path,
-        ).toBe(path !== "package.json");
-    }
     const checkout = steps?.find((step) =>
       step.uses?.startsWith("actions/checkout@"),
     )?.with;
     expect(checkout?.["sparse-checkout-cone-mode"], file).toBe(false);
     const rules = z.string().parse(checkout?.["sparse-checkout"]);
+    expect(
+      rules
+        .split("\n")
+        .filter((rule) => rule.startsWith("/src/"))
+        .toSorted(),
+      file,
+    ).toEqual(sourceRules);
     const root = await createTestTempDirectory("rea-windows-checkout-");
     const selected = await sparseCheckoutFiles(root, rules, [
       ...inputs,
@@ -1310,6 +1322,10 @@ it("keeps Windows build and verifier inputs in every standalone native checkout"
       boundary,
       "scripts/prepare.mjs",
       "scripts/lib/test-projects.mjs",
+      ".github/actions/npm-cache/action.yml",
+      "src/domain/unrelated.ts",
+      "src/domain/unrelated.test.ts",
+      "src/kernel/unrelated.ts",
       "src/domain/sqlite/other.ts",
       "tests/fixtures/temporaryDirectory.ts",
       "website/worker.mjs",
@@ -1319,8 +1335,7 @@ it("keeps Windows build and verifier inputs in every standalone native checkout"
 });
 
 it("skips unused Windows fixture builds only on selected PR cache misses", () => {
-  const native = workflows.find(({ file }) => file === "ci.yml")?.workflow
-    .jobs?.["windows-native-build"];
+  const native = windowsNativeBuild();
   const steps = native?.steps ?? [];
   const controlsOnly = z.string().parse(native?.env?.WINDOWS_CONTROLS_ONLY);
   const builds = steps.filter(
