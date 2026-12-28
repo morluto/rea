@@ -409,6 +409,15 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitattributes
+            /.nvmrc
+            /.npmrc
+            /package.json
+            /scripts/ci/prepare-npm-publication.mjs
+            /scripts/ci/qualified-package-envelope.mjs
+            /scripts/ci/npm-release-state.mjs
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -543,6 +552,14 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitattributes
+            /.npmrc
+            /package.json
+            /server.json
+            /scripts/verify-mcp-registry-metadata.mjs
+            /.github/actions/publish-mcp/
 
       - name: Verify package and registry metadata versions
         run: npm run mcp-registry:check
