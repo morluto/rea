@@ -1065,9 +1065,11 @@ jobs:
         env:
           SOURCE_HASH: ${{ hashFiles('native/windows/**', 'src/domain/windowsNativeArtifact*.ts', 'src/domain/dosMz*.ts', 'src/domain/peCoffHeader*.ts', 'src/domain/peOptionalHeader*.ts', 'src/domain/peSectionHeader*.ts', 'scripts/build-windows-native.mjs', 'scripts/verify-windows-native-artifact.mjs', 'scripts/lib/verifier-source-loader.mjs', 'tests/fixtures/windows-native-inspection-failure.cc', 'tests/fixtures/windows/processBoundary.cc', '.github/actions/windows-cross-compiler/action.yml', '.github/actions/ubuntu-archive/action.yml', '.github/actions/host-apt-packages/action.yml', 'package.json') }}
         run: |
-          utc_date="$(date -u +%Y-%m-%d)"
-          printf 'key=rea-windows-native-v3-%s-%s-%s-%s-%s-%s\n' \
-            "${RUNNER_OS}" "${RUNNER_ARCH}" "${ImageOS:-ubuntu}" "${ImageVersion:-rolling}" "${utc_date}" "${SOURCE_HASH}" \
+          # Start each 24-hour window with the 23:23 UTC scheduled sweep.
+          now="$(date -u +%s)"
+          cache_day=$(( (now - 23 * 3600 - 23 * 60) / 86400 ))
+          printf 'key=rea-windows-native-v4-%s-%s-%s-%s-%s-%s\n' \
+            "${RUNNER_OS}" "${RUNNER_ARCH}" "${ImageOS:-ubuntu}" "${ImageVersion:-rolling}" "${cache_day}" "${SOURCE_HASH}" \
             >> "${GITHUB_OUTPUT}"
       - name: Restore Windows native build outputs
         id: windows-native-cache
