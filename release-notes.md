@@ -3393,6 +3393,7 @@
 * **ci:** launch source tests with Node ([#24436](https://github.com/morluto/rea/issues/24436)) ([6bae29b](https://github.com/morluto/rea/commit/6bae29bcbcbb85d5657db7f65daa19723ec7d8bd))
 * **ci:** launch test artifact preparation with Node ([#25598](https://github.com/morluto/rea/issues/25598)) ([cb81df2](https://github.com/morluto/rea/commit/cb81df2c624938fb62dd3a3ffa66cf1c2cddc826))
 * **ci:** leave V8 builder caches out of coverage shards ([#23377](https://github.com/morluto/rea/issues/23377)) ([6ddf47f](https://github.com/morluto/rea/commit/6ddf47fbb53cb9981363c69495dba2d2c8ef478a))
+* **ci:** limit classifier checkouts to scripts and traced test sources ([#26074](https://github.com/morluto/rea/issues/26074)) ([7f9cb69](https://github.com/morluto/rea/commit/7f9cb69fd57c81e0a491bd173be1fe96072de0ef))
 * **ci:** limit filesystem workers during the portable report install ([#23535](https://github.com/morluto/rea/issues/23535)) ([00f9a82](https://github.com/morluto/rea/commit/00f9a829e92b72d9c0ff3e6c073585f5a723c94f))
 * **ci:** limit npm workers on warm ARM64 test shards ([#23928](https://github.com/morluto/rea/issues/23928)) ([a121526](https://github.com/morluto/rea/commit/a121526a7fa9ea1e0651ff4b8d4e116026b55d12))
 * **ci:** limit release proposal checkouts to controller inputs ([#26012](https://github.com/morluto/rea/issues/26012)) ([29b6bbb](https://github.com/morluto/rea/commit/29b6bbba41b525314bbdaf8898bed7610645fc05))
