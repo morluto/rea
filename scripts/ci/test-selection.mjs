@@ -465,10 +465,12 @@ const WEBSITE_WORKFLOW_TEST =
   "tests/boundary/filesystem/releaseWorkflow.test.ts";
 const VERIFIER_WORKFLOW_OWNERS = new Map(
   Object.entries({
+    codeql: ["tests/boundary/filesystem/ciCodeqlScope.test.ts"],
     "ghidra-bridge-sources": [
       PROVIDER_CHECKOUT_TEST,
       "tests/boundary/filesystem/ghidraBridgeSources.test.ts",
     ],
+    nix: NIX_CHECK_TESTS,
     "real-agentenv": [PROVIDER_CHECKOUT_TEST],
     "real-android-metadata": [],
     "real-apk-signature": [PROVIDER_CHECKOUT_TEST],

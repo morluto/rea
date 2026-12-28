@@ -283,11 +283,16 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
     [download]: ["real-web-network-captures"],
     "tests/boundary/cli/cutterVerifierPlatform.test.ts": ["real-cutter"],
     "tests/boundary/filesystem/ciBuildArchives.test.ts": [
+      "nix",
       "real-client-registration",
     ],
+    "tests/boundary/filesystem/ciCodeqlScope.test.ts": ["codeql"],
     "tests/boundary/filesystem/ghidraBridgeSources.test.ts": [
       "ghidra-bridge-sources",
     ],
+    "tests/boundary/filesystem/nixRegistration.test.ts": ["nix"],
+    "tests/boundary/filesystem/nixToolchain.test.ts": ["nix"],
+    "tests/boundary/filesystem/nixWorkflow.test.ts": ["nix"],
     "tests/boundary/filesystem/realJvmArchivesWorkflow.test.ts": [
       "real-jvm-archives",
     ],
@@ -344,6 +349,19 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
         mode: "full",
       });
     }
+  }
+  for (const [name, input] of [
+    ["codeql", ".github/codeql/production.yml"],
+    ["codeql", "scripts/ci/codeql-scope.mjs"],
+    ["nix", "nix/test-vm.nix"],
+  ] as const) {
+    const workflow = `.github/workflows/${name}.yml`;
+    expect(
+      plan([workflow, input], { ...sources, [input]: "" }),
+      input,
+    ).toMatchObject({
+      mode: "full",
+    });
   }
   const paths = [sqlite, capture, helper, changed];
   expect(selectedFiles(plan(paths, sources))).toEqual(
