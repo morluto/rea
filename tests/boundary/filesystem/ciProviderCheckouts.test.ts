@@ -81,7 +81,10 @@ it("keeps package, build and fixture inputs for runtime verifier checkouts", asy
   const root = await createTestTempDirectory("rea-provider-checkout-");
   const selected = await sparseCheckoutFiles(root, [...rules][0]!, [
     ...inputs,
+    "CHANGELOG.md",
     "docs/releases/notes.json",
+    "scripts/test-website.py",
+    "scripts/verify/advertised-schemas/tools/example.json",
     "src/domain/unrelated.test.ts",
     "tests/acceptance/unrelated.test.ts",
     "tests/conformance/ghidra/unrelated.test.ts",
