@@ -299,6 +299,7 @@ jobs:
             ${{ github.job == 'test-source' && needs.changes.outputs.test_source_checkout && fromJSON(needs.changes.outputs.test_source_checkout) || '' }}
             ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
             ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'formats' && '!/**/*.test.ts' || '' }}
+            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'tests' && env.APPLE_TEST_CHECKOUT && fromJSON(env.APPLE_TEST_CHECKOUT) || '' }}
             ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'portable' && '!/**/*.test.ts' || '' }}
             ${{ github.job == 'windows-curated' && (env.NATIVE_SUITE == 'capabilities' || env.NATIVE_SUITE == 'package') && needs.changes.outputs.test_windows_checkout && fromJSON(needs.changes.outputs.test_windows_checkout) || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -773,6 +774,9 @@ jobs:
       npm_os: ${{ runner.os }}
       npm_arch: ${{ runner.arch }}
       apple_test_gate: ${{ steps.apple-tests.outputs.apple }}
+      apple_compiler_tests: ${{ steps.apple-inventory.outputs.compiler }}
+      apple_packaged_tests: ${{ steps.apple-inventory.outputs.packaged }}
+      apple_test_checkout: ${{ steps.apple-inventory.outputs.checkout }}
       windows_test_selection: ${{ steps.windows-tests.outputs.selection }}
       windows_curated: >-
         ${{ needs.changes.outputs.package == 'true' || steps.windows-tests.outputs.selection != '' }}
@@ -804,6 +808,12 @@ jobs:
         env:
           CI_TEST_SELECTION: ${{ needs.changes.outputs.apple_test_selection }}
         run: node scripts/ci/darwin-gated-tests.mjs --confirm-selected >> "$GITHUB_OUTPUT"
+      - name: Discover Apple test phases
+        id: apple-inventory
+        if: >-
+          needs.changes.outputs.apple == 'true' && steps.apple-tests.outputs.apple != 'false' &&
+          contains(fromJSON(needs.changes.outputs.apple_suites), 'tests')
+        run: node scripts/ci/apple-native-test-inventory.mjs --github-output >> "$GITHUB_OUTPUT"
       - name: Confirm affected Windows x64 tests
         if: needs.changes.outputs.windows_test_candidates != ''
         id: windows-tests
@@ -1382,6 +1392,7 @@ jobs:
     if: needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false'
     env:
       NATIVE_SUITE: ${{ matrix.suite }}
+      APPLE_TEST_CHECKOUT: ${{ needs.build.outputs.apple_test_checkout }}
     strategy:
       fail-fast: false
       matrix:
@@ -1422,14 +1433,10 @@ jobs:
           node scripts/verify/apple/legacy-simulator.mjs
           node scripts/verify/apple/dispatch.mjs
           node scripts/verify/apple/interface-builder.mjs
-      - name: Discover Apple test phases
-        id: apple-inventory
-        if: matrix.suite == 'tests'
-        run: node scripts/ci/apple-native-test-inventory.mjs --github-output >> "$GITHUB_OUTPUT"
       - name: Run native Apple, iNES, and process boundary regressions
         if: matrix.suite == 'tests'
         env:
-          TEST_FILES: ${{ steps.apple-inventory.outputs.compiler }}
+          TEST_FILES: ${{ needs.build.outputs.apple_compiler_tests }}
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
         run: &apple-focused-tests |
           read -r -a tests <<< "${TEST_FILES:?}"
@@ -1440,7 +1447,7 @@ jobs:
       - name: Run macOS artifact tests with the packaged helper
         if: matrix.suite == 'tests'
         env:
-          TEST_FILES: ${{ steps.apple-inventory.outputs.packaged }}
+          TEST_FILES: ${{ needs.build.outputs.apple_packaged_tests }}
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
         run: *apple-focused-tests
 

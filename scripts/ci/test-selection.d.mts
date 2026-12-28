@@ -1,3 +1,7 @@
+export function testCheckout(
+  rules: readonly string[],
+  files?: readonly string[],
+): string;
 export const SELECTION_CAP: number;
 export function isTestHelperModule(path: string): boolean;
 export type TestSelectionPlan =
