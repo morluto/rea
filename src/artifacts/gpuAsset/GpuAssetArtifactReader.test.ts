@@ -475,6 +475,24 @@ describe("DDS headers", () => {
     });
   });
 
+  it.each([
+    { field: "resource_dimension", offset: 132, value: 4 },
+    { field: "misc_flag", offset: 136, value: 0x4 },
+    { field: "array_size", offset: 140, value: 0 },
+  ])(
+    "leaves the NV12 payload size unresolved with $field set to $value",
+    async ({ field, offset, value }) => {
+      const bytes = ddsDx10Fixture(103, 24, { width: 6, height: 4 });
+      bytes.writeUInt32LE(value, offset);
+      const result = await read("dds", bytes);
+      expect(result.metadata).toMatchObject({
+        dx10: { [field]: value },
+        expected_payload_bytes: null,
+        extent_check: "consistent",
+      });
+    },
+  );
+
   it("reports DX10 facts and a payload matching the derived size", async () => {
     const result = await read("dds", ddsBc7Fixture());
     expect(result.metadata).toMatchObject({
