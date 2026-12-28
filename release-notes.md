@@ -3403,6 +3403,7 @@
 * **ci:** focus package hosts on selected test-only pull requests ([#26054](https://github.com/morluto/rea/issues/26054)) ([ce63630](https://github.com/morluto/rea/commit/ce6363053442236ddcefca4f41a04b98fa88df92))
 * **ci:** focus platform checks for selected tests and helpers ([#26133](https://github.com/morluto/rea/issues/26133)) ([1f1b452](https://github.com/morluto/rea/commit/1f1b4526f71273d0268b4b8e1f56e54cd77effb7))
 * **ci:** focus portable checks for build archive changes ([#26366](https://github.com/morluto/rea/issues/26366)) ([ee8c686](https://github.com/morluto/rea/commit/ee8c6866d6fb1868911557ae954e4a1a80662be9))
+* **ci:** focus portable checks for docs and mutation workflow edits ([#26369](https://github.com/morluto/rea/issues/26369)) ([5a4a95c](https://github.com/morluto/rea/commit/5a4a95c4308c78443506211209fac583fd827c63))
 * **ci:** focus portable tests for independent CI job steps ([#26234](https://github.com/morluto/rea/issues/26234)) ([fc3d3c5](https://github.com/morluto/rea/commit/fc3d3c5836121f97cbfcea4ea2a2069c47a69823))
 * **ci:** focus portable tests for Nix and CodeQL workflows ([#26212](https://github.com/morluto/rea/issues/26212)) ([acac0fa](https://github.com/morluto/rea/commit/acac0fa49f3af72c806227c55ab222b56848483a))
 * **ci:** focus portable tests for Nix and provider workflow updates ([#26174](https://github.com/morluto/rea/issues/26174)) ([3a6422c](https://github.com/morluto/rea/commit/3a6422c112a47c94be454f13d26ff38a15f258be))
