@@ -1056,7 +1056,7 @@ jobs:
           success() && !cancelled() &&
           needs.changes.outputs.tier == 'full'
         env:
-          NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=32"
+          NODE_OPTIONS: "--max-old-space-size=6144 --max-semi-space-size=64"
         run: >-
           node --run test:ci:merge --
           --coverage.reportsDirectory=coverage
