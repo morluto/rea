@@ -1448,6 +1448,12 @@ and upload confirmation. It merges the blobs itself for pending Windows files,
 missing or failed results, and multi-shard plans. Both paths produce JUnit, JSON
 and module timing reports.
 
+Apple format checks and Windows portable checks keep the build inputs and
+fixtures and skip test modules. The installed Windows package also needs the
+filesystem and process tests for Node 22. A selected macOS run uses the same
+checkout rules as its Linux shard. Apple test discovery, Windows capability
+checks and Windows typechecking keep the full test inventory.
+
 When the Windows capability job runs the curated suite, it adds any affected
 files from a single selected shard to that same run. The separate affected
 step still runs for full inventories and whenever the curated result cannot
