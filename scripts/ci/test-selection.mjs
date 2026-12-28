@@ -196,6 +196,26 @@ const PR_CI_HEALTH_TESTS = [
   "tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts",
 ];
 const LANE_PATHS = "scripts/ci/scopes.mjs";
+const NIX_CHECK_INPUTS = new Set([
+  "nix/check-addon.nix",
+  "nix/check-development.nix",
+  "nix/check-module.nix",
+  "nix/check-npm-sources.mjs",
+  "nix/check-profile.nix",
+  "nix/installed-mcp.mjs",
+  "nix/installed.nix",
+  "nix/next-profile.nix",
+  "nix/terminal.mjs",
+  "nix/test-home-manager-vm.nix",
+  "nix/test-home-manager.nix",
+  "nix/test-vm.nix",
+]);
+const NIX_CHECK_TESTS = [
+  "tests/boundary/filesystem/ciBuildArchives.test.ts",
+  "tests/boundary/filesystem/nixRegistration.test.ts",
+  "tests/boundary/filesystem/nixToolchain.test.ts",
+  "tests/boundary/filesystem/nixWorkflow.test.ts",
+];
 const EXPLICIT_TEST_OWNERS = [
   ...[
     "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
@@ -366,6 +386,7 @@ const VERIFIER_WORKFLOW_OWNERS = new Map(
 const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
 const explicitTestOwners = (path) => [
   ...new Set([
+    ...(NIX_CHECK_INPUTS.has(path) ? NIX_CHECK_TESTS : []),
     ...(VERIFIER_WORKFLOW_OWNERS.get(path) ?? []),
     ...EXPLICIT_TEST_OWNERS.filter(([pattern]) =>
       matchesGlob(path, pattern),
@@ -643,6 +664,17 @@ export function traceAffectedTests({ files, snapshot }) {
       "lane path",
       (path) => path === LANE_PATHS || path === "CHANGELOG.md",
     );
+  if (files.some((path) => NIX_CHECK_INPUTS.has(path))) {
+    if (!trackedSet.has(".github/workflows/nix.yml"))
+      untraced.push("Missing Nix check workflow");
+    checkCompanions(
+      "Nix check",
+      (path) =>
+        NIX_CHECK_INPUTS.has(path) ||
+        path === "CHANGELOG.md" ||
+        path === "docs/getting-started/installation.md",
+    );
+  }
   if (files.some((path) => VERIFIER_WORKFLOW_OWNERS.has(path)))
     checkCompanions(
       "verifier workflow",
