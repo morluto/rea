@@ -108,6 +108,14 @@ async function fixture() {
   return { directory, base: initial.base };
 }
 
+function shardCheckout(output: string) {
+  const value = z
+    .string()
+    .min(1)
+    .parse(/^test_shard_checkout=(.+)$/mu.exec(output)?.[1]);
+  return z.string().parse(JSON.parse(value));
+}
+
 async function runPlanScript(
   directory: string,
   base: string,
@@ -772,7 +780,9 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
   });
   const output = join(directory, "scope-output");
   const builtOutput = await readFile(output, "utf8");
-  expect(builtOutput).toContain("test_shards_built_only=true\n");
+  expect(shardCheckout(builtOutput).split("\n")).toContain(
+    "!/src/**/*.test.ts",
+  );
   expect(builtOutput).toContain("test_source_checkout=\n");
   expect(
     await runPlanScript(directory, base, head, { full: true }),
@@ -780,13 +790,42 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
     testSelection: { mode: "full" },
   });
   const fullOutput = await readFile(output, "utf8");
-  expect(fullOutput).toContain("test_shards_built_only=false\n");
+  expect(fullOutput).toContain("test_shard_checkout=\n");
   expect(fullOutput).toContain("test_source_checkout=\n");
   const mixed = await change(directory, [shared], "Shared update\n");
   expect(await runPlanScript(directory, base, mixed)).toMatchObject({
     testSelection: { mode: "full", reason: "Shared boundary: " + shared },
     testShards: expect.arrayContaining(["10/10"]),
   });
+});
+
+it("keeps selected sources alongside the test files checked by other suites", async () => {
+  const { directory, base } = await fixture();
+  const selected = [
+    "src/domain/selected.test.ts",
+    "tests/evaluation/providerLifecycleCoverage.test.ts",
+    "tests/process-global/curatedWindowsLane.test.ts",
+  ];
+  const head = await change(directory, selected);
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    testSelection: { mode: "selected", files: selected },
+  });
+  const output = join(directory, "scope-output");
+  const rules = shardCheckout(await readFile(output, "utf8"));
+  const inputs = [
+    ...selected,
+    "src/adb/AdbCommand.test.ts",
+    "src/process/ExecFileOutput.test.ts",
+    "tests/boundary/mcp/example.test.ts",
+    "tests/composition/example.test.ts",
+  ];
+  expect(
+    await sparseCheckoutFiles(
+      await createTestTempDirectory("rea-inventory-checkout-"),
+      ["/*", rules].join("\n"),
+      [...inputs, "src/domain/unrelated.test.ts"],
+    ),
+  ).toEqual(inputs.toSorted());
 });
 
 it("keeps platform checks without packaging for fast CI routing edits", async () => {
@@ -1670,7 +1709,22 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   });
   const output = await readFile(join(directory, "scope-output"), "utf8");
   expect(output).toContain("test_mode=selected\n");
-  expect(output).toContain("test_shards_built_only=false\n");
+  const inputs = [
+    ...selected,
+    "tests/boundary/mcp/adbDeviceProperties.test.ts",
+    "src/adb/AdbCommand.test.ts",
+  ];
+  expect(
+    await sparseCheckoutFiles(
+      await createTestTempDirectory("rea-mixed-checkout-"),
+      ["/*", shardCheckout(output)].join("\n"),
+      [
+        ...inputs,
+        "src/domain/unrelated.test.ts",
+        "tests/acceptance/unrelated.test.ts",
+      ],
+    ),
+  ).toEqual(inputs.toSorted());
   expect(output).toContain("test_source_checkout=\n");
   expect(output).toContain("test_shard_job=test-shard\n");
   expect(output).toContain('test_shards=["1/1"]\n');
@@ -1731,7 +1785,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   });
 });
 
-it("keeps the report checkout broad for symlinks and sparse pattern characters", async () => {
+it("keeps shard and report checkouts broad for symlinks and sparse pattern characters", async () => {
   const { directory, base } = await fixture();
   const source = join(directory, ".git", "target");
   await writeFile(source, "provider.ts");
@@ -1751,9 +1805,9 @@ it("keeps the report checkout broad for symlinks and sparse pattern characters",
     expect(await runPlanScript(directory, parent, head)).toMatchObject({
       testSelection: { mode: "selected", files: [path] },
     });
-    expect(await readFile(join(directory, "scope-output"), "utf8")).toContain(
-      "test_report_checkout=\n",
-    );
+    const output = await readFile(join(directory, "scope-output"), "utf8");
+    expect(output).toContain("test_report_checkout=\n");
+    expect(output).toContain("test_shard_checkout=\n");
     parent = head;
   }
 });
@@ -1828,8 +1882,14 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
     testShards: ["1/3", "2/3", "3/3"],
   });
   const sourceOutput = await readFile(join(directory, "scope-output"), "utf8");
-  expect(sourceOutput).toContain("test_shards_built_only=false\n");
-  expect(sourceOutput).toMatch(/^test_source_checkout=.+$/mu);
+  expect(sourceOutput).toContain("test_source_checkout=\n");
+  expect(shardCheckout(sourceOutput).split("\n")).toEqual([
+    "!/**/*.test.ts",
+    ...many
+      .slice(0, 101)
+      .toSorted()
+      .map((file) => "/" + file),
+  ]);
   for (const [count, shards] of [
     [100, ["1/1"]],
     [101, ["1/2", "2/2"]],

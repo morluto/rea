@@ -1402,17 +1402,22 @@ verification keeps every tracked file for the repository skill snapshot.
 
 When fast CI runs the complete portable suite, the source-only projects start
 after classification, independently of build and static checks. The source
-job and fast selections containing only source projects skip acceptance,
-boundary and process-global test files unless the provider capability or
-lifecycle checks reference them. The planner reads both case lists to keep
-those files available. Mixed selections keep every test.
+job skips acceptance, boundary and process-global test files except those
+listed in the provider capability and lifecycle checks. Ten shards run the
+built-dependent tests after the build. The Linux x64 shard checks out and runs
+the tests listed in `LINUX_X64_BUILT_TEST_FILES`. The ARM64 shards split the
+remaining built tests.
 
-Ten shards run the built-dependent tests after the build. The Linux x64 shard
-checks out and runs the tests listed in `LINUX_X64_BUILT_TEST_FILES`. The
-ARM64 shards split the remaining built tests. Fast selections containing
-only built projects use the built checkout. Full qualification keeps twelve
-complete Vitest shards with coverage. Neither tier
-retries tests. Canonical project ownership lives in
+For a fast PR selection, each shard checks out the selected tests before
+Vitest divides the work. Evaluation and conformance selections also keep
+the files listed by the provider checks. Filesystem and process-global
+selections keep the built checkout as well because they check test paths in
+workflow and mutation configurations. If a selected file is a symlink or its
+name could change a sparse pattern, the test and report jobs both fall back
+to their wider checkouts. Full qualification keeps twelve complete Vitest
+shards with coverage. Neither tier retries tests.
+
+Canonical project ownership lives in
 `scripts/lib/test-projects.mjs`, shared by Vitest, CI group execution, and
 development-test preparation. A test importing compiled
 verifier code belongs to the built group even if its directory is conformance.

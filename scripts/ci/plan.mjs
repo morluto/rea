@@ -1,16 +1,30 @@
 import { appendFileSync, writeFileSync } from "node:fs";
 
-import {
-  LINUX_X64_BUILT_TEST_FILES,
-  projectForTest,
-} from "../lib/test-projects.mjs";
+import { LINUX_X64_BUILT_TEST_FILES } from "../lib/test-projects.mjs";
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, testShardJob } from "./lanes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
 import { SELECTION_CAP, linuxX64TestShards } from "./test-selection.mjs";
 
-async function sourceTestCheckout() {
+const builtTestRules = [
+  "!/src/**/*.test.ts",
+  "/src/application/Update.test.ts",
+  "/src/contracts/**/*.test.ts",
+  "/src/ghidra/**/*.test.ts",
+  "/src/process/**/*.test.ts",
+  "/src/windows/**/*.test.ts",
+];
+
+function testCheckout(rules, files = []) {
+  if (files.some((path) => !/^(src|tests)\/[\w./-]+\.test\.ts$/u.test(path)))
+    return "";
+  return JSON.stringify(
+    [...rules, ...files.map((path) => "/" + path)].join("\n"),
+  );
+}
+
+async function providerCoverageTests() {
   const { PROVIDER_CAPABILITY_CONFORMANCE } =
     await import("../../tests/conformance/providerCapabilityCases.ts");
   const { PROVIDER_LIFECYCLE_COVERAGE } =
@@ -24,16 +38,59 @@ async function sourceTestCheckout() {
     for (const stage of Object.values(stages))
       if (stage.kind === "covered")
         for (const { path } of stage.tests) references.add(path);
-  const tests = [...references].filter((path) => path.startsWith("tests/"));
-  if (tests.some((path) => !/^[\w./-]+\.test\.ts$/u.test(path))) return "";
-  return JSON.stringify(
+  return [...references];
+}
+
+async function sourceTestCheckout() {
+  return testCheckout(
     [
       "!/tests/acceptance/**/*.test.ts",
       "!/tests/boundary/**/*.test.ts",
       "!/tests/process-global/**/*.test.ts",
-      ...tests.map((path) => `/${path}`),
-    ].join("\n"),
+    ],
+    (await providerCoverageTests()).filter((path) => path.startsWith("tests/")),
   );
+}
+
+async function selectedShardCheckout(files) {
+  const inputs = new Set(files);
+  if (files.some((path) => /^tests\/(evaluation|conformance)\//u.test(path)))
+    for (const path of await providerCoverageTests()) inputs.add(path);
+
+  const checksConfiguredTests = files.some((path) =>
+    /^tests\/(boundary\/filesystem|process-global)\//u.test(path),
+  );
+  if (checksConfiguredTests)
+    return testCheckout(
+      builtTestRules,
+      [...inputs].filter((path) => path.startsWith("src/")),
+    );
+  return testCheckout(["!/**/*.test.ts"], [...inputs]);
+}
+
+async function testCheckouts({ tier, code, testSelection }, repository) {
+  const checkouts = {
+    test_shard_checkout: "",
+    test_source_checkout: "",
+    test_report_checkout: "",
+    test_x64_checkout: "",
+  };
+  if (tier !== "fast" || !code) return checkouts;
+  if (testSelection.mode === "full") {
+    checkouts.test_shard_checkout = testCheckout(builtTestRules);
+    checkouts.test_source_checkout = await sourceTestCheckout();
+    checkouts.test_x64_checkout = testCheckout(
+      ["!/**/*.test.ts"],
+      LINUX_X64_BUILT_TEST_FILES,
+    );
+    return checkouts;
+  }
+  const { files } = testSelection;
+  const report = testCheckout(["!/src/*/", "!/tests/*/"], files);
+  if (!report || !repository.regularFilesAtHead(files)) return checkouts;
+  checkouts.test_report_checkout = report;
+  checkouts.test_shard_checkout = await selectedShardCheckout(files);
+  return checkouts;
 }
 
 const repository = gitRepository(process.cwd(), {
@@ -101,10 +158,6 @@ const windowsCandidates =
         files: windowsTestFiles,
         shards: 1,
       };
-const separateGroup = (group) =>
-  tier === "fast" &&
-  (testSelection.mode === "full" ||
-    testSelection.files.every((path) => projectForTest(path).group === group));
 if (process.env.GITHUB_OUTPUT)
   appendFileSync(
     process.env.GITHUB_OUTPUT,
@@ -132,34 +185,8 @@ if (process.env.GITHUB_OUTPUT)
       test_shadow: recordedShadow,
       test_mode: testSelection.mode,
       test_shards: JSON.stringify(testShards),
-      test_shards_built_only: separateGroup("built"),
-      test_source_checkout:
-        plan.code && separateGroup("source") ? await sourceTestCheckout() : "",
+      ...(await testCheckouts(plan, repository)),
       test_x64_shards: JSON.stringify(linuxX64TestShards(tier, testSelection)),
-      test_report_checkout:
-        tier === "fast" &&
-        testSelection.mode === "selected" &&
-        testSelection.files.every((path) =>
-          /^(src|tests)\/[\w./-]+\.test\.ts$/u.test(path),
-        ) &&
-        repository.regularFilesAtHead(testSelection.files)
-          ? JSON.stringify(
-              [
-                "!/src/*/",
-                "!/tests/*/",
-                ...testSelection.files.map((path) => `/${path}`),
-              ].join("\n"),
-            )
-          : "",
-      test_x64_checkout:
-        tier === "fast" && testSelection.mode === "full"
-          ? JSON.stringify(
-              [
-                "!/**/*.test.ts",
-                ...LINUX_X64_BUILT_TEST_FILES.map((path) => `/${path}`),
-              ].join("\n"),
-            )
-          : "",
       test_shard_job: testShardJob(
         process.env.GITHUB_EVENT_NAME,
         tier,

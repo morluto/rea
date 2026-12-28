@@ -128,7 +128,7 @@ jobs:
       windows_test_candidates: ${{ steps.plan.outputs.windows_test_candidates }}
       test_mode: ${{ steps.plan.outputs.test_mode }}
       test_shards: ${{ steps.plan.outputs.test_shards }}
-      test_shards_built_only: ${{ steps.plan.outputs.test_shards_built_only }}
+      test_shard_checkout: ${{ steps.plan.outputs.test_shard_checkout }}
       test_source_checkout: ${{ steps.plan.outputs.test_source_checkout }}
       test_x64_shards: ${{ steps.plan.outputs.test_x64_shards }}
       test_x64_checkout: ${{ steps.plan.outputs.test_x64_checkout }}
@@ -294,13 +294,8 @@ jobs:
             !/website/public/assets/**/*.jpg
             !/website/public/assets/**/*.mp4
             !/website/public/contributors/avatars.png
-            ${{ github.job == needs.changes.outputs.test_shard_job && needs.changes.outputs.test_shards_built_only == 'true' && '!/src/**/*.test.ts' || '' }}
-            /src/application/Update.test.ts
-            /src/contracts/**/*.test.ts
-            /src/ghidra/**/*.test.ts
-            /src/process/**/*.test.ts
-            /src/windows/**/*.test.ts
-            ${{ (github.job == 'test-source' || (github.job == needs.changes.outputs.test_shard_job && needs.changes.outputs.test_mode == 'selected')) && needs.changes.outputs.test_source_checkout && fromJSON(needs.changes.outputs.test_source_checkout) || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && needs.changes.outputs.test_shard_checkout && fromJSON(needs.changes.outputs.test_shard_checkout) || '' }}
+            ${{ github.job == 'test-source' && needs.changes.outputs.test_source_checkout && fromJSON(needs.changes.outputs.test_source_checkout) || '' }}
             ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
