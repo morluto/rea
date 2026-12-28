@@ -50,7 +50,7 @@ const filteredCheckout = async (rules: string, paths: string[]) => {
   return root;
 };
 
-it("delivers tracked package files and Nix checks through sparse container builds", async () => {
+it("delivers tracked build inputs through sparse container and emulator archives", async () => {
   const { files } = z
     .object({ files: z.array(z.string()) })
     .parse(JSON.parse(await readFile("package.json", "utf8")));
@@ -64,19 +64,31 @@ it("delivers tracked package files and Nix checks through sparse container build
   for (const [file, job, target] of [
     ["real-client-registration.yml", "scoped-catalog", "clients"],
     ["nix.yml", "check", "nix"],
+    ["real-termux.yml", "real-termux", "termux"],
   ] as const) {
     const { jobs, on } = z
       .object({
         jobs: z.record(z.string(), z.object({ steps: stepsSchema })),
         on: z.object({
-          pull_request: z.object({ paths: z.array(z.string()) }),
+          pull_request: z.object({ paths: z.array(z.string()) }).optional(),
         }),
       })
       .parse(await readWorkflow(file));
-    expect(on.pull_request.paths).toContain(archive);
     const steps = jobs[job]!.steps;
-    const command = `bash ${archive} ${target} | docker run`;
-    expect(steps.some((step) => step.run?.includes(command))).toBe(true);
+    const command = `bash ${archive} ${target}`;
+    if (target === "termux") {
+      const emulator = "scripts/verify/termux/emulator.sh";
+      const script = `bash ${emulator}`;
+      expect(steps.some((step) => step.with?.script === script)).toBe(true);
+      expect(await readFile(emulator, "utf8")).toContain(
+        `${command} > "$staging/source.tar"`,
+      );
+    } else {
+      expect(on.pull_request?.paths).toContain(archive);
+      expect(
+        steps.some((step) => step.run?.includes(`${command} | docker run`)),
+      ).toBe(true);
+    }
     const checkout = (name: string) =>
       jobs[name]!.steps.find((step) =>
         step.uses?.startsWith("actions/checkout@"),
@@ -94,6 +106,13 @@ it("delivers tracked package files and Nix checks through sparse container build
       "src/adb/AdbCommand.test.ts",
       "tests/boundary/filesystem/nixToolchain.test.ts",
     ];
+    const hostInputs =
+      target === "termux"
+        ? [
+            ".github/actions/npm-cache/action.yml",
+            "tests/fixtures/jvm/Probe.java",
+          ]
+        : [];
     const inputs = [
       ...tracked.split("\0").filter(Boolean),
       ".agents/skills/reverse-engineer-anything/SKILL.md",
@@ -104,12 +123,16 @@ it("delivers tracked package files and Nix checks through sparse container build
       "native/windows/src/addon.cc",
       archive,
       "src/main.ts",
+      "tsconfig.build.json",
+      "scripts/verify/termux/in-app.sh",
+      "scripts/verify/termux/jvm-in-app.sh",
       ...(target === "nix"
         ? ["flake.nix", "nix/package.nix"]
         : ["website/README.md"]),
     ];
     const root = await filteredCheckout(rules, [
       ...inputs,
+      ...hostInputs,
       ...nixChecks,
       "docs/releases/notes.json",
       "tests/acceptance/example.test.ts",
@@ -120,7 +143,7 @@ it("delivers tracked package files and Nix checks through sparse container build
     const selected = (await listFixtureFiles(root)).filter(
       (path) => !path.startsWith(".git/"),
     );
-    expect(selected, file).toEqual(expected);
+    expect(selected, file).toEqual([...expected, ...hostInputs].toSorted());
     const missing = () =>
       workflowGit(root, ["rev-list", "--objects", "--missing=print", "HEAD"]);
     const before = await missing();
