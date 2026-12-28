@@ -3724,6 +3724,7 @@
 * **ci:** stop transferring stale Knip analysis caches ([#24807](https://github.com/morluto/rea/issues/24807)) ([b105530](https://github.com/morluto/rea/commit/b1055309c1f3c56bf374737d8d063f7f98bb2879))
 * **ci:** store redundant if branch locations once per coverage row ([#23772](https://github.com/morluto/rea/issues/23772)) ([e5afb15](https://github.com/morluto/rea/commit/e5afb153b11fa7b6f5b35478cbd21e2c41981a6a))
 * **ci:** stream archive headers during packed bridge verification ([#23529](https://github.com/morluto/rea/issues/23529)) ([c2f40f8](https://github.com/morluto/rea/commit/c2f40f8e8629e26967be7b3a13044cd4db9db7e3))
+* **ci:** stream container sources without a second working copy ([#26220](https://github.com/morluto/rea/issues/26220)) ([87d8122](https://github.com/morluto/rea/commit/87d8122837d6bb066456812042add643289e9ea4))
 * **ci:** streamline source reads in architecture checks ([#24171](https://github.com/morluto/rea/issues/24171)) ([e28ca0b](https://github.com/morluto/rea/commit/e28ca0b3fdc73f43113728094b2adc9278e27cd9))
 * **ci:** streamline subsecond JUnit durations during report merges ([#24166](https://github.com/morluto/rea/issues/24166)) ([0e451e1](https://github.com/morluto/rea/commit/0e451e1f169266021dc992381634d896dc53daba))
 * **ci:** switch stalled MinGW downloads to the Ubuntu archive sooner ([#26027](https://github.com/morluto/rea/issues/26027)) ([c913d93](https://github.com/morluto/rea/commit/c913d93eeb01d7965c48a25ecbf98f88001570b9))
