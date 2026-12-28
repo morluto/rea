@@ -226,6 +226,20 @@ export class RecordingIdaMcp implements IdaMcpConnection {
               : [],
           cursor: { done: true },
         };
+      case "survey_binary":
+        return { segments: [{ start: "0x1000", end: "0x2000" }] };
+      case "get_bytes": {
+        const regions = Array.isArray(args.regions) ? args.regions : [];
+        return regions.map((region) => {
+          const record = region as Record<string, unknown>;
+          const addr = typeof record.addr === "string" ? record.addr : "0x1000";
+          const size = typeof record.size === "number" ? record.size : 0;
+          return {
+            addr,
+            data: Array.from({ length: size }, () => "0x00").join(" "),
+          };
+        });
+      }
       default:
         throw new Error(`Unimplemented producer tool ${name}`);
     }
