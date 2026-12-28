@@ -3410,6 +3410,7 @@
 * **ci:** focus portable tests when the package matrix covers Windows steps ([#26258](https://github.com/morluto/rea/issues/26258)) ([f800214](https://github.com/morluto/rea/commit/f8002142d03adcf8a5d65dba0a371dbeeb5de618))
 * **ci:** focus Python and readiness checkouts on producer inputs ([#26245](https://github.com/morluto/rea/issues/26245)) ([456e82c](https://github.com/morluto/rea/commit/456e82cc4c648ada3c4b41eafd9427f9b5e62e6e))
 * **ci:** focus schema imports in native format acceptance tests ([#26344](https://github.com/morluto/rea/issues/26344)) ([d5bebcd](https://github.com/morluto/rea/commit/d5bebcd281d2115754bd20fbab8e81fa968986eb))
+* **ci:** focus schema imports in session and artifact acceptance tests ([#26358](https://github.com/morluto/rea/issues/26358)) ([0d105c7](https://github.com/morluto/rea/commit/0d105c76f7e1429f6aa4e7f5a8eb75e390ee1c9f))
 * **ci:** focus shared job parser changes on both report suites ([#26156](https://github.com/morluto/rea/issues/26156)) ([785cbb6](https://github.com/morluto/rea/commit/785cbb66cd2dc2e529ad10411c1b34040cd96836))
 * **ci:** focus tests for isolated changes to the change planner ([#26143](https://github.com/morluto/rea/issues/26143)) ([107f5fb](https://github.com/morluto/rea/commit/107f5fbad62f78f53d603dc42457292e5581f480))
 * **ci:** focus tests for maintenance workflows and platform detection ([#26124](https://github.com/morluto/rea/issues/26124)) ([e5cf665](https://github.com/morluto/rea/commit/e5cf6653e5ae003971738302ba8d95de004600ca))
