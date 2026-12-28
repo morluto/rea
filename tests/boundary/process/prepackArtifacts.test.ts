@@ -23,6 +23,9 @@ it("rejects incomplete artifacts when repacking without source", async () => {
     "scripts/plugin-mcp-launcher.mjs",
     "scripts/lib/cli-compiled-runtime.mjs",
     "scripts/lib/cli-process-environment.mjs",
+    "scripts/lib/mcp-idle-catalog.mjs",
+    "scripts/lib/mcp-idle-front.mjs",
+    "scripts/lib/mcp-idle-protocol.mjs",
     "scripts/lib/runtime-admission.mjs",
     ...["main", "mcp/main", "mcpDoctor", "cli", "cli/cliOutput"].map(
       (name) => `dist/${name}.js`,
@@ -40,6 +43,12 @@ it("rejects incomplete artifacts when repacking without source", async () => {
   const pack = () =>
     spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
   expect(pack().status).toBe(0);
+  const protocol = "scripts/lib/mcp-idle-protocol.mjs";
+  await rm(join(root, protocol));
+  const missingProtocol = pack();
+  expect(missingProtocol.status).toBe(1);
+  expect(missingProtocol.stderr).toContain("mcp-idle-protocol.mjs");
+  await writeFile(join(root, protocol), "restored");
   await writeFile(join(root, "dist/main.js"), "");
   const emptyArtifact = pack();
   expect(emptyArtifact.status).toBe(1);

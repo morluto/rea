@@ -202,12 +202,17 @@ export async function verifyPackagePack({
     packedManifest.bin?.["rea-agents"] !== "scripts/rea.mjs"
   )
     throw new Error("package did not expose both rea command entry points");
-  if (!packedFileSet.has("package/scripts/lib/cli-compiled-runtime.mjs"))
-    throw new Error("package omitted the compiled CLI runtime check");
-  if (!packedFileSet.has("package/scripts/lib/cli-process-environment.mjs"))
-    throw new Error("package omitted the CLI process environment owner");
-  if (!packedFileSet.has("package/scripts/lib/runtime-admission.mjs"))
-    throw new Error("package omitted the CLI runtime admission owner");
+  for (const dependency of [
+    "cli-compiled-runtime",
+    "cli-process-environment",
+    "mcp-idle-catalog",
+    "mcp-idle-front",
+    "mcp-idle-protocol",
+    "runtime-admission",
+  ]) {
+    const path = `package/scripts/lib/${dependency}.mjs`;
+    if (!packedFileSet.has(path)) throw new Error(`package omitted ${path}`);
+  }
   if (packedFiles.some((path) => path.startsWith("package/.agents/")))
     throw new Error(
       "package included authored skill sources instead of only the generated bundle",

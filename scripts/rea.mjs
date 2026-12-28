@@ -70,8 +70,31 @@ if (!(await compiledRuntimeExists(packageRoot, runtimeFiles))) {
   writeStdout(`${PACKAGE_METADATA.version}\n`);
   await pendingStdoutWrite;
 } else if (entry?.kind === "mcp-stdio") {
-  const { runEntrypoint } = await import("../dist/mcp/main.js");
-  await runEntrypoint();
+  const idleDelay = process.env.REA_MCP_IDLE_RELEASE_MS;
+  const idleSettings =
+    idleDelay === undefined
+      ? undefined
+      : await import("./lib/mcp-idle-catalog.mjs");
+  const idleRelease = idleSettings?.parseIdleReleaseMs(idleDelay);
+  if (idleRelease?.warning !== undefined)
+    process.stderr.write(`${idleRelease.warning}\n`);
+  if (idleRelease?.enabled) {
+    const backendEnv = { ...process.env };
+    delete backendEnv[idleSettings.IDLE_RELEASE_ENV];
+    const { runIdleFront } = await import("./lib/mcp-idle-front.mjs");
+    process.exitCode = await runIdleFront({
+      idleReleaseMs: idleRelease.milliseconds,
+      backend: {
+        command: process.execPath,
+        args: [...process.execArgv, fileURLToPath(import.meta.url), ...args],
+        env: backendEnv,
+      },
+      cacheDirectory: idleSettings.defaultIdleCacheDirectory(process.env),
+    });
+  } else {
+    const { runEntrypoint } = await import("../dist/mcp/main.js");
+    await runEntrypoint();
+  }
 } else if (entry?.kind === "mcp-http") {
   const { runMcpHttpEntrypoint } = await import("../dist/mcp/main.js");
   await runMcpHttpEntrypoint(entry.command);

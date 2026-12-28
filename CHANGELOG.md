@@ -286,6 +286,7 @@
 
 - Stop validating and counting BAML elements when MCP cancels a retained summary. The saved document report remains available for another request. [#1065](https://github.com/morluto/rea/issues/1065).
 - Stop building an MCP summary if the request is cancelled after its producer finishes, including saved web capture and binary layout inspection. The completed Evidence remains recoverable. [#1065](https://github.com/morluto/rea/issues/1065).
+- Let stdio clients opt into releasing the MCP runtime after an idle interval with `REA_MCP_IDLE_RELEASE_MS`. The connection stays open, but releasing the runtime ends in-memory state such as the active target. [#18770](https://github.com/morluto/rea/pull/18770). Thanks @azizakmal97.
 - Stop preparing MCP tool catalog and completion replies if the client cancels before they are sent. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Stop adding workflow questions when a request is cancelled. Keep the completed Evidence and report how many questions were already recorded. [#1065](https://github.com/morluto/rea/issues/1065).
