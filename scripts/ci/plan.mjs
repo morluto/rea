@@ -9,19 +9,20 @@ import {
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, CI_LANES, testShardJob } from "./lanes.mjs";
-import { CI_CHANGE_SCOPE_TEST, CURATED_WINDOWS_TEST } from "./scopes.mjs";
+import {
+  CI_CHANGE_SCOPE_TEST,
+  CI_TEST_SELECTION_TEST,
+  CURATED_WINDOWS_TEST,
+  SELECTION_TEST_FIXTURES,
+} from "./scopes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
-import { SELECTION_CAP, linuxX64TestShards } from "./test-selection.mjs";
+import {
+  SELECTION_CAP,
+  linuxX64TestShards,
+  testCheckout,
+} from "./test-selection.mjs";
 
 const builtTestPatterns = BUILT_TEST_PROJECTS.flatMap(({ include }) => include);
-
-function testCheckout(rules, files = []) {
-  if (files.some((path) => !/^(src|tests)\/[\w./-]+\.test\.ts$/u.test(path)))
-    return "";
-  return JSON.stringify(
-    [...rules, ...files.map((path) => "/" + path)].join("\n"),
-  );
-}
 
 async function providerCoverageTests(selected) {
   const references = new Set();
@@ -88,6 +89,8 @@ function workflowCheckoutTests(files, listTests) {
 
 async function selectedTestCheckout(files, listTests) {
   const inputs = new Set(files);
+  if (inputs.has(CI_TEST_SELECTION_TEST))
+    for (const path of Object.values(SELECTION_TEST_FIXTURES)) inputs.add(path);
   for (const path of await providerCoverageTests(files)) inputs.add(path);
   for (const path of workflowCheckoutTests(files, listTests)) inputs.add(path);
   return testCheckout(["!/**/*.test.ts"], [...inputs]);

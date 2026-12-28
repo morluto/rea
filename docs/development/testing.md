@@ -338,12 +338,13 @@ report typed diagnostics for changed JavaScript and TypeScript files. They use
 full typed lint if the changed file list exceeds the CI output budget. Typed
 lint builds the project type graph in both modes. Its default Go settings are
 `GOMAXPROCS=1` and `GOMEMLIMIT=1024MiB`. Caller-selected settings take precedence.
-The deep static CI step sets `GOMEMLIMIT=3GiB` to reduce garbage collection
-while checking the full repository. Fast CI and local checks keep the defaults.
-One Go worker reuses checker caches across the file queue without changing the
-file inventory or TypeScript project scope. The Go memory target is soft and
-does not cap the complete process family's memory; measure the full invocation
-when enforcing a host budget.
+On GitHub Actions, linting an explicit list of changed files defaults to
+`GOMAXPROCS=2` and `GOMEMLIMIT=3GiB`. An oversized list falls back to full
+typed lint with the original single worker and 1 GiB target. The deep static
+CI step uses `GOMAXPROCS=2` and `GOMEMLIMIT=9GiB`.
+These settings leave the TypeScript project scope unchanged. The Go memory
+target is soft. Measure the complete process family's memory when enforcing
+a host budget.
 
 Routine iterations and rebases need focused regressions and relevant checks.
 Follow the [contributor checks](https://github.com/morluto/rea/blob/main/CONTRIBUTING.md#development-feedback-and-pr-verification)
@@ -1454,13 +1455,17 @@ and module timing reports.
 
 Apple format checks and Windows portable checks keep the build inputs and
 fixtures and skip test modules. A selected macOS run uses the same checkout
-rules as its Linux shard. Apple test discovery and Windows typechecking keep
-the full test inventory.
+rules as its Linux shard. For the Apple tests suite, the build job discovers
+both phases from its complete test inventory. The macOS job checks out those
+tests, runs the compiler phase, prepares the helper and runs the packaged
+phase. If a path is missing, a symlink or unsafe in a sparse pattern,
+macOS keeps all tests.
 
 The Windows capability and installed-package jobs check out all candidate
 tests. The build confirms which of them need Windows. Package verification
 also keeps the curated suite and its Node 22 checks. When candidates exceed
 the selection cap or cannot be represented safely, both jobs keep all tests.
+Windows typechecking always uses the full test inventory.
 
 When the Windows capability job runs the curated suite, it adds any affected
 files from a single selected shard to that same run. The separate affected
@@ -1742,11 +1747,12 @@ edit or a full portable run keeps both Apple jobs when macOS is required.
 
 For the verifier and website workflows listed in `VERIFIER_WORKFLOW_OWNERS`,
 fast PRs that run portable tests select the shared workflow checks and the
-tests for each changed workflow. The same PR may change test files,
-`CHANGELOG.md` and the `workflowGit.ts` and `workflowSteps.ts` test helpers.
-Tests that name the changelog still run when it changes. A missing input or
-any other kind of edit keeps the full suite. Website and verifier jobs still
-use their own path and platform rules.
+tests for each changed workflow. The same PR may change test files, the
+`workflowGit.ts` and `workflowSteps.ts` test helpers, `CHANGELOG.md`, this
+guide and [Testing lanes](../testing-lanes.md). Tests that name a changed
+document still run. A missing input or any other kind of edit keeps the
+full suite. Website and verifier jobs still use their own path and platform
+rules.
 
 For edits to the Nix checks and VM fixtures listed in `NIX_CHECK_INPUTS`,
 fast PRs run the archive, registration, toolchain and Nix workflow tests
@@ -1778,8 +1784,8 @@ runs. Changes to the shared test blob or JUnit reporters still run the
 complete fast suite. Use `ci:full` to collect and merge coverage across the
 whole repository.
 
-Fast PRs can also focus on one of these groups along with tests and
-`CHANGELOG.md`:
+Fast PRs can also focus on one of these groups along with tests,
+`CHANGELOG.md`, this guide and [Testing lanes](../testing-lanes.md).
 
 - The module test table (`scripts/ci/test-owners.mjs`) maps source and
   helper paths to tests that exercise them. Editing the table runs every
