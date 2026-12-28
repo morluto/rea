@@ -132,6 +132,7 @@ jobs:
       windows_test_candidates: ${{ steps.plan.outputs.windows_test_candidates }}
       test_mode: ${{ steps.plan.outputs.test_mode }}
       test_shards: ${{ steps.plan.outputs.test_shards }}
+      test_shards_built_only: ${{ steps.plan.outputs.test_shards_built_only }}
       test_x64_shards: ${{ steps.plan.outputs.test_x64_shards }}
       test_x64_checkout: ${{ steps.plan.outputs.test_x64_checkout }}
       test_shard_job: ${{ steps.plan.outputs.test_shard_job }}
@@ -482,7 +483,7 @@ jobs:
             !/website/public/assets/**/*.jpg
             !/website/public/assets/**/*.mp4
             !/website/public/contributors/avatars.png
-            ${{ github.job == needs.changes.outputs.test_shard_job && needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' && '!/src/**/*.test.ts' || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && needs.changes.outputs.test_shards_built_only == 'true' && '!/src/**/*.test.ts' || '' }}
             /src/application/Update.test.ts
             /src/contracts/**/*.test.ts
             /src/ghidra/**/*.test.ts

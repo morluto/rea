@@ -1390,11 +1390,13 @@ When fast CI runs the complete portable suite, the source-only projects start
 after classification, independently of build and static checks. Ten shards run
 the built-dependent tests after the build. The Linux x64 shard checks out and
 runs the tests listed in `LINUX_X64_BUILT_TEST_FILES`. The ARM64 shards split
-the remaining built tests. Selected runs keep all test files so a single
-shard can run source and built tests together. Full qualification keeps twelve
-complete Vitest shards with coverage. Neither tier retries tests. Canonical
-project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
-CI group execution, and development-test preparation. A test importing compiled
+the remaining built tests. Selected runs use the fast ARM64 checkout when
+every selected test belongs to a built project. Selecting any source project
+keeps all test files, including those read by coverage checks. Full
+qualification keeps twelve complete Vitest shards with coverage. Neither tier
+retries tests. Canonical project ownership lives in
+`scripts/lib/test-projects.mjs`, shared by Vitest, CI group execution, and
+development-test preparation. A test importing compiled
 verifier code belongs to the built group even if its directory is conformance.
 Source and built blobs have separate labels to prevent merge collisions.
 Fast built-dependent shards log completed module counts and up to five of the
