@@ -13,6 +13,7 @@ import {
   additionalCheckoutTests,
   isCheckoutTest,
   planFastBuiltShard,
+  publicationCheckoutRules,
   testShards,
 } from "./test-selection.mjs";
 
@@ -69,9 +70,12 @@ export async function planTestShardInputs(vitest, tier) {
     const files = shard.map(pathOf);
     const additional = await additionalCheckoutTests(files, () => tests);
     if (additional.some((path) => !tracked.has(path))) return;
+    const rules = full
+      ? publicationCheckoutRules((test) => files.includes(test))
+      : [];
     inputs[ids[index]] = {
       files: files.join("\n"),
-      inputs: additional.join("\n"),
+      inputs: [...additional, ...rules].join("\n"),
     };
   }
   const encoded = JSON.stringify(inputs);

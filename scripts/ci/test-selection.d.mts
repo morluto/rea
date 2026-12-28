@@ -10,6 +10,9 @@ export function workflowCheckoutTests(
   listTests: () => readonly string[],
 ): string[];
 export function isCheckoutTest(path: string): boolean;
+export function publicationCheckoutRules(
+  includesTest: (path: string) => boolean,
+): string[];
 export function testCheckout(
   rules: readonly string[],
   files?: readonly string[],

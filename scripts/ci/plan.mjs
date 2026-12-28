@@ -15,6 +15,7 @@ import {
   additionalCheckoutTests,
   linuxX64TestShards,
   providerCoverageTests,
+  publicationCheckoutRules,
   testCheckout,
   workflowCheckoutTests,
 } from "./test-selection.mjs";
@@ -28,9 +29,9 @@ async function sourceTestCheckout() {
   );
 }
 
-async function selectedTestCheckout(files, listTests) {
+async function selectedTestCheckout(files, listTests, rules = []) {
   const additional = await additionalCheckoutTests(files, listTests);
-  return testCheckout(["!/**/*.test.ts"], [...files, ...additional]);
+  return testCheckout(["!/**/*.test.ts", ...rules], [...files, ...additional]);
 }
 
 async function testCheckouts(plan, repository, windowsCandidates) {
@@ -66,8 +67,9 @@ async function testCheckouts(plan, repository, windowsCandidates) {
     );
     checkouts.test_shard_checkout = testCheckout(
       [
-        "!/CHANGELOG.md",
-        "!/assets/rea-plugin.png",
+        ...publicationCheckoutRules(
+          (test) => projectForTest(test).group === "built",
+        ),
         "!/**/*.test.ts",
         ...builtTestPatterns.map((pattern) => "/" + pattern),
       ],
@@ -84,7 +86,11 @@ async function testCheckouts(plan, repository, windowsCandidates) {
   const report = testCheckout(["!/src/*/", "!/tests/*/"], files);
   if (!report || !repository.regularFilesAtHead(files)) return checkouts;
   checkouts.test_report_checkout = report;
-  checkouts.test_shard_checkout = await selectedTestCheckout(files, listTests);
+  checkouts.test_shard_checkout = await selectedTestCheckout(
+    files,
+    listTests,
+    publicationCheckoutRules((test) => files.includes(test)),
+  );
   return checkouts;
 }
 
