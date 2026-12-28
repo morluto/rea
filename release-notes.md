@@ -3328,6 +3328,7 @@
 * **ci:** avoid redundant work when combining shard timings ([#23991](https://github.com/morluto/rea/issues/23991)) ([dc5ba76](https://github.com/morluto/rea/commit/dc5ba7664eaccba1a75c2e1e3402f5a32ade885a))
 * **ci:** avoid repeated full website scans for sharing and broken links ([#26125](https://github.com/morluto/rea/issues/26125)) ([723a066](https://github.com/morluto/rea/commit/723a066c0d9f00a0b501567388d016b20409d820))
 * **ci:** avoid rewinding the package for Python bridge checks ([#20841](https://github.com/morluto/rea/issues/20841)) ([29c3255](https://github.com/morluto/rea/commit/29c3255b13e566d21fc9d3528798fbd17328fdcd))
+* **ci:** balance compiler and packaged tests across macOS jobs ([#26190](https://github.com/morluto/rea/issues/26190)) ([36775ab](https://github.com/morluto/rea/commit/36775ab49fabf47fd6df3cab22bc7b2ebfa0645a))
 * **ci:** balance complete fast runs with median file timings ([#23281](https://github.com/morluto/rea/issues/23281)) ([5e53a77](https://github.com/morluto/rea/commit/5e53a776683fa9d82f6abbffd0ab56ab008afd17))
 * **ci:** balance full test shards using median timings ([#20111](https://github.com/morluto/rea/issues/20111)) ([71ea219](https://github.com/morluto/rea/commit/71ea219f8ac2e386c519b3e68aeb7b473b30d577))
 * **ci:** batch coverage summary writes during full merges ([#23352](https://github.com/morluto/rea/issues/23352)) ([7aa723c](https://github.com/morluto/rea/commit/7aa723cfd33e2e4bbebc77b538d21a82d9be726b))
