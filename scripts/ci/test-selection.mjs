@@ -617,10 +617,13 @@ export function traceAffectedTests({ files, snapshot }) {
         untraced.push(`Mixed ${kind} change: ${path}`);
     }
   };
-  if (files.includes(LANE_PATHS))
+  const isOwnedWorkflow = (path) => VERIFIER_WORKFLOW_OWNERS.has(path);
+  const changesPathTable = files.includes(LANE_PATHS);
+  if (changesPathTable)
     checkCompanions(
       "lane path",
-      (path) => path === LANE_PATHS || path === "CHANGELOG.md",
+      (path) =>
+        path === LANE_PATHS || path === "CHANGELOG.md" || isOwnedWorkflow(path),
     );
   for (const { kind, inputs } of CI_TEST_GROUPS) {
     if (!files.some((path) => inputs.includes(path))) continue;
@@ -644,11 +647,11 @@ export function traceAffectedTests({ files, snapshot }) {
         path === "docs/getting-started/installation.md",
     );
   }
-  if (files.some((path) => VERIFIER_WORKFLOW_OWNERS.has(path)))
+  if (!changesPathTable && files.some(isOwnedWorkflow))
     checkCompanions(
       "verifier workflow",
       (path) =>
-        VERIFIER_WORKFLOW_OWNERS.has(path) ||
+        isOwnedWorkflow(path) ||
         CI_TEST_DOCS.has(path) ||
         path === "tests/support/workflowGit.ts" ||
         path === "tests/support/workflowSteps.ts",

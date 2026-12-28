@@ -1765,12 +1765,13 @@ revision and selects:
   checked only by full qualification, so add `ci:full` when a removal may lower
   them.
 
-Fast PRs that change only the path table in `scripts/ci/scopes.mjs`, with
-optional test files and `CHANGELOG.md`, run the routing, selection and
-required-job tests alongside affected tests. The planner still applies the
-path rules to all jobs. A missing input or test owner, a change to job
-requirements in `scripts/ci/lanes.mjs`, or any other accompanying edit
-keeps the full portable suite.
+Fast PRs that change the path table in `scripts/ci/scopes.mjs` run the
+routing, selection and required-job tests. If the same PR updates workflows
+in `VERIFIER_WORKFLOW_OWNERS`, it also runs their shared and dedicated tests.
+Test files and `CHANGELOG.md` may accompany these edits. The planner still
+applies the path rules to all jobs. A missing input or test owner, a change
+to job requirements in `scripts/ci/lanes.mjs`, or any other accompanying
+edit keeps the full portable suite.
 
 When a [test-only PR](../testing-lanes.md#native-platform-baseline-in-ci)
 includes helpers and only affected tests trigger macOS verification, fast CI

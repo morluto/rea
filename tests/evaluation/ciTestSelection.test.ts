@@ -212,7 +212,7 @@ const routingTests = [
   "tests/process-global/curatedWindowsLane.test.ts",
 ];
 
-it("selects the CI routing tests only for edits to the path table, tests and changelog", () => {
+it("selects the CI routing tests for the path table and falls back for unknown inputs", () => {
   const table = "scripts/ci/scopes.mjs";
   const changed = "tests/evaluation/extra.test.ts";
   const sources: Record<string, string> = {
@@ -245,14 +245,7 @@ it("selects the CI routing tests only for edits to the path table, tests and cha
   );
 });
 
-it("selects shared and dedicated verifier workflow tests with their changed consumers", () => {
-  const sqlite = ".github/workflows/sqlite-runtime.yml";
-  const capture = ".github/workflows/real-web-network-captures.yml";
-  const helper = "tests/support/workflowGit.ts";
-  const consumer = "tests/boundary/filesystem/checkouts.test.ts";
-  const changed = "tests/evaluation/extra.test.ts";
-  const notes = "tests/boundary/filesystem/releaseNotes.test.ts";
-  const guideReader = "tests/evaluation/guideReader.test.ts";
+const verifierWorkflowInventory = () => {
   const common = [
     "tests/boundary/filesystem/ciCachePolicy.test.ts",
     "tests/boundary/filesystem/ciChangeScope.test.ts",
@@ -318,13 +311,31 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
     "sqlite-runtime",
     ...Object.values(dedicated).flat(),
   ]);
+  return { common, checkout, download, dedicated, workflows };
+};
+
+it("selects shared and dedicated verifier workflow tests with their changed consumers", () => {
+  const { common, checkout, download, dedicated, workflows } =
+    verifierWorkflowInventory();
+  const table = "scripts/ci/scopes.mjs";
+  const sqlite = ".github/workflows/sqlite-runtime.yml";
+  const capture = ".github/workflows/real-web-network-captures.yml";
+  const helper = "tests/support/workflowGit.ts";
+  const consumer = "tests/boundary/filesystem/checkouts.test.ts";
+  const changed = "tests/evaluation/extra.test.ts";
+  const notes = "tests/boundary/filesystem/releaseNotes.test.ts";
+  const guideReader = "tests/evaluation/guideReader.test.ts";
   const sources: Record<string, string> = {
     ...Object.fromEntries(
-      [...common, ...Object.keys(dedicated)].map((file) => [file, ""]),
+      [...common, ...routingTests, ...Object.keys(dedicated)].map((file) => [
+        file,
+        "",
+      ]),
     ),
     ...Object.fromEntries(
       [...workflows].map((name) => [`.github/workflows/${name}.yml`, ""]),
     ),
+    [table]: "",
     [helper]: "",
     [consumer]: 'import "../../support/workflowGit.js";',
     [changed]: "",
@@ -343,13 +354,32 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
         .map(([test]) => test),
     ].toSorted();
     expect(selectedFiles(plan([workflow], sources)), name).toEqual(expected);
+    const withTable = [workflow, table, "CHANGELOG.md", changed];
+    expect(selectedFiles(plan(withTable, sources)), name).toEqual(
+      [...new Set([...routingTests, ...expected, notes, changed])].sort(),
+    );
     for (const path of [workflow, ...expected]) {
       const { [path]: _removed, ...rest } = sources;
       expect(plan([workflow], rest), `${name} without ${path}`).toMatchObject({
         mode: "full",
       });
+      expect(
+        plan(withTable, rest).mode,
+        `${name} and table without ${path}`,
+      ).toBe("full");
     }
   }
+  for (const other of [
+    helper,
+    ...testingGuides,
+    ".github/workflows/real-new.yml",
+  ])
+    expect(
+      plan([sqlite, table, other], { ...sources, [other]: "" }),
+      other,
+    ).toMatchObject({
+      mode: "full",
+    });
   for (const [name, input] of [
     ["codeql", ".github/codeql/production.yml"],
     ["codeql", "scripts/ci/codeql-scope.mjs"],
