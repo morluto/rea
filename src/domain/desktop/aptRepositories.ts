@@ -991,6 +991,8 @@ export const dearmorPublicKeys = (bytes: Uint8Array): Buffer | undefined => {
     const line = raw.trim();
     if (state === "outside") {
       if (line === ARMOR_BEGIN) [state, body] = ["headers", ""];
+    } else if (line === ARMOR_BEGIN) {
+      return undefined;
     } else if (line === ARMOR_END) {
       blocks.push(Buffer.from(body, "base64"));
       state = "outside";
@@ -999,6 +1001,7 @@ export const dearmorPublicKeys = (bytes: Uint8Array): Buffer | undefined => {
       if (!line.includes(":")) body += line;
     } else if (!/^=[A-Za-z0-9+/]{4}$/u.test(line)) body += line;
   }
+  if (state !== "outside") return undefined;
   const keyring = Buffer.concat(blocks);
   return keyring.length === 0 ? undefined : keyring;
 };
