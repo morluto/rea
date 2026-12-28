@@ -1,6 +1,7 @@
 import { detachText } from "../kernel/detachText.js";
 import { nonBlankString as nonempty } from "../domain/nonBlankString.js";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 import { digestCanonicalValue } from "../domain/canonicalDigest.js";
 import { jsonByteLength } from "../domain/jsonSerialization.js";
@@ -527,6 +528,32 @@ const envBindings = (
   return bindings;
 };
 
+const CONFIG_FIELD_ALIASES = [
+  ["User", "user"],
+  ["Env", "env"],
+  ["Entrypoint", "entrypoint"],
+  ["Cmd", "cmd"],
+  ["WorkingDir", "workingDir"],
+  ["ExposedPorts", "exposedPorts"],
+  ["Volumes", "volumes"],
+  ["Labels", "labels"],
+  ["StopSignal", "stopSignal"],
+] as const;
+
+const HISTORY_FIELD_ALIASES = [
+  ["created_by", "createdBy"],
+  ["empty_layer", "emptyLayer"],
+] as const;
+
+const aliasesConflict = (
+  owner: Record<string, unknown>,
+  canonical: string,
+  alternate: string,
+): boolean =>
+  Object.hasOwn(owner, canonical) &&
+  Object.hasOwn(owner, alternate) &&
+  !isDeepStrictEqual(owner[canonical], owner[alternate]);
+
 const HISTORY_FIELDS = [
   ["created", "string"],
   ["created_by", "string"],
@@ -596,6 +623,11 @@ const historyOf = (
     }
     const record = historyRecordOf(item);
     chargeArrayItem(charge, history.length, historyRecordBytes(record));
+    for (const [canonical, alternate] of HISTORY_FIELD_ALIASES)
+      if (aliasesConflict(item, canonical, alternate))
+        defects.push(
+          `history member [${String(position)}] declares conflicting ${canonical} and ${alternate} values; the parsed value is ambiguous`,
+        );
     for (const [name, expected] of HISTORY_FIELDS) {
       const member = item[name];
       if (
@@ -817,6 +849,11 @@ const parseConfig = (
     defects.push(
       `rootfs.type ${describeJsonValue(rootfsType)} is not "layers"; its diff IDs are not modeled`,
     );
+  for (const [canonical, alternate] of CONFIG_FIELD_ALIASES)
+    if (aliasesConflict(config, canonical, alternate))
+      defects.push(
+        `config.${canonical} and config.${alternate} declare different values; the parsed value is ambiguous`,
+      );
   const configField = <Field>(
     key: string,
     alternate: string,

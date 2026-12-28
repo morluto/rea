@@ -2622,6 +2622,24 @@ it.each<[string, (document: JsonObject) => void, string[], JsonObject]>([
     },
   ],
   [
+    "conflicting config field spellings",
+    runtime({ user: "root" }),
+    [
+      "config.User and config.user declare different values; the parsed value is ambiguous.",
+    ],
+    { user: "nobody" },
+  ],
+  [
+    "conflicting history field spellings",
+    (document) => {
+      (document.history as JsonObject[])[0]!.createdBy = "/bin/other";
+    },
+    [
+      "history member [0] declares conflicting created_by and createdBy values; the parsed value is ambiguous.",
+    ],
+    { user: "nobody" },
+  ],
+  [
     "absent config and rootfs",
     (document) => {
       delete document.config;
