@@ -10,6 +10,7 @@ import {
   MANUAL_VERIFIERS,
   AUTOMATIC_VERIFIERS,
   CI_LANES,
+  FULL_COVERAGE_REPORT_INPUTS,
   PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
 } from "./scopes.mjs";
@@ -46,8 +47,7 @@ const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/artifacts.d.mts",
   "scripts/ci/artifacts.mjs",
   "scripts/ci/coverage-blob-reporter.mjs",
-  "scripts/ci/coverage-files-reporter.mjs",
-  "scripts/ci/coverage-merge-provider.mjs",
+  ...FULL_COVERAGE_REPORT_INPUTS,
   "scripts/ci/coverage-ranges.mjs",
   "scripts/ci/failure-report.d.mts",
   "scripts/ci/failure-report.mjs",

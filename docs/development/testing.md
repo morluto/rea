@@ -1652,9 +1652,12 @@ selector cannot reach by imports or file names. These include non-module CLI
 parity fixtures and the managed pointer rows integration test. Selection falls
 back to the complete suite if a declared owner is missing.
 
-The read-only PR CI health reporter and its type declaration use their declared
-tests on fast pull requests. A change that also touches a shared CI input
-runs the full suite.
+Fast pull requests use declared tests for the read-only PR CI health reporter,
+its type declaration, and the coverage merge provider and file reporter used
+in full qualification. The coverage tests merge real Vitest shards and check
+the output and thresholds. Changes to shared CI inputs such as the blob or
+JUnit reporters still run the complete fast suite. Use `ci:full` to collect
+and merge coverage across the whole repository.
 
 The PR falls back to the complete fast suite when it cannot decide:
 

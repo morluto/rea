@@ -9,7 +9,11 @@ import {
   quotedSourceText,
   tokenize,
 } from "../verify/source-tokens.mjs";
-import { PR_CI_HEALTH_INPUTS, SHARED_BOUNDARY } from "./scopes.mjs";
+import {
+  FULL_COVERAGE_REPORT_INPUTS,
+  PR_CI_HEALTH_INPUTS,
+  SHARED_BOUNDARY,
+} from "./scopes.mjs";
 
 export const SELECTION_CAP = 400;
 const SHADOW_CAP = 600;
@@ -191,6 +195,15 @@ const PR_CI_HEALTH_TESTS = [
   "tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts",
 ];
 const EXPLICIT_TEST_OWNERS = [
+  ...FULL_COVERAGE_REPORT_INPUTS.flatMap((path) =>
+    [
+      "tests/boundary/filesystem/ciChangeScope.test.ts",
+      "tests/boundary/filesystem/ciCoverageReports.test.ts",
+      "tests/boundary/filesystem/ciFeedback.test.ts",
+      "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+      "tests/boundary/filesystem/ciTestReports.test.ts",
+    ].map((test) => [path, test]),
+  ),
   ...PR_CI_HEALTH_INPUTS.flatMap((path) =>
     PR_CI_HEALTH_TESTS.map((test) => [path, test]),
   ),
@@ -353,6 +366,7 @@ const ERROR_CLASSIFICATION = /^src\/domain\/analysisError/u;
 const untracedInput = (path) =>
   !isTest(path) &&
   SHARED_BOUNDARY.test(path) &&
+  !FULL_COVERAGE_REPORT_INPUTS.includes(path) &&
   !PR_CI_HEALTH_INPUTS.includes(path)
     ? `Shared boundary: ${path}`
     : !isTest(path) && ERROR_CLASSIFICATION.test(path)
@@ -549,6 +563,9 @@ export function traceAffectedTests({ files, snapshot }) {
 
   const tracked = snapshot.list();
   const trackedSet = new Set(tracked);
+  for (const path of files)
+    if (FULL_COVERAGE_REPORT_INPUTS.includes(path) && !trackedSet.has(path))
+      untraced.push(`Missing coverage reporter ${path}`);
   const tests = tracked.filter(isTest);
   const helpers = tracked.filter(isHelper);
   const sources = snapshot.read([...tests, ...helpers]);

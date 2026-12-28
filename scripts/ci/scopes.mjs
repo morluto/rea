@@ -31,6 +31,11 @@ export const PR_CI_HEALTH_INPUTS = [
   "scripts/ci/pr-ci-health.mjs",
 ];
 
+export const FULL_COVERAGE_REPORT_INPUTS = [
+  "scripts/ci/coverage-files-reporter.mjs",
+  "scripts/ci/coverage-merge-provider.mjs",
+];
+
 export const SHARED_BOUNDARY =
   /^(src\/process\/|src\/filesystem\/|src\/contracts\/tool|src\/server\/createServer|src\/cli\.ts|scripts\/ci\/|src\/domain\/json(?:StringByteLength|ValueByteLength|Serialization)\.ts$)/;
 
