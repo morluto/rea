@@ -2,7 +2,15 @@
 set -euo pipefail
 
 case "${1:-}" in
-  clients|termux) inputs=(website/README.md ':(exclude,glob)src/**/*.test.ts') ;;
+  clients|termux)
+    inputs=(
+      website/README.md
+      ':(exclude)CHANGELOG.md'
+      ':(exclude,glob)scripts/*website*.py'
+      ':(exclude,glob)scripts/verify/advertised-schemas/**'
+      ':(exclude,glob)src/**/*.test.ts'
+    )
+    ;;
   nix) inputs=(nix tests/boundary/filesystem/nixToolchain.test.ts) ;;
   *) echo "Expected clients, termux or nix" >&2; exit 2 ;;
 esac
