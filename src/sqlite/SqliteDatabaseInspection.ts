@@ -1072,41 +1072,56 @@ const readRows = (
 };
 
 const FOREIGN_SCHEMA_REFERENCE =
-  /^malformed database schema \(.*\) - (?:view|trigger) .* cannot reference objects in database /su;
+  /^malformed database schema \(.*\) - (?:view|trigger) .* cannot reference objects in database (?<schema>.+)$/su;
 
-const foreignSchemaReference = (cause: unknown): string | undefined => {
+interface ForeignSchemaReference {
+  readonly cause: unknown;
+  readonly message: string;
+  readonly schema: string;
+}
+
+const foreignSchemaReference = (
+  cause: unknown,
+): ForeignSchemaReference | undefined => {
   if (sqlitePrimaryResultCode(cause) !== SQLITE_CORRUPT) return undefined;
   const message = errorMessage(cause);
-  return FOREIGN_SCHEMA_REFERENCE.test(message) ? message : undefined;
+  const schema = FOREIGN_SCHEMA_REFERENCE.exec(message)?.groups?.schema;
+  return schema === undefined ? undefined : { cause, message, schema };
 };
 
-const requireLoadedSchemaObjects = (db: DatabaseSync): void => {
-  const missing = z
-    .object({ type: z.string(), name: z.string() })
-    .optional()
-    .parse(
-      db
-        .prepare(
-          `SELECT type, name FROM main.sqlite_schema AS stored
-           WHERE (type = 'table' AND name NOT IN (
-             SELECT name FROM temp.pragma_table_list
-             WHERE schema = 'main' AND type <> 'view'
-           )) OR (type = 'index' AND name NOT IN (
-             SELECT name FROM temp.pragma_index_list(stored.tbl_name, 'main')
-           )) OR (type IN ('table', 'index') AND (type, name) IN (
-             SELECT type, name FROM main.sqlite_schema
-             GROUP BY type, name HAVING count(*) > 1
-           )) OR (type NOT IN ('table', 'index')
-             AND coalesce(sql, '') NOT LIKE 'CREATE ' || type || ' %'
-           ) LIMIT 1`,
-        )
-        .get(),
+const SNAPSHOT_OPEN_OPTIONS = {
+  readOnly: true,
+  allowExtension: false,
+  readBigInts: true,
+  enableDoubleQuotedStringLiterals: false,
+  timeout: 0,
+  limits: {
+    length: SQLITE_DATABASE_LIMITS.outputBytes,
+    sqlLength: SQLITE_DATABASE_LIMITS.outputBytes,
+  },
+} as const;
+
+const requireSchemaLoadsWhenAttached = (
+  snapshotPath: string,
+  reference: ForeignSchemaReference,
+  encoding: z.infer<typeof encodingSchema>,
+): void => {
+  const db = new DatabaseSync(":memory:", SNAPSHOT_OPEN_OPTIONS);
+  try {
+    db.exec(
+      `PRAGMA encoding='${encoding}'; PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; PRAGMA mmap_size=0; PRAGMA cell_size_check=ON;`,
     );
-  if (missing !== undefined)
-    throw new SqliteInspectionFailure(
-      "malformed",
-      `SQLite cannot load stored ${missing.type} ${JSON.stringify(missing.name)}`,
-    );
+    db.prepare("ATTACH ? AS ?").run(snapshotPath, reference.schema);
+    db.prepare(
+      `SELECT 1 FROM ${quoteIdentifier(reference.schema)}.sqlite_schema LIMIT 1`,
+    ).get();
+  } catch (cause: unknown) {
+    throw sqlitePrimaryResultCode(cause) === SQLITE_ERROR
+      ? reference.cause
+      : cause;
+  } finally {
+    db.close();
+  }
 };
 
 export const inspectSqliteDatabaseSnapshot = (
@@ -1126,19 +1141,11 @@ export const inspectSqliteDatabaseSnapshot = (
 const inspectSnapshot = (
   snapshotPath: string,
   input: InspectSqliteDatabaseInput,
-  foreignReference?: string,
+  foreignReference?: ForeignSchemaReference,
 ): Inspection => {
   const db = new DatabaseSync(snapshotPath, {
-    readOnly: true,
+    ...SNAPSHOT_OPEN_OPTIONS,
     ...(foreignReference === undefined ? {} : { defensive: false }),
-    allowExtension: false,
-    readBigInts: true,
-    enableDoubleQuotedStringLiterals: false,
-    timeout: 0,
-    limits: {
-      length: SQLITE_DATABASE_LIMITS.outputBytes,
-      sqlLength: SQLITE_DATABASE_LIMITS.outputBytes,
-    },
   });
   try {
     const limits: unknown = db.limits;
@@ -1172,9 +1179,9 @@ const inspectSnapshot = (
       `Resource boundaries: at most two concurrent inspections per provider; combined input ${String(input.producer_limits?.input_bytes ?? DEFAULT_SQLITE_INPUT_BYTES)} bytes per inspection (producer_limits.input_bytes), complete worker JSON 16 MiB, native SQLite value/record and SQL statement lengths 16 MiB, owned-worker JavaScript heap ${String(SQLITE_DATABASE_LIMITS.workerHeapMiB)} MiB. The parent applies a separate supervised worker deadline, reported in worker_timeout_ms. These are distinct from total resident memory; an overall native SQLite heap cap is not claimed. Failures return no partial success.`,
     ];
     if (foreignReference !== undefined) {
-      requireLoadedSchemaObjects(db);
+      requireSchemaLoadsWhenAttached(snapshotPath, foreignReference, encoding);
       limitations.push(
-        `SQLite cannot load every view or trigger when this file is opened on its own: ${foreignReference}. An application normally attaches it under that schema name. Tables and indexes were loaded; stored view and trigger statements are reported without checking that SQLite accepts them.`,
+        `SQLite cannot load every view or trigger when this file is opened on its own: ${foreignReference.message}. An application attaches it under that schema name. SQLite loaded the complete schema when REA attached its private copy under that name.`,
       );
     }
     const budget = new OutputBudget();

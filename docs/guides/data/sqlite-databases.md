@@ -83,11 +83,11 @@ triggers or arbitrary SQL.
 Some applications attach their database under a fixed schema name and store
 views or triggers that use that name. GNOME's Tracker index files are an
 example. SQLite refuses to open such a file on its own with `malformed database
-schema (...) - view ... cannot reference objects in database ...`. REA still
-reads its tables, indexes, rows and stored statements. A limitation repeats
-SQLite's message, because SQLite did not check the remaining views and
-triggers. A table or index that SQLite cannot load is still a `malformed`
-refusal.
+schema (...) - view ... cannot reference objects in database ...`. REA then
+attaches its private copy under that name, as the application does, and SQLite
+checks the complete schema. If it loads, REA reads the tables, indexes, rows
+and stored statements, and a limitation repeats SQLite's message. If SQLite
+rejects any entry, the file is still a `malformed` refusal.
 
 The schema catalog is also a supported read-only row source. SQLite's
 [`table_list`](https://www.sqlite.org/pragma.html#pragma_table_list) and
