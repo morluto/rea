@@ -46,9 +46,8 @@ const FIXTURE_SOURCES = [
 const PORTABLE_CI_REPORTERS = new Set([
   "scripts/ci/artifacts.d.mts",
   "scripts/ci/artifacts.mjs",
-  "scripts/ci/coverage-blob-reporter.mjs",
   ...FULL_COVERAGE_REPORT_INPUTS,
-  "scripts/ci/coverage-ranges.mjs",
+  "scripts/ci/test-blob-reporter.mjs",
   "scripts/ci/failure-report.d.mts",
   "scripts/ci/failure-report.mjs",
   "scripts/ci/github-api.d.mts",

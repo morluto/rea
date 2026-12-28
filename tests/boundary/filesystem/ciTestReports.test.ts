@@ -2637,7 +2637,7 @@ it("writes each Vite graph once and keeps diagnostics for projects sharing it", 
     new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
   );
   const reporter = fileURLToPath(
-    new URL("../../../scripts/ci/coverage-blob-reporter.mjs", import.meta.url),
+    new URL("../../../scripts/ci/test-blob-reporter.mjs", import.meta.url),
   );
   const projects = ["first", "second", "separate"].map((name) => ({
     extends: true,

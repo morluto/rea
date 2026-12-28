@@ -502,7 +502,7 @@ jobs:
       - name: Run source tests without waiting for build
         id: source
         timeout-minutes: 13
-        run: node --run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
+        run: node --run test:fast -- --reporter=default --reporter=./scripts/ci/test-blob-reporter.mjs
         env:
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
           VITEST_BLOB_LABEL: source
@@ -576,7 +576,7 @@ jobs:
         if: needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
         run: >-
           node scripts/ci/test-group.mjs fast-built "${MATRIX_SHARD}"
-          --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs --reporter=./scripts/ci/test-progress-reporter.mjs
+          --reporter=default --reporter=./scripts/ci/test-blob-reporter.mjs --reporter=./scripts/ci/test-progress-reporter.mjs
         env:
           MATRIX_SHARD: ${{ matrix.shard }}
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
@@ -596,7 +596,7 @@ jobs:
       - name: Run the tests this pull request affects
         id: selected
         if: needs.changes.outputs.test_mode == 'selected'
-        run: node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs
+        run: node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=./scripts/ci/test-blob-reporter.mjs
         env:
           MATRIX_SHARD: ${{ matrix.shard }}
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}

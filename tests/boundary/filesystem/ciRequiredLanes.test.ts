@@ -1639,9 +1639,7 @@ it("keeps fast feedback separate from complete qualification", async () => {
   expect(fast?.if).toBe(
     "needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'",
   );
-  expect(fast?.run).toContain(
-    "--reporter=./scripts/ci/coverage-blob-reporter.mjs",
-  );
+  expect(fast?.run).toContain("--reporter=./scripts/ci/test-blob-reporter.mjs");
   expect(fast?.run).toContain(
     "--reporter=./scripts/ci/test-progress-reporter.mjs",
   );
@@ -1926,7 +1924,7 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
       (step) => step.if === "needs.changes.outputs.test_mode == 'selected'",
     );
   expect(selected?.run).toBe(
-    'node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs',
+    'node scripts/ci/test-group.mjs selected "${MATRIX_SHARD}" --reporter=default --reporter=./scripts/ci/test-blob-reporter.mjs',
   );
   expect(selected?.env).toEqual({
     MATRIX_SHARD: "${{ matrix.shard }}",

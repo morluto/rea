@@ -1694,11 +1694,13 @@ parity fixtures and the managed pointer rows integration test. Selection falls
 back to the complete suite if a declared owner is missing.
 
 Fast pull requests use declared tests for the read-only PR CI health reporter,
-its type declaration, and the coverage merge provider and file reporter used
-in full qualification. The coverage tests merge real Vitest shards and check
-the output and thresholds. Changes to shared CI inputs such as the blob or
-JUnit reporters still run the complete fast suite. Use `ci:full` to collect
-and merge coverage across the whole repository.
+its type declaration, and the full qualification coverage encoder, range
+helpers, merge provider and file reporter. The coverage tests merge real
+Vitest shards and check the output and thresholds. Fast runs use
+`test-blob-reporter.mjs` directly. The coverage reporter extends it for full
+runs. Changes to the shared test blob or JUnit reporters still run the
+complete fast suite. Use `ci:full` to collect and merge coverage across the
+whole repository.
 
 The PR falls back to the complete fast suite when it cannot decide:
 

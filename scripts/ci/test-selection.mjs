@@ -235,6 +235,7 @@ const EXPLICIT_TEST_OWNERS = [
       "tests/boundary/filesystem/ciFeedback.test.ts",
       "tests/boundary/filesystem/ciRequiredLanes.test.ts",
       "tests/boundary/filesystem/ciTestReports.test.ts",
+      "tests/boundary/filesystem/knipBuild.test.ts",
     ].map((test) => [path, test]),
   ),
   ...PR_CI_HEALTH_INPUTS.flatMap((path) =>

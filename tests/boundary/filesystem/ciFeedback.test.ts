@@ -372,7 +372,7 @@ it("starts source feedback before build and requires both groups without waiving
   const sourceStep = sourceJob?.steps?.find(
     (step) =>
       step.run ===
-      "node --run test:fast -- --reporter=default --reporter=./scripts/ci/coverage-blob-reporter.mjs",
+      "node --run test:fast -- --reporter=default --reporter=./scripts/ci/test-blob-reporter.mjs",
   );
   const minutes = z.number().int().positive();
   expect(minutes.parse(sourceJob?.["timeout-minutes"])).toBeGreaterThan(
@@ -605,7 +605,7 @@ it("merges source and built reports exactly once using the workflow's shard matr
     new URL("../../../node_modules/vitest/vitest.mjs", import.meta.url),
   );
   const blobReporter = fileURLToPath(
-    new URL("../../../scripts/ci/coverage-blob-reporter.mjs", import.meta.url),
+    new URL("../../../scripts/ci/test-blob-reporter.mjs", import.meta.url),
   );
   const progressReporter = fileURLToPath(
     new URL("../../../scripts/ci/test-progress-reporter.mjs", import.meta.url),
