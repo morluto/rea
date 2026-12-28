@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { BaseSequencer, type TestSpecification } from "vitest/node";
+import {
+  BaseSequencer,
+  type TestSpecification,
+  type Vitest,
+} from "vitest/node";
 import { isRecord } from "../src/kernel/isRecord.js";
 
 function testPath(root: string, name: string): string {
@@ -305,14 +309,17 @@ export class WindowsCuratedSequencer extends BaseSequencer {
   }
 }
 
-export class CiTestSequencer extends BaseSequencer {
-  #parallelDurations: WeakMap<TestSpecification, number> | undefined;
+const parallelDurationsByRun = new WeakMap<
+  Vitest,
+  WeakMap<TestSpecification, number>
+>();
 
+export class CiTestSequencer extends BaseSequencer {
   override async sort(
     files: TestSpecification[],
   ): Promise<TestSpecification[]> {
     const ordered = await super.sort(files);
-    const durations = this.#parallelDurations;
+    const durations = parallelDurationsByRun.get(this.ctx);
     if (!durations) return ordered;
     const priority = (file: TestSpecification) =>
       durations.get(file) ?? Number.MAX_VALUE;
@@ -327,7 +334,7 @@ export class CiTestSequencer extends BaseSequencer {
   override async shard(
     files: TestSpecification[],
   ): Promise<TestSpecification[]> {
-    this.#parallelDurations = undefined;
+    parallelDurationsByRun.delete(this.ctx);
     const historyDirectory = process.env.REA_CI_TEST_HISTORY_DIRECTORY;
     const shard = this.ctx.config.shard;
     if (!historyDirectory || !shard) return super.shard(files);
@@ -358,7 +365,7 @@ export class CiTestSequencer extends BaseSequencer {
     });
     const shards = allocateByDuration(weighted, shard.count);
     if (!shards) return super.shard(files);
-    this.#parallelDurations = parallelDurations;
+    parallelDurationsByRun.set(this.ctx, parallelDurations);
     return shards[shard.index - 1]!;
   }
 }
