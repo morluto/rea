@@ -134,6 +134,13 @@ jobs:
       test_shard_job: ${{ steps.plan.outputs.test_shard_job }}
       typed_lint_files: ${{ steps.plan.outputs.typed_lint_files }}
     steps:
+      - name: Detect path-limited Git backfill
+        id: backfill
+        run: |
+          if [[ $(git version) =~ ^git\ version\ ([0-9]+)\.([0-9]+) ]] &&
+            (( BASH_REMATCH[1] > 2 || (BASH_REMATCH[1] == 2 && BASH_REMATCH[2] >= 55) )); then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         env: &checkout-http-stall
           GIT_HTTP_LOW_SPEED_LIMIT: "1"
@@ -151,7 +158,7 @@ jobs:
             /scripts/lib/docs-facts.mjs
             /scripts/lib/test-projects.mjs
             /scripts/verify/source-tokens.mjs
-            ${{ github.event_name == 'pull_request' && env.CI_FULL != 'true' && env.PR_PARSER_INPUTS || '' }}
+            ${{ github.event_name == 'pull_request' && env.CI_FULL != 'true' && (steps.backfill.outputs.available == 'true' && env.PR_PARSER_INPUTS || '/*') || '' }}
       - name: Check pull request history
         id: history
         if: github.event_name == 'pull_request' && env.CI_FULL != 'true'
@@ -236,7 +243,7 @@ jobs:
         env:
           BASE_SHA: ${{ steps.baseline.outputs.base || github.event.pull_request.base.sha }}
           CI_RECORD_TEST_SHADOW: "true"
-          CI_PREFETCH_SOURCES: "true"
+          CI_PREFETCH_SOURCES: ${{ steps.backfill.outputs.available }}
           CI_COMMENT_MERGE: ${{ steps.comments.outputs.merge }}
           BASELINE_REASON: ${{ steps.baseline.outputs.reason }}
           HEAD_SHA: ${{ inputs.source_sha || github.event.pull_request.head.sha || github.sha }}

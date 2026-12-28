@@ -343,16 +343,45 @@ it("loads the chosen baseline tree only when comparing paths", async () => {
   expect(await missing()).not.toContain(`?${tree}`);
 });
 
+async function plannerPrefetch(version: string) {
+  const { steps } = (await workflow("ci.yml")).jobs.changes!;
+  const probe = steps!.find((step) => step.id === "backfill");
+  const plan = steps!.find((step) => step.id === "plan");
+  const output = join(await createTestTempDirectory("rea-backfill-"), "output");
+  await writeFile(output, "");
+  await executeWorkflowFixture(
+    "bash",
+    ["-ec", 'git() { echo "$VERSION"; }\n' + z.string().parse(probe?.run)],
+    {
+      env: workflowFixtureEnvironment({
+        VERSION: version,
+        GITHUB_OUTPUT: output,
+      }),
+    },
+  );
+  const available =
+    (await readFile(output, "utf8")).trim() === "available=true" ? "true" : "";
+  return conditionValue(plan?.env?.CI_PREFETCH_SOURCES, {
+    steps: { backfill: { outputs: { available } } },
+  });
+}
+
+it("only enables path-limited backfill on supporting runners", async () => {
+  expect(await plannerPrefetch("git version 2.54.2")).toBe("");
+  expect(await plannerPrefetch("unknown")).toBe("");
+  expect(await plannerPrefetch("git version 2.55.0")).toBe("true");
+  expect(await plannerPrefetch("git version 3.0.0")).toBe("true");
+});
+
 it("fetches unchanged tests together at a sparse PR merge", async ({
   skip,
 }) => {
   const source = await createTestTempDirectory("rea-test-sources-");
   const git = (...args: string[]) => workflowGit(source, args);
-  const version = /^git version (\d+)\.(\d+)/u.exec(await git("version"));
-  skip(
-    Number(version?.[1]) === 2 && Number(version?.[2]) < 55,
-    "Path-limited backfill requires Git 2.55",
-  );
+  const prefetch = z
+    .string()
+    .parse(await plannerPrefetch(await git("version")));
+  skip(!prefetch, "Path-limited backfill requires Git 2.55");
   const file = "src/probe.ts";
   const test = "tests/boundary/probe.test.ts";
   const other = "tests/boundary/other.test.ts";
@@ -386,9 +415,6 @@ it("fetches unchanged tests together at a sparse PR merge", async ({
     "--depth=32",
     "--filter=blob:none",
   ]);
-  const plan = (await workflow("ci.yml")).jobs.changes!.steps!.find(
-    (step) => step.id === "plan",
-  );
   const trace = join(root, "trace");
   const { stdout } = await executeWorkflowFixture(
     process.execPath,
@@ -399,7 +425,7 @@ it("fetches unchanged tests together at a sparse PR merge", async ({
         GITHUB_EVENT_NAME: "pull_request",
         BASE_SHA: base,
         HEAD_SHA: head,
-        CI_PREFETCH_SOURCES: plan?.env?.CI_PREFETCH_SOURCES,
+        CI_PREFETCH_SOURCES: prefetch,
         GIT_TRACE2_EVENT: trace,
       }),
     },
@@ -478,11 +504,12 @@ it("selects history and tree filters for each comparison", async () => {
         ),
       },
     };
-    const expand = (value: string, source = "") =>
+    const expand = (value: string, source = "", available = "true") =>
       value.replace(/\$\{\{[^}]+\}\}/gu, (expression) =>
         String(
           conditionValue(expression, {
             ...context,
+            steps: { backfill: { outputs: { available } } },
             inputs: { source_sha: source },
           }),
         ),
@@ -502,6 +529,9 @@ it("selects history and tree filters for each comparison", async () => {
     expect(expand(ref)).toBe(event === "pull_request" ? "" : "event-sha");
     expect(expand(ref, "caller-sha")).toBe("caller-sha");
     const rules = expand(sparse).trim();
+    const older = expand(sparse, "", "").trim();
+    if (fastPr) expect(older.split("\n")).toContain("/*");
+    else expect(older).toBe(rules);
     if (profiles.has(fastPr)) expect(rules).toBe(profiles.get(fastPr));
     profiles.set(fastPr, rules);
   }
