@@ -368,6 +368,7 @@ it.each([
     "tests/boundary/filesystem/ciFeedback.test.ts",
     "tests/boundary/filesystem/ciRequiredLanes.test.ts",
     "tests/boundary/filesystem/ciTestReports.test.ts",
+    "tests/boundary/filesystem/knipBuild.test.ts",
   ];
   const tests = Object.fromEntries(owners.map((test) => [test, ""]));
   const sources = {
