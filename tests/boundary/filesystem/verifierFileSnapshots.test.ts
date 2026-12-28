@@ -83,6 +83,10 @@ it.skipIf(process.platform === "win32")(
     await writeFile(file, "staged bytes");
     await chmod(file, 0o755);
     await writeFile(link, "staged regular file");
+    const unusual = "two\nlines";
+    await writeFile(join(root, unusual), "literal newline");
+    await mkdir(join(root, "nested/inputs"), { recursive: true });
+    await writeFile(join(root, "nested/inputs/原名.java"), "tracked");
     await workflowGit(root, ["add", "--", "."]);
     await workflowGit(root, ["commit", "-qm", "fixture"]);
     const head = await workflowGit(root, ["rev-parse", "HEAD"]);
@@ -94,6 +98,7 @@ it.skipIf(process.platform === "win32")(
     ]);
     await mkdir(join(root, "nested/submodule"), { recursive: true });
     await writeFile(join(root, "nested/submodule/local"), "not tracked");
+    await writeFile(join(root, "nested/inputs/other"), "not tracked");
     await writeFile(file, "working tree bytes");
     await unlink(link);
     await symlink("tracked file", link);
@@ -124,6 +129,14 @@ it.skipIf(process.platform === "win32")(
         "tracked file",
       );
       expect(await readdir(join(snapshot, "nested/submodule"))).toEqual([]);
+      expect(await readdir(join(snapshot, "nested/inputs"))).toEqual([
+        "原名.java",
+      ]);
+      expect(await readFile(join(snapshot, unusual), "utf8")).toBe(
+        "literal newline",
+      );
+      await writeFile(join(snapshot, "tracked file"), "independent edit");
+      expect(await readFile(file, "utf8")).toBe("working tree bytes");
     }, [() => commands.close()]);
   },
 );
