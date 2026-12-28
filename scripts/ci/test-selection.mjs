@@ -13,7 +13,7 @@ import {
   FULL_COVERAGE_REPORT_INPUTS,
   PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
-} from "./scopes.mjs";
+} from "./lanes.mjs";
 
 export const SELECTION_CAP = 400;
 const SHADOW_CAP = 600;
@@ -194,7 +194,19 @@ const PR_CI_HEALTH_TESTS = [
   "tests/boundary/filesystem/ciPrHealth.test.ts",
   "tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts",
 ];
+const LANE_PATHS = "scripts/ci/scopes.mjs";
 const EXPLICIT_TEST_OWNERS = [
+  ...[
+    "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    "tests/boundary/filesystem/ciFeedback.test.ts",
+    "tests/boundary/filesystem/ciPrEvents.test.ts",
+    "tests/boundary/filesystem/ciQualification.test.ts",
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+    "tests/boundary/filesystem/ciTestReports.test.ts",
+    "tests/evaluation/ciTestSelection.test.ts",
+    "tests/process-global/curatedWindowsLane.test.ts",
+  ].map((test) => [LANE_PATHS, test]),
   ...FULL_COVERAGE_REPORT_INPUTS.flatMap((path) =>
     [
       "tests/boundary/filesystem/ciChangeScope.test.ts",
@@ -414,6 +426,7 @@ const ERROR_CLASSIFICATION = /^src\/domain\/analysisError/u;
 const untracedInput = (path) =>
   !isTest(path) &&
   SHARED_BOUNDARY.test(path) &&
+  path !== LANE_PATHS &&
   !FULL_COVERAGE_REPORT_INPUTS.includes(path) &&
   !PR_CI_HEALTH_INPUTS.includes(path)
     ? `Shared boundary: ${path}`
@@ -616,19 +629,27 @@ export function traceAffectedTests({ files, snapshot }) {
       untraced.push(`Missing coverage reporter ${path}`);
   const tests = tracked.filter(isTest);
   const helpers = tracked.filter(isHelper);
-  if (files.some((path) => VERIFIER_WORKFLOW_OWNERS.has(path))) {
+  const checkCompanions = (kind, allowed) => {
     for (const path of files) {
       if (!trackedSet.has(path))
-        untraced.push(`Missing verifier workflow change input: ${path}`);
-      else if (
-        !VERIFIER_WORKFLOW_OWNERS.has(path) &&
-        !isTest(path) &&
-        path !== "tests/support/workflowGit.ts" &&
-        path !== "tests/support/workflowSteps.ts"
-      )
-        untraced.push(`Mixed verifier workflow change: ${path}`);
+        untraced.push(`Missing ${kind} change input: ${path}`);
+      else if (!isTest(path) && !allowed(path))
+        untraced.push(`Mixed ${kind} change: ${path}`);
     }
-  }
+  };
+  if (files.includes(LANE_PATHS))
+    checkCompanions(
+      "lane path",
+      (path) => path === LANE_PATHS || path === "CHANGELOG.md",
+    );
+  if (files.some((path) => VERIFIER_WORKFLOW_OWNERS.has(path)))
+    checkCompanions(
+      "verifier workflow",
+      (path) =>
+        VERIFIER_WORKFLOW_OWNERS.has(path) ||
+        path === "tests/support/workflowGit.ts" ||
+        path === "tests/support/workflowSteps.ts",
+    );
   const sources = snapshot.read([...tests, ...helpers]);
   const references = new Map();
   const sourceOf = (file) => sources.get(file) ?? "";
@@ -751,8 +772,7 @@ export function traceAffectedTests({ files, snapshot }) {
       const library = libraries.find(
         (path) =>
           targets.has(path) ||
-          (consumer !== "scripts/ci/scopes.mjs" &&
-            namesScriptBasename(source, path)),
+          (consumer !== LANE_PATHS && namesScriptBasename(source, path)),
       );
       if (library !== undefined)
         untraced.push(

@@ -1646,6 +1646,13 @@ revision and selects:
   checked only by full qualification, so add `ci:full` when a removal may lower
   them.
 
+Fast PRs that change only the path table in `scripts/ci/scopes.mjs`, with
+optional test files and `CHANGELOG.md`, run the routing, selection and
+required-job tests alongside affected tests. The planner still applies the
+path rules to all jobs. A missing input or test owner, a change to job
+requirements in `scripts/ci/lanes.mjs`, or any other accompanying edit
+keeps the full portable suite.
+
 For the verifier workflows listed in `VERIFIER_WORKFLOW_OWNERS`, fast PRs
 that run portable tests select the shared workflow checks and the tests for
 each changed verifier. The same PR may change test files and the

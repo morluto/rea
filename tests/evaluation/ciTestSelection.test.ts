@@ -175,6 +175,50 @@ it("revisits earlier helpers as encoded imports reach new module names", () => {
   expect(selectedFiles(result)).toEqual([consumer]);
 });
 
+it("selects the CI routing tests only for edits to the path table, tests and changelog", () => {
+  const table = "scripts/ci/scopes.mjs";
+  const owners = [
+    "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    "tests/boundary/filesystem/ciFeedback.test.ts",
+    "tests/boundary/filesystem/ciPrEvents.test.ts",
+    "tests/boundary/filesystem/ciQualification.test.ts",
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+    "tests/boundary/filesystem/ciTestReports.test.ts",
+    "tests/evaluation/ciTestSelection.test.ts",
+    "tests/process-global/curatedWindowsLane.test.ts",
+  ];
+  const changed = "tests/evaluation/extra.test.ts";
+  const sources: Record<string, string> = {
+    ...Object.fromEntries(owners.map((test) => [test, ""])),
+    [table]: "",
+    "CHANGELOG.md": "",
+    [changed]: "",
+    "tests/evaluation/unrelated.test.ts": "",
+    "src/domain/example.ts": "",
+  };
+  expect(selectedFiles(plan([table], sources))).toEqual(owners);
+  expect(
+    selectedFiles(plan([table, "CHANGELOG.md", changed], sources)),
+  ).toEqual([...owners, changed].sort());
+  for (const owner of owners) {
+    const { [owner]: _missing, ...remaining } = sources;
+    expectFullPlan(
+      plan([table], remaining),
+      `Missing test owner ${owner} for ${table}`,
+    );
+  }
+  expectFullPlan(plan([table], {}), `Missing lane path change input: ${table}`);
+  expectFullPlan(
+    plan([table, "src/domain/example.ts"], sources),
+    "Mixed lane path change: src/domain/example.ts",
+  );
+  expectFullPlan(
+    plan([table, "scripts/ci/lanes.mjs"], sources),
+    "Shared boundary: scripts/ci/lanes.mjs",
+  );
+});
+
 it("selects shared and dedicated verifier workflow tests with their changed consumers", () => {
   const sqlite = ".github/workflows/sqlite-runtime.yml";
   const capture = ".github/workflows/real-web-network-captures.yml";

@@ -3472,7 +3472,7 @@ const scopesSchema = z.object({
 const loadScopes = async () =>
   scopesSchema.parse(
     await import(
-      new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+      new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
     ),
   );
 
