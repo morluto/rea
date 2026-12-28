@@ -8,10 +8,14 @@ import { parse } from "yaml";
 import { z } from "zod";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
+import { workflowGit } from "../../support/workflowGit.js";
 import {
   conditionValue,
   stepConditionValue,
 } from "../../support/workflowSteps.js";
+import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 const execFileAsync = promisify(execFile);
 const runStep = (
@@ -277,16 +281,61 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
       step.uses?.startsWith("googleapis/release-please-action@"),
     ),
   ).toBe(false);
-  expect(
-    proposal.steps.find((step) => step.uses?.startsWith("actions/checkout@"))
-      ?.with,
-  ).toMatchObject({
-    "fetch-depth": 0,
-    "persist-credentials": false,
-  });
   expect(workflow.concurrency.group).toBe(
     "release-${{ inputs.release_branch || github.event.pull_request.merge_commit_sha || github.ref_name }}",
   );
+});
+
+it("checks out the proposal inputs with complete commit history", async () => {
+  const { steps } = (await readReleaseWorkflow()).jobs["release-proposal"];
+  const checkout = steps.find((step) =>
+    step.uses?.startsWith("actions/checkout@"),
+  )?.with;
+  expect(checkout).toMatchObject({
+    "fetch-depth": 0,
+    filter: "blob:none",
+    "persist-credentials": false,
+    "sparse-checkout-cone-mode": false,
+  });
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const inputs = [
+    ".nvmrc",
+    ".npmrc",
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    ".github/actions/npm-cache/action.yml",
+    "patches/release-please+17.11.2.patch",
+    "src/main.ts",
+    ...(await scriptImportClosure([
+      "scripts/prepare.mjs",
+      "scripts/release-proposal.mjs",
+    ])),
+  ];
+  const excluded = [
+    "docs/releases/notes.json",
+    "website/worker.mjs",
+    "src/application/InstalledReaPackage.ts",
+    "tests/example.test.ts",
+  ];
+  const root = await createTestTempDirectory("rea-proposal-checkout-");
+  await workflowGit(root, ["init", "-q", "--template="]);
+  await writeFixtureFiles(
+    root,
+    Object.fromEntries([...inputs, ...excluded].map((path) => [path, ""])),
+  );
+  await workflowGit(root, ["add", "--force", "."]);
+  await workflowGit(root, ["commit", "-qm", "proposal inputs"]);
+  await workflowGit(root, [
+    "sparse-checkout",
+    "set",
+    "--no-cone",
+    ...rules.trim().split("\n"),
+  ]);
+  const selected = (await listFixtureFiles(root)).filter(
+    (path) => !path.startsWith(".git/"),
+  );
+  expect(selected).toEqual(inputs.toSorted());
 });
 
 function editorialStep(proposal: z.infer<typeof jobSchema>) {
