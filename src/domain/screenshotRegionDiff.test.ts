@@ -51,6 +51,44 @@ describe("PNG spatial diff", () => {
     });
   });
 
+  it("keeps raw deltas and observer order across wide offset rows", () => {
+    const width = 515;
+    const before = { width, height: 2, rgba: Buffer.alloc(width * 8) };
+    const after = { ...before, rgba: Buffer.from(before.rgba) };
+    after.rgba[127 * 4 + 3] = 5;
+    after.rgba[128 * 4] = 11;
+    after.rgba[514 * 4 + 1] = 12;
+    after.rgba[(width + 129) * 4 + 2] = 13;
+    after.rgba[(width + 385) * 4 + 3] = 14;
+    const region = { x: 1, y: 0, width: 513, height: 2 };
+    const visits: number[][] = [];
+    const result = compareScreenshotRegions(
+      before,
+      after,
+      5,
+      [region],
+      (x, y) => visits.push([x, y]),
+    );
+    expect(visits).toEqual([
+      [128, 0],
+      [514, 0],
+      [129, 1],
+      [385, 1],
+    ]);
+    expect(result).toMatchObject({
+      changed_pixels: 4,
+      mean_absolute_channel_delta: 55 / (width * 8),
+      region_diffs: [
+        {
+          changed_pixels: 3,
+          changed_bounds: { x: 128, y: 0, width: 258, height: 2 },
+          maximum_channel_delta: 14,
+          mean_absolute_channel_delta: 43 / (513 * 8),
+        },
+      ],
+    });
+  });
+
   it.each(["same bytes", "same pixels in RGB"])(
     "preserves full-image and overlapping-region metrics for %s",
     (encoding) => {

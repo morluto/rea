@@ -132,6 +132,8 @@ export const compareScreenshotRegions = (
   };
 };
 
+const BLOCK_BYTES = 128 * 4;
+
 const compareRegion = (
   before: ScreenshotPixels,
   after: ScreenshotPixels,
@@ -148,14 +150,24 @@ const compareRegion = (
   let maxY = -1;
   const left = before.rgba;
   const right = after.rgba;
+  const matches = (start: number, end: number) =>
+    left.compare(right, start, end, start, end) === 0;
   const endX = region.x + region.width;
   const endY = region.y + (left === right ? 0 : region.height);
   for (let y = region.y; y < endY; y += 1) {
     const row = y * before.width;
-    const start = (row + region.x) * 4;
-    const end = (row + endX) * 4;
-    if (left.compare(right, start, end, start, end) === 0) continue;
-    for (let x = region.x, offset = start; x < endX; x += 1, offset += 4) {
+    let start = (row + region.x) * 4;
+    let end = (row + endX) * 4;
+    if (matches(start, end)) continue;
+    while (end - start > BLOCK_BYTES && matches(start, start + BLOCK_BYTES))
+      start += BLOCK_BYTES;
+    while (end - start > BLOCK_BYTES && matches(end - BLOCK_BYTES, end))
+      end -= BLOCK_BYTES;
+    for (
+      let x = start / 4 - row, offset = start;
+      offset < end;
+      x += 1, offset += 4
+    ) {
       const red = Math.abs(left[offset]! - right[offset]!);
       const green = Math.abs(left[offset + 1]! - right[offset + 1]!);
       const blue = Math.abs(left[offset + 2]! - right[offset + 2]!);
