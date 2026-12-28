@@ -3700,6 +3700,7 @@
 * **ci:** select workflow-policy tests for title changes ([#20607](https://github.com/morluto/rea/issues/20607)) ([2fc7144](https://github.com/morluto/rea/commit/2fc7144a8570d378e5820b7fda0e206aded97e17))
 * **ci:** serialize shared Vite graphs once per test shard ([#23416](https://github.com/morluto/rea/issues/23416)) ([c79168b](https://github.com/morluto/rea/commit/c79168be72eb2c8b28d3749fc8ce753ffd26a21f))
 * **ci:** share checkout inputs for deep checks and Windows typechecking ([#26281](https://github.com/morluto/rea/issues/26281)) ([bc0a1e7](https://github.com/morluto/rea/commit/bc0a1e7eaa8f47fbb02479c039c1117256a36910))
+* **ci:** share CLI and MCP test data across fast shards ([#26355](https://github.com/morluto/rea/issues/26355)) ([6dc8a8c](https://github.com/morluto/rea/commit/6dc8a8cf6f3f9a4589bf3939abb4f235a9bc0c8b))
 * **ci:** share CLI detail metadata across selected acceptance workers ([#24055](https://github.com/morluto/rea/issues/24055)) ([ec7d990](https://github.com/morluto/rea/commit/ec7d99086234cab75a8b58a0dc4ccbd601ed677b))
 * **ci:** share empty diagnostic lists in fast Vitest reports ([#23762](https://github.com/morluto/rea/issues/23762)) ([5e78429](https://github.com/morluto/rea/commit/5e78429a0343e5e65c976b29b710d1bf32065756))
 * **ci:** share empty diagnostic lists in full Vitest reports ([#23777](https://github.com/morluto/rea/issues/23777)) ([d497a2b](https://github.com/morluto/rea/commit/d497a2bbf4614c8db67a562298230e7a03cdf984))
