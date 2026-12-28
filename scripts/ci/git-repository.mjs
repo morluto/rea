@@ -21,7 +21,7 @@ const sourcePathsByDestination = (diff) => {
 export const gitRepository = (cwd = process.cwd()) => {
   const maxBuffer = 512 * 1024 * 1024;
   const git = (...args) =>
-    execFileSync("git", args, { cwd, encoding: "utf8" }).trimEnd();
+    execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer }).trimEnd();
   const readBlobs = (revision, paths, requests, limit = maxBuffer) => {
     if (!paths.length) return new Map();
     const output = execFileSync(
@@ -47,6 +47,8 @@ export const gitRepository = (cwd = process.cwd()) => {
     return contents;
   };
   return {
+    gitPath: (path) =>
+      git("rev-parse", "--path-format=absolute", "--git-path", path),
     mergeBase: (base, head) => git("merge-base", base, head),
     isAncestor: (ancestor, head) => isGitAncestor(ancestor, head, cwd),
     changedFiles: (base, head) =>

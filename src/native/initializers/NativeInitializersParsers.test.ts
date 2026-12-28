@@ -5,6 +5,8 @@ import {
 import { readInitializerWord } from "./initializerWord.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { deflateSync } from "node:zlib";
+import { aps2InitializerImage } from "../../../tests/fixtures/nativeAps2Initializers.js";
+import { sha256Hex } from "../../kernel/sha256Hex.js";
 import { riscvInitializers } from "./RiscvInitializers.fixture.js";
 import { readNativeInitializers } from "./NativeInitializersProvider.js";
 
@@ -76,14 +78,17 @@ vi.mock(
 );
 import {
   elf32RelativeInitializers,
+  elf64OverlappedInitArray,
   elf64PieInitializers,
   elf64AliasedInitializers,
+  elfArmRelocatableInitializers,
   elfRelocatableCtors,
   elfUnmappedInitializerTargets,
   macho32Initializers,
   machoArm64FatInitializers,
   machoArm64Initializers,
   machoArm64LegacyRebaseInitializers,
+  machoIndirectInitializerGolden,
   machoSparseBindInitializers,
   machoX8664ObjectInitializers,
 } from "./NativeInitializers.fixture.js";
@@ -265,6 +270,18 @@ describe("ELF", () => {
     },
   );
 
+  it("reads packed Android APS2 and RELR tables as their plain forms", async () => {
+    const plain = await read(elf64PieInitializers());
+    for (const bytes of [
+      aps2InitializerImage(),
+      elf64PieInitializers(0, "android"),
+    ]) {
+      const report = await read(bytes);
+      expect(report.coverage).toEqual(plain.coverage);
+      expect(row(report)).toEqual(row(plain));
+    }
+  });
+
   it("lists PIE slots in declaration order through RELA, RELR and imports", async () => {
     const report = await read(elf64PieInitializers());
     expect(report).toMatchObject({
@@ -312,6 +329,29 @@ describe("ELF", () => {
       report.limitations.slice(0, NATIVE_INITIALIZER_LIMITATIONS.length),
     ).toEqual([...NATIVE_INITIALIZER_LIMITATIONS]);
   });
+
+  it.each([
+    { name: ".tbss", type: 8, flags: 0x403, expected: ".init_array" },
+    { name: ".tdata", type: 1, flags: 0x403, expected: ".tdata" },
+    { name: ".bss", type: 8, flags: 0x3, expected: ".bss" },
+  ])(
+    "names $expected for constructor slots that share addresses with $name",
+    async ({ name, type, flags, expected }) => {
+      const { entries, coverage } = await read(
+        elf64OverlappedInitArray(name, type, flags),
+      );
+      expect(
+        entries
+          .filter(({ kind }) => kind === "init_array")
+          .map(({ slot_va, slot_section }) => [slot_va, slot_section?.name]),
+      ).toEqual([
+        ["0x200", expected],
+        ["0x208", expected],
+        ["0x210", expected],
+      ]);
+      expect(coverage.status).toBe("complete");
+    },
+  );
 
   it("pages entries without changing their indexes", async () => {
     const report = await read(elf64PieInitializers(), { offset: 2, limit: 2 });
@@ -508,48 +548,79 @@ describe("ELF section content admission", () => {
     expect(report.limitations.join("\n")).toContain("entry size");
   });
 
-  it.each([
-    { section: 7, label: "initializer array" },
-    { section: 4, label: "symbol table" },
-    { section: 5, label: "symbol string table" },
-    { section: 8, label: "relocation table" },
-  ])("preserves uncertainty for a compressed $label", async ({ section }) => {
-    const base = elfRelocatableCtors();
-    const at = 0x500 + section * 64;
-    const offset = Number(base.readBigUInt64LE(at + 24));
-    const size = Number(base.readBigUInt64LE(at + 32));
-    const header = Buffer.alloc(24);
-    header.writeUInt32LE(1, 0);
-    header.writeBigUInt64LE(BigInt(size), 8);
-    header.writeBigUInt64LE(1n, 16);
-    const compressed = Buffer.concat([
-      header,
-      deflateSync(base.subarray(offset, offset + size)),
-    ]);
-    const bytes = Buffer.concat([base, compressed]);
-    bytes.writeBigUInt64LE(base.readBigUInt64LE(at + 8) | 0x800n, at + 8);
-    bytes.writeBigUInt64LE(BigInt(base.length), at + 24);
-    bytes.writeBigUInt64LE(BigInt(compressed.length), at + 32);
-    const report = await read(bytes);
-    expect(report.status).toBe("incomplete");
-    expect(report.coverage.total_entries).toBeNull();
-    expect(report.limitations.join("\n")).toContain("compressed");
-    if (section === 7)
-      expect(report.entries.some((entry) => entry.kind === "init_array")).toBe(
-        false,
-      );
-    else {
-      const init = report.entries.find((entry) => entry.kind === "init_array");
-      expect(init).toBeDefined();
-      if (section === 5) expect(init?.symbol).toBeNull();
-      else
-        expect(init).toMatchObject({
-          resolution: "unresolved",
-          value_va: null,
-        });
-    }
-    expect((await read(base)).status).toBe("parsed");
-  });
+  it.each(
+    [
+      { section: 7, label: "initializer array" },
+      { section: 4, label: "symbol table" },
+      { section: 5, label: "symbol string table" },
+      { section: 8, label: "relocation table" },
+    ].flatMap((row) => [
+      { ...row, form: "header" },
+      { ...row, form: "gnu-zlib" },
+    ]),
+  )(
+    "preserves uncertainty for a $form compressed $label",
+    async ({ section, form }) => {
+      const base = elfRelocatableCtors();
+      const at = 0x500 + section * 64;
+      const offset = Number(base.readBigUInt64LE(at + 24));
+      const size = Number(base.readBigUInt64LE(at + 32));
+      const gnu = form === "gnu-zlib";
+      const header = Buffer.alloc(gnu ? 12 : 24);
+      if (gnu) {
+        header.write("ZLIB", 0, "latin1");
+        header.writeBigUInt64BE(BigInt(size), 4);
+      } else {
+        header.writeUInt32LE(1, 0);
+        header.writeBigUInt64LE(BigInt(size), 8);
+        header.writeBigUInt64LE(1n, 16);
+      }
+      const compressed = Buffer.concat([
+        header,
+        deflateSync(base.subarray(offset, offset + size)),
+      ]);
+      const namesAt = 0x500 + 6 * 64;
+      const namesOffset = Number(base.readBigUInt64LE(namesAt + 24));
+      const namesSize = Number(base.readBigUInt64LE(namesAt + 32));
+      const names = Buffer.concat([
+        base.subarray(namesOffset, namesOffset + namesSize),
+        Buffer.from(".zdebug_typed\0", "latin1"),
+      ]);
+      const bytes = Buffer.concat([base, compressed, names]);
+      if (gnu) {
+        bytes.writeUInt32LE(namesSize, at);
+        bytes.writeBigUInt64LE(
+          BigInt(base.length + compressed.length),
+          namesAt + 24,
+        );
+        bytes.writeBigUInt64LE(BigInt(names.length), namesAt + 32);
+      } else
+        bytes.writeBigUInt64LE(base.readBigUInt64LE(at + 8) | 0x800n, at + 8);
+      bytes.writeBigUInt64LE(BigInt(base.length), at + 24);
+      bytes.writeBigUInt64LE(BigInt(compressed.length), at + 32);
+      const report = await read(bytes);
+      expect(report.status).toBe("incomplete");
+      expect(report.coverage.total_entries).toBeNull();
+      expect(report.limitations.join("\n")).toContain("compressed");
+      if (section === 7)
+        expect(
+          report.entries.some((entry) => entry.kind === "init_array"),
+        ).toBe(false);
+      else {
+        const init = report.entries.find(
+          (entry) => entry.kind === "init_array",
+        );
+        expect(init).toBeDefined();
+        if (section === 5) expect(init?.symbol).toBeNull();
+        else
+          expect(init).toMatchObject({
+            resolution: "unresolved",
+            value_va: null,
+          });
+      }
+      expect((await read(base)).status).toBe("parsed");
+    },
+  );
 
   it("does not substitute an unrelated dynamic symbol table for DT_SYMTAB", async () => {
     const bytes = elf64PieInitializers();
@@ -703,20 +774,124 @@ describe("ELF incomplete inputs", () => {
   });
 });
 
+describe("ELF relocation kinds this reader does not decode", () => {
+  const UNDECODED =
+    "1 initializer slot(s) have section relocations of a kind this reader does not decode.";
+  const withConstructorKind = (machine: number, kind: number): Buffer => {
+    const bytes = elfRelocatableCtors();
+    bytes.writeUInt16LE(machine, 18);
+    bytes.writeUInt32LE(1, 0x308);
+    bytes.writeUInt32LE(kind, 0x320);
+    return bytes;
+  };
+
+  it("leaves coverage unknown when a constructor's own relocation kind is unlisted", async () => {
+    const report = await read(withConstructorKind(62, 99));
+    expect(
+      report.entries.map((entry) => [entry.kind, entry.resolution]),
+    ).toEqual([
+      ["init_array", "unresolved"],
+      ["ctors", "symbol_addend"],
+    ]);
+    expect(report.status).toBe("incomplete");
+    expect(report.coverage).toMatchObject({
+      status: "unknown",
+      total_entries: null,
+    });
+    expect(report.limitations).toContain(UNDECODED);
+  });
+
+  it.each([
+    { kind: 1, status: "parsed", coverage: "complete", total: 2, warnings: 0 },
+    {
+      kind: 99,
+      status: "incomplete",
+      coverage: "unknown",
+      total: null,
+      warnings: 1,
+    },
+  ])(
+    "keeps the external constructor name and reports coverage for kind $kind",
+    async ({ kind, status, coverage, total, warnings }) => {
+      const bytes = elfRelocatableCtors();
+      bytes.writeUInt16LE(0, 0x338 + 6);
+      bytes.writeUInt32LE(kind, 0x308);
+      const report = await read(bytes);
+      expect(row(report)).toContainEqual({
+        kind: "ctors",
+        symbol: "ctor",
+        resolution: "unresolved_import",
+        value: null,
+        section: null,
+      });
+      expect(report).toMatchObject({
+        status,
+        coverage: { status: coverage, total_entries: total },
+      });
+      expect(
+        report.limitations.filter((note) => note === UNDECODED),
+      ).toHaveLength(warnings);
+    },
+  );
+
+  it("counts each slot on a machine without relocation support", async () => {
+    const report = await read(withConstructorKind(258, 2));
+    expect(report.entries.map((entry) => entry.resolution)).toEqual([
+      "unresolved",
+      "unresolved",
+    ]);
+    expect(report.coverage.status).toBe("unknown");
+    expect(report.limitations).toContain(UNDECODED.replace("1 ", "2 "));
+  });
+
+  it("counts a multiply relocated slot only in the overlap limitation", async () => {
+    const entry = Buffer.alloc(24);
+    entry.writeBigUInt64LE(8n, 0);
+    entry.writeBigUInt64LE((1n << 32n) | 1n, 8);
+    const bytes = withExtraSections(entry, (at) => [
+      sectionHeader(4, at, 24, 4, 24, 2),
+    ]);
+    bytes.writeUInt32LE(99, 0x308);
+    const report = await read(bytes);
+    expect(report.coverage.status).toBe("unknown");
+    expect(report.limitations).toContainEqual(
+      expect.stringContaining("relocated more than once"),
+    );
+    expect(report.limitations).not.toContain(UNDECODED);
+  });
+
+  it("keeps coverage complete for a decoded kind whose value is a resolver", async () => {
+    const bytes = withConstructorKind(62, 1);
+    bytes.writeUInt8(0x1a, 0x338 + 4);
+    const report = await read(bytes);
+    expect(
+      report.entries.find((entry) => entry.kind === "ctors"),
+    ).toMatchObject({ resolution: "unresolved" });
+    expect(report.coverage.status).toBe("complete");
+  });
+});
+
 describe("ELF section relocation extents", () => {
   const object = (
     machine: number,
     absolute: number,
-    record?: { readonly type: number; readonly offset: bigint },
+    record?: {
+      readonly type: number;
+      readonly offset: bigint;
+      readonly addend?: bigint | null;
+    },
   ): Buffer => {
     const entry = Buffer.alloc(24);
     entry.writeBigUInt64LE(record?.offset ?? 0n, 0);
     entry.writeBigUInt64LE((1n << 32n) | BigInt(record?.type ?? 0), 8);
+    entry.writeBigInt64LE(record?.addend ?? 0n, 16);
     const bytes =
       record === undefined
         ? elfRelocatableCtors()
         : withExtraSections(entry, (at) => [
-            sectionHeader(4, at, 24, 4, 24, 1),
+            record.addend === null
+              ? sectionHeader(9, at, 16, 4, 16, 1)
+              : sectionHeader(4, at, 24, 4, 24, 1),
           ]);
     bytes.writeUInt16LE(machine, 18);
     bytes.writeUInt32LE(absolute, 0x308);
@@ -748,6 +923,75 @@ describe("ELF section relocation extents", () => {
     },
   );
 
+  it.each([
+    { name: "R_RISCV_SUB32", type: 39, offset: 12n },
+    { name: "R_RISCV_PCREL_LO12_S", type: 25, offset: 12n },
+    { name: "R_RISCV_SUB16", type: 38, offset: 14n },
+    { name: "R_RISCV_RVC_JUMP", type: 45, offset: 14n },
+    { name: "R_RISCV_SET6", type: 53, offset: 15n },
+    { name: "R_RISCV_RELAX", type: 51, offset: 12n },
+    { name: "R_RISCV_TPREL_ADD", type: 32, offset: 12n },
+    { name: "R_RISCV_ALIGN", type: 43, offset: 10n, addend: 6n },
+    { name: "empty R_RISCV_ALIGN", type: 43, offset: 16n, addend: 0n },
+    { name: "R_RISCV_TLSDESC_HI20", type: 62, offset: 12n },
+    { name: "R_RISCV_TLSDESC_LOAD_LO12", type: 63, offset: 12n },
+    { name: "R_RISCV_TLSDESC_ADD_LO12", type: 64, offset: 12n },
+    { name: "R_RISCV_TLSDESC_CALL", type: 65, offset: 12n },
+  ])("keeps a RISC-V object complete when $name ends .text", async (record) => {
+    const report = await read(object(243, 2, record));
+    expect(report.status).toBe("parsed");
+    expect(report.coverage.status).toBe("complete");
+    expect(report.limitations).not.toContain(OVERRUN);
+    expect(row(report)).toEqual(row(await read(object(243, 2))));
+  });
+
+  it.each([
+    {
+      name: "a four-byte R_RISCV_TLSDESC_CALL at offset 14",
+      type: 65,
+      offset: 14n,
+    },
+    {
+      name: "six bytes of R_RISCV_ALIGN at offset 12",
+      type: 43,
+      offset: 12n,
+      addend: 6n,
+    },
+    {
+      name: "nonempty padding at the section end",
+      type: 43,
+      offset: 16n,
+      addend: 2n,
+    },
+    {
+      name: "padding larger than a safe integer",
+      type: 43,
+      offset: 0n,
+      addend: 1n << 60n,
+    },
+    { name: "a four-byte R_RISCV_SUB32 at offset 14", type: 39, offset: 14n },
+    { name: "an eight-byte R_RISCV_SUB64 at offset 12", type: 40, offset: 12n },
+    { name: "an unlisted RISC-V kind at offset 12", type: 200, offset: 12n },
+  ])("reports $name as running past its section", async (record) => {
+    const report = await read(object(243, 2, record));
+    expect(report.limitations).toContain(OVERRUN);
+    expect(report.status).toBe("incomplete");
+  });
+
+  it.each([-1n, null])(
+    "preserves unrelated slots when the padding length is %s",
+    async (addend) => {
+      const report = await read(
+        object(243, 2, { type: 43, offset: 0n, addend }),
+      );
+      expect(report.status).toBe("incomplete");
+      expect(report.limitations).toContain(
+        "A RISC-V alignment relocation lacks a nonnegative padding length.",
+      );
+      expect(row(report)).toEqual(row(await read(object(243, 2))));
+    },
+  );
+
   it("keeps an x86-64 object complete beside a call that ends .text", async () => {
     const report = await read(object(62, 1, { type: 4, offset: 12n }));
     expect(report.status).toBe("parsed");
@@ -762,6 +1006,72 @@ describe("ELF section relocation extents", () => {
     const report = await read(object(62, 1, record));
     expect(report.limitations).toContain(OVERRUN);
     expect(report.status).toBe("incomplete");
+  });
+});
+
+describe("ARM object initializers", () => {
+  const R_ARM_ABS32 = 2;
+  const R_ARM_TARGET1 = 38;
+  const TARGET1_NOTE = expect.stringContaining("R_ARM_TARGET1 is read as");
+
+  it("names constructors stored through R_ARM_TARGET1", async () => {
+    const report = await read(
+      elfArmRelocatableInitializers([
+        { kind: R_ARM_TARGET1, symbol: 1 },
+        { kind: R_ARM_TARGET1, symbol: 2 },
+        { kind: R_ARM_TARGET1, symbol: 3 },
+      ]),
+    );
+    expect(row(report)).toEqual([
+      {
+        kind: "init_array",
+        value: "0x4",
+        section: ".text",
+        symbol: "arm_ctor",
+        resolution: "symbol_addend",
+      },
+      {
+        kind: "init_array",
+        value: "0x9",
+        section: ".text",
+        symbol: "thumb_ctor",
+        resolution: "symbol_addend",
+      },
+      {
+        kind: "init_array",
+        value: null,
+        section: null,
+        symbol: "external_ctor",
+        resolution: "unresolved_import",
+      },
+    ]);
+    expect(report.entries[1]?.value_file_offset).toBe(0x68);
+    expect(report.status).toBe("parsed");
+    expect(report.limitations).toContainEqual(TARGET1_NOTE);
+  });
+
+  it("states the R_ARM_TARGET1 reading only when it set a listed address", async () => {
+    const absolute = await read(
+      elfArmRelocatableInitializers([{ kind: R_ARM_ABS32, symbol: 1 }]),
+    );
+    expect(row(absolute)[0]).toMatchObject({ symbol: "arm_ctor" });
+    expect(absolute.limitations).not.toContainEqual(TARGET1_NOTE);
+    const imported = await read(
+      elfArmRelocatableInitializers([{ kind: R_ARM_TARGET1, symbol: 3 }]),
+    );
+    expect(imported.limitations).not.toContainEqual(TARGET1_NOTE);
+  });
+
+  it("adds the stored addend of an R_ARM_TARGET1 record", async () => {
+    const bytes = elfArmRelocatableInitializers([
+      { kind: R_ARM_TARGET1, symbol: 1 },
+    ]);
+    bytes.writeUInt32LE(4, 0x80);
+    expect(row(await read(bytes))[0]).toMatchObject({
+      value: "0x8",
+      symbol: null,
+      resolution: "symbol_addend",
+    });
   });
 });
 
@@ -1788,6 +2098,21 @@ describe("Mach-O fixup sources", () => {
     expect(report.limitations).toContain(
       "LC_DYLD_INFO bind opcodes are not decoded for this image, so a pointer slot's stored word may be replaced by a bound symbol at load time.",
     );
+  });
+
+  it("does not name an initializer from an LLVM indirect-symbol string index", async () => {
+    const bytes = machoIndirectInitializerGolden();
+    expect(sha256Hex(bytes)).toBe(
+      "dc67f456f3b98a7e2279971a5049b089668fadbbd75f0c4e630383d413f713bf",
+    );
+    expect((await read(bytes)).entries).toMatchObject([
+      {
+        value_va: "0x8",
+        value_file_offset: 376,
+        symbol: null,
+        resolution: "raw",
+      },
+    ]);
   });
 
   it("applies object-file section relocations instead of reading the stored addend as a target", async () => {

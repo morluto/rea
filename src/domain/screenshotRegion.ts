@@ -17,6 +17,19 @@ export const screenshotRegionPixelVisitBudgetSchema = parameterBudgetSchema(
   .removeDefault()
   .optional();
 
+export const SCREENSHOT_WORKING_MEMORY_BUDGET = {
+  minimum: 1024 * 1024,
+  maximum: 2 * 1024 * 1024 * 1024,
+  default_value: 256 * 1024 * 1024,
+  unit: "bytes",
+} as const satisfies ParameterBudget;
+
+export const screenshotWorkingMemoryBudgetSchema = parameterBudgetSchema(
+  SCREENSHOT_WORKING_MEMORY_BUDGET,
+)
+  .removeDefault()
+  .optional();
+
 export const webScreenshotRegionSchema = z.strictObject({
   x: z.int().nonnegative(),
   y: z.int().nonnegative(),

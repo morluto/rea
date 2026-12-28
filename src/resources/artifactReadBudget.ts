@@ -1,6 +1,9 @@
-import { AnalysisResourceConstraintError } from "../domain/analysisErrorCore.js";
+import {
+  AnalysisResourceConstraintError,
+  fileSizeObservation,
+} from "../domain/analysisErrorCore.js";
 import type { AnalysisParameterLimit } from "../domain/analysisSettings.js";
-import { fixedAllowanceOptions } from "../domain/fixedAllowanceRemediation.js";
+import { fixedProducerInputAllowance } from "../domain/fixedAllowanceRemediation.js";
 import { ArtifactReaderFailure } from "./ArtifactReader.js";
 import type { StableArtifactHandle } from "./readStableArtifact.js";
 import type { ArtifactReadBudget } from "../domain/artifactReadBudget.js";
@@ -93,12 +96,6 @@ export const artifactFileCeilingConstraint = (
     operation,
     "file-size",
     cause.message,
-    reportedLimits,
-    {
-      cause,
-      ...fixedAllowanceOptions(ceiling.name, "input", {
-        limit: ceiling.bytes,
-        unit: "bytes",
-      }),
-    },
+    { ...reportedLimits, ...fileSizeObservation(cause.observedBytes) },
+    { cause, ...fixedProducerInputAllowance(ceiling.bytes, ceiling.name) },
   );

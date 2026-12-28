@@ -8,7 +8,8 @@ import {
 import type { Evidence } from "../../domain/evidence.js";
 import { createElectronFuseEvidence } from "../../domain/electron/electronFuseEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import { callerAnalysisParameters } from "../AnalysisInput.js";
+import { executeMappedArtifactInspection } from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_electron_fuses";
 
@@ -23,12 +24,17 @@ export class ElectronFuseService {
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    const selectedParameters = callerAnalysisParameters(rawInput);
+    return executeMappedArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectElectronFusesInputSchema,
         outputSchema: electronFuseReportSchema,
         provider: this.provider,
+        toParameters: (input) => ({
+          ...selectedParameters(input),
+          path: input.path,
+        }),
         invalidOutputMessage:
           "Electron fuse reader returned a malformed report or changed the selected artifact identity.",
         validateReport: (report, parameters) =>

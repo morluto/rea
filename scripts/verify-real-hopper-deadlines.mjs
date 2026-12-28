@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { copyFile } from "node:fs/promises";
+import { platform } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -15,13 +16,10 @@ import { resolveHopperAnalysisProfile } from "../dist/hopper/HopperAnalysisProfi
 import { HopperApplicationLauncher } from "../dist/hopper/BridgeLauncher.js";
 import { HopperClient } from "../dist/hopper/HopperClient.js";
 import { HOPPER_PROVIDER_IDENTITY } from "../dist/hopper/HopperProviderMetadata.js";
+import { HOPPER_SHUTDOWN_TIMEOUT_MS } from "../dist/hopper/HopperSessionValues.js";
 import { loadRealHopperFixtureTargets } from "./lib/real-hopper-fixture.mjs";
 
-assert.equal(
-  process.platform,
-  "darwin",
-  "This lane requires native macOS Hopper",
-);
+assert.equal(platform(), "darwin", "This lane requires native macOS Hopper");
 const fixtures = await loadRealHopperFixtureTargets(
   process.env.REA_HOPPER_CONFORMANCE_MANIFEST_PATH ??
     "build/conformance/manifest.json",
@@ -49,7 +47,7 @@ workspace.releaseAfter(async () => {
   if (!closed.ok) throw closed.error;
 });
 workspace.releaseAfter(() => profileResources.close());
-await withVerifierFixture(workspace, async () => {
+const report = await withVerifierFixture(workspace, async () => {
   await copyFile(fixtures.primary.path, target);
   const parsed = await parseBinaryTarget(target);
   if (!parsed.ok) throw parsed.error;
@@ -129,31 +127,57 @@ await withVerifierFixture(workspace, async () => {
     assert.equal(await call("comment", { address }), original);
     assert.equal(client.requestActivity(), null);
   }
+  const deadline = await verifyActiveDeadline(client, address);
+  return {
+    expiredNativeMutations: "not_applied",
+    delayedProgress: "deadline_enforced",
+    ...deadline,
+  };
+});
+console.log(JSON.stringify({ ...report, cleanShutdown: true }, null, 2));
+
+async function verifyActiveDeadline(client, address) {
   const active = await client.callTool(
     "analyze_function",
     { procedure: address },
     { timeoutMs: 1 },
   );
-  if (!active.ok) assert.equal(active.error._tag, "HopperTimeoutError");
-  const activityAfterDeadline = client.requestActivity();
-  await call("health");
-  assert.equal(client.requestActivity(), null);
-  const closed = await client.close();
-  if (!closed.ok) throw closed.error;
-  console.log(
-    JSON.stringify(
+  const timeout = active.ok ? undefined : active.error;
+  if (timeout !== undefined) assert.equal(timeout._tag, "HopperTimeoutError");
+  const activity = client.requestActivity();
+  const notDispatched = timeout?.providerState === "not_started";
+  const retainedRequest =
+    timeout?.providerState === "busy" &&
+    timeout.operation === "analyze_function" &&
+    timeout.requestId !== undefined &&
+    activity?.requestId === timeout.requestId &&
+    activity.operation === timeout.operation &&
+    activity.callerState === "timed_out";
+  const signal = AbortSignal.timeout(HOPPER_SHUTDOWN_TIMEOUT_MS);
+  const health = await client.callToolIfReady("health", {}, { signal });
+  if (signal.aborted)
+    throw new Error(
+      "Timed out waiting for health on the existing Hopper bridge",
       {
-        expiredNativeMutations: "not_applied",
-        delayedProgress: "deadline_enforced",
-        activeAnalysis: active.ok
-          ? "completed_within_deadline"
-          : "caller_timed_out",
-        nativeWorkRetained: activityAfterDeadline !== null,
-        lateReplyRecovery: "passed",
-        cleanShutdown: true,
+        cause: signal.reason,
       },
-      null,
-      2,
-    ),
-  );
-});
+    );
+  assert.ok(health, "Cannot verify recovery on the existing Hopper bridge");
+  if (!health.ok) throw health.error;
+  assert.equal(client.requestActivity(), null);
+  return {
+    activeAnalysis: active.ok
+      ? "completed_within_deadline"
+      : notDispatched
+        ? "not_dispatched"
+        : "caller_timed_out",
+    timedOutRequestRetained: retainedRequest
+      ? true
+      : active.ok || notDispatched
+        ? false
+        : null,
+    sameBridgeRecovery: retainedRequest ? "passed" : "not_observed",
+    lateReplyRecovery: "not_observed",
+    nativeInterruption: "not_observed",
+  };
+}

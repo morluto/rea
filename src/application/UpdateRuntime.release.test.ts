@@ -10,6 +10,7 @@ import {
   UpdateCommandRunner,
   type UpdateCommandFailure,
 } from "./UpdateCommandRunner.js";
+import { runUpdate } from "./Update.js";
 import { systemUpdateHost } from "./UpdateRuntime.js";
 
 const installation = {
@@ -35,6 +36,41 @@ const lookup = async (
   }
 };
 
+it("directs a Nix store installation back to its owner before probing package managers", async () => {
+  const probe = vi
+    .spyOn(UpdateCommandRunner.prototype, "runProbe")
+    .mockResolvedValue(ok("9.9.9"));
+  try {
+    const host = systemUpdateHost(
+      "/nix/store/0123456789abcdfghijklmnpqrsvwxyz-rea-agents-7.1.0/lib/rea-agents/",
+      "/fixture",
+      {},
+      "linux",
+    );
+    expect(await runUpdate("7.1.0", host)).toMatchObject({
+      status: "failed",
+      reason: "managed-installation",
+      latestVersion: null,
+      remediation: expect.stringContaining("Nix"),
+    });
+    expect(probe).not.toHaveBeenCalled();
+  } finally {
+    probe.mockRestore();
+  }
+});
+
+it.each(["/nix/store-backup/rea", "/nix/store/../outside/rea"])(
+  "does not identify a similar path as a Nix store installation (%s)",
+  async (root) => {
+    const host = systemUpdateHost(root, "/fixture", {}, "linux");
+    try {
+      expect(await host.installation()).toBeUndefined();
+    } finally {
+      await host.close?.();
+    }
+  },
+);
+
 it("disables workspace selection for both global npm installation probes", async () => {
   const prefix = await createTestTempDirectory("rea-npm-global-");
   const root = join(prefix, "node_modules");
@@ -43,6 +79,7 @@ it("disables workspace selection for both global npm installation probes", async
   const host = systemUpdateHost(packageRoot, prefix, {
     BUN_INSTALL_GLOBAL_DIR: join(prefix, "bun"),
     npm_config_workspaces: "true",
+    IN_NIX_SHELL: "pure",
   });
   const probe = vi
     .spyOn(UpdateCommandRunner.prototype, "runProbe")

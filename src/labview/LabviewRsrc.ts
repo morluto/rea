@@ -1,6 +1,9 @@
 import { inflateSync } from "node:zlib";
 import { BinaryReader } from "../domain/binaryContainer.js";
-import { startsWithLabviewRsrcMagic } from "../domain/labview/labviewArtifact.js";
+import {
+  LABVIEW_RSRC_HEADER_BYTES,
+  startsWithLabviewRsrcMagic,
+} from "../domain/labview/labviewArtifact.js";
 import {
   decodeLimit,
   malformedInput,
@@ -10,7 +13,6 @@ import {
 } from "../domain/parseFailure.js";
 
 const FORMAT = "labview-rsrc";
-const HEADER_BYTES = 32;
 const LIST_HEADER_BYTES = 20;
 const BLOCK_HEADER_BYTES = 12;
 const SECTION_START_BYTES = 20;
@@ -208,14 +210,17 @@ export const parseLabviewRsrc = (
   try {
     if (!startsWithLabviewRsrcMagic(bytes))
       throw malformedInput(FORMAT, "not an RSRC container", { offset: 0 });
-    if (bytes.length < HEADER_BYTES)
+    if (bytes.length < LABVIEW_RSRC_HEADER_BYTES)
       throw truncatedInput(
         FORMAT,
-        `RSRC header needs ${String(HEADER_BYTES)} bytes; the container has ${String(bytes.length)}`,
+        `RSRC header needs ${String(LABVIEW_RSRC_HEADER_BYTES)} bytes; the container has ${String(bytes.length)}`,
         {
           offset: 0,
           field: "header",
-          extent: { availableBytes: bytes.length, requiredBytes: HEADER_BYTES },
+          extent: {
+            availableBytes: bytes.length,
+            requiredBytes: LABVIEW_RSRC_HEADER_BYTES,
+          },
         },
       );
     const formatVersion = reader.u16(6);
@@ -236,7 +241,7 @@ export const parseLabviewRsrc = (
         extent: extentOf(offset, required, bytes.length),
       });
     }
-    if (dataOffset < HEADER_BYTES)
+    if (dataOffset < LABVIEW_RSRC_HEADER_BYTES)
       throw malformedInput(
         FORMAT,
         "RSRC data section overlaps the fixed header",
@@ -251,25 +256,25 @@ export const parseLabviewRsrc = (
         offset: 24,
         field: "data offset",
       });
-    if (infoOffset < HEADER_BYTES)
+    if (infoOffset < LABVIEW_RSRC_HEADER_BYTES)
       throw malformedInput(
         FORMAT,
         "RSRC info section overlaps the fixed header",
         { offset: 16, field: "info offset" },
       );
-    if (infoBytes < HEADER_BYTES + LIST_HEADER_BYTES)
+    if (infoBytes < LABVIEW_RSRC_HEADER_BYTES + LIST_HEADER_BYTES)
       throw truncatedInput(FORMAT, "RSRC info section is too small", {
         offset: infoOffset,
         field: "info offset",
         extent: {
           availableBytes: infoBytes,
-          requiredBytes: HEADER_BYTES + LIST_HEADER_BYTES,
+          requiredBytes: LABVIEW_RSRC_HEADER_BYTES + LIST_HEADER_BYTES,
         },
       });
     const infoEnd = infoOffset + infoBytes;
     const dataEnd = dataOffset + dataBytes;
     const blockInfoOffset = reader.u32(infoOffset + 44);
-    if (blockInfoOffset < HEADER_BYTES + LIST_HEADER_BYTES)
+    if (blockInfoOffset < LABVIEW_RSRC_HEADER_BYTES + LIST_HEADER_BYTES)
       throw malformedInput(
         FORMAT,
         "RSRC block-info offset overlaps its header",

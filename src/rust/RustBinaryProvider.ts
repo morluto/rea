@@ -7,7 +7,6 @@ import {
   assertArtifactReadActive,
   yieldArtifactRead,
   ArtifactResourceScope,
-  ArtifactReaderFailure,
 } from "../resources/index.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { RustBinaryPort } from "../ports/rust/RustBinaryPort.js";
@@ -15,6 +14,7 @@ import type { AnalysisError } from "../domain/analysisErrorBase.js";
 import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
+  parameterFileSizeConstraint,
 } from "../domain/analysisErrorCore.js";
 import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
 import {
@@ -373,7 +373,22 @@ const failureFor = (
       operation: OPERATION,
       path,
       description: "artifact",
-      recognise: (failure, origin) => {
+      fileSize: (failure) =>
+        parameterFileSizeConstraint(
+          OPERATION,
+          failure.message,
+          producerLimitControl(
+            "input_bytes",
+            limits.input_bytes,
+            RUST_PRODUCER_DEFAULTS.input_bytes,
+          ),
+          failure.observedBytes,
+          {
+            cause: failure,
+            reportedLimitContext: { maximum_input_bytes: limits.input_bytes },
+          },
+        ),
+      recognise: (failure) => {
         const structure = nativeStructureConstraint(OPERATION, failure, path);
         if (structure !== undefined) return structure;
         if (isParseLimit(failure, RUST_AUDITABLE_FORMAT)) {
@@ -407,26 +422,6 @@ const failureFor = (
             retryable: false,
             limit: rustWasmSectionLimit(failure.failure.limit.maximum),
           });
-        if (
-          origin === "owned-or-classified" &&
-          failure instanceof ArtifactReaderFailure &&
-          failure.reason === "limit"
-        )
-          return new AnalysisResourceConstraintError(
-            OPERATION,
-            "file-size",
-            failure.message,
-            { maximum_input_bytes: limits.input_bytes },
-            {
-              cause: failure,
-              retryable: false,
-              limit: producerLimitControl(
-                "input_bytes",
-                limits.input_bytes,
-                RUST_PRODUCER_DEFAULTS.input_bytes,
-              ),
-            },
-          );
         return undefined;
       },
     },

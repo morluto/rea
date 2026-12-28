@@ -1,3 +1,5 @@
+import { asRecord } from "../kernel/isRecord.js";
+import { quotedExcerpt } from "./excerpt.js";
 import { addToMapSet } from "./addToMapSet.js";
 import { appendToMapList } from "./appendToMapList.js";
 import { InvalidResidualUnknownGraphError } from "./residualUnknownGraphError.js";
@@ -9,16 +11,22 @@ import {
   type AnalysisInputIssue,
 } from "./analysisErrorCore.js";
 import { err, ok, type Result } from "./result.js";
-import { describeValidationFailure } from "./validationFailure.js";
+import {
+  describeValidationFailure,
+  firstValidationIssue,
+} from "./validationFailure.js";
 import { equalJsonText } from "./jsonSerialization.js";
 import { z } from "zod";
 import {
   canonicalJsonSerializer,
   createCanonicalKeyEncoder,
 } from "./canonicalDigest.js";
-import { sortByStringKey, uniqueSortedBy } from "./canonicalOrdering.js";
-
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
+import {
+  compareUtf16Strings,
+  containsSurrogateCodeUnit,
+  sortRowsSteps,
+} from "./canonicalOrdering.js";
 
 import {
   authenticateParsedEvidence,
@@ -26,7 +34,6 @@ import {
   evidenceFileTarget,
   evidenceSchema,
   immutableEvidence,
-  indexEvidenceById,
   ownedEvidenceSchema,
   parseEvidence,
   providerSchema,
@@ -36,12 +43,14 @@ import {
   residualUnknownSchema,
   type ResidualUnknown,
 } from "./residualUnknown.js";
-import { freezeJsonSnapshot } from "./immutableJson.js";
+import {
+  freezeJsonSnapshot,
+  freezeOwnedJsonSnapshotSteps,
+} from "./immutableJson.js";
 import {
   admitEvidenceBundleFormat,
   EVIDENCE_FORMAT_REVISION,
   evidenceFormatSchema,
-  RECREATE_EVIDENCE_GUIDANCE,
   isUnsupportedEvidenceFormat,
   type UnsupportedEvidenceFormat,
 } from "./evidenceFormat.js";
@@ -105,164 +114,236 @@ class DuplicateEvidenceRecordError extends TypeError {
   }
 }
 
+const BUNDLE_BATCH_SIZE = 256;
+type BundleCheckpoint = () => boolean;
+
+const bundleCheckpoint = (
+  cooperative: boolean,
+): BundleCheckpoint | undefined => {
+  let examined = 0;
+  return cooperative ? () => ++examined % BUNDLE_BATCH_SIZE === 0 : undefined;
+};
+
+const completeBundleSteps = <Value>(steps: Generator<void, Value>): Value => {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+};
+
+function* sortedManifest<Value>(
+  values: ReadonlyMap<string, Value>,
+  checkpoint: BundleCheckpoint | undefined,
+): Generator<void, Value[]> {
+  const entries: [string, Value][] = [];
+  let compareKeys = compareUtf16Strings;
+  for (const entry of values) {
+    if (checkpoint?.()) yield;
+    if (containsSurrogateCodeUnit(entry[0]))
+      compareKeys = compareUnicodeCodePoints;
+    entries.push(entry);
+  }
+  const ordered = yield* sortRowsSteps(
+    entries,
+    ([left], [right]) => compareKeys(left, right),
+    checkpoint,
+  );
+  const manifest: Value[] = [];
+  for (const [, value] of ordered) {
+    if (checkpoint?.()) yield;
+    manifest.push(value);
+  }
+  return manifest;
+}
+
 export const createImmutableEvidenceBundle = (
   records: readonly Evidence[],
   unknowns: readonly ResidualUnknown[] = [],
-): EvidenceBundle => {
-  const checkedRecords = records.map(immutableEvidence);
-  if (
-    new Set(checkedRecords.map(({ evidence_id }) => evidence_id)).size !==
-    checkedRecords.length
-  )
+): EvidenceBundle =>
+  completeBundleSteps(
+    createImmutableEvidenceBundleSteps(records, unknowns, false),
+  );
+
+export function* createImmutableEvidenceBundleSteps(
+  records: readonly Evidence[],
+  unknowns: readonly ResidualUnknown[] = [],
+  cooperative = true,
+): Generator<void, EvidenceBundle> {
+  const checkpoint = bundleCheckpoint(cooperative);
+  const checkedRecords: Evidence[] = [];
+  const evidenceById = new Map<string, Evidence>();
+  for (const record of records) {
+    if (checkpoint?.()) yield;
+    const checked = immutableEvidence(record);
+    checkedRecords.push(checked);
+    evidenceById.set(checked.evidence_id, checked);
+  }
+  if (evidenceById.size !== checkedRecords.length)
     throw new DuplicateEvidenceRecordError();
-  const checkedUnknowns = unknowns.map((unknown) =>
-    residualUnknownSchema.parse(unknown),
+
+  const checkedUnknowns: ResidualUnknown[] = [];
+  for (const unknown of unknowns) {
+    if (checkpoint?.()) yield;
+    checkedUnknowns.push(residualUnknownSchema.parse(unknown));
+  }
+  yield* validateUnknownGraphSteps(checkedUnknowns, evidenceById, checkpoint);
+  const bundle = yield* assembleEvidenceBundle(
+    checkedRecords,
+    checkedUnknowns,
+    checkpoint,
   );
-  validateUnknownGraph(checkedUnknowns, checkedRecords);
-  const bundle = freezeJsonSnapshot(
-    createEvidenceBundle(checkedRecords, checkedUnknowns),
-  );
+  if (cooperative) {
+    yield* freezeOwnedJsonSnapshotSteps(bundle);
+    yield;
+  } else freezeJsonSnapshot(bundle);
   immutableBundles.set(bundle, bundle);
   return bundle;
-};
+}
 
 export const createEvidenceBundle = (
   records: readonly Evidence[],
   unknowns: readonly ResidualUnknown[] = [],
-): EvidenceBundle => {
-  const sortedRecords = sortByStringKey([...records], "evidence_id");
+): EvidenceBundle =>
+  completeBundleSteps(assembleEvidenceBundle([...records], [...unknowns]));
+
+const compareUnknownRevisions = (
+  left: ResidualUnknown,
+  right: ResidualUnknown,
+): number =>
+  compareUnicodeCodePoints(left.unknown_id, right.unknown_id) ||
+  left.revision - right.revision;
+
+function* assembleEvidenceBundle(
+  records: Evidence[],
+  unknowns: ResidualUnknown[],
+  checkpoint?: BundleCheckpoint,
+): Generator<void, EvidenceBundle> {
+  let compareIds = compareUtf16Strings;
+  for (const record of records) {
+    if (checkpoint?.()) yield;
+    if (containsSurrogateCodeUnit(record.evidence_id)) {
+      compareIds = compareUnicodeCodePoints;
+      break;
+    }
+  }
+  const sortedRecords = yield* sortRowsSteps(
+    records,
+    (left, right) => compareIds(left.evidence_id, right.evidence_id),
+    checkpoint,
+  );
+  const artifacts = new Map<string, EvidenceBundle["artifacts"][number]>();
+  const latestByDigest = new Map<string, EvidenceBundle["artifacts"][number]>();
+  const addArtifact = (record: Evidence): void => {
+    const file = evidenceFileTarget(record);
+    if (file === undefined) return;
+    const { sha256, format, architecture } = file;
+    const previous = latestByDigest.get(sha256);
+    if (
+      previous !== undefined &&
+      previous.format === format &&
+      previous.architecture === architecture
+    )
+      return;
+    const declaration = { digest: { sha256 }, format, architecture };
+    const known =
+      previous !== undefined &&
+      typeof format === "string" &&
+      (architecture === null || typeof architecture === "string")
+        ? artifacts.get(JSON.stringify(declaration))
+        : undefined;
+    const artifact = known ?? artifactManifestSchema.parse(declaration);
+    latestByDigest.set(sha256, artifact);
+    if (known === undefined) artifacts.set(JSON.stringify(artifact), artifact);
+  };
+  const providers = new Map<string, EvidenceBundle["providers"][number]>();
+  const environments = new Map<
+    string,
+    EvidenceBundle["environments"][number]
+  >();
+  const scenarios: EvidenceBundle["scenarios"] = [];
+  const captures: EvidenceBundle["captures"] = [];
+  for (const record of sortedRecords) {
+    if (checkpoint?.()) yield;
+    addArtifact(record);
+    providers.set(JSON.stringify(record.provider), record.provider);
+    if (record.environment !== null)
+      environments.set(JSON.stringify(record.environment), record.environment);
+    if (record.authority === "controlled-replay")
+      scenarios.push({
+        evidence_id: record.evidence_id,
+        operation: record.operation,
+        authority: record.authority,
+      });
+    if (record.predicate_type === "rea.process-capture")
+      captures.push({
+        evidence_id: record.evidence_id,
+        predicate_type: record.predicate_type,
+      });
+  }
   return {
     evidence_format: EVIDENCE_FORMAT_REVISION,
-    artifacts: uniqueSortedBy(
-      sortedRecords.flatMap((record) => {
-        const file = evidenceFileTarget(record);
-        return file === undefined
-          ? []
-          : [
-              artifactManifestSchema.parse({
-                digest: { sha256: file.sha256 },
-                format: file.format,
-                architecture: file.architecture,
-              }),
-            ];
-      }),
-      JSON.stringify,
-    ),
-    providers: uniqueSortedBy(
-      sortedRecords.map(({ provider }) => provider),
-      JSON.stringify,
-    ),
-    environments: uniqueSortedBy(
-      sortedRecords.flatMap(({ environment }) =>
-        environment === null ? [] : [environment],
-      ),
-      JSON.stringify,
-    ),
-    scenarios: sortedRecords.flatMap((evidence) =>
-      evidence.authority === "controlled-replay"
-        ? [
-            {
-              evidence_id: evidence.evidence_id,
-              operation: evidence.operation,
-              authority: evidence.authority,
-            },
-          ]
-        : [],
-    ),
-    captures: sortedRecords.flatMap((evidence) =>
-      evidence.predicate_type === "rea.process-capture"
-        ? [
-            {
-              evidence_id: evidence.evidence_id,
-              predicate_type: evidence.predicate_type,
-            },
-          ]
-        : [],
-    ),
-    unknowns: [...unknowns].sort(
-      (left, right) =>
-        compareUnicodeCodePoints(left.unknown_id, right.unknown_id) ||
-        left.revision - right.revision,
+    artifacts: yield* sortedManifest(artifacts, checkpoint),
+    providers: yield* sortedManifest(providers, checkpoint),
+    environments: yield* sortedManifest(environments, checkpoint),
+    scenarios,
+    captures,
+    unknowns: yield* sortRowsSteps(
+      unknowns,
+      compareUnknownRevisions,
+      checkpoint,
     ),
     records: sortedRecords,
   };
-};
+}
 
-export const groupUnknownHistories = (unknowns: readonly ResidualUnknown[]) => {
+export const groupUnknownHistories = (unknowns: readonly ResidualUnknown[]) =>
+  completeBundleSteps(groupUnknownHistoriesSteps(unknowns));
+
+function* groupUnknownHistoriesSteps(
+  unknowns: readonly ResidualUnknown[],
+  checkpoint?: BundleCheckpoint,
+): Generator<void, Map<string, ResidualUnknown[]>> {
   const groups = new Map<string, ResidualUnknown[]>();
-  for (const unknown of unknowns)
+  for (const unknown of unknowns) {
+    if (checkpoint?.()) yield;
     appendToMapList(groups, unknown.unknown_id, unknown);
+  }
   return groups;
-};
+}
 
 export const evidenceBundleForTarget = (
   bundle: EvidenceBundle,
   sha256: string,
   ownership?: "immutable",
-): EvidenceBundle => {
-  const recordsById = indexEvidenceById(bundle.records);
-  const histories = groupUnknownHistories(bundle.unknowns);
-  const retained = new Set<string>();
-  const dependents = new Map<string, Set<string>>();
-  const relationships = new Map<string, Set<string>>();
-  for (const [id, history] of histories) {
-    const eligible = history.every((unknown) => {
-      if (unknown.scope_digest !== sha256) return false;
-      const mutationEvidenceIds = new Set(unknown.mutation_evidence_ids);
-      return referencedEvidenceIds(unknown).every((evidenceId) => {
-        const record = recordsById.get(evidenceId);
-        return (
-          (record !== undefined &&
-            evidenceFileTarget(record)?.sha256 === sha256) ||
-          (mutationEvidenceIds.has(evidenceId) &&
-            record?.predicate_type === "rea.residual-unknown-mutation")
-        );
-      });
-    });
-    if (!eligible) continue;
-    retained.add(id);
-    const relatedIds = new Set(
-      history.flatMap((unknown) =>
-        unknown.relationships.map(({ unknown_id }) => unknown_id),
-      ),
-    );
-    relationships.set(id, relatedIds);
-    for (const relatedId of relatedIds) addToMapSet(dependents, relatedId, id);
-  }
-  const pending: string[] = [];
-  for (const [id, relatedIds] of relationships)
-    if ([...relatedIds].some((relatedId) => !retained.has(relatedId)))
-      pending.push(id);
-  for (let index = 0; index < pending.length; index += 1) {
-    const id = pending[index];
-    if (id === undefined || !retained.delete(id)) continue;
-    for (const dependent of dependents.get(id) ?? []) pending.push(dependent);
-  }
-  const unknowns = bundle.unknowns.filter((unknown) =>
-    retained.has(unknown.unknown_id),
+): EvidenceBundle =>
+  completeBundleSteps(
+    evidenceBundleForTargetSteps(bundle, sha256, ownership, false),
   );
-  const mutationIds = new Set(
-    unknowns.flatMap(({ mutation_evidence_ids: ids }) => ids),
-  );
-  const selectedIds = new Set(
-    bundle.records
-      .filter(
-        (record) =>
-          evidenceFileTarget(record)?.sha256 === sha256 ||
-          mutationIds.has(record.evidence_id),
-      )
-      .map((record) => record.evidence_id),
-  );
-  const pendingEvidence = [...selectedIds];
-  for (let index = 0; index < pendingEvidence.length; index += 1) {
-    const record = recordsById.get(pendingEvidence[index] ?? "");
-    for (const id of record?.evidence_links ?? []) {
-      if (!selectedIds.has(id) && recordsById.has(id)) {
-        selectedIds.add(id);
-        pendingEvidence.push(id);
-      }
-    }
+
+export function* evidenceBundleForTargetSteps(
+  bundle: EvidenceBundle,
+  sha256: string,
+  ownership?: "immutable",
+  cooperative = true,
+): Generator<void, EvidenceBundle> {
+  const checkpoint = bundleCheckpoint(cooperative);
+  const recordsById = new Map<string, Evidence>();
+  for (const record of bundle.records) {
+    if (checkpoint?.()) yield;
+    recordsById.set(record.evidence_id, record);
   }
+  const { unknowns, mutationIds } = yield* unknownsForTargetSteps(
+    bundle.unknowns,
+    recordsById,
+    sha256,
+    checkpoint,
+  );
+  const selectedIds = yield* targetEvidenceIdsSteps(
+    bundle.records,
+    recordsById,
+    { sha256, mutationIds },
+    checkpoint,
+  );
   if (
     ownership === "immutable" &&
     isImmutableEvidenceBundle(bundle) &&
@@ -270,20 +351,143 @@ export const evidenceBundleForTarget = (
     unknowns.length === bundle.unknowns.length
   )
     return bundle;
-  return createEvidenceBundle(
-    bundle.records.filter((record) => selectedIds.has(record.evidence_id)),
-    unknowns,
-  );
-};
+  const records: Evidence[] = [];
+  for (const record of bundle.records) {
+    if (checkpoint?.()) yield;
+    if (selectedIds.has(record.evidence_id)) records.push(record);
+  }
+  return yield* assembleEvidenceBundle(records, unknowns, checkpoint);
+}
+
+function* targetEvidenceIdsSteps(
+  records: readonly Evidence[],
+  recordsById: ReadonlyMap<string, Evidence>,
+  { sha256, mutationIds }: { sha256: string; mutationIds: ReadonlySet<string> },
+  checkpoint?: BundleCheckpoint,
+): Generator<void, Set<string>> {
+  const selectedIds = new Set<string>();
+  for (const record of records) {
+    if (checkpoint?.()) yield;
+    if (
+      evidenceFileTarget(record)?.sha256 === sha256 ||
+      mutationIds.has(record.evidence_id)
+    )
+      selectedIds.add(record.evidence_id);
+  }
+  for (const id of selectedIds) {
+    if (checkpoint?.()) yield;
+    for (const linkedId of recordsById.get(id)?.evidence_links ?? []) {
+      if (checkpoint?.()) yield;
+      if (recordsById.has(linkedId)) selectedIds.add(linkedId);
+    }
+  }
+  return selectedIds;
+}
+
+function* unknownRevisionMatchesTargetSteps(
+  unknown: ResidualUnknown,
+  recordsById: ReadonlyMap<string, Evidence>,
+  sha256: string,
+  checkpoint?: BundleCheckpoint,
+): Generator<void, boolean> {
+  if (unknown.scope_digest !== sha256) return false;
+  const mutationIds = new Set<string>();
+  for (const id of unknown.mutation_evidence_ids) {
+    if (checkpoint?.()) yield;
+    mutationIds.add(id);
+  }
+  for (const references of evidenceReferenceLists(unknown))
+    for (const id of references) {
+      if (checkpoint?.()) yield;
+      const record = recordsById.get(id);
+      if (record === undefined) return false;
+      if (evidenceFileTarget(record)?.sha256 === sha256) continue;
+      if (
+        mutationIds.has(id) &&
+        record.predicate_type === "rea.residual-unknown-mutation"
+      )
+        continue;
+      return false;
+    }
+  return true;
+}
+
+function* pruneUnknownHistoryDependenciesSteps(
+  retained: Map<string, ResidualUnknown[]>,
+  checkpoint?: BundleCheckpoint,
+): Generator<void> {
+  const dependents = new Map<string, Set<string>>();
+  const pending: string[] = [];
+  for (const [id, history] of retained) {
+    let missingRelatedHistory = false;
+    for (const unknown of history) {
+      if (checkpoint?.()) yield;
+      for (const { unknown_id: relatedId } of unknown.relationships) {
+        if (checkpoint?.()) yield;
+        addToMapSet(dependents, relatedId, id);
+        if (!retained.has(relatedId)) missingRelatedHistory = true;
+      }
+    }
+    if (missingRelatedHistory) pending.push(id);
+  }
+  for (const id of pending) {
+    if (checkpoint?.()) yield;
+    if (!retained.delete(id)) continue;
+    for (const dependent of dependents.get(id) ?? []) {
+      if (checkpoint?.()) yield;
+      pending.push(dependent);
+    }
+  }
+}
+
+function* unknownsForTargetSteps(
+  revisions: readonly ResidualUnknown[],
+  recordsById: ReadonlyMap<string, Evidence>,
+  sha256: string,
+  checkpoint?: BundleCheckpoint,
+): Generator<void, { unknowns: ResidualUnknown[]; mutationIds: Set<string> }> {
+  const histories = yield* groupUnknownHistoriesSteps(revisions, checkpoint);
+  const retained = new Map<string, ResidualUnknown[]>();
+  historyLoop: for (const [id, history] of histories) {
+    for (const unknown of history) {
+      if (checkpoint?.()) yield;
+      const matches = yield* unknownRevisionMatchesTargetSteps(
+        unknown,
+        recordsById,
+        sha256,
+        checkpoint,
+      );
+      if (!matches) continue historyLoop;
+    }
+    retained.set(id, history);
+  }
+  yield* pruneUnknownHistoryDependenciesSteps(retained, checkpoint);
+  const unknowns: ResidualUnknown[] = [];
+  const mutationIds = new Set<string>();
+  for (const unknown of revisions) {
+    if (checkpoint?.()) yield;
+    if (!retained.has(unknown.unknown_id)) continue;
+    unknowns.push(unknown);
+    for (const id of unknown.mutation_evidence_ids) {
+      if (checkpoint?.()) yield;
+      mutationIds.add(id);
+    }
+  }
+  return { unknowns, mutationIds };
+}
+
+const evidenceReferenceLists = (
+  unknown: ResidualUnknown,
+): readonly (readonly string[])[] => [
+  unknown.supporting_evidence_ids,
+  unknown.contradicting_evidence_ids,
+  unknown.mutation_evidence_ids,
+  unknown.resolution?.evidence_ids ?? [],
+];
 
 export const referencedEvidenceIds = (
   unknown: ResidualUnknown,
-): readonly string[] => [
-  ...unknown.supporting_evidence_ids,
-  ...unknown.contradicting_evidence_ids,
-  ...unknown.mutation_evidence_ids,
-  ...(unknown.resolution?.evidence_ids ?? []),
-];
+): readonly string[] => evidenceReferenceLists(unknown).flat();
 
 type EvidenceBundleValidationFailure =
   | UnsupportedEvidenceFormat
@@ -296,6 +500,33 @@ export type EvidenceBundleFailure = {
   readonly kind: "single-record" | "unsupported-format" | "invalid-bundle";
   readonly message: string;
   readonly cause: EvidenceBundleValidationFailure;
+};
+
+const describeBundleSchemaFailure = (
+  input: unknown,
+  cause: z.ZodError,
+): string => {
+  const [section, index, field] = firstValidationIssue(cause)?.path ?? [];
+  const artifactField =
+    typeof index === "number" &&
+    section === "artifacts" &&
+    (field === "format" || field === "architecture");
+  let detail: string | undefined;
+  if (artifactField) {
+    const artifacts = asRecord(input)?.["artifacts"];
+    if (Array.isArray(artifacts)) {
+      const artifact: unknown = artifacts[index];
+      const value = asRecord(artifact)?.[field];
+      if (typeof value === "string")
+        detail = `Unexpected ${field} ${quotedExcerpt(value, 64)}`;
+    }
+  }
+  const recovery =
+    artifactField ||
+    (section === "records" && typeof index === "number" && field === "subject")
+      ? "An older reader can reject a whole bundle for one unfamiliar target. Keep the original and check it with a REA reader that supports all its targets and selections. If it still fails, request an unmodified copy."
+      : "Request an unmodified copy of the original bundle.";
+  return `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause, detail)}. ${recovery}`;
 };
 
 const describeEvidenceBundleFailure = (
@@ -322,7 +553,7 @@ const describeEvidenceBundleFailure = (
       cause,
       message:
         cause instanceof z.ZodError
-          ? `Evidence bundle does not match the bundle schema ${describeValidationFailure(cause)}. Supply an unmodified bundle produced by this REA release. ${RECREATE_EVIDENCE_GUIDANCE}`
+          ? describeBundleSchemaFailure(input, cause)
           : `Evidence bundle validation failed: ${describeValidationFailure(cause)}. Recreate or re-export the bundle, then try again.`,
     };
   }
@@ -334,6 +565,14 @@ export const parseEvidenceBundle = (input: unknown): EvidenceBundle => {
 
 export const parseImmutableEvidenceBundle = (input: unknown): EvidenceBundle =>
   parseBundle(input, true);
+
+export function* parseImmutableEvidenceBundleSteps(
+  input: unknown,
+  cooperative = true,
+): Generator<void, EvidenceBundle> {
+  const checkpoint = bundleCheckpoint(cooperative);
+  return yield* parseBundleSteps(input, true, evidenceBundleSchema, checkpoint);
+}
 
 export const safeParseEvidenceBundle = (
   input: unknown,
@@ -347,20 +586,24 @@ export const safeParseOwnedEvidenceBundle = (
   input: unknown,
   seal: boolean,
 ): Result<EvidenceBundle, EvidenceBundleFailure> =>
-  readBundle(input, seal, ownedEvidenceBundleSchema);
+  completeBundleSteps(safeParseOwnedEvidenceBundleSteps(input, seal, false));
 
-const parseBundle = (
+const parseBundle = (input: unknown, seal: boolean): EvidenceBundle =>
+  completeBundleSteps(parseBundleSteps(input, seal, evidenceBundleSchema));
+
+function* parseBundleSteps(
   input: unknown,
   seal: boolean,
-  schema: z.ZodType<EvidenceBundle> = evidenceBundleSchema,
-): EvidenceBundle => {
+  schema: z.ZodType<EvidenceBundle>,
+  checkpoint?: BundleCheckpoint,
+): Generator<void, EvidenceBundle> {
   if (typeof input === "object" && input !== null) {
     const owned = immutableBundles.get(input);
     if (owned !== undefined) return owned;
   }
   admitEvidenceBundleFormat(input);
-  return authenticateBundle(schema.parse(input), seal);
-};
+  return yield* authenticateBundleSteps(schema.parse(input), seal, checkpoint);
+}
 
 export const singleEvidenceRecordIssue = (
   path: readonly (string | number)[],
@@ -401,10 +644,34 @@ export const readEvidenceBundle = (
 const readBundle = (
   input: unknown,
   seal: boolean,
-  schema: z.ZodType<EvidenceBundle> = evidenceBundleSchema,
-): Result<EvidenceBundle, EvidenceBundleFailure> => {
+): Result<EvidenceBundle, EvidenceBundleFailure> =>
+  completeBundleSteps(readBundleSteps(input, seal, evidenceBundleSchema));
+
+export function* safeParseOwnedEvidenceBundleSteps(
+  input: unknown,
+  seal: boolean,
+  cooperative = true,
+): Generator<void, Result<EvidenceBundle, EvidenceBundleFailure>> {
+  let examined = 0;
+  const checkpoint = cooperative
+    ? () => ++examined % BUNDLE_BATCH_SIZE === 0
+    : undefined;
+  return yield* readBundleSteps(
+    input,
+    seal,
+    ownedEvidenceBundleSchema,
+    checkpoint,
+  );
+}
+
+function* readBundleSteps(
+  input: unknown,
+  seal: boolean,
+  schema: z.ZodType<EvidenceBundle>,
+  checkpoint?: BundleCheckpoint,
+): Generator<void, Result<EvidenceBundle, EvidenceBundleFailure>> {
   try {
-    return ok(parseBundle(input, seal, schema));
+    return ok(yield* parseBundleSteps(input, seal, schema, checkpoint));
   } catch (cause: unknown) {
     if (
       !isUnsupportedEvidenceFormat(cause) &&
@@ -416,78 +683,106 @@ const readBundle = (
       throw cause;
     return err(describeEvidenceBundleFailure(input, cause));
   }
-};
+}
 
 export const authenticateParsedEvidenceBundle = (
   parsed: EvidenceBundle,
-): EvidenceBundle => authenticateBundle(parsed, false);
+): EvidenceBundle =>
+  completeBundleSteps(authenticateBundleSteps(parsed, false));
 
-const authenticateBundle = (
+function* authenticateBundleSteps(
   parsed: EvidenceBundle,
   seal: boolean,
-): EvidenceBundle => {
-  const recordIds = parsed.records.map(({ evidence_id: id }) => id);
-  if (new Set(recordIds).size !== recordIds.length)
+  checkpoint?: BundleCheckpoint,
+): Generator<void, EvidenceBundle> {
+  const evidenceById = new Map<string, Evidence>();
+  for (const record of parsed.records) {
+    if (checkpoint?.()) yield;
+    evidenceById.set(record.evidence_id, record);
+  }
+  if (evidenceById.size !== parsed.records.length)
     throw new DuplicateEvidenceRecordError();
-  validateUnknownGraph(parsed.unknowns, parsed.records);
+  yield* validateUnknownGraphSteps(parsed.unknowns, evidenceById, checkpoint);
   const keys =
     parsed.records.length > 1 ? createCanonicalKeyEncoder() : undefined;
-  const canonical = createEvidenceBundle(
-    parsed.records.map((record, index) => {
-      try {
-        return authenticateParsedEvidence(record, seal, keys);
-      } catch (cause: unknown) {
-        if (cause instanceof z.ZodError)
-          throw new z.ZodError(
-            cause.issues.map((issue) => ({
-              ...issue,
-              path: ["records", index, ...issue.path],
-            })),
-          );
-        throw cause;
-      }
-    }),
-    parsed.unknowns,
+  const authenticated: Evidence[] = [];
+  for (const [index, record] of parsed.records.entries()) {
+    if (checkpoint?.()) yield;
+    try {
+      authenticated.push(authenticateParsedEvidence(record, seal, keys));
+    } catch (cause: unknown) {
+      if (cause instanceof z.ZodError)
+        throw new z.ZodError(
+          cause.issues.map((issue) => ({
+            ...issue,
+            path: ["records", index, ...issue.path],
+          })),
+        );
+      throw cause;
+    }
+  }
+  const canonical = yield* assembleEvidenceBundle(
+    authenticated,
+    [...parsed.unknowns],
+    checkpoint,
   );
   const differingSections: (keyof EvidenceBundle)[] = [];
   for (const section of Object.keys(canonical) as (keyof EvidenceBundle)[]) {
-    if (section === "records") {
-      let sameOrder = parsed.records.length === canonical.records.length;
-      if (sameOrder) {
-        for (let index = 0; index < parsed.records.length; index += 1) {
-          if (parsed.records[index] !== canonical.records[index]) {
-            sameOrder = false;
-            break;
-          }
-        }
-      }
-      if (!sameOrder && !equalJsonText(parsed.records, canonical.records))
-        differingSections.push("records");
-    } else if (!equalJsonText(parsed[section], canonical[section])) {
+    if (
+      section === "records" &&
+      (yield* sameEvidenceRecordOrder(
+        parsed.records,
+        canonical.records,
+        checkpoint,
+      ))
+    )
+      continue;
+    if (!equalJsonText(parsed[section], canonical[section]))
       differingSections.push(section);
-    }
   }
   if (differingSections.length > 0)
     throw new NonCanonicalEvidenceBundleError(differingSections);
   if (seal) {
-    freezeJsonSnapshot(canonical);
+    if (checkpoint === undefined) freezeJsonSnapshot(canonical);
+    else yield* freezeOwnedJsonSnapshotSteps(canonical);
     immutableBundles.set(canonical, canonical);
   }
   return canonical;
-};
+}
 
-const validateUnknownGraph = (
-  unknowns: readonly ResidualUnknown[],
+function* sameEvidenceRecordOrder(
   records: readonly Evidence[],
-): void => {
-  const evidenceById = indexEvidenceById(records);
-  const histories = groupUnknownHistories(unknowns);
+  canonical: readonly Evidence[],
+  checkpoint?: BundleCheckpoint,
+): Generator<void, boolean> {
+  if (records.length !== canonical.length) return false;
+  for (const [index, record] of records.entries()) {
+    if (checkpoint?.()) yield;
+    if (record !== canonical[index]) return false;
+  }
+  return true;
+}
+
+function* validateUnknownGraphSteps(
+  unknowns: readonly ResidualUnknown[],
+  evidenceById: ReadonlyMap<string, Evidence>,
+  checkpoint?: BundleCheckpoint,
+): Generator<void> {
+  const histories = new Map<string, ResidualUnknown[]>();
+  for (const unknown of unknowns) {
+    if (checkpoint?.()) yield;
+    appendToMapList(histories, unknown.unknown_id, unknown);
+  }
   const unknownById = new Map<string, ResidualUnknown>();
   for (const [id, unordered] of histories) {
-    const history = [...unordered].sort(
+    if (checkpoint?.()) yield;
+    const history = yield* sortRowsSteps(
+      unordered,
       (left, right) => left.revision - right.revision,
+      checkpoint,
     );
     for (const [index, revision] of history.entries()) {
+      if (checkpoint?.()) yield;
       if (revision.revision !== index + 1)
         throw new InvalidResidualUnknownGraphError({
           kind: "history_gap",
@@ -508,49 +803,68 @@ const validateUnknownGraph = (
       throw new TypeError("Residual unknown revision history is empty");
     unknownById.set(id, head);
   }
-  for (const unknown of unknowns)
-    validateUnknownReferences(unknown, evidenceById, unknownById);
-  rejectDependencyCycles(unknownById);
-};
+  for (const unknown of unknowns) {
+    if (checkpoint?.()) yield;
+    yield* validateUnknownReferenceSteps(
+      unknown,
+      evidenceById,
+      unknownById,
+      checkpoint,
+    );
+  }
+  yield* rejectDependencyCycleSteps(unknownById, checkpoint);
+}
 
-const validateVerifiedResolution = (
+function* validateVerifiedResolutionSteps(
   unknown: ResidualUnknown,
   evidenceById: Pick<ReadonlyMap<string, Evidence>, "get">,
-): void => {
+  checkpoint: BundleCheckpoint | undefined,
+): Generator<void> {
   if (unknown.contradicting_evidence_ids.length > 0)
     throw new InvalidResidualUnknownGraphError({
       kind: "contradicting_evidence",
       unknown_id: unknown.unknown_id,
     });
-  const qualifies = unknown.resolution?.evidence_ids.some((evidenceId) => {
+  const supporting = new Set<string>();
+  for (const id of unknown.supporting_evidence_ids) {
+    if (checkpoint?.()) yield;
+    supporting.add(id);
+  }
+  for (const evidenceId of unknown.resolution?.evidence_ids ?? []) {
+    if (checkpoint?.()) yield;
     const evidence = evidenceById.get(evidenceId);
-    return (
-      unknown.supporting_evidence_ids.includes(evidenceId) &&
+    if (
+      supporting.has(evidenceId) &&
       evidence !== undefined &&
       evidence.predicate_type !== "rea.residual-unknown-mutation" &&
       evidenceQualifies(unknown, evidence)
-    );
+    )
+      return;
+  }
+  throw new InvalidResidualUnknownGraphError({
+    kind: "resolution_unproven",
+    unknown_id: unknown.unknown_id,
   });
-  if (qualifies !== true)
-    throw new InvalidResidualUnknownGraphError({
-      kind: "resolution_unproven",
-      unknown_id: unknown.unknown_id,
-    });
-};
+}
 
-const validateUnknownReferences = (
+function* validateUnknownReferenceSteps(
   unknown: ResidualUnknown,
   evidenceById: Pick<ReadonlyMap<string, Evidence>, "get" | "has">,
   knownUnknowns: ReadonlyMap<string, ResidualUnknown>,
-): void => {
-  for (const evidenceId of referencedEvidenceIds(unknown))
-    if (!evidenceById.has(evidenceId))
-      throw new InvalidResidualUnknownGraphError({
-        kind: "missing_evidence",
-        unknown_id: unknown.unknown_id,
-        evidence_id: evidenceId,
-      });
-  for (const relationship of unknown.relationships)
+  checkpoint?: BundleCheckpoint,
+): Generator<void> {
+  for (const references of evidenceReferenceLists(unknown))
+    for (const evidenceId of references) {
+      if (checkpoint?.()) yield;
+      if (!evidenceById.has(evidenceId))
+        throw new InvalidResidualUnknownGraphError({
+          kind: "missing_evidence",
+          unknown_id: unknown.unknown_id,
+          evidence_id: evidenceId,
+        });
+    }
+  for (const relationship of unknown.relationships) {
+    if (checkpoint?.()) yield;
     if (
       relationship.unknown_id !== unknown.unknown_id &&
       !knownUnknowns.has(relationship.unknown_id)
@@ -560,9 +874,10 @@ const validateUnknownReferences = (
         unknown_id: unknown.unknown_id,
         related_unknown_id: relationship.unknown_id,
       });
+  }
   if (unknown.resolution?.disposition === "verified")
-    validateVerifiedResolution(unknown, evidenceById);
-};
+    yield* validateVerifiedResolutionSteps(unknown, evidenceById, checkpoint);
+}
 
 export const validateResidualUnknownAddition = (
   unknown: ResidualUnknown,
@@ -580,7 +895,9 @@ export const validateResidualUnknownAddition = (
       kind: "revision_chain",
       unknown_id: unknown.unknown_id,
     });
-  validateUnknownReferences(unknown, evidenceById, currentHeads);
+  completeBundleSteps(
+    validateUnknownReferenceSteps(unknown, evidenceById, currentHeads),
+  );
   if (current !== undefined) {
     const dependencies = unknown.relationships
       .filter((relationship) => relationship.type === "depends-on")
@@ -649,9 +966,10 @@ const evidenceQualifies = (
   );
 };
 
-const rejectDependencyCycles = (
+function* rejectDependencyCycleSteps(
   unknownById: ReadonlyMap<string, ResidualUnknown>,
-): void => {
+  checkpoint: BundleCheckpoint | undefined,
+): Generator<void> {
   const visited = new Set<string>();
   const active = new Set<string>();
   const pending: {
@@ -660,6 +978,7 @@ const rejectDependencyCycles = (
     nextRelationship: number;
   }[] = [];
   for (const root of unknownById.keys()) {
+    if (checkpoint?.()) yield;
     if (visited.has(root)) continue;
     const rootUnknown = unknownById.get(root);
     if (rootUnknown === undefined)
@@ -671,10 +990,12 @@ const rejectDependencyCycles = (
       nextRelationship: 0,
     });
     while (pending.length > 0) {
+      if (checkpoint?.()) yield;
       const frame = pending[pending.length - 1];
       if (frame === undefined) break;
       let descended = false;
       while (frame.nextRelationship < frame.relationships.length) {
+        if (checkpoint?.()) yield;
         const relationship = frame.relationships[frame.nextRelationship];
         frame.nextRelationship += 1;
         if (relationship?.type !== "depends-on") continue;
@@ -705,7 +1026,7 @@ const rejectDependencyCycles = (
       visited.add(frame.id);
     }
   }
-};
+}
 
 /** Encode an already-authenticated bundle as byte-stable RFC 8785 canonical JSON. */
 export const serializeValidatedEvidenceBundle =

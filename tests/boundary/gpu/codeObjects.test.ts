@@ -4,6 +4,7 @@ import {
   projectGpuCodeObjectsView,
 } from "../../../src/domain/analysisView/gpuCodeObjectsView.js";
 import { expect, it, onTestFinished } from "vitest";
+import { z } from "zod";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { deflateSync, zstdCompressSync } from "node:zlib";
@@ -1716,6 +1717,29 @@ it.each([9, 10])(
     ).toBe(conflict);
   },
 );
+it.each([
+  ["declares no argument records", "", 0],
+  ["declares only a parameter constant bank", "040a08000100000010020800", null],
+  ["declares only constant-bank parameter offsets", "040c040000000000", null],
+] as const)(
+  "reads a CUBIN kernel whose nv.info %s",
+  async (_case, argumentRecords, expected) => {
+    const nvccZeroParameterKernelInfo =
+      "043704007e00000003500000031bff00041c0400100000000436040008000000";
+    const result = await inspectSuccessfully(
+      cubinFixture({
+        kernelInfo: `${nvccZeroParameterKernelInfo}${argumentRecords}`,
+      }),
+    );
+    expect(result.value.kernels[0]).toMatchObject({
+      name: "add_one",
+      parameter_count: expected,
+      parameter_bytes: expected,
+      parameters: [],
+    });
+    expect(result.value.objects[0]!.inspection).toBe("complete");
+  },
+);
 it("iterates flat concatenated fatbins beyond the genuine container nesting limit", async () => {
   const result = await inspectSuccessfully(
     Buffer.concat(Array.from({ length: 20 }, () => cudaFixture())),
@@ -2110,12 +2134,19 @@ it("distinguishes impossible Clang bundle counts from a framed over-capacity dir
   }
   const result = await inspect(framed, { analysis: "inventory" });
   if (result.ok) throw new Error("Expected directory capacity failure");
-  expect(projectAnalysisError(result.error)).toMatchObject({
+  const projected = projectAnalysisError(result.error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected).toMatchObject({
     code: "resource_constraint",
     retryable: false,
     details: {
       resource: "memory",
-      reported_limits: { boundary: "hip-bundle-entries", maximum: 65_536 },
+      reported_limits: {
+        boundary: "hip-bundle-entries",
+        maximum: 65_536,
+        lower_bound: 65537,
+      },
+      refusal: { kind: "fixed_ceiling", limit: 65536, unit: "count" },
     },
   });
 });
@@ -2131,13 +2162,21 @@ it("checks Clang bundle ID bounds before the retained directory allowance", asyn
   const framed = Buffer.concat([header, Buffer.from(name), Buffer.alloc(1)]);
   const limited = await inspect(framed, { analysis: "inventory" });
   if (limited.ok) throw new Error("Expected a directory capacity failure");
-  expect(projectAnalysisError(limited.error)).toMatchObject({
+  const projected = projectAnalysisError(limited.error);
+  expect(projected.details).not.toHaveProperty("limit");
+  expect(projected.details?.refusal).toMatchObject({
+    kind: "fixed_ceiling",
+    limit: 65536,
+    unit: "bytes",
+  });
+  expect(projected).toMatchObject({
     code: "resource_constraint",
     retryable: false,
     details: {
       resource: "memory",
       reported_limits: {
         boundary: "hip-bundle-id-bytes",
+        required: 65537,
         maximum: 65_536,
         maximum_object_bytes: 134_217_728,
         maximum_report_bytes: 16_777_216,
@@ -2159,1077 +2198,920 @@ it("checks Clang bundle ID bounds before the retained directory allowance", asyn
   }
 });
 
-it("reports aggregate Clang directory capacity when every ID fits", async () => {
-  const count = 256;
-  const idBytes = 65_536;
-  const entryBytes = 24 + idBytes;
-  const directoryEnd = 32 + count * entryBytes;
-  const framed = Buffer.alloc(directoryEnd + 1, 0x78);
-  framed.write("__CLANG_OFFLOAD_BUNDLE__");
-  framed.writeBigUInt64LE(BigInt(count), 24);
-  for (let index = 0; index < count; index++) {
-    const row = 32 + index * entryBytes;
-    framed.writeBigUInt64LE(BigInt(directoryEnd), row);
-    framed.writeBigUInt64LE(1n, row + 8);
-    framed.writeBigUInt64LE(BigInt(idBytes), row + 16);
-  }
-  const result = await inspect(framed, { analysis: "inventory" });
-  if (result.ok) throw new Error("Expected directory capacity failure");
-  expect(projectAnalysisError(result.error)).toMatchObject({
-    details: {
+it("keeps Clang directory sizes as report lower bounds even at the last entry", async () => {
+  const id = "x".repeat(2048);
+  const bytes = hipFixture(Buffer.alloc(0), id, [
+    { id, bytes: Buffer.alloc(0) },
+  ]);
+  const partial = await inspect(bytes, {
+    analysis: "inventory",
+    max_report_bytes: 2000,
+  });
+  if (partial.ok) throw new Error("Expected an unfinished directory");
+  const { details } = projectAnalysisError(partial.error);
+  expect(details).toMatchObject({
+    reported_limits: {
+      boundary: "hip-bundle-directory-bytes",
+      lower_bound: bytes.length - id.length,
+    },
+    limit: { parameter: "max_report_bytes", effective_value: 2000 },
+    refusal: { kind: "adjustable_budget" },
+  });
+  expect(details?.reported_limits).not.toHaveProperty("required");
+  expect(details?.limit).not.toHaveProperty("required_value");
+
+  const final = await inspect(bytes, {
+    analysis: "inventory",
+    max_report_bytes: bytes.length - 1,
+  });
+  if (final.ok) throw new Error("Expected the final ID to exceed the budget");
+  const atDirectorySize = await inspect(bytes, {
+    analysis: "inventory",
+    max_report_bytes: bytes.length,
+  });
+  if (atDirectorySize.ok)
+    throw new Error("Expected retained facts to exceed directory bytes");
+  expect(projectAnalysisError(atDirectorySize.error).code).toBe(
+    "resource_constraint",
+  );
+  const last = projectAnalysisError(final.error).details;
+  expect(last).toMatchObject({
+    reported_limits: {
+      boundary: "hip-bundle-directory-bytes",
+      lower_bound: bytes.length,
+    },
+    limit: { parameter: "max_report_bytes", effective_value: bytes.length - 1 },
+  });
+  expect(last?.reported_limits).not.toHaveProperty("required");
+  expect(last?.limit).not.toHaveProperty("required_value");
+  expect(last?.refusal).not.toHaveProperty("required_value");
+  const recovered = await inspectSuccessfully(bytes, { analysis: "inventory" });
+  expect(recovered.value.objects).toHaveLength(3);
+});
+
+it.each([256, 257])(
+  "reports aggregate Clang directory capacity for %i admissible IDs",
+  async (count) => {
+    const idBytes = 65_536;
+    const entryBytes = 24 + idBytes;
+    const directoryEnd = 32 + count * entryBytes;
+    const framed = Buffer.alloc(directoryEnd + 1, 0x78);
+    framed.write("__CLANG_OFFLOAD_BUNDLE__");
+    framed.writeBigUInt64LE(BigInt(count), 24);
+    for (let index = 0; index < count; index++) {
+      const row = 32 + index * entryBytes;
+      framed.writeBigUInt64LE(BigInt(directoryEnd), row);
+      framed.writeBigUInt64LE(1n, row + 8);
+      framed.writeBigUInt64LE(BigInt(idBytes), row + 16);
+    }
+    const result = await inspect(framed, { analysis: "inventory" });
+    if (result.ok) throw new Error("Expected directory capacity failure");
+    const projected = projectAnalysisError(result.error);
+    expect(projected.details).not.toHaveProperty("limit");
+    expect(projected.details).toMatchObject({
       reported_limits: {
         boundary: "hip-bundle-directory-bytes",
         maximum: 16_777_216,
+        lower_bound: count === 256 ? directoryEnd : directoryEnd - idBytes,
       },
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_report_bytes",
-        effective_value: 16_777_216,
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        control: "max_report_bytes",
-      },
-    },
-  });
+      refusal: { kind: "fixed_ceiling", limit: 16_777_216, unit: "bytes" },
+    });
+  },
+);
+
+it.each([
+  ["max_parser_entries", 1, 2, 3],
+  ["max_token_bytes", 25, 31, 51],
+] as const)(
+  "keeps %s open to larger requirements in the next Clang bundle",
+  async (parameter, initial, first, second) => {
+    const bytes = Buffer.concat([
+      hipFixture(Buffer.alloc(0)),
+      hipFixture(Buffer.alloc(0), undefined, [
+        { id: "host-" + "x".repeat(46), bytes: Buffer.alloc(0) },
+      ]),
+    ]);
+    const run = (budget: number) =>
+      inspect(bytes, { analysis: "inventory", [parameter]: budget });
+    const limited = await run(initial);
+    if (limited.ok) throw new Error("Expected a first bundle refusal");
+    const { details } = projectAnalysisError(limited.error);
+    expect(details?.reported_limits).toMatchObject({ lower_bound: first });
+    expect(details?.limit).not.toHaveProperty("required_value");
+    const next = await run(first);
+    if (next.ok) throw new Error("Expected a second bundle refusal");
+    expect(
+      projectAnalysisError(next.error).details?.reported_limits,
+    ).toMatchObject(
+      parameter === "max_parser_entries"
+        ? { lower_bound: second }
+        : { required: second },
+    );
+    const recovered = await run(second);
+    if (!recovered.ok) throw recovered.error;
+    expect(recovered.value.objects).toHaveLength(5);
+  },
+);
+
+const budgetRefusal = (
+  parameter: string,
+  effective_value: number,
+  facts: object = {},
+) => ({
+  code: "resource_constraint",
+  details: {
+    limit: { parameter, effective_value, ...facts },
+    refusal: { kind: "adjustable_budget", control: parameter },
+  },
 });
 
-it("enforces per-call GPU budgets and recovers when raised", async () => {
-  const limitedReport = await inspect(Buffer.from(ptxFixture), {
+const refusal = async (...args: Parameters<typeof inspect>) => {
+  const result = await inspect(...args);
+  if (result.ok) throw new Error("Expected the GPU inspection to be refused");
+  return projectAnalysisError(result.error);
+};
+
+const capacityOf = (parameter: string) => ({
+  inspection: "capacity",
+  limitations: expect.arrayContaining([
+    expect.stringContaining(`(parameter: ${parameter})`),
+  ]),
+});
+
+const bundleInspections = ({
+  value,
+}: Awaited<ReturnType<typeof inspectSuccessfully>>) =>
+  value.objects
+    .filter(({ kind }) => kind === "hip-bundle")
+    .map(({ inspection }) => inspection);
+
+const ccobV1 = (codec: "zlib" | "zstd", bundle: Buffer, encoded: Buffer) =>
+  Buffer.concat([ccobFixture(1, codec, bundle).subarray(0, 20), encoded]);
+
+const storedV1 = (bundle: Buffer) => {
+  const encoded = deflateSync(bundle, { level: 0 });
+  return { encoded, bytes: ccobV1("zlib", bundle, encoded) };
+};
+
+const byteFrames = (bytes: Buffer, step: number) =>
+  Array.from({ length: Math.ceil(bytes.length / step) }, (_, index) =>
+    zstdCompressSync(bytes.subarray(index * step, (index + 1) * step)),
+  );
+
+const host = "host-x86_64";
+const smallBundle = hipFixture(Buffer.from("x"), host);
+const paddedPtx = Buffer.from(`${ptxFixture}\n//${"a".repeat(4096)}`);
+
+const ptxOfLength = (length: number) => {
+  const header = ".version 8.8\n.target sm_80\n// ";
+  const footer = "\n.visible .entry k() { ret; }\n";
+  return Buffer.from(
+    `${header}${"x".repeat(length - header.length - footer.length)}${footer}`,
+  );
+};
+
+const inFatbinSection = (bytes: Buffer) =>
+  elfFixture(62, [{ name: ".hip_fatbin", type: 1, bytes }]);
+
+const emptySections = (machine: number, count: number, bytes = 0) =>
+  elfFixture(
+    machine,
+    Array.from({ length: count }, (_, index) => ({
+      name: `.s${String(index)}`,
+      type: 1,
+      bytes: Buffer.alloc(bytes),
+    })),
+  );
+
+it.each([
+  {
+    parameter: "max_report_bytes",
+    bytes: Buffer.from(ptxFixture),
     analysis: "kernels",
-    max_report_bytes: 64,
-  });
-  if (limitedReport.ok) throw new Error("Expected max_report_bytes refusal");
-  expect(projectAnalysisError(limitedReport.error)).toMatchObject({
-    code: "resource_constraint",
-    retryable: false,
-    details: {
-      limit: {
+    low: 64,
+    enough: 1024 * 1024,
+    facts: { default_value: 16 * 1024 * 1024, maximum: 16 * 1024 * 1024 },
+  },
+  {
+    parameter: "max_report_bytes",
+    bytes: paddedPtx,
+    analysis: "kernels",
+    low: 2048,
+    enough: 1024 * 1024,
+    facts: {},
+  },
+  {
+    parameter: "max_token_bytes",
+    bytes: hipFixture(),
+    analysis: "inventory",
+    low: 25,
+    enough: 31,
+    facts: { required_value: 31, maximum: 65_536 },
+  },
+  {
+    parameter: "max_object_bytes",
+    bytes: Buffer.from(ptxFixture),
+    analysis: "kernels",
+    low: 64,
+    enough: 4096,
+    facts: { maximum: 128 * 1024 * 1024 },
+  },
+  {
+    parameter: "max_object_bytes",
+    bytes: Buffer.from(`${ptxFixture}\n//${"z".repeat(32 * 1024)}`),
+    analysis: "kernels",
+    low: 1,
+    enough: 64 * 1024,
+    facts: {},
+  },
+  {
+    parameter: "max_structure_bytes",
+    bytes: amdFixture(),
+    analysis: "inventory",
+    low: 64,
+    enough: 65_536,
+    facts: { maximum: 512 * 1024 * 1024 },
+  },
+  {
+    parameter: "max_structure_bytes",
+    bytes: peGpuFixture(),
+    analysis: "inventory",
+    low: 64,
+    enough: 65_536,
+    facts: {},
+  },
+] as const)(
+  "refuses $parameter=$low as an adjustable budget and accepts $enough",
+  async ({ parameter, bytes, analysis, low, enough, facts }) => {
+    const refused = await refusal(bytes, { analysis, [parameter]: low });
+    expect(refused).toMatchObject({
+      retryable: false,
+      ...budgetRefusal(parameter, low, {
         control_kind: "parameter",
-        parameter: "max_report_bytes",
-        effective_value: 64,
         unit: "bytes",
-        maximum: 16 * 1024 * 1024,
-        default_value: 16 * 1024 * 1024,
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        operation: "inspect_gpu_code_objects",
-        control: "max_report_bytes",
-      },
-    },
-  });
+        ...facts,
+      }),
+    });
+    expect(
+      await inspect(bytes, { analysis, [parameter]: enough }),
+    ).toMatchObject({ ok: true });
+  },
+);
 
-  const paddedPtx = Buffer.from(ptxFixture + "\n//" + "a".repeat(4096));
-  const limitedReportRetention = await inspect(paddedPtx, {
-    analysis: "kernels",
-    max_report_bytes: 2048,
-  });
-  if (limitedReportRetention.ok)
-    throw new Error("Expected post-constructor max_report_bytes refusal");
-  expect(projectAnalysisError(limitedReportRetention.error)).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_report_bytes",
-        effective_value: 2048,
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        control: "max_report_bytes",
-      },
-    },
-  });
-
-  const raisedReport = await inspect(paddedPtx, {
-    analysis: "kernels",
-    max_report_bytes: 1024 * 1024,
-  });
-  expect(raisedReport.ok).toBe(true);
-
-  const limitedToken = await inspect(hipFixture(), {
+it("reports a lower bound when the first over-budget ID or entry leaves the total unknown", async () => {
+  const token = await refusal(hipFixture(), {
     analysis: "inventory",
     max_token_bytes: 4,
   });
-  if (limitedToken.ok) throw new Error("Expected max_token_bytes refusal");
-  expect(projectAnalysisError(limitedToken.error)).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_token_bytes",
-        effective_value: 4,
-        maximum: 65_536,
-        unit: "bytes",
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        control: "max_token_bytes",
-      },
-    },
+  expect(token).toMatchObject(budgetRefusal("max_token_bytes", 4));
+  expect(token.details?.reported_limits).toMatchObject({
+    boundary: "hip-bundle-id-bytes",
+    lower_bound: 25,
   });
+  expect(token.details?.reported_limits).not.toHaveProperty("required");
 
-  const limitedEntries = await inspect(hipFixture(), {
+  const entries = await refusal(hipFixture(), {
     analysis: "inventory",
     max_parser_entries: 1,
   });
-  if (limitedEntries.ok) throw new Error("Expected max_parser_entries refusal");
-  expect(projectAnalysisError(limitedEntries.error)).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_parser_entries",
-        effective_value: 1,
-        maximum: 65_536,
-        unit: "count",
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        control: "max_parser_entries",
-      },
-    },
-  });
+  expect(entries).toMatchObject(
+    budgetRefusal("max_parser_entries", 1, {
+      control_kind: "parameter",
+      maximum: 65_536,
+      unit: "count",
+    }),
+  );
+  expect(entries.details?.reported_limits).toMatchObject({ lower_bound: 2 });
 
-  const recoveredHip = await inspect(hipFixture(), {
+  for (const { details } of [token, entries])
+    expect(details?.limit).not.toHaveProperty("required_value");
+  await inspectSuccessfully(hipFixture(), {
     analysis: "inventory",
-    max_parser_entries: 16,
-    max_token_bytes: 128,
+    max_parser_entries: 2,
   });
-  expect(recoveredHip.ok).toBe(true);
-
-  const limitedObject = await inspect(Buffer.from(ptxFixture), {
-    analysis: "kernels",
-    max_object_bytes: 64,
-  });
-  if (limitedObject.ok) throw new Error("Expected max_object_bytes refusal");
-  expect(projectAnalysisError(limitedObject.error)).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_object_bytes",
-        effective_value: 64,
-        maximum: 128 * 1024 * 1024,
-        unit: "bytes",
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        control: "max_object_bytes",
-      },
-    },
-  });
-  const recoveredObject = await inspect(Buffer.from(ptxFixture), {
-    analysis: "kernels",
-    max_object_bytes: 4096,
-  });
-  expect(recoveredObject.ok).toBe(true);
-
-  const limitedWork = await inspectSuccessfully(cudaFixture("none"), {
-    analysis: "kernels",
-    max_work_bytes: 32,
-  });
-  expect(limitedWork.value.coverage.payloads).toBe("partial");
-  expect(
-    limitedWork.value.objects.some(
-      (row) =>
-        row.inspection === "capacity" &&
-        row.limitations.some((note) =>
-          note.includes("(parameter: max_work_bytes)"),
-        ),
-    ),
-  ).toBe(true);
-  const recoveredWork = await inspectSuccessfully(cudaFixture("none"), {
-    analysis: "kernels",
-    max_work_bytes: 1024 * 1024,
-  });
-  expect(recoveredWork.value.coverage.payloads).toBe("complete");
-
-  const amdBytes = amdFixture();
-  const limitedStructure = await inspect(amdBytes, {
-    analysis: "inventory",
-    max_structure_bytes: 64,
-  });
-  if (limitedStructure.ok)
-    throw new Error("Expected max_structure_bytes refusal");
-  expect(projectAnalysisError(limitedStructure.error)).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_structure_bytes",
-        effective_value: 64,
-        maximum: 512 * 1024 * 1024,
-        unit: "bytes",
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        control: "max_structure_bytes",
-      },
-    },
-  });
-  const recoveredStructure = await inspect(amdBytes, {
-    analysis: "inventory",
-    max_structure_bytes: 65_536,
-  });
-  expect(recoveredStructure.ok).toBe(true);
-
-  const limitedMetadata = await inspectSuccessfully(amdBytes, {
-    analysis: "kernels",
-    max_metadata_bytes: 16,
-  });
-  expect(limitedMetadata.value.objects[0]).toMatchObject({
-    inspection: "capacity",
-    limitations: expect.arrayContaining([
-      expect.stringContaining("(parameter: max_metadata_bytes)"),
-    ]),
-  });
-
-  const limitedVisits = await inspectSuccessfully(amdBytes, {
-    analysis: "kernels",
-    max_parser_visits: 2,
-  });
-  expect(limitedVisits.value.objects[0]).toMatchObject({
-    inspection: "capacity",
-    limitations: expect.arrayContaining([
-      expect.stringContaining("(parameter: max_parser_visits)"),
-    ]),
-  });
-
-  const recoveredAmd = await inspectSuccessfully(amdBytes, {
-    analysis: "kernels",
-    max_metadata_bytes: 65_536,
-    max_parser_visits: 4096,
-  });
-  expect(recoveredAmd.value.objects[0]?.inspection).toBe("complete");
-  expect(recoveredAmd.value.kernels.length).toBeGreaterThan(0);
 });
 
-it("respects max_object_bytes during container scanning and full-file digesting", async () => {
-  const paddedSourceBytes = Buffer.concat([
-    Buffer.alloc(2048),
-    Buffer.from("CCOB"),
-  ]);
-  const boundedCalls: Array<{ size: number; limit: number }> = [];
+it.each([
+  {
+    parameter: "max_metadata_bytes",
+    bytes: amdFixture(),
+    low: 16,
+    enough: 65_536,
+  },
+  {
+    parameter: "max_parser_visits",
+    bytes: amdFixture(),
+    low: 2,
+    enough: 4096,
+  },
+  {
+    parameter: "max_parser_visits",
+    bytes: cubinFixture(),
+    low: 1,
+    enough: 4096,
+  },
+])(
+  "marks an object incomplete at $parameter=$low and completes it at $enough",
+  async ({ parameter, bytes, low, enough }) => {
+    const limited = await inspectSuccessfully(bytes, { [parameter]: low });
+    expect(limited.value.objects[0]).toMatchObject(capacityOf(parameter));
+    const raised = await inspectSuccessfully(bytes, { [parameter]: enough });
+    expect(raised.value.objects[0]?.inspection).toBe("complete");
+    expect(raised.value.kernels.length).toBeGreaterThan(0);
+  },
+);
+
+it("keeps CUDA payloads partial until the work budget covers them", async () => {
+  const limited = await inspectSuccessfully(cudaFixture("none"), {
+    max_work_bytes: 32,
+  });
+  expect(limited.value.coverage.payloads).toBe("partial");
+  expect(limited.value.objects).toContainEqual(
+    expect.objectContaining(capacityOf("max_work_bytes")),
+  );
+  const raised = await inspectSuccessfully(cudaFixture("none"), {
+    max_work_bytes: 1024 * 1024,
+  });
+  expect(raised.value.coverage.payloads).toBe("complete");
+});
+
+it("reads the structure of a file larger than the object budget", async () => {
+  const { value } = await inspectSuccessfully(emptySections(62, 6, 8), {
+    analysis: "inventory",
+    max_object_bytes: 256,
+    max_structure_bytes: 65_536,
+  });
+  expect(value.format).toBe("elf");
+  expect(value.coverage.discovery).toBe("complete");
+});
+
+it("names the smallest report budget that fits an empty inventory", async () => {
+  const bytes = emptySections(62, 6, 8);
+  const refused = await refusal(bytes, {
+    analysis: "inventory",
+    max_report_bytes: 500,
+  });
+  expect(refused).toMatchObject(budgetRefusal("max_report_bytes", 500));
+  expect(refused.details?.limit).not.toHaveProperty("required_value");
+  const { minimum_report_bytes: minimum } = z
+    .object({ minimum_report_bytes: z.number() })
+    .parse(refused.details?.reported_limits);
+  expect(minimum).toBeGreaterThan(500);
+  await inspectSuccessfully(bytes, {
+    analysis: "inventory",
+    max_report_bytes: minimum,
+  });
+});
+
+it("scans for containers in reads no larger than the object budget", async () => {
+  const source = Buffer.concat([Buffer.alloc(2048), Buffer.from("CCOB")]);
+  const calls: Array<{ size: number; limit: number }> = [];
   const nextOffset = await nextGpuContainerOffset(
     {
-      size: paddedSourceBytes.length,
+      size: source.length,
       containerId: null,
       maxObjectBytes: 512,
       async read(offset, size) {
-        return paddedSourceBytes.subarray(offset, offset + size);
+        return source.subarray(offset, offset + size);
       },
       async readBounded(offset, size, limit) {
-        boundedCalls.push({ size, limit });
-        return paddedSourceBytes.subarray(offset, offset + size);
+        calls.push({ size, limit });
+        return source.subarray(offset, offset + size);
       },
     },
     0,
   );
   expect(nextOffset).toBe(2048);
-  expect(boundedCalls.length).toBeGreaterThan(1);
-  for (const call of boundedCalls) {
-    expect(call.size).toBeLessThanOrEqual(512);
-    expect(call.limit).toBeLessThanOrEqual(512);
-  }
+  expect(calls.length).toBeGreaterThan(1);
+  for (const { size, limit } of calls)
+    expect(Math.max(size, limit)).toBeLessThanOrEqual(512);
 
-  const smallBundle = hipFixture(Buffer.from("x"), "host-x86_64");
-  const paddedBundle = Buffer.concat([smallBundle, Buffer.alloc(2048)]);
-  const scanned = await inspectSuccessfully(paddedBundle, {
-    analysis: "inventory",
-    max_object_bytes: 512,
-  });
-  expect(scanned.value.format).toBe("hip-bundle");
-  expect(scanned.value.coverage.discovery).toBe("complete");
-
-  const largePtx = Buffer.concat([
-    Buffer.from(ptxFixture),
-    Buffer.from("\n//" + "z".repeat(32 * 1024)),
-  ]);
-  const refused = await inspect(largePtx, {
-    analysis: "kernels",
-    max_object_bytes: 1,
-  });
-  if (refused.ok) throw new Error("Expected max_object_bytes refusal");
-  expect(projectAnalysisError(refused.error)).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      limit: {
-        parameter: "max_object_bytes",
-        effective_value: 1,
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        control: "max_object_bytes",
-      },
-    },
-  });
+  const { value } = await inspectSuccessfully(
+    Buffer.concat([smallBundle, Buffer.alloc(2048)]),
+    { analysis: "inventory", max_object_bytes: 512 },
+  );
+  expect(value.format).toBe("hip-bundle");
+  expect(value.coverage.discovery).toBe("complete");
 });
 
-it("keeps PTX single-parameter 128-token ceiling fixed independently of max_parser_entries", async () => {
-  const manyDimensions = "[1]".repeat(45);
-  const widePtx = Buffer.from(
-    `.version 8.8\n.target sm_80\n.address_size 64\n.visible .entry wide_param(.param .u32 p${manyDimensions}) {\nret;\n}\n`,
+it.each([
+  [
+    "an entry parameter",
+    (type: string) =>
+      `.version 8.8\n.target sm_80\n.address_size 64\n.visible .entry wide_param(${type}) {\nret;\n}\n`,
+  ],
+  [
+    "a body parameter",
+    (type: string) =>
+      `.version 1.3\n.target sm_10\n.entry wide_body() {\n${type};\nret;\n}\n`,
+  ],
+])("keeps the 128-token limit fixed for %s", async (_name, source) => {
+  const { value } = await inspectSuccessfully(
+    Buffer.from(source(`.param .u32 p${"[1]".repeat(45)}`)),
   );
-  const defaultRefused = await inspectSuccessfully(widePtx, {
-    analysis: "kernels",
-  });
-  expect(defaultRefused.value.objects[0]).toMatchObject({
+  expect(value.objects[0]).toMatchObject({
     inspection: "capacity",
     limitations: expect.arrayContaining([
       "PTX parameter declaration exceeds the fixed 128-token syntax limit",
     ]),
   });
-  expect(
-    defaultRefused.value.objects[0]?.limitations.some((l) =>
-      l.includes("(parameter: max_parser_entries)"),
-    ),
-  ).toBe(false);
-
-  const wideBodyParamPtx = Buffer.from(
-    `.version 1.3\n.target sm_10\n.entry wide_body() {\n.param .u32 p${manyDimensions};\nret;\n}\n`,
+  expect(value.objects[0]?.limitations.join("\n")).not.toContain(
+    "(parameter: max_parser_entries)",
   );
-  const bodyRefused = await inspectSuccessfully(wideBodyParamPtx, {
-    analysis: "kernels",
-  });
-  expect(bodyRefused.value.objects[0]).toMatchObject({
-    inspection: "capacity",
-    limitations: expect.arrayContaining([
-      "PTX parameter declaration exceeds the fixed 128-token syntax limit",
-    ]),
-  });
-  expect(
-    bodyRefused.value.objects[0]?.limitations.some((l) =>
-      l.includes("(parameter: max_parser_entries)"),
-    ),
-  ).toBe(false);
-
-  const singleParamPtx = Buffer.from(
-    ".version 8.8\n.target sm_80\n.address_size 64\n.visible .entry add_one(.param .align 8 .u32 x[4]) {\nret;\n}\n",
-  );
-  const singleParam = await inspectSuccessfully(singleParamPtx, {
-    analysis: "kernels",
-    max_parser_entries: 4,
-  });
-  expect(singleParam.value.objects[0]?.inspection).toBe("complete");
-  expect(singleParam.value.kernels.map((k) => k.name)).toEqual(["add_one"]);
 });
 
-it("keeps corrupt CCOB v1 recovery distinct from max_object_bytes window truncation", async () => {
-  const smallBundle = hipFixture(Buffer.from("x"), "host-x86_64");
-  const corruptV1 = Buffer.from(ccobFixture(1, "zlib", smallBundle));
-  corruptV1.fill(0xff, 20);
-  const siblingV2 = ccobFixture(2, "zlib", smallBundle);
-  const combined = Buffer.concat([corruptV1, siblingV2, Buffer.alloc(600)]);
-  const recovered = await inspectSuccessfully(combined, {
-    analysis: "inventory",
-    max_object_bytes: 512,
-  });
-  const bundles = recovered.value.objects.filter(
-    (o) => o.kind === "hip-bundle",
+it("does not count one parameter's tokens as parser entries", async () => {
+  const { value } = await inspectSuccessfully(
+    Buffer.from(
+      ".version 8.8\n.target sm_80\n.address_size 64\n.visible .entry add_one(.param .align 8 .u32 x[4]) {\nret;\n}\n",
+    ),
+    { max_parser_entries: 4 },
   );
-  expect(bundles.map((b) => b.inspection)).toEqual(["malformed", "complete"]);
-  expect(recovered.value.objects.length).toBe(4);
+  expect(value.objects[0]?.inspection).toBe("complete");
+  expect(value.kernels.map(({ name }) => name)).toEqual(["add_one"]);
+});
 
-  const storedCompressed = deflateSync(smallBundle, { level: 0 });
-  const header = Buffer.from(
-    ccobFixture(1, "zlib", smallBundle).subarray(0, 20),
-  );
-  const validV1 = Buffer.concat([header, storedCompressed]);
-  expect(storedCompressed.length).toBeGreaterThan(smallBundle.length);
-  const truncatedByBudget = await inspectSuccessfully(validV1, {
+const inventoryWithin = (
+  bytes: Buffer,
+  max_object_bytes: number,
+  options: Parameters<typeof inspect>[1] = {},
+) =>
+  inspectSuccessfully(bytes, {
     analysis: "inventory",
-    max_object_bytes: smallBundle.length,
+    max_object_bytes,
+    ...options,
   });
-  expect(truncatedByBudget.value.objects[0]).toMatchObject({
-    kind: "hip-bundle",
-    inspection: "capacity",
-    limitations: expect.arrayContaining([
-      expect.stringContaining(
-        `Legacy CCOB v1 compressed payload exceeds the ${String(smallBundle.length)}-byte object budget (parameter: max_object_bytes)`,
-      ),
+const cutAt = (budget: number) => ({
+  kind: "hip-bundle",
+  inspection: "capacity",
+  limitations: expect.arrayContaining([
+    expect.stringContaining(
+      `Legacy CCOB v1 compressed payload exceeds the ${String(budget)}-byte object budget (parameter: max_object_bytes)`,
+    ),
+  ]),
+});
+const half = Math.floor(smallBundle.length / 2);
+const prefixFrames = Buffer.concat(
+  byteFrames(smallBundle.subarray(0, half), 4),
+);
+const frames = Buffer.concat([
+  prefixFrames,
+  zstdCompressSync(smallBundle.subarray(half)),
+]);
+const manyFrames = ccobV1("zstd", smallBundle, frames);
+const longBundle = hipFixture(
+  Buffer.from("p".repeat(smallBundle.length)),
+  host,
+);
+const sibling = storedV1(longBundle);
+
+it("CCOB v1 recovers the next container after a corrupt payload", async () => {
+  const corrupt = Buffer.from(ccobFixture(1, "zlib", smallBundle));
+  corrupt.fill(0xff, 20);
+  const report = await inventoryWithin(
+    Buffer.concat([
+      corrupt,
+      ccobFixture(2, "zlib", smallBundle),
+      Buffer.alloc(600),
     ]),
-  });
-  const raisedV1 = await inspectSuccessfully(validV1, {
-    analysis: "inventory",
-    max_object_bytes: validV1.length + 64,
-  });
-  expect(raisedV1.value.objects[0]?.inspection).toBe("complete");
-
-  const splitAt = Math.floor(smallBundle.length / 2);
-  const prefixChunkFrames: Buffer[] = [];
-  for (let offset = 0; offset < splitAt; offset += 4) {
-    prefixChunkFrames.push(
-      zstdCompressSync(
-        smallBundle.subarray(offset, Math.min(splitAt, offset + 4)),
-      ),
-    );
-  }
-  const prefixFrames = Buffer.concat(prefixChunkFrames);
-  const finalFrame = zstdCompressSync(smallBundle.subarray(splitAt));
-  const multiFrames = Buffer.concat([prefixFrames, finalFrame]);
-  expect(prefixFrames.length).toBeGreaterThanOrEqual(smallBundle.length);
-  const zstdHeader = Buffer.from(
-    ccobFixture(1, "zstd", smallBundle).subarray(0, 20),
+    512,
   );
-  const multiFrameV1 = Buffer.concat([zstdHeader, multiFrames]);
-  for (const extra of [0, 1, 2, 3]) {
-    const budget = prefixFrames.length + extra;
-    expect(smallBundle.length).toBeLessThanOrEqual(budget);
-    expect(budget).toBeLessThan(multiFrames.length);
-    const cut = await inspectSuccessfully(multiFrameV1, {
-      analysis: "inventory",
-      max_object_bytes: budget,
-    });
-    expect(cut.value.objects).toHaveLength(1);
-    expect(cut.value.objects[0]).toMatchObject({
-      kind: "hip-bundle",
-      inspection: "capacity",
-      limitations: expect.arrayContaining([
-        expect.stringContaining(
-          `Legacy CCOB v1 compressed payload exceeds the ${String(budget)}-byte object budget (parameter: max_object_bytes)`,
-        ),
+  expect(bundleInspections(report)).toEqual(["malformed", "complete"]);
+  expect(report.value.objects).toHaveLength(4);
+});
+
+it.each([
+  { gap: 0, expected: ["malformed", "complete"] },
+  { gap: 1, expected: ["capacity"] },
+])(
+  "CCOB v1 recovers a container $gap bytes past the object budget as $expected",
+  async ({ gap, expected }) => {
+    const corrupt = ccobV1("zlib", smallBundle, Buffer.alloc(180, 0xff));
+    const report = await inventoryWithin(
+      Buffer.concat([
+        corrupt,
+        Buffer.alloc(gap, 0xff),
+        ccobFixture(2, "zlib", smallBundle),
       ]),
-    });
-  }
-  const fullMultiFrame = await inspectSuccessfully(multiFrameV1, {
-    analysis: "inventory",
-    max_object_bytes: multiFrames.length + 64,
-  });
-  expect(fullMultiFrame.value.objects[0]?.inspection).toBe("complete");
+      corrupt.length,
+    );
+    expect(bundleInspections(report)).toEqual(expected);
+  },
+);
 
-  const prefixBundle = hipFixture(
-    Buffer.from("p".repeat(smallBundle.length)),
-    "host-x86_64",
-  );
-  const prefixStored = deflateSync(prefixBundle, { level: 0 });
-  const prefixHeader = Buffer.from(
-    ccobFixture(1, "zlib", prefixBundle).subarray(0, 20),
-  );
-  const prefixV1 = Buffer.concat([prefixHeader, prefixStored]);
-  const cachedWindowCut = prefixStored.length + 20 + prefixFrames.length;
-  expect(cachedWindowCut).toBeGreaterThanOrEqual(smallBundle.length);
-  expect(cachedWindowCut).toBeGreaterThanOrEqual(multiFrames.length);
-  const twoSiblings = Buffer.concat([prefixV1, multiFrameV1]);
-  const refilledSiblings = await inspectSuccessfully(twoSiblings, {
-    analysis: "inventory",
-    max_object_bytes: cachedWindowCut,
-  });
-  expect(
-    refilledSiblings.value.objects
-      .filter((o) => o.kind === "hip-bundle")
-      .map((o) => o.inspection),
-  ).toEqual(["complete", "complete"]);
+it("CCOB v1 reports a payload cut by the object budget as capacity, not corruption", async () => {
+  const { encoded, bytes } = storedV1(smallBundle);
+  expect(encoded.length).toBeGreaterThan(smallBundle.length);
+  const cut = await inventoryWithin(bytes, smallBundle.length);
+  expect(cut.value.objects[0]).toMatchObject(cutAt(smallBundle.length));
+  const raised = await inventoryWithin(bytes, bytes.length + 64);
+  expect(raised.value.objects[0]?.inspection).toBe("complete");
+});
 
-  const skippablePayload = Buffer.from("skip-tail-payload");
-  const skippableTail = Buffer.alloc(8 + skippablePayload.length);
-  skippableTail.writeUInt32LE(0x184d2a50, 0);
-  skippableTail.writeUInt32LE(skippablePayload.length, 4);
-  skippablePayload.copy(skippableTail, 8);
-  const emptyZstdTail = zstdCompressSync(Buffer.alloc(0));
-  expect(emptyZstdTail.length).toBeGreaterThanOrEqual(8);
+const skippable = Buffer.alloc(25);
+skippable.writeUInt32LE(0x184d2a50, 0);
+skippable.writeUInt32LE(17, 4);
+const emptyFrame = zstdCompressSync(Buffer.alloc(0));
 
-  const zeroOutputCases = [
-    {
-      name: "skippable",
-      tail: skippableTail,
-      cuts: [0, 1, 2, 3, 6, 10],
-    },
-    {
-      name: "empty-zstd",
-      tail: emptyZstdTail,
-      cuts: [0, 1, 2, 3, 5, emptyZstdTail.length - 1],
-    },
-  ] as const;
-
-  for (const { tail, cuts } of zeroOutputCases) {
-    const withTailEncoded = Buffer.concat([multiFrames, tail]);
-    const withTailV1 = Buffer.concat([zstdHeader, withTailEncoded]);
-    const siblingWithTail = Buffer.concat([prefixV1, withTailV1]);
+it.each([
+  {
+    name: "the last data frame",
+    complete: prefixFrames,
+    encoded: frames,
+    cuts: [0, 1, 2, 3],
+  },
+  {
+    name: "a skippable tail",
+    complete: frames,
+    encoded: Buffer.concat([frames, skippable]),
+    cuts: [0, 1, 2, 3, 6, 10],
+  },
+  {
+    name: "an empty tail frame",
+    complete: frames,
+    encoded: Buffer.concat([frames, emptyFrame]),
+    cuts: [0, 1, 2, 3, 5, emptyFrame.length - 1],
+  },
+])(
+  "CCOB v1 reports a budget that ends inside $name and refills the window after a sibling",
+  async ({ complete, encoded, cuts }) => {
+    const bytes = ccobV1("zstd", smallBundle, encoded);
     for (const extra of cuts) {
-      const cutBudget = multiFrames.length + extra;
-      expect(smallBundle.length).toBeLessThanOrEqual(cutBudget);
-      expect(cutBudget).toBeLessThan(withTailEncoded.length);
-      const cutTail = await inspectSuccessfully(withTailV1, {
-        analysis: "inventory",
-        max_object_bytes: cutBudget,
-      });
-      expect(cutTail.value.objects).toHaveLength(1);
-      expect(cutTail.value.objects[0]).toMatchObject({
-        kind: "hip-bundle",
-        inspection: "capacity",
-        limitations: expect.arrayContaining([
-          expect.stringContaining(
-            `Legacy CCOB v1 compressed payload exceeds the ${String(cutBudget)}-byte object budget (parameter: max_object_bytes)`,
-          ),
-        ]),
-      });
-
-      const refillBudget =
-        prefixStored.length + 20 + multiFrames.length + extra;
-      expect(refillBudget).toBeGreaterThanOrEqual(withTailEncoded.length);
-      const refilledTail = await inspectSuccessfully(siblingWithTail, {
-        analysis: "inventory",
-        max_object_bytes: refillBudget,
-      });
-      const tailBundles = refilledTail.value.objects.filter(
-        (o) => o.kind === "hip-bundle",
-      );
-      expect(tailBundles.map((b) => b.inspection)).toEqual([
-        "complete",
-        "complete",
+      const budget = complete.length + extra;
+      expect(smallBundle.length).toBeLessThanOrEqual(budget);
+      expect(budget).toBeLessThan(encoded.length);
+      const cut = await inventoryWithin(bytes, budget);
+      expect(cut.value.objects).toEqual([
+        expect.objectContaining(cutAt(budget)),
       ]);
-      expect(tailBundles[1]?.encoded_size).toBe(withTailEncoded.length);
+
+      const refilled = await inventoryWithin(
+        Buffer.concat([sibling.bytes, bytes]),
+        sibling.encoded.length + 20 + budget,
+      );
+      expect(bundleInspections(refilled)).toEqual(["complete", "complete"]);
+      expect(
+        refilled.value.objects.filter(({ kind }) => kind === "hip-bundle")[1]
+          ?.encoded_size,
+      ).toBe(encoded.length);
     }
+  },
+);
+
+it("CCOB v1 completes a payload of several frames within the budget", async () => {
+  const report = await inventoryWithin(manyFrames, frames.length + 64);
+  expect(report.value.objects[0]?.inspection).toBe("complete");
+});
+
+it("CCOB v1 continues discovery after a payload that fills the budget exactly", async () => {
+  const frame = zstdCompressSync(smallBundle);
+  const exact = ccobV1("zstd", smallBundle, frame);
+  const next = hipFixture(Buffer.from("next"), host);
+  const window = sibling.encoded.length + 20 + frame.length;
+  const work = longBundle.length + smallBundle.length;
+  for (const [bytes, budget, max_work_bytes] of [
+    [
+      Buffer.concat([exact, Buffer.alloc(4)]),
+      Math.max(smallBundle.length, frame.length),
+    ],
+    [
+      Buffer.concat([exact, next]),
+      Math.max(smallBundle.length, frame.length + 1),
+    ],
+    ...[0, 1].map(
+      (extra) =>
+        [
+          Buffer.concat([sibling.bytes, exact, next]),
+          window + extra,
+          window + extra + work,
+        ] as const,
+    ),
+  ] as const) {
+    const { value } = await inventoryWithin(
+      bytes,
+      budget,
+      max_work_bytes === undefined ? {} : { max_work_bytes },
+    );
+    expect(value.coverage.discovery).toBe("complete");
+    expect(value.objects[0]?.inspection).toBe("complete");
+    if (bytes.length > exact.length + 4)
+      expect(new Set(value.objects.map((o) => o.inspection))).toEqual(
+        new Set(["complete"]),
+      );
   }
+});
 
-  const exactFrame = zstdCompressSync(smallBundle);
-  const exactZstdV1 = Buffer.concat([zstdHeader, exactFrame]);
-  const trailingClangBundle = hipFixture(Buffer.from("next"), "host-x86_64");
-  const exactWithNul = await inspectSuccessfully(
-    Buffer.concat([exactZstdV1, Buffer.alloc(4)]),
+it("CCOB v1 charges the work of a refilled window once", async () => {
+  const firstBundle = hipFixture(Buffer.alloc(200, 0x31), host);
+  const first = storedV1(firstBundle);
+  const secondBundle = hipFixture(Buffer.alloc(120, 0x41), host);
+  const [start, end] = [
+    zstdCompressSync(secondBundle.subarray(0, 60)),
+    zstdCompressSync(secondBundle.subarray(60)),
+  ];
+  const encoded = Buffer.concat([start, end]);
+  const budget = first.encoded.length + 20 + start.length;
+  expect(budget).toBeGreaterThanOrEqual(
+    Math.max(secondBundle.length, encoded.length),
+  );
+  const report = await inventoryWithin(
+    Buffer.concat([first.bytes, ccobV1("zstd", secondBundle, encoded)]),
+    budget,
     {
-      analysis: "inventory",
-      max_object_bytes: Math.max(smallBundle.length, exactFrame.length),
+      max_work_bytes:
+        budget + firstBundle.length + secondBundle.length + encoded.length,
     },
   );
-  expect(exactWithNul.value.coverage.discovery).toBe("complete");
-  expect(exactWithNul.value.objects[0]?.inspection).toBe("complete");
+  expect(bundleInspections(report)).toEqual(["complete", "complete"]);
+});
 
-  const exactWithClang = await inspectSuccessfully(
-    Buffer.concat([exactZstdV1, trailingClangBundle]),
-    {
-      analysis: "inventory",
-      max_object_bytes: Math.max(smallBundle.length, exactFrame.length + 1),
-    },
+it("CCOB v1 accepts padding after a payload that needed a refill", async () => {
+  const stored = storedV1(smallBundle).bytes;
+  const small = byteFrames(smallBundle, 2);
+  const encoded = Buffer.concat(small);
+  const padding = encoded.length - stored.length - small[0]!.length;
+  expect(padding).toBeGreaterThan(0);
+  const report = await inventoryWithin(
+    Buffer.concat([
+      stored,
+      Buffer.alloc(padding),
+      ccobV1("zstd", smallBundle, encoded),
+      Buffer.alloc(16),
+    ]),
+    encoded.length,
   );
-  expect(exactWithClang.value.coverage.discovery).toBe("complete");
+  expect(bundleInspections(report)).toEqual(["complete", "complete"]);
   expect(
-    exactWithClang.value.objects.every((o) => o.inspection === "complete"),
-  ).toBe(true);
+    report.value.objects.filter(({ kind }) => kind === "hip-bundle")[1]
+      ?.encoded_size,
+  ).toBe(encoded.length);
+});
 
-  const tightThree = Buffer.concat([
-    prefixV1,
-    exactZstdV1,
-    trailingClangBundle,
-  ]);
-  for (const extra of [0, 1]) {
-    const windowBudget = prefixStored.length + 20 + exactFrame.length + extra;
-    const tightWorkBudget =
-      windowBudget + prefixBundle.length + smallBundle.length;
-    const tightResult = await inspectSuccessfully(tightThree, {
-      analysis: "inventory",
-      max_object_bytes: windowBudget,
-      max_work_bytes: tightWorkBudget,
+it.each([0, 1, 2, 3, 4])(
+  "CCOB v1 blames the frame limit when a skippable frame ends %i bytes before the window",
+  async (extra) => {
+    const skipped = Buffer.alloc(8 + smallBundle.length + 16);
+    skipped.writeUInt32LE(0x184d2a50, 0);
+    skipped.writeUInt32LE(skipped.length - 8, 4);
+    const result = await runWithAnalysisOperationSnapshot(
+      { revision: 1, overrides: { "zstd.max_frames": 1 } },
+      () =>
+        inspect(
+          ccobV1(
+            "zstd",
+            smallBundle,
+            Buffer.concat([skipped, zstdCompressSync(smallBundle)]),
+          ),
+          {
+            analysis: "inventory",
+            max_object_bytes: skipped.length + extra,
+          },
+        ),
+    );
+    expect(result).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisResourceConstraintError",
+        limit: { setting: "zstd.max_frames", effective_value: 1 },
+      },
     });
-    expect(tightResult.value.coverage.discovery).toBe("complete");
-    expect(
-      tightResult.value.objects.every((o) => o.inspection === "complete"),
-    ).toBe(true);
+  },
+);
+it("charges every directory entry that aliases one ELF payload", async () => {
+  const payload = emptySections(224, 32);
+  const count = 40;
+  const id = Buffer.from("hipv4-amdgcn-amd-amdhsa--");
+  const entrySize = 24 + id.length;
+  const headerSize = 32 + count * entrySize;
+  const bundle = Buffer.alloc(headerSize + payload.length);
+  Buffer.from("__CLANG_OFFLOAD_BUNDLE__").copy(bundle, 0);
+  bundle.writeBigUInt64LE(BigInt(count), 24);
+  for (let at = 32; at < headerSize; at += entrySize) {
+    bundle.writeBigUInt64LE(BigInt(headerSize), at);
+    bundle.writeBigUInt64LE(BigInt(payload.length), at + 8);
+    bundle.writeBigUInt64LE(BigInt(id.length), at + 16);
+    id.copy(bundle, at + 24);
   }
+  payload.copy(bundle, headerSize);
 
-  const amdElf = elfFixture(
-    224,
-    Array.from({ length: 32 }, (_, index) => ({
-      name: `.s${String(index)}`,
-      type: 1,
-      bytes: Buffer.alloc(0),
-    })),
-  );
-  const aliasedCount = 40;
-  const aliasedId = Buffer.from("hipv4-amdgcn-amd-amdhsa--");
-  const aliasedEntrySize = 8 + 8 + 8 + aliasedId.length;
-  const aliasedHeaderLen = 24 + 8 + aliasedCount * aliasedEntrySize;
-  const aliasedBundle = Buffer.alloc(aliasedHeaderLen + amdElf.length);
-  Buffer.from("__CLANG_OFFLOAD_BUNDLE__").copy(aliasedBundle, 0);
-  aliasedBundle.writeBigUInt64LE(BigInt(aliasedCount), 24);
-  for (let i = 0; i < aliasedCount; i += 1) {
-    const at = 32 + i * aliasedEntrySize;
-    aliasedBundle.writeBigUInt64LE(BigInt(aliasedHeaderLen), at);
-    aliasedBundle.writeBigUInt64LE(BigInt(amdElf.length), at + 8);
-    aliasedBundle.writeBigUInt64LE(BigInt(aliasedId.length), at + 16);
-    aliasedId.copy(aliasedBundle, at + 24);
-  }
-  amdElf.copy(aliasedBundle, aliasedHeaderLen);
-
-  const amdWorkRefused = await inspectSuccessfully(aliasedBundle, {
+  const refused = await inspectSuccessfully(bundle, {
     analysis: "inventory",
     max_work_bytes: 16_384,
   });
-  expect(
-    amdWorkRefused.value.objects.some(
-      (o) =>
-        o.inspection === "capacity" &&
-        o.limitations.some((l) => l.includes("(parameter: max_work_bytes)")),
-    ),
-  ).toBe(true);
-  const amdWorkRaised = await inspectSuccessfully(aliasedBundle, {
+  expect(refused.value.objects).toContainEqual(
+    expect.objectContaining(capacityOf("max_work_bytes")),
+  );
+  const raised = await inspectSuccessfully(bundle, {
     analysis: "inventory",
     max_work_bytes: 512 * 1024,
   });
-  expect(
-    amdWorkRaised.value.objects.some((o) => o.inspection === "capacity"),
-  ).toBe(false);
-
-  const overWorkMax = inspectGpuCodeObjectsInputSchema.safeParse({
-    path: "/tmp/sample.ptx",
-    analysis: "inventory",
-    max_work_bytes: 512 * 1024 * 1024 + 1,
-  });
-  expect(overWorkMax.success).toBe(false);
-  const atWorkMax = inspectGpuCodeObjectsInputSchema.safeParse({
-    path: "/tmp/sample.ptx",
-    analysis: "inventory",
-    max_work_bytes: 512 * 1024 * 1024,
-  });
-  expect(atWorkMax.success).toBe(true);
+  expect(raised.value.objects.map((o) => o.inspection)).not.toContain(
+    "capacity",
+  );
 });
 
-it("does not double-charge work on CCOB v1 refill, bounds aliased sections, keeps non-GPU inputs unsupported, and aligns zstd.max_frames and recovery bounds", async () => {
-  const b1 = hipFixture(Buffer.alloc(200, 0x31), "host-x86_64");
-  const c1 = deflateSync(b1, { level: 0 });
-  const h1 = Buffer.from(ccobFixture(1, "zlib", b1).subarray(0, 20));
-  const v1First = Buffer.concat([h1, c1]);
+it("charges every ELF section that aliases one payload", async () => {
+  const payload = ptxOfLength(3860);
+  const count = 40;
+  const names = Buffer.from("\0.shstrtab\0.hip_fatbin\0");
+  const payloadAt = 64;
+  const namesAt = Math.ceil((payloadAt + payload.length) / 8) * 8;
+  const headersAt = Math.ceil((namesAt + names.length) / 8) * 8;
+  const elf = Buffer.alloc(headersAt + (2 + count) * 64);
+  Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]).copy(elf, 0);
+  elf.writeUInt16LE(2, 16);
+  elf.writeUInt16LE(62, 18);
+  elf.writeUInt32LE(1, 20);
+  elf.writeBigUInt64LE(BigInt(headersAt), 40);
+  elf.writeUInt16LE(64, 52);
+  elf.writeUInt16LE(64, 58);
+  elf.writeUInt16LE(2 + count, 60);
+  elf.writeUInt16LE(1, 62);
+  payload.copy(elf, payloadAt);
+  names.copy(elf, namesAt);
+  const section = (
+    index: number,
+    fields: { name: number; type: number; at: number; size: number },
+  ) => {
+    const { name, type, at, size } = fields;
+    const header = headersAt + index * 64;
+    elf.writeUInt32LE(name, header);
+    elf.writeUInt32LE(type, header + 4);
+    elf.writeBigUInt64LE(BigInt(at), header + 24);
+    elf.writeBigUInt64LE(BigInt(size), header + 32);
+  };
+  section(1, { name: 1, type: 3, at: namesAt, size: names.length });
+  for (let index = 0; index < count; index += 1)
+    section(2 + index, {
+      name: 11,
+      type: 1,
+      at: payloadAt,
+      size: payload.length,
+    });
 
-  const b2 = hipFixture(Buffer.alloc(120, 0x41), "host-x86_64");
-  const f2a = zstdCompressSync(b2.subarray(0, 60));
-  const f2b = zstdCompressSync(b2.subarray(60));
-  const c2 = Buffer.concat([f2a, f2b]);
-  const h2 = Buffer.from(ccobFixture(1, "zstd", b2).subarray(0, 20));
-  const v1Second = Buffer.concat([h2, c2]);
-  const refillPair = Buffer.concat([v1First, v1Second]);
-  const refillObjBudget = c1.length + 20 + f2a.length;
-  expect(refillObjBudget).toBeGreaterThanOrEqual(b2.length);
-  expect(refillObjBudget).toBeGreaterThanOrEqual(c2.length);
-  const exactWorkOnce = refillObjBudget + b1.length + b2.length + c2.length;
-  const refillOnce = await inspectSuccessfully(refillPair, {
-    analysis: "inventory",
-    max_object_bytes: refillObjBudget,
-    max_work_bytes: exactWorkOnce,
-  });
-  expect(
-    refillOnce.value.objects
-      .filter((o) => o.kind === "hip-bundle")
-      .map((o) => o.inspection),
-  ).toEqual(["complete", "complete"]);
-
-  const small1 = hipFixture(Buffer.from("x"), "host-x86_64");
-  const stored1 = deflateSync(small1, { level: 0 });
-  const stored1V1 = Buffer.concat([
-    Buffer.from(ccobFixture(1, "zlib", small1).subarray(0, 20)),
-    stored1,
-  ]);
-  const small2 = hipFixture(Buffer.from("x"), "host-x86_64");
-  const manySmallFrames: Buffer[] = [];
-  for (let off = 0; off < small2.length; off += 2) {
-    manySmallFrames.push(
-      zstdCompressSync(small2.subarray(off, Math.min(small2.length, off + 2))),
-    );
-  }
-  const manyEncoded = Buffer.concat(manySmallFrames);
-  const manyV1 = Buffer.concat([
-    Buffer.from(ccobFixture(1, "zstd", small2).subarray(0, 20)),
-    manyEncoded,
-  ]);
-  const firstFrameLen = manySmallFrames[0]!.length;
-  const alignPad = manyEncoded.length - stored1V1.length - firstFrameLen;
-  expect(alignPad).toBeGreaterThan(0);
-  const refillThenNul = Buffer.concat([
-    stored1V1,
-    Buffer.alloc(alignPad),
-    manyV1,
-    Buffer.alloc(16),
-  ]);
-  const afterRefillNul = await inspectSuccessfully(refillThenNul, {
-    analysis: "inventory",
-    max_object_bytes: manyEncoded.length,
-  });
-  const refillNulBundles = afterRefillNul.value.objects.filter(
-    (o) => o.kind === "hip-bundle",
-  );
-  expect(refillNulBundles.map((o) => o.inspection)).toEqual([
-    "complete",
-    "complete",
-  ]);
-  expect(refillNulBundles[1]?.encoded_size).toBe(manyEncoded.length);
-
-  const ptxHeader = ".version 8.8\n.target sm_80\n// ";
-  const ptxFooter = "\n.visible .entry k() { ret; }\n";
-  const aliasedPtx = Buffer.from(
-    `${ptxHeader}${"x".repeat(3860 - ptxHeader.length - ptxFooter.length)}${ptxFooter}`,
-  );
-  expect(aliasedPtx.length).toBe(3860);
-  const secCount = 40;
-  const totalSections = 2 + secCount;
-  const shstrtab = Buffer.from("\0.shstrtab\0.hip_fatbin\0");
-  const payloadOff = 64;
-  const strOff = Math.ceil((payloadOff + aliasedPtx.length) / 8) * 8;
-  const shoff = Math.ceil((strOff + shstrtab.length) / 8) * 8;
-  const aliasedSectionElf = Buffer.alloc(shoff + totalSections * 64);
-  Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]).copy(aliasedSectionElf, 0);
-  aliasedSectionElf.writeUInt16LE(2, 16);
-  aliasedSectionElf.writeUInt16LE(62, 18);
-  aliasedSectionElf.writeUInt32LE(1, 20);
-  aliasedSectionElf.writeBigUInt64LE(BigInt(shoff), 40);
-  aliasedSectionElf.writeUInt16LE(64, 52);
-  aliasedSectionElf.writeUInt16LE(64, 58);
-  aliasedSectionElf.writeUInt16LE(totalSections, 60);
-  aliasedSectionElf.writeUInt16LE(1, 62);
-  aliasedPtx.copy(aliasedSectionElf, payloadOff);
-  shstrtab.copy(aliasedSectionElf, strOff);
-  const s1 = shoff + 64;
-  aliasedSectionElf.writeUInt32LE(1, s1);
-  aliasedSectionElf.writeUInt32LE(3, s1 + 4);
-  aliasedSectionElf.writeBigUInt64LE(BigInt(strOff), s1 + 24);
-  aliasedSectionElf.writeBigUInt64LE(BigInt(shstrtab.length), s1 + 32);
-  for (let i = 0; i < secCount; i += 1) {
-    const sh = shoff + (2 + i) * 64;
-    aliasedSectionElf.writeUInt32LE(11, sh);
-    aliasedSectionElf.writeUInt32LE(1, sh + 4);
-    aliasedSectionElf.writeBigUInt64LE(BigInt(payloadOff), sh + 24);
-    aliasedSectionElf.writeBigUInt64LE(BigInt(aliasedPtx.length), sh + 32);
-  }
-  const aliasedSectionRefused = await inspectSuccessfully(aliasedSectionElf, {
+  const { value } = await inspectSuccessfully(elf, {
     analysis: "inventory",
     max_work_bytes: 16_384,
   });
-  const nativeSections = aliasedSectionRefused.value.objects.filter(
-    (o) => o.kind === "native-section",
+  const sections = value.objects.filter(
+    ({ kind }) => kind === "native-section",
   );
-  expect(
-    nativeSections.filter((o) => o.inspection === "complete"),
-  ).toHaveLength(4);
-  const capacitySections = nativeSections.filter(
-    (o) =>
-      o.inspection === "capacity" &&
-      o.limitations.some((l) => l.includes("(parameter: max_work_bytes)")),
-  );
-  expect(capacitySections).toHaveLength(36);
-
-  const sectionPtx6060 = Buffer.from(
-    `${ptxHeader}${"y".repeat(6060 - ptxHeader.length - ptxFooter.length)}${ptxFooter}`,
-  );
-  expect(sectionPtx6060.length).toBe(6060);
-  const singleSectionPtxElf = elfFixture(62, [
-    { name: ".hip_fatbin", type: 1, bytes: sectionPtx6060 },
-  ]);
-  const singleSectionWorkOk = await inspectSuccessfully(singleSectionPtxElf, {
-    analysis: "inventory",
-    max_work_bytes: 6100,
-  });
-  expect(
-    singleSectionWorkOk.value.objects.every(
-      (o) => o.inspection === "complete" || o.inspection === "inventory",
-    ),
-  ).toBe(true);
-  expect(
-    singleSectionWorkOk.value.objects.find((o) => o.kind === "native-section")
-      ?.inspection,
-  ).toBe("complete");
-
-  const singleSectionObjRefused = await inspectSuccessfully(
-    singleSectionPtxElf,
-    {
-      analysis: "inventory",
-      max_object_bytes: 4096,
-    },
-  );
-  expect(
-    singleSectionObjRefused.value.objects.find(
-      (o) => o.kind === "native-section",
-    ),
-  ).toMatchObject({
-    inspection: "capacity",
-    limitations: expect.arrayContaining([
-      expect.stringContaining("(parameter: max_object_bytes)"),
-    ]),
-  });
-
-  // 3c. Metered #reserveReadWork, nested sectionSource !parentMetered, and
-  // #amdPayload child !parentMetered must each charge work once, not twice.
-  const ccobInnerPayload = hipFixture(Buffer.alloc(2000, 0x41), "host-x86_64");
-  const ccobStoredV2 = ccobFixture(2, "zlib", ccobInnerPayload);
-  const ccobInSectionElf = elfFixture(62, [
-    { name: ".hip_fatbin", type: 1, bytes: ccobStoredV2 },
-  ]);
-  const ccobExactWork = 32 + 32 + ccobStoredV2.length + ccobInnerPayload.length;
-  const ccobSectionOk = await inspectSuccessfully(ccobInSectionElf, {
-    analysis: "inventory",
-    max_work_bytes: ccobExactWork,
-  });
-  expect(
-    ccobSectionOk.value.objects.find((o) => o.kind === "hip-bundle")
-      ?.inspection,
-  ).toBe("complete");
-
-  const nestedPtx = Buffer.from(
-    `${ptxHeader}${"n".repeat(2000 - ptxHeader.length - ptxFooter.length)}${ptxFooter}`,
-  );
-  const innerElf = elfFixture(62, [
-    { name: ".hip_fatbin", type: 1, bytes: nestedPtx },
-  ]);
-  const outerElf = elfFixture(62, [
-    { name: ".hip_fatbin", type: 1, bytes: innerElf },
-  ]);
-  const nestedExactWork = innerElf.length + 256;
-  const nestedSectionOk = await inspectSuccessfully(outerElf, {
-    analysis: "inventory",
-    max_work_bytes: nestedExactWork,
-  });
-  expect(
-    nestedSectionOk.value.objects
-      .filter((o) => o.kind === "native-section")
-      .every((o) => o.inspection === "complete"),
-  ).toBe(true);
-
-  const nestedAmdElf = elfFixture(
-    224,
-    Array.from({ length: 48 }, (_, index) => ({
-      name: `.s${String(index)}`,
-      type: 1,
-      bytes: Buffer.alloc(0),
-    })),
-  );
-  const nestedAmdBundle = hipFixture(nestedAmdElf, "hipv4-amdgcn-amd-amdhsa--");
-  const nestedAmdSectionElf = elfFixture(62, [
-    { name: ".hip_fatbin", type: 1, bytes: nestedAmdBundle },
-  ]);
-  const nestedAmdWork = nestedAmdElf.length + 512;
-  const nestedAmdOk = await inspectSuccessfully(nestedAmdSectionElf, {
-    analysis: "inventory",
-    max_work_bytes: nestedAmdWork,
-  });
-  expect(
-    nestedAmdOk.value.objects.some((o) => o.inspection === "capacity"),
-  ).toBe(false);
-
-  const plainLong = Buffer.from("hello world ".repeat(100));
-  for (const budget of [512, 1]) {
-    const nonGpuObj = await inspect(plainLong, {
-      analysis: "inventory",
-      max_object_bytes: budget,
-    });
-    expect(nonGpuObj.ok).toBe(false);
-    if (nonGpuObj.ok) return;
-    expect(projectAnalysisError(nonGpuObj.error)).toMatchObject({
-      code: "unsupported_target",
-    });
-  }
-  const plainWord = Buffer.from(
-    "this_is_plain_non_gpu_text_with_a_long_identifier_token_123",
-  );
-  const nonGpuToken = await inspect(plainWord, {
-    analysis: "inventory",
-    max_token_bytes: 16,
-  });
-  expect(nonGpuToken.ok).toBe(false);
-  if (nonGpuToken.ok) return;
-  expect(projectAnalysisError(nonGpuToken.error)).toMatchObject({
-    code: "unsupported_target",
-  });
-
-  const ptxHeaderTooSmall = await inspect(
-    Buffer.from(".version 8.8\n.target sm_80\n"),
-    {
-      analysis: "inventory",
-      max_token_bytes: 7,
-    },
-  );
-  expect(ptxHeaderTooSmall.ok).toBe(false);
-  if (ptxHeaderTooSmall.ok) return;
-  expect(projectAnalysisError(ptxHeaderTooSmall.error)).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      limit: { parameter: "max_token_bytes", effective_value: 7 },
-      refusal: { kind: "adjustable_budget", control: "max_token_bytes" },
-    },
-  });
-  const overDefaultVersionPtx = Buffer.from(
-    `.version ${"0".repeat(70_000)}8.0\n.target sm_80\n`,
-  );
-  const ptxVersionOverDefault = await inspect(overDefaultVersionPtx, {
-    analysis: "inventory",
-  });
-  expect(ptxVersionOverDefault.ok).toBe(false);
-  if (ptxVersionOverDefault.ok) return;
-  expect(projectAnalysisError(ptxVersionOverDefault.error)).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      limit: { parameter: "max_token_bytes", effective_value: 65_536 },
-      refusal: { kind: "adjustable_budget", control: "max_token_bytes" },
-    },
-  });
-
-  const frameTarget = hipFixture(Buffer.from("x"), "host-x86_64");
-  const bigSkipPayload = Buffer.alloc(frameTarget.length + 16);
-  const bigSkip = Buffer.alloc(8 + bigSkipPayload.length);
-  bigSkip.writeUInt32LE(0x184d2a50, 0);
-  bigSkip.writeUInt32LE(bigSkipPayload.length, 4);
-  const dataFrame = zstdCompressSync(frameTarget);
-  const skipThenDataV1 = Buffer.concat([
-    Buffer.from(ccobFixture(1, "zstd", frameTarget).subarray(0, 20)),
-    bigSkip,
-    dataFrame,
-  ]);
-  for (const extra of [0, 1, 2, 3, 4]) {
-    const res = await runWithAnalysisOperationSnapshot(
-      { revision: 1, overrides: { "zstd.max_frames": 1 } },
-      () =>
-        inspect(skipThenDataV1, {
-          analysis: "inventory",
-          max_object_bytes: bigSkip.length + extra,
-        }),
-    );
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.error).toMatchObject({
-      _tag: "AnalysisResourceConstraintError",
-      limit: { setting: "zstd.max_frames", effective_value: 1 },
-    });
-  }
-
-  const corruptExact = Buffer.concat([
-    Buffer.from(ccobFixture(1, "zlib", small1).subarray(0, 20)),
-    Buffer.alloc(180, 0xff),
-  ]);
-  expect(corruptExact.length).toBe(200);
-  const nextValidV2 = ccobFixture(2, "zlib", small1);
-  const exactRecovery = await inspectSuccessfully(
-    Buffer.concat([corruptExact, nextValidV2]),
-    {
-      analysis: "inventory",
-      max_object_bytes: corruptExact.length,
-    },
-  );
-  expect(
-    exactRecovery.value.objects
-      .filter((o) => o.kind === "hip-bundle")
-      .map((o) => o.inspection),
-  ).toEqual(["malformed", "complete"]);
-
-  const overRecovery = await inspectSuccessfully(
-    Buffer.concat([corruptExact, Buffer.of(0xff), nextValidV2]),
-    {
-      analysis: "inventory",
-      max_object_bytes: corruptExact.length,
-    },
-  );
-  expect(
-    overRecovery.value.objects
-      .filter((o) => o.kind === "hip-bundle")
-      .map((o) => o.inspection),
-  ).toEqual(["capacity"]);
-
-  const cudaBase = cudaFixture("none");
-  const paddedCuda = Buffer.concat([cudaBase, Buffer.alloc(2 * 1024 * 1024)]);
-  const abortController = new AbortController();
-  let readsAfterStart = 0;
-  const origSource = new GpuInventory(
-    { path: "/padded-cuda", analysis: "inventory" },
-    abortController.signal,
-  );
-  await expect(
-    origSource.inspect({
-      size: paddedCuda.length,
-      containerId: null,
-      read: async (offset, size) => paddedCuda.subarray(offset, offset + size),
-      readBounded: async (offset, size) => {
-        if (offset >= cudaBase.length && ++readsAfterStart === 17)
-          abortController.abort(
-            new Error("cancelled during cuda padding scan"),
-          );
-        return paddedCuda.subarray(offset, offset + size);
-      },
-    }),
-  ).rejects.toMatchObject({
-    reason: "cancelled",
-    cancellation: {
-      reason: expect.objectContaining({
-        message: "cancelled during cuda padding scan",
-      }),
-    },
-  });
+  expect(sections.filter((o) => o.inspection === "complete")).toHaveLength(4);
+  const limited = sections.filter((o) => o.inspection === "capacity");
+  expect(limited).toHaveLength(36);
+  for (const object of limited)
+    expect(object).toMatchObject(capacityOf("max_work_bytes"));
 });
 
-it("applies max_structure_bytes independently of max_object_bytes and covers PE, CUBIN, and report baseline", async () => {
-  const emptyElf = elfFixture(
-    62,
-    Array.from({ length: 6 }, (_, i) => ({
-      name: `.s${String(i)}`,
-      type: 1,
-      bytes: Buffer.alloc(8),
-    })),
+it("applies the object budget to a section's payload", async () => {
+  const { value } = await inspectSuccessfully(
+    inFatbinSection(ptxOfLength(6060)),
+    { analysis: "inventory", max_object_bytes: 4096 },
   );
-  const elfOk = await inspectSuccessfully(emptyElf, {
-    analysis: "inventory",
-    max_object_bytes: 256,
-    max_structure_bytes: 65_536,
-  });
-  expect(elfOk.value.format).toBe("elf");
-  expect(elfOk.value.coverage.discovery).toBe("complete");
+  expect(
+    value.objects.find(({ kind }) => kind === "native-section"),
+  ).toMatchObject(capacityOf("max_object_bytes"));
+});
 
-  const baselineRefused = await inspect(emptyElf, {
-    analysis: "inventory",
-    max_report_bytes: 500,
-  });
-  if (baselineRefused.ok)
-    throw new Error("Expected baseline max_report_bytes refusal");
-  const baselineProjected = projectAnalysisError(baselineRefused.error);
-  expect(baselineProjected).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      limit: { parameter: "max_report_bytes", effective_value: 500 },
-      refusal: { kind: "adjustable_budget", control: "max_report_bytes" },
-    },
-  });
-  const baselineDetails = baselineProjected.details as {
-    limit?: { required_value?: number };
-    reported_limits?: { minimum_report_bytes?: number };
-  };
-  expect(baselineDetails.limit?.required_value).toBeUndefined();
-  const minimumBaseline = baselineDetails.reported_limits?.minimum_report_bytes;
-  expect(minimumBaseline).toBeTypeOf("number");
-  expect(minimumBaseline!).toBeGreaterThan(500);
-  const baselineRecovered = await inspect(emptyElf, {
-    analysis: "inventory",
-    max_report_bytes: minimumBaseline!,
-  });
-  expect(baselineRecovered.ok).toBe(true);
+const workBundle = hipFixture(Buffer.alloc(2000, 0x41), host);
+const workContainer = ccobFixture(2, "zlib", workBundle);
+const nestedElf = inFatbinSection(ptxOfLength(2000));
+const amdElf = emptySections(224, 48);
 
-  const peBytes = peGpuFixture();
-  const peRefused = await inspect(peBytes, {
+it.each([
+  {
+    nesting: "one PTX section",
+    bytes: inFatbinSection(ptxOfLength(6060)),
+    work: 6100,
+    kind: "native-section",
+  },
+  {
+    nesting: "a compressed container in a section",
+    bytes: inFatbinSection(workContainer),
+    work: 32 + 32 + workContainer.length + workBundle.length,
+    kind: "hip-bundle",
+  },
+  {
+    nesting: "an ELF in a section",
+    bytes: inFatbinSection(nestedElf),
+    work: nestedElf.length + 256,
+    kind: "native-section",
+  },
+  {
+    nesting: "a bundled AMD ELF in a section",
+    bytes: inFatbinSection(hipFixture(amdElf, "hipv4-amdgcn-amd-amdhsa--")),
+    work: amdElf.length + 512,
+    kind: "native-section",
+  },
+])("charges the bytes of $nesting once", async ({ bytes, work, kind }) => {
+  const { value } = await inspectSuccessfully(bytes, {
     analysis: "inventory",
-    max_structure_bytes: 64,
+    max_work_bytes: work,
   });
-  if (peRefused.ok) throw new Error("Expected PE max_structure_bytes refusal");
-  expect(projectAnalysisError(peRefused.error)).toMatchObject({
-    code: "resource_constraint",
-    details: {
-      limit: { parameter: "max_structure_bytes", effective_value: 64 },
-      refusal: { kind: "adjustable_budget", control: "max_structure_bytes" },
-    },
-  });
-  const peRecovered = await inspect(peBytes, {
-    analysis: "inventory",
-    max_structure_bytes: 65_536,
-  });
-  expect(peRecovered.ok).toBe(true);
+  for (const { inspection } of value.objects)
+    expect(["capacity", "partial"]).not.toContain(inspection);
+  const selected = value.objects.filter((o) => o.kind === kind);
+  expect(selected.length).toBeGreaterThan(0);
+  for (const { inspection } of selected) expect(inspection).toBe("complete");
+});
 
-  const cubinBytes = cubinFixture();
-  const cubinLimited = await inspectSuccessfully(cubinBytes, {
-    analysis: "kernels",
-    max_parser_visits: 1,
-  });
-  expect(cubinLimited.value.objects[0]).toMatchObject({
-    inspection: "capacity",
-    limitations: expect.arrayContaining([
-      expect.stringContaining("(parameter: max_parser_visits)"),
-    ]),
-  });
-  const cubinRecovered = await inspectSuccessfully(cubinBytes, {
-    analysis: "kernels",
-    max_parser_visits: 4096,
-  });
-  expect(cubinRecovered.value.objects[0]?.inspection).toBe("complete");
+it("limits the work budget to 512 MiB", () => {
+  const accepts = (max_work_bytes: number) =>
+    inspectGpuCodeObjectsInputSchema.safeParse({
+      path: "/tmp/sample.ptx",
+      analysis: "inventory",
+      max_work_bytes,
+    }).success;
+  expect(accepts(512 * 1024 * 1024)).toBe(true);
+  expect(accepts(512 * 1024 * 1024 + 1)).toBe(false);
+});
+
+it.each([
+  ["hello world ".repeat(100), { max_object_bytes: 512 }],
+  ["hello world ".repeat(100), { max_object_bytes: 1 }],
+  [
+    "this_is_plain_non_gpu_text_with_a_long_identifier_token_123",
+    { max_token_bytes: 16 },
+  ],
+])(
+  "keeps text that is not GPU code unsupported under small budgets %#",
+  async (text, options) => {
+    expect(
+      await refusal(Buffer.from(text), { analysis: "inventory", ...options }),
+    ).toMatchObject({ code: "unsupported_target" });
+  },
+);
+
+it.each([
+  [".version 8.8\n.target sm_80\n", 7],
+  [`.version ${"0".repeat(70_000)}8.0\n.target sm_80\n`, undefined],
+])(
+  "names the token budget for an oversized PTX header token %#",
+  async (text, max_token_bytes) => {
+    expect(
+      await refusal(Buffer.from(text), {
+        analysis: "inventory",
+        ...(max_token_bytes === undefined ? {} : { max_token_bytes }),
+      }),
+    ).toMatchObject(
+      budgetRefusal("max_token_bytes", max_token_bytes ?? 65_536),
+    );
+  },
+);
+
+it("stops a scan of CUDA padding when the caller cancels", async () => {
+  const container = cudaFixture("none");
+  const padded = Buffer.concat([container, Buffer.alloc(2 * 1024 * 1024)]);
+  const controller = new AbortController();
+  const reason = new Error("cancelled during cuda padding scan");
+  let paddingReads = 0;
+  const inventory = new GpuInventory(
+    { path: "/padded-cuda", analysis: "inventory" },
+    controller.signal,
+  );
+  await expect(
+    inventory.inspect({
+      size: padded.length,
+      containerId: null,
+      read: async (offset, size) => padded.subarray(offset, offset + size),
+      readBounded: async (offset, size) => {
+        if (offset >= container.length && ++paddingReads === 17)
+          controller.abort(reason);
+        return padded.subarray(offset, offset + size);
+      },
+    }),
+  ).rejects.toMatchObject({ reason: "cancelled", cancellation: { reason } });
+});
+
+it("separates short GPU container payloads from conflicting declarations", async () => {
+  const cuda = cudaFixture();
+  for (const [container, format, width] of [
+    [cuda, "cuda-fatbin", 16],
+    [ccobFixture(2), "hip-bundle", 24],
+    [ccobFixture(3), "hip-bundle", 32],
+  ] as const) {
+    const cut = container.subarray(0, -2);
+    expect(await inspect(cut, { analysis: "inventory" })).toMatchObject({
+      ok: false,
+      error: {
+        failure: {
+          kind: "truncated",
+          format,
+          field: "payload",
+          offset: width,
+          extent: {
+            availableBytes: cut.length - width,
+            requiredBytes: container.length - width,
+          },
+        },
+      },
+    });
+  }
+  const invalid = ccobFixture(2);
+  invalid.writeUInt32LE(23, 8);
+  for (const input of [invalid, hipFixture().subarray(0, 38)])
+    expect(await inspect(input, { analysis: "inventory" })).toMatchObject({
+      ok: false,
+      error: { failure: { kind: "malformed" } },
+    });
 });

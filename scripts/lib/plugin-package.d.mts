@@ -51,3 +51,10 @@ export function packPluginPlatforms(
   directory: string,
   commands: Pick<PackageVerifierCommands, "execNpm">,
 ): Promise<{ path: string; filename: string }[]>;
+
+export function extractPluginPlatforms(
+  archives: readonly { path: string; filename: string }[],
+  directory: string,
+  stagingDirectory: string,
+  commands: Pick<PackageVerifierCommands, "exec">,
+): Promise<void>;

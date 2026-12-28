@@ -4,6 +4,7 @@ import { buffer } from "node:stream/consumers";
 import { expect, it, onTestFinished } from "vitest";
 
 import { buildRomfsImage } from "../domain/firmware/romfs.fixture.js";
+import { romfsWordSum } from "../domain/firmware/romfs.js";
 import type {
   ArtifactEntry,
   ArtifactReaderTraversal,
@@ -60,5 +61,62 @@ it("keeps the declared file size readable without a limitation", async () => {
   expect(coverage).toEqual([{ status: "complete", limitations: [] }]);
   expect((await buffer(await reader.open(entry))).toString()).toBe(
     "hello world",
+  );
+});
+
+it("reports unknown coverage when interior bytes lie outside walked romfs entries", async () => {
+  const built = buildRomfsImage({
+    includeRootDotEntries: false,
+    entries: [
+      { kind: "file", name: "a.txt", content: "hello" },
+      { kind: "file", name: "b.txt", content: "world" },
+    ],
+  });
+  const aOffset = built.headerOffsets.get("a.txt")!;
+  const bOffset = built.headerOffsets.get("b.txt")!;
+  const gapped = Buffer.concat([
+    built.bytes.subarray(0, bOffset),
+    Buffer.alloc(32, 0x5a),
+    built.bytes.subarray(bOffset),
+  ]);
+  gapped.writeUInt32BE((((bOffset + 32) & 0xfffffff0) | 0x02) >>> 0, aOffset);
+  gapped.writeUInt32BE(0, aOffset + 12);
+  gapped.writeUInt32BE(
+    (0x1_0000_0000 - romfsWordSum(gapped.subarray(aOffset, aOffset + 32))) >>>
+      0,
+    aOffset + 12,
+  );
+  gapped.writeUInt32BE(gapped.length >>> 0, 8);
+  gapped.writeUInt32BE(0, 12);
+  gapped.writeUInt32BE(
+    (0x1_0000_0000 -
+      romfsWordSum(gapped.subarray(0, Math.min(512, gapped.length)))) >>>
+      0,
+    12,
+  );
+
+  const directory = await createTestTempDirectory("rea-romfs-gap-");
+  const path = join(directory, "gapped.romfs");
+  await writeFile(path, gapped);
+  const reader = new RomfsArtifactReader(path);
+  onTestFinished(() => reader.close());
+  const coverage: ArtifactReaderTraversal[] = [];
+  const entries: ArtifactEntry[] = [];
+  for await (const entry of reader.entries(undefined, {
+    onCoverage: (value) => coverage.push(value),
+  }))
+    entries.push(entry);
+
+  expect(entries.map((entry) => entry.path)).toEqual(["a.txt", "b.txt"]);
+  expect(coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [
+        `32 byte(s) in 1 range(s), the first at offset ${String(bOffset)}, lie inside the declared romfs full_size outside every visited header, payload and NUL alignment padding and were not exposed as entries.`,
+      ],
+    },
+  ]);
+  expect((await buffer(await reader.open(entries[1]!))).toString()).toBe(
+    "world",
   );
 });

@@ -79,6 +79,19 @@ it("names a top-level total whose name starts with a slash by its pointer, and s
   ).toMatchObject({ served: true, reason: null });
 });
 
+it("keeps a shrinking query total in canonical decimal form", () => {
+  const view = {
+    pointer: "/list",
+    counters: [],
+    query: { totals: ["/pageInfo/totalRows"] },
+  };
+  const base = { list: SEEDED, pageInfo: { totalRows: "100" } };
+  expect(renderQueryList(view, base, SEEDED, 99)).toEqual({
+    list: SEEDED,
+    pageInfo: { totalRows: "99" },
+  });
+});
+
 it("renders a nested counter and a nested query total from the state, leaving the page flags as recorded", () => {
   const base = page(SEEDED);
   const items = [...SEEDED, vessel(4, "Laid Up")];

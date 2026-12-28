@@ -35,6 +35,10 @@ if (search && input && status && empty) {
   input.addEventListener("input", filterContributors);
   input.addEventListener("search", filterContributors);
   window.addEventListener("pageshow", filterContributors);
+  const initialQuery = new URLSearchParams(window.location.search).get(
+    "contributor",
+  );
+  if (initialQuery !== null) input.defaultValue = initialQuery;
   filterContributors();
   search.hidden = false;
   import("./i18n.js").then(

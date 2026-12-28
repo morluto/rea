@@ -5,10 +5,8 @@ import { z } from "zod";
 
 import { withParsedStdout, type CliResult } from "./cliResult.js";
 import { waitForExit } from "../process/processFixture.js";
-import {
-  completeEvidenceCliArguments,
-  type TestDelivery,
-} from "../completeEvidenceByDefault.js";
+import type { TestDelivery } from "../completeEvidenceByDefault.js";
+import { completeEvidenceCliArguments } from "./completeEvidenceCliArguments.js";
 import {
   createCliSessionFrameReader,
   encodeCliSessionFrame,

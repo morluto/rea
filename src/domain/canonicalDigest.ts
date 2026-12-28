@@ -5,10 +5,15 @@ import { sha256Hex } from "../kernel/sha256Hex.js";
 export const createCanonicalKeyEncoder = (): JsonKeyEncoder =>
   new JsonKeyEncoder(":");
 
+let sharedKeyEncoder: JsonKeyEncoder | undefined;
+
+const canonicalKeyEncoder = (): JsonKeyEncoder =>
+  (sharedKeyEncoder ??= createCanonicalKeyEncoder());
+
 export const digestCanonicalValue = (
   value: unknown,
   context = "Comparison",
-  keys?: JsonKeyEncoder,
+  keys: JsonKeyEncoder = canonicalKeyEncoder(),
 ): string => {
   if (value === null || typeof value !== "object") {
     const encoded = canonicalScalarText(value);
@@ -50,6 +55,7 @@ export const serializeCanonicalValue = (value: unknown): string | undefined => {
       text += part;
     },
     new Set(),
+    canonicalKeyEncoder(),
   );
   return encoded ? text : undefined;
 };
@@ -116,7 +122,7 @@ const emitCanonical = (
     if (Array.isArray(value)) {
       emit("[");
       const length = value.length;
-      let keys = rowKeys;
+      let keys = rowKeys === sharedKeyEncoder ? undefined : rowKeys;
       for (let index = 0; index < length; index += 1) {
         if (index > 0) emit(",");
         if (!(index in value)) continue;

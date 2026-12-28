@@ -3,6 +3,8 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { AndroidBootImageArtifactReader } from "./AndroidBootImageArtifactReader.js";
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
@@ -20,17 +22,13 @@ const writeCarrier = (name: string, bytes: Buffer): Promise<string> =>
   createTestTempFile("rea-android-boot-", name, bytes);
 
 const openAll = async (path: string): Promise<ReadonlyMap<string, Buffer>> => {
-  const reader = new AndroidBootImageArtifactReader(path);
+  const reader = closedAfterTest(new AndroidBootImageArtifactReader(path));
   const out = new Map<string, Buffer>();
-  try {
-    const entries = [];
-    for await (const entry of reader.entries()) entries.push(entry);
-    for (const entry of entries)
-      out.set(entry.path, await buffer(await reader.open(entry)));
-    return out;
-  } finally {
-    await reader.close();
-  }
+  const entries = [];
+  for await (const entry of reader.entries()) entries.push(entry);
+  for (const entry of entries)
+    out.set(entry.path, await buffer(await reader.open(entry)));
+  return out;
 };
 
 it("classifies boot and vendor_boot bytes by content, not by suffix", () => {
@@ -306,6 +304,92 @@ it("records an AVB footer without treating it as a child", async () => {
     avb_footer_present: false,
     avb_footer_size: null,
   });
+});
+
+it("marks coverage unknown for nonzero bytes in AVB gaps around the vbmeta blob", async () => {
+  const image = buildBootImage({ version: 3 });
+  const vbmetaOffset = image.length + 4096;
+  const partitionSize = vbmetaOffset + 256 + 4096 + 64;
+  const clean = appendAvbFooter(image, {
+    vbmeta: Buffer.alloc(256, 0x56),
+    vbmetaOffset,
+    partitionSize,
+  });
+  expect(
+    (
+      await scanCanonicalArtifactInventory(
+        await writeCarrier("avb-clean.img", clean),
+      )
+    ).coverage.status,
+  ).toBe("complete");
+  const gapped = Buffer.from(clean);
+  gapped.fill(0x41, image.length, vbmetaOffset);
+  gapped.fill(0x42, vbmetaOffset + 256, partitionSize - 64);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("avb-gapped.img", gapped),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    `8192 nonzero byte(s) in Android boot image layout gaps or page padding, the first at offset ${String(image.length)}, were not exposed as entries.`,
+  );
+});
+
+it("marks coverage unknown for nonzero header and kernel page padding", async () => {
+  const clean = buildBootImage({
+    version: 0,
+    kernel: Buffer.from("kernel"),
+    ramdisk: Buffer.from("ramdisk"),
+  });
+  expect(
+    (
+      await scanCanonicalArtifactInventory(
+        await writeCarrier("v0-clean.img", clean),
+      )
+    ).coverage.status,
+  ).toBe("complete");
+  const padded = Buffer.from(clean);
+  padded.fill(0x44, 1700, 2048);
+  padded.fill(0x43, 2054, 4096);
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("v0-padded.img", padded),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    "2390 nonzero byte(s) in Android boot image layout gaps or page padding, the first at offset 1700, were not exposed as entries.",
+  );
+});
+
+it("marks coverage unknown for nonzero vendor_boot section padding and a gap past one scan chunk", async () => {
+  const vendor = buildVendorBootImage({
+    version: 4,
+    ramdisks: [{ name: "platform", type: 1, bytes: Buffer.from("platform") }],
+    dtb: Buffer.from("vendor-dtb"),
+  });
+  const paddedVendor = Buffer.from(vendor);
+  paddedVendor.fill(0x45, 4104, 8192);
+  const vendorSnapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("vendor-padded.img", paddedVendor),
+  );
+  expect(vendorSnapshot.coverage.status).toBe("unknown");
+  expect(vendorSnapshot.limitations).toContain(
+    "4088 nonzero byte(s) in Android boot image layout gaps or page padding, the first at offset 4104, were not exposed as entries.",
+  );
+
+  const image = buildBootImage({ version: 3 });
+  const vbmetaOffset = image.length + 70_000;
+  const bytes = appendAvbFooter(image, {
+    vbmeta: Buffer.alloc(256, 0x56),
+    vbmetaOffset,
+    partitionSize: vbmetaOffset + 256 + 64,
+  });
+  bytes[vbmetaOffset - 1] = 0x46;
+  const snapshot = await scanCanonicalArtifactInventory(
+    await writeCarrier("avb-wide-gap.img", bytes),
+  );
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations).toContain(
+    `1 nonzero byte(s) in Android boot image layout gaps or page padding, the first at offset ${String(vbmetaOffset - 1)}, were not exposed as entries.`,
+  );
 });
 
 it.each([
@@ -621,3 +705,98 @@ it("refuses a vendor ramdisk table with overlapping entries even when an entry a
     /overlaps entry/u,
   );
 });
+
+it.each([
+  {
+    name: "a v1 boot image with extra header bytes beyond the v1 structure",
+    image: () =>
+      buildBootImage({
+        version: 1,
+        headerSize: 2048,
+        kernel: Buffer.from("kernel"),
+        ramdisk: Buffer.alloc(0),
+      }),
+    children: ["kernel"],
+    limitation: "Header bytes after the v1 structure were not decoded.",
+  },
+  {
+    name: "a v4 boot image with extra header bytes beyond the v4 structure",
+    image: () =>
+      buildBootImage({
+        version: 4,
+        headerSize: 4096,
+        kernel: Buffer.from("kernel"),
+        ramdisk: Buffer.alloc(0),
+      }),
+    children: ["kernel"],
+    limitation: "Header bytes after the v4 structure were not decoded.",
+  },
+  {
+    name: "a v4 vendor boot image with extra header bytes beyond the v4 structure",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        headerSize: 4096,
+        ramdisks: [{ name: "one", bytes: Buffer.from("ramdisk-one") }],
+      }),
+    children: ["vendor_ramdisk/one"],
+    limitation: "Header bytes after the v4 structure were not decoded.",
+  },
+  {
+    name: "a v4 vendor boot image with oversized ramdisk table entries",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        entrySize: 124,
+        ramdisks: [{ name: "one", bytes: Buffer.from("ramdisk-one") }],
+      }),
+    children: ["vendor_ramdisk/one"],
+    limitation:
+      "Vendor ramdisk table entries are longer than the 108-byte v4 structure; trailing entry bytes were not decoded.",
+  },
+  {
+    name: "a v4 vendor boot image whose only oversized table entry is empty",
+    image: () =>
+      buildVendorBootImage({
+        version: 4,
+        entrySize: 124,
+        ramdisks: [{ name: "empty", bytes: Buffer.alloc(0) }],
+      }),
+    children: [],
+    limitation:
+      "Vendor ramdisk table entries are longer than the 108-byte v4 structure; trailing entry bytes were not decoded.",
+  },
+  {
+    name: "an AVB footer with nonzero reserved bytes",
+    image: () => {
+      const base = buildBootImage({
+        version: 0,
+        kernel: Buffer.from("kernel"),
+        ramdisk: Buffer.alloc(0),
+      });
+      const signed = appendAvbFooter(base);
+      signed[signed.length - 20] = 0x7f;
+      return signed;
+    },
+    children: ["kernel"],
+    limitation: (imageBytes: Buffer) =>
+      `1 nonzero byte(s) in AVB footer reserved bytes, the first at offset ${String(imageBytes.length - 20)}, were not decoded.`,
+  },
+])(
+  "keeps coverage unknown for $name",
+  async ({ image, children, limitation }) => {
+    const imageBytes = image();
+    const expectedLimitation =
+      typeof limitation === "function" ? limitation(imageBytes) : limitation;
+    const path = await writeCarrier("undecoded.img", imageBytes);
+    const snapshot = await scanCanonicalArtifactInventory(path);
+    expect(snapshot.coverage.status).toBe("unknown");
+    expect(snapshot.limitations.join(" ")).toContain(expectedLimitation);
+    expect(
+      snapshot.occurrences
+        .filter((row) => row.logical_path !== ".")
+        .map((row) => row.logical_path)
+        .sort(),
+    ).toEqual(children);
+  },
+);

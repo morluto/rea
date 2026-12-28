@@ -47,6 +47,14 @@ was established; failed registrations remain unavailable. Correct
 launch environment. Restart/reconnect that server after changing its environment;
 an export in another shell does not update a running server.
 
+When `REA_IDA_MCP_CONFIG` itself is invalid, such as a relative path, REA still
+starts and its other tools work. IDA is unavailable with `open_options_invalid`,
+and `registration_path` is `null` because REA does not read the refused path.
+`binary_session`, an explicit IDA request and `rea doctor` name the setting.
+Automatic selection can still use another ready engine; each result's
+`provider_selection` then records that IDA was refused. Correct the setting and
+restart REA.
+
 The file selected by `REA_IDA_MCP_CONFIG` is limited to 64 KiB (65,536
 bytes). The limit includes JSON whitespace and the three bytes of an
 optional leading UTF-8 byte order mark. If `rea doctor --provider ida --json`

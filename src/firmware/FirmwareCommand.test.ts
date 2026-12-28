@@ -1,3 +1,4 @@
+import { firmwareSignalLimitError } from "./FirmwareFailures.js";
 import { createTestArtifactResourceScope } from "../../tests/fixtures/artifactResourceScope.js";
 import { toolSetupRemediation } from "../domain/toolSetupRemediation.js";
 import { cleanupOwnedProcessGroup } from "../process/ProcessOwnership.js";
@@ -13,6 +14,8 @@ import { stopTestChild } from "../../tests/support/process/stopTestChild.js";
 import { AnalysisCapabilityUnavailableError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { FIRMWARE_LIMITS } from "./FirmwareRelease.js";
+import { firmwareFileSizeCap } from "./FirmwareFileSizeCap.js";
+import { FIRMWARE_STAGING_BUDGETS } from "../domain/firmware/firmwareAnalysis.js";
 import { FirmwareFileAccess } from "./FirmwareFiles.js";
 import {
   resolveFirmwareCommand,
@@ -384,12 +387,12 @@ test.each([
   {
     inherited: Number.MAX_SAFE_INTEGER,
     limit: sixteenMiB + 1,
-    adjustable: true,
+    hostBound: false,
   },
-  { inherited: sixteenMiB + 1, limit: sixteenMiB + 1, adjustable: false },
+  { inherited: sixteenMiB + 1, limit: sixteenMiB + 1, hostBound: true },
 ])(
-  "recommends a larger max_output_bytes on SIGXFSZ only when it raises the limit (inherited $inherited)",
-  async ({ inherited, limit, adjustable }) => {
+  "says what raises the file-size cap after SIGXFSZ (inherited $inherited)",
+  async ({ inherited, limit, hostBound }) => {
     const root = await createTestTempDirectory("rea-firmware-fsize-signal-");
     const analysis = new AbortController();
     const failure: unknown = await runFirmwareCommand({
@@ -432,9 +435,12 @@ test.each([
     const action = projectAnalysisError(failure).remediation.action;
     expect(action).toContain(`${limit} bytes`);
     expect(action).toMatch(/analysis_timeout_ms\b.*does not raise/u);
-    expect(action.includes("Increase max_output_bytes")).toBe(adjustable);
+    expect(action.includes("RLIMIT_FSIZE")).toBe(hostBound);
     expect(action).toContain(
-      adjustable ? "one byte above max_output_bytes" : "no runtime override",
+      `If it was an extracted file, increase max_output_bytes above ${sixteenMiB}.`,
+    );
+    expect(action).toContain(
+      "If it was the report, increase max_output_files above 10.",
     );
   },
 );
@@ -450,7 +456,7 @@ test.each([
   {
     selected: 1,
     inherited: Number.MAX_SAFE_INTEGER,
-    expected: 8 * 1024 * 1024 + 1,
+    expected: 8 * 1024 * 1024 + 10 * 2048 + 1,
   },
   {
     selected: 16 * 1024 * 1024,
@@ -651,27 +657,49 @@ const signalTestGroupKill = (groupId: number): void => {
   }
 };
 
-test("refuses an unsupported host before reading the engine configuration", async () => {
-  const refusal: unknown = await resolveFirmwareCommand(
-    { REA_BINWALK_COMMAND: "/opt/binwalk" },
-    "binwalk",
-    "inspect_firmware_regions",
-    new FirmwareFileAccess(),
-    "darwin",
-  ).catch((cause: unknown) => cause);
+test.each([
+  {
+    engine: "binwalk",
+    operation: "inspect_firmware_regions",
+    variable: "REA_BINWALK_COMMAND",
+    about: "Binwalk is an open-source tool",
+    release: "Binwalk 3.1.x",
+  },
+  {
+    engine: "unblob",
+    operation: "extract_firmware",
+    variable: "REA_UNBLOB_COMMAND",
+    about: "Unblob is an open-source tool",
+    release: "Unblob 26.6.x",
+  },
+] as const)(
+  "says what $engine is and where to run it before reading its configuration on an unsupported host",
+  async ({ engine, operation, variable, about, release }) => {
+    const refusal: unknown = await resolveFirmwareCommand(
+      { [variable]: "/opt/tool" },
+      engine,
+      operation,
+      new FirmwareFileAccess(),
+      "darwin",
+    ).catch((cause: unknown) => cause);
 
-  if (!(refusal instanceof AnalysisCapabilityUnavailableError))
-    throw new Error("Expected a capability refusal");
-  expect(projectAnalysisError(refusal)).toMatchObject({
-    code: "capability_unavailable",
-    message:
-      "This firmware integration runs only on Linux; this host is darwin.",
-    remediation: {
-      action:
-        "Run inspect_firmware_regions on a Linux host with REA_BINWALK_COMMAND set; no setting enables it on this host.",
-    },
-  });
-});
+    if (!(refusal instanceof AnalysisCapabilityUnavailableError))
+      throw new Error("Expected a capability refusal");
+    const projected = projectAnalysisError(refusal);
+    expect(projected).toMatchObject({
+      code: "capability_unavailable",
+      message:
+        "This firmware integration runs only on Linux; this host is darwin.",
+    });
+    const action = projected.remediation?.action;
+    expect(action).toContain(about);
+    expect(action).toContain("ask before installing it");
+    expect(action).toContain(
+      `Run ${operation} on a Linux host with ${variable} set to the absolute path of ${release}`,
+    );
+    expect(action).toContain("no setting enables it on this host");
+  },
+);
 
 test.skipIf(process.platform === "win32").each([
   {
@@ -858,3 +886,28 @@ test.skipIf(process.platform === "win32").each([
     }
   },
 );
+
+test("does not recommend raising a staging budget that is at its maximum", () => {
+  const { max_output_bytes, max_output_files } = FIRMWARE_STAGING_BUDGETS;
+  const action = firmwareSignalLimitError(
+    "extract_firmware",
+    "SIGXFSZ",
+    firmwareFileSizeCap(Number.MAX_SAFE_INTEGER, {
+      bytes: max_output_bytes.maximum,
+      entries: max_output_files.maximum,
+    }),
+  )?.remediationAction;
+  expect(action).toContain("max_output_bytes is already at its maximum");
+  expect(action).toContain("max_output_files is already at its maximum");
+  expect(action).not.toMatch(/increase max_output/u);
+});
+
+test("says that no setting raises the cap when a tool has no staging budget", () => {
+  const action = firmwareSignalLimitError(
+    "inspect_firmware_regions",
+    "SIGXFSZ",
+    firmwareFileSizeCap(Number.MAX_SAFE_INTEGER),
+  )?.remediationAction;
+  expect(action).toContain("no runtime override");
+  expect(action).not.toContain("max_output");
+});

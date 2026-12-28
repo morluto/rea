@@ -6,18 +6,13 @@ import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { toolContract } from "../../src/contracts/toolContracts.js";
-import { machoImageWithUnknownCommand } from "../../src/artifacts/apple/MachoImage.fixture.js";
 import {
-  compressRustElfSectionNames,
   createRustHashOverflowImage,
   createRustImage,
-  createRustWasmModule,
   createRustImageWithGoSection,
   createWasmSectionFlood,
   RUSTC_HASH,
-  rustDependencyPayload,
 } from "../fixtures/rust/image.js";
-import { fileIdentity } from "../fixtures/evidenceSubject.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest, type TestCli } from "../support/cli/cliFixture.js";
 import { lazyLocalToolsMcp } from "../fixtures/localToolsMcp.js";
@@ -41,275 +36,6 @@ const expectedAuditablePackages = () => [
   { name: "sample", version: "0.1.0", root: true },
 ];
 
-cliTest(
-  "rejects misaligned 64-bit Mach-O through Rust CLI and stdio MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-rust-macho-alignment-");
-    const { client, call } = await connectLocalToolsMcp();
-    const expectedFailure = {
-      code: "unsupported_target",
-      details: {
-        operation: "inspect_rust_binary",
-        failure_kind: expect.stringMatching(/^(?:malformed|truncated)$/u),
-      },
-    };
-
-    const path = join(root, "misaligned.macho");
-    await writeFile(path, machoImageWithUnknownCommand(true, 12));
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject(expectedFailure);
-    expect(result.json).not.toHaveProperty("normalized_result");
-    const response = await call("inspect_rust_binary", { path });
-    expect(parseMcpToolError(response).error).toMatchObject(expectedFailure);
-    expect(response.structuredContent).toBeUndefined();
-    await client.ping();
-  },
-);
-
-cliTest(
-  "reports cargo-auditable packages from thin Mach-O and core Wasm",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-rust-carriers-");
-    for (const [name, bytes, section] of [
-      ["sample.macho", createRustImage({ format: "macho" }), "__DATA,.dep-v0"],
-      ["sample.wasm", createRustWasmModule(), ".dep-v0"],
-    ] as const) {
-      const path = join(root, name);
-      await writeFile(path, bytes);
-      const evidence = await inspectRustCliEvidence(cli, path);
-      const report = rustBinarySchema.parse(evidence.normalized_result);
-      expect(report.auditable_metadata).toMatchObject({
-        section_name: section,
-        format_version: 1,
-        root_package_index: 1,
-        packages: expectedAuditablePackages(),
-        dependency_edges: [{ from_index: 1, to_index: 0 }],
-      });
-      if (name === "sample.wasm") {
-        expect(fileIdentity(evidence.subject)).toMatchObject({
-          format: "file",
-          architecture: null,
-        });
-        expect(report).toMatchObject({
-          format: "wasm",
-          architecture: "wasm",
-          bits: null,
-          byte_order: "little",
-        });
-      } else {
-        expect(report).toMatchObject({ format: "macho", bits: 64 });
-      }
-    }
-  },
-);
-
-cliTest(
-  "refuses a WebAssembly component as an unsupported target",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-rust-cli-component-");
-    const path = join(root, "component.wasm");
-    await writeFile(path, Buffer.from("0061736d0d000100", "hex"));
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "unsupported_target",
-      details: {
-        operation: "inspect_rust_binary",
-        reason: expect.stringContaining("components are unsupported"),
-      },
-    });
-  },
-);
-
-cliTest(
-  "preserves historical cargo-auditable features through CLI and stdio MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-rust-features-legacy-");
-    const { client, call } = await connectLocalToolsMcp();
-    const packageFields = { version: "1.2.3", source: "crates.io" };
-    const path = join(root, "historical.elf");
-    await writeFile(
-      path,
-      createRustImage({
-        format: "elf",
-        payload: rustDependencyPayload({
-          packages: [
-            {
-              ...packageFields,
-              name: "selected",
-              features: ["default", "serde"],
-            },
-            { ...packageFields, name: "unknown" },
-            { ...packageFields, name: "empty", features: [] },
-            {
-              name: "app",
-              version: "0.1.0",
-              source: "local",
-              dependencies: [0, 1, 2],
-              root: true,
-            },
-          ],
-        }),
-      }),
-    );
-    const evidence = await inspectRustCliEvidence(cli, path);
-    const report = rustBinarySchema.parse(evidence.normalized_result);
-    expect(
-      report.auditable_metadata?.packages.map(({ name, features }) => [
-        name,
-        features,
-      ]),
-    ).toEqual([
-      ["selected", ["default", "serde"]],
-      ["unknown", null],
-      ["empty", []],
-      ["app", null],
-    ]);
-    const response = await call("inspect_rust_binary", { path });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    expectCliMcpEvidenceParity(evidence, response.structuredContent, path);
-    await client.ping();
-  },
-);
-
-cliTest(
-  "distinguishes compressed ELF names, unknown names and an absent dependency section",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory(
-      "rea-rust-elf-compressed-names-",
-    );
-    for (const fixture of [
-      { name: "zlib", type: 1, supported: true },
-      { name: "zstd", type: 2, supported: true },
-      { name: "unknown", type: 3, supported: false },
-      { name: "absent", type: null, supported: false },
-    ]) {
-      const path = join(root, `${fixture.name}.elf`);
-      await writeFile(
-        path,
-        fixture.type === null
-          ? createRustImage({ format: "elf", omitSection: true })
-          : compressRustElfSectionNames(
-              createRustImage({ format: "elf" }),
-              fixture.type,
-            ),
-      );
-      const evidence = await inspectRustCliEvidence(cli, path);
-      const report = rustBinarySchema.parse(evidence.normalized_result);
-      if (fixture.supported) {
-        expect(report.auditable_metadata).toMatchObject({
-          section_name: ".dep-v0",
-          packages: expectedAuditablePackages(),
-          dependency_edges: [{ from_index: 1, to_index: 0 }],
-        });
-      } else if (fixture.name === "absent") {
-        expect(report.auditable_metadata).toBeNull();
-        expect(report.limitations.join("\n")).toContain(
-          "does not mean the binary has no dependencies",
-        );
-      } else {
-        expect(report.auditable_metadata).toBeNull();
-        expect(report.limitations.join("\n")).toMatch(
-          /section names.*unavailable.*compression type 3.*unsupported/iu,
-        );
-        expect(report.limitations.join("\n")).toContain(
-          "The presence of .dep-v0 could not be determined",
-        );
-        expect(report.limitations.join("\n")).not.toContain(
-          "No .dep-v0 section was found",
-        );
-      }
-    }
-  },
-);
-
-cliTest(
-  "keeps arm64_32 in Rust CLI Evidence when dependency metadata is absent",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-rust-arm64-32-");
-    const path = join(root, "watchos-object");
-    const bytes = createRustImage({
-      format: "macho",
-      omitSection: true,
-      includeRustc: false,
-    });
-    bytes.writeUInt32LE(0x0200000c, 4);
-    await writeFile(path, bytes);
-
-    const evidence = await inspectRustCliEvidence(cli, path);
-    expect(evidence.subject).toMatchObject({
-      identity: { format: "mach-o", architecture: "arm64_32" },
-    });
-    expect(rustBinarySchema.parse(evidence.normalized_result)).toMatchObject({
-      architecture: "arm64_32",
-      bits: 64,
-      auditable_metadata: null,
-      rustc_commit: null,
-    });
-  },
-);
-
-cliTest(
-  "preserves an unknown cargo-auditable revision and reports its fallback",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-rust-cli-unknown-format-");
-    const path = join(root, "sample");
-    const payload = rustDependencyPayload({
-      format: 4,
-      packages: [
-        { name: "sample", version: "0.1.0", source: "local", root: true },
-      ],
-    });
-    await writeFile(path, createRustImage({ format: "elf", payload }));
-    const evidence = await inspectRustCliEvidence(cli, path);
-    const report = rustBinarySchema.parse(evidence.normalized_result);
-    expect(report.auditable_metadata?.format_version).toBe(4);
-    expect(report.limitations.join("\n")).toContain(
-      "highest known preceding revision (1)",
-    );
-    expect(report.limitations.join("\n")).toContain(
-      "this specific revision has not been independently verified",
-    );
-  },
-);
-
-cliTest(
-  "rejects duplicate Rust dependency JSON through CLI and stdio MCP",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-rust-cli-duplicate-json-");
-    const { client, call } = await connectLocalToolsMcp();
-    const path = join(root, "duplicate.elf");
-    await writeFile(
-      path,
-      createRustImage({
-        format: "elf",
-        payload: deflateSync(Buffer.from('{"packages":[],"packages":[]}')),
-        includeRustc: false,
-      }),
-    );
-
-    const result = await cli.run({
-      arguments: ["inspect-rust-binary", path, "--json"],
-    });
-    expect(result.exitCode).toBe(1);
-    expect(result.json).toMatchObject({
-      code: "unsupported_target",
-      details: { operation: "inspect_rust_binary" },
-    });
-    const response = await call("inspect_rust_binary", { path });
-    expect(parseMcpToolError(response).error).toMatchObject({
-      code: "unsupported_target",
-      details: { operation: "inspect_rust_binary" },
-    });
-    await client.ping();
-  },
-);
-
 function padRustPeDependencySection(bytes: Buffer, alignment: number): void {
   bytes.writeUInt32LE(alignment, 152 + 36);
   bytes.writeUInt32LE(0, 264 + 8);
@@ -317,44 +43,64 @@ function padRustPeDependencySection(bytes: Buffer, alignment: number): void {
 }
 
 cliTest(
-  "reads PE cargo-auditable data padded to FileAlignment through CLI and MCP",
+  "reports the measured Rust input size for an exact CLI and MCP retry",
   async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-rust-cli-pe-padding-");
-    const { client, call } = await connectLocalToolsMcp();
-    const path = join(root, "padded.exe");
-    const bytes = createRustImage({ format: "pe", includeRustc: false });
-    const compressedBytes = rustDependencyPayload().length;
-    const alignedSize = 512;
-    expect(compressedBytes).toBeLessThan(alignedSize);
-    padRustPeDependencySection(bytes, alignedSize);
+    const root = await createTestTempDirectory("rea-rust-cli-input-size-");
+    const path = join(root, "selected.elf");
+    const bytes = createRustImage({ format: "elf" });
     await writeFile(path, bytes);
+    const required = bytes.length;
+    const requested = required - 1;
+    const inspect = (input_bytes: number) =>
+      cli.run({
+        arguments: [
+          "inspect-rust-binary",
+          path,
+          "--producer-limits",
+          JSON.stringify({ input_bytes }),
+          "--json",
+        ],
+      });
 
-    const evidence = await inspectRustCliEvidence(cli, path);
-    const metadata = rustBinarySchema.parse(
-      evidence.normalized_result,
-    ).auditable_metadata;
-    expect(metadata).toMatchObject({
-      file_offset: 1024,
-      section_bytes: alignedSize,
-      compressed_bytes: compressedBytes,
-      packages: expectedAuditablePackages(),
+    const refusal = {
+      code: "resource_constraint",
+      details: {
+        resource: "file-size",
+        reported_limits: {
+          maximum_input_bytes: requested,
+          observed_file_bytes: required,
+        },
+        limit: {
+          parameter: "producer_limits.input_bytes",
+          required_value: required,
+        },
+      },
+    };
+    const rejected = await inspect(requested);
+    expect(rejected.exitCode).toBe(1);
+    expect(rejected.json).toMatchObject(refusal);
+    const { call } = await connectLocalToolsMcp();
+    const mcpRefusal = await call("inspect_rust_binary", {
+      path,
+      producer_limits: { input_bytes: requested },
     });
-    expect(evidence.limitations).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining(
-          "max_dependency_inflate_ratio=64 times the consumed compressed-stream length",
-        ),
-      ]),
+    expect(parseMcpToolError(mcpRefusal).error).toMatchObject(refusal);
+
+    const retry = await inspect(required);
+    expect(retry.exitCode, retry.stderr).toBe(0);
+    const evidence = toolContract("inspect_rust_binary").outputSchema.parse(
+      retry.json,
     );
-    expect(evidence.locations).toContainEqual({
-      kind: "file-offset-range",
-      start: 1024,
-      end: 1536,
+    expect(
+      rustBinarySchema.parse(evidence.normalized_result).auditable_metadata
+        ?.packages,
+    ).toMatchObject(expectedAuditablePackages());
+    const mcpRetry = await call("inspect_rust_binary", {
+      path,
+      producer_limits: { input_bytes: required },
     });
-    const response = await call("inspect_rust_binary", { path });
-    expect(response.isError, JSON.stringify(response)).not.toBe(true);
-    expectCliMcpEvidenceParity(evidence, response.structuredContent, path);
-    await client.ping();
+    expect(mcpRetry.isError).not.toBe(true);
+    expectCliMcpEvidenceParity(evidence, mcpRetry.structuredContent, path);
   },
 );
 

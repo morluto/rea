@@ -4,7 +4,6 @@ import {
 } from "../../../scripts/lib/verifier-cleanup.mjs";
 import { access, rm } from "node:fs/promises";
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished, vi } from "vitest";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -21,8 +20,8 @@ import {
 import { silentLogger } from "../../../src/logger.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const createTemporaryRoot = (): Promise<string> =>
   createTestTempDirectory("rea-mcp-process-cleanup-retry-");
@@ -54,15 +53,11 @@ const connectSession = async () => {
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
-    { name: "process-cleanup-retry", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "process-cleanup-retry",
+    version: "1",
+  });
   onTestFinished(() => closeSession({ client, server, session }));
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   return { client, server, session };
 };
 

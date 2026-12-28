@@ -35,6 +35,23 @@ type InjectedSpawnProcess = NonNullable<
   RizinTestManagerOptions["spawnProcess"]
 >;
 
+export const rizinCommandLoop = (
+  reply: string,
+  readyFrame = '"\\0"',
+): string => `process.stdout.write(${readyFrame});
+let input = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  input += chunk;
+  for (;;) {
+    const boundary = input.indexOf("\\n");
+    if (boundary < 0) break;
+    const line = input.slice(0, boundary);
+    input = input.slice(boundary + 1);
+    ${reply}
+  }
+});`;
+
 export const incompleteStop: typeof stopOwnedDebuggerProcess = async (
   session,
   name,

@@ -71,6 +71,21 @@ describe("DWARF compile-unit schema", () => {
     ).toBe(false);
   });
 
+  it("lets absent debug info leave coverage partial but holds no units", () => {
+    const unread = {
+      ...report,
+      coverage: { status: "partial", reason: "Type units were not read." },
+    };
+    expect(dwarfUnitsSchema.safeParse(unread).success).toBe(true);
+    expect(
+      dwarfUnitsSchema.safeParse({
+        ...unread,
+        total_units: 1,
+        page: { ...report.page, offset: 1 },
+      }).error?.issues,
+    ).toEqual([expect.objectContaining({ path: ["debug_info"] })]);
+  });
+
   it("admits offsets past 100000 and requires next_offset to follow the page", () => {
     expect(
       inspectDwarfUnitsInputSchema.parse({

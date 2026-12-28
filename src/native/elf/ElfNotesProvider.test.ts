@@ -180,16 +180,20 @@ describe("ELF note provider failures", () => {
   it("keeps a caller file-size budget distinct from host memory", async () => {
     const root = await createTestTempDirectory("rea-elf-note-file-budget-");
     const path = join(root, "program");
-    await writeFile(path, elfNoteFixture({ ownership: "program" }));
+    const bytes = elfNoteFixture({ ownership: "program" });
+    await writeFile(path, bytes);
     const result = await inspect(path, { max_file_bytes: 64 });
     if (result.ok) throw new Error("Expected a file-size refusal");
-    const error = result.error as AnalysisResourceConstraintError;
+    if (!(result.error instanceof AnalysisResourceConstraintError))
+      throw result.error;
+    const error = result.error;
     expect(error.resource).toBe("file-size");
     const projected = projectAnalysisError(error);
     expect(projected.retryable).toBe(false);
     expect(projected.details?.reported_limits).toEqual({
       boundary: "max_file_bytes",
       maximum: 64,
+      required: String(bytes.length),
     });
   });
 

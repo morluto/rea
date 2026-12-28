@@ -14,10 +14,7 @@ it.each(
       ["gemini", "skill root alias", false],
       ["gemini", "skill traversal", false],
       ["gemini", "owned child", true],
-      ["copilot", "relative path", false],
       ["copilot", "sibling", false],
-      ["copilot", "skill traversal", false],
-      ["copilot", "owned child", true],
       ["qwen", "relative path", false],
       ["qwen", "profile traversal", false],
       ["qwen", "profile root alias", false],
@@ -49,7 +46,7 @@ export async function createVerifierCommands(){return {
     const skills=join(client==='gemini'?profile:options.env.HOME,'.agents','skills');
     const skill=join(skills,'reverse-engineer-anything');
     const config=join(profile,client==='gemini'?'.gemini/settings.json':client==='copilot'?'mcp-config.json':'settings.json');
-    const candidate=kind==='relative path'?'relative/AGENTS.md':kind==='profile root alias'?profile+'/child/..':kind==='skill root alias'?skills+'/child/..':kind==='profile traversal'?profile+'/../outside/AGENTS.md':kind==='skill traversal'?(client==='copilot'?skill:skills)+'/../outside/AGENTS.md':kind==='sibling'?skill+'-sibling/AGENTS.md':kind==='profile child'?config:join(skill,'SKILL.md');
+    const candidate=kind==='relative path'?'relative/AGENTS.md':kind==='profile root alias'?profile+'/child/..':kind==='skill root alias'?skills+'/child/..':kind==='profile traversal'?profile+'/../outside/AGENTS.md':kind==='skill traversal'?skills+'/../outside/AGENTS.md':kind==='sibling'?skill+'-sibling/AGENTS.md':kind==='profile child'?config:join(skill,'SKILL.md');
     const selectedSkill=(kind==='skill traversal'||kind==='skill root alias')&&client==='gemini'?candidate:join(skill,'SKILL.md');
     const actions=client==='qwen'?[{target:candidate}]:[{target:config},{target:client==='copilot'?skill:selectedSkill},{target:candidate}];
     return {stdout:JSON.stringify({status:'planned',plannedActions:actions}),stderr:''};

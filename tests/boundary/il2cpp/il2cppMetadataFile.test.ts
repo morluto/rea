@@ -5,9 +5,12 @@ import {
 import { describe, expect, it } from "vitest";
 import {
   il2cppIndexWidth,
-  il2cppMetadataRecordBytes,
   readIl2cppMetadataSteps,
 } from "../../../src/il2cpp/Il2cppMetadataFile.js";
+import {
+  FIXED_INDEX_WIDTHS,
+  il2cppMetadataRecords,
+} from "../../../src/il2cpp/Il2cppMetadataLayout.js";
 import {
   readIl2cppMetadata,
   readIl2cppMetadataForLinking,
@@ -503,29 +506,85 @@ describe("IL2CPP index widths", () => {
     expect(
       [0, 255, 256, 65535, 65536].map((entries) => il2cppIndexWidth(entries)),
     ).toEqual([1, 1, 2, 2, 4]);
-    expect(
-      il2cppMetadataRecordBytes(
-        {
-          type_definition: 2,
-          generic_container: 2,
-          parameter: 4,
-          type: 2,
-        },
-        39,
+  });
+
+  it.each([
+    [{ type_definition: 2, generic_container: 2, type: 2 }, 39, [76, 36, 30]],
+    [{}, "24.0", [104, 32, 56]],
+    [{}, "24.1", [100, 40, 52]],
+    [{}, 24, [92, 40, 32]],
+    [{}, 29, [88, 40, 32]],
+    [{}, 31, [88, 40, 36]],
+  ] as const)("sizes the records of %j in layout %s", (widths, id, sizes) => {
+    const { typeDefinitions, images, methods } = il2cppMetadataRecords(
+      { ...FIXED_INDEX_WIDTHS, ...widths },
+      id,
+    );
+    expect([typeDefinitions.bytes, images.bytes, methods.bytes]).toEqual(sizes);
+  });
+});
+
+describe("IL2CPP global-metadata version 24 with a 272-byte header", () => {
+  const layouts = ["24.0", "24.1"] as const;
+
+  it.each(layouts)("reads the same rows from layout %s", (earlyLayout) => {
+    const options = { propertiesAndEvents: true, genericOwners: true };
+    const fixture = createIl2cppMetadataFixture({ ...options, earlyLayout });
+    const { version_layout, sections, ...rows } = readIl2cppMetadata(
+      fixture.bytes,
+    );
+    const { sections: _, ...expected } = readIl2cppMetadata(
+      createIl2cppMetadataFixture({ ...options, version: 24 }).bytes,
+    );
+    expect(version_layout).toBe(earlyLayout);
+    expect(sections[0]!.offset).toBe(272);
+    expect(sections.slice(19, 22).map(({ name }) => name)).toEqual([
+      "typeDefinitions",
+      "rgctxEntries",
+      "images",
+    ]);
+    expect(rows).toEqual(expected);
+  });
+
+  it("names the layout, not damage, when the records fit neither", () => {
+    const fixture = createIl2cppMetadataFixture({ earlyLayout: "24.0" });
+    rejects(
+      mutated(
+        (target, bytes) =>
+          bytes.writeInt32LE(
+            target.section("methods").size - 4,
+            target.header("methods", "size"),
+          ),
+        fixture,
       ),
-    ).toEqual({ typeDefinitions: 76, images: 36, methods: 30 });
-    const fixed = {
-      type_definition: 4,
-      generic_container: 4,
-      parameter: 4,
-      type: 4,
-    } as const;
-    expect(il2cppMetadataRecordBytes(fixed, 29)).toEqual({
-      typeDefinitions: 88,
-      images: 40,
-      methods: 32,
+      "unsupported-layout",
+      "unsupported",
+    );
+    rejects(fixture.bytes.subarray(0, 270), "truncated-header", "truncated");
+  });
+
+  it("rejects a header whose record table sizes fit both early layouts", () => {
+    const fixture = createIl2cppMetadataFixture({ earlyLayout: "24.0" });
+    const bytes = mutated((target, output) => {
+      const recordTables = [
+        "typeDefinitions",
+        "images",
+        "methods",
+        "fields",
+        "properties",
+        "events",
+        "parameters",
+      ] as const;
+      for (const table of recordTables) {
+        output.writeInt32LE(0, target.header(table, "size"));
+      }
+    }, fixture);
+
+    expect(failure(bytes)).toMatchObject({
+      reason: "unsupported-layout",
+      kind: "unsupported",
+      message: expect.stringContaining("record tables of this file fit both"),
     });
-    expect(il2cppMetadataRecordBytes(fixed, 31).methods).toBe(36);
   });
 });
 

@@ -1,6 +1,8 @@
 import { noProviderEffects } from "../../fixtures/analysisExecution.js";
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
 import { expect, it, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { createEvidence } from "../../../src/domain/evidence.js";
 import { ok, err } from "../../../src/domain/result.js";
@@ -24,11 +26,13 @@ it("refuses a pre-cancelled debugger command before dispatch and retires the tar
   const [target] = await createBinarySessionTargets();
   const provider = { id: "fixture", name: "Fixture", version: null };
   const close = vi.fn(async () => ok(null));
-  const session = createTestBinarySession(() => ({
-    execute: async (operation) =>
-      ok(createAnalysisExecution(operation, provider)),
-    close,
-  }));
+  const session = closedAfterTest(
+    createTestBinarySession(() => ({
+      execute: async (operation) =>
+        ok(createAnalysisExecution(operation, provider)),
+      close,
+    })),
+  );
   const evidence = createEvidence(unknownTarget("not-observed"), provider, {
     operation: "gdb_console",
     parameters: { command: "info files" },
@@ -46,26 +50,22 @@ it("refuses a pre-cancelled debugger command before dispatch and retires the tar
     );
 
   expect((await session.open(target)).ok).toBe(true);
-  try {
-    expect(await call(AbortSignal.abort(reason))).toMatchObject({
-      ok: false,
-      error: {
-        _tag: "AnalysisCancelledError",
-        cause: reason,
-        operation: "gdb_console",
-      },
-    });
-    expect(execute).not.toHaveBeenCalled();
-    expect(close).not.toHaveBeenCalled();
-    expect(session.activeTarget()?.path).toBe(target);
+  expect(await call(AbortSignal.abort(reason))).toMatchObject({
+    ok: false,
+    error: {
+      _tag: "AnalysisCancelledError",
+      cause: reason,
+      operation: "gdb_console",
+    },
+  });
+  expect(execute).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+  expect(session.activeTarget()?.path).toBe(target);
 
-    expect(await call()).toEqual(ok(evidence));
-    expect(execute).toHaveBeenCalledOnce();
-    expect(close).toHaveBeenCalledOnce();
-    expect(session.activeTarget()).toBeUndefined();
-  } finally {
-    await session.close();
-  }
+  expect(await call()).toEqual(ok(evidence));
+  expect(execute).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  expect(session.activeTarget()).toBeUndefined();
 });
 
 it.each(["completed", "failed"] as const)(
@@ -263,37 +263,35 @@ it("resolves nested unowned child cleanup errors after the client confirms retry
     child("hopper", "address_name", first),
     child("auxiliary", "procedure_info", second),
   ]);
-  const session = createTestBinarySession((target) => {
-    const client = composite.createClient(target);
-    let initialized = false;
-    return {
-      ...client,
-      execute: async (operation, parameters, options) => {
-        if (!initialized && operation === "health") {
-          initialized = true;
-          await client.execute("address_name", {});
-          await client.execute("procedure_info", {});
-        }
-        return client.execute(operation, parameters, options);
-      },
-    };
-  });
+  const session = closedAfterTest(
+    createTestBinarySession((target) => {
+      const client = composite.createClient(target);
+      let initialized = false;
+      return {
+        ...client,
+        execute: async (operation, parameters, options) => {
+          if (!initialized && operation === "health") {
+            initialized = true;
+            await client.execute("address_name", {});
+            await client.execute("procedure_info", {});
+          }
+          return client.execute(operation, parameters, options);
+        },
+      };
+    }),
+  );
   expect((await session.open(target)).ok).toBe(true);
-  try {
-    const result = await runWithExternalMutationAdmission(
-      session,
-      "gdb_console",
-      undefined,
-      async () => ok(null),
-      undefined,
-    );
-    if (result.ok) throw new Error("Expected cleanup failure");
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect((await session.close()).ok).toBe(true);
-    expect(first.cleanupIncomplete).toBe(false);
-    expect(second.cleanupIncomplete).toBe(false);
-    expect(result.error.cleanupIncomplete).toBe(false);
-  } finally {
-    await session.close();
-  }
+  const result = await runWithExternalMutationAdmission(
+    session,
+    "gdb_console",
+    undefined,
+    async () => ok(null),
+    undefined,
+  );
+  if (result.ok) throw new Error("Expected cleanup failure");
+  expect(result.error.cleanupIncomplete).toBe(true);
+  expect((await session.close()).ok).toBe(true);
+  expect(first.cleanupIncomplete).toBe(false);
+  expect(second.cleanupIncomplete).toBe(false);
+  expect(result.error.cleanupIncomplete).toBe(false);
 });

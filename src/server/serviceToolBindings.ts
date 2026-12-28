@@ -34,7 +34,7 @@ import {
 } from "./captures/packetCaptureToolBindings.js";
 import type { FirmwareAnalysisService } from "../application/firmware/FirmwareAnalysisService.js";
 import { recordEvidenceSources } from "../application/investigation/recordEvidenceSources.js";
-import type { JavaScriptRecoveryService } from "../application/javascript/JavaScriptRecoveryService.js";
+import { bindJavaScriptRecoveryTools } from "./javascriptRecoveryToolBindings.js";
 import { bindSignalRecordingTools } from "./signals/signalRecordingToolBindings.js";
 import { OFFLINE_INSPECTION_TOOL_BINDINGS } from "./offlineInspectionToolBindings.js";
 import type { BinarySessionPort } from "../application/binary/BinarySessionPort.js";
@@ -130,8 +130,8 @@ import type { ToolContract } from "../contracts/toolContractTypes.js";
 import { retainedSummaryDelivery } from "./retainedSummaryDelivery.js";
 import {
   CLOSE_RETRY,
-  closeWithProcessResources,
-  resetCleanupRetry,
+  closeWithSessionResources,
+  sessionResourceCleanupRetry,
   type SessionLifecycleOptions,
 } from "./sessionLifecycle.js";
 import {
@@ -404,7 +404,11 @@ const SERVICE_TOOL_BINDINGS = {
           if (!ready.ok) return ready;
           const inspected = await service.inspect(input, options);
           return inspected.ok
-            ? delivery.projectEvidence(parameters, inspected.value)
+            ? delivery.projectEvidence(
+                parameters,
+                inspected.value,
+                options.signal,
+              )
             : inspected;
         },
       },
@@ -430,22 +434,17 @@ const SERVICE_TOOL_BINDINGS = {
         }),
     },
   })) satisfies Bind<ArtifactResourceScope>,
-  javascriptRecovery: ((service) => ({
-    recover_javascript_sources: {
-      admission: "sdk",
-      run: (input, options) => service.recover(input, options),
-    },
-  })) satisfies Bind<JavaScriptRecoveryService>,
+  javascriptRecovery: bindJavaScriptRecoveryTools,
   guidance: ((resources) => ({
     search_guidance: {
       admission: "application",
-      value: async (input) =>
-        jsonValueResult(await searchGuidance(input, resources)),
+      value: async (input, { signal }) =>
+        jsonValueResult(await searchGuidance(input, resources, signal)),
     },
     read_guidance_section: {
       admission: "application",
-      value: async (input) =>
-        jsonValueResult(await readGuidanceSection(input, resources)),
+      value: async (input, { signal }) =>
+        jsonValueResult(await readGuidanceSection(input, resources, signal)),
     },
   })) satisfies Bind<ArtifactResourceScope>,
   cutter: bindCutterTools satisfies Bind<CutterToolOptions>,
@@ -614,11 +613,11 @@ const SERVICE_TOOL_BINDINGS = {
   })) satisfies Bind<ProcessSessionCaptureOptions>,
   sessionLifecycle: ((options) => {
     const { session } = options;
-    const close = closeWithProcessResources(options);
+    const close = closeWithSessionResources(options);
     return {
       close_binary: {
         admission: "sdk",
-        value: async (input, { progress }) => {
+        value: async (input, { progress, signal }) => {
           const snapshotPath = input.snapshot_path;
           if (snapshotPath === undefined) {
             const closing = close(() =>
@@ -632,6 +631,7 @@ const SERVICE_TOOL_BINDINGS = {
           const closing = close(() =>
             session.closeWithSnapshot(snapshotPath, input.overwrite, {
               progress,
+              signal,
               cleanupRetry: CLOSE_RETRY,
             }),
           );
@@ -654,7 +654,11 @@ const SERVICE_TOOL_BINDINGS = {
               : { savePath: input.save_path }),
             overwrite: input.overwrite,
             signal,
-            retryCleanup: resetCleanupRetry(options, "reset_investigation"),
+            retryCleanup: sessionResourceCleanupRetry(
+              options,
+              "reset_investigation",
+              signal,
+            ),
           }),
       },
     };
@@ -718,7 +722,11 @@ const SERVICE_TOOL_BINDINGS = {
           if (!ready.ok) return ready;
           const inspected = await service.inspect(input, options);
           return inspected.ok
-            ? delivery.projectEvidence(parameters, inspected.value)
+            ? delivery.projectEvidence(
+                parameters,
+                inspected.value,
+                options.signal,
+              )
             : inspected;
         },
       },

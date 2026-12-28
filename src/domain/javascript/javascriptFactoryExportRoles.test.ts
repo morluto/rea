@@ -122,6 +122,32 @@ it.each([
   }).toEqual({ exports: conventionExports(factory), status: "complete" });
 });
 
+const webpack4Runtime = `var n={};n.d=function(e,t,r){n.o(e,t)||Object.defineProperty(e,t,{enumerable:!0,get:r})},n.r=function(e){"undefined"!=typeof Symbol&&Symbol.toStringTag&&Object.defineProperty(e,Symbol.toStringTag,{value:"Module"}),Object.defineProperty(e,"__esModule",{value:!0})},n.o=function(e,t){return Object.prototype.hasOwnProperty.call(e,t)};`;
+
+it.each([
+  [
+    `function(e,t,n){"use strict";n.r(t),n.d(t,"a",(function(){return o})),n.d(t,"default",(function(){return i}));var o=1;function i(){}}`,
+    ["a", "default"],
+  ],
+  [
+    `function(module, __webpack_exports__, __webpack_require__) { "use strict"; __webpack_require__.r(__webpack_exports__); __webpack_require__.d(__webpack_exports__, "parse", function() { return parse; }); const parse = (value) => value; }`,
+    ["parse"],
+  ],
+  [
+    `function(e,t,n){"use strict";var r={};n.d(r,"ghost",function(){return 1}),n.d(t,"real",function(){return 2})}`,
+    ["real"],
+  ],
+])("retains webpack 4 named export getters in %s", (factory, names) => {
+  const chunk = `(window.webpackJsonp=window.webpackJsonp||[]).push([[0],{RQdL:${factory}}]);`;
+  const exports: object = runInNewContext(
+    `${chunk}${webpack4Runtime}var m={exports:{}};window.webpackJsonp[0][1].RQdL.call(m.exports,m,m.exports,n);m.exports`,
+    { window: {} },
+  );
+  expect(Object.keys(exports).sort()).toEqual(names);
+  const analysis = analyzeJavaScriptStaticSource(chunk);
+  expect(analysis.bundler_registrations[0]?.modules[0]?.exports).toEqual(names);
+});
+
 it("ignores unordered replacements of a non-export member write", () => {
   const analysis = analyzeJavaScriptStaticSource(
     webpackChunk("(e, t) { e.id = 1; for (const k of [1]) { e = {}; } }"),

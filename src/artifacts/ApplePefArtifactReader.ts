@@ -1,4 +1,4 @@
-import { admitPositionalRegionBytes } from "./artifactExpansionAdmission.js";
+import { admitRepeatedStoredRanges } from "./artifactExpansionAdmission.js";
 import {
   applePefMetadataSchema,
   type ApplePefEntryMetadata,
@@ -119,8 +119,9 @@ export class ApplePefArtifactReader extends PositionalArtifactReader<ApplePefMet
         field: "header",
       });
 
-    admitPositionalRegionBytes(
-      inspection.entries.filter((entry) => entry.in_bounds),
+    admitRepeatedStoredRanges(
+      inspection.entries,
+      (entry) => (entry.in_bounds ? entry.length : null),
       initial.size,
       this.expandedBytes,
     );

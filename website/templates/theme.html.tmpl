@@ -5,7 +5,7 @@
     try {
       theme = localStorage.getItem("rea-theme");
     } catch {}
-    // Dark unless the visitor picked light with the switch.
+
     if (theme !== "light") theme = "dark";
     document.documentElement.dataset.theme = theme;
     const metadata = document.querySelector('meta[name="theme-color" i]');

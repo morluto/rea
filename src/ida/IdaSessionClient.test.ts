@@ -1,4 +1,8 @@
-import { createIdaMcpConnection } from "./IdaMcpConnection.js";
+import {
+  createIdaMcpConnection,
+  decodeIdaToolResult,
+  type IdaMcpConnection,
+} from "./IdaMcpConnection.js";
 import { createHash } from "node:crypto";
 import {
   mkdir,
@@ -35,7 +39,10 @@ import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { registerIdaFixtureCleanup } from "../../tests/fixtures/idaFixtureCleanup.js";
 import { idaConnectionDependencies } from "../../tests/support/idaConnectionDependencies.js";
 import { encryptedMacho } from "../domain/apple/machoEncryption.fixture.js";
-import { cancelReadWithFailingClose } from "../../tests/support/cancelReadWithFailingClose.js";
+import {
+  cancelReadWithFailingClose,
+  expectCancelledReadCleanup,
+} from "../../tests/support/cancelReadWithFailingClose.js";
 import type { BinaryTarget } from "../domain/binaryTargetTypes.js";
 
 const roots: string[] = [];
@@ -271,6 +278,148 @@ describe("headless IDA producer pagination", () => {
       native_value_flow: null,
     });
     await client.close();
+  });
+});
+
+describe("headless IDA truncated string search pages", () => {
+  const query = { pattern: "needle", case_sensitive: true };
+  const firstPage = {
+    matches: [{ addr: "0x3000", string: "needle first" }],
+    cursor: { next: 1 },
+  };
+  const downloadHint = "Retrieve the full result from the upstream server.";
+  const truncatedPage = () =>
+    decodeIdaToolResult({
+      content: [],
+      structuredContent: {
+        matches: [{ addr: "0x3001", string: "needle preview" }],
+        cursor: { done: true },
+      },
+      _meta: {
+        ida_mcp: { output_truncated: true, download_hint: downloadHint },
+      },
+    });
+
+  it("retries explicit truncation at the same cursor with a smaller page", async () => {
+    const { producer, client } = await fixture("headless");
+    producer.overrideCall = (name, args) => {
+      if (name !== "find_regex") return undefined;
+      if (args.offset === 0) return firstPage;
+      if (args.offset === 1 && args.limit === 100) return truncatedPage();
+      if (args.offset === 1)
+        return {
+          matches: [{ addr: "0x3001", string: "needle second" }],
+          cursor: { next: 73 },
+        };
+      return {
+        matches: [{ addr: "0x3002", string: "needle third" }],
+        cursor: { done: true },
+      };
+    };
+    try {
+      const result = await client.execute("search_strings", query);
+      if (!result.ok) throw result.error;
+      expect(result.value.result).toEqual([
+        { address: "0x3000", value: "needle first" },
+        { address: "0x3001", value: "needle second" },
+        { address: "0x3002", value: "needle third" },
+      ]);
+      expect(JSON.stringify(result.value.rawResult)).not.toContain(
+        "needle preview",
+      );
+      expect(
+        producer.calls
+          .filter(({ name }) => name === "find_regex")
+          .map(({ args: { pattern, offset, limit } }) => [
+            pattern,
+            offset,
+            limit,
+          ]),
+      ).toEqual([
+        ["needle", 0, 100],
+        ["needle", 1, 100],
+        ["needle", 1, 50],
+        ["needle", 73, 50],
+      ]);
+    } finally {
+      await expectCleanClose(producer, client);
+    }
+  });
+
+  it.each(["one result", "page deadline"] as const)(
+    "retains complete earlier Evidence when truncation retries stop at %s",
+    async (stop) => {
+      const { producer, client } = await fixture("headless");
+      let elapsedMs = 0;
+      const clock = vi
+        .spyOn(performance, "now")
+        .mockImplementation(() => elapsedMs);
+      const call = vi.spyOn(producer as IdaMcpConnection, "call");
+      producer.overrideCall = (name, args) => {
+        if (name !== "find_regex") return undefined;
+        if (args.offset === 0) return firstPage;
+        if (stop === "page deadline") elapsedMs += 600;
+        return truncatedPage();
+      };
+      try {
+        const result = await client.execute("search_strings", query);
+        if (result.ok) throw new Error("Expected truncation failure");
+        expect(result.error).toBeInstanceOf(AnalysisProtocolError);
+        expect(result.error.message).toContain(downloadHint);
+        expect(result.error.partialObservation).toMatchObject({
+          normalized_result: {
+            status: "partial",
+            observations: expect.arrayContaining([
+              expect.objectContaining({
+                tool: "find_regex",
+                result: firstPage,
+              }),
+            ]),
+          },
+        });
+        expect(JSON.stringify(result.error.partialObservation)).not.toContain(
+          "needle preview",
+        );
+        const attempts = call.mock.calls.filter(
+          ([name, args]) => name === "find_regex" && args.offset === 1,
+        );
+        expect(attempts.map(([, args]) => args.limit)).toEqual(
+          stop === "one result" ? [100, 50, 25, 12, 6, 3, 1] : [100, 50],
+        );
+        if (stop === "page deadline")
+          expect(attempts[1]?.[2]?.timeoutMs).toBe(400);
+      } finally {
+        clock.mockRestore();
+        await expectCleanClose(producer, client);
+      }
+    },
+  );
+
+  it("honors caller cancellation before issuing a truncation retry", async () => {
+    const { producer, client } = await fixture("headless");
+    const controller = new AbortController();
+    const reason = { request: "cancel string search retry" };
+    producer.overrideCall = (name, args) => {
+      if (name !== "find_regex") return undefined;
+      if (args.offset === 0) return firstPage;
+      queueMicrotask(() => controller.abort(reason));
+      return truncatedPage();
+    };
+    try {
+      const result = await client.execute("search_strings", query, {
+        signal: controller.signal,
+      });
+      if (result.ok) throw new Error("Expected cancellation");
+      expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+      expect(result.error.cause).toBe(reason);
+      expect(
+        producer.calls
+          .filter(({ name }) => name === "find_regex")
+          .map(({ args }) => args.offset),
+      ).toEqual([0, 1]);
+    } finally {
+      await expectCleanClose(producer, client);
+    }
   });
 });
 
@@ -2361,23 +2510,11 @@ describe("IDA results on an encrypted Mach-O slice", () => {
 
   it("reports a cancelled encryption read with the descriptor cleanup it left, then releases it at close", async () => {
     const { client, path } = await openEncrypted("attached");
-    const controller = new AbortController();
-    const reason = new Error("caller cancelled");
-    const fault = await cancelReadWithFailingClose(path, controller, reason);
-    const result = await client.execute(
-      "health",
-      {},
-      { signal: controller.signal },
+    await expectCancelledReadCleanup(
+      path,
+      (signal) => client.execute("health", {}, { signal }),
+      () => client.close(),
     );
-    if (result.ok) throw new Error("Expected cancellation");
-    expect(result.error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
-    expect(result.error.cleanupPrimary?.cause).toBe(reason);
-    expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.cleanupResources).toContain(path);
-    fault.release();
-    expect(await client.close()).toMatchObject({ ok: true });
-    expect(fault.state.closeAttempts).toBe(2);
-    expect(result.error.cleanupIncomplete).toBe(false);
   });
 
   it("answers no ready-only request until an encryption read completes", async () => {

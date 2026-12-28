@@ -16,10 +16,16 @@ export const objectBody = (body: JsonValue | undefined) => {
   return body;
 };
 
-export const servedFrom = (rows: readonly TimedCaptureRow[] = BOOK_ROWS) => {
-  const { source, state } = environmentStateServeInputs(
-    environmentStateServeFixture(timedCaptureEvidence(rows)),
+export const servedFrom = (rows: readonly TimedCaptureRow[] = BOOK_ROWS) =>
+  serveInputs(
+    environmentStateServeInputs(
+      environmentStateServeFixture(timedCaptureEvidence(rows)),
+    ),
   );
+export const serveInputs = ({
+  source,
+  state,
+}: ReturnType<typeof environmentStateServeInputs>) => {
   const store = new EnvironmentStateStore(state);
   const respond = environmentToolAnswer(source, store);
   const call = (name: string, args: ReplayArguments) => {

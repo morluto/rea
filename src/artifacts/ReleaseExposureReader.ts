@@ -1,5 +1,10 @@
 import { appendToMapList } from "../domain/appendToMapList.js";
 import {
+  hasVisibleNonMapPrefix,
+  mayHaveSourceMapPrefix,
+  mayHaveSourceMapText,
+} from "../domain/sourceMapPrefix.js";
+import {
   RELEASE_EXPOSURE_AUDIT_OPERATION as OPERATION,
   releaseExposureFailure,
 } from "./releaseExposure/releaseExposureFailures.js";
@@ -76,11 +81,8 @@ import {
   type InventoryOccurrence,
 } from "./releaseExposure/occurrencePaths.js";
 import {
-  hasVisibleNonMapPrefix,
   isSourceMapJsonObject,
   mapText,
-  mayHaveSourceMapPrefix,
-  mayHaveSourceMapText,
   namedMapReference,
   parsesAsSourceMap,
   type SourceMapReference,
@@ -141,7 +143,7 @@ import { appendCallerPath } from "../filesystem/callerPath.js";
 import {
   hasScheme,
   htmlUrlText,
-  percentDecodeBytes,
+  decodeInlineDataUrl,
   stripQueryAndFragment,
 } from "../domain/artifactPathSyntax.js";
 import { inspectSourceMapSourceContent } from "../domain/sourceMapFormat.js";
@@ -308,12 +310,31 @@ const scanDirectory = async (
       }),
   );
 
+type FileInventoryPhase = "opening" | "admitted" | "consuming";
+
+const rethrowFileInventoryFailure = (
+  cause: unknown,
+  phase: FileInventoryPhase,
+): void => {
+  if (phase === "consuming") throw cause;
+  rethrowReadFailure(cause, "container-identity");
+  if (cause instanceof ArtifactReaderFailure && cause.admission !== undefined)
+    throw cause;
+  if (phase === "admitted") return;
+  if (
+    !(cause instanceof ArtifactReaderFailure) ||
+    cause.reason === "path" ||
+    cause.reason === "io" ||
+    (cause.reason === "limit" && cause.boundary === "file-size")
+  )
+    throw cause;
+};
+
 const scanFile = async (
   path: string,
   context: ScanContext,
 ): Promise<ReleaseExposureScan> => {
-  let rootAdmitted = false;
-  let inventoryCompleted = false;
+  let phase: FileInventoryPhase = "opening";
   try {
     return await withArtifactInventoryMembersInScope(
       path,
@@ -330,11 +351,11 @@ const scanFile = async (
         maxRootFileBytes: context.maxFileBytes,
         retainRootSource: true,
         onRootAdmitted: () => {
-          rootAdmitted = true;
+          phase = "admitted";
         },
       },
       async (inventory, inventoryMembers) => {
-        inventoryCompleted = true;
+        phase = "consuming";
         const rawReadRoot = inventoryMembers.readRootBytes;
         const canStreamRoot =
           rawReadRoot !== undefined &&
@@ -373,23 +394,7 @@ const scanFile = async (
       },
     );
   } catch (cause) {
-    if (inventoryCompleted) throw cause;
-    rethrowReadFailure(cause, "container-identity");
-    if (!rootAdmitted) {
-      if (
-        !(cause instanceof ArtifactReaderFailure) ||
-        cause.admission !== undefined ||
-        cause.reason === "path" ||
-        cause.reason === "io" ||
-        (cause.reason === "limit" && cause.boundary === "file-size")
-      )
-        throw cause;
-    } else if (
-      cause instanceof ArtifactReaderFailure &&
-      cause.admission !== undefined
-    ) {
-      throw cause;
-    }
+    rethrowFileInventoryFailure(cause, phase);
   }
   const snapshot = await readStableArtifact(
     path,
@@ -1773,42 +1778,31 @@ const examineInlineMaps = (
       state.skippedMaps += 1;
       continue;
     }
-    try {
-      const dataUrl = new URL(url);
-      dataUrl.hash = "";
-      const serialized = dataUrl.href;
-      const comma = serialized.indexOf(",");
-      if (comma < 0) {
+    if (!complete) {
+      const raw = url.split("#", 1)[0] ?? "";
+      if (raw.slice(raw.indexOf(",") + 1).includes("\ufffd")) {
         state.skippedMaps += 1;
         continue;
       }
-      if (!complete) {
-        const raw = url.split("#", 1)[0] ?? "";
-        if (raw.slice(raw.indexOf(",") + 1).includes("\ufffd")) {
-          state.skippedMaps += 1;
-          continue;
-        }
-      }
-      const metadata = serialized.slice(0, comma);
-      const body = percentDecodeBytes(serialized.slice(comma + 1));
-      // Data URLs use forgiving base64: ASCII whitespace and omitted padding
-      // are valid, but other characters must not be silently dropped.
-      const decoded = /;base64$/iu.test(metadata)
-        ? Buffer.from(atob(body.toString("latin1")), "latin1")
-        : body;
-      if (decoded.length > MAX_RELEASE_EXPOSURE_SOURCE_MAP_BYTES) {
-        state.skippedMaps += 1;
-        continue;
-      }
-      state.mapsRead += 1;
-      readSourceMap(
-        state,
-        { kind: "javascript-source-map", location: member.location },
-        decoded,
-      );
-    } catch {
-      state.unparsedMaps += 1;
     }
+    const inline = decodeInlineDataUrl(
+      url,
+      MAX_RELEASE_EXPOSURE_SOURCE_MAP_BYTES,
+    );
+    if (inline.kind === "invalid") {
+      state.unparsedMaps += 1;
+      continue;
+    }
+    if (inline.kind !== "decoded") {
+      state.skippedMaps += 1;
+      continue;
+    }
+    state.mapsRead += 1;
+    readSourceMap(
+      state,
+      { kind: "javascript-source-map", location: member.location },
+      inline.bytes,
+    );
   }
 };
 

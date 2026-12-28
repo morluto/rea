@@ -174,18 +174,12 @@ it.each(scenarios)(
       vi.restoreAllMocks();
     });
 
-    const primary = await (async () => {
-      try {
-        for await (const _entry of reader.entries()) {
-          // Admission or its first fresh verification fails before any entry.
-        }
-      } catch (cause: unknown) {
-        return cause;
-      }
-      throw new Error("Expected reader initialization to fail");
-    })();
-    expect(primary).toBeInstanceOf(Error);
-    expect(causeChainContains(primary, statFailure)).toBe(true);
+    await expect(
+      reader.entries()[Symbol.asyncIterator]().next(),
+    ).rejects.toSatisfy(
+      (cause: unknown) =>
+        cause instanceof Error && causeChainContains(cause, statFailure),
+    );
 
     const release = await scope.release(owner);
     expect(release).toMatchObject({

@@ -70,6 +70,11 @@ describe.skipIf(process.platform !== "darwin")(
         expect(dispatch.json).toMatchObject({
           code: "capability_unavailable",
           retryable: false,
+          remediation: {
+            action: expect.stringContaining(
+              "No other available provider has confirmed support",
+            ),
+          },
           details: { selection_reason: "target_unsupported" },
         });
       },

@@ -57,10 +57,12 @@ when it also contains `SEGA` at `0x100`.
 - `external_ram`. The 12 raw bytes are always kept. When the field starts
   with `RA`, `present` is true and the stored `type`, `start` and `end` are
   reported even when the type byte is unknown; an unknown type also adds a
-  limitation. `access` and `battery_backed` are set only when the type byte is
-  one of `0xA0`, `0xB0`, `0xB8`, `0xE0`, `0xF0`, `0xF8`; otherwise they are
-  null. A field that does not start with `RA` reports `present: false` and
-  null structured fields.
+  limitation. `access` and `battery_backed` are set when the type byte is one
+  of `0xA0`, `0xB0`, `0xB8`, `0xE0`, `0xF0`, `0xF8`. For `0xE8`, the type
+  EEPROM saves use, `battery_backed` is true because the save is kept without
+  power, and `access` is null because the byte names no word or byte access.
+  For any other type byte both are null. A field that does not start with `RA`
+  reports `present: false` and null structured fields.
 - `region_style`: `letters` for `J`, `U`, `E`, `A` and `B`; `hex` for one hex
   digit, with `region_mask` 0 through 15; `ambiguous` for a single `A`, `B`
   or `E`, which is both a letter and a hex digit, with both readings kept in
@@ -116,6 +118,9 @@ coverage is `unknown` and a limitation names the problem:
   before its start.
 - Unprintable header bytes, unknown device characters, a 32X or Sega CD
   system string, and an SMD split flag (bit `0x40` set in header byte 2).
+- Nonzero bytes in the reserved part of the SMD copier header. The copier
+  header is not exposed as an entry, so those bytes are named by count and
+  first file offset instead.
 
 Check `checksum.summed_bytes` alongside `checksum.matches`. Even with
 complete inventory coverage, an odd number of bytes in the checksum

@@ -8,6 +8,8 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { classifyArtifactBytesAtPath } from "../../tests/fixtures/artifactClassification.js";
 import {
   inventoryArtifact,
@@ -196,35 +198,31 @@ it.each(["v64", "n64"] as const)(
   async (order) => {
     const program = Buffer.from("12345678".repeat(32 * 1024 + 1));
     const image = n64RomImage({ order, program });
-    const reader = new N64RomArtifactReader(await write(image.encoded));
-    try {
-      const entries: ArtifactEntry[] = [];
-      for await (const entry of reader.entries()) entries.push(entry);
-      const programEntry = entries.find(
-        (entry) => entry.path === "program.z64",
-      )!;
-      const hash = createHash("sha256");
-      let count = 0;
-      for await (const chunk of await reader.open(programEntry)) {
-        hash.update(chunk);
-        count++;
-      }
-      expect(count).toBeGreaterThan(1);
-      expect(hash.digest("hex")).toBe(sha256(image.normalized));
-
-      const controller = new AbortController();
-      const stream = await reader.open(programEntry, controller.signal);
-      const iterator = stream[Symbol.asyncIterator]();
-      const first = await iterator.next();
-      expect(first.done).toBe(false);
-      expect(first.value.length).toBeLessThan(image.normalized.length);
-      controller.abort("stop after the first chunk");
-      await expect(iterator.next()).rejects.toMatchObject({
-        reason: "cancelled",
-      });
-    } finally {
-      await reader.close();
+    const reader = closedAfterTest(
+      new N64RomArtifactReader(await write(image.encoded)),
+    );
+    const entries: ArtifactEntry[] = [];
+    for await (const entry of reader.entries()) entries.push(entry);
+    const programEntry = entries.find((entry) => entry.path === "program.z64")!;
+    const hash = createHash("sha256");
+    let count = 0;
+    for await (const chunk of await reader.open(programEntry)) {
+      hash.update(chunk);
+      count++;
     }
+    expect(count).toBeGreaterThan(1);
+    expect(hash.digest("hex")).toBe(sha256(image.normalized));
+
+    const controller = new AbortController();
+    const stream = await reader.open(programEntry, controller.signal);
+    const iterator = stream[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    expect(first.done).toBe(false);
+    expect(first.value.length).toBeLessThan(image.normalized.length);
+    controller.abort("stop after the first chunk");
+    await expect(iterator.next()).rejects.toMatchObject({
+      reason: "cancelled",
+    });
   },
 );
 

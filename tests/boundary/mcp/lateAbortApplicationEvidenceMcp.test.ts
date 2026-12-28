@@ -1,4 +1,3 @@
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -12,7 +11,7 @@ import type { BrowserObservationPort } from "../../../src/ports/BrowserObservati
 import type { BrowserTargetList } from "../../../src/domain/browserObservationSchemas.js";
 import type { JavaScriptRuntimeTargetList } from "../../../src/domain/javascript/javascriptRuntimeObservation.js";
 import { waitFor } from "../../support/testWait.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 it("retains late-cancelled Go artifact Evidence through MCP and keeps the server usable", async () => {
   const goInspection = phaseGate();
@@ -42,12 +41,10 @@ it("retains late-cancelled Go artifact Evidence through MCP and keeps the server
     { kind: "session", session },
     { logger: silentLogger, goBinary: service },
   );
-  const client = new Client(
-    { name: "late-abort-artifact", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "late-abort-artifact",
+    version: "1",
+  });
   onTestFinished(async () => {
     goInspection.release();
     controller.abort();
@@ -55,8 +52,6 @@ it("retains late-cancelled Go artifact Evidence through MCP and keeps the server
     await server.close();
     await session.close();
   });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const call = client.callTool(
     { name: "inspect_go_binary", arguments: { path: report.artifact.path } },
     { signal: controller.signal },
@@ -110,12 +105,10 @@ it("retains late-cancelled Inspector target Evidence through MCP and keeps the s
     { kind: "session", session },
     { logger: silentLogger, javascriptRuntimeObservation: provider },
   );
-  const client = new Client(
-    { name: "late-abort-inspector", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "late-abort-inspector",
+    version: "1",
+  });
   onTestFinished(async () => {
     inspectorObservation.release();
     controller.abort();
@@ -123,8 +116,6 @@ it("retains late-cancelled Inspector target Evidence through MCP and keeps the s
     await server.close();
     await session.close();
   });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const call = client.callTool(
     {
       name: "list_javascript_runtime_targets",
@@ -195,12 +186,10 @@ it("records late-cancelled Browser target Evidence and keeps the server usable",
     { kind: "session", session },
     { logger: silentLogger, browserObservation: browser },
   );
-  const client = new Client(
-    { name: "late-abort-browser", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "late-abort-browser",
+    version: "1",
+  });
   onTestFinished(async () => {
     browserObservation.release();
     controller.abort();
@@ -208,8 +197,6 @@ it("records late-cancelled Browser target Evidence and keeps the server usable",
     await server.close();
     await session.close();
   });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
   const call = client.callTool(
     {
       name: "list_browser_targets",

@@ -6,6 +6,7 @@ import { artifactInventoryResultSchema } from "../../src/domain/artifactGraph.js
 import { artifactInspectionResultSchema } from "../../src/domain/artifactInspection.js";
 import { parseEvidence } from "../../src/domain/evidence.js";
 import {
+  traceAbc,
   swfBinaryData as binary,
   swfMovie as movie,
   swfTag as tag,
@@ -27,12 +28,14 @@ const readInventory = (response: unknown) => {
 };
 
 cliTest(
-  "inventories distinct embedded occurrences and extracts only the selected SWF through CLI and MCP",
+  "inventories distinct SWF payloads and extracts selected scripts and movies through CLI and MCP",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-");
     const child = movie([tag(222, Buffer.alloc(64, 0x63))]);
+    const abc = traceAbc();
     const tags = [
       tag(69, Buffer.from([8, 0, 0, 0])),
+      tag(82, Buffer.concat([Buffer.from("\x01\0\0\0../unsafe\0"), abc])),
       binary(3, child),
       binary(4, Buffer.from("plain data")),
       binary(7, child),
@@ -81,6 +84,7 @@ cliTest(
           { code: 0, count: 1 },
           { code: 69, count: 1 },
           { code: 76, count: 1 },
+          { code: 82, count: 1 },
           { code: 87, count: 3 },
         ],
       });
@@ -90,9 +94,43 @@ cliTest(
         "binary-data/3.swf",
         "binary-data/4.bin",
         "binary-data/7.swf",
+        "scripts/1.abc",
       ]);
     }
-    const [, first, opaque, selected] = packed.occurrences;
+    const [, first, opaque, selected, script] = packed.occurrences;
+    if (script === undefined) throw new Error("Missing ABC block");
+    expect(script.format_metadata).toMatchObject({
+      kind: "swf-script",
+      tag_code: 82,
+      abc_name: "../unsafe",
+      abc_flags: 1,
+      abc: {
+        status: "decoded",
+        methods: [
+          {
+            method_index: 0,
+            parameters: [],
+            return_type: null,
+            reconstruction: { status: "inferred", source: 'trace("hello");' },
+          },
+        ],
+      },
+      normalized_payload_offset: fws.indexOf(abc),
+    });
+    expect(plain.occurrences[4]?.source_location).toEqual({
+      offset: fws.indexOf(abc),
+      length: abc.length,
+    });
+    expect(script.source_location).toBeNull();
+    const scriptRoot = join(root, "script-output");
+    const exported = await call("extract_artifact", {
+      output_root: scriptRoot,
+      occurrence_ids: [script.occurrence_id],
+    });
+    expect(exported.isError, JSON.stringify(exported)).not.toBe(true);
+    expect(
+      (await readFile(join(scriptRoot, "scripts/1.abc"))).equals(abc),
+    ).toBe(true);
     if (first === undefined || selected === undefined)
       throw new Error("Missing embedded movie");
     expect(first.artifact_id).toBe(selected.artifact_id);
@@ -149,152 +187,29 @@ cliTest(
 );
 
 cliTest(
-  "refuses unsupported compression, broken framing and excessive SWF sizes",
+  "refuses SWF input above a selected limit and recovers at the exact count",
   async ({ cli }) => {
     const root = await createTestTempDirectory("rea-swf-refusal-");
-    const valid = movie([], "CWS");
-    const aboveDefault = Buffer.from(valid);
-    aboveDefault.writeUInt32LE(64 * 1024 * 1024 + 1, 4);
-    const invalidTag = movie([tag(87, Buffer.from([1, 0]))]);
-    const unsupported = (failureKind: string) => ({
-      code: "unsupported_target",
-      details: { format: "swf", failure_kind: failureKind },
-    });
-    for (const [name, bytes, expected, flags] of [
-      ["zws", movie([], "ZWS"), unsupported("unsupported"), []],
-      [
-        "trailing",
-        Buffer.concat([valid, Buffer.from([1])]),
-        unsupported("malformed"),
-        [],
-      ],
-      ["short-binary-tag", invalidTag, unsupported("malformed"), []],
-      [
-        "tag-budget",
-        movie([tag(1), tag(1)]),
-        {
-          code: "resource_constraint",
-          details: {
-            reader_limit: {
-              parameter: "artifact_limits.swf.tag_count",
-              effective_value: 1,
-            },
-          },
-        },
-        ["--artifact-limits", '{"swf":{"tag_count":1}}'],
-      ],
-      [
-        "decoded-budget",
-        aboveDefault,
-        {
-          code: "resource_constraint",
-          details: {
-            reader_limit: {
-              parameter: "artifact_limits.swf.movie_bytes",
-              effective_value: 64 * 1024 * 1024,
-              required_value: 64 * 1024 * 1024 + 1,
-            },
-          },
-        },
-        [],
-      ],
-      [
-        "call-budget",
-        valid,
-        {
-          code: "resource_constraint",
-          details: {
-            reader_limit: {
-              parameter: "artifact_limits.expanded_bytes",
-              effective_value: 1,
-            },
-          },
-        },
-        ["--artifact-limits", '{"expanded_bytes":1}'],
-      ],
-    ] as const) {
-      const path = join(root, name);
-      await writeFile(path, bytes);
-      const result = await cli.run({
-        arguments: ["inspect-artifact", path, ...flags, "--json"],
-      });
-      expect(result.exitCode, result.stdout + result.stderr).not.toBe(0);
-      expect(result.json, result.stdout + result.stderr).toMatchObject(
-        expected,
-      );
-      if (name === "tag-budget")
-        expect(result.json).not.toHaveProperty(
-          "details.reader_limit.required_value",
-        );
-    }
-
-    const tagBudget = (count: number) =>
-      cli.run({
-        arguments: [
-          "inspect-artifact",
-          join(root, "tag-budget"),
-          "--artifact-limits",
-          JSON.stringify({ swf: { tag_count: count } }),
-          "--json",
-        ],
-      });
-    const stillRefused = await tagBudget(2);
-    expect(stillRefused.exitCode).toBe(1);
-    expect(stillRefused.json).toMatchObject({
-      details: {
-        reader_limit: {
-          parameter: "artifact_limits.swf.tag_count",
-          effective_value: 2,
-        },
-      },
-    });
-    const recovered = await tagBudget(3);
-    expect(recovered.exitCode, recovered.stdout + recovered.stderr).toBe(0);
-    expect(readInventory(recovered.json).effective_limits?.swf?.tag_count).toBe(
-      3,
-    );
-  },
-);
-
-cliTest.for([
-  {
-    field: "binary_data_count",
-    tags: [binary(1, Buffer.from("A")), binary(2, Buffer.from("B"))],
-    exact: 2,
-  },
-  {
-    field: "symbol_bytes",
-    tags: [
-      tag(76, Buffer.from("\x01\0\x01\0A\0")),
-      tag(76, Buffer.from("\x01\0\x02\0B\0")),
-    ],
-    exact: 12,
-  },
-] as const)(
-  "admits SWF at the exact $field limit and refuses one unit below it",
-  async ({ field, tags, exact }, { cli }) => {
-    const root = await createTestTempDirectory("rea-swf-boundary-");
     const path = join(root, "movie.swf");
-    await writeFile(path, movie(tags));
-    const inspect = (selected: number) =>
+    await writeFile(path, movie([tag(1), tag(1)]));
+    const inspect = (count: number) =>
       cli.run({
         arguments: [
           "inspect-artifact",
           path,
           "--artifact-limits",
-          JSON.stringify({ swf: { [field]: selected } }),
+          JSON.stringify({ swf: { tag_count: count } }),
           "--json",
         ],
       });
-
-    const refused = await inspect(exact - 1);
+    const refused = await inspect(2);
     expect(refused.exitCode).toBe(1);
     expect(refused.json).toMatchObject({
       code: "resource_constraint",
       details: {
         reader_limit: {
-          parameter: `artifact_limits.swf.${field}`,
-          effective_value: exact - 1,
+          parameter: "artifact_limits.swf.tag_count",
+          effective_value: 2,
           applies_at: "next_operation",
         },
       },
@@ -302,11 +217,10 @@ cliTest.for([
     expect(refused.json).not.toHaveProperty(
       "details.reader_limit.required_value",
     );
-
-    const recovered = await inspect(exact);
+    const recovered = await inspect(3);
     expect(recovered.exitCode, recovered.stdout + recovered.stderr).toBe(0);
-    expect(readInventory(recovered.json).effective_limits?.swf?.[field]).toBe(
-      exact,
+    expect(readInventory(recovered.json).effective_limits?.swf?.tag_count).toBe(
+      3,
     );
   },
 );

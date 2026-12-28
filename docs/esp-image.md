@@ -255,6 +255,7 @@ erased flash. Every other byte is in `undescribed_trailing`.
 | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | Segment data or a segment header beyond the end of the file            | Truncation limitation; checksum and SHA-256 `unavailable`; coverage `unknown`                              |
 | File ends before the checksum or the appended digest                   | That status is `unavailable`, with a limitation; coverage `unknown`, since a signature sector could follow |
+| Nonzero padding before the checksum                                    | First nonzero file offset in a limitation, coverage `unknown`. Padding is outside the segment checksum.    |
 | Checksum or SHA-256 mismatch                                           | `invalid`, with a limitation; coverage is unchanged                                                        |
 | Erased flash through at least the end of the third slot                | Described; no limitation                                                                                   |
 | Erased flash that ends before the three slots are complete             | Limitation; coverage `unknown`, since a signed image cut there would have lost its sector                  |
@@ -353,14 +354,14 @@ ESP8266 ROM bootloader nor a second-stage loader. esptool describes version 1
 segments as loaded directly by the ROM bootloader, and it writes IROM code to
 a separate file, which is raw bytes, not an image.
 
-| Situation                                                                            | Outcome                                                  |
-| ------------------------------------------------------------------------------------ | -------------------------------------------------------- |
-| Truncation, checksum mismatch, erased or other bytes after the image                 | As for ESP32-family images; there is no signature sector |
-| A segment esptool warns about: above `0x40200000`, below `0x3FFE0000` or over 64 KiB | Limitation that quotes esptool's rule                    |
-| Segment length that is not a multiple of 4                                           | Limitation: esptool does not write such a segment        |
-| Complete header with magic `0xEA` (esptool's version 2)                              | Refused: unsupported                                     |
-| Fewer than 8 bytes starting with `0xE9`                                              | Refused: truncated header                                |
-| Empty input, another magic or more than 16 segments in a complete header             | Refused: malformed                                       |
+| Situation                                                                                      | Outcome                                                  |
+| ---------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Truncation, nonzero checksum padding, checksum mismatch, erased or other bytes after the image | As for ESP32-family images; there is no signature sector |
+| A segment esptool warns about: above `0x40200000`, below `0x3FFE0000` or over 64 KiB           | Limitation that quotes esptool's rule                    |
+| Segment length that is not a multiple of 4                                                     | Limitation: esptool does not write such a segment        |
+| Complete header with magic `0xEA` (esptool's version 2)                                        | Refused: unsupported                                     |
+| Fewer than 8 bytes starting with `0xE9`                                                        | Refused: truncated header                                |
+| Empty input, another magic or more than 16 segments in a complete header                       | Refused: malformed                                       |
 
 REA keeps the caller's choice. An ESP32-family image opened as `esp8266-image`
 is read in this layout, as esptool `--chip esp8266` reads it, and its extended

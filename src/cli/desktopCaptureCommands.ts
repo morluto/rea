@@ -21,11 +21,10 @@ import { localPathStringSchema } from "../domain/localPath.js";
 import { err, ok } from "../domain/result.js";
 import { cliJsonText } from "./cliJsonOption.js";
 import { finishAnalysisCommand } from "./finishAnalysisCommand.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 import { absoluteCallerPath } from "../filesystem/callerPath.js";
 import { cliDecimalField } from "./options.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
-import { logProjected } from "../cliLogging.js";
+import { logCliResult } from "../cliLogging.js";
 import {
   DESKTOP_CAPTURE_DEFAULTS,
   type DesktopCaptureProgress,
@@ -232,7 +231,7 @@ const withStateReaders = async (
     "rea-desktop",
     operation,
     signal,
-  ).then(projectCliAnalysisResult);
+  );
 };
 
 const withheldExportOptions = {
@@ -346,9 +345,10 @@ const registerDesktopExportCommand = (
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logProjected(
+        logCliResult(
           logger,
           CLI_COMMANDS.exportDesktopApplication,
+          undefined,
           async () => {
             const { exportDesktopApplication } =
               await import("../application/desktop/DesktopApplicationExport.js");
@@ -404,9 +404,10 @@ const registerDesktopTaskCommand = (
     options: z.object({ ...checkpointOptions, viewPolicy: viewPolicyOption }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logProjected(
+        logCliResult(
           logger,
           CLI_COMMANDS.describeDesktopApplicationTask,
+          undefined,
           async () => {
             const { draftDesktopApplicationTask } =
               await import("../application/desktop/DesktopTaskDraft.js");
@@ -453,9 +454,10 @@ const registerDesktopStateCommand = (
     }),
     run: ({ args, options }) =>
       withCommandCancellation((signal) =>
-        logProjected(
+        logCliResult(
           logger,
           CLI_COMMANDS.inspectDesktopApplicationState,
+          undefined,
           async () => {
             const { inspectDesktopApplicationState } =
               await import("../application/desktop/DesktopApplicationState.js");
@@ -491,9 +493,10 @@ export const registerDesktopCaptureCommands = (
     options: captureOptions,
     run: ({ options }) =>
       withCommandCancellation((signal) =>
-        logProjected(
+        logCliResult(
           logger,
           CLI_COMMANDS.captureDesktopApplication,
+          "Desktop capture failed",
           async () => {
             const requests = new SessionRequestQueue(
               createInterface({ input: process.stdin, terminal: false }),

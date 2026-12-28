@@ -1,7 +1,7 @@
 import { gamecubeDolTargetFixture } from "../domain/gamecubeDol.fixture.js";
 import { AnalysisSettings } from "../application/AnalysisSettings.js";
 import { runtimeAnalysisConfig } from "../config/runtimeAnalysisSettings.js";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -81,6 +81,36 @@ it.each([
     }
   },
 );
+
+it("refuses every entry point while its launch setting is invalid", async () => {
+  const config = parseConfig({ REA_IDA_MCP_CONFIG: "relative.json" });
+  if (!config.ok) throw config.error;
+  const provider = new IdaProvider(config.value, {}, () => {
+    throw new Error("a refused provider must not connect to IDA");
+  });
+  const { availability, capabilities } =
+    await provider.inspectReadinessSnapshot();
+  expect(availability).toMatchObject({
+    status: "unavailable",
+    code: "open_options_invalid",
+    reason: expect.stringContaining("REA_IDA_MCP_CONFIG"),
+    remediation: expect.stringContaining("restart REA"),
+    diagnostics: { configured: true, registration_path: null },
+  });
+  expect(capabilities.some(({ available }) => available)).toBe(false);
+  const { root, target } = await createIdaTarget();
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const profile = await provider.resolveAnalysisProfile(target);
+  if (profile.ok) throw new Error("Expected a configuration refusal");
+  expect(profile.error).toMatchObject({
+    settings: [
+      {
+        setting: "REA_IDA_MCP_CONFIG",
+        constraint: "REA_IDA_MCP_CONFIG must be absolute",
+      },
+    ],
+  });
+});
 
 it("keeps a selected valid registration distinct from a live IDA connection", async () => {
   const root = await createTestTempDirectory("rea-ida-configured-");
