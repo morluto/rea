@@ -6,7 +6,8 @@ import { join, resolve } from "node:path";
 import { build } from "plist";
 import { expect } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { ARTIFACT_TOOL_CONTRACTS } from "../../../src/contracts/artifactToolContracts.js";
 import { interfaceBuilderAnalysisSchema } from "../../../src/domain/apple/interfaceBuilderGraph.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
 import { writeInterfaceBuilderBundle } from "../../fixtures/interfaceBuilderBundle.js";
@@ -61,7 +62,10 @@ cliTest(
       environment: { REA_LOG_LEVEL: "silent" },
     });
     expect(cliResult.exitCode, cliResult.stderr).toBe(0);
-    const contract = toolContract("decode_interface_builder");
+    const contract = contractNamed(
+      ARTIFACT_TOOL_CONTRACTS,
+      "decode_interface_builder",
+    );
     const cliEvidence = contract.outputSchema.parse(cliResult.json);
 
     const transport = new StdioClientTransport({

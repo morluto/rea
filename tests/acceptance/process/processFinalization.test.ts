@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 import { expect, onTestFinished } from "vitest";
 
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { SESSION_TOOL_CONTRACTS } from "../../../src/contracts/sessionToolContracts.js";
 import { partialProcessCaptureObservationSchema } from "../../../src/domain/process/processCapture.js";
 import { observeProcessStartIdentity } from "../../../src/process/ProcessOwnershipObservation.js";
 import {
@@ -110,9 +111,10 @@ const captureViaMcp = async (
     kind: "capture",
     capture: parseProcessCapture(
       parseEvidence(
-        toolContract("capture_process_scenario").outputSchema.parse(
-          response.structuredContent,
-        ),
+        contractNamed(
+          SESSION_TOOL_CONTRACTS,
+          "capture_process_scenario",
+        ).outputSchema.parse(response.structuredContent),
       ).normalized_result,
     ),
   };
