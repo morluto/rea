@@ -2,9 +2,11 @@
 
 `inspect-artifact` and `extract-artifact` read a Lua precompiled chunk
 (`.luac`, or any file name) written by the reference `luac` for Lua 5.1, 5.2,
-5.3 or 5.4, or by LuaJIT 2.0 or 2.1. The chunk is inventoried as a container.
-Each function prototype in it is a member holding that prototype's instruction
-array, so the code of one function can be hashed and extracted on its own.
+5.3 or 5.4, or by LuaJIT 2.0 or 2.1. It also reads the Lua 5.1 chunks that
+OpenWrt and TP-Link Archer router firmware use. The chunk is inventoried as a
+container. Each function prototype in it is a member holding that prototype's
+instruction array, so the code of one function can be hashed and extracted on
+its own.
 Nothing is executed and no Lua installation is needed.
 
 The four-byte signature `\x1bLua` (`1b 4c 75 61`) selects PUC-Rio Lua 5.1-5.4.
@@ -37,8 +39,12 @@ header declares:
 - `checks`: whether `LUAC_DATA`, `LUAC_INT` and `LUAC_NUM` matched. The three
   are `null` for a version that writes no such check.
 - `integral_numbers` is `false` for accepted 5.1 and 5.2 chunks and `null`
-  for later versions and LuaJIT. A nonzero flag at offset 11 declares integral
-  `lua_Number` values and is refused as unsupported.
+  for later versions and LuaJIT. A flag of 1 at offset 11 declares integral
+  `lua_Number` values and is refused as unsupported. In 5.1, a 4 there is the
+  `lua_Integer` width written by the
+  [LNUM patch](#lua-51-from-openwrt-and-tp-link-routers); other values above 1
+  are refused.
+- `opcode_order`: present only on Lua 5.1 chunks with the LNUM patch.
 - `main_upvalues`: the main chunk's declared upvalue count, 5.3 and 5.4 only.
 - `prototype_count`, `max_depth` and `source`. LuaJIT leaves `max_depth` as
   `null` and takes the source name from the unstripped chunk header. PUC-Rio
@@ -51,8 +57,8 @@ header declares:
 
 A declared size the reader cannot honour is a refusal that names the field and
 its header byte, not a silent guess: `instruction` other than 4, `int` other
-than 4, `integer` other than 8, `number` other than 8, and `size_t` other than
-4 or 8. The declared sizes are settled before `LUAC_INT` and `LUAC_NUM` are
+than 4, `integer` other than 8 (4 in a Lua 5.1 LNUM chunk), `number` other
+than 8, and `size_t` other than 4 or 8. The declared sizes are settled before `LUAC_INT` and `LUAC_NUM` are
 read, because a 32-bit build writes four-byte checks and reading eight bytes
 of them would call a valid chunk malformed.
 
@@ -134,6 +140,37 @@ it has not established the prototype hierarchy. `constants` reports
 `sizekgc + sizekn`, `linedefined` reports
 `firstline` (or `0`), and `lastlinedefined` reports `firstline + numline` (or
 `0`). ULEB128 values must fit within 5 bytes and an unsigned 32-bit integer.
+
+## Lua 5.1 from OpenWrt and TP-Link routers
+
+OpenWrt builds Lua 5.1 with the
+[LNUM patch](https://github.com/openwrt/openwrt/tree/main/package/utils/lua/patches),
+which stores integer constants separately. The header is 12 bytes, but the
+byte at offset 11 holds `sizeof(lua_Integer)`, reported as `sizes.integer`.
+Constant tag 9 is a signed integer of that width. Only the 4-byte width is
+read. `lua_Number` stays an 8-byte float, so `integral_numbers` is `false`.
+
+TP-Link's Archer firmware uses the same layout with a different number for
+every opcode except `VARARG`. The header does not say so. The order is
+`enum OpCode` in `ibase/lua/src/src/lopcodes.h` of the GPL source TP-Link
+publishes, for example
+[for the Archer AX55 V1](https://static.tp-link.com/upload/gpl-code/2022/202208/20220829/GPL_AX55v1.tar.gz).
+
+`opcode_order` is inferred from the instructions. The compiler ends every
+function with `RETURN 0 1`, which is `0x0080001e` in the standard order and
+`0x00800023` in TP-Link's. In every prototype, the opcode numbers, first
+registers, jump targets, and the indices in `LOADK`, `GETGLOBAL`, `SETGLOBAL`
+and `CLOSURE` must also be valid:
+
+- `standard`: all prototypes fit the standard order. Use a Lua 5.1 disassembler
+  that accepts LNUM chunks.
+- `tp-link-archer`: all prototypes fit TP-Link's order. A disassembler with the
+  standard Lua 5.1 table names the wrong instructions without an error.
+- `unknown`: they fit neither. The inventory is still complete, but do not
+  assume an opcode table for `code.bin`.
+
+This shows which order the chunk fits, not who compiled it. A very short chunk,
+or another order that only swaps similar opcodes, can fit by chance.
 
 ## Layout differences
 

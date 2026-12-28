@@ -145,6 +145,133 @@ describe.each(versions)("parseLuaBytecode %s", (version) => {
   });
 });
 
+describe("parseLuaBytecode Lua 5.1 with the LNUM patch", () => {
+  const compiled = {
+    standard: Buffer.from(
+      "1b4c756151000104040408040c00000040726f757465722e6c75610000000000" +
+        "0000000000000202050000000100000064000000000000005e0000011e008000" +
+        "0100000009f9ffffff0100000000000000010000000100000001000004060000" +
+        "00040000004100000081400000c18000001e0080021e00800003000000030000" +
+        "0000000004400970110100040200000078000000000006000000010000000100" +
+        "0000010000000100000001000000010000000000000001000000020000006100" +
+        "0500000001000000010000000100000001000000010000000100000002000000" +
+        "6100010000000400000000000000",
+      "hex",
+    ),
+    "tp-link-archer": Buffer.from(
+      "1b4c756151000104040408040c00000040726f757465722e6c75610000000000" +
+        "00000000000002020500000008000000610000001b0000006300000123008000" +
+        "0100000009f9ffffff0100000000000000010000000100000001000004060000" +
+        "000a0000004800000088400000c8800000230080022300800003000000030000" +
+        "0000000004400970110100040200000078000000000006000000010000000100" +
+        "0000010000000100000001000000010000000000000001000000020000006100" +
+        "0500000001000000010000000100000001000000010000000100000002000000" +
+        "6100010000000400000000000000",
+      "hex",
+    ),
+  };
+
+  it.each(["standard", "tp-link-archer"] as const)(
+    "reads string.dump output of the router compiler with %s opcode order",
+    (order) => {
+      const bytes = compiled[order];
+      const layout = parseLuaBytecode(bytes);
+      expect(layout.metadata).toMatchObject({
+        version: "5.1",
+        sizes: { int: 4, size_t: 4, instruction: 4, integer: 4, number: 8 },
+        integral_numbers: false,
+        opcode_order: order,
+        prototype_count: 2,
+        source: "@router.lua",
+        trailing_bytes: 0,
+      });
+      expect(layout.complete).toBe(true);
+      expect(
+        layout.regions.map(({ metadata }) => [
+          metadata.instructions,
+          metadata.constants,
+          metadata.upvalues,
+          metadata.max_stack,
+        ]),
+      ).toEqual([
+        [5, 1, 0, 2],
+        [6, 3, 1, 4],
+      ]);
+      const finalReturn = order === "standard" ? "1e008000" : "23008000";
+      expect(
+        layout.regions.map(({ offset, length }) =>
+          bytes.subarray(offset + length - 4, offset + length).toString("hex"),
+        ),
+      ).toEqual([finalReturn, finalReturn]);
+    },
+  );
+
+  it("reports an unknown opcode order when prototypes disagree on RETURN", () => {
+    const bytes = Buffer.from(compiled.standard);
+    bytes.set([0x23], bytes.lastIndexOf(Buffer.from("1e008000", "hex")));
+    const layout = parseLuaBytecode(bytes);
+    expect(layout.metadata.opcode_order).toBe("unknown");
+    expect(layout.metadata.prototype_count).toBe(2);
+  });
+
+  it.each([
+    ["an opcode outside the table", 0x3f],
+    ["a missing constant", 0x0080_0001],
+    ["a missing prototype", 0x0080_0024],
+    ["a jump outside the function", 0x0000_0016],
+    ["a register outside the stack", 0x0000_3fc0],
+    ["a list batch in place of the final RETURN", 0x0000_0022],
+  ])("reports an unknown opcode order for %s", (_reason, word) => {
+    const bytes = Buffer.from(compiled.standard);
+    const at = bytes.indexOf(Buffer.from("1e008000", "hex")) - 4;
+    bytes.writeUInt32LE(word, at);
+    expect(parseLuaBytecode(bytes).metadata.opcode_order).toBe("unknown");
+  });
+
+  it.each([1, 19])(
+    "reports the whole code array when %i of its 20 bytes are present",
+    (present) => {
+      const codeOffset = parseLuaBytecode(compiled.standard).regions[0]!.offset;
+      expect(
+        refusal(compiled.standard.subarray(0, codeOffset + present)).failure,
+      ).toMatchObject({
+        kind: "truncated",
+        offset: codeOffset,
+        extent: { availableBytes: present, requiredBytes: 20 },
+      });
+    },
+  );
+
+  it("omits the opcode order for a chunk without the patch", () => {
+    expect(parseLuaBytecode(chunk("5.1")).metadata).not.toHaveProperty(
+      "opcode_order",
+    );
+  });
+
+  it("refuses an integer constant tag without the patch", () => {
+    const bytes = Buffer.from(compiled.standard);
+    bytes[11] = 0;
+    expect(refusal(bytes).failure).toMatchObject({
+      kind: "malformed",
+      field: "constants",
+    });
+  });
+
+  it.each([2, 8, 0x84])(
+    "refuses 0x%x in the integral-number byte as unsupported",
+    (value) => {
+      const bytes = Buffer.from(compiled.standard);
+      bytes[11] = value;
+      expect(refusal(bytes).failure).toMatchObject({
+        kind: "unsupported",
+        format: "lua-bytecode",
+        field: "integral_numbers",
+        offset: 11,
+      });
+    },
+  );
+});
+
 describe("parseLuaBytecode refusals", () => {
   it("refuses bytes without the signature", () => {
     expect(refusal(Buffer.from("not a chunk")).failure).toMatchObject({
