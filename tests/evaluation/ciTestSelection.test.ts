@@ -78,6 +78,45 @@ it("follows test and verifier imports and directory scans, not production import
   ]);
 });
 
+it("traces TypeScript verifiers and their imports through JavaScript specifiers", () => {
+  const verifier = "scripts/verify/named-guard.mts";
+  const shared = "scripts/verify/shared.mjs";
+  const direct = "tests/evaluation/direct.test.ts";
+  const consumer = "tests/evaluation/typed.test.ts";
+  const sources = {
+    [verifier]: 'import "./shared.mjs";',
+    [shared]: "",
+    [direct]: 'import "../../scripts/verify/shared.mjs";',
+    [consumer]: 'import "../../scripts/verify/named-guard.mjs";',
+    "tests/evaluation/unrelated.test.ts": "",
+  };
+
+  expect(selectedFiles(plan([verifier], sources))).toEqual([consumer]);
+  expect(selectedFiles(plan([shared], sources))).toEqual([direct, consumer]);
+  expectFullPlan(
+    plan([verifier, direct], { ...sources, [consumer]: "" }),
+    `Input is not traced to tests: ${verifier}`,
+  );
+  expectFullPlan(
+    plan([verifier], { [consumer]: sources[consumer] }),
+    `Input is not traced to tests: ${verifier}`,
+  );
+});
+
+it("keeps the full suite for shared script libraries used by TypeScript verifiers", () => {
+  const library = "scripts/lib/shared.mjs";
+  const verifier = "scripts/verify-example.mts";
+  expectFullPlan(
+    plan([library], {
+      [library]: "",
+      [verifier]: 'import "./lib/shared.mjs";',
+      "tests/evaluation/direct.test.ts":
+        'import "../../scripts/lib/shared.mjs";',
+    }),
+    `Script consumer is not traced: ${verifier} uses ${library}`,
+  );
+});
+
 it("selects tests that mock a changed module with vi.doMock", () => {
   const mocked = "src/windows/WindowsNativeLoader.ts";
   const direct = "src/windows/WindowsNativeLoader.test.ts";
@@ -790,6 +829,7 @@ it("ignores checker-only inputs and selects tests that read documents and assets
         [
           "src/domain/Value.test.ts",
           "scripts/lib/helper.d.mts",
+          "scripts/verify/example.d.mts",
           "scripts/lib/module-layers.baseline.json",
           ".git-blame-ignore-revs",
           "scripts/verify/baselines/some-guard.json",

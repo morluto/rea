@@ -551,7 +551,8 @@ const explicitTestOwners = (path) => [
   ]),
 ];
 const isVerifier = (path) =>
-  /^scripts\/(verify-[^/]+|verify\/.+)\.mjs$/u.test(path);
+  /^scripts\/(verify-[^/]+|verify\/.+)\.m[jt]s$/u.test(path);
+const isTypedVerifier = (path) => path.endsWith(".mts") && isVerifier(path);
 const isScriptLibrary = (path) =>
   !isCheckerInput(path) &&
   /^scripts\/(?:lib|fixtures)\/.+\.m?[jt]s$/u.test(path);
@@ -570,7 +571,7 @@ const isHelper = (path) =>
 const STATIC_CHECKER_CONFIG =
   /^(?:tsconfig(?:\..+)?\.json|\.oxlintrc\.json|\.oxfmtrc\.json|\.jscpd\.json|knip\.json|stryker(?:\..+)?\.config\.mjs)$/u;
 const isScriptConsumer = (path) =>
-  !isHelper(path) &&
+  (!isHelper(path) || isTypedVerifier(path)) &&
   !isCheckerInput(path) &&
   !STATIC_CHECKER_CONFIG.test(path) &&
   !path.startsWith(".github/ISSUE_TEMPLATE/") &&
@@ -593,6 +594,7 @@ const isProse = (path) =>
   path.startsWith("licenses/");
 const requiresTestConsumer = (path) =>
   (isFixturePath(path) ||
+    isTypedVerifier(path) ||
     (path.startsWith("tests/support/") && path.endsWith(".ts"))) &&
   !isTest(path) &&
   !isProse(path) &&
@@ -789,7 +791,10 @@ export function traceAffectedTests({ files, snapshot }) {
   };
 
   for (const input of files.filter(requiresTestConsumer))
-    if (!hasTestConsumer(input))
+    if (
+      (isTypedVerifier(input) && !trackedSet.has(input)) ||
+      !hasTestConsumer(input)
+    )
       untraced.push(`Input is not traced to tests: ${input}`);
   for (const library of changedModules.filter(isScriptLibrary))
     if (!hasTestConsumer(library))
