@@ -895,18 +895,18 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
   expect(selected).toEqual(inputs.toSorted());
 });
 
-it("keeps formatter and build inputs and narrows only the requested shards", async () => {
+it("keeps formatter, build and provider inputs for each test group", async () => {
   const { jobs } = await workflow();
   const allTestJobs = [
     "static-deep",
     "build",
-    "test-source",
     "apple-artifacts",
     "windows-curated",
   ];
   const [staticChecks, source, ...consumers] = [
     "static",
     ...allTestJobs,
+    "test-source",
     "test-shard",
     "test-shard-broad",
   ].map(
@@ -934,8 +934,13 @@ it("keeps formatter and build inputs and narrows only the requested shards", asy
   const plan = await readFile(output, "utf8");
   expect(plan).toContain("test_shards_built_only=true\n");
   const checkout = plan.match(/^test_x64_checkout=(.+)$/mu)?.[1];
+  const sourceRules = z
+    .string()
+    .min(1)
+    .parse(plan.match(/^test_source_checkout=(.+)$/mu)?.[1]);
   expect(jobs.changes?.outputs).toMatchObject({
     test_shards_built_only: "${{ steps.plan.outputs.test_shards_built_only }}",
+    test_source_checkout: "${{ steps.plan.outputs.test_source_checkout }}",
     test_x64_checkout: "${{ steps.plan.outputs.test_x64_checkout }}",
   });
   const selection = (
@@ -943,6 +948,8 @@ it("keeps formatter and build inputs and narrows only the requested shards", asy
     builtOnly: string,
     arch = "ARM64",
     patterns = "",
+    mode = "full",
+    sources = sourceRules,
   ) => {
     const context = {
       github: { job },
@@ -952,6 +959,8 @@ it("keeps formatter and build inputs and narrows only the requested shards", asy
         changes: {
           outputs: {
             test_shards_built_only: builtOnly,
+            test_mode: mode,
+            test_source_checkout: sources,
             test_x64_checkout: patterns,
             test_shard_job: job === "test-shard-broad" ? job : "test-shard",
           },
@@ -976,6 +985,33 @@ it("keeps formatter and build inputs and narrows only the requested shards", asy
   expect(selection("test-shard", "true", "X64")).toBe(built);
   expect(selection("test-shard-broad", "true", "ARM64", checkout)).toBe(built);
   expect(selection("test-shard-broad", "true", "X64", checkout)).toBe(x64);
+  const sourceOnly = selection("test-source", "true");
+  for (const job of ["test-shard", "test-shard-broad"])
+    expect(selection(job, "false", "ARM64", "", "selected")).toBe(sourceOnly);
+  expect(selection("test-source", "true", "ARM64", "", "full", "")).toBe(all);
+  const sourceInputs = [
+    "src/application/Update.test.ts",
+    "tests/evaluation/providerLifecycleCoverage.test.ts",
+    "tests/conformance/providerCapabilityConformance.test.ts",
+    "tests/composition/example.test.ts",
+    "tests/boundary/support.ts",
+    "tests/boundary/mcp/adbDeviceProperties.test.ts",
+    "tests/boundary/providers/adb/adbServerLifetime.test.ts",
+    "tests/conformance/providerCapabilityCases.ts",
+    "tests/support/providerLifecycleCoverage.ts",
+  ];
+  expect(
+    await sparseCheckoutFiles(
+      await createTestTempDirectory("rea-source-checkout-"),
+      sourceOnly,
+      [
+        ...sourceInputs,
+        "tests/acceptance/unrelated.test.ts",
+        "tests/boundary/filesystem/unrelated.test.ts",
+        "tests/process-global/unrelated.test.ts",
+      ],
+    ),
+  ).toEqual(sourceInputs.toSorted());
   const sourceTests = [
     "src/domain/example.test.ts",
     "src/application/other.test.ts",
