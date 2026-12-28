@@ -3399,6 +3399,7 @@
 * **ci:** focus checks for test and static reports ([#26140](https://github.com/morluto/rea/issues/26140)) ([2887614](https://github.com/morluto/rea/commit/2887614759a0795085507904669ce93dc0860a0f))
 * **ci:** focus fast checks for PR health reporting ([#21355](https://github.com/morluto/rea/issues/21355)) ([a63b99f](https://github.com/morluto/rea/commit/a63b99f18cf636c93f4af59e215fda6df3c32ba3))
 * **ci:** focus fast tests for scheduled timing and failure reports ([#26117](https://github.com/morluto/rea/issues/26117)) ([93eb431](https://github.com/morluto/rea/commit/93eb4317ebca0326b1e38bea23ef4f1fe7fd92d4))
+* **ci:** focus macOS checks for selected tests and helpers ([#26365](https://github.com/morluto/rea/issues/26365)) ([14248e7](https://github.com/morluto/rea/commit/14248e7447b6fa9663c3999ddd85b0855bfd07f8))
 * **ci:** focus package hosts on selected test-only pull requests ([#26054](https://github.com/morluto/rea/issues/26054)) ([ce63630](https://github.com/morluto/rea/commit/ce6363053442236ddcefca4f41a04b98fa88df92))
 * **ci:** focus platform checks for selected tests and helpers ([#26133](https://github.com/morluto/rea/issues/26133)) ([1f1b452](https://github.com/morluto/rea/commit/1f1b4526f71273d0268b4b8e1f56e54cd77effb7))
 * **ci:** focus portable tests for independent CI job steps ([#26234](https://github.com/morluto/rea/issues/26234)) ([fc3d3c5](https://github.com/morluto/rea/commit/fc3d3c5836121f97cbfcea4ea2a2069c47a69823))
