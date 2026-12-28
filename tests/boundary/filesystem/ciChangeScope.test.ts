@@ -818,10 +818,15 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
   });
 });
 
-it("keeps selected sources alongside provider references and Windows test inputs", async ({
+it("keeps nested test inputs, provider references and Windows files in selected checkouts", async ({
   onTestFinished,
 }) => {
   const { directory } = await fixture();
+  const nested = [
+    "tests/evaluation/reasonMarker.test.ts",
+    "tests/evaluation/recordPredicateGuard.test.ts",
+    "tests/evaluation/moduleReExportGuard.test.ts",
+  ];
   const windows = [
     "src/process/capture/FilesystemSnapshot.test.ts",
     "tests/process-global/portableInventory.test.ts",
@@ -832,10 +837,11 @@ it("keeps selected sources alongside provider references and Windows test inputs
     "tests/boundary/mcp/example.test.ts",
     "tests/composition/example.test.ts",
   ];
-  const base = await change(directory, [...windows, ...unrelated]);
+  const base = await change(directory, [...windows, ...nested, ...unrelated]);
   const selected = [
     "src/domain/selected.test.ts",
     "tests/conformance/providerCapabilityConformance.test.ts",
+    "tests/evaluation/ciTestSelection.test.ts",
     "tests/evaluation/providerLifecycleCoverage.test.ts",
     "tests/process-global/curatedWindowsLane.test.ts",
   ];
@@ -847,6 +853,7 @@ it("keeps selected sources alongside provider references and Windows test inputs
   const rules = shardCheckout(await readFile(output, "utf8"));
   const inputs = [
     ...selected,
+    ...nested,
     ...windows,
     "src/adb/AdbCommand.test.ts",
     "tests/boundary/mcp/adbDeviceProperties.test.ts",

@@ -5,6 +5,13 @@ export const CACHE_RETENTION_WORKFLOW = ".github/workflows/cache-retention.yml";
 export const CACHE_RETENTION_SCRIPT = "scripts/ci/cache-retention.mjs";
 export const CI_CHANGE_SCOPE_TEST =
   "tests/boundary/filesystem/ciChangeScope.test.ts";
+export const CI_TEST_SELECTION_TEST =
+  "tests/evaluation/ciTestSelection.test.ts";
+export const SELECTION_TEST_FIXTURES = {
+  curated: "tests/evaluation/reasonMarker.test.ts",
+  shared: "tests/evaluation/recordPredicateGuard.test.ts",
+  affected: "tests/evaluation/moduleReExportGuard.test.ts",
+};
 export const CURATED_WINDOWS_TEST =
   "tests/process-global/curatedWindowsLane.test.ts";
 export const PLATFORM_GATE_INPUTS = [

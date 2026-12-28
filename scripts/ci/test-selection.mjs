@@ -17,6 +17,7 @@ import {
   CACHE_RETENTION_SCRIPT,
   CACHE_RETENTION_WORKFLOW,
   CI_CHANGE_SCOPE_TEST,
+  CI_TEST_SELECTION_TEST,
   CURATED_WINDOWS_TEST,
   LANE_PATHS,
   PLATFORM_GATE_INPUTS,
@@ -254,7 +255,7 @@ const ROUTING_TESTS = [
   "tests/boundary/filesystem/ciQualification.test.ts",
   "tests/boundary/filesystem/ciRequiredLanes.test.ts",
   "tests/boundary/filesystem/ciTestReports.test.ts",
-  "tests/evaluation/ciTestSelection.test.ts",
+  CI_TEST_SELECTION_TEST,
   CURATED_WINDOWS_TEST,
 ];
 const CI_TEST_GROUPS = [
@@ -321,7 +322,7 @@ const CI_TEST_GROUPS = [
       "tests/boundary/filesystem/ciDarwinGatedTests.test.ts",
       "tests/boundary/filesystem/ciTestProjects.test.ts",
       "tests/boundary/filesystem/ciTestReports.test.ts",
-      "tests/evaluation/ciTestSelection.test.ts",
+      CI_TEST_SELECTION_TEST,
       CURATED_WINDOWS_TEST,
     ],
   },
