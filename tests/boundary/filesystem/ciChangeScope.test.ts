@@ -1487,6 +1487,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   expect(output).toContain("test_mode=selected\n");
   expect(output).toContain("test_shard_job=test-shard\n");
   expect(output).toContain('test_shards=["1/1"]\n');
+  expect(output).toContain("test_x64_checkout=\n");
 
   expect(
     await runPlanScript(directory, base, head, { full: true }),
@@ -1494,6 +1495,9 @@ it("selects the tests a pull request affects and runs everything when it cannot 
     testSelection: { version: 3, mode: "full" },
     testShards: expect.arrayContaining(["12/12"]),
   });
+  expect(await readFile(join(directory, "scope-output"), "utf8")).toContain(
+    "test_x64_checkout=\n",
+  );
   expect(await classify(directory, base, head, "push")).toMatchObject({
     tier: "fast",
     testSelection: { mode: "full" },
