@@ -177,6 +177,25 @@ const gradleCapabilities = (value: unknown, field: string) =>
         : gradleStringField(capability.version, `${field}.version`),
   }));
 
+const REDIRECT_EXCLUSIVE_FIELDS = [
+  "dependencies",
+  "dependencyConstraints",
+  "files",
+] as const;
+
+const rejectRedirectDeclarations = (
+  variant: Record<string, unknown>,
+  index: number,
+): void => {
+  const declared = REDIRECT_EXCLUSIVE_FIELDS.filter((field) =>
+    Object.hasOwn(variant, field),
+  );
+  if (declared.length === 0) return;
+  throw malformedMetadata(
+    `Gradle module metadata variant ${String(index)} declares ${declared.join(", ")} beside available-at.`,
+  );
+};
+
 const gradleVersionOf = (
   value: unknown,
 ): NonNullable<MavenGradleDependency["gradle_version"]> => {
@@ -640,6 +659,7 @@ function* parseGradleSteps(
     const platform =
       category === "platform" || category === "enforced-platform";
     const available = gradleObject(variant["available-at"], "available-at");
+    if (available !== null) rejectRedirectDeclarations(variant, index);
     const [variantDependencies, constraints] = rows;
     const repeated =
       (name?.length ?? 0) * (variantDependencies.length + constraints.length);

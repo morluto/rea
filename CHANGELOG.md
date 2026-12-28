@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Reject ext4 extent headers whose declared entry capacity is smaller than the entry count or larger than the header's record space. A file or directory that previously decoded through such a header now reports a malformed extent header at the header's file offset.
+- Reject Gradle module metadata when a variant declares dependencies, dependency constraints or files beside an `available-at` redirect. The redirect and those declarations cannot coexist, so the reader no longer reports both as valid.
 - Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
 
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
