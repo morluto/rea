@@ -3487,6 +3487,7 @@
 * **ci:** name the verified tarball in npm install checks ([#23289](https://github.com/morluto/rea/issues/23289)) ([a90e564](https://github.com/morluto/rea/commit/a90e564fc44998762247aed9d9cc8d7e35eeb6db))
 * **ci:** name the Windows OpenCode runtime tarball during install ([#23431](https://github.com/morluto/rea/issues/23431)) ([fd690d9](https://github.com/morluto/rea/commit/fd690d936370b75e004bb2c88f7b7731391e0a1c))
 * **ci:** narrow ambient host guard scans ([#23941](https://github.com/morluto/rea/issues/23941)) ([b952d22](https://github.com/morluto/rea/commit/b952d2262ecd9648eac501a1c2f2048d774b6983))
+* **ci:** narrow contract imports for isolated boundary tests ([#26362](https://github.com/morluto/rea/issues/26362)) ([313afd1](https://github.com/morluto/rea/commit/313afd13ffda68bf53367dbe15c580569bcfb0ff))
 * **ci:** narrow focused provider checkouts around their requested suites ([#26053](https://github.com/morluto/rea/issues/26053)) ([560bf5c](https://github.com/morluto/rea/commit/560bf5c35b1607ab788cc3be9011ff9dc2501dae))
 * **ci:** narrow installed and portable Windows package checkouts ([#26325](https://github.com/morluto/rea/issues/26325)) ([5751db4](https://github.com/morluto/rea/commit/5751db4088e6741cc4d5c91f79e18ce2b721d6f7))
 * **ci:** narrow JVM matrix checkouts to build and test inputs ([#26031](https://github.com/morluto/rea/issues/26031)) ([9e66c27](https://github.com/morluto/rea/commit/9e66c27c2347e8a144dba7e18377fb2a698bb633))
