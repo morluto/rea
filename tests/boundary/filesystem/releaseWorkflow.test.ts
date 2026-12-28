@@ -12,6 +12,7 @@ import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import { sparseCheckoutFiles } from "../../support/workflowGit.js";
 import {
   conditionValue,
+  readWorkflow,
   stepConditionValue,
 } from "../../support/workflowSteps.js";
 
@@ -1003,26 +1004,22 @@ async function readWebsiteWorkflow() {
         .passthrough(),
       jobs: z.object({ check: jobSchema }),
     })
-    .parse(
-      parse(
-        await readFile(
-          new URL(
-            "../../../.github/workflows/website-check.yml",
-            import.meta.url,
-          ),
-          "utf8",
-        ),
-      ),
-    );
+    .parse(await readWorkflow("website-check.yml"));
 }
 
 it("keeps site sources, link targets, publisher checks and skill discovery together", async () => {
-  const { steps } = (await readWebsiteWorkflow()).jobs.check;
-  const checkout = steps.find((step) =>
-    step.uses?.startsWith("actions/checkout@"),
-  )?.with;
+  const options = (job: z.infer<typeof jobSchema>) =>
+    job.steps.find((step) => step.uses?.startsWith("actions/checkout@"))?.with;
+  const checkout = options((await readWebsiteWorkflow()).jobs.check);
   expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
   const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const refresh = z
+    .object({ jobs: z.object({ refresh: jobSchema }) })
+    .parse(await readWorkflow("website-contributors.yml"));
+  expect(options(refresh.jobs.refresh)).toMatchObject({
+    "sparse-checkout-cone-mode": false,
+    "sparse-checkout": rules,
+  });
   const inputs = [
     ".nvmrc",
     ".npmrc",
@@ -1032,12 +1029,15 @@ it("keeps site sources, link targets, publisher checks and skill discovery toget
     ".agents/skills/reverse-engineer-anything/SKILL.md",
     ".agents/skills/reverse-engineer-anything/references/android-applications.md",
     ".github/workflows/website-pages.yml",
+    ".github/workflows/website-contributors.yml",
     ".github/workflows/ci.yml",
     "docs/readme/README_fr.md",
     "docs/assets/rea-showcases.svg",
     "docs/getting-started/installation.md",
     "scripts/website.py",
     "scripts/website_agents.py",
+    "scripts/website_contributor_grid.py",
+    "scripts/website_i18n.py",
     "scripts/prepare-website.py",
     "scripts/test-website-links.py",
     "scripts/audit-website-links.py",
@@ -1045,6 +1045,12 @@ it("keeps site sources, link targets, publisher checks and skill discovery toget
     "website/requirements.txt",
     "website/worker.mjs",
     "website/locales/languages.json",
+    "website/locales/fr/messages.po",
+    "website/locales/messages.pot",
+    "website/public/contributors/avatars.png",
+    "website/public/contributors/index.html",
+    "website/public/contributors/people.json",
+    "website/templates/contributors.html.tmpl",
     "website/public/index.html",
     "website/artwork/rea-social-preview.png",
     "website/guide-search.test.mjs",
