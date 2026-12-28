@@ -51,6 +51,12 @@ export async function workflowGit(
   return result.stdout.trim();
 }
 
+export async function trackedWorkflowFiles(...paths: string[]) {
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  const files = await workflowGit(root, ["ls-files", "-z", "--", ...paths]);
+  return files.split("\0").filter(Boolean);
+}
+
 export async function sparseCheckoutFiles(
   root: string,
   rules: string,
