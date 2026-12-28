@@ -502,6 +502,8 @@ export class DshCordisDocument {
       );
     for (const key of LAUNCHER_KEYS)
       this.#yaml.setValue(config, key, desired[key]);
+    if (desired.toolLoading !== this.config?.toolLoading)
+      this.#yaml.setValue(config, "toolLoading", desired.toolLoading);
     if (typeof desired.toolCallTimeoutMs === "number")
       this.#yaml.setValue(
         config,

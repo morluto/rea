@@ -148,6 +148,7 @@ const blockedSetupPlan = (
 });
 
 export const planSetupActions = async (input: {
+  readonly dshToolLoading?: SetupClient["dshToolLoading"];
   readonly discovery: SetupDiscovery;
   readonly host: SetupHost;
   readonly providerEnvironment: SetupProviderEnvironment;
@@ -174,7 +175,10 @@ export const planSetupActions = async (input: {
   }
   const selectedClients = input.clientIds.flatMap((id) => {
     const client = byId.get(id);
-    return client === undefined ? [] : [client];
+    if (client === undefined) return [];
+    return id === "dsh" && input.dshToolLoading !== undefined
+      ? [{ ...client, dshToolLoading: input.dshToolLoading }]
+      : [client];
   });
   const hopperCache = input.host.linuxHopperReleaseCache;
   if (input.discovery.installHopper && hopperCache?.ok === false)
@@ -272,7 +276,7 @@ const inspectSelectedClients = async (
       client,
       inspection: await input.host.inspectClientConfiguration(
         client,
-        clientEnvironment(input, client.name),
+        clientEnvironment(input, client),
         input.command,
       ),
     })),
@@ -294,10 +298,13 @@ export const clientEnvironment = (
       | Readonly<Record<string, SetupProviderEnvironment>>
       | undefined;
   },
-  client: string,
+  client: SetupClient,
 ): SetupProviderEnvironment => ({
   ...input.providerEnvironment,
-  ...input.clientEnvironments?.[client],
+  ...input.clientEnvironments?.[client.name],
+  ...(client.dshToolLoading === "on-demand"
+    ? { REA_MCP_TOOL_CATALOG_PROFILE: "full" }
+    : {}),
 });
 
 const plannedClientWrites = (
@@ -375,7 +382,7 @@ const setupPlan = (input: {
     .filter(({ client }) => client.format !== "unsupported")
     .map(({ client, operation, backupPath }): SetupAction => {
       const prerequisite = quitBeforeSetupPrerequisite(client);
-      const environment = clientEnvironment(input, client.name);
+      const environment = clientEnvironment(input, client);
       const toolFamilies = environment.REA_MCP_TOOL_FAMILIES;
       return {
         id: `configure_client:${client.name}`,
@@ -457,12 +464,16 @@ const clientConfigurationDetail = (
       ? " If this plan installs Hopper, REA will add HOPPER_LAUNCHER_PATH using the launcher path reported by that installation."
       : " The HOPPER_LAUNCHER_PATH value shown above is the current fallback; if this plan installs Hopper, REA will replace it with the launcher path reported by that installation."
     : "";
+  const loading =
+    client.dshToolLoading === undefined
+      ? ""
+      : ` Set DSH toolLoading to ${client.dshToolLoading}.`;
   const persistence = registrationPersistenceDetail(client);
   const privateProfile =
     client.privateProfile === undefined
       ? ""
       : ` The profile is private: REA sets its folder ${dirname(client.configPath)} to mode 0700 and the file to 0600.`;
-  return `Add the REA MCP registration for ${client.displayName ?? client.name}; preserve unrelated configuration. The backup path reflects the configuration inspected for this plan; if that file changes before execution, setup will select a recovery path for its current contents. Command: ${command.map((part) => JSON.stringify(part)).join(" ")}.${environmentDetail}${locatorDetail}${hopperDetail}${privateProfile}${persistence === undefined ? "" : ` ${persistence}`}`;
+  return `Add the REA MCP registration for ${client.displayName ?? client.name}; preserve unrelated configuration. The backup path reflects the configuration inspected for this plan; if that file changes before execution, setup will select a recovery path for its current contents. Command: ${command.map((part) => JSON.stringify(part)).join(" ")}.${loading}${environmentDetail}${locatorDetail}${hopperDetail}${privateProfile}${persistence === undefined ? "" : ` ${persistence}`}`;
 };
 
 const pickerClientIds = (

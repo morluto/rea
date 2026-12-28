@@ -107,7 +107,7 @@ export const filterClientsNeedingConfigure = async (
     detectedClients.map((client) =>
       host.clientNeedsConfigure(
         client,
-        clientEnvironment(environment, client.name),
+        clientEnvironment(environment, client),
         command,
       ),
     ),

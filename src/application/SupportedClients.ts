@@ -95,6 +95,7 @@ export interface SetupClient {
     Result<ClientInlineConfiguration | undefined, ClientPathFailure>
   >;
   readonly readOnlyFiles?: readonly string[];
+  readonly dshToolLoading?: "eager" | "on-demand";
   readonly piSettings?: PiProjectSettings;
   readonly geminiSettings?: {
     readonly systemPath: string;

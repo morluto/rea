@@ -78,7 +78,7 @@ export const configureDetectedClients = async (options: {
     options.onProgress?.({ actionId, label, state: "started" });
     const result = await options.host.configureClient(
       client,
-      clientEnvironment(options, client.name),
+      clientEnvironment(options, client),
       options.command,
     );
     options.clients[client.name] = result;
