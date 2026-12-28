@@ -9,10 +9,10 @@ import { extractArtifact } from "../../../src/artifacts/extraction/ArtifactExtra
 import { artifactOccurrenceAt } from "../../fixtures/artifactEvidence.js";
 import {
   inventoryArtifact,
-  withArtifactResourceScope,
   scanArtifactInventory,
   materializeArtifactInventory,
 } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { elf } from "../../../src/domain/binaryTarget.fixture.js";
 

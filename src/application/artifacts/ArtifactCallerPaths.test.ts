@@ -9,7 +9,7 @@ import {
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
-import { withArtifactResourceScope } from "../../../tests/fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../../tests/fixtures/artifactResourceScope.js";
 import { extractArtifact } from "../../artifacts/extraction/ArtifactExtraction.js";
 import { createArtifactExtractionDestination } from "./ArtifactExtractionDestination.js";
 

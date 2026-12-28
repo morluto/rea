@@ -43,9 +43,9 @@ import { createJavaScriptArtifactReader } from "../../../../src/artifacts/javasc
 import { createJavaScriptSourceAnalysis } from "../../../../src/javascript/analysis/JavaScriptSourceAnalysis.js";
 import {
   scanCanonicalArtifactInventory,
-  withArtifactResourceScope,
   scanArtifactInventory,
 } from "../../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../../fixtures/artifactResourceScope.js";
 import {
   parseJavaScriptApplicationGraph,
   type JavaScriptApplicationGraph,
