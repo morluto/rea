@@ -3413,6 +3413,7 @@
 * **ci:** limit filesystem workers during the portable report install ([#23535](https://github.com/morluto/rea/issues/23535)) ([00f9a82](https://github.com/morluto/rea/commit/00f9a829e92b72d9c0ff3e6c073585f5a723c94f))
 * **ci:** limit npm workers on warm ARM64 test shards ([#23928](https://github.com/morluto/rea/issues/23928)) ([a121526](https://github.com/morluto/rea/commit/a121526a7fa9ea1e0651ff4b8d4e116026b55d12))
 * **ci:** limit release proposal checkouts to controller inputs ([#26012](https://github.com/morluto/rea/issues/26012)) ([29b6bbb](https://github.com/morluto/rea/commit/29b6bbba41b525314bbdaf8898bed7610645fc05))
+* **ci:** limit source test checkouts to their suites and cited tests ([#26134](https://github.com/morluto/rea/issues/26134)) ([7255435](https://github.com/morluto/rea/commit/72554355541f64e81e4c04c51703a2a630eb89c4))
 * **ci:** limit the final checkout to required gate inputs ([#26111](https://github.com/morluto/rea/issues/26111)) ([210b54b](https://github.com/morluto/rea/commit/210b54b33c09028c8864abc576458d6b2c2fdb0a))
 * **ci:** limit warm Linux ARM64 package installs to one worker ([#23952](https://github.com/morluto/rea/issues/23952)) ([dede2df](https://github.com/morluto/rea/commit/dede2dfea8a61dcf38f00eabbe7a45dabcb7832e))
 * **ci:** list package members during full Linux extraction ([#23458](https://github.com/morluto/rea/issues/23458)) ([8e46ead](https://github.com/morluto/rea/commit/8e46ead1d9e55ec16b0b30ec44ff16fb1c89fac9))
