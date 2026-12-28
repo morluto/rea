@@ -88,7 +88,11 @@ const workflow = async () =>
       jobs: z.object({
         test: z.object({
           steps: stepsSchema,
-          env: z.object({ SHARD_RESULT: z.string(), REPORT_READY: z.string() }),
+          env: z.object({
+            SHARD_RESULT: z.string(),
+            REPORT_READY: z.string(),
+            FAST_SUITE_PASSED: z.string(),
+          }),
         }),
         "test-source": z.object({ steps: stepsSchema }),
         "test-shard": z.object({
@@ -397,8 +401,8 @@ it("requires a published report and a passing shard before skipping report setup
   }
 });
 
-it("limits the portable checkout to install, report and test inventory inputs", async () => {
-  const { steps } = (await workflow()).test;
+it("narrows the report checkout only for a successful full fast suite", async () => {
+  const { steps, env } = (await workflow()).test;
   const install = steps.find((step) => step.run === "npm ci");
   expect(install?.env).toMatchObject({
     npm_config_ignore_scripts: "true",
@@ -410,12 +414,37 @@ it("limits the portable checkout to install, report and test inventory inputs", 
   )?.with;
   expect(checkout?.["sparse-checkout-cone-mode"] ?? true).toBe(true);
   const paths = z.string().parse(checkout?.["sparse-checkout"]);
-  expect(paths.trim().split("\n").sort()).toEqual([
-    ".github",
-    "scripts",
-    "src",
-    "tests",
-  ]);
+  for (const [tier, mode, source, shard, narrow] of [
+    ["fast", "full", "success", "success", true],
+    ["full", "full", "success", "success", false],
+    ["fast", "selected", "skipped", "success", false],
+    ["fast", "selected", "success", "success", false],
+    ["fast", "full", "failure", "success", false],
+    ["fast", "full", "success", "failure", false],
+  ] as const) {
+    const needs = {
+      changes: {
+        outputs: { tier, test_mode: mode, test_shard_job: "test-shard-broad" },
+      },
+      "test-source": { result: source },
+      "test-shard-broad": { result: shard },
+    };
+    const context = {
+      env: { FAST_SUITE_PASSED: needsValue(env.FAST_SUITE_PASSED, needs) },
+    };
+    const inputs = paths
+      .trim()
+      .split("\n")
+      .map((line) =>
+        line.startsWith("${{") ? conditionValue(line, context) : line,
+      );
+    expect(inputs).toEqual([
+      ".github",
+      "scripts",
+      narrow ? "src/kernel" : "src",
+      narrow ? "tests/support" : "tests",
+    ]);
+  }
 });
 
 it("collects either fast test group while keeping full reports tied to full shards", async () => {
@@ -803,6 +832,7 @@ it("reports skipped modules without treating an entirely skipped suite as succes
   for (const name of ["required", "platform"])
     await writeFile(join(root, `tests/${name}.test.ts`), "// fixture\n");
   await workflowGit(root, ["add", "tests"]);
+  await rm(join(root, "tests"), { recursive: true });
   const run = async (requiredState: string | undefined) => {
     await writeTimingReport(root, {
       version: 1,

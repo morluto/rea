@@ -113,6 +113,7 @@ if (passed && verifyInventory) {
       `Incomplete ${selected ? "selected" : "portable"} test inventory: ${JSON.stringify({ missing, unexpected, duplicateFiles: actual.length - actualSet.size })}`,
     );
   if (skippedFiles.length === files.length) {
+    if (!selected) throw new Error("Every portable test module was skipped");
     const { isDarwinGatedTestSource } =
       await import("./darwin-gated-tests.mjs");
     const gated = await Promise.all(
@@ -120,10 +121,10 @@ if (passed && verifyInventory) {
         isDarwinGatedTestSource(await readSkippedSource(name)),
       ),
     );
-    const appleSelected = selected && process.env.CI_APPLE_SELECTED === "true";
+    const appleSelected = process.env.CI_APPLE_SELECTED === "true";
     macosOnlySelection = appleSelected && gated.every(Boolean);
     if (!macosOnlySelection) {
-      if (!selected || !windowsSelected)
+      if (!windowsSelected)
         throw new Error("Every portable test module was skipped");
       windowsTestFiles = actual.filter(
         (_, index) => !appleSelected || !gated[index],

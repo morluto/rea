@@ -879,6 +879,10 @@ jobs:
     timeout-minutes: 10
     env:
       SHARD_RESULT: ${{ needs[needs.changes.outputs.test_shard_job].result }}
+      FAST_SUITE_PASSED: >-
+        ${{ needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' &&
+            needs.test-source.result == 'success' &&
+            needs[needs.changes.outputs.test_shard_job].result == 'success' }}
       REPORT_READY: >-
         ${{ needs['test-shard'].result == 'success' &&
             needs['test-shard'].outputs.reported == 'true' }}
@@ -904,8 +908,8 @@ jobs:
           sparse-checkout: |
             .github
             scripts
-            src
-            tests
+            ${{ env.FAST_SUITE_PASSED == 'true' && 'src/kernel' || 'src' }}
+            ${{ env.FAST_SUITE_PASSED == 'true' && 'tests/support' || 'tests' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: *prepare-report
         with:
