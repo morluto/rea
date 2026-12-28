@@ -3389,6 +3389,7 @@
 * **ci:** focus shared job parser changes on both report suites ([#26156](https://github.com/morluto/rea/issues/26156)) ([785cbb6](https://github.com/morluto/rea/commit/785cbb66cd2dc2e529ad10411c1b34040cd96836))
 * **ci:** focus tests for isolated changes to the change planner ([#26143](https://github.com/morluto/rea/issues/26143)) ([107f5fb](https://github.com/morluto/rea/commit/107f5fbad62f78f53d603dc42457292e5581f480))
 * **ci:** focus tests for maintenance workflows and platform detection ([#26124](https://github.com/morluto/rea/issues/26124)) ([e5cf665](https://github.com/morluto/rea/commit/e5cf6653e5ae003971738302ba8d95de004600ca))
+* **ci:** give changed-file typed lint two Go workers and a 3 GiB target ([#26165](https://github.com/morluto/rea/issues/26165)) ([20c6553](https://github.com/morluto/rea/commit/20c65530b21b4709c4b48a2903e4ef144844ac6b))
 * **ci:** give full coverage merges more young-generation space ([#26131](https://github.com/morluto/rea/issues/26131)) ([e715a71](https://github.com/morluto/rea/commit/e715a711f122c1d3f344f25bb5bfd39edf05d53d))
 * **ci:** give full typed lint more room before garbage collection ([#23359](https://github.com/morluto/rea/issues/23359)) ([ab4ad15](https://github.com/morluto/rea/commit/ab4ad15bbe3c5a366b9538a3f425067c53d5dddc))
 * **ci:** give the Windows application typecheck four CPUs ([#20640](https://github.com/morluto/rea/issues/20640)) ([49a9f0a](https://github.com/morluto/rea/commit/49a9f0ac201e35fa95264fc425f3e8299709c794))
