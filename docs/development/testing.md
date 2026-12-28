@@ -1454,13 +1454,17 @@ and module timing reports.
 
 Apple format checks and Windows portable checks keep the build inputs and
 fixtures and skip test modules. A selected macOS run uses the same checkout
-rules as its Linux shard. Apple test discovery and Windows typechecking keep
-the full test inventory.
+rules as its Linux shard. For the Apple tests suite, the build job discovers
+both phases from its complete test inventory. The macOS job checks out those
+tests, runs the compiler phase, prepares the helper and runs the packaged
+phase. If a path is missing, a symlink or unsafe in a sparse pattern,
+macOS keeps all tests.
 
 The Windows capability and installed-package jobs check out all candidate
 tests. The build confirms which of them need Windows. Package verification
 also keeps the curated suite and its Node 22 checks. When candidates exceed
 the selection cap or cannot be represented safely, both jobs keep all tests.
+Windows typechecking always uses the full test inventory.
 
 When the Windows capability job runs the curated suite, it adds any affected
 files from a single selected shard to that same run. The separate affected

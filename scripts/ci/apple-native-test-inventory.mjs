@@ -2,6 +2,8 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { darwinGatedTests } from "./darwin-gated-tests.mjs";
+import { gitRepository } from "./git-repository.mjs";
+import { testCheckout } from "./test-selection.mjs";
 
 export const requiredAppleTests = [
   "tests/acceptance/inesContainer.test.ts",
@@ -61,5 +63,12 @@ if (
     const paths = tests.join(" ");
     return both ? `${name}=${paths}` : paths;
   });
+  if (both) {
+    const files = [...inventory.compiler, ...inventory.packaged];
+    const checkout = gitRepository().regularFilesAtHead(files)
+      ? testCheckout(["!/**/*.test.ts"], files)
+      : "";
+    lines.push("checkout=" + checkout);
+  }
   console.log(lines.join("\n"));
 }

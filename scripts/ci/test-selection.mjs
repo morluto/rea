@@ -26,6 +26,14 @@ import {
 import { MODULE_TEST_OWNERS } from "./test-owners.mjs";
 import { isFixturePath, mayImport, referencesOf } from "./test-references.mjs";
 
+export function testCheckout(rules, files = []) {
+  if (files.some((path) => !/^(src|tests)\/[\w./-]+\.test\.ts$/u.test(path)))
+    return "";
+  return JSON.stringify(
+    [...rules, ...files.map((path) => "/" + path)].join("\n"),
+  );
+}
+
 export const SELECTION_CAP = 400;
 const SHADOW_CAP = 600;
 const FILES_PER_SHARD = 50;

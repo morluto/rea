@@ -962,12 +962,13 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       patterns = "",
       sources = sourceRules,
       windows = windowsRules,
+      apple = "",
       suite = "",
     } = {},
   ) => {
     const context = {
       github: { job },
-      env: { NATIVE_SUITE: suite },
+      env: { NATIVE_SUITE: suite, APPLE_TEST_CHECKOUT: apple },
       runner: { arch },
       fromJSON: JSON.parse,
       needs: {
@@ -1031,8 +1032,22 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       NATIVE_SUITE: "${{ matrix.suite }}",
     });
   const artifacts = selection("apple-artifacts", { suite: "formats" });
+  expect(jobs["apple-artifacts"]?.env).toMatchObject({
+    APPLE_TEST_CHECKOUT: "${{ needs.build.outputs.apple_test_checkout }}",
+  });
   expect(selection("windows-curated", { suite: "portable" })).toBe(artifacts);
   expect(selection("apple-artifacts", { suite: "tests" })).toBe(all);
+  const appleTests = [
+    "tests/acceptance/inesContainer.test.ts",
+    "src/application/Doctor.test.ts",
+  ];
+  const apple = JSON.stringify(
+    ["!/**/*.test.ts", ...appleTests.map((path) => "/" + path)].join("\n"),
+  );
+  const appleCheckout = selection("apple-artifacts", { suite: "tests", apple });
+  expect(selection("apple-artifacts", { suite: "formats", apple })).toBe(
+    artifacts,
+  );
   expect(selection("apple-artifacts", { suite: "selected" })).toBe(built);
   expect(selection("apple-artifacts", { suite: "selected", shards: "" })).toBe(
     all,
@@ -1057,11 +1072,13 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   ];
   for (const [paths, tests] of [
     [artifacts, []],
+    [appleCheckout, appleTests],
     [windows, windowsTests],
   ] as const) {
     const root = await createTestTempDirectory("rea-native-checkout-");
     const selected = await sparseCheckoutFiles(root, paths, [
       ...fixtures,
+      ...appleTests,
       ...windowsTests,
       "tests/boundary/filesystem/unrelated.test.ts",
       "tests/boundary/process/unrelated.test.ts",
