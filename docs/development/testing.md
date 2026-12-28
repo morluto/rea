@@ -1409,10 +1409,11 @@ keep every test for platform detection, Knip and test discovery. Package
 verification keeps every tracked file for the repository skill snapshot.
 
 Portable test jobs keep the process capture and browser scenario guides,
-website scripts and examples. They skip the other guides and public site
-files. In a complete fast run, only the source job needs the changelog and
-plugin logo for conformance tests. When a test reads another page, include
-it in the portable checkout and its fixture in `ciRequiredLanes.test.ts`.
+website scripts, examples and license notices shipped in the package. They
+skip the other guides and public site files. In a complete fast run, only
+the source job needs the changelog and plugin logo for conformance tests.
+When a test reads another page, include it in the portable checkout and its
+fixture in `ciRequiredLanes.test.ts`.
 
 When fast CI runs the complete portable suite, the source-only projects start
 after classification, independently of build and static checks. The source

@@ -1077,9 +1077,13 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   expect(selection("test-shard-broad", x64Inputs)).toBe(x64);
   const sourceOnly = selection("test-source");
   expect(selection("test-source", { sources: "" })).toBe(allTests);
-  const guides = [
+  const portableInputs = [
     "docs/guides/runtime/process-capture.md",
     "docs/guides/web/browser-scenario-contract.md",
+    "website/public/assets/main.js",
+    "website/public/assets/theme.js",
+    "website/public/assets/licenses/dinosaur.txt",
+    "website/public/examples/notes-electron/renderer.js",
   ];
   const otherPages = [
     "docs/guides/native/native-investigation.md",
@@ -1089,7 +1093,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   const releaseInputs = ["CHANGELOG.md", "assets/rea-plugin.png"];
   const sourceInputs = [
     ...releaseInputs,
-    ...guides,
+    ...portableInputs,
     "src/application/Update.test.ts",
     "tests/evaluation/providerLifecycleCoverage.test.ts",
     "tests/conformance/providerCapabilityConformance.test.ts",
@@ -1197,7 +1201,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "tests/boundary/support.ts",
     "src/domain/support.ts",
     "tests/fixtures/images/example.jpg",
-    ...guides,
+    ...portableInputs,
     "docs/assets/rea-showcases.svg",
     "docs/releases/notes.md",
     "docs/getting-started/installation.md",
@@ -1205,9 +1209,6 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "README.md",
     "website/README.md",
     "website/locales/languages.json",
-    "website/public/assets/main.js",
-    "website/public/assets/theme.js",
-    "website/public/examples/notes-electron/renderer.js",
   ];
   const otherTests = [
     "src/application/Update.test.ts",
