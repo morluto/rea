@@ -77,7 +77,11 @@ it("focuses portable tests only for known Nix checks with all owners present", (
   ];
   const workflow = ".github/workflows/nix.yml";
   const companion = "tests/evaluation/ciTestSelection.test.ts";
-  const notes = ["CHANGELOG.md", "docs/getting-started/installation.md"];
+  const notes = [
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "docs/getting-started/installation.md",
+  ];
   const plan = (files: string[], missing?: string) =>
     planTestSelection({
       files,
@@ -113,6 +117,7 @@ it("focuses portable tests only for known Nix checks with all owners present", (
     "nix/module.nix",
     "nix/check-new.nix",
     "src/application/Update.ts",
+    "README.md",
     "docs/README.md",
     workflow,
   ])

@@ -269,7 +269,11 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
       "real-apk-signature",
       "real-binary-layout",
       "real-browser",
+      "real-cutter",
+      "real-ghidra-windows",
       "real-go-binary",
+      "real-hopper",
+      "real-hopper-linux",
       "real-javascript-recovery",
       "real-recorded-crash",
       "real-web-network-captures",
@@ -277,6 +281,7 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
       "real-web-source-map",
     ],
     [download]: ["real-web-network-captures"],
+    "tests/boundary/cli/cutterVerifierPlatform.test.ts": ["real-cutter"],
     "tests/boundary/filesystem/ciBuildArchives.test.ts": [
       "real-client-registration",
     ],
@@ -290,6 +295,9 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
       "website-check",
       "website-contributors",
       "website-pages",
+    ],
+    "tests/conformance/providers/ghidra/realGhidraWindowsWorkflow.test.ts": [
+      "real-ghidra-windows",
     ],
     "tests/evaluation/providerRequiredCases.test.ts": [
       "real-packet-capture",

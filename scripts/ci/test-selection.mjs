@@ -230,6 +230,7 @@ const NIX_CHECK_INPUTS = new Set([
   "nix/test-home-manager.nix",
   "nix/test-vm.nix",
 ]);
+export const isNixCheckInput = (path) => NIX_CHECK_INPUTS.has(path);
 const NIX_CHECK_TESTS = [
   "tests/boundary/filesystem/ciBuildArchives.test.ts",
   "tests/boundary/filesystem/nixRegistration.test.ts",
@@ -411,8 +412,18 @@ const VERIFIER_WORKFLOW_OWNERS = new Map(
     "real-client-registration": [
       "tests/boundary/filesystem/ciBuildArchives.test.ts",
     ],
+    "real-cutter": [
+      PROVIDER_CHECKOUT_TEST,
+      "tests/boundary/cli/cutterVerifierPlatform.test.ts",
+    ],
     "real-evm-interface": [],
+    "real-ghidra-windows": [
+      PROVIDER_CHECKOUT_TEST,
+      "tests/conformance/providers/ghidra/realGhidraWindowsWorkflow.test.ts",
+    ],
     "real-go-binary": [PROVIDER_CHECKOUT_TEST],
+    "real-hopper": [PROVIDER_CHECKOUT_TEST],
+    "real-hopper-linux": [PROVIDER_CHECKOUT_TEST],
     "real-javascript-recovery": [PROVIDER_CHECKOUT_TEST],
     "real-jvm-archives": [
       "tests/boundary/filesystem/realJvmArchivesWorkflow.test.ts",
@@ -441,7 +452,7 @@ const VERIFIER_WORKFLOW_OWNERS = new Map(
 const TEST_INVENTORY_OWNER = "tests/boundary/filesystem/ciTestProjects.test.ts";
 const explicitTestOwners = (path) => [
   ...new Set([
-    ...(NIX_CHECK_INPUTS.has(path) ? NIX_CHECK_TESTS : []),
+    ...(isNixCheckInput(path) ? NIX_CHECK_TESTS : []),
     ...(VERIFIER_WORKFLOW_OWNERS.get(path) ?? []),
     ...(ciTestGroupFor(path)?.tests ?? []),
     ...EXPLICIT_TEST_OWNERS.filter(([pattern]) =>
@@ -554,14 +565,15 @@ export function traceAffectedTests({ files, snapshot }) {
       (path) => inputs.includes(path) || CI_TEST_DOCS.has(path),
     );
   }
-  if (files.some((path) => NIX_CHECK_INPUTS.has(path))) {
+  if (files.some(isNixCheckInput)) {
     if (!trackedSet.has(".github/workflows/nix.yml"))
       untraced.push("Missing Nix check workflow");
     checkCompanions(
       "Nix check",
       (path) =>
-        NIX_CHECK_INPUTS.has(path) ||
+        isNixCheckInput(path) ||
         path === "CHANGELOG.md" ||
+        path === "CONTRIBUTING.md" ||
         path === "docs/getting-started/installation.md",
     );
   }
