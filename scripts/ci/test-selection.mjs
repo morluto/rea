@@ -6,6 +6,7 @@ import {
 } from "../lib/test-projects.mjs";
 import {
   FULL_COVERAGE_REPORT_INPUTS,
+  JOB_TIMINGS,
   PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
   STATIC_REPORT_INPUTS,
@@ -223,6 +224,19 @@ const NIX_CHECK_TESTS = [
   "tests/boundary/filesystem/nixToolchain.test.ts",
   "tests/boundary/filesystem/nixWorkflow.test.ts",
 ];
+const PORTABLE_REPORT_TESTS = [
+  "tests/boundary/filesystem/ciSummaryText.test.ts",
+  "tests/boundary/filesystem/ciTestHistory.test.ts",
+  "tests/boundary/filesystem/ciTestReports.test.ts",
+  "tests/boundary/filesystem/ciTestReportSourceContainment.test.ts",
+  "tests/boundary/filesystem/ciTestSequencer.test.ts",
+];
+const TIMING_REPORT_TESTS = [
+  "tests/boundary/filesystem/ciFailureReport.test.ts",
+  "tests/boundary/filesystem/ciFailureReportBudget.test.ts",
+  "tests/boundary/filesystem/ciFeedback.test.ts",
+  "tests/boundary/filesystem/ciJobTimingsBatch.test.ts",
+];
 const SHARED_WORKFLOW_TESTS = [
   "tests/boundary/filesystem/ciCachePolicy.test.ts",
   "tests/boundary/filesystem/ciChangeScope.test.ts",
@@ -268,14 +282,7 @@ const CI_TEST_GROUPS = [
   {
     kind: "portable report",
     inputs: TEST_REPORT_INPUTS,
-    tests: [
-      ...SHARED_WORKFLOW_TESTS,
-      "tests/boundary/filesystem/ciSummaryText.test.ts",
-      "tests/boundary/filesystem/ciTestHistory.test.ts",
-      "tests/boundary/filesystem/ciTestReports.test.ts",
-      "tests/boundary/filesystem/ciTestReportSourceContainment.test.ts",
-      "tests/boundary/filesystem/ciTestSequencer.test.ts",
-    ],
+    tests: [...SHARED_WORKFLOW_TESTS, ...PORTABLE_REPORT_TESTS],
   },
   {
     kind: "static report",
@@ -293,13 +300,7 @@ const CI_TEST_GROUPS = [
   {
     kind: "timing report",
     inputs: [".github/workflows/ci-timings.yml", ...TIMING_BATCH_REPORT_INPUTS],
-    tests: [
-      ...SHARED_WORKFLOW_TESTS,
-      "tests/boundary/filesystem/ciFailureReport.test.ts",
-      "tests/boundary/filesystem/ciFailureReportBudget.test.ts",
-      "tests/boundary/filesystem/ciFeedback.test.ts",
-      "tests/boundary/filesystem/ciJobTimingsBatch.test.ts",
-    ],
+    tests: [...SHARED_WORKFLOW_TESTS, ...TIMING_REPORT_TESTS],
   },
   {
     kind: "cache retention",
@@ -320,6 +321,15 @@ const CI_TEST_GROUPS = [
       "tests/boundary/filesystem/ciTestReports.test.ts",
       "tests/evaluation/ciTestSelection.test.ts",
       "tests/process-global/curatedWindowsLane.test.ts",
+    ],
+  },
+  {
+    kind: "job timings",
+    inputs: [JOB_TIMINGS],
+    tests: [
+      ...SHARED_WORKFLOW_TESTS,
+      ...PORTABLE_REPORT_TESTS,
+      ...TIMING_REPORT_TESTS,
     ],
   },
 ];
