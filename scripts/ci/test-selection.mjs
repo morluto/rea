@@ -257,6 +257,11 @@ const ROUTING_TESTS = [
   "tests/evaluation/ciTestSelection.test.ts",
   CURATED_WINDOWS_TEST,
 ];
+const CI_TEST_DOCS = new Set([
+  "CHANGELOG.md",
+  "docs/development/testing.md",
+  "docs/testing-lanes.md",
+]);
 const CI_TEST_GROUPS = [
   {
     kind: "module owners",
@@ -532,7 +537,7 @@ export function traceAffectedTests({ files, snapshot }) {
         untraced.push(`Missing ${kind} input: ${input}`);
     checkCompanions(
       kind,
-      (path) => inputs.includes(path) || path === "CHANGELOG.md",
+      (path) => inputs.includes(path) || CI_TEST_DOCS.has(path),
     );
   }
   if (files.some((path) => NIX_CHECK_INPUTS.has(path))) {
@@ -551,7 +556,7 @@ export function traceAffectedTests({ files, snapshot }) {
       "verifier workflow",
       (path) =>
         VERIFIER_WORKFLOW_OWNERS.has(path) ||
-        path === "CHANGELOG.md" ||
+        CI_TEST_DOCS.has(path) ||
         path === "tests/support/workflowGit.ts" ||
         path === "tests/support/workflowSteps.ts",
     );
