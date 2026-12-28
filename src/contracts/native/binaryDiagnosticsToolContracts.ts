@@ -443,7 +443,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_macho_unwind_ranges", evidenceEffects),
     kind: "native-provider",
     description:
-      "List function ranges from compact unwind (__TEXT,__unwind_info) of a thin Mach-O or one universal slice (architecture required): paged ranges with encodings, personality, LSDA and DWARF fallbacks. x86_64 and arm64 only. One range can cover several functions. Malformed tables fail.",
+      "List function ranges from compact unwind (__TEXT,__unwind_info) of a thin Mach-O or one universal slice (architecture required): paged ranges with encodings, personality, LSDA and DWARF fallbacks. x86_64/arm64 only. One range may cover several functions. Malformed tables fail.",
     inputSchema: inspectMachoUnwindRangesInputSchema,
     outputSchema: evidenceResultOf(machoUnwindRangesSchema),
     examples: [
