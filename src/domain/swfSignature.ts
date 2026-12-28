@@ -25,9 +25,13 @@ export const swfSignature = (bytes: Uint8Array): SwfSignature | undefined => {
 export const truncatedSwfSignature = (
   bytes: Uint8Array,
   fileSize = bytes.length,
-): SwfSignature | undefined =>
-  fileSize === SWF_SIGNATURE_BYTES - 1 &&
-  bytes.length === fileSize &&
-  bytes[1] === 0x57
-    ? signatureForLead(bytes[0])
-    : undefined;
+): SwfSignature | undefined => {
+  if (
+    bytes.length !== fileSize ||
+    fileSize < 1 ||
+    fileSize >= SWF_SIGNATURE_BYTES ||
+    (fileSize === 2 && bytes[1] !== 0x57)
+  )
+    return undefined;
+  return signatureForLead(bytes[0]);
+};
