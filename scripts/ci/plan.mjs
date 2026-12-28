@@ -57,12 +57,10 @@ async function selectedShardCheckout(files) {
   if (files.some((path) => /^tests\/(evaluation|conformance)\//u.test(path)))
     for (const path of await providerCoverageTests()) inputs.add(path);
 
-  // Workflow and mutation checks also read the tests named by their configurations.
-  if (
-    files.some((path) =>
-      /^tests\/(boundary\/filesystem|process-global)\//u.test(path),
-    )
-  )
+  const checksConfiguredTests = files.some((path) =>
+    /^tests\/(boundary\/filesystem|process-global)\//u.test(path),
+  );
+  if (checksConfiguredTests)
     return testCheckout(
       builtTestRules,
       [...inputs].filter((path) => path.startsWith("src/")),
