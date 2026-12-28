@@ -2354,6 +2354,21 @@ it.each([
   },
 );
 
+it("packs ranges with inherited fields but keeps own position annotations", async () => {
+  const { packRanges, unpackRanges } =
+    await import("../../../scripts/ci/coverage-ranges.mjs");
+  const inherited = range(5, 0, 5, 7);
+  Object.setPrototypeOf(inherited.start, { skip: true });
+  const annotated = { ...finite, end: { ...finite.end, skip: true } };
+  const statements: unknown[] = [inherited, annotated];
+  const tables = [statements, [], []];
+  expect(packRanges(tables)).toBe(true);
+  expect(typeof statements[0]).toBe("number");
+  expect(statements[1]).toEqual(annotated);
+  expect(unpackRanges(tables)).toBe(true);
+  expect(statements).toEqual([finite, annotated]);
+});
+
 it("restores omitted branch positions as separate objects", async () => {
   const { packRanges, unpackRanges } =
     await import("../../../scripts/ci/coverage-ranges.mjs");
