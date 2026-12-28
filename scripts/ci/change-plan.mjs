@@ -509,6 +509,7 @@ export function planChanges(request, repository) {
     event,
     tier,
     code: selected.code,
+    packageChecks: selected.package,
     snapshot,
   });
   const fastPullRequest = event === "pull_request" && tier === "fast";

@@ -1696,8 +1696,11 @@ The PR falls back to the complete fast suite when it cannot decide:
 - more than 400 test files are selected;
 - a selected file has no single owning test project.
 
-A selection runs as one `Test shard (k/n)` job per group of up to 50 files, at
-most eight jobs, using exact file identity (`scripts/ci/test-group.mjs selected`).
+CI schedules one `Test shard (k/n)` job per 50 selected files, rounded up.
+PRs that also run package checks use one job per 100 files to reduce repeated
+setup while the Windows capability suite runs. Timing history balances files
+across those jobs. Each job uses exact file identity
+(`scripts/ci/test-group.mjs selected`).
 The separate `Source tests` job does not run, because the groups include the
 selected source tests. The `Classify changes` summary gives the mode and its
 reason.

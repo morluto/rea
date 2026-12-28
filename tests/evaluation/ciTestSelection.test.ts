@@ -42,6 +42,7 @@ const plan = (files: readonly string[], sources: Record<string, string>) =>
     event: "pull_request",
     tier: "fast",
     code: true,
+    packageChecks: false,
     snapshot: {
       list: () => Object.keys(sources),
       read: (paths) =>

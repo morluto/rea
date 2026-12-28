@@ -1599,9 +1599,30 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
   );
   const capped = await commitTests(many.slice(0, 101), "// edited\n");
   expect(await classify(directory, wide, capped)).toMatchObject({
+    package: false,
     testSelection: { mode: "selected" },
     testShards: ["1/3", "2/3", "3/3"],
   });
+  for (const [count, shards] of [
+    [100, ["1/1"]],
+    [101, ["1/2", "2/2"]],
+    [400, ["1/4", "2/4", "3/4", "4/4"]],
+  ] as const) {
+    const paths = [
+      "src/windows/WindowsOwnedProcess.test.ts",
+      ...many.slice(0, count - 1),
+    ];
+    const head = await commitTests(paths, portableTest);
+    expect(await classify(directory, capped, head)).toMatchObject({
+      package: true,
+      testSelection: {
+        mode: "selected",
+        files: paths.toSorted(),
+        shards: shards.length,
+      },
+      testShards: shards,
+    });
+  }
 });
 
 it("routes license inventories to docs checks and keeps blame-ignore edits formatting-only", async () => {
