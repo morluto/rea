@@ -50,6 +50,7 @@ authority are validated independently before selection and connection.
   `{"kind":"retained-evidence","evidence_id":...}` in `compare_web_captures`
   instead of resending it; either the summary's or the complete record's ID
   works.
+
 - `analyze_web_bundle` / `rea analyze-web-bundle` parses page script artifacts without execution and derives chunk edges, route and endpoint candidates, vendor fingerprints, static WebMCP declarations, and optionally source-map/original-source evidence. Its analysis and completeness cover page scripts only. Worker target selection belongs to `inspect_web_page`; worker source and runtime evidence can be inspected and exported but is not included in static bundle analysis.
   When looking for request URLs, check both `normalized_result.observations.endpoints`
   and `normalized_result.inferences`. For example, in an uncalled function
