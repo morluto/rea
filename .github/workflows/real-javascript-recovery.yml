@@ -40,10 +40,12 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /*
+            !/.cursor-plugin/
+            !/.github/workflows/
+            !/assets/
             !/docs/
+            !/licenses/
             !/website/
-            /website/README.md
-            /website/public/assets/licenses/
             !/CHANGELOG.md
             !/scripts/*website*.py
             !/scripts/verify/advertised-schemas/
