@@ -14,6 +14,7 @@ import {
   type TestSelectionPlan,
 } from "../../../scripts/ci/test-selection.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import {
   executeWorkflowFixture,
   gateOutputs,
@@ -891,13 +892,66 @@ it("exports every canonical scope with read authority for admission and keeps te
   expect(checkout?.with).toEqual({
     ref: "${{ github.event.repository.default_branch }}",
     "persist-credentials": false,
-    "sparse-checkout": "scripts/ci",
+    "sparse-checkout": expect.any(String),
+    "sparse-checkout-cone-mode": false,
   });
   const report = timings.jobs.report.steps.find((step) =>
     step.run?.includes("scripts/ci/job-timings-batch.mjs"),
   );
   expect(report?.env?.CI_REPOSITORY).toBe("${{ github.repository }}");
 });
+
+it.each([
+  {
+    filename: "ci-timings.yml",
+    job: "report",
+    scripts: [
+      "scripts/ci/pr-ci-health.mjs",
+      "scripts/ci/job-timings-batch.mjs",
+      "scripts/ci/failure-report.mjs",
+    ],
+    files: [".npmrc", "package-lock.json"],
+    excluded: "scripts/generate-nativeaot-fixtures.mjs",
+  },
+  {
+    filename: "nativeaot-fixtures.yml",
+    job: "windows-fixture",
+    scripts: ["scripts/generate-nativeaot-fixtures.mjs"],
+    files: [
+      "tests/fixtures/nativeaot/NativeAotFixture.csproj",
+      "tests/fixtures/nativeaot/Program.cs",
+    ],
+    excluded: "scripts/ci/job-timings.mjs",
+  },
+])(
+  "checks out the standalone scripts and their inputs for $filename",
+  async ({ filename, job, scripts, files, excluded }) => {
+    const { jobs } = await workflow(filename);
+    const steps = stepsSchema.parse(jobs[job]?.steps);
+    const checkout = steps.find((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    )?.with;
+    expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+    const rules = z.string().parse(checkout?.["sparse-checkout"]);
+    const inputs = [
+      ".gitattributes",
+      ".nvmrc",
+      "package.json",
+      ...files,
+      ...(await scriptImportClosure(scripts)),
+    ];
+    const root = await createTestTempDirectory("rea-script-checkout-");
+    const selected = await sparseCheckoutFiles(root, rules, [
+      ...inputs,
+      excluded,
+      "scripts/prepare.mjs",
+      "scripts/lib/fixture-download.mjs",
+      "tests/fixtures/temporaryDirectory.ts",
+      "README.md",
+    ]);
+    expect(selected).toEqual(inputs.toSorted());
+  },
+);
 
 const requiredNeeds = async () => {
   const { jobs } = await workflow();
