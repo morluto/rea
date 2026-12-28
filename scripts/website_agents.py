@@ -134,7 +134,11 @@ class ReadingMarkdown(MarkdownConverter):
         return super().process_text(el, parent_tags)
 
     def convert_code(self, el, text, parent_tags):
-        if "_noformat" in parent_tags or text == text.strip():
+        if "_noformat" in parent_tags:
+            return text
+        # Fold code span line endings before Markdown can parse them as block boundaries.
+        text = re.sub(r"\r\n?|\n", " ", text)
+        if text == text.strip():
             return super().convert_code(el, text, parent_tags)
         longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
         delimiter = "`" * (longest + 1)
