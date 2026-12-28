@@ -284,6 +284,10 @@ it("selects tests that start the built runtime beside a changed presentation own
     "tests/fixtures/wrapper.ts": 'read("tests/fixtures/router.ts");',
     "tests/fixtures/router.ts": 'read("tests/fixtures/client.ts");',
     "tests/fixtures/client.ts": 'import "../support/launch.js";',
+    "src/server/sibling.test.ts":
+      'import "./recovery.js"; resolve("dist/main.js");',
+    "tests/boundary/mcp/encoded.test.ts":
+      'import "../../../src/%73erver/recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/direct.test.ts":
       'import "../../../src/server/recovery.js"; resolve("dist/main.js");',
     "tests/boundary/mcp/helper.test.ts":
@@ -300,7 +304,9 @@ it("selects tests that start the built runtime beside a changed presentation own
       'import { Ajv2020 } from "ajv/dist/2020.js"; import "../../../src/server/recovery.js";',
   };
   expect(selectedFiles(plan(["src/server/Core.ts"], sources))).toEqual([
+    "src/server/sibling.test.ts",
     "tests/boundary/mcp/direct.test.ts",
+    "tests/boundary/mcp/encoded.test.ts",
     "tests/boundary/mcp/helper.test.ts",
     "tests/boundary/mcp/joined.test.ts",
     "tests/boundary/mcp/named.test.ts",

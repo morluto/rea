@@ -559,9 +559,12 @@ export function traceAffectedTests({ files, snapshot }) {
       references.set(file, referencesOf(file, sourceOf(file)));
     return references.get(file);
   };
+  const candidateImports = (file, targets) =>
+    references.has(file) || mayImport(file, sourceOf(file), targets)
+      ? referencesFor(file).imports
+      : undefined;
   const importsAny = (file, targets) =>
-    (references.has(file) || mayImport(file, sourceOf(file), targets)) &&
-    referencesFor(file).imports.some((target) => targets.has(target));
+    candidateImports(file, targets)?.some((target) => targets.has(target));
 
   const selected = new Map();
   const select = (path, reason) => {
@@ -690,9 +693,9 @@ export function traceAffectedTests({ files, snapshot }) {
       helpers.filter((path) => LAUNCHES_BUILT_RUNTIME.test(sourceOf(path))),
     );
     for (const test of tests) {
-      const targets = referencesFor(test).imports;
+      const targets = candidateImports(test, changedOwners);
       if (
-        targets.some((target) => changedOwners.has(posix.dirname(target))) &&
+        targets?.some((target) => changedOwners.has(posix.dirname(target))) &&
         (LAUNCHES_BUILT_RUNTIME.test(sourceOf(test)) ||
           targets.some((target) => launchers.has(target)))
       )
