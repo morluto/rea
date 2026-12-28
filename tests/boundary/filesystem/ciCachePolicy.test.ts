@@ -1039,7 +1039,7 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
   );
 });
 
-it("rotates Windows native inputs with the 23:23 UTC sweep every 24 hours", async () => {
+it("keys Windows native builds on their package inputs and the 23:23 UTC sweep", async () => {
   const ci = workflows.find(({ file }) => file === "ci.yml")?.workflow;
   const steps = ci?.jobs?.["windows-native-build"]?.steps;
   const run = z
@@ -1047,7 +1047,19 @@ it("rotates Windows native inputs with the 23:23 UTC sweep every 24 hours", asyn
     .parse(steps?.find((step) => step.id === "windows-native-key")?.run);
   const root = await createTestTempDirectory("rea-windows-cache-key-");
   const output = join(root, "output");
-  const key = async (instant: string, overrides: NodeJS.ProcessEnv = {}) => {
+  const scripts = {
+    "build:windows-native": "node scripts/build-windows-native.mjs",
+    "verify:windows-native:artifact":
+      "node scripts/verify-windows-native-artifact.mjs",
+    lint: "first",
+  };
+  const manifest = { version: "1.0.0", scripts };
+  const key = async (
+    instant: string,
+    overrides: NodeJS.ProcessEnv = {},
+    pkg: unknown = manifest,
+  ) => {
+    await writeFile(join(root, "package.json"), JSON.stringify(pkg));
     await writeFile(output, "");
     const clock = 'date() { test "$*" = "-u +%s" && echo "$TEST_EPOCH"; }';
     execFileSync("bash", ["-euo", "pipefail", "-c", `${clock}\n${run}`], {
@@ -1069,7 +1081,7 @@ it("rotates Windows native inputs with the 23:23 UTC sweep every 24 hours", asyn
   const sweep = "2026-12-31T23:23:00Z";
   const current = await key(sweep);
   expect(current).toMatch(
-    /^key=rea-windows-native-v4-Linux-ARM64-ubuntu-1-\d+-source$/u,
+    /^key=rea-windows-native-v5-Linux-ARM64-ubuntu-1-\d+-source-[0-9a-f]{64}$/u,
   );
   expect(await key("2026-12-31T23:22:59Z")).not.toBe(current);
   expect(await key("2027-01-01T00:00:00Z")).toBe(current);
@@ -1077,6 +1089,23 @@ it("rotates Windows native inputs with the 23:23 UTC sweep every 24 hours", asyn
   expect(await key("2027-01-01T23:23:00Z")).not.toBe(current);
   for (const input of ["ImageOS", "ImageVersion", "SOURCE_HASH"])
     expect(await key(sweep, { [input]: "changed" })).not.toBe(current);
+  expect(await key(sweep, {}, { ...manifest, version: "1.0.1" })).not.toBe(
+    current,
+  );
+  const withScript = (changes: Record<string, string>) =>
+    key(sweep, {}, { ...manifest, scripts: { ...scripts, ...changes } });
+  expect(await withScript({ lint: "second" })).toBe(current);
+  for (const name of [
+    "prebuild:windows-native",
+    "build:windows-native",
+    "postbuild:windows-native",
+    "verify:windows-native:artifact",
+  ]) {
+    const custom = { [name]: "npm run lint" };
+    const indirect = await withScript(custom);
+    expect(indirect).not.toBe(current);
+    expect(await withScript({ ...custom, lint: "second" })).not.toBe(indirect);
+  }
 });
 
 it("stages only the current build plan once for a cross-run cache miss", async () => {
@@ -1240,6 +1269,20 @@ it("keeps Windows build and verifier inputs in every standalone native checkout"
   ] as const) {
     const entry = workflows.find((item) => item.file === file);
     const steps = entry?.workflow.jobs?.[job]?.steps;
+    if (job === "windows-native-build") {
+      const { SOURCE_HASH } = z
+        .object({ SOURCE_HASH: z.string() })
+        .parse(steps?.find((step) => step.id === "windows-native-key")?.env);
+      const patterns = Array.from(
+        SOURCE_HASH.matchAll(/'([^']+)'/gu),
+        (match) => match[1]!,
+      );
+      for (const path of [...inputs, ...fixtures])
+        expect(
+          patterns.some((pattern) => posix.matchesGlob(path, pattern)),
+          path,
+        ).toBe(path !== "package.json");
+    }
     const checkout = steps?.find((step) =>
       step.uses?.startsWith("actions/checkout@"),
     )?.with;
