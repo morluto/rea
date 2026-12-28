@@ -38,7 +38,7 @@ export const changedMemberCounts = <
 >(
   candidates: Iterable<T>,
   unfiltered: (item: T) => T,
-  check: (item: T) => Suggestion | undefined,
+  check: (item: T) => { check: Suggestion; delta: number } | undefined,
 ): Suggestion[] => {
   const ordered = [...candidates].toSorted(
     (left, right) => depth(left) - depth(right),
@@ -47,33 +47,40 @@ export const changedMemberCounts = <
     JSON.stringify([list, tag]),
   );
   const eligible: {
-    size: number;
+    needsTotal: boolean;
     matching: Suggestion[];
     total: Suggestion | undefined;
   }[] = [];
   for (const group of groups.values()) {
     const matching: Suggestion[] = [];
+    let delta = 0;
     for (const item of group) {
       if (item.kind === undefined) continue;
       const specific = check(item);
-      if (specific !== undefined) matching.push(specific);
+      if (specific === undefined) continue;
+      matching.push(specific.check);
+      delta += specific.delta;
       if (matching.length + eligible.length === MAX_COUNTS) break;
     }
     const total =
-      group.length > 1 || group[0]!.kind === undefined
+      group.length > 1 || group[0]!.kind === undefined || matching.length > 0
         ? check(unfiltered(group[0]!))
         : undefined;
     if (total === undefined && matching.length === 0) continue;
-    eligible.push({ size: group.length, matching, total });
+    eligible.push({
+      needsTotal: matching.length < group.length || delta !== total?.delta,
+      matching,
+      total: total?.check,
+    });
     if (eligible.length === MAX_COUNTS) break;
   }
   const checks: Suggestion[] = [];
-  for (const [index, { size, matching, total }] of eligible.entries()) {
+  for (const [index, { needsTotal, matching, total }] of eligible.entries()) {
     const reserved = eligible.length - index - 1;
     const limit = MAX_COUNTS - reserved;
     if (
       total !== undefined &&
-      (matching.length < size || checks.length + size > limit)
+      (needsTotal || checks.length + matching.length > limit)
     )
       checks.push(total);
     checks.push(...boundedList(matching, limit - checks.length).items);
@@ -303,9 +310,9 @@ export const draftCounts = (
     (counted) => {
       const seed = memberCount(countsFor(cache, ends.baseline), counted);
       const end = memberCount(countsFor(cache, ends.final), counted);
-      return seed !== end && Math.max(seed, end) > 1
-        ? countAt(context, counted, end)
-        : undefined;
+      if (seed === end || Math.max(seed, end) <= 1) return undefined;
+      const check = countAt(context, counted, end);
+      return check && { check, delta: end - seed };
     },
   );
   const changedTags = new Set(

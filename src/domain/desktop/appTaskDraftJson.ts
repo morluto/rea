@@ -233,7 +233,7 @@ export const jsonCounts = (
       const seed = memberCount(arrays.seed ?? [], counted.kind);
       const end = memberCount(arrays.end, counted.kind);
       return seed !== end && Math.max(seed, end) > 1
-        ? countOf(file, counted, end)
+        ? { check: countOf(file, counted, end), delta: end - seed }
         : undefined;
     },
   );

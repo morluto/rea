@@ -116,29 +116,54 @@ describe("counts across independently edited lists", () => {
 });
 
 describe("bulk edits beyond the draft's suggestion limit", () => {
+  const board = (format: "json" | "zip" | "xml", types: string[]) => {
+    const cards = types.map((type, i) => ({ id: `card-${String(i)}`, type }));
+    if (format === "zip") return jsonStateArchive(cards);
+    if (format === "json") return cards;
+    return xml(
+      `<board>${cards.map(({ id, type }) => `<card id="${id}" type="${type}"/>`).join("")}</board>`,
+    );
+  };
+
+  it.each(["json", "zip", "xml"] as const)(
+    "checks %s imports and removals beyond the listed paths",
+    (format) => {
+      const file = `Documents/board.${format}`;
+      const tasks = Array.from({ length: 20 }, () => "task");
+      const notes = Array.from({ length: 101 }, () => "note");
+      const seed = board(format, ["note"]);
+      const imported = board(format, [...notes, ...tasks]);
+      for (const [before, after, wrong] of [
+        [seed, imported, board(format, notes)],
+        [imported, seed, board(format, ["note", ...tasks])],
+      ] as const) {
+        const { suggested, guards } = draftFile(file, format, before, after);
+        const accepts = (view: typeof after) =>
+          passing(file, view, [...suggested, ...guards], format).every(Boolean);
+        expect(accepts(after)).toBe(true);
+        expect(accepts(wrong)).toBe(false);
+        expect(suggested.length).toBeLessThanOrEqual(10);
+      }
+    },
+  );
+
   it.each(["json", "zip", "xml"] as const)(
     "keeps a %s total when an import spans more kinds than count slots",
     (format) => {
       const file = `Documents/board.${format}`;
-      const board = (length: number) => {
-        const cards = Array.from({ length }, (_, i) => ({
-          id: `card-${String(i)}`,
-          type: ["note", "task", "link"][i % 3]!,
-        }));
-        if (format === "zip") return jsonStateArchive(cards);
-        if (format === "json") return cards;
-        return xml(
-          `<board>${cards.map(({ id, type }) => `<card id="${id}" type="${type}"/>`).join("")}</board>`,
+      const cards = (length: number) =>
+        board(
+          format,
+          Array.from({ length }, (_, i) => ["note", "task", "link"][i % 3]!),
         );
-      };
       const { suggested, guards } = draftFile(
         file,
         format,
-        board(1),
-        board(16),
+        cards(1),
+        cards(16),
       );
       const accepts = (n: number) =>
-        passing(file, board(n), [...suggested, ...guards], format).every(
+        passing(file, cards(n), [...suggested, ...guards], format).every(
           Boolean,
         );
       expect(accepts(16)).toBe(true);
