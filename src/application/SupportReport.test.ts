@@ -277,6 +277,113 @@ describe("support report collection", () => {
     },
   );
 
+  it("reports rejected settings once per provider without private details", async () => {
+    const providers = ["ghidra", "ida", "hopper"] as const;
+    const host = createDoctorHostFixture({
+      nativeConfiguration: {
+        unavailableProviders: new Set(providers),
+        issues: [{ setting: secret, constraint: secret }],
+      },
+      providerInspections: async () => [
+        {
+          id: "ghidra",
+          configured: true,
+          available: true,
+          providerVersion: null,
+          registrationEnvironment: {},
+          checks: [
+            {
+              name: "installation",
+              ok: true,
+              classification: "healthy",
+              code: null,
+              detail: secret,
+              remediation: null,
+            },
+          ],
+        },
+        {
+          id: "ida",
+          configured: true,
+          available: null,
+          providerVersion: null,
+          registrationEnvironment: {},
+          checks: [
+            {
+              name: "configuration",
+              ok: false,
+              classification: "unknown",
+              code: secret,
+              detail: secret,
+              remediation: secret,
+            },
+          ],
+        },
+      ],
+    });
+    const report = await collectSupportReport(host, { ...empty, providers });
+    const rejected = {
+      name: "configuration",
+      ok: false,
+      classification: "config_drift",
+    };
+    expect(report.checks.providers).toEqual([
+      {
+        id: "ghidra",
+        available: false,
+        checks: [
+          { name: "installation", ok: true, classification: "healthy" },
+          rejected,
+        ],
+      },
+      {
+        id: "ida",
+        available: false,
+        checks: [
+          { name: "configuration", ok: false, classification: "unknown" },
+          rejected,
+        ],
+      },
+      {
+        id: "hopper",
+        available: false,
+        checks: [
+          { name: "hopper", ok: true, classification: "healthy" },
+          rejected,
+        ],
+      },
+    ]);
+    expect(JSON.stringify(report)).not.toContain("supersecret");
+  });
+
+  it.each([
+    ["unknown", undefined, null],
+    ["unknown", secret, null],
+    ["unsupported_host", "11.0", false],
+  ] as const)(
+    "reports Hopper platform failure %s without host details (case %#)",
+    async (classification, version, available) => {
+      const host = createDoctorHostFixture({
+        macosVersion: async () => version,
+      });
+      const report = await collectSupportReport(host, {
+        ...empty,
+        providers: ["hopper"],
+      });
+      expect(report.checks.providers).toEqual([
+        {
+          id: "hopper",
+          available,
+          checks: [
+            { name: "hopper", ok: true, classification: "healthy" },
+            { name: "platform", ok: false, classification },
+          ],
+        },
+      ]);
+      expect(JSON.stringify(report)).not.toContain("supersecret");
+    },
+  );
+
   it("supports a direct inspection host and preserves unknown availability", async () => {
     const providerInspections = vi.fn(async () => []);
     const report = await collectSupportReport(

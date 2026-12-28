@@ -10,6 +10,7 @@ import {
   type SupportRedaction,
 } from "../domain/supportReport.js";
 import { PRODUCT_IDENTITY, SDK_IDENTITY } from "../identity.js";
+import type { DoctorCheck } from "../ports/DoctorProviderInspection.js";
 import {
   doctorCleanupError,
   skillIdentityState,
@@ -74,27 +75,50 @@ const collectProviders = async (
   if (providers.length > 0) {
     const { inspections, hopper, unavailableProviders } =
       await collectSelectedProviderDiagnostics(host, scope.clients, providers);
-    for (const inspection of inspections)
+    const addProvider = (
+      id: string,
+      available: boolean | null,
+      providerVersion: string | null,
+      checks: Pick<DoctorCheck, "name" | "ok" | "classification">[],
+    ) => {
+      const rejected = unavailableProviders?.has(id);
+      if (
+        rejected &&
+        !checks.some(
+          (check) =>
+            !check.ok &&
+            check.classification === "config_drift" &&
+            (check.name === "configuration" ||
+              check.name === "hopper-startup-timeout" ||
+              check.name === "registration"),
+        )
+      )
+        checks.push({
+          name: "configuration",
+          ok: false,
+          classification: "config_drift",
+        });
       results.push({
-        id: inspection.id,
-        available: unavailableProviders?.has(inspection.id)
-          ? false
-          : checkedAvailability(inspection.available, inspection.checks),
-        providerVersion: inspection.providerVersion,
-        checks: inspection.checks,
+        id,
+        available: rejected ? false : checkedAvailability(available, checks),
+        providerVersion,
+        checks,
       });
+    };
+    for (const { id, available, providerVersion, checks } of inspections)
+      addProvider(id, available, providerVersion, [...checks]);
     if (hopper !== undefined) {
-      results.push({
-        id: "hopper",
-        available: unavailableProviders?.has("hopper")
-          ? false
-          : checkedAvailability(hopper.found, [
-              ...hopper.checks,
-              hopper.hostCheck,
-            ]),
-        providerVersion: hopper.providerVersion,
-        checks: hopper.checks,
-      });
+      const checks = [...hopper.checks];
+      if (
+        !hopper.hostCheck.ok &&
+        !checks.some((check) => check.name === "platform" && !check.ok)
+      )
+        checks.push({
+          name: "platform",
+          ok: false,
+          classification: hopper.hostCheck.classification,
+        });
+      addProvider("hopper", hopper.found, hopper.providerVersion, checks);
     }
   }
   if (scope.providers.includes(DESKTOP_BUILD_PROVIDER_ID)) {
