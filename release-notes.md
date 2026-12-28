@@ -6195,6 +6195,7 @@
 * **domain:** cover map set identity and cancellation deduplication ([#19624](https://github.com/morluto/rea/issues/19624)) ([924a65f](https://github.com/morluto/rea/commit/924a65fa56e4ec7f65cda5be6947366807e74d24))
 * **domain:** cover the fifth-byte EVTX near-match in the recognizer case ([#19640](https://github.com/morluto/rea/issues/19640)) ([4b1633f](https://github.com/morluto/rea/commit/4b1633fdc750ab88170b8e2fa01ce655b1c6ba95))
 * **domain:** drop input checks already pinned by schema summaries ([#24081](https://github.com/morluto/rea/issues/24081)) ([2c85c67](https://github.com/morluto/rea/commit/2c85c6725eae4ca9bc397f080c7d3e61c4d70134))
+* **domain:** name refused process and build fields ([#26338](https://github.com/morluto/rea/issues/26338)) ([414e51e](https://github.com/morluto/rea/commit/414e51ea1c565e36216cee711e0732bbb72cbdf6))
 * **domain:** name the field each report refusal is about ([#26332](https://github.com/morluto/rea/issues/26332)) ([ec3475a](https://github.com/morluto/rea/commit/ec3475a1fba9f71344c87c2c8d71f9e7324f7160))
 * **domain:** pin hexadecimal literal spelling ([#19630](https://github.com/morluto/rea/issues/19630)) ([fdd738d](https://github.com/morluto/rea/commit/fdd738d184a7e6e5ec599d327972caeaf4bb047c))
 * **domain:** table evidence and format rules ([#25996](https://github.com/morluto/rea/issues/25996)) ([cb9b9a7](https://github.com/morluto/rea/commit/cb9b9a7063614218a2999c979dc93765bd88d547))
