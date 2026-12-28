@@ -854,6 +854,8 @@ it("requires each named SQLite compatibility test while retaining both directory
     "tests/ciTestSequencer.ts",
     "tests/processOwnershipRunner.ts",
     "tests/fixtures/temporaryDirectory.ts",
+    "tests/fixtures/providerProcess.ts",
+    "tests/fixtures/providerProcess.mjs",
     ...(await trackedWorkflowFiles("tests/fixtures/sqlite")),
     "tests/support/testDeadlines.ts",
     ...(exact?.slice(3) ?? []),

@@ -47,6 +47,7 @@ jobs:
             !/tests/support/**/*.test.ts
             /tests/fixtures/*.ts
             !/tests/fixtures/*.test.ts
+            /tests/fixtures/providerProcess.mjs
             /tests/fixtures/sqlite/
             /tests/acceptance/sqliteDatabaseCli.test.ts
             /tests/boundary/mcp/serverLifecycleMcp.test.ts
