@@ -1482,7 +1482,44 @@ it.for([
   },
 );
 
-it("uses selected Apple tests only for fast test-only pull requests", async () => {
+it("focuses macOS on selected tests for Nix checks unless an Apple input changes", async () => {
+  const { directory } = await fixture();
+  const owners = [
+    "tests/boundary/filesystem/ciBuildArchives.test.ts",
+    "tests/boundary/filesystem/nixRegistration.test.ts",
+    "tests/boundary/filesystem/nixToolchain.test.ts",
+    "tests/boundary/filesystem/nixWorkflow.test.ts",
+  ];
+  const reader = "tests/evaluation/installation.test.ts";
+  await change(directory, [".github/workflows/nix.yml", ...owners]);
+  const base = await change(
+    directory,
+    [reader],
+    'readFile("docs/getting-started/installation.md");\n' + macOSTest,
+  );
+  const head = await change(directory, [
+    "nix/test-home-manager.nix",
+    "CONTRIBUTING.md",
+    "docs/getting-started/installation.md",
+  ]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    apple: true,
+    appleTestFiles: [reader],
+    appleSuites: ["selected"],
+    testSelection: { mode: "selected", files: [...owners, reader] },
+  });
+  const direct = await change(directory, [
+    "tests/boundary/filesystem/inesArtifact.test.ts",
+  ]);
+  expect(await classify(directory, base, direct)).toMatchObject({
+    apple: true,
+    appleTestFiles: [],
+    appleSuites: ["tests", "formats"],
+    testSelection: { mode: "selected" },
+  });
+});
+
+it("keeps test-only Apple selection off runtime changes and full PRs", async () => {
   const { directory, base } = await fixture();
   const test = "tests/boundary/filesystem/inesArtifact.test.ts";
   const source = "src/domain/inesContainer.ts";

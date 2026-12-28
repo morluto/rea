@@ -28,6 +28,7 @@ import {
 } from "./scopes.mjs";
 import {
   SELECTION_CAP,
+  isNixCheckInput,
   isTestHelperModule,
   planTestSelection,
   testShards,
@@ -612,9 +613,10 @@ export function planChanges(request, repository) {
     fastPullRequest && appleCandidates.length <= SELECTION_CAP
       ? appleCandidates
       : [];
+  const gatedSelection =
+    appleTestFiles.length > 0 && testSelection.mode === "selected";
   const ghidraTestGate =
-    appleTestFiles.length > 0 &&
-    testSelection.mode === "selected" &&
+    gatedSelection &&
     files.some(isGhidraSource) &&
     files.every(
       (path) =>
@@ -656,7 +658,8 @@ export function planChanges(request, repository) {
       ),
     appleTestFiles,
     appleSuites:
-      selected.apple && selectedTestsOnly
+      (selected.apple && selectedTestsOnly) ||
+      (gatedSelection && files.some(isNixCheckInput))
         ? ["selected"]
         : ghidraTestGate ||
             (selectedTestInputsOnly && appleTestFiles.length > 0)

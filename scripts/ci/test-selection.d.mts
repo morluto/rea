@@ -3,6 +3,7 @@ export function testCheckout(
   files?: readonly string[],
 ): string;
 export const SELECTION_CAP: number;
+export function isNixCheckInput(path: string): boolean;
 export function isTestHelperModule(path: string): boolean;
 export type TestSelectionPlan =
   | {
