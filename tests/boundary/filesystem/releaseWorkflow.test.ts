@@ -1016,10 +1016,18 @@ it("keeps site sources, link targets, publisher checks and skill discovery toget
   const refresh = z
     .object({ jobs: z.object({ refresh: jobSchema }) })
     .parse(await readWorkflow("website-contributors.yml"));
-  expect(options(refresh.jobs.refresh)).toMatchObject({
-    "sparse-checkout-cone-mode": false,
-    "sparse-checkout": rules,
-  });
+  const publish = z
+    .object({ jobs: z.object({ prepare: jobSchema, deploy: jobSchema }) })
+    .parse(await readWorkflow("website-pages.yml"));
+  for (const job of [
+    refresh.jobs.refresh,
+    publish.jobs.prepare,
+    publish.jobs.deploy,
+  ])
+    expect(options(job)).toMatchObject({
+      "sparse-checkout-cone-mode": false,
+      "sparse-checkout": rules,
+    });
   const inputs = [
     ".nvmrc",
     ".npmrc",
@@ -1044,6 +1052,7 @@ it("keeps site sources, link targets, publisher checks and skill discovery toget
     "scripts/verify-website.py",
     "website/requirements.txt",
     "website/worker.mjs",
+    "website/wrangler.toml",
     "website/locales/languages.json",
     "website/locales/fr/messages.po",
     "website/locales/messages.pot",
