@@ -1,16 +1,54 @@
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import {
   executeWorkflowFixture,
-  sparseCheckoutFiles,
   workflowGit,
 } from "../../support/workflowGit.js";
 import { readWorkflow, stepsSchema } from "../../support/workflowSteps.js";
+import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
+import { writeFixtureFiles } from "../../support/workspace/writeFixtureFiles.js";
 
 const archive = "scripts/ci/archive-build-sources.sh";
+
+const filteredCheckout = async (rules: string, paths: string[]) => {
+  const source = await createTestTempDirectory("rea-archive-source-");
+  await workflowGit(source, ["init", "-q", "--template="]);
+  await workflowGit(source, ["config", "uploadpack.allowFilter", "true"]);
+  await writeFixtureFiles(
+    source,
+    Object.fromEntries(paths.map((path) => [path, path])),
+  );
+  await workflowGit(source, ["add", "--force", "."]);
+  await workflowGit(source, ["commit", "-qm", "build inputs"]);
+
+  const root = await createTestTempDirectory("rea-build-archive-");
+  await workflowGit(root, ["init", "-q", "--template="]);
+  await workflowGit(root, [
+    "remote",
+    "add",
+    "origin",
+    pathToFileURL(source).href,
+  ]);
+  await workflowGit(root, [
+    "fetch",
+    "--filter=blob:none",
+    "--depth=1",
+    "origin",
+    "HEAD",
+  ]);
+  await workflowGit(root, [
+    "sparse-checkout",
+    "set",
+    "--no-cone",
+    ...rules.trim().split("\n"),
+  ]);
+  await workflowGit(root, ["checkout", "--detach", "FETCH_HEAD"]);
+  return root;
+};
 
 it("delivers tracked package files and Nix checks through sparse container builds", async () => {
   const { files } = z
@@ -68,8 +106,7 @@ it("delivers tracked package files and Nix checks through sparse container build
       "src/main.ts",
       ...(target === "nix" ? ["flake.nix", "nix/package.nix"] : []),
     ];
-    const root = await createTestTempDirectory("rea-build-archive-");
-    const selected = await sparseCheckoutFiles(root, rules, [
+    const root = await filteredCheckout(rules, [
       ...inputs,
       ...nixChecks,
       "docs/releases/notes.json",
@@ -78,8 +115,19 @@ it("delivers tracked package files and Nix checks through sparse container build
     ]);
     if (target === "nix") inputs.push(...nixChecks);
     const expected = inputs.toSorted();
+    const selected = (await listFixtureFiles(root)).filter(
+      (path) => !path.startsWith(".git/"),
+    );
     expect(selected, file).toEqual(expected);
+    const missing = () =>
+      workflowGit(root, ["rev-list", "--objects", "--missing=print", "HEAD"]);
+    const before = await missing();
+    expect(before).toMatch(/^\?/mu);
     if (process.platform === "win32") continue;
+    await writeFile(
+      resolve(root, ".gitattributes"),
+      "src/main.ts export-ignore\n",
+    );
     const { stdout } = await executeWorkflowFixture(
       "bash",
       [
@@ -98,5 +146,6 @@ it("delivers tracked package files and Nix checks through sparse container build
       .split("\n")
       .filter((path) => !path.endsWith("/"));
     expect(archived.toSorted(), file).toEqual(expected);
+    expect(await missing()).toBe(before);
   }
 });

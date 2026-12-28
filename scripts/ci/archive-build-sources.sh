@@ -7,7 +7,7 @@ case "${1:-}" in
   *) echo "Expected clients or nix" >&2; exit 2 ;;
 esac
 
-GIT_NO_LAZY_FETCH=1 git archive HEAD -- ':(glob)*' \
+GIT_NO_LAZY_FETCH=1 git --attr-source=HEAD archive --worktree-attributes HEAD -- ':(glob)*' \
   .agents .claude-plugin .codex-plugin .cursor-plugin \
   assets bridge licenses native patches scripts src third_party \
   website/public/assets/licenses "${inputs[@]}"
