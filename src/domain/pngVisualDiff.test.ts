@@ -205,7 +205,7 @@ describe("PNG visual diff", () => {
       message: "Invalid PNG palette index",
     },
   ])(
-    "rejects identical indexed screenshots with $message",
+    "rejects $message even for identical PNGs or mismatched dimensions",
     ({ rows, entries, message }) => {
       const image = createWebScreenshotArtifact(
         pngFromIdat(
@@ -221,6 +221,13 @@ describe("PNG visual diff", () => {
       expect(() =>
         compareFixture({ before: image, after: { ...image } }),
       ).toThrow(expect.objectContaining({ field: "before", message }));
+      const smaller = artifact(1, 1, [0, 0, 0, 255]);
+      expect(() => compareFixture({ before: image, after: smaller })).toThrow(
+        expect.objectContaining({ field: "before", message }),
+      );
+      expect(() => compareFixture({ before: smaller, after: image })).toThrow(
+        expect.objectContaining({ field: "after", message }),
+      );
     },
   );
 

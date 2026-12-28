@@ -332,7 +332,13 @@ estimated and maximum working-set bytes. Invalid PNG structure remains
 malformed input; encodings outside supported pixel-comparison coverage remain
 unsupported-target errors.
 
-The estimate counts both decoded PNG inputs. The decoder reads a single
+The estimate counts both decoded PNG inputs even when their dimensions
+differ. Before reporting `dimension_mismatch`, REA inflates both images and
+checks each row's filter. It skips pixel reconstruction unless a palette
+has fewer entries than its bit depth allows. In that case REA decodes the
+image to check for missing palette entries.
+
+The decoder reads a single
 IDAT chunk directly from its input buffer. For split IDAT chunks, the
 estimate includes an extra buffer to join the data before inflation.
 

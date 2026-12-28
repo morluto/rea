@@ -109,6 +109,9 @@ export const comparePngScreenshots = ({
   const beforePlan = parsePng(input.before, "before");
   const samePng = input.before.data_base64 === input.after.data_base64;
   const afterPlan = samePng ? beforePlan : parsePng(input.after, "after");
+  const sameSize =
+    beforePlan.width === afterPlan.width &&
+    beforePlan.height === afterPlan.height;
   const outputs = {
     region_cell_pixels,
     max_regions,
@@ -119,7 +122,7 @@ export const comparePngScreenshots = ({
     afterPlan,
     max_working_memory_bytes,
     regionMetadataBytes,
-    outputs,
+    sameSize ? outputs : undefined,
   );
   if (input.regions !== undefined)
     admitScreenshotRegions(
@@ -142,9 +145,9 @@ export const comparePngScreenshots = ({
       limitations: limitations(),
     };
   }
-  const before = decodePng(beforePlan, "retained");
-  const after = decodePng(afterPlan, "temporary");
-  if (before.width !== after.width || before.height !== after.height)
+  if (!sameSize) {
+    validatePngPixels(beforePlan);
+    validatePngPixels(afterPlan);
     return {
       status: "dimension_mismatch",
       changed_bounds: null,
@@ -157,6 +160,9 @@ export const comparePngScreenshots = ({
       mean_absolute_channel_delta: null,
       limitations: limitations(),
     };
+  }
+  const before = decodePng(beforePlan, "retained");
+  const after = decodePng(afterPlan, "temporary");
   const grid = new ChangedRegionGrid(
     before.width,
     before.height,
@@ -454,10 +460,8 @@ const admitPngPair = (
       separateRgba
     );
   };
-  const sameSize =
-    before.width === after.width && before.height === after.height;
   const outputBytes =
-    outputs === undefined || !sameSize
+    outputs === undefined
       ? 0n
       : ChangedRegionGrid.bytesFor(
           before.width,
