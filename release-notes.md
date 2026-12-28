@@ -6243,6 +6243,7 @@
 * **erlang:** reuse BEAM MCP boundary checks ([#20638](https://github.com/morluto/rea/issues/20638)) ([5f5db38](https://github.com/morluto/rea/commit/5f5db384c95269b4732c9d6485da8379932a6ae3))
 * **erlang:** verify multibyte import continuation over MCP ([#19285](https://github.com/morluto/rea/issues/19285)) ([170e56e](https://github.com/morluto/rea/commit/170e56ecc23d366dbfe3cde7df1d00a56c9afa91))
 * **evidence:** inject failures at shared bundle authentication ([#20159](https://github.com/morluto/rea/issues/20159)) ([598ad14](https://github.com/morluto/rea/commit/598ad14df270e8595e74730eb1afdc3c6938737c))
+* **evidence:** name the field each record refusal is about ([#26320](https://github.com/morluto/rea/issues/26320)) ([9a1af29](https://github.com/morluto/rea/commit/9a1af290e03439e1f31ab8f829c8ed4efe0352db))
 * **evidence:** reuse retained WebSocket record fixtures ([#18789](https://github.com/morluto/rea/issues/18789)) ([12859e1](https://github.com/morluto/rea/commit/12859e1274c7d6a433a2bc4e2d579bc668de3f22))
 * **evm:** exercise continuation on both sides of a large ABI row ([#19356](https://github.com/morluto/rea/issues/19356)) ([5edc8f1](https://github.com/morluto/rea/commit/5edc8f1dac50dc6a2b1b57f37a5ff1ff51a720fd))
 * **evm:** share cleanup retry setup ([#24638](https://github.com/morluto/rea/issues/24638)) ([61b9c06](https://github.com/morluto/rea/commit/61b9c06d7dc25e45f696933ebba533af21ad77e0))
