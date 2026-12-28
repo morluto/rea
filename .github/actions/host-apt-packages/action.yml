@@ -11,7 +11,7 @@ inputs:
     description: Leave APT's recommendation policy in effect when true.
     default: "true"
   retry-canonical-archive:
-    description: Cap the first Azure attempt at 45 seconds and switch Azure mirror entries to the canonical Ubuntu archive on timeout.
+    description: Cap the first Azure attempt at 20 seconds and switch Azure mirror entries to the canonical Ubuntu archive on timeout.
     default: "false"
 runs:
   using: composite
@@ -41,10 +41,11 @@ runs:
           [[ "$REA_APT_RETRY_CANONICAL_ARCHIVE" == 'true' && -s "$mirror_list" ]] &&
             grep -Eq "$azure_archive" "$mirror_list"
         }
+        first_azure_limit=20
         for attempt in 1 2 3; do
           deadline=$REA_APT_DOWNLOAD_TIMEOUT
-          if [[ "$attempt" == 1 ]] && [ "$deadline" -gt 45 ] && can_retry_canonical; then
-            deadline=45
+          if [[ "$attempt" == 1 ]] && [ "$deadline" -gt "$first_azure_limit" ] && can_retry_canonical; then
+            deadline=$first_azure_limit
           fi
           if sudo timeout --kill-after=5s "${deadline}s" \
             apt-get -o Acquire::Retries=2 --download-only install "${options[@]}" -- "${packages[@]}"; then
