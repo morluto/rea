@@ -14,6 +14,7 @@ import { AnalysisInputError } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { CallerInputPaths } from "../domain/evidence.js";
 import { err, ok, type Result } from "../domain/result.js";
+import { budgetUndeliveredFailure } from "./analysisEvidenceDelivery.js";
 import { withCommandCancellation } from "./commandCancellation.js";
 import { parseCliJsonInput } from "./cliJsonInput.js";
 import {
@@ -125,6 +126,29 @@ export const projectCliResult = (
     projectCliInputFields(value, binding),
   );
 };
+
+export const finishContractOutcome = async (
+  outcome: CliOutcome,
+  {
+    operation,
+    signal,
+    delivery,
+  }: Pick<ContractCommandContext, "operation" | "signal" | "delivery">,
+  { path }: Readonly<Record<string, unknown>>,
+  binding: Parameters<typeof projectCliResult>[1],
+  outputSchema?: z.ZodType,
+): Promise<CliOutcome> =>
+  projectCliResult(
+    delivery === undefined
+      ? await budgetUndeliveredFailure(outcome, {
+          operation,
+          signal,
+          ...(typeof path === "string" ? { callerInputPath: path } : {}),
+        })
+      : outcome,
+    binding,
+    outputSchema,
+  );
 
 const admitOpening = (
   description: {
@@ -310,7 +334,7 @@ export const registerContractCommand = <
                       ...selected.inputBinding.flags,
                     },
                   };
-            return projectCliResult(
+            return finishContractOutcome(
               await run(
                 admitted.value.input as z.input<Contract["inputSchema"]>,
                 {
@@ -353,6 +377,12 @@ export const registerContractCommand = <
                   ) as CliOptionValues<CliOptions>,
                 },
               ),
+              {
+                signal,
+                operation: selected.contract.name,
+                delivery: admitted.value.delivery,
+              },
+              values,
               resultBinding,
               selected.contract.outputSchema,
             );

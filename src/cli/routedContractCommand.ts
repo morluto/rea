@@ -30,8 +30,8 @@ import {
   admitContractInputs,
   commandOptions,
   commandPositionals,
+  finishContractOutcome,
   jsonInputKeys,
-  projectCliResult,
   readJsonInputs,
   type ContractCommandContext,
 } from "./contractCommand.js";
@@ -354,7 +354,7 @@ export const registerRoutedCommand = (
               },
             );
             if (!admitted.ok) return admitted.error;
-            return projectCliResult(
+            return finishContractOutcome(
               await route.run(admitted.value.input, {
                 signal,
                 operation: description.contract.name,
@@ -373,6 +373,12 @@ export const registerRoutedCommand = (
                   withCliOnlyDefaults(description, values),
                 ),
               }),
+              {
+                signal,
+                operation: description.contract.name,
+                delivery: admitted.value.delivery,
+              },
+              values,
               {
                 ...description.inputBinding,
                 operations: contractDescriptionOperations(description),

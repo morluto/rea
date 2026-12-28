@@ -256,6 +256,22 @@ export const publishCliEvidenceOutcome = async (
   );
 };
 
+export const budgetUndeliveredFailure = async (
+  outcome: CliOutcome,
+  input: Pick<
+    CliEvidencePublication,
+    "operation" | "signal" | "callerInputPath"
+  >,
+): Promise<CliOutcome> =>
+  outcome instanceof CliAnalysisFailure
+    ? publishCliEvidenceOutcome(outcome, {
+        ...input,
+        detail: undefined,
+        evidenceOutput: undefined,
+        rerunRecoversResult: false,
+      })
+    : outcome;
+
 const deliverRetainedSummary = async (
   complete: Evidence,
   input: CliEvidencePublication,
