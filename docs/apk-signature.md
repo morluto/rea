@@ -314,7 +314,9 @@ checking the signing schemes.
 
 A central directory that cannot be walked or whose declared record count
 does not account for all its bytes, or a malformed signing block or signer,
-also reports `malformed` with the offset or scheme and reason. Zip64 tail
+also reports `malformed` with the offset or scheme and reason. A v2, v3 or
+v3.1 scheme block whose signer sequence declares no signers is malformed, as
+apksig reports no signers for it. Zip64 tail
 damage includes a missing required locator, an impossible locator disk/count
 pair, a fixed end record that does not fit before its locator, or an
 incorrect end-record signature. Coherent multi-disk

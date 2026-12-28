@@ -258,6 +258,8 @@ export const decodeSigners = (
   const reader = new LeReader(value);
   const chunks = elements(reader.lenChunk(), "signers", version, maxSigners);
   if (!chunks.ok) return chunks;
+  if (chunks.value.length === 0)
+    return malformed("signers sequence declares no signers");
   const signers: ApkSigner[] = [];
   for (const [index, chunk] of chunks.value.entries()) {
     const signer = decodeSigner(chunk, version, maxElements);
