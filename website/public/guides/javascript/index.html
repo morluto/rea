@@ -470,6 +470,7 @@ document.querySelector(&quot;#export&quot;).addEventListener(&quot;click&quot;, 
                 </li>
               </ul>
             </details>
+
             <div class="code-block">
               <div class="code-header">
                 <span>Static application analysis</span
@@ -482,8 +483,7 @@ document.querySelector(&quot;#export&quot;).addEventListener(&quot;click&quot;, 
                   Copy
                 </button>
               </div>
-              <pre><code id="javascript-command">npx -y rea-agents@latest analyze-javascript-application \
-  "/absolute/path/to/notes-example" --detail complete --json &gt; notes-evidence.json</code></pre>
+              <pre><code id="javascript-command">npx -y rea-agents@latest analyze-javascript-application "/absolute/path/to/notes-example" --detail complete --json &gt; notes-evidence.json</code></pre>
             </div>
             <p>
               Run this outside the unzipped folder and replace the path with
