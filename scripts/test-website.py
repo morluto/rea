@@ -1439,7 +1439,22 @@ class WebsiteSearchChecks(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory) / "public"
-            shutil.copytree(ROOT / "website/_site", site)
+            preview = "assets/rea-social-card.png"
+            fixtures = {name for name, *_ in cases if name.endswith(".html")}
+            fixtures.update({"guides/native/index.html", "zh-CN/faq/index.html", preview})
+            for name in fixtures:
+                target = site / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / "website/_site" / name, target)
+            PREPARE.prepare_sitemap(site)
+            expected = [
+                *(f"{name}: {message}" for name, _, _, message in cases),
+                *(f"faq/index.html: {message}" for _, message in link_cases),
+                f"Social preview PNG is missing: {preview}",
+            ]
+            before = "\n".join(VERIFY.check_site(site)[3])
+            for message in expected:
+                self.assertNotIn(message, before)
             for name, old, new, _ in cases:
                 path = site / name
                 source = path.read_text()
@@ -1450,15 +1465,11 @@ class WebsiteSearchChecks(unittest.TestCase):
             self.assertIn("</main>", source)
             inserted = "".join(html for html, _ in link_cases)
             page.write_text(source.replace("</main>", inserted + "</main>", 1))
-            (site / "assets/rea-social-card.png").unlink()
+            (site / preview).unlink()
             diagnostics = "\n".join(VERIFY.check_site(site)[3])
-            for name, _, _, message in cases:
-                with self.subTest(name=name, message=message):
-                    self.assertIn(f"{name}: {message}", diagnostics)
-            for _, message in link_cases:
+            for message in expected:
                 with self.subTest(message=message):
-                    self.assertIn(f"faq/index.html: {message}", diagnostics)
-            self.assertIn("Social preview PNG is missing", diagnostics)
+                    self.assertIn(message, diagnostics)
 
     def test_verifier_rejects_indexable_example_application(self):
         relative = "examples/notes-electron/index.html"
@@ -6767,6 +6778,26 @@ class WebsiteTranslationChecks(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "Unclosed HTML element: em"):
             Document("<main><p><em>One<div>Two</div></main>")
+
+    def test_sharing_head_scan_preserves_insertion_points_and_stops_at_the_body(self):
+        prefix = (
+            '<html lang="fr"><title>Guide</title>'
+            '<template><body><meta property="og:title" content="Template"></body></template>'
+        )
+        sharing = '<meta property="og:title" content="Article">'
+        for end, body in (("</head>", "<body>"), ("", "<main>"), ("", "Text")):
+            source = prefix + end + sharing + body + '<p><meta name="robots" content="noindex"></p>'
+            with self.subTest(body=body), self.head_scan_tags() as scanned:
+                head = PREPARE.SharingHeadParser(source)
+                self.assertEqual(head.head_end_offset(source), source.index(end or body))
+                self.assertEqual(head.lang, "fr")
+                self.assertEqual(head.titles, ["Guide"])
+                self.assertEqual(head.properties, {"og:title": ["Article"]})
+                self.assertEqual(head.meta_tags, [
+                    ("og:title", {"property": "og:title", "content": "Article"}),
+                ])
+                self.assertFalse(head.noindex)
+                self.assertNotIn("p", scanned)
 
     def test_translation_head_scan_leaves_body_to_the_full_parser(self):
         source = "<html><title>Guide</title><body><main><p>Read this</p></main></body></html>"
