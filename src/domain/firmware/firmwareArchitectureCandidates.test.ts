@@ -1364,6 +1364,57 @@ describe("scanFirmwareArchitectureCandidates bounded window and sampling invaria
     );
   });
 
+  it("keeps the earlier file offset first when uImage architectures tie on verified header count", async () => {
+    const armUImage = buildUImage({
+      arch: 2,
+      compression: 0,
+      loadAddress: 0x80008000,
+      entryPoint: 0x80008000,
+      payload: Buffer.alloc(0),
+    });
+    const mipsUImage = buildUImage({
+      arch: 5,
+      compression: 0,
+      loadAddress: 0x80010000,
+      entryPoint: 0x80010000,
+      payload: Buffer.alloc(0),
+    });
+    const families = (
+      report: Awaited<ReturnType<typeof scanFirmwareArchitectureCandidates>>,
+    ) =>
+      report.candidates
+        .filter((candidate) => candidate.detector === "uimage-header")
+        .map((candidate) => candidate.cpu_family);
+
+    const mipsFirstReport = await scanFixture(
+      "/tmp/tie-mips-first.bin",
+      "2",
+      Buffer.concat([mipsUImage, mipsUImage, armUImage, armUImage]),
+    );
+    const armFirstReport = await scanFixture(
+      "/tmp/tie-arm-first.bin",
+      "3",
+      Buffer.concat([armUImage, armUImage, mipsUImage, mipsUImage]),
+    );
+
+    expect(mipsFirstReport.uimage_headers.total).toBe(4);
+    expect(armFirstReport.uimage_headers.total).toBe(4);
+    expect(mipsFirstReport.uimage_headers.items[0]?.ih_arch_name).toBe("mips");
+    expect(armFirstReport.uimage_headers.items[0]?.ih_arch_name).toBe("arm");
+    expect(families(mipsFirstReport)).toEqual(["mips", "arm"]);
+    expect(families(armFirstReport)).toEqual(["arm", "mips"]);
+    expect(
+      mipsFirstReport.candidates
+        .filter((candidate) => candidate.detector === "uimage-header")
+        .map((candidate) => candidate.locations[0]?.start),
+    ).toEqual([0, 128]);
+    expect(
+      armFirstReport.candidates
+        .filter((candidate) => candidate.detector === "uimage-header")
+        .map((candidate) => candidate.locations[0]?.start),
+    ).toEqual([0, 128]);
+  });
+
   it("recognizes x86_64 leave;ret functions, keeps uImage ppc width unknown, and preserves MIPS n32 ELF declarations", async () => {
     const x64LeaveBlob = Buffer.alloc(128, 0x90);
     for (let i = 0; i < 5; i += 1) {
