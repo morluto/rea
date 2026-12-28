@@ -3414,6 +3414,7 @@
 * **ci:** keep focused checks with testing guide updates ([#26171](https://github.com/morluto/rea/issues/26171)) ([e6df238](https://github.com/morluto/rea/commit/e6df238a77090b32aee71c16416352aee97007f9))
 * **ci:** keep JUnit and coverage file reporters on portable checks ([#24091](https://github.com/morluto/rea/issues/24091)) ([270df1d](https://github.com/morluto/rea/commit/270df1d65c63abbb06499bc4fdb5dc666c921bed))
 * **ci:** keep only referenced suites in selected test checkouts ([#26158](https://github.com/morluto/rea/issues/26158)) ([0bfce6d](https://github.com/morluto/rea/commit/0bfce6d19711e42be7edaf9e7d5125fee394dfab))
+* **ci:** keep only the published pages portable tests read ([#26184](https://github.com/morluto/rea/issues/26184)) ([84ca4a8](https://github.com/morluto/rea/commit/84ca4a8d0b09b9a9c79599b1f8d0168c9c7f1ca4))
 * **ci:** keep runtime verifier checkouts focused on build and fixture inputs ([#26051](https://github.com/morluto/rea/issues/26051)) ([2d87ea9](https://github.com/morluto/rea/commit/2d87ea9a053a66947d9e7a4049d486cbba3b739d))
 * **ci:** keep Windows native cache hits across unrelated npm script edits ([#26073](https://github.com/morluto/rea/issues/26073)) ([18ee2a8](https://github.com/morluto/rea/commit/18ee2a8c74da689ceba124cf12f029f1ef0ee926))
 * **ci:** launch cached Apple and Windows builds with Node ([#25916](https://github.com/morluto/rea/issues/25916)) ([6d20ff9](https://github.com/morluto/rea/commit/6d20ff9bfa4d55b0147e05d96b4fb4c44a8d9e83))
