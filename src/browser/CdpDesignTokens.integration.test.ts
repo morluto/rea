@@ -74,3 +74,61 @@ it.each([true, false])(
     }
   },
 );
+it.each(["missing-root", "overflow"] as const)(
+  "cleans up CSS after %s",
+  async (mode) => {
+    const browser = await startFakeCdpBrowser({
+      commandResult: ({ method }) => {
+        if (method === "CSS.enable" || method === "CSS.disable") return {};
+        if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
+        if (method === "DOM.querySelector")
+          return { nodeId: mode === "missing-root" ? 0 : 2 };
+        if (method === "CSS.getComputedStyleForNode")
+          return {
+            computedStyle: Array.from({ length: 257 }, (_, i) => ({
+              name: "--size" + i,
+              value: i + "px",
+            })),
+          };
+        return undefined;
+      },
+    });
+    const provider = createBrowserObservationProvider();
+    try {
+      const result = await inspectWebPage(
+        provider,
+        inspectWebPageInputSchema.parse({
+          cdp_endpoint: browser.endpoint,
+          target_id: "allowed-page",
+          observation_ms: 1,
+          include_design_tokens: true,
+        }),
+      );
+      if (!result.ok) throw result.error;
+      const page = webPageInspectionSchema.parse(
+        result.value.normalized_result,
+      );
+      if (mode === "missing-root") {
+        expect(page.design_tokens).toBeUndefined();
+        expect(page.limitations).toContain(
+          "No document root was available for CSS custom properties.",
+        );
+      } else {
+        expect(page.design_tokens?.root_custom_properties).toHaveLength(256);
+        expect(page.design_tokens?.root_custom_properties.at(-1)).toEqual({
+          name: "--size255",
+          value: "255px",
+        });
+        expect(page.design_tokens?.omitted).toBe(1);
+      }
+      expect(
+        browser.commands
+          .filter((c) => ["CSS.disable", "DOM.disable"].includes(c.method))
+          .map((c) => c.method),
+      ).toEqual(["CSS.disable", "DOM.disable"]);
+    } finally {
+      await provider.close?.();
+      await browser.close();
+    }
+  },
+);
