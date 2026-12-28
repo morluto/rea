@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, it } from "vitest";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import { sparseCheckoutFiles, workflowGit } from "../../support/workflowGit.js";
 import { readWorkflow, stepsSchema } from "../../support/workflowSteps.js";
 
@@ -63,14 +64,9 @@ it("keeps package, build and fixture inputs for runtime verifier checkouts", asy
     "README.md",
     "package.json",
     "package-lock.json",
-    "scripts/ci/install-npm-toolchain.mjs",
-    "scripts/ci/portable-build-cache.mjs",
-    "scripts/ci/static-task-context.mjs",
+    "scripts/ci/npm-toolchain-integrity.json",
     "scripts/fixtures/javascript-recovery/package-lock.json",
     "scripts/fixtures/web-source-map-toolchain/package-lock.json",
-    "scripts/prepare.mjs",
-    "scripts/verify-browser-runtime.mjs",
-    "scripts/verify/managed/conformance.mjs",
     "src/main.ts",
     "tests/conformance/c/arm.c",
     "tests/conformance/ghidra/fixture-toolchain.mjs",
@@ -110,18 +106,29 @@ it("keeps package, build and fixture inputs for runtime verifier checkouts", asy
     (path) => !publication.some((prefix) => path.startsWith(prefix)),
   );
   const javascript = "scripts/verify/javascript/recovery.mjs";
-  const recordedCrash = "scripts/verify/recorded-crash/public.mjs";
-  for (const [rules, expected] of [
-    [source, [...sourceInputs, javascript]],
-    [packaged, [...inputs, recordedCrash]],
-  ] as const) {
-    const root = await createTestTempDirectory("rea-provider-checkout-");
-    const selected = await sparseCheckoutFiles(root, [...rules][0]!, [
-      ...inputs,
+  for (const [rules, required, entry, excluded] of [
+    [
+      source,
+      sourceInputs,
       javascript,
-      recordedCrash,
-      ...unrelated,
+      "scripts/verify/recorded-crash/public.mjs",
+    ],
+    [packaged, inputs, "scripts/verify-recorded-crash.mjs", javascript],
+  ] as const) {
+    const scripts = await scriptImportClosure([
+      "scripts/ci/install-npm-toolchain.mjs",
+      "scripts/ci/portable-build-cache.mjs",
+      "scripts/prepare.mjs",
+      "scripts/verify-browser-runtime.mjs",
+      "scripts/verify/managed/conformance.mjs",
+      entry,
     ]);
-    expect(selected).toEqual(expected.toSorted());
+    const root = await createTestTempDirectory("rea-provider-checkout-");
+    const paths = new Set([...inputs, ...scripts, ...unrelated, excluded]);
+    const selected = await sparseCheckoutFiles(root, [...rules][0]!, [
+      ...paths,
+    ]);
+    const expected = new Set([...required, ...scripts]);
+    expect(selected).toEqual([...expected].toSorted());
   }
 });
