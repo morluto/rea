@@ -372,6 +372,15 @@ it("selects the policy tests for changes to the pull request title workflow", ()
 
 it.each([
   {
+    kind: "test references",
+    inputs: ["scripts/ci/test-references.mjs"],
+    dedicated: [
+      ...routingTests,
+      "tests/boundary/filesystem/nixWorkflow.test.ts",
+    ],
+    unrelated: "scripts/ci/change-plan.mjs",
+  },
+  {
     kind: "change planner",
     inputs: ["scripts/ci/change-plan.mjs", "scripts/ci/change-plan.d.mts"],
     dedicated: routingTests,
@@ -490,13 +499,12 @@ it.each([
         plan([missing], rest),
         `Missing ${kind} input: ${missing}`,
       );
-      expectFullPlan(
-        plan(
-          inputs.filter((path) => path !== missing),
-          rest,
-        ),
-        `Missing ${kind} input: ${missing}`,
-      );
+      const remaining = inputs.filter((path) => path !== missing);
+      if (remaining.length)
+        expectFullPlan(
+          plan(remaining, rest),
+          `Missing ${kind} input: ${missing}`,
+        );
     }
     for (const missing of [other, "CHANGELOG.md"]) {
       const { [missing]: _missing, ...rest } = sources;
