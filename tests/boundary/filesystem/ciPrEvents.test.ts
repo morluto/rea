@@ -6,8 +6,10 @@ import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import {
   executeWorkflowFixture,
+  sparseCheckoutFiles,
   workflowFixtureEnvironment,
   workflowGit,
 } from "../../support/workflowGit.js";
@@ -319,6 +321,8 @@ it("checks out test sources only for fast PRs and history only for revision comp
   const depth = z.string().parse(checkout?.["fetch-depth"]);
   const ref = z.string().parse(checkout?.ref);
   const fastSweep = "23 1,5,7,11,13,17,19,23 * * *";
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  const profiles = new Map<boolean, string>();
   for (const [event, full, fullOnPush, schedule, expectedDepth, traceTests] of [
     ["pull_request", false, false, "", 0, true],
     ["pull_request", true, false, "", 1, false],
@@ -345,12 +349,54 @@ it("checks out test sources only for fast PRs and history only for revision comp
     expect(Number(expand(depth))).toBe(expectedDepth);
     expect(expand(ref)).toBe(event === "pull_request" ? "" : "event-sha");
     expect(expand(ref, "caller-sha")).toBe("caller-sha");
-    const patterns = expand(sparse).trim().split("\n");
-    expect(patterns).toContain("/.nvmrc");
-    expect(patterns).toContain("/scripts/ci/");
-    expect(patterns).toContain("/scripts/lib/");
-    expect(patterns.includes("/scripts/")).toBe(traceTests);
-    expect(patterns.includes("/tests/")).toBe(traceTests);
+    const rules = expand(sparse).trim();
+    if (profiles.has(traceTests)) expect(rules).toBe(profiles.get(traceTests));
+    profiles.set(traceTests, rules);
+  }
+  const common = [
+    ".nvmrc",
+    ...(await scriptImportClosure([
+      "scripts/ci/qualification.mjs",
+      "scripts/ci/baseline.mjs",
+      "scripts/ci/plan.mjs",
+    ])),
+  ];
+  const inputs = [
+    ".gitattributes",
+    ".npmrc",
+    "package.json",
+    "package-lock.json",
+    "vitest.config.ts",
+    "stryker.config.mjs",
+    ".github/workflows/ci.yml",
+    ".husky/pre-commit",
+    "scripts/prepare.mjs",
+    "scripts/lib/helper.ts",
+    "scripts/fixtures/verify.mts",
+    "scripts/verify/example.mjs",
+    "src/domain/example.test.ts",
+    "src/domain/example.fixture.ts",
+    "tests/ciTestSequencer.ts",
+    "tests/boundary/example.test.ts",
+    "tests/fixtures/consumer.cjs",
+    "tests/support/runner.cts",
+    "tests/support/runner.js",
+  ];
+  for (const [traceTests, rules] of profiles) {
+    const root = await createTestTempDirectory("rea-classifier-inputs-");
+    const selected = await sparseCheckoutFiles(root, rules, [
+      ...common,
+      ...inputs,
+      "CHANGELOG.md",
+      "scripts/test-website.py",
+      "scripts/lib/module-layers.baseline.json",
+      "src/main.ts",
+      "tests/fixtures/nativeaot/Program.cs",
+      "tests/fixtures/data.json",
+    ]);
+    expect(selected).toEqual(
+      (traceTests ? [...common, ...inputs] : common).toSorted(),
+    );
   }
 });
 
