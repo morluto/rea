@@ -9,12 +9,22 @@ const guide = readFileSync(
   new URL("./public/guides/javascript/index.html", import.meta.url),
   "utf8",
 );
-function sample(id) {
-  assert.ok(guide.includes('data-copy="' + id + '"'));
+function sample(id, page = guide) {
+  assert.ok(page.includes('data-copy="' + id + '"'));
   const start = '<code id="' + id + '">';
-  assert.ok(guide.includes(start));
-  return guide.split(start)[1].split("</code>")[0].replaceAll("&gt;", ">");
+  assert.ok(page.includes(start));
+  return page.split(start)[1].split("</code>")[0].replaceAll("&gt;", ">");
 }
+
+test("the FAQ analysis command accepts paths with spaces in one paste", () => {
+  const faq = readFileSync(
+    new URL("./public/faq/index.html", import.meta.url),
+    "utf8",
+  );
+  const command = sample("faq-cli-analysis", faq);
+  assert.doesNotMatch(command, /[\r\n]/);
+  assert.match(command, /analyze-javascript-application "[^"]+" --json$/);
+});
 
 test("Notes analysis is one command in PowerShell 7 and POSIX shells", () => {
   const command = sample("javascript-command");
