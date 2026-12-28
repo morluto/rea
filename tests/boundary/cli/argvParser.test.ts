@@ -386,4 +386,12 @@ describe("parseCliArgv", () => {
       bound(["--verbosity", "--verbosity=5", "-v"], counted).options,
     ).toEqual({ verbosity: 6 });
   });
+
+  it("explains a command that was split with a backslash", () => {
+    const onePath = { args: z.object({ path: z.string() }) };
+    const split = failure(["firmware.bin", "\\"], onePath);
+    expect(split.message).toContain("Rewrite your command in one line");
+    const nosplit = failure(["firmware.bin", "extra"], onePath);
+    expect(nosplit.message).not.toContain("Rewrite your command in one line");
+  });
 });

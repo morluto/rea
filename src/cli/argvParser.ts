@@ -297,13 +297,17 @@ export const parseCliArgv = (
   const keys = Object.keys(argsSchema?.shape ?? {});
   const last = keys.at(-1);
   const variadic = last !== undefined && isArray(argsSchema, last);
+  const hint =
+    positionals.at(-1) === "\\"
+      ? " PowerShell and Command Prompt can't move to the next line with backslashes. Rewrite your command in one line."
+      : "";
   if (!variadic && positionals.length > keys.length)
     return err({
       kind: "surplus",
       message: `Unexpected positional arguments: ${positionals
         .slice(keys.length)
         .map((value) => JSON.stringify(value))
-        .join(" ")}.`,
+        .join(" ")}.${hint}`,
     });
   const rawArgs: Record<string, unknown> = {};
   if (argsSchema !== undefined) {
