@@ -858,6 +858,12 @@ and the reasons for any fallback.
   provider or platform lanes. Unknown or shared runtime paths select the fast
   portable and Linux x64 installed-package baseline. Add `ci:full` when effects
   may reach a native host or provider outside the selected scope.
+- **Test-only PRs** that select the package lane keep the installed package
+  and Inspector checks on Linux x64 and Windows, the Windows compiler, and
+  the curated and affected tests. Fast CI skips the two ARM64 package jobs
+  and the portable Windows bundle only when every changed file is a selected
+  `.test.ts` file and the selection excludes the NativeAOT diagnostics run
+  on each package host. Use `ci:full` to run every package check.
 - **Main pushes** warm build and schema caches by default. Set
   `REA_CI_FULL_ON_PUSH=true` to enable fast verification against a verified
   scheduled ancestor. Full qualification runs the native-host matrix and every portable provider

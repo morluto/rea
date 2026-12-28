@@ -96,6 +96,7 @@ jobs:
       sqlite: ${{ steps.plan.outputs.sqlite }}
       runtime: ${{ steps.plan.outputs.runtime }}
       package: ${{ steps.plan.outputs.package }}
+      windows_suites: ${{ steps.plan.outputs.windows_suites }}
       apple: ${{ steps.plan.outputs.apple }}
       confirm_apple_tests: ${{ steps.plan.outputs.confirm_apple_tests }}
       apple_test_selection: ${{ steps.plan.outputs.apple_test_selection }}
@@ -1346,7 +1347,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(needs.changes.outputs.package == 'true' && '["capabilities","package","portable","typecheck"]' || '["capabilities"]') }}
+        suite: ${{ fromJSON(needs.changes.outputs.windows_suites) }}
     runs-on: windows-latest
     timeout-minutes: 50
     steps:

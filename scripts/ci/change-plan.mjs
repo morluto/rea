@@ -500,21 +500,6 @@ export function planChanges(request, repository) {
     if (event === "schedule") selected.code = true;
   }
   selected.runtime ||= selected.package;
-  const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
-  const intel =
-    tier === "full"
-      ? [{ os: "macos-15-intel", platform: "darwin", architecture: "x64" }]
-      : [];
-  const matrix = {
-    include: selected.package
-      ? [
-          linux,
-          { os: "ubuntu-24.04-arm", platform: "linux", architecture: "arm64" },
-          { os: "macos-15", platform: "darwin", architecture: "arm64" },
-          ...intel,
-        ]
-      : [linux],
-  };
   let checkedOutFiles;
   const listCheckedOutFiles = () =>
     (checkedOutFiles ??= repository.listFiles("HEAD", []));
@@ -526,6 +511,44 @@ export function planChanges(request, repository) {
     code: selected.code,
     snapshot,
   });
+  const fastPullRequest = event === "pull_request" && tier === "fast";
+  const selectedTestsOnly =
+    fastPullRequest &&
+    testSelection.mode === "selected" &&
+    files.length > 0 &&
+    files.every(
+      (path) => changedTests.has(path) && testSelection.files.includes(path),
+    );
+  const packageTestsOnly =
+    selected.package &&
+    selectedTestsOnly &&
+    !testSelection.files.includes(
+      "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+    );
+  if (packageTestsOnly)
+    reasons.push(
+      "Selected tests only, keeping Linux x64 and Windows installed package checks",
+    );
+  const linux = { os: "ubuntu-latest", platform: "linux", architecture: "x64" };
+  const intel =
+    tier === "full"
+      ? [{ os: "macos-15-intel", platform: "darwin", architecture: "x64" }]
+      : [];
+  const matrix = {
+    include:
+      selected.package && !packageTestsOnly
+        ? [
+            linux,
+            {
+              os: "ubuntu-24.04-arm",
+              platform: "linux",
+              architecture: "arm64",
+            },
+            { os: "macos-15", platform: "darwin", architecture: "arm64" },
+            ...intel,
+          ]
+        : [linux],
+  };
   const selectedSources =
     testSelection.mode === "selected"
       ? testSelection.files.map(snapshot.selectedSource)
@@ -546,7 +569,6 @@ export function planChanges(request, repository) {
     reasons.push(
       `Affected Windows test candidates: ${windowsTestFiles.length}`,
     );
-  const fastPullRequest = event === "pull_request" && tier === "fast";
   const typedLintFiles =
     fastPullRequest && (selected.code || selected.website)
       ? selectTypedLintFiles(files, listCheckedOutFiles)
@@ -570,16 +592,13 @@ export function planChanges(request, repository) {
         ? appleCandidates
         : [],
     appleSuites:
-      selected.apple &&
-      fastPullRequest &&
-      testSelection.mode === "selected" &&
-      files.every(
-        (path) =>
-          path.endsWith(".test.ts") && testSelection.files.includes(path),
-      )
-        ? ["selected"]
-        : ["tests", "formats"],
+      selected.apple && selectedTestsOnly ? ["selected"] : ["tests", "formats"],
     windowsTestFiles,
+    windowsSuites: !selected.package
+      ? ["capabilities"]
+      : packageTestsOnly
+        ? ["capabilities", "package", "typecheck"]
+        : ["capabilities", "package", "portable", "typecheck"],
     testShards: testShards(tier, testSelection),
     typedLintFiles,
   };
