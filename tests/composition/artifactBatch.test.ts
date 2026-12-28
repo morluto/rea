@@ -4,7 +4,13 @@ import { setImmediate } from "node:timers/promises";
 import { join } from "node:path";
 import { expect, it, vi, onTestFinished } from "vitest";
 import { expectRemoved } from "../support/expectRemoved.js";
-import { AnalysisCancelledError } from "../../src/domain/analysisErrorCore.js";
+import {
+  AnalysisCancelledError,
+  AnalysisOutputError,
+  cancelledBy,
+} from "../../src/domain/analysisErrorCore.js";
+import { analysisErrorWithCancellation } from "../../src/domain/analysisErrorCancellation.js";
+import { directAnalysisCleanupFailure } from "../../src/application/DirectAnalysisCleanup.js";
 import { ProviderCleanupError } from "../../src/domain/providerCleanupError.js";
 import { createEvidence } from "../../src/domain/evidence.js";
 import { unknownTarget } from "../../src/domain/targetIdentity.js";
@@ -231,6 +237,72 @@ const completedReport = {
     result: evidence,
   })),
 };
+
+it("keeps sibling Evidence when cancellation is secondary to the last inspection failure", async () => {
+  const { options, controller, directory } = batchFixture();
+  const outcome = await runArtifactBatch(
+    { items: manifest.items.slice(0, 2) },
+    {
+      ...options,
+      inspect: async (path, _, signal) => {
+        if (path === "a") return ok(evidence);
+        const failure = new AnalysisOutputError(
+          "inspect_artifact",
+          "reader failed",
+        );
+        controller.abort();
+        const result = err(
+          analysisErrorWithCancellation(
+            failure,
+            cancelledBy("inspect_artifact", signal),
+          ),
+        );
+        const cleanup = new ProviderCleanupError("rea", ["binary-session"], {});
+        return err(
+          directFailureProjection(
+            directAnalysisCleanupFailure(result, cleanup),
+          ),
+        );
+      },
+    },
+  );
+  await expectRemoved(directory());
+  if (!outcome.ok) throw outcome.error;
+  expect(outcome.value).toMatchObject({
+    summary: { total: 2, succeeded: 1, failed: 1 },
+    items: [
+      { id: "a", path: "a", status: "ok", result: evidence },
+      {
+        id: "b",
+        path: "b",
+        status: "error",
+        error: {
+          code: "cleanup_incomplete",
+          details: {
+            execution_failure: "unreadable_output",
+            reason: "reader failed",
+            secondary_failures: [{ code: "cancelled" }],
+          },
+        },
+      },
+    ],
+  });
+});
+
+it("retains all Evidence as a cancellation when the last inspection succeeds after abort", async () => {
+  const { options, controller, directory } = batchFixture();
+  const outcome = await runArtifactBatch(manifest, {
+    ...options,
+    inspect: async (path) => {
+      if (path === "c") controller.abort();
+      return ok(evidence);
+    },
+  });
+  await expectRemoved(directory());
+  if (outcome.ok) throw new Error("Expected batch cancellation");
+  expect(outcome.error).toBeInstanceOf(AnalysisCancelledError);
+  expect(outcome.error.partialObservation).toEqual(completedReport);
+});
 
 it("stops readback on cancellation and retains the ordered records already read", async () => {
   const { options, controller, directory } = batchFixture();

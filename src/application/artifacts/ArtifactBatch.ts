@@ -103,7 +103,15 @@ const inspectItem = async (
       id,
       path,
       status: "error",
-      error: projectAnalysisError(failure, "invocation"),
+      error: projectAnalysisError(
+        signal.aborted
+          ? analysisErrorWithCancellation(
+              failure,
+              cancelledBy("inspect_artifact", signal),
+            )
+          : failure,
+        "invocation",
+      ),
     };
   }
 };
@@ -144,7 +152,7 @@ const stageBatch = async (
   const file = (index: number) => join(directory, `${index}.json`);
   const pending = manifest.items.entries();
   let succeeded = 0;
-  let cancelledDuringInspection = false;
+  let inspectionFailedAfterAbort = false;
   let bytes = 0;
   let blocks = 0;
   let failure: { cause: unknown } | undefined;
@@ -153,8 +161,8 @@ const stageBatch = async (
       for (const [index, item] of pending) {
         if (failure) return;
         const record = await inspectItem(item, signal, inspect);
-        cancelledDuringInspection ||=
-          record.status === "error" && record.error.code === "cancelled";
+        inspectionFailedAfterAbort ||=
+          signal.aborted && record.status === "error";
         if (failure) return;
         const size = jsonByteLength(record);
         bytes += size;
@@ -192,7 +200,7 @@ const stageBatch = async (
   return {
     summary: { total, succeeded, failed: total - succeeded },
     file,
-    cancelledDuringInspection,
+    finalizationSignal: inspectionFailedAfterAbort ? undefined : signal,
   };
 };
 
@@ -221,22 +229,18 @@ export const runArtifactBatch = async (
   const items: ArtifactBatchRecord[] = [];
   try {
     directory = await host.mkdtemp(join(tmpdir(), "rea-artifact-report-"));
-    const { summary, file, cancelledDuringInspection } = await stageBatch(
-      directory,
-      manifest,
-      options,
-      host,
-    );
-    partialSummary = summary;
-    if (!cancelledDuringInspection) finalizationSignal = options.signal;
+    const staged = await stageBatch(directory, manifest, options, host);
+    partialSummary = staged.summary;
+    finalizationSignal = staged.finalizationSignal;
+    const abortedBeforeReadback = options.signal.aborted;
     for (const [index] of manifest.items.entries()) {
-      if (finalizationSignal?.aborted) break;
-      const path = file(index);
+      if (!abortedBeforeReadback && options.signal.aborted) break;
+      const path = staged.file(index);
       const parsed = parseUtf8Json(await host.readFile(path), operation, path);
       if (!parsed.ok) throw parsed.cause ?? new Error(parsed.error);
       items.push(recordSchema.parse(parsed.value));
     }
-    outcome = ok({ summary, items });
+    outcome = ok({ summary: staged.summary, items });
   } catch (cause: unknown) {
     if (cause instanceof InternalInvariantError) throw cause;
     const failure =
@@ -282,19 +286,21 @@ export const runArtifactBatch = async (
       }
     }
   }
-  if (finalizationSignal?.aborted)
-    outcome = outcome.ok
-      ? err(
-          cancelledBy(operation, finalizationSignal, {
-            partialObservation: outcome.value,
-          }),
-        )
-      : err(
-          analysisErrorWithCancellation(
-            outcome.error,
-            cancelledBy(operation, finalizationSignal),
-          ),
-        );
+  if (!outcome.ok) {
+    if (options.signal.aborted)
+      outcome = err(
+        analysisErrorWithCancellation(
+          outcome.error,
+          cancelledBy(operation, options.signal),
+        ),
+      );
+  } else if (finalizationSignal?.aborted) {
+    outcome = err(
+      cancelledBy(operation, finalizationSignal, {
+        partialObservation: outcome.value,
+      }),
+    );
+  }
   if (cleanup === undefined) return outcome;
   return err(
     outcome.ok
