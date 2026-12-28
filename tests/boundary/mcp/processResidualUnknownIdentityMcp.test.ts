@@ -111,7 +111,7 @@ itWithCaptureCapability(
       });
     const compare = vi.spyOn(
       processComparisonEvidence,
-      "compareProcessCaptureEvidence",
+      "compareProcessCaptureEvidenceSteps",
     );
     const name = "compare_process_captures";
     const request = {

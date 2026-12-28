@@ -1,7 +1,7 @@
 import {
-  inspectMfcClassesInputSchema,
-  mfcClassesSchema,
-} from "../../domain/native/mfcClasses.js";
+  cppClassesSchema,
+  inspectCppClassesInputSchema,
+} from "../../domain/native/cppClasses.js";
 import {
   DELPHI_MAP_OPERATION,
   delphiMapSchema,
@@ -309,7 +309,7 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata(DELPHI_MAP_OPERATION, evidenceEffects),
     kind: "native-provider",
     description:
-      "Read UTF-8 RAD Studio MAP publics (default), lines or segments. Use exact hexadecimal segment:offset or case-sensitive public symbol. Preserves aliases, source tables, segment sizes and attributes. Malformed rows give partial coverage. Missing tables set page.table_present=false. Confirm the executable and address conversion separately.",
+      "Read UTF-8 RAD Studio MAP publics (default), lines, segments or segment_summary. Match an exact coordinate from the selected table or a case-sensitive public symbol. Preserves aliases, source tables and segment metadata. Malformed rows give partial coverage. Missing tables set page.table_present=false. Confirm the executable and address conversion separately.",
     inputSchema: inspectDelphiMapInputSchema,
     outputSchema: evidenceResultOf(delphiMapSchema),
     examples: [
@@ -384,30 +384,30 @@ export const BINARY_DIAGNOSTICS_TOOL_CONTRACTS = [
     ...toolContractMetadata("inspect_pe_unwind_ranges", evidenceEffects),
     kind: "native-provider",
     description:
-      "Inspect the x64 PE exception directory (.pdata RUNTIME_FUNCTION entries): paged function begin/end/unwind RVAs, whether each entry starts a function or is a chained fragment of another, and each chain's parent and primary entry. Counts cover every entry; malformed, unsorted, overlapping or unreadable entries are flagged. Leaf functions have no entry, so a missing entry does not prove no function starts there. No execution or disassembler; other machines report unsupported_machine.",
+      "Inspect the x64 or ARM64 PE exception directory (.pdata entries): paged function begin/end/unwind RVAs, whether each entry starts a function or is a chained fragment of another, and each x64 chain's parent and primary entry. ARM64 entries add their packed or .xdata unwind fields and handler RVA in arm64. Counts cover every entry; malformed, unsorted, overlapping or unreadable entries are flagged. Leaf functions have no entry, so a missing entry does not prove no function starts there. No execution or disassembler; other machines report unsupported_machine.",
     inputSchema: inspectPeUnwindRangesInputSchema,
     outputSchema: evidenceResultOf(peUnwindRangesSchema),
     examples: [
       {
-        title: "Count primary x64 function entries and chained fragments",
+        title: "Count primary function entries and chained fragments",
         input: { path: "/artifacts/program.exe", limit: 0 },
       },
     ],
   },
   {
-    name: "inspect_mfc_classes",
+    name: "inspect_cpp_classes",
     availability: "standalone",
     cli: true,
-    ...toolContractMetadata("inspect_mfc_classes", evidenceEffects),
+    ...toolContractMetadata("inspect_cpp_classes", evidenceEffects),
     kind: "native-provider",
     description:
-      "List the MFC runtime classes (CRuntimeClass) in an x86, x64 or ARM64 PE image, statically or DLL-linked, with or without RTTI: name, object size, schema number, CreateObject, base class, vftables and the Serialize(CArchive&) address. Use kind serializable to find the classes that define a program's saved-file format, then analyze each Serialize address. A vftable is tied to its class when RTTI names it (exact) or it is the only one (single); otherwise all candidates are listed. Bases imported from the MFC DLL by ordinal have no name. No execution or disassembler.",
-    inputSchema: inspectMfcClassesInputSchema,
-    outputSchema: evidenceResultOf(mfcClassesSchema),
+      "List the C++ classes in a PE image (MSVC RTTI) or an ELF program or library such as an Android .so (GCC or Clang RTTI): names, bases, and vftables with their virtual functions. For PE, kind mfc reads MFC CRuntimeClass records, which exist without RTTI: object size, schema number, CreateObject, base, vftables and Serialize. mfc-serializable finds the classes that define a saved-file format. No execution or disassembler.",
+    inputSchema: inspectCppClassesInputSchema,
+    outputSchema: evidenceResultOf(cppClassesSchema),
     examples: [
       {
-        title: "Find the classes that a program can save to a file",
-        input: { path: "/artifacts/program.exe", kind: "serializable" },
+        title: "Find the class that owns a virtual function",
+        input: { path: "/artifacts/program.exe", function_address: "0x1c5a0" },
       },
     ],
   },

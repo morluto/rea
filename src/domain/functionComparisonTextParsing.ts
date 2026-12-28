@@ -17,11 +17,11 @@ export interface TextAddressLocation {
   readonly instructionAddressOccurrences: number;
 }
 
-export const transformProviderText = (
+export function* transformProviderTextSteps(
   text: string,
   assembly: boolean,
-  transform: (code: string, offset: number) => string,
-): string | null => {
+  transform: (code: string, offset: number) => Generator<void, string>,
+): Generator<void, string | null> {
   let output = "";
   let codeStart = 0;
   let index = 0;
@@ -30,7 +30,7 @@ export const transformProviderText = (
     const next = text[index + 1];
     if (current === '"' || current === "'") {
       if (current === '"' && isRawStringStart(text, index)) return null;
-      output += transform(text.slice(codeStart, index), codeStart);
+      output += yield* transform(text.slice(codeStart, index), codeStart);
       const quote = current;
       const literalStart = index++;
       let closed = false;
@@ -53,7 +53,7 @@ export const transformProviderText = (
       continue;
     }
     if (current === "/" && (next === "/" || next === "*")) {
-      output += transform(text.slice(codeStart, index), codeStart);
+      output += yield* transform(text.slice(codeStart, index), codeStart);
       const commentStart = index;
       if (next === "/") {
         index += 2;
@@ -69,7 +69,7 @@ export const transformProviderText = (
       continue;
     }
     if (assembly && current === ";") {
-      output += transform(text.slice(codeStart, index), codeStart);
+      output += yield* transform(text.slice(codeStart, index), codeStart);
       const commentStart = index;
       while (index < text.length && text[index] !== "\n") index += 1;
       output += text.slice(commentStart, index);
@@ -79,9 +79,9 @@ export const transformProviderText = (
     if (current === "`") return null;
     index += 1;
   }
-  output += transform(text.slice(codeStart), codeStart);
+  output += yield* transform(text.slice(codeStart), codeStart);
   return output;
-};
+}
 
 const isRawStringStart = (text: string, quoteIndex: number): boolean => {
   let markerIndex = quoteIndex - 1;
@@ -134,6 +134,7 @@ export const createTextAddressLocator = (
 ): ((tokenOffset: number) => TextAddressLocation) => {
   const empty = emptyAddressLocation();
   if (!assembly) return () => empty;
+  const qualified = { ...empty, isAddressSpaceQualified: true };
   let lineStart = -1;
   let lineEnd = -1;
   let locations = new Map<number, TextAddressLocation>();
@@ -148,7 +149,12 @@ export const createTextAddressLocator = (
         architecture,
       );
     }
-    return locations.get(tokenOffset) ?? empty;
+    return (
+      locations.get(tokenOffset) ??
+      (hasAddressSpaceQualifier(text, lineStart, tokenOffset)
+        ? qualified
+        : empty)
+    );
   };
 };
 

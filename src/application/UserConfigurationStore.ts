@@ -14,6 +14,7 @@ import {
   withInheritedCleanupOwnership,
 } from "../domain/analysisErrorCleanup.js";
 import { ConfigurationError } from "../domain/configurationErrors.js";
+import { findDuplicateJsonMember } from "../domain/jsonDuplicateMember.js";
 import { err, ok, type Result } from "../domain/result.js";
 import { OwnedStagedOutput } from "../filesystem/OwnedStagedOutput.js";
 import { RegularFileCleanupFailure } from "../filesystem/OwnedRegularFile.js";
@@ -107,12 +108,14 @@ const readConfigSnapshot = async (
   }
 };
 
+const configJson = (text: string): string => text.replace(/^\uFEFF/u, "");
+
 const parseConfigSnapshot = (
   path: string,
   snapshot: ConfigSnapshot | undefined,
 ): Result<UserSettings, ConfigurationError> => {
   if (snapshot === undefined) return ok({});
-  const result = parseUserConfigText(snapshot.text.replace(/^\uFEFF/u, ""));
+  const result = parseUserConfigText(configJson(snapshot.text));
   if (result.ok) return result;
   const detail = result.error.settings
     .map(({ setting, constraint }) => `${setting}: ${constraint}`)
@@ -321,6 +324,20 @@ const reviseConfig = async (
   for (const key of removed) delete next[key];
   const text = serializeConfig(next);
   if (serializeConfig(before.value) !== text) {
+    if (input.value !== undefined) {
+      const duplicate = findDuplicateJsonMember(configJson(input.value.text));
+      if (duplicate !== undefined)
+        return err(
+          configFileError(
+            path,
+            `rewriting the file would discard a duplicate declaration of ${JSON.stringify(duplicate.name)}`,
+            {
+              remediationAction:
+                "Keep one declaration for each setting in the file, then retry the edit.",
+            },
+          ),
+        );
+    }
     const publication = await publishEdit(path, text, input.value);
     if (!publication.ok) return publication;
   }

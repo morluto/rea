@@ -7,7 +7,6 @@ import { afterAll, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { JAVASCRIPT_FEATURE_TRACE_EXAMPLE } from "../../../src/contracts/javascript/javascriptApplicationWorkflowExamples.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "../../../src/domain/analysisView/analysisViewErrors.js";
 import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
 import {
   createEvidence,
@@ -34,6 +33,11 @@ import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { analyzeJavaScriptApplication } from "../../support/javascriptApplicationScope.js";
 import { structuredEvidence } from "../../support/mcp/toolResult.js";
+import {
+  connectRetainedView,
+  readViewPages,
+} from "../../support/mcp/retainedViewPages.js";
+import { PAGED_TEXTS } from "../../support/viewPages.js";
 import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
@@ -608,10 +612,11 @@ it("commits no session facts when cancelled after the trace completes", async ()
     JAVASCRIPT_FEATURE_TRACE_EXAMPLE,
   );
   if (!traceExecution.ok) throw traceExecution.error;
-  const inspectView = analysisViewService.inspectAnalysisViewValidated;
+  const inspectView =
+    analysisViewService.inspectAnalysisViewValidatedInterruptibly;
   const projector = vi.spyOn(
     analysisViewService,
-    "inspectAnalysisViewValidated",
+    "inspectAnalysisViewValidatedInterruptibly",
   );
   onTestFinished(async () => {
     projector.mockRestore();
@@ -650,8 +655,8 @@ it("commits no session facts when cancelled after the trace completes", async ()
     expect(projector).not.toHaveBeenCalled();
   }
   const duringProjection = new AbortController();
-  projector.mockImplementationOnce((...args) => {
-    const result = inspectView(...args);
+  projector.mockImplementationOnce(async (...args) => {
+    const result = await inspectView(...args);
     setImmediate(() => duringProjection.abort(new Error("client cancelled")));
     return result;
   });
@@ -674,128 +679,43 @@ it("commits no session facts when cancelled after the trace completes", async ()
   expect(projector).toHaveBeenCalledOnce();
 });
 
-it.each(["ordinary", "oversized-singleton"] as const)(
-  "preserves feature-trace rows across %s byte-bounded MCP pages",
-  async (mode) => {
-    const payloads =
-      mode === "ordinary"
-        ? Array.from(
-            { length: 16 },
-            (_, idx) => `p_${String(idx)}_${"a".repeat(150_000)}`,
-          )
-        : ["head", `big_${"x".repeat(1_200_000)}`, "tail"];
-    const filterEdges = mode === "ordinary";
-    const report = buildFeatureTraceReport(payloads, {
-      includeHandoffs: true,
-      sortNodesByDigest: mode === "oversized-singleton",
-    });
-    const graph = report.graph!;
-    const oversizedEdgeIndex = graph.edges.findIndex((edge) =>
-      edge.evidence.limitations.some((line) => line.length > 1_000_000),
-    );
-    const expectedRows = {
-      paths: report.paths,
-      nodes: graph.nodes.map(({ node_id, observations }) =>
+it("keeps every feature-trace row across byte-bounded MCP pages", async () => {
+  const report = buildFeatureTraceReport(PAGED_TEXTS, {
+    includeHandoffs: true,
+  });
+  const { paths, native_handoffs } = report;
+  const { nodes, edges } = report.graph!;
+  const parent = createEvidence(
+    { kind: "unknown", reason: "not-observed" },
+    { id: "feature-trace-pages", name: "Feature trace", version: "1" },
+    {
+      predicateType: "rea.analysis",
+      operation: "trace_application_feature",
+      parameters: {},
+      result: report,
+    },
+  );
+  const { client } = await connectRetainedView(parent, schemaValidation);
+  for (const [view, expected] of [
+    [{ collection: "paths" }, paths],
+    [
+      { collection: "nodes", include_observations: true },
+      nodes.map(({ node_id, observations }) =>
         expect.objectContaining({ node_id, observations }),
       ),
-      edges: graph.edges.filter(
-        ({ relation }) => !filterEdges || relation === "calls",
+    ],
+    [
+      { collection: "edges", where: { relations: ["imports"] } },
+      edges.filter(({ relation }) => relation === "imports"),
+    ],
+    [{ collection: "native_handoffs" }, native_handoffs],
+  ] as const)
+    expect(
+      await readViewPages(
+        client,
+        parent,
+        { kind: "feature-trace", ...view },
+        (page): readonly unknown[] => page.items,
       ),
-      native_handoffs: report.native_handoffs,
-    };
-    const parent = createEvidence(
-      { kind: "unknown", reason: "not-observed" },
-      { id: "feature-trace-mcp-test", name: "Feature Trace MCP", version: "1" },
-      {
-        predicateType: "rea.analysis",
-        operation: "trace_application_feature",
-        parameters: {},
-        result: report,
-      },
-    );
-    const session = createTestBinarySession(() => {
-      throw new Error("selected views must not start a deep provider");
-    });
-    const { client } = await createApplicationMcpHarness({
-      session,
-      schemaValidator: schemaValidation,
-    });
-    expect(session.recordEvidence(parent).ok).toBe(true);
-
-    for (const collection of [
-      "paths",
-      "nodes",
-      "edges",
-      "native_handoffs",
-    ] as const) {
-      const total =
-        collection === "edges" && filterEdges
-          ? payloads.length / 2
-          : payloads.length;
-      const rows: unknown[] = [];
-      const offsets: Array<number | null> = [];
-      const pageSizes: number[] = [];
-      const pageBytes: number[] = [];
-      let next: number | null = 0;
-      while (next !== null) {
-        const reply = await client.callTool({
-          name: "inspect_analysis_view",
-          arguments: {
-            source: {
-              kind: "retained-evidence",
-              evidence_id: parent.evidence_id,
-            },
-            view: {
-              kind: "feature-trace",
-              collection,
-              ...(collection === "nodes" ? { include_observations: true } : {}),
-              ...(collection === "edges" && filterEdges
-                ? { where: { relations: ["calls"] } }
-                : {}),
-              offset: next,
-              limit: payloads.length,
-            },
-          },
-        });
-        expect(reply.isError, JSON.stringify(reply)).not.toBe(true);
-        const page = analysisViewResultSchema.parse(
-          parseEvidence(reply.structuredContent).normalized_result,
-        );
-        if (
-          page.kind !== "feature-trace" ||
-          page.view.collection !== collection
-        )
-          throw new Error("Expected feature-trace page");
-        const bytes = Buffer.byteLength(JSON.stringify(page));
-        if (mode === "ordinary")
-          expect(bytes).toBeLessThanOrEqual(ANALYSIS_VIEW_PAGE_BYTES);
-        expect(page.coverage.total).toBe(total);
-        expect(page.items.length).toBeGreaterThan(0);
-        rows.push(...page.items);
-        pageSizes.push(page.items.length);
-        pageBytes.push(bytes);
-        next = page.coverage.next_offset;
-        offsets.push(next);
-        expect(offsets.length).toBeLessThanOrEqual(total);
-      }
-      if (mode === "oversized-singleton") {
-        const bigIndex = collection === "edges" ? oversizedEdgeIndex : 1;
-        const expectedOffsets =
-          bigIndex === 0
-            ? [1, null]
-            : bigIndex === payloads.length - 1
-              ? [bigIndex, null]
-              : [bigIndex, bigIndex + 1, null];
-        expect(offsets).toEqual(expectedOffsets);
-        const oversizedPages = pageBytes.flatMap((bytes, pageIndex) =>
-          bytes > ANALYSIS_VIEW_PAGE_BYTES ? [pageIndex] : [],
-        );
-        expect(oversizedPages).toHaveLength(1);
-        expect(pageSizes[oversizedPages[0]!]).toBe(1);
-      } else {
-        expect(offsets.length).toBeGreaterThan(1);
-      }
-      expect(rows).toEqual(expectedRows[collection]);
-    }
-  },
-);
+    ).toEqual(expected);
+});

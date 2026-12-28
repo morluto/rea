@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { readZipView } from "../../../src/application/desktop/DesktopZipView.js";
 import type { DesktopTaskCheck } from "../../../src/domain/desktop/appTask.js";
+import { draftFile } from "../../../src/domain/desktop/appTaskDraft.fixture.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { detectStateFormat } from "../../../src/domain/desktop/stateFormats.js";
 import {
@@ -55,6 +56,94 @@ const sameView = async (archive: Buffer, policy?: DesktopViewPolicy) => {
   if (file?.view == null) throw new Error(file?.error ?? "No ZIP view");
   return file.view;
 };
+
+it("requires a unique archive name before accepting a drafted entry format", async () => {
+  const name = "saved/~state.json";
+  const seed = { name, data: '{"keep":1,"obsolete":true}' };
+  const clean = { name, data: '{"keep":1}' };
+  const broken = { name, data: '{"keep":1,"obsolete":' };
+  const other = { name: "other.txt", data: "kept" };
+  const file = "plate.FCStd";
+  const before = zipArchive([seed, other]);
+  const after = zipArchive([clean, other]);
+  const { suggested } = draftFile(
+    file,
+    "zip",
+    await sameView(before),
+    await sameView(after),
+  );
+  expect(suggested.map(({ kind }) => kind)).toEqual([
+    "file_present",
+    "value_absent",
+  ]);
+  const checks = suggested.map((check, i) => ({ ...check, id: String(i) }));
+  const results = await expectSameCheckResults(
+    file,
+    checks,
+    saved([
+      before,
+      after,
+      zipArchive([other, clean]),
+      zipArchive([broken]),
+      zipArchive([clean, broken]),
+      zipArchive([broken, clean]),
+      zipArchive([clean, clean]),
+      zipArchive([other, clean, other]),
+    ]),
+  );
+  expect(results.map((row) => row.every(({ passed }) => passed))).toEqual([
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ]);
+});
+
+it("keeps metadata and nested record selectors independent of duplicate entry names", async () => {
+  const name = "state.json";
+  const records = [
+    { name: "item", format: "compact", value: 1 },
+    { name: "item", format: "full", value: 2 },
+  ];
+  const archive = zipArchive([
+    { name, data: JSON.stringify({ records }) },
+    { name, data: "partial" },
+  ]);
+  const file = "plate.FCStd";
+  const check = (
+    id: string,
+    pointer: string,
+    value: JsonValue,
+  ): DesktopTaskCheck => ({
+    id,
+    kind: "value_equals",
+    file,
+    pointer,
+    value,
+  });
+  const entry = "/entries/[format=json][name=state.json]";
+  const field = "/view/records/[name=item][format=full]/value";
+  const [results] = await expectSameCheckResults(
+    file,
+    [
+      check("metadata", `${entry}/format`, "json"),
+      check("indexed", `/entries/0${field}`, 2),
+      check("named", `${entry}${field}`, 2),
+      check("equivalent", `${entry}[name=${name}]${field}`, 2),
+    ],
+    saved([archive]),
+  );
+  expect(results?.map(({ passed }) => passed)).toEqual([
+    true,
+    true,
+    false,
+    false,
+  ]);
+});
 
 const pythonPeak = async (archive: Buffer) =>
   JSON.parse(
@@ -694,7 +783,7 @@ describe("zip entries the exported module cannot fully read", () => {
   });
 
   it("refuses JSON and key file entries over 4 MiB before building their values, as REA does", async () => {
-    const objects = `[{}${",{}".repeat(1_400_000)}]`;
+    const objects = `[{}${`,${" ".repeat(9)}{}`.repeat(355_000)}]`;
     const archive = zipArchive([
       { name: "objects.json", data: objects, method: 0 },
       { name: "objects.txt", data: `${objects.slice(0, -1)}}`, method: 0 },

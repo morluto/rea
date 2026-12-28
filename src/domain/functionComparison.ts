@@ -17,7 +17,7 @@ import {
 } from "./functionComparisonSchemas.js";
 import { overallStatus, summarize } from "./functionComparisonResults.js";
 import { compareDimensions } from "./functionComparisonDimensions.js";
-import { normalizedViews } from "./functionComparisonNormalizedViews.js";
+import { normalizedViewsSteps } from "./functionComparisonNormalizedViews.js";
 
 export interface FunctionComparisonRequest {
   readonly includeNormalizedViews?: boolean;
@@ -26,11 +26,11 @@ export interface FunctionComparisonRequest {
   readonly normalizedDiffTimeoutMs?: number;
 }
 
-export const compareFunctions = (
+function* compareFunctionsSteps(
   left: FunctionSnapshot,
   right: FunctionSnapshot,
-  request: FunctionComparisonRequest = {},
-): FunctionComparisonResult => {
+  request: FunctionComparisonRequest,
+): Generator<void, FunctionComparisonResult> {
   const links = [left.evidence.evidence_id, right.evidence.evidence_id];
   const providersDiffer =
     canonicalJson(left.evidence.provider, "Function comparison") !==
@@ -55,7 +55,7 @@ export const compareFunctions = (
     changes,
     ...(request.includeNormalizedViews === true
       ? {
-          normalized_views: normalizedViews(left, right, {
+          normalized_views: yield* normalizedViewsSteps(left, right, {
             links,
             providersDiffer,
             sameEvidence: links[0] === links[1],
@@ -86,14 +86,30 @@ export const compareFunctions = (
       ]),
     ].sort((a, b) => compareUnicodeCodePoints(a, b)),
   });
+}
+
+const finishComparison = <Value>(steps: Generator<void, Value>): Value => {
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };
 
-export const compareFunctionSnapshotsWithEvidence = (
+export const compareFunctions = (
   left: FunctionSnapshot,
   right: FunctionSnapshot,
   request: FunctionComparisonRequest = {},
-): { comparison: FunctionComparisonResult; evidence: Evidence } => {
-  const comparison = compareFunctions(left, right, request);
+): FunctionComparisonResult =>
+  finishComparison(compareFunctionsSteps(left, right, request));
+
+export function* compareFunctionSnapshotsWithEvidenceSteps(
+  left: FunctionSnapshot,
+  right: FunctionSnapshot,
+  request: FunctionComparisonRequest = {},
+): Generator<
+  void,
+  { comparison: FunctionComparisonResult; evidence: Evidence }
+> {
+  const comparison = yield* compareFunctionsSteps(left, right, request);
   const leftId = left.evidence.evidence_id;
   const rightId = right.evidence.evidence_id;
   const evidence = createEvidence(
@@ -131,4 +147,13 @@ export const compareFunctionSnapshotsWithEvidence = (
     },
   );
   return { comparison, evidence };
-};
+}
+
+export const compareFunctionSnapshotsWithEvidence = (
+  left: FunctionSnapshot,
+  right: FunctionSnapshot,
+  request: FunctionComparisonRequest = {},
+) =>
+  finishComparison(
+    compareFunctionSnapshotsWithEvidenceSteps(left, right, request),
+  );

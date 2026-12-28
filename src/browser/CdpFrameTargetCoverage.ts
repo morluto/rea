@@ -5,6 +5,17 @@ import { appendToMapList } from "../domain/appendToMapList.js";
 import { cdpStringValue, recordValue } from "./CdpCaptureValues.js";
 import type { CdpCaptureCompleteness } from "./CdpCaptureCompleteness.js";
 
+export const webPageFrameSections = [
+  "frames",
+  "dom",
+  "accessibility",
+  "scripts",
+  "script_sources",
+  "resources",
+  "metadata",
+  "source_maps",
+] as const;
+
 const descendantFrameTargets = (
   children: ReadonlyMap<string, readonly string[]>,
   roots: readonly string[],

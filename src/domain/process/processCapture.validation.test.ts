@@ -703,102 +703,104 @@ it("binds finalization evidence to the committed finalization interval", () => {
   ).toThrow("finalization");
 });
 
-it("validates finalization signal observations", () => {
-  const finalization = recordedFinalization();
-  expect(
-    finalizationConsistencyIssue({
-      reason: "exited",
-      finalization,
-    }),
-    "an exited reason cannot carry finalization",
-  ).toContain("finalization");
-  expect(
-    finalizationConsistencyIssue({
-      reason: "timeout",
+it.each<{
+  rule: string;
+  reason: "exited" | "timeout" | "cancelled";
+  signals?: readonly (readonly ["SIGTERM" | "SIGKILL", number])[];
+  elapsed_ms?: number | null;
+  issue: string | undefined;
+}>([
+  {
+    rule: "refuses finalization on an ordinary exit",
+    reason: "exited",
+    issue: "finalization",
+  },
+  {
+    rule: "requires SIGTERM first",
+    reason: "timeout",
+    signals: [["SIGKILL", 500]],
+    issue: "SIGTERM",
+  },
+  {
+    rule: "allows one SIGKILL",
+    reason: "timeout",
+    signals: [
+      ["SIGTERM", 0],
+      ["SIGKILL", 500],
+      ["SIGKILL", 600],
+    ],
+    issue: "one final SIGKILL",
+  },
+  {
+    rule: "keeps attempts in time order",
+    reason: "timeout",
+    signals: [
+      ["SIGTERM", 10],
+      ["SIGKILL", 5],
+    ],
+    issue: "must not decrease",
+  },
+  {
+    rule: "refuses an early SIGKILL after a timeout",
+    reason: "timeout",
+    signals: [
+      ["SIGTERM", 0],
+      ["SIGKILL", 499],
+    ],
+    issue: "requested interval",
+  },
+  {
+    rule: "accepts an early SIGKILL after a cancellation",
+    reason: "cancelled",
+    signals: [
+      ["SIGTERM", 0],
+      ["SIGKILL", 1],
+    ],
+    issue: undefined,
+  },
+  {
+    rule: "refuses an exit before the first attempt",
+    reason: "timeout",
+    signals: [["SIGTERM", 1]],
+    elapsed_ms: 0,
+    issue: "elapsed_ms",
+  },
+  {
+    rule: "requires an elapsed time for an observed exit",
+    reason: "timeout",
+    elapsed_ms: null,
+    issue: "elapsed_ms",
+  },
+])(
+  "$rule in finalization evidence",
+  ({ reason, signals, elapsed_ms, issue }) => {
+    const recorded = recordedFinalization();
+    const found = finalizationConsistencyIssue({
+      reason,
       finalization: {
-        ...finalization,
-        signals: [{ signal: "SIGKILL", sent_at_ms: 500 }],
+        ...recorded,
+        ...(signals === undefined
+          ? {}
+          : {
+              signals: signals.map(([signal, sent_at_ms]) => ({
+                signal,
+                sent_at_ms,
+              })),
+            }),
+        ...(elapsed_ms === undefined ? {} : { elapsed_ms }),
       },
-    }),
-    "the first attempt is SIGTERM",
-  ).toContain("SIGTERM");
-  expect(
-    finalizationConsistencyIssue({
-      reason: "timeout",
-      finalization: {
-        ...finalization,
-        signals: [
-          { signal: "SIGTERM", sent_at_ms: 0 },
-          { signal: "SIGKILL", sent_at_ms: 500 },
-          { signal: "SIGKILL", sent_at_ms: 600 },
-        ],
-      },
-    }),
-    "only one SIGKILL is allowed",
-  ).toContain("one final SIGKILL");
-  expect(
-    finalizationConsistencyIssue({
-      reason: "timeout",
-      finalization: {
-        ...finalization,
-        signals: [
-          { signal: "SIGTERM", sent_at_ms: 10 },
-          { signal: "SIGKILL", sent_at_ms: 5 },
-        ],
-      },
-    }),
-    "attempt times stay ordered",
-  ).toContain("must not decrease");
-  expect(
-    finalizationConsistencyIssue({
-      reason: "timeout",
-      finalization: {
-        ...finalization,
-        signals: [
-          { signal: "SIGTERM", sent_at_ms: 0 },
-          { signal: "SIGKILL", sent_at_ms: 499 },
-        ],
-      },
-    }),
-    "a non-cancelled early SIGKILL is rejected",
-  ).toContain("requested interval");
-  expect(
-    finalizationConsistencyIssue({
-      reason: "cancelled",
-      finalization: {
-        ...finalization,
-        signals: [
-          { signal: "SIGTERM", sent_at_ms: 0 },
-          { signal: "SIGKILL", sent_at_ms: 1 },
-        ],
-      },
-    }),
-    "a cancelled early SIGKILL is accepted",
-  ).toBeUndefined();
-  expect(
-    finalizationConsistencyIssue({
-      reason: "timeout",
-      finalization: {
-        ...finalization,
-        signals: [{ signal: "SIGTERM", sent_at_ms: 1 }],
-        elapsed_ms: 0,
-      },
-    }),
-    "the observed exit cannot precede the first attempt",
-  ).toContain("elapsed_ms");
-  expect(
-    finalizationConsistencyIssue({
-      reason: "timeout",
-      finalization: { ...finalization, elapsed_ms: null },
-    }),
-    "an observed exit requires elapsed time",
-  ).toContain("elapsed_ms");
+    });
+    if (issue === undefined) expect(found).toBeUndefined();
+    else expect(found).toContain(issue);
+  },
+);
+
+it("requires finalization evidence after a deadline with a committed interval", () => {
   expect(
     finalizationConsistencyIssue(
       { reason: "timeout" },
       { finalization_ms: 500 },
     ),
-    "a deadline exit with a committed interval must carry the record",
   ).toContain("finalization evidence");
 });
 
@@ -926,143 +928,53 @@ it("binds the comparison contract to the committed finalization interval", () =>
   ).toThrow("comparison_contract");
 });
 
-// This single scenario shares one deliberately complete incomplete-capture fixture.
-// oxlint-disable-next-line max-lines-per-function
-it("validates finalization evidence in incomplete observations", () => {
-  const finalization = recordedFinalization();
+const incompleteObservation = (
+  exit: Record<string, unknown> | undefined,
+  manifest: ReturnType<typeof withCommittedFinalization>["manifest"],
+  incompleteFinalization?: Record<string, unknown>,
+) => {
   const unavailable = { state: "unavailable", reason: "not observed" };
-  const incomplete = (
-    exit: Record<string, unknown> | undefined,
-    manifest: ReturnType<typeof withCommittedFinalization>["manifest"],
-    incompleteFinalization: Record<string, unknown> | undefined = undefined,
-  ) => {
-    const result = partialProcessCaptureObservationSchema.safeParse({
-      observations: {
-        target_pid: unavailable,
-        frames: { state: "available", value: [] },
-        rendered_frames: unavailable,
-        interaction_events: unavailable,
-        exit:
-          exit === undefined
-            ? unavailable
-            : { state: "available", value: exit },
-        finalization:
-          incompleteFinalization === undefined
-            ? unavailable
-            : { state: "available", value: incompleteFinalization },
-        settlement: unavailable,
-        process_samples: unavailable,
-        filesystem_snapshots: { before: unavailable, after: unavailable },
-        event_journal: unavailable,
-        manifest: { state: "available", value: manifest },
-      },
-      cleanup: {
-        owned_process_group: { state: "cleaned", reason: null },
-        terminal_renderer: { state: "cleaned", reason: null },
-        temporary_root: { state: "cleaned", reason: null },
-      },
-      execution_failure: "capture ended after a fixture error",
-    });
-    return {
-      success: result.success,
-      messages: result.success
-        ? ""
-        : result.error.issues.map(({ message }) => message).join("; "),
-    };
+  const result = partialProcessCaptureObservationSchema.safeParse({
+    observations: {
+      target_pid: unavailable,
+      frames: { state: "available", value: [] },
+      rendered_frames: unavailable,
+      interaction_events: unavailable,
+      exit:
+        exit === undefined ? unavailable : { state: "available", value: exit },
+      finalization:
+        incompleteFinalization === undefined
+          ? unavailable
+          : { state: "available", value: incompleteFinalization },
+      settlement: unavailable,
+      process_samples: unavailable,
+      filesystem_snapshots: { before: unavailable, after: unavailable },
+      event_journal: unavailable,
+      manifest: { state: "available", value: manifest },
+    },
+    cleanup: {
+      owned_process_group: { state: "cleaned", reason: null },
+      terminal_renderer: { state: "cleaned", reason: null },
+      temporary_root: { state: "cleaned", reason: null },
+    },
+    execution_failure: "capture ended after a fixture error",
+  });
+  return {
+    success: result.success,
+    messages: result.success
+      ? ""
+      : result.error.issues.map(({ message }) => message).join("; "),
   };
+};
+
+const incompleteCases = () => {
+  const finalization = recordedFinalization();
   const timeout = { code: null, signal: null, reason: "timeout" };
   const normal = { code: 0, signal: null, reason: "exited" };
   const committed = withCommittedFinalization(500, timeout).manifest;
-
-  expect(
-    incomplete({ ...timeout, finalization }, committed).success,
-    "a consistent incomplete record is accepted",
-  ).toBe(true);
-  expect(
-    incomplete({ ...timeout, finalization }, committed, { ...finalization })
-      .success,
-    "matching exit and sibling finalization observations are accepted",
-  ).toBe(true);
-  const disagreement = incomplete({ ...timeout, finalization }, committed, {
-    ...finalization,
-    elapsed_ms: 11,
-  });
-  expect(
-    disagreement.success,
-    "conflicting finalization observations are rejected",
-  ).toBe(false);
-  expect(disagreement.messages, "the conflict names finalization").toContain(
-    "finalization observation must agree",
-  );
-  expect(
-    incomplete(undefined, committed, { ...finalization, elapsed_ms: null })
-      .success,
-    "a finalization observed without an exit permits null elapsed time",
-  ).toBe(true);
-  const unavailableExitElapsed = incomplete(undefined, committed, finalization);
-  expect(
-    unavailableExitElapsed.success,
-    "a finalization without an exit rejects a claimed elapsed time",
-  ).toBe(false);
-  expect(
-    unavailableExitElapsed.messages,
-    "the unavailable-exit rule names elapsed_ms",
-  ).toContain("elapsed_ms");
-  const sigkillFirst = incomplete(undefined, committed, {
-    ...finalization,
-    elapsed_ms: null,
-    signals: [{ signal: "SIGKILL", sent_at_ms: 0, delivery: "signaled" }],
-  });
-  expect(
-    sigkillFirst.success,
-    "an incomplete finalization still starts with SIGTERM",
-  ).toBe(false);
-  expect(
-    sigkillFirst.messages,
-    "only the SIGTERM-first rule fires, not the null-elapsed rule",
-  ).toContain("start with SIGTERM");
-  expect(
-    incomplete(normal, withCommittedFinalization(undefined, normal).manifest)
-      .success,
-    "an incomplete capture that never committed an interval is accepted",
-  ).toBe(true);
-  expect(
-    incomplete(
-      { code: 0, signal: null, reason: "exited", finalization },
-      committed,
-    ).success,
-    "an incomplete exit cannot finalize without a deadline",
-  ).toBe(false);
-  expect(
-    incomplete(
-      { ...timeout, finalization: { ...finalization, requested_ms: 700 } },
-      committed,
-    ).success,
-    "an incomplete record must match the committed interval",
-  ).toBe(false);
-  const scenarioOnly = withCommittedFinalization(
-    500,
-    normal,
-    "absent",
-  ).manifest;
-  const comparisonOnly = withCommittedFinalization(
-    undefined,
-    normal,
-    500,
-  ).manifest;
-  const differing = withCommittedFinalization(500, normal, 900).manifest;
-  for (const [label, manifest] of [
-    ["a scenario interval missing from the comparison contract", scenarioOnly],
-    ["a comparison interval the scenario never committed", comparisonOnly],
-    ["differing intervals", differing],
-  ] as const) {
-    const verdict = incomplete(normal, manifest);
-    expect(verdict.success, `${label} is rejected`).toBe(false);
-    expect(
-      verdict.messages,
-      `${label} is rejected for the comparison contract`,
-    ).toContain("comparison_contract");
-  }
+  const scenarioOnly = withCommittedFinalization(500, normal, "absent");
+  const comparisonOnly = withCommittedFinalization(undefined, normal, 500);
+  const differing = withCommittedFinalization(500, normal, 900);
   const earlyKill = {
     requested_ms: 500,
     exit_code: null,
@@ -1072,37 +984,112 @@ it("validates finalization evidence in incomplete observations", () => {
       { signal: "SIGKILL", sent_at_ms: 40, delivery: "unverified" },
     ],
   };
-  expect(
-    incomplete(
-      {
-        code: null,
-        signal: null,
-        reason: "cancelled",
-        finalization: earlyKill,
-      },
-      committed,
-      earlyKill,
-    ).success,
-    "a cancellation may keep an early SIGKILL attempt",
-  ).toBe(true);
-  const earlyKillDeadline = incomplete(
-    { ...timeout, finalization: earlyKill },
-    committed,
-    earlyKill,
-  );
-  expect(
-    earlyKillDeadline.success,
-    "a deadline exit cannot carry a SIGKILL before the requested interval",
-  ).toBe(false);
-  expect(
-    earlyKillDeadline.messages,
-    "the early SIGKILL negative isolates the requested interval rule",
-  ).toContain("requested interval");
-  expect(
-    incomplete(undefined, differing).success,
-    "an unavailable exit still cannot hide a contradictory manifest",
-  ).toBe(false);
-});
+  const deadline = { ...timeout, finalization };
+  return [
+    {
+      name: "a consistent record",
+      observe: () => incompleteObservation(deadline, committed),
+    },
+    {
+      name: "matching exit and separate records",
+      observe: () =>
+        incompleteObservation(deadline, committed, { ...finalization }),
+    },
+    {
+      name: "a record without an exit or elapsed time",
+      observe: () =>
+        incompleteObservation(undefined, committed, {
+          ...finalization,
+          elapsed_ms: null,
+        }),
+    },
+    {
+      name: "an ordinary exit without a committed interval",
+      observe: () =>
+        incompleteObservation(
+          normal,
+          withCommittedFinalization(undefined, normal).manifest,
+        ),
+    },
+    {
+      name: "an early SIGKILL after a cancellation",
+      observe: () =>
+        incompleteObservation(
+          { ...timeout, reason: "cancelled", finalization: earlyKill },
+          committed,
+          earlyKill,
+        ),
+    },
+    {
+      name: "conflicting exit and separate records",
+      observe: () =>
+        incompleteObservation(deadline, committed, {
+          ...finalization,
+          elapsed_ms: 11,
+        }),
+      issue: "finalization observation must agree",
+    },
+    {
+      name: "an elapsed time without an exit",
+      observe: () => incompleteObservation(undefined, committed, finalization),
+      issue: "elapsed_ms",
+    },
+    {
+      name: "a record that starts with SIGKILL",
+      observe: () =>
+        incompleteObservation(undefined, committed, {
+          ...finalization,
+          elapsed_ms: null,
+          signals: [{ signal: "SIGKILL", sent_at_ms: 0, delivery: "signaled" }],
+        }),
+      issue: "start with SIGTERM",
+    },
+    {
+      name: "finalization on an ordinary exit",
+      observe: () =>
+        incompleteObservation({ ...normal, finalization }, committed),
+      issue: "finalization",
+    },
+    {
+      name: "a record for another interval",
+      observe: () =>
+        incompleteObservation(
+          { ...timeout, finalization: { ...finalization, requested_ms: 700 } },
+          committed,
+        ),
+      issue: "finalization must match the committed",
+    },
+    {
+      name: "an early SIGKILL after a deadline",
+      observe: () =>
+        incompleteObservation(
+          { ...timeout, finalization: earlyKill },
+          committed,
+          earlyKill,
+        ),
+      issue: "requested interval",
+    },
+    ...[
+      ["an interval only in the scenario", normal, scenarioOnly] as const,
+      ["an interval only in the comparison", normal, comparisonOnly] as const,
+      ["different intervals", normal, differing] as const,
+      ["different intervals without an exit", undefined, differing] as const,
+    ].map(([name, exit, { manifest }]) => ({
+      name,
+      observe: () => incompleteObservation(exit, manifest),
+      issue: "comparison_contract",
+    })),
+  ];
+};
+
+it.each(incompleteCases())(
+  "judges $name in an incomplete observation",
+  ({ observe, issue }) => {
+    const verdict = observe();
+    expect(verdict.success, verdict.messages).toBe(issue === undefined);
+    expect(verdict.messages).toContain(issue ?? "");
+  },
+);
 
 it("rejects chronologically impossible or repeated finalization attempts", () => {
   const attempt = (signal: "SIGTERM" | "SIGKILL", sent_at_ms: number) => ({
@@ -1231,6 +1218,14 @@ it("requires an explicit journal and validates complete journals", () => {
           : entry,
       ),
       "unique",
+    ],
+    [
+      eventJournal.map((entry) =>
+        entry.collection === "lifecycle"
+          ? { ...entry, index: 1 - entry.index }
+          : entry,
+      ),
+      "follow collection order",
     ],
     [eventJournal.slice(0, 3), "every captured observation"],
     [

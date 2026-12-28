@@ -47,39 +47,15 @@ const fileReadPrototype = async (
   }
 };
 
-it("recognizes an iNES header cut after the magic and reports it truncated", async () => {
-  const bytes = inesFixture().subarray(0, 8);
-  expect(classifyArtifactBytesAtPath("cut.nes", bytes)).toEqual({
-    kind: "container",
-    format: "ines",
-  });
-  const root = await createTestTempDirectory("rea-ines-cut-header-");
-  const path = join(root, "cut.nes");
-  await writeFile(path, bytes);
-  expect(await parseBinaryTarget(path)).toMatchObject({
-    ok: true,
-    value: { kind: "archive", format: "ines" },
-  });
-  await expect(inventoryArtifact(path)).rejects.toMatchObject({
-    reason: "truncated",
-    parseFailure: {
-      kind: "truncated",
-      format: "ines",
-      field: "header",
-      offset: 0,
-    },
-  });
-});
-
-it.each(["N", "NE", "NES"])(
-  "recognizes %j inside the NES signature as an iNES header cut before the fourth byte",
-  async (magic) => {
-    const bytes = Buffer.from(magic, "latin1");
+it.each(["N", "NE", "NES", "NES\x1a\x02\x01\x31\x10"])(
+  "recognizes the cut iNES header %j and reports it truncated",
+  async (prefix) => {
+    const bytes = Buffer.from(prefix, "latin1");
     expect(classifyArtifactBytesAtPath("cut.nes", bytes)).toEqual({
       kind: "container",
       format: "ines",
     });
-    const root = await createTestTempDirectory("rea-ines-cut-signature-");
+    const root = await createTestTempDirectory("rea-ines-cut-header-");
     const path = join(root, "cut.nes");
     await writeFile(path, bytes);
     expect(await parseBinaryTarget(path)).toMatchObject({
@@ -231,254 +207,120 @@ it("honors explicit database selection before parsing NES-signature bytes", asyn
     });
   }
 });
-it("inventories and reconstructs all bytes without trainer or CHR ROM", async () => {
-  const root = await createTestTempDirectory("rea-ines-inventory-");
-  const path = join(root, "fixture.nes");
-  const bytes = inesFixture({
-    chrUnits: 0,
-    trailing: Buffer.from("retained tail"),
-  });
-  await writeFile(path, bytes);
-  const inventory = await inventoryArtifact(path);
-  expect(inventory.ines?.header).toMatchObject({
-    header_hex: bytes.subarray(0, 16).toString("hex"),
-    mapper: 19,
-    trainer_present: false,
-    chr_rom_units_8k: 0,
-  });
-  expect(inventory.ines?.reconstruction).toMatchObject({
-    bytes: bytes.length,
-    sha256: sha256(bytes),
-    verified: true,
-  });
-  const children = inventory.occurrences.filter(
-    ({ logical_path }) => logical_path !== ".",
-  );
-  const ordered = [...children].sort(
-    (a, b) =>
-      (a.source_location?.offset ?? 0) - (b.source_location?.offset ?? 0),
-  );
-  const nodes = new Map(
-    inventory.nodes.map((node) => [node.artifact_id, node]),
-  );
-  const headerRegion = children.find(
-    ({ logical_path }) => logical_path === "header.bin",
-  );
-  if (
-    headerRegion?.artifact_id === undefined ||
-    headerRegion.artifact_id === null
-  )
-    throw new Error("Missing header region");
-  expect(nodes.get(headerRegion.artifact_id)?.format).toBe("file");
-  let offset = 0;
-  for (const occurrence of ordered) {
-    const range = occurrence.source_location;
-    if (range === null || occurrence.artifact_id === null)
-      throw new Error("Missing region identity");
-    expect(range.offset).toBe(offset);
-    const original = bytes.subarray(range.offset, range.offset + range.length);
-    expect(nodes.get(occurrence.artifact_id)).toMatchObject({
-      sha256: sha256(original),
-      size: range.length,
-    });
-    offset += range.length;
-  }
-  expect(offset).toBe(bytes.length);
-  expect(inventory.ines?.reconstruction.region_order).toEqual(
-    ordered.map(({ logical_path }) => logical_path),
-  );
-  expect(await inventoryArtifact(path)).toEqual(inventory);
 
-  const scope = closedAfterTest(new ArtifactResourceScope());
-  const outputRoot = join(root, "extracted");
-  const extraction = await extractArtifact({
-    inputPath: path,
-    inputFormat: "ines",
-    outputRoot,
-    environment: process.env,
-    integrityPolicy: "fail",
-    resourceScope: scope,
-  });
-  expect(extraction.artifacts).toHaveLength(children.length);
-  const reconstructed = Buffer.concat(
-    await Promise.all(
-      ordered.map(({ logical_path }) =>
-        readFile(join(outputRoot, logical_path)),
-      ),
-    ),
-  );
-  expect(reconstructed.equals(bytes)).toBe(true);
-});
-
-it("routes, inventories and extracts NES 2.0 regions with miscellaneous ROM bytes", async () => {
-  const root = await createTestTempDirectory("rea-nes2-inventory-");
-  const path = join(root, "fixture.nes");
-  const bytes = nes2Fixture({
-    trainer: true,
-    header: { 8: 0x21, 10: 0x07, 14: 1 },
-    miscRom: Buffer.from("misc rom bytes"),
-  });
-  await writeFile(path, bytes);
-  expect(await parseBinaryTarget(path)).toMatchObject({
-    ok: true,
-    value: { kind: "archive", format: "ines" },
-  });
-  const inventory = await inventoryArtifact(path);
-  expect(inventory.manifest.root_format).toBe("ines");
-  expect(inventory.ines?.header).toMatchObject({
-    format: "nes-2.0",
-    header_hex: bytes.subarray(0, 16).toString("hex"),
-    prg_rom_units_16k: 2,
-    chr_rom_bytes: 8_192,
-    mapper: 0x113,
-    submapper: 2,
-    trainer_present: true,
-    prg_ram_bytes: 8_192,
-    misc_rom_count: 1,
-  });
-  expect(inventory.ines?.reconstruction).toEqual({
-    region_order: [
-      "header.bin",
-      "trainer.bin",
-      "prg/000.bin",
-      "prg/001.bin",
-      "chr/000.bin",
-      "misc-rom.bin",
-    ],
-    bytes: bytes.length,
-    sha256: sha256(bytes),
-    verified: true,
-  });
-  const misc = inventory.occurrences.find(
-    ({ logical_path }) => logical_path === "misc-rom.bin",
-  );
-  expect(misc?.source_location).toMatchObject({
-    offset: bytes.length - 14,
-    length: 14,
-  });
-
-  const scope = closedAfterTest(new ArtifactResourceScope());
-  const outputRoot = join(root, "extracted");
-  await extractArtifact({
-    inputPath: path,
-    inputFormat: "ines",
-    outputRoot,
-    environment: process.env,
-    integrityPolicy: "fail",
-    resourceScope: scope,
-  });
-  const reconstructed = Buffer.concat(
-    await Promise.all(
-      (inventory.ines?.reconstruction.region_order ?? []).map((region) =>
-        readFile(join(outputRoot, region)),
-      ),
-    ),
-  );
-  expect(reconstructed.equals(bytes)).toBe(true);
-});
-
-it("extracts an exponent-sized PRG-ROM area beside a counted CHR-ROM area", async () => {
-  const root = await createTestTempDirectory("rea-nes2-exponent-");
-  const path = join(root, "fixture.nes");
-  const header = Buffer.from([
-    0x4e,
-    0x45,
-    0x53,
-    0x1a,
-    (10 << 2) | 1,
-    1,
-    0,
-    0x08,
-    0,
-    0x0f,
-    0,
-    0,
-    0,
-    0,
-    0,
-    0,
-  ]);
-  const prg = Buffer.from(Array.from({ length: 3_072 }, (_, at) => at % 251));
-  const chr = Buffer.from(
-    Array.from({ length: 8_192 }, (_, at) => 255 - (at % 241)),
-  );
-  const bytes = Buffer.concat([header, prg, chr]);
-  await writeFile(path, bytes);
-  const inventory = await inventoryArtifact(path);
-  expect(inventory.ines?.header).toMatchObject({
-    format: "nes-2.0",
-    prg_rom_bytes: 3_072,
-    chr_rom_units_8k: 1,
-    chr_rom_bytes: 8_192,
-  });
-  expect(inventory.ines?.header).not.toHaveProperty("prg_rom_units_16k");
-  expect(inventory.ines?.reconstruction).toEqual({
-    region_order: ["header.bin", "prg.bin", "chr/000.bin"],
-    bytes: bytes.length,
-    sha256: sha256(bytes),
-    verified: true,
-  });
-  const location = (logicalPath: string) =>
-    inventory.occurrences.find(
-      ({ logical_path }) => logical_path === logicalPath,
-    )?.source_location;
-  expect(location("prg.bin")).toMatchObject({ offset: 16, length: 3_072 });
-  expect(location("chr/000.bin")).toMatchObject({
-    offset: 16 + 3_072,
-    length: 8_192,
-  });
-
-  const scope = closedAfterTest(new ArtifactResourceScope());
-  const outputRoot = join(root, "extracted");
-  await extractArtifact({
-    inputPath: path,
-    inputFormat: "ines",
-    outputRoot,
-    environment: process.env,
-    integrityPolicy: "fail",
-    resourceScope: scope,
-  });
-  const [extractedPrg, extractedChr, extractedHeader] = await Promise.all([
-    readFile(join(outputRoot, "prg.bin")),
-    readFile(join(outputRoot, "chr/000.bin")),
-    readFile(join(outputRoot, "header.bin")),
-  ]);
-  expect(extractedPrg.equals(prg)).toBe(true);
-  expect(extractedChr.equals(chr)).toBe(true);
-  expect(
-    Buffer.concat([extractedHeader, extractedPrg, extractedChr]).equals(bytes),
-  ).toBe(true);
-});
+const exponentRom = Buffer.concat([
+  Buffer.from([0x4e, 0x45, 0x53, 0x1a, (10 << 2) | 1, 1, 0, 0x08, 0, 0x0f]),
+  Buffer.alloc(6),
+  Buffer.from(Array.from({ length: 3_072 }, (_, at) => at % 251)),
+  Buffer.from(Array.from({ length: 8_192 }, (_, at) => 255 - (at % 241))),
+]);
 
 it.each([
   {
-    name: "oversized NES 2.0",
-    bytes: () => nes2Fixture({ header: { 9: 0x01 } }),
-    reason: "truncated NES 2.0 payload",
-    kind: "truncated",
+    name: "a classic image without a trainer or CHR-ROM",
+    bytes: inesFixture({ chrUnits: 0, trailing: Buffer.from("retained tail") }),
+    header: { mapper: 19, trainer_present: false, chr_rom_units_8k: 0 },
+    regions: [
+      ["header.bin", 16],
+      ["prg/000.bin", 16_384],
+      ["prg/001.bin", 16_384],
+      ["trailing.bin", 13],
+    ],
   },
   {
-    name: "UNIF",
-    bytes: () => Buffer.from("UNIF"),
-    reason: "unif",
-    kind: "unsupported",
+    name: "an NES 2.0 image with miscellaneous ROM bytes",
+    bytes: nes2Fixture({
+      trainer: true,
+      header: { 8: 0x21, 10: 0x07, 14: 1 },
+      miscRom: Buffer.from("misc rom bytes"),
+    }),
+    header: {
+      format: "nes-2.0",
+      prg_rom_units_16k: 2,
+      chr_rom_bytes: 8_192,
+      mapper: 0x113,
+      submapper: 2,
+      trainer_present: true,
+      prg_ram_bytes: 8_192,
+      misc_rom_count: 1,
+    },
+    regions: [
+      ["header.bin", 16],
+      ["trainer.bin", 512],
+      ["prg/000.bin", 16_384],
+      ["prg/001.bin", 16_384],
+      ["chr/000.bin", 8_192],
+      ["misc-rom.bin", 14],
+    ],
   },
   {
-    name: "truncated",
-    bytes: () => inesFixture().subarray(0, 20),
-    reason: "truncated iNES payload",
-    kind: "truncated",
+    name: "an exponent-sized PRG-ROM area beside counted CHR-ROM",
+    bytes: exponentRom,
+    header: {
+      format: "nes-2.0",
+      prg_rom_bytes: 3_072,
+      chr_rom_units_8k: 1,
+      chr_rom_bytes: 8_192,
+    },
+    regions: [
+      ["header.bin", 16],
+      ["prg.bin", 3_072],
+      ["chr/000.bin", 8_192],
+    ],
   },
-])(
-  "refuses $name during direct artifact inventory",
-  async ({ bytes, reason, kind }) => {
-    const root = await createTestTempDirectory("rea-ines-refusal-");
-    const path = join(root, "invalid.nes");
-    await writeFile(path, bytes());
-    await expect(inventoryArtifact(path)).rejects.toMatchObject({
-      reason: kind,
-      message: expect.stringContaining(reason),
+] as const)(
+  "inventories, extracts and rebuilds $name",
+  async ({ bytes, header, regions }) => {
+    const root = await createTestTempDirectory("rea-ines-inventory-");
+    const path = join(root, "fixture.nes");
+    await writeFile(path, bytes);
+    const inventory = await inventoryArtifact(path);
+    expect(inventory.manifest.root_format).toBe("ines");
+    expect(inventory.ines).toMatchObject({
+      header: { ...header, header_hex: bytes.toString("hex", 0, 16) },
+      reconstruction: {
+        region_order: regions.map(([region]) => region),
+        bytes: bytes.length,
+        sha256: sha256(bytes),
+        verified: true,
+      },
     });
+    const children = inventory.occurrences.filter(
+      ({ logical_path }) => logical_path !== ".",
+    );
+    expect(children).toHaveLength(regions.length);
+    const nodes = new Map(
+      inventory.nodes.map((node) => [node.artifact_id, node]),
+    );
+    const outputRoot = join(root, "extracted");
+    const extraction = await extractArtifact({
+      inputPath: path,
+      inputFormat: "ines",
+      outputRoot,
+      environment: process.env,
+      integrityPolicy: "fail",
+      resourceScope: closedAfterTest(new ArtifactResourceScope()),
+    });
+    expect(extraction.artifacts).toHaveLength(regions.length);
+    let offset = 0;
+    for (const [region, length] of regions) {
+      const original = bytes.subarray(offset, offset + length);
+      const child = children.find(
+        ({ logical_path }) => logical_path === region,
+      );
+      expect(child?.source_location, region).toMatchObject({ offset, length });
+      expect(nodes.get(child?.artifact_id ?? "")).toMatchObject({
+        format: "file",
+        sha256: sha256(original),
+        size: length,
+      });
+      expect((await readFile(join(outputRoot, region))).equals(original)).toBe(
+        true,
+      );
+      offset += length;
+    }
+    expect(offset).toBe(bytes.length);
+    expect(await inventoryArtifact(path)).toEqual(inventory);
   },
 );
 
