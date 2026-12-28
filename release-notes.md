@@ -3741,6 +3741,7 @@
 * **ci:** skip timing history for single-shard test selections ([#20521](https://github.com/morluto/rea/issues/20521)) ([ab10f7f](https://github.com/morluto/rea/commit/ab10f7f48724fb541bacb897a0735028a861b736))
 * **ci:** skip tokenization for impossible record predicate matches ([#24170](https://github.com/morluto/rea/issues/24170)) ([9c5e344](https://github.com/morluto/rea/commit/9c5e34437f2e270fff07e4067c3fdee9f834b606))
 * **ci:** skip translation catalogs and images in CodeQL checkouts ([#26309](https://github.com/morluto/rea/issues/26309)) ([31f6dd6](https://github.com/morluto/rea/commit/31f6dd61f8ed1db0c5623d7b09c6918f23c0d180))
+* **ci:** skip unformatted publication files in static checks ([#26323](https://github.com/morluto/rea/issues/26323)) ([5ddd99f](https://github.com/morluto/rea/commit/5ddd99f3a05887ba1adeda9ae2a8208a054b5bc5))
 * **ci:** skip unrelated Apple format checks for isolated Ghidra changes ([#26112](https://github.com/morluto/rea/issues/26112)) ([c8b1ac3](https://github.com/morluto/rea/commit/c8b1ac3036da826c120d1f1a43bb910b8860f649))
 * **ci:** skip unrelated files in the fixed ceiling guard ([#22225](https://github.com/morluto/rea/issues/22225)) ([d1e7f87](https://github.com/morluto/rea/commit/d1e7f87f023f43148d0c89fa479671589dfb3384))
 * **ci:** skip unrelated fixtures in documentation checkouts ([#26240](https://github.com/morluto/rea/issues/26240)) ([46e5a8a](https://github.com/morluto/rea/commit/46e5a8aff15bf805e1eaa3bb20e9efb4f913b074))
