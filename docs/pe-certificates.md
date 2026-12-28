@@ -75,6 +75,11 @@ Encoded order is kept, and values are copied as decoded, without RFC 4514
 escaping or RDN reversal, so a name of only single-valued RDNs still places
 `, ` between attributes.
 
+Common name attributes, including locality, state or province and the
+jurisdiction fields of extended-validation certificates, appear by name.
+Any other attribute keeps `oid_name: null` and appears in `text` as its
+numeric object identifier.
+
 Each signer reports `unsigned_attribute_oids`: null means the signer has no
 unsigned attributes, and an array lists their types. Evidence that omits the
 field (written before REA 6.9.0) is refused; recreate the observation. Unsigned attribute contents, including nested signatures and timestamp
