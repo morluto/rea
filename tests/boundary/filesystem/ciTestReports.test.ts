@@ -2821,12 +2821,14 @@ it("merges coverage from complementary CI shards and enforces global thresholds"
 it("recovers complete module costs from real blob reports without executing tests again", async () => {
   const root = await createTestTempDirectory("rea-ci-module-timing-");
   const config = join(root, "vitest.config.mjs");
+  const sample = "tests/sample.test.ts";
+  await mkdir(join(root, "tests"));
   await writeFile(
     config,
-    'export default { test: { fsModuleCache: false, globals: true, include: ["sample.test.js"], maxWorkers: 1 } };',
+    `export default { test: { fsModuleCache: false, globals: true, include: ["${sample}"], maxWorkers: 1 } };`,
   );
   await writeFile(
-    join(root, "sample.test.js"),
+    join(root, sample),
     [
       'import { writeFileSync } from "node:fs";',
       "beforeAll(() => new Promise(resolve => setTimeout(resolve, 80)));",
@@ -2840,21 +2842,39 @@ it("recovers complete module costs from real blob reports without executing test
   const reporter = fileURLToPath(
     new URL("../../../scripts/ci/test-timing-reporter.mjs", import.meta.url),
   );
-  const run = (args: string[]) =>
+  const output = join(root, "step-output");
+  const run = (args: string[], files = [sample]) =>
     execute(process.execPath, [vitest, ...args, "--config", config], {
       cwd: root,
-      env: process.env,
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: output,
+        CI_CURATED_WINDOWS_SELECTION: JSON.stringify({
+          version: 3,
+          mode: "selected",
+          reason: "fixture",
+          files,
+          shards: 1,
+        }),
+      },
       timeout: runningTestDeadline(),
     });
-  await run(["run", "--reporter=blob"]);
+  await run(["run", "--reporter=blob", `--reporter=${reporter}`]);
+  expect(await readFile(output, "utf8")).toBe("selection_passed=true\n");
+  await rm(join(root, "test-timings.json"));
+  await writeFile(output, "");
   expect(await readFile(join(root, "executed"), "utf8")).toBe("yes");
   await rm(join(root, "executed"));
-  await run([
-    "--merge-reports",
-    `--reporter=${reporter}`,
-    "--reporter=json",
-    "--outputFile.json=body.json",
-  ]);
+  await run(
+    [
+      "--merge-reports",
+      `--reporter=${reporter}`,
+      "--reporter=json",
+      "--outputFile.json=body.json",
+    ],
+    [sample, "tests/missing.test.ts"],
+  );
+  expect(await readFile(output, "utf8")).toBe("");
   await expect(readFile(join(root, "executed"))).rejects.toMatchObject({
     code: "ENOENT",
   });
@@ -2902,18 +2922,18 @@ it("recovers complete module costs from real blob reports without executing test
     SOURCE_RESULT: "success",
   });
   expect(partial.summary).toContain("Partial test diagnostics");
-  expect(partial.summary).toContain("sample.test.js");
+  expect(partial.summary).toContain(sample);
   await expectNoTimingHistory(root);
   await executeTimingReport(root);
   expect(
     parseTestDurations(
       await readFile(timingHistoryPath(root), "utf8"),
       root,
-    )?.get("sample.test.js"),
+    )?.get(sample),
   ).toBe(file.durationMs);
 
   await writeFile(
-    join(root, "sample.test.js"),
+    join(root, sample),
     'it("fails", () => { throw new Error("fixture failure"); });',
   );
   await expect(run(["run", "--reporter=blob"])).rejects.toMatchObject({
@@ -2922,6 +2942,7 @@ it("recovers complete module costs from real blob reports without executing test
   await expect(
     run(["--merge-reports", `--reporter=${reporter}`]),
   ).rejects.toMatchObject({ code: 1 });
+  expect(await readFile(output, "utf8")).toBe("");
   const failed = JSON.parse(
     await readFile(join(root, "test-timings.json"), "utf8"),
   ) as unknown;
@@ -2937,13 +2958,13 @@ it("recovers complete module costs from real blob reports without executing test
     MERGE_RESULT: "failure",
   });
   expect(failedRun.summary).toContain("Failed test modules reported: 1.");
-  expect(failedRun.summary).toContain('- "sample.test.js"');
+  expect(failedRun.summary).toContain(`- "${sample}"`);
   expect(failedRun.stdout).toContain("Failed test modules reported: 1.");
-  expect(failedRun.stdout).toContain('- "sample.test.js"');
+  expect(failedRun.stdout).toContain(`- "${sample}"`);
   await expect(executeTimingReport(root)).rejects.toMatchObject({ code: 1 });
   const rejectedSummary = await readFile(join(root, "summary.md"), "utf8");
   expect(rejectedSummary).toContain("## Merged test diagnostics");
-  expect(rejectedSummary).toContain('- "sample.test.js"');
+  expect(rejectedSummary).toContain(`- "${sample}"`);
   expect(rejectedSummary).toContain("diagnostic only");
   await expectNoTimingHistory(root);
 });
