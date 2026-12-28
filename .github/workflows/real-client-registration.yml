@@ -82,6 +82,7 @@ jobs:
             /website/public/assets/licenses/
             !/CHANGELOG.md
             !/scripts/*website*.py
+            !/scripts/verify-real-*.mjs
             !/scripts/*/
             /scripts/lib/
             /scripts/ci/install-npm-toolchain.mjs
