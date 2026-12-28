@@ -2220,6 +2220,8 @@ it("keeps the mutation checker and both suites in the same checkout as their pre
     "scripts/verify/mutation-target-tsconfig.mjs",
     "scripts/lib/reverse-tools-mutation-targets.mjs",
     "tests/boundary/providers/gdbTestHelpers.ts",
+    "bridge/cutter/rea_bridge.py",
+    "tests/fixtures/cutter_bridge_protocol_test.py",
     "tests/fixtures/debuggerMcp.ts",
     "website/README.md",
     "website/public/assets/licenses/dinosaur.txt",
@@ -2231,7 +2233,13 @@ it("keeps the mutation checker and both suites in the same checkout as their pre
   const rules = z.string().parse(sweep?.["sparse-checkout"]);
   const selected = await sparseCheckoutFiles(root, rules, [
     ...inputs,
+    "CHANGELOG.md",
+    "assets/rea-plugin.png",
     "docs/releases/notes.json",
+    "scripts/test-website.py",
+    "scripts/verify/advertised-schemas/tools/example.json",
+    "tests/conformance/unrelated.ts",
+    "tests/fixtures/unrelated/example.ts",
     "website/public/assets/preview.mp4",
     "src/application/unrelated.test.ts",
     "src/process/unrelated.test.ts",

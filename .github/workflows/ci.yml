@@ -740,8 +740,14 @@ jobs:
             !/website/
             /website/README.md
             /website/public/assets/licenses/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/scripts/*website*.py
+            !/scripts/verify/advertised-schemas/
             !/src/**/*.test.ts
             /src/process/ExecFileOutput.test.ts
+            !/tests/conformance/
+            !/tests/fixtures/*/
             !/tests/**/*.test.ts
             /tests/composition/**/*.test.ts
             /tests/boundary/*/[Cc]utter*.test.ts
