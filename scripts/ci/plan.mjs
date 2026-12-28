@@ -225,6 +225,7 @@ if (process.env.GITHUB_OUTPUT) {
             shards: 1,
           })
         : "",
+      select_apple_packaged_tests: plan.selectApplePackagedTests,
       apple_suites: JSON.stringify(plan.appleSuites),
       advertised_schema_checks: plan.advertisedSchemaChecks,
       test_shadow: recordedShadow,

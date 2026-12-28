@@ -634,6 +634,8 @@ export function planChanges(request, repository) {
     fastPullRequest && appleCandidates.length <= SELECTION_CAP
       ? appleCandidates
       : [];
+  const selectApplePackagedTests =
+    selected.apple && selectedTestInputsOnly && !selectedTestsOnly;
   const gatedSelection =
     appleTestFiles.length > 0 && testSelection.mode === "selected";
   const ghidraTestGate =
@@ -678,12 +680,12 @@ export function planChanges(request, repository) {
         files.every(isTestFileExcludedFromBuild)
       ),
     appleTestFiles,
+    selectApplePackagedTests,
     appleSuites:
       (selected.apple && selectedTestsOnly) ||
       (gatedSelection && nixChecks.length > 0)
         ? ["selected"]
-        : ghidraTestGate ||
-            (selectedTestInputsOnly && appleTestFiles.length > 0)
+        : ghidraTestGate || selectApplePackagedTests
           ? ["tests"]
           : ["tests", "formats"],
     windowsTestFiles,

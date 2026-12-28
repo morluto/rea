@@ -1820,9 +1820,13 @@ to job requirements in `scripts/ci/lanes.mjs`, or any other accompanying
 edit keeps the full portable suite.
 
 When a [test-only PR](../testing-lanes.md#native-platform-baseline-in-ci)
-includes helpers and only affected tests trigger macOS verification, fast CI
-keeps both native test phases and skips the Apple format verifiers. Direct
-Apple inputs still run the format checks.
+includes traceable TypeScript helpers with no dedicated lane, fast CI keeps
+both native test phases if the tests require macOS. It runs every compiler
+test and the affected tests that use the packaged helper. If none of the
+selected files use that helper, it runs the entire packaged phase. These
+PRs skip the Apple format verifiers even when a changed test is listed in
+the Apple lane. Changes to Apple sources, owned fixtures or untraced helpers
+keep the full Apple inventory and format checks when the lane runs.
 
 When tests alone trigger macOS verification for a Ghidra change, fast PRs
 with a selected portable suite run both native test phases and skip the

@@ -240,6 +240,15 @@ it("lists exactly the tracked tests that run on macOS but never on Linux", async
   expect(stdout.trim().split("\n")).toEqual(GATED);
 });
 
+const selectedTests = (files: readonly string[]) =>
+  JSON.stringify({
+    version: 3,
+    mode: "selected",
+    reason: "changed tests",
+    files,
+    shards: 1,
+  });
+
 it("confirms every selected candidate before clearing the macOS lane", async () => {
   const portable = `${DIRECTORY}/portable.test.ts`;
   const gated = `${DIRECTORY}/notLinux.test.ts`;
@@ -262,16 +271,9 @@ it("confirms every selected candidate before clearing the macOS lane", async () 
   const confirm = (files: readonly string[]) =>
     executeWorkflowFixture(process.execPath, [script, "--confirm-selected"], {
       cwd: directory,
-      env: {
-        ...workflowFixtureEnvironment(),
-        CI_TEST_SELECTION: JSON.stringify({
-          version: 3,
-          mode: "selected",
-          reason: "changed tests",
-          files,
-          shards: 1,
-        }),
-      },
+      env: workflowFixtureEnvironment({
+        CI_TEST_SELECTION: selectedTests(files),
+      }),
     });
   await expect(confirm([portable])).resolves.toMatchObject({
     stdout: "apple=false\n",
@@ -322,6 +324,7 @@ it("runs every discovered macOS-gated test in the macOS lane", async () => {
   const workflow = z
     .object({
       jobs: z.object({
+        changes: z.object({ outputs: z.record(z.string(), z.string()) }),
         build: z.object({
           outputs: z.record(z.string(), z.string()),
           steps: stepsSchema.element
@@ -336,9 +339,16 @@ it("runs every discovered macOS-gated test in the macOS lane", async () => {
       }),
     })
     .parse(await readWorkflow());
-  const { build } = workflow.jobs;
+  const { build, changes } = workflow.jobs;
+  expect(changes.outputs.select_apple_packaged_tests).toBe(
+    "${{ steps.plan.outputs.select_apple_packaged_tests }}",
+  );
   expect(build.steps.find(({ id }) => id === "apple-inventory")).toMatchObject({
     if: "needs.changes.outputs.apple == 'true' && steps.apple-tests.outputs.apple != 'false' && contains(fromJSON(needs.changes.outputs.apple_suites), 'tests')",
+    env: {
+      CI_TEST_SELECTION:
+        "${{ needs.changes.outputs.select_apple_packaged_tests == 'true' && needs.changes.outputs.test_selection || '' }}",
+    },
     run: 'node scripts/ci/apple-native-test-inventory.mjs --github-output >> "$GITHUB_OUTPUT"',
   });
   expect(build.outputs).toMatchObject({
@@ -449,13 +459,16 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
       ].map((name) => [name, FIXTURES["darwinSkip.test.ts"]]),
     ),
   );
-  const tests = async (phase: "compiler" | "packaged" | "--github-output") => {
+  const tests = async (
+    phase: "compiler" | "packaged" | "--github-output",
+    selection = "",
+  ) => {
     const { stdout } = await executeWorkflowFixture(
       process.execPath,
       [inventory, phase],
       {
         cwd: directory,
-        env: workflowFixtureEnvironment(),
+        env: workflowFixtureEnvironment({ CI_TEST_SELECTION: selection }),
       },
     );
     return stdout.trim();
@@ -487,14 +500,26 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
         ...files.map((path) => "/" + path),
       ].join("\n"),
     );
-  expect(await tests("--github-output")).toBe(
+  const expected = (files: string[]) =>
     [
       "compiler=" + compiler.join(" "),
-      "packaged=" + packaged.join(" "),
+      "packaged=" + files.join(" "),
       "compiler_checkout=" + checkout(compiler),
-      "packaged_checkout=" + checkout(packaged),
-    ].join("\n"),
+      "packaged_checkout=" + checkout(files),
+    ].join("\n");
+  expect(await tests("--github-output")).toBe(expected(packaged));
+  const affected = packaged.slice(1);
+  expect(
+    await tests("--github-output", selectedTests([explicit, ...affected])),
+  ).toBe(expected(affected));
+  expect(await tests("--github-output", selectedTests([processCase]))).toBe(
+    expected(packaged),
   );
+  await expect(tests("--github-output", "{}")).rejects.toMatchObject({
+    code: 1,
+    stdout: "",
+    stderr: expect.stringContaining("Invalid portable test selection plan"),
+  });
   await workflowGit(directory, ["rm", explicit]);
   await workflowGit(directory, ["commit", "-m", "omit a required input"]);
   expect((await tests("--github-output")).split("\n").slice(-2)).toEqual([
