@@ -100,6 +100,10 @@ export const WHEEL_LIMITATIONS = {
     "The distribution name in the wheel file name differs from the Name field in METADATA after normalization.",
   versionMismatch:
     "The version in the wheel file name differs from the Version field in METADATA.",
+  distInfoNameMismatch:
+    "The distribution in the .dist-info directory name differs from the Name field in METADATA after normalization.",
+  distInfoVersionMismatch:
+    "The version in the .dist-info directory name differs from the Version field in METADATA.",
   buildMismatch:
     "The build tag in the file name differs from the Build field in WHEEL.",
   tagMismatch:
@@ -250,6 +254,50 @@ const differentVersions = (named: string, declared: string): boolean => {
     differentSegments(left.release, right.release, "release") ||
     differentSegments(left.local, right.local, "local")
   );
+};
+
+const distInfoIdentity = (directory: string | null) => {
+  if (directory === null) return null;
+  const [distribution, version, extra] = directory
+    .slice(0, -".dist-info".length)
+    .split("-", 3);
+  return distribution && version && extra === undefined
+    ? { distribution, version }
+    : null;
+};
+
+const identityLimitations = (
+  filename: PythonWheel["filename"],
+  distInfo: string | null,
+  metadata: NonNullable<PythonWheel["metadata"]>,
+) => {
+  const issues: string[] = [];
+  for (const [identity, nameMismatch, versionMismatch] of [
+    [
+      filename,
+      WHEEL_LIMITATIONS.distributionMismatch,
+      WHEEL_LIMITATIONS.versionMismatch,
+    ],
+    [
+      distInfoIdentity(distInfo),
+      WHEEL_LIMITATIONS.distInfoNameMismatch,
+      WHEEL_LIMITATIONS.distInfoVersionMismatch,
+    ],
+  ] as const) {
+    if (identity === null) continue;
+    if (
+      metadata.name !== null &&
+      normalizedDistribution(identity.distribution) !==
+        normalizedDistribution(metadata.name)
+    )
+      issues.push(nameMismatch);
+    if (
+      metadata.version !== null &&
+      differentVersions(identity.version, metadata.version)
+    )
+      issues.push(versionMismatch);
+  }
+  return issues;
 };
 
 const compatibilityTagSet = (tags: readonly string[]): Set<string> => {
@@ -536,19 +584,7 @@ export const parsePythonWheel = async (
       };
       noteRepeated(metadataText.path, repeated);
       noteMissingRequired(metadataText.path, missing);
-      if (
-        filename !== null &&
-        metadata.name !== null &&
-        normalizedDistribution(filename.distribution) !==
-          normalizedDistribution(metadata.name)
-      )
-        limitations.push(WHEEL_LIMITATIONS.distributionMismatch);
-      if (
-        filename !== null &&
-        metadata.version !== null &&
-        differentVersions(filename.version, metadata.version)
-      )
-        limitations.push(WHEEL_LIMITATIONS.versionMismatch);
+      limitations.push(...identityLimitations(filename, distInfo, metadata));
       if (
         distInfo !== null &&
         requiresLicenseFiles(metadata.metadata_version)

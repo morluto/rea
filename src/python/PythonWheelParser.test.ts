@@ -545,6 +545,55 @@ it.each(["", "Tag:  \t\n"])(
   },
 );
 
+it.each([
+  ["other-1.2.3.dist-info", true, false],
+  ["demo_pkg-1.2.3rc1.dist-info", false, true],
+  ["other-1.2.3+cpu.dist-info", true, true],
+  ["Demo.Pkg-1.02.3.0.dist-info", false, false],
+  ["demo_pkg-1..3.dist-info", false, false],
+  ["demo-pkg-1.2.4.dist-info", false, false],
+] as const)(
+  "checks the identity of %s against METADATA independently of RECORD",
+  async (distInfo, nameMismatch, versionMismatch) => {
+    const report = await parse(await pythonWheelFixture({ distInfo }));
+    expect(report.dist_info).toBe(distInfo);
+    expect(report.metadata).toMatchObject({
+      name: "demo-pkg",
+      version: "1.2.3",
+    });
+    expect(report.record_states).toMatchObject({
+      verified: 6,
+      hash_mismatch: 0,
+    });
+    expect(report.coverage.status).toBe("complete");
+    expect(
+      report.limitations.includes(WHEEL_LIMITATIONS.distInfoNameMismatch),
+    ).toBe(nameMismatch);
+    expect(
+      report.limitations.includes(WHEEL_LIMITATIONS.distInfoVersionMismatch),
+    ).toBe(versionMismatch);
+    expect(report.limitations).not.toContain(
+      WHEEL_LIMITATIONS.distributionMismatch,
+    );
+    expect(report.limitations).not.toContain(WHEEL_LIMITATIONS.versionMismatch);
+  },
+);
+
+it("does not choose between conflicting Version fields for a directory comparison", async () => {
+  const report = await parse(
+    await pythonWheelFixture({
+      members: {
+        [`${DIST_INFO}/METADATA`]:
+          "Metadata-Version: 2.1\nName: demo-pkg\nVersion: 1\nVersion: 2\n",
+      },
+    }),
+  );
+  expect(report.metadata?.version).toBeNull();
+  expect(report.limitations).not.toContain(
+    WHEEL_LIMITATIONS.distInfoVersionMismatch,
+  );
+});
+
 it("flags a renamed distribution even when the tags and RECORD still match", async () => {
   const bytes = await pythonWheelFixture();
   const report = await parse(bytes, {
