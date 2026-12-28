@@ -86,6 +86,38 @@ fileInspectionTest(
 );
 
 fileInspectionTest(
+  "keeps the debuglink filename and lookup candidates with nonzero padding",
+  async ({ client }) => {
+    const root = await createTestTempDirectory("rea-elf-debug-link-mcp-pad-");
+    const path = join(root, "prog");
+    const encoded = Buffer.from(`${FIXTURE_DEBUG_NAME}\0`, "latin1");
+    const crcOffset = (encoded.length + 3) & ~3;
+    const debuglink = Buffer.alloc(crcOffset + 4);
+    encoded.copy(debuglink, 0);
+    debuglink[crcOffset - 1] = 0x41;
+    debuglink.writeUInt32LE(0x12345678, crcOffset);
+    await writeFile(path, elfDebugLinkFixture({ debuglink }));
+    const response = await client.callTool({
+      name: "inspect_elf_debug_link",
+      arguments: { path },
+    });
+    expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+    const evidence = debugLinkContract.outputSchema.parse(
+      response.structuredContent,
+    );
+    expect(evidence.normalized_result.debuglink).toMatchObject({
+      status: "present",
+      reason: null,
+      filename: { text: FIXTURE_DEBUG_NAME, trust: "observed-untrusted" },
+      crc32_hex: "12345678",
+    });
+    expect(
+      evidence.normalized_result.lookup_paths.map((entry) => entry.kind),
+    ).toEqual(["build_id", "debug_subdirectory", "global_debug_directory"]);
+  },
+);
+
+fileInspectionTest(
   "retains partial Evidence and verifies a debug file after budget recovery",
   async ({ client }) => {
     const root = await createTestTempDirectory("rea-elf-debug-link-mcp-match-");
