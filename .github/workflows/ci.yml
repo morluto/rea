@@ -1050,7 +1050,7 @@ jobs:
           const pick = (source, names) => Object.fromEntries(names.map(name => [name, source[name]]));
           console.log(JSON.stringify({
             engines, overrides,
-            dependencies: pick(dependencies, suite ? ["zod"] : ["zod", "@babel/parser", "@babel/types"]),
+            dependencies: suite ? {} : pick(dependencies, ["@babel/parser", "@babel/types"]),
             devDependencies: pick(devDependencies, suite
               ? ["vitest", "@vitest/coverage-v8", "@vitest/istanbul-lib-report"]
               : ["vitest", "@babel/traverse"]),

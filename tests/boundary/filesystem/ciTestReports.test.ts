@@ -461,7 +461,7 @@ it.each([
     ).toBe(install?.env?.REPORT_TOOLS);
     const root = await createTestTempDirectory("rea-report-install-");
     const tools = {
-      dependencies: { zod: "1.0.0" },
+      dependencies: {},
       devDependencies: {
         vitest: "2.0.0",
         "@vitest/coverage-v8": "2.0.0",
@@ -473,7 +473,6 @@ it.each([
     const selected = {
       ...tools,
       dependencies: {
-        ...tools.dependencies,
         "@babel/parser": "8.0.0",
         "@babel/types": "8.1.0",
       },
@@ -484,7 +483,11 @@ it.each([
     };
     const manifest = {
       ...tools,
-      dependencies: { ...selected.dependencies, runtime: "5.0.0" },
+      dependencies: {
+        ...selected.dependencies,
+        zod: "1.0.0",
+        runtime: "5.0.0",
+      },
       devDependencies: {
         ...tools.devDependencies,
         ...selected.devDependencies,
@@ -990,6 +993,40 @@ it("downloads trusted reports into distinct paths and carries them to test shard
   expect(runtime?.with?.path).toContain(
     ".cache/ci-test-history/previous-*/test-results.json",
   );
+});
+
+it("reports invalid timing fields together and clears stale history", async () => {
+  const root = await createTestTempDirectory("rea-ci-invalid-timings-");
+  await mkdir(dirname(timingHistoryPath(root)), { recursive: true });
+  await writeFile(timingHistoryPath(root), "stale");
+  await writeTimingReport(root, {
+    version: 2,
+    success: "true",
+    reason: null,
+    unhandledErrors: Number.MAX_SAFE_INTEGER + 1,
+    files: [
+      { name: "", durationMs: -1 },
+      { name: "second.test.ts", durationMs: "1", state: false },
+    ],
+  });
+  const failure = await executeTimingReport(root).catch(
+    (cause: unknown) => cause,
+  );
+  const { stderr } = z
+    .object({ code: z.literal(1), stderr: z.string() })
+    .parse(failure);
+  for (const field of [
+    "version",
+    "success",
+    "reason",
+    "unhandledErrors",
+    "files[0].name",
+    "files[0].durationMs",
+    "files[1].durationMs",
+    "files[1].state",
+  ])
+    expect(stderr).toContain(field);
+  await expectNoTimingHistory(root);
 });
 
 it("rejects successful shard reports with missing or duplicate portable files", async () => {
