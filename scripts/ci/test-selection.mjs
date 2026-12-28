@@ -388,10 +388,20 @@ const ROUTING_TESTS = [
   CI_TEST_SELECTION_TEST,
   CURATED_WINDOWS_TEST,
 ];
+const workflowPath = (name) => `.github/workflows/${name}.yml`;
+const CI_COMPANION_WORKFLOWS = {
+  mutation: [
+    "tests/boundary/filesystem/ciFeedback.test.ts",
+    "tests/boundary/filesystem/mutationWorkflow.test.ts",
+    "tests/boundary/filesystem/reverseToolsMutationConfig.test.ts",
+  ],
+  pages: [],
+};
 const CI_TEST_GROUPS = [
   {
     kind: "CI workflow",
     inputs: [CI_WORKFLOW],
+    companions: Object.keys(CI_COMPANION_WORKFLOWS).map(workflowPath),
     tests: [
       ...SHARED_WORKFLOW_TESTS,
       ...ROUTING_TESTS,
@@ -524,6 +534,7 @@ const WEBSITE_WORKFLOW_TEST =
   "tests/boundary/filesystem/releaseWorkflow.test.ts";
 const VERIFIER_WORKFLOW_OWNERS = new Map(
   Object.entries({
+    ...CI_COMPANION_WORKFLOWS,
     codeql: ["tests/boundary/filesystem/ciCodeqlScope.test.ts"],
     "ghidra-bridge-sources": [
       PROVIDER_CHECKOUT_TEST,
@@ -570,7 +581,7 @@ const VERIFIER_WORKFLOW_OWNERS = new Map(
     "website-contributors": [WEBSITE_WORKFLOW_TEST],
     "website-pages": [WEBSITE_WORKFLOW_TEST],
   }).map(([name, owners]) => [
-    `.github/workflows/${name}.yml`,
+    workflowPath(name),
     [...SHARED_WORKFLOW_TESTS, ...owners],
   ]),
 );
@@ -692,14 +703,17 @@ export function traceAffectedTests({ files, snapshot }) {
       (path) =>
         path === LANE_PATHS || path === "CHANGELOG.md" || isOwnedWorkflow(path),
     );
-  for (const { kind, inputs } of CI_TEST_GROUPS) {
+  for (const { kind, inputs, companions = [] } of CI_TEST_GROUPS) {
     if (!files.some((path) => inputs.includes(path))) continue;
     for (const input of inputs)
       if (!trackedSet.has(input))
         untraced.push(`Missing ${kind} input: ${input}`);
     checkCompanions(
       kind,
-      (path) => inputs.includes(path) || CI_TEST_DOCS.has(path),
+      (path) =>
+        inputs.includes(path) ||
+        companions.includes(path) ||
+        CI_TEST_DOCS.has(path),
     );
   }
   if (files.some(isNixCheckInput)) {
@@ -722,7 +736,8 @@ export function traceAffectedTests({ files, snapshot }) {
   const isWorkflowInput = changesArchive
     ? (path) => path === BUILD_ARCHIVE || ARCHIVE_WORKFLOWS.has(path)
     : isOwnedWorkflow;
-  if (!changesPathTable && files.some(isWorkflowInput))
+  const changesWorkflow = files.includes(CI_WORKFLOW);
+  if (!changesPathTable && !changesWorkflow && files.some(isWorkflowInput))
     checkCompanions(
       changesArchive ? "build archive" : "verifier workflow",
       (path) =>
@@ -756,7 +771,7 @@ export function traceAffectedTests({ files, snapshot }) {
   const changedNonModuleFixtures = files.filter(isNonModuleFixture);
   const changedTests = files.filter(isTest);
   for (const path of changedTests) select(path, "changed");
-  if (files.includes(CI_WORKFLOW)) {
+  if (changesWorkflow) {
     const reader = "tests/support/workflowSteps.ts";
     if (!trackedSet.has(reader))
       untraced.push(`Missing CI workflow reader: ${reader}`);
