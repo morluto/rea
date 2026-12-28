@@ -122,6 +122,15 @@ it.each([
   expect(triggerIgnored(path)).toBe(true);
 });
 
+const omittedAssets = [
+  "docs/assets/readme/th04.jpg",
+  "docs/assets/rea-logo.png",
+  "website/public/assets/showcase-tabs/aegis.jpg",
+  "website/artwork/rea-social-preview.png",
+  "website/locales/fr/messages.po",
+  "website/locales/messages.pot",
+];
+
 const productionInputs = [
   "src/process/ExecFileOutput.ts",
   "src/filesystem/RegularFile.ts",
@@ -139,6 +148,12 @@ const productionInputs = [
   "scripts/verify-package-update.mjs",
   "scripts/verify-windows-native-artifact.mjs",
   "docs/.vitepress/config.ts",
+  "docs/.vitepress/documentation.ts",
+  "docs/releases/7.1.0.contributions.json",
+  "website/locales/languages.json",
+  "website/public/assets/main.js",
+  "website/public/index.html",
+  "website/worker.mjs",
   ".github/codeql/production.yml",
   ".github/workflows/codeql.yml",
   ".github/workflows/release.yml",
@@ -150,7 +165,7 @@ it.each(productionInputs)("retains production or release input %s", (path) => {
   expect(triggerIgnored(path)).toBe(false);
 });
 
-it("checks out production inputs without the excluded test tree and colocated suites", async () => {
+it("keeps production inputs while skipping tests, images and translation catalogs", async () => {
   const checkout = workflowDocument.jobs.analyze.steps.find((step) =>
     step.uses.startsWith("actions/checkout@"),
   )?.with;
@@ -161,6 +176,7 @@ it("checks out production inputs without the excluded test tree and colocated su
   const selected = await sparseCheckoutFiles(root, rules, [
     ...productionInputs,
     ...omittedTests,
+    ...omittedAssets,
   ]);
   expect(selected).toEqual(productionInputs.toSorted());
 });
@@ -356,6 +372,7 @@ it("selects affected CodeQL languages on pull requests and fails closed on share
       "scripts/verify/advertised-schemas/engines.py",
       "scripts/verify-real-browser.mjs",
       "scripts/verify-qwen-client.mjs",
+      ...omittedAssets,
     ]),
   ).toMatchObject({ languages: ["actions"] });
   expect(

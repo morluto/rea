@@ -114,6 +114,12 @@ jobs:
             /*
             !/tests/
             !/src/**/*.test.ts
+            !/docs/assets/**/*.jpg
+            !/docs/assets/**/*.png
+            !/website/**/*.jpg
+            !/website/**/*.png
+            !/website/locales/**/*.po
+            !/website/locales/**/*.pot
       - name: Initialize production analysis
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
