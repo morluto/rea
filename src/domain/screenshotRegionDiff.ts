@@ -87,6 +87,31 @@ export const admitScreenshotRegions = (
   }
 };
 
+const identicalMetrics = ({ width, height }: ScreenshotDimensions) => ({
+  status: "identical" as const,
+  compared_pixels: width * height,
+  maximum_channel_delta: 0,
+  mean_absolute_channel_delta: 0,
+  changed_pixels: 0 as const,
+  changed_ratio: 0 as const,
+  changed_bounds: null,
+});
+
+export const identicalScreenshotRegions = (
+  image: ScreenshotDimensions,
+  regions?: readonly WebScreenshotRegion[],
+) => ({
+  ...identicalMetrics(image),
+  ...(regions === undefined
+    ? {}
+    : {
+        region_diffs: regions.map((region) => ({
+          region,
+          ...identicalMetrics(region),
+        })),
+      }),
+});
+
 export const compareScreenshotRegions = (
   before: ScreenshotPixels,
   after: ScreenshotPixels,
@@ -94,6 +119,8 @@ export const compareScreenshotRegions = (
   regions?: readonly WebScreenshotRegion[],
   onChangedPixel?: ChangedPixelObserver,
 ) => {
+  if (before.rgba === after.rgba)
+    return identicalScreenshotRegions(before, regions);
   const full = compareRegion(
     before,
     after,
@@ -101,6 +128,8 @@ export const compareScreenshotRegions = (
     fullImageRegion(before),
     onChangedPixel,
   );
+  if (full.maximum_channel_delta === 0)
+    return identicalScreenshotRegions(before, regions);
   const { region: _region, ...metrics } = full;
   const context = {
     ...metrics,
@@ -108,12 +137,7 @@ export const compareScreenshotRegions = (
       ? {}
       : {
           region_diffs: regions.map((region) =>
-            compareRegion(
-              before,
-              full.maximum_channel_delta === 0 ? before : after,
-              threshold,
-              region,
-            ),
+            compareRegion(before, after, threshold, region),
           ),
         }),
   };
@@ -153,7 +177,7 @@ const compareRegion = (
   const matches = (start: number, end: number) =>
     left.compare(right, start, end, start, end) === 0;
   const endX = region.x + region.width;
-  const endY = region.y + (left === right ? 0 : region.height);
+  const endY = region.y + region.height;
   for (let y = region.y; y < endY; y += 1) {
     const row = y * before.width;
     let start = (row + region.x) * 4;

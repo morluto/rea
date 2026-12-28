@@ -37,6 +37,7 @@ import {
   estimateScreenshotRegionBytes,
   admitScreenshotRegions,
   compareScreenshotRegions,
+  identicalScreenshotRegions,
 } from "./screenshotRegionDiff.js";
 
 type PngField = "before" | "after" | "image";
@@ -106,7 +107,8 @@ export const comparePngScreenshots = ({
     regionMetadataBytes,
   );
   const beforePlan = parsePng(input.before, "before");
-  const afterPlan = parsePng(input.after, "after");
+  const samePng = input.before.data_base64 === input.after.data_base64;
+  const afterPlan = samePng ? beforePlan : parsePng(input.after, "after");
   const outputs = {
     region_cell_pixels,
     max_regions,
@@ -127,18 +129,27 @@ export const comparePngScreenshots = ({
       input.max_region_pixel_visits ??
         SCREENSHOT_REGION_PIXEL_VISIT_BUDGET.default_value,
     );
+  const context = {
+    before: dimensions(beforePlan),
+    after: dimensions(afterPlan),
+    channel_threshold: input.channel_threshold,
+  };
+  if (samePng) {
+    validatePngPixels(beforePlan);
+    return {
+      ...context,
+      ...identicalScreenshotRegions(beforePlan, input.regions),
+      limitations: limitations(),
+    };
+  }
   const before = decodePng(beforePlan, "retained");
-  const after = beforePlan.bytes.equals(afterPlan.bytes)
-    ? before
-    : decodePng(afterPlan, "temporary");
+  const after = decodePng(afterPlan, "temporary");
   if (before.width !== after.width || before.height !== after.height)
     return {
       status: "dimension_mismatch",
       changed_bounds: null,
       ...(input.regions === undefined ? {} : { region_diffs: null }),
-      before: dimensions(before),
-      after: dimensions(after),
-      channel_threshold: input.channel_threshold,
+      ...context,
       compared_pixels: 0,
       changed_pixels: null,
       changed_ratio: null,
@@ -165,11 +176,6 @@ export const comparePngScreenshots = ({
       }
     },
   );
-  const context = {
-    before: dimensions(before),
-    after: dimensions(after),
-    channel_threshold: input.channel_threshold,
-  };
   if (metrics.status === "identical")
     return { ...context, ...metrics, limitations: limitations() };
   const changedRegions = grid.regions(outputs.max_regions);
@@ -352,10 +358,7 @@ const parsePng = (
   };
 };
 
-const decodePng = (
-  plan: ParsedPng,
-  lifetime: "retained" | "temporary",
-): DecodedPng => {
+const readScanlines = (plan: ParsedPng): Buffer => {
   const expected = Number(plan.expectedRawBytes);
   const compressed = Buffer.isBuffer(plan.compressed)
     ? plan.compressed
@@ -363,6 +366,26 @@ const decodePng = (
   const raw = inflatePng(compressed, expected + 1, plan.field);
   if (raw.byteLength !== expected)
     throw new InvalidPngError(plan.field, "Unexpected PNG size");
+  return raw;
+};
+
+const validatePngPixels = (plan: ParsedPng): void => {
+  const { indexed } = plan;
+  if (
+    indexed !== undefined &&
+    indexed.palette.length / 3 < 2 ** indexed.bitDepth
+  ) {
+    decodePng(plan, "temporary");
+    return;
+  }
+  unfilter(readScanlines(plan), undefined, plan);
+};
+
+const decodePng = (
+  plan: ParsedPng,
+  lifetime: "retained" | "temporary",
+): DecodedPng => {
+  const raw = readScanlines(plan);
   const samples =
     plan.channels === 4 && lifetime === "retained"
       ? Buffer.alloc(Number(plan.rgbaBytes))
@@ -574,7 +597,7 @@ const inflatePng = (
 
 const unfilter = (
   raw: Buffer,
-  decoded: Buffer,
+  decoded: Buffer | undefined,
   {
     field,
     rowBytes,
@@ -586,7 +609,9 @@ const unfilter = (
     const rawOffset = row * (rowBytes + 1);
     const sourceOffset = rawOffset + 1;
     const outputOffset = row * rowBytes;
-    const filter = raw[rawOffset];
+    const filter = raw[rawOffset]!;
+    if (filter > 4) throw new InvalidPngError(field, "Unsupported PNG filter");
+    if (decoded === undefined) continue;
     switch (filter) {
       case 0:
         raw.copy(decoded, outputOffset, sourceOffset, sourceOffset + rowBytes);
@@ -641,8 +666,6 @@ const unfilter = (
             0xff;
         }
         break;
-      default:
-        throw new InvalidPngError(field, "Unsupported PNG filter");
     }
   }
 };
@@ -741,7 +764,7 @@ const paeth = (left: number, above: number, upperLeft: number): number => {
       : upperLeft;
 };
 
-const dimensions = ({ width, height }: DecodedPng) => ({ width, height });
+const dimensions = ({ width, height }: ParsedPng) => ({ width, height });
 
 const limitations = (): string[] => [
   "Pixel comparison does not perform OCR, semantic layout analysis, or perceptual color correction.",

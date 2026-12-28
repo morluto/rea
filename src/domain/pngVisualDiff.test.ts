@@ -132,6 +132,7 @@ describe("PNG visual diff", () => {
       for (const [before, after] of [
         [indexed, rgba],
         [rgba, indexed],
+        [indexed, indexed],
       ] as const)
         expect(compareFixture({ before, after })).toMatchObject({
           status: "identical",
@@ -189,6 +190,37 @@ describe("PNG visual diff", () => {
       });
       expect(result).not.toHaveProperty("diff_image");
       expect(pixel).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    {
+      rows: Buffer.of(0, 0, 0, 5, 0, 0),
+      entries: 256,
+      message: "Unsupported PNG filter",
+    },
+    {
+      rows: Buffer.of(0, 0, 0, 1, 1, 1),
+      entries: 2,
+      message: "Invalid PNG palette index",
+    },
+  ])(
+    "rejects identical indexed screenshots with $message",
+    ({ rows, entries, message }) => {
+      const image = createWebScreenshotArtifact(
+        pngFromIdat(
+          2,
+          2,
+          3,
+          deflateSync(rows),
+          undefined,
+          8,
+          Buffer.alloc(entries * 3),
+        ),
+      );
+      expect(() =>
+        compareFixture({ before: image, after: { ...image } }),
+      ).toThrow(expect.objectContaining({ field: "before", message }));
     },
   );
 
