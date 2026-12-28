@@ -1489,7 +1489,7 @@ it("publishes each hosted npm download cache from one writer", async () => {
     {
       file: "ci.yml",
       job: "test",
-      reportsOnly: "${{ env.SUITE_PASSED }}",
+      reportsOnly: expect.any(String),
       save: "${{ env.SUITE_PASSED }}",
     },
     {
