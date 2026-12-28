@@ -33,13 +33,13 @@ function packIncompleteRange(range) {
 }
 
 function hasTwoKeys(value) {
-  if (Object.getPrototypeOf(value) !== Object.prototype)
-    return Object.keys(value).length === 2;
   let count = 0;
-  for (const _key in value) {
-    if (++count > 2) return false;
+  let lastKey;
+  for (const key in value) {
+    if (++count > 2) return Object.keys(value).length === 2;
+    lastKey = key;
   }
-  return count === 2;
+  return count === 2 && Object.hasOwn(value, lastKey);
 }
 
 function plainRange(range) {

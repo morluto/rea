@@ -2456,13 +2456,16 @@ it("packs ranges with inherited fields but keeps own position annotations", asyn
   const inherited = range(5, 0, 5, 7);
   Object.setPrototypeOf(inherited.start, { skip: true });
   const annotated = { ...finite, end: { ...finite.end, skip: true } };
-  const statements: unknown[] = [inherited, annotated];
+  const partial = { ...finite, start: { line: 5 } };
+  Object.setPrototypeOf(partial.start, { column: 0 });
+  const statements: unknown[] = [inherited, annotated, partial];
   const tables = [statements, [], []];
   expect(packRanges(tables)).toBe(true);
   expect(typeof statements[0]).toBe("number");
   expect(statements[1]).toEqual(annotated);
+  expect(statements[2]).toBe(partial);
   expect(unpackRanges(tables)).toBe(true);
-  expect(statements).toEqual([finite, annotated]);
+  expect(statements).toEqual([finite, annotated, partial]);
 });
 
 it("restores omitted branch positions as separate objects", async () => {
