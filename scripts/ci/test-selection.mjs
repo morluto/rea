@@ -4,6 +4,7 @@ import {
   LINUX_X64_BUILT_TEST_FILES,
   projectForTest,
 } from "../lib/test-projects.mjs";
+import { gitRepository } from "./git-repository.mjs";
 import {
   FULL_COVERAGE_REPORT_INPUTS,
   JOB_TIMINGS,
@@ -807,6 +808,13 @@ export function parseTestSelection(value) {
         plan.shards <= Math.min(MAX_SHARDS, files.length));
   if (!valid) throw new Error("Invalid portable test selection plan");
   return plan;
+}
+
+export function fastBuiltX64Tests(repository = gitRepository()) {
+  const javascript = repository
+    .listFiles("HEAD", ["tests/boundary/javascript"])
+    .filter(isTest);
+  return [...new Set([...LINUX_X64_BUILT_TEST_FILES, ...javascript])];
 }
 
 export function linuxX64TestShards(tier, plan) {

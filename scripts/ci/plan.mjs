@@ -1,13 +1,16 @@
 import { appendFileSync, writeFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
 
-import { LINUX_X64_BUILT_TEST_FILES } from "../lib/test-projects.mjs";
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
 import { CI_FLAGS as flags, CI_LANES, testShardJob } from "./lanes.mjs";
 import { CI_CHANGE_SCOPE_TEST, CURATED_WINDOWS_TEST } from "./scopes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
-import { SELECTION_CAP, linuxX64TestShards } from "./test-selection.mjs";
+import {
+  SELECTION_CAP,
+  fastBuiltX64Tests,
+  linuxX64TestShards,
+} from "./test-selection.mjs";
 
 const builtTestRules = [
   "!/src/**/*.test.ts",
@@ -111,10 +114,9 @@ async function testCheckouts({ tier, code, testSelection }, repository) {
   if (testSelection.mode === "full") {
     checkouts.test_shard_checkout = testCheckout(builtTestRules);
     checkouts.test_source_checkout = await sourceTestCheckout();
-    checkouts.test_x64_checkout = testCheckout(
-      ["!/**/*.test.ts"],
-      LINUX_X64_BUILT_TEST_FILES,
-    );
+    const x64 = fastBuiltX64Tests(repository);
+    if (repository.regularFilesAtHead(x64))
+      checkouts.test_x64_checkout = testCheckout(["!/**/*.test.ts"], x64);
     return checkouts;
   }
   const { files } = testSelection;

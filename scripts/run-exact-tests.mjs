@@ -3,10 +3,7 @@ import { parse, relative, resolve, sep } from "node:path";
 
 import { createVitest, parseCLI } from "vitest/node";
 
-import {
-  BUILT_TEST_PROJECTS,
-  LINUX_X64_BUILT_TEST_FILES,
-} from "./lib/test-projects.mjs";
+import { BUILT_TEST_PROJECTS } from "./lib/test-projects.mjs";
 
 const args = process.argv.slice(2);
 const ciWindowsCurated = args[0] === "ci-windows-curated";
@@ -23,6 +20,9 @@ if (
   throw new Error("Selected test groups cannot filter cases by name or tag");
 if (ciFastBuilt && filter.length > 0)
   throw new Error("Fast built test groups use the configured test inventory");
+const x64Tests = ciFastBuilt
+  ? new Set((await import("./ci/test-selection.mjs")).fastBuiltX64Tests())
+  : undefined;
 if (ciWindowsGated && filter.length > 0)
   throw new Error("Windows-gated test groups use the tracked test inventory");
 let requested = ciWindowsGated
@@ -57,11 +57,11 @@ try {
     for (const specification of await testInventory()) {
       const path = resolve(specification.moduleId);
       if (
-        ciFastBuilt &&
+        x64Tests &&
         (!BUILT_TEST_PROJECTS.some(
           ({ name }) => name === specification.project.name,
         ) ||
-          LINUX_X64_BUILT_TEST_FILES.includes(relative(process.cwd(), path)))
+          x64Tests.has(relative(process.cwd(), path)))
       )
         continue;
       const specifications = discovered.get(path) ?? [];

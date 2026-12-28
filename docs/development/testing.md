@@ -1410,9 +1410,12 @@ When fast CI runs the complete portable suite, the source-only projects start
 after classification, independently of build and static checks. The source
 job skips acceptance, boundary and process-global test files except those
 listed in the provider capability and lifecycle checks. Ten shards run the
-built-dependent tests after the build. The Linux x64 shard checks out and runs
-the tests listed in `LINUX_X64_BUILT_TEST_FILES`. The ARM64 shards split the
-remaining built tests.
+built-dependent tests after the build. The Linux x64 shard runs the files in
+`LINUX_X64_BUILT_TEST_FILES` and the portable tests under
+`tests/boundary/javascript/`. The checkout and both runners use the same
+inventory from the tested revision. The ARM64 shards split the remaining
+built tests. In selected runs, only the files in `LINUX_X64_BUILT_TEST_FILES`
+require x64.
 
 For a fast PR selection, each shard checks out the selected tests before
 Vitest divides the work. Some tests inspect other suites. The provider

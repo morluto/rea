@@ -3,10 +3,10 @@ import { resolve } from "node:path";
 
 import {
   BUILT_TEST_PROJECTS,
-  LINUX_X64_BUILT_TEST_FILES,
   SOURCE_TEST_PROJECTS,
 } from "../lib/test-projects.mjs";
 import {
+  fastBuiltX64Tests,
   parseTestSelection,
   planFastBuiltShard,
   testShards,
@@ -71,7 +71,7 @@ if (group === "selected" || group === "windows-selected") {
   runner = [
     resolve("scripts/run-exact-tests.mjs"),
     ...(plan.architecture === "x64"
-      ? ["ci-selected", ...rest, ...LINUX_X64_BUILT_TEST_FILES]
+      ? ["ci-selected", ...rest, ...fastBuiltX64Tests()]
       : [
           "ci-fast-built",
           ...BUILT_TEST_PROJECTS.flatMap(({ name }) => ["--project", name]),

@@ -8,6 +8,7 @@ import { minVersion, subset } from "semver";
 import { parse } from "yaml";
 import { z } from "zod";
 import {
+  fastBuiltX64Tests,
   linuxX64TestShards,
   planFastBuiltShard,
   testShards,
@@ -1068,6 +1069,14 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "src/domain/example.test.ts",
     "src/application/other.test.ts",
   ];
+  const javascriptTests = (
+    await trackedWorkflowFiles("tests/boundary/javascript")
+  ).filter((file) => file.endsWith(".test.ts"));
+  expect(javascriptTests.length).toBeGreaterThan(0);
+  const x64Tests = [
+    ...new Set([...LINUX_X64_BUILT_TEST_FILES, ...javascriptTests]),
+  ];
+  expect(fastBuiltX64Tests().toSorted()).toEqual(x64Tests.toSorted());
   const inputs = [
     ".github/actions/npm-cache/action.yml",
     "package-lock.json",
@@ -1078,7 +1087,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "scripts/verify-advertised-schemas.mjs",
     "knip.json",
     "knip.production.json",
-    ...LINUX_X64_BUILT_TEST_FILES,
+    ...x64Tests,
     "tests/boundary/support.ts",
     "src/domain/support.ts",
     "tests/fixtures/images/example.jpg",
@@ -2148,7 +2157,10 @@ it("routes fast portable shards while preserving Linux x64 test coverage", async
     version: 3,
     mode: "selected",
     reason: "affected files",
-    files: ["tests/boundary/filesystem/ciRequiredLanes.test.ts"],
+    files: [
+      "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+      "tests/boundary/javascript/asyncChunkCapacity.test.ts",
+    ],
     shards: 1,
   };
   const x64: TestSelectionPlan = {
