@@ -217,3 +217,17 @@ it("rejects empty or double-negated architecture restriction tokens", () => {
     firstUnread: "foo [!]",
   });
 });
+
+it.each(["LibNote (>= 1.0)", "a (>= 1.0)"])(
+  "reports invalid Debian dependency names %j as unreadable alternatives",
+  (spec) => {
+    expect(parseDebianDependency(spec)).toBeNull();
+    expect(
+      parseDebianRelationshipField(`${spec}, libgood (>= 1.0)`),
+    ).toMatchObject({
+      unreadCount: 1,
+      firstUnread: spec.trim(),
+      groups: [[{ name: "libgood", operator: ">=", version: "1.0" }]],
+    });
+  },
+);

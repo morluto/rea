@@ -63,7 +63,9 @@ not empty lists or empty strings.
 Relationship versions and `Version` use the same checks for epochs, empty
 version parts, and internal whitespace. For example, `Depends: libold (>= 1:) | libnew (>= 1:2.0-3)`
 retains `libnew` and reports an unreadable alternative for `libold` because
-its upstream version is empty. Coverage is `partial`.
+its upstream version is empty. A relationship name with upper-case letters
+or fewer than two characters is also unreadable; Debian package names use
+lower-case letters, digits, `+`, `-` and `.`. Coverage is `partial`.
 
 REA checks `Package`, `Version`, and `Architecture` in the first paragraph.
 Each missing or empty identity field produces a `malformed` issue and makes

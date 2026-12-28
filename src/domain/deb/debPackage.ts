@@ -290,7 +290,7 @@ export const parseDebianDependency = (
   maxArchitectureItems: number = MAX_DEB_RELATIONSHIP_ALTERNATIVES,
 ): ParsedDebianDependency | null => {
   let rest = spec.trim();
-  const nameMatch = /^([a-z0-9][a-z0-9+.\-]*)(?::([a-z0-9][a-z0-9-]*))?/iu.exec(
+  const nameMatch = /^([a-z0-9][a-z0-9+.-]+)(?::([a-z0-9][a-z0-9-]*))?/u.exec(
     rest,
   );
   if (nameMatch?.[1] === undefined) return null;
