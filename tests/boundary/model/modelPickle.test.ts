@@ -1567,26 +1567,223 @@ it("walks a 200,000-value APPENDS without spreading it onto the call stack", asy
   expect(report.pickle?.streams[0]).toMatchObject({ opcode_count: count + 5 });
 });
 
-it("unwraps a deep _rebuild_parameter chain without recursion", async () => {
-  const depth = 20_000;
-  const wrapper = op.global("torch._utils", "_rebuild_parameter");
-  const report = await inspected(
-    pickle(
-      op.proto(2),
-      wrapper,
-      op.binput(3),
-      op.mark,
-      ...Array.from({ length: depth - 1 }, () => pickle(op.binget(3), op.mark)),
-      tensorRebuild(SAMPLE_TENSORS[0]!),
-      ...Array.from({ length: depth }, () =>
-        pickle(op.newFalse, op.emptyDict, op.tuple, op.reduce),
+it.each(["_rebuild_parameter", "_rebuild_parameter_with_state"] as const)(
+  "unwraps a deep %s chain without recursion",
+  async (rebuilder) => {
+    const depth = 20_000;
+    const wrapper = op.global("torch._utils", rebuilder);
+    const report = await inspected(
+      pickle(
+        op.proto(2),
+        wrapper,
+        op.binput(3),
+        op.mark,
+        ...Array.from({ length: depth - 1 }, () =>
+          pickle(op.binget(3), op.mark),
+        ),
+        tensorRebuild(SAMPLE_TENSORS[0]!),
+        ...Array.from({ length: depth }, () =>
+          pickle(op.newFalse, op.emptyDict, op.emptyDict, op.tuple, op.reduce),
+        ),
+        op.stop,
       ),
-      op.stop,
+    );
+    expect(report.tensors).toMatchObject([
+      { name: "#0", type: "float32", parameter_count: "6" },
+    ]);
+  },
+);
+
+const stateTensor = (storage: string, count: number) =>
+  tensorRebuild({
+    name: storage,
+    storage,
+    elements: count,
+    shape: [count],
+    stride: [1],
+  });
+
+const attribute = (name: string, value: Buffer) =>
+  pickle(op.emptyDict, op.unicode(name), value, op.setitem);
+
+const parameterWithState = (state: Buffer, data = stateTensor("0", 6)) =>
+  pickle(
+    op.global("torch._utils", "_rebuild_parameter_with_state"),
+    op.mark,
+    data,
+    op.newTrue,
+    op.global("collections", "OrderedDict"),
+    op.emptyTuple,
+    op.reduce,
+    state,
+    op.tuple,
+    op.reduce,
+  );
+
+const parameterArchive = (...entries: Buffer[]) =>
+  storedZip([
+    [
+      "archive/data.pkl",
+      pickle(
+        op.proto(2),
+        op.emptyDict,
+        op.mark,
+        ...entries,
+        op.setitems,
+        op.stop,
+      ),
+    ],
+    ["archive/data/0", Buffer.alloc(24)],
+    ["archive/data/1", Buffer.alloc(16)],
+    ["archive/data/2", Buffer.alloc(12)],
+    ["archive/version", Buffer.from("3\n")],
+  ]);
+
+const PARAMETER_ROW = {
+  name: "weight",
+  json_pointer: "/weight",
+  type: "float32",
+  shape: ["6"],
+};
+
+it.each([
+  ["dict", attribute("ema", stateTensor("1", 4)), [["4"]]],
+  [
+    "dict and slots",
+    pickle(
+      attribute("mask", stateTensor("2", 3)),
+      attribute("ema", stateTensor("1", 4)),
+      op.tuple2,
+    ),
+    [["3"], ["4"]],
+  ],
+  [
+    "slots only",
+    pickle(op.none, attribute("ema", stateTensor("1", 4)), op.tuple2),
+    [["4"]],
+  ],
+  [
+    "nested Parameter",
+    attribute(
+      "ema",
+      parameterWithState(
+        attribute("mask", stateTensor("2", 3)),
+        stateTensor("1", 4),
+      ),
+    ),
+    [["3"], ["4"]],
+  ],
+] as const)(
+  "reports tensors stored in the %s state of a Parameter",
+  async (_, state, shapes) => {
+    const report = await inspected(
+      parameterArchive(op.unicode("weight"), parameterWithState(state)),
+    );
+    const attributes = report.tensors.filter(
+      ({ json_pointer }) => json_pointer === null,
+    );
+    expect(attributes.map(({ shape }) => shape).sort()).toEqual(shapes);
+    expect(
+      attributes.map(({ storage_validation }) => storage_validation),
+    ).toEqual(shapes.map(() => "consistent"));
+    expect(
+      report.tensors.filter(({ json_pointer }) => json_pointer !== null),
+    ).toMatchObject([PARAMETER_ROW]);
+    expect(report.totals.parameter_count).toBe(
+      String(6 + shapes.reduce((sum, [count]) => sum + Number(count), 0)),
+    );
+    expect(report.coverage).toMatchObject({
+      storage_sizes: "complete",
+      tensor_ranges: "complete",
+    });
+  },
+);
+
+it("keeps the key path of a tensor that a Parameter's state also holds", async () => {
+  const report = await inspected(
+    parameterArchive(
+      op.unicode("ema"),
+      stateTensor("1", 4),
+      op.binput(9),
+      op.unicode("weight"),
+      parameterWithState(attribute("ema", op.binget(9))),
     ),
   );
   expect(report.tensors).toMatchObject([
-    { name: "#0", type: "float32", parameter_count: "6" },
+    { name: "ema", json_pointer: "/ema", shape: ["4"] },
+    PARAMETER_ROW,
   ]);
+  expect(report.tensors).toHaveLength(2);
+});
+
+it("reports a tensor in a Parameter's state that REA does not read", async () => {
+  const report = await inspected(
+    parameterArchive(
+      op.unicode("weight"),
+      parameterWithState(attribute("packed", quantizedRebuild("FloatStorage"))),
+    ),
+  );
+  expect(report.tensors).toMatchObject([PARAMETER_ROW]);
+  expect(report.coverage).toMatchObject({
+    storage_sizes: "partial",
+    tensor_ranges: "partial",
+  });
+  expect(report.limitations).toContainEqual(
+    expect.stringContaining("1 tensor(s) with torch._utils._rebuild_qtensor"),
+  );
+});
+
+it("reports tensors in the state of a Parameter whose data cannot be read", async () => {
+  const report = await inspected(
+    parameterArchive(
+      op.unicode("weight"),
+      parameterWithState(attribute("ema", stateTensor("1", 4)), op.none),
+    ),
+  );
+  expect(report.tensors).toMatchObject([{ json_pointer: null, shape: ["4"] }]);
+  expect(report.coverage.tensor_ranges).toBe("partial");
+});
+
+it("refuses a tensor in a Parameter's state that extends past its storage", async () => {
+  const oversized = tensorRebuild({
+    name: "ema",
+    storage: "1",
+    elements: 4,
+    shape: [5],
+    stride: [1],
+  });
+  const error = await refusal(
+    parameterArchive(
+      op.unicode("weight"),
+      parameterWithState(attribute("ema", oversized)),
+    ),
+  );
+  expect(error).toMatchObject({ details: { failure_kind: "malformed" } });
+});
+
+it("adds no row for a Parameter state without tensors", async () => {
+  const report = await inspected(
+    parameterArchive(
+      op.unicode("weight"),
+      parameterWithState(attribute("tag", op.unicode("x"))),
+    ),
+  );
+  expect(report.tensors).toMatchObject([PARAMETER_ROW]);
+  expect(report.tensors).toHaveLength(1);
+  expect(report.coverage.tensor_ranges).toBe("complete");
+});
+
+it("reports the state of a Parameter shared by two keys once", async () => {
+  const report = await inspected(
+    parameterArchive(
+      op.unicode("weight"),
+      parameterWithState(attribute("ema", stateTensor("1", 4))),
+      op.binput(9),
+      op.unicode("tied"),
+      op.binget(9),
+    ),
+  );
+  expect(report.tensors.map(({ shape }) => shape)).toEqual([["4"], ["6"]]);
 });
 
 it("names a tensor at the end of a deep key path in linear work", async () => {

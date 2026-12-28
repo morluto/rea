@@ -118,9 +118,11 @@ const TENSOR_REBUILDERS = new Set([
   "torch._utils._rebuild_tensor_v2",
   "torch._utils._rebuild_tensor",
 ]);
+const REBUILD_PARAMETER_WITH_STATE =
+  "torch._utils._rebuild_parameter_with_state";
 const PARAMETER_REBUILDERS = new Set([
   "torch._utils._rebuild_parameter",
-  "torch._utils._rebuild_parameter_with_state",
+  REBUILD_PARAMETER_WITH_STATE,
 ]);
 const UNREAD_REBUILDERS = new Set([
   REBUILD_QTENSOR,
@@ -451,6 +453,24 @@ const rebuildCall = (
   };
 };
 
+const collectParameterStates = (
+  node: PickleNode,
+  visited: Set<PickleNode>,
+  collect: (state: PickleNode) => void,
+): void => {
+  let current: PickleNode | undefined = node;
+  while (current?.kind === "call" && !visited.has(current)) {
+    const name = calleeName(current.callable);
+    if (name === null || !PARAMETER_REBUILDERS.has(name)) return;
+    visited.add(current);
+    const args = tupleItems(current.args);
+    const state = args?.[3];
+    if (name === REBUILD_PARAMETER_WITH_STATE && state !== undefined)
+      collect(state);
+    current = args?.[0];
+  }
+};
+
 type Edge = { readonly parent: PickleNode; readonly label: string | null };
 
 const keyLabel = (key: PickleNode): string | null =>
@@ -519,22 +539,23 @@ export const placeTensors = (
   const expanded = new Set<PickleNode>();
   const quantizerOwners = new Set<PickleCall>();
   const pending: PickleNode[] = [];
-  const keyRoots = new Set<PickleNode>();
+  const unplacedRoots = new Set<PickleNode>();
+  const visitedParameters = new Set<PickleNode>();
   const enqueue = (node: PickleNode): void => {
     if (expanded.has(node)) return;
     expanded.add(node);
     pending.push(node);
   };
-  const collectKey = (key: PickleNode): void => {
-    if (expanded.has(key)) return;
+  const collectUnplaced = (node: PickleNode): void => {
+    if (expanded.has(node)) return;
     if (
-      key.kind === "call" ||
-      key.kind === "dict" ||
-      key.kind === "list" ||
-      key.kind === "set" ||
-      key.kind === "tuple"
+      node.kind === "call" ||
+      node.kind === "dict" ||
+      node.kind === "list" ||
+      node.kind === "set" ||
+      node.kind === "tuple"
     )
-      keyRoots.add(key);
+      unplacedRoots.add(node);
   };
   const visitChild = (
     parent: PickleNode,
@@ -551,6 +572,7 @@ export const placeTensors = (
   const walk = (recordPlacement: boolean): void => {
     while (pending.length > 0) {
       const node = pending.pop()!;
+      collectParameterStates(node, visitedParameters, collectUnplaced);
       const reading = readTensor(node, readings);
       if (reading !== undefined) {
         const { tensor, quantizer } = reading;
@@ -565,17 +587,17 @@ export const placeTensors = (
       const callee = node.kind === "call" ? calleeName(node.callable) : null;
       if (callee !== null && UNREAD_REBUILDERS.has(callee))
         unread.set(callee, (unread.get(callee) ?? 0) + 1);
-      for (const [child, label] of valueChildren(node, collectKey))
+      for (const [child, label] of valueChildren(node, collectUnplaced))
         visitChild(node, child, label, recordPlacement);
     }
   };
   enqueue(root);
   walk(true);
-  for (const key of keyRoots) {
-    enqueue(key);
+  for (const unplaced of unplacedRoots) {
+    enqueue(unplaced);
     walk(false);
   }
-  keyRoots.clear();
+  unplacedRoots.clear();
   const states = new Map<PickleNode, PathState>([
     [root, { named: (indegree.get(root) ?? 0) === 0, length: -1 }],
   ]);

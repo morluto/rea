@@ -621,8 +621,9 @@ is a string or integer dict key, `OrderedDict` key or list index and no
 container on the path is shared; `json_pointer` then gives the exact path.
 Other tensors are named `#<index>` with a `null` pointer, and a key path that
 collides with another row is treated the same way. A tensor found only in a
-mapping key also has a `null` pointer. A unique value path stays usable when its
-tensor also appears in a key. A rebuild call whose
+mapping key, or only in the attributes that `_rebuild_parameter_with_state`
+sets on a `Parameter`, also has a `null` pointer. A unique value path stays
+usable when its tensor also appears in one of these. A rebuild call whose
 arguments cannot be read has no row; `coverage.storage_sizes` and
 `coverage.tensor_ranges` are then `partial`. Packed or unrecognized quantized
 tensors, along with sparse, nested, meta, subclass and device tensors, remain
