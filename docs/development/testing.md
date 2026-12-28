@@ -1446,9 +1446,14 @@ curated Windows check needs the package lane and focused package tests.
 Only selections that run these checks need those extra files.
 
 If a selected file is a symlink or its name could change a sparse pattern,
-the test and report jobs both fall back to their wider checkouts. Full
-qualification keeps twelve complete Vitest shards with coverage. Neither
+the test and report jobs both fall back to their wider checkouts. Neither
 tier retries tests.
+
+Full qualification uses twelve Vitest shards with coverage. The build uses
+the full suite’s timing history to assign tests across all projects. Each
+shard checks out its assignment and the files those tests inspect. When the
+build cannot verify an assignment, each runner checks out all test projects
+and Vitest divides the work there.
 
 Canonical project ownership lives in
 `scripts/lib/test-projects.mjs`, shared by Vitest, CI group execution, and

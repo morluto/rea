@@ -31,6 +31,40 @@ import {
 import { MODULE_TEST_OWNERS } from "./test-owners.mjs";
 import { isFixturePath, mayImport, referencesOf } from "./test-references.mjs";
 
+export async function providerCoverageTests(selected) {
+  const references = new Set();
+  if (
+    selected === undefined ||
+    selected.includes("tests/conformance/providerCapabilityConformance.test.ts")
+  ) {
+    const { PROVIDER_CAPABILITY_CONFORMANCE } =
+      await import("../../tests/conformance/providerCapabilityCases.ts");
+    for (const entry of Object.values(PROVIDER_CAPABILITY_CONFORMANCE))
+      for (const path of entry.cases ?? []) references.add(path);
+  }
+  if (
+    selected === undefined ||
+    selected.includes("tests/evaluation/providerLifecycleCoverage.test.ts")
+  ) {
+    const { PROVIDER_LIFECYCLE_COVERAGE } =
+      await import("../../tests/support/providerLifecycleCoverage.ts");
+    for (const { stages } of Object.values(PROVIDER_LIFECYCLE_COVERAGE))
+      for (const stage of Object.values(stages))
+        if (stage.kind === "covered")
+          for (const { path } of stage.tests) references.add(path);
+  }
+  return [...references];
+}
+
+export async function additionalCheckoutTests(files, listTests) {
+  const inputs = new Set(workflowCheckoutTests(files, listTests));
+  if (files.includes(CI_TEST_SELECTION_TEST))
+    for (const path of Object.values(SELECTION_TEST_FIXTURES)) inputs.add(path);
+  for (const path of await providerCoverageTests(files)) inputs.add(path);
+  for (const path of files) inputs.delete(path);
+  return [...inputs];
+}
+
 export function workflowCheckoutTests(files, listTests) {
   const testsIn = ({ paths }) =>
     paths.filter(

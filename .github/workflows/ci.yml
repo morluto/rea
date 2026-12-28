@@ -585,8 +585,8 @@ jobs:
         run: echo "deadline=$(( $(date +%s) + 28 * 60 ))" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         env:
-          SHARD_TESTS: &shard-tests ${{ runner.arch == 'ARM64' && needs.build.outputs.test_shard_inputs && fromJSON(needs.build.outputs.test_shard_inputs)[matrix.shard].files || '' }}
-          SHARD_INPUTS: ${{ runner.arch == 'ARM64' && needs.build.outputs.test_shard_inputs && fromJSON(needs.build.outputs.test_shard_inputs)[matrix.shard].inputs || '' }}
+          SHARD_TESTS: &shard-tests ${{ (runner.arch == 'ARM64' || needs.changes.outputs.tier == 'full') && needs.build.outputs.test_shard_inputs && fromJSON(needs.build.outputs.test_shard_inputs)[matrix.shard].files || '' }}
+          SHARD_INPUTS: ${{ (runner.arch == 'ARM64' || needs.changes.outputs.tier == 'full') && needs.build.outputs.test_shard_inputs && fromJSON(needs.build.outputs.test_shard_inputs)[matrix.shard].inputs || '' }}
         with: *portable-checkout
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -615,6 +615,7 @@ jobs:
         run: node --run test:ci:shard:run -- --shard=${{ matrix.shard }} --coverage.reporter=text-summary
         env:
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
+          REA_CI_SHARD_TESTS: *shard-tests
       - name: Run built-dependent tests for fast feedback
         id: built
         if: needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full'
@@ -887,13 +888,15 @@ jobs:
           run-id: ${{ fromJSON(steps.history.outputs.run-ids)[2] }}
           github-token: ${{ github.token }}
           path: .cache/ci-test-history/previous-3
-      - name: Plan fast built test checkouts
+      - name: Plan portable test checkouts
         id: shards
         if: >-
-          needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'full' &&
-          fromJSON(steps.history.outputs.run-ids || '[]')[0] != null
+          (needs.changes.outputs.tier == 'fast' || needs.changes.outputs.tier == 'full') &&
+          needs.changes.outputs.test_mode == 'full' &&
+          fromJSON(steps.history.outputs['run-ids'] || '[]')[0] != null
         env:
           REA_CI_TEST_HISTORY_DIRECTORY: .cache/ci-test-history
+          CI_TIMING_TIER: ${{ needs.changes.outputs.tier }}
         run: node scripts/ci/plan-test-shards.mjs >> "$GITHUB_OUTPUT"
       - name: Prepare the test distribution
         id: runtime

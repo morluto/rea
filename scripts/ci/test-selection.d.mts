@@ -1,3 +1,10 @@
+export function providerCoverageTests(
+  selected?: readonly string[],
+): Promise<string[]>;
+export function additionalCheckoutTests(
+  files: readonly string[],
+  listTests: () => readonly string[],
+): Promise<string[]>;
 export function workflowCheckoutTests(
   files: readonly string[],
   listTests: () => readonly string[],
