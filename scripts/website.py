@@ -893,11 +893,16 @@ def run_script(root, name, arguments=()):
     subprocess.run(script_command(root, name, arguments), cwd=root, check=True)
 
 
-def check_prepared_site(root):
-    """Overlap the two readers, keeping verifier failures first."""
+def check_prepared_site(root, *, install_chromium=False):
     regressions = subprocess.Popen(script_command(root, "test-website.py"), cwd=root)
     try:
         verification = subprocess.run(script_command(root, "verify-website.py"), cwd=root)
+        browser = None
+        if install_chromium and not verification.returncode:
+            browser = subprocess.run(
+                ["./node_modules/.bin/playwright-core", "install", "--with-deps", "--only-shell", "chromium"],
+                cwd=root,
+            )
         status = regressions.wait()
     except BaseException:
         regressions.kill()
@@ -906,6 +911,8 @@ def check_prepared_site(root):
     verification.check_returncode()
     if status:
         raise subprocess.CalledProcessError(status, regressions.args)
+    if browser is not None:
+        browser.check_returncode()
 
 
 def preview_handler(site, prefix):
@@ -931,7 +938,8 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     sync = commands.add_parser("sync", help="Update shared HTML after editing templates or page metadata")
     sync.add_argument("--check", action="store_true", help="Report drift without rewriting pages")
-    commands.add_parser("check", help="Check shared HTML, prepare assets, verify links and run regression tests")
+    check = commands.add_parser("check", help="Check shared HTML, prepare assets, verify links and run regression tests")
+    check.add_argument("--install-chromium", action="store_true", help="Also install the Playwright Chromium headless shell and system dependencies for CI")
     commands.add_parser("contributors", help="Refresh the public contributor snapshot using GitHub CLI")
     links = commands.add_parser("links", help="Audit external targets using gh and HTTP; separate from offline checks")
     links.add_argument("--report", help="Write the full external-link JSON report")
@@ -990,7 +998,7 @@ def main():
         elif args.command == "check":
             sync_pages(root, check=True)
             run_script(root, "prepare-website.py")
-            check_prepared_site(root)
+            check_prepared_site(root, install_chromium=args.install_chromium)
             for name in ("test-website-agents.py", "test-website-files.py", "test-website-head.py", "test-website-links.py"):
                 run_script(root, name)
             subprocess.run(

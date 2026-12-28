@@ -1484,15 +1484,25 @@ class WebsiteSearchChecks(unittest.TestCase):
 
 
 class WebsiteMaintenanceChecks(unittest.TestCase):
-    def test_check_overlaps_readers_only_after_preparation_and_requires_both(self):
-        for prepare, verify, tests in ((0, 0, 0), (5, 0, 0), (0, 7, 0), (0, 0, 9), (0, 7, 9)):
+    def test_check_overlaps_readers_and_optional_browser_setup_after_preparation(self):
+        for prepare, verify, tests, browser in (
+            (0, 0, 0, None), (5, 0, 0, 0), (0, 7, 0, 0), (0, 0, 9, None),
+            (0, 7, 9, 0), (0, 0, 0, 0), (0, 0, 0, 11), (0, 0, 9, 11),
+        ):
             steps = []
+            args = ["website.py", "check"]
+            if browser is not None:
+                args.append("--install-chromium")
 
             def run(command, *, cwd, check=False):
                 self.assertEqual(cwd, ROOT)
-                name = "node" if command[0] == "node" else Path(command[1]).name
+                if command[0] == "./node_modules/.bin/playwright-core":
+                    self.assertEqual(command[1:], ["install", "--with-deps", "--only-shell", "chromium"])
+                    name = "browser"
+                else:
+                    name = "node" if command[0] == "node" else Path(command[1]).name
                 steps.append(name)
-                status = {"prepare-website.py": prepare, "verify-website.py": verify}.get(name, 0)
+                status = {"prepare-website.py": prepare, "verify-website.py": verify, "browser": browser}.get(name, 0)
                 result = subprocess.CompletedProcess(command, status)
                 if check:
                     result.check_returncode()
@@ -1510,19 +1520,22 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 return child
 
             with (
-                self.subTest(prepare=prepare, verify=verify, tests=tests),
-                patch.object(sys, "argv", ["website.py", "check"]),
+                self.subTest(prepare=prepare, verify=verify, tests=tests, browser=browser),
+                patch.object(sys, "argv", args),
                 patch.object(WEBSITE, "sync_pages") as sync,
                 patch.object(WEBSITE.subprocess, "run", run),
                 patch.object(WEBSITE.subprocess, "Popen", side_effect=launch) as start,
             ):
                 child = start.return_value
-                self.assertEqual(WEBSITE.main(), prepare or verify or tests)
+                self.assertEqual(WEBSITE.main(), prepare or verify or tests or browser or 0)
                 sync.assert_called_once_with(ROOT, check=True)
                 expected = ["prepare-website.py"]
                 if not prepare:
-                    expected.extend(["test-website.py", "verify-website.py", "wait"])
-                if not (prepare or verify or tests):
+                    expected.extend(["test-website.py", "verify-website.py"])
+                    if not verify and browser is not None:
+                        expected.append("browser")
+                    expected.append("wait")
+                if not (prepare or verify or tests or browser):
                     expected.extend([
                         "test-website-agents.py", "test-website-files.py",
                         "test-website-head.py", "test-website-links.py", "node",
@@ -1531,10 +1544,10 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 child.kill.assert_not_called()
 
     def test_interrupted_website_reader_stops_and_reaps_regressions(self):
-        for during in ("verification", "wait"):
+        for during in ("verification", "browser", "wait"):
             with (
                 self.subTest(during=during),
-                patch.object(sys, "argv", ["website.py", "check"]),
+                patch.object(sys, "argv", ["website.py", "check", "--install-chromium"]),
                 patch.object(WEBSITE, "sync_pages"),
                 patch.object(WEBSITE, "run_script") as prepare,
                 patch.object(WEBSITE.subprocess, "Popen") as start,
@@ -1544,6 +1557,8 @@ class WebsiteMaintenanceChecks(unittest.TestCase):
                 child = start.return_value
                 if during == "verification":
                     verify.side_effect = KeyboardInterrupt
+                elif during == "browser":
+                    verify.side_effect = [subprocess.CompletedProcess([], 0), KeyboardInterrupt()]
                 else:
                     child.wait.side_effect = [KeyboardInterrupt, -9]
                 self.assertEqual(WEBSITE.main(), 130)
