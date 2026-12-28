@@ -351,6 +351,8 @@ const EXPLICIT_TEST_OWNERS = [
 ];
 const PROVIDER_CHECKOUT_TEST =
   "tests/boundary/filesystem/ciProviderCheckouts.test.ts";
+const WEBSITE_WORKFLOW_TEST =
+  "tests/boundary/filesystem/releaseWorkflow.test.ts";
 const VERIFIER_WORKFLOW_OWNERS = new Map(
   Object.entries({
     "ghidra-bridge-sources": [
@@ -384,6 +386,9 @@ const VERIFIER_WORKFLOW_OWNERS = new Map(
     "real-web-runtime": [PROVIDER_CHECKOUT_TEST],
     "real-web-source-map": [PROVIDER_CHECKOUT_TEST],
     "sqlite-runtime": [],
+    "website-check": [WEBSITE_WORKFLOW_TEST],
+    "website-contributors": [WEBSITE_WORKFLOW_TEST],
+    "website-pages": [WEBSITE_WORKFLOW_TEST],
   }).map(([name, owners]) => [
     `.github/workflows/${name}.yml`,
     [
@@ -707,6 +712,7 @@ export function traceAffectedTests({ files, snapshot }) {
       "verifier workflow",
       (path) =>
         VERIFIER_WORKFLOW_OWNERS.has(path) ||
+        path === "CHANGELOG.md" ||
         path === "tests/support/workflowGit.ts" ||
         path === "tests/support/workflowSteps.ts",
     );
