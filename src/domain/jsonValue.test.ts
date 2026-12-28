@@ -40,11 +40,58 @@ it("projects JSON values without recursive definitions", () => {
   }
 });
 
-it("still parses only JSON values at runtime", () => {
-  for (const value of values)
-    expect(jsonValueSchema.safeParse(value).success).toBe(true);
-  for (const value of [undefined, Number.NaN, Infinity, () => 0, [undefined]])
-    expect(jsonValueSchema.safeParse(value).success).toBe(false);
+it.each(values)("admits the JSON value %j", (value) => {
+  expect(jsonValueSchema.parse(value)).toEqual(value);
+  expect(serializedJsonValueSchema.parse(value)).toEqual(value);
+});
+
+const nested = (kind: "object" | "array", depth: number): unknown => {
+  let value: unknown = 1;
+  for (let index = 0; index < depth; index += 1)
+    value = kind === "object" ? { nested: value } : [value];
+  return value;
+};
+const cyclic: Record<string, unknown> = {};
+cyclic.left = cyclic;
+cyclic.right = cyclic;
+const DEPTH = "maximum nesting depth";
+const FINITE = "finite";
+const DENSE = "dense data properties";
+const INVALID = "Invalid JSON value";
+
+const expectRefused = (value: unknown, reason: string): void => {
+  for (const schema of [jsonValueSchema, serializedJsonValueSchema])
+    expect(schema.safeParse(value).error?.issues).toEqual([
+      expect.objectContaining({
+        path: [],
+        message: expect.stringContaining(reason),
+      }),
+    ]);
+};
+
+it.each<[string, unknown, string]>([
+  ["not-a-number", Number.NaN, FINITE],
+  ["infinity", Number.POSITIVE_INFINITY, FINITE],
+  ["a bigint", 1n, INVALID],
+  ["a function", () => 0, INVALID],
+  ["an undefined array item", [undefined], INVALID],
+  ["a date", new Date(0), "ordinary data properties"],
+  ["a sparse array", Object.assign([], { length: 1 }), DENSE],
+  ["a symbol key", { [Symbol("caller data")]: 1 }, "keys must be strings"],
+  ["a cycle", { cyclic }, DEPTH],
+  ["one level too many", nested("object", MAX_JSON_DEPTH + 1), DEPTH],
+  ["10,000 objects", nested("object", 10_000), DEPTH],
+  ["10,000 arrays", nested("array", 10_000), DEPTH],
+])("refuses %s wherever it appears", (_name, value, reason) => {
+  expectRefused(value, reason);
+  expectRefused({ ["__proto__"]: value }, reason);
+  expectRefused({ nested: [{ ["__proto__"]: value }] }, reason);
+});
+
+it("refuses undefined members except while serializing", () => {
+  expect(jsonValueSchema.safeParse(undefined).success).toBe(false);
+  expect(jsonValueValidationIssue({ value: undefined })).toBe(INVALID);
+  expect(serializedJsonValueSchema.parse({ value: undefined })).toEqual({});
 });
 
 it("compares admitted values by JSON meaning and distinguishes an absent root", () => {
@@ -75,32 +122,21 @@ it("retains owned object identity while caller objects remain isolated", () => {
   expect(copied["__proto__"]).not.toBe(source["__proto__"]);
   expect(Object.hasOwn(owned, "__proto__")).toBe(true);
   expect(JSON.stringify(owned)).toBe(JSON.stringify(copied));
-  for (const input of [null, [], { value: undefined }, { value: Infinity }])
-    expect(ownedJsonObjectSchema.safeParse(input).success).toBe(false);
+  for (const input of [null, []])
+    expect(ownedJsonObjectSchema.safeParse(input).error?.issues).toEqual([
+      expect.objectContaining({ path: [], message: "Expected JSON object" }),
+    ]);
   for (const io of ["input", "output"] as const)
     expect(z.toJSONSchema(ownedJsonObjectSchema, { io })).toEqual(
       z.toJSONSchema(jsonObjectSchema, { io }),
     );
 });
 
-it("rejects sparse arrays and enumerable symbol-keyed object members", () => {
-  const sparse = new Array(1);
-  const symbolKeyed = { [Symbol("caller data")]: "retain or reject" };
-  expect(jsonValueSchema.safeParse(sparse).success).toBe(false);
-  expect(jsonValueSchema.safeParse(symbolKeyed).success).toBe(false);
-});
-
-const deepObject = (depth: number): unknown => {
-  let value: unknown = 1;
-  for (let index = 0; index < depth; index += 1) value = { nested: value };
-  return value;
-};
-
 describe("jsonValueSchema depth bound", () => {
   it("accepts values nested to the maximum depth", () => {
-    expect(jsonValueSchema.safeParse(deepObject(MAX_JSON_DEPTH)).success).toBe(
-      true,
-    );
+    expect(
+      jsonValueSchema.safeParse(nested("object", MAX_JSON_DEPTH)).success,
+    ).toBe(true);
     expect(jsonValueExceedsDepth({}, 0)).toBe(false);
     expect(jsonValueExceedsDepth([], 0)).toBe(false);
     expect(jsonValueExceedsDepth({ a: 1 }, 0)).toBe(true);
@@ -109,68 +145,28 @@ describe("jsonValueSchema depth bound", () => {
     expect(jsonValueExceedsDepth({ a: [1] }, 1)).toBe(true);
     expect(
       jsonValueExceedsDepth(
-        deepObject(MAX_JSON_DEPTH) as Record<string, never>,
+        nested("object", MAX_JSON_DEPTH) as Record<string, never>,
         MAX_JSON_DEPTH,
       ),
     ).toBe(false);
     expect(
       jsonValueExceedsDepth(
-        deepObject(MAX_JSON_DEPTH + 1) as Record<string, never>,
+        nested("object", MAX_JSON_DEPTH + 1) as Record<string, never>,
         MAX_JSON_DEPTH,
       ),
     ).toBe(true);
   });
-
-  it("rejects values nested past the maximum depth without throwing", () => {
-    const result = jsonValueSchema.safeParse(deepObject(MAX_JSON_DEPTH + 1));
-    expect(result.success).toBe(false);
-    if (result.success) return;
-    expect(result.error.issues[0]?.message).toBe(
-      `JSON value exceeds maximum nesting depth of ${MAX_JSON_DEPTH}. This release has no runtime override.`,
-    );
-  });
-
-  it.each(["object", "array"])(
-    "rejects the original 10000-level %s crash without throwing",
-    (kind) => {
-      let value: unknown = 1;
-      for (let index = 0; index < 10_000; index += 1)
-        value = kind === "object" ? { nested: value } : [value];
-      const result = jsonValueSchema.safeParse(value);
-      expect(result.success).toBe(false);
-      if (result.success) return;
-      expect(result.error.issues[0]?.message).toContain(
-        "maximum nesting depth",
-      );
-    },
-  );
 
   it("stops enclosing refinements before rejected JSON reaches consumers", () => {
     let consumed = 0;
     const envelope = z.object({ value: jsonValueSchema }).superRefine(() => {
       consumed += 1;
     });
-    const result = envelope.safeParse({ value: deepObject(10_000) });
+    const result = envelope.safeParse({ value: nested("object", 10_000) });
     expect(result.success).toBe(false);
     if (result.success) return;
     expect(result.error.issues[0]?.message).toContain("maximum nesting depth");
     expect(consumed).toBe(0);
-  });
-
-  it("rejects cyclic values instead of recursing forever", () => {
-    const cyclic: Record<string, unknown> = {};
-    cyclic.self = cyclic;
-    const result = jsonValueSchema.safeParse(cyclic);
-    expect(result.success).toBe(false);
-  });
-
-  it("keeps json semantics for non-JSON values", () => {
-    expect(jsonValueSchema.safeParse(undefined).success).toBe(false);
-    expect(jsonValueSchema.safeParse({ a: Number.NaN }).success).toBe(false);
-    expect(
-      jsonValueSchema.safeParse({ a: Number.POSITIVE_INFINITY }).success,
-    ).toBe(false);
-    expect(jsonValueSchema.safeParse({ a: 1n }).success).toBe(false);
   });
 });
 
@@ -265,19 +261,6 @@ it("preserves prototype-named members without prototype mutation", () => {
   expect(JSON.parse(JSON.stringify(parsed))).toEqual(input);
 });
 
-it.each([undefined, Number.NaN, Infinity, 1n, () => 0, new Date(0)])(
-  "rejects non-JSON values in prototype-named members (%s)",
-  (value) => {
-    for (const input of [
-      { ["__proto__"]: value },
-      { nested: [{ ["__proto__"]: value }] },
-    ]) {
-      expect(jsonValueSchema.safeParse(input).success).toBe(false);
-      expect(jsonObjectSchema.safeParse(input).success).toBe(false);
-    }
-  },
-);
-
 describe("inert JSON data boundaries", () => {
   it.each(["member", "constructor", "array"])(
     "rejects an accessor at %s without invoking it",
@@ -291,7 +274,7 @@ describe("inert JSON data boundaries", () => {
           throw new Error("caller accessor must remain inert");
         },
       });
-      expect(jsonValueSchema.safeParse(value).success).toBe(false);
+      expectRefused(value, "accessors");
       expect(accessed).toBe(false);
     },
   );
@@ -307,11 +290,11 @@ describe("inert JSON data boundaries", () => {
         },
       },
     );
-    expect(jsonValueSchema.safeParse(value).success).toBe(false);
+    expectRefused(value, "proxies");
     expect(observed).toBe(false);
     const revoked = Proxy.revocable([], {});
     revoked.revoke();
-    expect(jsonValueSchema.safeParse(revoked.proxy).success).toBe(false);
+    expectRefused(revoked.proxy, "proxies");
   });
 
   it("projects array data without invoking caller iteration or map methods", () => {
@@ -375,31 +358,9 @@ describe("serialized JSON values", () => {
         throw new Error("iterated");
       },
     });
-    expect(serializedJsonValueSchema.safeParse(array).success).toBe(false);
+    expect(serializedJsonValueSchema.safeParse(array).error?.issues).toEqual([
+      expect.objectContaining({ message: expect.stringContaining(DENSE) }),
+    ]);
     expect(calls).toBe(0);
-    expect(
-      serializedJsonValueSchema.safeParse({
-        absent: undefined,
-        [Symbol("fact")]: 1,
-      }).success,
-    ).toBe(false);
-    const cyclic: Record<string, unknown> = { absent: undefined };
-    cyclic.left = cyclic;
-    cyclic.right = cyclic;
-    expect(serializedJsonValueSchema.safeParse(cyclic).success).toBe(false);
-  });
-
-  it("still rejects values JSON cannot carry", () => {
-    for (const rejected of [
-      [undefined],
-      { count: Number.NaN },
-      { at: new Date(0) },
-      {
-        get computed() {
-          return 1;
-        },
-      },
-    ])
-      expect(serializedJsonValueSchema.safeParse(rejected).success).toBe(false);
   });
 });
