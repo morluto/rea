@@ -284,6 +284,8 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.tier != 'reused' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
+    env:
+      REA_TSRS_TYPECHECK_CACHE: .cache/ci-typecheck
     steps:
       - name: Require successful change classification
         env:
@@ -382,7 +384,9 @@ jobs:
         id: static-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .cache/ci-build-cache/
+          path: &static-cache-paths |-
+            .cache/ci-build-cache/
+            ${{ env.REA_TSRS_TYPECHECK_CACHE }}
           key: rea-static-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-${{ github.sha }}
           restore-keys: rea-static-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-
       - &restore-static-entries
@@ -439,7 +443,7 @@ jobs:
         if: success() && steps.stage-static.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .cache/ci-build-cache/
+          path: *static-cache-paths
           key: ${{ steps.static-cache.outputs.cache-primary-key }}
       - name: Upload complete static diagnostics
         if: >-
@@ -479,7 +483,7 @@ jobs:
         id: static-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .cache/ci-build-cache/
+          path: *static-cache-paths
           key: rea-static-deep-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-${{ github.sha }}
           restore-keys: rea-static-deep-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', '.npmrc', 'package-lock.json') }}-
       - *restore-static-entries

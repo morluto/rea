@@ -60,17 +60,22 @@ const main = async () => {
     if (process.platform === "win32") {
       const limit = process.env.REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS;
       if (application && limit) process.env.GOMAXPROCS = limit;
-      const cache = process.env.REA_WINDOWS_TYPECHECK_CACHE;
-      if (cache)
-        process.argv.push(
-          "--incremental",
-          "--tsBuildInfoFile",
-          join(
-            cache,
-            application ? "application.tsbuildinfo" : "scripts.tsbuildinfo",
-          ),
-        );
     }
+    const cache =
+      compiler.name === "tsrs"
+        ? process.env.REA_TSRS_TYPECHECK_CACHE
+        : process.platform === "win32"
+          ? process.env.REA_WINDOWS_TYPECHECK_CACHE
+          : undefined;
+    if (cache)
+      process.argv.push(
+        "--incremental",
+        "--tsBuildInfoFile",
+        join(
+          cache,
+          application ? "application.tsbuildinfo" : "scripts.tsbuildinfo",
+        ),
+      );
   }
   const args = process.argv.slice(2);
   const buildMode = /^(?:--build|-b)$/iu.test(args[0] ?? "");

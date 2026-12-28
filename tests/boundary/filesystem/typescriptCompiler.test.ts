@@ -128,8 +128,10 @@ it("keeps Windows compiler state and CPU limits separate by project", async () =
   }
 });
 
-it.runIf(process.platform === "win32")(
-  "rechecks changed inputs with separate Windows compiler state",
+it.runIf(
+  process.platform === "win32" || resolveTypeScriptCompiler().name === "tsrs",
+)(
+  "rechecks changed inputs with separate compiler state for each project",
   async () => {
     const root = await createTestTempDirectory("rea-typescript-incremental-");
     const cache = join(root, "state");
@@ -142,7 +144,9 @@ it.runIf(process.platform === "win32")(
           "-p",
           join(root, `${project}.json`),
         ],
-        { REA_WINDOWS_TYPECHECK_CACHE: cache },
+        process.platform === "win32"
+          ? { REA_WINDOWS_TYPECHECK_CACHE: cache }
+          : { REA_TSRS_TYPECHECK_CACHE: cache },
       );
     const valid = "export const value: number = 1;\n";
     for (const project of ["application", "scripts"]) {
