@@ -1091,8 +1091,8 @@ const requireLoadedTablesAndIndexes = (db: DatabaseSync): void => {
            WHERE (type = 'table' AND name NOT IN (
              SELECT name FROM temp.pragma_table_list
              WHERE schema = 'main' AND type <> 'view'
-           )) OR (type = 'index' AND NOT EXISTS (
-             SELECT 1 FROM temp.pragma_index_xinfo(stored.name, 'main')
+           )) OR (type = 'index' AND name NOT IN (
+             SELECT name FROM temp.pragma_index_list(stored.tbl_name, 'main')
            )) LIMIT 1`,
         )
         .get(),

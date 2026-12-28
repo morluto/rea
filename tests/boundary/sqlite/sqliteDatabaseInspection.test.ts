@@ -1566,8 +1566,13 @@ it.each([
     name: "messages_body",
     sql: "CREATE INDEX messages_body ON messages(absent)",
   },
+  {
+    type: "index",
+    name: "messages_body",
+    sql: "CREATE TABLE messages_body(value TEXT PRIMARY KEY) WITHOUT ROWID",
+  },
 ])(
-  "still reports a malformed $type behind a view naming an attached schema",
+  "still reports a malformed $type stored as $sql behind a view naming an attached schema",
   async ({ type, name, sql }) => {
     const path = await createAttachedSchemaDatabase(
       "CREATE VIEW app.recent AS SELECT body FROM app.messages;",
