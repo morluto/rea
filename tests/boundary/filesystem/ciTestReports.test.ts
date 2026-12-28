@@ -49,10 +49,14 @@ const expectNoTimingHistory = (root: string) =>
 const executeTimingReport = async (
   root: string,
   environment: NodeJS.ProcessEnv = {},
+  [program, ...args]: [string, ...string[]] = [
+    process.execPath,
+    fileURLToPath(script),
+  ],
 ) => {
   const summary = join(root, "summary.md");
   await writeFile(summary, "");
-  const output = await execute(process.execPath, [fileURLToPath(script)], {
+  const output = await execute(program, args, {
     cwd: root,
     env: {
       ...process.env,
@@ -306,6 +310,57 @@ it("merges one passing ARM64 shard locally when no Windows report is needed", as
       verified === "success",
     );
   }
+});
+
+it("requires nonempty JUnit and JSON files before publishing a single shard", async () => {
+  const step = (await workflow())["test-shard"].steps.find(isTestReport);
+  const command = z.string().parse(step?.run);
+  const root = await createTestTempDirectory("rea-ci-single-report-");
+  const directory = join(root, "scripts/ci");
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(directory, "test-report.mjs"),
+    `import ${JSON.stringify(script.href)};\n`,
+  );
+  const name = "tests/selected.test.ts";
+  await writeTimingReport(root, {
+    version: 1,
+    success: true,
+    files: [{ name, durationMs: 1, state: "passed" }],
+  });
+  const check = () =>
+    executeTimingReport(
+      root,
+      {
+        CI_VERIFY_TEST_INVENTORY: "true",
+        CI_TEST_SELECTION: JSON.stringify({
+          version: 3,
+          mode: "selected",
+          reason: "Changed test",
+          files: [name],
+          shards: 1,
+        }),
+      },
+      ["bash", "-e", "-c", command],
+    );
+  const reports = [
+    [join(root, "test-results.xml"), "<testsuites/>"],
+    [join(root, "test-results.json"), "{}"],
+  ] as const;
+  for (const [path, content] of reports) await writeFile(path, content);
+  await expect(check()).resolves.toMatchObject({ stderr: "" });
+  for (const [path, content] of reports) {
+    await rm(path);
+    await expect(check(), path).rejects.toMatchObject({ code: 1, stderr: "" });
+    await writeFile(path, "");
+    await expect(check(), path).rejects.toMatchObject({ code: 1, stderr: "" });
+    await writeFile(path, content);
+  }
+  await writeTimingReport(root, { version: 1, success: true, files: [] });
+  await expect(check()).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringContaining("No portable test modules were reported"),
+  });
 });
 
 it("requires a published report and a passing shard before skipping report setup", async () => {
