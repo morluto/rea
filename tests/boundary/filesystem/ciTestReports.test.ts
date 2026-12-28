@@ -2556,15 +2556,44 @@ it("packs branch hit pairs without changing mixed rows", async () => {
     );
 });
 
+function mergeLocations() {
+  const loc = { start: { line: 1, column: 0 }, end: { line: 1, column: 4 } };
+  const other = { start: { line: 2, column: 0 }, end: { line: 2, column: 4 } };
+  const later = { start: { line: 1, column: 6 }, end: { line: 1, column: 8 } };
+  return { loc, other, later };
+}
+
+function statementRangeCases(hits: number) {
+  const { loc, other, later } = mergeLocations();
+  const wider = { start: loc.start, end: later.end };
+  return [
+    [
+      "duplicate-after-first.ts",
+      [loc, later, other, later],
+      [hits, 100, hits, hits],
+    ],
+    [
+      "duplicate-after-line-reversal.ts",
+      [loc, other, later, loc],
+      [100, hits, hits, hits],
+    ],
+    [
+      "duplicate-after-column-reversal.ts",
+      [loc, later, loc],
+      [100, hits, hits],
+    ],
+    ["shared-start.ts", [loc, wider, later], [hits, hits + 1, hits + 2]],
+    ["repeated-end.ts", [loc, wider, wider], [hits, 100, hits]],
+  ] as const;
+}
+
 it("matches Istanbul for repeated hits and files that need location merging", async () => {
   const { default: coverage } =
     await import("../../../scripts/ci/coverage-merge-provider.mjs");
   const { default: Reporter } =
     await import("../../../scripts/ci/coverage-blob-reporter.mjs");
   const provider = await coverage.getProvider();
-  const loc = { start: { line: 1, column: 0 }, end: { line: 1, column: 4 } };
-  const other = { start: { line: 2, column: 0 }, end: { line: 2, column: 4 } };
-  const later = { start: { line: 1, column: 6 }, end: { line: 1, column: 8 } };
+  const { loc, other, later } = mergeLocations();
   const shards = [1, 2, 4, 8].map((hits) => {
     const map = provider.createCoverageMap();
     const file = {
@@ -2584,18 +2613,13 @@ it("matches Istanbul for repeated hits and files that need location merging", as
       s: { 0: 100, 1: hits },
       b: { 0: [hits + 10, 2] },
     });
-    map.addFileCoverage({
-      ...file,
-      path: "duplicate-after-first.ts",
-      statementMap: { 0: loc, 1: later, 2: other, 3: later },
-      s: { 0: hits, 1: 100, 2: hits, 3: hits },
-    });
-    map.addFileCoverage({
-      ...file,
-      path: "duplicate-after-line-reversal.ts",
-      statementMap: { 0: loc, 1: other, 2: later, 3: loc },
-      s: { 0: 100, 1: hits, 2: hits, 3: hits },
-    });
+    for (const [path, ranges, counts] of statementRangeCases(hits))
+      map.addFileCoverage({
+        ...file,
+        path,
+        statementMap: Object.fromEntries(ranges.entries()),
+        s: Object.fromEntries(counts.entries()),
+      });
     map.addFileCoverage({
       ...file,
       path: "partial.ts",
