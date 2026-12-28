@@ -3319,6 +3319,7 @@
 * **ci:** avoid checking out unrelated suites in fast portable test jobs ([#26055](https://github.com/morluto/rea/issues/26055)) ([8800fe9](https://github.com/morluto/rea/commit/8800fe9e82538ea3aef1419bd52774dd65ca0ad5))
 * **ci:** avoid exponential evaluation of shared platform gate constants ([#21671](https://github.com/morluto/rea/issues/21671)) ([7182ee7](https://github.com/morluto/rea/commit/7182ee7e50a4bba2722c421c654b8a8f486375b9))
 * **ci:** avoid exponential expansion of shared empty test case arrays ([#21727](https://github.com/morluto/rea/issues/21727)) ([7560202](https://github.com/morluto/rea/commit/7560202be980fecd9c06936ecaaa79b6779efbc1))
+* **ci:** avoid installing Zod for portable test reports ([#26164](https://github.com/morluto/rea/issues/26164)) ([714eef9](https://github.com/morluto/rea/commit/714eef91d5ee918f54e7e75a31c6e607b8306719))
 * **ci:** avoid loading Zod for Vitest timing history ([#23930](https://github.com/morluto/rea/issues/23930)) ([811eee9](https://github.com/morluto/rea/commit/811eee97f08456041d06f4cfd20dd22caa6937d0))
 * **ci:** avoid recounting dense coverage locations during merge ([#26019](https://github.com/morluto/rea/issues/26019)) ([3a0a171](https://github.com/morluto/rea/commit/3a0a171d3f8f783788bcc3467d6205db0d1ae7f5))
 * **ci:** avoid redundant work when combining shard timings ([#23991](https://github.com/morluto/rea/issues/23991)) ([dc5ba76](https://github.com/morluto/rea/commit/dc5ba7664eaccba1a75c2e1e3402f5a32ade885a))
