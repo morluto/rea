@@ -5,10 +5,13 @@ import { pathToFileURL } from "node:url";
 import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
+import { gitRepository } from "../../../scripts/ci/git-repository.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import {
+  commitWorkflowInputs,
   executeWorkflowFixture,
+  filteredWorkflowCheckout,
   sparseCheckoutFiles,
   workflowFixtureEnvironment,
   workflowGit,
@@ -312,7 +315,35 @@ it("checks the whole push and comments carried over from a cancelled push", asyn
   });
 });
 
-it("limits PR history without changing push, qualification or scheduled comparisons", async () => {
+it("loads the chosen baseline tree only when comparing paths", async () => {
+  const source = await createTestTempDirectory("rea-baseline-source-");
+  const file = "tests/changed.test.ts";
+  await commitWorkflowInputs(source, { ".nvmrc": "24", [file]: "before" });
+  const base = await workflowGit(source, ["rev-parse", "HEAD"]);
+  const tree = await workflowGit(source, ["rev-parse", "HEAD^{tree}"]);
+  await writeFile(join(source, file), "after");
+  await workflowGit(source, ["commit", "-qam", "update a test"]);
+  const head = await workflowGit(source, ["rev-parse", "HEAD"]);
+  const root = await createTestTempDirectory("rea-baseline-checkout-");
+  await filteredWorkflowCheckout(source, root, "/.nvmrc", ["--filter=tree:0"]);
+
+  const repository = gitRepository(root);
+  const missing = async () => {
+    const objects = await workflowGit(root, [
+      "rev-list",
+      "--objects",
+      "--missing=print",
+      head,
+    ]);
+    return objects.split("\n");
+  };
+  expect(repository.isAncestor(base, head)).toBe(true);
+  expect(await missing()).toContain(`?${tree}`);
+  expect(repository.changedFiles(base, head)).toEqual([file]);
+  expect(await missing()).not.toContain(`?${tree}`);
+});
+
+it("selects history and tree filters for each comparison", async () => {
   const changes = (await workflow("ci.yml")).jobs.changes!;
   const [initial, fallback] = changes.steps!.filter((step) =>
     step.uses?.startsWith("actions/checkout@"),
@@ -327,9 +358,11 @@ it("limits PR history without changing push, qualification or scheduled comparis
   });
   const sparse = z.string().parse(checkout?.["sparse-checkout"]);
   const depth = z.string().parse(checkout?.["fetch-depth"]);
+  const filter = z.string().parse(checkout?.filter);
   const ref = z.string().parse(checkout?.ref);
   const fastSweep = "23 1,5,7,11,13,17,19,23 * * *";
   expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  expect(checkout?.["persist-credentials"] ?? true).toBe(true);
   const profiles = new Map<boolean, string>();
   for (const [event, full, fullOnPush, schedule, expectedDepth, traceTests] of [
     ["pull_request", false, false, "", 32, true],
@@ -340,10 +373,20 @@ it("limits PR history without changing push, qualification or scheduled comparis
     ["schedule", false, false, "23 3 * * *", 1, false],
     ["workflow_dispatch", false, false, "", 1, false],
   ] as const) {
-    const context = {
-      env: { ...changes.env, CI_FULL: String(full) },
+    const trigger = {
       github: { event_name: event, event: { schedule }, sha: "event-sha" },
       vars: { REA_CI_FULL_ON_PUSH: String(fullOnPush) },
+      inputs: { source_sha: "" },
+    };
+    const context = {
+      ...trigger,
+      env: {
+        ...changes.env,
+        CI_FULL: String(full),
+        CI_COMPARE_MAIN: String(
+          conditionValue(changes.env?.CI_COMPARE_MAIN, trigger),
+        ),
+      },
     };
     const expand = (value: string, source = "") =>
       value.replace(/\$\{\{[^}]+\}\}/gu, (expression) =>
@@ -355,6 +398,7 @@ it("limits PR history without changing push, qualification or scheduled comparis
         ),
       );
     expect(Number(expand(depth))).toBe(expectedDepth);
+    expect(expand(filter)).toBe(expectedDepth === 0 ? "tree:0" : "blob:none");
     const probe = stepConditionValue(history?.if, context);
     expect(probe).toBe(traceTests);
     for (const complete of ["true", "false", ""]) {
