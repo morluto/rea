@@ -204,6 +204,41 @@ it("selects the policy tests for changes to the pull request title workflow", ()
   );
 });
 
+it.each([
+  "scripts/ci/coverage-files-reporter.mjs",
+  "scripts/ci/coverage-merge-provider.mjs",
+])("selects the full-coverage report tests for %s", (path) => {
+  const owners = [
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    "tests/boundary/filesystem/ciCoverageReports.test.ts",
+    "tests/boundary/filesystem/ciFeedback.test.ts",
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+    "tests/boundary/filesystem/ciTestReports.test.ts",
+  ];
+  const tests = Object.fromEntries(owners.map((test) => [test, ""]));
+  const sources = {
+    ...tests,
+    [path]: "",
+    "tests/boundary/filesystem/unrelated.test.ts": "",
+  };
+  expect(selectedFiles(plan([path], sources))).toEqual(owners);
+  expectFullPlan(plan([path], tests), `Missing coverage reporter ${path}`);
+  for (const owner of owners) {
+    const { [owner]: _missing, ...remaining } = sources;
+    expectFullPlan(
+      plan([path], remaining),
+      `Missing test owner ${owner} for ${path}`,
+    );
+  }
+  for (const shared of [
+    "scripts/ci/coverage-blob-reporter.mjs",
+    "scripts/ci/coverage-ranges.mjs",
+    "scripts/ci/junit-reporter.mjs",
+    "scripts/ci/test-timing-reporter.mjs",
+  ])
+    expectFullPlan(plan([path, shared], sources), `Shared boundary: ${shared}`);
+});
+
 it("selects a registry guard when a named test changes or moves", () => {
   const registered =
     "tests/boundary/providers/sampleRegistryProviderCatalog.test.ts";
