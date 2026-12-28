@@ -769,6 +769,24 @@ describe("KTX headers", () => {
     expect(result.coverage).toEqual([{ status: "complete", limitations: [] }]);
   });
 
+  it("checks the declared mip count even when a paletted KTX stores one block", async () => {
+    const bytes = ktxPalettedFixture(0x8b99, false);
+    bytes.writeUInt32BE(3, 56);
+    const result = await read("ktx", bytes);
+    expect(result.coverage[0]).toMatchObject({
+      status: "unknown",
+      limitations: [expect.stringContaining("at most 2")],
+    });
+    expect(result.metadata).toMatchObject({
+      mip_levels: 3,
+      levels_read: 1,
+      extent_check: "consistent",
+    });
+    expect(result.contents.get("levels/0.bin")).toEqual(
+      bytes.subarray(68, 68 + bytes.readUInt32BE(64)),
+    );
+  });
+
   it("keeps an incomplete paletted mip block truncated", async () => {
     const bytes = ktxPalettedFixture();
     const result = await read("ktx", bytes.subarray(0, bytes.length - 2));
@@ -977,6 +995,48 @@ describe("KTX headers", () => {
       parseFailure: { kind: "malformed", format: "ktx", offset: 12 },
     });
   });
+
+  it.each([
+    [3, 2, 0, [24, 4, 4], "unknown"],
+    [1, 4, 0, [16, 8, 4], "complete"],
+    [1, 1, 4, [16, 8, 4], "complete"],
+  ] as const)(
+    "checks three KTX2 mip levels against %i by %i by %i",
+    async (width, height, depth, sizes, status) => {
+      const base = ktx2Fixture();
+      const header = base.subarray(0, 80);
+      const dfd = base.subarray(104, 148);
+      const index = Buffer.alloc(24 * sizes.length);
+      header.writeUInt32LE(width, 20);
+      header.writeUInt32LE(height, 24);
+      header.writeUInt32LE(depth, 28);
+      header.writeUInt32LE(sizes.length, 40);
+      header.writeUInt32LE(0, 44);
+      header.writeUInt32LE(header.length + index.length, 48);
+      const levels = sizes.map((length, i) => Buffer.alloc(length, i + 1));
+      let offset = header.length + index.length + dfd.length;
+      for (const i of [2, 1, 0]) {
+        const length = levels[i]!.length;
+        index.writeBigUInt64LE(BigInt(offset), i * 24);
+        index.writeBigUInt64LE(BigInt(length), i * 24 + 8);
+        index.writeBigUInt64LE(BigInt(length), i * 24 + 16);
+        offset += length;
+      }
+      const bytes = Buffer.concat([header, index, dfd, ...levels.toReversed()]);
+      const result = await read("ktx2", bytes);
+      expect(result.coverage[0]).toMatchObject({
+        status,
+        limitations:
+          status === "unknown" ? [expect.stringContaining("at most 2")] : [],
+      });
+      expect(result.metadata).toMatchObject({
+        level_count: 3,
+        extent_check: "consistent",
+      });
+      for (const [i, data] of levels.entries())
+        expect(result.contents.get(`levels/${String(i)}.bin`)).toEqual(data);
+    },
+  );
 
   it("reads KTX 2.0 header, index and level ranges", async () => {
     const result = await read("ktx2", ktx2Fixture());

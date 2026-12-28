@@ -560,6 +560,7 @@ export const glbLayout = async (
 const ktxDimensionLimitations = (
   faces: number,
   dimensions: Pick<KtxMetadata, "pixel_width" | "pixel_height" | "pixel_depth">,
+  levels: number,
   paletted = false,
 ): string[] => {
   const {
@@ -573,19 +574,23 @@ const ktxDimensionLimitations = (
       return [
         "A texture with nonzero pixel depth must have a nonzero pixel height.",
       ];
-    return [];
-  }
-  if (paletted)
+  } else if (paletted)
     return [
       `A paletted KTX texture must have one face but declares a face count of ${String(faces)}.`,
     ];
-  if (faces !== 6)
+  else if (faces !== 6)
     return [
       `The declared face count is ${String(faces)}. Expected one face or six cubemap faces.`,
     ];
-  if (width === 0 || width !== height || depth !== 0)
+  else if (width === 0 || width !== height || depth !== 0)
     return [
       `Cubemap faces must be square with zero pixel depth. The header declares ${String(width)} by ${String(height)} with depth ${String(depth)}.`,
+    ];
+  const longest = Math.max(width, height, depth);
+  const maximum = 1 + Math.floor(Math.log2(longest));
+  if (levels > maximum)
+    return [
+      `The header declares ${String(levels)} mip levels, but the largest dimension of ${String(longest)} allows at most ${String(maximum)}.`,
     ];
   return [];
 };
@@ -672,7 +677,12 @@ export const ktxLayout = async (
     pixel_height: field(6),
     pixel_depth: field(7),
   };
-  const headerIssues = ktxDimensionLimitations(faces, dimensions, paletted);
+  const headerIssues = ktxDimensionLimitations(
+    faces,
+    dimensions,
+    levels,
+    paletted,
+  );
   const extent: AssetExtent = missingLevels ? "truncated" : fit.extent;
   return {
     metadata: {
@@ -949,7 +959,7 @@ export const ktx2Layout = async (
   };
   const faces = fields.u32(36);
   const headerLimitations = [
-    ...ktxDimensionLimitations(faces, dimensions),
+    ...ktxDimensionLimitations(faces, dimensions, levelCount),
     ...ktx2LevelLengthLimitations(scheme, levelRows),
   ];
   const extentLimitations = await ktx2ExtentLimitations(

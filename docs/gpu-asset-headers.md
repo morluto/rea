@@ -97,9 +97,13 @@ disagreement is reported as a fact, not a refusal:
 - KTX and KTX2 require a nonzero width. A one-dimensional texture has
   zero height and depth. A nonzero depth requires a nonzero height.
   Textures declare one face or six square cubemap faces with zero
-  pixel depth. Paletted KTX 1.1 textures allow only one face. Conflicting
-  declarations make coverage `unknown`. The reader preserves the header
-  fields and readable level bytes. The byte extent can still be consistent.
+  pixel depth. Paletted KTX 1.1 textures allow only one face.
+  The largest dimension limits the number of mip levels. For example,
+  a 300×160 texture can have at most nine levels, including the base.
+  Extra array layers and cube faces do not increase this limit.
+  Conflicting declarations make coverage `unknown`. The reader preserves
+  the header fields and readable level bytes. The byte extent can still
+  be consistent.
 - KTX 1.1 pads each mip level to a four-byte boundary with zeros. Nonzero
   padding bytes are counted in a limitation with the first offset, and make
   coverage `unknown`. The level region still ends at its stored size.
