@@ -26,7 +26,9 @@ import type { JavaScriptFindingContext } from "./javascriptStaticAnalysisState.j
 import {
   semanticStableInitializer,
   type JavaScriptBindingIndex,
+  type JavaScriptSemanticAnalysisState,
 } from "./javascriptSemanticState.js";
+import { evaluateSemanticExpressionProvenance } from "./javascriptSemanticValues.js";
 
 interface DynamicCodeInput {
   readonly context: JavaScriptFindingContext;
@@ -39,16 +41,29 @@ interface DynamicCodeInput {
 export const deferElectronDynamicCode = (
   node: t.Node,
   context: JavaScriptFindingContext,
+  bindings: JavaScriptSemanticAnalysisState,
 ): void => {
   const candidate =
     (t.isNewExpression(node) &&
       (syntacticMember(node.callee) === "Script" ||
-        context.nodeBuiltinExport?.(node.callee, "Script", ["vm"]) === true)) ||
+        vmExportCandidate(node.callee, "Script", bindings))) ||
     (t.isCallExpression(node) &&
       (syntacticMember(node.callee) === "compileFunction" ||
-        context.nodeBuiltinExport?.(node.callee, "compileFunction", ["vm"]) ===
-          true));
+        vmExportCandidate(node.callee, "compileFunction", bindings)));
   if (candidate) context.accumulator.pendingDynamicCode.push(node);
+};
+
+const vmExportCandidate = (
+  callee: t.Node,
+  method: "Script" | "compileFunction",
+  bindings: JavaScriptSemanticAnalysisState,
+): boolean => {
+  const provenance = evaluateSemanticExpressionProvenance(callee, bindings);
+  return (
+    provenance.status === "module" &&
+    provenance.origins[0].importedPath.at(-1) === method &&
+    provenance.origins[0].specifier.replace(/^node:/u, "") === "vm"
+  );
 };
 
 const syntacticMember = (callee: t.Node): string | null => {
