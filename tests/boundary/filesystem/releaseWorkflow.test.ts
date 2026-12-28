@@ -7,14 +7,21 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 
+import { releaseProposalSearchDepth } from "../../../scripts/lib/release-proposal.mjs";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { scriptImportClosure } from "../../support/scriptImportClosure.js";
-import { sparseCheckoutFiles } from "../../support/workflowGit.js";
+import {
+  commitWorkflowInputs,
+  filteredWorkflowCheckout,
+  sparseCheckoutFiles,
+  workflowGit,
+} from "../../support/workflowGit.js";
 import {
   conditionValue,
   readWorkflow,
   stepConditionValue,
 } from "../../support/workflowSteps.js";
+import { listFixtureFiles } from "../../support/workspace/listFixtureFiles.js";
 
 const execFileAsync = promisify(execFile);
 const runStep = (
@@ -285,14 +292,14 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
   );
 });
 
-it("checks out the proposal inputs with complete commit history", async () => {
+it("sizes proposals offline without fetching historical trees", async () => {
   const { steps } = (await readReleaseWorkflow()).jobs["release-proposal"];
   const checkout = steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   )?.with;
   expect(checkout).toMatchObject({
     "fetch-depth": 0,
-    filter: "blob:none",
+    filter: "tree:0",
     "persist-credentials": false,
     "sparse-checkout-cone-mode": false,
   });
@@ -317,12 +324,36 @@ it("checks out the proposal inputs with complete commit history", async () => {
     "src/application/InstalledReaPackage.ts",
     "tests/example.test.ts",
   ];
+  const source = await createTestTempDirectory("rea-proposal-history-");
+  await commitWorkflowInputs(
+    source,
+    Object.fromEntries([...inputs, ...excluded].map((path) => [path, path])),
+  );
+  const olderTree = await workflowGit(source, ["rev-parse", "HEAD^{tree}"]);
+  await writeFile(join(source, "package.json"), "{}");
+  await workflowGit(source, ["commit", "-qam", "new package"]);
+  const head = await workflowGit(source, ["rev-parse", "HEAD"]);
+
   const root = await createTestTempDirectory("rea-proposal-checkout-");
-  const selected = await sparseCheckoutFiles(root, rules, [
-    ...inputs,
-    ...excluded,
+  await filteredWorkflowCheckout(source, root, rules, [
+    `--filter=${z.string().parse(checkout?.filter)}`,
   ]);
+  await workflowGit(root, ["remote", "set-url", "origin", join(root, "gone")]);
+  const run = async (command: string, args: string[]) =>
+    (await execFileAsync(command, args, { cwd: root })).stdout;
+  await expect(releaseProposalSearchDepth(run, head)).resolves.toBe(2);
+  const selected = (await listFixtureFiles(root)).filter(
+    (path) => !path.startsWith(".git/"),
+  );
   expect(selected).toEqual(inputs.toSorted());
+  expect(await readFile(join(root, "package.json"), "utf8")).toBe("{}");
+  const missing = await workflowGit(root, [
+    "rev-list",
+    "--objects",
+    "--missing=print",
+    "HEAD",
+  ]);
+  expect(missing.split("\n")).toContain(`?${olderTree}`);
 });
 
 function editorialStep(proposal: z.infer<typeof jobSchema>) {

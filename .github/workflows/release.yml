@@ -81,12 +81,12 @@ jobs:
             echo "frozen=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check out proposal controller and complete Git history
+      - name: Check out proposal inputs and all commits
         if: steps.editorial.outputs.frozen != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          filter: blob:none
+          filter: tree:0
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.nvmrc
