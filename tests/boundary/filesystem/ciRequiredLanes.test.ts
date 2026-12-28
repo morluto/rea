@@ -1400,71 +1400,56 @@ it("keeps fast feedback separate from complete qualification", async () => {
   );
 });
 
-it("keeps verifier inputs and the complete release checkout", async () => {
+it("keeps producer and readiness inputs while package verification gets every tracked file", async () => {
   const { jobs } = await workflow();
-  const checkout = (name: string, tier: string) => {
-    const context = { needs: { changes: { outputs: { tier } } } };
+  const checkout = (name: string) => {
     const steps = stepsSchema
       .parse(jobs[name]?.steps)
-      .filter(
-        (step) =>
-          step.uses?.startsWith("actions/checkout@") &&
-          (!step.if || stepConditionValue(step.if, context)),
-      );
+      .filter((step) => step.uses?.startsWith("actions/checkout@"));
     expect(steps, name).toHaveLength(1);
-    return steps[0]!.with;
+    expect(steps[0]?.if, name).toBeUndefined();
+    return steps[0]?.with;
   };
-  const options = checkout("package-e2e", "fast");
-  expect(checkout("package-e2e", "full")?.["sparse-checkout"]).toBeUndefined();
-  expect(checkout("python", "fast")).toEqual(options);
-  for (const tier of ["fast", "full"])
-    expect(checkout("reconstruction-readiness", tier)).toEqual(options);
+  expect(checkout("package-e2e")?.["sparse-checkout"]).toBeUndefined();
+  const options = checkout("python");
+  expect(checkout("reconstruction-readiness")).toEqual(options);
   expect(options?.["sparse-checkout-cone-mode"]).toBe(false);
   const rules = z.string().parse(options?.["sparse-checkout"]);
-  const { files } = z
-    .object({ files: z.array(z.string()).min(1) })
-    .parse(JSON.parse(await readRepoFile("../../../package.json")));
   const tracked = await workflowGit(process.cwd(), [
     "ls-files",
     "-z",
     "--",
-    ...files,
     "patches",
     ":(glob)bridge/**/test_*.py",
     ":(glob)tests/support/analysis-efficiency/test_*.py",
+    "tests/conformance",
+    ":(exclude,glob)**/*.test.ts",
   ]);
-  const inputs = new Set([
+  const inputs = [
     ...tracked.split("\0").filter(Boolean),
     ".github/actions/npm-cache/action.yml",
     ".github/actions/portable-build-cache/action.yml",
     ".npmrc",
     ".nvmrc",
-    "LICENSE",
-    "README.md",
     "package.json",
     "package-lock.json",
+    "scripts/generate-completion-ledger.mjs",
     "scripts/prepare.mjs",
-    "scripts/verify-package.mjs",
-    "scripts/verify-reconstruction-readiness.mjs",
     "scripts/run-python-tests.py",
+    "scripts/verify-reconstruction-readiness.mjs",
     "src/main.ts",
-    "tests/conformance/inspector/node-target.mjs",
-    "tests/conformance/readiness/report/reconstructionReadiness.ts",
-    "tests/fixtures/fakeLauncher.mjs",
-    "tests/fixtures/hopperRejectionFeed.mjs",
-    "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+    "tests/support/analysis-efficiency/corpus.json",
     "turbo.json",
-    "website/README.md",
-  ]);
+  ];
   const root = await createTestTempDirectory("rea-verifier-checkout-");
   const selected = await sparseCheckoutFiles(root, rules, [
     ...inputs,
     "docs/releases/notes.json",
     "src/domain/unrelated.test.ts",
-    "tests/acceptance/unrelated.test.ts",
+    "tests/evaluation/package/nativeAotDiagnostics.test.ts",
     "website/worker.mjs",
   ]);
-  expect(selected).toEqual([...inputs].toSorted());
+  expect(selected).toEqual(inputs.toSorted());
 });
 
 it("retains and uploads the verified package only on full Linux x64 runs", async () => {
