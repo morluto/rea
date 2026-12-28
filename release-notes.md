@@ -3725,6 +3725,7 @@
 * **ci:** skip routing for cancelled PR title runs ([#20308](https://github.com/morluto/rea/issues/20308)) ([e5d113b](https://github.com/morluto/rea/commit/e5d113b51d7ecc92621b0ec312fda636bff7440a))
 * **ci:** skip schema summaries in portable and native test checkouts ([#26232](https://github.com/morluto/rea/issues/26232)) ([ead116c](https://github.com/morluto/rea/commit/ead116c269f5854e76d623cf4d6160bed2c2bd91))
 * **ci:** skip syntax walks for statements without module references ([#25029](https://github.com/morluto/rea/issues/25029)) ([d93dfe6](https://github.com/morluto/rea/commit/d93dfe6ed05fab55a8fd4af1035339dd7e34b650))
+* **ci:** skip test fixtures in client and Termux build archives ([#26300](https://github.com/morluto/rea/issues/26300)) ([26a6e7a](https://github.com/morluto/rea/commit/26a6e7a935f674c9cde0e99850e2c304ee199a46))
 * **ci:** skip the full npm cache restore for timing reports ([#23323](https://github.com/morluto/rea/issues/23323)) ([7469bfc](https://github.com/morluto/rea/commit/7469bfc4e116a047f7d7f8c2eaced9a4d1873dc8))
 * **ci:** skip the language selector for complete CodeQL runs ([#20551](https://github.com/morluto/rea/issues/20551)) ([8abcdf9](https://github.com/morluto/rea/commit/8abcdf9b50e0417bac7827ccb7712c3235f9ea20))
 * **ci:** skip timing history for single-shard test selections ([#20521](https://github.com/morluto/rea/issues/20521)) ([ab10f7f](https://github.com/morluto/rea/commit/ab10f7f48724fb541bacb897a0735028a861b736))
