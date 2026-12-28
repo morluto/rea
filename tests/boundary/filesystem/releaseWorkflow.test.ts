@@ -285,14 +285,14 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
   );
 });
 
-it("checks out the proposal inputs with complete commit history", async () => {
+it("keeps all proposal commits without fetching historical trees", async () => {
   const { steps } = (await readReleaseWorkflow()).jobs["release-proposal"];
   const checkout = steps.find((step) =>
     step.uses?.startsWith("actions/checkout@"),
   )?.with;
   expect(checkout).toMatchObject({
     "fetch-depth": 0,
-    filter: "blob:none",
+    filter: "tree:0",
     "persist-credentials": false,
     "sparse-checkout-cone-mode": false,
   });

@@ -199,6 +199,10 @@ unknown rather than being reported as empty. The controller sizes commit search
 from the complete selected Git history, and a missing known release boundary
 fails before proposal creation.
 
+On pushes to main, the proposal job fetches every commit and only the current
+tree. Keep the local commit count independent of paths. Reading older trees
+would require another fetch after checkout has removed its credentials.
+
 History-page reads retry GitHub's canonical internal GraphQL response error within
 the existing five-retry budget and exponential backoff. Each retry uses the same
 cursor; permission, validation and mixed errors fail immediately. Exhaustion
