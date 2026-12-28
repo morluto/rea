@@ -3415,6 +3415,7 @@
 * **ci:** narrow Windows native build checkouts ([#26023](https://github.com/morluto/rea/issues/26023)) ([45101a4](https://github.com/morluto/rea/commit/45101a4e7cdeefdfa274ff237396bfad106266b8))
 * **ci:** omit duplicate file paths in coverage shards ([#23765](https://github.com/morluto/rea/issues/23765)) ([927c8a0](https://github.com/morluto/rea/commit/927c8a06dcfa4515c70dda1b9ff64a0217917fbd))
 * **ci:** omit redundant anonymous names in coverage shards ([#23740](https://github.com/morluto/rea/issues/23740)) ([356597f](https://github.com/morluto/rea/commit/356597f89c85ca832c368cb914617c9d4414fb28))
+* **ci:** overlap independent client registration fixtures ([#26035](https://github.com/morluto/rea/issues/26035)) ([c63a578](https://github.com/morluto/rea/commit/c63a578862d809eb80ad0f1e698f05015789eb22))
 * **ci:** overlap independent installed CLI fixture checks ([#23455](https://github.com/morluto/rea/issues/23455)) ([e6bda24](https://github.com/morluto/rea/commit/e6bda24218d85e0b01b58482c833d4ca8baf35db))
 * **ci:** overlap independent installed package checks ([#23506](https://github.com/morluto/rea/issues/23506)) ([bc6a3e1](https://github.com/morluto/rea/commit/bc6a3e191739eee979cedf11bc5f39ee78efb68f))
 * **ci:** overlap independent macOS bundle checks ([#20790](https://github.com/morluto/rea/issues/20790)) ([06cb8ed](https://github.com/morluto/rea/commit/06cb8edfa9226bcf1db20d2d3930b4e77ed9dd0a))
