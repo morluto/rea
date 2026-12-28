@@ -93,6 +93,7 @@ const unavailable = (
       nesting_read: false,
       exported_types: null,
       user_strings: null,
+      accessors: null,
       fields: [],
       methods: [],
       member_refs: [],

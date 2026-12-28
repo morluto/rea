@@ -1,7 +1,9 @@
 import { expect, it } from "vitest";
 
 import { managedMemberInspectionSchema } from "../domain/managed/managedArtifact.js";
+import { ManagedDecodeBudget } from "../domain/managed/managedDecodeBudget.js";
 import { inspectManagedMembersBytes } from "./ManagedMemberInspector.js";
+import { prepareManagedMemberRecovery } from "./ManagedMemberRecovery.js";
 import {
   buildManagedAccessorFixture,
   buildManagedPeFixture,
@@ -316,4 +318,16 @@ it("reads a shared unterminated association name once without dropping declarati
       scope: "metadata.#Strings",
     }),
   ]);
+});
+
+it("marks accessors as unexamined after member capacity recovery", () => {
+  const inventory = inspect(buildManagedAccessorFixture());
+  const recover = prepareManagedMemberRecovery(
+    inventory,
+    [],
+    new ManagedDecodeBudget(),
+  );
+  const recovered = recover(null);
+  expect(recovered.coverage.state).toBe("partial");
+  expect(recovered.accessors).toBeNull();
 });
