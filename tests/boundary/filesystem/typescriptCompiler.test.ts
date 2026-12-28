@@ -128,6 +128,54 @@ it("keeps Windows compiler state and CPU limits separate by project", async () =
   }
 });
 
+it.runIf(process.platform === "win32")(
+  "rechecks changed inputs with separate Windows compiler state",
+  async () => {
+    const root = await createTestTempDirectory("rea-typescript-incremental-");
+    const cache = join(root, "state");
+    const check = (project: string) =>
+      execute(
+        launcher,
+        [
+          `--${project}-typecheck`,
+          "--noEmit",
+          "-p",
+          join(root, `${project}.json`),
+        ],
+        { REA_WINDOWS_TYPECHECK_CACHE: cache },
+      );
+    const valid = "export const value: number = 1;\n";
+    for (const project of ["application", "scripts"]) {
+      await writeFile(join(root, `${project}.ts`), valid);
+      await writeFile(
+        join(root, `${project}.json`),
+        JSON.stringify({
+          compilerOptions: { types: [], lib: ["ES2023"], skipLibCheck: true },
+          files: [`${project}.ts`],
+        }),
+      );
+      const result = check(project);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+    }
+    const state = (project: string) =>
+      readFile(join(cache, `${project}.tsbuildinfo`));
+    const application = await state("application");
+    const scripts = await state("scripts");
+    expect(application.length).toBeGreaterThan(0);
+    expect(scripts.length).toBeGreaterThan(0);
+    expect(scripts).not.toEqual(application);
+    const input = join(root, "scripts.ts");
+    await writeFile(input, 'export const value: number = "invalid";\n');
+    const invalid = check("scripts");
+    expect(invalid.status).toBeGreaterThan(0);
+    expect(invalid.stdout + invalid.stderr).toContain("TS2322");
+    await writeFile(input, valid);
+    const repaired = check("scripts");
+    expect(repaired.status, repaired.stdout + repaired.stderr).toBe(0);
+    expect(await state("application")).toEqual(application);
+  },
+);
+
 it("always retains the official compiler on Windows", () => {
   expect(
     selectTypeScriptCompiler("win32", "x64", { "@tsrs/win32-x64": "future" }),
