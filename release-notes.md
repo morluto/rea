@@ -3459,6 +3459,7 @@
 * **ci:** narrow the portable report checkout ([#23525](https://github.com/morluto/rea/issues/23525)) ([35aa0ab](https://github.com/morluto/rea/commit/35aa0ab98c65bc537d6193633c0bd59904aa7e50))
 * **ci:** narrow the report checkout after a passing fast suite ([#26024](https://github.com/morluto/rea/issues/26024)) ([a155cec](https://github.com/morluto/rea/commit/a155cecd96e1b93a838cc278d74d9c9b45b06276))
 * **ci:** narrow the test checkout during full coverage reporting ([#26025](https://github.com/morluto/rea/issues/26025)) ([a4e56f9](https://github.com/morluto/rea/commit/a4e56f9275debb34f18d6d5e50eeeeba8cb8e29a))
+* **ci:** narrow website deployment checkout ([#26204](https://github.com/morluto/rea/issues/26204)) ([8a9f9c6](https://github.com/morluto/rea/commit/8a9f9c6c437ef6f9dee88272b18d4a3f4d71f2e2))
 * **ci:** narrow Windows build checkouts to native cache inputs ([#26188](https://github.com/morluto/rea/issues/26188)) ([0cdda8a](https://github.com/morluto/rea/commit/0cdda8a74cec5fa4b948295589727154f8f708ee))
 * **ci:** narrow Windows native build checkouts ([#20707](https://github.com/morluto/rea/issues/20707)) ([2b07685](https://github.com/morluto/rea/commit/2b076855aad93fcde52b00e22bdb5afcb89361c0))
 * **ci:** narrow Windows native build checkouts ([#26023](https://github.com/morluto/rea/issues/26023)) ([45101a4](https://github.com/morluto/rea/commit/45101a4e7cdeefdfa274ff237396bfad106266b8))
