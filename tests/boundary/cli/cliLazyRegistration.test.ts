@@ -528,10 +528,11 @@ const runMonitoredDiscoveryCli = (
   );
 
 describe("lazy CLI discovery", () => {
-  // Only the in-process CLI changes this worker's process.exitCode.
-  const inProcess = new SerialTaskQueue();
+  const processExitCodeQueue = new SerialTaskQueue();
   const expectedFromFullCli = (args: readonly string[]) =>
-    inProcess.run(() => serveInProcessCli(createCli(ENVIRONMENT), args));
+    processExitCodeQueue.run(() =>
+      serveInProcessCli(createCli(ENVIRONMENT), args),
+    );
 
   let compileCacheRoot = "";
   let compileCache = "";
