@@ -34,6 +34,10 @@ function matchingBranchCounts(left, right, packed) {
   );
 }
 
+function compareStarts(left, right) {
+  return left.line - right.line || left.column - right.column;
+}
+
 function recordRange(range, seen) {
   const { start, end } = range ?? {};
   if (
@@ -50,11 +54,13 @@ function recordRange(range, seen) {
       seen.byLine.set(start.line, range);
       return true;
     }
-  } else if (!first || start.line > first.start.line) {
-    seen.last = range;
-    return true;
-  } else if (start.line < first.start.line) {
-    return undefined;
+  } else {
+    const order = first ? compareStarts(start, first.start) : 1;
+    if (order < 0) return undefined;
+    if (order > 0) {
+      seen.last = range;
+      return true;
+    }
   }
   if (
     first.start.column === start.column &&
@@ -63,6 +69,7 @@ function recordRange(range, seen) {
   )
     return false;
   const key = `${start.line}:${start.column}-${end.line}:${end.column}`;
+  seen.additionalRanges ??= new Set();
   if (seen.additionalRanges.has(key)) return false;
   seen.additionalRanges.add(key);
   return true;
@@ -86,12 +93,13 @@ function hasCanonicalLocations(hits, map, { size, sparse, complete }) {
 }
 
 function checkLocations(hits, map, size, byLine) {
-  const seen = { last: undefined, byLine, additionalRanges: new Set() };
-  const names = new Set();
+  const seen = { last: undefined, byLine, additionalRanges: undefined };
+  let names;
   for (let id = 0; id < size; id++) {
     const entry = map[id];
     let range = entry;
     if (hits === "f") {
+      names ??= new Set();
       if (typeof entry.name !== "string" || names.has(entry.name)) return false;
       names.add(entry.name);
       range = entry.loc;
