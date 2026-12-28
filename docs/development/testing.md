@@ -1638,6 +1638,13 @@ revision and selects:
   checked only by full qualification, so add `ci:full` when a removal may lower
   them.
 
+For the verifier workflows listed in `VERIFIER_WORKFLOW_OWNERS`, fast PRs
+that run portable tests select the shared workflow checks and the tests for
+each changed verifier. The same PR may change test files and the
+`workflowGit.ts` and `workflowSteps.ts` test helpers. A missing input or any
+other kind of edit keeps the full suite. The verifier jobs still use their
+own path and platform rules.
+
 Verifier scripts (`scripts/verify-*.mjs`, `scripts/verify/**/*.mjs`) and shared
 script libraries (`scripts/lib/*`, when no untraced consumer imports or names
 them) are traced like source modules. Changed Markdown, non-code `docs/` assets,

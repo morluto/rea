@@ -175,6 +175,52 @@ it("revisits earlier helpers as encoded imports reach new module names", () => {
   expect(selectedFiles(result)).toEqual([consumer]);
 });
 
+it("selects shared and dedicated verifier workflow tests with their changed consumers", () => {
+  const sqlite = ".github/workflows/sqlite-runtime.yml";
+  const capture = ".github/workflows/real-web-network-captures.yml";
+  const helper = "tests/support/workflowGit.ts";
+  const consumer = "tests/boundary/filesystem/checkouts.test.ts";
+  const changed = "tests/evaluation/extra.test.ts";
+  const common = [
+    "tests/boundary/filesystem/ciCachePolicy.test.ts",
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    "tests/boundary/filesystem/ciJobTimings.test.ts",
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+    "tests/boundary/filesystem/workflowActionPinning.test.ts",
+  ];
+  const specific = [
+    "tests/boundary/filesystem/ciProviderCheckouts.test.ts",
+    "tests/boundary/filesystem/nativeProfileDownload.test.ts",
+  ];
+  const sources: Record<string, string> = {
+    ...Object.fromEntries([...common, ...specific].map((file) => [file, ""])),
+    [sqlite]: "",
+    [capture]: "",
+    [helper]: "",
+    [consumer]: 'import "../../support/workflowGit.js";',
+    [changed]: "",
+    "tests/evaluation/unrelated.test.ts": "",
+  };
+  expect(selectedFiles(plan([sqlite], sources))).toEqual(common);
+  const paths = [sqlite, capture, helper, changed];
+  expect(selectedFiles(plan(paths, sources))).toEqual(
+    [...common, ...specific, consumer, changed].toSorted(),
+  );
+  for (const path of [...paths, ...common, ...specific]) {
+    const { [path]: _removed, ...rest } = sources;
+    expect(plan(paths, rest)).toMatchObject({ mode: "full" });
+  }
+  for (const other of [
+    ".github/workflows/ci.yml",
+    ".github/workflows/real-new.yml",
+    "src/domain/Value.ts",
+    "tests/support/other.ts",
+  ])
+    expect(plan([sqlite, other], { ...sources, [other]: "" })).toMatchObject({
+      mode: "full",
+    });
+});
+
 it("selects the policy tests for changes to the pull request title workflow", () => {
   const workflow = ".github/workflows/pr-title.yml";
   const titles = "tests/boundary/filesystem/ciPrEvents.test.ts";
