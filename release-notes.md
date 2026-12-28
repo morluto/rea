@@ -3705,6 +3705,7 @@
 * **ci:** use fewer portable shards alongside package checks ([#26089](https://github.com/morluto/rea/issues/26089)) ([2f3fa2b](https://github.com/morluto/rea/commit/2f3fa2b5dd4d925ca7ab4763674832d7f887adf6))
 * **ci:** use four filesystem workers for macOS package installs ([#23691](https://github.com/morluto/rea/issues/23691)) ([cbcacd9](https://github.com/morluto/rea/commit/cbcacd92b705d8ea757357f07b53397411b4dc0c))
 * **ci:** use four filesystem workers for native macOS npm ci ([#23890](https://github.com/morluto/rea/issues/23890)) ([7853c6d](https://github.com/morluto/rea/commit/7853c6d865c28d74fe479fee7e5faddeaf908440))
+* **ci:** use test project inputs for full fast checkouts ([#26161](https://github.com/morluto/rea/issues/26161)) ([3032296](https://github.com/morluto/rea/commit/30322964f852e20e3364f06c641df5157dd64d15))
 * **ci:** use the default Zstandard search depth for coverage locations ([#26103](https://github.com/morluto/rea/issues/26103)) ([453bcb8](https://github.com/morluto/rea/commit/453bcb8ff0ecbf894f8c76f1f243f670bfd75024))
 * **ci:** use the runner temp directory for Windows package verification ([#20945](https://github.com/morluto/rea/issues/20945)) ([98bd3a3](https://github.com/morluto/rea/commit/98bd3a392708ed987244bc16cff627e49fb06210))
 * **ci:** use the verified website checkout for contributor refreshes ([#26084](https://github.com/morluto/rea/issues/26084)) ([9d0d2de](https://github.com/morluto/rea/commit/9d0d2de1a8146c3dddeaebb263b5cb57a2032c2b))
