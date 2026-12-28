@@ -1453,10 +1453,14 @@ missing or failed results, and multi-shard plans. Both paths produce JUnit, JSON
 and module timing reports.
 
 Apple format checks and Windows portable checks keep the build inputs and
-fixtures and skip test modules. The installed Windows package also needs the
-filesystem and process tests for Node 22. A selected macOS run uses the same
-checkout rules as its Linux shard. Apple test discovery, Windows capability
-checks and Windows typechecking keep the full test inventory.
+fixtures and skip test modules. A selected macOS run uses the same checkout
+rules as its Linux shard. Apple test discovery and Windows typechecking keep
+the full test inventory.
+
+The Windows capability and installed-package jobs check out all candidate
+tests. The build confirms which of them need Windows. Package verification
+also keeps the curated suite and its Node 22 checks. When candidates exceed
+the selection cap or cannot be represented safely, both jobs keep all tests.
 
 When the Windows capability job runs the curated suite, it adds any affected
 files from a single selected shard to that same run. The separate affected
