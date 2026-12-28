@@ -1498,12 +1498,8 @@ it.each([63, 64, 65, 10_000])(
       }),
     });
     const duplicatedParent = { ...parent, limitations: messages };
-    const notice = (
-      omitted: number,
-      field: "limitations" | "unknowns",
-      evidenceId: string,
-    ) =>
-      `${String(omitted)} additional ${field} omitted from this view; consult source parent Evidence ${evidenceId} for the complete list (the caller-supplied record, or its retaining session).`;
+    const notice = (omitted: number, evidenceId: string) =>
+      `${String(omitted)} additional limitations omitted from this view; consult source parent Evidence ${evidenceId} for the complete list (the caller-supplied record, or its retaining session).`;
     for (const view of [
       { kind: "summary" },
       { kind: "page", collection: "modules", offset: 0, limit: 1 },
@@ -1517,29 +1513,16 @@ it.each([63, 64, 65, 10_000])(
         expect(result.value.summary.limitation_count).toBe(count);
       if (count <= 65) {
         expect(result.value.limitations).toEqual(messages);
-        expect(result.value.unknowns).toEqual(
-          [...messages, "semantic_graph.coverage.status is unknown"].sort(),
-        );
       } else {
         const limitations = result.value.limitations;
-        const unknowns = result.value.unknowns;
         expect(limitations.length).toBeGreaterThan(65);
         expect(limitations.at(-1)).toBe(
-          notice(
-            count - limitations.length + 1,
-            "limitations",
-            parent.evidenceId,
-          ),
-        );
-        expect(unknowns.length).toBeGreaterThan(65);
-        expect(unknowns.at(-1)).toBe(
-          notice(
-            count + 1 - unknowns.length + 1,
-            "unknowns",
-            parent.evidenceId,
-          ),
+          notice(count - limitations.length + 1, parent.evidenceId),
         );
       }
+      expect(result.value.unknowns).toEqual([
+        "semantic_graph.coverage.status is unknown",
+      ]);
     }
     const layout = layoutParent();
     const layoutWithMessages = {
@@ -1562,7 +1545,6 @@ it.each([63, 64, 65, 10_000])(
         expect(result.value.limitations.at(-1)).toBe(
           notice(
             count - result.value.limitations.length + 1,
-            "limitations",
             layout.evidenceId,
           ),
         );
@@ -1635,10 +1617,12 @@ it.each(["partial", "unknown"] as const)(
         });
       expect(result.value.unknowns).toEqual([
         "1 application graph unknowns remain in the parent Evidence.",
-        ...messages.slice(0, 65),
         `graph.coverage.status is ${status}`,
         "semantic_graph.coverage.status is unknown",
-        `1 additional unknowns omitted from this view; consult source parent Evidence ${parent.evidenceId} for the complete list (the caller-supplied record, or its retaining session).`,
+      ]);
+      expect(result.value.limitations).toEqual([
+        ...messages.slice(0, 65),
+        `1 additional limitations omitted from this view; consult source parent Evidence ${parent.evidenceId} for the complete list (the caller-supplied record, or its retaining session).`,
       ]);
     }
   },

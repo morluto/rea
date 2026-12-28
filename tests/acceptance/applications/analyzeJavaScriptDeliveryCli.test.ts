@@ -45,9 +45,19 @@ cliTest(
       evidence_bundle: unknown;
     };
     expect(receipt).toEqual({ path: destination, bytes: bytes.length });
-    expect(parseEvidence(summary).evidence_links).toEqual([
-      parent?.evidence_id,
-    ]);
+    const summaryEvidence = parseEvidence(summary);
+    expect(summaryEvidence.evidence_links).toEqual([parent?.evidence_id]);
+    expect(summaryEvidence.normalized_result).toMatchObject({
+      limitations: expect.arrayContaining([
+        "JavaScript and HTML were parsed as inert text; bundle bootstrap code was never executed.",
+      ]),
+      unknowns: [
+        expect.stringMatching(/^\d+ semantic graph unknowns remain/u),
+        expect.stringMatching(/^\d+ application graph unknowns remain/u),
+        "graph.coverage.status is partial",
+        "semantic_graph.coverage.status is partial",
+      ],
+    });
   },
 );
 

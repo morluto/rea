@@ -435,10 +435,9 @@ const parentFields = (
       },
       limitations: boundedViewLimitations(parent, limitations),
       unknowns: boundedViewMessages(
-        limitations,
+        javascriptCoverageUnknowns(sourceCoverage),
         parent.evidenceId,
         "unknowns",
-        javascriptCoverageUnknowns(sourceCoverage),
       ),
     },
   };
