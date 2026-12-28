@@ -961,6 +961,17 @@ const rendered = (render: () => void): string => {
 };
 
 describe("setup review", () => {
+  it.each(["hot-cold", "full"] as const)(
+    "shows the selected %s catalog profile before approval",
+    (toolCatalogProfile) => {
+      const plan = [{ ...actions[0], toolCatalogProfile }];
+      const text = rendered(() =>
+        renderSetupPlan(plan, undefined, "Dry run complete."),
+      );
+      expect(text).toContain(`Tool catalog profile — ${toolCatalogProfile}`);
+    },
+  );
+
   it("shows a client's prerequisite and names what each action does", () => {
     const plan: readonly SetupAction[] = [
       {

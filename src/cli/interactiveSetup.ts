@@ -394,6 +394,8 @@ const renderPreflight = (actions: readonly SetupAction[]): void => {
       );
       writeLine(`│     Tool selection — ${pack?.label ?? action.toolFamilies}`);
     }
+    if (action.toolCatalogProfile !== undefined)
+      writeLine(`│     Tool catalog profile — ${action.toolCatalogProfile}`);
     for (const origin of action.networkOrigins ?? [])
       writeLine(`│     Downloads from: ${origin}`);
     for (const command of action.commands ?? [])
