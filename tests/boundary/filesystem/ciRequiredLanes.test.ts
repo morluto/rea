@@ -875,6 +875,8 @@ it("requires each named SQLite compatibility test while retaining both directory
     ".github/actions/npm-cache/action.yml",
     ...(await trackedWorkflowFiles("patches")),
     "scripts/prepare.mjs",
+    "scripts/rea.mjs",
+    "scripts/lib/cli-process-environment.mjs",
     "scripts/lib/release-proposal.mjs",
     "scripts/run-exact-tests.mjs",
     "scripts/lib/test-projects.mjs",
@@ -897,6 +899,10 @@ it("requires each named SQLite compatibility test while retaining both directory
   const selected = await sparseCheckoutFiles(root, rules, [
     ...inputs,
     ...unusedVerificationInputs,
+    "scripts/ci/plan.mjs",
+    "scripts/generate-completion-ledger.mjs",
+    "scripts/verify/managed/manifest.mjs",
+    "src/domain/desktop/zipArchive.fixture.ts",
     "src/application/unrelated.test.ts",
     "tests/acceptance/unrelated.test.ts",
     "tests/boundary/mcp/unrelated.test.ts",
@@ -959,7 +965,7 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
     "tests/support/analysis-efficiency/mcp-integer-report.mjs",
     "docs/.vitepress/config.ts",
     "docs/assets/readme/hero.jpg",
-    "docs/releases/7.1.0.contributions.json",
+    "docs/releases/notes.md",
     "docs/verification/analysis-efficiency/mcp-integer-allocation.json",
     "website/locales/languages.json",
     "website/public/index.html",
@@ -969,6 +975,7 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
   const selected = await sparseCheckoutFiles(root, rules, [
     ...inputs,
     ...unusedVerificationInputs,
+    "docs/releases/7.1.0.contributions.json",
     "src/application/unrelated.test.ts",
     "tests/boundary/unrelated.test.ts",
     "website/artwork/rea-social-preview.png",
@@ -1184,7 +1191,12 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     return active[0]?.with;
   };
   const source = checkout("test-source");
-  for (const job of ["test-shard", "test-shard-broad", "apple-artifacts"])
+  for (const job of [
+    "test-shard",
+    "test-shard-broad",
+    "test-shard-source",
+    "apple-artifacts",
+  ])
     expect(checkout(job)).toEqual(source);
   for (const suite of ["capabilities", "portable", "package"])
     expect(checkout("windows-curated", suite)).toEqual(source);
@@ -1261,7 +1273,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
             test_x64_checkout: patterns,
             test_windows_checkout: windows,
             test_windows_package_checkout: windowsPackage,
-            test_shard_job: job === "test-shard-broad" ? job : "test-shard",
+            test_shard_job: job.startsWith("test-shard") ? job : "test-shard",
           },
         },
       },
@@ -1280,6 +1292,9 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   expect(selection("test-shard", { arch: "X64" })).toBe(built);
   expect(selection("test-shard-broad", { patterns: x64Rules })).toBe(built);
   expect(selection("test-shard-broad", x64Inputs)).toBe(x64);
+  expect(selection("test-shard-source", { shards: sourceRules })).toBe(
+    selection("test-shard", { shards: sourceRules }),
+  );
   const sourceOnly = selection("test-source");
   expect(selection("test-source", { sources: "" })).toBe(all);
   const allocationReport =
@@ -1299,6 +1314,11 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   ];
   const development = "docs/development/testing.md";
   const notices = "licenses/npm-dependencies.txt";
+  const noticeInputs = [
+    notices,
+    "licenses/upstream-sources.json",
+    "licenses/README.md",
+  ];
   const sourceInputs = [
     ...sourcePublications,
     ...sharedDocs,
@@ -1319,7 +1339,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       sourceOnly,
       [
         ...sourceInputs,
-        notices,
+        ...noticeInputs,
         development,
         toolSummary,
         ...siteInputs,
@@ -1433,6 +1453,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   ];
   const publicationInputs = [
     ...portableInputs,
+    "assets/README.md",
     "docs/releases/notes.md",
     ...sharedSiteInputs,
   ];
@@ -1466,13 +1487,21 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     ...publicationInputs,
     ...sharedDocs,
     development,
-    notices,
+    ...noticeInputs,
     ...otherTests,
   ];
   const complete = [...builtInputs, ...sourcePublications, ...sourceTests];
   const staticInputs = [...siteInputs, toolSummary, ...complete];
+  const formatter = z
+    .object({ ignorePatterns: z.array(z.string()) })
+    .parse(JSON.parse(await readRepoFile("../../../.oxfmtrc.json")));
+  expect(formatter.ignorePatterns).toContain("CHANGELOG.md");
+  const formatted = staticInputs.filter(
+    (path) =>
+      !["CHANGELOG.md", "assets/rea-plugin.png", notices].includes(path),
+  );
   for (const [paths, suites] of [
-    [selection("static", x64Inputs), [contributions, ...staticInputs]],
+    [selection("static", x64Inputs), [contributions, ...formatted]],
     [
       typecheck,
       [
@@ -1655,6 +1684,7 @@ it("passes every lane result and only the required outputs to the gate", async (
     changes: [
       "tier",
       "test_mode",
+      "test_shard_job",
       "confirm_apple_tests",
       "qualification_run_id",
       ...(await scopeFlags()),
@@ -1715,6 +1745,7 @@ it("holds broad PR shards and native checks behind static validation", async () 
     "python",
     "build",
     "test-shard",
+    "test-shard-source",
     "test-source",
     "test",
     "docs",
@@ -1738,6 +1769,14 @@ it("holds broad PR shards and native checks behind static validation", async () 
     }
   }
   expect(jobs["test-shard"]?.needs).not.toContain("static");
+  const source = jobs["test-shard-source"];
+  expect(source?.needs).toBe("changes");
+  expect(source?.strategy).toEqual(jobs["test-shard"]?.strategy);
+  expect(
+    stepsSchema
+      .parse(source?.steps)
+      .some((step) => step.uses?.startsWith("actions/download-artifact@")),
+  ).toBe(false);
   const stepRuns = z.array(z.object({ run: z.string().optional() }));
   expect(jobs["static-deep"]?.needs).toBe("changes");
   const staticRuns = stepRuns.parse(jobs.static?.steps);
@@ -1980,7 +2019,7 @@ it("binds provider build reuse to the current run while keeping standalone dispa
   expect(jobs.build?.if).toBe(
     "needs.changes.outputs.code == 'true' || needs.changes.outputs.build_cache == 'true' || needs.changes.outputs.apple == 'true'",
   );
-  for (const name of ["test-shard", "test-shard-broad"])
+  for (const name of ["test-shard", "test-shard-broad", "test-shard-source"])
     expect(jobs[name]?.if).toBe(
       `needs.changes.outputs.code == 'true' && needs.changes.outputs.tier != 'warm' && needs.changes.outputs.test_shard_job == '${name}'`,
     );
@@ -2490,6 +2529,28 @@ it("runs a selected PR subset in planner-owned groups and still gates it", async
     stderr: expect.stringContaining("apple-artifacts"),
   });
   await expect(gate({}, ran)).resolves.toMatchObject({ stderr: "" });
+  const early = { test_shard_job: "test-shard-source" };
+  const reported = { build: "success", "test-shard-source": "success" };
+  await expect(gate(early, reported)).resolves.toMatchObject({ stderr: "" });
+  await expect(gate(early, ran)).rejects.toMatchObject({
+    stderr: expect.stringContaining("test-shard-source"),
+  });
+  for (const result of ["skipped", "failure", "cancelled"])
+    await expect(
+      gate(early, { ...ran, "test-shard-source": result }),
+    ).rejects.toMatchObject({
+      stderr: expect.stringContaining("test-shard-source"),
+    });
+  await expect(
+    gate(early, { ...reported, build: "skipped" }),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("build"),
+  });
+  await expect(
+    gate({ ...early, ...applePlan }, reported),
+  ).rejects.toMatchObject({
+    stderr: expect.stringContaining("requires test shard job"),
+  });
   for (const name of ["test-shard", "build", "test"])
     await expect(gate({}, { ...ran, [name]: "skipped" })).rejects.toMatchObject(
       {
@@ -2560,7 +2621,7 @@ it("routes fast portable shards while preserving Linux x64 test coverage", async
   ]);
   expect(linuxX64TestShards("fast", portable)).toEqual([]);
   expect(linuxX64TestShards("fast", x64)).toEqual(testShards("fast", x64));
-  for (const job of ["test-shard", "test-shard-broad"]) {
+  for (const job of ["test-shard", "test-shard-broad", "test-shard-source"]) {
     const runner = z.string().parse(jobs[job]?.["runs-on"]);
     const context = (tier: string, shard: string, x64Shards: string) => ({
       needs: { changes: { outputs: { tier, test_x64_shards: x64Shards } } },

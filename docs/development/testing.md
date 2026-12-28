@@ -1413,12 +1413,15 @@ attempt. A successful sweep requires both jobs and their nonempty reports;
 partial diagnostics and preflights do not establish complete mutation outcomes
 or qualify the release revision for mutation coverage.
 
-Static checks skip published images, videos and translation catalogs. They
-keep the release contribution JSON for formatting. Before checking comments,
-Git batches requests for missing versions by summarizing staged changes
-against each baseline. This prefetch skips Markdown, gettext catalogs, JSON
-and PNG files. The comment checker still examines the full staged diff for
-renames and reads the source files it needs.
+Static checks skip published images, videos, translation catalogs and plain
+text license files. They also skip the changelog, which Oxfmt ignores.
+The formatter still checks release contribution JSON, license metadata and
+Markdown guides.
+
+Before checking comments, Git batches requests for missing versions by
+summarizing staged changes against each baseline. This prefetch skips
+Markdown, gettext catalogs, JSON and PNG files. The checker still examines
+the full staged diff for renames and reads the source files it needs.
 
 Deep static checks and Windows typechecking share a checkout. They keep all
 tests, website JavaScript and VitePress source. They skip published pages,
@@ -1465,6 +1468,13 @@ capability and lifecycle checks each keep the tests they cite. The change
 scope test needs the reverse tools, packet capture and Rizin tests. The
 curated Windows check needs the package lane and focused package tests.
 Only selections that run these checks need those extra files.
+
+When a fast PR fits in one shard and every selected test runs from source,
+the shard can start alongside the build. It waits for the build if the plan
+includes package checks, Apple checks or Windows test candidates, or if the
+planner cannot verify the selected checkout. The required gate still checks
+the build, the selected shard and its report. SQLite checks still receive
+the built runtime when they need it.
 
 If a selected file is a symlink or its name could change a sparse pattern,
 the test and report jobs both fall back to their wider checkouts. Neither

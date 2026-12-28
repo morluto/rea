@@ -14,6 +14,7 @@ const ciSelected = args[0] === "ci-selected" || ciWindowsCurated;
 const ciFastBuilt = args[0] === "ci-fast-built";
 const ciWindowsGated = args[0] === "ci-windows-gated";
 const ciInventory = ciFastBuilt || ciWindowsGated;
+const builtProjectNames = new Set(BUILT_TEST_PROJECTS.map(({ name }) => name));
 if (ciSelected || ciInventory) args[0] = "run";
 const { filter, options } = parseCLI(["vitest", ...args]);
 if (
@@ -58,9 +59,7 @@ try {
       const path = resolve(specification.moduleId);
       if (
         ciFastBuilt &&
-        (!BUILT_TEST_PROJECTS.some(
-          ({ name }) => name === specification.project.name,
-        ) ||
+        (!builtProjectNames.has(specification.project.name) ||
           LINUX_X64_BUILT_TEST_FILES.includes(relative(process.cwd(), path)))
       )
         continue;
@@ -141,18 +140,23 @@ try {
     }
     if (
       (ciFastBuilt || (ciSelected && !vitest.config.coverage.enabled)) &&
-      shutdownSignal === undefined
-    ) {
-      const acceptance = specifications.find(
+      shutdownSignal === undefined &&
+      specifications.some(
         ({ project, moduleId }) =>
           project.name === "acceptance" &&
           (ciFastBuilt || moduleId.endsWith("Cli.test.ts")),
-      )?.project;
-      if (acceptance) {
-        const { completeDetailCommands } =
-          await import("./lib/complete-evidence.mjs");
-        acceptance.provide("cliDetailCommands", await completeDetailCommands());
-      }
+      )
+    ) {
+      const { completeDetailCommands } =
+        await import("./lib/complete-evidence.mjs");
+      const commands = await completeDetailCommands();
+      const projects = new Set(
+        specifications
+          .map(({ project }) => project)
+          .filter(({ name }) => builtProjectNames.has(name)),
+      );
+      for (const project of projects)
+        project.provide("cliDetailCommands", commands);
     }
     if (shutdownSignal === undefined)
       await vitest.runTestSpecifications(specifications);
