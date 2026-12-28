@@ -111,6 +111,9 @@ it.each([
       return `PFv${last}${last}E`;
     }).join("")}E1L`,
   ],
+  ["a lambda longer than the limit", `Z4mainEUl${"i".repeat(1000)}E_`],
+  ["a local class longer than the limit", `Z3runvE4090${"x".repeat(4090)}`],
+  ["a plain name longer than the limit", `4097${"x".repeat(4097)}`],
   ["a truncated name", "N3app9ShapeE"],
   ["trailing text", "5Shapex"],
   ["an unknown back-reference", "3BoxIS5_E"],
@@ -121,4 +124,12 @@ it.each([
   ],
 ])("leaves %s encoded", (_, encoded) => {
   expect(readItaniumTypeName(encoded)).toBeNull();
+});
+
+it("reads names of up to 4,096 characters", () => {
+  const lambda = (parameters: number): string =>
+    `Z4mainEUl${"i".repeat(parameters)}E_`;
+  expect(readItaniumTypeName(lambda(816))).toHaveLength(4096);
+  expect(readItaniumTypeName(lambda(817))).toBeNull();
+  expect(readItaniumTypeName(`4096${"x".repeat(4096)}`)).toHaveLength(4096);
 });

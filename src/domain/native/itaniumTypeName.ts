@@ -11,6 +11,7 @@ import {
 } from "./itaniumEncoding.js";
 
 const MAXIMUM_NAME_CHARACTERS = 4096;
+const SEPARATOR = ", ";
 const MAXIMUM_NESTING = 64;
 const MAXIMUM_STEPS = 65_536;
 
@@ -77,7 +78,7 @@ const argumentTexts = (list: readonly TemplateArgument[]): string =>
   list
     .flatMap((argument) => ("pack" in argument ? argument.pack : [argument]))
     .map(joined)
-    .join(", ");
+    .join(SEPARATOR);
 
 const floatText = (digits: string): string => {
   const reader = new BinaryReader(Buffer.from(digits, "hex"), false, "itanium");
@@ -110,7 +111,7 @@ class ItaniumTypeNameReader {
   read(): string | null {
     try {
       const name = this.#name(TYPE_PLACE).text;
-      return this.#position === this.text.length ? name : null;
+      return this.#position === this.text.length ? this.#bounded(name) : null;
     } catch (cause) {
       if (cause instanceof UnreadableName) return null;
       throw cause;
@@ -209,7 +210,7 @@ class ItaniumTypeNameReader {
       this.#parameters(),
     );
     if (!this.#take("E")) this.#fail();
-    return `{lambda(${parameters})#${String(this.#ordinal())}}`;
+    return this.#bounded(`{lambda(${parameters})#${String(this.#ordinal())}}`);
   }
 
   #within<Value>(scope: TemplateScope | null, read: () => Value): Value {
@@ -350,18 +351,18 @@ class ItaniumTypeNameReader {
 
   #parameters(): string {
     const parameters: string[] = [];
-    let characters = 0;
+    let characters = -SEPARATOR.length;
     while (!/^(?:$|E|[RO]E)/u.test(this.#rest(2))) {
       for (const parameter of this.#types()) {
         const text = joined(parameter);
-        characters += text.length;
+        characters += text.length + SEPARATOR.length;
         if (characters > MAXIMUM_NAME_CHARACTERS) this.#fail();
         parameters.push(text);
       }
     }
     return parameters.length === 1 && parameters[0] === "void"
       ? ""
-      : parameters.join(", ");
+      : parameters.join(SEPARATOR);
   }
 
   #rest(length: number): string {
@@ -402,7 +403,7 @@ class ItaniumTypeNameReader {
 
   #expandedPack({ start, substitutions }: EncodedType): readonly TypeText[] {
     const expanded: TypeText[] = [];
-    let characters = 0;
+    let characters = -SEPARATOR.length;
     this.#packLength = null;
     for (let index = 0; ; index += 1) {
       this.#position = start;
@@ -411,7 +412,7 @@ class ItaniumTypeNameReader {
       this.#packIndex = index;
       const element = this.#type();
       const length: number = this.#packLength ?? this.#fail();
-      characters += joined(element).length;
+      characters += joined(element).length + SEPARATOR.length;
       if (characters > MAXIMUM_NAME_CHARACTERS) this.#fail();
       if (index < length) expanded.push(element);
       if (index + 1 >= length) break;
@@ -507,10 +508,10 @@ class ItaniumTypeNameReader {
 
   #argumentList(): TemplateArgument[] {
     const list: TemplateArgument[] = [];
-    let characters = 0;
+    let characters = -SEPARATOR.length;
     while (!this.#take("E")) {
       const argument = this.#templateArgument();
-      characters += argumentTexts([argument]).length;
+      characters += argumentTexts([argument]).length + SEPARATOR.length;
       if (characters > MAXIMUM_NAME_CHARACTERS) this.#fail();
       list.push(argument);
     }
