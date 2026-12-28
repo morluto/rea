@@ -101,12 +101,48 @@ it("tunes only warm Linux ARM64 provider installs and reuses the selected build 
 const action = async (name: string): Promise<unknown> =>
   parse(await readRepoFile(`../../../.github/actions/${name}/action.yml`));
 
+const unusedVerificationInputs = [
+  "CHANGELOG.md",
+  "assets/rea-plugin.png",
+  "scripts/test-website.py",
+  "scripts/verify/advertised-schemas/tools/example.json",
+  "tests/conformance/unrelated.ts",
+  "tests/fixtures/unrelated/example.ts",
+  "tests/fixtures/unrelated.test.ts",
+  "tests/support/cli/unrelated.test.ts",
+];
+
 it("keeps each provider's focused tests and their build inputs in the checkout", async () => {
-  for (const [file, job] of [
-    ["real-evm-interface.yml", "compiler-artifact-portability"],
-    ["real-packet-capture.yml", "tshark"],
-    ["real-signal-recording.yml", "sigrok"],
-    ["real-rizin.yml", "real-rizin"],
+  for (const [file, job, fixtures] of [
+    [
+      "real-evm-interface.yml",
+      "compiler-artifact-portability",
+      ["tests/fixtures/evm/interface.ts"],
+    ],
+    [
+      "real-packet-capture.yml",
+      "tshark",
+      [
+        "tests/fixtures/pcap/offlineHttpCapture.ts",
+        "tests/fixtures/pcap/pcapTestTools.ts",
+      ],
+    ],
+    [
+      "real-signal-recording.yml",
+      "sigrok",
+      [
+        "tests/fixtures/descriptorCloseFailure.ts",
+        "tests/fixtures/cliToolDescriptorCleanup.ts",
+      ],
+    ],
+    [
+      "real-rizin.yml",
+      "real-rizin",
+      [
+        "tests/boundary/providers/RizinTestInferiorTty.ts",
+        "tests/boundary/providers/RizinDebugSessionCoverage.fixtures.ts",
+      ],
+    ],
   ] as const) {
     const { jobs } = await workflow(file);
     const steps = stepsSchema.parse(jobs[job]?.steps);
@@ -123,6 +159,9 @@ it("keeps each provider's focused tests and their build inputs in the checkout",
     expect(requested.length, file).toBeGreaterThan(0);
     const inputs = new Set([
       ...requested,
+      ...fixtures,
+      "tests/ciTestSequencer.ts",
+      "tests/processOwnershipRunner.ts",
       ...steps.flatMap((step) =>
         step.uses?.startsWith("./.github/actions/")
           ? [`${step.uses.slice(2)}/action.yml`]
@@ -146,6 +185,7 @@ it("keeps each provider's focused tests and their build inputs in the checkout",
     const root = await createTestTempDirectory("rea-focused-checkout-");
     const selected = await sparseCheckoutFiles(root, rules, [
       ...inputs,
+      ...unusedVerificationInputs,
       "docs/releases/notes.json",
       "src/domain/unrelated.test.ts",
       "tests/acceptance/unrelated.test.ts",
@@ -2574,7 +2614,11 @@ it("checks out the Android bridge once and adds the REA build only on verificati
     "scripts/verify/android/analysis.mjs",
     "scripts/verify-windows-native-artifact.mjs",
     "src/main.ts",
+    "tests/ciTestSequencer.ts",
+    "tests/processOwnershipRunner.ts",
     "tests/fixtures/temporaryDirectory.ts",
+    "tests/support/testDeadlines.ts",
+    ...(await trackedWorkflowFiles("tests/fixtures/apkSignature")),
     "tests/acceptance/apkSignatureViewsCliMcp.test.ts",
     "tsconfig.build.json",
     "turbo.json",
@@ -2597,6 +2641,7 @@ it("checks out the Android bridge once and adds the REA build only on verificati
     const selected = await sparseCheckoutFiles(root, rules, [
       ...bridge,
       ...runtime,
+      ...unusedVerificationInputs,
       "docs/releases/notes.json",
       "src/android/AndroidNativeInventory.test.ts",
       "tests/acceptance/other.test.ts",

@@ -133,7 +133,17 @@ jobs:
             !/docs/
             /docs/apk-signature.md
             !/website/
+            !/CHANGELOG.md
+            !/assets/rea-plugin.png
+            !/scripts/*website*.py
+            !/scripts/verify/advertised-schemas/
             !/src/**/*.test.ts
+            !/tests/*/
+            /tests/support/
+            /tests/fixtures/*.ts
+            /tests/conformance/android/
+            /tests/fixtures/android/
+            /tests/fixtures/apkSignature/
             !/tests/**/*.test.ts
             /tests/acceptance/apkSignatureViewsCliMcp.test.ts
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
