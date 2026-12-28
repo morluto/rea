@@ -152,7 +152,8 @@ jobs:
           ref: &classifier-ref ${{ inputs.source_sha || (github.event_name != 'pull_request' && github.sha) || '' }}
           fetch-depth: >-
             ${{ env.CI_COMPARE_MAIN == 'true' && '0' ||
-            github.event_name == 'pull_request' && env.CI_FULL != 'true' && 32 || 1 }}
+            github.event_name == 'pull_request' && env.CI_FULL != 'true' &&
+            (github.event.pull_request.head.repo.fork && 1024 || 32) || 1 }}
           filter: &classifier-filter ${{ env.CI_COMPARE_MAIN == 'true' && 'tree:0' || 'blob:none' }}
           sparse-checkout-cone-mode: false
           sparse-checkout: &classifier-paths |

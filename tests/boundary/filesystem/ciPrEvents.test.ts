@@ -485,9 +485,19 @@ it("selects history and tree filters for each comparison", async () => {
   expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
   expect(checkout?.["persist-credentials"] ?? true).toBe(true);
   const profiles = new Map<boolean, string>();
-  for (const [event, full, fullOnPush, schedule, expectedDepth, fastPr] of [
-    ["pull_request", false, false, "", 32, true],
-    ["pull_request", true, false, "", 1, false],
+  for (const [
+    event,
+    full,
+    fullOnPush,
+    schedule,
+    expectedDepth,
+    fastPr,
+    fork,
+  ] of [
+    ["pull_request", false, false, "", 32, true, false],
+    ["pull_request", false, false, "", 1024, true, true],
+    ["pull_request", true, false, "", 1, false, false],
+    ["pull_request", true, false, "", 1, false, true],
     ["push", false, false, "", 1, false],
     ["push", false, true, "", 0, false],
     ["schedule", false, false, fastSweep, 0, false],
@@ -495,7 +505,11 @@ it("selects history and tree filters for each comparison", async () => {
     ["workflow_dispatch", false, false, "", 1, false],
   ] as const) {
     const trigger = {
-      github: { event_name: event, event: { schedule }, sha: "event-sha" },
+      github: {
+        event_name: event,
+        event: { schedule, pull_request: { head: { repo: { fork } } } },
+        sha: "event-sha",
+      },
       vars: { REA_CI_FULL_ON_PUSH: String(fullOnPush) },
       inputs: { source_sha: "" },
     };

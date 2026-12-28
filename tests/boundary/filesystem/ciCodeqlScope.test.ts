@@ -215,8 +215,12 @@ it("uses the scope in a bounded workflow gated on administrator activation", () 
     step.uses?.startsWith("actions/checkout@"),
   );
   const history = steps.find((step) => step.id === "history");
+  const depth = z.string().parse(initial?.with?.["fetch-depth"]);
+  for (const fork of [true, false]) {
+    const event = { pull_request: { head: { repo: { fork } } } };
+    expect(conditionValue(depth, { github: { event } })).toBe(fork ? 1024 : 32);
+  }
   expect(initial?.with).toMatchObject({
-    "fetch-depth": 32,
     "persist-credentials": false,
     filter: "blob:none",
   });
