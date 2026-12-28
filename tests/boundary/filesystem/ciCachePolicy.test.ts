@@ -1149,6 +1149,59 @@ it("shares the portable build cache for confirmed Windows tests", () => {
   }
 });
 
+it("keeps the JVM build, Java fixtures and named suites in each matrix checkout", async () => {
+  for (const [file, job] of [
+    ["real-jvm-archives.yml", "archive-selection"],
+    ["real-jvm-class-identity.yml", "class-identity"],
+    ["real-jvm-source.yml", "source"],
+  ] as const) {
+    const entry = workflows.find((item) => item.file === file);
+    const steps = entry?.workflow.jobs?.[job]?.steps ?? [];
+    const checkout = steps.find((step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    )?.with;
+    expect(checkout?.["sparse-checkout-cone-mode"], file).toBe(false);
+    const rules = z.string().parse(checkout?.["sparse-checkout"]);
+    const requested = new Set(
+      steps.flatMap((step) =>
+        typeof step.run === "string"
+          ? (step.run.match(/\btests\/[\w./-]+\.(?:java|test\.ts)\b/gu) ?? [])
+          : [],
+      ),
+    );
+    expect(requested.size > 0, file).toBe(job !== "source");
+    const inputs = [
+      ".github/actions/npm-cache/action.yml",
+      ".agents/skills/reverse-engineer-anything/SKILL.md",
+      "package-lock.json",
+      "patches/release-please.patch",
+      "scripts/prepare.mjs",
+      "scripts/verify-jvm.mjs",
+      "scripts/verify/jvm/fetch-vineflower.sh",
+      "src/main.ts",
+      "src/application/java/JvmDebugMetadataService.ts",
+      "tsconfig.build.json",
+      "turbo.json",
+      ...requested,
+    ];
+    const support = [
+      "tests/fixtures/jvmDebugClass.ts",
+      "tests/support/testDeadlines.ts",
+    ];
+    const root = await createTestTempDirectory("rea-jvm-checkout-");
+    const selected = await sparseCheckoutFiles(root, rules, [
+      ...inputs,
+      ...support,
+      "docs/releases/notes.json",
+      "website/worker.mjs",
+      "src/adb/AdbCommand.test.ts",
+      "tests/acceptance/applications/unrelated.test.ts",
+    ]);
+    if (job !== "source") inputs.push(...support);
+    expect(selected, file).toEqual(inputs.toSorted());
+  }
+});
+
 it("keeps Windows build and verifier inputs in every standalone native checkout", async () => {
   const nativeFiles = (
     await workflowGit(repository, ["ls-files", "-z", "--", "native/windows"])
