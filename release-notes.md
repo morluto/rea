@@ -3721,6 +3721,7 @@
 * **ci:** skip coverage packages for passing fast reports ([#26186](https://github.com/morluto/rea/issues/26186)) ([0224711](https://github.com/morluto/rea/commit/022471168d80728e0ed64348e527f75df21c50ce))
 * **ci:** skip disposable Knip analysis caches on GitHub Actions ([#25806](https://github.com/morluto/rea/issues/25806)) ([9fbc4c8](https://github.com/morluto/rea/commit/9fbc4c878578d78b0ad466971760868eb6969d29))
 * **ci:** skip duplicate npm audits on matching test shards ([#20774](https://github.com/morluto/rea/issues/20774)) ([29f9216](https://github.com/morluto/rea/commit/29f9216ff8800a454403e0289829fa3da9d3870c))
+* **ci:** skip excluded fixtures and generated summaries in CodeQL checkouts ([#26354](https://github.com/morluto/rea/issues/26354)) ([072fc8c](https://github.com/morluto/rea/commit/072fc8c8ab37931ab25ec78641e9cb0993908cd5))
 * **ci:** skip excluded test files in production CodeQL checkouts ([#26085](https://github.com/morluto/rea/issues/26085)) ([54a4a0c](https://github.com/morluto/rea/commit/54a4a0c488f54c4f3bcf8eab1f817f7d9c8ad046))
 * **ci:** skip glob checks across distinct top-level directories ([#23487](https://github.com/morluto/rea/issues/23487)) ([840222d](https://github.com/morluto/rea/commit/840222d18bc814e11b84def5820fb77f1246923a))
 * **ci:** skip impossible matches in architecture text guards ([#24923](https://github.com/morluto/rea/issues/24923)) ([5ba2e4d](https://github.com/morluto/rea/commit/5ba2e4d12e9a293a17a8a1eff6c3f046145a52b6))
