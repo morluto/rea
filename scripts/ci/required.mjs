@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { win32 } from "node:path";
 
-import { CI_FLAGS, CI_LANES, testShardJob } from "./scopes.mjs";
+import { CI_FLAGS, CI_LANES, testShardJob } from "./lanes.mjs";
 import { recordQualification } from "./qualification.mjs";
 import { isGitHubId } from "./workflow-run.mjs";
 

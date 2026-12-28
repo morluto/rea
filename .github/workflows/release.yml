@@ -87,6 +87,19 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.nvmrc
+            /.npmrc
+            /package.json
+            /package-lock.json
+            /npm-shrinkwrap.json
+            /.github/actions/npm-cache/
+            /patches/
+            /scripts/prepare.mjs
+            /scripts/release-proposal.mjs
+            /scripts/lib/release-*.mjs
+            /src/main.ts
           persist-credentials: false
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
