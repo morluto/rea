@@ -326,6 +326,9 @@ it("schedules Windows capability, compiler, installed package, and portable chec
     "--reporter=./scripts/ci/test-timing-reporter.mjs",
   );
   expect(portableCommandSteps[0]?.run).toMatch(
+    /\nif \(\$LASTEXITCODE -ne 0\) \{ exit \$LASTEXITCODE \}.*\$report\.selectionPassed -is \[bool\] -and \$report\.selectionPassed.*'selection_passed=true' >> \$env:GITHUB_OUTPUT/su,
+  );
+  expect(portableCommandSteps[0]?.run).toMatch(
     /^npx vitest run .*\btests\/process-global\/portableCommand\.test\.ts\b/u,
   );
   expect(portableCommandSteps[0]?.run).not.toMatch(

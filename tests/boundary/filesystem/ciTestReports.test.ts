@@ -2842,13 +2842,12 @@ it("recovers complete module costs from real blob reports without executing test
   const reporter = fileURLToPath(
     new URL("../../../scripts/ci/test-timing-reporter.mjs", import.meta.url),
   );
-  const output = join(root, "step-output");
+  const timings = join(root, "test-timings.json");
   const run = (args: string[], files = [sample]) =>
     execute(process.execPath, [vitest, ...args, "--config", config], {
       cwd: root,
       env: {
         ...process.env,
-        GITHUB_OUTPUT: output,
         CI_CURATED_WINDOWS_SELECTION: JSON.stringify({
           version: 3,
           mode: "selected",
@@ -2860,9 +2859,10 @@ it("recovers complete module costs from real blob reports without executing test
       timeout: runningTestDeadline(),
     });
   await run(["run", "--reporter=blob", `--reporter=${reporter}`]);
-  expect(await readFile(output, "utf8")).toBe("selection_passed=true\n");
-  await rm(join(root, "test-timings.json"));
-  await writeFile(output, "");
+  expect(JSON.parse(await readFile(timings, "utf8"))).toMatchObject({
+    selectionPassed: true,
+  });
+  await rm(timings);
   expect(await readFile(join(root, "executed"), "utf8")).toBe("yes");
   await rm(join(root, "executed"));
   await run(
@@ -2874,10 +2874,10 @@ it("recovers complete module costs from real blob reports without executing test
     ],
     [sample, "tests/missing.test.ts"],
   );
-  expect(await readFile(output, "utf8")).toBe("");
   await expect(readFile(join(root, "executed"))).rejects.toMatchObject({
     code: "ENOENT",
   });
+  const merged = JSON.parse(await readFile(timings, "utf8")) as unknown;
   const report = z
     .object({
       version: z.literal(1),
@@ -2890,11 +2890,10 @@ it("recovers complete module costs from real blob reports without executing test
         }),
       ),
     })
-    .parse(JSON.parse(await readFile(join(root, "test-timings.json"), "utf8")));
-  expect(
-    JSON.parse(await readFile(join(root, "test-timings.json"), "utf8")),
-  ).toMatchObject({
+    .parse(merged);
+  expect(merged).toMatchObject({
     reason: "passed",
+    selectionPassed: false,
     unhandledErrors: 0,
     files: [{ state: "passed" }],
   });
@@ -2942,10 +2941,8 @@ it("recovers complete module costs from real blob reports without executing test
   await expect(
     run(["--merge-reports", `--reporter=${reporter}`]),
   ).rejects.toMatchObject({ code: 1 });
-  expect(await readFile(output, "utf8")).toBe("");
-  const failed = JSON.parse(
-    await readFile(join(root, "test-timings.json"), "utf8"),
-  ) as unknown;
+  const failed = JSON.parse(await readFile(timings, "utf8")) as unknown;
+  expect(failed).not.toHaveProperty("selectionPassed");
   expect(failed).toMatchObject({
     version: 1,
     success: false,

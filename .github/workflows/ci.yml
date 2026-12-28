@@ -1504,6 +1504,15 @@ jobs:
           tests/boundary/filesystem/directoryArtifactReaderOpen.test.ts
           tests/boundary/filesystem/javascriptPackagePrecedence.test.ts
           tests/boundary/filesystem/javascriptArtifactContentIdentity.test.ts
+
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if ($env:CI_CURATED_WINDOWS_SELECTION -and (Test-Path -LiteralPath test-timings.json)) {
+            $report = Get-Content -LiteralPath test-timings.json -Raw | ConvertFrom-Json
+            if ($report.selectionPassed -is [bool] -and $report.selectionPassed) {
+              'selection_passed=true' >> $env:GITHUB_OUTPUT
+            }
+          }
       - name: Run affected tests on Windows x64
         if: >-
           matrix.suite == 'capabilities' && needs.build.outputs.windows_test_selection != '' &&

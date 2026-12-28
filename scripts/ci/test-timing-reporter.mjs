@@ -1,4 +1,4 @@
-import { appendFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { relative, sep } from "node:path";
 
 import { parseTestSelection } from "./test-selection.mjs";
@@ -32,30 +32,32 @@ export default class TestTimingReporter {
     });
     const success = reason === "passed" && errors.length === 0;
     const root = process.cwd();
+    const selection = process.env.CI_CURATED_WINDOWS_SELECTION;
+    let selectionPassed;
+    if (success && selection) {
+      const plan = parseTestSelection(selection);
+      const paths = files.map(({ name }) =>
+        relative(root, name).split(sep).join("/"),
+      );
+      selectionPassed =
+        plan.mode === "selected" &&
+        plan.shards === 1 &&
+        files.every(({ state }) => state === "passed") &&
+        new Set(paths.map((path) => path.toLowerCase())).size ===
+          files.length &&
+        plan.files.every((file) => paths.includes(file));
+    }
     await writeFile(
       "test-timings.json",
       JSON.stringify({
         version: 1,
         root,
         success,
+        selectionPassed,
         reason,
         unhandledErrors: errors.length,
         files,
       }),
     );
-    const selection = process.env.CI_CURATED_WINDOWS_SELECTION;
-    const output = process.env.GITHUB_OUTPUT;
-    if (!selection || !output || !success) return;
-    const plan = parseTestSelection(selection);
-    if (plan.mode !== "selected" || plan.shards !== 1) return;
-    const paths = files.map(({ name }) =>
-      relative(root, name).split(sep).join("/"),
-    );
-    if (
-      files.every(({ state }) => state === "passed") &&
-      new Set(paths.map((path) => path.toLowerCase())).size === files.length &&
-      plan.files.every((file) => paths.includes(file))
-    )
-      await appendFile(output, "selection_passed=true\n");
   }
 }
