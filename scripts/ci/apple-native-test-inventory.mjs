@@ -65,10 +65,11 @@ if (
   });
   if (both) {
     const files = [...inventory.compiler, ...inventory.packaged];
-    const checkout = gitRepository().regularFilesAtHead(files)
-      ? testCheckout(["!/**/*.test.ts"], files)
-      : "";
-    lines.push("checkout=" + checkout);
+    const regular = gitRepository().regularFilesAtHead(files);
+    for (const [name, tests] of Object.entries(inventory)) {
+      const checkout = regular ? testCheckout([], tests) : "";
+      lines.push(`${name}_checkout=${checkout}`);
+    }
   }
   console.log(lines.join("\n"));
 }

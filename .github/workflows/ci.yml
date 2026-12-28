@@ -308,8 +308,9 @@ jobs:
             ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS && '!/**/*.test.ts' || '' }}
             ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS || '' }}
             ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS && env.SHARD_INPUTS || '' }}
-            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'formats' && '!/**/*.test.ts' || '' }}
-            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'tests' && env.APPLE_TEST_CHECKOUT && fromJSON(env.APPLE_TEST_CHECKOUT) || '' }}
+            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE != 'selected' && env.APPLE_COMPILER_CHECKOUT && env.APPLE_PACKAGED_CHECKOUT && '!/**/*.test.ts' || '' }}
+            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == env.APPLE_COMPILER_SUITE && env.APPLE_COMPILER_CHECKOUT && fromJSON(env.APPLE_COMPILER_CHECKOUT) || '' }}
+            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'tests' && env.APPLE_PACKAGED_CHECKOUT && fromJSON(env.APPLE_PACKAGED_CHECKOUT) || '' }}
             ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'portable' && '!/**/*.test.ts' || '' }}
             ${{ github.job == 'windows-curated' && (env.NATIVE_SUITE == 'capabilities' || env.NATIVE_SUITE == 'package') && needs.changes.outputs.test_windows_checkout && fromJSON(needs.changes.outputs.test_windows_checkout) || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -791,7 +792,8 @@ jobs:
       apple_test_gate: ${{ steps.apple-tests.outputs.apple }}
       apple_compiler_tests: ${{ steps.apple-inventory.outputs.compiler }}
       apple_packaged_tests: ${{ steps.apple-inventory.outputs.packaged }}
-      apple_test_checkout: ${{ steps.apple-inventory.outputs.checkout }}
+      apple_compiler_checkout: ${{ steps.apple-inventory.outputs.compiler_checkout }}
+      apple_packaged_checkout: ${{ steps.apple-inventory.outputs.packaged_checkout }}
       windows_test_selection: ${{ steps.windows-tests.outputs.selection }}
       windows_curated: >-
         ${{ needs.changes.outputs.package == 'true' || steps.windows-tests.outputs.selection != '' }}
@@ -1434,7 +1436,9 @@ jobs:
     if: needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false'
     env:
       NATIVE_SUITE: ${{ matrix.suite }}
-      APPLE_TEST_CHECKOUT: ${{ needs.build.outputs.apple_test_checkout }}
+      APPLE_COMPILER_SUITE: ${{ contains(fromJSON(needs.changes.outputs.apple_suites), 'formats') && 'formats' || 'tests' }}
+      APPLE_COMPILER_CHECKOUT: ${{ needs.build.outputs.apple_compiler_checkout }}
+      APPLE_PACKAGED_CHECKOUT: ${{ needs.build.outputs.apple_packaged_checkout }}
     strategy:
       fail-fast: false
       matrix:
@@ -1463,26 +1467,28 @@ jobs:
         env:
           CI_TEST_SELECTION: ${{ needs.changes.outputs.test_selection }}
         run: node scripts/ci/test-group.mjs focused-selected
-      - name: Verify Apple artifact formats and metadata
-        if: matrix.suite == 'formats'
-        env:
-          REA_ARTIFACT_NODE_COMPILE_CACHE: ${{ runner.temp }}/rea-artifact-node-cache
-        run: |
-          node --run build:cached
-          node scripts/verify/apple/keyed-archive.mjs
-          node scripts/verify/apple/asset-catalog.mjs
-          node scripts/verify/apple/macos-bundle.mjs
-          node scripts/verify/apple/legacy-simulator.mjs
-          node scripts/verify/apple/dispatch.mjs
-          node scripts/verify/apple/interface-builder.mjs
       - name: Run native Apple, iNES, and process boundary regressions
-        if: matrix.suite == 'tests'
+        if: matrix.suite == env.APPLE_COMPILER_SUITE
         env:
           TEST_FILES: ${{ needs.build.outputs.apple_compiler_tests }}
           NODE_COMPILE_CACHE: ${{ runner.temp }}/vitest-bytecode
         run: &apple-focused-tests |
           read -r -a tests <<< "${TEST_FILES:?}"
           node --run test:focused -- "${tests[@]}"
+      - name: Verify Apple artifact formats and metadata
+        if: matrix.suite == 'formats'
+        env:
+          REA_ARTIFACT_NODE_COMPILE_CACHE: ${{ runner.temp }}/rea-artifact-node-cache
+        run: |
+          node scripts/verify/apple/keyed-archive.mjs
+          node scripts/verify/apple/asset-catalog.mjs
+          node scripts/verify/apple/macos-bundle.mjs
+          node scripts/verify/apple/legacy-simulator.mjs
+          node scripts/verify/apple/dispatch.mjs
+          node scripts/verify/apple/interface-builder.mjs
+      - name: Restore the build when the compiler tests run on the formats job
+        if: matrix.suite == 'tests' && matrix.suite != env.APPLE_COMPILER_SUITE
+        run: node --run build:cached
       - name: Build the packaged process ownership helper for the artifact tests
         if: matrix.suite == 'tests'
         run: node scripts/ci/prepare-apple-test-helper.mjs

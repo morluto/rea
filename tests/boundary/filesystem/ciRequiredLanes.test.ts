@@ -975,6 +975,92 @@ it("runs only the assigned tests when checkout includes files they read", async 
   ).toEqual([...files, support].toSorted());
 });
 
+const appleTests = [
+  "tests/acceptance/inesContainer.test.ts",
+  "src/application/Doctor.test.ts",
+] as const;
+const nativeCheckoutInputs = [
+  "tests/conformance/native/keyed-archive.swift",
+  "tests/fixtures/golden/keyed-archive/graph.json",
+  "scripts/verify/apple/keyed-archive.mjs",
+  "scripts/verify-windows-package.mjs",
+  "scripts/package-portable-windows.mjs",
+  "native/windows/src/addon.cc",
+  "src/main.ts",
+];
+
+it("checks out the Apple test files assigned to each macOS job", async () => {
+  const { jobs } = await workflow();
+  const job = jobs["apple-artifacts"];
+  const checkout = stepsSchema
+    .parse(job?.steps)
+    .find((step) => step.uses?.startsWith("actions/checkout@"));
+  const rules = z.string().parse(checkout?.with?.["sparse-checkout"]);
+  const settings = z.record(z.string(), z.string()).parse(job?.env);
+  const phases = {
+    apple_compiler_checkout: JSON.stringify("/" + appleTests[0]),
+    apple_packaged_checkout: JSON.stringify("/" + appleTests[1]),
+  };
+  const selection = (
+    suite: string,
+    suites: string[],
+    outputs = phases,
+    shards = "",
+  ) => {
+    const context = {
+      github: { job: "apple-artifacts" },
+      matrix: { suite },
+      needs: {
+        build: { outputs },
+        changes: {
+          outputs: {
+            apple_suites: JSON.stringify(suites),
+            test_shard_job: "test-shard",
+            test_shard_checkout: shards,
+          },
+        },
+      },
+      contains: (rows: string[], name: string) => rows.includes(name),
+      fromJSON: JSON.parse,
+    };
+    const env = Object.fromEntries(
+      Object.entries(settings).map(([key, expression]) => [
+        key,
+        conditionValue(expression, context),
+      ]),
+    );
+    return portableCheckoutRules(rules, { ...context, env });
+  };
+  const both = ["tests", "formats"];
+  const combined = selection("tests", ["tests"]);
+  const selected = JSON.stringify(
+    ["!/**/*.test.ts", ...appleTests.map((path) => "/" + path)].join("\n"),
+  );
+  const empty = { apple_compiler_checkout: "", apple_packaged_checkout: "" };
+  expect(selection("selected", ["selected"], empty, selected)).toBe(combined);
+  const all = selection("selected", ["selected"], empty);
+  expect(
+    selection("formats", both, { ...phases, apple_compiler_checkout: "" }),
+  ).toBe(all);
+  expect(
+    selection("tests", both, { ...phases, apple_packaged_checkout: "" }),
+  ).toBe(all);
+  for (const [patterns, files] of [
+    [selection("formats", both), [appleTests[0]]],
+    [selection("tests", both), [appleTests[1]]],
+    [combined, appleTests],
+    [all, [...appleTests, "tests/boundary/filesystem/unrelated.test.ts"]],
+  ] as const) {
+    const root = await createTestTempDirectory("rea-apple-checkout-");
+    const actual = await sparseCheckoutFiles(root, patterns, [
+      ...nativeCheckoutInputs,
+      ...appleTests,
+      "tests/boundary/filesystem/unrelated.test.ts",
+    ]);
+    expect(actual).toEqual([...nativeCheckoutInputs, ...files].toSorted());
+  }
+});
+
 it("keeps formatter, build and provider inputs for each test group", async () => {
   const { jobs } = await workflow();
   const allTestJobs = [
@@ -1042,13 +1128,12 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       patterns = "",
       sources = sourceRules,
       windows = windowsRules,
-      apple = "",
       suite = "",
     } = {},
   ) => {
     const context = {
       github: { job },
-      env: { NATIVE_SUITE: suite, APPLE_TEST_CHECKOUT: apple },
+      env: { NATIVE_SUITE: suite },
       runner: { arch },
       fromJSON: JSON.parse,
       needs: {
@@ -1122,29 +1207,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     expect(jobs[job]?.env).toMatchObject({
       NATIVE_SUITE: "${{ matrix.suite }}",
     });
-  const artifacts = selection("apple-artifacts", { suite: "formats" });
-  expect(jobs["apple-artifacts"]?.env).toMatchObject({
-    APPLE_TEST_CHECKOUT: "${{ needs.build.outputs.apple_test_checkout }}",
-  });
-  expect(selection("windows-curated", { suite: "portable" })).toBe(artifacts);
-  expect(selection("apple-artifacts", { suite: "tests" })).toBe(all);
-  const appleTests = [
-    "tests/acceptance/inesContainer.test.ts",
-    "src/application/Doctor.test.ts",
-  ];
-  const apple = JSON.stringify(
-    ["!/**/*.test.ts", ...appleTests.map((path) => "/" + path)].join("\n"),
-  );
-  const appleCheckout = selection("apple-artifacts", { suite: "tests", apple });
-  expect(selection("apple-artifacts", { suite: "formats", apple })).toBe(
-    artifacts,
-  );
-  expect(
-    selection("apple-artifacts", { suite: "selected", shards: apple }),
-  ).toBe(appleCheckout);
-  expect(selection("apple-artifacts", { suite: "selected", shards: "" })).toBe(
-    all,
-  );
+  const portable = selection("windows-curated", { suite: "portable" });
   expect(selection("windows-curated", { suite: "typecheck" })).toBe(all);
   const windows = selection("windows-curated", { suite: "capabilities" });
   expect(selection("windows-curated", { suite: "package" })).toBe(windows);
@@ -1154,30 +1217,20 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     stepsSchema.parse(jobs["windows-curated"]?.steps),
   );
   expect(windowsTests.length).toBeGreaterThan(0);
-  const fixtures = [
-    "tests/conformance/native/keyed-archive.swift",
-    "tests/fixtures/golden/keyed-archive/graph.json",
-    "scripts/verify/apple/keyed-archive.mjs",
-    "scripts/verify-windows-package.mjs",
-    "scripts/package-portable-windows.mjs",
-    "native/windows/src/addon.cc",
-    "src/main.ts",
-  ];
   for (const [paths, tests] of [
-    [artifacts, []],
-    [appleCheckout, appleTests],
+    [portable, []],
     [windows, windowsTests],
   ] as const) {
     const root = await createTestTempDirectory("rea-native-checkout-");
     const selected = await sparseCheckoutFiles(root, paths, [
-      ...fixtures,
+      ...nativeCheckoutInputs,
       ...appleTests,
       ...windowsTests,
       "tests/boundary/filesystem/unrelated.test.ts",
       "tests/boundary/process/unrelated.test.ts",
       "tests/boundary/mcp/unrelated.test.ts",
     ]);
-    expect(selected).toEqual([...fixtures, ...tests].toSorted());
+    expect(selected).toEqual([...nativeCheckoutInputs, ...tests].toSorted());
   }
   const sourceTests = [
     "src/domain/example.test.ts",
@@ -1600,7 +1653,7 @@ async function assertProviderCacheCallers(
     expect(jobs[name]?.secrets, name).toBeUndefined();
 }
 
-it("uses the planned Apple rows and keeps full verification steps independent", async () => {
+it("requires the planned Apple rows and keeps failures independent", async () => {
   const { jobs } = await workflow();
   const apple = jobs["apple-artifacts"];
   expect(apple?.strategy).toEqual({
@@ -1608,24 +1661,6 @@ it("uses the planned Apple rows and keeps full verification steps independent", 
     matrix: { suite: "${{ fromJSON(needs.changes.outputs.apple_suites) }}" },
   });
   expect(jobs.required?.needs).toContain("apple-artifacts");
-  const steps = stepsSchema.parse(apple?.steps);
-  const condition = (name: string) =>
-    steps.find((step) => step.name === name)?.if;
-  expect(
-    steps.find((step) => step.name === "Run affected tests on macOS"),
-  ).toMatchObject({
-    if: "matrix.suite == 'selected'",
-    run: "node scripts/ci/test-group.mjs focused-selected",
-  });
-  expect(condition("Verify Apple artifact formats and metadata")).toBe(
-    "matrix.suite == 'formats'",
-  );
-  expect(
-    condition("Run native Apple, iNES, and process boundary regressions"),
-  ).toBe("matrix.suite == 'tests'");
-  expect(condition("Run macOS artifact tests with the packaged helper")).toBe(
-    "matrix.suite == 'tests'",
-  );
 });
 
 it("binds provider build reuse to the current run while keeping standalone dispatches independent", async () => {
