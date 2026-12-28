@@ -944,13 +944,14 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
   });
   const output = join(directory, "scope-output");
   const builtOutput = await readFile(output, "utf8");
+  const inputs = [...owners, ...checked, "docs/readme/README_zh.md"];
   expect(
     await sparseCheckoutFiles(
       await createTestTempDirectory("rea-health-checkout-", onTestFinished),
       ["/*", shardCheckout(builtOutput)].join("\n"),
-      [...owners, ...checked, unrelated],
+      [...inputs, unrelated, "docs/development/testing.md"],
     ),
-  ).toEqual([...owners, ...checked].toSorted());
+  ).toEqual(inputs.toSorted());
   expect(builtOutput).toContain("test_source_checkout=\n");
   expect(
     await runPlanScript(directory, base, head, { full: true }),
@@ -985,6 +986,7 @@ it("keeps nested test inputs, provider references and Windows files in selected 
   const base = await change(directory, [...windows, ...nested, ...unrelated]);
   const selected = [
     "src/domain/selected.test.ts",
+    "tests/boundary/process/packageNoticeLinks.test.ts",
     "tests/conformance/cursorPlugin.test.ts",
     "tests/conformance/providerCapabilityConformance.test.ts",
     "tests/evaluation/ciTestSelection.test.ts",
@@ -1002,6 +1004,9 @@ it("keeps nested test inputs, provider references and Windows files in selected 
     ...nested,
     ...windows,
     "assets/rea-plugin.png",
+    ".cursor-plugin/plugin.json",
+    "licenses/npm-runtime-notices.txt",
+    "docs/getting-started/installation.md",
     "src/adb/AdbCommand.test.ts",
     "tests/boundary/mcp/adbDeviceProperties.test.ts",
   ];
@@ -1009,7 +1014,13 @@ it("keeps nested test inputs, provider references and Windows files in selected 
     await sparseCheckoutFiles(
       await createTestTempDirectory("rea-inventory-checkout-", onTestFinished),
       ["/*", rules].join("\n"),
-      [...inputs, ...unrelated, "CHANGELOG.md"],
+      [
+        ...inputs,
+        ...unrelated,
+        "CHANGELOG.md",
+        "docs/readme/README_zh.md",
+        "docs/verification/analysis-efficiency/mcp-integer-allocation.json",
+      ],
     ),
   ).toEqual(inputs.toSorted());
 });
@@ -2157,6 +2168,14 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
     "!/**/*.test.ts",
     "!/CHANGELOG.md",
     "!/assets/rea-plugin.png",
+    "!/.cursor-plugin/",
+    "!/licenses/",
+    "!/docs/readme/",
+    "!/docs/verification/analysis-efficiency/",
+    "!/docs/development/",
+    "!/docs/getting-started/",
+    "!/docs/providers/",
+    "!/docs/reference/",
     ...many
       .slice(0, 101)
       .toSorted()

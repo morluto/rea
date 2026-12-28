@@ -431,7 +431,11 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
   const availability =
     "tests/boundary/mcp/hostRestrictedAvailabilityMcp.test.ts";
   const unavailableCompiler = "tests/acceptance/darwinAvailabilityMcp.test.ts";
-  const artifact = "tests/boundary/cli/rawDiskImageCli.test.ts";
+  const notices = "tests/boundary/process/packageNoticeLinks.test.ts";
+  const packaged = [
+    "tests/boundary/cli/rawDiskImageCli.test.ts",
+    "tests/conformance/cursorPlugin.test.ts",
+  ];
   const directory = await fixtureRepository(
     Object.fromEntries(
       [
@@ -440,7 +444,8 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
         setupCase,
         availability,
         unavailableCompiler,
-        artifact,
+        notices,
+        ...packaged,
       ].map((name) => [name, FIXTURES["darwinSkip.test.ts"]]),
     ),
   );
@@ -463,17 +468,29 @@ it("runs every Apple test once and keeps compiler-sensitive cases on the fallbac
       setupCase,
       availability,
       unavailableCompiler,
+      notices,
     ]),
   );
   expect(compiler.filter((file) => file === explicit)).toHaveLength(1);
-  expect(await tests("packaged")).toBe(artifact);
-  const checkout = compiler.map((path) => "/" + path).join("\n");
+  expect((await tests("packaged")).split(" ")).toEqual(packaged);
+  const checkout = (files: string[]) =>
+    JSON.stringify(
+      [
+        "!/CHANGELOG.md",
+        "!/docs/readme/",
+        "!/docs/verification/analysis-efficiency/",
+        "!/docs/development/",
+        "!/docs/providers/",
+        "!/docs/reference/",
+        ...files.map((path) => "/" + path),
+      ].join("\n"),
+    );
   expect(await tests("--github-output")).toBe(
     [
       "compiler=" + compiler.join(" "),
-      "packaged=" + artifact,
-      "compiler_checkout=" + JSON.stringify(checkout),
-      "packaged_checkout=" + JSON.stringify("/" + artifact),
+      "packaged=" + packaged.join(" "),
+      "compiler_checkout=" + checkout(compiler),
+      "packaged_checkout=" + checkout(packaged),
     ].join("\n"),
   );
   await workflowGit(directory, ["rm", explicit]);
