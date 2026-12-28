@@ -77,6 +77,9 @@ const openKunaDirectory = async (
       new AnalysisProviderRegistry([provider], "kuna"),
     ),
     schemaValidator: schemas,
+    serverOptions: {
+      environment: { ...process.env, REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact" },
+    },
   });
   onTestFinished(async () => {
     await close();
