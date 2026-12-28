@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 from textwrap import dedent
-from threading import Thread
+from threading import Barrier, Thread
 import unittest
 from unittest.mock import patch
 from http.server import ThreadingHTTPServer
@@ -1473,6 +1473,43 @@ class WebsiteSearchChecks(unittest.TestCase):
 
 
 class WebsiteMaintenanceChecks(unittest.TestCase):
+    def test_check_overlaps_readers_only_after_preparation_and_requires_both(self):
+        readers = {"verify-website.py", "test-website.py"}
+        for failure in (None, "prepare-website.py", *sorted(readers)):
+            started = []
+            ready = Barrier(2, timeout=10)
+
+            def run_script(root, name):
+                started.append(name)
+                if name in readers:
+                    ready.wait()
+                if name == failure:
+                    raise subprocess.CalledProcessError(7, [name])
+
+            with (
+                self.subTest(failure=failure),
+                patch.object(sys, "argv", ["website.py", "check"]),
+                patch.object(WEBSITE, "sync_pages") as sync,
+                patch.object(WEBSITE, "run_script", run_script),
+                patch.object(WEBSITE.subprocess, "run") as node,
+            ):
+                self.assertEqual(WEBSITE.main(), 7 if failure else 0)
+                sync.assert_called_once_with(ROOT, check=True)
+                self.assertEqual(started[0], "prepare-website.py")
+                if failure == "prepare-website.py":
+                    self.assertEqual(len(started), 1)
+                else:
+                    self.assertCountEqual(started[1:3], readers)
+                if failure:
+                    self.assertLessEqual(len(started), 3)
+                    node.assert_not_called()
+                else:
+                    self.assertEqual(started[3:], [
+                        "test-website-agents.py", "test-website-files.py",
+                        "test-website-head.py", "test-website-links.py",
+                    ])
+                    node.assert_called_once()
+
     def test_form_owners_and_suggestion_lists_require_the_right_element(self):
         with tempfile.TemporaryDirectory() as directory:
             site = Path(directory)

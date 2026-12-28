@@ -1,6 +1,7 @@
 """Maintain shared HTML and run the static website's contributor commands."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import partial
 from html import escape, unescape
@@ -949,7 +950,12 @@ def main():
             refresh_contributors(root)
         elif args.command == "check":
             sync_pages(root, check=True)
-            for name in ("prepare-website.py", "verify-website.py", "test-website.py", "test-website-agents.py", "test-website-files.py", "test-website-head.py", "test-website-links.py"):
+            run_script(root, "prepare-website.py")
+            with ThreadPoolExecutor(max_workers=1) as checks:
+                regressions = checks.submit(run_script, root, "test-website.py")
+                run_script(root, "verify-website.py")
+                regressions.result()
+            for name in ("test-website-agents.py", "test-website-files.py", "test-website-head.py", "test-website-links.py"):
                 run_script(root, name)
             subprocess.run(
                 [
