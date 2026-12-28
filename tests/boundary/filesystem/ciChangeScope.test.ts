@@ -850,8 +850,28 @@ it("keeps native tests without format verifiers for an isolated Ghidra test gate
   });
 });
 
+it("keeps packaged bridge coverage and both native phases for a Java-only Ghidra change", async () => {
+  const { directory } = await fixture();
+  const test = "tests/boundary/cli/ghidraJavaDoctor.test.ts";
+  const packaged = [
+    "tests/boundary/process/packedBridgeVerification.test.ts",
+    "tests/boundary/process/packageTarListing.test.ts",
+    "tests/conformance/package/packedTarListing.test.ts",
+  ];
+  await change(directory, packaged, portableTest);
+  const base = await change(directory, [test], macOSTest);
+  const head = await change(directory, ["bridge/ghidra/ReaGhidraBridge.java"]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    apple: true,
+    appleTestFiles: [test],
+    appleSuites: ["tests"],
+    testSelection: { mode: "selected", files: [test, ...packaged].sort() },
+  });
+});
+
 it.each([
   "src/cli/cliResultOutput.ts",
+  "tests/acceptance/inesContainer.test.ts",
   "src/domain/inesContainer.ts",
   "tests/conformance/native/dispatch.swift",
   ".github/workflows/ci.yml",
