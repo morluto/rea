@@ -947,17 +947,27 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
       );
     },
   );
+  const scripts = await scriptImportClosure([
+    "scripts/ci/portable-build-cache.mjs",
+    "scripts/verify/rea-numeric-limits.mjs",
+    "scripts/verify-documentation-routes.mjs",
+    "tests/processOwnershipRunner.ts",
+  ]);
   const inputs = [
-    ...new Set(provenance),
+    ...new Set([...provenance, ...scripts]),
     ".nvmrc",
     ".github/actions/npm-cache/action.yml",
     ".github/actions/portable-build-cache/action.yml",
     "package.json",
     "package-lock.json",
     "scripts/check-doc-facts.mjs",
-    "scripts/verify/rea-numeric-limits.mjs",
-    "scripts/verify-documentation-routes.mjs",
+    "scripts/fixtures/apple/macos-bundle.mjs",
+    "scripts/fixtures/managed/pe.mjs",
+    "scripts/lib/docs-facts.mjs",
+    "scripts/verify/apple/dispatch.mjs",
+    "scripts/verify/managed/conformance.mjs",
     "src/contracts/example.test.ts",
+    "src/contracts/advertisedSchemaValidator.fixture.ts",
     "tests/ciTestSequencer.ts",
     "tests/conformance/readmeConsistency.test.ts",
     "tests/fixtures/temporaryDirectory.ts",
@@ -975,6 +985,11 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
   const selected = await sparseCheckoutFiles(root, rules, [
     ...inputs,
     ...unusedVerificationInputs,
+    "scripts/ci/plan.mjs",
+    "scripts/lint/new-comments.mjs",
+    "scripts/verify/clients/workspace.mjs",
+    "src/domain/binaryTarget.fixture.ts",
+    "tests/fixtures/asarHeader.ts",
     "docs/releases/7.1.0.contributions.json",
     "src/application/unrelated.test.ts",
     "tests/boundary/unrelated.test.ts",
