@@ -183,33 +183,34 @@ it("revisits earlier helpers as encoded imports reach new module names", () => {
   expect(selectedFiles(result)).toEqual([consumer]);
 });
 
+const routingTests = [
+  "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
+  "tests/boundary/filesystem/ciChangeScope.test.ts",
+  "tests/boundary/filesystem/ciFeedback.test.ts",
+  "tests/boundary/filesystem/ciPrEvents.test.ts",
+  "tests/boundary/filesystem/ciQualification.test.ts",
+  "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+  "tests/boundary/filesystem/ciTestReports.test.ts",
+  "tests/evaluation/ciTestSelection.test.ts",
+  "tests/process-global/curatedWindowsLane.test.ts",
+];
+
 it("selects the CI routing tests only for edits to the path table, tests and changelog", () => {
   const table = "scripts/ci/scopes.mjs";
-  const owners = [
-    "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
-    "tests/boundary/filesystem/ciChangeScope.test.ts",
-    "tests/boundary/filesystem/ciFeedback.test.ts",
-    "tests/boundary/filesystem/ciPrEvents.test.ts",
-    "tests/boundary/filesystem/ciQualification.test.ts",
-    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
-    "tests/boundary/filesystem/ciTestReports.test.ts",
-    "tests/evaluation/ciTestSelection.test.ts",
-    "tests/process-global/curatedWindowsLane.test.ts",
-  ];
   const changed = "tests/evaluation/extra.test.ts";
   const sources: Record<string, string> = {
-    ...Object.fromEntries(owners.map((test) => [test, ""])),
+    ...Object.fromEntries(routingTests.map((test) => [test, ""])),
     [table]: "",
     "CHANGELOG.md": "",
     [changed]: "",
     "tests/evaluation/unrelated.test.ts": "",
     "src/domain/example.ts": "",
   };
-  expect(selectedFiles(plan([table], sources))).toEqual(owners);
+  expect(selectedFiles(plan([table], sources))).toEqual(routingTests);
   expect(
     selectedFiles(plan([table, "CHANGELOG.md", changed], sources)),
-  ).toEqual([...owners, changed].sort());
-  for (const owner of owners) {
+  ).toEqual([...routingTests, changed].sort());
+  for (const owner of routingTests) {
     const { [owner]: _missing, ...remaining } = sources;
     expectFullPlan(
       plan([table], remaining),
@@ -371,6 +372,12 @@ it("selects the policy tests for changes to the pull request title workflow", ()
 
 it.each([
   {
+    kind: "change planner",
+    inputs: ["scripts/ci/change-plan.mjs", "scripts/ci/change-plan.d.mts"],
+    dedicated: routingTests,
+    unrelated: "scripts/ci/scopes.mjs",
+  },
+  {
     kind: "portable report",
     inputs: ["scripts/ci/test-history.mjs", "scripts/ci/test-report.mjs"],
     dedicated: [
@@ -443,12 +450,14 @@ it.each([
   "checks all $kind inputs together and isolates them from other edits",
   ({ kind, inputs, dedicated, unrelated }) => {
     const owners = [
-      "tests/boundary/filesystem/ciCachePolicy.test.ts",
-      "tests/boundary/filesystem/ciChangeScope.test.ts",
-      "tests/boundary/filesystem/ciJobTimings.test.ts",
-      "tests/boundary/filesystem/ciRequiredLanes.test.ts",
-      "tests/boundary/filesystem/workflowActionPinning.test.ts",
-      ...dedicated,
+      ...new Set([
+        "tests/boundary/filesystem/ciCachePolicy.test.ts",
+        "tests/boundary/filesystem/ciChangeScope.test.ts",
+        "tests/boundary/filesystem/ciJobTimings.test.ts",
+        "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+        "tests/boundary/filesystem/workflowActionPinning.test.ts",
+        ...dedicated,
+      ]),
     ];
     const other = "tests/boundary/filesystem/unrelated.test.ts";
     const sources = Object.fromEntries(
@@ -497,6 +506,8 @@ it.each([
       );
     }
     for (const shared of [
+      "scripts/ci/plan.mjs",
+      "scripts/ci/test-selection.mjs",
       "scripts/ci/job-timings.mjs",
       "scripts/ci/github-api.mjs",
       "scripts/ci/summary-text.mjs",

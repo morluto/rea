@@ -461,6 +461,49 @@ it("removes old static task context when recording the new graph fails", async (
   });
 });
 
+it("installs only locked Zod for CI failure attribution", async () => {
+  const root = await createTestTempDirectory("rea-failure-install-");
+  const tools = {
+    dependencies: { zod: "4.0.0" },
+    engines: { node: ">=22" },
+    overrides: { example: "1.0.0" },
+  };
+  const source = JSON.stringify({
+    ...tools,
+    dependencies: { ...tools.dependencies, runtime: "2.0.0" },
+    optionalDependencies: { native: "3.0.0" },
+    devDependencies: { compiler: "4.0.0" },
+  });
+  await writeFile(join(root, "package.json"), source);
+  await writeFile(join(root, "package-lock.json"), "locked");
+  await writeFile(join(root, ".npmrc"), "engine-strict=true");
+  const steps = (await workflow("ci-timings.yml")).report!.steps!;
+  const install = steps.find((step) => step.id === "failure-deps");
+  await executeWorkflowFixture(
+    "bash",
+    [
+      "-ec",
+      `
+      npm() {
+        test "$*" = "ci --omit=dev --ignore-scripts"
+        test "$(cat package-lock.json)" = locked
+        test "$(cat .npmrc)" = engine-strict=true
+        mkdir node_modules
+        cp package.json node_modules/
+      }
+      ${z.string().parse(install?.run)}
+    `,
+    ],
+    { cwd: root, env: workflowFixtureEnvironment() },
+  );
+  const installed = await readFile(
+    join(root, "node_modules/package.json"),
+    "utf8",
+  );
+  expect(JSON.parse(installed)).toEqual(tools);
+  expect(await readFile(join(root, "package.json"), "utf8")).toBe(source);
+});
+
 it("collects basic CI telemetry independently of optional failure attribution", async () => {
   const steps = (await workflow("ci-timings.yml")).report!.steps!;
   const command = (run: string) => {
@@ -478,7 +521,9 @@ it("collects basic CI telemetry independently of optional failure attribution", 
     expect(uploads[0]?.with?.overwrite, name).toBe(true);
     return uploads[0]!;
   };
-  const install = command("npm ci --omit=dev --ignore-scripts");
+  const installs = steps.filter((step) => step.id === "failure-deps");
+  expect(installs).toHaveLength(1);
+  const install = installs[0]!;
   const report = command("node scripts/ci/failure-report.mjs");
   const diagnostics = upload("ci-health-diagnostics");
   const batch = command("node scripts/ci/job-timings-batch.mjs");

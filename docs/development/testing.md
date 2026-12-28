@@ -1369,6 +1369,12 @@ feedback and full qualification, including exact-revision release qualification,
 require coverage and both preflights. A failed, canceled, skipped or missing
 selected quality job still fails the required gate.
 
+The preflights and daily sweep use the same sparse checkout. When adding a
+test to either Vitest configuration or the TypeScript checker project, check
+that both workflows include its path. The checkout test in
+`tests/boundary/filesystem/ciChangeScope.test.ts` checks the configured files
+against the Git patterns.
+
 The separate **Mutation sweep** workflow runs both complete configurations daily
 and on manual dispatch. Each isolated job has a 90-minute budget and passes
 `--concurrency 4` for its 4-vCPU runner; Stryker divides concurrency between
@@ -1767,6 +1773,10 @@ whole repository.
 Fast PRs can also focus on one of these groups along with tests and
 `CHANGELOG.md`:
 
+- The change planner (`scripts/ci/change-plan.mjs` and its declaration) runs
+  routing, selection and required-job tests. Changes to the entry point
+  (`plan.mjs`) or the selector (`test-selection.mjs`) still run the complete
+  fast suite.
 - The portable test report and history lookup cover report generation,
   timing history and shard sequencing.
 - The static check reporter and duplicate report path helper cover diagnostics,

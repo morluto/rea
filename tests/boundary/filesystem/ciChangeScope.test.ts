@@ -799,7 +799,9 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
   });
 });
 
-it("keeps selected sources alongside the test files checked by other suites", async () => {
+it("keeps selected sources alongside the test files checked by other suites", async ({
+  onTestFinished,
+}) => {
   const { directory, base } = await fixture();
   const selected = [
     "src/domain/selected.test.ts",
@@ -821,7 +823,7 @@ it("keeps selected sources alongside the test files checked by other suites", as
   ];
   expect(
     await sparseCheckoutFiles(
-      await createTestTempDirectory("rea-inventory-checkout-"),
+      await createTestTempDirectory("rea-inventory-checkout-", onTestFinished),
       ["/*", rules].join("\n"),
       [...inputs, "src/domain/unrelated.test.ts"],
     ),
@@ -1661,7 +1663,9 @@ it("runs the full portable suite for shared JSON sizing changes", async () => {
   });
 });
 
-it("selects the tests a pull request affects and runs everything when it cannot decide", async () => {
+it("selects the tests a pull request affects and runs everything when it cannot decide", async ({
+  onTestFinished,
+}) => {
   const { directory } = await fixture();
   await mkdir(join(directory, ".git", "info"), { recursive: true });
   await writeFile(join(directory, ".git", "info", "exclude"), "scope-output\n");
@@ -1716,7 +1720,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   ];
   expect(
     await sparseCheckoutFiles(
-      await createTestTempDirectory("rea-mixed-checkout-"),
+      await createTestTempDirectory("rea-mixed-checkout-", onTestFinished),
       ["/*", shardCheckout(output)].join("\n"),
       [
         ...inputs,
@@ -2099,6 +2103,8 @@ it("keeps the mutation checker and both suites in the same checkout as their pre
     "scripts/prepare-reverse-tools-mutation.mjs",
     "scripts/verify/mutation-target-tsconfig.mjs",
     "scripts/lib/reverse-tools-mutation-targets.mjs",
+    "tests/boundary/providers/gdbTestHelpers.ts",
+    "tests/fixtures/debuggerMcp.ts",
     "website/README.md",
     "website/public/assets/licenses/dinosaur.txt",
   ];
@@ -2112,6 +2118,10 @@ it("keeps the mutation checker and both suites in the same checkout as their pre
     "docs/releases/notes.json",
     "website/public/assets/preview.mp4",
     "src/application/unrelated.test.ts",
+    "src/process/unrelated.test.ts",
+    "tests/acceptance/unrelated.test.ts",
+    "tests/boundary/mcp/unrelated.test.ts",
+    "tests/boundary/providers/unrelated.test.ts",
   ]);
   expect(selected).toEqual(inputs.toSorted());
 });
