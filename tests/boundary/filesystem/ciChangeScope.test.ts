@@ -290,6 +290,7 @@ it("focuses CI step edits only when both diffs preserve the portable workflow", 
   const workflow = ".github/workflows/ci.yml";
   const reader = "tests/support/workflowSteps.ts";
   const other = "tests/acceptance/other.test.ts";
+  const windows = "tests/process-global/curatedWindowsLane.test.ts";
   const owners = [
     ...[
       "ciCachePolicy",
@@ -308,7 +309,7 @@ it("focuses CI step edits only when both diffs preserve the portable workflow", 
       "workflowActionPinning",
     ].map((name) => `tests/boundary/filesystem/${name}.test.ts`),
     "tests/evaluation/ciTestSelection.test.ts",
-    "tests/process-global/curatedWindowsLane.test.ts",
+    windows,
   ];
   const importer = "tests/acceptance/workflow.test.ts";
   const named = "tests/acceptance/named.test.ts";
@@ -327,6 +328,12 @@ it("focuses CI step edits only when both diffs preserve the portable workflow", 
   docs:
     steps:
       - run: npm run docs:check
+  windows-native-build:
+    steps:
+      - run: &native npm run build:windows-native
+  windows-curated:
+    steps:
+      - run: *native
 `;
   const base = await change(directory, [workflow], source);
   const candidate = source.replace("npm run lint", "npm run lint:fast");
@@ -376,6 +383,40 @@ it("focuses CI step edits only when both diffs preserve the portable workflow", 
     expect(selection(head, revision)).toMatchObject({ mode: "full" });
     expect(selection(revision, head)).toMatchObject({ mode: "full" });
   }
+  const native = source.replace(
+    "npm run build:windows-native",
+    "node --run build:windows-native",
+  );
+  const uncovered = await change(directory, [workflow], native);
+  expect(selection(uncovered)).toMatchObject({ mode: "full" });
+  const covered = await change(directory, [windows], "export {};\n");
+  const plan = await runPlanScript(directory, base, covered, {
+    workflowMerge: covered,
+  });
+  expect(plan).toMatchObject({
+    package: true,
+    runtime: true,
+    matrix: {
+      include: [
+        { platform: "linux", architecture: "x64" },
+        { platform: "linux", architecture: "arm64" },
+        { platform: "darwin", architecture: "arm64" },
+      ],
+    },
+    windowsSuites: ["capabilities", "package", "portable", "typecheck"],
+    testSelection: {
+      mode: "selected",
+      files: [...owners, changed, importer, named].toSorted(),
+    },
+    testShards: ["1/1"],
+  });
+  const shared = await change(
+    directory,
+    [workflow],
+    native.replace("*shared", "npm test"),
+  );
+  expect(selection(shared)).toMatchObject({ mode: "full" });
+  expect(selection(covered, shared)).toMatchObject({ mode: "full" });
   await change(directory, [workflow], candidate);
   const mixed = await change(directory, ["src/value.ts"]);
   expect(selection(mixed)).toMatchObject({ mode: "full" });

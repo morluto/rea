@@ -524,17 +524,6 @@ export function planChanges(request, repository) {
     }
     if (base) {
       files = repository.changedFiles(base, head);
-      if (
-        fastPullRequest &&
-        request.workflowMerge &&
-        files.includes(CI_WORKFLOW)
-      )
-        workflowStepsOnly = verifiedWorkflowSteps(
-          repository,
-          request,
-          base,
-          files,
-        );
       commentsOnly =
         event === "pull_request" &&
         request.commentMerge &&
@@ -559,6 +548,16 @@ export function planChanges(request, repository) {
                 isTestFileExcludedFromBuild(path)),
           );
         for (const file of files) classifyFile(file, base, head, routingOnly);
+        if (
+          fastPullRequest &&
+          request.workflowMerge &&
+          files.includes(CI_WORKFLOW)
+        )
+          workflowStepsOnly = verifiedWorkflowSteps(repository, request, {
+            base,
+            files,
+            packageChecks: selected.package,
+          });
       }
     }
     if (event === "schedule") selected.code = true;

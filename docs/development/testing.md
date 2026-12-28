@@ -1807,8 +1807,13 @@ kind of edit keeps the full suite.
 
 For `.github/workflows/ci.yml`, fast PRs can focus portable tests when only
 steps in the static, deep static, docs, Python, reconstruction, reverse tools,
-Apple artifact or native package jobs change. The planner checks both the PR
-diff and the merge against its target. It compares the text outside those steps
+Apple artifact or native package jobs change. Edits to the Windows native build
+and curated Windows steps also qualify when the changed paths already require
+the package matrix, including all four Windows suites. Without that requirement,
+Windows step edits keep the full portable suite.
+
+The planner checks both the PR diff and the merge against its target.
+It compares the text outside those steps
 and the resolved YAML, so an anchor shared with a test job keeps the full suite
 when its value changes. Missing inputs or parser errors also keep the full suite.
 
