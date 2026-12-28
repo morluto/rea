@@ -10,6 +10,8 @@ export const PR_CI_HEALTH_INPUTS = [
   "scripts/ci/pr-ci-health.mjs",
 ];
 
+export const JOB_TIMINGS = "scripts/ci/job-timings.mjs";
+
 export const TIMING_BATCH_REPORT_INPUTS = [
   "scripts/ci/failure-report.d.mts",
   "scripts/ci/failure-report.mjs",

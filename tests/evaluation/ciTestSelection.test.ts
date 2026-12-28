@@ -183,6 +183,20 @@ it("revisits earlier helpers as encoded imports reach new module names", () => {
   expect(selectedFiles(result)).toEqual([consumer]);
 });
 
+const portableReportTests = [
+  "tests/boundary/filesystem/ciSummaryText.test.ts",
+  "tests/boundary/filesystem/ciTestHistory.test.ts",
+  "tests/boundary/filesystem/ciTestReports.test.ts",
+  "tests/boundary/filesystem/ciTestReportSourceContainment.test.ts",
+  "tests/boundary/filesystem/ciTestSequencer.test.ts",
+];
+const timingReportTests = [
+  "tests/boundary/filesystem/ciFailureReport.test.ts",
+  "tests/boundary/filesystem/ciFailureReportBudget.test.ts",
+  "tests/boundary/filesystem/ciFeedback.test.ts",
+  "tests/boundary/filesystem/ciJobTimingsBatch.test.ts",
+];
+const jobTimings = "scripts/ci/job-timings.mjs";
 const routingTests = [
   "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
   "tests/boundary/filesystem/ciChangeScope.test.ts",
@@ -389,13 +403,7 @@ it.each([
   {
     kind: "portable report",
     inputs: ["scripts/ci/test-history.mjs", "scripts/ci/test-report.mjs"],
-    dedicated: [
-      "tests/boundary/filesystem/ciSummaryText.test.ts",
-      "tests/boundary/filesystem/ciTestHistory.test.ts",
-      "tests/boundary/filesystem/ciTestReports.test.ts",
-      "tests/boundary/filesystem/ciTestReportSourceContainment.test.ts",
-      "tests/boundary/filesystem/ciTestSequencer.test.ts",
-    ],
+    dedicated: portableReportTests,
     unrelated: "scripts/ci/static-check-report.mjs",
   },
   {
@@ -422,13 +430,14 @@ it.each([
       "scripts/ci/failure-report.mjs",
       "scripts/ci/job-timings-batch.mjs",
     ],
-    dedicated: [
-      "tests/boundary/filesystem/ciFailureReport.test.ts",
-      "tests/boundary/filesystem/ciFailureReportBudget.test.ts",
-      "tests/boundary/filesystem/ciFeedback.test.ts",
-      "tests/boundary/filesystem/ciJobTimingsBatch.test.ts",
-    ],
+    dedicated: timingReportTests,
     unrelated: ".github/workflows/cache-retention.yml",
+  },
+  {
+    kind: "job timings",
+    inputs: [jobTimings],
+    dedicated: [...portableReportTests, ...timingReportTests],
+    unrelated: "scripts/ci/test-history.mjs",
   },
   {
     kind: "cache retention",
@@ -474,6 +483,7 @@ it.each([
         ...inputs,
         ...owners,
         unrelated,
+        jobTimings,
         other,
         "CHANGELOG.md",
         "src/value.ts",
@@ -516,7 +526,6 @@ it.each([
     for (const shared of [
       "scripts/ci/plan.mjs",
       "scripts/ci/test-selection.mjs",
-      "scripts/ci/job-timings.mjs",
       "scripts/ci/github-api.mjs",
       "scripts/ci/summary-text.mjs",
     ])
@@ -528,9 +537,11 @@ it.each([
       plan([...inputs, "src/value.ts"], sources),
       `Mixed ${kind} change: src/value.ts`,
     );
-    expect(plan([...inputs, unrelated], sources)).toMatchObject({
-      mode: "full",
-    });
+    for (const otherGroup of [unrelated, jobTimings])
+      if (!inputs.includes(otherGroup))
+        expect(plan([...inputs, otherGroup], sources)).toMatchObject({
+          mode: "full",
+        });
   },
 );
 

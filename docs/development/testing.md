@@ -1779,14 +1779,16 @@ Fast PRs can also focus on one of these groups along with tests and
   task caching, typed lint and failure reports.
 - The scheduled timing workflow, batch collector, failure reporter and its
   declaration cover both ends of the batch manifest, job parsing and routing.
+- The shared job parser (`scripts/ci/job-timings.mjs`) runs both the
+  portable report and scheduled timing tests because test history and
+  failure reports read the same job pages.
 - The cache retention workflow and script cover retention and cache policy.
 - The Darwin gate candidate and detection scripts cover test discovery,
   reporting and selection. The native macOS tests and formats jobs still
   run, and Windows confirmation still applies.
 
 Each group includes the shared workflow checks. Crossing groups or losing
-an input or test owner restores the complete fast suite. Changes to
-`job-timings.mjs` still run it because test history also uses that parser.
+an input or test owner restores the complete fast suite.
 
 On fast PRs, the path table, portable test selector, import and fixture
 scanner, Darwin gate scripts and cache retention script can change without
