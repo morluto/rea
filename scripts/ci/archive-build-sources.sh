@@ -2,9 +2,9 @@
 set -euo pipefail
 
 case "${1:-}" in
-  clients) inputs=(website/README.md ':(exclude,glob)src/**/*.test.ts') ;;
+  clients|termux) inputs=(website/README.md ':(exclude,glob)src/**/*.test.ts') ;;
   nix) inputs=(nix tests/boundary/filesystem/nixToolchain.test.ts) ;;
-  *) echo "Expected clients or nix" >&2; exit 2 ;;
+  *) echo "Expected clients, termux or nix" >&2; exit 2 ;;
 esac
 
 GIT_NO_LAZY_FETCH=1 git --attr-source=HEAD archive --worktree-attributes HEAD -- ':(glob)*' \

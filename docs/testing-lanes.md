@@ -943,8 +943,9 @@ emulator setup is being validated. After the workflow reaches the default
 branch, select a revision under **Actions → Real Termux browser verification →
 Run workflow**. It boots an Android 11 (API 30) x86_64 emulator, installs the
 checksum-verified Termux 0.118.3 APK, and lets the app initialize its bootstrap.
-The host stages the selected revision using `git archive HEAD`; no workstation
-build outputs or dependencies are copied into Android.
+The host uses `git archive` to stage the build inputs from the selected commit.
+The browser check builds inside Termux. The JVM check adds the runner-built
+JavaScript and compiled fixtures to the same source archive.
 
 `scripts/verify/termux/emulator.sh` sends a `RUN_COMMAND` intent to Termux's app
 service. Root access is limited to staging files, sending the intent, and reading
