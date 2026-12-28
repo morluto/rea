@@ -3500,6 +3500,7 @@
 * **ci:** reuse packed branch location arrays during coverage merges ([#23548](https://github.com/morluto/rea/issues/23548)) ([0102260](https://github.com/morluto/rea/commit/010226079946c3b147d4e9cb1feb7d768fc2917c))
 * **ci:** reuse qualification test inputs ([#23562](https://github.com/morluto/rea/issues/23562)) ([0741589](https://github.com/morluto/rea/commit/0741589b7cc53f32b6c930fe73aab36b1922ce10))
 * **ci:** reuse resolved in-root paths for Vitest shard assignment ([#23649](https://github.com/morluto/rea/issues/23649)) ([09c2764](https://github.com/morluto/rea/commit/09c2764d75d711aca3990e937eef4e65ca58dfb8))
+* **ci:** reuse selected test sources for platform checks ([#26026](https://github.com/morluto/rea/issues/26026)) ([fca8fa4](https://github.com/morluto/rea/commit/fca8fa417764e0a28af089f5b4195d593ff238f6))
 * **ci:** reuse temporary branch counters in coverage merges ([#23843](https://github.com/morluto/rea/issues/23843)) ([6169e81](https://github.com/morluto/rea/commit/6169e812a2bc2372a058e75cf32d8f0c841735ad))
 * **ci:** reuse the decoded coverage file index across shards ([#25189](https://github.com/morluto/rea/issues/25189)) ([f5fcf46](https://github.com/morluto/rea/commit/f5fcf462b3da098c39123b2ce2cfc5c3dbe6f0de))
 * **ci:** reuse the HTML coverage directory writer ([#23555](https://github.com/morluto/rea/issues/23555)) ([147574e](https://github.com/morluto/rea/commit/147574e35862c60d8f6b3bead0b3ab22e6ec5360))
