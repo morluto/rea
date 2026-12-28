@@ -142,6 +142,46 @@ it("selects PR failures before the cap even after a day of scheduled main failur
   expect(input.jobs).toEqual([100, 20]);
 });
 
+it("reads PR attempts in pairs and reports each result in candidate order", async () => {
+  const input = fixture([20], 5);
+  const getRun = input.api.getRun.bind(input.api);
+  const getJobs = input.api.getJobs.bind(input.api);
+  const completed: number[] = [];
+  input.api.getRun = async (...args) => {
+    const run = await getRun(...args);
+    if (run.id === 100)
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    if (run.id === 102) return { ...run, run_attempt: 2 };
+    return run;
+  };
+  input.api.getJobs = async (...args) => {
+    const id = Number(args[1]);
+    if (id === 103) await new Promise<void>((resolve) => setImmediate(resolve));
+    if (id !== 20) completed.push(id);
+    if (id === 101) throw new Error("job_snapshot_unavailable");
+    return getJobs(...args);
+  };
+
+  const result = await report(input);
+  expect(completed).toEqual([101, 100, 103, 104]);
+  expect(result.failures).toMatchObject([
+    { runId: 100, classification: "matching-main-diagnostics" },
+    {
+      runId: 101,
+      classification: "unknown",
+      reason: "job_snapshot_unavailable",
+    },
+    {
+      runId: 102,
+      classification: "unknown",
+      reason: "workflow_run_identity_mismatch",
+    },
+    { runId: 103, classification: "matching-main-diagnostics" },
+    { runId: 104, classification: "matching-main-diagnostics" },
+  ]);
+  expect(input.artifacts).toEqual([100, 20, 103, 104]);
+});
+
 it("reuses five main job/artifact observations across twenty completed PR comparisons", async () => {
   const input = fixture([20, 21, 22, 23, 24], 20);
   let comparisons = 0;
