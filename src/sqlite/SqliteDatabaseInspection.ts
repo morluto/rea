@@ -1080,7 +1080,7 @@ const foreignSchemaReference = (cause: unknown): string | undefined => {
   return FOREIGN_SCHEMA_REFERENCE.test(message) ? message : undefined;
 };
 
-const requireLoadedTablesAndIndexes = (db: DatabaseSync): void => {
+const requireLoadedSchemaObjects = (db: DatabaseSync): void => {
   const missing = z
     .object({ type: z.string(), name: z.string() })
     .optional()
@@ -1093,7 +1093,12 @@ const requireLoadedTablesAndIndexes = (db: DatabaseSync): void => {
              WHERE schema = 'main' AND type <> 'view'
            )) OR (type = 'index' AND name NOT IN (
              SELECT name FROM temp.pragma_index_list(stored.tbl_name, 'main')
-           )) LIMIT 1`,
+           )) OR (type IN ('table', 'index') AND (type, name) IN (
+             SELECT type, name FROM main.sqlite_schema
+             GROUP BY type, name HAVING count(*) > 1
+           )) OR (type NOT IN ('table', 'index')
+             AND coalesce(sql, '') NOT LIKE 'CREATE ' || type || ' %'
+           ) LIMIT 1`,
         )
         .get(),
     );
@@ -1167,7 +1172,7 @@ const inspectSnapshot = (
       `Resource boundaries: at most two concurrent inspections per provider; combined input ${String(input.producer_limits?.input_bytes ?? DEFAULT_SQLITE_INPUT_BYTES)} bytes per inspection (producer_limits.input_bytes), complete worker JSON 16 MiB, native SQLite value/record and SQL statement lengths 16 MiB, owned-worker JavaScript heap ${String(SQLITE_DATABASE_LIMITS.workerHeapMiB)} MiB. The parent applies a separate supervised worker deadline, reported in worker_timeout_ms. These are distinct from total resident memory; an overall native SQLite heap cap is not claimed. Failures return no partial success.`,
     ];
     if (foreignReference !== undefined) {
-      requireLoadedTablesAndIndexes(db);
+      requireLoadedSchemaObjects(db);
       limitations.push(
         `SQLite cannot load every view or trigger when this file is opened on its own: ${foreignReference}. An application normally attaches it under that schema name. Tables and indexes were loaded; stored view and trigger statements are reported without checking that SQLite accepts them.`,
       );

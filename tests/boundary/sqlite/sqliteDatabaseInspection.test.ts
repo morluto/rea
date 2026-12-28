@@ -1598,3 +1598,43 @@ it.each([
     );
   },
 );
+
+it.each([
+  {
+    title: "a second table row with a loaded table's name",
+    edit: "INSERT INTO sqlite_schema VALUES ('table', 'messages', 'messages', 0, 'CREATE TABLE messages(')",
+    refused: 'table "messages"',
+  },
+  {
+    title: "a second index row with a loaded index's name",
+    edit: "INSERT INTO sqlite_schema VALUES ('index', 'messages_body', 'messages', 0, 'CREATE INDEX messages_body ON messages(absent)')",
+    refused: 'index "messages_body"',
+  },
+  {
+    title: "a view row that creates the table a malformed row names",
+    edit: `UPDATE sqlite_schema SET sql = 'CREATE TABLE later(' WHERE name = 'later';
+      DELETE FROM sqlite_schema WHERE tbl_name = 'later' AND type = 'index';
+      INSERT INTO sqlite_schema SELECT 'view', 'mask', 'mask', rootpage, 'CREATE TABLE later(other)' FROM sqlite_schema WHERE name = 'later'`,
+    refused: 'view "mask"',
+  },
+])(
+  "refuses $title behind a view naming an attached schema",
+  async ({ edit, refused }) => {
+    const path = await createAttachedSchemaDatabase(
+      "CREATE VIEW app.recent AS SELECT body FROM app.messages;",
+    );
+    const editor = new DatabaseSync(path, { defensive: false });
+    try {
+      editor.exec("PRAGMA writable_schema = ON");
+      editor.exec(edit);
+    } finally {
+      editor.close();
+    }
+    expect(() => inspectFixture(path)).toThrowError(
+      expect.objectContaining({
+        reason: "malformed",
+        message: `SQLite cannot load stored ${refused}`,
+      }),
+    );
+  },
+);
