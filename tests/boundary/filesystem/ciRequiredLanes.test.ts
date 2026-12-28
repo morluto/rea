@@ -895,14 +895,19 @@ it("keeps documentation inputs and every numeric limit witness in the docs check
   expect(selected).toEqual(inputs.toSorted());
 });
 
-it("keeps the requested portable suites and cross-platform inputs in each checkout", async () => {
+it("keeps all tests for builds and deep checks and narrows only the requested shards", async () => {
   const { jobs } = await workflow();
-  const [source, ...consumers] = [
+  const allTestJobs = [
+    "static-deep",
+    "build",
     "test-source",
-    "test-shard",
-    "test-shard-broad",
     "apple-artifacts",
     "windows-curated",
+  ];
+  const [source, ...consumers] = [
+    ...allTestJobs,
+    "test-shard",
+    "test-shard-broad",
   ].map(
     (name) =>
       stepsSchema
@@ -960,7 +965,7 @@ it("keeps the requested portable suites and cross-platform inputs in each checko
   const all = selection("test-shard", "false");
   const built = selection("test-shard", "true");
   const x64 = selection("test-shard", "true", "X64", checkout);
-  for (const job of ["test-source", "apple-artifacts", "windows-curated"])
+  for (const job of allTestJobs)
     expect(selection(job, "true", "X64", checkout)).toBe(all);
   expect(selection("test-shard", "", "X64")).toBe(all);
   expect(selection("test-shard", "true", "X64")).toBe(built);
@@ -975,6 +980,11 @@ it("keeps the requested portable suites and cross-platform inputs in each checko
     "package-lock.json",
     ...(await trackedWorkflowFiles("patches")),
     "scripts/ci/test-group.mjs",
+    "scripts/ci/darwin-gated-tests.mjs",
+    "scripts/verify-test-discovery.mjs",
+    "scripts/verify-advertised-schemas.mjs",
+    "knip.json",
+    "knip.production.json",
     ...LINUX_X64_BUILT_TEST_FILES,
     "tests/boundary/support.ts",
     "src/domain/support.ts",
