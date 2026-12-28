@@ -8,6 +8,41 @@ import {
   projectNativeApiInspection,
 } from "./NativeApiInspection.js";
 
+it("keeps a reported decompiler diagnostic separate from boundary facts and authored text", () => {
+  const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
+  const clean = projectNativeApiInspection({
+    ...dossier,
+    pseudocode: "/* WARNING: user comment */",
+  });
+  for (const native_api of [dossier.native_api, null]) {
+    const observed = projectNativeApiInspection({
+      ...dossier,
+      native_api,
+      decompiler_completeness: {
+        status: "warnings",
+        provenance: "fixture",
+        warning_count: 0,
+        warnings: [],
+        diagnostic: "provider diagnostic",
+        dropped_blocks: [],
+        disassembly_available: true,
+      },
+    });
+    expect(observed.limitations).toEqual([
+      expect.stringContaining("diagnostic"),
+    ]);
+    expect(observed.residual_unknowns).toContainEqual(
+      expect.stringContaining("decompiler"),
+    );
+    expect(observed.substeps[2]?.observations).toEqual(
+      observed.residual_unknowns,
+    );
+    if (native_api !== null) expect(observed.boundary).toEqual(clean.boundary);
+    else expect(observed.boundary.available).toBe(false);
+  }
+  expect(clean.limitations).toBeUndefined();
+});
+
 describe("native API switch uncertainty", () => {
   it("reports an unevidenced default path independently of known numeric cases", () => {
     const dossier = functionDossierSchema.parse(ghidraFunctionDossier());

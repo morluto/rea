@@ -1,3 +1,4 @@
+import { decompilerWarningLimitation } from "../../domain/native/decompilerCompleteness.js";
 import type { FunctionDossier } from "../../domain/native/functionDossier.js";
 import {
   nativeApiInspectionResultSchema,
@@ -25,10 +26,19 @@ export const projectNativeApiInspection = (
   const unsupportedBranches = boundary.available
     ? []
     : ["structured-boundary-types", "jump-table-data-mapping"];
-  const residualUnknowns = boundary.available
+  const warning = decompilerWarningLimitation(dossier.decompiler_completeness);
+  const boundaryUnknowns = boundary.available
     ? availableResidualUnknowns(boundary)
     : boundary.residual_unknowns;
+  const residualUnknowns =
+    warning === undefined
+      ? boundaryUnknowns
+      : [
+          ...boundaryUnknowns,
+          "Can the inferred API boundary be confirmed independently of the decompiler warning or diagnostic?",
+        ];
   return nativeApiInspectionResultSchema.parse({
+    ...(warning === undefined ? {} : { limitations: [warning] }),
     procedure: {
       address: dossier.procedure.address,
       name: dossier.procedure.name,

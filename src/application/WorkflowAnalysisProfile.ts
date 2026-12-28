@@ -10,7 +10,8 @@ const workflowRevisions = new Map<AnalysisOperation | undefined, number>([
   ["batch_decompile", 4],
   ["trace_feature", 11],
   ["get_call_graph", 3],
-  ["trace_native_values", 3],
+  ["inspect_native_api", 2],
+  ["trace_native_values", 4],
   ["trace_call_path", 2],
   ["inspect_native_dispatch_metadata", 5],
 ]);

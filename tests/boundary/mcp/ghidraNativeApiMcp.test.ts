@@ -240,6 +240,65 @@ const prototypeConflicts = (): NativePrototypeConflict[] => [
   },
 ];
 
+it("retains the procedure and warning in native API and trace Evidence", async () => {
+  const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
+  dossier.decompiler_completeness = {
+    status: "warnings",
+    provenance: "ghidra-decompiler-warning-observations",
+    warning_count: 1,
+    warnings: ["A provider warning"],
+    dropped_blocks: [],
+    diagnostic: null,
+    disassembly_available: true,
+  };
+  const harness = await connectGhidraMcp(
+    "ghidra-warning-evidence",
+    async (operation) => {
+      if (operation !== "analyze_function")
+        throw new Error(`Unexpected operation: ${operation}`);
+      return ok(
+        jsonValueSchema.parse({
+          value: dossier,
+          limitations: ["Existing provider limitation"],
+        }),
+      );
+    },
+  );
+  try {
+    for (const name of ["inspect_native_api", "trace_native_values"]) {
+      const reply = await harness.mcp.callTool({
+        name,
+        arguments: {
+          procedure: "fixture_main",
+          ...(name === "trace_native_values"
+            ? { max_functions: 1, max_depth: 0 }
+            : {}),
+        },
+      });
+      expect(reply.isError).not.toBe(true);
+      const evidence = sessionEvidence(
+        harness.session,
+        reply.structuredContent,
+      );
+      expect(evidence.limitations).toContainEqual(
+        expect.stringContaining("Existing provider limitation"),
+      );
+      expect(
+        evidence.limitations.filter((row) => row.includes("1 warning")),
+      ).toEqual([
+        expect.stringMatching(/analyze_function.*0x401000.*1 warning/u),
+      ]);
+      expect(evidence.normalized_result).toMatchObject({
+        limitations: expect.arrayContaining([
+          expect.stringContaining("1 warning"),
+        ]),
+      });
+    }
+  } finally {
+    await harness.close();
+  }
+});
+
 const connectPrototypeConflictHarness = async (name: string) => {
   const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
   if (!dossier.native_api?.available) throw new Error("Expected native API");

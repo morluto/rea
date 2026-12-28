@@ -1,3 +1,4 @@
+import { decompilerWarningLimitation } from "../../domain/native/decompilerCompleteness.js";
 import { functionDossierSchema } from "../../domain/native/functionDossier.js";
 import { nativeCallTargetsSchema } from "../../domain/native/nativeInstruction.js";
 import {
@@ -187,6 +188,17 @@ export const traceNativeValues = async (
       provider: execution.value.provider.id,
       analysis_profile_digest: execution.value.analysisProfile?.digest ?? null,
     });
+    const warning = decompilerWarningLimitation(
+      dossier.decompiler_completeness,
+    );
+    if (warning !== undefined) {
+      unknowns.push({ procedure: address, address: null, reason: warning });
+      sourceLimitations.push({
+        provider: execution.value.provider,
+        operation: "analyze_function",
+        limitation: `${address}: ${warning}`,
+      });
+    }
     const flow = dossier.native_value_flow;
     if (flow !== null)
       sourceLimitations.push(

@@ -1733,7 +1733,11 @@ it("distinguishes value-flow binding semantics from ownership and caveat revisio
     ...combined.parameters,
     workflow_revision: 3,
   });
-  expect(scoped.digest).toBe(locatedBindings.digest);
+  expect(scoped.parameters.workflow_revision).toBe(4);
+  expect(
+    workflowAnalysisProfile(upstream, "inspect_native_api").parameters
+      .workflow_revision,
+  ).toBe(2);
   expect(scoped.parameters.value_flow_limitations).toBe(
     "provider-attributed-v1",
   );
@@ -1744,8 +1748,9 @@ it("distinguishes value-flow binding semantics from ownership and caveat revisio
       limitations.digest,
       combined.digest,
       locatedBindings.digest,
+      scoped.digest,
     ]).size,
-  ).toBe(5);
+  ).toBe(6);
 });
 
 it("replays source-bearing entries only when their complete retained closure exists", () => {
