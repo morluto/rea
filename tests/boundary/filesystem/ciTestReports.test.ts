@@ -426,7 +426,7 @@ it("requires a published report and a passing shard before skipping report setup
   }
 });
 
-it("keeps coverage sources and narrows test inputs only after the entire suite passes", async () => {
+it("keeps coverage sources and narrows report inputs only after the entire suite passes", async () => {
   const { steps, env } = (await workflow()).test;
   const install = steps.find((step) => step.run === "npm ci");
   expect(install?.env).toMatchObject({
@@ -442,7 +442,12 @@ it("keeps coverage sources and narrows test inputs only after the entire suite p
   const required = [
     ".github/actions/npm-cache/action.yml",
     "package-lock.json",
+    "scripts/ci/coverage-files-reporter.mjs",
+    "scripts/ci/coverage-merge-provider.mjs",
     "scripts/ci/test-report.mjs",
+    "scripts/lib/cli-process-environment.mjs",
+    "scripts/lib/test-projects.mjs",
+    "scripts/verify/source-tokens.mjs",
     "src/cli.ts",
     "src/kernel/isRecord.ts",
     "tests/ciTestSequencer.ts",
@@ -451,6 +456,8 @@ it("keeps coverage sources and narrows test inputs only after the entire suite p
   ];
   const fastTests = ["src/config.test.ts", "src/kernel/isRecord.test.ts"];
   const diagnostics = [
+    "scripts/lib/advertised-catalog.mjs",
+    "scripts/verify/advertised-schemas/engines.py",
     "src/cli/main.test.ts",
     "tests/evaluation/example.test.ts",
   ];
