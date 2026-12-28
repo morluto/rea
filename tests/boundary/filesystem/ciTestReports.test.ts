@@ -399,7 +399,7 @@ it("requires a published report and a passing shard before skipping report setup
       step.uses?.startsWith("actions/checkout@") ||
       step.uses?.startsWith("actions/setup-node@") ||
       step.uses === "./.github/actions/npm-cache" ||
-      step.run === "npm ci" ||
+      step.name === "Run npm ci for portable reports" ||
       step.with?.pattern === "vitest-report-*" ||
       step.run?.includes("--merge-reports"),
   );
@@ -426,9 +426,66 @@ it("requires a published report and a passing shard before skipping report setup
   }
 });
 
+it.each([true, false])(
+  "installs only reporting tools for a passing suite and keeps the full diagnostic install (passed=%s)",
+  async (passed) => {
+    const { steps } = (await workflow()).test;
+    const install = steps.find(
+      (step) => step.name === "Run npm ci for portable reports",
+    );
+    const root = await createTestTempDirectory("rea-report-install-");
+    const tools = {
+      dependencies: { zod: "1.0.0" },
+      devDependencies: {
+        vitest: "2.0.0",
+        "@vitest/coverage-v8": "2.0.0",
+        "@vitest/istanbul-lib-report": "3.0.0",
+      },
+      engines: { node: ">=22" },
+      overrides: { example: "4.0.0" },
+    };
+    const manifest = {
+      ...tools,
+      dependencies: { ...tools.dependencies, runtime: "5.0.0" },
+      devDependencies: { ...tools.devDependencies, compiler: "6.0.0" },
+      optionalDependencies: { native: "7.0.0" },
+    };
+    const source = JSON.stringify(manifest);
+    await writeFile(join(root, "package.json"), source);
+    await writeFile(join(root, ".npmrc"), "engine-strict=true");
+    await writeFile(join(root, "package-lock.json"), "locked");
+    await execute(
+      "bash",
+      [
+        "-e",
+        "-c",
+        `
+      npm() {
+        test "$*" = ci
+        mkdir node_modules
+        cp package.json package-lock.json .npmrc node_modules/
+      }
+      ${z.string().parse(install?.run)}
+    `,
+      ],
+      { cwd: root, env: { ...process.env, SUITE_PASSED: String(passed) } },
+    );
+    const installed = (name: string) =>
+      readFile(join(root, "node_modules", name), "utf8");
+    expect(JSON.parse(await installed("package.json"))).toEqual(
+      passed ? tools : manifest,
+    );
+    expect(await installed("package-lock.json")).toBe("locked");
+    expect(await installed(".npmrc")).toBe("engine-strict=true");
+    expect(await readFile(join(root, "package.json"), "utf8")).toBe(source);
+  },
+);
+
 it("keeps coverage sources and narrows report inputs only after the entire suite passes", async () => {
   const { steps, env } = (await workflow()).test;
-  const install = steps.find((step) => step.run === "npm ci");
+  const install = steps.find(
+    (step) => step.name === "Run npm ci for portable reports",
+  );
   expect(install?.env).toMatchObject({
     npm_config_ignore_scripts: "true",
     UV_THREADPOOL_SIZE: "1",
