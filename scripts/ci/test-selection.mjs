@@ -100,6 +100,15 @@ export function workflowCheckoutTests(files, listTests) {
 export const isCheckoutTest = (path) =>
   /^(src|tests)\/[\w./-]+\.test\.ts$/u.test(path);
 
+export function publicationCheckoutRules(includesTest) {
+  const rules = [];
+  if (!includesTest("tests/conformance/releaseConfiguration.test.ts"))
+    rules.push("!/CHANGELOG.md");
+  if (!includesTest("tests/conformance/cursorPlugin.test.ts"))
+    rules.push("!/assets/rea-plugin.png");
+  return rules;
+}
+
 export function testCheckout(rules, files = []) {
   if (!files.every(isCheckoutTest)) return "";
   return JSON.stringify(

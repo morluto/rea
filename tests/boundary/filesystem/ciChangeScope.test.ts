@@ -944,6 +944,7 @@ it("keeps nested test inputs, provider references and Windows files in selected 
   const base = await change(directory, [...windows, ...nested, ...unrelated]);
   const selected = [
     "src/domain/selected.test.ts",
+    "tests/conformance/cursorPlugin.test.ts",
     "tests/conformance/providerCapabilityConformance.test.ts",
     "tests/evaluation/ciTestSelection.test.ts",
     "tests/evaluation/providerLifecycleCoverage.test.ts",
@@ -959,6 +960,7 @@ it("keeps nested test inputs, provider references and Windows files in selected 
     ...selected,
     ...nested,
     ...windows,
+    "assets/rea-plugin.png",
     "src/adb/AdbCommand.test.ts",
     "tests/boundary/mcp/adbDeviceProperties.test.ts",
   ];
@@ -966,7 +968,7 @@ it("keeps nested test inputs, provider references and Windows files in selected 
     await sparseCheckoutFiles(
       await createTestTempDirectory("rea-inventory-checkout-", onTestFinished),
       ["/*", rules].join("\n"),
-      [...inputs, ...unrelated],
+      [...inputs, ...unrelated, "CHANGELOG.md"],
     ),
   ).toEqual(inputs.toSorted());
 });
@@ -2112,6 +2114,8 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
   expect(sourceOutput).toContain("test_source_checkout=\n");
   expect(shardCheckout(sourceOutput).split("\n")).toEqual([
     "!/**/*.test.ts",
+    "!/CHANGELOG.md",
+    "!/assets/rea-plugin.png",
     ...many
       .slice(0, 101)
       .toSorted()

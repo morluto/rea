@@ -129,7 +129,7 @@ it("keeps timed shard order when Vitest sorts with a separate sequencer", async 
 
 async function timedCheckout(
   tier: "fast" | "full",
-  project: "boundary" | "evaluation",
+  projects: ("boundary" | "evaluation" | "conformance")[],
   names: string[],
   inputs: string[] = [],
 ) {
@@ -143,15 +143,13 @@ async function timedCheckout(
       root,
       config: false,
       watch: false,
-      projects: [
-        {
-          test: {
-            name: project,
-            include: [`tests/${project}/**/*.test.ts`],
-            maxWorkers: 1,
-          },
+      projects: projects.map((project) => ({
+        test: {
+          name: project,
+          include: [`tests/${project}/**/*.test.ts`],
+          maxWorkers: 1,
         },
-      ],
+      })),
       sequence: { sequencer: CiTestSequencer },
       shard: tier === "fast" ? "1/9" : "1/12",
     }),
@@ -184,20 +182,30 @@ it("includes nested test inputs only on the coverage shard that reads them", asy
     vi.unstubAllEnvs();
   });
   const fixtures = Object.values(SELECTION_TEST_FIXTURES);
-  const { plan, shards } = await timedCheckout("full", "evaluation", [
-    CI_TEST_SELECTION_TEST,
-    ...fixtures,
-    ...Array.from({ length: 164 }, (_, i) => `tests/evaluation/${i}.test.ts`),
-  ]);
+  const release = "tests/conformance/releaseConfiguration.test.ts";
+  const plugin = "tests/conformance/cursorPlugin.test.ts";
+  const { plan, shards } = await timedCheckout(
+    "full",
+    ["evaluation", "conformance"],
+    [
+      release,
+      plugin,
+      CI_TEST_SELECTION_TEST,
+      ...fixtures,
+      ...Array.from({ length: 164 }, (_, i) => `tests/evaluation/${i}.test.ts`),
+    ],
+  );
   expect(Object.keys(plan)).toEqual(
     Array.from({ length: 12 }, (_, i) => `${i + 1}/12`),
   );
-  expect(shards.some(({ inputs }) => inputs.length > 0)).toBe(true);
+  expect(shards.some(({ inputs }) => inputs.includes(".test.ts"))).toBe(true);
   for (const { files, inputs } of shards) {
     const assigned = files.split("\n");
     const expected = assigned.includes(CI_TEST_SELECTION_TEST)
       ? fixtures.filter((path) => !assigned.includes(path))
       : [];
+    if (!assigned.includes(release)) expected.push("!/CHANGELOG.md");
+    if (!assigned.includes(plugin)) expected.push("!/assets/rea-plugin.png");
     expect(inputs.split("\n").filter(Boolean).toSorted()).toEqual(
       expected.toSorted(),
     );
@@ -214,7 +222,7 @@ it("checks timed assignments against Git and only runs the assigned tests", asyn
   const input = "src/process/ExecFileOutput.test.ts";
   const { root, vitest, plan, shards } = await timedCheckout(
     "fast",
-    "boundary",
+    ["boundary"],
     [
       scope,
       ...Array.from({ length: 107 }, (_, i) => `tests/boundary/${i}.test.ts`),
