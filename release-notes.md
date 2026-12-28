@@ -3633,6 +3633,7 @@
 * **ci:** save only the current static check tasks ([#25971](https://github.com/morluto/rea/issues/25971)) ([949e546](https://github.com/morluto/rea/commit/949e5469c5c5807f84a6ce3a7233b24f7c95d113))
 * **ci:** scan numeric limit sources one file at a time ([#24173](https://github.com/morluto/rea/issues/24173)) ([eb8f2e5](https://github.com/morluto/rea/commit/eb8f2e5dff963be54ea4a5d6a560ad220294f2c6))
 * **ci:** scan shared completeness guard prefixes once ([#24177](https://github.com/morluto/rea/issues/24177)) ([3e2e3fa](https://github.com/morluto/rea/commit/3e2e3fae9bfd6415eebf6f105098d4ca12f98fdd))
+* **ci:** schedule both NixOS guest checks in one build ([#26203](https://github.com/morluto/rea/issues/26203)) ([92fcf89](https://github.com/morluto/rea/commit/92fcf89b239a201c427180afe8695c080379b3b7))
 * **ci:** scope documentation checkouts to build and verification inputs ([#26081](https://github.com/morluto/rea/issues/26081)) ([0a71d2b](https://github.com/morluto/rea/commit/0a71d2b14ed43c710acdbb50681834895b42ce9d))
 * **ci:** scope Nix and native client source archives ([#26034](https://github.com/morluto/rea/issues/26034)) ([38780ab](https://github.com/morluto/rea/commit/38780abba03ce00d6e520db21530c8ab853e9ec5))
 * **ci:** scope website checkouts to site and verification inputs ([#26057](https://github.com/morluto/rea/issues/26057)) ([e04a977](https://github.com/morluto/rea/commit/e04a9778b2865a4e24ccb2c24f1d7a76815a8625))
