@@ -31,6 +31,7 @@ import {
   readWorkflow,
   stepConditionValue,
   stepsSchema,
+  workflowTestPaths,
 } from "../../support/workflowSteps.js";
 
 const readRepoFile = (path: string): Promise<string> =>
@@ -94,6 +95,60 @@ it("tunes only warm Linux ARM64 provider installs and reuses the selected build 
 
 const action = async (name: string): Promise<unknown> =>
   parse(await readRepoFile(`../../../.github/actions/${name}/action.yml`));
+
+it("keeps each provider's focused tests and their build inputs in the checkout", async () => {
+  for (const [file, job] of [
+    ["real-evm-interface.yml", "compiler-artifact-portability"],
+    ["real-packet-capture.yml", "tshark"],
+    ["real-signal-recording.yml", "sigrok"],
+    ["real-rizin.yml", "real-rizin"],
+  ] as const) {
+    const { jobs } = await workflow(file);
+    const steps = stepsSchema.parse(jobs[job]?.steps);
+    const checkout = (name: string) =>
+      stepsSchema
+        .parse(jobs[name]?.steps)
+        .find((step) => step.uses?.startsWith("actions/checkout@"))?.with;
+    const options = checkout(job);
+    if (job === "compiler-artifact-portability")
+      expect(checkout("real-evm-interface")).toEqual(options);
+    expect(options?.["sparse-checkout-cone-mode"], file).toBe(false);
+    const rules = z.string().parse(options?.["sparse-checkout"]);
+    const requested = workflowTestPaths(steps);
+    expect(requested.length, file).toBeGreaterThan(0);
+    const inputs = new Set([
+      ...requested,
+      ...steps.flatMap((step) =>
+        step.uses?.startsWith("./.github/actions/")
+          ? [`${step.uses.slice(2)}/action.yml`]
+          : [],
+      ),
+      ".npmrc",
+      ".nvmrc",
+      ".agents/skills/reverse-engineer-anything/SKILL.md",
+      "package.json",
+      "package-lock.json",
+      "scripts/ci/require-provider-tests.mjs",
+      "scripts/prepare.mjs",
+      "scripts/run-exact-tests.mjs",
+      "scripts/verify-windows-native-artifact.mjs",
+      "src/main.ts",
+      "tests/fixtures/temporaryDirectory.ts",
+      "tests/support/testDeadlines.ts",
+      "turbo.json",
+      "vitest.config.ts",
+    ]);
+    const root = await createTestTempDirectory("rea-focused-checkout-");
+    const selected = await sparseCheckoutFiles(root, rules, [
+      ...inputs,
+      "docs/releases/notes.json",
+      "src/domain/unrelated.test.ts",
+      "tests/acceptance/unrelated.test.ts",
+      "website/worker.mjs",
+    ]);
+    expect(selected, file).toEqual([...inputs].toSorted());
+  }
+});
 
 it("prepares matching Windows controls before EVM portability setup", async () => {
   const ci = await workflow();

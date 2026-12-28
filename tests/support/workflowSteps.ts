@@ -38,6 +38,13 @@ export function* packageScriptNames(command: string) {
     if (name) yield name;
 }
 
+export function workflowTestPaths(steps: z.infer<typeof stepsSchema>) {
+  const paths = steps.flatMap(
+    (step) => step.run?.match(/\b(?:src|tests)\/[\w./-]+\.test\.ts\b/gu) ?? [],
+  );
+  return [...new Set(paths)];
+}
+
 export function conditionValue(
   condition: string | undefined,
   context: Record<string, unknown>,

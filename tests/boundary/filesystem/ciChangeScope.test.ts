@@ -36,6 +36,7 @@ import {
 import {
   packageScriptNames,
   packageVerificationCommand,
+  workflowTestPaths,
 } from "../../support/workflowSteps.js";
 
 async function commit(directory: string) {
@@ -477,11 +478,8 @@ it("matches every lane input pattern to a tracked file", async () => {
 
 it("selects the real Rizin lane for its gates and every file they import", async () => {
   const root = new URL("../../../", import.meta.url);
-  const workflow = await readFile(
-    new URL(".github/workflows/real-rizin.yml", root),
-    "utf8",
-  );
-  const gates = [...new Set(workflow.match(/tests\/\S+\.test\.ts/gu))];
+  const { jobs } = stepRuns.parse(await workflowFile("real-rizin.yml"));
+  const gates = workflowTestPaths(jobs["real-rizin"]?.steps ?? []);
   expect(gates).not.toEqual([]);
   const inputs = new Set(gates);
   for (const gate of gates)
@@ -3572,10 +3570,7 @@ it("runs JVM source verification when the retained MCP summary owner changes", a
 it("owns every explicit native-host test path with the lane that runs it", async () => {
   const { CI_LANES } = await loadScopes();
   const ci = stepRuns.parse(await workflowFile("ci.yml"));
-  const listed = (job: string) =>
-    (ci.jobs[job]?.steps ?? [])
-      .flatMap((step) => step.run?.split(/\s+/) ?? [])
-      .filter((token) => token.endsWith(".test.ts"));
+  const listed = (job: string) => workflowTestPaths(ci.jobs[job]?.steps ?? []);
   const { requiredAppleTests } = z
     .object({ requiredAppleTests: z.array(z.string()) })
     .parse(
