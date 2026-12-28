@@ -13,6 +13,7 @@ import {
   FULL_COVERAGE_REPORT_INPUTS,
   PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
+  TIMING_BATCH_REPORT_INPUTS,
 } from "./lanes.mjs";
 
 export const SELECTION_CAP = 400;
@@ -241,6 +242,17 @@ const EXPLICIT_TEST_OWNERS = [
   ...PR_CI_HEALTH_INPUTS.flatMap((path) =>
     PR_CI_HEALTH_TESTS.map((test) => [path, test]),
   ),
+  ...TIMING_BATCH_REPORT_INPUTS.flatMap((path) =>
+    [
+      "tests/boundary/filesystem/ciChangeScope.test.ts",
+      "tests/boundary/filesystem/ciFailureReport.test.ts",
+      "tests/boundary/filesystem/ciFailureReportBudget.test.ts",
+      "tests/boundary/filesystem/ciFeedback.test.ts",
+      "tests/boundary/filesystem/ciJobTimings.test.ts",
+      "tests/boundary/filesystem/ciJobTimingsBatch.test.ts",
+      "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+    ].map((test) => [path, test]),
+  ),
   ...[
     "tests/boundary/filesystem/ciChangeScope.test.ts",
     "tests/boundary/filesystem/ciPrEvents.test.ts",
@@ -451,6 +463,7 @@ const untracedInput = (path) =>
   SHARED_BOUNDARY.test(path) &&
   path !== LANE_PATHS &&
   !FULL_COVERAGE_REPORT_INPUTS.includes(path) &&
+  !TIMING_BATCH_REPORT_INPUTS.includes(path) &&
   !PR_CI_HEALTH_INPUTS.includes(path)
     ? `Shared boundary: ${path}`
     : !isTest(path) && ERROR_CLASSIFICATION.test(path)
@@ -665,6 +678,19 @@ export function traceAffectedTests({ files, snapshot }) {
       "lane path",
       (path) => path === LANE_PATHS || path === "CHANGELOG.md",
     );
+  if (files.some((path) => TIMING_BATCH_REPORT_INPUTS.includes(path))) {
+    for (const input of [
+      ".github/workflows/ci-timings.yml",
+      ...TIMING_BATCH_REPORT_INPUTS,
+    ])
+      if (!trackedSet.has(input))
+        untraced.push(`Missing timing report input: ${input}`);
+    checkCompanions(
+      "timing report",
+      (path) =>
+        TIMING_BATCH_REPORT_INPUTS.includes(path) || path === "CHANGELOG.md",
+    );
+  }
   if (files.some((path) => NIX_CHECK_INPUTS.has(path))) {
     if (!trackedSet.has(".github/workflows/nix.yml"))
       untraced.push("Missing Nix check workflow");

@@ -356,6 +356,67 @@ it("selects the policy tests for changes to the pull request title workflow", ()
   );
 });
 
+it("keeps the timing batch producer and failure report under the same tests", () => {
+  const inputs = [
+    "scripts/ci/failure-report.d.mts",
+    "scripts/ci/failure-report.mjs",
+    "scripts/ci/job-timings-batch.mjs",
+  ];
+  const owners = [
+    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    "tests/boundary/filesystem/ciFailureReport.test.ts",
+    "tests/boundary/filesystem/ciFailureReportBudget.test.ts",
+    "tests/boundary/filesystem/ciFeedback.test.ts",
+    "tests/boundary/filesystem/ciJobTimings.test.ts",
+    "tests/boundary/filesystem/ciJobTimingsBatch.test.ts",
+    "tests/boundary/filesystem/ciRequiredLanes.test.ts",
+  ];
+  const workflow = ".github/workflows/ci-timings.yml";
+  const other = "tests/boundary/filesystem/unrelated.test.ts";
+  const sources = Object.fromEntries(
+    [...inputs, ...owners, workflow, other, "CHANGELOG.md", "src/value.ts"].map(
+      (file) => [file, ""],
+    ),
+  );
+  for (const path of inputs) {
+    expect(selectedFiles(plan([path], sources))).toEqual(owners);
+    for (const owner of owners) {
+      const { [owner]: _missing, ...rest } = sources;
+      expectFullPlan(
+        plan([path], rest),
+        `Missing test owner ${owner} for ${path}`,
+      );
+    }
+  }
+  expect(
+    selectedFiles(plan([...inputs, other, "CHANGELOG.md"], sources)),
+  ).toEqual([...owners, other]);
+  for (const missing of [...inputs, workflow]) {
+    const { [missing]: _missing, ...rest } = sources;
+    expectFullPlan(
+      plan(inputs, rest),
+      `Missing timing report input: ${missing}`,
+    );
+  }
+  for (const shared of [
+    "scripts/ci/job-timings.mjs",
+    "scripts/ci/github-api.mjs",
+    "scripts/ci/summary-text.mjs",
+  ])
+    expectFullPlan(
+      plan([...inputs, shared], sources),
+      `Shared boundary: ${shared}`,
+    );
+  expectFullPlan(
+    plan([...inputs, "src/value.ts"], sources),
+    "Mixed timing report change: src/value.ts",
+  );
+  expectFullPlan(
+    plan([...inputs, workflow], sources),
+    `Input is not traced to tests: ${workflow}`,
+  );
+});
+
 it.each([
   "scripts/ci/coverage-blob-reporter.mjs",
   "scripts/ci/coverage-files-reporter.mjs",
