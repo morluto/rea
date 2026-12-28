@@ -39,9 +39,20 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
     Registers() {
       this(new AddressSet(), new AddressSet());
     }
+  }
 
-    Registers union(Registers other) {
-      return new Registers(arguments.union(other.arguments), result.union(other.result));
+  private record State(
+      AddressSet arguments, AddressSet unread, boolean vfpValue, boolean vfpResult) {
+    State() {
+      this(new AddressSet(), new AddressSet(), false, false);
+    }
+
+    State union(State other) {
+      return new State(
+          arguments.union(other.arguments),
+          unread.union(other.unread),
+          vfpValue || other.vfpValue,
+          vfpResult || other.vfpResult);
     }
   }
 
@@ -103,44 +114,54 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
     if (function.isExternal()) return PROTOTYPE;
     AddressSetView body = function.getBody();
     Address stackPointer = program.getCompilerSpec().getStackPointer().getAddress();
+    boolean returnsArgument = vfp.arguments().intersects(vfp.result());
     Registers observed = new Registers();
-    Map<Address, Registers> states = new HashMap<>();
+    Map<Address, State> states = new HashMap<>();
     states.put(
         function.getEntryPoint(),
-        new Registers(vfp.arguments().union(core.arguments()), new AddressSet()));
+        new State(
+            vfp.arguments().union(core.arguments()),
+            new AddressSet(),
+            returnsArgument,
+            returnsArgument));
     Deque<Address> pending = new ArrayDeque<>(states.keySet());
     while (!pending.isEmpty()) {
       Address address = pending.remove();
       Instruction instruction = program.getListing().getInstructionAt(address);
       if (instruction == null) continue;
-      Registers before = states.get(address);
+      State before = states.get(address);
       AddressSet reads = registers(instruction.getInputObjects());
       AddressSet writes = registers(instruction.getResultObjects());
-      Registers after =
-          new Registers(
-              before.arguments().subtract(writes),
-              before.result().subtract(reads).subtract(writes));
+      AddressSet unread = before.unread().subtract(reads).subtract(writes);
       if (!writes.contains(stackPointer)) {
         observed.arguments().add(before.arguments().intersect(reads));
-        after.result().add(writes);
+        unread.add(writes);
       }
-      if (instruction.getMnemonicString().startsWith("vmov") && reads.intersects(core.result()))
-        after.result().delete(vfp.result());
+      boolean move = instruction.getMnemonicString().startsWith("vmov");
+      if (move && reads.intersects(core.result())) unread.delete(vfp.result());
+      boolean vfpWrite = writes.intersects(vfp.result());
+      boolean vfpValue = before.vfpValue() || vfpWrite;
+      boolean vfpResult =
+          reads.union(writes).intersects(core.result())
+              ? vfpValue && !(move && writes.contains(core.result()))
+              : before.vfpResult() || vfpWrite;
+      State after =
+          new State(before.arguments().subtract(writes), unread, vfpValue, vfpResult);
       FlowType flow = instruction.getFlowType();
       List<Address> targets = new ArrayList<>();
-      if (flow.isCall()) after = new Registers();
+      if (flow.isCall()) after = new State();
       else {
         targets.addAll(Arrays.asList(instruction.getFlows()));
-        if (flow.isTerminal())
-          observed.result().add(
-              after.arguments().intersects(vfp.result())
-                  ? after.result().subtract(core.result())
-                  : after.result());
+        if (flow.isTerminal()) {
+          if (!unread.contains(core.result()))
+            observed.result().add(unread.intersect(vfp.result()));
+          else if (!vfpResult) observed.result().add(core.result());
+        }
       }
       if (instruction.getFallThrough() != null) targets.add(instruction.getFallThrough());
       for (Address target : targets) {
-        Registers known = states.get(target);
-        Registers merged = known == null ? after : known.union(after);
+        State known = states.get(target);
+        State merged = known == null ? after : known.union(after);
         if (!body.contains(target) || merged.equals(known)) continue;
         states.put(target, merged);
         pending.add(target);

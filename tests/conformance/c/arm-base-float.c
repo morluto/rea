@@ -40,6 +40,17 @@ double rea_arm_vfp_unchanged(double value, int *items, int count)
     return value;
 }
 
+__attribute__((pcs("aapcs-vfp")))
+double rea_arm_vfp_running_sum(double *items, int count)
+{
+    double sum = 0.0;
+    do {
+        sum += *items;
+        *items++ = sum;
+    } while (--count);
+    return sum;
+}
+
 void rea_arm_ignored(double value)
 {
 }

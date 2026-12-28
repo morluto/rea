@@ -79,10 +79,10 @@ leaves a typed function unlabeled or labels it `__stdcall`, its own default.
 
 After a fresh import's analysis, REA therefore reads the code of each typed
 function that `__stdcall` and `__stdcall_softfp` would give different storage.
-It assigns `__stdcall_softfp` when the code reads parameters from, or leaves its
-result in, registers that only this prototype uses. That also replaces storage
-Ghidra took from debug information. Every other function keeps what Ghidra
-recorded:
+It assigns `__stdcall_softfp` when the code reads parameters from registers that
+only this prototype uses, or when only such registers can hold the result. That
+also replaces storage Ghidra took from debug information. Every other function
+keeps what Ghidra recorded:
 
 - A function that uses VFP registers.
 - A function whose code does not decide, for example because it ignores its
@@ -93,8 +93,8 @@ recorded:
 - A function without a signature. The decompiler finds its registers in the code.
 
 One pattern still misleads this check. A VFP function that returns a callee's
-result unchanged and leaves a loop counter in `r0` or `r1` gets the base
-prototype.
+result unchanged and leaves loop counters or other unread values in the base
+result registers gets the base prototype.
 
 Imported functions with a known signature and function types have no code to
 read. They get `__stdcall_softfp`, the file's default, unless a type is named

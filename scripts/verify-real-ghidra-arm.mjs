@@ -665,6 +665,7 @@ try {
       ["rea_arm_vfp_scale", "d0:8"],
       ["rea_arm_vfp_load", "r0:4"],
       ["rea_arm_vfp_unchanged", "d0:8", "r0:4", "r1:4"],
+      ["rea_arm_vfp_running_sum", "r0:4", "r1:4"],
     ]) {
       const [convention, ...storage] = optimized.assigned[procedure];
       assert.notEqual(convention, softfp, procedure);
