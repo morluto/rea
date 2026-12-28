@@ -18,6 +18,7 @@ import {
 export const SELECTION_CAP = 400;
 const SHADOW_CAP = 600;
 const FILES_PER_SHARD = 50;
+const FILES_PER_PACKAGE_SHARD = 100;
 const MAX_SHARDS = 8;
 
 const OWNERS = [
@@ -752,7 +753,14 @@ export function traceAffectedTests({ files, snapshot }) {
 
 const full = (reason) => ({ version: 3, mode: "full", reason });
 
-export function planTestSelection({ files, event, tier, code, snapshot }) {
+export function planTestSelection({
+  files,
+  event,
+  tier,
+  code,
+  packageChecks,
+  snapshot,
+}) {
   if (event !== "pull_request" || tier !== "fast")
     return full("Main, ci:full and qualification runs execute every test");
   if (!code) return full("No portable tests run for this change");
@@ -775,6 +783,9 @@ export function planTestSelection({ files, event, tier, code, snapshot }) {
     }
   if (overCap) return { ...full(capReason), shadowFiles: paths };
   const reasons = Object.groupBy([...selected.values()], (reason) => reason);
+  const filesPerShard = packageChecks
+    ? FILES_PER_PACKAGE_SHARD
+    : FILES_PER_SHARD;
   return {
     version: 3,
     mode: "selected",
@@ -782,7 +793,7 @@ export function planTestSelection({ files, event, tier, code, snapshot }) {
       .map(([reason, entries]) => `${entries.length} ${reason}`)
       .join(", ")}`,
     files: paths,
-    shards: Math.min(MAX_SHARDS, Math.ceil(paths.length / FILES_PER_SHARD)),
+    shards: Math.min(MAX_SHARDS, Math.ceil(paths.length / filesPerShard)),
   };
 }
 
