@@ -3524,6 +3524,7 @@
 * **ci:** read module sources synchronously in the sequential verifier ([#22590](https://github.com/morluto/rea/issues/22590)) ([f08af3a](https://github.com/morluto/rea/commit/f08af3a2fe5f0dd88d2f7d502be0d68cc56f64b5))
 * **ci:** read package metadata from the extracted plugin ([#23403](https://github.com/morluto/rea/issues/23403)) ([fb1d416](https://github.com/morluto/rea/commit/fb1d4165a749694c633171b556f84832580a1ac0))
 * **ci:** read packed Python bridges in one archive pass ([#20800](https://github.com/morluto/rea/issues/20800)) ([d7d1811](https://github.com/morluto/rea/commit/d7d1811f0ddb6aebcc700dee5e56360ed59cf24c))
+* **ci:** read static task hashes once per fixture state ([#26285](https://github.com/morluto/rea/issues/26285)) ([87e46f1](https://github.com/morluto/rea/commit/87e46f16de1b48fd5f437882c407f5ef3118b9f2))
 * **ci:** recognize single-character punctuation before testing token patterns ([#22111](https://github.com/morluto/rea/issues/22111)) ([11229ce](https://github.com/morluto/rea/commit/11229ceb6cfc481769fc8a61424adf83f439af4a))
 * **ci:** reduce compression work for indexed coverage shards ([#26059](https://github.com/morluto/rea/issues/26059)) ([07fee89](https://github.com/morluto/rea/commit/07fee89e9973a73e887b43facf2ce31529491eb9))
 * **ci:** reduce fast test shard fanout ([#20259](https://github.com/morluto/rea/issues/20259)) ([7b82afc](https://github.com/morluto/rea/commit/7b82afc6c778e334cf6e07d8ccaff4d083f6f578))
