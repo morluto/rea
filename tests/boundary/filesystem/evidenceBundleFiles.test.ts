@@ -15,10 +15,8 @@ import { getHeapStatistics } from "node:v8";
 import { describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import {
-  inventoryArtifact,
-  withArtifactResourceScope,
-} from "../../fixtures/artifactInventory.js";
+import { inventoryArtifact } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createArtifactInspection } from "../../../src/domain/artifactInspection.js";
 
 import {
