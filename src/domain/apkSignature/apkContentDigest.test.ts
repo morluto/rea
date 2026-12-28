@@ -135,6 +135,33 @@ describe("computeApkContentDigest", () => {
     ).toBeNull();
   });
 
+  it("reports not-computed when the signing block starts above the 32-bit EOCD offset field", async () => {
+    const cd = Uint8Array.of(0x50, 0x4b, 0x01, 0x02, 1, 2, 3, 4, 5, 6);
+    const blockStart = 0x1_0000_0000;
+    const eocdOffset = blockStart + cd.length;
+    const digest = await computeApkContentDigestStreaming(
+      {
+        size: eocdOffset + 22,
+        readRange: async () => new Uint8Array(1),
+        centralDirectory: cd,
+        eocd: Uint8Array.from(eocd(cd.length, 0)),
+      },
+      {
+        tail: {
+          eocdOffset,
+          centralDirectoryOffset: blockStart,
+          centralDirectorySize: cd.length,
+          totalEntries: 1,
+          classicEntryCount: 1,
+        },
+        blockStart,
+        algorithm: "sha256",
+      },
+      nodeSha2Hash,
+    );
+    expect(digest).toBeNull();
+  });
+
   it("matches computeApkContentDigestStreaming across multiple 1 MiB chunks without buffering the file", async () => {
     const bytes = withBlock();
     const tail = await parseZipTailFromReader(bufferByteSource(bytes, 4));

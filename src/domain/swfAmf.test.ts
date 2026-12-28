@@ -106,6 +106,11 @@ it.each([
   expect(budget.used).toBe(0);
 });
 
+it("omits an AMF0 date whose reserved timezone is nonzero", () => {
+  expect(read(packet("0b00000000000000000001"))).toBeUndefined();
+  expect(read(packet("0b0000000000000000ffff"))).toBeUndefined();
+});
+
 it("accounts for the complete preview across occurrences", () => {
   const bytes = packet("0a00000001".repeat(32) + "06");
   const budget = new Budget(4096);

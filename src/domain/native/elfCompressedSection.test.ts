@@ -75,6 +75,25 @@ describe("ELF compressed section payloads", () => {
       expect(decoded.bytes.equals(plain)).toBe(true);
   });
 
+  it("keeps decoding a 64-bit compressed section with a nonzero reserved word", () => {
+    const header = chdr(64, true, 1, plain.length);
+    header.writeUInt32LE(1, 4);
+    const decoded = decodeElfCompressedSection(
+      Buffer.concat([header, deflateSync(plain)]),
+      0x800n,
+      64,
+      true,
+      1024,
+      "ELF sample section",
+    );
+    expect(decoded).toMatchObject({
+      state: "available",
+      compression: "zlib",
+    });
+    if (decoded.state !== "available") throw new Error("expected available");
+    expect(decoded.bytes.equals(plain)).toBe(true);
+  });
+
   it("returns uncompressed bytes when the flag is clear", () => {
     const decoded = decodeElfCompressedSection(
       plain,

@@ -800,3 +800,21 @@ it.each([
     ).toEqual(children);
   },
 );
+
+it("marks boot coverage unknown for nonzero modern header reserved bytes", async () => {
+  const clean = await writeCarrier(
+    "reserved-clean.img",
+    buildBootImage({ version: 4 }),
+  );
+  expect((await scanCanonicalArtifactInventory(clean)).coverage.status).toBe(
+    "complete",
+  );
+  const image = buildBootImage({ version: 4 });
+  image[24] = 0x5a;
+  const path = await writeCarrier("reserved-dirty.img", image);
+  const snapshot = await scanCanonicalArtifactInventory(path);
+  expect(snapshot.coverage.status).toBe("unknown");
+  expect(snapshot.limitations.join(" ")).toContain(
+    "1 nonzero byte(s) in the boot image v4 header reserved bytes, the first at offset 24, were not decoded.",
+  );
+});

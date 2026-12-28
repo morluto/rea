@@ -13,6 +13,9 @@
 - Start the largest upcoming functions early in Ghidra `decompile-all` and `batch_decompile` runs, so one slow function no longer leaves the other decompiler processes idle. Results and their order are unchanged. [#25282](https://github.com/morluto/rea/issues/25282).
 - List the C++ classes in a Windows, Linux or Android program or library without a disassembler. `inspect_cpp_classes` and `rea inspect-cpp-classes` read the RTTI in PE and ELF files and return class names, base classes, vftables and virtual function addresses, and can find the class that owns a function. [#3624](https://github.com/morluto/rea/issues/3624).
 
+- Omit SWF embedded AMF0 date values whose reserved timezone field is nonzero. The packet is reported as unavailable rather than exposing a date whose reserved bytes were never validated.
+- Retain APK rotation-lineage nodes with unknown capability flag bits and report those bits as uninterpreted limitations instead of rejecting the lineage. [#25027](https://github.com/morluto/rea/pull/25027). Thanks @XiaoBinGan.
+- Report reserved NTFS attribute flag bits separately from unsupported compression methods, and leave readable attributes intact. [#24999](https://github.com/morluto/rea/pull/24999). Thanks @XiaoBinGan.
 - Read Unity 2018 `global-metadata.dat` files with the older version 24 layouts (272-byte header). `inspect_il2cpp_metadata` names the layout in `version_layout`; linking a binary to these files is not supported yet. [#25537](https://github.com/morluto/rea/issues/25537).
 
 - Stop validating a retained Protobuf descriptor report when MCP cancels a summary request. The original report remains available. [#1065](https://github.com/morluto/rea/issues/1065).
@@ -239,6 +242,8 @@
 - Report the true file extent when a .NET `.resources` header field extends past the end of the file, even when a smaller header read is configured. [#12709](https://github.com/morluto/rea/issues/12709).
 
 - Open ext4 images that combine `bigalloc` with 1 KiB blocks. REA took a wrong block for the group descriptors and refused the image. [#25375](https://github.com/morluto/rea/pull/25375). Thanks @Plastic-time.
+
+- Report nonzero ext4 superblock padding as unknown coverage, with the first offset and byte count, while keeping decoded files readable. [#25420](https://github.com/morluto/rea/pull/25420). Thanks @XiaoBinGan.
 
 - Keep MCP Evidence recovery within the connection's input allowance and offer bundle export when paging cannot fit. [#1065](https://github.com/morluto/rea/issues/1065).
 - Read WPF documents whose merged dictionary holds an inline style without a leading `x:Key`. The .NET Framework compiler writes a dictionary key without a value for them, and `inspect-baml` refused the whole document. [#25435](https://github.com/morluto/rea/pull/25435). Thanks @Plastic-time.

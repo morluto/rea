@@ -233,6 +233,31 @@ it("enforces SHA-256 integrity under fail and records mismatch under record-and-
   ]);
 });
 
+it("marks undefined MCUboot header flag bits unknown and keeps named flags complete", async () => {
+  const undefinedPath = await writeMcuboot(
+    "undefined-flags.bin",
+    buildMcubootImage({ flags: 0x2000_0000 }),
+  );
+  const undefinedReader = closedAfterTest(
+    new McubootArtifactReader(undefinedPath),
+  );
+  const undefinedRead = await collectEntriesWithCoverage(undefinedReader);
+  expect(undefinedRead.coverage).toEqual([
+    {
+      status: "unknown",
+      limitations: [expect.stringContaining("undefined flag bits 0x20000000")],
+    },
+  ]);
+
+  const knownPath = await writeMcuboot(
+    "known-flags.bin",
+    buildMcubootImage({ flags: 0x1 }),
+  );
+  const knownReader = closedAfterTest(new McubootArtifactReader(knownPath));
+  const knownRead = await collectEntriesWithCoverage(knownReader);
+  expect(knownRead.coverage).toEqual([{ status: "complete", limitations: [] }]);
+});
+
 it("marks encrypted MCUboot payloads unavailable without leaking wrapped key bytes", async () => {
   const wrappedKey = Buffer.from(
     "deadbeefcafebabe0123456789abcdef0011223344556677",
