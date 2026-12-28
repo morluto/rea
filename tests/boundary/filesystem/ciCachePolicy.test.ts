@@ -1035,13 +1035,46 @@ it("deletes superseded caches only from the trusted follow-up workflow", async (
     "runs-on",
     "ubuntu-24.04-arm",
   );
-  const windowsNativeSteps = ci.jobs?.["windows-native-build"]?.steps ?? [];
-  const windowsNativeKey = windowsNativeSteps.find(
-    (step) => step.id === "windows-native-key",
+});
+
+it("rotates Windows native inputs with the 23:23 UTC sweep every 24 hours", async () => {
+  const ci = workflows.find(({ file }) => file === "ci.yml")?.workflow;
+  const steps = ci?.jobs?.["windows-native-build"]?.steps;
+  const run = z
+    .string()
+    .parse(steps?.find((step) => step.id === "windows-native-key")?.run);
+  const root = await createTestTempDirectory("rea-windows-cache-key-");
+  const output = join(root, "output");
+  const key = async (instant: string, overrides: NodeJS.ProcessEnv = {}) => {
+    await writeFile(output, "");
+    const clock = 'date() { test "$*" = "-u +%s" && echo "$TEST_EPOCH"; }';
+    execFileSync("bash", ["-euo", "pipefail", "-c", `${clock}\n${run}`], {
+      cwd: root,
+      env: {
+        ...process.env,
+        GITHUB_OUTPUT: output,
+        TEST_EPOCH: String(Date.parse(instant) / 1000),
+        RUNNER_OS: "Linux",
+        RUNNER_ARCH: "ARM64",
+        ImageOS: "ubuntu",
+        ImageVersion: "1",
+        SOURCE_HASH: "source",
+        ...overrides,
+      },
+    });
+    return (await readFile(output, "utf8")).trim();
+  };
+  const sweep = "2026-12-31T23:23:00Z";
+  const current = await key(sweep);
+  expect(current).toMatch(
+    /^key=rea-windows-native-v4-Linux-ARM64-ubuntu-1-\d+-source$/u,
   );
-  expect(String(windowsNativeKey?.run)).toContain("ImageOS");
-  expect(String(windowsNativeKey?.run)).toContain("ImageVersion");
-  expect(String(windowsNativeKey?.run)).toContain("date -u +%Y-%m-%d");
+  expect(await key("2026-12-31T23:22:59Z")).not.toBe(current);
+  expect(await key("2027-01-01T00:00:00Z")).toBe(current);
+  expect(await key("2027-01-01T23:22:59Z")).toBe(current);
+  expect(await key("2027-01-01T23:23:00Z")).not.toBe(current);
+  for (const input of ["ImageOS", "ImageVersion", "SOURCE_HASH"])
+    expect(await key(sweep, { [input]: "changed" })).not.toBe(current);
 });
 
 it("stages only the current build plan once for a cross-run cache miss", async () => {

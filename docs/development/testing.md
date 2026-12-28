@@ -1546,8 +1546,10 @@ same portable build as POSIX jobs. Only the Windows capabilities job keeps a
 separate cache for the official compiler's typecheck in
 `.turbo/windows-typecheck/`. `windows-native-build` caches
 cross-compiled MinGW outputs keyed by source/fixture hashes, runner
-`ImageOS`/`ImageVersion`, and UTC date (bounding lifetime to 24 hours so
-upstream toolchain updates refresh daily). It always runs
+`ImageOS`/`ImageVersion`, and a 24-hour window starting at 23:23 UTC. This
+lets the scheduled sweep warm the cache before midnight while keeping the
+daily toolchain refresh. A delayed or skipped sweep can leave the cache cold
+until the next trusted build. The job always runs
 `node --run verify:windows-native:artifact` and checks both fixtures on every
 cache hit. On a miss, only pull requests with selected tests and no Windows
 curated job skip the two fixture builds. Trusted cache writers build and verify
