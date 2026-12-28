@@ -26,6 +26,7 @@ const hexRaysQueries: ReadonlySet<string> = new Set([
   "callgraph",
   "xrefs_to",
   "survey_binary",
+  "get_bytes",
 ]);
 
 const hexRaysBackend = z.enum(["gui", "idalib", "idat"]);

@@ -200,6 +200,41 @@ it("reads no bytes for an address outside every segment", async () => {
   expect(producer.calls.map((call) => call.name)).toEqual(["survey_binary"]);
 });
 
+it("rejects a get_bytes reply for a different address", async () => {
+  const producer = new RecordingIdaMcp(target, "headless");
+  producer.overrideCall = (tool) => {
+    if (tool === "survey_binary")
+      return { segments: [{ start: "0x100000000", end: "0x100001000" }] };
+    if (tool === "get_bytes")
+      return [{ addr: "0x10000080e", data: "0x36 0x11" }];
+    return undefined;
+  };
+  const runner = new IdaOperationRunner(producer, "modern");
+
+  await expect(
+    runner.run("read_bytes", { address: "0x10000080d", length: 2 }),
+  ).rejects.toThrowError(/instead of requested/u);
+});
+
+it("rejects multiple get_bytes region replies", async () => {
+  const producer = new RecordingIdaMcp(target, "headless");
+  producer.overrideCall = (tool) => {
+    if (tool === "survey_binary")
+      return { segments: [{ start: "0x100000000", end: "0x100001000" }] };
+    if (tool === "get_bytes")
+      return [
+        { addr: "0x10000080d", data: "0x36" },
+        { addr: "0x10000080e", data: "0x11" },
+      ];
+    return undefined;
+  };
+  const runner = new IdaOperationRunner(producer, "modern");
+
+  await expect(
+    runner.run("read_bytes", { address: "0x10000080d", length: 2 }),
+  ).rejects.toThrowError(/region replies/u);
+});
+
 it("refuses read_bytes when survey_binary is not advertised", async () => {
   const producer = new RecordingIdaMcp(target, "headless");
   const runner = new IdaOperationRunner(producer, "modern", undefined, {

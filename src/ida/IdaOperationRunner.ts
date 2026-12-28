@@ -362,7 +362,10 @@ export class IdaOperationRunner {
     const reply = z
       .array(
         z
-          .object({ addr: z.string().optional(), data: z.string() })
+          .object({
+            addr: z.union([z.string(), z.number()]).optional(),
+            data: z.string(),
+          })
           .passthrough(),
       )
       .min(1)
@@ -371,11 +374,32 @@ export class IdaOperationRunner {
           regions: [{ addr: address, size: readable }],
         }),
       );
+    if (reply.length !== 1)
+      throw new AnalysisProtocolError(
+        `IDA get_bytes returned ${reply.length} region replies for one requested region.`,
+      );
     const firstReply = reply[0];
     if (firstReply === undefined)
       throw new AnalysisProtocolError(
         "IDA get_bytes returned no region reply.",
       );
+    if (firstReply.addr !== undefined) {
+      let replyAddress: bigint | undefined;
+      if (typeof firstReply.addr === "number") {
+        if (Number.isSafeInteger(firstReply.addr) && firstReply.addr >= 0)
+          replyAddress = BigInt(firstReply.addr);
+      } else {
+        try {
+          replyAddress = BigInt(idaAddressSchema.parse(firstReply.addr));
+        } catch {
+          replyAddress = undefined;
+        }
+      }
+      if (replyAddress === undefined || replyAddress !== BigInt(address))
+        throw new AnalysisProtocolError(
+          `IDA get_bytes returned bytes for ${firstReply.addr} instead of requested ${address}.`,
+        );
+    }
     const bytes = firstReply.data
       .trim()
       .split(/\s+/u)
