@@ -15,6 +15,8 @@ import {
 import {
   CACHE_RETENTION_SCRIPT,
   CACHE_RETENTION_WORKFLOW,
+  CI_CHANGE_SCOPE_TEST,
+  CURATED_WINDOWS_TEST,
   LANE_PATHS,
   PLATFORM_GATE_INPUTS,
   TEST_OWNERS,
@@ -198,7 +200,7 @@ const isCheckerInput = (path) =>
   path === "scripts/verify/untyped-budget-refusal-baseline.json" ||
   /^scripts\/verify\/advertised-schemas\/tools\/[^/]+\.json$/u.test(path);
 const PR_CI_HEALTH_TESTS = [
-  "tests/boundary/filesystem/ciChangeScope.test.ts",
+  CI_CHANGE_SCOPE_TEST,
   "tests/boundary/filesystem/ciFeedback.test.ts",
   "tests/boundary/filesystem/ciPrHealth.test.ts",
   "tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts",
@@ -225,21 +227,21 @@ const NIX_CHECK_TESTS = [
 ];
 const SHARED_WORKFLOW_TESTS = [
   "tests/boundary/filesystem/ciCachePolicy.test.ts",
-  "tests/boundary/filesystem/ciChangeScope.test.ts",
+  CI_CHANGE_SCOPE_TEST,
   "tests/boundary/filesystem/ciJobTimings.test.ts",
   "tests/boundary/filesystem/ciRequiredLanes.test.ts",
   "tests/boundary/filesystem/workflowActionPinning.test.ts",
 ];
 const ROUTING_TESTS = [
   "tests/boundary/filesystem/ciChangePlanLifecycleScripts.test.ts",
-  "tests/boundary/filesystem/ciChangeScope.test.ts",
+  CI_CHANGE_SCOPE_TEST,
   "tests/boundary/filesystem/ciFeedback.test.ts",
   "tests/boundary/filesystem/ciPrEvents.test.ts",
   "tests/boundary/filesystem/ciQualification.test.ts",
   "tests/boundary/filesystem/ciRequiredLanes.test.ts",
   "tests/boundary/filesystem/ciTestReports.test.ts",
   "tests/evaluation/ciTestSelection.test.ts",
-  "tests/process-global/curatedWindowsLane.test.ts",
+  CURATED_WINDOWS_TEST,
 ];
 const CI_TEST_GROUPS = [
   {
@@ -319,7 +321,7 @@ const CI_TEST_GROUPS = [
       "tests/boundary/filesystem/ciTestProjects.test.ts",
       "tests/boundary/filesystem/ciTestReports.test.ts",
       "tests/evaluation/ciTestSelection.test.ts",
-      "tests/process-global/curatedWindowsLane.test.ts",
+      CURATED_WINDOWS_TEST,
     ],
   },
 ];
@@ -329,7 +331,7 @@ const EXPLICIT_TEST_OWNERS = [
   ...ROUTING_TESTS.map((test) => [LANE_PATHS, test]),
   ...FULL_COVERAGE_REPORT_INPUTS.flatMap((path) =>
     [
-      "tests/boundary/filesystem/ciChangeScope.test.ts",
+      CI_CHANGE_SCOPE_TEST,
       "tests/boundary/filesystem/ciCoverageReports.test.ts",
       "tests/boundary/filesystem/ciFeedback.test.ts",
       "tests/boundary/filesystem/ciRequiredLanes.test.ts",
@@ -341,7 +343,7 @@ const EXPLICIT_TEST_OWNERS = [
     PR_CI_HEALTH_TESTS.map((test) => [path, test]),
   ),
   ...[
-    "tests/boundary/filesystem/ciChangeScope.test.ts",
+    CI_CHANGE_SCOPE_TEST,
     "tests/boundary/filesystem/ciPrEvents.test.ts",
     "tests/boundary/filesystem/ciRequiredLanes.test.ts",
     "tests/boundary/filesystem/workflowActionPinning.test.ts",

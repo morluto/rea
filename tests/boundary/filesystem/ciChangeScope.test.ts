@@ -755,7 +755,9 @@ it.each([
   expect(await classifyPaths([path])).toMatchObject({ go_binary: selected });
 });
 
-it("selects PR CI health tests while preserving the full suite for shared CI inputs", async () => {
+it("selects PR CI health tests while preserving the full suite for shared CI inputs", async ({
+  onTestFinished,
+}) => {
   const { directory } = await fixture();
   await mkdir(join(directory, ".git", "info"), { recursive: true });
   await writeFile(join(directory, ".git", "info", "exclude"), "scope-output\n");
@@ -770,7 +772,20 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
     "scripts/ci/pr-ci-health.d.mts",
     "scripts/ci/pr-ci-health.mjs",
   ];
-  const base = await change(directory, [...owners, shared, ...reporter]);
+  const checked = [
+    "src/process/ExecFileOutput.test.ts",
+    "tests/boundary/mcp/gdbCancellationMcp.test.ts",
+    "tests/boundary/pcap/pcapProviderWindowsStubs.test.ts",
+    "tests/boundary/providers/RizinDecoderInputs.test.ts",
+  ];
+  const unrelated = "tests/acceptance/unrelated.test.ts";
+  const base = await change(directory, [
+    ...owners,
+    ...checked,
+    unrelated,
+    shared,
+    ...reporter,
+  ]);
   const head = await change(directory, reporter, "Reporter update\n");
   expect(await runPlanScript(directory, base, head)).toMatchObject({
     code: true,
@@ -780,9 +795,13 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
   });
   const output = join(directory, "scope-output");
   const builtOutput = await readFile(output, "utf8");
-  expect(shardCheckout(builtOutput).split("\n")).toContain(
-    "!/src/**/*.test.ts",
-  );
+  expect(
+    await sparseCheckoutFiles(
+      await createTestTempDirectory("rea-health-checkout-", onTestFinished),
+      ["/*", shardCheckout(builtOutput)].join("\n"),
+      [...owners, ...checked, unrelated],
+    ),
+  ).toEqual([...owners, ...checked].toSorted());
   expect(builtOutput).toContain("test_source_checkout=\n");
   expect(
     await runPlanScript(directory, base, head, { full: true }),
@@ -799,12 +818,24 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
   });
 });
 
-it("keeps selected sources alongside the test files checked by other suites", async ({
+it("keeps selected sources alongside provider references and Windows test inputs", async ({
   onTestFinished,
 }) => {
-  const { directory, base } = await fixture();
+  const { directory } = await fixture();
+  const windows = [
+    "src/process/capture/FilesystemSnapshot.test.ts",
+    "tests/process-global/portableInventory.test.ts",
+    "tests/evaluation/package/nativeAotDiagnostics.test.ts",
+  ];
+  const unrelated = [
+    "src/domain/unrelated.test.ts",
+    "tests/boundary/mcp/example.test.ts",
+    "tests/composition/example.test.ts",
+  ];
+  const base = await change(directory, [...windows, ...unrelated]);
   const selected = [
     "src/domain/selected.test.ts",
+    "tests/conformance/providerCapabilityConformance.test.ts",
     "tests/evaluation/providerLifecycleCoverage.test.ts",
     "tests/process-global/curatedWindowsLane.test.ts",
   ];
@@ -816,16 +847,15 @@ it("keeps selected sources alongside the test files checked by other suites", as
   const rules = shardCheckout(await readFile(output, "utf8"));
   const inputs = [
     ...selected,
+    ...windows,
     "src/adb/AdbCommand.test.ts",
-    "src/process/ExecFileOutput.test.ts",
-    "tests/boundary/mcp/example.test.ts",
-    "tests/composition/example.test.ts",
+    "tests/boundary/mcp/adbDeviceProperties.test.ts",
   ];
   expect(
     await sparseCheckoutFiles(
       await createTestTempDirectory("rea-inventory-checkout-", onTestFinished),
       ["/*", rules].join("\n"),
-      [...inputs, "src/domain/unrelated.test.ts"],
+      [...inputs, ...unrelated],
     ),
   ).toEqual(inputs.toSorted());
 });
@@ -1690,6 +1720,10 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   );
   await write("tests/boundary/evm/cli.test.ts", "// spawns the built CLI\n");
   await write(
+    "tests/boundary/filesystem/example.test.ts",
+    imports("../../../src/evm/Example.js"),
+  );
+  await write(
     "tests/conformance/named.test.ts",
     'readFileSync("src/evm/Example.ts");\n',
   );
@@ -1706,6 +1740,7 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   const selected = [
     "src/evm/Example.test.ts",
     "tests/boundary/evm/cli.test.ts",
+    "tests/boundary/filesystem/example.test.ts",
     "tests/composition/helped.test.ts",
     "tests/conformance/named.test.ts",
   ];
@@ -1715,22 +1750,19 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   });
   const output = await readFile(join(directory, "scope-output"), "utf8");
   expect(output).toContain("test_mode=selected\n");
-  const inputs = [
-    ...selected,
-    "tests/boundary/mcp/adbDeviceProperties.test.ts",
-    "src/adb/AdbCommand.test.ts",
-  ];
   expect(
     await sparseCheckoutFiles(
       await createTestTempDirectory("rea-mixed-checkout-", onTestFinished),
       ["/*", shardCheckout(output)].join("\n"),
       [
-        ...inputs,
+        ...selected,
+        "tests/boundary/mcp/adbDeviceProperties.test.ts",
+        "src/adb/AdbCommand.test.ts",
         "src/domain/unrelated.test.ts",
         "tests/acceptance/unrelated.test.ts",
       ],
     ),
-  ).toEqual(inputs.toSorted());
+  ).toEqual(selected.toSorted());
   expect(output).toContain("test_source_checkout=\n");
   expect(output).toContain("test_shard_job=test-shard\n");
   expect(output).toContain('test_shards=["1/1"]\n');
