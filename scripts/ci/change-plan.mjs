@@ -13,7 +13,7 @@ import {
   FULL_COVERAGE_REPORT_INPUTS,
   PR_CI_HEALTH_INPUTS,
   SHARED_BOUNDARY,
-} from "./scopes.mjs";
+} from "./lanes.mjs";
 import {
   SELECTION_CAP,
   planTestSelection,

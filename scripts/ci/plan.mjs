@@ -3,7 +3,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { LINUX_X64_BUILT_TEST_FILES } from "../lib/test-projects.mjs";
 import { planChanges } from "./change-plan.mjs";
 import { gitRepository } from "./git-repository.mjs";
-import { CI_FLAGS as flags, testShardJob } from "./scopes.mjs";
+import { CI_FLAGS as flags, testShardJob } from "./lanes.mjs";
 import { summaryTextLine } from "./summary-text.mjs";
 import { SELECTION_CAP, linuxX64TestShards } from "./test-selection.mjs";
 

@@ -115,7 +115,7 @@ describe("curated Windows test lane", () => {
           }),
         }),
       })
-      .parse(await import(pathToFileURL("scripts/ci/scopes.mjs").href));
+      .parse(await import(pathToFileURL("scripts/ci/lanes.mjs").href));
     const named = [
       ...CI_LANES.package.paths,
       ...CI_LANES.package.earlyInputs,

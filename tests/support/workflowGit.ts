@@ -84,9 +84,7 @@ export const scopeFlags = async () =>
   z
     .object({ CI_FLAGS: z.array(z.string()) })
     .parse(
-      await import(
-        new URL("../../scripts/ci/scopes.mjs", import.meta.url).href
-      ),
+      await import(new URL("../../scripts/ci/lanes.mjs", import.meta.url).href),
     ).CI_FLAGS;
 
 export const gateOutputs = async (

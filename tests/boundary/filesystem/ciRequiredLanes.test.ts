@@ -2291,7 +2291,7 @@ it("binds each canonical lane to its explicit fast and full workflow jobs", asyn
   const { jobs, needs } = await requiredNeeds();
   const CI_FLAGS = await scopeFlags();
   const { CI_LANES } = await import(
-    new URL("../../../scripts/ci/scopes.mjs", import.meta.url).href
+    new URL("../../../scripts/ci/lanes.mjs", import.meta.url).href
   );
   const expected: Record<string, { fast: string[]; full: string[] }> = {
     code: {
