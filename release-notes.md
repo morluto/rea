@@ -3595,6 +3595,7 @@
 * **ci:** skip unrelated files in the fixed ceiling guard ([#22225](https://github.com/morluto/rea/issues/22225)) ([d1e7f87](https://github.com/morluto/rea/commit/d1e7f87f023f43148d0c89fa479671589dfb3384))
 * **ci:** skip unrelated source files in numeric limit discovery ([#22176](https://github.com/morluto/rea/issues/22176)) ([29f0299](https://github.com/morluto/rea/commit/29f02993ff765b62c74ab5823c0dc8353442cea4))
 * **ci:** skip unrelated syntax walks in the limit class guard ([#25980](https://github.com/morluto/rea/issues/25980)) ([cd68f2c](https://github.com/morluto/rea/commit/cd68f2ce20d5c41ede1ec4b0549d92b21b882a59))
+* **ci:** skip unrelated test imports when tracing built runtime coverage ([#26028](https://github.com/morluto/rea/issues/26028)) ([bda69a9](https://github.com/morluto/rea/commit/bda69a97ad148f53398daff6737cbcbbb26003a0))
 * **ci:** skip unrelated TypeScript parses in lint guards ([#23939](https://github.com/morluto/rea/issues/23939)) ([278fef0](https://github.com/morluto/rea/commit/278fef0c2e4fad6a32d88cce239ad10dce76d7f9))
 * **ci:** skip unrelated TypeScript work in the named enum guard ([#22122](https://github.com/morluto/rea/issues/22122)) ([2c525ce](https://github.com/morluto/rea/commit/2c525ce83c06132f82341e55de8b33374039a0bf))
 * **ci:** skip unused Windows fixture builds on selected PRs ([#26015](https://github.com/morluto/rea/issues/26015)) ([493b83c](https://github.com/morluto/rea/commit/493b83c2171bed462a3b30c687542d889a03780a))
