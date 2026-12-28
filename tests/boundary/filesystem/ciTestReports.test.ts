@@ -93,6 +93,7 @@ const workflow = async () =>
             SHARD_RESULT: z.string(),
             REPORT_READY: z.string(),
             SUITE_PASSED: z.string(),
+            SELECTED_PASSED: z.string(),
           }),
         }),
         "test-source": z.object({ steps: stepsSchema }),
@@ -450,7 +451,7 @@ it.each([
       needs,
       env: {
         SUITE_PASSED: suite,
-        SHARD_RESULT: needsValue(env.SHARD_RESULT, needs),
+        SELECTED_PASSED: needsValue(env.SELECTED_PASSED, needs),
       },
     });
     expect(
@@ -529,7 +530,7 @@ it.each([
   },
 );
 
-it("keeps coverage sources and narrows report inputs only after the entire suite passes", async () => {
+it("keeps coverage and selected test sources while retaining complete failure diagnostics", async () => {
   const { steps, env } = (await workflow()).test;
   const install = steps.find(
     (step) => step.name === "Run npm ci for portable reports",
@@ -560,35 +561,69 @@ it("keeps coverage sources and narrows report inputs only after the entire suite
     "vitest.config.ts",
   ];
   const fastTests = ["src/config.test.ts", "src/kernel/isRecord.test.ts"];
+  const selected = ["src/cli/main.test.ts", "tests/evaluation/example.test.ts"];
+  const checkoutRules = JSON.stringify(
+    ["!/src/*/", "!/tests/*/", ...selected.map((path) => `/${path}`)].join(
+      "\n",
+    ),
+  );
   const diagnostics = [
     "scripts/lib/advertised-catalog.mjs",
     "scripts/verify/advertised-schemas/engines.py",
-    "src/cli/main.test.ts",
-    "tests/evaluation/example.test.ts",
+    "src/cli/unselected.test.ts",
+    "tests/evaluation/other.test.ts",
   ];
+  expect(await readWorkflow()).toMatchObject({
+    jobs: {
+      changes: {
+        outputs: {
+          test_report_checkout:
+            "${{ steps.plan.outputs.test_report_checkout }}",
+        },
+      },
+    },
+  });
   const rules = new Map<string, string>();
-  for (const [tier, mode, source, shard, narrow] of [
-    ["fast", "full", "success", "success", true],
-    ["full", "full", "skipped", "success", true],
-    ["full", "full", "skipped", "failure", false],
-    ["full", "full", "skipped", "cancelled", false],
-    ["fast", "selected", "skipped", "success", false],
-    ["fast", "selected", "success", "success", false],
-    ["fast", "full", "failure", "success", false],
-    ["fast", "full", "success", "failure", false],
+  for (const [
+    tier,
+    mode,
+    source,
+    shard,
+    scope,
+    checkoutOutput = checkoutRules,
+  ] of [
+    ["fast", "full", "success", "success", "fast"],
+    ["full", "full", "skipped", "success", "full"],
+    ["full", "full", "skipped", "failure", "diagnostics"],
+    ["full", "full", "skipped", "cancelled", "diagnostics"],
+    ["fast", "selected", "skipped", "success", "selected"],
+    ["fast", "selected", "skipped", "success", "diagnostics", ""],
+    ["fast", "selected", "skipped", "failure", "diagnostics"],
+    ["fast", "selected", "success", "success", "diagnostics"],
+    ["fast", "full", "failure", "success", "diagnostics"],
+    ["fast", "full", "success", "failure", "diagnostics"],
   ] as const) {
     const job =
       tier === "fast" && mode === "full" ? "test-shard-broad" : "test-shard";
     const needs = {
       changes: {
-        outputs: { tier, test_mode: mode, test_shard_job: job },
+        outputs: {
+          tier,
+          test_mode: mode,
+          test_shard_job: job,
+          test_report_checkout: checkoutOutput,
+        },
       },
       "test-source": { result: source },
       [job]: { result: shard },
     };
     const context = {
       needs,
-      env: { SUITE_PASSED: needsValue(env.SUITE_PASSED, needs) },
+      env: {
+        SUITE_PASSED: needsValue(env.SUITE_PASSED, needs),
+        SELECTED_PASSED: needsValue(env.SELECTED_PASSED, needs),
+      },
+      fromJSON: JSON.parse,
     };
     const inputs = paths
       .trim()
@@ -598,7 +633,6 @@ it("keeps coverage sources and narrows report inputs only after the entire suite
       )
       .filter(Boolean)
       .join("\n");
-    const scope = narrow ? tier : "diagnostics";
     if (rules.has(scope)) {
       expect(inputs).toBe(rules.get(scope));
       continue;
@@ -609,15 +643,19 @@ it("keeps coverage sources and narrows report inputs only after the entire suite
       ...required,
       "src/cli/main.ts",
       ...fastTests,
+      ...selected,
       ...diagnostics,
       "docs/README.md",
     ]);
     expect(files).toEqual(
       [
         ...required,
-        ...(scope === "fast" ? [] : ["src/cli/main.ts"]),
+        ...(scope === "full" || scope === "diagnostics"
+          ? ["src/cli/main.ts"]
+          : []),
         ...(scope === "full" ? [] : fastTests),
-        ...(narrow ? [] : diagnostics),
+        ...(scope === "selected" || scope === "diagnostics" ? selected : []),
+        ...(scope === "diagnostics" ? diagnostics : []),
       ].sort(),
     );
   }

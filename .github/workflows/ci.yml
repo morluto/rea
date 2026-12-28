@@ -132,6 +132,7 @@ jobs:
       test_source_checkout: ${{ steps.plan.outputs.test_source_checkout }}
       test_x64_shards: ${{ steps.plan.outputs.test_x64_shards }}
       test_x64_checkout: ${{ steps.plan.outputs.test_x64_checkout }}
+      test_report_checkout: ${{ steps.plan.outputs.test_report_checkout }}
       test_shard_job: ${{ steps.plan.outputs.test_shard_job }}
       typed_lint_files: ${{ steps.plan.outputs.typed_lint_files }}
     steps:
@@ -969,6 +970,9 @@ jobs:
             needs[needs.changes.outputs.test_shard_job].result == 'success' &&
             (needs.changes.outputs.tier == 'full' ||
              (needs.changes.outputs.tier == 'fast' && needs.test-source.result == 'success')) }}
+      SELECTED_PASSED: >-
+        ${{ needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'selected' &&
+            needs[needs.changes.outputs.test_shard_job].result == 'success' && needs.test-source.result == 'skipped' }}
       REPORT_READY: >-
         ${{ needs['test-shard'].result == 'success' &&
             needs['test-shard'].outputs.reported == 'true' }}
@@ -996,16 +1000,17 @@ jobs:
             /*
             !/*/
             /.github/
-            ${{ env.SUITE_PASSED == 'true' && '/scripts/ci/' || '/scripts/' }}
+            ${{ (env.SUITE_PASSED == 'true' || (env.SELECTED_PASSED == 'true' && needs.changes.outputs.test_report_checkout)) && '/scripts/ci/' || '/scripts/' }}
             /scripts/lib/cli-process-environment.mjs
             /scripts/lib/test-projects.mjs
             /scripts/verify/source-tokens.mjs
             /src/
             ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'fast' && '!/src/*/' || '' }}
-            /src/kernel/
-            ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'full' && '!/src/**/*.test.ts' || '' }}
             /tests/
             ${{ env.SUITE_PASSED == 'true' && '!/tests/*/' || '' }}
+            ${{ env.SELECTED_PASSED == 'true' && needs.changes.outputs.test_report_checkout && fromJSON(needs.changes.outputs.test_report_checkout) || '' }}
+            /src/kernel/
+            ${{ env.SUITE_PASSED == 'true' && needs.changes.outputs.tier == 'full' && '!/src/**/*.test.ts' || '' }}
             /tests/support/
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: *prepare-report
@@ -1017,10 +1022,7 @@ jobs:
         id: npm-cache
         uses: ./.github/actions/npm-cache
         with:
-          reports-only: &report-tools >-
-            ${{ env.SUITE_PASSED == 'true' ||
-                (needs.changes.outputs.tier == 'fast' && needs.changes.outputs.test_mode == 'selected' &&
-                 env.SHARD_RESULT == 'success' && needs.test-source.result == 'skipped') }}
+          reports-only: &report-tools ${{ env.SUITE_PASSED == 'true' || env.SELECTED_PASSED == 'true' }}
           save: ${{ env.SUITE_PASSED }}
       - name: Run npm ci for portable reports
         if: *prepare-report
