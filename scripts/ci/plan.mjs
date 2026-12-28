@@ -171,7 +171,19 @@ const windowsCandidates =
         files: windowsTestFiles,
         shards: 1,
       };
-if (process.env.GITHUB_OUTPUT)
+if (process.env.GITHUB_OUTPUT) {
+  const checkouts = await testCheckouts(plan, repository, windowsCandidates);
+  const independentSourceShard =
+    testSelection.mode === "selected" &&
+    testSelection.shards === 1 &&
+    checkouts.test_shard_checkout !== "" &&
+    plan.package === false &&
+    plan.apple === false &&
+    plan.appleTestFiles.length === 0 &&
+    windowsTestFiles.length === 0 &&
+    testSelection.files.every(
+      (file) => projectForTest(file).group === "source",
+    );
   appendFileSync(
     process.env.GITHUB_OUTPUT,
     Object.entries({
@@ -198,18 +210,20 @@ if (process.env.GITHUB_OUTPUT)
       test_shadow: recordedShadow,
       test_mode: testSelection.mode,
       test_shards: JSON.stringify(testShards),
-      ...(await testCheckouts(plan, repository, windowsCandidates)),
+      ...checkouts,
       test_x64_shards: JSON.stringify(linuxX64TestShards(tier, testSelection)),
       test_shard_job: testShardJob(
         process.env.GITHUB_EVENT_NAME,
         tier,
         testSelection.mode,
+        independentSourceShard,
       ),
       typed_lint_files: JSON.stringify(typedLintFiles),
     })
       .map(([key, value]) => `${key}=${value}\n`)
       .join(""),
   );
+}
 if (process.env.GITHUB_STEP_SUMMARY)
   appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,

@@ -2066,6 +2066,17 @@ it("selects the tests a pull request affects and runs everything when it cannot 
   });
 });
 
+it("starts a verified single source shard before build", async () => {
+  const { directory, base } = await fixture();
+  const source = "src/domain/Item.test.ts";
+  const head = await change(directory, [source], "export {};\n");
+  expect(await runPlanScript(directory, base, head)).toMatchObject({
+    testSelection: { mode: "selected", files: [source], shards: 1 },
+  });
+  const output = await readFile(join(directory, "scope-output"), "utf8");
+  expect(output).toContain("test_shard_job=test-shard-source\n");
+});
+
 it("keeps shard and report checkouts broad for symlinks and sparse pattern characters", async () => {
   const { directory, base } = await fixture();
   const source = join(directory, ".git", "target");
@@ -2089,6 +2100,7 @@ it("keeps shard and report checkouts broad for symlinks and sparse pattern chara
     const output = await readFile(join(directory, "scope-output"), "utf8");
     expect(output).toContain("test_report_checkout=\n");
     expect(output).toContain("test_shard_checkout=\n");
+    expect(output).toContain("test_shard_job=test-shard\n");
     parent = head;
   }
 });
@@ -2163,6 +2175,7 @@ it("records an over-cap prediction separately and shards a smaller change", asyn
     testShards: ["1/3", "2/3", "3/3"],
   });
   const sourceOutput = await readFile(join(directory, "scope-output"), "utf8");
+  expect(sourceOutput).toContain("test_shard_job=test-shard\n");
   expect(sourceOutput).toContain("test_source_checkout=\n");
   expect(shardCheckout(sourceOutput).split("\n")).toEqual([
     "!/**/*.test.ts",

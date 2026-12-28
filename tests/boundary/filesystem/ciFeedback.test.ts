@@ -74,16 +74,19 @@ it("uploads the test runtime when portable tests or SQLite need it", async () =>
   const condition = z
     .string()
     .parse(steps.find((step) => step.with?.name === "rea-test-runtime")?.if);
-  for (const [tier, code, sqlite, expected] of [
-    ["fast", "false", "false", false],
-    ["fast", "true", "false", true],
-    ["fast", "false", "true", true],
-    ["warm", "true", "false", false],
-    ["full", "true", "true", true],
+  for (const [tier, code, sqlite, test_shard_job, expected] of [
+    ["fast", "false", "false", "test-shard-broad", false],
+    ["fast", "true", "false", "test-shard", true],
+    ["fast", "true", "false", "test-shard-broad", true],
+    ["fast", "true", "false", "test-shard-source", false],
+    ["fast", "true", "true", "test-shard-source", true],
+    ["fast", "false", "true", "test-shard-broad", true],
+    ["warm", "true", "false", "test-shard", false],
+    ["full", "true", "true", "test-shard", true],
   ] as const) {
     expect(
       evaluateCondition(condition, {
-        needs: { changes: { outputs: { tier, code, sqlite } } },
+        needs: { changes: { outputs: { tier, code, sqlite, test_shard_job } } },
       }),
     ).toBe(expected);
   }
