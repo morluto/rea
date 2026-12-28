@@ -294,9 +294,13 @@ jobs:
             !/website/public/assets/**/*.jpg
             !/website/public/assets/**/*.mp4
             !/website/public/contributors/avatars.png
-            ${{ github.job == needs.changes.outputs.test_shard_job && needs.changes.outputs.test_shard_checkout && fromJSON(needs.changes.outputs.test_shard_checkout) || '' }}
+            ${{ (github.job == needs.changes.outputs.test_shard_job || (github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'selected')) && needs.changes.outputs.test_shard_checkout && fromJSON(needs.changes.outputs.test_shard_checkout) || '' }}
             ${{ github.job == 'test-source' && needs.changes.outputs.test_source_checkout && fromJSON(needs.changes.outputs.test_source_checkout) || '' }}
             ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
+            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'formats' && '!/**/*.test.ts' || '' }}
+            ${{ github.job == 'windows-curated' && (env.NATIVE_SUITE == 'portable' || env.NATIVE_SUITE == 'package') && '!/**/*.test.ts' || '' }}
+            ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'package' && '/tests/boundary/filesystem/*.test.ts' || '' }}
+            ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'package' && '/tests/boundary/process/*.test.ts' || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -1366,6 +1370,8 @@ jobs:
     name: Real Apple artifact CLI/MCP E2E (${{ matrix.suite }})
     needs: [changes, static, build]
     if: needs.changes.outputs.apple == 'true' && needs.build.outputs.apple_test_gate != 'false'
+    env:
+      NATIVE_SUITE: ${{ matrix.suite }}
     strategy:
       fail-fast: false
       matrix:
@@ -1468,6 +1474,8 @@ jobs:
     name: Windows capability and package lane (${{ matrix.suite }})
     needs: [changes, static, build, windows-native-build]
     if: needs.build.outputs.windows_curated == 'true'
+    env:
+      NATIVE_SUITE: ${{ matrix.suite }}
     strategy:
       fail-fast: false
       matrix:
