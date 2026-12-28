@@ -825,6 +825,19 @@ describe("parseLuaBytecode LuaJIT 2.0 and 2.1", () => {
     });
   });
 
+  it("accepts the bit-operator flag in LuaJIT 2.1 chunks", () => {
+    const layout = parseLuaBytecode(
+      luajitBytecodeChunk({ version: "2.1", flags: 0x10 }),
+    );
+    expect(layout.metadata).toMatchObject({
+      version: "luajit-2.1",
+      source: "",
+      prototype_count: 1,
+      luajit: { flags: 0x10, big_endian: false, stripped: false, fr2: false },
+    });
+    expect(layout.complete).toBe(true);
+  });
+
   it("refuses unknown flag bits in LuaJIT 2.0 and 2.1", () => {
     expect(
       refusal(luajitBytecodeChunk({ version: "2.0", flags: 0x08 })).failure,
@@ -835,7 +848,7 @@ describe("parseLuaBytecode LuaJIT 2.0 and 2.1", () => {
       offset: 4,
     });
     expect(
-      refusal(luajitBytecodeChunk({ version: "2.1", flags: 0x10 })).failure,
+      refusal(luajitBytecodeChunk({ version: "2.1", flags: 0x20 })).failure,
     ).toMatchObject({
       kind: "unsupported",
       format: "lua-bytecode",

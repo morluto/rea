@@ -46,8 +46,9 @@ header declares:
 - `trailing_bytes`: bytes after the main prototype (or after the `0x00` end
   sentinel in LuaJIT) the reader did not consume.
 - `luajit`: present only on LuaJIT chunks, carrying `flags`, `big_endian`,
-  `stripped`, `ffi`, and `fr2`. Unknown flag bits (outside `0x07` for 2.0 or
-  `0x0f` for 2.1) are refused as unsupported.
+  `stripped`, `ffi`, and `fr2`. LuaJIT 2.1 also sets `BCDUMP_F_BITOP` (`0x10`)
+  for bit-operator bytecodes. Unknown flag bits (outside `0x07` for 2.0 or
+  `0x1f` for 2.1) are refused as unsupported.
 
 A declared size the reader cannot honour is a refusal that names the field and
 its header byte, not a silent guess: `instruction` other than 4, `int` other
@@ -119,7 +120,8 @@ constant referenced by an instruction.
 
 LuaJIT chunks follow `lj_bcdump.h`: `\x1bLJ`, a version byte (`0x01` for
 `"luajit-2.0"`, `0x02` for `"luajit-2.1"`), unsigned LEB128 flags
-(`BCDUMP_F_BE`, `BCDUMP_F_STRIP`, `BCDUMP_F_FFI`, and `BCDUMP_F_FR2` in 2.1),
+(`BCDUMP_F_BE`, `BCDUMP_F_STRIP`, `BCDUMP_F_FFI`, `BCDUMP_F_FR2`, and
+`BCDUMP_F_BITOP` in 2.1),
 an optional chunk name when unstripped, a sequence of ULEB128-sized prototype
 blocks written bottom-up (children before their parent), and a `0x00` end
 sentinel.
