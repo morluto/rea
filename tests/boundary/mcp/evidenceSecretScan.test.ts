@@ -12,15 +12,8 @@ import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarnes
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { scenarioCaptureFor } from "../../fixtures/browserScenarioCapture.js";
 
-// Canary credentials planted in a browser scenario must not reach serialized
-// Evidence in any encoding: the tool result, the retained record, or the
-// exported bundle. A literal transport credential is a credential by protocol,
-// so it is redacted unless the caller retains it; a literal in an ordinary
-// header is caller data and stays visible, which is the scan's control.
-
 type Planted = "authorization" | "cookie" | "ordinary_header";
 
-/** Every serialized form a canary could take in Evidence. */
 const encodings = (canary: string): Readonly<Record<string, string>> => ({
   raw: canary,
   base64: Buffer.from(canary).toString("base64"),
@@ -109,7 +102,6 @@ it("keeps planted credentials out of serialized scenario Evidence", async () => 
           .evidence_id;
         const record = session.evidenceById(evidenceId);
         const bundle = session.exportEvidenceBundle();
-        // Every output must hold the current record, or the scan proves nothing.
         expect(record?.evidence_id).toBe(evidenceId);
         expect(bundle.records.map((entry) => entry.evidence_id)).toContain(
           evidenceId,
@@ -119,7 +111,6 @@ it("keeps planted credentials out of serialized scenario Evidence", async () => 
           JSON.stringify(record),
           JSON.stringify(bundle),
         ];
-        // Control: caller data in an ordinary header is recorded as given.
         for (const output of outputs)
           expect(output).toContain(canaries.ordinary_header);
         const serialized = outputs.join("\n");
@@ -152,6 +143,5 @@ it("records literal credentials as given when the caller retains them", async ()
   const evidenceId = (result.structuredContent as { evidence_id: string })
     .evidence_id;
   const record = JSON.stringify(session.evidenceById(evidenceId));
-  // Retention is the caller's choice; the recorded scenario keeps each value.
   for (const value of Object.values(canaries)) expect(record).toContain(value);
 });

@@ -40,10 +40,8 @@ import {
 } from "./LibraryPackageInventory.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 
-/** The host commands and apt folders Debian package identification reads. */
 export type DebianPackageHost = AptRepositoryHost;
 
-/** What package identification reads with and adds to. */
 export interface InventoryContext {
   readonly libraryPolicy?: DesktopLibraryPolicy;
   readonly host: DebianPackageHost;
@@ -54,7 +52,6 @@ export interface InventoryContext {
 
 type Package = DesktopApplicationInventory["package"];
 
-/** The `o=` origin of every package file `apt-cache policy` lists; undefined when apt could not be asked. */
 const policyOrigins = async (
   context: InventoryContext,
   statusFile: string | undefined,
@@ -76,13 +73,7 @@ const policyOrigins = async (
     : undefined;
 };
 
-/**
- * One failure for two that failed side by side: it keeps both causes, and the
- * cleanup facts and leases of each, so a handle or folder either side could
- * not release keeps its owner.
- */
 const bothFailed = (first: unknown, second: unknown): unknown => {
-  // A shared cause, such as the caller's abort reason, stays itself.
   if (Object.is(first, second)) return first;
   const causes = [first, second];
   const both = new AggregateError(
@@ -103,14 +94,12 @@ const bothFailed = (first: unknown, second: unknown): unknown => {
       resources: [...new Set(cleanups.flatMap(({ resources }) => resources))],
     },
     undefined,
-    // Unknown when either side holds cleanup without an exact owner.
     leases.includes(undefined)
       ? undefined
       : [...new Set(leases.flatMap((owned) => owned ?? []))],
   );
 };
 
-/** Settle both, so neither is left running, then report what failed. */
 const settled = async <First, Second>(
   first: Promise<First>,
   second: Promise<Second>,
@@ -123,13 +112,6 @@ const settled = async <First, Second>(
   return [one.value, two.value];
 };
 
-/**
- * Vendor repositories with their verified keys and, unless the archive
- * installs the package by name, the installable packages of the libraries
- * the executable loads, which a vendor repository's package or a local
- * install's may leave out of its dependencies; the library walk runs beside
- * the repository check.
- */
 const installFacts = async (
   installed: Pick<
     Package,
@@ -175,7 +157,6 @@ const installFacts = async (
     runQuery,
     context.signal,
   );
-  // The export checks these against the repositories it still declares.
   const supplies = (repository: AptRepository) =>
     split === undefined || !usable(repository)
       ? []
@@ -190,7 +171,6 @@ const installFacts = async (
   };
 };
 
-/** Why the computer cannot install the executable's package by name beside the entry's, by the library packages' rule; nothing when it can. */
 const executablePackageFacts = (
   name: string,
   split: Awaited<ReturnType<typeof installablePackages>>,
@@ -204,13 +184,11 @@ const executablePackageFacts = (
   };
 };
 
-/** Which package dpkg says owns the paths, or why it could not say. */
 type Ownership =
   | { readonly kind: "owned"; readonly name: string }
   | { readonly kind: "unowned" }
   | { readonly kind: "unknown"; readonly reason: string };
 
-/** The owner of the first path dpkg owns; unknown once a query fails, since that path's owner would have come first. */
 const dpkgOwner = async (
   paths: readonly string[],
   { host, signal }: InventoryContext,
@@ -241,25 +219,14 @@ const dpkgOwner = async (
   return { kind: "unowned" };
 };
 
-/** A package name without the `:<architecture>` dpkg may qualify it with. */
 const unqualified = (name: string): string => name.split(":")[0] ?? name;
 
-/** The files a Debian package is identified from. */
 export interface DebianPackagePaths {
-  /** The program as launched and as resolved; dpkg may own either. */
   readonly program: readonly string[];
-  /** The resolved program, whose libraries are walked. */
   readonly executable: string;
-  /** The launched desktop entry and its resolved file; empty for an executable launch. */
   readonly entry: readonly string[];
 }
 
-/**
- * The Debian package that owns the desktop entry, or else the executable,
- * with the apt sources of its installed version, the vendor repositories
- * among them and the packages of the libraries the executable loads;
- * `unknown` when dpkg owns neither.
- */
 export const debianPackage = async (
   { program, executable, entry }: DebianPackagePaths,
   context: InventoryContext,
@@ -280,7 +247,6 @@ export const debianPackage = async (
     );
     return unknown;
   }
-  // The entry's package installs the application, whose program can come from another package.
   const entryOwner =
     entry.length === 0
       ? ({ kind: "unowned" } as const)
@@ -331,7 +297,6 @@ export const debianPackage = async (
     policy.kind === "read"
       ? [...parseAptPolicySources(policy.text, apt.status)]
       : [];
-  // A local install's library packages are matched to the archive by origin too.
   const origins = await policyOrigins(context, apt.status);
   const installed = {
     kind: "deb" as const,
@@ -339,7 +304,6 @@ export const debianPackage = async (
     ...(owner === null || unqualified(owner) === unqualified(name)
       ? {}
       : { executable_package: unqualified(owner) }),
-    // Installing the entry's package does not bring a program no package owns, such as ~/.local/bin/<name>.
     ...(owner === null
       ? { executable_package_reason: `no package owns ${executable}` }
       : {}),

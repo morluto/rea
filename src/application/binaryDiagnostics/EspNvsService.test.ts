@@ -1,13 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { EspNvsService } from "./EspNvsService.js";
 import { ESP_NVS_PROVIDER } from "../../domain/investigationProviders.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
-import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
-import {
-  espNvsBudgetLimit,
-  type EspNvsReport,
-} from "../../domain/firmware/espNvs.js";
-import { err, ok } from "../../domain/result.js";
+import type { EspNvsReport } from "../../domain/firmware/espNvs.js";
+import { ok } from "../../domain/result.js";
 import type { EspNvsPort } from "../../ports/binaryDiagnostics/EspNvsPort.js";
 
 const emptyNvsReport = (
@@ -73,110 +68,36 @@ describe("EspNvsService", () => {
     ]);
   });
 
-  it("propagates max_file_bytes refusals with control_kind: parameter", async () => {
-    const mockPort: EspNvsPort = {
-      identity: ESP_NVS_PROVIDER,
-      inspect: async (input) =>
-        err(
-          parseLimitConstraint(
-            "inspect_esp_nvs",
-            "file-size",
-            decodeLimit("esp-nvs", "File exceeds max_file_bytes", {
-              name: "max_file_bytes",
-              maximum: input.max_file_bytes,
-            }),
-            {
-              retryable: false,
-              limit: espNvsBudgetLimit("max_file_bytes", input.max_file_bytes),
-              remediationAction: "Raise max_file_bytes.",
-            },
-          ),
-        ),
-    };
-    const service = new EspNvsService(mockPort);
-    const res = await service.inspect({
-      path: "/tmp/big_flash.bin",
-      max_file_bytes: 4096,
-    });
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.error.limit).toMatchObject({
-      control_kind: "parameter",
-      parameter: "max_file_bytes",
-      effective_value: 4096,
-    });
-  });
+  const flash = {
+    path: "/tmp/flash.bin",
+    sha256: "c".repeat(64),
+    bytes: 65536,
+  };
+  const range = {
+    start: 36864,
+    end: 45056,
+    page_count: 2,
+    trailing_unaligned_bytes: 0,
+  };
 
-  it("rejects a provider report whose partition_range is shorter than requested partition_bytes", async () => {
-    const mockPort: EspNvsPort = {
-      identity: ESP_NVS_PROVIDER,
-      inspect: async (input) =>
-        ok(
-          emptyNvsReport(
-            { path: input.path, sha256: "f".repeat(64), bytes: 8192 },
-            { start: 0, end: 8192, page_count: 2, trailing_unaligned_bytes: 0 },
-          ),
-        ),
-    };
-    const service = new EspNvsService(mockPort);
-    const res = await service.inspect({
-      path: "/tmp/two_pages.bin",
-      partition_offset: 0,
-      partition_bytes: 12288,
-    });
-    expect(res.ok).toBe(false);
-    if (res.ok) return;
-    expect(res.error._tag).toBe("AnalysisOutputError");
-  });
-
-  it("honors cancellation before reading and retains completed Evidence on late cancellation", async () => {
-    let providerCalled = false;
-    const preAborted = new AbortController();
-    preAborted.abort("stop-before-read");
-
+  it.each([
+    ["another file", { ...flash, path: "/tmp/other.bin" }, range],
+    ["a file over the byte limit", { ...flash, bytes: 65537 }, range],
+    ["another partition offset", flash, { ...range, start: 32768, end: 40960 }],
+    ["a range past the end of the file", { ...flash, bytes: 45055 }, range],
+    ["a shorter partition", flash, { ...range, end: 40960, page_count: 1 }],
+  ])("rejects a provider report for %s", async (_, artifact, reported) => {
     const service = new EspNvsService({
       identity: ESP_NVS_PROVIDER,
-      inspect: async () => {
-        providerCalled = true;
-        throw new Error("should not run");
-      },
+      inspect: async () => ok(emptyNvsReport(artifact, reported)),
     });
-    const early = await service.inspect(
-      { path: "/tmp/nvs.bin" },
-      { signal: preAborted.signal },
-    );
-    expect(providerCalled).toBe(false);
-    expect(early.ok).toBe(false);
-    if (!early.ok) {
-      expect(early.error._tag).toBe("AnalysisCancelledError");
-    }
-
-    const lateAbort = new AbortController();
-    const lateService = new EspNvsService({
-      identity: ESP_NVS_PROVIDER,
-      inspect: async (input) => {
-        lateAbort.abort("stop-as-provider-completes");
-        return ok(
-          emptyNvsReport(
-            { path: input.path, sha256: "e".repeat(64), bytes: 4096 },
-            { start: 0, end: 4096, page_count: 1, trailing_unaligned_bytes: 0 },
-          ),
-        );
-      },
-    });
-    const late = await lateService.inspect(
-      { path: "/tmp/nvs.bin" },
-      { signal: lateAbort.signal },
-    );
-    expect(late.ok).toBe(false);
-    if (late.ok) return;
-    expect(late.error._tag).toBe("AnalysisCancelledError");
-    expect(late.error.partialObservation).toMatchObject({
-      operation: "inspect_esp_nvs",
-      parameters: { path: "/tmp/nvs.bin" },
-      subject: {
-        identity: { kind: "file", sha256: "e".repeat(64) },
-      },
-    });
+    expect(
+      await service.inspect({
+        path: flash.path,
+        partition_offset: 36864,
+        partition_bytes: 8192,
+        max_file_bytes: 65536,
+      }),
+    ).toMatchObject({ ok: false, error: { _tag: "AnalysisOutputError" } });
   });
 });

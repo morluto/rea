@@ -13,11 +13,10 @@ const root = await VerifierFixture.open({
 });
 let commands;
 const verifiedOutput = await withVerifierCleanup(async () => {
-  // The package command owner releases the fixture after its commands close.
   commands = await createPackageVerifierCommands({
     workspace: { path: root.path, close: () => root.release() },
   });
-  const { tarball } = await verifyPackagePack({
+  const { installSpec } = await verifyPackagePack({
     root: process.cwd(),
     workspace: root.path,
     commands,
@@ -41,7 +40,7 @@ const verifiedOutput = await withVerifierCleanup(async () => {
       "--install-strategy=nested",
       "--prefix",
       prefix,
-      tarball,
+      installSpec,
     ],
     { env: environment, timeout: 120_000, maxBuffer: 4 * 1024 * 1024 },
   );

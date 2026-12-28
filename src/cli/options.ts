@@ -3,7 +3,6 @@ import { z } from "zod";
 import { declaredCheckedPattern } from "../domain/schemaConstraints.js";
 import { decimalTokenPattern } from "./decimalTokenPattern.js";
 
-/** Decimal integer argv text. Leading zeros stay decimal; `0x` and exponent spellings do not. */
 const DECIMAL_INTEGER_TOKEN = /^[0-9]+$/u;
 const DECIMAL_INTEGER_MESSAGE = "Expected a decimal integer";
 
@@ -14,7 +13,6 @@ type DecimalWrapper =
       readonly kind: "optional" | "exactOptional" | "nullable" | "readonly";
     };
 
-/** A number field, or a set of non-negative integer literals such as Rizin's widths. */
 type NumericCore = z.ZodNumber | z.ZodLiteral<number>;
 
 export const isNumericCore = (field: z.ZodType): field is NumericCore =>
@@ -25,7 +23,6 @@ export const isNumericCore = (field: z.ZodType): field is NumericCore =>
         typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
     ));
 
-/** The decimal tokens of a literal set, so `--schema` admits only its members. */
 const literalTokenGrammar = (
   domain: z.ZodLiteral<number>,
 ): { readonly pattern: RegExp; readonly message: string } => {
@@ -52,10 +49,6 @@ const decimalToken = (domain: NumericCore) =>
 const unwrapSchema = (field: { unwrap: () => unknown }): z.ZodType =>
   field.unwrap() as z.ZodType;
 
-/**
- * Command schemas advertise Zod's output view. Publish the input view so an argv token
- * grammar that transforms text survives `--schema` and other SDK conversions.
- */
 export const publishArgvInput = <Field extends z.ZodType>(
   field: Field,
 ): Field => {
@@ -120,10 +113,6 @@ const applyDecimalWrappers = (
   return admitted;
 };
 
-/**
- * Parse a decimal token, then let the domain field own bounds, defaults,
- * nullability and help. JSON numbers remain valid for schema consumers.
- */
 export const cliDecimalField = <Field extends z.ZodType>(
   field: Field,
 ): z.ZodType<z.output<Field>> => {
@@ -133,10 +122,6 @@ export const cliDecimalField = <Field extends z.ZodType>(
       `cliDecimalField expected a numeric domain field, received ${field.constructor.name}`,
     );
   const branches = [numeric.core, decimalToken(numeric.core)] as const;
-  // The union fails as a whole only when neither a number nor a decimal token
-  // was given; a decimal outside a number domain reports the domain's own
-  // issue. Both branches reject a non-member of a literal set, and incur
-  // reports only the union issue, so the union names the members.
   const admitted = applyDecimalWrappers(
     z.union(branches, {
       error:
@@ -153,7 +138,6 @@ export const cliDecimalField = <Field extends z.ZodType>(
   return publishArgvInput(described) as z.ZodType<z.output<Field>>;
 };
 
-/** Adapt each numeric property of a shared shape; other properties stay unchanged. */
 export const cliDecimalShape = <Shape extends Record<string, z.ZodType>>(
   shape: Shape,
 ): Shape =>

@@ -1,19 +1,354 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { basename, join, relative, resolve } from "node:path";
 
 import { fc, it } from "@fast-check/vitest";
-import { describe, expect } from "vitest";
+import { describe, expect, vi } from "vitest";
+
+import { closedAfterTest } from "../../support/closedAfterTest.js";
+import { createVitest } from "vitest/node";
+import { z } from "zod";
+import {
+  CI_TEST_SELECTION_TEST,
+  SELECTION_TEST_FIXTURES,
+} from "../../../scripts/ci/scopes.mjs";
+import { planTestShardInputs } from "../../../scripts/ci/plan-test-shards.mjs";
+import {
+  commitWorkflowInputs,
+  workflowGit,
+} from "../../support/workflowGit.js";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import {
   allocateByDuration,
+  CiTestSequencer,
   parseTestDurations,
   readTestDurations,
+  readTestHistory,
   scheduleWall,
+  WindowsCuratedSequencer,
 } from "../../ciTestSequencer.js";
 
+it("starts isolated Windows projects earlier without crossing sequence groups", async () => {
+  const root = await createTestTempDirectory("rea-ci-windows-order-");
+  await writeFile(join(root, "sample.test.ts"), "");
+  const vitest = closedAfterTest(
+    await createVitest({
+      root,
+      config: false,
+      watch: false,
+      projects: [
+        { test: { name: "process-boundary", sequence: { groupOrder: 1 } } },
+        { test: { name: "cli-boundary", isolate: false } },
+        { test: { name: "process-global" } },
+        { test: { name: "boundary" } },
+      ],
+    }),
+  );
+  const files = await vitest.globTestSpecifications();
+  const ordered = await new WindowsCuratedSequencer(vitest).sort(files);
+  expect(ordered.map((file) => file.project.name)).toEqual([
+    "boundary",
+    "process-global",
+    "cli-boundary",
+    "process-boundary",
+  ]);
+});
+
+it("keeps timed shard order when Vitest sorts with a separate sequencer", async ({
+  onTestFinished,
+}) => {
+  const root = await createTestTempDirectory("rea-ci-timed-order-");
+  const fast = "large.test.ts";
+  const slow = "small.test.ts";
+  const unknown = "new.test.ts";
+  await writeFile(join(root, fast), " ".repeat(100));
+  await writeFile(join(root, slow), " ");
+  await writeFile(join(root, unknown), "  ");
+  const vitest = closedAfterTest(
+    await createVitest({
+      root,
+      config: false,
+      watch: false,
+      shard: "1/1",
+      projects: [
+        {
+          test: { name: "serial", maxWorkers: 1, sequence: { groupOrder: 1 } },
+        },
+        { test: { name: "beta", maxWorkers: 2 } },
+        { test: { name: "alpha", maxWorkers: 2 } },
+      ],
+    }),
+  );
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  vi.stubEnv("REA_CI_TEST_HISTORY_DIRECTORY", root);
+  const files = await vitest.globTestSpecifications();
+  const sorter = new CiTestSequencer(vitest);
+  const order = async () => {
+    const shard = await new CiTestSequencer(vitest).shard(files);
+    const ordered = await sorter.sort(shard);
+    return ordered.map((file) => [file.project.name, basename(file.moduleId)]);
+  };
+  await writeFile(
+    join(root, "test-results.json"),
+    JSON.stringify({
+      version: 1,
+      success: true,
+      files: [
+        { name: fast, durationMs: 1 },
+        { name: slow, durationMs: 100 },
+      ],
+    }),
+  );
+  expect(await order()).toEqual([
+    ["alpha", unknown],
+    ["alpha", slow],
+    ["alpha", fast],
+    ["beta", unknown],
+    ["beta", slow],
+    ["beta", fast],
+    ["serial", fast],
+    ["serial", unknown],
+    ["serial", slow],
+  ]);
+  vi.stubEnv("REA_CI_TEST_HISTORY_DIRECTORY", undefined);
+  expect(await order()).toEqual([
+    ["alpha", fast],
+    ["alpha", unknown],
+    ["alpha", slow],
+    ["beta", fast],
+    ["beta", unknown],
+    ["beta", slow],
+    ["serial", fast],
+    ["serial", unknown],
+    ["serial", slow],
+  ]);
+});
+
+async function timedCheckout(
+  tier: "fast" | "full",
+  project: "boundary" | "evaluation",
+  names: string[],
+  inputs: string[] = [],
+) {
+  const root = await createTestTempDirectory("rea-planned-shard-");
+  await commitWorkflowInputs(
+    root,
+    Object.fromEntries([...names, ...inputs].map((path) => [path, ""])),
+  );
+  const vitest = closedAfterTest(
+    await createVitest({
+      root,
+      config: false,
+      watch: false,
+      projects: [
+        {
+          test: {
+            name: project,
+            include: [`tests/${project}/**/*.test.ts`],
+            maxWorkers: 1,
+          },
+        },
+      ],
+      sequence: { sequencer: CiTestSequencer },
+      shard: tier === "fast" ? "1/9" : "1/12",
+    }),
+  );
+  vi.stubEnv("REA_CI_TEST_HISTORY_DIRECTORY", root);
+  await expect(planTestShardInputs(vitest, tier)).resolves.toBeUndefined();
+  await writeFile(
+    join(root, "test-results.json"),
+    JSON.stringify({
+      version: 1,
+      success: true,
+      files: names.map((name) => ({ name, durationMs: 1 })),
+    }),
+  );
+  const encoded = await planTestShardInputs(vitest, tier);
+  const plan = z
+    .record(z.string(), z.object({ files: z.string(), inputs: z.string() }))
+    .parse(JSON.parse(encoded ?? "null"));
+  const shards = Object.values(plan);
+  expect(shards.flatMap(({ files }) => files.split("\n")).toSorted()).toEqual(
+    names.toSorted(),
+  );
+  return { root, vitest, plan, shards };
+}
+
+it("includes nested test inputs only on the coverage shard that reads them", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const fixtures = Object.values(SELECTION_TEST_FIXTURES);
+  const { plan, shards } = await timedCheckout("full", "evaluation", [
+    CI_TEST_SELECTION_TEST,
+    ...fixtures,
+    ...Array.from({ length: 164 }, (_, i) => `tests/evaluation/${i}.test.ts`),
+  ]);
+  expect(Object.keys(plan)).toEqual(
+    Array.from({ length: 12 }, (_, i) => `${i + 1}/12`),
+  );
+  expect(shards.some(({ inputs }) => inputs.length > 0)).toBe(true);
+  for (const { files, inputs } of shards) {
+    const assigned = files.split("\n");
+    const expected = assigned.includes(CI_TEST_SELECTION_TEST)
+      ? fixtures.filter((path) => !assigned.includes(path))
+      : [];
+    expect(inputs.split("\n").filter(Boolean).toSorted()).toEqual(
+      expected.toSorted(),
+    );
+  }
+});
+
+it("checks timed assignments against Git and only runs the assigned tests", async ({
+  onTestFinished,
+}) => {
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+  });
+  const scope = "tests/boundary/filesystem/ciChangeScope.test.ts";
+  const input = "src/process/ExecFileOutput.test.ts";
+  const { root, vitest, plan, shards } = await timedCheckout(
+    "fast",
+    "boundary",
+    [
+      scope,
+      ...Array.from({ length: 107 }, (_, i) => `tests/boundary/${i}.test.ts`),
+    ],
+    [input],
+  );
+  expect(Object.keys(plan)).toEqual(
+    Array.from({ length: 9 }, (_, i) => `${i + 1}/10`),
+  );
+  for (const { files, inputs } of shards)
+    expect(inputs).toBe(files.split("\n").includes(scope) ? input : "");
+  const specs = await vitest.globTestSpecifications();
+  const sequencer = new CiTestSequencer(vitest);
+  const paths = (files: typeof specs) =>
+    files.map((spec) => relative(root, spec.moduleId).replaceAll("\\", "/"));
+  expect(paths(await sequencer.shard(specs))).toEqual(
+    plan["1/10"]!.files.split("\n"),
+  );
+  const assigned = plan["2/10"]!.files;
+  vi.stubEnv("REA_CI_SHARD_TESTS", assigned);
+  expect(paths(await sequencer.shard(specs))).toEqual(assigned.split("\n"));
+  expect(process.env.REA_CI_SHARD_TESTS).toBeUndefined();
+  for (const invalid of ["absent.test.ts", scope + "\n" + scope]) {
+    vi.stubEnv("REA_CI_SHARD_TESTS", invalid);
+    await expect(sequencer.shard(specs)).rejects.toThrow(
+      "Missing assigned test",
+    );
+  }
+  await workflowGit(root, ["rm", "--cached", scope]);
+  await workflowGit(root, ["commit", "-qm", "leave an untracked test"]);
+  await expect(planTestShardInputs(vitest, "fast")).resolves.toBeUndefined();
+});
+
+it("requires a successful v1 timing report and finite durations", () => {
+  const root = resolve("/workspace/rea");
+  const files = [{ name: "tests/valid.test.ts", durationMs: 10 }];
+  for (const report of [
+    { version: 2, success: true, files },
+    { version: "1", success: true, files },
+    { version: 1, success: false, files },
+    { version: 1, success: "true", files },
+    { version: 1, success: true, files: {} },
+  ]) {
+    expect(parseTestDurations(JSON.stringify(report), root)).toBeUndefined();
+  }
+  expect(
+    parseTestDurations(
+      '{"version":1,"success":true,"files":[{"name":"a","durationMs":1e400}]}',
+      root,
+    ),
+  ).toBeUndefined();
+});
+
+it("uses the middle of three large timings without overflowing", () => {
+  const large = Number.MAX_VALUE;
+  const items = [
+    { item: "slow", key: "slow", duration: large },
+    { item: "mid", key: "mid", duration: large * 0.75 },
+    { item: "fast", key: "fast", duration: 1 },
+    { item: "new", key: "new", duration: undefined },
+  ];
+  expect(allocateByDuration(items, 1)).toEqual([
+    ["slow", "mid", "new", "fast"],
+  ]);
+});
+
 describe("CI test history", () => {
+  it("uses median file costs across trusted reports with partial samples", async () => {
+    const root = await createTestTempDirectory("rea-ci-sequencer-");
+    expect(await readTestHistory(root, root)).toBeUndefined();
+    const sample = (name: string, durationMs: number) => ({ name, durationMs });
+    const writeReport = async (
+      slot: string,
+      files: ReturnType<typeof sample>[],
+      success = true,
+    ) => {
+      const directory = join(root, slot);
+      await mkdir(directory, { recursive: true });
+      await writeFile(
+        join(directory, "test-results.json"),
+        JSON.stringify({ version: 1, success, files }),
+      );
+    };
+    const unstable = "tests/unstable.test.ts";
+    const older = "tests/older.test.ts";
+    const newest = "tests/new.test.ts";
+    await writeReport("previous-3", [sample(unstable, 20), sample(older, 40)]);
+    expect(await readTestHistory(root, root)).toEqual(
+      new Map([
+        [unstable, 20],
+        [older, 40],
+      ]),
+    );
+    await writeReport("", [sample(unstable, 900), sample(newest, 24)]);
+    await writeReport("previous-2", [
+      sample(join(root, unstable), 30),
+      sample(unstable, 25),
+      sample(older, 60),
+    ]);
+    expect(await readTestHistory(root, root)).toEqual(
+      new Map([
+        [unstable, 30],
+        [newest, 24],
+        [older, 50],
+      ]),
+    );
+
+    await writeReport("previous-2", [sample(unstable, 50)], false);
+    expect(await readTestHistory(root, root)).toEqual(
+      new Map([
+        [unstable, 460],
+        [newest, 24],
+        [older, 40],
+      ]),
+    );
+  });
+
+  it("resolves absolute file names against an implicit working directory", () => {
+    const name = "tests/example.test.ts";
+    expect(
+      parseTestDurations(
+        JSON.stringify({
+          version: 1,
+          success: true,
+          files: [
+            { name: resolve(name), durationMs: 42 },
+            { name: resolve("../outside.test.ts"), durationMs: 100 },
+          ],
+        }),
+        "",
+      ),
+    ).toEqual(new Map([[name, 42]]));
+  });
+
   it("uses only successful in-root file durations", () => {
     const root = resolve("/workspace/rea");
     const durations = parseTestDurations(
@@ -33,9 +368,23 @@ describe("CI test history", () => {
             name: resolve(root, "../outside.test.ts"),
             durationMs: 990,
           },
+          { name: "tests/sub/../slow.test.ts", durationMs: 90 },
+          { name: "./tests/slow.test.ts", durationMs: 80 },
+          { name: "tests/slow.test.ts", durationMs: 75 },
+          { name: "tests//slow.test.ts", durationMs: 70 },
+          { name: "tests/./slow.test.ts", durationMs: 65 },
+          { name: "tests/slow.test.ts/", durationMs: 55 },
+          { name: "tests/..", durationMs: 990 },
+          { name: "../outside.test.ts", durationMs: 990 },
+          { name: root, durationMs: 990 },
+          { name: root + "-sibling/tests/slow.test.ts", durationMs: 990 },
+          { name: "tests/../../outside.test.ts", durationMs: 990 },
           { name: "tests/negative.test.ts", durationMs: -1 },
           { name: "tests/zero.test.ts", durationMs: 0 },
           { name: "tests/invalid.test.ts", durationMs: "100" },
+          { name: 42, durationMs: 100 },
+          { name: "tests/missing-duration.test.ts" },
+          [],
           null,
         ],
       }),
@@ -43,10 +392,6 @@ describe("CI test history", () => {
     );
 
     expect(durations).toEqual(new Map([["tests/slow.test.ts", 100]]));
-    expect(
-      parseTestDurations('{"version": 1, "success": false, "files": []}', root),
-    ).toBeUndefined();
-    // Legacy test-body spans must not be mixed with complete module costs.
     expect(
       parseTestDurations(
         JSON.stringify({
@@ -179,6 +524,8 @@ describe("duration shard allocation", () => {
     expect(scheduleWall(paired.slice(0, 1), 1)).toBe(300);
     expect(scheduleWall(paired.slice(0, 2), 1)).toBe(300);
     expect(scheduleWall(paired, 1)).toBe(600);
+    const uneven = [10, 4, 3, 2].map((cost) => parallel(String(cost), cost));
+    expect(scheduleWall(uneven, 1)).toBe(10);
     expect(
       scheduleWall([parallel("ordinary", 100), serial("tail", 60)], 1),
     ).toBe(160);
@@ -233,4 +580,60 @@ it("uses both shards when equal files fit into spare workers in one shard", () =
     laneWidth: 2,
   }));
   expect(allocateByDuration(items, 2)).toEqual([["a"], ["b"]]);
+});
+
+it("keeps a worker pair available when a serial test would extend the slowest shard", () => {
+  const items = [
+    { item: "a", key: "a", duration: 100, groupOrder: 0, laneWidth: 2 },
+    { item: "b", key: "b", duration: 100, groupOrder: 0, laneWidth: 2 },
+    { item: "c", key: "c", duration: 99, groupOrder: 1, laneWidth: 1 },
+  ];
+  const shards = allocateByDuration(items, 2)!;
+  expect(allocateByDuration(items.toReversed(), 2)).toEqual(shards);
+  expect(shards.flat().sort()).toEqual(["a", "b", "c"]);
+  const walls = shards.map((ids) =>
+    scheduleWall(
+      items.filter(({ item }) => ids.includes(item)),
+      1,
+    ),
+  );
+  expect(walls.sort((a, b) => a - b)).toEqual([99, 100]);
+});
+
+it("retains duration order when packing serial tests first only ties", () => {
+  const items = [
+    { item: "parallel", key: "parallel", duration: 100, laneWidth: 2 },
+    { item: "serial", key: "serial", duration: 99, groupOrder: 1 },
+  ];
+  expect(allocateByDuration(items, 2)).toEqual([["parallel"], ["serial"]]);
+});
+
+it("keeps fractional phase costs in order when projected shard times tie", () => {
+  const items = [
+    { item: "a", key: "a", duration: 0.9, laneWidth: 4 },
+    { item: "b", key: "b", duration: 0.6, laneWidth: 4 },
+    { item: "c", key: "c", duration: 0.3, groupOrder: 1 },
+    { item: "d", key: "d", duration: 0.2, groupOrder: 1 },
+  ];
+  expect(allocateByDuration(items, 2)).toEqual([
+    ["a", "d"],
+    ["b", "c"],
+  ]);
+});
+
+it("preserves shard choices across mixed groups with partially occupied lanes", () => {
+  const entries = Array.from({ length: 12 }, (_, i) => ({
+    item: i,
+    key: String(i),
+    duration: 12 - i,
+    groupOrder: i % 3,
+    laneWidth: 1 + (i % 3),
+  }));
+  const expected = [
+    [0, 4, 7],
+    [3, 1, 10],
+    [6, 9, 2, 5, 8, 11],
+  ];
+  expect(allocateByDuration(entries, 3)).toEqual(expected);
+  expect(allocateByDuration(entries.toReversed(), 3)).toEqual(expected);
 });

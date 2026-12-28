@@ -19,19 +19,12 @@ import {
 import type { PrefixedByteSource } from "../../domain/byteSource.js";
 import { readPeImageFromReader } from "../../domain/native/peImage.js";
 
-/**
- * The caller's entry budget, named on the failure. Consumers read it with
- * `binaryResourceAllowance`.
- */
 export const PE_RICH_HEADER_ENTRY_ALLOWANCE = "entries";
 
 const DOS_HEADER_BYTES = 0x40;
 const E_LFANEW_OFFSET = 0x3c;
-/** `Rich` read as a little-endian DWORD. */
 const RICH = 0x68636952;
-/** `DanS` read as a little-endian DWORD before the key is applied. */
 const DANS = 0x536e6144;
-/** Bytes scanned or summed between event-loop yields and cancellation checks. */
 const BYTES_PER_YIELD = 1 << 20;
 
 const rotateLeft = (value: number, shift: number): number => {
@@ -44,11 +37,6 @@ const pause = async (signal: AbortSignal | undefined): Promise<void> => {
   assertArtifactReadActive(signal);
 };
 
-/**
- * The nearest DWORD-aligned offset at or before `from`, and after the DOS
- * header, that holds `value`. The scan yields and checks cancellation every
- * `BYTES_PER_YIELD`, so a stub of any size cannot hold the event loop.
- */
 const lastAlignedDword = async (
   reader: BinaryReader,
   from: number,
@@ -64,11 +52,6 @@ const lastAlignedDword = async (
   return null;
 };
 
-/**
- * The last DWORD-aligned `Rich` marker whose key ends at or before the PE
- * signature. A custom DOS stub can embed another image with its own footer;
- * the linker writes the image's record directly before the PE header.
- */
 const footerOffset = (
   reader: BinaryReader,
   peOffset: number,
@@ -80,7 +63,6 @@ const footerOffset = (
     : lastAlignedDword(reader, last, RICH, signal);
 };
 
-/** Walk back from the footer to the nearest `DanS` encoded with this key. */
 const startOffset = (
   reader: BinaryReader,
   footer: number,
@@ -94,11 +76,6 @@ const startOffset = (
     signal,
   );
 
-/**
- * The linker's checksum: the record's offset, plus every byte before it
- * except e_lfanew rotated left by its offset, plus every `@comp.id` rotated
- * left by its use count.
- */
 const richChecksum = async (
   bytes: Buffer,
   start: number,
@@ -117,12 +94,6 @@ const richChecksum = async (
   return checksum;
 };
 
-/**
- * Whether only zero bytes lie in `[from, to)`. The linker pads from its record
- * to the PE signature with zeros. A footer followed by anything else, such as
- * the headers of an image embedded in a custom DOS stub, is not this image's
- * record.
- */
 const onlyZeros = async (
   bytes: Buffer,
   from: number,
@@ -210,7 +181,6 @@ const richRecord = async (
   };
 };
 
-/** Read the Rich header between the DOS stub and the PE signature without executing the image. */
 export const parsePeRichHeaderFromHandle = async (
   source: PrefixedByteSource,
   artifact: PeRichHeader["artifact"],

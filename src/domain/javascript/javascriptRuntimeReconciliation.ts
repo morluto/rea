@@ -22,23 +22,18 @@ import { AnalysisInputError } from "../analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { err, ok, type Result } from "../result.js";
 
-/** Verified caller input and the static and runtime facts parsed from it. */
 export interface ParsedRuntimeReconciliationInput {
   readonly input: ReconcileJavaScriptRuntimeInput;
   readonly layers: readonly ParsedStaticLayer[];
   readonly captures: readonly ParsedRuntimeCapture[];
 }
 
-/** Parse caller Evidence once into the owner consumed by reconciliation. */
 export const readRuntimeReconciliationInput = (
   input: ReconcileJavaScriptRuntimeFrame,
 ): Result<ParsedRuntimeReconciliationInput, AnalysisInputError> => {
   try {
     const layers: ParsedStaticLayer[] = [];
     const captures: ParsedRuntimeCapture[] = [];
-    // Preserve caller source order in Evidence parameters while the algorithm
-    // consumes deterministically sorted facts. Only authenticated records enter
-    // the canonical input returned to the Evidence constructor.
     const staticLayers = input.static_layers.map((layer, index) => {
       const parsed = parseStaticLayer(layer, [
         "static_layers",
@@ -78,7 +73,6 @@ export const readRuntimeReconciliationInput = (
   }
 };
 
-/** Reconcile static JAG layers with authorized passive CDP Evidence. */
 export const reconcileJavaScriptRuntime = (
   parsed: ParsedRuntimeReconciliationInput,
 ): JavaScriptRuntimeReconciliationResult => {

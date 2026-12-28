@@ -25,7 +25,6 @@ const analyze = (
   const results = inspection.scripts.items
     .filter(isIncludedScript)
     .map((script) => analyzeCapturedWebScript(script, precision));
-  // Exercise the same strict serializable result boundary the worker uses.
   const transferred = results.map((result) =>
     webBundleScriptAnalysisSchema.parse(JSON.parse(JSON.stringify(result))),
   );
@@ -107,7 +106,6 @@ it("attributes each reached budget to its own script and preserves unaffected sc
     [results[0]!.script_key],
     [results[1]!.script_key],
   ]);
-  // The same endpoint from both limited scripts merges and keeps both scripts.
   expect(report.observations.endpoints).toMatchObject([
     {
       value: "/health",

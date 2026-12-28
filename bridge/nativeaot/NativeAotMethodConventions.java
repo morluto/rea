@@ -8,7 +8,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 
-/** Keep upstream's unconditional __thiscall assignment out of x64 ABI evidence. */
 final class NativeAotMethodConventions {
     static Map<Address, String> capture(Program program, TaskMonitor monitor) throws Exception {
         Map<Address, String> result = new HashMap<>();

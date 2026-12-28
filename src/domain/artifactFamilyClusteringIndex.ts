@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { sortRowsSteps } from "./canonicalOrdering.js";
 import { compareUnicodeCodePoints } from "./unicodeCodePointOrder.js";
 import type {
   ArtifactInventoryCoverage,
@@ -12,12 +13,6 @@ import {
   type ArtifactFamilyBudgets,
 } from "./artifactFamilyClusteringLimits.js";
 
-/**
- * One member's observation of an indexed graph member. A label is caller text
- * and repeated labels are permitted, so the member's own Evidence id travels
- * with every observation: it keeps the count per member and keeps source
- * identity available in a result that no longer carries family rows.
- */
 export const memberObservationSchema = z.strictObject({
   label: z.string(),
   evidence_id: z.string(),
@@ -26,7 +21,6 @@ export const memberObservationSchema = z.strictObject({
 export const memberIndexRowSchema = z.strictObject({
   artifact_id: z.string(),
   sha256: z.string(),
-  /** Distinct producer formats the members reported for one artifact id. */
   formats: z.array(z.string()),
   observations: z.array(memberObservationSchema),
   member_count: z.number().int().positive(),
@@ -35,7 +29,6 @@ export const memberIndexRowSchema = z.strictObject({
 export type MemberObservation = z.infer<typeof memberObservationSchema>;
 export type MemberIndexRow = z.infer<typeof memberIndexRowSchema>;
 
-/** The member facts the index reads: one inventory, labelled by its caller. */
 export interface MemberIndexMember {
   readonly label: string;
   readonly evidenceId: string;
@@ -52,12 +45,6 @@ export interface MemberIndex {
   readonly uniquenessComplete: boolean;
 }
 
-/**
- * Whether one node's identity commits to its own bytes. A directory node has
- * no content of its own, and a manifest-declared directory root is
- * graph-derived even when its node reports a byte format, so neither can
- * support a shared-content claim.
- */
 const supportsByteIdentity = (
   node: ArtifactNode,
   inventory: InventorySet,
@@ -66,25 +53,17 @@ const supportsByteIdentity = (
   (node.artifact_id !== inventory.manifest.root_artifact_id ||
     inventory.manifest.root_format !== "directory");
 
-/**
- * Index observed content sharing. A singleton is unique only when every
- * selected inventory can establish absence; otherwise its status is unresolved.
- */
-export const buildMemberIndex = (input: {
-  /** Trustworthy observations inside the settled scope, including incomplete inventories. */
+const MEMBER_INDEX_BATCH = 256;
+
+export function* buildMemberIndexSteps(input: {
   readonly observed: readonly MemberIndexMember[];
-  /** Absence is established only when every selected inventory is complete and comparable. */
   readonly uniquenessComplete: boolean;
-  /**
-   * Every parsed member whose observed nodes must be counted, including
-   * incomplete inventories and members outside the settled scope.
-   */
   readonly counted: readonly MemberIndexMember[];
   readonly minimum: number;
   readonly scope: ArtifactInventoryCoverage["scope"] | null;
   readonly budgets: ArtifactFamilyBudgets;
   readonly assemblyBytes?: bigint;
-}): MemberIndex => {
+}): Generator<void, MemberIndex> {
   const nodesExamined = admitArtifactFamilyIndex(
     input.counted,
     input.budgets,
@@ -94,25 +73,26 @@ export const buildMemberIndex = (input: {
     string,
     {
       readonly node: ArtifactNode;
-      readonly formats: Set<string>;
+      formats?: Set<string>;
       readonly observations: MemberObservation[];
     }
   >();
   // Omissions are counted whether or not the index is built: an unmeasured
   // count must never publish as an exact zero when the node cap fires or no
   // scope is settled.
+  let visited = 0;
+  const checkpoint = () => ++visited % MEMBER_INDEX_BATCH === 0;
   let nodesWithoutByteIdentity = 0;
   for (const entry of input.counted)
-    for (const node of entry.inventory.nodes)
+    for (const node of entry.inventory.nodes) {
+      if (checkpoint()) yield;
       if (!supportsByteIdentity(node, entry.inventory))
         nodesWithoutByteIdentity += 1;
+    }
   if (input.scope !== null)
     for (const entry of input.observed)
       for (const node of entry.inventory.nodes) {
-        // A directory node's identity covers member names and child identities
-        // rather than bytes, and unread entries are not committed, so it cannot
-        // support a content-sharing claim. It is counted above instead of here
-        // so the omission stays visible even when this loop never runs.
+        if (checkpoint()) yield;
         if (!supportsByteIdentity(node, entry.inventory)) continue;
         const observation = {
           label: entry.label,
@@ -122,53 +102,60 @@ export const buildMemberIndex = (input: {
         if (existing === undefined)
           index.set(node.artifact_id, {
             node,
-            formats: new Set([node.format]),
             observations: [observation],
           });
         else {
-          // Identity commits only to the digest, so two members can classify one
-          // artifact id differently; keep every reported format instead of
-          // letting the first member's classification stand.
-          existing.formats.add(node.format);
+          if (node.format !== existing.node.format)
+            (existing.formats ??= new Set([existing.node.format])).add(
+              node.format,
+            );
           existing.observations.push(observation);
         }
       }
-  const rows: MemberIndexRow[] = [];
+  const shared: MemberIndexRow[] = [];
+  const partiallyShared: MemberIndexRow[] = [];
+  const singletons: MemberIndexRow[] = [];
   for (const entry of index.values()) {
+    if (checkpoint()) yield;
     const row: MemberIndexRow = {
       artifact_id: entry.node.artifact_id,
       sha256: entry.node.sha256,
-      formats: [...entry.formats].sort(compareUnicodeCodePoints),
-      // One observation per member, so repeated labels keep distinct members.
-      observations: [...entry.observations].sort(
+      formats:
+        entry.formats === undefined
+          ? [entry.node.format]
+          : [...entry.formats].sort(compareUnicodeCodePoints),
+      observations: entry.observations.sort(
         (left, right) =>
           compareUnicodeCodePoints(left.label, right.label) ||
           compareUnicodeCodePoints(left.evidence_id, right.evidence_id),
       ),
       member_count: entry.observations.length,
     };
-    rows.push(row);
+    if (row.member_count === 1) singletons.push(row);
+    else if (row.member_count >= input.minimum) shared.push(row);
+    else partiallyShared.push(row);
   }
-  rows.sort(
-    (left, right) =>
-      right.member_count - left.member_count ||
-      compareUnicodeCodePoints(left.artifact_id, right.artifact_id),
+  const compareRows = (left: MemberIndexRow, right: MemberIndexRow) =>
+    right.member_count - left.member_count ||
+    compareUnicodeCodePoints(left.artifact_id, right.artifact_id);
+  const sortedShared = yield* sortRowsSteps(shared, compareRows, checkpoint);
+  const sortedPartiallyShared = yield* sortRowsSteps(
+    partiallyShared,
+    compareRows,
+    checkpoint,
+  );
+  const sortedSingletons = yield* sortRowsSteps(
+    singletons,
+    compareRows,
+    checkpoint,
   );
   return {
     nodesExamined,
     nodesWithoutByteIdentity,
-    shared: rows.filter(
-      (row) => row.member_count > 1 && row.member_count >= input.minimum,
-    ),
-    partiallyShared: rows.filter(
-      (row) => row.member_count > 1 && row.member_count < input.minimum,
-    ),
-    unique: !input.uniquenessComplete
-      ? []
-      : rows.filter((row) => row.member_count === 1),
-    unresolved: input.uniquenessComplete
-      ? []
-      : rows.filter((row) => row.member_count === 1),
+    shared: sortedShared,
+    partiallyShared: sortedPartiallyShared,
+    unique: input.uniquenessComplete ? sortedSingletons : [],
+    unresolved: input.uniquenessComplete ? [] : sortedSingletons,
     uniquenessComplete: input.uniquenessComplete,
   };
-};
+}

@@ -1,3 +1,4 @@
+import { ArtifactProviderService } from "../ArtifactProviderService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { OciImageLayoutPort } from "../../ports/oci/OciImageLayoutPort.js";
 import type {
@@ -20,14 +21,7 @@ import type { Result } from "../../domain/result.js";
 import { callerAnalysisParameters } from "../AnalysisInput.js";
 import * as inspection from "../ArtifactInspectionExecution.js";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class OciImageLayoutService {
-  constructor(readonly provider: OciImageLayoutPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close();
-  }
-
+export class OciImageLayoutService extends ArtifactProviderService<OciImageLayoutPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -66,12 +60,6 @@ export class OciImageLayoutService {
   }
 }
 
-/**
- * The provider stores a completed inventory on a cleanup failure as Evidence
- * naming resolved defaults. Unwrap a valid report on the error and every
- * cleanupPrimary holding the same partialObservation so the shared
- * retainCompletedReport path rebuilds Evidence from the caller's selections.
- */
 const unwrapProviderReport = (
   error: AnalysisError,
   input: InspectOciImageLayoutInput,
@@ -115,11 +103,6 @@ const validReport = (
     readonly max_index_depth: number;
   },
 ): boolean => {
-  // The report does not count document reads, and failed or truncated
-  // manifests and nested indexes are read without appearing in it. Every
-  // nested index or manifest read is charged one descriptor, and each
-  // manifest reads at most one config, so oci-layout, index.json and two
-  // documents per descriptor bound how many JSON documents were read.
   if (
     report.coverage.entries_examined > input.max_entries ||
     report.coverage.json_bytes_read >

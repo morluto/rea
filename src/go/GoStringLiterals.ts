@@ -11,7 +11,6 @@ import {
   type GoStringLiterals,
 } from "../domain/go/goBinary.js";
 import {
-  BinaryFormatFailure,
   BinaryMappingFailure,
   BinaryReader,
   createFileMappingIndex,
@@ -20,7 +19,12 @@ import {
   type FileMappingIndex,
   type LoadRegion,
 } from "../domain/binaryContainer.js";
-import type { ByteSource } from "../domain/byteSource.js";
+import {
+  byteSourcePrefixRange,
+  type ByteSource,
+} from "../domain/byteSource.js";
+import { partitionPoint } from "../kernel/partitionPoint.js";
+import { readAdmittedRange } from "../resources/index.js";
 
 const STREAM_CHUNK_BYTES = 64 * 1024;
 const TARGET_PAGE_BYTES = 4096;
@@ -54,7 +58,6 @@ type StringScanRead = {
   readonly kind: "header" | "target";
 };
 
-/** Read exactly the admitted header and candidate ranges from the file. */
 export const recoverGoStringLiteralsFromReader = async (
   source: ByteSource,
   container: BinaryContainer,
@@ -75,19 +78,9 @@ export const recoverGoStringLiteralsFromReader = async (
     offset: number,
     length: number,
     label: string,
-  ): Promise<Buffer> => {
-    const bytes =
-      source.prefix !== undefined && offset + length <= source.prefix.length
-        ? source.prefix.subarray(offset, offset + length)
-        : await source.readRange(offset, length);
-    if (bytes.length !== length)
-      throw new BinaryFormatFailure(
-        "truncated",
-        `${label} range is outside the file`,
-        { format: container.format, offset },
-      );
-    return bytes;
-  };
+  ): Promise<Buffer> =>
+    byteSourcePrefixRange(source, offset, length) ??
+    readAdmittedRange(label, source, offset, length);
   const readTarget = async ({
     offset,
     length,
@@ -105,8 +98,6 @@ export const recoverGoStringLiteralsFromReader = async (
         pages.set(pageOffset, cached);
         return cached.subarray(relative, relative + length);
       }
-      // Admit extra I/O only after observing locality. The total extra bytes
-      // can never exceed the header bytes read, even if every page is evicted.
       const extra = pageLength - length;
       if (consecutiveTargets >= 3 && readAheadCredit >= extra) {
         readAheadCredit -= extra;
@@ -458,10 +449,6 @@ const createReadableLoadRegionIndex = (
   };
 };
 
-/**
- * Retain read-only non-executable mapped spans without merging distinct sections,
- * so `[ptr, ptr + len)` cannot cross section boundaries.
- */
 const selectTargetSpans = (
   fileSize: number,
   container: BinaryContainer,
@@ -535,7 +522,6 @@ const selectTargetSpans = (
   return nonContained;
 };
 
-/** Select non-executable initialized data spans that may store static `(ptr, len)` pairs. */
 const selectHeaderScanSpans = (
   fileSize: number,
   container: BinaryContainer,
@@ -618,11 +604,6 @@ const selectHeaderScanSpans = (
   );
 };
 
-/**
- * Align candidate header spans to pointer-word boundaries, merge overlapping
- * same-phase intervals so physical headers are never counted twice, and sort
- * in ascending file-offset order so `first_header_offset` is minimal.
- */
 const normalizeHeaderScanSpans = (
   spans: readonly FileMapping[],
   wordBytes: 4 | 8,
@@ -658,7 +639,6 @@ const normalizeHeaderScanSpans = (
       left.startOffset - right.startOffset ||
       right.endOffset - left.endOffset,
   );
-  // Compact the owned spans in place, writing only within the scanned prefix.
   let last = 0;
   for (let index = 1; index < aligned.length; index += 1) {
     if ((++steps & 0x3ff) === 0) checkActive?.();
@@ -682,12 +662,10 @@ const lastSpanAtOrBelow = (
   sorted: readonly FileMapping[],
   address: bigint,
 ): number => {
-  let low = 0;
-  let high = sorted.length;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
-    if ((sorted[middle] as FileMapping).address <= address) low = middle + 1;
-    else high = middle;
-  }
-  return low - 1;
+  return (
+    partitionPoint(
+      sorted.length,
+      (middle) => (sorted[middle] as FileMapping).address <= address,
+    ) - 1
+  );
 };

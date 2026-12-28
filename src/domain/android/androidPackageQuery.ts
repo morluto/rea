@@ -22,7 +22,6 @@ const componentFilters = {
     ),
 };
 
-/** Exact decoded text; positions count UTF-16 code units. */
 export const androidManifestViewRequestSchema = z.strictObject({
   kind: z.literal("android"),
   facet: z.literal("manifest"),

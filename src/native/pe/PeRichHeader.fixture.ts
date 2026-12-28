@@ -1,11 +1,9 @@
-/** One `@comp.id` record written into a fixture Rich header. */
 export interface RichFixtureEntry {
   readonly productId: number;
   readonly build: number;
   readonly count: number;
 }
 
-/** Entry values chosen for these tests; they do not name real tools. */
 export const RICH_FIXTURE_ENTRIES: readonly RichFixtureEntry[] = [
   { productId: 0x0101, build: 0x7809, count: 7 },
   { productId: 0x0104, build: 0x8179, count: 43 },
@@ -16,7 +14,6 @@ const DANS = 0x536e6144;
 const RICH = 0x68636952;
 const DOS_HEADER_BYTES = 0x40;
 
-/** A synthetic DOS stub that only fills the space a real stub occupies. */
 export const RICH_FIXTURE_STUB = Buffer.alloc(0x40, 0x90);
 Buffer.from("REA fixture DOS stub.\r\n$", "latin1").copy(RICH_FIXTURE_STUB, 8);
 
@@ -25,10 +22,6 @@ const rotate = (value: bigint, shift: number): bigint => {
   return ((value << bits) | (value >> (32n - bits))) & 0xffffffffn;
 };
 
-/**
- * Independent BigInt form of the linker checksum over `prefix` (everything
- * before `DanS`) and the entries, kept apart from the production decoder.
- */
 export const richFixtureChecksum = (
   prefix: Buffer,
   entries: readonly RichFixtureEntry[],
@@ -43,7 +36,6 @@ export const richFixtureChecksum = (
   return Number(sum & 0xffffffffn);
 };
 
-/** Encode one Rich block: `DanS`, padding, entries, then `Rich` and the key. */
 export const richFixtureBlock = (
   entries: readonly RichFixtureEntry[],
   key: number,
@@ -75,25 +67,14 @@ export interface RichFixtureOptions {
   readonly plus?: boolean;
   readonly stub?: Buffer;
   readonly entries?: readonly RichFixtureEntry[];
-  /** Stored key; the default is the checksum, so the record verifies. */
   readonly key?: number;
   readonly padding?: readonly [number, number, number];
-  /** Write no Rich block at all. */
   readonly block?: boolean;
   readonly omitStart?: boolean;
   readonly extraDword?: boolean;
-  /**
-   * Put the PE signature here instead of after the stub and record. Below
-   * 0x40 it overlaps the DOS header and no stub is written; use it with
-   * `block: false`. At 0x30, e_lfanew doubles as PointerToSymbolTable.
-   */
   readonly peOffset?: number;
 }
 
-/**
- * Minimal PE32/PE32+ image: DOS header, stub, optional Rich block, then the
- * PE signature, COFF and optional headers and one empty section header.
- */
 export const peRichHeaderImage = (options: RichFixtureOptions = {}): Buffer => {
   const plus = options.plus ?? true;
   const stub = options.stub ?? RICH_FIXTURE_STUB;

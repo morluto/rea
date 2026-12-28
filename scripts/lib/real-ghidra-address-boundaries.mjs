@@ -1,10 +1,6 @@
 import { requireMcpToolError } from "./mcp-verifier-results.mjs";
 import assert from "node:assert/strict";
 
-/**
- * Exercise segmented-address truncation through real CLI/MCP reads and edits.
- * A read-only provider (Windows P0) must refuse edits before parsing them.
- */
 export async function verifyGhidraAddressBoundaries(
   client,
   entry,
@@ -23,7 +19,6 @@ export async function verifyGhidraAddressBoundaries(
     procedure: entry,
     detail: "complete",
   });
-  // The segmented parser used to discard the high 32 bits and alias this entry.
   const overflow = (0x100000000n + BigInt(entry)).toString(16);
   const representations = [
     `0x${overflow}`,
@@ -66,7 +61,6 @@ export async function verifyGhidraAddressBoundaries(
       const issues = JSON.stringify(error.details.issues);
       assert.match(issues, /cannot be represented without truncation/u);
       assert.ok(issues.includes(address), issues);
-      // A rejected request produces no Evidence; errors carry text only.
       assert.equal(reply.structuredContent, undefined);
     }
   }
@@ -75,7 +69,6 @@ export async function verifyGhidraAddressBoundaries(
     before,
     "Rejected oversized annotations changed the aliased function",
   );
-  // Leading zeros and an encoded explicit space preserve the requested offset.
   const padded = `%72am:0x0000${BigInt(entry).toString(16)}`;
   assert.deepEqual(
     await query("read_bytes", { address: padded, length: 1 }),
@@ -95,7 +88,6 @@ export async function verifyGhidraAddressBoundaries(
     try {
       await cli(command, representations[0], flags);
     } catch (error) {
-      // The command owner reports a nonzero exit with its retained output.
       assert.equal(error.name, "VerifierCommandExitError", String(error));
       assert.equal(error.code, 1);
       failure = JSON.parse(error.snapshot.stdout.text);
@@ -113,7 +105,6 @@ export async function verifyGhidraAddressBoundaries(
   }
 }
 
-/** A read-only provider refuses both naming operations and keeps the entry name. */
 async function verifyNamingRefused(client, query, entry, padded) {
   const originalName = await query("address_name", { address: entry });
   for (const [name, args] of [
@@ -138,7 +129,6 @@ async function verifyNamingRefused(client, query, entry, padded) {
   );
 }
 
-/** Equivalent spellings of one address share or reject one naming edit together. */
 async function verifyAliasNaming(query, entry, padded) {
   const originalName = await query("address_name", { address: entry });
   assert.equal(

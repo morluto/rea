@@ -115,8 +115,6 @@ describe("dependencyPackages with recorded providers", () => {
 });
 
 describe("parseDependencyProviders", () => {
-  // `dpkg-query -W -f='${Package}\t${db:Status-Status}\t${Provides}\n'` on
-  // Ubuntu 24.04 with libasound2t64 installed in place of libasound2.
   const NOBLE = [
     "libasound2-data\tinstalled\t",
     "libasound2t64\tinstalled\tlibasound2 (= 1.2.11-1build2)",

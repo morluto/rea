@@ -10,11 +10,9 @@ import { registerContractCommand } from "./contractCommand.js";
 import {
   analyzeWithService,
   bindProviderInspection,
+  inspectProviderPath,
 } from "./contractCommandRunners.js";
-import { finishCliEvidenceCommand } from "./cliEvidenceCallerPath.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
 
-/** Expose the same explicit JEB requests through one-shot CLI commands. */
 export const registerJebCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -43,21 +41,9 @@ export const registerJebCommands = (
     {
       description:
         "Open or create a JEB project from an artifact or .jdb2 database",
-      // JEB resolves the path it is given; the CLI passes it on as spelled
-      // and records that spelling in Evidence.
       positionals: ["path"],
     },
-    (input, { operation, signal }) => {
-      const owned = run("open_jeb_project")();
-      return finishCliEvidenceCommand(
-        input.path,
-        () => owned.inspect(input, { signal }),
-        owned,
-        "jeb",
-        operation,
-        signal,
-      ).then(projectCliAnalysisResult);
-    },
+    inspectProviderPath(run("open_jeb_project"), "jeb"),
   );
   registerContractCommand(
     cli,

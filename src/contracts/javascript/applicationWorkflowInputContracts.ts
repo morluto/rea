@@ -4,6 +4,7 @@ import { featureTraceViewRequestSchema } from "../../domain/analysisView/feature
 import { z } from "zod";
 import { recordedBrowserOriginSchema } from "../../domain/browserObservation.js";
 import { endpointComparisonViewRequestSchema } from "../../domain/analysisView/endpointComparisonView.js";
+import { webNetworkProjectionBytesSchema } from "../../domain/analysisView/webNetworkProjectionBudget.js";
 
 import { evidenceInputSchema } from "../../domain/evidenceReference.js";
 import { compareJavaScriptExportShapesInputSchema } from "../../domain/javascript/javascriptExportShapeComparisonSchemas.js";
@@ -19,13 +20,11 @@ const traceApplicationFeatureFacts = {
   direction: traceApplicationFeatureInputSchema.shape.direction,
 } as const;
 
-/** Application trace request accepting inline or same-session application Evidence. */
 export const traceApplicationFeatureRequestSchema = z.strictObject({
   ...traceApplicationFeatureFacts,
   application: evidenceInputSchema,
 });
 
-/** MCP trace request; a selected view retains the complete trace and returns only those facts. */
 export const traceApplicationFeatureToolRequestSchema =
   traceApplicationFeatureRequestSchema.extend({
     view: z
@@ -39,7 +38,6 @@ export const traceApplicationFeatureToolRequestSchema =
       ),
   });
 
-/** Semantic trace request accepting inline or same-session application Evidence. */
 export const traceJavaScriptSemanticsRequestSchema =
   traceJavaScriptSemanticsInputSchema.extend({
     application: evidenceInputSchema,
@@ -50,7 +48,6 @@ const compareApplicationVersionsFacts = {
   right_native_observations: z.array(evidenceInputSchema).default([]),
 } as const;
 
-/** Compare existing static Application Graph and HAR Evidence without acquiring targets. */
 export const compareStaticObservedEndpointsFactsSchema = z.strictObject({
   application: evidenceInputSchema,
   capture: evidenceInputSchema,
@@ -59,6 +56,7 @@ export const compareStaticObservedEndpointsFactsSchema = z.strictObject({
     .describe(
       "Caller-declared canonical HTTP(S) origin for root-relative static targets; omit to keep their origin unknown. This never contacts the origin.",
     ),
+  max_projection_bytes: webNetworkProjectionBytesSchema,
 });
 export const compareStaticObservedEndpointsRequestSchema =
   compareStaticObservedEndpointsFactsSchema.extend({
@@ -75,14 +73,12 @@ export const compareStaticObservedEndpointsRequestSchema =
       ),
   });
 
-/** Application comparison request accepting inline or same-session application Evidence. */
 export const compareApplicationVersionsRequestSchema = z.strictObject({
   ...compareApplicationVersionsFacts,
   left: evidenceInputSchema,
   right: evidenceInputSchema,
 });
 
-/** Historical graph JSON is a transport alternative to the inline graph, authenticated by the same graph parser. */
 const referenceFile = z.strictObject({
   kind: z.literal("file"),
   path: absoluteLocalPathStringSchema,
@@ -95,7 +91,6 @@ const sourceToBundleSelection = {
     ])
     .optional(),
 };
-/** The MCP host accepts absolute local paths; omitted view preserves the full report. */
 export const compareSourceToBundleRequestSchema = z.strictObject({
   reference: z.union([
     compareSourceToBundleInputSchema.shape.reference,
@@ -116,14 +111,12 @@ const compareJavaScriptExportShapesFacts = {
     compareJavaScriptExportShapesInputSchema.shape.right_export_name,
 } as const;
 
-/** Export-shape request accepting inline or same-session application Evidence. */
 export const compareJavaScriptExportShapesRequestSchema = z.strictObject({
   ...compareJavaScriptExportShapesFacts,
   left: evidenceInputSchema,
   right: evidenceInputSchema,
 });
 
-/** Static layers and passive observations share the same logical Evidence inputs. */
 export const reconcileJavaScriptRuntimeRequestSchema = z.strictObject({
   static_layers: z
     .array(

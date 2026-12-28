@@ -106,8 +106,6 @@ it("keeps the digest explanation when signer decoding exceeds its allowance", ()
 
 it("keeps the digest explanation when PKCS#7 parsing raises ParseFailureError", () => {
   const signed = peCertificateFixture(false, pkcs7SignedDataFixture());
-  // Corrupt CMS content while leaving the WIN_CERTIFICATE header intact so
-  // reconstruction still restores the declared digest.
   signed[0x210] = (signed[0x210] ?? 0) ^ 0xff;
   expect(() =>
     parsePeCertificatesFromBytes(

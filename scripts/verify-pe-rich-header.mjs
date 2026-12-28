@@ -1,8 +1,3 @@
-/**
- * Compare inspect_pe_rich_header with pefile's parse_rich_header on real PE
- * files. Pass files or directories; set REA_PEFILE_PYTHON to a Python that
- * imports pefile 2024.8.26.
- */
 import assert from "node:assert/strict";
 import { readdir, stat, writeFile } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
@@ -113,7 +108,6 @@ await withVerifierFixture(scratch, async (fixture) => {
   fixture.releaseAfter(() => commands.close());
   fixture.releaseAfter(async () => {
     verifier = await completeVerifierRun(run);
-    // Windows has no retained Job Object lease, so lineage observation is unavailable.
     if (process.platform !== "win32")
       assertVerifierCleanupComplete(verifier.process_lineage);
   });
@@ -189,8 +183,6 @@ for (const path of files) {
   const theirs = pefile.get(path);
   if (report === undefined || "error" in report) {
     const error = report?.error ?? "missing";
-    // Only an input both readers reject, such as an empty file, is set
-    // aside. A file pefile reads but REA rejects fails the run.
     if (theirs !== undefined && theirs.error !== undefined)
       summary.rejected_by_both.push({ path, rea: error, pefile: theirs.error });
     else summary.disagree.push({ path, rea: error, pefile: "read" });
@@ -209,8 +201,6 @@ for (const path of files) {
     continue;
   }
   const other = theirs.rich;
-  // Exclusions come from pefile's own result, never from REA's. pefile warns
-  // when the DWORD at 0x80 is not DanS, and it never searches before 0x80.
   const outsidePefileLayout =
     other === null
       ? record.state !== "absent" && record.footer_location.offset < 0x80

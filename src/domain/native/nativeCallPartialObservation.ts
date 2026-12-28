@@ -7,7 +7,6 @@ import {
 
 const completed = nativeCallObservationResultSchema.shape;
 
-/** Native facts retained on failure, including completed facts before finalization. */
 export const nativeCallPartialObservationSchema = z.strictObject({
   kind: z.literal("native-call-observation"),
   capture_limits: completed.capture_limits,

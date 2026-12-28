@@ -60,7 +60,6 @@ const CHECK = "check_build_task";
 const FRESH =
   "Close this computer and start a fresh one from the bundle with start_build_computer.";
 
-/** The computer routes the witness reads. */
 export type WitnessedComputer = Pick<
   AgentEnvComputer,
   | "appData"
@@ -80,15 +79,12 @@ type WitnessSummary = {
   readonly record: WitnessRecord | null;
 };
 
-/** One check of the task against the app's live state, and the witness stage it filed, if any. */
 export type CheckedTask = {
   readonly task: string;
   readonly passed: number;
   readonly failed: number;
   readonly results: TaskCheckOutcome[];
-  /** Whether the app's files had held for the settle window when they were graded, rather than at its bound. */
   readonly settled: boolean;
-  /** Whether a read still in flight at the settle bound was cut, so the last completed read was graded. */
   readonly read_cut: boolean;
   readonly witness: WitnessSummary | null;
 };
@@ -102,7 +98,6 @@ const refused = (userMessage: string, remediationAction: string) =>
 
 const taskDigest = (task: DesktopTask) => sha256Hex(JSON.stringify(task));
 
-/** A retry cannot redirect an ended witness to another folder. */
 const recordDirectoryRefusal = (
   expected: string,
   requested: string | undefined,
@@ -114,26 +109,11 @@ const recordDirectoryRefusal = (
       )
     : undefined;
 
-/**
- * A witness from its seed on: `open` while stages are checked, `saving`
- * once a stage ended it and until its record is written, which a repeat of
- * that stage's check retries, and `saved` after, with the record a repeat
- * returns again.
- */
 interface OpenWitness extends EndedWitness {
   state: "open" | "saving" | "saved";
   record?: WitnessRecord;
-  /** A manifest whose segments still need to be fetched. */
   pendingManifest?: RecordingManifest | undefined;
-  /**
-   * The action log as it stood when the record was first written. A retry
-   * uses this copy, so later activity cannot drop the witnessed actions.
-   */
   logged?: Pick<ReadonlyActionLog, "entries" | "dropped">;
-  /**
-   * A published record whose handles are still open. The error already carries
-   * the record and the cleanup lease; every later close failure returns it.
-   */
   published?:
     | {
         readonly error: AnalysisError;
@@ -142,7 +122,6 @@ interface OpenWitness extends EndedWitness {
     | undefined;
 }
 
-/** What the witness says of one filed stage. */
 const summaryOf = (
   filed: WitnessStageRecord,
   next: WitnessStage | null,
@@ -156,7 +135,6 @@ const summaryOf = (
   record,
 });
 
-/** The pass and fail counts of one set of results. */
 const counted = (task: DesktopTask, { results, settled, read_cut }: Graded) => {
   const passed = results.filter((result) => result.passed).length;
   return {
@@ -169,15 +147,6 @@ const counted = (task: DesktopTask, { results, settled, read_cut }: Graded) => {
   };
 };
 
-/**
- * Grades an exported task against a build computer's app, as the bundle's
- * verifier does, and witnesses it: the seed, the edit, a near miss and the
- * seed again after a reset, recorded, with the action log, as Evidence.
- */
-/**
- * Retry closing a published witness. A further failure returns the original
- * error, which already carries the record and the cleanup lease.
- */
 export const retryPublishedCleanup = async (
   published: AnalysisError,
   release: () => Promise<void>,
@@ -193,18 +162,12 @@ export const retryPublishedCleanup = async (
 export class DesktopBuildWitness {
   #witness: OpenWitness | undefined;
   readonly readers: DesktopRemoteTaskReaders;
-  /**
-   * The request id of this computer's one witness recording, fixed before any
-   * start is sent: a seed retried after a lost reply asks for the same id,
-   * and the computer answers the recording it already began.
-   */
   readonly #recordingRequest = `rea-witness:${randomUUID()}`;
 
   readonly #bundle: WitnessBundle | undefined;
   readonly #redact: (value: JsonValue) => JsonValue;
   readonly #readHostFile: HostFileReader;
 
-  /** `bundle` is the folder the computer was started from, if it was; the witness takes only the task it holds. `redact` puts known secrets' handles in place of their values in the record. */
   constructor(
     private readonly computer: WitnessedComputer,
     private readonly actions: ReadonlyActionLog,
@@ -271,7 +234,6 @@ export class DesktopBuildWitness {
     return filed.ok ? ok({ ...checked, witness: filed.value }) : filed;
   }
 
-  /** The task's checks against the app's views once its files settle, and its readers' views read then, one result per check. */
   async #grade(
     task: DesktopTask,
     signal: AbortSignal,
@@ -322,11 +284,6 @@ export class DesktopBuildWitness {
     }
   }
 
-  /**
-   * File a stage's results; one that does not hold, or the last, ends the
-   * witness and writes its record. One its checks leave undecided files
-   * nothing and can be checked again.
-   */
   async #file(
     stage: WitnessStage,
     actionsBefore: number,
@@ -380,7 +337,6 @@ export class DesktopBuildWitness {
     return this.#save(witness, filed, signal);
   }
 
-  /** Write the ended witness's record; until that succeeds the witness keeps every stage for a retry. */
   async #save(
     witness: OpenWitness,
     filed: WitnessStageRecord,
@@ -428,11 +384,6 @@ export class DesktopBuildWitness {
     return ok(summaryOf(filed, null, written.record));
   }
 
-  /**
-   * The saved witness again, for a repeat of the check that ended it with the
-   * same task, such as after a cancelled call whose record was saved anyway;
-   * undefined for any other check.
-   */
   #savedAgain(
     task: DesktopTask,
     stage: WitnessStage,
@@ -446,7 +397,6 @@ export class DesktopBuildWitness {
       taskDigest(task) !== witness.digest
     )
       return undefined;
-    // A folder the record was not saved to gets nothing written, so it is refused.
     const directoryRefusal = recordDirectoryRefusal(
       witness.directory,
       directory,
@@ -458,7 +408,6 @@ export class DesktopBuildWitness {
     });
   }
 
-  /** Repeat the check of the stage that ended the witness to retry writing its record, without checking again. */
   async #resave(
     witness: OpenWitness,
     task: DesktopTask,
@@ -486,7 +435,6 @@ export class DesktopBuildWitness {
       : saved;
   }
 
-  /** Open the witness at its seed, or admit the next stage of the open one; its value is where its actions end. */
   async #admit(
     task: DesktopTask,
     stage: WitnessStage,
@@ -514,7 +462,6 @@ export class DesktopBuildWitness {
         );
   }
 
-  /** Open the witness with its folder and begin its recording. */
   async #open(
     task: DesktopTask,
     digest: string,
@@ -531,9 +478,6 @@ export class DesktopBuildWitness {
           "Give directory, a new or empty folder on this host for the record and recording.",
         ),
       );
-    // Admit the folder by the same rule the record is saved under, so the
-    // seed cannot accept a folder (a symlink, a file, a denied path) that the
-    // save would refuse.
     try {
       await planOutputTree(directory, { operation: CHECK, field: "directory" });
     } catch (cause: unknown) {
@@ -550,8 +494,6 @@ export class DesktopBuildWitness {
           this.#readHostFile,
         );
       } catch (cause: unknown) {
-        // A cancelled read, an I/O failure, or a handle that would not close
-        // stays a Result. A cleanup lease stays bound to that error.
         return err(
           desktopOperationFailure(
             cause,
@@ -594,11 +536,6 @@ export class DesktopBuildWitness {
     }
   }
 
-  /**
-   * A seed whose check failed after the witness opened, such as on a failed
-   * read of the app's state, is checked again with the same task and folder,
-   * keeping the recording it began.
-   */
   #retrySeed(
     witness: OpenWitness,
     digest: string,
@@ -616,7 +553,6 @@ export class DesktopBuildWitness {
         );
   }
 
-  /** The open witness a later stage continues, for the same task and without a folder. */
   #continuing(
     digest: string,
     directory: string | undefined,

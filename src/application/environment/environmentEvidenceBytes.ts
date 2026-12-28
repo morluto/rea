@@ -1,12 +1,10 @@
 import type { Evidence } from "../../domain/evidence.js";
 import { jsonByteLength, jsonParts } from "../../domain/jsonSerialization.js";
 
-/** An Evidence file's bytes as `--format json` writes the Evidence to a file: compact JSON and a newline. */
 export const evidenceFileBytes = (
   evidence: Evidence,
   admit?: (bytes: number) => void,
 ): Buffer => {
-  // Measured first, so the document is written into one exactly sized buffer.
   const size = jsonByteLength(evidence) + 1;
   admit?.(size);
   const bytes = Buffer.allocUnsafe(size);

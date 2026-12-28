@@ -4,6 +4,7 @@ import {
   mkdir,
   realpath,
   rename,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -16,7 +17,7 @@ processTest.skipIf(
   process.platform === "win32" ||
     (typeof process.getuid === "function" && process.getuid() === 0),
 )(
-  "fails the numeric limit guard when a required scan directory is unreadable",
+  "fails the numeric limit guard when a required directory or source file is unreadable",
   async ({ processes }) => {
     const root = await realpath(
       await createTestTempDirectory("rea-limit-permission-"),
@@ -36,8 +37,9 @@ processTest.skipIf(
       join(source, "domain/numericLimitRegistry.ts"),
       "export const NUMERIC_LIMIT_REGISTRY = [];",
     );
+    const limitFile = join(nested, "limit.ts");
     await writeFile(
-      join(nested, "limit.ts"),
+      limitFile,
       "export const limit = Number(process.env.REA_PERMISSION_LIMIT);",
     );
     for (const owner of [
@@ -52,7 +54,7 @@ processTest.skipIf(
     }
     for (const script of [
       "scripts/verify/rea-numeric-limits.mjs",
-      "scripts/verify/bounded-file-reads.mjs",
+      "scripts/verify/string-literal-guard.mjs",
     ]) {
       await copyFile(script, join(root, script));
     }
@@ -65,15 +67,16 @@ processTest.skipIf(
     const healthy = await run();
     expect(healthy.exitCode, healthy.stderr).toBe(0);
     expect(healthy.stdout).toContain("1 discovered.");
-    for (const directory of [source, nested]) {
+    for (const path of [source, nested, limitFile]) {
+      const { mode } = await stat(path);
       try {
-        await chmod(directory, 0);
+        await chmod(path, 0);
         const refused = await run();
         expect(refused.exitCode).not.toBe(0);
         expect(refused.stderr).toContain("EACCES");
-        expect(refused.stderr).toContain(directory);
+        expect(refused.stderr).toContain(path);
       } finally {
-        await chmod(directory, 0o755);
+        await chmod(path, mode);
       }
     }
     const saved = join(root, "src-saved");

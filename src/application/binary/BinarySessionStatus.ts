@@ -13,6 +13,7 @@ import type { ProviderOperationHealth } from "../../domain/providerOperationHeal
 import type {
   CapabilityDescriptor,
   ProviderIdentity,
+  ProviderCommandCleanup,
   ProviderRequestActivitySnapshot,
   ProviderRuntimeLineageSnapshot,
 } from "../../ports/AnalysisProvider.js";
@@ -28,7 +29,10 @@ import type {
   SessionProviderRouter,
 } from "./SessionProviderRouter.js";
 import { compareUnicodeCodePoints } from "../../domain/unicodeCodePointOrder.js";
-import type { BinarySessionDetail } from "../../contracts/sessionStatusContract.js";
+import type {
+  BinarySessionDetail,
+  ProviderSessionReset,
+} from "../../contracts/sessionStatusContract.js";
 import type { AnalysisCleanupRetry } from "../../domain/analysisErrorRecovery.js";
 import type { ProviderSelectionRejection } from "../../domain/providerSelectionError.js";
 
@@ -50,17 +54,49 @@ interface BinarySessionStatusInput extends BinarySessionStatusOptions {
     { readonly reason: string }
   >;
   readonly runId: string | undefined;
+  readonly sessionResets: readonly ProviderSessionReset[];
   readonly runtimeLineageSnapshots: readonly ProviderRuntimeLineageSnapshot[];
   readonly requestActivitySnapshots: readonly ProviderRequestActivitySnapshot[];
   readonly providerOperationHealth?: ProviderOperationHealth | null;
-  readonly cleanupPending?: boolean;
-  readonly cleanupRetry?: AnalysisCleanupRetry;
+  readonly cleanup: BinarySessionCleanup | undefined;
 }
 
-/**
- * One route capability as the session currently reports it: target
- * applicability and observed runtime unavailability override the declaration.
- */
+export type BinarySessionCleanup =
+  | {
+      readonly kind: "retained";
+      readonly retry: AnalysisCleanupRetry | undefined;
+    }
+  | {
+      readonly kind: "active_commands";
+      readonly providers: readonly ProviderCommandCleanup[];
+      readonly canOfferClose: boolean;
+    };
+
+const cleanupStatus = (cleanup: BinarySessionCleanup | undefined) => {
+  if (cleanup === undefined) return { cleanup_pending: false };
+  if (cleanup.kind === "retained")
+    return {
+      cleanup_pending: true,
+      ...(cleanup.retry === undefined
+        ? {}
+        : { cleanup_retry: { ...cleanup.retry } }),
+    };
+  return {
+    cleanup_pending: true,
+    active_command_cleanup: {
+      providers: cleanup.providers
+        .map(({ providerId, unconfirmedStops }) => ({
+          provider_id: providerId,
+          unconfirmed_stops: unconfirmedStops,
+        }))
+        .sort((left, right) =>
+          compareUnicodeCodePoints(left.provider_id, right.provider_id),
+        ),
+      ...(cleanup.canOfferClose ? { close_operation: "close_binary" } : {}),
+    },
+  };
+};
+
 export const currentRouteCapability = (
   descriptor: CapabilityDescriptor,
   target: BinaryTarget | undefined,
@@ -85,7 +121,6 @@ export const currentRouteCapability = (
     : runtimeUnavailable(descriptor, unavailable);
 };
 
-/** Project internal provider routing state into the caller-visible session status. */
 export const binarySessionStatus = async ({
   investigation,
   target,
@@ -95,11 +130,11 @@ export const binarySessionStatus = async ({
   router,
   runtimeUnavailability,
   runId,
+  sessionResets,
   runtimeLineageSnapshots,
   requestActivitySnapshots,
   providerOperationHealth,
-  cleanupPending = false,
-  cleanupRetry,
+  cleanup,
   detail = "complete",
   signal,
   refreshCandidates = false,
@@ -174,10 +209,7 @@ export const binarySessionStatus = async ({
         );
   const common = {
     investigation,
-    cleanup_pending: cleanupPending,
-    ...(cleanupRetry === undefined
-      ? {}
-      : { cleanup_retry: { ...cleanupRetry } }),
+    ...cleanupStatus(cleanup),
     capabilities,
     analysis_provider_binding: analysisProviderBinding,
     analysis_provider_candidates: analysisProviderCandidates,
@@ -192,6 +224,9 @@ export const binarySessionStatus = async ({
         ? null
         : {
             run_id: runId,
+            ...(sessionResets.length === 0
+              ? {}
+              : { provider_session_resets: [...sessionResets] }),
             process_lineage: processLineageStatus(runtimeLineageSnapshots),
           },
     analysis_activity: requestActivityStatus(requestActivitySnapshots),
@@ -221,7 +256,6 @@ export const binarySessionStatus = async ({
       };
 };
 
-/** A runtime observation replaces the declared state and its repair instruction. */
 const runtimeUnavailable = (
   descriptor: CapabilityDescriptor,
   observation: { readonly reason: string; readonly remediation?: string },
@@ -237,8 +271,6 @@ const runtimeUnavailable = (
       runtimeUnavailable: true,
     };
   }
-  // The declared repair instruction is superseded by the observed refusal, which
-  // now carries the recovery its own owner published.
   const { remediation: _superseded, ...declared } = descriptor;
   return {
     ...declared,
@@ -247,7 +279,6 @@ const runtimeUnavailable = (
   };
 };
 
-/** Capability surfaces a registration may narrow without hiding provider facts. */
 const advertisedCapabilitySurfaces = z.object({
   capabilities: z.array(providerCapabilitySet),
   analysis_provider_candidates: z.array(
@@ -255,11 +286,6 @@ const advertisedCapabilitySurfaces = z.object({
   ),
 });
 
-/**
- * Restrict a session status report to operations whose tools the caller
- * advertises. Availability must already be computed from the complete status:
- * composed tools still depend on direct operations this projection hides.
- */
 export const restrictAdvertisedCapabilities = (
   status: unknown,
   isOperationAdvertised: (operation: string) => boolean,
@@ -336,7 +362,6 @@ const requestActivityStatus = (
   };
 };
 
-/** Keep a provider-owned status, code, and reason; diagnostics stay in complete detail. */
 const providerStateSummary = <
   State extends {
     readonly status: string;
@@ -359,7 +384,6 @@ const providerSummary = ({
   readonly version: string | null;
 }) => ({ id, name, version });
 
-/** Carry every rejection fact at complete detail; clones keep the caller's copy immutable. */
 const selectionRejection = ({
   providerId,
   origin,
@@ -376,7 +400,6 @@ const selectionRejection = ({
   diagnostics: structuredClone(diagnostics),
 });
 
-/** Rejection codes and reasons stay at summary detail; repair and diagnostics do not. */
 const rejectionSummary = ({
   providerId,
   origin,
@@ -434,7 +457,6 @@ type CapabilityAvailabilityCode = Exclude<
   CapabilityDescriptor["availabilityCode"],
   undefined
 >;
-// Wire capability projection also covers target-free operations outside binary routing.
 type CapabilityProjection = Omit<
   CapabilityDescriptor,
   "operation" | "available" | "reason"
@@ -448,8 +470,6 @@ type CapabilityProjection = Omit<
   );
 type ProviderCapabilityGroup = ProviderCapabilitySet["groups"][number];
 
-/** Group inline capability facts without merging distinct providers or states. */
-/** Project provider descriptors once for binary and target-free status consumers. */
 export const providerCapabilitySets = (
   descriptors: readonly CapabilityProjection[],
 ): ProviderCapabilitySet[] => {

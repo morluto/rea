@@ -5,10 +5,8 @@ import type { ToolContract } from "./toolContractTypes.js";
 import { evidenceResultOf } from "./toolOutputSchemaPrimitives.js";
 import { toolContractMetadata, toolEffects } from "./toolEffects.js";
 
-/** List live Cutter plugin bridge sessions. */
 export const cutterListInputSchema = z.strictObject({});
 
-/** Execute a command in a selected live Cutter instance and observed document generation. */
 export const cutterCommandInputSchema = z.strictObject({
   session_id: z.string().uuid(),
   expected_generation: z.int().nonnegative(),
@@ -29,16 +27,13 @@ export const cutterCommandResultSchema = z.strictObject({
   execution_state: z.enum(["not_started", "complete", "failed", "unknown"]),
   error: z.string().nullable(),
   message: z.string().nullable(),
-  /** Null when the bridge did not declare whether output was omitted. */
   output_truncated: z.boolean().nullable(),
   cutter_version: z.string().nullable(),
   current_file: z.string().nullable(),
-  /** Null when the bridge did not report the generation after the command. */
   document_generation: z.int().nonnegative().nullable(),
   identity_status: z.literal("partial"),
 });
 
-/** Live Cutter discovery and arbitrary Rizin command contracts. */
 export const CUTTER_TOOL_CONTRACTS = [
   {
     name: "list_cutter_sessions",

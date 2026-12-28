@@ -6,12 +6,14 @@ import {
   artifactManifestId,
 } from "../artifactIdentity.js";
 import { afterEach, expect, it, vi } from "vitest";
+import * as canonicalOrdering from "../canonicalOrdering.js";
 import { ARTIFACT_COMPARISON_EXAMPLE } from "../../contracts/artifactComparisonExample.js";
 import {
   artifactInventoryResultSchema,
   type ArtifactInventoryResult,
 } from "../artifactGraph.js";
 import { freezeJsonSnapshot } from "../immutableJson.js";
+import { analysisViewRequestSchema } from "./analysisViewRequest.js";
 import {
   artifactInventoryViewRequestSchema,
   projectArtifactInventoryView,
@@ -120,13 +122,20 @@ it("fits sorted archive members to the page budget and resumes without losing ro
   const inventory = freshInventory();
   const [root, child] = inventory.occurrences;
   const rootArtifactId = inventory.manifest.root_artifact_id;
-  const folder = Array.from({ length: 10 }, () => "a".repeat(200)).join("/");
+  const folder = Array.from({ length: 2 }, () => "a".repeat(200)).join("/");
+  const wideFolder = [
+    folder,
+    ...Array.from({ length: 38 }, () => "z".repeat(200)),
+  ].join("/");
   const members = Array.from({ length: 640 }, (_, index) => {
-    const logicalPath = `${folder}/${String(index).padStart(3, "0")}.txt`;
+    const directory = index < 500 ? folder : wideFolder;
+    const logicalPath = `${directory}/${String(index).padStart(3, "0")}.txt`;
     return {
       ...child!,
       logical_path: logicalPath,
       declared_size: index,
+      compressed_size:
+        index === 123 ? 11 : index === 42 || index === 222 ? 24 : null,
       occurrence_id: occurrenceIdForLocation({
         rootArtifactId,
         logicalPath,
@@ -154,18 +163,34 @@ it("fits sorted archive members to the page budget and resumes without losing ro
     collection: "occurrences",
     path_globs: ["**"],
     order_by: { field: "declared_size", direction: "descending" },
-    limit: members.length,
+    limit: members.length / 4,
     offset: 0,
   };
+  const rank = vi.spyOn(canonicalOrdering, "sortedPrefix");
   const first = page(source, request);
   expect(first.byte_limited).toBe(true);
   expect(first.coverage).toMatchObject({
     next_offset: first.items.length,
     total: members.length,
   });
+  const covered = page(source, {
+    ...request,
+    offset: 1,
+    limit: 1,
+    fields: ["logical_path"],
+  });
+  expect(covered.items).toMatchObject([
+    { logical_path: members.at(-2)!.logical_path },
+  ]);
+  expect(covered.coverage).toMatchObject({
+    next_offset: 2,
+    total: members.length,
+  });
+  expect(rank).toHaveBeenCalledOnce();
   const second = page(source, {
     ...request,
     offset: first.coverage.next_offset,
+    limit: members.length,
   });
   for (const result of [first, second]) {
     expect(
@@ -182,6 +207,55 @@ it("fits sorted archive members to the page budget and resumes without losing ro
       "occurrence_id" in row ? row.occurrence_id : undefined,
     ),
   ).toEqual(members.toReversed().map((member) => member.occurrence_id));
+
+  const smaller = members[4]!;
+  const larger = members[9]!;
+  const selected = {
+    ...request,
+    logical_paths: [larger.logical_path, smaller.logical_path],
+    fields: ["logical_path"],
+    limit: 1,
+  };
+  for (const [order_by, expected] of [
+    [request.order_by, larger],
+    [{ field: "compressed_size", direction: "descending" }, smaller],
+    [request.order_by, larger],
+    [{ field: "declared_size", direction: "ascending" }, smaller],
+  ] as const) {
+    expect(page(source, { ...selected, order_by })).toMatchObject({
+      items: [{ logical_path: expected.logical_path }],
+      coverage: { total: 2, next_offset: 1 },
+    });
+  }
+
+  for (const [direction, indices] of [
+    ["ascending", [42, 222, 0, 1]],
+    ["descending", [222, 123, 0, 1]],
+  ] as const) {
+    const shallow = page(source, {
+      ...request,
+      order_by: { field: "compressed_size", direction },
+      offset: 1,
+      limit: 4,
+      fields: ["logical_path"],
+    });
+    expect(shallow.items).toMatchObject(
+      indices.map((index) => ({ logical_path: members[index]!.logical_path })),
+    );
+    expect(shallow.coverage).toMatchObject({
+      examined: 4,
+      exhausted: false,
+      next_offset: 5,
+      total: members.length,
+    });
+  }
+  const exhausted = page(source, { ...request, offset: members.length + 1 });
+  expect(exhausted.items).toEqual([]);
+  expect(exhausted.coverage).toMatchObject({
+    exhausted: true,
+    next_offset: null,
+    total: members.length,
+  });
 });
 
 it.each(["node_count", "occurrence_count", "edge_count"] as const)(
@@ -216,7 +290,7 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
   const [root, child] = inventory.occurrences;
   if (root === undefined || child === undefined)
     throw new Error("Expected root and child occurrences");
-  const source = parent(inventory);
+  const source = parent(freezeJsonSnapshot(inventory));
   const selection = {
     kind: "inventory",
     collection: "occurrences",
@@ -266,6 +340,139 @@ it("intersects and deduplicates exact occurrence IDs and paths before paging in 
       logical_paths: [child.logical_path],
     }).items,
   ).toEqual([]);
+
+  const request = { kind: "inventory", collection: "occurrences" };
+  expect(
+    page(source, {
+      ...request,
+      logical_paths: [child.logical_path, child.logical_path],
+    }).items,
+  ).toEqual([child]);
+  expect(
+    page(source, {
+      ...request,
+      entry_kinds: [child.entry_kind],
+      offset: 1,
+    }).items,
+  ).toEqual([child]);
+  expect(page(source, { ...selection, fields: [] })).toEqual(first);
+});
+
+it("pages all exact Unicode path matches in the order of the validated inventory", () => {
+  const inventory = freshInventory();
+  const child = inventory.occurrences[1]!;
+  const rootArtifactId = inventory.manifest.root_artifact_id;
+  const bmp = "\uE000.txt";
+  const supplementary = "\u{10000}.txt";
+  const member = (logicalPath: string, duplicateOrdinal?: number) => ({
+    ...child,
+    logical_path: logicalPath,
+    occurrence_id: occurrenceIdForLocation({
+      rootArtifactId,
+      logicalPath,
+      entryKind: "file",
+      ...(duplicateOrdinal === undefined ? {} : { duplicateOrdinal }),
+    }),
+  });
+  const first = member(supplementary);
+  const second = member(supplementary, 1);
+  inventory.occurrences.push(
+    second,
+    member(bmp),
+    ...Array.from({ length: 24 }, (_, index) =>
+      member(`other/${String(index)}`),
+    ),
+    first,
+  );
+  inventory.manifest.occurrence_count = inventory.occurrences.length + 1;
+
+  const source = parent(freezeJsonSnapshot(inventory));
+  const selection = {
+    kind: "inventory",
+    collection: "occurrences",
+    fields: ["logical_path"],
+  };
+  const checked = (logical_paths: string[], offset = 0, limit = 64) =>
+    page(source, { ...selection, logical_paths, offset, limit });
+
+  const narrow = checked([supplementary], 1, 1);
+  expect(narrow.items).toMatchObject([{ occurrence_id: second.occurrence_id }]);
+  expect(narrow.coverage).toMatchObject({ total: 2, next_offset: null });
+
+  const broad = checked([
+    supplementary,
+    bmp,
+    supplementary,
+    ...Array.from({ length: 24 }, (_, index) => `missing/${String(index)}`),
+  ]);
+  expect(broad.items).toMatchObject([
+    { logical_path: bmp },
+    { occurrence_id: first.occurrence_id },
+    { occurrence_id: second.occurrence_id },
+  ]);
+  expect(broad.source_complete).toBe(false);
+});
+
+it("pages repeated paths and entry kinds in inventory order", () => {
+  const inventory = freshInventory();
+  const [root, child] = inventory.occurrences;
+  const copies = [1, 2].map((ordinal) => {
+    const occurrence = {
+      ...child!,
+      occurrence_id: occurrenceIdForLocation({
+        rootArtifactId: inventory.manifest.root_artifact_id,
+        logicalPath: child!.logical_path,
+        entryKind: child!.entry_kind,
+        duplicateOrdinal: ordinal,
+      }),
+    };
+    const edge = {
+      ...inventory.edges[0]!,
+      occurrence_id: occurrence.occurrence_id,
+      ordinal,
+    };
+    inventory.edges.push({
+      ...edge,
+      edge_id: artifactEdgeId(edge, occurrence),
+    });
+    return occurrence;
+  });
+  inventory.occurrences.push(...copies);
+  inventory.edges.sort((a, b) =>
+    a.edge_id < b.edge_id ? -1 : a.edge_id > b.edge_id ? 1 : 0,
+  );
+  inventory.manifest = fixtureManifest(inventory);
+  const source = parent(freezeJsonSnapshot(inventory));
+
+  const request = {
+    kind: "inventory",
+    collection: "occurrences",
+    logical_paths: [
+      child!.logical_path,
+      ".",
+      child!.logical_path,
+      "absent.txt",
+    ],
+    limit: 2,
+  };
+  const first = page(source, request);
+  expect(first.items).toEqual([root, child]);
+  expect(first.coverage).toMatchObject({ total: 4, next_offset: 2 });
+  const second = page(source, { ...request, offset: 2 });
+  expect(second.items).toEqual(copies);
+  expect(second.coverage).toMatchObject({ total: 4, next_offset: null });
+
+  const kinds = {
+    kind: "inventory",
+    collection: "occurrences",
+    entry_kinds: ["file", "file"],
+    offset: 2,
+    limit: 2,
+  };
+  const byKind = page(source, kinds);
+  expect(byKind.items).toEqual(copies);
+  expect(byKind.coverage).toMatchObject({ total: 4, next_offset: null });
+  expect(page(source, { ...kinds, offset: 0 }).items).toEqual([root, child]);
 });
 
 it("keeps an explicitly empty occurrence ID selection empty", () => {
@@ -427,4 +634,42 @@ it("reuses immutable facts while binding each view to its current Evidence ident
       ]),
     }),
   );
+});
+
+it("includes hash status counts in a windows-prefetch summary", () => {
+  const inventory = freshInventory();
+  const prefetch = parent(inventory);
+  if (prefetch.subject === undefined) throw new Error("Expected a subject");
+  inventory.manifest = {
+    ...inventory.manifest,
+    root_format: "windows-prefetch",
+  };
+  inventory.occurrences[0]!.artifact_format = "windows-prefetch";
+  inventory.nodes[0]!.format = "windows-prefetch";
+  const graph = artifactGraphDigest({
+    nodes: inventory.nodes,
+    occurrences: inventory.occurrences,
+    edges: inventory.edges,
+    contradictions: inventory.integrity_contradictions,
+  });
+  inventory.manifest = {
+    ...inventory.manifest,
+    graph_sha256: graph,
+    manifest_id: artifactManifestId(inventory.manifest.root_artifact_id, graph),
+  };
+  const result = projectArtifactInventoryView(
+    {
+      ...prefetch,
+      subject: changedEvidenceSubject(prefetch.subject, {
+        format: "windows-prefetch",
+      }),
+    },
+    analysisViewRequestSchema.parse({ kind: "summary" }),
+  );
+  if (!result.ok) throw result.error;
+  if (!("summary" in result.value))
+    throw new Error("Expected a summary result");
+  expect(result.value.summary).toMatchObject({
+    available_hash_status_counts: expect.any(Object),
+  });
 });

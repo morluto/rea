@@ -1,9 +1,11 @@
 import { copyOwnRecord } from "../../kernel/isRecord.js";
+import { isSafeByteRange } from "../../kernel/isSafeByteRange.js";
 import { BinaryReader } from "../../domain/binaryContainer.js";
 import { jsonValueSchema, type JsonValue } from "../../domain/jsonValue.js";
 import {
   ArtifactReaderFailure,
   malformedArtifactFor,
+  truncatedArtifactFor,
   abortIfNeeded,
   artifactReaderLimitFailure,
 } from "../../resources/index.js";
@@ -18,7 +20,6 @@ import {
   decodeUtf8PreservingBomOrNull,
 } from "../../domain/strictUtf8.js";
 
-/** Opening and closing marker of a Deno compile data section. */
 export const DENO_SECTION_MAGIC = Buffer.from("d3n0l4nd", "latin1");
 
 const REDIRECT_ROW_BYTES = 8;
@@ -108,29 +109,26 @@ export interface DenoRemoteTable extends DenoCountedRegion {
 
 export interface DenoParsedSection {
   readonly metadata: DenoObservedMetadata;
-  readonly npmSnapshotByteLength: number;
+  readonly npmSnapshot: DenoByteRange;
   readonly specifiers: DenoCountedRegion;
   readonly redirects: DenoCountedRegion;
   readonly remoteModules: DenoRemoteTable;
   readonly vfsHeaderByteLength: number;
   readonly vfsFileData: DenoByteRange;
   readonly vfs: DenoVfsWalk;
-  /** Declared specifier IDs. A null value identifies a row with invalid UTF-8. */
   readonly specifierText: ReadonlyMap<number, string | null>;
 }
 
-/** Read a section-relative range, returning the acquired prefix at physical EOF. */
 export type DenoSectionRead = (
   offset: number,
   length: number,
 ) => Promise<Buffer>;
 
-/**
- * Parse one `d3n0l4nd` section. Lengths are checked with BigInt before a
- * read. File bodies and the npm snapshot are skipped; callers keep offsets.
- * An opening marker that is absent is unsupported. A length that overruns
- * the section, or a closing marker that does not match, is malformed.
- */
+const isMarkerPrefix = (bytes: Buffer): boolean =>
+  bytes.length > 0 &&
+  bytes.length < DENO_SECTION_MAGIC.length &&
+  bytes.equals(DENO_SECTION_MAGIC.subarray(0, bytes.length));
+
 export const parseDenoSection = async (
   sectionLength: number,
   read: DenoSectionRead,
@@ -138,19 +136,13 @@ export const parseDenoSection = async (
   limits: DenoReaderLimits = DEFAULT_DENO_READER_LIMITS,
 ): Promise<DenoParsedSection> => {
   abortIfNeeded(signal);
-  if (
-    !Number.isSafeInteger(sectionLength) ||
-    sectionLength < DENO_SECTION_MAGIC.length
-  )
+  if (!Number.isSafeInteger(sectionLength) || sectionLength < 0)
     throw denoUnsupported("opening marker d3n0l4nd is absent");
   const size = BigInt(sectionLength);
   const readExact = async (offset: number, length: number): Promise<Buffer> => {
     abortIfNeeded(signal);
     if (
-      !Number.isSafeInteger(offset) ||
-      !Number.isSafeInteger(length) ||
-      offset < 0 ||
-      length < 0 ||
+      !isSafeByteRange(offset, length) ||
       offset > sectionLength ||
       length > sectionLength - offset
     )
@@ -161,24 +153,52 @@ export const parseDenoSection = async (
       throw denoFormatFailure("section read was short");
     return bytes;
   };
-  const opening = await readExact(0, DENO_SECTION_MAGIC.length);
+  const openingBytes = Math.min(sectionLength, DENO_SECTION_MAGIC.length);
+  const opening = await readExact(0, openingBytes);
+  if (sectionLength < DENO_SECTION_MAGIC.length) {
+    if (isMarkerPrefix(opening))
+      throw denoTruncatedFailure(
+        `the opening marker d3n0l4nd is cut off at the ${String(sectionLength)}-byte section end`,
+        {
+          offset: 0,
+          availableBytes: openingBytes,
+          requiredBytes: DENO_SECTION_MAGIC.length,
+        },
+      );
+    throw denoUnsupported("opening marker d3n0l4nd is absent");
+  }
   if (!opening.equals(DENO_SECTION_MAGIC))
     throw denoUnsupported("opening marker d3n0l4nd is absent");
 
   let cursor = BigInt(DENO_SECTION_MAGIC.length);
-  const takeRange = (claimed: bigint, scope?: string): DenoByteRange => {
-    if (cursor > size || claimed > size - cursor)
+  const takeRange = (
+    length: bigint,
+    kind: "fixed" | "declared",
+    scope?: string,
+  ): DenoByteRange => {
+    const available = size - cursor;
+    if (length > available) {
+      if (kind === "fixed")
+        throw denoTruncatedFailure(
+          `the ${String(length)}-byte field at section offset ${String(cursor)} is cut off at the ${String(sectionLength)}-byte section end`,
+          {
+            offset: Number(cursor),
+            availableBytes: Number(available),
+            requiredBytes: Number(length),
+          },
+        );
       throw denoFormatFailure(
         scope === undefined
           ? "length overruns the section"
           : `${scope} length overruns the section`,
       );
-    const range = { sectionOffset: Number(cursor), length: Number(claimed) };
-    cursor += claimed;
+    }
+    const range = { sectionOffset: Number(cursor), length: Number(length) };
+    cursor += length;
     return range;
   };
   const pull = async (bytes: number): Promise<Buffer> => {
-    const range = takeRange(BigInt(bytes));
+    const range = takeRange(BigInt(bytes), "fixed");
     return readExact(range.sectionOffset, range.length);
   };
   const u8 = async (): Promise<number> => (await pull(1))[0] ?? 0;
@@ -191,7 +211,7 @@ export const parseDenoSection = async (
     field: "metadata_json_bytes" | "vfs_header_json_bytes",
     scope: string,
   ): Promise<Buffer> => {
-    const range = takeRange(claimed, scope);
+    const range = takeRange(claimed, "declared", scope);
     if (claimed > BigInt(limits[field]))
       throw denoByteLimit(field, claimed, limits);
     return readExact(range.sectionOffset, range.length);
@@ -203,7 +223,7 @@ export const parseDenoSection = async (
     "metadata JSON",
   );
   const metadata = observeMetadata(decodeJson(metadataBytes, "metadata JSON"));
-  const npmSnapshotByteLength = takeRange(await u64(), "npm snapshot").length;
+  const npmSnapshot = takeRange(await u64(), "declared", "npm snapshot");
 
   const specifierStart = cursor;
   const specifierCount = await u32();
@@ -214,7 +234,7 @@ export const parseDenoSection = async (
   for (let index = 0; index < specifierCount; index += 1) {
     abortIfNeeded(signal);
     const length = await u32();
-    const range = takeRange(BigInt(length), "specifier text");
+    const range = takeRange(BigInt(length), "declared", "specifier text");
     textBytes += length;
     if (textBytes > limits.specifier_text_bytes)
       throw denoByteLimit("specifier_text_bytes", undefined, limits);
@@ -241,20 +261,18 @@ export const parseDenoSection = async (
   let redirectListing: DenoListing = "listed";
   for (let index = 0; index < redirectCount;) {
     abortIfNeeded(signal);
-    // A short last batch still admits every complete earlier row, so an earlier duplicate retains precedence.
     const rows = Math.min(
       redirectCount - index,
       REDIRECT_BATCH_ROWS,
       Math.floor(Number(size - cursor) / REDIRECT_ROW_BYTES),
     );
     if (rows === 0) throw denoFormatFailure("length overruns the section");
-    const range = takeRange(BigInt(rows * REDIRECT_ROW_BYTES));
+    const range = takeRange(BigInt(rows * REDIRECT_ROW_BYTES), "declared");
     const bytes = await read(range.sectionOffset, range.length);
     abortIfNeeded(signal);
     if (bytes.length > range.length)
       throw denoFormatFailure("section read was short");
     const batch = new BinaryReader(bytes, true, "deno");
-    // Decode the acquired complete rows even if a later row ends at physical EOF.
     for (
       let offset = 0;
       offset <= bytes.length - REDIRECT_ROW_BYTES;
@@ -287,7 +305,7 @@ export const parseDenoSection = async (
   const modules: DenoRemoteModule[] = [];
   let remoteBodies = 0n;
   const takeRemoteBody = (length: number, scope: string): DenoByteRange => {
-    const range = takeRange(BigInt(length), scope);
+    const range = takeRange(BigInt(length), "declared", scope);
     remoteBodies = addRemoteBody(remoteBodies, length, limits);
     return range;
   };
@@ -351,17 +369,33 @@ export const parseDenoSection = async (
     "vfs header JSON",
   );
   const vfsJson = decodeJson(vfsHeader, "vfs header JSON");
-  const vfsFileData = takeRange(await u64(), "vfs file data");
-  if (size - cursor !== BigInt(DENO_SECTION_MAGIC.length))
+  const vfsFileData = takeRange(await u64(), "declared", "vfs file data");
+  const closingBytes = size - cursor;
+  if (closingBytes !== BigInt(DENO_SECTION_MAGIC.length)) {
+    const available = Number(closingBytes);
+    if (
+      closingBytes > 0n &&
+      closingBytes < BigInt(DENO_SECTION_MAGIC.length) &&
+      isMarkerPrefix(await readExact(Number(cursor), available))
+    )
+      throw denoTruncatedFailure(
+        `the closing marker d3n0l4nd is cut off at the ${String(sectionLength)}-byte section end`,
+        {
+          offset: Number(cursor),
+          availableBytes: available,
+          requiredBytes: DENO_SECTION_MAGIC.length,
+        },
+      );
     throw denoFormatFailure(
       "closing marker is missing or trailing bytes follow it",
     );
+  }
   const closing = await pull(DENO_SECTION_MAGIC.length);
   if (!closing.equals(DENO_SECTION_MAGIC))
     throw denoFormatFailure("closing marker does not match d3n0l4nd");
   return {
     metadata,
-    npmSnapshotByteLength,
+    npmSnapshot,
     specifiers,
     redirects,
     remoteModules,
@@ -383,7 +417,6 @@ const addRemoteBody = (
   return next;
 };
 
-/** Each specifier, redirect and remote-module table shares one record budget. */
 const assertTableCount = (count: number, limits: DenoReaderLimits): void => {
   if (count > limits.table_records)
     throw artifactReaderLimitFailure(
@@ -516,6 +549,11 @@ export const denoFormatFailure = malformedArtifactFor(
   "Deno compile section",
 );
 
+const denoTruncatedFailure = truncatedArtifactFor(
+  "deno-standalone",
+  "Deno compile section",
+);
+
 export const denoUnsupported = (detail: string): ArtifactReaderFailure =>
   new ArtifactReaderFailure(
     "unavailable",
@@ -528,10 +566,6 @@ const denoByteLimit = (
     | "vfs_header_json_bytes"
     | "specifier_text_bytes"
     | "remote_body_bytes",
-  /**
-   * A declared length is the complete need. A running total stops at the
-   * first crossing, a lower bound, and is passed as undefined.
-   */
   claimed: number | bigint | undefined,
   limits: DenoReaderLimits,
 ): ArtifactReaderFailure =>

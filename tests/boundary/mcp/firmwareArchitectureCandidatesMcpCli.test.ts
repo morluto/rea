@@ -1,3 +1,4 @@
+import { serveInProcessCli } from "../../support/cli/serveInProcessCli.js";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -60,7 +61,7 @@ mcpTest(
     await writeFile(
       blobPath,
       buildUImage({
-        arch: 2, // arm
+        arch: 2,
         compression: 0,
         loadAddress: 0x80008000,
         entryPoint: 0x80008000,
@@ -87,20 +88,11 @@ mcpTest(
       confidence: "derived",
     });
 
-    let stdout = "";
-    let exitCode = 0;
-    await createCli({}).serve(
-      ["inspect-firmware-architecture-candidates", blobPath, "--json"],
-      {
-        env: {},
-        exit: (code) => {
-          exitCode = code;
-        },
-        stdout: (chunk) => {
-          stdout += chunk;
-        },
-      },
-    );
+    const { stdout, exitCode } = await serveInProcessCli(createCli({}), [
+      "inspect-firmware-architecture-candidates",
+      blobPath,
+      "--json",
+    ]);
     expect(exitCode).toBe(0);
     const cliEvidence = toolContract(
       "inspect_firmware_architecture_candidates",
@@ -121,6 +113,48 @@ mcpTest(
     expect(JSON.stringify(refused)).toContain("max_file_bytes");
   },
 );
+
+it("applies --max-pointer-comparisons and says what finishes the check", async () => {
+  const directory = await createTestTempDirectory("rea-fw-arch-budget-");
+  const path = join(directory, "controller.bin");
+  const image = Buffer.alloc(0x200);
+  for (const [index, word] of [
+    0x20008000, 0x08000101, 0x08000121, 0x08000121,
+  ].entries())
+    image.writeUInt32LE(word, index * 4);
+  for (const offset of [0x100, 0x120]) image.writeUInt16LE(0xb510, offset);
+  await writeFile(path, image);
+  const inspect = async (comparisons: string) => {
+    let stdout = "";
+    await createCli({}).serve(
+      [
+        "inspect-firmware-architecture-candidates",
+        path,
+        "--max-pointer-comparisons",
+        comparisons,
+        "--json",
+      ],
+      {
+        env: {},
+        exit: (code) => expect(code).toBe(0),
+        stdout: (chunk) => {
+          stdout += chunk;
+        },
+      },
+    );
+    return toolContract(
+      "inspect_firmware_architecture_candidates",
+    ).outputSchema.parse(JSON.parse(stdout));
+  };
+  const stopped = await inspect("3");
+  expect(stopped.parameters).toMatchObject({ max_pointer_comparisons: 3 });
+  expect(stopped.limitations).toContainEqual(
+    expect.stringContaining("Raise max_pointer_comparisons to 4"),
+  );
+  expect((await inspect("4")).normalized_result.coverage.status).toBe(
+    "complete",
+  );
+});
 
 it("returns typed resource and cancellation failures", async () => {
   const dir = await createTestTempDirectory("rea-fw-arch-lifecycle-");
@@ -167,16 +201,15 @@ it("returns typed resource and cancellation failures", async () => {
   expect(cancelled.error._tag).toBe("AnalysisCancelledError");
   expect(cancelled.error.cause).toBe("stop-scan");
 
-  // Mid-census cancellation retains already-completed uImage/ELF/Cortex-M observations rather than discarding them.
   const largePath = join(dir, "large-firmware.uimage");
   await writeFile(
     largePath,
     buildUImage({
       arch: 5, // IH_ARCH_MIPS
-      compression: 3, // lzma
+      compression: 3,
       loadAddress: 0x80010000,
       entryPoint: 0x80010400,
-      payload: Buffer.alloc(70_000, 0),
+      payload: Buffer.alloc(1_048_640, 0),
     }),
   );
   const midController = new AbortController();
@@ -184,8 +217,10 @@ it("returns typed resource and cancellation failures", async () => {
   const censusSpy = vi
     .spyOn(censusModule, "runInstructionSignatureCensus")
     .mockImplementationOnce(async (bytes, limit, checkActive) => {
-      midController.abort("stop-mid-census");
-      return realCensus(bytes, limit, checkActive);
+      return realCensus(bytes, limit, () => {
+        midController.abort("stop-mid-census");
+        checkActive?.();
+      });
     });
   try {
     const midCancelled = await service.inspect(
@@ -220,5 +255,59 @@ it("returns typed resource and cancellation failures", async () => {
     ).toBe("cancelled");
   } finally {
     censusSpy.mockRestore();
+  }
+});
+
+it("retains a completed instruction census when dynamic scanning is cancelled", async () => {
+  const dir = await createTestTempDirectory("rea-fw-arch-census-");
+  const path = join(dir, "mips.bin");
+  const bytes = Buffer.alloc(128);
+  for (let index = 0; index < 6; index += 1) {
+    bytes.writeUInt32BE(0x27bdffe0, index * 12);
+    bytes.writeUInt32BE(0x03e00008, index * 12 + 4);
+  }
+  await writeFile(path, bytes);
+  const service = new FirmwareArchitectureCandidatesService(
+    new FirmwareArchitectureCandidatesProvider(),
+  );
+  onTestFinished(() => service.close());
+  const controller = new AbortController();
+  const census = censusModule.runInstructionSignatureCensus;
+  const spy = vi
+    .spyOn(censusModule, "runInstructionSignatureCensus")
+    .mockImplementationOnce(async (...args) => {
+      const result = await census(...args);
+      controller.abort("stop-after-census");
+      return result;
+    });
+  try {
+    const result = await service.inspect(
+      { path },
+      { signal: controller.signal },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error._tag).toBe("AnalysisCancelledError");
+    const observation = result.error.partialObservation;
+    if (observation === undefined || !("normalized_result" in observation))
+      throw new Error("Expected retained firmware Evidence");
+    const report = firmwareArchitectureCandidatesSchema.parse(
+      observation.normalized_result,
+    );
+    expect(report.coverage.status).toBe("partial");
+    expect(report.instruction_census.leader_profile_id).toBe("mips-be");
+    expect(report.candidates).toContainEqual(
+      expect.objectContaining({
+        cpu_family: "mips",
+        detector: "instruction-signature-census",
+      }),
+    );
+    expect(
+      report.detectors
+        .filter((detector) => detector.status === "cancelled")
+        .map((detector) => detector.detector),
+    ).toEqual(["elf-dynamic-table"]);
+  } finally {
+    spy.mockRestore();
   }
 });

@@ -20,9 +20,6 @@ const parseHopperReply = <M extends HopperReplyMethod>(
 const isReplyMethod = (method: string): method is HopperReplyMethod =>
   Object.hasOwn(hopperReplySchemas, method);
 
-// The packaged CLI baseline and provider fixtures run against this fake
-// bridge; a reply outside the real bridge's contract fails them as unreadable
-// output instead of exercising the workflow.
 it.each(FAKE_HOPPER_REPLY_METHODS)(
   "serves a %s reply the Hopper reply contract admits",
   (method) => {

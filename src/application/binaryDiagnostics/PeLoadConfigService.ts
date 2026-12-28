@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import { artifactRangeLocation, insideArtifact } from "./artifactRange.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeLoadConfigPort } from "../../ports/binaryDiagnostics/PeLoadConfigPort.js";
@@ -14,14 +15,7 @@ import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_load_config";
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class PeLoadConfigService {
-  constructor(readonly provider: PeLoadConfigPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class PeLoadConfigService extends BinaryDiagnosticService<PeLoadConfigPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
@@ -62,7 +56,6 @@ const fileRange = (directory: { file_offset: number; size: number } | null) =>
         }),
       ];
 
-/** The structure span read, when it differs from the declared directory range. */
 const structureRange = (
   table: {
     readonly directory: { readonly size: number };

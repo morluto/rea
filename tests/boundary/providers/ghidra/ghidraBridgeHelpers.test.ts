@@ -438,15 +438,36 @@ describe.skipIf(jdk === undefined)(
 );
 
 describe.skipIf(jdk === undefined)(
+  "ReaGhidraBridge decompileAheadOrder",
+  () => {
+    const near = [1, 3, 2];
+    const far = Array.from({ length: 20 }, (_, index) => 100 + index);
+    const largest = (count: number, below = 120) =>
+      Array.from({ length: count }, (_, index) => below - 1 - index);
+
+    it.each([
+      ["starts the eight largest later functions first", [0], largest(8)],
+      ["adds the next largest to the held ones", largest(8), largest(8, 112)],
+      ["holds at most sixteen", largest(13), largest(3, 107)],
+      ["adds none while sixteen are held", largest(16), []],
+    ])("%s", async (_, held, early) => {
+      const stdout = await runBridgeProbe(
+        requireProbe(),
+        "read-ahead-order",
+        [near, far, held].map(String).join("\n"),
+      );
+      expect(JSON.parse(stdout)).toEqual([...early, ...near]);
+    });
+  },
+);
+
+describe.skipIf(jdk === undefined)(
   "ReaGhidraBridge spellingMatches and ValueMatcher.requiresLeafCheck",
   () => {
     it("exercises production literalMatcher, literalCandidateMatcher, and regexMatcher across leaf checks", async () => {
       const cases = [
-        // [factory, expr, qualified, leaf, aliasQualified, aliasLeaf, expected]
-        // literalMatcher skips redundant leaf scan when leaf is a suffix of qualified
         ["literal", "missing", "ns::work", "work", "", "", "false||1"],
         ["literal", "work", "ns::work", "work", "", "", "true||1"],
-        // literalCandidateMatcher(null / ascii) also skips redundant suffix leaf scans
         ["candidate-ascii", "miss", "ns::work", "work", "", "", "false||1"],
         ["candidate-null", "", "ns::work", "work", "", "", "false||1"],
         [
@@ -458,15 +479,11 @@ describe.skipIf(jdk === undefined)(
           "\u017fort",
           "false|alt::\u017fort|2",
         ],
-        // Equal primary spelling still runs only 1 check even with requiresLeafCheck=true
         ["regex-cs", "^missing$", "plain", "plain", "", "", "false||1"],
-        // regexMatcher preserves requiresLeafCheck=true so anchored ^work$ matches the leaf of ns::work
         ["regex-cs", "^work$", "ns::work", "work", "", "", "true||2"],
         ["regex-ci", "^WORK$", "ns::work", "work", "", "", "true||2"],
         ["regex-cs", "^missing$", "ns::work", "work", "", "", "false||2"],
-        // Non-suffix leaf still falls back to leaf scan even for literalMatcher
         ["literal", "weird", "ns::work", "weird_leaf", "", "", "true||2"],
-        // Primary miss + suffixed alias miss runs 2 qualified checks total under literalMatcher
         [
           "literal",
           "missing",
@@ -535,6 +552,7 @@ describe.skipIf(jdk === undefined)(
               external: false,
               type: "Function",
               source: "USER_DEFINED",
+              loader_role: "entry-point",
             },
           },
         ],
@@ -606,6 +624,17 @@ describe.skipIf(jdk === undefined)(
               byte_length: 12,
             },
           },
+          {
+            address: "0x2000",
+            value: "Caption",
+            string: {
+              encoding: "windows-1252",
+              encoding_status: "inferred",
+              termination: "present_or_not_required",
+              byte_length: 7,
+              layout: "delphi_ansi_literal",
+            },
+          },
         ],
       });
     });
@@ -653,7 +682,6 @@ describe.skipIf(jdk === undefined)(
         readonly unsignedValue: bigint;
         readonly expected: boolean;
       }[] = [
-        // 0xffffffffffffffff must NOT match a 32-bit 0xffffffff immediate (signed -1, unsigned 4294967295)
         {
           query: 0xffffffffffffffffn,
           mask: null,
@@ -677,7 +705,6 @@ describe.skipIf(jdk === undefined)(
           unsignedValue: 0n,
           expected: false,
         },
-        // 0xffffffffffffffff DOES match a 64-bit 0xffffffffffffffff scalar (signed -1, unsigned 2^64-1)
         {
           query: 0xffffffffffffffffn,
           mask: null,
@@ -685,7 +712,6 @@ describe.skipIf(jdk === undefined)(
           unsignedValue: 0xffffffffffffffffn,
           expected: true,
         },
-        // -1 matches the 32-bit -1 scalar
         {
           query: -1n,
           mask: null,
@@ -693,7 +719,6 @@ describe.skipIf(jdk === undefined)(
           unsignedValue: 0xffffffffn,
           expected: true,
         },
-        // 4294967295 matches the 32-bit 0xffffffff scalar
         {
           query: 4294967295n,
           mask: null,
@@ -701,7 +726,6 @@ describe.skipIf(jdk === undefined)(
           unsignedValue: 0xffffffffn,
           expected: true,
         },
-        // 4294967295 does NOT match the 64-bit 0xffffffffffffffff scalar
         {
           query: 4294967295n,
           mask: null,
@@ -709,7 +733,6 @@ describe.skipIf(jdk === undefined)(
           unsignedValue: 0xffffffffffffffffn,
           expected: false,
         },
-        // Masked query matches by masked bits (low byte 0x34)
         {
           query: 0x1234n,
           mask: 0xffn,
@@ -717,7 +740,6 @@ describe.skipIf(jdk === undefined)(
           unsignedValue: 0x5634n,
           expected: true,
         },
-        // Masked query rejects non-matching masked bits
         {
           query: 0x1234n,
           mask: 0xffn,
@@ -725,7 +747,6 @@ describe.skipIf(jdk === undefined)(
           unsignedValue: 0x5635n,
           expected: false,
         },
-        // Masked query preserves bitwise matching across signed/unsigned widths
         {
           query: 0xffffffffffffffffn,
           mask: 0xffn,

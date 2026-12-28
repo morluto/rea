@@ -145,7 +145,6 @@ it.each(["compact"] as const)(
       });
       expect(last.unknowns.map(({ reason }) => reason)).toContain(unknown);
     }
-    // Raising the named budget to the retained graph size recovers completeness.
     expect(
       await trace({ ...request, max_nodes: 11, max_edges: 9 }),
     ).toMatchObject({

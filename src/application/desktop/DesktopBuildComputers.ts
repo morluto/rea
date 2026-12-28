@@ -74,13 +74,11 @@ const ACT = "act_on_build_computer";
 const CLOSE = "close_build_computer";
 const MEASURE = "measure_build_task";
 
-/** A result with the driver's content blocks, delivered after REA's own. */
 export interface ForwardedResult<Value> {
   readonly value: Value;
   readonly content: DriverResult["content"];
 }
 
-/** What an action answers: its place in the log and the driver's structured result. */
 type Acted = ForwardedResult<{
   readonly computer_id: string;
   readonly action: ComputerAction;
@@ -88,7 +86,6 @@ type Acted = ForwardedResult<{
   readonly result: Readonly<Record<string, JsonValue>> | null;
 }>;
 
-/** What later stages read of a live build computer: its action log and recording hooks. */
 export interface BuildComputerSession {
   readonly sandboxId: string;
   readonly actions: ReadonlyActionLog;
@@ -97,26 +94,20 @@ export interface BuildComputerSession {
   readonly recordingSegments: AgentEnvComputer["recordingSegments"];
 }
 
-/** A computer REA owns: a live one, or a failed start whose cleanup is still unconfirmed. */
 interface HeldComputer {
   readonly computer: AgentEnvComputer | undefined;
-  /** Brings the computer down; absent when no helper was spawned. */
   readonly release: (() => Promise<ComputerRelease>) | undefined;
   readonly workspace: PrivateRuntimeRoot | undefined;
   readonly actions: BuildComputerActionLog;
-  /** REA's capture of the app and the task's witness, on a live computer. */
   readonly steps: BuildComputerSteps | undefined;
-  /** Every action, step and close on the computer takes its turn here. */
   readonly turns: DesktopBuildTurns;
   readonly cleanup: {
     resources: readonly string[];
-    /** Confirmed by a verified teardown; every bound teardown failure reads it. */
     readonly release: AnalysisCleanupRelease;
   };
   closing: boolean;
 }
 
-/** Bind every returned teardown failure to the computer retained for retry. */
 const bindCleanupFailure = (held: HeldComputer, error: AnalysisError): void => {
   error.bindCleanupResourceOwner({
     get cleanupResources() {
@@ -126,7 +117,6 @@ const bindCleanupFailure = (held: HeldComputer, error: AnalysisError): void => {
   held.cleanup.release.bind(error);
 };
 
-/** What the build step tools work on: a live computer, its capture, its witness and the turns they take. */
 export interface BuildComputerSteps {
   readonly computer: AgentEnvComputer;
   readonly capture: DesktopBuildCapture;
@@ -134,7 +124,6 @@ export interface BuildComputerSteps {
   readonly turns: DesktopBuildTurns;
 }
 
-/** A computer_id that names no build computer this REA server holds. */
 export const unknownComputer = (operation: string): AnalysisInputError =>
   new AnalysisInputError(operation, {
     userMessage: "No build computer has this id in this REA server.",
@@ -155,27 +144,16 @@ const failure = (
   });
 };
 
-/** The text of a driver's answer, such as a refusal's message. */
 const driverMessage = (content: DriverResult["content"]): string =>
   content
     .flatMap((block) => (typeof block.text === "string" ? [block.text] : []))
     .join(" ");
 
-/**
- * What a reset did. `data/reset` completing is the observation that the seed
- * was restored; readiness and a screenshot after it can still fail or be
- * cancelled without erasing that observation.
- */
 type ResetCall =
   | { readonly kind: "unfinished"; readonly cause: unknown }
   | { readonly kind: "interrupted"; readonly cause: unknown }
   | { readonly kind: "done"; readonly result: DriverResult };
 
-/**
- * Restore the app's data to its seed with `data/reset`, which relaunches the
- * app, and wait until the computer reports ready again; a screenshot after,
- * when asked.
- */
 const reset = async (
   computer: AgentEnvComputer,
   fields: Readonly<Record<string, JsonValue>>,
@@ -195,7 +173,6 @@ const reset = async (
         kind: "done",
         result: { isError: false, content: [], structured: ready },
       };
-    // The reset has happened: a screenshot that fails after it is reported beside it, and only an abort propagates.
     const shot = await computer
       .callTool("computer_screenshot", {}, signal)
       .catch((cause: unknown) => {
@@ -228,14 +205,12 @@ const reset = async (
   }
 };
 
-/** What every computer of one server shares: how checks settle and the secrets typed on them. */
 interface SharedSettings {
   readonly settle: BuildSettle;
   readonly secrets: DesktopBuildSecrets;
   readonly readHostFile: HostFileReader;
 }
 
-/** A live computer as REA holds it: its action log, its capture and witness, and the turns all its calls take. */
 const liveComputer = (
   computer: AgentEnvComputer,
   workspace: PrivateRuntimeRoot | undefined,
@@ -287,9 +262,6 @@ const liveComputer = (
         attempt(() => witness.readers.release()),
         attempt(() => judge.close()),
       ]);
-      // Reader cleanup can be retried against the live computer while its
-      // command/cleanup state is still retryable. Once every remaining reader
-      // or long run is uncertain, container teardown is what removes it.
       if (!readers.verified && witness.readers.hasRetryablePending()) {
         const failed = [commands, readers, judgeResult].filter(
           (result) => !result.verified,
@@ -338,13 +310,6 @@ const liveComputer = (
   };
 };
 
-/**
- * A bundle's start that failed on readiness, naming the lock files its seed
- * holds, which an app that finds its profile or document in use may never
- * start past; any other failure as it is. Readiness is `reason`, not the
- * message.
- */
-/** The start failure's notice that the bundle seed still holds lock files. */
 const seededLockStartNotice = (locks: readonly string[]): string =>
   `The bundle's seed holds lock files, which can keep the app from starting when it finds its profile or document in use: ${counted(locks)}. Delete them from the bundle, or export it again, which leaves them out, and start again.`;
 
@@ -372,10 +337,6 @@ const withSeededLocks = async (
       );
 };
 
-/**
- * Why a start failed, with the helper's output, and, when its teardown is
- * unconfirmed, the id REA keeps that teardown under for close to retry.
- */
 const startFailure = (
   cause: unknown,
   signal: AbortSignal,
@@ -409,13 +370,6 @@ const startFailure = (
   });
 };
 
-/**
- * Owns the build computers one REA server keeps up: starts each from a
- * request or a bundle, forwards actions to its driver with an action log,
- * and brings each down on close or when the server closes. A start in
- * progress is owned from its helper's spawn; one that fails without a
- * confirmed teardown stays held so close and shutdown can retry it.
- */
 export class DesktopBuildComputers {
   readonly #computers = new Map<string, HeldComputer>();
   readonly #work = new DesktopBuildOwnedWork();
@@ -435,12 +389,10 @@ export class DesktopBuildComputers {
     this.#shared = { settle, secrets: this.#secrets, readHostFile };
   }
 
-  /** How often a computer's start, and a tool call waiting on one, reports progress. */
   get progressMs(): number {
     return this.startTiming.progressMs;
   }
 
-  /** How results show the secrets typed on this server's computers. */
   get redaction(): Pick<DesktopBuildSecrets, "redact" | "redactJson"> {
     return this.#secrets;
   }
@@ -469,7 +421,6 @@ export class DesktopBuildComputers {
     );
   }
 
-  /** Measure a bundle's task in fresh computers of its own; closing REA stops it, tearing the solve's computer down. */
   measure(
     input: MeasureRequest,
     signal: AbortSignal,
@@ -538,7 +489,6 @@ export class DesktopBuildComputers {
       computer = connected.computer;
       const shot = driverCall("screenshot", input.screenshot ?? {});
       if (!shot.ok) throw new TypeError("screenshot options are its own");
-      // The caller's region, format or quality apply to the drawn frame.
       const taken =
         Object.keys(shot.value.arguments).length === 0
           ? connected.frame
@@ -602,7 +552,6 @@ export class DesktopBuildComputers {
     }
   }
 
-  /** Forward one action to the computer's driver and log it; a driver refusal is an error carrying its message. */
   async act(
     input: ComputerActionInput,
     signal: AbortSignal,
@@ -640,7 +589,6 @@ export class DesktopBuildComputers {
     );
   }
 
-  /** Log and send one action on its turn, so the log holds no action still pending while another call runs. */
   async #forward(
     held: HeldComputer,
     computer: AgentEnvComputer,
@@ -653,7 +601,6 @@ export class DesktopBuildComputers {
     signal: AbortSignal,
   ): Promise<Result<Acted, AnalysisError>> {
     const { id, action } = call;
-    // A secret is logged by its handle; only the computer receives its value.
     const logged = held.actions.begin(action, call.tool, call.arguments);
     if (action === "type_secret") {
       const handle = String(call.arguments.secret);
@@ -666,9 +613,6 @@ export class DesktopBuildComputers {
       if (action === "reset") {
         const outcome = await reset(computer, call.arguments, signal);
         if (outcome.kind === "unfinished") {
-          // A tagged app refusal is a failed reset. Any other lost reply,
-          // including a dropped connection after the seed was restored, stays
-          // unknown and blocks a near miss that would treat it as absent.
           logged.settle("failed", {
             unsettled: !(outcome.cause instanceof AppDataRefusal),
           });
@@ -708,7 +652,6 @@ export class DesktopBuildComputers {
     });
   }
 
-  /** The helper's environment: the build settings, then each variable a bundle's withheld settings read, from its secret. */
   async #environment(
     source: BuildSource,
   ): Promise<Result<Readonly<NodeJS.ProcessEnv>, AnalysisError>> {
@@ -722,7 +665,6 @@ export class DesktopBuildComputers {
     return ok({ ...environment, ...settings.value });
   }
 
-  /** Bring a computer down; one whose teardown is not confirmed stays held so close can be retried. */
   async close(id: string): Promise<
     Result<
       {
@@ -735,7 +677,6 @@ export class DesktopBuildComputers {
     const held = this.#computers.get(id);
     if (held === undefined) return err(unknownComputer(CLOSE));
     held.closing = true;
-    // Tear down only once the call it cancels has ended; the calls waiting are refused.
     const release = await held.turns.close(() => this.#retire(id));
     held.cleanup.resources = release.verified ? [] : release.resources;
     if (release.verified) {
@@ -752,7 +693,6 @@ export class DesktopBuildComputers {
     return err(failure);
   }
 
-  /** Release a held computer and its bundle folder; it stays held while either is unconfirmed. */
   async #retire(id: string): Promise<ComputerRelease> {
     const held = this.#computers.get(id);
     if (held === undefined) return { verified: true, teardown: "agentenv" };
@@ -775,7 +715,6 @@ export class DesktopBuildComputers {
     return release;
   }
 
-  /** Cancel and join the starts in progress, then bring every held computer down, as the server closes. */
   async closeAll(): Promise<void> {
     const failures = await this.#work.close();
     for (const result of await Promise.all(
@@ -801,13 +740,11 @@ export class DesktopBuildComputers {
       );
   }
 
-  /** A live computer's capture and witness, for the build step tools; undefined for an unknown or closing id. */
   steps(id: string): BuildComputerSteps | undefined {
     const held = this.#computers.get(id);
     return held === undefined || held.closing ? undefined : held.steps;
   }
 
-  /** A live computer's action log and recording hooks, for the witness. */
   session(id: string): BuildComputerSession | undefined {
     const held = this.#computers.get(id);
     const computer = held?.computer;

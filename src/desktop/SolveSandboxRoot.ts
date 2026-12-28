@@ -23,7 +23,6 @@ type RootStop =
   | { status: "verified-cleanup" }
   | { status: "incomplete"; reason: string };
 
-/** Owns a single solve's agentenv sandbox root and any cleanup process. */
 export class SolveSandboxRoot {
   #cleanup: ProviderProcessSupervisor | undefined;
   #removed = false;

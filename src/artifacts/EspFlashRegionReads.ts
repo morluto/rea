@@ -14,7 +14,6 @@ const LABEL = "ESP flash image";
 const HEADER_BYTES = 24;
 const PROBE_BYTES = 32;
 
-/** The carrier being read, its size and the caller's cancellation. */
 export interface EspFlashReadContext {
   readonly handle: FileHandle;
   readonly fileSize: number;
@@ -36,7 +35,6 @@ const chunks = (
     () => `${LABEL} read cancelled`,
   ) as AsyncIterable<Buffer>;
 
-/** Up to `length` bytes at a file offset; fewer at the end of the file. */
 export const readEspFlashRange = async (
   context: EspFlashReadContext,
   position: number,
@@ -50,7 +48,6 @@ export const readEspFlashRange = async (
   return Buffer.concat(parts);
 };
 
-/** The file offset of the first byte in a range that is not erased flash. */
 export const firstUnerasedInRange = async (
   context: EspFlashReadContext,
   range: { readonly start: number; readonly length: number },
@@ -69,17 +66,14 @@ export const firstUnerasedInRange = async (
 
 type FileRange = { readonly start: number; readonly length: number };
 
-/** Bytes between two adjacent region boundaries that are not erased flash. */
 interface WrittenSegment {
   readonly start: number;
   readonly end: number;
-  /** File offsets of the first and last byte that is not `0xFF`, or -1. */
   first: number;
   last: number;
   bytes: number;
 }
 
-/** The segments region boundaries cut, kept where some region covers them. */
 const coveredSegments = (ranges: readonly FileRange[]): WrittenSegment[] => {
   const deltas = new Map<number, number>();
   for (const { start, length } of ranges) {
@@ -118,7 +112,6 @@ const tally = (
     }
 };
 
-/** Read adjacent segments as one range, tallying each byte in its segment. */
 const readSegments = async (
   context: EspFlashReadContext,
   segments: readonly WrittenSegment[],
@@ -145,7 +138,6 @@ const readSegments = async (
   }
 };
 
-/** One region's extent from the segments inside it, relative to its start. */
 const regionExtent = (
   { start, length }: FileRange,
   segments: readonly WrittenSegment[],
@@ -164,11 +156,6 @@ const regionExtent = (
     : { offset: first - start, end: last + 1 - start, bytes };
 };
 
-/**
- * Where each region is not erased, reading the bytes the regions cover once.
- * Region boundaries cut those bytes into segments, so overlapping regions
- * share their reads however many the table declares.
- */
 export const writtenExtents = async (
   context: EspFlashReadContext,
   regions: readonly FileRange[],
@@ -199,24 +186,16 @@ const noImage = (
   limitations: [...limitations],
 });
 
-/**
- * Decode an ESP image at the start of a region, as the bootloader reads a
- * partition: one streaming pass with the ESP image decoder. Offsets in the
- * facts are relative to the region; `erased` means the header bytes are
- * erased flash.
- */
 export const decodeEspFlashImage = async (
   context: EspFlashReadContext,
   region: { readonly start: number; readonly length: number },
   assertOpen: () => void,
 ): Promise<EspFlashImageFacts> => {
-  // The region's end bounds the read, so a short region stays short.
   const prefix = await readEspFlashRange(
     { ...context, fileSize: region.start + region.length },
     region.start,
     PROBE_BYTES,
   );
-  // A region shorter than a header is erased when all of its bytes are.
   if (
     prefix.length > 0 &&
     prefix.subarray(0, HEADER_BYTES).every((byte) => byte === 0xff)

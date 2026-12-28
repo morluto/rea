@@ -2,9 +2,7 @@ import { NUGET_NUPKG_PROVIDER_IDENTITY } from "./NugetNupkgProviderIdentity.js";
 import {
   ArtifactReaderFailure,
   ArtifactResourceScope,
-  artifactFilePrimaryFacts,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
   translateArtifactFailure,
   withStableArtifactHandle,
 } from "../resources/index.js";
@@ -23,11 +21,8 @@ import {
 } from "../domain/nuget/nupkg.js";
 import { err, ok } from "../domain/result.js";
 import { errorMessage } from "../kernel/errorMessage.js";
-import { classifyProviderFailure } from "../providers/classifyProviderFailure.js";
-import {
-  artifactFileSizeConstraintFor,
-  offlineArtifactFailureDialect,
-} from "../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../providers/classifyProviderFailure.js";
+import { artifactFileSizeConstraintFor } from "../providers/offlineArtifactFailure.js";
 import { xmlElementDepthConstraint } from "../domain/xmlDocument.js";
 import { parseNugetNupkg } from "./NugetNupkgParser.js";
 
@@ -38,10 +33,9 @@ const nupkgFailure = (
   input: InspectNugetNupkgInput,
   identity?: { readonly sha256: string; readonly bytes: number },
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: NUGET_NUPKG_PROVIDER_IDENTITY.id,
       operation: OPERATION,
       path: input.path,
@@ -63,7 +57,7 @@ const nupkgFailure = (
               path: input.path,
               retryable: false,
               ...(parameter === undefined
-                ? {}
+                ? { limit: undefined }
                 : {
                     limit: nugetNupkgBudgetLimit(
                       parameter,
@@ -113,26 +107,18 @@ const nupkgFailure = (
           errorMessage(failure),
           { cause: failure },
         ),
-    }),
-  );
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    NUGET_NUPKG_PROVIDER_IDENTITY.id,
-    OPERATION,
+    },
     identity,
   );
 };
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class NugetNupkgProvider {
   readonly identity = NUGET_NUPKG_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       NUGET_NUPKG_PROVIDER_IDENTITY,
       OPERATION,
     );
@@ -142,32 +128,35 @@ export class NugetNupkgProvider {
     input: InspectNugetNupkgInput,
     options?: { readonly signal?: AbortSignal },
   ) {
+    const signal = options?.signal;
     let identity:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
     try {
-      return await this.#resources.run(async () =>
-        withStableArtifactHandle(
-          input.path,
-          input.max_file_bytes,
-          {
-            retainBytes: () => 4,
-            signal: options?.signal,
-            resourceScope: this.#resources,
-            onIdentity: (verified) => {
-              identity = verified;
+      return await this.#resources.run(
+        async () =>
+          withStableArtifactHandle(
+            input.path,
+            input.max_file_bytes,
+            {
+              retainBytes: () => 4,
+              signal,
+              resourceScope: this.#resources,
+              onIdentity: (verified) => {
+                identity = verified;
+              },
             },
-          },
-          async ({ prefix, size, sha256, readRange }) =>
-            ok(
-              await parseNugetNupkg(
-                { prefix, size, readRange },
-                { path: input.path, sha256, bytes: size },
-                input,
-                options?.signal,
+            async ({ prefix, size, sha256, readRange }) =>
+              ok(
+                await parseNugetNupkg(
+                  { prefix, size, readRange },
+                  { path: input.path, sha256, bytes: size },
+                  input,
+                  signal,
+                ),
               ),
-            ),
-        ),
+          ),
+        signal,
       );
     } catch (cause) {
       return err(nupkgFailure(cause, input, identity));

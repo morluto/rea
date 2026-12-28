@@ -1,4 +1,3 @@
-/** Public MCP mapping investigation with a source inventory and raw DEX oracle. */
 import { selectedOutputContracts } from "./selected-output-contracts.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -74,7 +73,6 @@ const transport = new StdioClientTransport({
     REA_LOG_LEVEL: "silent",
     REA_MCP_TOOL_FAMILIES: values.proof ? "android,session" : "android",
     REA_MCP_INPUT_SCHEMA_PROFILE: "compact",
-    // The run validates each result against the selected revision's output contract.
     ...outputContracts.environment,
   },
   stderr: "pipe",
@@ -168,8 +166,6 @@ try {
   const expected = values.expectations
     ? JSON.parse(await readFile(values.expectations, "utf8")).classes
     : undefined;
-  // Only class header identities are read here; member resolution is checked
-  // against handwritten original prototypes and independently decoded DEX.
   const classNames = new Map(
     [
       ...(await readFile(mapping, "utf8")).matchAll(

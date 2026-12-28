@@ -5,7 +5,6 @@ import {
   webSourcePositionSchema,
 } from "../../domain/webSourceLocation.js";
 
-/** Limits that the isolated local source-map codec can raise on its own. */
 export const CODEC_SOURCE_MAP_LIMIT_FIELDS = [
   "map_bytes",
   "output_bytes",
@@ -37,14 +36,12 @@ const codecFailureLimitSchema = z
       });
   });
 
-/** Trusted codec process input; captured application code is never evaluated. */
 export const sourceMapCodecInputSchema = z.strictObject({
   text: z.string(),
   url: z.string().min(1),
   position: webSourcePositionSchema,
 });
 
-/** Codec success or a specific producer/resource constraint. */
 export const sourceMapCodecReplySchema = z.union([
   z.strictObject({
     state: z.literal("success"),

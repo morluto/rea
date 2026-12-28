@@ -33,14 +33,6 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
-/**
- * Soft-float o32 passes and returns float/double values exactly where same-size integers go.
- * Ghidra's MIPS32 compiler specifications model only hard-float o32, so every typed float
- * prototype (functions, externals, thunks via their targets, and function-pointer definitions)
- * would otherwise read $f12/$f14/$f0. Derive a program-specific prototype model from the
- * program's own default o32 model with its floating-point entries and rules removed, install it
- * as a specification extension, and assign it to every callable whose formal types use floats.
- */
 public final class ReaGhidraMipsSoftFloat extends GhidraScript {
   static final String REPORT_KEY = "REA MIPS soft-float storage";
   static final String POLICY = "o32-soft-float-prototype-v1";
@@ -75,7 +67,6 @@ public final class ReaGhidraMipsSoftFloat extends GhidraScript {
     currentProgram.getFunctionManager().getFunctions(true).forEach(callables::add);
     currentProgram.getFunctionManager().getExternalFunctions().forEach(callables::add);
     for (Function function : callables) {
-      // A thunk's signature is its target's; the target is in this list.
       if (function.isThunk() || !usesFloat(function)) continue;
       if (function.hasCustomVariableStorage()) function.setCustomVariableStorage(false);
       function.setCallingConvention(PROTOTYPE);
@@ -93,7 +84,6 @@ public final class ReaGhidraMipsSoftFloat extends GhidraScript {
       definition.setCallingConvention(PROTOTYPE);
       definitions += 1;
     }
-    // Written last: any failure above leaves no report, and REA refuses the session.
     currentProgram.getOptions(Program.PROGRAM_INFO).setString(
         REPORT_KEY,
         "{\"policy\":\"" + POLICY + "\",\"functions\":" + functions +
@@ -101,7 +91,6 @@ public final class ReaGhidraMipsSoftFloat extends GhidraScript {
     println("REA MIPS soft-float prototype: functions=" + functions + " definitions=" + definitions);
   }
 
-  /** The default o32 model without floating-point registers or float-consuming rules. */
   private static String softFloatPrototype(PrototypeModel base, CompilerSpec spec) throws Exception {
     XmlEncode encoder = new XmlEncode();
     base.encode(encoder, spec.getPcodeInjectLibrary());
@@ -126,7 +115,6 @@ public final class ReaGhidraMipsSoftFloat extends GhidraScript {
     return xml.toString();
   }
 
-  /** Select matching elements, or their nearest `ancestor` element when one is named. */
   private static void collect(
       NodeList nodes, String attribute, String value, String ancestor, List<Node> selected) {
     for (int index = 0; index < nodes.getLength(); index += 1) {
@@ -144,7 +132,7 @@ public final class ReaGhidraMipsSoftFloat extends GhidraScript {
       if (item.isBadStorage() || item.isUnassignedStorage())
         throw new IllegalStateException("REA soft-float storage unresolved for " + owner);
       List<Register> registers = item.getRegisters();
-      if (registers == null) continue; // stack-only storage
+      if (registers == null) continue;
       for (Register register : registers) {
         if (FPU_REGISTER.matcher(register.getName()).matches())
           throw new IllegalStateException(

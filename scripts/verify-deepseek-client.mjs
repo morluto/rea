@@ -1,3 +1,4 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -97,6 +98,7 @@ await withVerifierCleanup(async () => {
       mkdir(target, { recursive: true }),
     ]);
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH ?? "",
       HOME: account,
       USERPROFILE: account,
@@ -154,7 +156,6 @@ await withVerifierCleanup(async () => {
       directory: lab,
       prefix: `deepseek-${mode}`,
       onRequest: async ({ body, tools, requestIndex }) => {
-        // Harness generates a session title in a separate, tool-free model request.
         if (tools.length === 0)
           return { role: "assistant", content: "REA validation" };
         assert(
@@ -234,8 +235,6 @@ await withVerifierCleanup(async () => {
         });
       },
     });
-    // Seed model settings and a stale registration; the public setup workflow
-    // must produce the registration this native client actually boots.
     const original = `
 - id: llm-pi-ai
   config:

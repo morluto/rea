@@ -188,9 +188,6 @@ describe("formatDesktopExec", () => {
     const program = "/opt/app\\dir\\";
     const quoted = 'say "hi"\\';
     const argv = [program, "--title", quoted, "%U"];
-    // Command quoting doubles each backslash; the value layer doubles them
-    // again, which is the form gio accepts. One fewer level leaves a trailing
-    // backslash that escapes the closing quote.
     const escaped = String.raw`Exec="/opt/app\\\\dir\\\\" --title "say \\"hi\\"\\\\" %U`;
     const text = `[Desktop Entry]\nType=Application\nName=App\n${escaped}\n`;
 
@@ -231,22 +228,74 @@ describe("expandDesktopExec", () => {
         context,
         ["/home/ada/notes.txt"],
       ),
-    ).toEqual([
-      "editor",
-      "--icon",
-      "editor",
-      "--class=Editor",
-      "--from=/e.desktop",
-      "100%",
-      "/home/ada/notes.txt",
-    ]);
+    ).toEqual({
+      ok: true,
+      value: {
+        argv: [
+          "editor",
+          "--icon",
+          "editor",
+          "--class=Editor",
+          "--from=/e.desktop",
+          "100%",
+          "/home/ada/notes.txt",
+        ],
+        fileArgument: { kind: "standalone", index: 1 },
+      },
+    });
   });
 
   it("leaves out %i when the entry has no icon", () => {
     expect(
       expandDesktopExec(["editor", "%i"], { ...context, icon: null }, []),
-    ).toEqual(["editor"]);
+    ).toMatchObject({ ok: true, value: { argv: ["editor"] } });
   });
+
+  it.each(["%f", "%u"])(
+    "keeps caller arguments separate from an embedded %s",
+    (field) => {
+      expect(
+        expandDesktopExec(
+          ["editor", `--file=${field}`, "--title=Notes"],
+          context,
+          ["--read-only"],
+        ),
+      ).toEqual({
+        ok: true,
+        value: {
+          argv: ["editor", "--file=", "--title=Notes", "--read-only"],
+          fileArgument: {
+            kind: "embedded",
+            index: 1,
+            prefix: "--file=",
+            suffix: "",
+          },
+        },
+      });
+    },
+  );
+
+  it("removes deprecated codes and keeps literal percent sequences", () => {
+    expect(
+      expandDesktopExec(
+        ["editor", "%d", "%D", "%n", "%N", "%v", "%m", "%%u", "title=%dnotes"],
+        context,
+        [],
+      ),
+    ).toMatchObject({
+      ok: true,
+      value: { argv: ["editor", "%u", "title=notes"] },
+    });
+  });
+
+  it.each(["%q", "%1", "%-", "%"])(
+    "refuses an invalid field code %j",
+    (field) => {
+      expect(
+        expandDesktopExec(["editor", `--name=${field}`], context, []),
+      ).toEqual({ ok: false, error: { code: field } });
+    },
+  );
 });
 
 describe("unwrapDesktopCommand", () => {
@@ -332,6 +381,8 @@ describe("unwrapDesktopCommand", () => {
     [["--filesystem", "home", "-d", "--command", "notes", "org.example.Notes"]],
     [["--user", "org.example.Notes//beta", "--new"]],
     [["--", "org.example.Notes/x86_64/stable"]],
+    [["--", "app/org.example.Notes/x86_64/stable", "--new"]],
+    [["--user", "app/org.example.Notes//beta"]],
   ])(
     "reads the flatpak application id after option values: %j",
     (arguments_) => {
@@ -343,6 +394,20 @@ describe("unwrapDesktopCommand", () => {
       );
     },
   );
+
+  it.each([
+    "runtime/org.example.Sdk/x86_64/stable",
+    "app/",
+    "app//x86_64/stable",
+    "app/./x86_64/stable",
+    "app/../x86_64/stable",
+  ])("leaves the Flatpak application id unknown for %s", (ref) => {
+    expect(unwrapDesktopCommand(["flatpak", "run", ref, "arg"])).toMatchObject({
+      kind: "flatpak",
+      application_id: null,
+      argumentIndex: 3,
+    });
+  });
 
   it("leaves the flatpak application id unknown when no operand names one", () => {
     expect(
@@ -367,3 +432,18 @@ it.each([
     ),
   ).toMatchObject({ ok: true, value: { terminal } });
 });
+
+it.each(["%F", "%U", "%i"])(
+  "refuses an embedded standalone Exec field %s",
+  (code) => {
+    const context = { name: "Notes", icon: "notes", location: null };
+    expect(
+      expandDesktopExec(["editor", `--selection=${code}`], context, [
+        "--read-only",
+      ]),
+    ).toEqual({
+      ok: false,
+      error: { code },
+    });
+  },
+);

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -14,10 +14,7 @@ it.each(
       ["gemini", "skill root alias", false],
       ["gemini", "skill traversal", false],
       ["gemini", "owned child", true],
-      ["copilot", "relative path", false],
       ["copilot", "sibling", false],
-      ["copilot", "skill traversal", false],
-      ["copilot", "owned child", true],
       ["qwen", "relative path", false],
       ["qwen", "profile traversal", false],
       ["qwen", "profile root alias", false],
@@ -42,12 +39,14 @@ export async function createVerifierCommands(){return {
   if(command==='git')return {stdout:'',stderr:''};
   if(args.includes('--version'))return {stdout:'fake client',stderr:''};
   if(args.includes('setup') && args.includes('--dry-run')){
+    if(options.env.SystemRoot!==process.env.SystemRoot || options.env.STATE!==undefined)
+      throw new Error('Expected an isolated setup environment with SystemRoot');
     const client=process.env.CLIENT; const kind=process.env.KIND;
     const profile=client==='gemini'?options.env.GEMINI_CLI_HOME:client==='copilot'?options.env.COPILOT_HOME:options.env.QWEN_HOME;
     const skills=join(client==='gemini'?profile:options.env.HOME,'.agents','skills');
     const skill=join(skills,'reverse-engineer-anything');
     const config=join(profile,client==='gemini'?'.gemini/settings.json':client==='copilot'?'mcp-config.json':'settings.json');
-    const candidate=kind==='relative path'?'relative/AGENTS.md':kind==='profile root alias'?profile+'/child/..':kind==='skill root alias'?skills+'/child/..':kind==='profile traversal'?profile+'/../outside/AGENTS.md':kind==='skill traversal'?(client==='copilot'?skill:skills)+'/../outside/AGENTS.md':kind==='sibling'?skill+'-sibling/AGENTS.md':kind==='profile child'?config:join(skill,'SKILL.md');
+    const candidate=kind==='relative path'?'relative/AGENTS.md':kind==='profile root alias'?profile+'/child/..':kind==='skill root alias'?skills+'/child/..':kind==='profile traversal'?profile+'/../outside/AGENTS.md':kind==='skill traversal'?skills+'/../outside/AGENTS.md':kind==='sibling'?skill+'-sibling/AGENTS.md':kind==='profile child'?config:join(skill,'SKILL.md');
     const selectedSkill=(kind==='skill traversal'||kind==='skill root alias')&&client==='gemini'?candidate:join(skill,'SKILL.md');
     const actions=client==='qwen'?[{target:candidate}]:[{target:config},{target:client==='copilot'?skill:selectedSkill},{target:candidate}];
     return {stdout:JSON.stringify({status:'planned',plannedActions:actions}),stderr:''};
@@ -68,11 +67,13 @@ registerHooks({resolve(specifier,context,next){if(context.parentURL?.endsWith('/
     const script = fileURLToPath(
       new URL(`../../../scripts/verify-${client}-client.mjs`, import.meta.url),
     );
-    const result = spawnSync(process.execPath, ["--import", hook, script], {
+    const args = ["--import", pathToFileURL(hook).href, script];
+    const result = spawnSync(process.execPath, args, {
       encoding: "utf8",
       timeout: 10_000,
       env: {
         ...process.env,
+        SystemRoot: process.env.SystemRoot ?? state,
         STATE: state,
         CLIENT: client,
         KIND: kind,

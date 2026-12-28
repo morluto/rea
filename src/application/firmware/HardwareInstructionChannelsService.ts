@@ -18,7 +18,6 @@ import { err, ok, type Result } from "../../domain/result.js";
 
 const OPERATION = "inspect_procedure_hardware_instructions";
 
-/** Compose `read_function_instructions` with ISA-specific hardware channel extraction. */
 export const inspectProcedureHardwareInstructions = async (
   analysis: AnalysisOperationPort,
   input: InspectProcedureHardwareInstructionsInput,

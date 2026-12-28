@@ -16,31 +16,13 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
-/**
- * Undo wrong no-return flags from auto-analysis. A function flagged no-return that contains a
- * real RET is an ordinary function (stream readers, cxa_guard_acquire, ...). Known returning
- * libc/TLS imports have no body to inspect, so clear their flags by exact external ABI name.
- * Callers treated the call as a terminator and the decompiler truncated them. Clear the flag, then re-disassemble only
- * the call sites of the functions that were cleared and refit their owning functions in place.
- * Then end the computed calls whose target the instruction stream fixes to a function that keeps
- * its flag: Ghidra applies the flag only to calls with a decoded flow, so these calls keep a
- * fallthrough the decompiler never follows.
- */
 public final class ReaGhidraNoReturnFix extends GhidraScript {
   private static final Set<String> RETURNING_IMPORTS = Set.of(
       "malloc", "__tls_get_addr", "memcpy", "memset", "strlen", "__errno_location");
-  /**
-   * Instructions, counting the call, that may define a computed call's target. This bounds what
-   * the proof trusts, not the work it does: every instruction after the oldest must have no
-   * incoming reference, and an indirect jump that Ghidra did not resolve leaves none, so a longer
-   * window trusts more entries it cannot see. Four holds auipc+jalr (2), auipc+addi+jalr (3) and
-   * one other instruction between them; ESP-IDF's calls between flash and IRAM are adjacent pairs.
-   */
   private static final int TARGET_INSTRUCTIONS = 4;
 
   @Override
   public void run() throws Exception {
-    // Windows P0 does not admit analysis-database mutation.
     if (System.getProperty("os.name", "").startsWith("Windows")) return;
     FunctionManager fm = currentProgram.getFunctionManager();
     Listing li = currentProgram.getListing();
@@ -48,7 +30,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
     Deque<Address> pending = new ArrayDeque<>();
     for (Function f : fm.getExternalFunctions()) {
       monitor.checkCancelled();
-      // Do not apply import-name assumptions to local functions or to arbitrary externals.
       if (!f.hasNoReturn() || !RETURNING_IMPORTS.contains(externalAbiName(f))) continue;
       f.setNoReturn(false);
       enqueueReturning(f, cleared, pending);
@@ -64,8 +45,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
     while (!pending.isEmpty()) {
       Address target = pending.removeFirst();
       TreeSet<Address> sites = new TreeSet<>();
-      // References include computed import calls after Ghidra resolves their destination.
-      // Collect before redisassembly mutates the reference table.
       for (Reference reference : currentProgram.getReferenceManager().getReferencesTo(target)) {
         monitor.checkCancelled();
         sites.add(reference.getFromAddress());
@@ -82,7 +61,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
           if (flow.equals(target)) callsTarget = true;
         }
         if (!callsTarget) continue;
-        // Do not redisassemble into an independently identified function.
         Address next = ins.getMaxAddress().add(1);
         if (fm.getFunctionAt(next) != null || !currentProgram.getMemory().contains(next)) continue;
         Function owner = fm.getFunctionContaining(s);
@@ -90,18 +68,12 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
         clearListing(ins.getMinAddress(), ins.getMaxAddress());
         disassemble(s);
         redone++;
-        // Refit the body in place so the name, signature and calling convention survive.
         if (owner != null && !owner.isThunk()) {
           CreateFunctionCmd.fixupFunctionBody(currentProgram, owner, monitor);
-          // Auto-analysis may have propagated the false flag to this truncated caller.
-          // Its RET becomes visible only now; repair its callers in the same pass.
           if (clearDecodedReturn(owner, li)) enqueueReturning(owner, cleared, pending);
         }
       }
     }
-    // The disassembler applies a callee's flag only to a call it decoded a flow for. A computed
-    // call that analysis resolves later, such as a RISC-V auipc+jalr pair, keeps its fallthrough.
-    // A recorded reference is only a candidate, so each call must also prove its target constant.
     TreeSet<Address> computed = new TreeSet<>();
     for (Function f : fm.getFunctions(true)) {
       monitor.checkCancelled();
@@ -116,50 +88,28 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
     TreeSet<Address> ended = new TreeSet<>();
     for (Address s : computed) {
       monitor.checkCancelled();
-      // Ghidra's own idiom (FixupNoReturnFunctionsScript): the call keeps its reference, not its fallthrough.
       li.getInstructionAt(s).setFlowOverride(FlowOverride.CALL_RETURN);
       Function owner = fm.getFunctionContaining(s);
       if (owner != null && !owner.isThunk()) ended.add(owner.getEntryPoint());
     }
     for (Address entry : ended) {
       monitor.checkCancelled();
-      // Refit once per owner, after all of its calls have ended.
       CreateFunctionCmd.fixupFunctionBody(currentProgram, fm.getFunctionAt(entry), monitor);
       owners.add(entry);
     }
-    // No analyzeChanges here: on libpl2.so it adds about 70 s, which pushes startup past the 330 s deadline.
     println("REA no-return fix: cleared=" + cleared.size() + " sites=" + redone + " computed="
         + computed.size() + " refit=" + owners.size());
   }
 
-  /**
-   * An unconditional computed call without a decoded flow or an override, whose only resolved
-   * flow is the callee and whose target the instruction stream proves to be that callee.
-   */
   private boolean resolvedComputedCall(Instruction instruction, Address callee) {
     FlowType flow = instruction.getFlowType();
     if (!flow.isCall() || !flow.isComputed() || flow.isConditional() || flow.isTerminal()) return false;
-    // Never replace an override that analysis chose.
     if (instruction.getFlowOverride() != FlowOverride.NONE) return false;
-    // getFlows() includes references that analysis added; getDefaultFlows() has only decoded flows.
     if (instruction.getDefaultFlows().length != 0) return false;
     Address[] flows = instruction.getFlows();
     return flows.length == 1 && flows[0].equals(callee) && constantTarget(instruction, callee);
   }
 
-  /**
-   * Prove that the call's one CALLIND reads the callee's address computed only from constants.
-   * Ghidra's references are candidates: a slot or register that other code can change gives no
-   * such proof. The trace walks back through the call's own p-code and at most
-   * TARGET_INSTRUCTIONS - 1 fallthrough predecessors. It accepts COPY, INT_ADD, INT_SUB,
-   * INT_AND, INT_NEGATE, INT_LEFT, INT_ZEXT and INT_SEXT on constants, registers and unique
-   * values that it defines; RISC-V auipc+jalr needs INT_LEFT, INT_ADD, INT_NEGATE and INT_AND.
-   * The window must be straight-line as a whole: a control-flow op anywhere in a predecessor's
-   * p-code or before the CALLIND, such as the CBRANCH of x86 CMOVcc or ARM ADREQ, can skip a
-   * definition the trace relies on. It also refuses memory, a register defined outside the
-   * window, a partial definition, delay slots, and a join: a function entry, an external entry
-   * or any referenced instruction between the oldest instruction it reads and the call.
-   */
   private boolean constantTarget(Instruction call, Address callee) {
     if (call.getDelaySlotDepth() != 0) return false;
     PcodeOp[] operations = call.getPcode();
@@ -177,16 +127,9 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
         && value == truncate(callee.getAddressableWordOffset(), target.getSize());
   }
 
-  /** The straight-line instructions that end at one call, newest first. */
   private final class TargetTrace {
     private final List<Instruction> instructions = new ArrayList<>();
     private final List<PcodeOp[]> operations = new ArrayList<>();
-    /**
-     * The value of each definition this proof has evaluated, by instruction position and op
-     * index. A definition reads only earlier ops of the straight-line window, which has no branch
-     * and no join, so evaluating one can never reach itself, and each is evaluated once. The
-     * work is then bounded by the window's p-code.
-     */
     private final Map<Long, Long> values = new HashMap<>();
 
     TargetTrace(Instruction call, PcodeOp[] pcode) {
@@ -194,7 +137,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
       operations.add(pcode);
     }
 
-    /** The value that a varnode holds before operation `index` of instruction `position`. */
     Long before(Varnode varnode, int position, int index) {
       if (varnode.isConstant()) return truncate(varnode.getOffset(), varnode.getSize());
       if ((!varnode.isRegister() && !varnode.isUnique()) || varnode.getSize() > 8) return null;
@@ -206,14 +148,12 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
           if (output.getOffset() != varnode.getOffset() || output.getSize() != varnode.getSize()) return null;
           return value(position, i);
         }
-        // A unique value lives in one instruction; a register comes from the predecessor.
         if (varnode.isUnique() || !predecessor(position)) return null;
         position++;
         index = operations.get(position).length;
       }
     }
 
-    /** The value of op `index` of instruction `position`. A refusal ends the whole proof. */
     private Long value(int position, int index) {
       long key = ((long) position << 32) | index;
       Long known = values.get(key);
@@ -249,7 +189,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
       return truncate(result, operation.getOutput().getSize());
     }
 
-    /** Extend the window by the instruction that falls into the oldest one, if nothing else enters. */
     private boolean predecessor(int position) {
       if (position + 1 < instructions.size()) return true;
       if (instructions.size() >= TARGET_INSTRUCTIONS) return false;
@@ -271,7 +210,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
     }
   }
 
-  /** No operation before `end` can transfer control, so every one of them runs. */
   private static boolean straightLine(PcodeOp[] operations, int end) {
     for (int i = 0; i < end; i++) {
       if (controlFlow(operations[i].getOpcode())) return false;
@@ -293,7 +231,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
 
   private void enqueueReturning(Function function, Set<Address> cleared, Deque<Address> pending) {
     if (cleared.add(function.getEntryPoint())) pending.addLast(function.getEntryPoint());
-    // A thunk inherits the flag of the function it forwards to, including through other thunks.
     Address[] thunks = function.getFunctionThunkAddresses(true);
     if (thunks == null) return;
     for (Address thunk : thunks) {
@@ -303,7 +240,6 @@ public final class ReaGhidraNoReturnFix extends GhidraScript {
 
   private String externalAbiName(Function function) {
     String name = function.getName();
-    // Mach-O stores C-linkage symbols with one object-format underscore prefix.
     if (currentProgram.getExecutableFormat().contains("Mach-O") && name.startsWith("_"))
       return name.substring(1);
     return name;

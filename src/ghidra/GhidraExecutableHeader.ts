@@ -9,18 +9,13 @@ import { readStableFilePrefix } from "../filesystem/readStableFileBytes.js";
 import { ghidraFileDialect } from "./GhidraFileArtifacts.js";
 import { sha256Hex } from "../kernel/sha256Hex.js";
 
-/** A bounded executable-header probe: a small prefix plus the whole file size. */
 export interface GhidraExecutableHeaderProbe {
-  /** A bounded prefix; a larger or unreadable header remains unknown. */
   readonly bytes: Buffer;
-  /** Whole-file size, since header commitments are checked against it, not the prefix. */
   readonly size: number;
 }
 
-/** Only this prefix is examined; the remainder is never retained or read. */
 const GHIDRA_EXECUTABLE_HEADER_BYTES = 4096;
 
-/** Retain complete prefix observations independently of final descriptor cleanup. */
 export const readGhidraExecutableHeader = async (
   path: string,
   options: GhidraInstallationFileOptions,

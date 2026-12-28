@@ -38,7 +38,7 @@ it.each([
     closeAll: vi.fn(),
   } as unknown as GdbSessionManager;
   const command = registerGdbCommand(() => manager);
-  const result = await command.run({
+  const { value: result } = await command.run({
     structuredOutput: false,
     stdoutIsTerminal: false,
     args: { command: inputCommand },
@@ -70,7 +70,7 @@ it("retries retained GDB cleanup when CLI session startup fails", async () => {
   const command = registerGdbCommand(() => manager);
 
   try {
-    const result = await command.run({
+    const { value: result } = await command.run({
       structuredOutput: false,
       stdoutIsTerminal: false,
       args: { command: "info files" },
@@ -100,7 +100,7 @@ it("marks the CLI failed when retained GDB cleanup remains incomplete", async ()
   const command = registerGdbCommand(() => manager);
 
   try {
-    const result = await command.run({
+    const { value: result } = await command.run({
       structuredOutput: false,
       stdoutIsTerminal: false,
       args: { command: "info files" },
@@ -135,7 +135,7 @@ it.each(["ENOENT", "EACCES", "EPERM"] as const)(
     const command = registerGdbCommand(() => manager);
     const previousExitCode = process.exitCode;
     try {
-      const result = await command.run({
+      const { value: result } = await command.run({
         structuredOutput: false,
         stdoutIsTerminal: false,
         args: { command: "show version" },
@@ -272,7 +272,7 @@ it.each(["incomplete", "interrupt", "control"] as const)(
     const previous = process.exitCode;
     try {
       process.exitCode = 0;
-      const result = await command.run({
+      const { value: result } = await command.run({
         structuredOutput: false,
         stdoutIsTerminal: false,
         args: { command: "info files" },

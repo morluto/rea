@@ -1,7 +1,7 @@
+import { concatBytes as concat } from "../../../tests/fixtures/bufferConcat.js";
 import { writeElfFixturePrefix } from "./ElfHeader.fixture.js";
 import { write16, write32, writeWord } from "../BinaryInteger.fixture.js";
 
-/** SysV ELF hash used by GNU version aux records. */
 export const elfHash = (name: string): number => {
   let h = 0;
   for (const byte of Buffer.from(name, "latin1")) {
@@ -12,8 +12,6 @@ export const elfHash = (name: string): number => {
   }
   return h;
 };
-
-const concat = (...parts: readonly Buffer[]): Buffer => Buffer.concat(parts);
 
 export interface ElfDependencyImportSpec {
   readonly name: string;
@@ -47,7 +45,6 @@ export interface ElfDependencyFixtureOptions {
   readonly machine?: number;
   readonly interpreter?: string | null;
   readonly needed?: readonly string[];
-  /** Replaces the first DT_NEEDED and the DT_SONAME string offsets. */
   readonly wideNameOffset?: number;
   readonly soname?: string | null;
   readonly rpath?: string | null;
@@ -55,55 +52,36 @@ export interface ElfDependencyFixtureOptions {
   readonly flags?: number | null;
   readonly flags1?: number | null;
   readonly imports?: readonly ElfDependencyImportSpec[];
+  readonly definedSymbols?: number;
   readonly verneed?: readonly ElfDependencyVerneedSpec[];
   readonly verdef?: readonly ElfDependencyVerdefSpec[];
   readonly stripped?: boolean;
   readonly omitDynamic?: boolean;
-  /** Add unused bytes after DT_NULL or shorten it by this many bytes. */
   readonly dynamicTailBytes?: number;
   readonly omitHash?: boolean;
   readonly gnuHash?: boolean;
   readonly gnuBucketBelowFirstSymbol?: boolean;
   readonly gnuEmptyBuckets?: boolean;
-  /** Gives the first record of this chain a zero link before its count ends. */
   readonly earlyVersionLinkEnd?: "verneed" | "vernaux";
-  /** Gives the final record of this chain a nonzero link past its count. */
   readonly danglingVersionLink?: "verneed" | "vernaux" | "verdef";
-  /** Writes revision 0 into the first record of this table. */
   readonly unsupportedVersionRevision?: "verneed" | "verdef";
-  /** Overrides vd_cnt and vda_next of the first version definition. */
   readonly verdefAuxiliary?: { readonly count: number; readonly next: number };
   readonly truncateDynstr?: boolean;
   readonly duplicateSoname?: boolean;
-  /** Declares this section's size past the end of the file. */
   readonly oversizedSection?: string;
-  /** Places this section's file offset past the end of the file. */
   readonly displacedSection?: string;
-  /** Keeps the .hash section but leaves DT_HASH out of the dynamic table. */
   readonly omitHashTag?: boolean;
-  /** Emits SHT_GNU_HASH (.gnu.hash) in place of the .hash section header. */
   readonly gnuHashSection?: boolean;
-  /** Leaves DT_GNU_HASH out of the dynamic table. */
   readonly omitGnuHashTag?: boolean;
-  /** Overrides the size these section headers declare, by section name. */
   readonly sectionSizes?: Readonly<Record<string, number>>;
-  /** Overrides the entry size these section headers declare, by section name. */
   readonly sectionEntrySizes?: Readonly<Record<string, number>>;
-  /** Leaves DT_SYMENT out of the dynamic table. */
   readonly omitSymentTag?: boolean;
-  /** Leaves DT_SYMTAB out of the dynamic table. */
   readonly omitSymtabTag?: boolean;
-  /** Leaves DT_VERNEED out of the dynamic table while keeping DT_VERNEEDNUM. */
   readonly omitVerneedTag?: boolean;
-  /** Leaves DT_VERDEF out of the dynamic table while keeping DT_VERDEFNUM. */
   readonly omitVerdefTag?: boolean;
-  /** Overrides or adds DT_VERNEEDNUM in the dynamic table. */
   readonly verneedCount?: number;
-  /** Overrides or adds DT_VERDEFNUM in the dynamic table. */
   readonly verdefCount?: number;
-  /** Splits the identity PT_LOAD in two halfway through the .hash table. */
   readonly splitLoadAtHash?: boolean;
-  /** Adds a one-byte zero-fill load alias at this offset into .gnu.version. */
   readonly versymZeroFillOffset?: number;
 }
 
@@ -251,7 +229,6 @@ const verdefRecord = (
   return bytes;
 };
 
-/** 64-bit s390x and Alpha store each DT_HASH entry in eight bytes. */
 const sysvHashEntryBytes = ({ bits, machine }: FixtureConfig): 4 | 8 =>
   bits === 64 && (machine === 22 || machine === 0x9026) ? 8 : 4;
 
@@ -267,7 +244,6 @@ const sysvHash = (
   return bytes;
 };
 
-/** Minimal GNU hash whose nchain walk yields `symbolCount` including the null entry. */
 const gnuHashTable = (
   symbolCount: number,
   bits: 32 | 64,
@@ -275,8 +251,6 @@ const gnuHashTable = (
   layout: "chained" | "bucketBelowFirstSymbol" | "emptyBuckets",
 ): Buffer => {
   const bucketBelowFirstSymbol = layout === "bucketBelowFirstSymbol";
-  // GNU ld's table for an image with no hashable exports: one empty bucket and
-  // a first-symbol index of 1 whatever the import count.
   if (layout === "emptyBuckets") {
     const empty = Buffer.alloc(16 + (bits === 64 ? 8 : 4) + 4);
     write32(empty, 0, 1, little);
@@ -376,6 +350,7 @@ interface FixtureConfig {
   readonly stripped: boolean;
   readonly needed: readonly string[];
   readonly imports: readonly ElfDependencyImportSpec[];
+  readonly definedSymbols: number;
   readonly verneed: readonly ElfDependencyVerneedSpec[];
   readonly verdef: readonly ElfDependencyVerdefSpec[];
   readonly interpreter: string | null;
@@ -476,6 +451,7 @@ const fixtureConfig = (options: ElfDependencyFixtureOptions): FixtureConfig => {
     stripped: options.stripped === true,
     needed: [...(options.needed ?? defaultNeeded())],
     imports: [...(options.imports ?? defaultImports())],
+    definedSymbols: options.definedSymbols ?? 0,
     verneed: [...(options.verneed ?? defaultVerneed())],
     verdef: [...(options.verdef ?? defaultVerdef())],
     interpreter:
@@ -533,6 +509,14 @@ const buildDependencyTables = (config: FixtureConfig): DependencyTables => {
     entry.versions.map((version) => dynstr.intern(version.name)),
   );
   const verdefNameOffsets = verdef.map((entry) => dynstr.intern(entry.name));
+  const entrySize = bits === 64 ? 24 : 16;
+  const definedBlock = Buffer.alloc(config.definedSymbols * entrySize);
+  if (config.definedSymbols > 0) {
+    const template = symbolBytes(0, 0x12, 1, bits, little);
+    for (let i = 0; i < config.definedSymbols; i += 1)
+      template.copy(definedBlock, i * entrySize);
+  }
+  const symbolCount = 1 + imports.length + config.definedSymbols;
   const symbols = [
     symbolBytes(0, 0, 0, bits, little),
     ...imports.map((entry, index) =>
@@ -544,8 +528,9 @@ const buildDependencyTables = (config: FixtureConfig): DependencyTables => {
         little,
       ),
     ),
+    definedBlock,
   ];
-  const versym = Buffer.alloc(symbols.length * 2);
+  const versym = Buffer.alloc(symbolCount * 2);
   write16(versym, 0, 0, little);
   imports.forEach((entry, index) => {
     write16(versym, (index + 1) * 2, entry.version ?? 1, little);
@@ -585,10 +570,10 @@ const buildDependencyTables = (config: FixtureConfig): DependencyTables => {
     versym,
     hash: config.omitHash
       ? Buffer.alloc(0)
-      : sysvHash(symbols.length, little, sysvHashEntryBytes(config)),
+      : sysvHash(symbolCount, little, sysvHashEntryBytes(config)),
     gnuHashBytes: config.gnuHash
       ? gnuHashTable(
-          symbols.length,
+          symbolCount,
           bits,
           little,
           config.gnuEmptyBuckets
@@ -838,7 +823,6 @@ const writeDependencyPrograms = (
   if (config.interpreter !== null)
     add(3, 4, layout.interpOff, tables.interpBytes.length, 1);
   if (config.splitLoadAtHash) {
-    // Adjacent, identity-mapped loads: the .hash table crosses their boundary.
     const split = layout.hashOff + 8;
     add(1, 5, 0, split, 1);
     add(1, 5, split, layout.fileSize - split, 1);
@@ -995,7 +979,6 @@ const writeDependencySections = (
       row[2],
       row[3],
       row[0] === config.displacedSection ? layout.fileSize * 2 : row[4],
-      // A multiple of both symbol entry sizes, so the size stays a plausible count.
       row[0] === config.oversizedSection
         ? layout.fileSize * 48
         : (config.sectionSizes[row[0]] ?? row[5]),
@@ -1006,10 +989,6 @@ const writeDependencySections = (
   });
 };
 
-/**
- * Synthetic ET_EXEC/ET_DYN image with identity-mapped PT_LOAD so DT_* virtual
- * addresses equal file offsets. Section headers are optional.
- */
 export const elfDependencyFixture = (
   options: ElfDependencyFixtureOptions = {},
 ): Buffer => {

@@ -25,7 +25,6 @@ const MIB = 1024 * 1024;
 describe("HopperClient protocol", () => {
   it("refuses a method its installed table has no contract for instead of throwing", async () => {
     const launcher = new FixtureLauncher();
-    // The type argument names the transport table, but none is installed.
     const client = new HopperClient<TransportReplyContracts>({
       launcher,
       startupTimeoutMs: 1_000,
@@ -250,40 +249,53 @@ describe("HopperClient response lifecycle", () => {
 
   it.each([
     ["malformed", "HopperProtocolError"],
-    ["invalid_utf8", "HopperProtocolError"],
+    [
+      "invalid_utf8",
+      "HopperProtocolError",
+      "Hopper bridge response is not valid UTF-8",
+    ],
     ["invalid_utf8_split", "HopperProtocolError"],
     ["invalid_utf8_end", "HopperProtocolError"],
     ["valid_utf8_end", "HopperProcessError"],
-    ["wrong_id", "HopperProtocolError"],
+    [
+      "wrong_id",
+      "HopperProtocolError",
+      "Hopper returned an unknown response id",
+    ],
     ["wrong_event_id", "HopperProtocolError"],
     ["malformed_event", "HopperProtocolError"],
     ["remote_error", "HopperRemoteError"],
     ["exit", "HopperProcessError"],
-  ])("projects %s as %s", async (method, expectedTag) => {
-    const launcher = new FixtureLauncher();
-    const client = await startClient(launcher);
-    const result = await client.callTool(method);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error._tag).toBe(expectedTag);
-      if (result.error._tag === "HopperRemoteError")
-        expect(result.error).toMatchObject({
-          operation: method,
-          requestId: (await launcher.waitForRequest(method)).id,
+  ])(
+    "projects %s as %s",
+    async (method, expectedTag, expectedMessage?: string) => {
+      const launcher = new FixtureLauncher();
+      const client = await startClient(launcher);
+      const result = await client.callTool(method);
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error._tag).toBe(expectedTag);
+        if (expectedMessage !== undefined)
+          expect(result.error.message).toBe(expectedMessage);
+        if (result.error._tag === "HopperRemoteError")
+          expect(result.error).toMatchObject({
+            operation: method,
+            requestId: (await launcher.waitForRequest(method)).id,
+          });
+      }
+      if (expectedTag === "HopperProtocolError") {
+        await client.close();
+        const child = launcher.processes.at(-1);
+        expect({
+          exitCode: child?.exitCode,
+          signalCode: child?.signalCode,
+        }).toEqual({
+          exitCode: 0,
+          signalCode: null,
         });
-    }
-    if (expectedTag === "HopperProtocolError") {
-      await client.close();
-      const child = launcher.processes.at(-1);
-      expect({
-        exitCode: child?.exitCode,
-        signalCode: child?.signalCode,
-      }).toEqual({
-        exitCode: 0,
-        signalCode: null,
-      });
-    }
-  });
+      }
+    },
+  );
 
   it("preserves a sanitized bridge exception diagnostic", async () => {
     const launcher = new FixtureLauncher();
@@ -384,8 +396,6 @@ describe("HopperClient reply framing", () => {
   });
 
   it("returns a ceiling seed refused after startup as a configuration error", async () => {
-    // A malformed seed covered by an override at startup is refused by the
-    // runtime view once that override is reset.
     const refusal = new ConfigurationError("invalid bridge ceiling seed");
     let seedRefused = false;
     const setting = (value: number) => ({
@@ -400,8 +410,6 @@ describe("HopperClient reply framing", () => {
       bridgeMaxRequestBytes: setting(16 * MIB),
       bridgeMaxReplyBytes: setting(4 * MIB),
     });
-    // The gate holds the active reply, so the second request stays queued
-    // until the seed is refused and is written outside its caller's context.
     const active = client.callTool("echo", { label: "active", gate: "held" });
     const held = await launcher.waitForRequest("echo", "held");
     const queued = client.callTool("echo", { label: "queued" });
@@ -421,8 +429,6 @@ describe("HopperClient reply framing", () => {
   });
 
   it("shuts the bridge down under the session's ceilings after its seed is refused", async () => {
-    // Cleanup must not depend on the current settings: a refused seed would
-    // otherwise block the shutdown that releases Hopper's document and files.
     const refusal = new ConfigurationError("invalid bridge ceiling seed");
     let seedRefused = false;
     const setting = (value: number) => ({
@@ -449,7 +455,6 @@ describe("HopperClient reply framing", () => {
   });
 
   it("bounds each reply by the ceiling its own request admitted", async () => {
-    // The getter-backed runtime setting reads whichever caller admits next.
     const limit = { maximumBytes: 4 * MIB, source: "runtime" as const };
     const launcher = new FixtureLauncher();
     const client = await startClient(launcher, { bridgeMaxReplyBytes: limit });
@@ -528,7 +533,6 @@ describe("HopperClient operational diagnostics", () => {
       const projected = projectAnalysisError(result.error);
       expect(projected).toMatchObject({
         code: "provider_unavailable",
-        // The same call does not relaunch the bridge; restart it first.
         retryable: false,
         details: {
           stage: "analysis",
@@ -576,8 +580,6 @@ describe("HopperClient operational diagnostics", () => {
         !(queuedResult.error instanceof HopperProcessError)
       )
         throw new Error("Expected correlated provider process errors");
-      // Socket loss may be observed before the separate child-exit event.
-      // The immutable reply must preserve what was known when it settled.
       expect(["unreachable", "exited"]).toContain(
         hangingResult.error.providerState,
       );

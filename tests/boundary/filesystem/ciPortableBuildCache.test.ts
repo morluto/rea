@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import {
-  cp,
   mkdir,
   readFile,
   readdir,
@@ -16,6 +15,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 
 const script = fileURLToPath(
   new URL("../../../scripts/ci/portable-build-cache.mjs", import.meta.url),
@@ -29,7 +29,7 @@ const manifestName = "portable-build-cache.json";
 
 function run(
   root: string,
-  mode: "key" | "snapshot",
+  mode: "key" | "snapshot" | "static",
   input: unknown = plan,
   environment: NodeJS.ProcessEnv = {},
 ) {
@@ -108,6 +108,41 @@ it("publishes only current task companions without changing the source cache or 
     before.filter(([name]) => name?.startsWith(second.hash)),
   );
   expect(await inventory(root, ".turbo/cache")).toEqual(before);
+});
+
+it("stages the recorded static graph and drops a restored snapshot on invalid context", async () => {
+  const root = await fixture();
+  await entry(root, first.hash);
+  await entry(root, second.hash);
+  const context = {
+    version: 1,
+    sourceSha: "a".repeat(40),
+    sourceClean: true,
+    nodeVersion: process.version,
+    npmVersion: "test",
+    turboVersion: "test",
+    platform: process.platform,
+    architecture: process.arch,
+    taskHashes: { compile: first.hash },
+  };
+  expect(run(root, "snapshot").status).toBe(0);
+  const result = run(root, "static", context);
+  expect(result.status, result.stderr).toBe(0);
+  expect(await payload(root)).toEqual(
+    (await inventory(root, ".turbo/cache")).filter(([name]) =>
+      name?.startsWith(first.hash),
+    ),
+  );
+  expect(await coverage(root)).toEqual({
+    version: 1,
+    tasks: [{ ...first, available: true }],
+  });
+  expect(run(root, "static", { ...context, sourceSha: "invalid" }).status).toBe(
+    1,
+  );
+  await expect(readdir(join(root, output))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("retains existing cross-run keys independent of plan order and invalidates changed task hashes", async () => {
@@ -358,6 +393,9 @@ async function workflowFixture(historyKiB: number) {
       ),
     );
   const planCommand = action.runs.steps.find((step) => step.id === "plan")?.run;
+  const restoreCommand = action.runs.steps.find(
+    (step) => step.id === "hydrate",
+  )?.run;
   const stageCommand = workflow.jobs.build.steps.find(
     (step) => step.name === "Stage current portable build task cache",
   )?.run;
@@ -369,11 +407,7 @@ async function workflowFixture(historyKiB: number) {
     join(root, "node_modules"),
     "junction",
   );
-  await mkdir(join(root, "scripts/ci"), { recursive: true });
-  await writeFile(
-    join(root, "scripts/ci/portable-build-cache.mjs"),
-    await readFile(script),
-  );
+  await copyScriptsWithImports(["scripts/ci/portable-build-cache.mjs"], root);
   await writeFile(join(root, "input.bin"), randomBytes(192 * 1024));
   await writeFile(
     join(root, "package.json"),
@@ -452,7 +486,7 @@ await writeFile("out/" + name + ".bin", bytes.subarray(0, (name === "seed" ? ${h
     expect(result.status, result.stdout + result.stderr).toBe(expectedStatus);
     return expectedStatus === 0 ? result.stdout : result.stdout + result.stderr;
   };
-  return { root, planCommand, stageCommand, execute };
+  return { root, planCommand, restoreCommand, stageCommand, execute };
 }
 
 it.skipIf(process.platform === "win32").each([
@@ -462,11 +496,10 @@ it.skipIf(process.platform === "win32").each([
 ])(
   "stages and restores current build entries through the real workflow (history=$historyKiB KiB, evictAll=$evictAll)",
   async ({ historyKiB, evictAll }) => {
-    const { root, planCommand, stageCommand, execute } =
+    const { root, planCommand, restoreCommand, stageCommand, execute } =
       await workflowFixture(historyKiB);
     execute(planCommand);
-    // Exercise eviction at build startup, after building, and complete cache
-    // loss. All are cache misses; successful build artifacts remain required.
+    execute(restoreCommand);
     execute("npm run --silent seed:prepare");
     const prepared = execute("npm run --silent test:prepare");
     expect(prepared).toContain("2 successful, 2 total");
@@ -513,9 +546,7 @@ it.skipIf(process.platform === "win32").each([
         ),
       );
     await rm(join(root, ".turbo/cache"), { recursive: true });
-    await cp(join(root, output), join(root, ".turbo/cache"), {
-      recursive: true,
-    });
+    execute(restoreCommand);
     await rm(join(root, "out"), { recursive: true });
     const restored = execute("npm run --silent test:prepare");
     expect(restored).toContain(`Cached:    ${hits} cached, 2 total`);

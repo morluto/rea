@@ -83,7 +83,6 @@ type EdgeSemantic = Omit<ApplicationEdge, "edge_id">;
 const edgeId = (edge: EdgeSemantic): string =>
   `jag_edge_${digestCanonicalValue(edge, "JavaScript Application Graph")}`;
 
-/** The issue sink shared by schema refinement and stepwise checking. */
 type GraphIssueContext = Pick<z.RefinementCtx, "addIssue">;
 
 const checkEvidenceNormalization = (
@@ -138,11 +137,7 @@ const sourceMapObservationMatchesIdentity = (
   const sourceDigest = identity.source_sha256;
   const hasKnownSourceDigest = sourceDigest !== null;
   const contentAvailable = properties.content_available;
-  const sourceDigests = [
-    properties.content_sha256,
-    // Older graph producers used `source_sha256` for the same source-map fact.
-    properties.source_sha256,
-  ];
+  const sourceDigests = [properties.content_sha256, properties.source_sha256];
   return (
     sourceDigests.every(
       (digest) => (digest ?? sourceDigest) === sourceDigest,
@@ -413,14 +408,12 @@ const checkGraphInvariants = (
     });
 };
 
-/** Strict JavaScript Application Graph with verified commitments. */
 export const javascriptApplicationGraphSchema =
   javascriptApplicationGraphRecordSchema.superRefine(checkGraphInvariants);
 
 const javascriptApplicationGraphContentSchema =
   javascriptApplicationGraphInputSchema.superRefine(checkGraphContent);
 
-/** Fully validated JavaScript Application Graph. */
 export type JavaScriptApplicationGraph = z.infer<
   typeof javascriptApplicationGraphSchema
 >;
@@ -431,7 +424,6 @@ export type ApplicationGraphComparisonSource = {
   readonly graph: JavaScriptApplicationGraph;
 };
 
-/** Build one normalized application entity and derive all semantic IDs. */
 export const createJavaScriptApplicationNode = (
   input: unknown,
   qualifyEvidence?: (
@@ -439,8 +431,6 @@ export const createJavaScriptApplicationNode = (
   ) => ApplicationGraphEvidence,
 ): ApplicationNode => {
   const parsed = applicationNodeInputSchema.parse(input);
-  // These properties are newly parsed and exclusively owned. Authenticate
-  // them before the observation/node schemas and final graph validate again.
   for (const observation of parsed.observations)
     freezeJsonSnapshot(observation.properties);
   const identity = normalizeIdentity(parsed.identity);
@@ -467,7 +457,6 @@ export const createJavaScriptApplicationNode = (
   });
 };
 
-/** Merge authenticated entities, retaining every distinct observation. */
 export const mergeJavaScriptApplicationNodes = (
   nodes: readonly ApplicationNode[],
 ): ApplicationNode[] => {
@@ -504,7 +493,6 @@ export const mergeJavaScriptApplicationNodes = (
   );
 };
 
-/** Build one normalized directed relationship and derive its semantic ID. */
 export const createJavaScriptApplicationEdge = (
   input: unknown,
   qualifyEvidence?: (
@@ -526,7 +514,6 @@ export const createJavaScriptApplicationEdge = (
   });
 };
 
-/** Normalize a complete graph and derive its top-level semantic ID. */
 export const createJavaScriptApplicationGraph = (
   input: unknown,
 ): JavaScriptApplicationGraph => {
@@ -556,7 +543,6 @@ const normalizeGraphInput = (
 
 const validatedImmutableApplicationGraphs = new WeakSet<object>();
 
-/** Clone and validate synchronously, then return steps to seal the owned graph. */
 export const createImmutableJavaScriptApplicationGraphSteps = (
   input: unknown,
 ): Generator<void, JavaScriptApplicationGraph> =>
@@ -569,12 +555,6 @@ const applicationGraphContainerSchema =
     edges: arrayContainerSchema(applicationGraphShape.edges),
   });
 
-/**
- * Seal a graph whose input the caller transfers: the caller neither retains nor
- * mutates any part of it afterwards. Only the graph's own fields are validated
- * synchronously; nodes and edges are validated, checked, hashed and frozen in
- * steps, because doing so at once held the event loop for large applications.
- */
 export const sealTransferredJavaScriptApplicationGraphSteps = (
   input: unknown,
 ): Generator<void, JavaScriptApplicationGraph> =>
@@ -609,8 +589,6 @@ function* parseAndSealApplicationGraphSteps(
       invalid = true;
     },
   });
-  // An invalid owned graph is a construction defect; report it with the exact
-  // issues the content schema produces.
   if (invalid) {
     javascriptApplicationGraphContentSchema.parse(content);
     throw new TypeError("Application graph checks disagree with its schema");
@@ -629,7 +607,6 @@ function* sealValidatedApplicationGraphSteps(
   return graph;
 }
 
-/** Recognize the exact completely sealed graph produced by the owned factory. */
 export const isValidatedImmutableJavaScriptApplicationGraph = (
   value: unknown,
 ): value is JavaScriptApplicationGraph =>
@@ -637,12 +614,10 @@ export const isValidatedImmutableJavaScriptApplicationGraph = (
   value !== null &&
   validatedImmutableApplicationGraphs.has(value);
 
-/** Parse a stored graph and reject stale IDs. */
 export const parseJavaScriptApplicationGraph = (
   input: unknown,
 ): JavaScriptApplicationGraph => javascriptApplicationGraphSchema.parse(input);
 
-/** Compute the byte-stable SHA-256 commitment of a verified graph. */
 export const computeJavaScriptApplicationGraphSha256 = (
   input: unknown,
 ): string =>

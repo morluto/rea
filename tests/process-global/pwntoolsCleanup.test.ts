@@ -114,8 +114,6 @@ it.runIf(supportedHost)(
     );
     const output = result.error.capturedOutput?.stdout;
     if (!output) throw new Error("Expected retained truncated worker output");
-    // The cleanup owner also retains a bounded worker snapshot for its own
-    // failed-close receipt. Generic primary history must not add a third copy.
     expect(projected).toHaveProperty(
       "details.diagnostics.cleanup_error.details.diagnostics.captured_output.stdout",
       output,

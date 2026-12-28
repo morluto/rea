@@ -10,13 +10,10 @@ import { registerContractCommand } from "./contractCommand.js";
 import {
   analyzeWithService,
   bindProviderInspection,
+  inspectProviderPath,
 } from "./contractCommandRunners.js";
-import { finishCliEvidenceCommand } from "./cliEvidenceCallerPath.js";
-import { projectCliAnalysisResult } from "./projectCliAnalysisResult.js";
-import { deliverCliAnalysisEvidence } from "./analysisEvidenceDelivery.js";
 import type { CliInstance } from "./types.js";
 
-/** Expose the same explicit Apktool requests through one-shot CLI commands. */
 export const registerApktoolCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -45,8 +42,6 @@ export const registerApktoolCommands = (
     {
       description:
         "Decode one APK's manifest, metadata, and string resources with apktool",
-      // The contract admits a relative path, resolved by the provider from
-      // the working directory, so the CLI passes it on as spelled.
       positionals: ["path"],
       jsonText: ["producer_limits"],
       fields: {
@@ -62,37 +57,12 @@ export const registerApktoolCommands = (
         },
         view: {
           description:
-            "JSON android-resources strings or manifest view; requires --detail summary and --evidence_output",
+            "JSON android-resources strings, manifest, or resource_ids view; requires --detail summary and --evidence_output",
         },
       },
       evidenceDelivery: true,
       viewDelivery: { invalidJson: "view must be valid JSON" },
     },
-    (input, { operation, signal, delivery }) => {
-      // Delivery fields select the reply; the decode takes the rest.
-      const owned = run("decode_android_resources")();
-      const analyze = () => owned.inspect(input, { signal });
-      if (delivery === undefined)
-        return finishCliEvidenceCommand(
-          input.path,
-          analyze,
-          owned,
-          "apktool",
-          operation,
-          signal,
-        ).then(projectCliAnalysisResult);
-      return deliverCliAnalysisEvidence({
-        callerInputPath: input.path,
-        run: analyze,
-        service: owned,
-        providerId: "apktool",
-        operation,
-        signal,
-        detail: delivery.detail,
-        evidenceOutput: delivery.evidenceOutput,
-        rerunRecoversResult: delivery.rerunRecoversResult,
-        ...(delivery.view === undefined ? {} : { view: delivery.view }),
-      });
-    },
+    inspectProviderPath(run("decode_android_resources"), "apktool"),
   );
 };

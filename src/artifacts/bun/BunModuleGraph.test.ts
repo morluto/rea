@@ -2,10 +2,8 @@ import {
   DEFAULT_BUN_READER_LIMITS,
   type BunReaderLimits,
 } from "../../domain/artifactReaderLimits.js";
-import { open, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { bufferByteSource } from "../../domain/byteSource.js";
 import { expect, it, vi } from "vitest";
-import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import {
   CPU_ARM64,
   CPU_X86_64,
@@ -16,6 +14,7 @@ import { decodeBunModuleGraph } from "./BunModuleGraphMembers.js";
 import {
   locateBunGraphFixture,
   BUN_FIXTURE_GRAPH_SUFFIX_BYTES,
+  BUN_FIXTURE_TRAILER,
   bunModuleGraphPayload,
   bunPrefixedPayload,
   machoBunSection,
@@ -24,7 +23,6 @@ import {
   elfBunSection,
   elfAppendedBunPayload,
   elfPrefix,
-  observeBunFixtureReads,
 } from "./BunStandalone.fixture.js";
 
 const presentGraphFailure = (
@@ -35,60 +33,38 @@ const presentGraphFailure = (
   failure: { reason, message: expect.stringContaining(text) },
 });
 
-async function locate(bytes: Buffer) {
-  const path = join(await createTestTempDirectory("rea-bun-parser-"), "app");
-  await writeFile(path, bytes);
-  const handle = await open(path, "r");
-  try {
-    const result = await locateBunGraphFixture(handle, bytes.length);
-    if (result.status === "present" && result.graph !== undefined) {
-      const graph = result.graph;
-      return {
-        ...result,
-        graph: {
-          ...graph,
-          data: {
-            length: graph.data.length,
-            read: async (offset: number, length: number) =>
-              Buffer.from(
-                bytes.subarray(
-                  graph.payloadOffset + offset,
-                  graph.payloadOffset + offset + length,
-                ),
-              ),
-          },
-        },
-      };
-    }
-    return result;
-  } finally {
-    await handle.close();
-  }
+const locate = (bytes: Buffer) =>
+  locateBunGraphFixture(bufferByteSource(bytes));
+
+async function probe(bytes: Buffer, limits?: BunReaderLimits) {
+  const input = bufferByteSource(bytes, 0);
+  let bytesRead = 0;
+  const result = await probeBunStandaloneGraph(
+    {
+      size: input.size,
+      async readRange(offset, length) {
+        const range = await input.readRange(offset, length);
+        bytesRead += range.length;
+        return range;
+      },
+    },
+    undefined,
+    limits,
+  );
+  return { result, bytesRead };
 }
 
-/** Probe while counting bytes read through the handle. */
-async function probe(bytes: Buffer, limits?: BunReaderLimits) {
-  const path = join(await createTestTempDirectory("rea-bun-parser-"), "app");
-  await writeFile(path, bytes);
-  const handle = await open(path, "r");
-  let bytesRead = 0;
-  const counted = observeBunFixtureReads(handle, (count) => {
-    bytesRead += count;
+it("reports lost read coverage when the Bun carrier ends inside an admitted range", async () => {
+  await expect(
+    probeBunStandaloneGraph({
+      size: 128,
+      readRange: async () => Buffer.alloc(0),
+    }),
+  ).rejects.toMatchObject({
+    reason: "integrity",
+    integrityCheck: "read-coverage",
   });
-  try {
-    return {
-      result: await probeBunStandaloneGraph(
-        counted,
-        bytes.length,
-        undefined,
-        limits,
-      ),
-      bytesRead,
-    };
-  } finally {
-    await handle.close();
-  }
-}
+});
 
 it.each([
   ["Mach-O", machoBunSection],
@@ -212,6 +188,29 @@ it.each(["bun-1.3.3", "bun-1.3.9"] as const)(
   },
 );
 
+it("names the loaders added in Bun 1.5.0 and leaves an undefined one unknown", async () => {
+  const result = await locate(
+    machoBunSection(
+      bunPrefixedPayload(
+        bunModuleGraphPayload({
+          modules: [22, 23, 24, 25, 26, 27].map((loader) => ({ loader })),
+        }),
+      ),
+    ),
+  );
+  if (result.status !== "present" || !result.graph)
+    throw new Error("missing graph");
+  const { modules } = await decodeBunModuleGraph(result.graph);
+  expect(modules.map((m) => [m.loader, m.loaderName])).toEqual([
+    [22, "binary"],
+    [23, "empty"],
+    [24, "copy"],
+    [25, "local-css"],
+    [26, "global-css"],
+    [27, null],
+  ]);
+});
+
 it.each([
   [
     { modules: [{ contentsPointer: { offset: 99999, length: 1 } }] },
@@ -240,8 +239,83 @@ it("recognizes a truncated section as truncated", async () => {
   );
   expect(result).toMatchObject({
     status: "present",
-    failure: { reason: "truncated" },
+    failure: {
+      reason: "truncated",
+      message: expect.stringContaining(
+        "Bun standalone module graph is truncated:",
+      ),
+    },
   });
+});
+
+it.each([BUN_FIXTURE_TRAILER.length, 32, BUN_FIXTURE_GRAPH_SUFFIX_BYTES - 1])(
+  "reports a trailer-bearing %i-byte file as truncated before its fixed suffix",
+  async (length) => {
+    const bytes = Buffer.concat([
+      Buffer.alloc(length - BUN_FIXTURE_TRAILER.length, 0x61),
+      BUN_FIXTURE_TRAILER,
+    ]);
+    expect((await probe(bytes)).result).toMatchObject(
+      presentGraphFailure(
+        "truncated",
+        "Bun standalone module graph is truncated:",
+      ),
+    );
+  },
+);
+
+it("leaves a short file without the Bun trailer sentinel absent", async () => {
+  expect((await probe(Buffer.alloc(47, 0x61))).result).toEqual({
+    status: "absent",
+  });
+});
+
+const cutBunTrailer = (keptBytes: number, diverge = false): Buffer => {
+  const bytes = elfAppendedBunPayload(
+    bunModuleGraphPayload({ modules: [{ name: "main.js" }] }),
+  );
+  const cut = Buffer.from(
+    bytes.subarray(0, bytes.length - (BUN_FIXTURE_TRAILER.length - keptBytes)),
+  );
+  if (diverge) cut[cut.length - 1] = 0x58;
+  return cut;
+};
+
+it.each([10, 11, 12, 13, 14, 15])(
+  "reports a file cut after %i bytes of the Bun trailer as truncated",
+  async (keptBytes) => {
+    expect((await probe(cutBunTrailer(keptBytes))).result).toMatchObject(
+      presentGraphFailure("truncated", "trailer is truncated"),
+    );
+  },
+);
+
+it.each([1, 5, 9])(
+  "keeps a file ending after %i bytes of the Bun trailer without a graph",
+  async (keptBytes) => {
+    expect((await probe(cutBunTrailer(keptBytes))).result).toEqual({
+      status: "absent",
+    });
+  },
+);
+
+it.each([1, 5, 10, 15])(
+  "does not claim a Bun trailer prefix that differs at byte %i",
+  async (keptBytes) => {
+    expect((await probe(cutBunTrailer(keptBytes, true))).result).toEqual({
+      status: "absent",
+    });
+  },
+);
+
+it("reports a short file ending inside the Bun trailer as truncated", async () => {
+  const bytes = Buffer.concat([
+    Buffer.alloc(32, 0x61),
+    BUN_FIXTURE_TRAILER.subarray(0, 10),
+  ]);
+  expect((await probe(bytes)).result).toMatchObject(
+    presentGraphFailure("truncated", "trailer is truncated"),
+  );
 });
 
 it("locates the legacy trailer before its final carrier length", async () => {
@@ -381,8 +455,6 @@ it.each(["thin", "universal"] as const)(
     const size = BigInt(payload.length) + 1n;
     malformed.writeBigUInt64LE(size, segment + 32);
     malformed.writeBigUInt64LE(size, segment + 48);
-    // The universal fixture pads after the slice. The excess byte is outside
-    // the slice even when the outer file has bytes at that offset.
     const { result } = await probe(wrap(malformed));
     expect(result).toMatchObject(
       presentGraphFailure("malformed", "segment range is outside the file"),
@@ -507,8 +579,6 @@ it("keeps refused FAT bytes outside the appended graph fallback", async () => {
     },
   });
 
-  // The footer is outside, but its reported data begins one byte in the
-  // refused slice. Both the footer and the full graph span must be eligible.
   const overlapping = Buffer.from(outside);
   const offsets = overlapping.length - BUN_FIXTURE_GRAPH_SUFFIX_BYTES;
   overlapping.writeBigUInt64LE(
@@ -569,6 +639,29 @@ it.each([
   },
 );
 
+it.each([
+  ["an unsupported version", (bytes: Buffer) => bytes.writeUInt32LE(0, 20)],
+  [
+    "a header smaller than the fixed fields",
+    (bytes: Buffer) => bytes.writeUInt16LE(63, 52),
+  ],
+  [
+    "a header extending past EOF",
+    (bytes: Buffer) => bytes.writeUInt16LE(bytes.length + 1, 52),
+  ],
+] as const)(
+  "does not claim a Bun section in an ELF image with %s",
+  async (_reason, invalidate) => {
+    const bytes = elfBunSection(
+      bunPrefixedPayload(
+        bunModuleGraphPayload({ modules: [{ name: "main.js" }] }),
+      ),
+    );
+    invalidate(bytes);
+    expect((await probe(bytes)).result).toEqual({ status: "absent" });
+  },
+);
+
 it("requires PE raw section padding to fit before reading a Bun graph", async () => {
   const payload = bunPrefixedPayload(
     bunModuleGraphPayload({ modules: [{ name: "main.js" }] }),
@@ -578,8 +671,6 @@ it("requires PE raw section padding to fit before reading a Bun graph", async ()
     status: "present",
     claim: { carrier: "pe-section" },
   });
-  // Only file-alignment padding is missing. The complete virtual section and
-  // the rest of the PE declarations are byte-identical to the valid control.
   expect((await probe(valid.subarray(0, -1))).result).toMatchObject(
     presentGraphFailure("truncated", "past the end of the file"),
   );
@@ -749,4 +840,184 @@ it("preserves Bun metadata UTF-8 text and keeps undecodable bytes as hex", async
     { text: null, hex: "c328" },
   ]);
   expect(decoded.compileExecArgv).toEqual({ text: null, hex: "ff" });
+});
+
+it.each([
+  ["bun-1.3.9", 0, "binary"],
+  ["bun-1.3.9", 1, "latin1"],
+  ["bun-1.3.9", 2, "utf16"],
+  ["bun-1.3.3", 2, "utf8"],
+] as const)(
+  "names %s module encoding %i as %s",
+  async (revision, encoding, encodingName) => {
+    const result = await locate(
+      elfAppendedBunPayload(
+        bunModuleGraphPayload({
+          revision,
+          modules: [
+            {
+              name: "/$bunfs/root/main.js",
+              contents: Buffer.from("\u00e9 = 1", "utf16le"),
+              encoding,
+            },
+          ],
+        }),
+      ),
+    );
+    if (result.status !== "present" || !result.graph)
+      throw new Error("missing graph");
+    const module = (await decodeBunModuleGraph(result.graph)).modules[0]!;
+    expect(module).toMatchObject({ encoding, encodingName });
+  },
+);
+
+const truncatedBun = () => {
+  const payload = bunModuleGraphPayload({ modules: [{ name: "main.js" }] });
+  const withLength = (
+    declared: bigint,
+    section = bunPrefixedPayload(payload),
+  ) => {
+    section.writeBigUInt64LE(declared);
+    return section;
+  };
+  const inMacho = (section: Buffer) => {
+    const bytes = machoBunSection(section);
+    return { bytes, start: bytes.length - section.length };
+  };
+  const elfWithField = (field: number, value: number) => {
+    const bytes = elfBunSection(bunPrefixedPayload(payload));
+    bytes.writeBigUInt64LE(BigInt(value), bytes.length - 64 + field);
+    return bytes;
+  };
+  const elfLength = elfBunSection(bunPrefixedPayload(payload)).length;
+  const elfStart = 64 + "\0.shstrtab\0.bun\0".length;
+  const elfDeclared = elfLength - elfStart + 1;
+  const pe = peBunSection(bunPrefixedPayload(payload));
+  const shortTrailer = Buffer.concat([
+    Buffer.alloc(4, 0x61),
+    BUN_FIXTURE_TRAILER,
+  ]);
+  const appended = elfAppendedBunPayload(payload);
+  const overstated = appended.length + 12;
+  appended.writeBigUInt64LE(
+    BigInt(overstated - BUN_FIXTURE_GRAPH_SUFFIX_BYTES),
+    appended.length - BUN_FIXTURE_GRAPH_SUFFIX_BYTES,
+  );
+
+  const lengthPrefix = inMacho(Buffer.from([1, 2]));
+  const oversized = inMacho(withLength(BigInt(payload.length + 1)));
+  const shortSection = inMacho(withLength(12n, Buffer.alloc(16)));
+  const undersized = inMacho(withLength(12n));
+  return [
+    {
+      name: "a section shorter than its length prefix",
+      bytes: lengthPrefix.bytes,
+      field: "length-prefix",
+      offset: lengthPrefix.start,
+      extent: [2, 8],
+    },
+    {
+      name: "a length one byte past the Mach-O section",
+      bytes: oversized.bytes,
+      field: "mach-o-section",
+      offset: oversized.start,
+      extent: [payload.length + 8, payload.length + 9],
+    },
+    {
+      name: "a Mach-O section shorter than a small declared length",
+      bytes: shortSection.bytes,
+      field: "mach-o-section",
+      offset: shortSection.start,
+      extent: [16, 20],
+    },
+    {
+      name: "a length too small to hold the trailer",
+      bytes: undersized.bytes,
+      field: "trailer",
+      offset: undersized.start + 8,
+      extent: [12, BUN_FIXTURE_GRAPH_SUFFIX_BYTES],
+    },
+    {
+      name: "an ELF section one byte past the file",
+      bytes: elfWithField(32, elfDeclared),
+      field: "elf-section",
+      offset: elfStart,
+      extent: [elfDeclared - 1, elfDeclared],
+    },
+    {
+      name: "an ELF section that starts past the file",
+      bytes: elfWithField(24, elfLength + 16),
+      field: "elf-section",
+      offset: elfLength + 16,
+      extent: [0, payload.length + 8],
+    },
+    {
+      name: "a PE section cut by the end of the file",
+      bytes: pe.subarray(0, -4),
+      field: "pe-section",
+      offset: pe.length - 512,
+      extent: [508, 512],
+    },
+    {
+      name: "a trailer without room for the graph suffix",
+      bytes: shortTrailer,
+      field: "trailer",
+      offset: 0,
+      extent: [shortTrailer.length, BUN_FIXTURE_GRAPH_SUFFIX_BYTES],
+    },
+    {
+      name: "a trailer cut by the end of the file",
+      bytes: Buffer.concat([
+        Buffer.alloc(32, 0x61),
+        BUN_FIXTURE_TRAILER.subarray(0, 10),
+      ]),
+      field: "trailer",
+      offset: 32,
+      extent: [10, BUN_FIXTURE_TRAILER.length],
+    },
+    {
+      name: "a trailer that claims more bytes than the file",
+      bytes: appended,
+      field: "trailer",
+      offset: 0,
+      extent: [appended.length, overstated],
+    },
+  ] as const;
+};
+
+it.each(truncatedBun())(
+  "reports the offset and extent of $name",
+  async ({ bytes, field, offset, extent }) => {
+    const [availableBytes, requiredBytes] = extent;
+    expect(await locate(bytes)).toMatchObject({
+      status: "present",
+      failure: {
+        reason: "truncated",
+        parseFailure: {
+          kind: "truncated",
+          format: "bun-standalone",
+          field,
+          offset,
+          extent: { availableBytes, requiredBytes },
+        },
+      },
+    });
+  },
+);
+
+it("omits the extent of a Bun length that is not a safe integer", async () => {
+  const section = bunPrefixedPayload(
+    bunModuleGraphPayload({ modules: [{ name: "main.js" }] }),
+  );
+  section.writeBigUInt64LE(BigInt(Number.MAX_SAFE_INTEGER) + 100n);
+  const bytes = machoBunSection(section);
+  const result = await locate(bytes);
+  if (result.status !== "present" || result.failure === undefined)
+    throw new Error("Expected a truncated Bun section");
+  expect(result.failure.parseFailure).toMatchObject({
+    kind: "truncated",
+    field: "mach-o-section",
+    offset: bytes.length - section.length,
+  });
+  expect(result.failure.parseFailure).not.toHaveProperty("extent");
 });

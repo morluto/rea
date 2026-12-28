@@ -1,3 +1,4 @@
+import { stringOrNull as text } from "../../../domain/stringOrNull.js";
 import { prefixedCanonicalId } from "../../../domain/canonicalDigest.js";
 import { decodeStrictUtf8 } from "../../../domain/strictUtf8.js";
 import { getHeapStatistics } from "node:v8";
@@ -24,11 +25,7 @@ import {
   type TraceEvent,
 } from "../../../domain/playwrightTrace/playwrightTrace.js";
 import { captureObject } from "../CaptureRedaction.js";
-import {
-  CAPTURE_FORMAT,
-  CAPTURE_LIMITS,
-  CaptureFormatError,
-} from "../CaptureFormatError.js";
+import { CAPTURE_FORMAT, CaptureFormatError } from "../CaptureFormatError.js";
 import {
   parseCaptureJsonForRetainedTypes,
   type SelectiveCaptureJsonResult,
@@ -46,7 +43,6 @@ const RETAINED_TRACE_TYPES: ReadonlySet<string> = new Set([
   "screencast-frame",
 ]);
 
-const text = (value: unknown) => (typeof value === "string" ? value : null);
 const number = (value: unknown) =>
   value instanceof LosslessNumber ? recordedJsonNumber(value.value) : null;
 
@@ -86,7 +82,6 @@ const readRecord = (
     "Playwright trace",
     RETAINED_TRACE_TYPES,
     {
-      // Each parser node is charged against a share of the retained facts.
       maximumNodes: Math.floor(limits.facts_bytes / 256),
       maximumDepth: limits.nesting_depth,
       beforeMaterialize: () => ensureTraceHeapHeadroom(bytes.length, 64),
@@ -111,7 +106,6 @@ interface TraceStreamInput {
   readonly signal?: AbortSignal;
 }
 
-/** A member's facts remain provisional until its ZIP stream verifies CRC and size. */
 class TraceStreamRead {
   readonly stream: TraceStream;
   readonly pending: TraceEvent[] = [];
@@ -183,7 +177,6 @@ class TraceStreamRead {
         const { name, maximum } = cause.failure.limit;
         if (name !== "nesting-depth" && name !== "parser-nodes") throw cause;
         const nesting = name === "nesting-depth";
-        // Parser nodes are derived from facts_bytes, so that field recovers them.
         throw parseLimitConstraint(
           PLAYWRIGHT_TRACE_OPERATION,
           "memory",
@@ -333,10 +326,13 @@ class TraceStreamRead {
       ([type, count]) => ({ type, count }),
     );
     inventory.retain(this.stream);
-    for (const event of this.pending) inventory.events.push(event);
     return this.stream;
   }
 }
 
-export const readTraceStream = (input: TraceStreamInput) =>
-  new TraceStreamRead(input).read();
+export const readTraceStream = async (input: TraceStreamInput) => {
+  const reading = new TraceStreamRead(input);
+  const stream = await reading.read();
+  await input.inventory.commitStream(stream, reading.pending, input.signal);
+  return stream;
+};

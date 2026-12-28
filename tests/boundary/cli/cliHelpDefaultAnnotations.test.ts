@@ -3,10 +3,6 @@ import { describe, expect, it } from "vitest";
 import { createCli } from "../../../src/cli.js";
 import { serveInProcessCli as serve } from "../../support/cli/serveInProcessCli.js";
 
-/**
- * Options whose owning field already declares a schema default. The help
- * renderer appends that default, so the description must not restate it.
- */
 const singleDefaultOptions: readonly {
   readonly command: string;
   readonly options: readonly string[];
@@ -42,6 +38,19 @@ const optionLine = (help: string, option: string): string | undefined => {
     .find((candidate) => candidate.trimStart().startsWith(`${option} `));
   return line?.trim();
 };
+
+it("shows capture help even when the decoder heap setting is invalid", async () => {
+  const cli = createCli({
+    REA_LOG_LEVEL: "silent",
+    REA_CAPTURE_DECODER_OLD_GENERATION_MIB: "7",
+  });
+  const { stdout, exitCode } = await serve(cli, [
+    "inspect-web-network-capture",
+    "--help",
+  ]);
+  expect(exitCode).toBe(0);
+  expect(stdout).toContain("inspect-web-network-capture");
+});
 
 it("explains standalone Evidence import in command help", async () => {
   const { stdout, exitCode } = await serve(createCli({}), [

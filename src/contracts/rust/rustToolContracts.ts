@@ -9,7 +9,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
 import { evidenceResultOf } from "../toolOutputSchemaPrimitives.js";
 
-/** Static Rust dependency metadata is independent of active native-analysis providers. */
 export const RUST_TOOL_CONTRACTS = [
   {
     name: "inspect_rust_binary",

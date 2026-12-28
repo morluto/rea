@@ -1,6 +1,8 @@
 import type { FileMapping } from "../domain/virtualFileMapping.js";
 import {
   BinaryFormatFailure,
+  requireBinaryFileOffset,
+  truncatedBinaryFileRange,
   mappedFileOffset,
   type BinaryContainer,
 } from "../domain/binaryContainer.js";
@@ -19,37 +21,23 @@ const buildInfoSectionRange = (
     sectionFormat === "elf"
       ? "ELF build-info section"
       : "Mach-O build-info section";
-  const length = BigInt(fileSize);
-  if (offset < 0n || offset > length)
-    throw new BinaryFormatFailure(
-      "malformed",
-      `${label} range is outside the file`,
-      {
-        format,
-        field: label,
-        ...(offset >= BigInt(Number.MIN_SAFE_INTEGER) &&
-        offset <= BigInt(Number.MAX_SAFE_INTEGER)
-          ? { offset: Number(offset) }
-          : {}),
-      },
-    );
+  const start = requireBinaryFileOffset(fileSize, offset, format, label);
   if (size < 0n)
     throw new BinaryFormatFailure("malformed", `${label} size is negative`, {
       format,
-      offset: Number(offset),
+      offset: start,
       field: label,
     });
-  if (size > length - offset)
-    throw new BinaryFormatFailure(
-      "truncated",
-      `${label} range is outside the file`,
-      { format, offset: Number(offset), field: label },
-    );
-  return { address, offset: Number(offset), size: Number(size) };
+  if (size > BigInt(fileSize - start))
+    throw truncatedBinaryFileRange(fileSize, size, {
+      format,
+      field: label,
+      offset: start,
+    });
+  return { address, offset: start, size: Number(size) };
 };
 
 export interface GoBuildInfoSearchRange extends FileMapping {
-  /** Native file mapping containing inline strings after a named Mach-O header. */
   readonly inline_mapping?: FileMapping;
 }
 
@@ -94,13 +82,10 @@ const fallbackSearchRanges = (
     : [];
 };
 
-/** Go owns build-info section selection and validity; native readers only own container facts. */
 export const goBuildInfoSearch = (
   fileSize: number,
   container: BinaryContainer,
 ): readonly GoBuildInfoSearchRange[] => {
-  // The build-info section is declared once; a repeat leaves Go's reader
-  // with no defined choice, whatever the repeated sections contain.
   const selected = uniqueKeyed(
     keyedBy(container.sections, (section) =>
       section.format === "elf"

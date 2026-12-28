@@ -13,7 +13,6 @@ import {
 } from "../../../fixtures/nativeCommands.js";
 import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js";
 
-/** A thin arm64 image whose LC_ENCRYPTION_INFO_64 marks 0x4000-0x8000 as ciphertext. */
 const encryptedImage = (): Uint8Array => {
   const command = new Uint8Array(24);
   const view = new DataView(command.buffer);
@@ -71,7 +70,6 @@ it("reads encryption from the bound file and names the ciphertext bytes", async 
   );
 });
 
-/** Replay fixture output while appending to the target once lipo reads it. */
 class MutatingRunner extends NativeFixtureRunner {
   constructor(private readonly path: string) {
     super(thinLipo);
@@ -93,7 +91,6 @@ it("refuses facts when the file changes while the tools inspect it", async () =>
   });
 });
 
-/** Make only the admitted descriptor's close reject until released. */
 const failingClose = async (onClosed?: () => void) => {
   const probe = await open(await writeTarget(), "r");
   const prototype = Object.getPrototypeOf(probe) as FileHandle;
@@ -122,7 +119,6 @@ const failingClose = async (onClosed?: () => void) => {
   return state;
 };
 
-/** The finished report survives a failure that arrives after the read completed. */
 const expectRetainedReport = (error: AnalysisError) => {
   const report = inspectMachoSchema.parse(
     (error.partialObservation as { normalized_result?: unknown } | undefined)

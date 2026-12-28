@@ -4,6 +4,8 @@ import { buffer } from "node:stream/consumers";
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { AndroidBootImageArtifactReader } from "./AndroidBootImageArtifactReader.js";
 import {
   artifactFixedLimitFailure,
@@ -30,22 +32,18 @@ it("does not publish preparation metadata or coverage after carrier mutation", a
       return prepared;
     }
   }
-  const reader = new ChangedDuringPreparation(path);
+  const reader = closedAfterTest(new ChangedDuringPreparation(path));
   const onCoverage = vi.fn();
   let yielded = 0;
-  try {
-    await expect(
-      (async () => {
-        for await (const _entry of reader.entries(undefined, { onCoverage }))
-          yielded += 1;
-      })(),
-    ).rejects.toMatchObject({ reason: "integrity" });
-    expect(yielded).toBe(0);
-    expect(onCoverage).not.toHaveBeenCalled();
-    expect(reader.formatMetadata()).toBeUndefined();
-  } finally {
-    await reader.close();
-  }
+  await expect(
+    (async () => {
+      for await (const _entry of reader.entries(undefined, { onCoverage }))
+        yielded += 1;
+    })(),
+  ).rejects.toMatchObject({ reason: "integrity" });
+  expect(yielded).toBe(0);
+  expect(onCoverage).not.toHaveBeenCalled();
+  expect(reader.formatMetadata()).toBeUndefined();
 });
 
 it.each(["invalid", "cancelled"] as const)(
@@ -69,30 +67,26 @@ it.each(["invalid", "cancelled"] as const)(
         return prepared;
       }
     }
-    const reader = new InterruptedPreparation(path);
-    try {
-      const onCoverage = vi.fn();
-      await expect(
-        (async () => {
-          for await (const _entry of reader.entries(controller.signal, {
-            onCoverage,
-          })) {
-            throw new Error("Failed preparation yielded an entry");
-          }
-        })(),
-      ).rejects.toMatchObject({
-        reason: mode === "invalid" ? "malformed" : "cancelled",
-      });
-      expect(onCoverage).not.toHaveBeenCalled();
-      expect(reader.formatMetadata()).toBeUndefined();
-      expect(await collectEntries(reader)).toHaveLength(2);
-      expect(reader.formatMetadata()).toMatchObject({
-        header_version: 0,
-        component_count: 2,
-      });
-    } finally {
-      await reader.close();
-    }
+    const reader = closedAfterTest(new InterruptedPreparation(path));
+    const onCoverage = vi.fn();
+    await expect(
+      (async () => {
+        for await (const _entry of reader.entries(controller.signal, {
+          onCoverage,
+        })) {
+          throw new Error("Failed preparation yielded an entry");
+        }
+      })(),
+    ).rejects.toMatchObject({
+      reason: mode === "invalid" ? "malformed" : "cancelled",
+    });
+    expect(onCoverage).not.toHaveBeenCalled();
+    expect(reader.formatMetadata()).toBeUndefined();
+    expect(await collectEntries(reader)).toHaveLength(2);
+    expect(reader.formatMetadata()).toMatchObject({
+      header_version: 0,
+      component_count: 2,
+    });
   },
 );
 
@@ -159,7 +153,6 @@ it("rejects an excessive vendor ramdisk count before reading the table", async (
       () => undefined,
       (cause: unknown) => cause,
     );
-    // The limit's facts and the recovery its owning formatter produces.
     expect(failure).toMatchObject({
       reason: "limit",
       boundary: "capacity",
@@ -187,7 +180,6 @@ it("rejects an excessive vendor ramdisk count before reading the table", async (
 
 it("reports a truncated vendor ramdisk table above the count allowance without reading its rows", async () => {
   const image = vendorBootWithRamdisks(4097);
-  // One header page and two pages of 1-byte ramdisks precede 4097 108-byte rows.
   const tableEnd = 3 * 4096 + 4097 * 108;
   const path = await fixture(image.subarray(0, tableEnd - 1));
   const admitted = await openRegularFile(path, { symlinks: "reject" });
@@ -198,7 +190,14 @@ it("reports a truncated vendor ramdisk table above the count allowance without r
       reason: "truncated",
       cause: {
         kind: "truncated",
-        failure: { field: "components", offset: tableEnd - 1 },
+        failure: {
+          field: "components",
+          offset: 4096,
+          extent: {
+            availableBytes: tableEnd - 1 - 4096,
+            requiredBytes: tableEnd - 4096,
+          },
+        },
       },
     });
     expect(reads).toHaveBeenCalledTimes(1);
@@ -218,16 +217,12 @@ artifactReaderLifecycleCases({
 it("rejects a source changed after its header was prepared", async () => {
   const bytes = buildBootImage({ version: 0 });
   const path = await fixture(bytes);
-  const reader = new AndroidBootImageArtifactReader(path);
-  try {
-    const [entry] = await collectEntries(reader);
-    await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
-    await expect(reader.open(entry!)).rejects.toMatchObject({
-      reason: "integrity",
-    });
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(new AndroidBootImageArtifactReader(path));
+  const [entry] = await collectEntries(reader);
+  await writeFile(path, Buffer.concat([bytes, Buffer.from([0])]));
+  await expect(reader.open(entry!)).rejects.toMatchObject({
+    reason: "integrity",
+  });
 });
 
 it("checks a multi-chunk member and preserves read cancellation", async () => {
@@ -237,21 +232,19 @@ it("checks a multi-chunk member and preserves read cancellation", async () => {
     kernel,
     ramdisk: Buffer.alloc(0),
   });
-  const reader = new AndroidBootImageArtifactReader(await fixture(bytes));
-  try {
-    const [entry] = await collectEntries(reader);
-    const controller = new AbortController();
-    const reason = new Error("cancel member bytes");
-    const stream = await reader.open(entry!, controller.signal);
-    const iterator = stream[Symbol.asyncIterator]();
-    await iterator.next();
-    controller.abort(reason);
-    await expect(iterator.next()).rejects.toMatchObject({
-      reason: "cancelled",
-      cause: reason,
-    });
-    expect((await buffer(await reader.open(entry!))).equals(kernel)).toBe(true);
-  } finally {
-    await reader.close();
-  }
+  const reader = closedAfterTest(
+    new AndroidBootImageArtifactReader(await fixture(bytes)),
+  );
+  const [entry] = await collectEntries(reader);
+  const controller = new AbortController();
+  const reason = new Error("cancel member bytes");
+  const stream = await reader.open(entry!, controller.signal);
+  const iterator = stream[Symbol.asyncIterator]();
+  await iterator.next();
+  controller.abort(reason);
+  await expect(iterator.next()).rejects.toMatchObject({
+    reason: "cancelled",
+    cause: reason,
+  });
+  expect((await buffer(await reader.open(entry!))).equals(kernel)).toBe(true);
 });

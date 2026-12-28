@@ -84,12 +84,9 @@ cliTest(
           rows: records,
         },
       };
-      // Authenticate the reconstructed Evidence, rather than checking only a few
-      // convenient fields from a shortened view-shaped object.
       expect(parseEvidence(reconstructed)).toEqual(expected);
       expect(records.length).toBe(where === undefined ? 1 : 0);
 
-      // The documented disambiguating selection exports the same view rows.
       const filter = "normalized_result.rows";
       const selected = await cli.run({
         arguments: [

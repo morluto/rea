@@ -15,6 +15,7 @@ import { digestCanonicalValue } from "../../domain/canonicalDigest.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { JAVASCRIPT_APPLICATION_WORKFLOW_PROVIDER } from "../../domain/investigationProviders.js";
 import { WebNetworkApiSurfaceAccumulator } from "../../domain/analysisView/WebNetworkApiSurfaceAccumulator.js";
+import { ENDPOINT_COMPARISON_PROJECTION_REQUEST } from "../../domain/analysisView/webNetworkProjectionBudget.js";
 import { admitHarCaptureParent } from "../../domain/analysisView/WebNetworkProjectionAccumulator.js";
 import { compareStaticObservedEndpoints } from "../../domain/javascript/staticObservedEndpoints.js";
 import type { StaticObservedEndpointComparison } from "../../domain/javascript/staticObservedEndpointSchemas.js";
@@ -23,11 +24,12 @@ import {
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
 import {
+  applicationGraphSummaryProducers,
   readApplicationGraph,
   type ApplicationGraphEvidenceSource,
 } from "./JavaScriptApplicationEvidenceGraph.js";
 
-const OPERATION = "compare_static_and_observed_endpoints";
+const OPERATION = ENDPOINT_COMPARISON_PROJECTION_REQUEST.operation;
 interface EndpointComparisonExecution extends EvidenceWorkflowExecution {
   readonly result: StaticObservedEndpointComparison;
 }
@@ -57,6 +59,7 @@ const readSources = (
     lookup,
     {
       ...options,
+      completeProducers: applicationGraphSummaryProducers,
       readEvidence: (value) => {
         const admitted = accumulator.admitInlineEvidence(value);
         return admitted.ok ? readImmutableEvidence(value) : admitted;
@@ -194,15 +197,25 @@ const createComparison = (
   });
 };
 
-/** Authenticate sources once, group cooperatively, then publish the completed comparison. */
+const projectionSelectionSchema =
+  compareStaticObservedEndpointsRequestSchema.pick({
+    max_projection_bytes: true,
+  });
+
+const selectedProjectionBytes = (rawInput: unknown): number | undefined =>
+  projectionSelectionSchema.strip().safeParse(rawInput).data
+    ?.max_projection_bytes;
+
 export const compareStaticAndObservedEndpointsEvidence = async (
   rawInput: unknown,
   lookup?: EvidenceLookup,
   options: ComparisonOptions = {},
 ): Promise<Result<EndpointComparisonExecution, AnalysisError>> => {
-  const accumulator = new WebNetworkApiSurfaceAccumulator(undefined, false, {
-    operation: OPERATION,
-  });
+  const accumulator = new WebNetworkApiSurfaceAccumulator(
+    selectedProjectionBytes(rawInput),
+    false,
+    ENDPOINT_COMPARISON_PROJECTION_REQUEST,
+  );
   const admitted = readSources(rawInput, lookup, accumulator, options);
   if (!admitted.ok) return admitted;
   const sources = admitted.value;

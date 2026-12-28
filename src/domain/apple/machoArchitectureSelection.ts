@@ -1,11 +1,9 @@
+import { machoCpuSubtypeBase } from "./machoCpuIdentity.js";
 import {
-  ARM64_32_HOST_SUBTYPE_PREFERENCE,
-  ARM64_HOST_SUBTYPE_PREFERENCE,
-  machoCpuSubtypeBase,
-  machoHostSubtypeRank,
-  X86_64_HOST_SUBTYPE_PREFERENCE,
-  X86_HOST_SUBTYPE_PREFERENCE,
-} from "./machoCpuIdentity.js";
+  MACHO_ARCHITECTURE_POLICIES,
+  type MachoArchitecturePolicy,
+} from "./machoArchitecturePolicy.js";
+import { machoHostSubtypeRank } from "./machoCpuIdentity.js";
 import { err, ok, type Result } from "../result.js";
 import type {
   AdmittedMachoSlice,
@@ -13,59 +11,6 @@ import type {
 } from "./machoSliceSelection.js";
 import type { LipoArchitecture } from "./lipo.js";
 
-/** Apple tool names for the domain-owned host subtype preference. */
-const preferredSubtypes = <Subtype extends number>(
-  order: readonly Subtype[],
-  names: { readonly [Key in Subtype]: string },
-): { readonly subtype: Subtype; readonly name: string }[] =>
-  order.map((subtype) => ({ subtype, name: names[subtype] }));
-
-interface MachoArchitecturePolicy {
-  readonly cpuType: number;
-  readonly subtypes: readonly {
-    readonly subtype: number;
-    readonly name: string;
-  }[];
-  readonly variantName?: RegExp;
-}
-
-/** One preference order for FAT subtype identities and Apple tool slice names. */
-export const MACHO_ARCHITECTURE_POLICIES: Readonly<
-  Record<string, MachoArchitecturePolicy>
-> = {
-  x86: {
-    cpuType: 7,
-    subtypes: preferredSubtypes(X86_HOST_SUBTYPE_PREFERENCE, { 3: "i386" }),
-  },
-  x86_64: {
-    cpuType: 0x01000007,
-    subtypes: preferredSubtypes(X86_64_HOST_SUBTYPE_PREFERENCE, {
-      3: "x86_64",
-    }),
-  },
-  arm: { cpuType: 12, subtypes: [], variantName: /^arm$/u },
-  arm64: {
-    cpuType: 0x0100000c,
-    subtypes: preferredSubtypes(ARM64_HOST_SUBTYPE_PREFERENCE, {
-      0: "arm64",
-      2: "arm64e",
-      1: "arm64v8",
-    }),
-    variantName: /^arm64e\.[A-Za-z0-9_]+$/u,
-  },
-  arm64_32: {
-    cpuType: 0x0200000c,
-    subtypes: preferredSubtypes(ARM64_32_HOST_SUBTYPE_PREFERENCE, {
-      1: "arm64_32",
-    }),
-  },
-};
-
-/**
- * Each policy's subtypes by Apple tool name. The table is this module's
- * static configuration, and every name in it is distinct, so a name lookup
- * selects no member of parsed data.
- */
 const SUBTYPES_BY_NAME: ReadonlyMap<
   MachoArchitecturePolicy,
   ReadonlyMap<string, MachoArchitecturePolicy["subtypes"][number]>
@@ -79,17 +24,12 @@ const SUBTYPES_BY_NAME: ReadonlyMap<
 const subtypeNamed = (policy: MachoArchitecturePolicy, name: string) =>
   SUBTYPES_BY_NAME.get(policy)?.get(name);
 
-/** codesign's architecture name for one FAT CPU identity, when known. */
 const codeSignArchitectureName = (
   cpuType: number,
   cpuSubtype: number,
 ): string | undefined => {
   const capabilities = (cpuSubtype >>> 24) & 0xff;
   const base = machoCpuSubtypeBase(cpuSubtype);
-  // codesign names arm64e by its base subtype whatever its versioned
-  // pointer-authentication ABI (CPU_SUBTYPE_PTRAUTH_ABI plus a version), and
-  // x86_64 LIB64 as x86_64. Other capability variants may have distinct
-  // names; do not collapse them.
   if (
     capabilities !== 0 &&
     !(cpuType === 0x0100000c && base === 2 && (capabilities & 0xf0) === 0x80) &&
@@ -101,13 +41,6 @@ const codeSignArchitectureName = (
     ?.subtypes.find(({ subtype }) => subtype === base)?.name;
 };
 
-/**
- * Return the codesign selector that names exactly the FAT slice at `index`.
- * codesign resolves a name to the first slice in table order with that CPU
- * type and base subtype, whatever its capability bits. A later slice sharing
- * them has no exact selector, even behind an earlier variant whose own name
- * is unknown.
- */
 export const machoKnownCodeSignSelector = (
   slices: readonly { readonly cpuType: number; readonly cpuSubtype: number }[],
   index: number,
@@ -124,7 +57,6 @@ export const machoKnownCodeSignSelector = (
     : undefined;
 };
 
-/** Keep the selected lipo record, including its container coordinates. */
 const selectPreferredArchitecture = (
   policy: MachoArchitecturePolicy,
   available: readonly LipoArchitecture[],
@@ -146,7 +78,6 @@ const selectPreferredArchitecture = (
         architecture.cpu_subtype_base === null)
     )
       continue;
-    // Parsed identity is authoritative. Names support thin/partial lipo records.
     const subtype = architecture.cpu_subtype_base ?? namedSubtype?.subtype;
     const rank =
       subtype === undefined
@@ -159,7 +90,6 @@ const selectPreferredArchitecture = (
   return selected;
 };
 
-/** lipo may label ARM64 V8 as arm64 even though tools select it as arm64v8. */
 const machoToolArchitectureName = (
   policy: MachoArchitecturePolicy,
   architecture: LipoArchitecture,
@@ -173,28 +103,14 @@ const machoToolArchitectureName = (
     : architecture.name;
 };
 
-/**
- * lipo appends the pointer-auth ABI version to arm64e (`arm64e.v1`). Only
- * dyld_info accepts that spelling; the other Apple tools select the slice by
- * its CPU-family name. Other variants are distinct subtypes (`arm64e.x1`)
- * that the tools address only by their exact name.
- */
 export const architectureBaseName = (architecture: string): string =>
   architecture.replace(/\.v\d+$/u, "");
 
-/** The lipo record one request addresses, and the name tools select it by. */
 export interface SelectedLipoArchitecture {
   readonly architecture: LipoArchitecture;
   readonly toolName: string;
 }
 
-/**
- * Select the lipo record slice tools read, in the same modes as
- * `selectMachoSlice`: an admitted universal slice by its file range, or a
- * caller's architecture by CPU policy (by lipo name when REA has no policy
- * for it). A selector that tools would resolve to more than one record is
- * refused rather than associated with one record's offset.
- */
 export const selectLipoArchitecture = (
   request:
     | {

@@ -15,27 +15,18 @@ const FHCRC = 0x02;
 const FEXTRA = 0x04;
 const FNAME = 0x08;
 const FCOMMENT = 0x10;
-/** Formats inside a gzip file whose reader needs a tool or a worker. */
 const NOT_READ_INSIDE: Partial<Record<DesktopStateFormat, string>> = {
   sqlite: "a SQLite database",
   dconf: "a dconf database",
 };
 
-/** What a file's record says was undone to read its document. */
 export type StateCompression = "gzip";
 
-/** Why a gzip file whose stream is damaged or cut short has no view; the exported reader words it the same. */
 export const UNREADABLE_GZIP = "not a readable gzip stream";
 
-/** Whether bytes begin a gzip member: its magic, then deflate, the one method gzip defines. */
 export const isGzip = (bytes: Uint8Array): boolean =>
   bytes[0] === 0x1f && bytes[1] === 0x8b && bytes[2] === 0x08;
 
-/**
- * A gzip stream's document, its members joined as zlib reads them: data after
- * a member that starts with a zero byte is padding and ends the stream.
- * Decompressing stops once the document passes `limit` bytes.
- */
 export const gunzip = (
   bytes: Uint8Array,
   limit: number,
@@ -51,13 +42,11 @@ export const gunzip = (
   }
 };
 
-/** Where the header field starting at `start` ends, past its zero byte. */
 const pastZero = (bytes: Uint8Array, start: number): number => {
   const zero = bytes.indexOf(0, start);
   return zero === -1 ? bytes.length : zero + 1;
 };
 
-/** Whether a member of a gzip stream that decompresses has an extra field, where BGZF and dictzip index their blocks; members before it are inflated to find where it starts. */
 export const hasExtraField = (bytes: Uint8Array): boolean => {
   for (let start = 0; isGzip(bytes.subarray(start));) {
     const flags = bytes[start + 3] ?? 0;
@@ -74,24 +63,17 @@ export const hasExtraField = (bytes: Uint8Array): boolean => {
   return false;
 };
 
-/** The most a gzip file of `size` bytes may expand to for its view to read it: an archive entry's size and ratio limits. */
 const readLimit = (
   size: number,
   policy: DesktopViewPolicy = DESKTOP_VIEW_DEFAULTS,
 ): number => Math.min(policy.zip_entry_bytes, policy.zip_ratio * size);
 
-/** Bytes gzip-compressed at `level` alike on every host: no file name, comment or extra field, modification time 0 and the operating system unknown. */
 const gzipAt = (bytes: Uint8Array, level: number): Buffer => {
   const compressed = gzipSync(bytes, { level });
   compressed[9] = UNKNOWN_OS;
   return compressed;
 };
 
-/**
- * A document gzip-compressed alike on every host, at the fastest level, or
- * stored when deflating would make it expand past the ratio a view reads, so
- * a document within an entry's size still reads.
- */
 export const gzipDeterministic = (document: Uint8Array): Buffer => {
   const deflated = gzipAt(document, 1);
   return document.length > readLimit(deflated.length) &&
@@ -100,7 +82,6 @@ export const gzipDeterministic = (document: Uint8Array): Buffer => {
     : deflated;
 };
 
-/** A file's document, its format detected, and the compression undone to read it; or why a gzip file's is not read. */
 export type StateDocument =
   | {
       readonly format: DesktopStateFormat;
@@ -113,17 +94,11 @@ export type StateDocument =
       readonly error: string;
     };
 
-/** Why a gzip file whose document passes an archive entry's limits is not read. */
 const tooLarge = (size: number, policy: DesktopViewPolicy): string =>
   policy.zip_ratio * size < policy.zip_entry_bytes
     ? `expands more than ${String(policy.zip_ratio)} times, so it is not read`
     : `larger than the ${desktopViewByteDisplay(policy.zip_entry_bytes)} a compressed document's view reads`;
 
-/**
- * The document a file's view reads: its own bytes, or a gzip file's
- * decompressed within an archive entry's size and ratio limits, its format
- * detected by the same rules under the file's own name.
- */
 export const openStateDocument = (
   path: string,
   bytes: Uint8Array,
@@ -152,7 +127,6 @@ export const openStateDocument = (
       };
 };
 
-/** A document's compression as a record's field, or none. */
 export const compressionOf = (
   document: StateDocument,
 ): { readonly compression?: StateCompression } =>

@@ -33,10 +33,6 @@ export interface ManagedNativeVerificationExecution {
   readonly hasUnknowns: boolean;
 }
 
-/**
- * Verify session-held boundaries and keep declarations that remain
- * unresolved or contradicted as the verification's residual unknown.
- */
 export const verifyManagedNativeBoundariesExecution = (
   rawInput: unknown,
   lookup: EvidenceLookup,
@@ -73,7 +69,6 @@ export const verifyManagedNativeBoundariesExecution = (
     : unknown;
 };
 
-/** Resolve untrusted source Evidence, then execute over the trusted parsed source. */
 export const executeManagedNativeBoundaries = (
   rawInput: unknown,
   lookup?: EvidenceLookup,
@@ -86,11 +81,10 @@ export const executeManagedNativeBoundaries = (
     lookup,
     {
       ...options,
-      // Summary receipts are inspect_analysis_view Evidence; resolve each to
-      // the parent producer this verification authenticates.
       completeProducers: [
         "inspect_managed_native_boundaries",
         "inspect_macho",
+        "inspect_native_exports",
         "analyze_function",
       ],
     },

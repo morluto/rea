@@ -18,10 +18,6 @@ const metadataRowCoordinates = {
   row_offset: offsetSchema,
 };
 
-/**
- * Parser coverage of one managed inspection. `unavailable` means the parser
- * examined nothing of that kind, unlike `partial`, which records a known gap.
- */
 export const managedInspectionStateSchema = z.enum([
   ...knownCoverageStatusSchema.options,
   "unavailable",
@@ -30,11 +26,6 @@ export type ManagedInspectionState = z.infer<
   typeof managedInspectionStateSchema
 >;
 
-/**
- * What a result derived from one managed inspection can claim about its
- * coverage: an unavailable inspection examined nothing, so what it would cover
- * is unknown rather than partially known.
- */
 export const managedInspectionCoverage = (
   state: ManagedInspectionState,
 ): CoverageStatus => (state === "unavailable" ? "unknown" : state);
@@ -89,10 +80,6 @@ export type UnresolvedManagedModuleName = z.infer<
   typeof unresolvedModuleNameSchema
 >;
 
-/**
- * What a managed inspection established about the CLI metadata: none present,
- * read in full or in part, or present but unreadable.
- */
 export const managedMetadataStatusSchema = z.enum([
   "absent",
   ...knownCoverageStatusSchema.options,
@@ -200,7 +187,6 @@ const managedTypeSchema = z.object({
   }),
 });
 
-/** One ExportedType row: a type this assembly exports from another module or forwards. */
 const managedExportedTypeSchema = z.object({
   ...metadataRowCoordinates,
   namespace: z.string(),
@@ -236,7 +222,6 @@ const managedExceptionRegionSchema = z.object({
     .describe(
       "Raw build-local catch type token; not a cross-artifact identity",
     ),
-  /** Resolved from this artifact's own metadata; raw token remains build-local. */
   class_type: z.string().nullable(),
   class_type_name_sha256: digestSchema
     .nullable()
@@ -270,6 +255,19 @@ const managedInstructionAnchorSchema = z.object({
     "unknown",
   ]),
   operand: z.string().nullable(),
+  switch_targets: z
+    .array(z.int())
+    .exactOptional()
+    .describe(
+      "Ordered CIL byte offsets derived from signed switch displacements relative to the end of the complete table; targets are observed, not validated control-flow edges. Omitted in historical evidence.",
+    ),
+  switch_fallthrough: z
+    .int()
+    .min(0)
+    .exactOptional()
+    .describe(
+      "CIL byte offset immediately after the complete switch table; also the base for its signed displacements. Omitted in historical evidence.",
+    ),
 });
 
 const managedMethodBodySchema = z.object({
@@ -321,8 +319,6 @@ const managedMethodSchema = z.object({
   body: managedMethodBodySchema,
 });
 
-// Declaring types are namespace-qualified like TypeDef `full_name`, nested
-// types keep bare names, and a generic instantiation names its generic type.
 const declaringTypeNameSchema = z.string().nullable();
 
 const managedMemberReferenceSchema = z.object({
@@ -473,11 +469,9 @@ const managedParseIssueSchema = z.object({
   scope: z.string().min(1),
   offset: offsetSchema.nullable(),
   detail: z.string().min(1),
-  /** The request parameter that bounded a resource-limit issue. */
   limit: analysisParameterLimitSchema.exactOptional(),
 });
 
-/** Provider-neutral, execution-free PE/CLI triage and identity result. */
 export const managedArtifactInspectionSchema = z.object({
   artifact: managedArtifactReferenceSchema,
   pe: z.object({
@@ -569,7 +563,6 @@ const UNEXAMINED_MEMBER_COLLECTIONS = [
   "field_accesses",
 ] as const;
 
-/** Provider-neutral, execution-free metadata/signature/IL member inspection. */
 export const managedMemberInspectionSchema = z
   .object({
     signature_resolution: z
@@ -584,24 +577,17 @@ export const managedMemberInspectionSchema = z
     metadata: managedMetadataSummarySchema,
     identity_scope: managedTokenIdentityScopeSchema,
     types: z.array(managedTypeSchema),
-    // False means a NestedClass row was unreadable or invalid, not that no
-    // nested types exist.
     nesting_read: z
       .boolean()
       .describe(
         "Whether all NestedClass rows were read and valid; false means nesting is incomplete. Individual name digests can remain unresolved for missing, cyclic or over-deep enclosing chains.",
       ),
-    // Null means the table was not examined (member decoding exceeded capacity),
-    // not that it was empty.
     exported_types: z.array(managedExportedTypeSchema).nullable(),
     fields: z.array(managedFieldSchema),
     methods: z.array(managedMethodSchema),
     member_refs: z.array(managedMemberReferenceSchema),
     call_edges: z.array(managedCallEdgeSchema),
     field_accesses: z.array(managedFieldAccessSchema),
-    // Distinct #US literals loaded by ldstr in the inspected method bodies, in
-    // token order, with their own coverage: #US issues never enter the member
-    // coverage. null means they were not examined, not that there were none.
     user_strings: z
       .object({
         state: knownCoverageStatusSchema,
@@ -609,7 +595,6 @@ export const managedMemberInspectionSchema = z
         issues: z.array(managedParseIssueSchema),
       })
       .nullable(),
-    /** Caller-selected declaring types; null when every type was inspected. */
     selection: z
       .object({
         type_names: z.array(z.string().min(1)).min(1),
@@ -640,8 +625,6 @@ export const managedMemberInspectionSchema = z
   .superRefine((result, context) => {
     validateUnresolvedDefinitions(result, context);
     if (result.signature_resolution !== null) return;
-    // Null resolution means member decoding exceeded capacity, so no member was
-    // examined; a member beside it would carry an unattested signature digest.
     for (const key of UNEXAMINED_MEMBER_COLLECTIONS)
       if (result[key].length > 0)
         context.addIssue({
@@ -652,7 +635,6 @@ export const managedMemberInspectionSchema = z
         });
   });
 
-/** Provider-neutral managed/native boundary observations from PE/CLI metadata. */
 export const managedNativeBoundaryInspectionSchema = z.object({
   artifact: managedArtifactReferenceSchema,
   module: moduleIdentitySchema.nullable(),

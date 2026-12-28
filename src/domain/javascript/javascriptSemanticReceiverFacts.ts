@@ -1,4 +1,3 @@
-/** Lexical receiver identities that select static endpoint interpretations. */
 export type JavaScriptOpenReceiverFact =
   | "window"
   | "indexed-db"

@@ -19,7 +19,6 @@ const parseFixture = (bytes: Buffer, loadedImageBase?: string) =>
   );
 
 const linkedTableFixture = (shape: "deep" | "wide" | "interfaces") => {
-  // Deep and wide graphs cross the initial 128-row index allocation.
   const count = shape === "interfaces" ? 4 : 130;
   const bytes = Buffer.alloc(0xa00 + count * 64);
   nativeAotPeFixture().copy(bytes);
@@ -106,7 +105,6 @@ describe("NativeAOT RTR directory regions", () => {
   it("reads neither of two FROZEN_OBJECT_REGION sections and reports partial", () => {
     const bytes = nativeAotPeFixture();
     const header = 0x600;
-    // Declare a third RTR row repeating the frozen region row.
     bytes.writeUInt16LE(3, header + 12);
     bytes.copy(bytes, header + 64, header + 40, header + 64);
     const parsed = parseFixture(bytes);
@@ -214,7 +212,6 @@ describe("read-only NativeAOT PE parser", () => {
     const sectionTable = 0x98 + 0xf0;
     bytes.writeUInt32LE(0x300, sectionTable + 8);
     const slotOffset = 0x600 + (0x2280 - 0x2000) + 24;
-    // RVA 0x1200 is executable-section zero fill: virtual size 0x300, raw size 0x200.
     bytes.writeBigUInt64LE(0x140001200n, slotOffset);
     const parsed = parseFixture(bytes, "0x140000000");
     expect(parsed.summary).toMatchObject({

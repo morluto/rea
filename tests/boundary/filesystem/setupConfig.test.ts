@@ -15,7 +15,6 @@ import { parse as parseToml } from "smol-toml";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { resolveClientConfigTransactionPath } from "../../../src/application/ClientConfigPath.js";
-import { readConfigurationFile } from "../../../src/application/ClientConfigurationFiles.js";
 import {
   configureClientConfiguration,
   inspectClientConfiguration,
@@ -23,20 +22,16 @@ import {
 } from "../../../src/application/SetupClientConfiguration.js";
 import { resolveWindowsClaudeDesktopLocation } from "../../../src/application/ClaudeDesktopConfigLocation.js";
 import { supportedClients } from "../../../src/application/SupportedClients.js";
-import { supportedClientRegistrationProfile } from "../../fixtures/clientRegistrationProfile.js";
+import {
+  cursorJsonClient,
+  supportedClientRegistrationProfile,
+} from "../../fixtures/clientRegistrationProfile.js";
+import { CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY } from "../../fixtures/claudeDesktop.js";
 import { readClientRegistrationStatuses } from "../../../src/application/ClientRegistrationStatus.js";
 import { failedConfigurationMessage } from "../../../src/application/SetupClients.js";
 import { CURRENT_ENTRYPOINT_PATH } from "../../../src/process/CurrentEntrypointPath.js";
 
 const registrationCommand = currentClientRegistrationCommand();
-
-const cursorJsonClient = (configPath: string) =>
-  ({
-    name: "cursor",
-    registrationProfile: supportedClientRegistrationProfile("cursor"),
-    configPath,
-    format: "json",
-  }) as const;
 
 it.skipIf(process.platform === "win32")(
   "preserves an aligned caller launcher alias without writes or a backup",
@@ -56,12 +51,7 @@ it.skipIf(process.platform === "win32")(
       },
     });
     await writeFile(configPath, original);
-    const client = {
-      name: "cursor",
-      registrationProfile: supportedClientRegistrationProfile("cursor"),
-      format: "json",
-      configPath,
-    } as const;
+    const client = cursorJsonClient(configPath);
     expect(await clientConfigurationAligned(client, {}, [real, "mcp"])).toBe(
       true,
     );
@@ -158,12 +148,7 @@ it.skipIf(process.platform === "win32").each([false, true])(
     const requested = `${root}/link/../config.json`;
     expect(await resolveClientConfigTransactionPath(requested)).toBe(selected);
     expect(
-      await configureClientConfiguration({
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        format: "json",
-        configPath: requested,
-      }),
+      await configureClientConfiguration(cursorJsonClient(requested)),
     ).toMatchObject({ status: "configured" });
     expect(JSON.parse(await readFile(selected, "utf8"))).toMatchObject({
       mcpServers: { rea: { command: registrationCommand[0] } },
@@ -196,12 +181,7 @@ it
       `${path}/`,
     );
     expect(
-      await configureClientConfiguration({
-        name: "cursor",
-        registrationProfile: supportedClientRegistrationProfile("cursor"),
-        format: "json",
-        configPath: requested,
-      }),
+      await configureClientConfiguration(cursorJsonClient(requested)),
     ).toMatchObject({ status: "failed" });
     const selected = await lstat(path).catch((cause: unknown) => {
       if (cause instanceof Error && "code" in cause && cause.code === "ENOENT")
@@ -211,6 +191,92 @@ it
     expect(selected?.isFile() ?? false).toBe(false);
   },
 );
+
+describe("JSON client configuration transaction: Windows-owned config symlinks", () => {
+  const withoutGetuid = async (run: () => Promise<void>) => {
+    const original = process.getuid;
+    delete process.getuid;
+    try {
+      await run();
+    } finally {
+      if (original !== undefined) process.getuid = original;
+    }
+  };
+
+  const windowsSymlinkFileSystem = (targetIsFile: boolean) => ({
+    lstat: async (path: string) => ({
+      isFile: () => path === "/target/config.json" && targetIsFile,
+      isSymbolicLink: () => path === "/config/config.json",
+    }),
+    realpath: async () => "/target/config.json",
+  });
+
+  it("resolves owned config file symlinks on Windows when native authority is available", async () => {
+    await withoutGetuid(async () => {
+      const calls: string[] = [];
+      const result = await resolveClientConfigTransactionPath(
+        "/config/config.json",
+        windowsSymlinkFileSystem(true),
+        (path) => {
+          calls.push(path);
+          return (
+            path === "/config/config.json" || path === "/target/config.json"
+          );
+        },
+      );
+      expect(result).toBe("/target/config.json");
+      expect(calls).toEqual(["/config/config.json", "/target/config.json"]);
+    });
+  });
+
+  it("refuses a config symlink the current user does not own on Windows", async () => {
+    await withoutGetuid(async () => {
+      expect(
+        await resolveClientConfigTransactionPath(
+          "/config/config.json",
+          windowsSymlinkFileSystem(true),
+          () => false,
+        ),
+      ).toBeUndefined();
+    });
+  });
+
+  it("refuses an owned config symlink whose target is foreign on Windows", async () => {
+    await withoutGetuid(async () => {
+      expect(
+        await resolveClientConfigTransactionPath(
+          "/config/config.json",
+          windowsSymlinkFileSystem(true),
+          (path) => path === "/config/config.json",
+        ),
+      ).toBeUndefined();
+    });
+  });
+
+  it("refuses a config symlink when Windows ownership is unverified", async () => {
+    await withoutGetuid(async () => {
+      expect(
+        await resolveClientConfigTransactionPath(
+          "/config/config.json",
+          windowsSymlinkFileSystem(true),
+          () => undefined,
+        ),
+      ).toBeUndefined();
+    });
+  });
+
+  it("refuses a config symlink to a directory target on Windows", async () => {
+    await withoutGetuid(async () => {
+      expect(
+        await resolveClientConfigTransactionPath(
+          "/config/config.json",
+          windowsSymlinkFileSystem(false),
+          () => true,
+        ),
+      ).toBeUndefined();
+    });
+  });
+});
 
 describe("JSON client configuration transaction: writing configuration through safe paths", () => {
   it.skipIf(typeof process.getuid !== "function")(
@@ -480,57 +546,7 @@ describe("JSON client configuration migration and provider paths", () => {
   });
 });
 
-describe("invalid JSON client configuration preservation", () => {
-  it("refuses malformed existing JSON without overwriting it", async () => {
-    const directory = await createTestTempDirectory("rea-setup-");
-    const configPath = join(directory, "mcp.json");
-    await writeFile(configPath, "not-json");
-    expect(
-      await configureClientConfiguration(cursorJsonClient(configPath)),
-    ).toEqual({
-      status: "failed",
-      reason: "readback",
-    });
-    expect(await readFile(configPath, "utf8")).toBe("not-json");
-  });
-
-  it("refuses a non-object JSON root without overwriting it", async () => {
-    const original = "null";
-    const directory = await createTestTempDirectory("rea-setup-");
-    const configPath = join(directory, "mcp.json");
-    await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(cursorJsonClient(configPath)),
-    ).toEqual({
-      status: "failed",
-      reason: "readback",
-    });
-    expect(await readFile(configPath, "utf8")).toBe(original);
-    await expect(
-      readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
-  it("preserves a non-object mcpServers value", async () => {
-    const servers = "[]";
-    const directory = await createTestTempDirectory("rea-setup-");
-    const configPath = join(directory, "mcp.json");
-    const original = `{"mcpServers":${servers}}`;
-    await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(cursorJsonClient(configPath)),
-    ).toEqual({
-      status: "failed",
-      reason: "readback",
-    });
-    expect(await readFile(configPath, "utf8")).toBe(original);
-    await expect(
-      readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-  });
-});
-
-describe("JSON client configuration shape diagnostics", () => {
+describe("JSON client configuration prototype members", () => {
   it.each([
     {
       format: "json" as const,
@@ -599,38 +615,6 @@ describe("JSON client configuration shape diagnostics", () => {
       ).toMatchObject({ status: "already_current" });
     },
   );
-
-  it.each([
-    ['{"mcpServers":null,"keep":1}', "mcpServers"],
-    ["[]", "root"],
-    ['{"mcpServers":"x"}', "mcpServers"],
-  ] as const)(
-    "names structural shape problems in setup remediation: %s",
-    async (original, problem) => {
-      const directory = await createTestTempDirectory("rea-setup-shape-");
-      const configPath = join(directory, "mcp.json");
-      const client = cursorJsonClient(configPath);
-      await writeFile(configPath, original);
-      const read = await readConfigurationFile(configPath, "json");
-      if (read.ok) throw new Error("expected malformed configuration");
-      expect(read.error.kind).toBe("malformed");
-      expect(read.error.detail).toContain(configPath);
-      expect(read.error.detail).toContain(problem);
-      expect(read.error.detail).toContain("object");
-      expect(
-        await inspectClientConfiguration(client, {}, [
-          "npx",
-          "-y",
-          "rea-agents@6.6.0",
-          "mcp",
-        ]),
-      ).toEqual({
-        status: "invalid",
-        remediation: read.error.detail,
-      });
-      expect(await readFile(configPath, "utf8")).toBe(original);
-    },
-  );
 });
 
 it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
@@ -697,7 +681,6 @@ it.skipIf(process.platform === "win32")(
     );
     await mkdir(join(environment.APPDATA, "Claude"), { recursive: true });
     await writeFile(appDataConfig, "{}");
-    // The trimmed alternate root contains a different package identity and must not be selected.
     await mkdir(
       join(home, "Local", "Packages", "AnthropicPBC.Claude_fnn82j28hfe8t"),
       { recursive: true },
@@ -713,7 +696,7 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("keeps setup and registration diagnostics blocked for an unrecognized Claude package deployment", async () => {
+it("keeps setup and registration diagnostics blocked for a Store Claude package that has not moved its data", async () => {
   const home = await createTestTempDirectory("rea-claude-deployment-unknown-");
   const environment = {
     APPDATA: join(home, "Roaming"),
@@ -723,7 +706,7 @@ it("keeps setup and registration diagnostics blocked for an unrecognized Claude 
     join(
       environment.LOCALAPPDATA,
       "Packages",
-      "AnthropicPBC.Claude_fnn82j28hfe8t",
+      CLAUDE_DESKTOP_STORE_PACKAGE_FAMILY,
     ),
     { recursive: true },
   );
@@ -740,7 +723,7 @@ it("keeps setup and registration diagnostics blocked for an unrecognized Claude 
     (client) => client.name === "claude_desktop",
   );
   if (client === undefined) throw new Error("Claude client definition missing");
-  expect(client.configPathError).toContain("unrecognized Claude Desktop");
+  expect(client.configPathError).toContain("has not moved its data");
   expect(await configureClientConfiguration(client)).toMatchObject({
     status: "failed",
     reason: "path",

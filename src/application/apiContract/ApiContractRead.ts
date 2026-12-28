@@ -15,6 +15,8 @@ import {
   AnalysisInputError,
   type AnalysisInputErrorOptions,
   AnalysisResourceConstraintError,
+  parameterFileSizeConstraint,
+  cancelledBy,
   measuredHeapConstraint,
 } from "../../domain/analysisErrorCore.js";
 import { ArtifactOperationError } from "../../domain/artifactOperationError.js";
@@ -24,7 +26,8 @@ import {
   type ApiContractArtifact,
 } from "../../domain/apiContract/apiContract.js";
 import { apiContractFileBytesLimit } from "../../domain/apiContract/apiContractQuery.js";
-import { err, ok } from "../../domain/result.js";
+import { err, ok, type Result } from "../../domain/result.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 
 import { nativeJsonParseRequiredBytes } from "../JsonInputFile.js";
 
@@ -55,32 +58,29 @@ const readFailure = (
       return artifactFileCancellationError(operation, cause);
     if (cause.reason === "integrity")
       return readerIntegrityFailure(operation, input.path, cause);
-    if (cause.reason === "limit")
+    if (cause.reason === "limit") {
+      if (cause.boundary === undefined || cause.boundary === "file-size")
+        return parameterFileSizeConstraint(
+          operation,
+          cause.message,
+          apiContractFileBytesLimit(input.max_file_bytes),
+          cause.observedBytes,
+          { cause },
+        );
       return new AnalysisResourceConstraintError(
         operation,
-        cause.boundary ?? "file-size",
+        cause.boundary,
         cause.message,
         { max_file_bytes: input.max_file_bytes },
         {
           cause,
           retryable: false,
-          ...(cause.boundary === undefined || cause.boundary === "file-size"
-            ? {
-                limit: apiContractFileBytesLimit(
-                  input.max_file_bytes,
-                  cause.observedBytes !== undefined &&
-                    cause.observedBytes <= BigInt(Number.MAX_SAFE_INTEGER)
-                    ? Number(cause.observedBytes)
-                    : undefined,
-                ),
-              }
-            : {
-                measuredExhaustion: true,
-                remediationAction:
-                  "Reduce the API contract document size or inspect a smaller file before retrying.",
-              }),
+          measuredExhaustion: true,
+          remediationAction:
+            "Reduce the API contract document size or inspect a smaller file before retrying.",
         },
       );
+    }
     if (cause.reason === "path")
       return apiContractFormatFailure(
         `${cause.message} (${input.path})`,
@@ -106,21 +106,22 @@ const readFailure = (
   );
 };
 
-/** The existing owner verifies exactly the bytes whose SHA-256 the inventory cites. */
 export const readApiContract = async (
   input: ContractDocumentInput,
   resources: ArtifactResourceScope,
   signal?: AbortSignal,
 ) => {
   try {
-    const { bytes, sha256 } = await resources.run(() =>
-      readStableArtifact(
-        input.path,
-        input.max_file_bytes,
-        signal,
-        undefined,
-        resources,
-      ),
+    const { bytes, sha256 } = await resources.run(
+      () =>
+        readStableArtifact(
+          input.path,
+          input.max_file_bytes,
+          signal,
+          undefined,
+          resources,
+        ),
+      signal,
     );
     const artifact: ApiContractArtifact = {
       path: input.path,
@@ -141,7 +142,16 @@ export const readApiContract = async (
   }
 };
 
-/** Sample heap headroom before expanding one verified document into text or a parsed tree. */
+export const decodeApiContractSnapshot = async <Value>(
+  signal: AbortSignal | undefined,
+  decode: () =>
+    | Result<Value, AnalysisError>
+    | Promise<Result<Value, AnalysisError>>,
+): Promise<Result<Value, AnalysisError>> => {
+  if (signal !== undefined && !signal.aborted) await dispatchQueuedInterrupts();
+  return signal?.aborted ? err(cancelledBy(operation, signal)) : decode();
+};
+
 export const apiContractParseMemoryFailure = (
   inputBytes: number,
   reason: string,

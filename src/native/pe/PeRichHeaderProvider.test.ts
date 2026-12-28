@@ -71,7 +71,6 @@ describe("PE Rich header provider failures after a completed read", () => {
   it("keeps the file identity when cancellation arrives during decoding", async () => {
     const root = await createTestTempDirectory("rea-pe-rich-provider-");
     const path = join(root, "app.exe");
-    // A 4 MiB stub makes the checksum yield, so the abort lands mid-decode.
     const bytes = peRichHeaderImage({ stub: Buffer.alloc(0x400000, 0x90) });
     await writeFile(path, bytes);
     const controller = new AbortController();

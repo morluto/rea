@@ -1,20 +1,22 @@
 import { completeSummaryView } from "./analysisViewBase.js";
 import { z } from "zod";
-import { cachedImmutableJsonIndex } from "../immutableJson.js";
+import { isImmutableJsonSnapshot } from "../immutableJson.js";
 import {
   labviewArtifactSchema,
   labviewSectionSchema,
 } from "../labview/labviewArtifact.js";
 import { ok } from "../result.js";
 import type { JsonValue } from "../jsonValue.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
   type SummaryAnalysisView,
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import {
+  createAnalysisViewResultReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import {
   artifactReportContext,
   selectedViewPage,
@@ -75,66 +77,85 @@ const context = {
 export const labviewArtifactSummarySchema = z.strictObject(context);
 export const labviewArtifactPageContextSchema = z.strictObject(context);
 
-const readReport = createAnalysisViewResultReader(labviewArtifactSchema);
-
 type LabviewReport = z.output<typeof labviewArtifactSchema>;
+type LabviewPage = z.output<typeof labviewArtifactViewRequestSchema>;
 
-/**
- * Where each section sits, built once per immutable report: section `i`
- * (in block order) is `blocks[blockOf[i]].sections[sectionOf[i]]`, and
- * `byBlock` lists the section positions each block identifier owns.
- */
+const ROWS_PER_SECTION_INDEX_CHECKPOINT = 128;
+const readLabviewArtifact = createAnalysisViewResultReader(
+  labviewArtifactSchema,
+);
+
 interface SectionIndex {
   readonly blockOf: Uint32Array;
   readonly sectionOf: Uint32Array;
   readonly byBlock: ReadonlyMap<string, readonly number[]>;
 }
 
-const buildSectionIndex = (report: LabviewReport): SectionIndex => {
+const sectionIndexes = new WeakMap<LabviewReport, SectionIndex>();
+
+function* countSections(report: LabviewReport): Generator<void, number> {
   let total = 0;
-  for (const block of report.blocks) total += block.sections.length;
+  for (const [index, block] of report.blocks.entries()) {
+    total += block.sections.length;
+    if ((index + 1) % ROWS_PER_SECTION_INDEX_CHECKPOINT === 0) yield;
+  }
+  return total;
+}
+
+function* buildSectionIndex(
+  report: LabviewReport,
+  total: number,
+): Generator<void, SectionIndex> {
   const blockOf = new Uint32Array(total);
   const sectionOf = new Uint32Array(total);
   const byBlock = new Map<string, number[]>();
   let at = 0;
-  report.blocks.forEach((block, blockIndex) => {
+  let examined = 0;
+  for (const [blockIndex, block] of report.blocks.entries()) {
     let positions = byBlock.get(block.identifier);
     if (positions === undefined) {
       positions = [];
       byBlock.set(block.identifier, positions);
     }
+    if (++examined % ROWS_PER_SECTION_INDEX_CHECKPOINT === 0) yield;
     for (let index = 0; index < block.sections.length; index += 1) {
       blockOf[at] = blockIndex;
       sectionOf[at] = index;
       positions.push(at);
       at += 1;
+      if (++examined % ROWS_PER_SECTION_INDEX_CHECKPOINT === 0) yield;
     }
-  });
-  return { blockOf, sectionOf, byBlock };
-};
+  }
+  yield;
+  const built = { blockOf, sectionOf, byBlock };
+  if (isImmutableJsonSnapshot(report)) sectionIndexes.set(report, built);
+  return built;
+}
 
-const cachedSectionIndex = cachedImmutableJsonIndex(buildSectionIndex);
-
-/**
- * Bounded projections of one retained LabVIEW inspection: a summary of the
- * container and heap facts, and paged block and section inventories. The
- * complete block inventory stays in the parent Evidence.
- */
-export const projectLabviewArtifactView = (
+function* projectLabviewArtifactViewSteps(
   parent: AnalysisViewParent,
   admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof labviewArtifactViewRequestSchema>
-  >(admitted, "summary", "labview-artifact");
+) {
+  const view = ownedView<SummaryAnalysisView | LabviewPage>(
+    admitted,
+    "summary",
+    "labview-artifact",
+  );
   if (view === undefined)
     return invalidAnalysisView(
       "LabVIEW artifact Evidence supports summary and labview-artifact views.",
     );
-  const parsed = readReport(parent);
+  const parsed = readLabviewArtifact(parent);
   if (!parsed.ok) return parsed;
+  if (
+    view.kind === "labview-artifact" &&
+    view.block !== undefined &&
+    view.collection !== "sections"
+  )
+    return invalidAnalysisView("block filters only the sections collection.");
   const r = parsed.value;
-  const index = cachedSectionIndex(r) ?? buildSectionIndex(r);
+  const cached = sectionIndexes.get(r);
+  const sectionCount = cached?.blockOf.length ?? (yield* countSections(r));
   const facts = {
     artifact: r.artifact,
     container: r.container,
@@ -143,7 +164,7 @@ export const projectLabviewArtifactView = (
     block_diagram: r.block_diagram,
     front_panel: r.front_panel,
     block_count: r.blocks.length,
-    section_count: index.blockOf.length,
+    section_count: sectionCount,
   };
   const shared = {
     ...artifactReportContext(parent, "inspect_labview_artifact", r),
@@ -151,9 +172,6 @@ export const projectLabviewArtifactView = (
   };
   if (view.kind === "summary")
     return completeSummaryView(shared, view, facts, r.blocks.length);
-
-  if (view.block !== undefined && view.collection !== "sections")
-    return invalidAnalysisView("block filters only the sections collection.");
 
   const page = {
     ...shared,
@@ -179,6 +197,7 @@ export const projectLabviewArtifactView = (
       ),
     });
 
+  const index = cached ?? (yield* buildSectionIndex(r, sectionCount));
   const positions =
     view.block === undefined
       ? undefined
@@ -212,4 +231,27 @@ export const projectLabviewArtifactView = (
   );
   if (!selected.ok) return selected;
   return ok({ ...page, ...selectedViewPage(view.offset, selected.value) });
+}
+
+export function* prepareLabviewSectionProjector(
+  parent: AnalysisViewParent,
+  view: LabviewPage,
+) {
+  if (
+    parent.operation !== "inspect_labview_artifact" ||
+    view.collection !== "sections"
+  )
+    return undefined;
+  const result = yield* projectLabviewArtifactViewSteps(parent, view);
+  return () => result;
+}
+
+export const projectLabviewArtifactView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const steps = projectLabviewArtifactViewSteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

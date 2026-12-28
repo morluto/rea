@@ -1,9 +1,3 @@
-/**
- * Synthetic Lua precompiled chunks for tests. The writer mirrors the header
- * and prototype layout of each reference `lundump.c`, so a fixture carries
- * the structure a real `luac` writes without any third-party bytes.
- */
-
 export type LuaFixtureVersion = "5.1" | "5.2" | "5.3" | "5.4";
 
 const VERSION_BYTES: Record<LuaFixtureVersion, number> = {
@@ -45,7 +39,6 @@ class Writer {
     for (const byte of buffer) this.bytes.push(byte);
   }
 
-  /** The 5.4 unsigned integer: seven bits per byte, the last marked 0x80. */
   varUnsigned(value: number): void {
     const groups: number[] = [];
     let remaining = value;
@@ -69,7 +62,6 @@ class Writer {
     );
   }
 
-  /** A string as the version writes it, from bytes that need not be UTF-8. */
   textBytes(
     version: LuaFixtureVersion,
     payload: readonly number[] | null,
@@ -107,7 +99,6 @@ class Writer {
 
 export interface LuaPrototypeBuild {
   readonly source?: string | null;
-  /** Source bytes to write instead of `source`, which need not be UTF-8. */
   readonly sourceBytes?: readonly number[];
   readonly linedefined?: number;
   readonly lastlinedefined?: number;
@@ -115,7 +106,6 @@ export interface LuaPrototypeBuild {
   readonly isVararg?: boolean;
   readonly maxStack?: number;
   readonly instructions?: number;
-  /** Constant tags written as nil entries unless a payload is given. */
   readonly constants?: readonly LuaConstantBuild[];
   readonly upvalues?: number;
   readonly lineInfo?: boolean;
@@ -128,13 +118,11 @@ export type LuaConstantBuild =
   | { readonly kind: "number"; readonly value: number }
   | { readonly kind: "integer"; readonly value: number }
   | { readonly kind: "string"; readonly value: string }
-  /** String bytes that need not be UTF-8. */
   | { readonly kind: "raw-string"; readonly bytes: readonly number[] };
 
 export interface LuaChunkBuild {
   readonly version?: LuaFixtureVersion;
   readonly formatByte?: number;
-  /** Declared header widths, to build a chunk this decoder does not honour. */
   readonly sizes?: {
     readonly int?: number;
     readonly size_t?: number;
@@ -142,7 +130,6 @@ export interface LuaChunkBuild {
     readonly integer?: number;
     readonly number?: number;
   };
-  /** Bytes appended after the main prototype. */
   readonly trailing?: readonly number[];
   readonly main?: LuaPrototypeBuild;
 }
@@ -166,7 +153,6 @@ const writeConstant = (
     return;
   }
   if (constant.kind === "integer") {
-    // 5.1 and 5.2 have one number type; 5.3 and 5.4 keep integers apart.
     if (version === "5.3" || version === "5.4") {
       writer.byte(version === "5.4" ? 3 : 0x13);
       writer.uint64(constant.value);
@@ -248,16 +234,15 @@ const writePrototype = (
   if (version === "5.2") writeSource();
   const lineInfo = prototype.lineInfo === true;
   writer.count(version, lineInfo ? instructions : 0);
-  // Line entries are 4-byte ints before 5.4 and one byte from 5.4 on.
   if (lineInfo)
     for (let index = 0; index < instructions; index += 1) {
       if (version === "5.4") writer.byte(1);
       else writer.int32(1);
     }
   if (version === "5.4") {
-    writer.count(version, 0); // absolute line info
+    writer.count(version, 0);
   }
-  writer.count(version, 0); // local variables
+  writer.count(version, 0);
   if (version === "5.4" && upvalues > 0) {
     writer.count(version, upvalues);
     for (let index = 0; index < upvalues; index += 1)
@@ -265,7 +250,6 @@ const writePrototype = (
   } else writer.count(version, 0);
 };
 
-/** A synthetic Lua precompiled chunk for one version. */
 export const luaBytecodeChunk = (build: LuaChunkBuild = {}): Buffer => {
   const version = build.version ?? "5.4";
   const sizes = build.sizes ?? {};
@@ -274,25 +258,24 @@ export const luaBytecodeChunk = (build: LuaChunkBuild = {}): Buffer => {
   writer.byte(VERSION_BYTES[version]);
   writer.byte(build.formatByte ?? 0);
   if (version === "5.1" || version === "5.2") {
-    writer.byte(1); // little-endian
-    writer.byte(sizes.int ?? 4); // sizeof(int)
-    writer.byte(sizes.size_t ?? 8); // sizeof(size_t)
-    writer.byte(sizes.instruction ?? 4); // sizeof(Instruction)
-    writer.byte(sizes.number ?? 8); // sizeof(lua_Number)
-    writer.byte(0); // integral lua_Number
+    writer.byte(1);
+    writer.byte(sizes.int ?? 4);
+    writer.byte(sizes.size_t ?? 8);
+    writer.byte(sizes.instruction ?? 4);
+    writer.byte(sizes.number ?? 8);
+    writer.byte(0);
     if (version === "5.2") for (const byte of LUAC_DATA) writer.byte(byte);
   } else {
     for (const byte of LUAC_DATA) writer.byte(byte);
     if (version === "5.3") {
-      writer.byte(sizes.int ?? 4); // sizeof(int)
-      writer.byte(sizes.size_t ?? 8); // sizeof(size_t)
+      writer.byte(sizes.int ?? 4);
+      writer.byte(sizes.size_t ?? 8);
     }
     const integer = sizes.integer ?? 8;
     const number = sizes.number ?? 8;
-    writer.byte(sizes.instruction ?? 4); // sizeof(Instruction)
-    writer.byte(integer); // sizeof(lua_Integer)
-    writer.byte(number); // sizeof(lua_Number)
-    // The conversion checks are as wide as the types they check.
+    writer.byte(sizes.instruction ?? 4);
+    writer.byte(integer);
+    writer.byte(number);
     if (integer === 4) writer.uint32(LUAC_INT);
     else writer.uint64(LUAC_INT);
     for (const byte of number === 4 ? LUAC_NUM_32 : LUAC_NUM) writer.byte(byte);
@@ -302,4 +285,100 @@ export const luaBytecodeChunk = (build: LuaChunkBuild = {}): Buffer => {
   writePrototype(writer, version, build.main ?? {});
   for (const byte of build.trailing ?? []) writer.byte(byte);
   return writer.finish();
+};
+
+export type LuaJitFixtureVersion = "2.0" | "2.1";
+
+const writeUleb128 = (target: number[], value: number): void => {
+  let remaining = value;
+  do {
+    let byte = remaining & 0x7f;
+    remaining = Math.floor(remaining / 128);
+    if (remaining > 0) byte |= 0x80;
+    target.push(byte);
+  } while (remaining > 0);
+};
+
+export interface LuaJitPrototypeBuild {
+  readonly flags?: number;
+  readonly parameters?: number;
+  readonly framesize?: number;
+  readonly upvalues?: number;
+  readonly sizekgc?: number;
+  readonly sizekn?: number;
+  readonly instructions?: readonly number[];
+  readonly uvBytes?: readonly number[];
+  readonly kgcBytes?: readonly number[];
+  readonly knumBytes?: readonly number[];
+  readonly dbgBytes?: readonly number[];
+  readonly sizedbgOverride?: number;
+  readonly firstline?: number;
+  readonly numline?: number;
+}
+
+export interface LuaJitChunkBuild {
+  readonly version?: LuaJitFixtureVersion;
+  readonly flags?: number;
+  readonly source?: string | null;
+  readonly sourceBytes?: readonly number[];
+  readonly prototypes?: readonly LuaJitPrototypeBuild[];
+  readonly trailing?: readonly number[];
+  readonly omitEndSentinel?: boolean;
+}
+
+export const luajitBytecodeChunk = (build: LuaJitChunkBuild = {}): Buffer => {
+  const version = build.version ?? "2.1";
+  const flags = build.flags ?? 0;
+  const bigEndian = (flags & 0x01) !== 0;
+  const stripped = (flags & 0x02) !== 0;
+  const bytes: number[] = [0x1b, 0x4c, 0x4a, version === "2.0" ? 0x01 : 0x02];
+  writeUleb128(bytes, flags);
+  if (!stripped) {
+    const nameBytes =
+      build.sourceBytes ??
+      (build.source === null || build.source === undefined
+        ? []
+        : [...Buffer.from(build.source, "utf8")]);
+    writeUleb128(bytes, nameBytes.length);
+    for (const byte of nameBytes) bytes.push(byte & 0xff);
+  }
+  const prototypes = build.prototypes ?? [{}];
+  for (const proto of prototypes) {
+    const body: number[] = [];
+    const instructions = proto.instructions ?? [0x0000_004b];
+    const upvalues = proto.upvalues ?? 0;
+    const dbgBytes = proto.dbgBytes ?? [];
+    const sizedbg = proto.sizedbgOverride ?? dbgBytes.length;
+    body.push((proto.flags ?? 0) & 0xff);
+    body.push((proto.parameters ?? 0) & 0xff);
+    body.push((proto.framesize ?? 2) & 0xff);
+    body.push(upvalues & 0xff);
+    writeUleb128(body, proto.sizekgc ?? 0);
+    writeUleb128(body, proto.sizekn ?? 0);
+    writeUleb128(body, instructions.length);
+    if (!stripped) {
+      writeUleb128(body, sizedbg);
+      if (sizedbg > 0) {
+        writeUleb128(body, proto.firstline ?? 1);
+        writeUleb128(body, proto.numline ?? 1);
+      }
+    }
+    const word = Buffer.alloc(4);
+    for (const insn of instructions) {
+      if (bigEndian) word.writeUInt32BE(insn >>> 0, 0);
+      else word.writeUInt32LE(insn >>> 0, 0);
+      for (const byte of word) body.push(byte);
+    }
+    const uvBytes =
+      proto.uvBytes ?? Array.from({ length: upvalues * 2 }, () => 0);
+    for (const byte of uvBytes) body.push(byte & 0xff);
+    for (const byte of proto.kgcBytes ?? []) body.push(byte & 0xff);
+    for (const byte of proto.knumBytes ?? []) body.push(byte & 0xff);
+    for (const byte of dbgBytes) body.push(byte & 0xff);
+    writeUleb128(bytes, body.length);
+    for (const byte of body) bytes.push(byte);
+  }
+  if (build.omitEndSentinel !== true) bytes.push(0x00);
+  for (const byte of build.trailing ?? []) bytes.push(byte & 0xff);
+  return Buffer.from(bytes);
 };

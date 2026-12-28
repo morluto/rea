@@ -14,16 +14,10 @@ import {
   selectByteBoundedViewRows,
 } from "./byteBoundedViewRows.js";
 
-/** Runs the summary lists in offset order before the byte-entropy view pages the rest. */
 export const SUMMARY_RUN_LIMIT = 64;
 
 const TOP_RUN_LIMIT = 10;
 
-/**
- * Index pages of the retained block or run series. Blocks are contiguous and
- * block-aligned from the window start, so block index
- * `(file_offset - window.offset) / block_size` addresses any run boundary.
- */
 export const byteEntropyViewRequestSchema = z.strictObject({
   kind: z.literal("byte-entropy"),
   collection: z
@@ -41,7 +35,6 @@ export const byteEntropyViewRequestSchema = z.strictObject({
   limit: z.int().positive().default(256),
 });
 
-/** Shared facts of the parent series, without its block or run rows. */
 const byteEntropyContextSchema = byteEntropySchema
   .omit({ blocks: true, runs: true, limitations: true })
   .extend({
@@ -83,11 +76,6 @@ const topRuns = (runs: readonly EntropyRun[]): EntropyRun[] => {
   return retained;
 };
 
-/**
- * Summarize the run map or page the retained block and run series. The
- * summary answers where high and low regions are; the view reads any block
- * range without rerunning the inspection.
- */
 export const projectByteEntropyView = (
   parent: AnalysisViewParent,
   report: ByteEntropy,

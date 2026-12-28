@@ -1,39 +1,53 @@
-import { shortReadAfterStreamFileSystem } from "../../../tests/fixtures/firmwareShortReadFileSystem.js";
+import { artifactRangeReads } from "../../../tests/fixtures/artifactRangeReads.js";
 import { createHash } from "node:crypto";
-import { lstat, open, realpath, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
   AnalysisInputError,
-  AnalysisResourceConstraintError,
   AnalysisTargetFailureError,
 } from "../../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../../domain/analysisErrorProjection.js";
 import { inspectFirmwareMmioInputSchema } from "../../domain/firmware/firmwareMmio.js";
 import { XML_ELEMENT_DEPTH_LIMIT } from "../../domain/xmlDocument.js";
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { expectXmlElementDepthRefusal } from "../../../tests/support/expectXmlElementDepthRefusal.js";
 import { FirmwareMmioProvider } from "./FirmwareMmioProvider.js";
-import {
-  analysisRefusalRemediation,
-  type AdjustableBudget,
-} from "../../domain/analysisRefusal.js";
+import { expectAdjustableBudgetRefusal } from "../../../tests/support/expectAdjustableBudgetRefusal.js";
 
-const formattedRecovery = (projected: { readonly details?: unknown }): string =>
-  analysisRefusalRemediation({
-    kind: "adjustable_budget",
-    operation: "inspect_firmware_mmio",
-    budget: (projected.details as { readonly limit: AdjustableBudget }).limit,
+const mmioImage = () => {
+  const image = Buffer.alloc(128);
+  image.writeUInt32LE(0x400137b7, 0);
+  image.writeUInt32LE(0x0047a703, 4);
+  return image;
+};
+
+const request = async (
+  image: Buffer,
+  options: Readonly<Record<string, unknown>> = {},
+) => {
+  const dir = await createTestTempDirectory("rea-fw-mmio-");
+  const path = join(dir, "fw.bin");
+  await writeFile(path, image);
+  return inspectFirmwareMmioInputSchema.parse({
+    path,
+    architecture: "riscv32",
+    base_address: "0x08000000",
+    ...options,
   });
+};
+
+const peripheralSvd = (name: string) =>
+  `<device><peripherals><peripheral><name>${name}</name><baseAddress>0x40000000</baseAddress></peripheral></peripherals></device>`;
 
 describe("FirmwareMmioProvider", () => {
   it("covers a whole application image past 256 KiB and 512 accesses with default controls", async () => {
     const dir = await createTestTempDirectory("rea-fw-mmio-defaults-");
     const fwPath = join(dir, "app.bin");
     const image = Buffer.alloc(320 * 1024, 0);
-    // 600 LUI a5,0x40013 + LW a4,4(a5) pairs spread across the image.
     for (let i = 0; i < 600; i += 1) {
       const at = i * 544;
       image.writeUInt32LE(0x400137b7, at);
@@ -64,40 +78,13 @@ describe("FirmwareMmioProvider", () => {
     const fwPath = join(dir, "large.bin");
     const image = Buffer.alloc(128 * 1024, 0);
     const offset = 0x10040;
-    // RISC-V: LUI a5 (x15), 0x40013 (0x400137b7); LW a4 (x14), 4(a5) (0x0047a703)
     image.writeUInt32LE(0x400137b7, offset);
     image.writeUInt32LE(0x0047a703, offset + 4);
     await writeFile(fwPath, image);
     const expectedSha256 = createHash("sha256").update(image).digest("hex");
 
-    const positionalLengths: number[] = [];
-    const provider = new FirmwareMmioProvider({
-      fileSystem: {
-        lstat: (path) => lstat(path, { bigint: true }),
-        realpath,
-        open: async (path, flags, mode) => {
-          const handle = await open(path, flags, mode);
-          const originalRead = handle.read.bind(handle);
-          handle.read = (async (
-            buffer: Buffer,
-            bufOffset?: number | null,
-            length?: number | null,
-            position?: number | bigint | null,
-          ) => {
-            if (typeof position === "number" && position === offset) {
-              positionalLengths.push(length ?? 0);
-            }
-            return originalRead(
-              buffer,
-              bufOffset ?? 0,
-              length ?? buffer.length,
-              position ?? null,
-            );
-          }) as typeof handle.read;
-          return handle;
-        },
-      },
-    });
+    const probe = artifactRangeReads();
+    const provider = new FirmwareMmioProvider(probe);
 
     const input = inspectFirmwareMmioInputSchema.parse({
       path: fwPath,
@@ -117,164 +104,97 @@ describe("FirmwareMmioProvider", () => {
       bytes: image.length,
     });
     expect(res.value.accesses[0]?.address).toBe("0x40013004");
-    expect(positionalLengths).toEqual([32]);
+    expect(probe.reads).toEqual([{ offset, length: 32 }]);
+    expect(probe.handles.map((file) => file.fd)).toEqual([-1]);
   });
 
-  it("returns typed resource, integrity, and cancellation failures", async () => {
-    const dir = await createTestTempDirectory("rea-fw-mmio-failures-");
-    const fwPath = join(dir, "fw.bin");
-    const image = Buffer.alloc(128, 0);
-    image.writeUInt32LE(0x400137b7, 0);
-    image.writeUInt32LE(0x0047a703, 4);
-    await writeFile(fwPath, image);
+  it.each([
+    ["max_file_bytes", { max_file_bytes: 32 }],
+    [
+      "max_svd_xml_nodes",
+      { max_svd_xml_nodes: 3, svd_xml: peripheralSvd("TIM2") },
+    ],
+    [
+      "max_svd_expanded_chars",
+      { max_svd_expanded_chars: 64, svd_xml: peripheralSvd("P".repeat(128)) },
+    ],
+  ])("refuses %s as an adjustable budget", async (control, options) => {
+    const provider = closedAfterTest(new FirmwareMmioProvider());
+    const { projected } = expectAdjustableBudgetRefusal(
+      await provider.inspect(await request(mmioImage(), options)),
+      "inspect_firmware_mmio",
+      control,
+    );
+    expect(projected.details).toMatchObject({ limit: { parameter: control } });
+  });
 
-    const provider = new FirmwareMmioProvider();
-
-    const tooSmall = await provider.inspect(
-      inspectFirmwareMmioInputSchema.parse({
-        path: fwPath,
-        architecture: "riscv32",
-        base_address: "0x08000000",
-        max_file_bytes: 32,
+  it("reports a deep svd_xml as the XML element-depth ceiling", async () => {
+    const provider = closedAfterTest(new FirmwareMmioProvider());
+    const depth = XML_ELEMENT_DEPTH_LIMIT + 1;
+    const result = await provider.inspect(
+      await request(mmioImage(), {
+        svd_xml: `${"<device>".repeat(depth)}${"</device>".repeat(depth)}`,
       }),
     );
-    if (
-      tooSmall.ok ||
-      !(tooSmall.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected file-size refusal");
-    const projectedTooSmall = projectAnalysisError(tooSmall.error);
-    expect(projectedTooSmall.remediation.action).toBe(
-      formattedRecovery(projectedTooSmall),
-    );
+    if (result.ok) throw new Error("Expected xml-element-depth refusal");
+    expectXmlElementDepthRefusal(result.error);
+  });
 
-    const tooManyNodes = await provider.inspect(
-      inspectFirmwareMmioInputSchema.parse({
-        path: fwPath,
-        architecture: "riscv32",
-        base_address: "0x08000000",
-        svd_xml:
-          "<device><peripherals><peripheral><name>TIM2</name><baseAddress>0x40000000</baseAddress></peripheral></peripherals></device>",
-        max_svd_xml_nodes: 3,
-      }),
-    );
-    if (
-      tooManyNodes.ok ||
-      !(tooManyNodes.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected max_svd_xml_nodes refusal");
-    expect(projectAnalysisError(tooManyNodes.error).remediation.action).toBe(
-      formattedRecovery(projectAnalysisError(tooManyNodes.error)),
-    );
-
-    const longName = "P".repeat(128);
-    const expandedRefusal = await provider.inspect(
-      inspectFirmwareMmioInputSchema.parse({
-        path: fwPath,
-        architecture: "riscv32",
-        base_address: "0x08000000",
-        svd_xml: `<device><peripherals><peripheral><name>${longName}</name><baseAddress>0x40000000</baseAddress></peripheral></peripherals></device>`,
-        max_svd_expanded_chars: 64,
-      }),
-    );
-    if (
-      expandedRefusal.ok ||
-      !(expandedRefusal.error instanceof AnalysisResourceConstraintError)
-    )
-      throw new Error("Expected max_svd_expanded_chars refusal");
-    expect(projectAnalysisError(expandedRefusal.error).remediation.action).toBe(
-      formattedRecovery(projectAnalysisError(expandedRefusal.error)),
-    );
-
-    const deepSvd = `${"<device>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1)}${"</device>".repeat(XML_ELEMENT_DEPTH_LIMIT + 1)}`;
-    const depthRefusal = await provider.inspect(
-      inspectFirmwareMmioInputSchema.parse({
-        path: fwPath,
-        architecture: "riscv32",
-        base_address: "0x08000000",
-        svd_xml: deepSvd,
-      }),
-    );
-    if (depthRefusal.ok) throw new Error("Expected xml-element-depth refusal");
-    expectXmlElementDepthRefusal(depthRefusal.error);
-
-    const abortReason = { reason: "caller-aborted-mmio-read" };
-    const cancelled = await provider.inspect(
-      inspectFirmwareMmioInputSchema.parse({
-        path: fwPath,
-        architecture: "riscv32",
-        base_address: "0x08000000",
-      }),
-      { signal: AbortSignal.abort(abortReason) },
-    );
-    if (cancelled.ok) throw new Error("Expected cancellation");
-    expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(cancelled.error.cause).toBe(abortReason);
-
-    const shortReadProvider = new FirmwareMmioProvider({
-      fileSystem: shortReadAfterStreamFileSystem(),
+  it("returns the caller's reason when a read is cancelled", async () => {
+    const provider = closedAfterTest(new FirmwareMmioProvider());
+    const reason = { reason: "caller-aborted-mmio-read" };
+    const result = await provider.inspect(await request(mmioImage()), {
+      signal: AbortSignal.abort(reason),
     });
-    const integrityRes = await shortReadProvider.inspect(
-      inspectFirmwareMmioInputSchema.parse({
-        path: fwPath,
-        architecture: "riscv32",
-        base_address: "0x08000000",
-        scan_offset: 32,
-        max_scan_bytes: 32,
-      }),
-    );
-    await shortReadProvider.close();
-    await provider.close();
-    if (integrityRes.ok) throw new Error("Expected read-coverage failure");
-    expect(integrityRes.error).toBeInstanceOf(AnalysisArtifactChangedError);
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
   });
 
-  it("attributes misaligned scan_offset, bad svd_xml, and address overflow to caller inputs while treating 1-byte files at offset 0 as target failures", async () => {
-    const dir = await createTestTempDirectory("rea-fw-mmio-inputs-");
-    const fwPath = join(dir, "fw.bin");
-    const tinyPath = join(dir, "tiny.bin");
-    await writeFile(fwPath, Buffer.alloc(64, 0));
-    await writeFile(tinyPath, Buffer.alloc(1, 0));
+  it("reports a short read as a changed artifact and closes the file", async () => {
+    const fault = artifactRangeReads(0);
+    const provider = closedAfterTest(new FirmwareMmioProvider(fault));
+    const result = await provider.inspect(
+      await request(mmioImage(), { scan_offset: 32, max_scan_bytes: 32 }),
+    );
+    expect(fault.reads).toMatchObject([{ offset: 32 }]);
+    expect(fault.handles.map((file) => file.fd)).toEqual([-1]);
+    if (result.ok) throw new Error("Expected read-coverage failure");
+    expect(result.error).toBeInstanceOf(AnalysisArtifactChangedError);
+  });
 
-    const provider = new FirmwareMmioProvider();
-
-    // Misaligned 2-byte offset on 4-byte MIPS32
-    const alignRes = await provider.inspect(
-      inspectFirmwareMmioInputSchema.parse({
-        path: fwPath,
+  it.each([
+    [
+      "a misaligned scan offset",
+      {
         architecture: "mips32be",
         base_address: "0xbfc00000",
         scan_offset: 2,
-      }),
+      },
+      { path: ["scan_offset"], reason: "invalid_format" },
+    ],
+    [
+      "a base address past 32 bits",
+      { base_address: "0x100000000" },
+      { path: ["base_address"], reason: "out_of_range" },
+    ],
+  ])("attributes %s to the caller's input", async (_name, options, issue) => {
+    const provider = closedAfterTest(new FirmwareMmioProvider());
+    const result = await provider.inspect(
+      await request(Buffer.alloc(64), options),
     );
-    if (alignRes.ok || !(alignRes.error instanceof AnalysisInputError))
-      throw new Error("Expected scan_offset alignment error");
-    expect(projectAnalysisError(alignRes.error).code).toBe("invalid_request");
-
-    // 64-bit base_address on 32-bit riscv32
-    const overflowRes = await provider.inspect(
-      inspectFirmwareMmioInputSchema.parse({
-        path: fwPath,
-        architecture: "riscv32",
-        base_address: "0x100000000",
-      }),
-    );
-    if (overflowRes.ok || !(overflowRes.error instanceof AnalysisInputError))
-      throw new Error("Expected base_address overflow error");
-    expect(projectAnalysisError(overflowRes.error).details).toMatchObject({
-      issues: [{ path: ["base_address"], reason: "out_of_range" }],
+    if (result.ok || !(result.error instanceof AnalysisInputError))
+      throw new Error("Expected an input error");
+    expect(projectAnalysisError(result.error)).toMatchObject({
+      code: "invalid_request",
+      details: { issues: [issue] },
     });
+  });
 
-    // Too-short 1-byte file at offset 0
-    const tinyRes = await provider.inspect(
-      inspectFirmwareMmioInputSchema.parse({
-        path: tinyPath,
-        architecture: "riscv32",
-        base_address: "0x08000000",
-      }),
-    );
-    await provider.close();
-    if (tinyRes.ok) throw new Error("Expected short target failure");
-    expect(tinyRes.error).toBeInstanceOf(AnalysisTargetFailureError);
+  it("reports a one-byte image as a target failure", async () => {
+    const provider = closedAfterTest(new FirmwareMmioProvider());
+    const result = await provider.inspect(await request(Buffer.alloc(1)));
+    if (result.ok) throw new Error("Expected short target failure");
+    expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
   });
 });

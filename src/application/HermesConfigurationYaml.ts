@@ -1,3 +1,4 @@
+import { yamlStringTag } from "../domain/yamlString.js";
 import { isGregorianCalendarDay } from "../domain/gregorianCalendar.js";
 import {
   isAlias,
@@ -22,6 +23,7 @@ import {
 import {
   editYamlConfigurationMember,
   initializeEmptyYamlMapping,
+  yamlConfigurationStringOptions,
   yamlConfigurationValue,
   retainYamlScalarSource,
   yamlNumericValuesEqual,
@@ -34,7 +36,6 @@ const SOURCE_SCALAR_TAGS = new Set([
   "tag:yaml.org,2002:timestamp",
 ]);
 
-// Hermes's ruamel reader resolves dates even with an explicit YAML 1.2 directive.
 const timestampTag = new Schema({ schema: "yaml-1.1" }).tags.find(
   (tag): tag is ScalarTag =>
     tag.tag === "tag:yaml.org,2002:timestamp" && tag.collection === undefined,
@@ -61,7 +62,6 @@ interface HermesTimestampFacts {
 const floorDivide = (value: number, divisor: number): number =>
   Math.floor(value / divisor);
 
-/** Days since 1970-01-01 using the proleptic Gregorian calendar. */
 const civilDay = (year: number, month: number, day: number): number => {
   const adjustedYear = year - (month <= 2 ? 1 : 0);
   const era = floorDivide(adjustedYear, 400);
@@ -76,7 +76,6 @@ const civilDay = (year: number, month: number, day: number): number => {
   return era * 146097 + dayOfEra - 719468;
 };
 
-/** Parse the exact timestamp forms and values accepted by ruamel's safe loader. */
 const parseHermesTimestamp = (
   source: string,
 ): HermesTimestampFacts | undefined => {
@@ -201,7 +200,6 @@ const createHermesYamlOptions = () => {
     keyFacts.set(node, key);
     return key;
   };
-  /** Python dict key equality is Hermes' duplicate-key behavior (bool is int). */
   const hermesKeysEqual = (
     leftNode: ParsedNode,
     rightNode: ParsedNode,
@@ -214,12 +212,9 @@ const createHermesYamlOptions = () => {
     return left.value === right.value;
   };
   return {
-    // Hermes defaults to YAML 1.1; an explicit document directive still wins.
-    // Use the same schema to interpret existing values and quote new strings.
     version: "1.1" as const,
-    // Keep integer identity exact; the consumer projection converts only
-    // safely representable integers to numbers.
     intAsBigInt: true,
+    toStringDefaults: yamlConfigurationStringOptions,
     customTags: (tags: Tags) => {
       const hasTimestamp = tags.some(
         (tag) => typeof tag !== "string" && tag.tag === timestampTag.tag,
@@ -234,18 +229,16 @@ const createHermesYamlOptions = () => {
       return withHermesTimestamp.map((tag) =>
         typeof tag !== "string" && SOURCE_SCALAR_TAGS.has(tag.tag)
           ? retainYamlScalarSource(tag)
-          : tag,
+          : yamlStringTag(tag),
       );
     },
     uniqueKeys: hermesKeysEqual,
   };
 };
 
-/** Create a Hermes config using the same scalar rules as edits and readback. */
 export const stringifyHermesConfigurationYaml = (
   document: Record<string, unknown>,
-): string =>
-  new Document(document, createHermesYamlOptions()).toString({ lineWidth: 0 });
+): string => new Document(document, createHermesYamlOptions()).toString();
 
 const parseHermesDocument = (text: string) => {
   const document = parseDocument(text, createHermesYamlOptions());
@@ -254,7 +247,6 @@ const parseHermesDocument = (text: string) => {
   return document;
 };
 
-/** The value a path resolves to, merges included, or `absent`. */
 const projectedYamlValue = (
   document: Document,
   path: readonly string[],
@@ -277,7 +269,6 @@ const projectedYamlPathExists = (
   path: readonly string[],
 ): boolean => projectedYamlValue(document, path) !== "absent";
 
-/** A refused Hermes YAML edit with repair guidance from the document owner. */
 export class HermesConfigurationEditError extends ConfigurationError {}
 
 const inheritedRegistrationRemovalError = () =>
@@ -285,7 +276,6 @@ const inheritedRegistrationRemovalError = () =>
     "The registration is inherited from a YAML merge. Remove it at the shared source before rerunning uninstall",
   );
 
-/** Find the source node selected by YAML merge precedence. */
 const inheritedYamlValue = (
   document: Document,
   source: unknown,
@@ -327,7 +317,6 @@ const inheritedYamlValue = (
   }
 };
 
-/** Create a local override that continues to inherit the shared mapping. */
 const inheritedYamlMapOverride = (
   document: Document,
   parent: readonly (string | Node)[],
@@ -359,17 +348,14 @@ const inheritedYamlMapOverride = (
     );
 };
 
-/** Parse a Hermes `config.yaml`, preserving the distinction between no root and explicit null. */
 export const parseHermesConfigurationYaml = (text: string): unknown =>
   yamlConfigurationValue(parseHermesDocument(text));
 
-/** Set or delete one value in a Hermes `config.yaml`, keeping the rest as written. */
 export const editHermesConfigurationYaml = (
   text: string,
   path: readonly string[],
   value: unknown,
 ): string => {
-  // A plain Document, so a bare `---` root can be replaced by a new map.
   const document: Document = parseHermesDocument(text);
   initializeEmptyYamlMapping(document);
   for (let length = 1; length < path.length; length++) {
@@ -378,7 +364,6 @@ export const editHermesConfigurationYaml = (
     if (isAlias(previous)) {
       const copied = copyYamlAliasSource(previous, document);
       if (isMap(copied)) {
-        // Edit a private mapping, keeping the alias source and its consumers.
         document.setIn(parent, copied);
       }
     } else if (value !== undefined && !document.hasIn(parent)) {
@@ -386,15 +371,10 @@ export const editHermesConfigurationYaml = (
         inheritedYamlMapOverride(document, parent, path[length - 1]!);
         continue;
       }
-      // Implicit JS Map parents serialize as !!omap in YAML 1.1.
       document.setIn(parent, document.createNode({}));
     }
   }
-  // A registration inherited whole through a merge keeps that inheritance:
-  // override it with the merge, then write only the fields that differ.
   const inheritedSourcePath = resolveYamlEditPath(document, path);
-  // An explicit replacement that drops inherited fields, such as remote
-  // connection selectors, writes a local registration instead.
   const inheritedRegistration = document.hasIn(inheritedSourcePath)
     ? "absent"
     : projectedYamlValue(document, path);
@@ -418,16 +398,9 @@ export const editHermesConfigurationYaml = (
   if (!editYamlConfigurationMember(document, sourcePath, value)) return text;
   if (value === undefined && projectedYamlPathExists(document, path))
     throw inheritedRegistrationRemovalError();
-  // Editing REA must not reflow unrelated user prompts or other YAML scalars.
-  return document.toString({
-    lineWidth: 0,
-    // Hermes tries the YAML 1.1 C loader before its directive-aware pure
-    // fallback. Quote new strings to avoid introducing YAML 1.1 coercions.
-    ...(document.directives?.yaml.version === "1.2"
-      ? {
-          defaultStringType: "QUOTE_DOUBLE" as const,
-          defaultKeyType: "QUOTE_DOUBLE" as const,
-        }
-      : {}),
-  });
+  return document.toString(
+    document.directives?.yaml.version === "1.2"
+      ? { defaultStringType: "QUOTE_DOUBLE", defaultKeyType: "QUOTE_DOUBLE" }
+      : undefined,
+  );
 };

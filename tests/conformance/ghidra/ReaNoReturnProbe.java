@@ -28,11 +28,9 @@ import java.util.ArrayList;
 import java.util.Set;
 import java.util.TreeSet;
 
-/** Injects reported analysis flags into imported ELF/Mach-O functions; never executes target code. */
 public class ReaNoReturnProbe extends GhidraScript {
     private record MemoryCallReference(Address source, Address target, RefType type,
         SourceType sourceType, int operandIndex, boolean primary) {}
-    /** A computed call's state before the repair: which flows, body and pseudocode it had. */
     private record ComputedCall(String name, boolean ends, boolean constant, Address call, Address fallthrough,
         FlowOverride override, Set<Address> targets, AddressSet body, String pseudocode) {}
     private final JsonArray checks = new JsonArray();
@@ -46,7 +44,6 @@ public class ReaNoReturnProbe extends GhidraScript {
 
     private boolean matchesSymbol(Function function, String name) {
         String observed = function.getName();
-        // Mach-O symbol names use a leading underscore for C-linkage names.
         return observed.equals(name) || observed.equals("_" + name);
     }
 
@@ -130,7 +127,6 @@ public class ReaNoReturnProbe extends GhidraScript {
             query.addProperty("direction", "outgoing");
             Method read = bridge.getClass().getDeclaredMethod("procedureReferences", JsonObject.class);
             read.setAccessible(true);
-            // procedureReferences returns a function observation envelope.
             JsonObject output = ((JsonObject) read.invoke(bridge, query)).getAsJsonObject("value");
             require("interior_reference_keeps_known_procedure", output.getAsJsonArray("references").asList().stream().anyMatch(
                 edge -> !edge.getAsJsonObject().get("target_procedure").isJsonNull() &&
@@ -226,7 +222,6 @@ public class ReaNoReturnProbe extends GhidraScript {
         return targets;
     }
 
-    /** Add the COMPUTED_CALL reference that Ghidra's analysis records for a resolved target. */
     private void recordTarget(Instruction call, Function target) {
         if (callTargets(call).contains(target.getEntryPoint())) return;
         currentProgram.getReferenceManager().addMemoryReference(call.getAddress(), target.getEntryPoint(),
@@ -253,14 +248,6 @@ public class ReaNoReturnProbe extends GhidraScript {
         }
     }
 
-    /**
-     * Real decoded computed calls to a local no-return function. Inline assembly fixes three call
-     * targets in the instruction stream, and a writable slot supplies the fourth. The fifth
-     * target is a conditional move between a returning and the no-return address, which Ghidra's
-     * p-code expresses as a CBRANCH over the COPY. Besides the code, only the injected state
-     * differs: a second recorded target, an existing override, and the one reference recorded
-     * for the no-return value of the slot and the conditional move. Only the first call may end.
-     */
     private List<ComputedCall> computedCalls() throws Exception {
         Function stop = function("rea_computed_stop");
         stop.setNoReturn(true);
@@ -270,15 +257,12 @@ public class ReaNoReturnProbe extends GhidraScript {
         callers.put("rea_constant_call_overridden", false);
         callers.put("rea_hook_call", false);
         callers.put("rea_conditional_call", false);
-        // The decompiler can resolve only the fixed targets; it continues past the other calls.
         Set<String> variable = Set.of("rea_hook_call", "rea_conditional_call");
         List<ComputedCall> calls = new ArrayList<>();
         for (var item : callers.entrySet()) {
             Function caller = function(item.getKey());
             Instruction call = computedCall(caller);
             recordTarget(call, stop);
-            // Ghidra 12.2 records both arms of the conditional move. Keep only the no-return arm,
-            // as an analysis that resolves one arm would, so the target proof alone must refuse it.
             if (item.getKey().equals("rea_conditional_call")) forgetOtherTargets(call, stop);
             if (item.getKey().endsWith("_two_targets")) recordTarget(call, function("rea_strlen"));
             if (item.getKey().endsWith("_overridden")) call.setFlowOverride(FlowOverride.CALL);
@@ -309,7 +293,6 @@ public class ReaNoReturnProbe extends GhidraScript {
                     !call.getFlowType().isTerminal() && saved.fallthrough().equals(call.getFallThrough()));
                 require("computed_caller_body_kept_" + name, caller.getBody().equals(saved.body()));
             }
-            // The decompiler already stops at a constant target and continues past the slot call.
             String after = pseudocode(caller);
             if (!after.equals(saved.pseudocode()))
                 println("REA_NO_RETURN_PSEUDOCODE " + name + "\n--- before\n" + saved.pseudocode() + "\n--- after\n" + after);

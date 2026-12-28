@@ -1,3 +1,5 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
+import { initializeClientVerifierRepository } from "./verify/clients/workspace.mjs";
 import { clientCatalogFixture } from "./verify/clients/catalog.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -13,7 +15,7 @@ import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 import { readClientVersion } from "./verify/clients/version.mjs";
 import { receiptContext, publishReceipt } from "./verify/clients/receipt.mjs";
 import {
-  CLIENT_JAVASCRIPT_FIXTURE_SOURCE,
+  createClientJavaScriptFixture,
   assertClientJavaScriptFixtureEvidence,
 } from "./verify/clients/javascript-fixture.mjs";
 import {
@@ -46,9 +48,6 @@ const [{ toolContract }, { contractsForToolFamilies }] = await Promise.all([
 ]);
 const command = process.env.REA_VERIFY_GEMINI_COMMAND ?? "gemini";
 const mode = process.argv[2] ?? "call";
-// npm installs of Gemini CLI provide a JavaScript entry point; on Windows only a gemini.cmd shim reaches
-// PATH, which Node does not spawn without a shell, so a selected .js entry runs under this Node. It is
-// resolved once, because the preflight runs from the caller's directory and the client from the workspace.
 const entryPoint = /\.(c|m)?js$/iu.test(command) ? resolve(command) : undefined;
 const launch = (args) =>
   entryPoint === undefined
@@ -95,19 +94,16 @@ await withVerifierCleanup(async () => {
       mkdir(workspace),
       mkdir(join(profile, ".gemini"), { recursive: true }),
     ]);
-    await commands.exec("git", ["init", "--quiet", workspace], {
-      timeout: 30_000,
-      stdin: "pipe",
-    });
+    await initializeClientVerifierRepository(commands, workspace);
     await writeFile(join(lab, "system-settings.json"), "{}\n");
     await writeFile(join(lab, "system-defaults.json"), "{}\n");
     const environment = {
+      ...clientSystemEnvironment,
       PATH: process.env.PATH ?? "",
       USERPROFILE: account,
       GEMINI_CLI_HOME: profile,
       GEMINI_CLI_SYSTEM_SETTINGS_PATH: join(lab, "system-settings.json"),
       GEMINI_CLI_SYSTEM_DEFAULTS_PATH: join(lab, "system-defaults.json"),
-      // Preserve the caller's bounded Node heap instead of the launcher's host-memory auto-sizing.
       GEMINI_CLI_NO_RELAUNCH: "1",
       GEMINI_CLI_TRUST_WORKSPACE: "true",
       REA_PROCESS_RUN_ID: verifier.run_id,
@@ -231,9 +227,7 @@ await withVerifierCleanup(async () => {
     expectedSkillBody = (frontmatter[2] ?? "").trim();
     assert(expectedSkillBody.length > 0);
 
-    const target = join(lab, "fixture α测试");
-    await mkdir(target);
-    await writeFile(join(target, "app.js"), CLIENT_JAVASCRIPT_FIXTURE_SOURCE);
+    const target = await createClientJavaScriptFixture(lab);
     const schemaValidator = new Ajv2020({
       strict: false,
       validateFormats: false,

@@ -115,7 +115,6 @@ it("reports missing referenced Evidence as recoverable by importing it", () => {
       actual: null,
     }),
   );
-  // An unknown ID is the caller's selection, not damaged Evidence.
   expect(missing).toMatchObject({
     code: "invalid_request",
     category: "invalid_input",
@@ -128,7 +127,6 @@ it("reports missing referenced Evidence as recoverable by importing it", () => {
       "referenced Evidence missing from this session",
     ),
   ).toMatchObject({ retry: "change_first" });
-  // Evidence that names another identity cannot be repaired by importing.
   expect(
     projectAnalysisError(
       new EvidenceReferenceError("evidence-1", "identity_mismatch", {
@@ -151,7 +149,6 @@ it("reports a release-fixed artifact ceiling as never retryable", () => {
       },
     ),
   );
-  // A fixed allowance refused the read at admission.
   expect(projected).toMatchObject({
     code: "resource_constraint",
     category: "resource_constraint",
@@ -251,4 +248,29 @@ it("reports a stale admitted identity as recoverable by reopening", () => {
       "reason=integrity; the session's admitted identity no longer matches",
     ),
   ).toMatchObject({ retry: "change_first" });
+});
+
+it("requires and projects producer-owned hard-link refusal recovery", () => {
+  expect(() => {
+    // @ts-expect-error A hard-link refusal must carry its producer-owned recovery.
+    new EvidenceFileError("write", "hardlink-publication-refused");
+  }).toThrow(TypeError);
+  const error = new EvidenceFileError("write", "hardlink-publication-refused", {
+    recovery: {
+      retry: "change_first",
+      remediationAction: "Select the explicitly verified destination.",
+    },
+  });
+  const projected = projectAnalysisError(error);
+  expect(projected.retry_class).toBe("change_first");
+  expect(projected.remediation.action).toContain(
+    "Select the explicitly verified destination.",
+  );
+  expect(
+    entry("EvidenceFileError", "reason=hardlink-publication-refused"),
+  ).toMatchObject({
+    code: projected.code,
+    category: projected.category,
+    retry: projected.retry_class,
+  });
 });

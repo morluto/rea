@@ -1,4 +1,3 @@
-/** A literal-only LZ4 block is one sequence because separate sequences require a match. */
 export const lz4LiteralBlock = (data: Buffer): Buffer => {
   const head = [Math.min(data.length, 15) << 4];
   if (data.length >= 15) {

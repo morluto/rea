@@ -9,7 +9,6 @@ import { ArtifactReaderFailure } from "./ArtifactReader.js";
 export type DirectoryIdentity = Pick<BigIntStats, "dev" | "ino">;
 export type FileIdentity = DirectoryIdentity;
 
-/** Reject unowned, missing or replaced entries before an output tree is published. */
 export const assertExactTreeEntries = async (
   root: string,
   directories: ReadonlyMap<string, DirectoryIdentity>,
@@ -37,8 +36,6 @@ export const assertExactTreeEntries = async (
       if (count === 0) unexpected = true;
       else remaining.set(key, count - 1);
     }
-    // HFS+ can return an equivalent decomposed spelling. Counts avoid merging
-    // distinct Linux names; the original paths must still resolve to owned IDs.
     if (unexpected)
       throw new ArtifactReaderFailure(
         "path",

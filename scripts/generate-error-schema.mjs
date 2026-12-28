@@ -37,7 +37,6 @@ await ensureGeneratedFile({
   path: join(root, "docs/user-visible-errors.csv"),
   source: [
     Object.keys(columns).join(","),
-    // Provider-owned errors present themselves; their providers list their rows.
     ...[...analysisErrorCatalogue(), ...hopperErrorCatalogue()].map((entry) =>
       Object.values(columns)
         .map((field) => csvField(entry[field]))

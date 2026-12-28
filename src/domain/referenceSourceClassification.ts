@@ -255,7 +255,6 @@ const GENERATED_FILENAME_SUFFIX = /\.(?:min\.(?:js|css)|map|lock|d\.[cm]?ts)$/u;
 const basenameParts = (filename: string): { base: string; ext: string } => {
   const lastDot = filename.lastIndexOf(".");
   const base = lastDot > 0 ? filename.slice(0, lastDot) : filename;
-  // A JavaScript suffix may itself be the complete basename, as in `.MJS`.
   const ext =
     lastDot > 0 || (lastDot === 0 && isJavaScriptSourcePath(filename))
       ? filename.slice(lastDot + 1)
@@ -276,7 +275,6 @@ const containsDirectoryPath = (
     directory.every((segment, offset) => parts[start + offset] === segment),
   );
 
-/** Detect a source language from a POSIX path. */
 export const detectReferenceSourceLanguage = (path: string): string | null => {
   const filename = posix.basename(path);
   const lower = filename.toLowerCase();
@@ -294,7 +292,6 @@ export const detectReferenceSourceLanguage = (path: string): string | null => {
   );
 };
 
-/** Classify a reference source path deterministically. */
 export const classifyReferenceSourcePath = (
   path: string,
 ): ReferenceSourceClassification[] => {

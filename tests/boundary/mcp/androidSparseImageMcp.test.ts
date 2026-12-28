@@ -1,8 +1,9 @@
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished } from "vitest";
 
-import { evidenceResult } from "../../support/mcp/toolResult.js";
+import { callOk, evidenceResult } from "../../support/mcp/toolResult.js";
+import { androidSparseUnsupportedMajor } from "../../../src/domain/firmware/androidSparseImage.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -20,67 +21,40 @@ const mcp = fileLocalToolsMcp({
   REA_MCP_OUTPUT_SCHEMA_PROFILE: "compact",
 });
 
-it("retains Android sparse image facts through compiled MCP", async () => {
-  const root = await createTestTempDirectory("rea-android-sparse-mcp-");
-  const path = join(root, "system.img");
-  await writeFile(path, mixedAndroidSparseImage());
-  const { call } = mcp;
-  let outputRoot: string | undefined;
-  try {
-    const opened = await call("open_binary", { path });
-    expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
-    expect(opened.structuredContent).toMatchObject({
-      result: {
-        kind: "archive",
-        format: "android-sparse-image",
-        architecture: null,
-      },
-    });
-    const reply = await call("inspect_artifact", {});
-    const inspection = evidenceResult(reply, artifactInspectionResultSchema);
-    const inventory = inspection.substeps[0]!.evidence.normalized_result;
-    expect(inventory.coverage.status).toBe("complete");
-    expect(inventory.occurrences).toContainEqual(
-      expect.objectContaining({
-        logical_path: ".",
-        format_metadata: expect.objectContaining({
-          kind: "android-sparse-image",
-          expanded_size: 16,
-          checksums_verified: false,
-        }),
-      }),
-    );
-    const extracted = await call("extract_artifact", {});
-    const result = evidenceResult(extracted, artifactExtractionResultSchema);
-    outputRoot = result.output_root;
-    expect(result.containment_verified).toBe(true);
-    expect(
-      (await readFile(join(result.output_root, "image.raw"))).equals(
-        MIXED_ANDROID_SPARSE_EXPANDED,
-      ),
-    ).toBe(true);
-  } finally {
-    if (outputRoot !== undefined) await rm(outputRoot, { recursive: true });
-  }
-});
-
 it("refuses a major version 2 sparse image through compiled MCP open_binary", async () => {
   const root = await createTestTempDirectory("rea-android-sparse-mcp-v2-");
   const path = join(root, "system.img");
   await writeFile(path, buildAndroidSparseImage({ majorVersion: 2 }));
   const { call } = mcp;
   const opened = await call("open_binary", { path });
-  expect(opened.isError).toBe(true);
-  expect(JSON.stringify(opened)).toContain("unsupported");
+  expect(parseMcpToolError(opened).error).toMatchObject({
+    code: "target_unavailable",
+    category: "unsupported_target",
+    details: {
+      constraint: "file_format_rejected",
+      reason: androidSparseUnsupportedMajor(2),
+    },
+  });
 });
 
-it("refuses a chunk table above the selected budget and admits it on retry through compiled MCP", async () => {
+it("retries a chunk limit refusal and extracts the sparse image in the same MCP session", async () => {
   const root = await createTestTempDirectory("rea-android-sparse-mcp-chunks-");
   const path = join(root, "system.img");
-  await writeFile(path, mixedAndroidSparseImage());
+  const bytes = mixedAndroidSparseImage();
+  await writeFile(path, bytes);
   const { call } = mcp;
-  const opened = await call("open_binary", { path });
-  expect(opened.isError, JSON.stringify(opened)).not.toBe(true);
+  const opened = await callOk(call, "open_binary", { path });
+  onTestFinished(async () => {
+    await callOk(call, "close_binary");
+  });
+  expect(opened.structuredContent).toMatchObject({
+    result: {
+      kind: "archive",
+      format: "android-sparse-image",
+      architecture: null,
+    },
+  });
+
   const refused = await call("inspect_artifact", {
     artifact_limits: { android_sparse_image: { chunk_count: 3 } },
   });
@@ -104,10 +78,32 @@ it("refuses a chunk table above the selected budget and admits it on retry throu
   const inventory = inspection.substeps[0]!.evidence.normalized_result;
   expect(inventory.coverage.status).toBe("complete");
   expect(inventory.effective_limits).toMatchObject(selected);
-  expect(inventory.occurrences).toContainEqual(
-    expect.objectContaining({
-      logical_path: ".",
-      format_metadata: expect.objectContaining({ total_chunks: 4 }),
-    }),
-  );
+  expect(inventory.manifest.root_format).toBe("android-sparse-image");
+  expect(
+    inventory.occurrences.find((row) => row.logical_path === ".")
+      ?.format_metadata,
+  ).toMatchObject({
+    kind: "android-sparse-image",
+    block_size: 4,
+    expanded_size: 16,
+    total_chunks: 4,
+    trailing_bytes: 0,
+    checksums_verified: false,
+    chunk_counts: { raw: 1, fill: 1, dont_care: 1, crc32: 1 },
+  });
+  expect((await readFile(path)).equals(bytes)).toBe(true);
+
+  const extracted = await call("extract_artifact", {});
+  const result = evidenceResult(extracted, artifactExtractionResultSchema);
+  const outputRoot = result.output_root;
+  onTestFinished(() => rm(outputRoot, { recursive: true, force: true }));
+  expect(result.containment_verified).toBe(true);
+  expect(result.coverage.status).toBe("complete");
+  expect(result.cleanup).toMatchObject({ verified: true, residual_paths: [] });
+  expect(
+    (await readFile(join(outputRoot, "image.raw"))).equals(
+      MIXED_ANDROID_SPARSE_EXPANDED,
+    ),
+  ).toBe(true);
+  expect((await readFile(path)).equals(bytes)).toBe(true);
 });

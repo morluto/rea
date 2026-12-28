@@ -5,7 +5,6 @@ import com.google.gson.JsonParser;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.listing.Program;
 
-/** Run the production seed script against a minimal 32-bit import. */
 public final class ReaSeedRegressionProbe extends GhidraScript {
     @Override
     public void run() throws Exception {

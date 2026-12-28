@@ -21,7 +21,12 @@ import {
   type DesktopBuildToolComputers,
 } from "./desktopBuildDelivery.js";
 
-/** The tools that drive build computers. */
+const smallerBuildScreenshot = {
+  operation: "act_on_build_computer",
+  guidance:
+    'Call act_on_build_computer with action "screenshot" and the computer_id from details.result. Select a smaller region or request JPEG with lower quality.',
+};
+
 type DesktopBuildTool =
   | "start_build_computer"
   | "act_on_build_computer"
@@ -34,11 +39,6 @@ type DesktopBuildTool =
   | "record_build_consent"
   | "close_build_computer";
 
-/**
- * Bind desktop build computer tools with secret redaction and progress
- * heartbeats so long-running steps keep MCP client timeouts alive without
- * leaking typed secrets in responses or refusals.
- */
 export const bindDesktopBuildTools = (
   computers: DesktopBuildToolComputers,
 ): ContractToolBindings => {
@@ -73,12 +73,19 @@ export const bindDesktopBuildTools = (
     phase: DesktopBuildTool,
     run: (progress: ProgressReporter) => Promise<Value>,
   ) => withHeartbeat(progress, phase, computers.progressMs, run);
-  // A forwarded driver answer, such as a screenshot, follows REA's JSON.
   const forwarded = (
     result: Result<ForwardedResult<JsonValue>, AnalysisError>,
   ): ValueOutcome =>
     result.ok
-      ? ok(new ForwardedValue(result.value.value, result.value.content))
+      ? ok(
+          new ForwardedValue(
+            result.value.value,
+            result.value.content,
+            result.value.content.some((block) => block.type === "image")
+              ? smallerBuildScreenshot
+              : undefined,
+          ),
+        )
       : result;
   return {
     start_build_computer: tool(
@@ -86,8 +93,6 @@ export const bindDesktopBuildTools = (
       async (input, { signal, progress }) =>
         forwarded(await computers.start(input, signal, progress)),
     ),
-    // An action can wait for the call before it on its computer, and a
-    // reset for the relaunched app, which can take minutes.
     act_on_build_computer: tool(
       toolContract("act_on_build_computer"),
       async (input, request) =>
@@ -132,8 +137,6 @@ export const bindDesktopBuildTools = (
         steps.checkTask(input, request.signal, progress),
       ),
     ),
-    // Solves run one at a time for minutes each, so progress keeps the
-    // client waiting.
     measure_build_task: tool(
       toolContract("measure_build_task"),
       (input, request) =>

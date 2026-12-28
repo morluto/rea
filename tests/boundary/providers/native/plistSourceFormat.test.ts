@@ -118,7 +118,6 @@ it.for<PlistSourceCase>([
       base64: contents.startsWith("<>") ? "" : DATA.base64,
     },
   })),
-  // `file` reports XML without a declaration as plain text.
   xmlFallbackCase("ASCII text, with no line terminators\n", `﻿ \n${XML}`),
   xmlFallbackCase("ASCII text\n", `<!-- source plist -->\n${XML}`),
   ...[false, true].map((bigEndian) =>
@@ -238,7 +237,6 @@ interface PlistConversionCommand {
   readonly output: Result<string, NativeCommandFailure>;
 }
 
-/** Exercise conversion decisions with a closed command script and caller-selected deadline. */
 const inspectConvertedPlist = async (
   conversions: readonly PlistConversionCommand[],
 ) => {
@@ -433,7 +431,9 @@ it("rejects malformed XML requested to classify valid unsafe JSON", async () => 
   ]);
   if (inspected.ok) throw new Error("Expected malformed XML conversion output");
   expect(inspected.error).toBeInstanceOf(AnalysisOutputError);
-  expect(inspected.error.cause).toBeInstanceOf(TypeError);
+  expect(inspected.error.cause).toMatchObject({
+    failure: { kind: "malformed", format: "plist" },
+  });
   expect(inspected.error.message).toContain("First element should be <plist>");
 });
 

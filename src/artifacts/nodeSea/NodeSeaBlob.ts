@@ -16,7 +16,6 @@ import type { NodeSeaMainCodeFormat } from "../../domain/formatMetadata/packageA
 import { hostRangeErrorKind } from "../../domain/parseFailure.js";
 import { decodeStrictUtf8 } from "../../domain/strictUtf8.js";
 
-/** Node `SeaBlob::kMagic` from `src/node_sea.h` (v24). */
 const NODE_SEA_MAGIC = 0x143da20;
 const SIZE_BYTES = 8;
 const MIN_ASSET_ROW_BYTES = 2 * SIZE_BYTES;
@@ -72,7 +71,6 @@ export interface NodeSeaAsset {
 
 export type NodeSeaExecArgvExtension = "none" | "env" | "cli";
 
-/** Decoded SEA blob. Ranges are relative to the start of the blob. */
 export interface DecodedNodeSeaBlob {
   readonly magic: typeof NODE_SEA_MAGIC;
   readonly flags: number;
@@ -103,15 +101,24 @@ const formatFailure = (
 ): ArtifactReaderFailure =>
   malformedArtifact("node-sea", message, cause === undefined ? {} : { cause });
 
-const truncatedFailure = (message: string): ArtifactReaderFailure =>
-  truncatedArtifact("node-sea", message);
+const truncatedFailure = (
+  field: string,
+  offset: number,
+  availableBytes: number,
+  requiredBytes: number | bigint,
+): ArtifactReaderFailure =>
+  truncatedArtifact(
+    "node-sea",
+    `${NODE_SEA_TRUNCATED}: ${field} at blob offset ${String(offset)} has ${String(availableBytes)} bytes and needs at least ${String(requiredBytes)}`,
+    {
+      field,
+      offset,
+      ...(requiredBytes <= Number.MAX_SAFE_INTEGER
+        ? { availableBytes, requiredBytes: Number(requiredBytes) }
+        : {}),
+    },
+  );
 
-/**
- * Decode either SEA layout with an exec-argv extension byte.
- * Lengths are 64-bit little-endian `size_t` values. Trailing zero padding is
- * admitted; any other trailing byte fails closed. 32-bit `size_t` producers
- * are outside this reader.
- */
 export const decodeNodeSeaBlob = async (
   bytes: Buffer,
   signal?: AbortSignal,
@@ -127,10 +134,12 @@ export const decodeNodeSeaBlob = async (
       "memory",
     );
   const cursor = new BlobCursor(bytes, limits);
-  if (cursor.remaining < 4) throw truncatedFailure(NODE_SEA_TRUNCATED);
+  if (cursor.remaining < 4)
+    throw truncatedFailure("header", 0, bytes.length, 4);
   const magic = cursor.u32();
   if (magic !== NODE_SEA_MAGIC) throw formatFailure(NODE_SEA_BAD_MAGIC);
-  if (cursor.remaining < 5) throw truncatedFailure(NODE_SEA_TRUNCATED);
+  if (cursor.remaining < 5)
+    throw truncatedFailure("header", 0, bytes.length, 9);
   const flags = cursor.u32();
   if ((flags & ~KNOWN_FLAGS) !== 0) throw formatFailure(NODE_SEA_UNKNOWN_FLAGS);
   const execArgvExtension = extensionName(cursor.u8());
@@ -180,7 +189,6 @@ export const decodeNodeSeaBlob = async (
   };
 };
 
-/** Classify every observed `NODE_SEA_FUSE_<32 lowercase hex>:[01]` sentinel. */
 export const observeNodeSeaFuseMatches = (
   matches: readonly string[],
 ): NodeSeaFuseObservation => {
@@ -225,7 +233,6 @@ const extensionName = (value: number): NodeSeaExecArgvExtension => {
   throw formatFailure(NODE_SEA_UNKNOWN_EXTENSION);
 };
 
-/** Sequential little-endian reader over one owned blob buffer. */
 class BlobCursor {
   #offset = 0;
   readonly #reader: BinaryReader;
@@ -249,10 +256,6 @@ class BlobCursor {
     return this.bytes[this.#takeOffset(1)]!;
   }
 
-  /** The byte after the legacy size field is either the first path byte or the
-   * high byte of the newer size field. A producer cannot open a path that
-   * starts with NUL, and a readable blob cannot fit a size of 2^56 or more.
-   */
   mainCodeFormat(): NodeSeaMainCodeFormat | undefined {
     if (this.bytes[this.#offset + SIZE_BYTES] !== 0) return undefined;
 
@@ -262,7 +265,6 @@ class BlobCursor {
     throw formatFailure("Node SEA main code format is unknown");
   }
 
-  /** `charge` sees the raw byte length before decoding allocates a string. */
   text(
     allowEmpty: boolean,
     emptyMessage: string,
@@ -378,7 +380,12 @@ class BlobCursor {
   #size(minimumTailBytes: number): number {
     const value = this.#readSizeField();
     if (value > BigInt(this.remaining - minimumTailBytes))
-      throw truncatedFailure(NODE_SEA_TRUNCATED);
+      throw truncatedFailure(
+        "value",
+        this.#offset,
+        this.remaining,
+        value + BigInt(minimumTailBytes),
+      );
     return Number(value);
   }
 
@@ -392,7 +399,12 @@ class BlobCursor {
       value >
       BigInt(Math.floor((this.remaining - minimumTailBytes) / minimumRowBytes))
     )
-      throw truncatedFailure(NODE_SEA_TRUNCATED);
+      throw truncatedFailure(
+        field,
+        this.#offset,
+        this.remaining,
+        value * BigInt(minimumRowBytes) + BigInt(minimumTailBytes),
+      );
     const count = Number(value);
     if (count > this.limits[field])
       throw artifactReaderLimitFailure(
@@ -405,7 +417,8 @@ class BlobCursor {
   }
 
   #takeOffset(length: number): number {
-    if (length > this.remaining) throw truncatedFailure(NODE_SEA_TRUNCATED);
+    if (length > this.remaining)
+      throw truncatedFailure("size", this.#offset, this.remaining, length);
     const start = this.#offset;
     this.#offset += length;
     return start;

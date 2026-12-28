@@ -3,13 +3,11 @@ import { crc32 } from "node:zlib";
 export interface DfuSeFixtureElement {
   readonly address: number;
   readonly data: Uint8Array | readonly number[];
-  /** A dwElementSize that differs from the data, for malformed elements. */
   readonly declaredSize?: number;
 }
 
 export interface DfuSeFixtureTarget {
   readonly alternateSetting: number;
-  /** Omitted or null writes bTargetNamed 0; raw bytes cover non-text names. */
   readonly name?: string | Uint8Array | null;
   readonly elements: readonly DfuSeFixtureElement[];
   readonly declaredSize?: number;
@@ -23,14 +21,10 @@ export interface DfuSeFixture {
   readonly productId?: number;
   readonly deviceVersion?: number;
   readonly declaredTargets?: number;
-  /** Replaces DFUImageSize, which otherwise counts the prefix and targets. */
   readonly imageSize?: number;
-  /** Count the suffix in DFUImageSize too, as dfu-util's dfuse-pack.py does. */
   readonly imageSizeIncludesSuffix?: boolean;
-  /** Bytes between the last target and the suffix. */
   readonly gap?: Uint8Array;
   readonly dfuVersion?: number;
-  /** Replaces the computed dwCRC. */
   readonly crc?: number;
 }
 
@@ -60,11 +54,6 @@ const targetBytes = (target: DfuSeFixtureTarget): Buffer => {
   return Buffer.concat([prefix, elements]);
 };
 
-/**
- * A DfuSe file written from ST UM0391 and the DFU 1.1 suffix, with the suffix
- * CRC computed as dfu-util's dfuse-pack.py does: the inverted zlib CRC-32.
- * DFUImageSize excludes the suffix unless `imageSizeIncludesSuffix` is set.
- */
 export const dfuseFile = (fixture: DfuSeFixture): Buffer => {
   const targets = Buffer.concat(fixture.targets.map(targetBytes));
   const gap = Buffer.from(fixture.gap ?? []);

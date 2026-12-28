@@ -1,10 +1,11 @@
+import { artifactFileSizeConstraint } from "../providers/offlineArtifactFailure.js";
 import { inspectScopedBufferedArtifact } from "../providers/inspectBufferedArtifact.js";
 import { DEB_PACKAGE_PROVIDER_IDENTITY } from "./DebPackageProviderIdentity.js";
 import { errorMessage } from "../kernel/errorMessage.js";
 import {
   ArtifactResourceScope,
   completedStableArtifactObservation,
-  closeArtifactResources,
+  closeArtifactScope,
 } from "../resources/index.js";
 import type { DebPackagePort } from "../ports/deb/DebPackagePort.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
@@ -43,9 +44,6 @@ const partialDiagnostics = (cause: unknown) => {
     return {};
   const partial = cause.partial;
   if (partial === undefined) return {};
-  // The partial report is already bounded by the caller's limits, so carry
-  // it whole: control facts, scripts, member offsets and file rows read
-  // before the refusal stay visible to CLI and MCP callers.
   return { diagnostics: { partial: partial satisfies JsonValue } };
 };
 
@@ -53,23 +51,13 @@ const capacityConstraint = (
   cause: DebPackageCapacityFailure,
   details: Omit<AnalysisErrorOptions, "cause">,
 ) =>
-  parseLimitConstraint(
-    OPERATION,
-    cause.resource === "max_file_bytes" ? "file-size" : "capacity",
-    cause,
-    {
-      ...details,
-      retryable: false,
-      limit: debPackageBudgetLimit(cause.resource, cause.maximum),
-      ...partialDiagnostics(cause),
-    },
-  );
+  parseLimitConstraint(OPERATION, "capacity", cause, {
+    ...details,
+    retryable: false,
+    limit: debPackageBudgetLimit(cause.resource, cause.maximum),
+    ...partialDiagnostics(cause),
+  });
 
-/**
- * The refusal for a fixed reader allowance, such as ar name bytes or
- * relationship alternatives. No request budget raises it, so the recovery
- * names the allowance rather than an option.
- */
 const allowanceConstraint = (
   cause: DebPackageAllowanceFailure,
   details: Omit<AnalysisErrorOptions, "cause">,
@@ -84,11 +72,6 @@ const allowanceConstraint = (
     ...partialDiagnostics(cause),
   });
 
-/**
- * Debian's dialect for the shared provider failure classifier. Parser limit
- * and format refusals, and the recovery text for those limits, are the only
- * cases this provider names.
- */
 const failureDialect = (
   input: InspectDebPackageInput,
 ): ProviderFailureDialect => ({
@@ -110,15 +93,12 @@ const failureDialect = (
     path: input.path,
     description: "deb",
     retainCompletedIdentity: true,
-    fileSize: (limit, { cause, ...details }) =>
-      capacityConstraint(
-        new DebPackageCapacityFailure(
-          "max_file_bytes",
-          input.max_file_bytes,
-          limit.message,
-          undefined,
-          { cause },
-        ),
+    fileSize: (cause, details) =>
+      artifactFileSizeConstraint(
+        OPERATION,
+        "deb",
+        cause,
+        debPackageBudgetLimit("max_file_bytes", input.max_file_bytes),
         details,
       ),
   },
@@ -133,14 +113,13 @@ const failureDialect = (
     }),
 });
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class DebPackageProvider implements DebPackagePort {
   readonly identity = DEB_PACKAGE_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       DEB_PACKAGE_PROVIDER_IDENTITY,
       OPERATION,
     );
@@ -155,7 +134,6 @@ export class DebPackageProvider implements DebPackagePort {
         parseDebPackage(bytes, artifact, input, options?.signal),
       (cause, input, snapshot) => {
         const failure = classifyProviderFailure(cause, failureDialect(input));
-        // The read already completed; its byte identity stays on the parser refusal.
         if (snapshot !== undefined) {
           const observation = completedStableArtifactObservation(
             cause,

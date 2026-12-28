@@ -27,3 +27,15 @@ it("retains numeric identity when serializing and reparsing exact JSON", () => {
     expect(parseExactJson(`{"id":${spelling}}`), spelling).toBeUndefined();
   }
 });
+
+it("ignores escaped quotes and numbers inside strings while checking number tokens", () => {
+  const escaped = String.raw`{"quote":"a\"1e20","slash":"\\","n":1,"nested":[1.5,"1e20"]}`;
+  expect(parseExactJson(escaped)).toEqual({
+    quote: 'a"1e20',
+    slash: "\\",
+    n: 1,
+    nested: [1.5, "1e20"],
+  });
+  expect(parseExactJson(String.raw`{"a":"\\","b":1e20}`)).toBeUndefined();
+  expect(parseExactJson(String.raw`{"a":"\\\"","b":1e20}`)).toBeUndefined();
+});

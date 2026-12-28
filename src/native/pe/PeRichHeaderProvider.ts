@@ -4,7 +4,7 @@ import {
 } from "../../domain/artifactReadBudget.js";
 import { projectPeBinaryFailure } from "./PeBinaryFailure.js";
 import {
-  closeArtifactResources,
+  closeArtifactScope,
   withStableArtifactHandle,
   assertArtifactReadActive,
   ArtifactResourceScope,
@@ -27,14 +27,13 @@ import {
 const OPERATION = "inspect_pe_rich_header";
 const PE_HEADER_PREFIX_BYTES = 4096;
 
-/** Portable Rich header reader over one bounded, identity-checked regular file. */
 export class PeRichHeaderProvider implements PeRichHeaderPort {
   readonly identity = PE_RICH_HEADER_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       PE_RICH_HEADER_PROVIDER,
       OPERATION,
     );
@@ -44,7 +43,6 @@ export class PeRichHeaderProvider implements PeRichHeaderPort {
     let observed:
       | { readonly sha256: string; readonly bytes: number }
       | undefined;
-    // A verified report stays with a failure raised by final cleanup.
     let completed: PeRichHeader | undefined;
     try {
       return await this.#resources.run(async () => {
@@ -85,7 +83,6 @@ export class PeRichHeaderProvider implements PeRichHeaderPort {
         return ok(report);
       });
     } catch (cause) {
-      // The shared PE projection keeps the completed read's file identity.
       return err(
         projectPeBinaryFailure(
           cause,

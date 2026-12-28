@@ -63,12 +63,9 @@ describe("runSolveHelper", () => {
       ...(await options(environment)),
       signal: stop.signal,
       retainCleanup: (owner) => retained.push(owner),
-      // The solve deadline outlasts the test: only the stop grace ends it.
       timing: { solveMs: 3_600_000, stopMs: 300 },
     });
 
-    // agentenv keeps a sandbox's folder until its teardown is confirmed, so the
-    // emptied private root shows nothing is left up: only the cancellation remains.
     try {
       await awaitAcknowledgement(started, solved, "solve helper start");
       stop.abort(new Error("cancelled by the test"));
@@ -111,9 +108,6 @@ describe("runSolveHelper", () => {
   });
 
   it("keeps a finished solve's outcome when its trajectory totals fall outside the report's types", async () => {
-    // Python counts a boolean as an int; the report's strict schema refuses
-    // it, a negative total and an unsafe integer, which used to discard the
-    // whole report.
     for (const totals of [
       { turns: true, usd: -0.5 },
       { turns: -1, usd: 0.1 },

@@ -1,3 +1,4 @@
+import { addAbortListener } from "node:events";
 import type {
   AnalysisExecution,
   AnalysisOperation,
@@ -26,6 +27,7 @@ import type { JsonValue } from "../domain/jsonValue.js";
 import { analysisBookmarkSchema } from "../domain/native/nativeInventory.js";
 import { parseContainingProcedureResolution } from "../domain/native/nativeObservation.js";
 import { nativeAddressCoordinateInputSchema } from "../domain/native/nativeAddress.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { resolveAnalysisDocument } from "./AnalysisDocument.js";
 import { estimateJsonStorage } from "./JsonAuthenticationHeadroom.js";
 import { err, ok, type Result } from "../domain/result.js";
@@ -49,7 +51,6 @@ type AddressContext = {
   readonly bookmarks: Facet;
 };
 
-/** Facets inspected after an explicit or provider-resolved document is known. */
 export const ADDRESS_CONTEXT_FACET_OPERATIONS = [
   "address_name",
   "resolve_containing_procedure",
@@ -71,7 +72,6 @@ const executionOptions = (
 ): { readonly signal?: AbortSignal } =>
   signal === undefined ? {} : { signal };
 
-/** Compose the provider's volatile selection state into one coherent query. */
 export const getNavigationContext = async (
   analysis: AnalysisOperationPort,
   input: { readonly document?: string | undefined },
@@ -124,7 +124,6 @@ export const getNavigationContext = async (
   });
 };
 
-/** Preserve other facets and smaller partials if unretained Evidence cannot fit. */
 export function* omitContextEvidenceForDelivery(
   context: AddressContext,
   limit: {
@@ -174,7 +173,6 @@ export function* omitContextEvidenceForDelivery(
   }
 }
 
-/** Inspect bounded provider-neutral facets at one explicit reproducible address. */
 export const inspectAddressContext = async (
   analysis: AnalysisOperationPort,
   input: { readonly address: string; readonly document?: string | undefined },
@@ -193,14 +191,14 @@ export const inspectAddressContext = async (
     return err(cancelledBy("inspect_address_context", signal));
   let signalCancellation: AnalysisCancelledError | undefined;
   const cancelled = () => {
-    // Registered only on the caller's signal, so this runs after it aborted.
     signalCancellation = cancelledBy(
       "inspect_address_context",
       carriedReason(signal?.reason),
     );
     completed.push(err(signalCancellation));
   };
-  signal?.addEventListener("abort", cancelled, { once: true });
+  const subscription =
+    signal === undefined ? undefined : addAbortListener(signal, cancelled);
   let results: Result<AnalysisExecution, AnalysisError>[];
   try {
     results = await Promise.all(
@@ -215,7 +213,7 @@ export const inspectAddressContext = async (
       }),
     );
   } finally {
-    signal?.removeEventListener("abort", cancelled);
+    subscription?.[Symbol.dispose]();
   }
   const fatal = contextFailure(completed, signalCancellation);
   if (fatal !== undefined) return err(fatal);
@@ -234,6 +232,15 @@ export const inspectAddressContext = async (
   const comment = commentFacet(results[2], operations[2], entry);
   const inlineComment = commentFacet(results[3], operations[3], entry);
   const bookmarks = facet(results[4], operations[4]);
+  const matchedBookmarks =
+    bookmarks.state === "available"
+      ? await matchingBookmarks(
+          bookmarks.value,
+          resolution?.ok ? resolution.value.query_address : input.address,
+          signal,
+        )
+      : ok(bookmarks);
+  if (!matchedBookmarks.ok) return matchedBookmarks;
   return ok({
     address: input.address,
     document: document.value,
@@ -241,13 +248,7 @@ export const inspectAddressContext = async (
     procedure,
     comment,
     inline_comment: inlineComment,
-    bookmarks:
-      bookmarks.state === "available"
-        ? matchingBookmarks(
-            bookmarks.value,
-            resolution?.ok ? resolution.value.query_address : input.address,
-          )
-        : bookmarks,
+    bookmarks: matchedBookmarks.value,
   });
 };
 
@@ -334,7 +335,6 @@ const isRequestLevelFailure = (error: AnalysisError): boolean =>
     !(error instanceof AnalysisResourceConstraintError) &&
     !(error instanceof EvidenceIntegrityError));
 
-/** Wait for all facets and retain every unresolved cleanup owner. */
 const contextFailure = (
   results: readonly Result<AnalysisExecution, AnalysisError>[],
   signalCancellation?: AnalysisCancelledError,
@@ -342,9 +342,6 @@ const contextFailure = (
   const failures = [
     ...new Set(results.flatMap((result) => (result.ok ? [] : [result.error]))),
   ];
-  // A provider's cancellation for this exact signal carries its own diagnostic
-  // and cleanup facts. Attribute that returned error to the abort event rather
-  // than replacing it with our generic observation of the same signal.
   const marker =
     signalCancellation === undefined
       ? -1
@@ -388,26 +385,41 @@ const contextFailure = (
   return combined;
 };
 
-const matchingBookmarks = (value: JsonValue, address: string): Facet => {
+const BOOKMARK_COMPARISONS_PER_STEP = 128;
+
+const matchingBookmarks = async (
+  value: JsonValue,
+  address: string,
+  signal: AbortSignal | undefined,
+): Promise<Result<Facet, AnalysisError>> => {
   if (!Array.isArray(value))
-    return {
+    return ok({
       state: "unavailable",
       reason: "list_bookmarks returned malformed output; expected an array.",
       remediation:
         "Retry list_bookmarks directly and report the provider output shape if it remains malformed.",
-    };
+    });
   const parsed = analysisBookmarkSchema.array().safeParse(value);
   if (!parsed.success)
-    return {
+    return ok({
       state: "unavailable",
       reason:
         "list_bookmarks returned malformed entries; expected an address string and a string or null name.",
       remediation:
         "Retry list_bookmarks directly and report the provider output shape if it remains malformed.",
-    };
+    });
   const target = nativeAddressCoordinateInputSchema.safeParse(address);
   const matching = [];
+  let compared = 0;
   for (const bookmark of parsed.data) {
+    if (
+      signal !== undefined &&
+      ++compared % BOOKMARK_COMPARISONS_PER_STEP === 0
+    ) {
+      await dispatchQueuedInterrupts();
+      if (signal.aborted)
+        return err(cancelledBy("inspect_address_context", signal));
+    }
     if (bookmark.address === address) {
       matching.push(bookmark);
       continue;
@@ -421,18 +433,18 @@ const matchingBookmarks = (value: JsonValue, address: string): Facet => {
       (target.data.offset === candidate.data.offset &&
         target.data.space !== candidate.data.space)
     )
-      return {
+      return ok({
         state: "unavailable",
         reason:
           "Bookmark address identity could not be compared with the selected address.",
         remediation:
           "Call list_bookmarks directly to inspect the provider addresses.",
-      };
+      });
     if (
       target.data.offset === candidate.data.offset &&
       target.data.space === candidate.data.space
     )
       matching.push(bookmark);
   }
-  return { state: "available", value: matching };
+  return ok({ state: "available", value: matching });
 };

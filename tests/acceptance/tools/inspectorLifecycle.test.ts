@@ -104,7 +104,6 @@ it("observes a real Node Inspector and releases attachments after cancellation a
   controller.abort(new Error("cancel live observation"));
   await cancelled;
   await expect.poll(detachments).toBe(attachments());
-  // An ignored cancellation still detaches, but only when the window ends.
   expect(performance.now() - started).toBeLessThan(observationMs);
   expect(child.exitCode).toBeNull();
   expect(child.signalCode).toBeNull();

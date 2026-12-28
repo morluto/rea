@@ -63,7 +63,6 @@ type StorageFingerprintCapture = {
   readonly complete: boolean;
 };
 
-/** Capture stable hashes of approved storage content without returning values. */
 export const captureStorageFingerprints = async ({
   context,
   origin,
@@ -140,8 +139,6 @@ const addCookies = async (
     }
     const { partitionKey, partitionKeyOpaque } = cookie;
     const partition = recordValue(partitionKey);
-    // Older Chrome reports a string partition key. A missing key with no
-    // opaque flag means unpartitioned; malformed metadata leaves it unknown.
     const partitionKnown =
       (partitionKeyOpaque === undefined || partitionKeyOpaque === false) &&
       (partitionKey === undefined ||
@@ -442,7 +439,6 @@ const addFingerprint = (
       stableValueComplete(input.identity) &&
       stableValueComplete(input.value),
   };
-  // The IndexedDB schema projection includes the database version.
   state.items.push(
     input.scope === "indexed_db_schema"
       ? { ...fingerprint, scope: input.scope, projection_version: 2 }
@@ -496,9 +492,6 @@ const stableValueComplete = (value: unknown): boolean => {
   return entries.every(([, item]) => stableValueComplete(item));
 };
 
-/** Decode CDP value evidence once; debugger labels/references are not content.
- * https://chromedevtools.github.io/devtools-protocol/tot/Runtime/#type-RemoteObject
- */
 const decodeRemoteObject = (value: unknown): unknown => {
   const record = recordValue(value);
   if (record === undefined) return undefined;

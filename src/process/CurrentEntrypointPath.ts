@@ -22,9 +22,6 @@ export const normalizeEntrypointPath = (
 
 export const CURRENT_ENTRYPOINT_PATH = normalizeEntrypointPath(process.argv[1]);
 
-/** True when the runtime executed `moduleUrl` directly rather than importing it.
- * A synthetic argv path that no longer resolves is not a direct run.
- */
 export const isDirectEntrypoint = (
   entryPath: string | undefined,
   moduleUrl: string,

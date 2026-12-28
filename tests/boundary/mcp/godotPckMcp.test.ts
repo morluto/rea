@@ -21,10 +21,8 @@ import { parseEvidence } from "../../../src/domain/evidence.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";
 import { artifactIdForContent } from "../../../src/domain/artifactIdentity.js";
 import type { ArtifactOccurrence } from "../../../src/domain/artifactGraph.js";
-import {
-  artifactInventorySummaryViewResultSchema,
-  analysisViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import {
   canBorrowParsedJsonSnapshot,
   immutableJsonSnapshotMember,

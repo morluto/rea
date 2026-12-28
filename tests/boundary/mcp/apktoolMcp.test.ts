@@ -1,6 +1,5 @@
 import { availableFixtureProvider } from "../../fixtures/analysisExecution.js";
 import type { RequestAnalysisPort } from "../../../src/ports/AnalysisProvider.js";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { expect, it, onTestFinished } from "vitest";
 
 import { createAnalysisExecution } from "../../../src/ports/AnalysisProvider.js";
@@ -10,7 +9,7 @@ import { ok } from "../../../src/domain/result.js";
 import { createServer } from "../../../src/server/createServer.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { assertAdvertisedMcpContracts } from "./mcpContractHarness.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const identity = { id: "apktool", name: "Apktool", version: "2.7.0-dirty" };
 
@@ -90,15 +89,11 @@ it("advertises exact valid Apktool schemas and records inline evidence through M
     },
   );
   onTestFinished(() => server.close());
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client(
-    { name: "apktool-boundary", version: "0.0.0" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "apktool-boundary",
+    version: "0.0.0",
+  });
   onTestFinished(() => client.close());
-  await client.connect(clientTransport);
 
   const { tools } = await client.listTools();
   const names = tools.map((tool) => tool.name);

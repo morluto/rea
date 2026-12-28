@@ -13,7 +13,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** Verify changed-source admission and retained private database identity through MCP. */
 export async function verifyGhidraTargetAdmission({
   call,
   reject,
@@ -118,7 +117,6 @@ export async function verifyGhidraTargetAdmission({
         entry,
       );
     }
-    // Imported facts belong to the captured bytes even if the caller's path disappears.
     await rm(source);
     assert.deepEqual(
       await call("analyze_function", { procedure: entry, detail: "complete" }),
@@ -153,8 +151,6 @@ async function verifySourceReadFailures({
     ...(permissionDenied ? ["permission"] : []),
   ];
   for (const scenario of scenarios) {
-    // Same-target reopen may admit restored bytes through retained-client health.
-    // Each rejection needs a cold client, without an existing private snapshot.
     await call("close_binary");
     await call("open_binary", { path: source, provider_id: "ghidra" });
     const before = await call("binary_session");

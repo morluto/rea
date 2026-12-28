@@ -5,7 +5,7 @@ const repository = z.string().regex(/^[\w.-]+\/[\w.-]+$/u);
 const pullRequest = z.object({
   number: z.number().int().positive(),
   body: z.string().nullable(),
-  merged_at: z.string().nullable(),
+  merged_at: z.iso.datetime({ offset: true }).nullable(),
   merge_commit_sha: sha.nullable(),
   base: z.object({ ref: z.string() }),
   head: z.object({
@@ -15,18 +15,27 @@ const pullRequest = z.object({
   labels: z.array(z.object({ name: z.string() })),
 });
 
-/** Own REST release-PR identity for proposal admission and publication checks. */
 export async function readMergedReleasePullRequest(run, options) {
   const repo = repository.parse(options.repository);
   const source = sha.parse(options.source);
   let candidates;
   if (options.pr !== undefined) {
-    const number = z.coerce.number().int().positive().parse(options.pr);
-    candidates = [
-      pullRequest.parse(
-        JSON.parse(await run("gh", ["api", `repos/${repo}/pulls/${number}`])),
-      ),
-    ];
+    const selector = options.pr;
+    if (
+      (typeof selector !== "number" && typeof selector !== "string") ||
+      !/^[1-9]\d*$/u.test(String(selector)) ||
+      !Number.isSafeInteger(Number(selector))
+    )
+      throw new Error("Expected a positive decimal release PR number");
+    const number = Number(selector);
+    const candidate = pullRequest.parse(
+      JSON.parse(await run("gh", ["api", `repos/${repo}/pulls/${number}`])),
+    );
+    if (candidate.number !== number)
+      throw new Error(
+        `Release PR number mismatch: requested #${number}, received #${candidate.number}`,
+      );
+    candidates = [candidate];
   } else {
     candidates = z
       .array(z.array(pullRequest))

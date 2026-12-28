@@ -1,3 +1,4 @@
+import { MAX_NODE_TIMER_DELAY_MS } from "../domain/analysisResourceLimits.js";
 import { isUtf8 } from "node:buffer";
 import type { AnalysisCapturedOutput } from "../domain/analysisErrorBase.js";
 import { HOST_PLATFORM } from "../platform/HostPlatform.js";
@@ -7,6 +8,7 @@ import {
   spawn,
   type ExecFileOptionsWithBufferEncoding,
 } from "node:child_process";
+import { addAbortListener } from "node:events";
 import { isAbortOf } from "./SignalAbort.js";
 
 type ExecFileOutputOptions = Omit<
@@ -14,8 +16,8 @@ type ExecFileOutputOptions = Omit<
   "encoding" | "maxBuffer"
 > & {
   readonly maxBuffer?: number;
-  /** Retain raw stdout for callers that parse admitted nonzero exits. */
   readonly preserveFailedStdout?: true;
+  readonly includeCompletedPid?: true;
   /**
    * Signal that stops the process on abort or timeout. On POSIX the command
    * leads its own process group, and the stop signal goes to that group
@@ -30,14 +32,11 @@ type ExecFileOutputOptions = Omit<
    * SIGTERM to the direct child on abort and rejects before it exits.
    */
   readonly stopSignal?: NodeJS.Signals;
-  /** Wait for inherited copies of an extra drained descriptor to close. Requires stopSignal. */
   readonly lifetimePipe?: boolean;
 };
 
-/** How long a stopped process may take to exit before it is killed. */
 const STOP_GRACE_MS = 5_000;
 
-/** Cancellation observed by the command owner, with the caller's exact reason. */
 export class ExecFileOutputCancelledError extends Error {
   readonly _tag = "ExecFileOutputCancelledError";
   readonly code = "ABORT_ERR";
@@ -48,10 +47,6 @@ export class ExecFileOutputCancelledError extends Error {
   }
 }
 
-/**
- * A command stopped at its timeout can still exit cleanly, so the timeout is
- * the failure. Like Node's execFile timeout, it reports `killed: true`.
- */
 const timeoutError = (
   command: string,
   timeout: number,
@@ -71,16 +66,15 @@ const timeoutError = (
   return error;
 };
 
-/**
- * The `timeout` contract for both modes, checked before spawning. A stoppable
- * command keeps its own deadline, so execFile never validates it. Node 26's
- * execFile also caps it at Number.MAX_SAFE_INTEGER; Node 22 and 24 accept
- * larger integers, which their timers then clamp to 1 ms.
- */
 const invalidTimeout = (timeout: number): RangeError | undefined => {
-  if (Number.isSafeInteger(timeout) && timeout >= 0) return undefined;
+  if (
+    Number.isInteger(timeout) &&
+    timeout >= 0 &&
+    timeout <= MAX_NODE_TIMER_DELAY_MS
+  )
+    return undefined;
   const error = new RangeError(
-    `The value of "timeout" is out of range. It must be an unsigned integer. Received ${String(timeout)}`,
+    `The value of "timeout" is out of range. It must be an integer between 0 and ${String(MAX_NODE_TIMER_DELAY_MS)} ms. Received ${String(timeout)}`,
   );
   Reflect.set(error, "code", "ERR_OUT_OF_RANGE");
   return error;
@@ -88,7 +82,6 @@ const invalidTimeout = (timeout: number): RangeError | undefined => {
 
 const failedStdoutBuffers = new WeakMap<Error, Buffer>();
 
-/** Captured subprocess output read from an execFileOutput rejection. */
 export interface ExecFileOutputFailure {
   readonly stdout: string;
   readonly stdoutBuffer?: Buffer;
@@ -100,14 +93,11 @@ export interface ExecFileOutputFailure {
   readonly stdoutBytes?: number;
   readonly stderrBytes?: number;
   readonly collectionFailure?: boolean;
-  /** The decoded stream holds replacement characters for invalid UTF-8. */
   readonly stdoutInvalidUtf8?: boolean;
   readonly stderrInvalidUtf8?: boolean;
-  /** The process never started; `code` is the spawn errno, not an exit. */
   readonly spawnFailed?: true;
 }
 
-/** Read captured output metadata from a failed execFileOutput invocation. */
 export const execFileOutputFailure = (
   cause: unknown,
 ): ExecFileOutputFailure | undefined => {
@@ -153,18 +143,12 @@ export const execFileOutputFailure = (
   };
 };
 
-/**
- * Whether the command never started because the host lacked process, memory
- * or file-descriptor capacity (classified by `launchExhaustedResource`). The
- * command itself may be usable; a retry after capacity is freed can succeed.
- */
 export const spawnCapacityExhausted = (
   failure: ExecFileOutputFailure | undefined,
 ): boolean =>
   failure?.spawnFailed === true &&
   launchExhaustedResource(failure.code) !== undefined;
 
-/** Project admitted command failure facts without reinterpreting failure policy. */
 export const execFileFailureCapturedOutput = (
   failure: ExecFileOutputFailure,
 ): AnalysisCapturedOutput => ({
@@ -176,7 +160,6 @@ export const execFileFailureCapturedOutput = (
   ...(failure.stderrBytes === undefined
     ? {}
     : { stderr_bytes: failure.stderrBytes }),
-  // An exit status of output that was not fully collected is not reported.
   exit_code:
     failure.collectionFailure !== true && typeof failure.code === "number"
       ? failure.code
@@ -186,7 +169,6 @@ export const execFileFailureCapturedOutput = (
   ...capturedInvalidUtf8(failure),
 });
 
-/** Captured-output markers for the streams a runner reported as invalid UTF-8. */
 export const capturedInvalidUtf8 = (output: {
   readonly stdoutInvalidUtf8?: boolean;
   readonly stderrInvalidUtf8?: boolean;
@@ -198,11 +180,6 @@ export const capturedInvalidUtf8 = (output: {
   ...(output.stderrInvalidUtf8 === true ? { stderr_invalid_utf8: true } : {}),
 });
 
-/**
- * Mark an errno failure from starting the process, which Node reports as
- * `syscall: "spawn"` when thrown synchronously and `spawn <path>` when
- * emitted. Argument validation errors carry no errno.
- */
 const admitSpawnFailure = (error: Error): boolean => {
   const syscall = Reflect.get(error, "syscall");
   if (
@@ -215,12 +192,15 @@ const admitSpawnFailure = (error: Error): boolean => {
   return true;
 };
 
-/** Run a shell-free command with no input while capturing its complete output bytes. */
 export const execFileBytes = (
   command: string,
   arguments_: readonly string[],
-  options: ExecFileOutputOptions = {},
-): Promise<{ readonly stdout: Buffer; readonly stderr: Buffer }> =>
+  { includeCompletedPid, ...options }: ExecFileOutputOptions = {},
+): Promise<{
+  readonly stdout: Buffer;
+  readonly stderr: Buffer;
+  readonly completedPid?: number;
+}> =>
   new Promise((resolve, reject) => {
     const {
       stopSignal,
@@ -247,12 +227,11 @@ export const execFileBytes = (
       error: Error | null,
       stdout: Buffer,
       stderr: Buffer,
+      completedPid?: number,
     ): void => {
       if (error !== null) {
         admitSpawnFailure(error);
         if (preserveFailedStdout) failedStdoutBuffers.set(error, stdout);
-        // Decoding replaces invalid UTF-8, so the failure marks those streams
-        // before the text is projected.
         Reflect.set(error, "stdout", stdout.toString("utf8"));
         Reflect.set(error, "stderr", stderr.toString("utf8"));
         Reflect.set(error, "stdoutBytes", stdout.byteLength);
@@ -262,7 +241,13 @@ export const execFileBytes = (
         reject(error);
         return;
       }
-      resolve({ stdout, stderr });
+      resolve({
+        stdout,
+        stderr,
+        ...(includeCompletedPid && completedPid !== undefined
+          ? { completedPid }
+          : {}),
+      });
     };
     try {
       if (stopSignal === undefined) {
@@ -278,16 +263,14 @@ export const execFileBytes = (
           },
           (error, stdout, stderr) =>
             complete(
-              // A successful callback's null is not a rejection, even when
-              // the caller's abort reason is also null.
               error !== null && isAbortOf(error, signal)
                 ? new ExecFileOutputCancelledError(signal.reason)
                 : error,
               stdout,
               stderr,
+              child.pid,
             ),
         );
-        // This promise API exposes no input writer; EOF belongs to the owner.
         child.stdin?.end();
         return;
       }
@@ -298,23 +281,22 @@ export const execFileBytes = (
         complete,
       );
     } catch (error) {
-      // Node throws spawn errors other than EACCES, EAGAIN, EMFILE, ENFILE and
-      // ENOENT (for example ENOTDIR, EPERM or ENOMEM) synchronously. No
-      // process started, so a spawn errno completes with the same empty
-      // capture an asynchronous spawn failure carries; argument validation
-      // errors stay unadmitted.
       if (error instanceof Error && admitSpawnFailure(error))
         complete(error, Buffer.alloc(0), Buffer.alloc(0));
       else reject(error);
     }
   });
 
-/** Own stop requests and bounded capture until the root and inherited pipes close. */
 const startStoppableCommand = (
   command: string,
   arguments_: readonly string[],
   options: ExecFileOutputOptions & { readonly stopSignal: NodeJS.Signals },
-  complete: (error: Error | null, stdout: Buffer, stderr: Buffer) => void,
+  complete: (
+    error: Error | null,
+    stdout: Buffer,
+    stderr: Buffer,
+    completedPid: number | undefined,
+  ) => void,
 ): void => {
   const { stopSignal, signal, timeout, lifetimePipe, ...execOptions } = options;
   const maxBuffer = options.maxBuffer ?? Number.POSITIVE_INFINITY;
@@ -329,9 +311,6 @@ const startStoppableCommand = (
   let outputError: Error | undefined;
   let deadline: NodeJS.Timeout | undefined;
   let grace: NodeJS.Timeout | undefined;
-  // Node's execFile destroys both pipes when maxBuffer is exceeded. Own
-  // bounded capture here so overflow stops the root without discarding the
-  // pipe lifetime of descendants still using caller-owned temporary files.
   const child = spawn(command, [...arguments_], {
     ...execOptions,
     stdio:
@@ -339,26 +318,17 @@ const startStoppableCommand = (
         ? ["ignore", "pipe", "pipe", "pipe"]
         : ["ignore", "pipe", "pipe"],
     killSignal: stopSignal,
-    // POSIX detach starts a new session, so the command leads a process group
-    // REA can stop as one family. Windows detach would only open a console.
     detached: HOST_PLATFORM.platform !== "win32",
   });
   child.on("error", (error: Error) => {
     processError ??= error;
   });
-  // After an EMFILE or ENFILE spawn failure Node creates no stdio and reports
-  // the failure only through the error and close events.
   const stdio = child.stdio as typeof child.stdio | undefined;
   if (lifetimePipe === true) {
     const pipe = stdio?.[3];
     if (pipe != null && "resume" in pipe) pipe.resume();
   }
   let signalled = false;
-  /**
-   * Signal the command's process group while its leader is unreaped. Node
-   * sets exitCode or signalCode in the same callback that reaps the leader,
-   * so until then the leader's PID still names the group this call created.
-   */
   const signalFamily = (signalName: NodeJS.Signals): void => {
     if (child.exitCode !== null || child.signalCode !== null) return;
     const pid = child.pid;
@@ -372,7 +342,6 @@ const startStoppableCommand = (
       }
     if (child.kill(signalName)) signalled = true;
   };
-  // The first stop request names the failure; a later one is not resent.
   const stop = (reason: "abort" | "timeout" | "output-limit"): void => {
     if (stopped !== undefined || rootFailed || processError !== null) return;
     stopped = reason;
@@ -410,12 +379,12 @@ const startStoppableCommand = (
   const stdout = capture(stdio?.[1], "stdout");
   const stderr = capture(stdio?.[2], "stderr");
   child.on("exit", (code, exitSignal) => {
-    // A failed root has completed its outcome even while descendants retain
-    // its pipes. Finalization cancellation cannot replace that failure.
     rootFailed = code !== 0 || exitSignal !== null;
   });
+  const abortListener =
+    signal === undefined ? undefined : addAbortListener(signal, onAbort);
   child.on("close", (code, exitSignal) => {
-    signal?.removeEventListener("abort", onAbort);
+    abortListener?.[Symbol.dispose]();
     clearTimeout(deadline);
     clearTimeout(grace);
     const out = stdout();
@@ -441,34 +410,35 @@ const startStoppableCommand = (
             : (outputError ?? processError);
     if (failure !== null && outputError !== undefined)
       Reflect.set(failure, "outputTruncated", true);
-    complete(failure, out, diagnostic);
+    complete(failure, out, diagnostic, child.pid);
   });
-  signal?.addEventListener("abort", onAbort, { once: true });
   if (timeout !== undefined && timeout > 0)
     deadline = setTimeout(() => {
       stop("timeout");
     }, timeout);
 };
 
-/** Run a shell-free command while capturing its complete UTF-8 output. */
 export const execFileOutput = (
   command: string,
   arguments_: readonly string[],
   options: ExecFileOutputOptions = {},
 ): Promise<{
+  readonly completedPid?: number;
   readonly stdout: string;
   readonly stderr: string;
   readonly stdoutBytes: number;
   readonly stderrBytes: number;
-  /** The decoded stream holds replacement characters for invalid UTF-8. */
   readonly stdoutInvalidUtf8?: true;
   readonly stderrInvalidUtf8?: true;
 }> =>
-  execFileBytes(command, arguments_, options).then(({ stdout, stderr }) => ({
-    stdout: stdout.toString("utf8"),
-    stderr: stderr.toString("utf8"),
-    stdoutBytes: stdout.byteLength,
-    stderrBytes: stderr.byteLength,
-    ...(isUtf8(stdout) ? {} : { stdoutInvalidUtf8: true as const }),
-    ...(isUtf8(stderr) ? {} : { stderrInvalidUtf8: true as const }),
-  }));
+  execFileBytes(command, arguments_, options).then(
+    ({ stdout, stderr, ...completion }) => ({
+      ...completion,
+      stdout: stdout.toString("utf8"),
+      stderr: stderr.toString("utf8"),
+      stdoutBytes: stdout.byteLength,
+      stderrBytes: stderr.byteLength,
+      ...(isUtf8(stdout) ? {} : { stdoutInvalidUtf8: true as const }),
+      ...(isUtf8(stderr) ? {} : { stderrInvalidUtf8: true as const }),
+    }),
+  );

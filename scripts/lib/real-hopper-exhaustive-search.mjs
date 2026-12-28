@@ -1,4 +1,3 @@
-/** Open the large fixture and verify complete inline search results. */
 export async function openAndVerifyLargeFixture({
   client,
   options,
@@ -51,7 +50,12 @@ async function collectAllMatches({
     await client.callTool(
       {
         name: tool,
-        arguments: { pattern, mode: "literal", case_sensitive: true },
+        arguments: {
+          pattern,
+          mode: "literal",
+          case_sensitive: true,
+          detail: "complete",
+        },
       },
       options,
     ),

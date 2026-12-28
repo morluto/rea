@@ -14,8 +14,6 @@ const receiptSchema = z.object({ root: z.string(), codex: z.string() });
 const preparationBudgetMs =
   process.platform === "darwin" ? resolveSwiftcCompileTimeoutMs() : 0;
 
-// The executable fixture needs a POSIX shebang. Only the permission-denial
-// cases additionally need an ordinary user. No auth copying or model requests run.
 for (const { denied, keep } of [
   { denied: false, keep: false },
   { denied: true, keep: false },
@@ -81,7 +79,6 @@ process.exitCode = 1;
         expect(result.signal, result.stderr).toBeNull();
         expect(result.exitCode, result.stderr).toBe(1);
         const { stderr } = result;
-        // Cleanup must preserve the original version diagnostic too.
         expect(stderr).toContain(
           "--version failed with 1: synthetic version failure",
         );
@@ -112,14 +109,12 @@ process.exitCode = 1;
           });
       }, [
         async () => {
-          // Restore this test's deliberately denied subtree before fixture teardown.
           if (!denied) return;
           try {
             run ??= receiptSchema.parse(
               JSON.parse(await readFile(receipt, "utf8")),
             );
           } catch (cause) {
-            // Startup can fail before the executable creates its receipt.
             if (
               cause instanceof Error &&
               "code" in cause &&

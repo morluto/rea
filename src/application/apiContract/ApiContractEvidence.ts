@@ -7,7 +7,6 @@ import {
 import type { InspectApiContractInput } from "../../domain/apiContract/apiContractQuery.js";
 import type { GraphqlContract } from "../../domain/apiContract/graphqlContract.js";
 
-/** Bind the selected API documents to the retained report and its ordered locations. */
 export const apiContractEvidence = (
   input: InspectApiContractInput,
   report: ApiContract | GraphqlContract,
@@ -24,6 +23,12 @@ export const apiContractEvidence = (
         path: input.path,
         format: input.format,
         max_file_bytes: input.max_file_bytes,
+        ...(input.max_fact_bytes === undefined
+          ? {}
+          : { max_fact_bytes: input.max_fact_bytes }),
+        ...(input.format === "openapi-yaml"
+          ? { max_alias_expansions: input.max_alias_expansions }
+          : {}),
         ...(operationsPath === undefined
           ? {}
           : { operations_path: operationsPath }),

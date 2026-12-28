@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  browserQueryValueSpelling,
   explicitTextSpellings,
   explicitUtf16Spellings,
   explicitUtf8Spellings,
@@ -15,11 +16,8 @@ it.each([
   ["secret context", ["secret"], "[REDACTED] context"],
   ["secret context", ["secret", "REDACTED"], "… context"],
   ["secret context", ["secret", "[", "…"], " context"],
-  // Overlapping declarations redact as one span, leaving no fragment between.
   ["secretable context", ["secret", "able", "table"], "[REDACTED] context"],
   ["secretsecret context", ["secret", "…", "REDACTED"], " context"],
-  // The marker's last character joins the following text to spell the
-  // declaration again, so nothing is kept.
   ["x]zz", ["]z"], ""],
 ] as const)(
   "keeps declared literals out of replacement text: %s",
@@ -142,9 +140,17 @@ it("spells a declared value in each selected encoding", () => {
   ).toEqual([
     "a%20b'%2F%C3%A9",
     "a%20b%27%2F%C3%A9",
+    "a%20b%27/%C3%A9",
     "a+b'%2F%C3%A9",
     "a+b%27%2F%C3%A9",
   ]);
+  expect(explicitTextSpellings("a b/\n", ["uri-query"])).toEqual([
+    "a%20b%2F%0A",
+    "a%20b/%0A",
+  ]);
+  expect(browserQueryValueSpelling("a b/\n")).toBe("a%20b/");
+  expect(browserQueryValueSpelling("a b/")).toBeUndefined();
+  expect(browserQueryValueSpelling("\n")).toBeUndefined();
   expect(explicitTextSpellings('q"\\n', ["json-escaped"])).toEqual([
     'q\\"\\\\n',
   ]);
@@ -159,7 +165,6 @@ it("spells a declared value in each selected encoding", () => {
           .includes(spelling),
       ),
     ).toBe(true);
-  // URL serializers write an unpaired surrogate as U+FFFD.
   expect(explicitTextSpellings("\ud800", ["uri-component"])).toEqual([
     "%EF%BF%BD",
   ]);

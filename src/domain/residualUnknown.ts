@@ -7,7 +7,10 @@ import {
   compositeKey,
 } from "./unicodeCodePointOrder.js";
 import { prefixedDigestSchema } from "./../domain/digests.js";
-import { functionComparisonDimensionNameSchema } from "./functionComparisonSchemas.js";
+import {
+  functionComparisonDimensionNameSchema,
+  NORMALIZED_VIEW_DIMENSIONS,
+} from "./functionComparisonSchemas.js";
 
 const evidenceIdSchema = prefixedDigestSchema("ev");
 const unknownIdSchema = prefixedDigestSchema("unk");
@@ -47,7 +50,11 @@ const comparisonConclusionScopeSchema = z
     comparison_evidence_id: evidenceIdSchema,
     dimensions: z
       .array(
-        z.union([z.literal("overall"), functionComparisonDimensionNameSchema]),
+        z.union([
+          z.literal("overall"),
+          functionComparisonDimensionNameSchema,
+          z.enum(NORMALIZED_VIEW_DIMENSIONS),
+        ]),
       )
       .min(1),
   })
@@ -76,7 +83,6 @@ const resolutionSchema = z.discriminatedUnion("disposition", [
   }),
 ]);
 
-/** Strict durable record for one unresolved or evidence-qualified question. */
 const residualUnknownObjectSchema = z.strictObject({
   unknown_id: unknownIdSchema,
   revision: z.int().min(1),
@@ -224,7 +230,6 @@ const generatedRevisionSchema = residualUnknownObjectSchema
 
 export type UnknownStatus = ResidualUnknown["status"];
 
-/** Input for deterministic creation of one residual unknown. */
 export const recordUnknownInputSchema = residualUnknownObjectSchema
   .omit({
     unknown_id: true,
@@ -258,7 +263,6 @@ export const recordUnknownInputSchema = residualUnknownObjectSchema
 
 export type RecordUnknownInput = z.infer<typeof recordUnknownInputSchema>;
 
-/** Explicit optimistic-concurrency update command for one unknown. */
 export const updateUnknownInputSchema = z.strictObject({
   unknown_id: unknownIdSchema,
   expected_revision: z.int().min(1),
@@ -276,7 +280,6 @@ export const updateUnknownInputSchema = z.strictObject({
 
 export type UpdateUnknownInput = z.infer<typeof updateUnknownInputSchema>;
 
-/** Create stable identity from immutable question and domain fields. */
 export const createResidualUnknown = (
   input: RecordUnknownInput,
   mutationEvidenceId: string,
@@ -316,7 +319,6 @@ export const createResidualUnknown = (
   return createRevision(revision);
 };
 
-/** Apply a complete, revision-guarded replacement while preserving identity. */
 export const updateResidualUnknown = (
   current: ResidualUnknown,
   input: UpdateUnknownInput,
@@ -343,7 +345,6 @@ export const updateResidualUnknown = (
   return createRevision(revision);
 };
 
-/** Validate and normalize owned revision fields before computing their digest. */
 const createRevision = (value: UnknownRevision): ResidualUnknown => {
   const revision = generatedRevisionSchema.parse(value);
   return { ...revision, revision_digest: computeRevisionDigest(revision) };

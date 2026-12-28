@@ -22,7 +22,6 @@ const nodeExportOutcomeSchema = z.strictObject({
   error_code: z.string().nullable(),
 });
 
-/** Resolve through the real Node resolver, retaining its refusal reason. */
 const nodeTarget = async (
   cwd: string,
   moduleKind: "import" | "require",
@@ -50,10 +49,6 @@ const nodeTarget = async (
   );
   return nodeExportOutcomeSchema.parse(JSON.parse(stdout));
 };
-/**
- * Install one real package on disk and mirror it into an artifact inventory,
- * so Node and REA observe the same container, then resolve through both.
- */
 const compareWithNode = async (
   exportsMap: unknown,
   moduleKind: "import" | "require",
@@ -147,7 +142,6 @@ const compareWithNode = async (
 };
 const resolvedLeaf = (outcome: ArtifactPathResolution): string | null =>
   outcome.resolved_path?.split("/").pop() ?? null;
-/** Pin the real Node result, then require REA to select the same target. */
 const expectNodeAgreement = async (
   exportsMap: unknown,
   expected: string | null,
@@ -319,44 +313,61 @@ describe("package exports before sibling files", () => {
     },
   );
 
-  it("keeps an unmapped package container unknown despite a local sibling file", async () => {
-    const {
-      node,
-      node_error,
-      outcome: mapped,
-      files,
-    } = await compareWithNode("./default.cjs", "require", TARGETS, {
-      siblingFile: true,
-    });
-    expect(node).toBe("default.cjs");
-    expect(node_error).toBeNull();
-    expectResolvedTo(mapped, "node_modules/example/default.cjs");
-    // The Node control has one runtime directory. A different inventoried
-    // container without its loader mapping cannot prove the metadata absent.
-    const outcome = resolveStandaloneArtifactPath({
-      declaredPath: "example",
+  it.each([
+    {
+      unmapped: "an unmapped package container",
+      target: "./default.cjs",
+      options: {},
       sourcePath: "main.js",
-      context: "module-specifier",
-      moduleKind: "require",
-      files: new Map(
-        [...files].map(([path, file]) => [
-          path,
-          path.startsWith("node_modules/example/")
-            ? { ...file, container_sha256: "c".repeat(64) }
-            : file,
-        ]),
-      ),
-    });
-    expect(outcome).toMatchObject({
-      resolved_path: null,
-      resolution_status: "unavailable",
-      limitations: [
-        expect.stringContaining(
-          "without an established runtime loader mapping",
+      contained: (path: string) => path.startsWith("node_modules/example/"),
+    },
+    {
+      unmapped: "unmapped self metadata",
+      target: "./specific.cjs",
+      options: { sourceWithinPackage: "main.js" },
+      sourcePath: "node_modules/example/main.js",
+      contained: (path: string) => path === "node_modules/example/package.json",
+    },
+  ])(
+    "keeps $unmapped unknown rather than selecting a sibling",
+    async ({ target, options, sourcePath, contained }) => {
+      const {
+        node,
+        node_error,
+        outcome: mapped,
+        files,
+      } = await compareWithNode(target, "require", TARGETS, {
+        ...options,
+        siblingFile: true,
+      });
+      expect(node).toBe(target.slice(2));
+      expect(node_error).toBeNull();
+      expectResolvedTo(mapped, `node_modules/example/${target.slice(2)}`);
+      const outcome = resolveStandaloneArtifactPath({
+        declaredPath: "example",
+        sourcePath,
+        context: "module-specifier",
+        moduleKind: "require",
+        files: new Map(
+          [...files].map(([path, file]) => [
+            path,
+            contained(path)
+              ? { ...file, container_sha256: "c".repeat(64) }
+              : file,
+          ]),
         ),
-      ],
-    });
-  });
+      });
+      expect(outcome).toMatchObject({
+        resolved_path: null,
+        resolution_status: "unavailable",
+        limitations: [
+          expect.stringContaining(
+            "without an established runtime loader mapping",
+          ),
+        ],
+      });
+    },
+  );
 
   it.each([undefined, "main.js"])(
     "uses the real sibling when metadata is absent with package-local source %s",
@@ -571,44 +582,6 @@ describe("package self-reference scope boundaries", () => {
     expect(outcome).toMatchObject({
       resolved_path: null,
       resolution_status: "unavailable",
-    });
-  });
-
-  it("keeps unmapped self metadata unknown rather than selecting a sibling", async () => {
-    const {
-      node,
-      node_error,
-      outcome: mapped,
-      files,
-    } = await compareWithNode("./specific.cjs", "require", TARGETS, {
-      sourceWithinPackage: "main.js",
-      siblingFile: true,
-    });
-    expect(node).toBe("specific.cjs");
-    expect(node_error).toBeNull();
-    expectResolvedTo(mapped, "node_modules/example/specific.cjs");
-    const outcome = resolveStandaloneArtifactPath({
-      declaredPath: "example",
-      sourcePath: "node_modules/example/main.js",
-      context: "module-specifier",
-      moduleKind: "require",
-      files: new Map(
-        [...files].map(([path, file]) => [
-          path,
-          path === "node_modules/example/package.json"
-            ? { ...file, container_sha256: "c".repeat(64) }
-            : file,
-        ]),
-      ),
-    });
-    expect(outcome).toMatchObject({
-      resolved_path: null,
-      resolution_status: "unavailable",
-      limitations: [
-        expect.stringContaining(
-          "without an established runtime loader mapping",
-        ),
-      ],
     });
   });
 });

@@ -8,7 +8,7 @@ import {
   waitForNpmRelease,
 } from "../../../scripts/ci/npm-release.mjs";
 import { requireMatchingNpmRelease } from "../../../scripts/ci/npm-release-state.mjs";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 const metadata = (
@@ -396,3 +396,20 @@ it("interrupts the polling delay without starting another lookup", async () => {
   ).rejects.toThrow("visibility deadline reached");
   expect(lookup).toHaveBeenCalledExactlyOnceWith("6.5.0", deadline.signal);
 });
+
+it.each(["latest", "next", "custom"])(
+  "does not declare a version absent when %s still names it",
+  async (tag) => {
+    await expect(
+      readNpmRelease("6.5.0", async (url) =>
+        String(url).endsWith("/6.5.0")
+          ? new Response(null, { status: 404 })
+          : Response.json({
+              name: "rea-agents",
+              versions: {},
+              "dist-tags": { [tag]: "6.5.0" },
+            }),
+      ),
+    ).rejects.toThrow("dist-tag still references");
+  },
+);

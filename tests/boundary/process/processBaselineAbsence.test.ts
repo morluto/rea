@@ -33,8 +33,6 @@ it.skipIf(process.platform !== "linux")(
           {
             ...native,
             listProcesses: async () => {
-              // Keep one real candidate row, then force the enumeration race
-              // before the unmodified native identity/token observer runs.
               await stopProviderProcessFixture(child);
               return rows;
             },

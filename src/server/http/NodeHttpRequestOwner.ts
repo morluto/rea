@@ -25,7 +25,6 @@ interface NodeHttpRequestTarget {
   readonly refuse: (reason: "capacity" | "cleanup") => Response;
 }
 
-/** Own admitted exchanges and separately joinable response-source cleanup. */
 export class NodeHttpRequestOwner {
   readonly #dispatches: Budget;
   readonly #exchanges = new Set<Promise<void>>();
@@ -44,8 +43,6 @@ export class NodeHttpRequestOwner {
   }
 
   handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    // Node queues a pipelined response without assigning a socket until its
-    // predecessor finishes. Never start work or queue a refusal behind it.
     if (request.socket.destroyed || response.socket === null) {
       request.socket.destroy();
       return Promise.resolve();
@@ -68,27 +65,27 @@ export class NodeHttpRequestOwner {
         }
       });
     }
-    let reserved = true;
-    let dispatched = false;
+    let admission: "pending" | HttpAdmissionLifetime | "released" = "pending";
     let inputDone = false;
     let responseDone = false;
-    let holdResponse = true;
     let pendingCleanups = 0;
     let cleanupFailed = false;
     const release = (): void => {
-      if (!reserved) return;
-      reserved = false;
+      if (admission === "released") return;
+      admission = "released";
       this.#dispatches.refund(1);
       request.off("end", inputEnded);
       request.off("close", inputEnded);
       response.off("close", inputEnded);
     };
     const releaseIfReady = (): void => {
+      if (!inputDone) return;
       if (
-        dispatched &&
-        inputDone &&
-        (!holdResponse ||
-          (responseDone && pendingCleanups === 0 && !cleanupFailed))
+        admission === "dispatch" ||
+        (admission === "response" &&
+          responseDone &&
+          pendingCleanups === 0 &&
+          !cleanupFailed)
       )
         release();
     };
@@ -112,8 +109,8 @@ export class NodeHttpRequestOwner {
             });
           },
           onDispatchSettled: ({ hasUnreadBody, admissionLifetime }) => {
-            dispatched = true;
-            holdResponse = admissionLifetime === "response";
+            if (admission !== "pending") return;
+            admission = admissionLifetime;
             if (!hasUnreadBody || request.destroyed || response.destroyed) {
               inputEnded();
               return;
@@ -159,13 +156,10 @@ export class NodeHttpRequestOwner {
   };
 
   async drain(): Promise<void> {
-    // An exchange can register cancellation after its route has returned,
-    // including when a late Response finds that its client already left.
     while (this.#exchanges.size > 0) await Promise.allSettled(this.#exchanges);
     while (this.#bodyCleanups.size > 0)
       await Promise.allSettled(this.#bodyCleanups);
     if (this.#cleanupFailures.length > 0)
-      // Unconfirmed cleanup is retained work, not a budget the caller can raise.
       throw new ProviderCleanupError(
         "rea",
         [HTTP_RESPONSE_SOURCE],

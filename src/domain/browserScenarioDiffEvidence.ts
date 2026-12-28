@@ -18,7 +18,6 @@ import type {
   BrowserScenarioNormalizationRule,
 } from "./browserScenarioDiffValues.js";
 
-/** Capture-state input consumed by browser scenario artifact comparison. */
 export type CaptureState<Value> =
   | { readonly state: "captured"; readonly value: Value }
   | { readonly state: "not_requested" }
@@ -40,7 +39,6 @@ const includesCompletenessSection = (
   return sections.includes(section);
 };
 
-/** Project one captured artifact through its step-level completeness ledger. */
 export const artifactEvidenceState = <Value>(
   artifact: BrowserScenarioArtifactKind,
   state: CaptureState<Value>,
@@ -73,7 +71,6 @@ const EVENT_SECTIONS = [
   "websockets",
 ] as const;
 
-/** Project event evidence through capture- and step-level completeness. */
 export const eventEvidenceState = (
   capture: RetainedBrowserScenarioCapture,
   step: BrowserScenarioStep,
@@ -93,7 +90,6 @@ export const eventEvidenceState = (
   return listed("missing_sections") ? "missing" : "captured";
 };
 
-/** Select stable action fields for normalized comparison. */
 export const actionState = (step: BrowserScenarioStep) => ({
   action: step.action,
   status: step.status,
@@ -107,7 +103,6 @@ type StorageSnapshot = Extract<
   { state: "captured" }
 >["value"];
 
-/** Encoding provenance is not itself a target-storage difference. */
 export const storageProjection = ({
   cookies,
   local_storage,
@@ -118,7 +113,6 @@ export const storageProjection = ({
   session_storage,
 });
 
-/** Legacy UTF-8 fingerprints have irreversibly lost unpaired code units. */
 export const storageFingerprintCoverageReason = (
   ...states: readonly BrowserStepArtifacts["storage"][]
 ): string | undefined =>
@@ -137,13 +131,11 @@ export const storageFingerprintCoverageReason = (
     ? "Legacy storage fingerprints used lossy UTF-8; recapture both sides with code-unit-preserving storage fingerprints before comparing values."
     : undefined;
 
-/** One step's ordered events and a single indexed network graph. */
 export interface ScenarioStepEvents {
   readonly events: readonly unknown[];
   readonly network_transactions: readonly string[];
 }
 
-/** Build one graph and fingerprint index per capture, then select in linear total work. */
 export const prepareScenarioEvents = (
   capture: RetainedBrowserScenarioCapture,
   rules: readonly BrowserScenarioNormalizationRule[],
@@ -176,7 +168,6 @@ export const prepareScenarioEvents = (
   };
 };
 
-/** Different content selection is missing comparability, not an observed website change. */
 export const networkContentCoverageReason = (
   before: RetainedBrowserScenarioCapture,
   after: RetainedBrowserScenarioCapture,
@@ -190,7 +181,6 @@ export const networkContentCoverageReason = (
     : undefined;
 };
 
-/** Different event-family selection is missing comparability, not an observed website change. */
 export const eventFamilyCoverageReason = (
   before: RetainedBrowserScenarioCapture,
   after: RetainedBrowserScenarioCapture,
@@ -210,13 +200,11 @@ export const eventFamilyCoverageReason = (
 const familyList = (families: ReadonlySet<string>): string =>
   families.size === 0 ? "none" : [...families].sort().join(", ");
 
-/** Wrap one value as captured comparison evidence. */
 export const captured = <Value>(value: Value): CaptureState<Value> => ({
   state: "captured",
   value,
 });
 
-/** Retain stable screenshot identity without embedding image bytes. */
 export const screenshotProjection = (
   screenshot: Extract<
     BrowserStepArtifacts["screenshot"],

@@ -8,10 +8,8 @@ import type { ZstandardFramePause } from "../compression/zstandardExactFrame.js"
 
 const SUBJECT = "ELF compressed section-name table";
 
-/** Limit name of the caller's file budget, which also bounds decoded section names. */
 const SECTION_NAME_BUDGET_LIMIT = "max_file_bytes";
 
-/** Caller can raise max_file_bytes to admit the decoded section-name table. */
 export const elfSectionNameBudgetFailure = (
   required: bigint,
   selected: number,
@@ -22,10 +20,6 @@ export const elfSectionNameBudgetFailure = (
     { name: SECTION_NAME_BUDGET_LIMIT, maximum: selected, required },
   );
 
-/**
- * The section-name budget stop's limit: the selected max_file_bytes and the
- * size the source plus decoded names require.
- */
 export const elfSectionNameBudget = (
   cause: unknown,
 ):
@@ -52,7 +46,6 @@ export const elfSectionNameBudget = (
       };
 };
 
-/** One section-name table a directory or note driver asks the owner to decode. */
 export interface ElfSectionNameDecodeRequest {
   readonly fileOffset: number;
   readonly raw: Buffer;
@@ -66,7 +59,6 @@ export type CooperativeElfSectionNameDecoder = (
   request: ElfSectionNameDecodeRequest,
 ) => Promise<ElfCompressedSectionResult>;
 
-/** Decode section names through the shared ELF compressed-section owner. */
 export const decodeElfSectionNameTable = (
   bytes: Buffer,
   flags: bigint,
@@ -83,7 +75,6 @@ export const decodeElfSectionNameTable = (
     SUBJECT,
   );
 
-/** Cooperative section-name decode. `pause` observes the caller's abort signal. */
 export const decodeElfSectionNameTableCooperative = (
   bytes: Buffer,
   flags: bigint,
@@ -126,7 +117,6 @@ export const decodeElfSectionNameRequestCooperative = (
     pause,
   );
 
-/** Reuse a decoded table across readers of one borrowed immutable artifact. */
 export const sharedElfSectionNameDecoder = (
   pause: ZstandardFramePause,
 ): CooperativeElfSectionNameDecoder => {

@@ -9,7 +9,6 @@ import type {
 } from "../../domain/native/peRichHeader.js";
 import type { Result } from "../../domain/result.js";
 
-/** Stable read and PE Rich header decoding, independent of a disassembler session. */
 export interface PeRichHeaderPort {
   readonly identity: ProviderIdentity;
   close?(): Promise<void>;

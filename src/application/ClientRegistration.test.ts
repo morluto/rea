@@ -306,3 +306,53 @@ it("reads policy from the selected nested Cline launcher", () => {
   expect(parsed.value.args).toEqual(["mcp"]);
   expect(parsed.value.disabled).toBe(true);
 });
+
+const museTarget: ClientRegistrationTarget = {
+  dialect: "muse",
+  profile: mcpClientRegistrationProfile("muse-code"),
+};
+
+it.each([{}, { type: "stdio" }, { transport: "stdio" }])(
+  "admits Muse stdio selected by command with %j",
+  (selector) => {
+    expect(
+      admitClientStdioConnection(
+        { ...selector, command: "/fixture/rea", args: ["mcp"] },
+        museTarget,
+      ),
+    ).toEqual({ ok: true, value: { command: "/fixture/rea", args: ["mcp"] } });
+  },
+);
+
+it.each([
+  { url: "https://example.invalid/mcp" },
+  { type: "stdio", transport: "stdio" },
+  { type: "http" },
+  { transport: "streamable_http" },
+  { type: null },
+])("refuses conflicting Muse transport selectors %j", (selector) => {
+  const value = { ...selector, command: "/fixture/rea", args: ["mcp"] };
+  expect(parseClientRegistrationLauncher(value, museTarget).ok).toBe(true);
+  expect(admitClientStdioConnection(value, museTarget).ok).toBe(false);
+});
+
+it("canonicalizes Muse's legacy selector without dropping caller policy", () => {
+  const policy = {
+    args: ["mcp"],
+    env: { KEEP: "1" },
+    cwd: "/fixture",
+    required: false,
+  };
+  const result = replaceClientRegistrationLauncher(
+    museTarget,
+    ["/fixture/rea", "mcp"],
+    { ...policy, command: "old", transport: "stdio" },
+  );
+  if (!result.ok) throw result.error;
+  expect(result.value).toEqual({
+    ...policy,
+    type: "stdio",
+    command: "/fixture/rea",
+  });
+  expect(admitClientStdioConnection(result.value, museTarget).ok).toBe(true);
+});

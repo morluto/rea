@@ -5,13 +5,11 @@ import { withVerifierCleanup } from "./verifier-cleanup.mjs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { DEFAULT_CATALOG_IDENTITY } from "../../dist/contracts/catalog/catalogIdentity.js";
 import { MCP_TARGET_FREE_ENVIRONMENT_OVERRIDES } from "../../dist/config/mcpTargetEnvironment.js";
 import { mergeEnvironmentOverrides } from "../../dist/process/snapshotEnvironment.js";
 import { verifyCompleteToolCatalog } from "./verify-package-core.mjs";
 import { completeEvidenceClient } from "./complete-evidence.mjs";
 
-/** Install the selected archive or registry specifier with an owned ten-minute deadline. */
 export async function installCanaryPackage(
   specifier,
   workspace,
@@ -40,7 +38,6 @@ export async function installCanaryPackage(
   return join(prefix, "node_modules", "rea-agents");
 }
 
-/** Exercise the same installed CLI/MCP contract before and after publication. */
 export async function verifyInstalledCanaryPackage(
   packageRoot,
   version,
@@ -65,7 +62,6 @@ export async function verifyInstalledCanaryPackage(
   return verifyCanaryMcp(launcher, workspace, { environment, commands });
 }
 
-/** Check the available target-free tool catalog through the installed launcher. */
 export async function verifyCanaryMcp(
   launcher,
   workspace,
@@ -101,9 +97,11 @@ export async function verifyCanaryMcp(
     try {
       await owner.open(client, transport);
       const toolNames = await verifyCompleteToolCatalog(client);
+      const { TOOL_CONTRACTS } =
+        await import("../../dist/contracts/toolContracts.js");
       return {
         mcpTools: toolNames.length,
-        canonicalMcpTools: DEFAULT_CATALOG_IDENTITY.counts.mcp_tools,
+        canonicalMcpTools: TOOL_CONTRACTS.length,
       };
     } catch (cause) {
       throw new Error(`Installed package MCP verification failed: ${stderr}`, {

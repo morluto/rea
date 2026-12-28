@@ -10,7 +10,6 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 const LIMIT = 4 * 1024 * 1024;
 const OVERSIZED = "oversized.ldefs";
 
-// Count bytes delivered from the oversized definition, whichever read API is used.
 const { readBytes } = vi.hoisted(() => ({ readBytes: { value: 0 } }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();

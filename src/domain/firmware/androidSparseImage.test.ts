@@ -3,14 +3,13 @@ import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 
 import {
+  ANDROID_SPARSE_FILE_HEADER_BYTES,
   ANDROID_SPARSE_IMAGE_LIMITATIONS,
   ANDROID_SPARSE_LISTED_CHUNKS,
   AndroidSparseImageAccumulator,
   androidSparseUnsupportedMajor,
   parseAndroidSparseChunk,
   parseAndroidSparseFileHeader,
-  parseAndroidSparseHeader,
-  parseAndroidSparseImage,
   recognizeAndroidSparseImage,
   type AndroidSparseRun,
 } from "./androidSparseImage.js";
@@ -22,7 +21,32 @@ import {
   oneBlockFillAndroidSparseImage,
 } from "./androidSparseImage.fixture.js";
 
-/** Expand runs against the image bytes the way the reader streams them. */
+const parseAndroidSparseImage = (bytes: Uint8Array) => {
+  const parsed = parseAndroidSparseFileHeader(
+    bytes.subarray(0, ANDROID_SPARSE_FILE_HEADER_BYTES),
+    bytes.length,
+  );
+  if (!parsed.ok) return parsed;
+  const header = parsed.value;
+  const accumulator = new AndroidSparseImageAccumulator(
+    header,
+    bytes.subarray(ANDROID_SPARSE_FILE_HEADER_BYTES, header.fileHeaderSize),
+  );
+  for (let index = 0; index < header.totalChunks; index += 1) {
+    const offset = accumulator.nextOffset;
+    const chunk = parseAndroidSparseChunk(
+      header,
+      bytes.subarray(offset, offset + header.chunkHeaderSize + 4),
+      offset,
+      bytes.length,
+      index,
+    );
+    if (!chunk.ok) return chunk;
+    accumulator.add(chunk.value);
+  }
+  return accumulator.finish(bytes.length);
+};
+
 const expand = (bytes: Buffer, runs: readonly AndroidSparseRun[]): Buffer =>
   Buffer.concat(
     runs.map((run) =>
@@ -74,7 +98,7 @@ it("keeps larger header sizes and records their extra bytes as undecoded", () =>
       minorVersion: 1,
       fileHeaderSize: 32,
       chunkHeaderSize: 16,
-      chunks: [{ type: "raw", data: Buffer.from("WXYZ") }],
+      chunks: [{ type: "raw", data: Buffer.from("QRSTUVWX") }],
       trailing: Buffer.from([0xee, 0xee]),
     }),
   );
@@ -84,7 +108,7 @@ it("keeps larger header sizes and records their extra bytes as undecoded", () =>
     undecodedFileHeaderHex: "cdcdcdcd",
     chunkHeaderExtraBytes: 4,
     trailingBytes: 2,
-    runs: [{ kind: "raw", offset: 48, length: 4 }],
+    runs: [{ kind: "raw", offset: 48, length: 8 }],
   });
   expect(parsed.value.limitations).toEqual([
     ANDROID_SPARSE_IMAGE_LIMITATIONS.checksumUnverified,
@@ -92,6 +116,28 @@ it("keeps larger header sizes and records their extra bytes as undecoded", () =>
     ANDROID_SPARSE_IMAGE_LIMITATIONS.fileHeaderExtra,
     ANDROID_SPARSE_IMAGE_LIMITATIONS.chunkHeaderExtra,
     "2 bytes after the declared chunks were not decoded.",
+  ]);
+});
+
+it("reports unknown coverage when the minor version is newer than the decoded layout", () => {
+  const parsed = parseAndroidSparseImage(
+    buildAndroidSparseImage({
+      blockSize: 4,
+      minorVersion: 1,
+      chunks: [{ type: "raw", data: Buffer.from("WXYZ") }],
+    }),
+  );
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.value).toMatchObject({
+    header: { minorVersion: 1, fileHeaderSize: 28, chunkHeaderSize: 12 },
+    complete: false,
+    undecodedFileHeaderBytes: 0,
+    chunkHeaderExtraBytes: 0,
+    trailingBytes: 0,
+  });
+  expect(parsed.value.limitations).toEqual([
+    ANDROID_SPARSE_IMAGE_LIMITATIONS.checksumUnverified,
+    "Minor version 1 is newer than 0; only the version 1.0 header and chunk fields were decoded.",
   ]);
 });
 
@@ -150,7 +196,6 @@ it("lists distinct fill patterns and reports omission only for a dropped new pat
   expect(repeated.value.fillPatterns).toEqual(["aaaaaaaa", "bbbbbbbb"]);
   expect(repeated.value.limitations).not.toContain(fillLimitation);
 
-  // A repeat of a listed pattern after the cap is not an omission.
   const distinct = Array.from(
     { length: ANDROID_SPARSE_LISTED_CHUNKS },
     (_, i) => fill(i),
@@ -217,6 +262,7 @@ it.each([
     }).subarray(0, -1),
     kind: "truncated",
     field: "total_sz",
+    extent: { availableBytes: 19, requiredBytes: 20 },
   },
   {
     label: "a RAW total_sz that disagrees with its block count",
@@ -243,10 +289,10 @@ it.each([
   },
   {
     label: "a truncated chunk header",
-    // The CRC32 chunk header at offset 72 keeps 6 of its 12 bytes.
     bytes: mixedAndroidSparseImage().subarray(0, 78),
     kind: "truncated",
     field: "chunk_header",
+    extent: { availableBytes: 6, requiredBytes: 12 },
   },
   {
     label: "a chunk header smaller than 12 bytes",
@@ -259,6 +305,7 @@ it.each([
     bytes: mixedAndroidSparseImage().subarray(0, 20),
     kind: "truncated",
     field: "sparse_header",
+    extent: { availableBytes: 20, requiredBytes: 28 },
   },
   {
     label: "major version 2 in a six-byte prefix",
@@ -272,23 +319,30 @@ it.each([
     kind: "unsupported",
     field: "major_version",
   },
-])("fails $label with a structured parse failure", ({ bytes, kind, field }) => {
-  const parsed = parseAndroidSparseImage(bytes);
-  expect(parsed.ok).toBe(false);
-  if (parsed.ok) return;
-  expect(parsed.error.failure).toMatchObject({
-    format: "android-sparse-image",
-    kind,
-    field,
-  });
-});
+])(
+  "fails $label with a structured parse failure",
+  ({ bytes, kind, field, extent }) => {
+    const parsed = parseAndroidSparseImage(bytes);
+    expect(parsed.ok).toBe(false);
+    if (parsed.ok) return;
+    expect(parsed.error.failure).toMatchObject({
+      format: "android-sparse-image",
+      kind,
+      field,
+      ...(extent === undefined ? {} : { extent }),
+    });
+  },
+);
 
 it("accumulates chunk facts one chunk at a time and checks the walked count", () => {
   const bytes = mixedAndroidSparseImage();
-  const parsed = parseAndroidSparseHeader(bytes, bytes.length);
+  const parsed = parseAndroidSparseFileHeader(bytes, bytes.length);
   if (!parsed.ok) throw parsed.error;
-  const { header, undecoded } = parsed.value;
-  const accumulator = new AndroidSparseImageAccumulator(header, undecoded);
+  const header = parsed.value;
+  const accumulator = new AndroidSparseImageAccumulator(
+    header,
+    bytes.subarray(ANDROID_SPARSE_FILE_HEADER_BYTES, header.fileHeaderSize),
+  );
   for (let index = 0; index < header.totalChunks; index += 1) {
     if (index === header.totalChunks - 1) {
       const short = accumulator.finish(bytes.length);
@@ -313,9 +367,9 @@ it("accumulates chunk facts one chunk at a time and checks the walked count", ()
     accumulator.add(chunk.value);
   }
   const image = accumulator.finish(bytes.length);
-  const whole = parseAndroidSparseImage(bytes);
-  if (!image.ok || !whole.ok) throw new Error("sparse image did not parse");
-  expect(image.value).toEqual(whole.value);
+  const windowed = parseAndroidSparseImage(bytes);
+  if (!image.ok || !windowed.ok) throw new Error("sparse image did not parse");
+  expect(image.value).toEqual(windowed.value);
   expect(expand(bytes, image.value.runs)).toEqual(
     MIXED_ANDROID_SPARSE_EXPANDED,
   );
@@ -331,6 +385,24 @@ it("reports a chunk table that cannot fit in the file as truncated before walkin
     kind: "truncated",
     field: "total_chunks",
     offset: 20,
+    extent: {
+      availableBytes: 0,
+      requiredBytes: 1_048_577 * 12,
+    },
+  });
+});
+
+it("reports a file_hdr_sz past the file end with its byte extent", () => {
+  const parsed = parseAndroidSparseImage(
+    buildAndroidSparseImage({ fileHeaderSize: 40 }).subarray(0, 30),
+  );
+  expect(parsed.ok).toBe(false);
+  if (parsed.ok) return;
+  expect(parsed.error.failure).toMatchObject({
+    kind: "truncated",
+    field: "file_hdr_sz",
+    offset: 8,
+    extent: { availableBytes: 30, requiredBytes: 40 },
   });
 });
 
@@ -343,19 +415,21 @@ it("parses more than 1,048,576 valid chunks without a fixed chunk ceiling", () =
   expect(parsed.value.counts.fill).toBe(count);
 });
 
-it("parses the fixed header from 28 bytes when file_hdr_sz is larger", () => {
+it("distinguishes a fixed header read from a file cut before its extensions", () => {
   const bytes = buildAndroidSparseImage({ fileHeaderSize: 40 });
-  const parsed = parseAndroidSparseFileHeader(
-    bytes.subarray(0, 28),
-    bytes.length,
-  );
+  const fixed = bytes.subarray(0, 28);
+  const parsed = parseAndroidSparseFileHeader(fixed, bytes.length);
   if (!parsed.ok) throw parsed.error;
   expect(parsed.value.fileHeaderSize).toBe(40);
-  expect(
-    parseAndroidSparseHeader(bytes.subarray(0, 28), bytes.length),
-  ).toMatchObject({
+  expect(parseAndroidSparseFileHeader(fixed, fixed.length)).toMatchObject({
     ok: false,
-    error: { failure: { kind: "truncated", field: "file_hdr_sz" } },
+    error: {
+      failure: {
+        kind: "truncated",
+        field: "file_hdr_sz",
+        extent: { availableBytes: 28, requiredBytes: 40 },
+      },
+    },
   });
 });
 
@@ -367,6 +441,21 @@ it("recognizes version 1 and refuses other major versions by magic", () => {
     recognizeAndroidSparseImage(buildAndroidSparseImage({ majorVersion: 2 })),
   ).toEqual({ state: "refused", reason: androidSparseUnsupportedMajor(2) });
   expect(recognizeAndroidSparseImage(Buffer.from("ANDROID!"))).toBeUndefined();
+});
+
+it("reports a sparse signature cut before its last byte as a truncated header", () => {
+  const bytes = Buffer.from("3aff26", "hex");
+  expect(recognizeAndroidSparseImage(bytes)).toEqual({ state: "recognized" });
+  expect(recognizeAndroidSparseImage(bytes, 4)).toBeUndefined();
+  const parsed = parseAndroidSparseImage(bytes);
+  expect(parsed.ok).toBe(false);
+  if (!parsed.ok)
+    expect(parsed.error.failure).toMatchObject({
+      format: "android-sparse-image",
+      kind: "truncated",
+      field: "sparse_header",
+      extent: { availableBytes: 3, requiredBytes: 28 },
+    });
 });
 
 it("reports omitted extension bytes alongside the bounded hex preview", () => {

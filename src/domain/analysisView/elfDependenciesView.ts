@@ -6,7 +6,6 @@ import {
   elfDependenciesReportSchema,
   elfDependenciesSchema,
 } from "../native/elfDependencies.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
@@ -14,7 +13,10 @@ import {
 } from "./analysisViewShape.js";
 import { invalidAnalysisView } from "./analysisViewErrors.js";
 import { nameFilter, namePrefixesSchema } from "./namePrefixFilter.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import {
+  createAnalysisViewResultReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import { artifactReportContext } from "./analysisViewCoverage.js";
 import { indexedRow, filterSet, pickFields } from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
@@ -59,7 +61,6 @@ const namedCollection = <Collection extends keyof typeof fieldsByCollection>(
     fields: z.array(fieldsByCollection[collection]).optional(),
   });
 
-/** Exact names preserve duplicate DT_NEEDED rows; indices are scoped to the complete parent. */
 export const elfDependenciesViewRequestSchema = z.discriminatedUnion(
   "collection",
   [
@@ -99,7 +100,6 @@ const counts = {
   limitation_count: z.int().nonnegative(),
 };
 
-/** Source coverage remains distinct from page coverage, including an empty partial page. */
 export const elfDependenciesSummarySchema = elfDependenciesReportSchema
   .omit({
     needed: true,
@@ -115,13 +115,15 @@ export const elfDependenciesSummarySchema = elfDependenciesReportSchema
     version_definitions: definitionTable.omit({ names: true }),
   });
 
-const readReport = createAnalysisViewResultReader(elfDependenciesSchema);
+const readElfDependencies = createAnalysisViewResultReader(
+  elfDependenciesSchema,
+);
+const VERSION_FILES_PER_CHECKPOINT = 128;
 
-/** Read selected dynamic-dependency facts without reopening the artifact. */
-export const projectElfDependenciesView = (
+function* projectElfDependenciesViewSteps(
   parent: AnalysisViewParent,
   admitted: AdmittedView,
-) => {
+) {
   const view = ownedView<
     SummaryAnalysisView | z.output<typeof elfDependenciesViewRequestSchema>
   >(admitted, "summary", "elf-dependencies");
@@ -129,9 +131,16 @@ export const projectElfDependenciesView = (
     return invalidAnalysisView(
       "ELF dependency Evidence supports summary and elf-dependencies views.",
     );
-  const parsed = readReport(parent);
+  const parsed = readElfDependencies(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
+  let versionCount = 0;
+  let visited = 0;
+  for (const file of report.version_requirements.files.values()) {
+    versionCount += file.versions.length;
+    if (++visited % VERSION_FILES_PER_CHECKPOINT === 0) yield;
+  }
+  if (visited % VERSION_FILES_PER_CHECKPOINT !== 0) yield;
   const summary = {
     artifact: report.artifact,
     format: report.format,
@@ -148,10 +157,7 @@ export const projectElfDependenciesView = (
     },
     coverage: report.coverage,
     needed_count: report.needed.length,
-    version_count: report.version_requirements.files.reduce(
-      (count, file) => count + file.versions.length,
-      0,
-    ),
+    version_count: versionCount,
     definition_count: report.version_definitions.names.length,
     derived_maximum_count: report.derived_version_maxima.length,
     import_count: report.imports.length,
@@ -240,4 +246,22 @@ export const projectElfDependenciesView = (
     case "imports":
       return pageRows(report.imports, "import", (row) => row.name);
   }
+}
+
+export function* prepareElfDependenciesProjector(
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) {
+  const result = yield* projectElfDependenciesViewSteps(parent, view);
+  return () => result;
+}
+
+export const projectElfDependenciesView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const steps = projectElfDependenciesViewSteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

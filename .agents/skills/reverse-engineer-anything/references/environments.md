@@ -22,6 +22,13 @@ application's exported environment, read
   scenario secret, `{secret_id, environment_variable}`; the variable must be set
   in the environment REA's MCP server started with. Never ask for a password in
   chat. Declared secrets are redacted as the capture records.
+- Use a disposable test account and synthetic app data whenever the recording
+  retains request or response bodies. Keep `header_values` off. Body capture
+  can retain credentials the application returns at sign-in, even when the
+  password was declared as a secret. If the response returns a token, key or
+  session value, mark each such field `secret: true` in the sign-in step's
+  `save_response` before recording. If you cannot identify what needs redaction,
+  use an already-sanitized HAR for the environment instead.
 - Map the application first with `inspect_web_page` (and `capture_web_screenshot`
   when layout matters): the login form's locators, and the API calls behind the
   pages that list and edit the entities the user asked about.
@@ -50,7 +57,7 @@ shape, with the application's own locators, paths and headers:
     "network": {
       "request_body": true,
       "response_body": true,
-      "header_values": true
+      "header_values": false
     }
   },
   "actions": [
@@ -148,7 +155,7 @@ locators to exactly one element.
    ID, and never create a probe object to learn the next one. Write with
    `request` steps instead only when the UI cannot reach the operation (an
    API-only resource, or a UI that does not call the JSON API), or when coverage
-   withholds the UI-shaped write as `unexplained-change` or `contradicted`;
+   withholds the UI-shaped write as `unexplained-change`;
    that counts as one of the two re-recordings. A `request` step write that
    coverage withholds that way usually lacks fields the UI sends: record it
    through the UI instead. If a journey cannot be scripted, leave the write
@@ -221,13 +228,14 @@ About `request` steps:
 Keep it to about 60 to 160 requests. A scenario with no `request` step is
 recorded exactly as before.
 
-The capture returns its whole Evidence, every recorded body included, which is
-often more than a client shows inline. Before checking coverage, confirm that
-every entry of `normalized_result.steps` has `status: "completed"`; if the
-client saved the result to a file, search it for `"status":"failed"` and read
-that step's `error`. A failed sign-in or write cancels every step after it.
-Use the result's `evidence_id` for coverage and export; do not paste the
-Evidence back into another tool.
+The capture includes every retained body after redaction. Keep the recording
+local and review it for sensitive values before sharing it or the exported
+environment. Before checking coverage, confirm that every step has
+`status: "completed"`. Read `normalized_result.steps` in a complete result
+and `normalized_result.summary.steps` in a summary. Read the error for any
+failed step. A failed sign-in or write cancels later steps.
+For coverage and export, use the complete capture's `evidence_id`. When the
+reply is a summary, use its `normalized_result.parent_evidence_id`.
 
 ## Check coverage
 

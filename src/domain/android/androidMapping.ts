@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { artifactReportSourceSchema } from "../artifactReportSource.js";
 import { jsonStringByteLength } from "../jsonStringByteLength.js";
+import {
+  parameterBudgetLimitFor,
+  type ParameterBudget,
+} from "../parameterBudget.js";
 import { dexDescriptorSchema, dexTypeSchema } from "./dexTypes.js";
 import {
   PROGUARD_MAPPING_LIMITS,
@@ -11,16 +15,66 @@ import {
   resolveProguardMethod,
 } from "./proguardMapping.js";
 
-/**
- * Admission bounds for one caller-selected mapping. The index is reused only
- * after re-reading the file and verifying its exact digest.
- */
-export const ANDROID_MAPPING_LIMITS = Object.freeze({
-  fileBytes: 64 * 1024 * 1024,
-  ...PROGUARD_MAPPING_LIMITS,
+const ANDROID_MAPPING_BUDGETS = {
+  "mapping_limits.file_bytes": {
+    minimum: 1,
+    maximum: 256 * 1024 * 1024,
+    default_value: 64 * 1024 * 1024,
+    unit: "bytes",
+  },
+  "mapping_limits.index_bytes": {
+    minimum: 1,
+    maximum: 1024 * 1024 * 1024,
+    default_value: PROGUARD_MAPPING_LIMITS.indexBytes,
+    unit: "bytes",
+  },
+  "mapping_limits.projection_bytes": {
+    minimum: 1,
+    maximum: 64 * 1024 * 1024,
+    default_value: PROGUARD_MAPPING_LIMITS.projectionBytes,
+    unit: "bytes",
+  },
+} as const satisfies Record<string, ParameterBudget>;
+
+const mappingLimitSchema = ({ minimum, maximum }: ParameterBudget) =>
+  z.int().min(minimum).max(maximum).exactOptional();
+
+export const androidMappingLimitsSchema = z
+  .strictObject({
+    file_bytes: mappingLimitSchema(
+      ANDROID_MAPPING_BUDGETS["mapping_limits.file_bytes"],
+    ),
+    index_bytes: mappingLimitSchema(
+      ANDROID_MAPPING_BUDGETS["mapping_limits.index_bytes"],
+    ),
+    projection_bytes: mappingLimitSchema(
+      ANDROID_MAPPING_BUDGETS["mapping_limits.projection_bytes"],
+    ),
+  })
+  .describe(
+    "Mapping admission for this call; requires mapping_path. file_bytes bounds the mapping file (default 64 MiB, maximum 256 MiB), index_bytes its retained record index (default 128 MiB, maximum 1 GiB), and projection_bytes both one class's mapped records and the mapped names in this report (default 8 MiB, maximum 64 MiB).",
+  );
+
+export type AndroidMappingLimits = Readonly<
+  Required<z.output<typeof androidMappingLimitsSchema>>
+>;
+
+export const resolveAndroidMappingLimits = (
+  selected?: z.output<typeof androidMappingLimitsSchema>,
+): AndroidMappingLimits => ({
+  file_bytes:
+    ANDROID_MAPPING_BUDGETS["mapping_limits.file_bytes"].default_value,
+  index_bytes:
+    ANDROID_MAPPING_BUDGETS["mapping_limits.index_bytes"].default_value,
+  projection_bytes:
+    ANDROID_MAPPING_BUDGETS["mapping_limits.projection_bytes"].default_value,
+  ...selected,
 });
 
-/** Caller-selected mapping provenance, added to Evidence when a mapping is applied. */
+export const androidMappingLimit = parameterBudgetLimitFor(
+  ANDROID_MAPPING_BUDGETS,
+);
+
 const ANDROID_MAPPING_LIMITATIONS = [
   "Mapped names come from the caller-selected mapping file, not from the APK.",
   "REA does not verify that the mapping belongs to this APK build; pg_map_id is reported, not checked.",
@@ -29,7 +83,6 @@ const ANDROID_MAPPING_LIMITATIONS = [
   "No original source files or line numbers are recovered from the mapping.",
 ] as const;
 
-/** Added when the mapping had malformed records that were skipped. */
 const ANDROID_MAPPING_MALFORMED_LIMITATION =
   "The mapping contains malformed records; an unmapped symbol might be described by one of them.";
 
@@ -69,7 +122,6 @@ const resolution = <
         "residual-signature-conflict",
       ]),
       candidate_count: z.int().positive(),
-      /** The first ANDROID_MAPPING_LIMITS.candidates candidates. */
       candidates: z.array(mapped),
     }),
     z.strictObject({ status: z.literal("unmapped") }),
@@ -101,7 +153,6 @@ const methodSymbol = {
 };
 const count = z.int().nonnegative();
 
-/** Mapping-derived names for observed symbols; observed facts stay primary. */
 export const androidMappingReportSchema = z.strictObject({
   association: z.literal("caller-selected"),
   file: artifactReportSourceSchema(count),
@@ -155,13 +206,11 @@ export const androidMappingReportSchema = z.strictObject({
   }),
 });
 
-/** One observed symbol, identified by raw DEX facts rather than display names. */
 export type AndroidMappingQuery =
   | z.infer<z.ZodObject<typeof classSymbol>>
   | z.infer<z.ZodObject<typeof fieldSymbol>>
   | z.infer<z.ZodObject<typeof methodSymbol>>;
 
-/** A parsed mapping and the exact file bytes it came from. */
 export interface AndroidMappingSource {
   readonly file: {
     readonly path: string;
@@ -169,6 +218,7 @@ export interface AndroidMappingSource {
     readonly bytes: number;
   };
   readonly mapping: ProguardMapping;
+  readonly limits: AndroidMappingLimits;
 }
 
 const resolve = (mapping: ProguardMapping, query: AndroidMappingQuery) => {
@@ -190,11 +240,9 @@ const resolve = (mapping: ProguardMapping, query: AndroidMappingQuery) => {
   }
 };
 
-/** Annotate observed symbols with mapping-derived names and coverage. */
 export const projectAndroidMapping = (
   source: AndroidMappingSource,
   queries: readonly AndroidMappingQuery[],
-  projectionBytes: number = ANDROID_MAPPING_LIMITS.projectionBytes,
 ): z.infer<typeof androidMappingReportSchema> => {
   const coverage = {
     symbols: queries.length,
@@ -206,13 +254,13 @@ export const projectAndroidMapping = (
   let bytes = 256 + jsonStringByteLength(source.file.path);
   for (const value of Object.values(source.mapping.reported))
     bytes += value === null ? 4 : jsonStringByteLength(value);
-  // Several classes (including all inner classes) can share one inspection.
-  // Admit their combined claims before Zod clones them, retaining every raw
-  // symbol and marking delivery omissions as unknown rather than unmapped.
   const symbols = queries.map((query) => {
     const resolution = resolve(source.mapping, query);
     const size = proguardResolutionBytes(resolution);
-    if (resolution.status !== "unmapped" && bytes + size > projectionBytes) {
+    if (
+      resolution.status !== "unmapped" &&
+      bytes + size > source.limits.projection_bytes
+    ) {
       unknown++;
       return {
         ...query,
@@ -234,7 +282,6 @@ export const projectAndroidMapping = (
   });
 };
 
-/** Evidence limitations for an applied mapping; none without one. */
 export const androidMappingLimitations = (
   source: AndroidMappingSource | undefined,
 ): readonly string[] => {

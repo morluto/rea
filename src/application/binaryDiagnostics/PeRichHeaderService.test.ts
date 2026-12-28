@@ -134,7 +134,6 @@ it("locates the whole record in observed Evidence", async () => {
 });
 
 it("reports no record when the PE header immediately follows the DOS header and refuses an overlapping PE header", async () => {
-  // e_lfanew 0x40 leaves no room for an 8-byte Rich footer.
   const report = await parsedReport({ block: false, peOffset: 0x40 });
   expect(report).toMatchObject({
     pe_header_offset: 0x40,
@@ -144,7 +143,6 @@ it("reports no record when the PE header immediately follows the DOS header and 
   if (!result.ok) throw result.error;
   expect(result.value.normalized_result).toEqual(report);
 
-  // The shared PE header owner rejects overlapping headers inside the 64-byte DOS header.
   const overlapping = await parsedReport({
     block: false,
     peOffset: 0x30,

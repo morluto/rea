@@ -4,7 +4,6 @@ import {
   type ParameterBudget,
 } from "./parameterBudget.js";
 
-/** Additional regional pixel comparisons; full-image work has separate admission. */
 export const SCREENSHOT_REGION_PIXEL_VISIT_BUDGET = {
   minimum: 1,
   maximum: Number.MAX_SAFE_INTEGER,
@@ -18,7 +17,19 @@ export const screenshotRegionPixelVisitBudgetSchema = parameterBudgetSchema(
   .removeDefault()
   .optional();
 
-/** Half-open rectangle in decoded PNG pixels, relative to the image origin. */
+export const SCREENSHOT_WORKING_MEMORY_BUDGET = {
+  minimum: 1024 * 1024,
+  maximum: 2 * 1024 * 1024 * 1024,
+  default_value: 256 * 1024 * 1024,
+  unit: "bytes",
+} as const satisfies ParameterBudget;
+
+export const screenshotWorkingMemoryBudgetSchema = parameterBudgetSchema(
+  SCREENSHOT_WORKING_MEMORY_BUDGET,
+)
+  .removeDefault()
+  .optional();
+
 export const webScreenshotRegionSchema = z.strictObject({
   x: z.int().nonnegative(),
   y: z.int().nonnegative(),
@@ -57,7 +68,6 @@ interface ScreenshotSpatialMetrics {
   readonly region_diffs?: readonly WebScreenshotRegionDiff[] | null | undefined;
 }
 
-/** Validate spatial fields without inventing values absent from historical evidence. */
 export const validateScreenshotSpatialMetrics = (
   diff: ScreenshotSpatialMetrics,
   context: z.RefinementCtx,
@@ -100,7 +110,6 @@ export const validateScreenshotSpatialMetrics = (
   }
 };
 
-/** Subtraction keeps containment checks safe for large caller coordinates. */
 export const containsScreenshotRegion = (
   outer: WebScreenshotRegion,
   inner: WebScreenshotRegion,

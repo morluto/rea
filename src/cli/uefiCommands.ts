@@ -1,3 +1,4 @@
+import { cliFailureOutcome } from "../cliLogging.js";
 import type { Logger } from "pino";
 import { z } from "zod";
 
@@ -5,7 +6,6 @@ import { createUefiAnalysisService } from "../application/ProviderOperationServi
 import { createUefiAnalysisProvider } from "../composition/uefi.js";
 import { UEFI_TOOL_CONTRACTS } from "../contracts/uefi/uefiToolContracts.js";
 import { AnalysisInputError } from "../domain/analysisErrorCore.js";
-import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import type { UefiOperation } from "../domain/uefi/uefiFirmwareAnalysis.js";
 import { UEFI_PROVIDER_IDENTITY } from "../uefi/UefiProviderIdentity.js";
 import { contractNamed } from "./contractCliDescription.js";
@@ -25,7 +25,6 @@ const OFFSET_OPTIONS = {
 } as const;
 const targetOffset = cliDecimalField(z.number().int().nonnegative().optional());
 
-/** One-shot UEFI firmware CLI commands backed by the same workflows as MCP. */
 export const registerUefiCommands = (
   cli: CliInstance,
   logger: Logger,
@@ -124,7 +123,7 @@ export const registerUefiCommands = (
       const selected = selectors[0];
       const source = options.sourceStream;
       const refuse = (key: string, message: string) =>
-        projectAnalysisError(
+        cliFailureOutcome(
           new AnalysisInputError(extraction.name, undefined, [
             { path: [key], reason: "invalid_value", message },
           ]),

@@ -1,5 +1,5 @@
 import { unknownTarget } from "../../../src/domain/targetIdentity.js";
-import { reconstructionProofApplicabilityCases } from "../../fixtures/reconstructionProofApplicability.js";
+import { publicReconstructionProofCases } from "../../fixtures/reconstructionProofApplicability.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { writeFile } from "node:fs/promises";
@@ -18,6 +18,7 @@ import {
   readyProcessLedgerRequest,
   readyReviewedLedgerRequest,
 } from "../../../src/application/ReconstructionObligationLedger.fixture.js";
+// distinct-adapter: CLI checks readiness withheld for optional obligations missing Evidence, non-canonical authenticated bundles as caller input, complete contradictions beside absent Evidence and authentic dynamic-event uncertainty. MCP boundary checks missing residual Evidence references with repaired bundle acceptance, residual history/relationship/resolution source integrity constraints and unmarked or later Evidence bundle formats on one connection.
 
 const execute = promisify(execFile);
 
@@ -177,7 +178,6 @@ describe("reconstruction obligation ledger CLI contradictions", () => {
       obligation_id: obligationId,
       evidence_ids: [present, absent],
     };
-    // Each entry is its own claim; entry order must not decide the outcome.
     for (const contradictions of [
       [complete, incomplete],
       [incomplete, complete],
@@ -306,7 +306,7 @@ describe("reconstruction proof applicability through CLI", () => {
     status,
     reason,
     codes,
-  } of reconstructionProofApplicabilityCases())
+  } of publicReconstructionProofCases())
     cliTest(name, async ({ cli }) => {
       const invocation = {
         arguments: [

@@ -127,7 +127,6 @@ cliTest("fails closed at the entry budget", async ({ cli }) => {
     details: {
       limit: { ...overCeilingLimit, cli_flag: "--max-entries" },
     },
-    // Recovery is the shared refusal formatter over the expected limit.
     remediation: {
       action: runWithAnalysisRefusalSpelling(
         {

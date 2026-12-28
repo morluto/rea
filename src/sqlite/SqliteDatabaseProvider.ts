@@ -1,5 +1,9 @@
+import { RetryableClose } from "../kernel/RetryableClose.js";
 import { finalizedResult, runOwned } from "../providers/runOwned.js";
-import { providerCleanupErrorFromFailures } from "../domain/analysisErrorCleanup.js";
+import {
+  providerCleanupErrorFromFailures,
+  withInheritedCleanupOwnership,
+} from "../domain/analysisErrorCleanup.js";
 import {
   createAnalysisExecution,
   type AnalysisExecution,
@@ -22,6 +26,7 @@ import {
   AnalysisOutputError,
   AnalysisResourceConstraintError,
   cancelledBy,
+  isAborted,
   OwnerCancellation,
 } from "../domain/analysisErrorCore.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
@@ -73,15 +78,16 @@ interface PendingSnapshotCleanup {
   readonly input: InspectSqliteDatabaseInput;
   readonly result: SqliteOutcome;
   readonly output: AnalysisCapturedOutput | undefined;
-  /** Reports the runtime root until its removal confirms `rootRelease`. */
   readonly rootFailure: AnalysisError;
   readonly rootRelease: AnalysisCleanupRelease;
-  /** Reports the worker until a verified stop confirms `processRelease`. */
-  readonly processFailure: AnalysisError | undefined;
-  readonly processRelease: AnalysisCleanupRelease;
-  process: ProviderProcessSupervisor | undefined;
+  worker:
+    | {
+        readonly process: ProviderProcessSupervisor;
+        readonly failure: AnalysisError;
+        readonly release: AnalysisCleanupRelease;
+      }
+    | undefined;
 }
-/** Keep each cleanup failure available alongside its published diagnostics. */
 const sqliteCleanupFailures = (failures: readonly AnalysisError[]) =>
   providerCleanupErrorFromFailures(
     SQLITE_PROVIDER_IDENTITY.id,
@@ -90,7 +96,6 @@ const sqliteCleanupFailures = (failures: readonly AnalysisError[]) =>
     { operation, message: "SQLite cleanup failures" },
   );
 
-/** The runtime root a retained cleanup still owns. */
 const sqliteRootFailure = (root: SqliteRuntimeRoot): ProviderCleanupError =>
   new ProviderCleanupError(
     SQLITE_PROVIDER_IDENTITY.id,
@@ -99,7 +104,6 @@ const sqliteRootFailure = (root: SqliteRuntimeRoot): ProviderCleanupError =>
     { operation },
   );
 
-/** Inspect a provider-owned copy through a cancellable SQLite child, without source writes. */
 export class SqliteDatabaseProvider implements SqliteDatabasePort {
   readonly #active = new Set<Promise<SqliteOutcome>>();
   readonly #artifactResources = new ArtifactResourceScope();
@@ -108,7 +112,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
     PendingSnapshotCleanup
   >();
   #closed = false;
-  #closePromise: Promise<void> | undefined;
+  readonly #closeAttempt = new RetryableClose();
   #retryPromise: Promise<Result<null, AnalysisError>> | undefined;
   constructor(
     readonly environment: Readonly<NodeJS.ProcessEnv> = process.env,
@@ -118,12 +122,11 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
     > = () => PrivateRuntimeRoot.create({ prefix: "rea-sqlite-database-" }),
   ) {}
 
-  /** Return exact original DB/WAL identities and current schema/selected committed rows. */
   async inspect(
     input: InspectSqliteDatabaseInput,
     options?: ExecutionOptions,
   ): Promise<SqliteOutcome> {
-    if (options?.signal?.aborted)
+    if (isAborted(options?.signal))
       return err(cancelledBy(operation, options.signal));
     if (this.#closed)
       return err(cancelledBy(operation, OwnerCancellation.ownerClosed));
@@ -139,7 +142,6 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
               SQLITE_DATABASE_LIMITS.concurrentInspections,
           },
           {
-            // Occupied slots are measured capacity, not a request over a budget.
             measuredExhaustion: true,
             remediationAction: `The concurrent SQLite inspection allowance is ${String(SQLITE_DATABASE_LIMITS.concurrentInspections)}. This release has no runtime override. Waiting for an active inspection to finish can free a slot. worker_timeout_ms does not raise it. Retry after an active SQLite inspection completes.`,
           },
@@ -163,11 +165,10 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
     }
   }
 
-  /** Await inspections and retry retained descriptors, workers, and snapshot roots. */
   close(): Promise<void> {
     this.#closed = true;
-    this.#closePromise ??= Promise.allSettled(this.#active)
-      .then(async () => {
+    return this.#closeAttempt.run(() =>
+      Promise.allSettled(this.#active).then(async () => {
         let descriptorFailure: AnalysisError | undefined;
         try {
           await this.#artifactResources.close();
@@ -190,12 +191,8 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         }
         if (descriptorFailure !== undefined) throw descriptorFailure;
         if (!cleaned.ok) throw cleaned.error;
-      })
-      .catch((cause: unknown) => {
-        this.#closePromise = undefined;
-        throw cause;
-      });
-    return this.#closePromise;
+      }),
+    );
   }
 
   #retryCleanup(): Promise<Result<null, AnalysisError>> {
@@ -208,8 +205,8 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
   async #cleanupPending(): Promise<Result<null, AnalysisError>> {
     const failures: AnalysisError[] = [];
     for (const [root, pending] of [...this.#pendingCleanup]) {
-      if (pending.process !== undefined) {
-        const stopped = await pending.process.stop();
+      if (pending.worker !== undefined) {
+        const stopped = await pending.worker.process.stop();
         if (stopped.status === "incomplete" || stopped.status === "not-owned") {
           const reason =
             stopped.status === "incomplete"
@@ -217,7 +214,8 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
               : "SQLite worker ownership remains unresolved.";
           const failure = sqliteCleanupFailure(
             [
-              pending.process.launch.ownership?.runId ?? "owned-sqlite-worker",
+              pending.worker.process.launch.ownership?.runId ??
+                "owned-sqlite-worker",
               root.path,
             ],
             reason,
@@ -225,17 +223,17 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
             pending.input,
             pending.output,
           );
-          failure.bindCleanupDependencies(
-            [pending.processFailure, pending.rootFailure].filter(
-              (dependency): dependency is AnalysisError =>
-                dependency !== undefined,
+          failures.push(
+            withInheritedCleanupOwnership(
+              failure,
+              pending.worker.failure,
+              pending.rootFailure,
             ),
           );
-          failures.push(failure);
           continue;
         }
-        pending.process = undefined;
-        pending.processRelease.confirm();
+        pending.worker.release.confirm();
+        pending.worker = undefined;
       }
       const cleaned = await cleanupSqliteRoot(
         root,
@@ -247,8 +245,9 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         pending.rootRelease.confirm();
         this.#pendingCleanup.delete(root);
       } else {
-        cleaned.error.bindCleanupDependencies([pending.rootFailure]);
-        failures.push(cleaned.error);
+        failures.push(
+          withInheritedCleanupOwnership(cleaned.error, pending.rootFailure),
+        );
       }
     }
     if (failures.length === 1 && failures[0] !== undefined)
@@ -273,12 +272,12 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
     const workerTimeoutMs =
       input.worker_timeout_ms ?? DEFAULT_SQLITE_WORKER_TIMEOUT_MS;
     try {
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         throw cancelledBy(operation, options.signal);
       validateSqliteInput(input);
       const retired = await this.#retryCleanup();
       if (!retired.ok) return retired;
-      if (options?.signal?.aborted)
+      if (isAborted(options?.signal))
         throw cancelledBy(operation, options.signal);
       if (this.#closed)
         throw cancelledBy(operation, OwnerCancellation.ownerClosed);
@@ -339,8 +338,6 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
               ),
             );
     } catch (cause: unknown) {
-      // A failure rethrown after retainCleanup carries no owner of its own;
-      // keep the retained worker instead of discarding it.
       if (
         cause instanceof OwnedCommandFailure &&
         cause.cleanupOwner !== undefined
@@ -359,16 +356,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
       result = err(failure);
     }
     if (root !== undefined && processOwner !== undefined) {
-      // This branch keeps the worker instead of finalizing through runOwned;
-      // retain a late caller cancellation as runOwned would.
       const signal = options?.signal;
-      const withLateCancellation = (failure: AnalysisError): AnalysisError =>
-        signal?.aborted === true
-          ? analysisErrorWithCancellation(
-              failure,
-              cancelledBy(operation, signal),
-            )
-          : failure;
       const ownership = processOwner.launch.ownership;
       const rootRelease = new AnalysisCleanupRelease();
       const rootFailure = rootRelease.bind(sqliteRootFailure(root));
@@ -391,10 +379,23 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         output: retainedOutput,
         rootFailure,
         rootRelease,
-        processFailure,
-        processRelease,
-        process: processOwner,
+        worker: {
+          process: processOwner,
+          failure: processFailure,
+          release: processRelease,
+        },
       });
+      const pendingFailure = (failure: AnalysisError): SqliteOutcome => {
+        withInheritedCleanupOwnership(failure, processFailure, rootFailure);
+        return err(
+          isAborted(signal)
+            ? analysisErrorWithCancellation(
+                failure,
+                cancelledBy(operation, signal),
+              )
+            : failure,
+        );
+      };
       if (processCleanup !== undefined) {
         const failure = sqliteCleanupFailure(
           ownership === undefined
@@ -423,12 +424,10 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
                     }),
               },
         );
-        failure.bindCleanupDependencies([processFailure, rootFailure]);
-        return err(withLateCancellation(failure));
+        return pendingFailure(failure);
       }
       if (!result.ok) {
-        result.error.bindCleanupDependencies([processFailure, rootFailure]);
-        return err(withLateCancellation(result.error));
+        return pendingFailure(result.error);
       }
       const failure = sqliteCleanupFailure(
         [
@@ -442,8 +441,7 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         input,
         retainedOutput,
       );
-      failure.bindCleanupDependencies([processFailure, rootFailure]);
-      return err(withLateCancellation(failure));
+      return pendingFailure(failure);
     }
     const finalized = await runOwned(async () => result, {
       providerId: SQLITE_PROVIDER_IDENTITY.id,
@@ -462,21 +460,17 @@ export class SqliteDatabaseProvider implements SqliteDatabasePort {
         if (cleaned.ok) return;
         const rootRelease = new AnalysisCleanupRelease();
         const rootFailure = rootRelease.bind(sqliteRootFailure(root));
-        cleaned.error.bindCleanupDependencies([rootFailure]);
+        withInheritedCleanupOwnership(cleaned.error, rootFailure);
         this.#pendingCleanup.set(root, {
           input,
           result,
           output: retainedOutput,
           rootFailure,
           rootRelease,
-          processFailure: undefined,
-          processRelease: new AnalysisCleanupRelease(),
-          process: undefined,
+          worker: undefined,
         });
         throw cleaned.error;
       },
-      // The SQLite adapter already owns a compact cleanup envelope with its
-      // primary diagnostic and exact root release claim.
       composeCleanupFailure: (_primary, cleanup) => cleanup,
     });
     return finalizedResult(finalized);

@@ -4,7 +4,6 @@ import type {
   JavaScriptSemanticValue,
 } from "./javascriptSemanticValueTypes.js";
 
-/** Static container inventory; partial siblings do not weaken retained slots. */
 export interface JavaScriptSemanticContainer {
   readonly slots: readonly JavaScriptSemanticProperty[];
   readonly coverage:
@@ -12,7 +11,6 @@ export interface JavaScriptSemanticContainer {
     | { readonly status: "partial"; readonly omitted: number | null };
 }
 
-/** Read the same slot inventory for object, array, and return projections. */
 export function semanticContainer(
   value: Extract<
     JavaScriptSemanticValue,
@@ -42,7 +40,6 @@ export function semanticContainer(
   return null;
 }
 
-/** Resolve a full static own-property path without conflating missing siblings. */
 export const semanticSlotAtPath = (
   value: JavaScriptSemanticValue,
   path: readonly string[],
@@ -70,8 +67,6 @@ export const semanticSlotAtPath = (
                 reason: `Cannot resolve ${semanticPropertyPointer(path)} through ${current.value.status} receiver ${semanticPropertyPointer(path.slice(0, index))}.`,
               },
       };
-    // Array position inventories omit the intrinsic non-enumerable length slot.
-    // Its own presence is guaranteed even when no exact length is retained.
     if (current.value.status === "array" && name === "length") {
       current = {
         name,
@@ -99,6 +94,5 @@ export const semanticSlotAtPath = (
   return current;
 };
 
-/** Encode path segments as an unambiguous JSON Pointer, preserving empty keys. */
 export const semanticPropertyPointer = (path: readonly string[]): string =>
   path.map((key) => `/${escapeJsonPointerToken(key)}`).join("");

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
@@ -8,11 +9,16 @@ import type {
 } from "../artifactGraph.js";
 
 import { parseArtifactInventoryEvidence } from "../artifactInventoryEvidence.js";
-import { projectAppleInventory } from "./appleApplication.js";
+import {
+  projectAppleInventory,
+  withAppleRelationships,
+} from "./appleApplication.js";
+import { markPlistDictionary } from "./plistUid.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { createEvidence, type Evidence } from "../evidence.js";
+import { projectAppleApplication } from "../../../tests/support/applicationSessionFixture.js";
 
 type EntryKind = "file" | "directory" | "symlink" | "slice";
 type RootFormat = "ipa" | "zip" | "dmg" | "directory" | "asar";
@@ -29,7 +35,6 @@ const sha = (text: string): string =>
 const artifactId = (sha256: string): string =>
   `art_${digestCanonicalValue({ sha256 }, "Artifact inventory")}`;
 
-/** Build one complete, content-addressed inventory page for pure projection tests. */
 const inventoryEvidence = (
   rootFormat: RootFormat,
   subjectName: string,
@@ -469,7 +474,6 @@ describe("Apple bundle layouts and containers", () => {
     expect(
       result.bundles.find(({ path }) => path === framework)?.info_plist_path,
     ).toBeNull();
-    // Files beside the only real version are not versions.
     const withFiles = project("zip", "Fixture.zip", [
       macho("Fixture.app/Contents/MacOS/Fixture"),
       { path: `${framework}/Versions/A/Resources/Info.plist` },
@@ -479,7 +483,6 @@ describe("Apple bundle layouts and containers", () => {
     expect(
       withFiles.bundles.find(({ path }) => path === framework)?.info_plist_path,
     ).toBe(`${framework}/Versions/A/Resources/Info.plist`);
-    // Only A has a plist, but Versions/Current may select B.
     const onlyA = project("zip", "Fixture.zip", [
       macho("Fixture.app/Contents/MacOS/Fixture"),
       { path: `${framework}/Versions/A/Resources/Info.plist` },
@@ -518,7 +521,6 @@ describe("Apple bundle layouts and containers", () => {
       macho("SwiftSupport/iphoneos/libswiftCore.dylib"),
     ]);
     expect(result.platforms).toEqual(["ios"]);
-    // IPA projection still lists archive components outside Payload/.
     expect(result.components.native_libraries.map(({ path }) => path)).toEqual([
       "SwiftSupport/iphoneos/libswiftCore.dylib",
     ]);
@@ -923,7 +925,6 @@ describe("Apple path conventions", () => {
   });
 
   it.each([
-    // U+10000 sorts before U+FFFD by UTF-16 code unit, after it by code point.
     ["an astral and a BMP name", "\uFFFD", "\u{10000}"],
     ["two BMP names", "\uE000", "\uFFFD"],
   ])(
@@ -1055,6 +1056,61 @@ it.each(["zip", "directory", "dmg"] as const)(
     expect(result.bundles).toEqual([]);
   },
 );
+
+it.each([
+  ["complete", "missing"],
+  ["unknown", "unknown"],
+] as const)(
+  "reports files absent from a scan with %s coverage as %s",
+  (status, expected) => {
+    const plist = "Contents/Library/LaunchAgents/a.plist";
+    const info = "Contents/Info.plist";
+    const source = parseArtifactInventoryEvidence([
+      inventoryEvidence(
+        "directory",
+        "Fixture.app",
+        [
+          { path: info, format: "plist" },
+          { path: plist, format: "plist" },
+        ],
+        { coverage: { scope: "container-entries", status }, limitations: [] },
+      ),
+    ]);
+    const projected = projectAppleInventory(source);
+    if (!projected.ok) throw projected.error;
+    const helpers = { helper: "" };
+    markPlistDictionary(helpers);
+    const { relationships } = withAppleRelationships(projected.value, source, {
+      plists: new Map([
+        [plist, { kind: "read", values: { BundleProgram: "Contents/agentd" } }],
+        [info, { kind: "read", values: { SMPrivilegedExecutables: helpers } }],
+      ]),
+      helpers: new Map(),
+    });
+    expect(relationships).toMatchObject([
+      { kind: "launchd-job", program_target: { resolution: expected } },
+      { kind: "privileged-helper", helper_file: expected },
+    ]);
+  },
+);
+
+it("asks for the mounted application instead of a disk image", async () => {
+  const result = await projectAppleApplication({
+    inventory_evidence: [inventoryEvidence("dmg", "Fixture.dmg", [])],
+    artifact_path: resolve("Fixture.dmg"),
+  });
+  expect(result).toMatchObject({
+    ok: false,
+    error: {
+      issues: [
+        {
+          path: ["artifact_path"],
+          message: expect.stringContaining("Inspect the .app directory"),
+        },
+      ],
+    },
+  });
+});
 
 it.each(["ipa", "zip", "directory", "dmg"] as const)(
   "uses only the %s root convention in a mixed inventory",

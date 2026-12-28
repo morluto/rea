@@ -6,7 +6,7 @@ import { expect, it } from "vitest";
 
 import { parseBinaryTarget } from "../../../src/application/BinaryTargetResolver.js";
 import { inspectAppleDispatchMetadata } from "../../../src/native/AppleDispatchMetadata.js";
-import { withArtifactResourceScope } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { machoWithPropertyAttributes } from "../../fixtures/objcPropertyMacho.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
@@ -84,7 +84,6 @@ it.each([
     const directory = await createTestTempDirectory("rea-dispatch-strings-");
     const path = join(directory, "fixture.bin");
     const bytes = machoWithPropertyAttributes("Tq,N");
-    // Invalid UTF-8 and a NUL-only name remain distinct from EF BB BF payload.
     bytes.set(name, 0x600);
     await writeFile(path, bytes);
     const target = await parseBinaryTarget(path);

@@ -18,7 +18,6 @@ const unselected = async () =>
     ),
   );
 
-/** Recording ports exercise application composition without claiming real engines. */
 export const optionalObservationFactories = (
   calls: string[],
 ): OptionalObservationFactories => {

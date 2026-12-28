@@ -5,17 +5,14 @@ import { splitsSurrogatePair } from "../../kernel/hasUnpairedSurrogate.js";
 
 export interface DecodedMarshalUtf8 {
   readonly text: string;
-  /** UTF-16 prefix endpoint between source code points, before JS merges surrogates. */
   readonly prefixEnd: number;
 }
 
-/** This span contains valid scalars, or one separately encoded surrogate. */
 const spanPrefixEnd = (text: string, limit: number): number => {
   const end = Math.min(text.length, limit);
   return splitsSurrogatePair(text, end) ? end - 1 : end;
 };
 
-/** CPython marshal uses UTF-8 surrogatepass; all other malformed bytes fail. */
 export const decodeMarshalUtf8 = (
   bytes: Buffer,
   maximumPrefixUnits = Infinity,
@@ -55,8 +52,6 @@ export const decodeMarshalUtf8 = (
         third > 0xbf
       )
         continue;
-      // Only ED A0..BF 80..BF encodes a surrogate. The fatal decoder owns
-      // every unchanged span, including incomplete scalars on either side.
       append(decodeStrictUtf8(bytes.subarray(start, offset), "preserve"));
       append(
         String.fromCharCode(0xd000 | ((second & 0x3f) << 6) | (third & 0x3f)),

@@ -154,7 +154,6 @@ const semanticGraph = createJavaScriptSemanticGraph({
   limitations: ["Semantic relations are unavailable in this minimal example."],
 });
 
-/** Minimal valid static application Evidence for graph workflow examples. */
 export const JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE = createEvidence(
   { path: inputPath, sha256: applicationSha256, format: "directory" },
   {
@@ -249,7 +248,6 @@ const runtimeEvidence = createEvidence(
   },
 );
 
-/** Compact valid Evidence pair used by the public reconciliation contract. */
 export const JAVASCRIPT_RUNTIME_RECONCILIATION_EXAMPLE = {
   static_layers: [{ analysis: JAVASCRIPT_APPLICATION_EVIDENCE_EXAMPLE }],
   runtime_observations: [runtimeEvidence],

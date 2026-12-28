@@ -16,12 +16,10 @@ import {
 import { viewPageBytesWithDigest } from "./analysisViewPageBudget.js";
 import { createAnalysisViewResultReader } from "./analysisViewParent.js";
 
-/** Exact requested facts; only the parent Evidence's raw protocol calls are omitted. */
 export const androidMethodSummarySchema =
   androidResultSchemas.inspect_android_method;
 const readMethod = createAnalysisViewResultReader(androidMethodSummarySchema);
 
-/** Reuse authenticated method facts without reopening the APK, mapping or engine. */
 export const projectAndroidSymbolSummary = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,
@@ -35,7 +33,6 @@ export const projectAndroidSymbolSummary = (
     return invalidAnalysisViewOperation(
       "Android method summaries require method inspection Evidence.",
     );
-  // The engine artifact digest is the JAR; it cannot identify the APK.
   const context = subjectContext(
     parent,
     parent.operation,

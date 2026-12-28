@@ -131,7 +131,6 @@ it.each([
   },
 );
 
-/** In-memory tree: files are images (or "data"), symlinks map to targets. */
 const memoryView = (
   files: Readonly<Record<string, MachoImageFacts | "data">>,
   symlinks: Readonly<Record<string, string>> = {},
@@ -213,23 +212,25 @@ it.each(["\n", "\r", "\r\n", "\u2028", "\u2029"])(
   },
 );
 
-it.each(["@loader_path_suffix", "@executable_path_suffix", "@loader_path\n"])(
-  "does not expand a lookalike path token %j",
-  async (token) => {
-    const name = `${token}/lib.dylib`;
-    const trace = await traceDylibLoading(
-      memoryView({
-        [MAIN]: executable({ dependencies: [dependency(name)] }),
-        "Contents/MacOS/lib.dylib": parsed(slice()),
-      }),
-      { roots: [MAIN] },
-    );
-    expect(edgeFor(trace, MAIN, name)).toMatchObject({
-      candidates: [{ source: "literal", path: name }],
-      resolution: { status: "undetermined", image: null },
-    });
-  },
-);
+it.each([
+  "@loader_path_suffix",
+  "@executable_path_suffix",
+  "@loader_path\n",
+  "\uFEFF@loader_path",
+])("does not expand a lookalike path token %j", async (token) => {
+  const name = `${token}/lib.dylib`;
+  const trace = await traceDylibLoading(
+    memoryView({
+      [MAIN]: executable({ dependencies: [dependency(name)] }),
+      "Contents/MacOS/lib.dylib": parsed(slice()),
+    }),
+    { roots: [MAIN] },
+  );
+  expect(edgeFor(trace, MAIN, name)).toMatchObject({
+    candidates: [{ source: "literal", path: name }],
+    resolution: { status: "undetermined", image: null },
+  });
+});
 
 describe("dyld path expansion", () => {
   it("searches the loading image's rpaths before its loaders'", async () => {
@@ -483,6 +484,13 @@ describe("dyld resolution outcomes: deriving path and weak-load outcomes", () =>
     expect(trace.findings[0]?.explanation).toContain(
       "Unmodeled environment overrides",
     );
+    expect(trace.findings[0]?.explanation).toContain(
+      "does not establish which image dyld will load",
+    );
+    expect(trace.edges[0]?.resolution).toEqual({
+      status: "conditional",
+      image: "Contents/Frameworks/libfound.dylib",
+    });
     expect(trace.coverage.status).toBe("partial");
   });
 });
@@ -506,7 +514,13 @@ describe("dyld resolution outcomes: checking candidate format and compatibility"
             "load command 0 has invalid cmdsize 0",
           ),
         },
-        "Contents/MacOS/c/lib.dylib": parsed(slice({ architecture: "x86_64" })),
+        "Contents/MacOS/c/lib.dylib": parsed(
+          slice({
+            architecture: "x86_64",
+            cpu_type: 0x01000007,
+            cpu_subtype: 3,
+          }),
+        ),
       }),
       { roots: [MAIN] },
     );
@@ -705,6 +719,106 @@ describe("platform-less dylib compatibility", () => {
 });
 
 describe("dyld load order", () => {
+  it.each(["LC_LOAD_DYLIB", "LC_LAZY_LOAD_DYLIB", undefined] as const)(
+    "expands a sibling through the first chain that loads it (nested command: %s)",
+    async (command) => {
+      const [a, b] = ["Contents/MacOS/A.dylib", "Contents/MacOS/B.dylib"];
+      const nested = command === "LC_LOAD_DYLIB";
+      const trace = await traceDylibLoading(
+        memoryView({
+          [MAIN]: executable({
+            rpaths: ["@executable_path/fallback"],
+            dependencies: [
+              dependency("@loader_path/A.dylib"),
+              dependency("@loader_path/B.dylib"),
+            ],
+          }),
+          [a]: parsed(
+            slice({
+              rpaths: ["@loader_path/private"],
+              dependencies:
+                command === undefined
+                  ? []
+                  : [dependency("@loader_path/B.dylib", { command })],
+            }),
+          ),
+          [b]: parsed(
+            slice({ dependencies: [dependency("@rpath/leaf.dylib")] }),
+          ),
+          "Contents/MacOS/private/leaf.dylib": parsed(slice()),
+          "Contents/MacOS/fallback/leaf.dylib": parsed(slice()),
+        }),
+        { roots: [MAIN] },
+      );
+      expect(edgeFor(trace, b, "@rpath/leaf.dylib")).toMatchObject({
+        via: nested ? [MAIN, a, b] : [MAIN, b],
+        resolution: {
+          status: "resolved",
+          image: `Contents/MacOS/${nested ? "private" : "fallback"}/leaf.dylib`,
+        },
+        candidates: [{ rpath_owner: nested ? a : MAIN }],
+      });
+    },
+  );
+
+  it("keeps a definite sibling separate from the conditional chain that expands it", async () => {
+    const [a, b, c] = ["A", "B", "C"].map(
+      (name) => `Contents/MacOS/${name}.dylib`,
+    ) as [string, string, string];
+    const trace = await traceDylibLoading(
+      memoryView({
+        [MAIN]: executable({
+          dependencies: [
+            dependency("@loader_path/A.dylib"),
+            dependency("@loader_path/B.dylib"),
+          ],
+        }),
+        [a]: parsed(
+          slice({
+            rpaths: ["@loader_path/search", "@loader_path"],
+            dependencies: [
+              dependency("@rpath/B.dylib"),
+              dependency("@loader_path/C.dylib"),
+            ],
+          }),
+        ),
+        "Contents/MacOS/search/B.dylib": parsed(slice({ platform: 999 })),
+        [b]: parsed(
+          slice({
+            install_name: "@rpath/cached-B.dylib",
+            dependencies: [dependency("@rpath/missing.dylib")],
+          }),
+        ),
+        [c]: parsed(
+          slice({ dependencies: [dependency("@rpath/cached-B.dylib")] }),
+        ),
+      }),
+      { roots: [MAIN] },
+    );
+    expect(edgeFor(trace, a, "@rpath/B.dylib")).toMatchObject({
+      resolution: { status: "conditional", image: b },
+      candidates: [{ outcome: "undetermined" }, { outcome: "resolved" }],
+    });
+    expect(edgeFor(trace, MAIN, "@loader_path/B.dylib")).toMatchObject({
+      loader_conditional: false,
+      resolution: { status: "resolved", image: b },
+    });
+    expect(edgeFor(trace, b, "@rpath/missing.dylib")).toMatchObject({
+      loader_conditional: true,
+      via: [MAIN, a, b],
+      resolution: { status: "unresolved" },
+    });
+    expect(
+      trace.findings.find(({ kind }) => kind === "required-load-unresolved")
+        ?.explanation,
+    ).toContain("dependency-expansion chain");
+    expect(edgeFor(trace, c, "@rpath/cached-B.dylib")).toMatchObject({
+      loader_conditional: false,
+      resolution: { status: "resolved", image: b },
+      candidates: [{ source: "already-loaded" }],
+    });
+  });
+
   it("loads each image once per process and reuses matching install names", async () => {
     const a = "Contents/Frameworks/libA.dylib";
     const b = "Contents/Frameworks/libB.dylib";
@@ -927,6 +1041,146 @@ it.each([
     });
   },
 );
+
+it("grades an arm64 process's slices as dyld does with pointer-authentication keys off", async () => {
+  const arm64e = { architecture: "arm64e", cpu_subtype: 0x80000002 };
+  const trace = await traceDylibLoading(
+    memoryView({
+      [MAIN]: executable({
+        dependencies: [
+          dependency("@executable_path/libonly.dylib"),
+          dependency("@executable_path/libfat.dylib"),
+          dependency("@executable_path/libv1.dylib"),
+          dependency("@executable_path/libold.dylib"),
+        ],
+      }),
+      "Contents/MacOS/libonly.dylib": parsed(slice(arm64e)),
+      "Contents/MacOS/libfat.dylib": parsed(
+        slice({ dependencies: [dependency("@loader_path/libplain.dylib")] }),
+        slice({
+          ...arm64e,
+          dependencies: [dependency("@loader_path/libauth.dylib")],
+        }),
+      ),
+      "Contents/MacOS/libv1.dylib": parsed(
+        slice({ architecture: "arm64e", cpu_subtype: 0x81000002 }),
+      ),
+      "Contents/MacOS/libold.dylib": parsed(
+        slice({ architecture: "arm64e", cpu_subtype: 2 }),
+      ),
+      "Contents/MacOS/libauth.dylib": parsed(slice(arm64e)),
+      "Contents/MacOS/libplain.dylib": parsed(slice()),
+    }),
+    { roots: [MAIN] },
+  );
+  const outcome = (installName: string) => {
+    const edge = edgeFor(trace, MAIN, installName);
+    return [edge.candidates[0]?.outcome, edge.resolution.status];
+  };
+  expect(outcome("@executable_path/libonly.dylib")).toEqual([
+    "resolved",
+    "resolved",
+  ]);
+  expect(outcome("@executable_path/libfat.dylib")).toEqual([
+    "resolved",
+    "resolved",
+  ]);
+  expect(outcome("@executable_path/libv1.dylib")).toEqual([
+    "resolved",
+    "resolved",
+  ]);
+  expect(outcome("@executable_path/libold.dylib")).toEqual([
+    "architecture-missing",
+    "unresolved",
+  ]);
+  expect(
+    trace.edges
+      .filter(({ loader }) => loader === "Contents/MacOS/libfat.dylib")
+      .map(({ install_name: name }) => name),
+  ).toEqual(["@loader_path/libauth.dylib"]);
+  expect(trace.findings.map(({ kind }) => kind)).toEqual([
+    "required-load-unresolved",
+  ]);
+});
+
+it("keeps plain arm64 grading for an iOS simulator process", async () => {
+  const trace = await traceDylibLoading(
+    memoryView({
+      [MAIN]: executable({
+        platform: 7,
+        dependencies: [dependency("@executable_path/libFixture.dylib")],
+      }),
+      "Contents/MacOS/libFixture.dylib": parsed(
+        slice({ platform: 7 }),
+        slice({ architecture: "arm64e", cpu_subtype: 0x80000002, platform: 2 }),
+      ),
+    }),
+    { roots: [MAIN] },
+  );
+  const edge = edgeFor(trace, MAIN, "@executable_path/libFixture.dylib");
+  expect([edge.candidates[0]?.outcome, edge.resolution.status]).toEqual([
+    "resolved",
+    "resolved",
+  ]);
+  expect(trace.findings.map(({ kind }) => kind)).toEqual([]);
+});
+
+it.each([
+  {
+    scenario: "the platform is absent and only arm64e is present",
+    platform: null,
+    hasPlainSlice: false,
+    architecture: "arm64e",
+    subtype: 0x80000002,
+  },
+  {
+    scenario: "the platform is absent and two policies select different slices",
+    platform: null,
+    hasPlainSlice: true,
+    architecture: "arm64e",
+    subtype: 0x80000002,
+  },
+  {
+    scenario: "the macOS candidate's raw subtype is unknown",
+    platform: 1,
+    hasPlainSlice: false,
+    architecture: "arm64",
+    subtype: 42,
+  },
+])("keeps arm64 grading uncertain when $scenario", async (fixture) => {
+  const library = "Contents/MacOS/libFixture.dylib";
+  const installName = "@executable_path/libFixture.dylib";
+  const candidate = slice({
+    architecture: fixture.architecture,
+    cpu_subtype: fixture.subtype,
+  });
+  const trace = await traceDylibLoading(
+    memoryView({
+      [MAIN]: executable({
+        platform: fixture.platform,
+        dependencies: [dependency(installName)],
+      }),
+      [library]: parsed(
+        ...(fixture.hasPlainSlice ? [slice(), candidate] : [candidate]),
+      ),
+    }),
+    { roots: [MAIN] },
+  );
+
+  expect(edgeFor(trace, MAIN, installName)).toMatchObject({
+    candidates: [{ outcome: "undetermined", resolved_path: library }],
+    resolution: { status: "undetermined", image: null },
+  });
+  expect(trace.coverage.status).toBe("partial");
+  expect(trace.findings.map(({ kind }) => kind)).not.toContain(
+    "required-load-unresolved",
+  );
+  expect(trace.limitations).toContainEqual(
+    expect.stringContaining(
+      `${library} have unknown architecture compatibility`,
+    ),
+  );
+});
 
 describe("dyld slice compatibility and coverage", () => {
   it("keeps an unmodeled ARM32 subtype uncertain when matching slices exist", async () => {
@@ -1206,7 +1460,6 @@ describe("conditional loads", () => {
       resolution: { status: "conditional", image: VENDOR },
       loader_conditional: false,
     });
-    // Required, weak and lazy findings below the fallback are all qualified.
     for (const kind of [
       "required-load-unresolved",
       "weak-load-unresolved",
@@ -1757,4 +2010,19 @@ describe("caller-selected dylib roots", () => {
     "a\\b",
     "a\u0000b",
   ])("refuses the root %j", (root) => expect(admits(root)).toBe(false));
+});
+
+it("preserves the remaining dependency path after a long directory link", async () => {
+  const name = "@loader_path/alias/lib.dylib";
+  const trace = await traceDylibLoading(
+    memoryView(
+      {
+        [MAIN]: executable({ dependencies: [dependency(name)] }),
+        "Contents/Frameworks/lib.dylib": parsed(slice()),
+      },
+      { "Contents/MacOS/alias": "./".repeat(150_000) + "../Frameworks" },
+    ),
+    { roots: [MAIN] },
+  );
+  expect(edgeFor(trace, MAIN, name).candidates[0]?.outcome).toBe("resolved");
 });

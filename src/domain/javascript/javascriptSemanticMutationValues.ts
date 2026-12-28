@@ -8,7 +8,6 @@ import {
   type JavaScriptSemanticPropertyPath,
 } from "./javascriptSemanticPropertyPaths.js";
 
-/** Invalidate escaped object references without rewriting their containing slots. */
 export const invalidateSemanticEscapedPath = (
   value: JavaScriptSemanticValue,
   path: JavaScriptSemanticPropertyPath,
@@ -34,18 +33,11 @@ export const invalidateSemanticEscapedPath = (
     : { ...value, items: value.items.map(invalidateChild) };
 };
 
-/**
- * Invalidate only slots that explicit mutations can affect, as if applying each
- * path in order. Paths are grouped per slot so that many writes to one object
- * cost one pass over its slots rather than one pass per write.
- */
 export const invalidateSemanticMutationPaths = (
   value: JavaScriptSemanticValue,
   paths: readonly JavaScriptSemanticPropertyPath[],
 ): JavaScriptSemanticValue => {
   if (paths.length === 0) return value;
-  // An unknown key or a replaced value leaves nothing that a later path can
-  // restore, wherever it occurs in the sequence.
   if (
     (value.status !== "object" && value.status !== "array") ||
     paths.some(([key]) => key === undefined || key === null)
@@ -54,7 +46,6 @@ export const invalidateSemanticMutationPaths = (
       status: "unknown",
       reason: "This property may have been mutated.",
     };
-  // Writing an array length discards every item known before it.
   const reset =
     value.status === "array"
       ? paths.findLastIndex(([key]) => key === "length")
@@ -74,7 +65,6 @@ export const invalidateSemanticMutationPaths = (
     appendToMapList(slotPaths, index, remaining);
     if (remaining.length === 0) replacedSlots.add(index);
   };
-  // An added slot is already unknown, so later paths that select it are inert.
   const added = new Set<string>();
   for (const [key, ...remaining] of paths.slice(reset + 1)) {
     if (key === undefined || key === null) continue;

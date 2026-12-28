@@ -9,6 +9,7 @@ import {
   goStringLiteralSchema,
   goStringLiteralsSchema,
   type GoBinary,
+  type GoStringBudgetKey,
 } from "../go/goBinary.js";
 import { ok } from "../result.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
@@ -43,7 +44,6 @@ const page = {
   limit: z.number().int().positive().default(64),
 };
 
-/** Exact filters intersect; empty arrays select none. Offsets count matching rows. */
 export const goBinaryViewRequestSchema = z.discriminatedUnion("collection", [
   z.strictObject({
     ...page,
@@ -139,7 +139,6 @@ export const readGoMetadataReport = createMetadataReportReader(
 const GO_BINARY_RUNTIME_UNKNOWN =
   "Embedded build records do not establish complete runtime dependencies or target behavior.";
 
-/** Unknowns owned by the Go build-information view. Other projections reuse them. */
 export const goBinaryUnknowns = (
   report: GoBinary,
 ): {
@@ -168,15 +167,27 @@ export const goBinaryUnknowns = (
     values.push(
       "Recovered string_literals reflect static (ptr, len) pairs into read-only data; stack/immediate strings and runtime reachability remain unknown.",
     );
-    if (stringLiterals.truncated)
-      values.push(
-        "Static (ptr, len) string_literals were truncated by item, aggregate-byte or scan budgets; additional candidates remain uninspected.",
-      );
+    if (stringLiterals.truncated) {
+      const limits = stringLiterals.limits_reached ?? [];
+      const isOutputLimit = (limit: GoStringBudgetKey): boolean =>
+        limit === "max_string_literals" || limit === "max_string_bytes";
+      if (limits.some(isOutputLimit))
+        values.push(
+          "The output limit omitted some discovered Go string literals.",
+        );
+      if (limits.some((limit) => !isOutputLimit(limit)))
+        values.push(
+          "Go string-literal discovery is incomplete because a collection limit was reached.",
+        );
+      if (limits.length === 0)
+        values.push(
+          "Go string literals were truncated. The retained Evidence does not record which limits were reached.",
+        );
+    }
   }
   return { required, values };
 };
 
-/** Query the existing metadata owner's facts; never reopen or reinterpret a file. */
 export const projectGoBinaryView = (
   parent: AnalysisViewParent,
   admitted: AdmittedView,

@@ -7,10 +7,6 @@ const moduleKeys = (source: string): readonly (readonly string[])[] =>
     (registration) => registration.modules.map((module) => module.module_key),
   );
 
-// Webpack writes a chunk's module table as a sparse array instead of an object
-// when numeric module ids are dense: webpack 5 with `moduleIds: "natural"` or
-// `"size"`, and webpack 4 production builds. Holes are absent ids; an element's
-// index (plus any `Array(n).concat` offset) is its id.
 it("recovers a webpack chunk whose module table is a sparse array", () => {
   expect(
     moduleKeys(`"use strict";(self.webpackChunk=self.webpackChunk||[]).push([[1],[,,
@@ -43,8 +39,6 @@ it("recovers webpack 4 webpackJsonp chunks with array and object tables", () => 
       modules: [{ module_key: "123" }],
     },
   ]);
-  // Minified factories never spell `__webpack_require__`, so the vendor marker
-  // must come from the same `webpackJsonp` runtime name as the registration.
   expect(analysis.vendors).toEqual(["webpack"]);
 });
 

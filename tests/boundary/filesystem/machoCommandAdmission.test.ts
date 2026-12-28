@@ -45,7 +45,7 @@ const commandImage = (
   view.setUint32(20, bytes.length - header.length, littleEndian);
   let offset = header.length;
   for (const size of sizes) {
-    view.setUint32(offset, 0x7fffffff, littleEndian); // Unknown commands still have framing.
+    view.setUint32(offset, 0x7fffffff, littleEndian);
     view.setUint32(offset + 4, size, littleEndian);
     offset += size;
   }
@@ -206,7 +206,6 @@ it.each([null, 0, 1])(
     const resolved = await parseBinaryTarget(path, {
       hostArchitecture: "arm64",
     });
-    // Slice 1 (arm64) is selected; corrupting unselected slice 0 is isolated.
     expect(resolved.ok).toBe(corruptIndex !== 1);
     if (!resolved.ok) {
       if (!(resolved.error instanceof BinaryTargetError)) throw resolved.error;

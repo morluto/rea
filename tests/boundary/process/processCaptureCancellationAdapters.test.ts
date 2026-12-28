@@ -11,10 +11,8 @@ import { z } from "zod";
 import { analysisCliErrorEnvelopeSchema } from "../../../src/contracts/errorSchemas.js";
 import { cleanupOwnedProcessGroup } from "../../../src/process/ProcessOwnership.js";
 import { createServer } from "../../../src/server/createServer.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { itWithCaptureCapability } from "./processCaptureCapability.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
@@ -38,9 +36,11 @@ const readMarker = async (root: string): Promise<Marker> => {
         JSON.parse(await readFile(join(root, "ready.json"), "utf8")),
       );
     } catch (cause: unknown) {
-      if (
-        !(cause instanceof Error && "code" in cause && cause.code === "ENOENT")
-      )
+      if (!(
+        cause instanceof Error &&
+        "code" in cause &&
+        cause.code === "ENOENT"
+      ))
         throw cause;
     }
     await delay(25);
@@ -65,7 +65,6 @@ const waitForExit = async (pid: number): Promise<void> => {
 
 const cleanupFixture = async (marker: Marker | undefined): Promise<void> => {
   if (marker === undefined) return;
-  // Teardown uses the fixture's capture run token, never a bare PID kill.
   const result = await cleanupOwnedProcessGroup({
     runId: marker.runId,
     leaderPid: marker.rootPid,
@@ -310,7 +309,6 @@ itWithCaptureCapability(
       throw new Error("Settlement fixture did not report its descendant");
     await waitForExit(marker.rootPid);
     expect(await isRunning(marker.childPid)).toBe(true);
-    // The root has exited while the descendant keeps its owned group alive.
     await delay(100);
     controller.abort(new Error("cancel settlement fixture"));
     await cancelled;

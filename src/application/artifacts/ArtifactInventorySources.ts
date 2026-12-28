@@ -3,7 +3,10 @@ import {
   type EvidenceLookup,
 } from "../EvidenceInputResolver.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
-import { AnalysisInputError } from "../../domain/analysisErrorCore.js";
+import {
+  AnalysisInputError,
+  cancelledBy,
+} from "../../domain/analysisErrorCore.js";
 import type { EvidenceInput } from "../../domain/evidenceReference.js";
 import { artifactInventorySummaryViewResultSchema } from "../../domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { readArtifactInspectionSources } from "../../domain/artifactInspection.js";
@@ -22,6 +25,7 @@ import { readEvidence } from "../../domain/evidenceValidation.js";
 import { RECREATE_EVIDENCE_GUIDANCE } from "../../domain/evidenceFormat.js";
 import { err, ok, type Result } from "../../domain/result.js";
 import { sameTargetIdentity } from "../../domain/targetIdentity.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 
 export interface ArtifactInventorySourceContext {
   readonly operation: string;
@@ -36,7 +40,6 @@ const authenticateInventorySource = (
   return selected.ok ? readEvidence(selected.value) : selected;
 };
 
-/** Authenticate one selected source and resolve its exact complete inventory owner. */
 export const resolveArtifactInventoryEvidence = async (
   input: EvidenceInput,
   lookup: EvidenceLookup | undefined,
@@ -51,38 +54,48 @@ export const resolveArtifactInventoryEvidence = async (
     : err(resolved.error.retainDiagnostics({ input_path: [...context.path] }));
 };
 
-/**
- * Collect every authenticated record reachable from `root` via `evidence_links`,
- * preferring exact records from `lookup` (input bundle or ledger) and falling
- * back to nested `inspect_artifact` substep inventories. Dependencies precede
- * the records that cite them.
- */
-export const collectArtifactInventorySourceEvidence = (
+interface ArtifactSourceFrame {
+  readonly record: Evidence;
+  readonly links: IterableIterator<string>;
+  embeddedById: ReadonlyMap<string, Evidence> | null | undefined;
+}
+
+const embeddedArtifactSource = (
+  frame: ArtifactSourceFrame,
+  id: string,
+): Evidence | undefined => {
+  if (frame.record.operation !== "inspect_artifact") return undefined;
+  if (frame.embeddedById === undefined) {
+    const embedded = readArtifactInspectionSources(frame.record);
+    frame.embeddedById = embedded.ok ? indexEvidenceById(embedded.value) : null;
+  }
+  return frame.embeddedById?.get(id);
+};
+
+const ARTIFACT_SOURCE_BATCH_SIZE = 256;
+
+function* artifactInventorySourceEvidenceSteps(
   roots: readonly Evidence[],
   lookup: EvidenceLookup | undefined,
-): Evidence[] => {
+  cooperative: boolean,
+): Generator<void, Evidence[]> {
   const known = indexEvidenceById(roots);
   const visited = new Set<string>();
   const collected: Evidence[] = [];
-  const frameFor = (record: Evidence) => {
+  let steps = 0;
+  const frameFor = (record: Evidence): ArtifactSourceFrame => {
     visited.add(record.evidence_id);
-    const embedded =
-      record.operation === "inspect_artifact"
-        ? readArtifactInspectionSources(record.normalized_result)
-        : undefined;
     return {
       record,
       links: record.evidence_links.values(),
-      embeddedById:
-        embedded !== undefined && embedded.ok
-          ? indexEvidenceById(embedded.value)
-          : undefined,
+      embeddedById: undefined,
     };
   };
   for (const root of roots) {
     if (visited.has(root.evidence_id)) continue;
     const stack = [frameFor(root)];
     for (let frame = stack.at(-1); frame !== undefined; frame = stack.at(-1)) {
+      if (cooperative && ++steps % ARTIFACT_SOURCE_BATCH_SIZE === 0) yield;
       const link = frame.links.next();
       if (link.done) {
         collected.push(frame.record);
@@ -94,18 +107,42 @@ export const collectArtifactInventorySourceEvidence = (
       const linked =
         lookup?.(linkId) ??
         known.get(linkId) ??
-        frame.embeddedById?.get(linkId);
+        embeddedArtifactSource(frame, linkId);
       if (linked !== undefined && linked.evidence_id === linkId)
         stack.push(frameFor(linked));
     }
   }
   return collected;
+}
+
+export const collectArtifactInventorySourceEvidence = (
+  roots: readonly Evidence[],
+  lookup: EvidenceLookup | undefined,
+): Evidence[] => {
+  const steps = artifactInventorySourceEvidenceSteps(roots, lookup, false);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };
 
-/**
- * Resolve an already-authenticated artifact summary's exact retained owner.
- * The caller must authenticate the supplied Evidence before invoking this helper.
- */
+export const collectArtifactInventorySourceEvidenceForRequest = async (
+  roots: readonly Evidence[],
+  lookup: EvidenceLookup | undefined,
+  operation: string,
+  signal?: AbortSignal,
+): Promise<Result<Evidence[], AnalysisError>> => {
+  if (signal === undefined)
+    return ok(collectArtifactInventorySourceEvidence(roots, lookup));
+  const steps = artifactInventorySourceEvidenceSteps(roots, lookup, true);
+  while (!signal.aborted) {
+    const step = steps.next();
+    await dispatchQueuedInterrupts();
+    if (signal.aborted) break;
+    if (step.done) return ok(step.value);
+  }
+  return err(cancelledBy(operation, signal));
+};
+
 const resolveCompleteArtifactInventory = async (
   evidence: Evidence,
   evidenceById: EvidenceLookup | undefined,
@@ -155,18 +192,10 @@ const resolveCompleteArtifactInventory = async (
     (evidenceId) => (evidenceId === parentId ? presentation : undefined),
   );
   if (!reprojected.ok) return reprojected;
-  // Only the current format's projection identifies the summary; the format
-  // owner refuses earlier projections instead of rebuilding them.
   if (reprojected.value.evidence_id !== evidence.evidence_id) return mismatch();
   return ok(owner);
 };
 
-/**
- * The owner as the summary presented it. A local owner may be presented at a
- * later caller-selected alias of the same identity. An owner whose identity
- * is unknown, such as a partial directory walk, has no alias to rebind: the
- * exact reprojection alone binds the summary to it.
- */
 const summaryPresentation = (
   summary: Evidence,
   owner: Evidence,
@@ -183,9 +212,6 @@ const summaryPresentation = (
     !sameTargetIdentity(identity, ownerIdentity)
   )
     return undefined;
-  // The ledger preserves its original display path; summary delivery may use a
-  // later caller-selected alias for this same authenticated owner identity.
-  // The alias names the whole target, selection included.
   const { name: _name, ...aliasTarget } = target;
   return rebindEvidenceToTargetPath(owner, {
     ...aliasTarget,

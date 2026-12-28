@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { createPackageWithOptions } from "@electron/asar";
 import { expect } from "vitest";
 import { z } from "zod";
-import { artifactInventorySummaryViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 import { ARTIFACT_INVENTORY_VIEW_CAVEATS } from "../../../src/domain/analysisView/artifactInventoryViewCaveats.js";
 import { parseEvidenceBundle } from "../../../src/domain/evidenceBundle.js";
 import { artifactInspectionResultSchema } from "../../../src/domain/artifactInspection.js";

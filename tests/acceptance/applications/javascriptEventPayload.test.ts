@@ -136,7 +136,6 @@ cliTest(
     const graph = javascriptApplicationAnalysisResultSchema.parse(
       application.normalized_result,
     ).semantic_graph;
-    // Analysis keeps the complete literal endpoint, here the empty string.
     const retained = new Set(
       graph.nodes
         .filter(

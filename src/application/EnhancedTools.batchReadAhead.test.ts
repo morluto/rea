@@ -7,6 +7,7 @@ import {
 } from "../domain/analysisErrorCore.js";
 import { err, ok } from "../domain/result.js";
 import {
+  UPCOMING_DECOMPILES_NAMED,
   UPCOMING_DECOMPILES_WINDOW,
   createAnalysisExecution,
   type AnalysisOperationPort,
@@ -20,7 +21,6 @@ interface PseudocodeRequest {
   readonly upcoming: readonly string[] | undefined;
 }
 
-/** Port that resolves `fn_N` to its address and rejects `nosuch`. */
 const recordingPort = (onPseudocode?: (procedure: string) => void) => {
   const requests: PseudocodeRequest[] = [];
   const port: AnalysisOperationPort = {
@@ -56,10 +56,8 @@ const addresses = (count: number): string[] =>
   );
 
 describe("batch_decompile read-ahead", () => {
-  it("names each later item once, in windows that start with the carried request", async () => {
-    // A duplicate and an unresolved selector stay in order; the provider
-    // decides what it can prepare and every item still sends its own request.
-    const selectors = [...addresses(40), "0x1000", "nosuch", ...addresses(3)];
+  it("names the later items at the first request of each window", async () => {
+    const selectors = [...addresses(270), "0x1000", "nosuch", ...addresses(3)];
     const { requests, tools } = recordingPort();
 
     const result = await tools.executeValidated({
@@ -78,16 +76,18 @@ describe("batch_decompile read-ahead", () => {
     expect(
       windows.map(({ index, upcoming }) => ({ index, upcoming })),
       "a window starts at the request that carries it and names the next items",
-    ).toEqual([
-      {
-        index: 0,
-        upcoming: selectors.slice(0, UPCOMING_DECOMPILES_WINDOW),
-      },
-      {
-        index: UPCOMING_DECOMPILES_WINDOW,
-        upcoming: selectors.slice(UPCOMING_DECOMPILES_WINDOW),
-      },
-    ]);
+    ).toEqual(
+      Array.from(
+        { length: Math.ceil(selectors.length / UPCOMING_DECOMPILES_WINDOW) },
+        (_, window) => {
+          const index = window * UPCOMING_DECOMPILES_WINDOW;
+          return {
+            index,
+            upcoming: selectors.slice(index, index + UPCOMING_DECOMPILES_NAMED),
+          };
+        },
+      ),
+    );
     for (const { procedure, upcoming } of windows)
       expect(upcoming?.[0], "the window's head is its own function").toBe(
         procedure,

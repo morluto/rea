@@ -143,6 +143,76 @@ describe("androidDtboFormat", () => {
     });
   });
 
+  it("parses a 64-byte v2 row with flags and custom[11] words, as mkdtboimg packs it", () => {
+    const image = Buffer.alloc(168);
+    for (const [index, word] of [
+      0xd7b7ab1e, 168, 32, 64, 1, 32, 2048, 2, 72, 96, 0x11, 0x22, 0x8000_0002,
+      0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa,
+    ].entries()) {
+      image.writeUInt32BE(word, index * 4);
+    }
+    const header = parseAndroidDtboHeader(image, image.length);
+    if (!header.ok) throw header.error;
+    expect(header.value).toMatchObject({
+      version: 2,
+      dtEntrySize: 64,
+      tableSize: 64,
+      limitations: [],
+    });
+
+    const table = parseAndroidDtboEntries(header.value, image.subarray(32, 96));
+    if (!table.ok) throw table.error;
+    expect(table.value).toEqual({
+      entries: [
+        {
+          index: 0,
+          absRowOffset: 32,
+          dtSize: 72,
+          dtOffset: 96,
+          id: 0x11,
+          rev: 0x22,
+          flags: 0x8000_0002,
+          compression: "gzip",
+          custom: [
+            0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa,
+          ],
+        },
+      ],
+      limitations: [],
+      unaccountedRanges: [],
+    });
+  });
+
+  it("measures extra row bytes from the v2 row size and rejects shorter v2 rows", () => {
+    const wide = buildSyntheticAndroidDtbo({ version: 2, dtEntrySize: 72 });
+    const wideHeader = parseAndroidDtboHeader(wide, wide.length);
+    if (!wideHeader.ok) throw wideHeader.error;
+    expect(wideHeader.value.limitations).toEqual([
+      "Each dt_table_entry reserves 72 bytes; 8 trailing bytes per entry beyond 64 bytes were not decoded.",
+    ]);
+
+    const empty = buildSyntheticAndroidDtbo({
+      version: 2,
+      dtEntrySize: 0,
+      entries: [],
+    });
+    expect(parseAndroidDtboHeader(empty, empty.length).ok).toBe(true);
+
+    for (const options of [
+      { dtEntrySize: 63, entries: [] },
+      { dtEntrySize: 32 },
+      { dtEntrySize: 0 },
+    ]) {
+      const short = buildSyntheticAndroidDtbo({ version: 2, ...options });
+      const shortHeader = parseAndroidDtboHeader(short, short.length);
+      expect(shortHeader.ok).toBe(false);
+      if (!shortHeader.ok) {
+        expect(shortHeader.error.kind).toBe("malformed");
+        expect(shortHeader.error.failure.field).toBe("dt_entry_size");
+      }
+    }
+  });
+
   it("admits large header_size and dt_entry_size within file bounds and entry_table_bytes", () => {
     const largeHeader = buildSyntheticAndroidDtbo({
       headerSize: 65_537,
@@ -202,88 +272,53 @@ describe("androidDtboFormat", () => {
     expect(parsedZero.value.limitations[0]).toContain("declares dt_size 0");
   });
 
-  it("rejects truncated, malformed, and unsupported DTBO headers", () => {
-    const shortMagic = parseAndroidDtboHeader(Buffer.from([0xd7, 0xb7]), 2);
-    expect(shortMagic.ok).toBe(false);
-    if (!shortMagic.ok) {
-      expect(shortMagic.error.kind).toBe("truncated");
-      expect(shortMagic.error.failure.format).toBe(ANDROID_DTBO_FORMAT);
-    }
-
-    const wrongMagic = buildSyntheticAndroidDtbo({ magic: 0xdeadbeef });
-    const badMagic = parseAndroidDtboHeader(wrongMagic, wrongMagic.length);
-    expect(badMagic.ok).toBe(false);
-    if (!badMagic.ok) {
-      expect(badMagic.error.kind).toBe("malformed");
-      expect(badMagic.error.failure.field).toBe("magic");
-    }
-
-    const truncatedHdr = Buffer.from([0xd7, 0xb7, 0xab, 0x1e, 0, 0, 0, 64]);
-    const shortHdr = parseAndroidDtboHeader(truncatedHdr, truncatedHdr.length);
-    expect(shortHdr.ok).toBe(false);
-    if (!shortHdr.ok) {
-      expect(shortHdr.error.kind).toBe("truncated");
-      expect(shortHdr.error.failure.field).toBe("dt_table_header");
-    }
-
-    const unsupportedVer = buildSyntheticAndroidDtbo({
-      version: 2,
-      entries: [],
+  it.each([
+    ["truncated", "magic", Buffer.from([0xd7, 0xb7])],
+    ["malformed", "magic", buildSyntheticAndroidDtbo({ magic: 0xdeadbeef })],
+    [
+      "truncated",
+      "dt_table_header",
+      Buffer.from([0xd7, 0xb7, 0xab, 0x1e, 0, 0, 0, 64]),
+    ],
+    [
+      "unsupported",
+      "version",
+      buildSyntheticAndroidDtbo({ version: 3, entries: [] }),
+    ],
+    [
+      "malformed",
+      "header_size",
+      buildSyntheticAndroidDtbo({ headerSize: 16, entries: [] }),
+    ],
+    [
+      "malformed",
+      "total_size",
+      buildSyntheticAndroidDtbo({ totalSize: 16, entries: [] }),
+    ],
+    [
+      "malformed",
+      "dt_entries_offset",
+      buildSyntheticAndroidDtbo({
+        headerSize: 64,
+        dtEntriesOffset: 32,
+        entries: [],
+      }),
+    ],
+  ])("reports a %s DTBO %s", (kind, field, image) => {
+    expect(parseAndroidDtboHeader(image, image.length)).toMatchObject({
+      ok: false,
+      error: { kind, failure: { format: ANDROID_DTBO_FORMAT, field } },
     });
-    const badVer = parseAndroidDtboHeader(
-      unsupportedVer,
-      unsupportedVer.length,
-    );
-    expect(badVer.ok).toBe(false);
-    if (!badVer.ok) {
-      expect(badVer.error.kind).toBe("unsupported");
-      expect(badVer.error.failure.field).toBe("version");
-    }
+  });
 
-    const smallHdr = buildSyntheticAndroidDtbo({ headerSize: 16, entries: [] });
-    const badHdrSize = parseAndroidDtboHeader(smallHdr, smallHdr.length);
-    expect(badHdrSize.ok).toBe(false);
-    if (!badHdrSize.ok) {
-      expect(badHdrSize.error.kind).toBe("malformed");
-      expect(badHdrSize.error.failure.field).toBe("header_size");
-    }
-
-    const smallTotal = buildSyntheticAndroidDtbo({
-      totalSize: 16,
-      entries: [],
+  it("reports a DTBO total size past the end of the file as truncated", () => {
+    const { image } = sampleAndroidDtboV0();
+    expect(
+      parseAndroidDtboHeader(image.subarray(0, 64), image.length - 1),
+    ).toMatchObject({
+      ok: false,
+      error: { kind: "truncated", failure: { field: "total_size" } },
     });
-    const badTotal = parseAndroidDtboHeader(smallTotal, smallTotal.length);
-    expect(badTotal.ok).toBe(false);
-    if (!badTotal.ok) {
-      expect(badTotal.error.kind).toBe("malformed");
-      expect(badTotal.error.failure.field).toBe("total_size");
-    }
-
-    const full = sampleAndroidDtboV0().image;
-    const truncTotal = parseAndroidDtboHeader(
-      full.subarray(0, 64),
-      full.length - 1,
-    );
-    expect(truncTotal.ok).toBe(false);
-    if (!truncTotal.ok) {
-      expect(truncTotal.error.kind).toBe("truncated");
-      expect(truncTotal.error.failure.field).toBe("total_size");
-    }
-
-    const overlapEntriesOffset = buildSyntheticAndroidDtbo({
-      headerSize: 64,
-      dtEntriesOffset: 32,
-      entries: [],
-    });
-    const badOffset = parseAndroidDtboHeader(
-      overlapEntriesOffset,
-      overlapEntriesOffset.length,
-    );
-    expect(badOffset.ok).toBe(false);
-    if (!badOffset.ok) {
-      expect(badOffset.error.kind).toBe("malformed");
-      expect(badOffset.error.failure.field).toBe("dt_entries_offset");
-    }
   });
 
   it("checks table bounds and truncation before enforcing adjustable reader limits", () => {
@@ -379,8 +414,6 @@ describe("androidDtboFormat", () => {
   });
 
   it("accepts entries that share one payload, as mkdtimg writes a repeated file", () => {
-    // Hand-built in mkdtimg's layout: header (32), two rows (64), one
-    // 16-byte payload at 96 that both rows name.
     const image = Buffer.alloc(112);
     image.writeUInt32BE(0xd7b7ab1e, 0);
     image.writeUInt32BE(112, 4);

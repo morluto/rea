@@ -39,7 +39,6 @@ it.runIf(process.platform === "win32")(
     const bin = join(root, "bin");
     await mkdir(bin);
     await writeFile(join(bin, "agent-env.exe"), "");
-    // On the same drive, `\...\bin` names the same existing file.
     const cwd = vi.spyOn(process, "cwd").mockReturnValue(root);
     onTestFinished(() => cwd.mockRestore());
     const driveless = bin.slice(2);

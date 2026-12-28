@@ -13,6 +13,7 @@ import {
 } from "../../fixtures/binaryDiagnostics/peSummaryImages.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+// distinct-adapter: CLI checks pageable saved Evidence after summary delivery and withholding the summary under a smaller budget. MCP checks kernel32-like import and explorer-like resource summaries with inline Evidence over the default agent result budget.
 
 const DEFAULT_BUDGET_BYTES = 32_768;
 

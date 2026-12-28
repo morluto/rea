@@ -1,3 +1,4 @@
+import { deferredToolExample } from "../deferredToolExample.js";
 import { javascriptApplicationExampleCounts } from "./javascriptApplicationExampleCounts.js";
 import { createEvidence } from "../../domain/evidence.js";
 import { createWebTextArtifact } from "../../domain/webContentArtifact.js";
@@ -19,8 +20,6 @@ import {
 import { JAVASCRIPT_SEMANTIC_RELATION_FAMILIES } from "../../domain/javascript/javascriptSemanticGraphSchemas.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../domain/javascript/javascriptApplicationAnalysis.js";
 
-// Inventory identities/counters captured from real analysis of these two sources.
-// The inline example retains only source-derived export facts, with explicit gaps.
 const captures = {
   count: {
     input_path: "/examples/javascript-export-presence/left",
@@ -232,12 +231,14 @@ const exampleEvidence = (property: "count" | "total") => {
   );
 };
 
-/** Source-derived tagged exports with known presence and unresolved values. */
-export const JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE = {
-  left: exampleEvidence("count"),
-  right: exampleEvidence("total"),
-  left_module_path: modulePath,
-  left_export_name: "default",
-  right_module_path: modulePath,
-  right_export_name: "default",
-};
+export const JAVASCRIPT_EXPORT_SHAPE_COMPARISON_EXAMPLE = deferredToolExample(
+  "Report observed return-property presence when static values stay unknown",
+  () => ({
+    left: exampleEvidence("count"),
+    right: exampleEvidence("total"),
+    left_module_path: modulePath,
+    left_export_name: "default",
+    right_module_path: modulePath,
+    right_export_name: "default",
+  }),
+);

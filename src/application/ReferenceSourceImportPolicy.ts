@@ -35,7 +35,6 @@ import { errorMessage } from "../kernel/errorMessage.js";
 import { reportedSystemCode } from "../kernel/reportedSystemCode.js";
 import { rootFilesystemFailure } from "../reference/ReferenceSourceFailureBuilders.js";
 
-/** Validated inputs ready for filesystem traversal. */
 export interface PreparedReferenceSourceImport {
   readonly root: string;
   readonly ignored: Pick<ReturnType<typeof ignore>, "test">;
@@ -114,7 +113,6 @@ const resolveRoot = async (
   }
 };
 
-/** Read one policy/configuration file through the existing descriptor owner. */
 const readPolicyFile = async (
   policyPath: string,
   resources: ArtifactResourceScope,
@@ -196,10 +194,8 @@ const readIgnoreCase = async (
 ): Promise<Result<boolean, ReferenceSourceImportError>> => {
   let readFailure: ReferenceSourceImportError | undefined;
   const readText = async (path: string): Promise<string> => {
-    // isomorphic-git probes readFile() without a path to detect promise APIs.
     if (path === undefined)
       throw new TypeError("Git metadata path is required");
-    // isomorphic-git joins its metadata paths with forward slashes.
     const hostPath = path.replaceAll("/", sep);
     const read = await readPolicyFile(hostPath, resources, signal);
     if (!read.ok) {
@@ -228,7 +224,6 @@ const readIgnoreCase = async (
     });
     if (readFailure !== undefined) return err(readFailure);
     if (value === undefined) return ok(false);
-    // The installed Git parser applies the core.ignorecase boolean schema.
     if (typeof value === "boolean") return ok(value);
     return err(
       referenceSourceImportFailure(
@@ -304,7 +299,6 @@ const buildIgnored = async (
     ignored: {
       test: (path) => {
         const mandatoryMatch = mandatory.test(path);
-        // Caller negations override project rules just as caller exclusions do.
         if (mandatoryMatch.ignored || mandatoryMatch.unignored)
           return mandatoryMatch;
         let result = mandatoryMatch;
@@ -334,7 +328,6 @@ const buildIgnored = async (
   });
 };
 
-/** Resolve the caller-selected directory and build path filters. */
 export const prepareReferenceSourceImport = async (
   options: ReferenceSourceImportOptions,
   resources: ArtifactResourceScope,

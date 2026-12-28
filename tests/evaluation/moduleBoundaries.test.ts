@@ -37,6 +37,7 @@ describe("binary production construction ownership", () => {
     "hopper/HopperProvider.js",
     "ghidra/GhidraProvider.js",
     "ida/IdaProvider.js",
+    "jvm/VineflowerProvider.js",
     "artifacts/ArtifactProvider.js",
     "dotnet/ManagedStaticProvider.js",
     "native/NativeMacOSProvider.js",
@@ -308,19 +309,20 @@ describe("incremental module import boundaries", () => {
 
 describe("package-map module ownership", () => {
   it.each([
-    ["./dist/composition/worker.js"],
-    ["./dist/%63omposition/worker.js"],
-    ["./%64ist/composition/worker.js"],
-  ])("checks the package-map source owner for %s", async (target) => {
+    ["#worker", "#worker", "./dist/composition/worker.js"],
+    ["#worker", "#worker", "./dist/%63omposition/worker.js"],
+    ["#worker", "#worker", "./%64ist/composition/worker.js"],
+    ["#dist/composition/worker.js", "#dist/*", "./dist/*"],
+  ])("maps %s via %s to %s", async (specifier, key, target) => {
     const root = await createTestTempDirectory("rea-module-package-");
     await mkdir(join(root, "src/application"), { recursive: true });
     await writeFile(
       join(root, "package.json"),
-      JSON.stringify({ imports: { "#worker": target } }),
+      JSON.stringify({ imports: { [key]: target } }),
     );
     const file = "src/application/probe.ts";
-    await writeFile(join(root, file), 'import "#worker";\n');
-    expect(resolvePackageImport(root, file, "#worker")).toBe(
+    await writeFile(join(root, file), `import ${JSON.stringify(specifier)};\n`);
+    expect(resolvePackageImport(root, file, specifier)).toBe(
       join(root, "dist/composition/worker.js"),
     );
     const checked = spawnSync(process.execPath, [verifier, file], {
@@ -330,7 +332,7 @@ describe("package-map module ownership", () => {
     if (checked.error !== undefined) throw checked.error;
     expect(checked.status).toBe(1);
     expect(checked.stderr).toContain(
-      "application-composition: #worker resolves to src/composition/worker.ts",
+      `application-composition: ${specifier} resolves to src/composition/worker.ts`,
     );
   });
 
@@ -346,6 +348,10 @@ describe("package-map module ownership", () => {
     ],
     ["#worker", { "#worker": ["./dist/composition/worker.js"] }],
     ["#workers/worker", { "#workers/*": "./dist/composition/*.js" }],
+    [
+      "#dist/source/worker.js",
+      { "#dist/*": "./dist/*", "#dist/source/*": "./dist/composition/*" },
+    ],
   ])(
     "fails closed for unsupported package map %s",
     async (specifier, imports) => {
@@ -385,7 +391,6 @@ describe("module import syntax and source discovery", () => {
     'import { value } from "../domain/../android/Provider.js";',
     'const loaded = import("../%61ndroid/Provider.js?view=one#fragment");',
   ])("checks the resolved owner in %s", (source) => {
-    // Host path admission uses node:path without a domain-to-platform exception.
     expect(
       inspectModuleBoundaries(
         "src/domain/localPath.ts",
@@ -596,7 +601,6 @@ describe.each(["apple", "inventory", "extraction"])(
 describe("layer baseline ratchet", () => {
   const baselineFile = "scripts/lib/module-layers.baseline.json";
 
-  /** A tree with one native -> application import and the given baseline. */
   const layeredTree = async (recorded: number) => {
     const root = await createTestTempDirectory("rea-module-layers-");
     await mkdir(join(root, "src", "native"), { recursive: true });
@@ -665,7 +669,6 @@ describe("layer baseline ratchet", () => {
 
   it("does not lower the baseline while a source file cannot be inspected", async () => {
     const root = await layeredTree(1);
-    // The unparsable file holds the tree's only native -> application import.
     await writeFile(
       join(root, "src/native/Provider.ts"),
       "export type Q = 1;\n",
@@ -683,11 +686,6 @@ describe("layer baseline ratchet", () => {
     });
   });
 
-  /**
-   * A tree with one import of another provider folder, one composition import
-   * past ghidra's entry files (beside an import of a declared one) and one
-   * import of a toolkit file past src/resources/index.ts.
-   */
   const providerTree = async (baseline: object) => {
     const root = await createTestTempDirectory("rea-provider-boundaries-");
     const files: Record<string, string> = {

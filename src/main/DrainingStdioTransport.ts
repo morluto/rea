@@ -17,14 +17,8 @@ import {
 } from "@modelcontextprotocol/server/stdio";
 import type { McpServe } from "./types.js";
 
-/** Wait budget for admitted requests and output after stdin EOF. */
 export const STDIO_EOF_DRAIN_TIMEOUT_MS = 30_000;
 
-/**
- * Stdio transport that drains already-admitted JSON-RPC requests when `stdin`
- * reaches EOF, while still closing immediately on explicit owner `close()`
- * (such as `SIGINT`/`SIGTERM`).
- */
 export class DrainingStdioTransport implements Transport {
   private readonly stdin: Readable;
   private readonly stdout: Writable;
@@ -33,6 +27,7 @@ export class DrainingStdioTransport implements Transport {
   private readonly drainTimeoutMs: number;
   private readonly onDrainTimeout: ((pendingCount: number) => void) | undefined;
   private readonly onDeliveryError: ((error: Error) => void) | undefined;
+  private bufferedStdin: readonly Buffer[] | undefined;
   private readonly pendingWrites = new Set<(error?: Error | null) => void>();
   private deliveryFailed = false;
   private readonly pendingCounts = new Map<RequestId, number>();
@@ -55,6 +50,7 @@ export class DrainingStdioTransport implements Transport {
       readonly drainTimeoutMs?: number;
       readonly onDrainTimeout?: (pendingCount: number) => void;
       readonly onDeliveryError?: (error: Error) => void;
+      readonly bufferedStdin?: readonly Buffer[] | undefined;
     },
   ) {
     this.stdin = stdin;
@@ -62,6 +58,7 @@ export class DrainingStdioTransport implements Transport {
     this.drainTimeoutMs = options?.drainTimeoutMs ?? STDIO_EOF_DRAIN_TIMEOUT_MS;
     this.onDrainTimeout = options?.onDrainTimeout;
     this.onDeliveryError = options?.onDeliveryError;
+    this.bufferedStdin = options?.bufferedStdin;
     this.inner = new StdioServerTransport(
       this.proxyInput,
       stdout,
@@ -83,11 +80,21 @@ export class DrainingStdioTransport implements Transport {
     void this.close().catch(() => undefined);
   }
 
+  private readonly onStdoutClose = (): void => {
+    if (this.pendingWrites.size > 0)
+      this.failDelivery(
+        new Error("MCP stdout closed before write acknowledgement"),
+      );
+    else if (this.pendingCounts.size > 0)
+      this.failDelivery(
+        new Error("MCP stdout closed before pending replies could be written"),
+      );
+  };
+
   private readonly onStdoutError = (error: Error): void => {
     this.failDelivery(error);
   };
 
-  /** Own write settlement: SDK close does not settle a send waiting for drain. */
   private writeMessage(message: JSONRPCMessage): Promise<void> {
     return new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -121,15 +128,12 @@ export class DrainingStdioTransport implements Transport {
   private readonly onStdinEnd = (): void => {
     if (this.stdinEnded || this.closed) return;
     this.stdinEnded = true;
-    // Allow any buffered frames piped to proxyInput to dispatch before checking pendingCounts.
     setImmediate(() => {
       if (this.closed) return;
       if (this.pendingCounts.size === 0 && this.activeSends === 0) {
         this.finishDrain();
         return;
       }
-      // Keep the timer referenced while draining so a hung unresolved promise
-      // cannot let Node exit 0 before the timeout diagnostic runs.
       this.drainTimer = setTimeout(() => {
         if (this.closed) return;
         const remaining = [...this.pendingCounts.values()].reduce(
@@ -184,8 +188,11 @@ export class DrainingStdioTransport implements Transport {
   }
 
   async start(): Promise<void> {
+    if (this.closed) throw new Error("MCP stdio transport closed");
     if (this.started) throw new Error("DrainingStdioTransport already started");
     this.started = true;
+    const buffered = this.bufferedStdin;
+    this.bufferedStdin = undefined;
     this.inner.onmessage = (message: JSONRPCMessage) => {
       if (isJSONRPCRequest(message)) {
         this.trackPending(message.id);
@@ -207,12 +214,17 @@ export class DrainingStdioTransport implements Transport {
       this.onclose?.();
     };
     this.stdout.on("error", this.onStdoutError);
+    this.stdout.on("close", this.onStdoutClose);
     try {
       await this.inner.start();
     } catch (cause: unknown) {
       this.stdout.off("error", this.onStdoutError);
+      this.stdout.off("close", this.onStdoutClose);
       throw cause;
     }
+    if (this.closed) return;
+    if (buffered !== undefined)
+      for (const chunk of buffered) this.proxyInput.write(chunk);
     this.stdin.pipe(this.proxyInput, { end: false });
     this.stdin.on("error", this.onStdinError);
     this.stdin.on("end", this.onStdinEnd);
@@ -260,9 +272,10 @@ export class DrainingStdioTransport implements Transport {
 
   private clearClosedState(): void {
     this.closed = true;
+    this.bufferedStdin = undefined;
     this.abortWrites(new Error("MCP stdio transport closed"));
-    // The SDK retains its own guard for errors from already queued writes.
     this.stdout.off("error", this.onStdoutError);
+    this.stdout.off("close", this.onStdoutClose);
     if (this.drainTimer !== undefined) {
       clearTimeout(this.drainTimer);
       this.drainTimer = undefined;
@@ -281,7 +294,6 @@ export class DrainingStdioTransport implements Transport {
   }
 }
 
-/** Create a stdio server that drains admitted requests on stdin EOF. */
 export const createDrainingStdioServe =
   (
     onDrainTimeout: (remaining: number) => void = (remaining) => {
@@ -294,11 +306,12 @@ export const createDrainingStdioServe =
       process.exitCode = 1;
     },
   ): McpServe =>
-  (factory, options) =>
+  (factory, { bufferedStdin, ...options }) =>
     serveStdio(factory, {
       ...options,
       transport: new DrainingStdioTransport(process.stdin, process.stdout, {
         onDrainTimeout,
         onDeliveryError,
+        bufferedStdin,
       }),
     });

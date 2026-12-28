@@ -1,6 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect } from "vitest";
+import { capturedImageExtent } from "../../src/artifacts/EspFlashImageArtifactReader.js";
 import { readArtifactInspection } from "../support/cli/artifactInspection.js";
 import type { CliResult } from "../support/cli/cliResult.js";
 import { cliTest } from "../support/cli/cliFixture.js";
@@ -17,6 +18,7 @@ import {
   otaRecord,
   partitionTable,
 } from "../../src/domain/firmware/espFlash.fixture.js";
+// distinct-adapter: CLI checks whole-flash dump inventory and extraction, caller-selected flash offsets, unknown coverage and missing partition tails. MCP checks populated vs erased app-slot summaries and retained evidence.
 
 const rootMetadata = (response: CliResult) => {
   const parsed = readArtifactInspection(response);
@@ -40,6 +42,7 @@ cliTest(
         bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
       },
       parts: [
+        { at: 0x9000, bytes: Buffer.alloc(4096) },
         { at: 0xd000, bytes: otaData(otaRecord({ seq: 2 })) },
         { at: 0x2_0000, bytes: app },
         { at: 0x3_0000, bytes: app },
@@ -49,7 +52,11 @@ cliTest(
     const inspected = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
-    const { graph, root } = rootMetadata(inspected);
+    const { graph, root, inspection } = rootMetadata(inspected);
+    expect(inspection.next_probes.map((probe) => probe.operation)).toEqual([
+      "inspect_esp_nvs",
+      "inspect_artifact",
+    ]);
     expect(graph.manifest.root_format).toBe("esp-flash-image");
     expect(root).toMatchObject({
       kind: "esp-flash-image",
@@ -89,9 +96,10 @@ cliTest(
     });
     await writeFile(
       source,
-      espFlashDump({ bootloader: { at: 0x1000, bytes: esp32 } }).subarray(
-        0x1000,
-      ),
+      espFlashDump({
+        bootloader: { at: 0x1000, bytes: esp32 },
+        parts: [{ at: 0x9000, bytes: Buffer.alloc(4096) }],
+      }).subarray(0x1000),
     );
     const unpaired = await cli.run({
       arguments: [
@@ -106,8 +114,6 @@ cliTest(
     expect(unpaired.stdout + unpaired.stderr).toMatch(
       /flash_offset.*only with format=esp-flash-image/iu,
     );
-    // Without the format, the bootloader is read as one ESP image, and the
-    // table at file offset 0x7000 says how to reopen the dump.
     const automatic = await cli.run({
       arguments: ["inspect-artifact", source, "--json"],
     });
@@ -142,7 +148,11 @@ cliTest(
         "--json",
       ],
     });
-    expect(rootMetadata(inspected).root).toMatchObject({
+    const reopened = rootMetadata(inspected);
+    expect(reopened.inspection.next_probes).toMatchObject([
+      { operation: "inspect_esp_nvs" },
+    ]);
+    expect(reopened.root).toMatchObject({
       flash_offset: { value: 0x1000, source: "caller" },
       chip: { target: "esp32" },
       bootloader: { flash_address: 0x1000 },
@@ -202,6 +212,113 @@ cliTest(
     });
     expect(graph.limitations).toContain(
       "The partition table at 0x0 does not follow the bootloader at 0x1000; the bootloader region is not described.",
+    );
+  },
+);
+
+cliTest(
+  "distinguishes a missing partition tail from a short ESP image digest",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-esp-image-end-");
+    const path = join(directory, "download.bin");
+    const app = espImage({ segments: ESP32C3_APP_SEGMENTS });
+    const plain = espImage({
+      segments: ESP32C3_APP_SEGMENTS,
+      hashAppended: false,
+    });
+    const slot = "partitions/factory.bin";
+    for (const [image, held, digest] of [
+      [app, app.length - 1, "unavailable"],
+      [app, app.length, "valid"],
+      [plain, plain.length + 8, "not-appended"],
+      [app, 0x1_0000, "valid"],
+    ] as const) {
+      const dump = espFlashDump({
+        bootloader: {
+          at: 0,
+          bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
+        },
+        parts: [{ at: 0x1_0000, bytes: image }],
+      });
+      await writeFile(path, dump.subarray(0, 0x1_0000 + held));
+      const { inspection, root, graph } = rootMetadata(
+        await cli.run({ arguments: ["inspect-artifact", path, "--json"] }),
+      );
+      expect(root).toMatchObject({
+        kind: "esp-flash-image",
+        apps: expect.arrayContaining([
+          expect.objectContaining({
+            path: slot,
+            facts: expect.objectContaining({
+              status: "esp-image",
+              image: expect.objectContaining({
+                image_end: held < image.length ? null : image.length,
+                appended_sha256: expect.objectContaining({ status: digest }),
+              }),
+            }),
+          }),
+        ]),
+      });
+      expect(
+        graph.occurrences.find((row) => row.logical_path === slot)
+          ?.source_location,
+      ).toMatchObject({ offset: 0x1_0000, length: held });
+      const missing = 0x1_0000 - held;
+      const note = capturedImageExtent(
+        slot,
+        image.length,
+        missing,
+        digest === "not-appended"
+          ? "checksum"
+          : "checksum and appended SHA-256",
+      );
+      expect(inspection.limitations.includes(note)).toBe(
+        held >= image.length && missing > 0,
+      );
+    }
+  },
+);
+
+cliTest(
+  "retains omitted-detail ESP flash image facts when they exceed the CLI budget",
+  async ({ cli }) => {
+    const directory = await createTestTempDirectory("rea-esp-flash-budget-");
+    const source = join(directory, "flash.bin");
+    const app = espImage({ segments: ESP32C3_APP_SEGMENTS });
+    await writeFile(
+      source,
+      espFlashDump({
+        bootloader: {
+          at: 0,
+          bytes: espImage({ segments: ESP32C3_BOOTLOADER_SEGMENTS }),
+        },
+        parts: [{ at: 0x2_0000, bytes: app }],
+      }),
+    );
+    const budgeted = await cli.run({
+      delivery: "budgeted",
+      environment: { REA_AGENT_RESULT_BUDGET_BYTES: "16384" },
+      arguments: ["inspect-artifact", source, "--json"],
+    });
+    expect(budgeted.exitCode, budgeted.stderr).toBe(0);
+    const reply = budgeted.json as Record<string, unknown>;
+    expect(reply).not.toHaveProperty("normalized_result");
+    expect(reply).toMatchObject({
+      summary: { operation: "inspect_analysis_view" },
+      delivery: {
+        kind: "agent-budget-summary",
+        retained: "cache-file",
+        budget_bytes: 16384,
+        next: { operation: "inspect_analysis_view" },
+      },
+    });
+    const complete = await cli.run({
+      delivery: "budgeted",
+      environment: { REA_AGENT_RESULT_BUDGET_BYTES: "4096" },
+      arguments: ["inspect-artifact", source, "--detail", "complete", "--json"],
+    });
+    expect(readArtifactInspection(complete).graph.manifest.root_format).toBe(
+      "esp-flash-image",
     );
   },
 );

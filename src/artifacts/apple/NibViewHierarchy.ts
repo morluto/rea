@@ -29,8 +29,6 @@ const childReferences = new Set([
   "UIContentView",
 ]);
 
-// These exact AppKit classes derive from NSCell, not NSView. Do not infer
-// custom class semantics from a suffix: their inheritance is not in the NIB.
 const nonViewCellClasses = new Set([
   "NSCell",
   "NSActionCell",
@@ -58,7 +56,6 @@ const isNonViewCell = (
   object !== undefined &&
   nonViewCellClasses.has(trimTrailingNul(object.class_name));
 
-/** Interpret serialized relationships once, before bounded forest materialization. */
 export const projectNibViewHierarchy = (
   objects: NibArchiveDocument["objects"],
   retainedIds: ReadonlySet<number>,
@@ -80,7 +77,6 @@ export const projectNibViewHierarchy = (
     }
     involved.add(child);
     const previous = parents.get(child);
-    // A disagreement invalidates placement; archive order is not authority.
     parents.set(
       child,
       previous === undefined || previous === parent ? parent : null,
@@ -139,7 +135,6 @@ export const projectNibViewHierarchy = (
         !(key === "NSControlView" && isNonViewCell(object)) &&
         /(?:subviews|contentview|childviewcontrollers|view)$/iu.test(key)
       ) {
-        // Preserve formerly admitted fields as raw facts without inventing semantics.
         invalid += 1;
       }
     }
@@ -190,8 +185,6 @@ export const projectNibViewHierarchy = (
       }
       if (!retainedIds.has(child) || isNonViewCell(byId.get(child))) continue;
       involved.add(child);
-      // The registry identifies top-level membership through the owner.
-      // Other registry associations alone do not establish view parentage.
       if (owner !== null && parent === owner) {
         if (parents.has(child)) parents.set(child, null);
       } else {

@@ -4,10 +4,8 @@ import { addressCoordinate } from "./addressCoordinate.js";
 import { AnalysisInputError } from "../analysisErrorCore.js";
 import { err, ok, type Result } from "../result.js";
 
-/** Maximum matches delivered by one byte-search page. */
 export const MAX_BYTE_SEARCH_MATCHES = 1000;
 
-/** Exact grammar belongs to the object refinement, not a repeating advertised regex. */
 export const bytePatternFields = {
   pattern: z
     .string()
@@ -55,7 +53,6 @@ const countBytePairs = (
   return count === 0 ? undefined : count;
 };
 
-/** Validate without materializing byte arrays or using size-dependent regexes. */
 const validateBytePatternValue = (
   pattern: string,
   mask?: string,
@@ -92,7 +89,6 @@ const validateBytePatternValue = (
   return invalid("pattern", "Pattern must constrain at least one bit");
 };
 
-/** Shared semantic validation for public and provider inputs. */
 export const validateBytePattern = (
   value: { pattern: string; mask?: string | undefined },
   context: z.RefinementCtx,
@@ -131,7 +127,6 @@ const coverageBlock = z
       });
   });
 
-/** Inclusive page coverage; match segment and file offset identify its start. */
 export const byteSearchResultSchema = z
   .strictObject({
     matches: z

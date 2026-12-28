@@ -3,10 +3,8 @@ import { phaseGate } from "../../support/lifecycleHarness.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { createBrowserObservationProvider } from "../../../src/composition/browserObservation.js";
 import { createJavaScriptRuntimeObservationProvider } from "../../../src/composition/javascriptRuntimeObservation.js";
 import { run } from "../../../src/main.js";

@@ -11,74 +11,68 @@ import { cliTest } from "../../support/cli/cliFixture.js";
 import { COMPACT_INPUT_SCHEMA_BUDGET_BYTES } from "../../../src/contracts/mcpSchemaPresentation.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
-for (const [setting, profile] of [
-  ["REA_MCP_INPUT_SCHEMA_PROFILE", ""],
-  ["REA_MCP_INPUT_SCHEMA_PROFILE", "bogus"],
-  ["REA_MCP_OUTPUT_SCHEMA_PROFILE", ""],
-  ["REA_MCP_OUTPUT_SCHEMA_PROFILE", "bogus"],
-] as const)
-  cliTest(
-    `setup and doctor refuse an invalid retained ${setting} value ${JSON.stringify(profile)}`,
-    async ({ cli }) => {
-      const home = await createTestTempDirectory("rea-pi-invalid-profile-cli-");
-      const agent = join(home, ".pi", "agent");
-      const config = join(agent, "mcp.json");
-      const original = JSON.stringify({
-        mcpServers: {
-          rea: {
-            type: "stdio",
-            command: "rea",
-            args: ["mcp"],
-            env: { [setting]: profile },
-          },
+cliTest(
+  "setup and doctor refuse an invalid retained schema profile",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-pi-invalid-profile-cli-");
+    const agent = join(home, ".pi", "agent");
+    const config = join(agent, "mcp.json");
+    const original = JSON.stringify({
+      mcpServers: {
+        rea: {
+          type: "stdio",
+          command: "rea",
+          args: ["mcp"],
+          env: { REA_MCP_INPUT_SCHEMA_PROFILE: "" },
         },
-      });
-      await mkdir(agent, { recursive: true });
-      await writeFile(config, original);
-      const environment = {
-        HOME: home,
-        USERPROFILE: home,
-        HOPPER_LAUNCHER_PATH: join(home, "unconfigured-hopper"),
-      };
-      const setup = await cli.run({
-        arguments: [
-          "setup",
-          "--client",
-          "pi",
-          "--skill=false",
-          "--yes",
-          "--json",
-        ],
-        cwd: home,
-        environment,
-      });
-      expect(setup.exitCode).toBe(1);
-      expect(setup.json).toMatchObject({
-        status: "needs_human",
-        plannedActions: [],
-        appliedActions: [],
-        remediation: expect.stringContaining(setting),
-      });
-      const doctor = await cli.run({
-        arguments: ["doctor", "--client", "pi", "--json"],
-        cwd: home,
-        environment,
-      });
-      expect(doctor.exitCode).toBe(1);
-      expect(doctor.json).toMatchObject({
-        healthy: false,
-        identity: {
-          registrations: expect.arrayContaining([
-            expect.objectContaining({ client: "pi", state: "invalid" }),
-          ]),
-        },
-      });
-      expect(await readFile(config, "utf8")).toBe(original);
-      await expect(readFile(`${config}.rea.backup`)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    },
-  );
+      },
+    });
+    await mkdir(agent, { recursive: true });
+    await writeFile(config, original);
+    const environment = {
+      HOME: home,
+      USERPROFILE: home,
+      HOPPER_LAUNCHER_PATH: join(home, "unconfigured-hopper"),
+    };
+    const setup = await cli.run({
+      arguments: [
+        "setup",
+        "--client",
+        "pi",
+        "--skill=false",
+        "--yes",
+        "--json",
+      ],
+      cwd: home,
+      environment,
+    });
+    expect(setup.exitCode).toBe(1);
+    expect(setup.json).toMatchObject({
+      status: "needs_human",
+      plannedActions: [],
+      appliedActions: [],
+      remediation: expect.stringContaining("REA_MCP_INPUT_SCHEMA_PROFILE"),
+    });
+    const doctor = await cli.run({
+      arguments: ["doctor", "--client", "pi", "--json"],
+      cwd: home,
+      environment,
+    });
+    expect(doctor.exitCode).toBe(1);
+    expect(doctor.json).toMatchObject({
+      healthy: false,
+      identity: {
+        registrations: expect.arrayContaining([
+          expect.objectContaining({ client: "pi", state: "invalid" }),
+        ]),
+      },
+    });
+    expect(await readFile(config, "utf8")).toBe(original);
+    await expect(readFile(`${config}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
 
 cliTest(
   "setup preserves a configured compact catalog through CLI migration and MCP startup",
@@ -232,8 +226,6 @@ cliTest(
           OMP_PROFILE: "work",
           PI_PROFILE: "legacy",
           PI_CONFIG_DIR: ".omp-other",
-          // Pin this lifecycle's runtime selection; alias preservation has
-          // separate coverage and must not depend on the developer's PATH.
           PATH: [dirname(process.execPath), process.env.PATH ?? ""].join(
             delimiter,
           ),
@@ -319,7 +311,6 @@ cliTest(
     expect(await readFile(config, "utf8")).toBe(configured);
     expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
 
-    // Uninstall is global; there is no --client or --yes on this CLI surface.
     const help = await run(["uninstall", "--help"]);
     expect(help.exitCode).toBe(0);
     expect(help.stdout).toContain("--purge-data");

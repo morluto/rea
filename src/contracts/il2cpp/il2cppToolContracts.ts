@@ -7,7 +7,6 @@ import type { ToolContract } from "../toolContractTypes.js";
 import { toolContractMetadata, evidenceEffects } from "../toolEffects.js";
 import { analysisDetailOutputSchemaOf } from "../analysisDetail.js";
 
-/** Static IL2CPP metadata is independent of native-analysis providers and Unity installations. */
 export const IL2CPP_TOOL_CONTRACTS = [
   {
     name: "inspect_il2cpp_metadata",

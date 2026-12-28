@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { execFile } from "node:child_process";
+import { cpSync, mkdirSync } from "node:fs";
 import {
   cp,
   lstat,
@@ -95,22 +96,21 @@ const lock = JSON.parse(
 );
 const dependencies = await portableDependencies(root, lock, "win32", "x64");
 
-// An existing destination is never overwritten. On failure retain the partial
-// directory for inspection; only a completed package receives portable.json.
 await mkdir(output);
 const app = join(output, "app");
 await mkdir(app);
 for (const { path } of packed.files) {
-  await mkdir(dirname(join(app, path)), { recursive: true });
-  await cp(join(root, path), join(app, path));
+  const destination = join(app, path);
+  mkdirSync(dirname(destination), { recursive: true });
+  cpSync(join(root, path), destination);
 }
 for (const { path } of dependencies) {
   const source = join(root, path);
-  await mkdir(dirname(join(app, path)), { recursive: true });
-  await cp(source, join(app, path), {
+  const destination = join(app, path);
+  mkdirSync(dirname(destination), { recursive: true });
+  cpSync(source, destination, {
     recursive: true,
     dereference: true,
-    // Nested packages are copied through their own lockfile entries.
     filter: (item) =>
       item === source ||
       !item
@@ -145,8 +145,6 @@ exit /b 1
 `.replaceAll("\n", "\r\n"),
   "utf8",
 );
-// PowerShell sends batch paths through cmd.exe before the batch can disable
-// expansion. Its own entrypoint keeps percent-bearing paths out of cmd text.
 await cp(
   join(root, "scripts/lib/portable-launcher.ps1"),
   join(output, "rea.ps1"),
@@ -173,7 +171,6 @@ async function inventory(directory, prefix = "") {
 }
 await inventory(output);
 files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-// Publish the completion marker only after its entire contents are written.
 const pendingManifest = join(output, "portable.json.tmp");
 await writeFile(
   pendingManifest,

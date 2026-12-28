@@ -8,7 +8,6 @@ export const writeMachoName = (
   bytes.write(name, offset, Math.min(name.length, 16), "latin1");
 };
 
-/** A thin Mach-O image with one segment and one section per payload. */
 export const machoSectionCarrier = (
   blobs: readonly Buffer[],
   options: {
@@ -16,12 +15,12 @@ export const machoSectionCarrier = (
     readonly little: boolean;
     readonly cpuType: number;
     readonly segmentName: string;
-    readonly sectionName: string;
+    readonly sectionName: string | readonly string[];
     readonly maxProtection: number;
     readonly initialProtection: number;
   },
 ): Buffer => {
-  const { wide, little } = options;
+  const { wide, little, sectionName } = options;
   const headerSize = wide ? 32 : 28;
   const segmentHeader = wide ? 72 : 56;
   const sectionSize = wide ? 80 : 68;
@@ -57,7 +56,11 @@ export const machoSectionCarrier = (
   let fileOffset = payloadAt;
   blobs.forEach((blob, index) => {
     const section = command + segmentHeader + index * sectionSize;
-    writeMachoName(image, section, options.sectionName);
+    writeMachoName(
+      image,
+      section,
+      typeof sectionName === "string" ? sectionName : sectionName[index]!,
+    );
     writeMachoName(image, section + 16, options.segmentName);
     if (wide) {
       write64(image, section + 40, blob.length, little);

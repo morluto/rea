@@ -490,7 +490,6 @@ const buildManagedMetadata = (options, methods) => {
       implFlags: method.implFlags ?? 0,
     }),
   );
-  // Rows by metadata table number; the stream orders tables by number.
   /** @type {Map<number, Buffer[]>} */
   const rows = new Map([
     [0, [moduleRow(moduleName)]],
@@ -554,7 +553,6 @@ const buildManagedMetadata = (options, methods) => {
     [40, [manifestResourceRow(resourceName)]],
   ]);
   if (constantRows.length > 0) rows.set(11, constantRows);
-  // NestedClass rows: [nested TypeDef row, enclosing TypeDef row].
   if (options.nestedClasses !== undefined)
     rows.set(
       41,
@@ -666,7 +664,6 @@ const managedFixtureLayout = (options, methods, metadataLength) => {
     align(readyToRunOffset + (options.readyToRun === true ? 4 : 0), 0x200),
   );
   for (const method of methods) {
-    // RVA zero denotes a method without a mapped IL body, such as P/Invoke.
     if (method.rva === 0) {
       methodOffsets.push(null);
       continue;

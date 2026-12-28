@@ -32,11 +32,6 @@ const pythonScriptOperand = (arguments_) => {
   return undefined;
 };
 
-/**
- * Observe leftover demo processes on a dedicated clean Linux runner, including
- * groups reparented after their launcher exits. This is not ownership proof and
- * never authorizes signaling; unrelated runtime processes also block this lane.
- */
 export const assertCleanLinuxHopperRuntime = async (
   launcherPaths = [
     "/opt/hopper/bin/Hopper",
@@ -54,23 +49,16 @@ export const assertCleanLinuxHopperRuntime = async (
       if (error?.code !== "ENOENT") throw error;
     }
   }
-  // /proc exposes the executed file even when argv[0] names a removed symlink.
-  // Compare file identity, not a display path or a process name.
   let inspectionError;
   for (const entry of await readdir(procRoot, { withFileTypes: true })) {
     if (!entry.isDirectory() || !/^\d+$/u.test(entry.name)) continue;
     let retainedRuntime;
     try {
-      // procfs preserves argument boundaries. A caller merely mentioning a
-      // runtime in its script text or other arguments is not that runtime.
       const commandLine = await readFile(
         `${procRoot}/${entry.name}/cmdline`,
         "utf8",
       );
       const arguments_ = commandLine.split("\0");
-      // The kernel command field identifies renamed runtime processes such
-      // as Xvfb. Keep it separate from arguments so ordinary script text does
-      // not count as a retained runtime.
       const kernelCommand = (
         await readFile(`${procRoot}/${entry.name}/comm`, "utf8")
       ).replace(/\n$/u, "");
@@ -102,8 +90,6 @@ export const assertCleanLinuxHopperRuntime = async (
       }
     } catch (error) {
       if (error?.code === "ENOENT" || error?.code === "ESRCH") continue;
-      // Other users' process facts may be unreadable. The setup lane launches
-      // providers as the caller; unreadable caller-owned processes fail closed.
       if (error?.code === "EACCES") {
         const owner = await stat(`${procRoot}/${entry.name}`).catch((cause) => {
           if (cause?.code === "ENOENT") return undefined;
@@ -111,8 +97,6 @@ export const assertCleanLinuxHopperRuntime = async (
         });
         if (owner === undefined || owner.uid !== process.getuid()) continue;
       }
-      // Finish the inventory so an unrelated restricted process cannot mask a
-      // positively identified leak. Unknown caller processes still fail closed.
       inspectionError ??= error;
       continue;
     }

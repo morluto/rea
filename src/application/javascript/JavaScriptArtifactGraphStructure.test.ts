@@ -23,14 +23,16 @@ import {
   createJavaScriptArtifactRootNode,
 } from "./JavaScriptArtifactGraphStructure.js";
 import { addJavaScriptStaticFindingsSteps } from "./JavaScriptArtifactGraphFindings.js";
-import { applicationContainerIdentity } from "./JavaScriptArtifactGraphContext.js";
+import {
+  applicationManifestPath,
+  applicationContainerIdentity,
+} from "./JavaScriptArtifactGraphContext.js";
 import { artifactAnalysisFixture } from "../../../tests/fixtures/javascriptArtifactGraph.js";
 
 const SHA256 = "a".repeat(64);
 const REASON =
   "main.js: Resource constraint during analyze_javascript_application: Owned JavaScript worker exhausted its heap while analyzing main.js during static";
 
-/** Preserve the explicit artifact filename when analyzing owned test fixtures. */
 const analyzeOwnedSource = (source: string, path: string) => {
   const parsed = parseJavaScriptSource(source, path);
   if (parsed === null) throw new Error(`Unable to parse ${path}`);
@@ -76,8 +78,6 @@ const contextFor = (
       graph_sha256: SHA256,
     },
     nodes: [{ artifact_id: `art_${SHA256}`, sha256: SHA256, size: 1 }],
-    // These fixtures model complete directory traversal; source-analysis gaps
-    // remain on the individual files and do not imply missing inventory paths.
     coverage: { scope: "root", status: "complete" },
   } as unknown as ArtifactInventorySnapshot;
   const files = analysis.files.map(({ file }) => file);
@@ -243,34 +243,32 @@ it.each([false, true])(
     const role = context.accumulator
       .nodes()
       .find(({ kind }) => kind === "electron-renderer");
-    expect(role?.observations).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          properties: expect.objectContaining({
-            resolved_path: possibleOwner ? null : "b/index.html",
-            resolution_status: possibleOwner ? "unavailable" : "resolved",
-          }),
+    expect(role?.observations).toContainEqual(
+      expect.objectContaining({
+        properties: expect.objectContaining({
+          resolved_path: possibleOwner ? null : "b/index.html",
+          resolution_status: possibleOwner ? "unavailable" : "resolved",
         }),
-      ]),
+      }),
     );
   },
 );
 
 it.each([
-  "unselected",
-  "transitive-unselected",
-  "invalid-utf8",
-  "worker-failure",
-  "parse-failed",
-  "opaque",
-  "unknown-loader",
-  "read-inert",
-  "unreferenced",
-  "json",
-  "missing",
+  ["unselected", true],
+  ["transitive-unselected", true, 'require("./middle.cjs");'],
+  ["invalid-utf8", true],
+  ["worker-failure", true],
+  ["parse-failed", true],
+  ["opaque", true],
+  ["unknown-loader", true, "require(process.env.CHANGE);"],
+  ["read-inert", false],
+  ["unreferenced", false, ""],
+  ["json", false, 'require("./change.json");'],
+  ["missing", false],
 ] as const)(
-  "does not prove an unchanged application path across a reachable %s load gap",
-  (gap) => {
+  "marks renderer paths unavailable for %s: %s",
+  (gap, unavailable, statement: string = 'require("./change.cjs");') => {
     const makeFile = (
       path: string,
       kind: JavaScriptArtifactFile["kind"] = "javascript",
@@ -290,14 +288,6 @@ it.each([
     const otherPage = makeFile("b/index.html", "html");
     const window =
       'const {BrowserWindow}=require("electron");new BrowserWindow().loadFile("index.html");';
-    const statement =
-      gap === "unknown-loader"
-        ? "require(process.env.CHANGE);"
-        : gap === "transitive-unselected"
-          ? 'require("./middle.cjs");'
-          : gap === "unreferenced"
-            ? ""
-            : `require("./${gap === "json" ? "change.json" : "change.cjs"}");`;
     const entry: AnalyzedJavaScriptArtifactFile =
       gap === "worker-failure"
         ? skippedEntry(target)
@@ -375,14 +365,9 @@ it.each([
       .nodes()
       .filter(({ kind }) => kind === "electron-renderer");
     expect(roles).toHaveLength(2);
-    const changed = !["read-inert", "unreferenced", "json", "missing"].includes(
-      gap,
-    );
     for (const [path, expected] of [
-      [main.path, changed ? null : "a/index.html"],
-      // Existing loader ownership also allows an unchecked source to import
-      // the other app's module; no process isolation has been established.
-      [other.path, changed ? null : "b/index.html"],
+      [main.path, unavailable ? null : "a/index.html"],
+      [other.path, unavailable ? null : "b/index.html"],
     ] as const) {
       const role = roles.find(({ observations }) =>
         observations.some(
@@ -392,15 +377,13 @@ it.each([
             evidence.location.value.source === path,
         ),
       );
-      expect(role?.observations).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            properties: expect.objectContaining({
-              resolved_path: expected,
-              resolution_status: expected === null ? "unavailable" : "resolved",
-            }),
+      expect(role?.observations).toContainEqual(
+        expect.objectContaining({
+          properties: expect.objectContaining({
+            resolved_path: expected,
+            resolution_status: expected === null ? "unavailable" : "resolved",
           }),
-        ]),
+        }),
       );
     }
   },
@@ -417,6 +400,7 @@ it("attaches sender validation to the innermost handler after a long minified li
   };
   const javascript = analyzeJavaScriptStaticSource(source);
   expect(javascript.electron.sender_validations).toHaveLength(1);
+
   const analysis = artifactAnalysisFixture([
     { file, javascript, semantic: null },
   ]);
@@ -429,6 +413,7 @@ it("attaches sender validation to the innermost handler after a long minified li
   const handlers = context.accumulator
     .nodes()
     .filter(({ kind }) => kind === "ipc-handler");
+  expect(handlers).toHaveLength(2);
   const validated = handlers.filter(({ observations }) =>
     observations.some(
       ({ properties }) =>
@@ -443,36 +428,33 @@ it("attaches sender validation to the innermost handler after a long minified li
   ).toBe(true);
 });
 
+const manifest = (path: string): AnalyzedJavaScriptArtifactFile => ({
+  file: { ...skippedFile(), path, kind: "package-json" },
+  javascript: null,
+  semantic: null,
+});
+
+const packageObservation = (
+  path: string,
+): JavaScriptArtifactAnalysis["packages"][number] => ({
+  path,
+  sha256: SHA256,
+  status: "included",
+  name: "fixture",
+  version: null,
+  main: null,
+  main_status: "default",
+  main_entrypoint: "index.js",
+  renderer_declarations: {},
+  renderer_entrypoint: null,
+  limitation: null,
+});
+
 it("projects package parse status from the package observation", () => {
-  const file = {
-    ...skippedFile(),
-    path: "package.json",
-    kind: "package-json" as const,
-  };
-  const entry: AnalyzedJavaScriptArtifactFile = {
-    file,
-    javascript: null,
-    semantic: null,
-  };
-  const analysis = {
-    ...artifactAnalysisFixture([entry]),
-    packages: [
-      {
-        path: file.path,
-        sha256: file.sha256,
-        status: "included" as const,
-        name: "fixture",
-        version: null,
-        main: null,
-        main_status: "default" as const,
-        main_entrypoint: "index.js",
-        renderer_declarations: {},
-        renderer_entrypoint: null,
-        limitation: null,
-      },
-    ],
-  };
-  const context = contextFor(analysis);
+  const path = "package.json";
+  const context = contextFor(
+    artifactAnalysisFixture([manifest(path)], [packageObservation(path)]),
+  );
   addJavaScriptArtifactFiles(context);
   const observation = context.accumulator
     .nodes()
@@ -483,4 +465,21 @@ it("projects package parse status from the package observation", () => {
     package_parse_status: "included",
     json_parse_status: null,
   });
+});
+
+it("selects the shallowest available manifest among many packages", () => {
+  const paths = [
+    ...Array.from(
+      { length: 8192 },
+      (_, i) => "group/" + String(i) + "/package.json",
+    ),
+    "z/package.json",
+    "y/package.json",
+    "node_modules/package.json",
+  ];
+  const analysis = artifactAnalysisFixture(
+    paths.map(manifest),
+    [...paths, "package.json"].map(packageObservation),
+  );
+  expect(applicationManifestPath(contextFor(analysis))).toBe("y/package.json");
 });

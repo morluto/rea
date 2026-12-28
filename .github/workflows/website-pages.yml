@@ -48,6 +48,23 @@ jobs:
           fi
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/*/
+            /.agents/skills/reverse-engineer-anything/
+            /.github/workflows/
+            /docs/
+            !/docs/releases/*.contributions.json
+            /scripts/*website*.py
+            /scripts/read-authored-skill-manifest.mjs
+            /scripts/lib/verifier-source-loader.mjs
+            /src/domain/result.ts
+            /src/domain/safeNonNegativeInteger.ts
+            /src/domain/skillManifest.ts
+            /src/domain/strictUtf8.ts
+            /website/
       - name: Set up Python for website assets
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -55,7 +72,7 @@ jobs:
           cache: pip
           cache-dependency-path: website/requirements.txt
       - name: Set up Node.js for skill discovery and Worker checks
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -64,7 +81,7 @@ jobs:
           npm ci --omit=dev --ignore-scripts
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libcairo2 fonts-dejavu-core
-          python3 -m pip install -r website/requirements.txt
+          python3 -m pip install --require-hashes --only-binary=:all: -r website/requirements.txt
       - name: Check shared HTML, links, assets and contributor workflows
         run: python3 scripts/website.py check
       - name: Record the published commit
@@ -81,7 +98,6 @@ jobs:
           PY
       - name: Configure Pages
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-      # upload-pages-artifact excludes dot directories, including .well-known.
       - name: Package the website including agent discovery
         run: |
           tar --dereference --hard-dereference --directory website/_site \
@@ -113,9 +129,20 @@ jobs:
       - name: Check out publishing configuration
         if: inputs.target == 'both'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.gitattributes
+            /.npmrc
+            /.nvmrc
+            /package.json
+            /package-lock.json
+            /tsconfig.json
+            /website/wrangler.toml
+            /website/worker.mjs
       - name: Set up Node.js for Wrangler
         if: inputs.target == 'both'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc

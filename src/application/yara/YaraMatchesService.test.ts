@@ -10,6 +10,7 @@ const SHA = "a".repeat(64);
 const report = (path: string): YaraMatches => ({
   artifact: { path, sha256: SHA, bytes: 4 },
   rule_files: [{ path: "/rules/a.yar", sha256: SHA, bytes: 10 }],
+  implementation: "yara",
   fast_scan: false,
   matches: [
     {
@@ -40,6 +41,11 @@ const provider = (value: YaraMatches) => {
   const inspect = vi.fn<YaraMatchesPort["inspect"]>(async () => ok(value));
   const port: YaraMatchesPort = {
     identity: { id: "yara.command", name: "yara command", version: null },
+    evidenceProvider: (implementation) => ({
+      id: "yara.command",
+      name: `${implementation} command`,
+      version: null,
+    }),
     close: async () => {},
     inspect,
   };

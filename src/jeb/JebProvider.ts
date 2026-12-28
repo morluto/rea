@@ -64,17 +64,12 @@ const JEB_CONNECTION_REMEDIATION = toolSetupRemediation(
 );
 
 export interface JebProviderOptions {
-  /** Caller environment carrying REA_JEB_MCP_URL. */
   readonly environment?: Readonly<Record<string, string | undefined>>;
-  /** Per-tools/call budget selected by REA_JEB_MCP_TIMEOUT_MS. */
   readonly requestTimeoutMs?: number;
-  /** Catalog discovery budget. Production uses the same REA_JEB_MCP_TIMEOUT_MS value. */
   readonly discoveryTimeoutMs?: number;
-  /** Injectable MCP boundary; defaults to the streamable HTTP client. */
   readonly connectionFactory?: JebMcpConnectionFactory;
 }
 
-/** Published JEB refusal facts; retain the original JSON alongside parsed facts. */
 const failure = z
   .object({
     success: z.literal(false),
@@ -126,7 +121,8 @@ const envelope = z.discriminatedUnion("success", [
   failure,
 ]);
 
-/** JEB runs in the user's own JVM; REA sets none of its memory limits. */
+type JebEngineTool = (typeof JEB_ENGINE_TOOLS)[JebOperation];
+
 const JEB_JVM: ExternalJvm = {
   program: "JEB's",
   role: "engine",
@@ -137,10 +133,6 @@ const JEB_JVM: ExternalJvm = {
   smaller: "select a smaller input",
 };
 
-/**
- * JEB's JVM out-of-memory report in a refusal it returned, read with the
- * shared JVM marker. JEB runs in the user's own JVM, so its heap is the limit.
- */
 const refusalExhaustion = (
   operation: JebOperation,
   refusal: z.infer<typeof failure>,
@@ -158,17 +150,18 @@ const refusalExhaustion = (
     `JEB reported that its Java virtual machine ran out of memory${threads ? " (unable to create a native thread)" : ""}. This is the engine's report and does not prove the exact allocation failure.`,
     null,
     {
+      measuredExhaustion: true,
       diagnostics: { ...diagnostics, jvm_exhaustion_area: area ?? null },
       remediationAction: externalJvmExhaustionRecovery(area, JEB_JVM),
     },
   );
 };
 
-/** Parse success/refusal once; operation-specific success data has its own owner. */
 const parseJebEnvelope = (
   payload: JsonValue,
   operation: JebOperation,
   endpoint: string,
+  engineTool: JebEngineTool,
   input?: Readonly<Record<string, JsonValue | undefined>>,
 ): Result<JsonValue, AnalysisError> => {
   const diagnostics = {
@@ -177,8 +170,6 @@ const parseJebEnvelope = (
     ...(input === undefined
       ? {}
       : {
-          // Typed optional request fields can carry undefined; JSON omission is
-          // established here before these selected inputs become diagnostics.
           input: Object.fromEntries(
             Object.entries(input).filter(
               (entry): entry is [string, JsonValue] => entry[1] !== undefined,
@@ -203,19 +194,27 @@ const parseJebEnvelope = (
     refusal.message,
     refusal.error?.code,
   ].find((value) => value !== undefined && value.trim().length > 0);
+  const projectCloseRequired =
+    engineTool === JEB_ENGINE_TOOLS.open_jeb_project &&
+    refusal.error?.recovery_required_before_retry === true &&
+    refusal.error.recovery_tool === "close_project";
   return err(
     new ProviderAdapterError("jeb", operation, {
       userMessage: reason ?? "The engine refused the request",
       diagnostics,
+      ...(projectCloseRequired
+        ? {
+            remediationAction:
+              "Ask the project owner to close the active project in their JEB client. Then retry open_jeb_project with the same path.",
+          }
+        : {}),
     }),
   );
 };
 
-/** Serve REA's JEB operations from a running engine client over MCP. */
 export class JebProvider implements JebAnalysisPort {
   readonly #connection: JebMcpConnection;
   readonly #endpoint: URL;
-  /** Caller-selected spelling, retained only after endpoint admission succeeds. */
   readonly #selectedEndpoint: string;
   #clientInformation:
     | Pick<z.infer<typeof clientInformation>, "version" | "gui_client">
@@ -279,7 +278,6 @@ export class JebProvider implements JebAnalysisPort {
       if (cause instanceof AnalysisError) {
         if (cause.cleanupIncomplete)
           throw this.#attributed("inspect_jeb_client", cause);
-        // The failure's owner, such as the discovery deadline, also owns the repair.
         const projected = projectAnalysisError(cause);
         return {
           status: "unavailable",
@@ -419,15 +417,13 @@ export class JebProvider implements JebAnalysisPort {
     signal: AbortSignal | undefined,
   ) {
     if (signal?.aborted === true) throw cancelledBy(operation, signal);
-    const payload = await this.#connection.call(
-      "get_client_information",
-      {},
-      signal,
-    );
+    const tool = JEB_ENGINE_TOOLS.inspect_jeb_client;
+    const payload = await this.#connection.call(tool, {}, signal);
     const information = clientInformation.parse(
       this.#requireSuccess(
         payload,
         operation,
+        tool,
         operation === "inspect_jeb_client" ? {} : undefined,
       ),
     );
@@ -469,15 +465,16 @@ export class JebProvider implements JebAnalysisPort {
     request: Extract<JebRequest, { operation: "open_jeb_project" }>,
     signal?: AbortSignal,
   ) {
+    const tool = JEB_ENGINE_TOOLS.open_jeb_project;
     const payload = await this.#connection.call(
-      "open_project",
+      tool,
       {
         file_path: request.input.path,
       },
       signal,
     );
     const opened = openProject.parse(
-      this.#requireSuccess(payload, request.operation, request.input),
+      this.#requireSuccess(payload, request.operation, tool, request.input),
     );
     const engine = await this.#engineForObservation(
       request,
@@ -507,8 +504,9 @@ export class JebProvider implements JebAnalysisPort {
     signal?: AbortSignal,
   ) {
     const { count, index, filter, parent_unit_path } = request.input;
+    const tool = JEB_ENGINE_TOOLS.list_jeb_units;
     const payload = await this.#connection.call(
-      "list_units",
+      tool,
       {
         count,
         index,
@@ -518,7 +516,7 @@ export class JebProvider implements JebAnalysisPort {
       signal,
     );
     const listed = listUnits.parse(
-      this.#requireSuccess(payload, request.operation, request.input),
+      this.#requireSuccess(payload, request.operation, tool, request.input),
     );
     const units = listed.units;
     const engine = await this.#engineForObservation(
@@ -534,8 +532,6 @@ export class JebProvider implements JebAnalysisPort {
       index,
       count,
       units,
-      // Only a short page that starts at the first unit holds every unit the
-      // selection matches; a later page omits the units before its index.
       coverage: index === 0 && units.length < count ? "complete" : "partial",
     });
     return ok(
@@ -558,8 +554,9 @@ export class JebProvider implements JebAnalysisPort {
     signal?: AbortSignal,
   ) {
     const { item_address, item_kind, unit_path } = request.input;
+    const tool = JEB_ENGINE_TOOLS.decompile_jeb_item;
     const payload = await this.#connection.call(
-      "decompile_code_item",
+      tool,
       {
         item_address,
         item_kind,
@@ -568,7 +565,7 @@ export class JebProvider implements JebAnalysisPort {
       signal,
     );
     const decompiled = decompiledItem.parse(
-      this.#requireSuccess(payload, request.operation, request.input),
+      this.#requireSuccess(payload, request.operation, tool, request.input),
     );
     const engine = await this.#engineForObservation(
       request,
@@ -599,19 +596,20 @@ export class JebProvider implements JebAnalysisPort {
   #requireSuccess(
     payload: JsonValue,
     operation: JebOperation,
+    engineTool: JebEngineTool,
     input?: Readonly<Record<string, JsonValue | undefined>>,
   ): JsonValue {
     const parsed = parseJebEnvelope(
       payload,
       operation,
       this.#selectedEndpoint,
+      engineTool,
       input,
     );
     if (!parsed.ok) throw parsed.error;
     return parsed.value;
   }
 
-  /** How JEB's raw MCP failures are reported for one operation. */
   #dialect(operation: JebOperation): ProviderFailureDialect {
     const diagnostics = { endpoint: this.#selectedEndpoint };
     return {
@@ -637,12 +635,6 @@ export class JebProvider implements JebAnalysisPort {
     };
   }
 
-  /**
-   * Report a classified failure under the REA operation that observed it. A
-   * shared MCP phase, such as catalog discovery or a tools/call, reports its
-   * own interruption under that phase; the operation and endpoint are added
-   * here, keeping the phase's cleanup ownership.
-   */
   #attributed(operation: JebOperation, failure: AnalysisError): AnalysisError {
     if (failure instanceof JebMcpCleanupFailure)
       return analysisErrorWithCleanupDependencies(

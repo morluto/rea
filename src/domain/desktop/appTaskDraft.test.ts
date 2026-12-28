@@ -4,18 +4,43 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { JsonValue } from "../jsonValue.js";
+import { evaluateTaskChecks } from "./appTaskChecks.js";
 import { draftTaskFiles, type TaskDraftFile } from "./appTaskDraft.js";
 import {
+  draftFile,
   draftOf,
   expectedValueCheck,
   passing as passingChecks,
   statePath,
   xml,
 } from "./appTaskDraft.fixture.js";
+import { innermost } from "./appTaskDraftNamed.js";
 import { leftOutFiles } from "./appExportUnowned.js";
 import type { DesktopStatePath } from "./desktopState.js";
 import { xmlView } from "./stateFormats.js";
 import { locatePointer } from "./viewPointer.js";
+
+describe("innermost draft pointers", () => {
+  it("keeps empty and single-pointer inputs", () => {
+    expect(innermost([])).toEqual([]);
+    expect(innermost([""])).toEqual([""]);
+  });
+
+  it("drops listed containers and keeps duplicate leaves in input order", () => {
+    expect(
+      innermost(["/ab", "/a/x", "/a", "", "/a/x/deep", "/a/z", "/a/x/deep"]),
+    ).toEqual(["/ab", "/a/x/deep", "/a/z", "/a/x/deep"]);
+  });
+
+  it("uses slash boundaries while preserving escaped separators", () => {
+    expect(innermost(["/a~1b", "/a", "/a/b", "/a~0b", "/ab"])).toEqual([
+      "/a~1b",
+      "/a/b",
+      "/a~0b",
+      "/ab",
+    ]);
+  });
+});
 
 type Format = DesktopStatePath["format"];
 
@@ -90,6 +115,38 @@ it("omits checks for a lock left out of a selected folder but retains an explici
 });
 
 describe("draftTaskFiles", () => {
+  it.each([
+    ["text", text("milk", "bread"), text("milk")],
+    ["json", { theme: "dark", wrap: true }, { theme: "dark" }],
+    ["keyfile", { groups: { ui: { wrap: "1" } } }, { groups: { ui: {} } }],
+  ] as const)(
+    "keeps the %s document when only its contents were removed",
+    (format, before, after) => {
+      const file = "Documents/list";
+      const { suggested } = draftFile(file, format, before, after);
+      expect(passingChecks(file, before, suggested, format)).toContain(false);
+      expect(passingChecks(file, after, suggested, format)).not.toContain(
+        false,
+      );
+      const missing = evaluateTaskChecks(
+        suggested.map((check, index) => ({ ...check, id: String(index) })),
+        new Map(),
+      );
+      expect(missing.some(({ passed }) => !passed)).toBe(true);
+    },
+  );
+
+  it("retains the file check within a full page of removals", () => {
+    const file = "Documents/settings.json";
+    const before = Object.fromEntries(
+      Array.from({ length: 11 }, (_, index) => [String(index), true]),
+    );
+    const { suggested } = draftFile(file, "json", before, {});
+    expect(suggested).toHaveLength(10);
+    expect(suggested).toContainEqual({ kind: "file_present", file });
+    expect(passingChecks(file, before, suggested, "json")).toContain(false);
+  });
+
   it("suggests the lines a document gained and lost, and leaves the app's state without views", () => {
     const [state, document] = draft({
       "Documents/todo.txt": path(
@@ -391,7 +448,6 @@ describe("draftTaskFiles for an AbiWord document", () => {
       "pointer" in check ? [check.pointer] : [],
     );
     expect(pointers).toHaveLength(suggested.length);
-    // AbiWord stamps its save time as asctime does: Thu Nov  5 09:20:31 2026.
     expect(
       suggested.filter(
         (check) =>
@@ -400,7 +456,6 @@ describe("draftTaskFiles for an AbiWord document", () => {
           check.value.includes("09:20:31"),
       ),
     ).toEqual([]);
-    // Every check names the elements it goes through, so a reordered save keeps it.
     for (const pointer of pointers) {
       const located = locatePointer(after, pointer, "xml");
       expect([pointer, located.byPosition]).toEqual([pointer, []]);
@@ -575,7 +630,6 @@ describe("draftTaskFiles for runs with attributes", () => {
   });
 });
 
-/** Whether each check a draft suggests passes on a view of its file, XML unless another format is given. */
 const passing = (
   file: string,
   suggested: TaskDraftFile["suggested"] | undefined,
@@ -685,7 +739,6 @@ describe("draftTaskFiles for runs added or removed whole", () => {
 
 describe("draftTaskFiles for text in an element its tag names alone", () => {
   const LAYER = "/root/children/[name=g][@inkscape:label=Layer 1]";
-  // Body text that makes the layer's whole text longer than a draft compares.
   const BODY = "The bake sale opens at nine in the school hall. ".repeat(50);
   const poster = (
     attributes: Record<string, string>,
@@ -739,7 +792,6 @@ describe("draftTaskFiles for text in an element its tag names alone", () => {
       ),
     ).toEqual([[true], [true], [false]]);
 
-    // An attribute the edit changed names nothing, so no text check is drafted.
     const [renamed] = draft({
       "Pictures/poster.svg": path(
         "document",
@@ -794,7 +846,6 @@ describe("draftTaskFiles for text in an element its tag names alone", () => {
       ),
     );
 
-    // Inkscape's own save names its headline by the id among two texts, ahead of its tspan's id.
     const [before, after] = await Promise.all(
       ["before", "after"].map(async (end) =>
         xmlView(
@@ -905,7 +956,6 @@ describe("draftTaskFiles for elements added whole holding text", () => {
         pointer,
         value,
       });
-      // A paragraph the section's own check covers is a run of its text; one checked apart is counted.
       expect(file?.suggested.slice(1)).toEqual(
         pointer.endsWith("[@xid=7]")
           ? [
@@ -967,7 +1017,8 @@ describe("draftTaskFiles for elements without text beside a text edit", () => {
         edited: ["Hello there"],
         imageCheck: {
           kind: "value_absent",
-          pointer: `${paragraph}/children/[name=draw:frame]`,
+          pointer:
+            "/entries/[name=content.xml][format=xml]/view/root/children/[name=text:p][@n=a]/children/[name=draw:frame]",
         },
         textOnly: ["Hello there", image],
       },
@@ -1365,14 +1416,12 @@ describe("draftTaskFiles with partial evidence", () => {
   });
 });
 
-/** An element of REA's XML view. */
 const xmlElement = (
   name: string,
   attributes: Record<string, string> = {},
   children: JsonValue[] = [],
 ): JsonValue => ({ name, attributes, children });
 
-/** A zip view's entry, read, under a name. */
 const zipEntry = (
   name: string,
   format: string,
@@ -1409,7 +1458,7 @@ describe("draftTaskFiles archives added to whole", () => {
     expect(checks).toContainEqual(
       expectedValueCheck(
         file,
-        "/entries/[name=a.json]/view/element/label",
+        "/entries/[name=a.json][format=json]/view/element/label",
         "keep",
       ),
     );
@@ -1447,12 +1496,12 @@ describe("draftTaskFiles archives added to whole", () => {
       ),
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/added/x",
+        "/entries/[name=a.json][format=json]/view/added/x",
         1,
       ),
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=new.json]/view/y/0",
+        "/entries/[name=new.json][format=json]/view/y/0",
         2,
       ),
     ]);
@@ -1478,12 +1527,12 @@ describe("draftTaskFiles archives added to whole", () => {
     expect(file?.suggested).toEqual([
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/items",
+        "/entries/[name=a.json][format=json]/view/items",
         [],
       ),
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/meta",
+        "/entries/[name=a.json][format=json]/view/meta",
         {},
       ),
     ]);
@@ -1557,7 +1606,8 @@ describe("draftTaskFiles archive elements by identity", () => {
       {
         kind: "value_absent",
         file: "Documents/plate.zip",
-        pointer: `${objects}/[name=Object][@name=Hole]`,
+        pointer:
+          "/entries/[name=Document.xml][format=xml]/view/root/children/[name=Object][@name=Hole]",
       },
     ]);
   });
@@ -1588,7 +1638,6 @@ describe("draftTaskFiles archive elements by identity", () => {
   });
 });
 
-/** The checks drafted for `list.xml` in an archive whose `item` elements change. */
 const itemChecks = (before: JsonValue[], after: JsonValue[]) => {
   const list = (items: JsonValue[]) =>
     listing([
@@ -1682,7 +1731,7 @@ describe("draftTaskFiles archive entries without a view, and type changes", () =
     expect(file?.suggested).toEqual([
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=null.json]/view",
+        "/entries/[name=null.json][format=json]/view",
         null,
       ),
     ]);
@@ -1714,7 +1763,7 @@ describe("draftTaskFiles archive entries without a view, and type changes", () =
     expect(file?.suggested).toEqual([
       expectedValueCheck(
         "Documents/a.zip",
-        "/entries/[name=a.json]/view/items/[name=x]/name",
+        "/entries/[name=a.json][format=json]/view/items/[name=x]/name",
         "x",
       ),
     ]);
@@ -1787,7 +1836,8 @@ describe("draftTaskFiles archives", () => {
       {
         kind: "value_absent",
         file: "Documents/plate.FCStd",
-        pointer: `${objects}/[name=Object][@name=Sketch]`,
+        pointer:
+          "/entries/[name=Document.xml][format=xml]/view/root/children/[name=Objects]/children/[name=Object][@name=Sketch]",
       },
       expectedValueCheck(
         "Documents/plate.FCStd",

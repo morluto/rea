@@ -7,9 +7,6 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { Client } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-
 import { parseEvidence } from "../../../dist/domain/evidence.js";
 import { harmonyApplicationProjectionResultSchema } from "../../../dist/domain/harmony/harmonyApplication.js";
 import fixture from "../../fixtures/harmony/pipeline.json" with { type: "json" };
@@ -17,10 +14,8 @@ import {
   VerifierFixture,
   withVerifierFixture,
 } from "../../lib/verifier-fixture.mjs";
-import {
-  completeEvidenceCliArguments,
-  completeEvidenceClient,
-} from "../../lib/complete-evidence.mjs";
+import { completeEvidenceCliArguments } from "../../lib/complete-evidence.mjs";
+import { withLoggedVerifierMcpClient } from "../../lib/verifier-mcp-owner.mjs";
 
 const repository = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const hap = process.env.REA_HARMONY_TEST_HAP;
@@ -149,25 +144,13 @@ await withVerifierFixture(workspaceFixture, async () => {
   );
   console.log("PASS CLI project_harmony_application_graph");
 
-  const transport = new StdioClientTransport({
-    command: process.execPath,
-    args: [entrypoint, "mcp"],
+  const mcpOptions = {
+    entrypoint,
     cwd: repository,
     env: process.env,
-    stderr: "pipe",
-  });
-  let stderr = "";
-  transport.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-  const client = completeEvidenceClient(
-    new Client({
-      name: "rea-real-harmony-verifier",
-      version: "1",
-    }),
-  );
-  try {
-    await client.connect(transport, { timeout: 30_000 });
+    name: "rea-real-harmony-verifier",
+  };
+  await withLoggedVerifierMcpClient(mcpOptions, async (client) => {
     await client.listTools();
     const opened = await client.callTool(
       { name: "open_binary", arguments: { path } },
@@ -229,10 +212,5 @@ await withVerifierFixture(workspaceFixture, async () => {
       "MCP workflow must preserve source bytes",
     );
     console.log("PASS MCP close and unchanged source bytes");
-  } catch (cause) {
-    process.stderr.write(stderr);
-    throw cause;
-  } finally {
-    await client.close();
-  }
+  });
 });

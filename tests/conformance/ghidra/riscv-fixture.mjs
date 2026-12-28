@@ -15,7 +15,6 @@ const FLOAT_ABI_SOURCES = [
   "./riscv-isa-probe.S",
 ];
 
-/** One build per float ABI the lane verifies, plus ESP-IDF's flash layout. */
 const BUILDS = {
   double: {
     sources: ["../c/riscv.c", "./riscv-probe.S"],
@@ -23,23 +22,19 @@ const BUILDS = {
     mabi: (bits) => (bits === 32 ? "ilp32d" : "lp64d"),
     flags: 5,
   },
-  // ESP-IDF's ESP32-C2 and C3 base string, built ilp32 as ESP-IDF does.
   soft: {
     sources: FLOAT_ABI_SOURCES,
-    // Compiled alone with -mno-relax, so the linker keeps their auipc+jalr calls.
     unrelaxed: ["../c/riscv-noreturn.c", "./riscv-noreturn-proof.S"],
     march: () => "rv32imc_zicsr_zifencei",
     mabi: () => "ilp32",
     flags: 1,
   },
-  // ESP-IDF 5.5's ESP32-H4 base string, built ilp32f as ESP-IDF does.
   single: {
     sources: FLOAT_ABI_SOURCES,
     march: () => "rv32imafc_zicsr_zifencei",
     mabi: () => "ilp32f",
     flags: 3,
   },
-  // The same build with the shapes __rea_ilp32f cannot express.
   unmodelled: {
     sources: [...FLOAT_ABI_SOURCES, "../c/riscv-float-abi-empty.cpp"],
     march: () => "rv32imafc_zicsr_zifencei",
@@ -47,8 +42,6 @@ const BUILDS = {
     defines: ["REA_RISCV_ABI_UNMODELLED"],
     flags: 3,
   },
-  // ESP-IDF's ESP32-C6 base string and flash layout: the NOBITS
-  // .flash_rodata_dummy reserves .flash.text's addresses.
   esp: {
     sources: ["../c/riscv-esp-layout.c"],
     march: () => "rv32imac_zicsr_zifencei",
@@ -57,7 +50,6 @@ const BUILDS = {
     entry: "rea_riscv_esp_entry",
     linkerScript: "../esp/esp32c6-shared-window.ld",
   },
-  // The same image with the reservation first in the section table.
   "esp-reservation-first": {
     sources: ["../c/riscv-esp-layout.c"],
     march: () => "rv32imac_zicsr_zifencei",
@@ -66,7 +58,6 @@ const BUILDS = {
     entry: "rea_riscv_esp_entry",
     linkerScript: "../esp/esp32c6-reservation-first.ld",
   },
-  // The same image with the reservation named like the default address space.
   "esp-reservation-named-ram": {
     sources: ["../c/riscv-esp-layout.c"],
     march: () => "rv32imac_zicsr_zifencei",
@@ -75,8 +66,6 @@ const BUILDS = {
     entry: "rea_riscv_esp_entry",
     linkerScript: "../esp/esp32c6-reservation-named-ram.ld",
   },
-  // The same image with the reservation and a disjoint section named like the
-  // preparation's temporary blocks.
   "esp-edge-names": {
     sources: ["../c/riscv-esp-layout.c"],
     march: () => "rv32imac_zicsr_zifencei",
@@ -93,7 +82,6 @@ const readerOptions = {
   maxBuffer: 1024 * 1024,
 };
 
-/** Independent reading of LLVM readelf's `-h -l -S -s -A` report. */
 const readRiscvElf = async (reader, path, run = execute) => {
   const { stdout, stderr } = await run(
     reader,
@@ -121,7 +109,6 @@ const readRiscvElf = async (reader, path, run = execute) => {
     executable: flags.includes("X"),
   }));
   assert.ok(sections.length > 0, "Missing readelf section table");
-  // LLVM readelf prints each attribute as Tag, TagName and Value lines.
   const arch = field(/TagName: arch\s*\n\s*Value: (\S+)\s*$/gmu, "arch");
   const [base, ...tokens] = arch.split("_");
   const declared = /^rv(32|64)([ie])/u.exec(base);
@@ -144,7 +131,6 @@ const readRiscvElf = async (reader, path, run = execute) => {
   };
 };
 
-/** REA's section-overlap fact, recomputed from LLVM readelf's section table. */
 const sectionOverlapOf = (sections) => {
   const hex = (value) => `0x${value.toString(16)}`;
   const allocated = sections.filter(
@@ -192,10 +178,6 @@ const sha256 = async (path) =>
     .update(await readFile(path))
     .digest("hex");
 
-/**
- * Build and independently inspect a source-owned ELF; never execute it. The
- * variant is a float ABI, or `unmodelled` for the refused single-float build.
- */
 export async function buildRiscvFixture(directory, bits, buildOptions = {}) {
   const {
     variant = "double",
@@ -254,7 +236,6 @@ export async function buildRiscvFixture(directory, bits, buildOptions = {}) {
       ? []
       : [
           `-Wl,-T,${fileURLToPath(new URL(build.linkerScript, import.meta.url))}`,
-          // ESP-IDF's reservation overlaps the code it reserves by design.
           "-Wl,--no-check-sections",
         ]),
     ...sources,
@@ -293,7 +274,6 @@ export async function buildRiscvFixture(directory, bits, buildOptions = {}) {
     `Compiler did not declare RVC and the ${variant} build's float ABI`,
   );
   assert.equal(elf.isa.xlen, bits);
-  // Every source-owned global; the verifier asserts the ones it needs.
   const symbols = {};
   for (const [, value, name] of elf.stdout.matchAll(
     /^\s*\d+:\s+([\da-f]+)\s+\d+\s+(?:FUNC|OBJECT)\s+GLOBAL\s+\S+\s+\d+\s+(rea_riscv_\w+)\s*$/gmu,
@@ -301,7 +281,6 @@ export async function buildRiscvFixture(directory, bits, buildOptions = {}) {
     assert.equal(symbols[name], undefined, `Ambiguous readelf symbol ${name}`);
     symbols[name] = `0x${BigInt(`0x${value}`).toString(16)}`;
   }
-  // Linker-script symbols, with the section index or ABS that readelf reports.
   const linkerSymbols = {};
   for (const [, value, section, name] of elf.stdout.matchAll(
     /^\s*\d+:\s+([\da-f]+)\s+0\s+NOTYPE\s+GLOBAL\s+\S+\s+(ABS|\d+)\s+(_\w+)\s*$/gmu,
@@ -344,11 +323,6 @@ export async function buildRiscvFixture(directory, bits, buildOptions = {}) {
   };
 }
 
-/**
- * Link the same objects again without symbols or DWARF. Every allocated
- * section must keep its address and bytes, so the typed build's symbol
- * addresses locate the same code in the stripped image.
- */
 export async function stripRiscvFixture(directory, typed, run = execute) {
   const path = join(
     directory,
@@ -405,7 +379,6 @@ export async function stripRiscvFixture(directory, typed, run = execute) {
 
 const DW_AT_language = 0x13;
 const DW_TAG_compile_unit = 0x11;
-/** Fixed value sizes of the DWARF 4 and 5 forms a 32-bit unit may use. */
 const FIXED_FORM_BYTES = new Map([
   [0x05, 2],
   [0x06, 4],
@@ -435,9 +408,7 @@ const FIXED_FORM_BYTES = new Map([
   [0x2b, 3],
   [0x2c, 4],
 ]);
-// Forms whose value is one ULEB128 or SLEB128 number.
 const LEB_FORMS = new Set([0x0d, 0x0f, 0x15, 0x1a, 0x1b, 0x22, 0x23]);
-// Forms whose ULEB128 length precedes that many bytes.
 const BLOCK_FORMS = new Set([0x09, 0x18]);
 
 const leb = (bytes, at, end) => {
@@ -452,12 +423,6 @@ const leb = (bytes, at, end) => {
   assert.fail("Truncated DWARF LEB128 value");
 };
 
-/**
- * Rewrite the DW_AT_language of every C compile unit, so the same code reads
- * as another language; assembly units keep theirs. Only 32-bit DWARF 4 and 5
- * units with a data1 or data2 language are rewritten, and any other shape
- * fails, because each value offset is computed from the unit's abbreviations.
- */
 export async function relabelRiscvFixtureLanguage(directory, typed, language) {
   const path = join(
     directory,
@@ -473,14 +438,13 @@ export async function relabelRiscvFixtureLanguage(directory, typed, language) {
   };
   const info = section(".debug_info");
   const abbrev = section(".debug_abbrev");
-  /** The attribute forms of the compile-unit abbreviation at this offset. */
   const unitForms = (offset, code) => {
     let at = abbrev.start + offset;
     for (;;) {
       const entry = leb(bytes, at, abbrev.end);
       assert.notEqual(entry.value, 0, "Compile-unit abbreviation not found");
       const tag = leb(bytes, entry.next, abbrev.end);
-      at = tag.next + 1; // DW_CHILDREN_*
+      at = tag.next + 1;
       const attributes = [];
       for (;;) {
         const name = leb(bytes, at, abbrev.end);
@@ -522,7 +486,6 @@ export async function relabelRiscvFixtureLanguage(directory, typed, language) {
           `DW_AT_language form ${form}`,
         );
         const read = form === 0x0b ? bytes[at] : bytes.readUInt16LE(at);
-        // C89, C, C99, C11 and C17; assembly (0x8001) keeps its label.
         if ([0x01, 0x02, 0x0c, 0x1d, 0x2c].includes(read)) {
           assert.ok(form === 0x05 || language <= 0xff, "Language does not fit");
           if (form === 0x0b) bytes[at] = language;

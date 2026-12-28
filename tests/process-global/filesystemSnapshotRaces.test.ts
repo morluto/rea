@@ -1,4 +1,4 @@
-import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { afterEach, expect, it, vi } from "vitest";
@@ -97,8 +97,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
           race.controller?.abort(race.reason);
         });
       }
-      // The selected directory's next lstat is snapshotRoots' post-enumeration
-      // identity check. The deletion itself happens in that lstat wrapper.
       return directory;
     },
   };
@@ -162,7 +160,6 @@ const withTemporaryRoot = async <Value>(
     return await run(root);
   } finally {
     resetRace();
-    await rm(root, { recursive: true, force: true });
   }
 };
 

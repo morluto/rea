@@ -8,12 +8,14 @@ import {
 import { z } from "zod";
 import { uniqueSorted } from "../canonicalOrdering.js";
 import { ok } from "../result.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
+import {
+  createAnalysisViewResultReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import {
   wasmArtifactSchema,
   wasmArtifactMatchesSubject,
 } from "../wasm/wasmArtifact.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
@@ -24,12 +26,11 @@ import {
   type AnalysisViewCoverage,
 } from "./analysisViewCoverage.js";
 import {
-  analysisTextPage,
   analysisTextPageItemSchema,
+  byteBoundedTextItemViewSteps,
 } from "./analysisViewText.js";
 import { evidenceSubjectTarget } from "../evidence.js";
 
-/** Source forms and text from completed WASM Evidence; this never executes a VM. */
 export const wasmViewRequestSchema = z.strictObject({
   kind: z.literal("wasm"),
   facet: z.enum([
@@ -56,7 +57,6 @@ export const wasmViewItemSchema = z.union([
   analysisTextPageItemSchema,
 ]);
 
-/** Counts are observations of the completed producer, independent of runtime semantics. */
 export const wasmSummarySchema = z.strictObject({
   bytes: wasmArtifactSchema.shape.artifact.shape.bytes,
   validation: wasmArtifactSchema.shape.validation,
@@ -78,16 +78,24 @@ export const wasmSummarySchema = z.strictObject({
   limitation_count: z.int().nonnegative(),
 });
 
+type WasmView = z.output<typeof wasmViewRequestSchema>;
+
+export const isWasmTextFacet = (
+  facet: WasmView["facet"],
+): facet is "wat" | "headers" | "details" =>
+  facet === "wat" || facet === "headers" || facet === "details";
+
 const readWasmArtifact = createAnalysisViewResultReader(wasmArtifactSchema);
 
-/** Read the exact retained WABT forms with source identity and explicit uncertainty. */
-export const projectWasmArtifactView = (
+function* projectWasmArtifactViewSteps(
   parent: AnalysisViewParent,
   admitted: AdmittedView,
-) => {
-  const view = ownedView<
-    SummaryAnalysisView | z.output<typeof wasmViewRequestSchema>
-  >(admitted, "summary", "wasm");
+) {
+  const view = ownedView<WasmView | SummaryAnalysisView>(
+    admitted,
+    "summary",
+    "wasm",
+  );
   if (view === undefined)
     return invalidAnalysisView(
       "WASM Evidence supports summary and wasm views.",
@@ -154,14 +162,13 @@ export const projectWasmArtifactView = (
       );
     return result(report.tool_profile, completeWithinViewCoverage(1));
   }
-  if (
-    view.facet === "wat" ||
-    view.facet === "headers" ||
-    view.facet === "details"
-  ) {
+  if (isWasmTextFacet(view.facet)) {
     const text = view.facet === "wat" ? report.wat.text : report[view.facet];
-    const page = analysisTextPage(text, view.offset, view.limit, view.facet);
-    return page.ok ? result(page.value.item, page.value.coverage) : page;
+    return yield* byteBoundedTextItemViewSteps(
+      text,
+      { kind: "wasm" as const, view, ...shared },
+      view.facet,
+    );
   }
   const rows = report[view.facet];
   type Row = (typeof rows)[number];
@@ -173,6 +180,23 @@ export const projectWasmArtifactView = (
     context,
     `WASM ${view.facet}`,
   );
-  // The selector returns a subset of one homogeneous facet.
   return result(page.items as typeof rows, page.coverage);
+}
+
+export function* prepareWasmTextProjector(
+  parent: AnalysisViewParent,
+  view: WasmView,
+) {
+  const result = yield* projectWasmArtifactViewSteps(parent, view);
+  return () => result;
+}
+
+export const projectWasmArtifactView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const steps = projectWasmArtifactViewSteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

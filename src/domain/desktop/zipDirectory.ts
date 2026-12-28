@@ -6,6 +6,7 @@ import {
   ZIP64_END,
   ZIP64_LOCATOR,
   ZIP_EOCD_BYTES,
+  ZIP_DIRECTORY_SIGNATURE,
   readZip64DirectoryRecord,
   readZip64Locator,
   zip64EndRecordOffsets,
@@ -13,32 +14,36 @@ import {
   zip64LocatorUsesSingleVolume,
   zipEndOfCentralDirectoryCandidates,
   zipEndUsesSingleVolume,
+  type ZipEndOfCentralDirectory,
 } from "../zipEndOfCentralDirectory.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
-import { readZipCentralExtent } from "../zip/zipCentralHeader.js";
+import {
+  ZIP_CENTRAL_HEADER,
+  readZipCentralExtent,
+} from "../zip/zipCentralHeader.js";
 import { ZIP_EXTRA_FIELD, lastZipExtraField } from "../zip/zipExtraFields.js";
+import type { ZipLocalRecord } from "../zip/zipMemberRegion.js";
 
 const UTF8_NAME = 0x800;
 const UNIX_TYPE = 0o170000;
 const UNIX_DIRECTORY = 0o040000;
 const MSDOS_DIRECTORY = 0x10;
-/** An archive's central directory read a record at a time, bounded to the records it keeps. */
 export interface ZipDirectory {
-  /** Where the directory begins; the bytes before it hold the entries. */
   readonly start: number;
-  /** The directory offset the end record declares, which readers compare with `start` to allow for prepended data. */
   readonly declaredOffset: number;
-  /** The first file entries' records, as stored, in directory order. */
   readonly records: readonly Uint8Array[];
-  /** File entries the directory lists, directories left out. */
   readonly count: number;
+  readonly centralRecordCount: number;
+  readonly memberCoverage?: {
+    readonly locals: readonly ZipLocalRecord[];
+    readonly zip64: boolean;
+  };
 }
 
-/** Where the directory ends, how long it is and the offset it declares, from the end record and any Zip64 one. */
-const directoryEnd = (reader: BinaryReader) => {
-  const found = zipEndOfCentralDirectoryCandidates(reader.bytes).next();
-  if (found.done === true) return undefined;
-  const eocd = found.value;
+const directoryCandidate = (
+  reader: BinaryReader,
+  eocd: ZipEndOfCentralDirectory,
+) => {
   const end = eocd.offset;
   const { totalEntries, directorySize, directoryOffset } = eocd;
   const classic =
@@ -51,7 +56,6 @@ const directoryEnd = (reader: BinaryReader) => {
         }
       : undefined;
   const locatorOffset = end - ZIP64_LOCATOR.bytes;
-  // Like Python's zipfile, follow a locator whether or not the classic record defers to it.
   const locator = readZip64Locator(reader, locatorOffset);
   if (locator === undefined) return classic;
   for (const at of zip64EndRecordOffsets(locator.recordOffset, locatorOffset)) {
@@ -71,7 +75,6 @@ const directoryEnd = (reader: BinaryReader) => {
       entries: record.value.totalEntries,
     };
   }
-  // Keep the classic values for a stray locator when the classic record is complete.
   const limits = ZIP_CLASSIC_DIRECTORY_LIMITS;
   const deferred =
     totalEntries === limits.count ||
@@ -80,7 +83,40 @@ const directoryEnd = (reader: BinaryReader) => {
   return deferred ? undefined : classic;
 };
 
-/** Where one record's name and extra field lie in the archive, and its flags. */
+const validDirectorySuffix = (
+  reader: BinaryReader,
+  at: number,
+  end: number,
+): boolean => {
+  const layout = ZIP_DIRECTORY_SIGNATURE;
+  return (
+    at === end ||
+    (end - at >= layout.bytes &&
+      reader.u32(at) === layout.signature &&
+      at + layout.bytes + reader.u16(at + layout.sizeOffset) === end)
+  );
+};
+
+const directoryEnd = (reader: BinaryReader) => {
+  let empty: ReturnType<typeof directoryCandidate>;
+  for (const eocd of zipEndOfCentralDirectoryCandidates(reader.bytes)) {
+    const candidate = directoryCandidate(reader, eocd);
+    if (candidate === undefined) continue;
+    const { end, size, entries } = candidate;
+    const start = end - size;
+    if (start < 0 || entries * BigInt(ZIP_CENTRAL_HEADER.bytes) > BigInt(size))
+      continue;
+    if (entries === 0n) {
+      if (empty === undefined && validDirectorySuffix(reader, start, end))
+        empty = candidate;
+      continue;
+    }
+    const first = readZipCentralExtent(reader, start, end);
+    if (first.ok) return { ...candidate, first };
+  }
+  return empty === undefined ? undefined : { ...empty, first: undefined };
+};
+
 interface RecordName {
   readonly name: number;
   readonly extra: number;
@@ -88,13 +124,10 @@ interface RecordName {
   readonly flags: number;
 }
 
-/** The usable last Unicode Path, or null when the extra block is malformed. */
 const unicodePath = (
   reader: BinaryReader,
   { name, extra, comment, flags }: RecordName,
 ): Uint8Array | undefined | null => {
-  // zip.js indexes extra fields by ID with Map.set: the last occurrence
-  // replaces earlier ones, even when that last claim fails validation.
   const selected = lastZipExtraField(
     reader,
     extra,
@@ -113,11 +146,6 @@ const unicodePath = (
     : undefined;
 };
 
-/**
- * Whether an entry's name, as REA decodes it, ends in a slash; undefined when
- * its extra block is malformed or its name must be UTF-8 and is not. A plain
- * CP437 name is judged by its last byte, so most records are read without allocating.
- */
 const endsInSlash = (
   reader: BinaryReader,
   record: RecordName,
@@ -136,53 +164,94 @@ const endsInSlash = (
   return decodeUtf8PreservingBomOrNull(utf8)?.endsWith("/");
 };
 
-/**
- * Read an archive's central directory a record at a time, keeping the first
- * `keep` file entries' records and counting the rest, so no more than those is
- * ever parsed into entries. Directories are told apart as zip.js tells them: a
- * final slash, a Unix directory mode, or the MS-DOS attribute. Undefined when
- * the directory cannot be found or a record in it is malformed.
- */
+const isDirectory = (
+  reader: BinaryReader,
+  at: number,
+  record: RecordName,
+): boolean | undefined => {
+  const slash = endsInSlash(reader, record);
+  if (slash !== false) return slash;
+  const external = reader.u32(at + 38);
+  return (
+    ((external >>> 16) & UNIX_TYPE) === UNIX_DIRECTORY ||
+    (reader.u16(at + 4) >> 8 === 0 && (external & MSDOS_DIRECTORY) !== 0)
+  );
+};
+
+const needsZip64Fields = (
+  compressedSize: number,
+  uncompressedSize: number,
+  localOffset: number,
+) =>
+  compressedSize === ZIP_CLASSIC_DIRECTORY_LIMITS.size ||
+  uncompressedSize === ZIP_CLASSIC_DIRECTORY_LIMITS.size ||
+  localOffset === ZIP_CLASSIC_DIRECTORY_LIMITS.offset;
+
 export const scanZipDirectory = (
   bytes: Uint8Array,
   keep: number,
+  options?: { readonly payloadDirectories?: boolean },
 ): ZipDirectory | undefined => {
+  const payloadDirectories = options?.payloadDirectories === true;
   const reader = BinaryReader.fromView(bytes, true, "zip");
   const located = directoryEnd(reader);
   if (located === undefined) return undefined;
   const start = located.end - located.size;
-  if (start < 0) return undefined;
   const records: Uint8Array[] = [];
+  const locals: ZipLocalRecord[] | undefined = payloadDirectories
+    ? []
+    : undefined;
+  let zip64 = false;
   let count = 0;
-  let seen = 0;
-  for (let at = start; at < located.end;) {
-    const extent = readZipCentralExtent(reader, at, located.end);
-    if (!extent.ok) return undefined;
+  const total = Number(located.entries);
+  let at = start;
+  for (let seen = 0; seen < total; seen += 1) {
+    const extent =
+      seen === 0
+        ? located.first
+        : readZipCentralExtent(reader, at, located.end);
+    if (!extent?.ok) return undefined;
     const { name, extra, comment, next } = extent.value;
-    const slash = endsInSlash(reader, {
-      name,
-      extra,
-      comment,
-      flags: reader.u16(at + 8),
-    });
-    if (slash === undefined) return undefined;
-    const external = reader.u32(at + 38);
-    const directory =
-      slash ||
-      ((external >>> 16) & UNIX_TYPE) === UNIX_DIRECTORY ||
-      (reader.u16(at + 4) >> 8 === 0 && (external & MSDOS_DIRECTORY) !== 0);
-    if (!directory) {
+    const flags = reader.u16(at + 8);
+    const directory = isDirectory(reader, at, { name, extra, comment, flags });
+    if (directory === undefined) return undefined;
+    const compressedSize = reader.u32(
+      at + ZIP_CENTRAL_HEADER.compressedSizeOffset,
+    );
+    const uncompressedSize = reader.u32(
+      at + ZIP_CENTRAL_HEADER.uncompressedSizeOffset,
+    );
+    if (locals !== undefined && locals.length < keep) {
+      const localOffset = reader.u32(at + ZIP_CENTRAL_HEADER.localHeaderOffset);
+      zip64 ||= needsZip64Fields(compressedSize, uncompressedSize, localOffset);
+      locals.push({
+        offset: localOffset,
+        compressedSize,
+        uncompressedSize,
+        crc32: reader.u32(at + 16),
+        zip64: false,
+        dataDescriptor: (flags & 0x8) !== 0,
+      });
+    }
+    const carriesBytes = compressedSize !== 0 || uncompressedSize !== 0;
+    if (!directory || (payloadDirectories && carriesBytes)) {
       count += 1;
       if (records.length < keep) records.push(bytes.subarray(at, next));
     }
-    seen += 1;
     at = next;
   }
-  if (BigInt(seen) !== located.entries) return undefined;
-  return { start, declaredOffset: located.declaredOffset, records, count };
+  if (total > 0 && !validDirectorySuffix(reader, at, located.end))
+    return undefined;
+  return {
+    start,
+    declaredOffset: located.declaredOffset,
+    records,
+    count,
+    centralRecordCount: total,
+    ...(locals?.length === total ? { memberCoverage: { locals, zip64 } } : {}),
+  };
 };
 
-/** The kept records and an end record for them alone, which follow the entries in the archive a reader is given. */
 export const boundedDirectoryTail = (directory: ZipDirectory): Uint8Array => {
   const size = directory.records.reduce(
     (total, record) => total + record.length,
@@ -194,7 +263,6 @@ export const boundedDirectoryTail = (directory: ZipDirectory): Uint8Array => {
     offset: maxOffset,
   } = ZIP_CLASSIC_DIRECTORY_LIMITS;
   const count = directory.records.length;
-  // A declared offset past 32 bits cannot be right for a view-sized archive.
   const offset =
     directory.declaredOffset <= maxOffset
       ? directory.declaredOffset

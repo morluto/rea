@@ -18,7 +18,7 @@ import {
   type PickleCall,
   type PickleNode,
   type PickleWalker,
-} from "./PickleWalker.js";
+} from "../domain/pickle/PickleWalker.js";
 
 type StreamRole = PickleFacts["streams"][number]["role"];
 type PytorchStorage = PytorchFacts["storages"][number];
@@ -34,11 +34,6 @@ interface ElementType {
   readonly itemsize: number;
 }
 
-/**
- * Element sizes of every dtype torch.save serializes: the keys of torch 2.12
- * `torch.storage._dtype_to_storage_type_map()` and `_new_dtypes()`, with each
- * `dtype.itemsize`.
- */
 const DTYPE_ITEMSIZES: Readonly<Record<string, number>> = {
   float64: 8,
   float32: 4,
@@ -74,11 +69,6 @@ const DTYPE_ITEMSIZES: Readonly<Record<string, number>> = {
   bits4x2: 1,
 };
 
-/**
- * The dtype each storage class holds: PyTorch's typed storage classes, and
- * UntypedStorage, whose elements are bytes. torch.save writes dtypes without a
- * typed class through UntypedStorage and `_rebuild_tensor_v3`.
- */
 const STORAGE_DTYPES: Readonly<Record<string, string>> = {
   DoubleStorage: "float64",
   FloatStorage: "float32",
@@ -105,7 +95,6 @@ const elementType = (dtype: string): ElementType | undefined =>
     ? { dtype, itemsize: DTYPE_ITEMSIZES[dtype]! }
     : undefined;
 
-/** The element type a `torch.<dtype>` global names. */
 const dtypeType = (name: string): ElementType | undefined => {
   const dtype = /^torch\.([a-z0-9_]+)$/u.exec(name)?.[1];
   return dtype === undefined ? undefined : elementType(dtype);
@@ -113,7 +102,6 @@ const dtypeType = (name: string): ElementType | undefined => {
 
 const storageType = (name: string | null): ElementType | undefined => {
   if (name === null) return undefined;
-  // torch.save names UntypedStorage by its defining module, torch.storage.
   const key =
     name === "torch.storage.UntypedStorage"
       ? "UntypedStorage"
@@ -123,6 +111,7 @@ const storageType = (name: string | null): ElementType | undefined => {
     : undefined;
 };
 
+const REBUILD_QTENSOR = "torch._utils._rebuild_qtensor";
 const REBUILD_TENSOR_V3 = "torch._utils._rebuild_tensor_v3";
 const TENSOR_REBUILDERS = new Set([
   REBUILD_TENSOR_V3,
@@ -133,14 +122,8 @@ const PARAMETER_REBUILDERS = new Set([
   "torch._utils._rebuild_parameter",
   "torch._utils._rebuild_parameter_with_state",
 ]);
-/**
- * PyTorch's other tensor rebuild functions (torch 2.12
- * `_weights_only_unpickler._tensor_rebuild_functions()` and the tensor
- * attribute wrapper). Their tensors are not read; tensors stored inside them,
- * such as a sparse tensor's indices and values, still are.
- */
 const UNREAD_REBUILDERS = new Set([
-  "torch._utils._rebuild_qtensor",
+  REBUILD_QTENSOR,
   "torch._utils._rebuild_sparse_tensor",
   "torch._utils._rebuild_nested_tensor",
   "torch._utils._rebuild_meta_tensor_no_storage",
@@ -149,7 +132,6 @@ const UNREAD_REBUILDERS = new Set([
   "torch._utils._rebuild_device_tensor_from_numpy",
   "torch._tensor._rebuild_from_type_v2",
 ]);
-/** Globals PyTorch writes as rebuild arguments, besides dtypes and storage classes. */
 const REBUILD_ARGUMENTS = new Set([
   "torch.Tensor",
   "torch.serialization._get_layout",
@@ -161,10 +143,6 @@ const REBUILD_ARGUMENTS = new Set([
 ]);
 const ORDERED_DICT = "collections.OrderedDict";
 
-/**
- * Callables PyTorch's own writer emits to rebuild tensors and state dicts.
- * Membership is a familiarity fact for reporting, not a safety verdict.
- */
 export const isAllowListedCallable = (name: string | null): boolean =>
   name !== null &&
   (name === ORDERED_DICT ||
@@ -180,7 +158,6 @@ const NAMED_LIMIT = 8;
 
 type CallableGroup = PickleFacts["callables"][number];
 
-/** The first groups with their first site, and how many more pickle.callables lists. */
 const listedGroups = (
   groups: readonly CallableGroup[],
   label: (group: CallableGroup) => string,
@@ -197,7 +174,6 @@ const listedGroups = (
     : listed;
 };
 
-/** What loading would import or call, by how the stream states each callable. */
 const callableLimitations = (groups: readonly CallableGroup[]): string[] => {
   const limitations: string[] = [];
   const foreign = groups.filter(
@@ -217,14 +193,12 @@ const callableLimitations = (groups: readonly CallableGroup[]): string[] => {
   return limitations;
 };
 
-/** Aggregate walked streams into reported pickle facts. */
 export const pickleFacts = (
   streams: readonly WalkedStream[],
   budget: ModelReportBudget,
 ): { facts: PickleFacts; limitations: string[] } => {
   const opcodes = new Map<number, number>();
   const references: PickleFacts["references"] = [];
-  // Group by how the stream states the callable: a name, an extension code, or neither.
   const callables = new Map<string, PickleFacts["callables"][number]>();
   streams.forEach(({ walker }, stream) => {
     for (const [code, count] of walker.opcodes)
@@ -311,8 +285,6 @@ const text = (node: PickleNode | undefined): string | undefined =>
 const tupleItems = (node: PickleNode | undefined): PickleNode[] | undefined =>
   node?.kind === "tuple" ? node.items : undefined;
 
-// Checked shape/stride tuples are shared: a memoized tuple reached by many
-// rebuild calls is converted once, not copied per call.
 const countsCache = new WeakMap<PickleNode, bigint[] | undefined>();
 
 const counts = (node: PickleNode | undefined): bigint[] | undefined => {
@@ -330,7 +302,6 @@ const counts = (node: PickleNode | undefined): bigint[] | undefined => {
   return result;
 };
 
-/** A persistent ID PyTorch writes for a storage: ('storage', type, key, location, numel, ...). */
 export interface StorageReference {
   readonly key: string;
   readonly storageType: string | null;
@@ -362,48 +333,69 @@ interface TensorCall {
   readonly storageOffset: bigint;
   readonly shape: bigint[];
   readonly stride: bigint[];
-  /**
-   * The `torch.<dtype>` global `_rebuild_tensor_v3` states; null when the
-   * tensor's elements are its storage's. Offset and stride count these elements.
-   */
   readonly dtype: string | null;
 }
 
-type TensorReading = TensorCall | "uninterpretable" | undefined;
+interface TensorReading {
+  readonly tensor: TensorCall | null;
+  readonly quantizer?: {
+    readonly owner: PickleCall;
+    readonly child: PickleNode;
+  };
+}
 
-/** Read the rebuild call a node states; parameter wrappers unwrap iteratively. */
+const UNINTERPRETABLE_TENSOR: TensorReading = { tensor: null };
+
+const readQuantizer = (
+  args: readonly PickleNode[] | undefined,
+  storage: StorageReference | undefined,
+): PickleNode | undefined => {
+  if (args?.length !== 7) return undefined;
+  const type = storageType(storage?.storageType ?? null)?.dtype;
+  if (type !== "qint8" && type !== "quint8" && type !== "qint32")
+    return undefined;
+  const quantizer = args[4];
+  const params = tupleItems(quantizer);
+  if (params?.[0] === undefined) return undefined;
+  const scheme = calleeName(params[0]);
+  if (scheme === "torch.per_tensor_affine")
+    return params.length === 3 ? quantizer : undefined;
+  if (
+    (scheme === "torch.per_channel_affine" ||
+      scheme === "torch.per_channel_affine_float_qparams") &&
+    params.length === 4
+  )
+    return quantizer;
+  return undefined;
+};
+
 const readTensor = (
   node: PickleNode,
-  memo: Map<PickleNode, TensorReading>,
-): TensorReading => {
+  memo: Map<PickleNode, TensorReading | undefined>,
+): TensorReading | undefined => {
   if (node.kind !== "call") return undefined;
-  // Collect a wrapper chain first, so a deep chain neither recurses nor repeats work.
   const wrappers: PickleCall[] = [];
   let current: PickleNode = node;
-  let reading: TensorReading;
+  let reading: TensorReading | undefined;
   for (;;) {
     if (memo.has(current)) {
       reading = memo.get(current);
       break;
     }
-    if (current.kind !== "call") {
-      reading = wrappers.length === 0 ? undefined : "uninterpretable";
-      break;
-    }
+    if (current.kind !== "call") break;
     const name = calleeName(current.callable);
     const args = tupleItems(current.args);
     if (name !== null && PARAMETER_REBUILDERS.has(name)) {
       const data = args?.[0];
       wrappers.push(current);
-      if (data === undefined) {
-        reading = "uninterpretable";
-        break;
-      }
+      if (data === undefined) break;
       current = data;
       continue;
     }
-    if (name === null || !TENSOR_REBUILDERS.has(name)) {
-      reading = wrappers.length === 0 ? undefined : "uninterpretable";
+    if (
+      name === null ||
+      (name !== REBUILD_QTENSOR && !TENSOR_REBUILDERS.has(name))
+    ) {
       memo.set(current, undefined);
       break;
     }
@@ -411,14 +403,11 @@ const readTensor = (
     memo.set(current, reading);
     break;
   }
-  // A non-tensor reached through a wrapper is not a tensor of that wrapper.
-  if (reading === undefined && wrappers.length > 0) reading = "uninterpretable";
+  if (wrappers.length > 0) reading ??= UNINTERPRETABLE_TENSOR;
   for (let index = wrappers.length - 1; index >= 0; index--) {
     const wrapper = wrappers[index]!;
-    reading =
-      reading === undefined || reading === "uninterpretable"
-        ? "uninterpretable"
-        : { ...reading, call: wrapper };
+    if (reading?.tensor)
+      reading = { ...reading, tensor: { ...reading.tensor, call: wrapper } };
     memo.set(wrapper, reading);
   }
   return reading;
@@ -428,20 +417,23 @@ const rebuildCall = (
   call: PickleCall,
   args: PickleNode[] | undefined,
   rebuilder: string,
-): TensorReading => {
+): TensorReading | undefined => {
   const storage =
     args?.[0] === undefined ? undefined : storageReference(args[0]);
+  const quantizer =
+    rebuilder === REBUILD_QTENSOR ? readQuantizer(args, storage) : undefined;
+  if (rebuilder === REBUILD_QTENSOR && quantizer === undefined)
+    return undefined;
   const storageOffset = exactInt(args?.[1]);
   const shape = counts(args?.[2]);
   const stride = counts(args?.[3]);
-  // _rebuild_tensor_v3(storage, offset, size, stride, requires_grad, hooks, dtype, ...)
   const dtype =
     rebuilder !== REBUILD_TENSOR_V3
       ? null
       : args?.[6] === undefined
         ? undefined
         : (calleeName(args[6]) ?? undefined);
-  if (
+  const tensor =
     storage === undefined ||
     storageOffset === undefined ||
     storageOffset < 0n ||
@@ -449,9 +441,14 @@ const rebuildCall = (
     stride === undefined ||
     shape.length !== stride.length ||
     dtype === undefined
-  )
-    return "uninterpretable";
-  return { call, storage, storageOffset, shape, stride, dtype };
+      ? null
+      : { call, storage, storageOffset, shape, stride, dtype };
+  return {
+    tensor,
+    ...(quantizer === undefined
+      ? {}
+      : { quantizer: { owner: call, child: quantizer } }),
+  };
 };
 
 type Edge = { readonly parent: PickleNode; readonly label: string | null };
@@ -463,26 +460,30 @@ const keyLabel = (key: PickleNode): string | null =>
       ? key.value.toString()
       : null;
 
-/** Children that may hold tensors, labelled when the container states an exact key or index. */
-const children = (node: PickleNode): [PickleNode, string | null][] => {
+const valueChildren = (
+  node: PickleNode,
+  collectKey: (key: PickleNode) => void,
+): [PickleNode, string | null][] => {
   switch (node.kind) {
     case "dict":
-      return node.entries.map(([key, value]) => [value, keyLabel(key)]);
+      return node.entries.map(([key, value]) => {
+        collectKey(key);
+        return [value, keyLabel(key)];
+      });
     case "list":
     case "tuple":
       return node.items.map((item, index) => [item, String(index)]);
     case "set":
       return node.items.map((item) => [item, null]);
     case "call": {
-      // The walker owns constructor entries and later SETITEMS replacements.
       const keyed = node.mapping && node.items.length === 0;
       return [
         ...(keyed ? [] : [[node.args, null] as [PickleNode, null]]),
         ...node.items.map((item): [PickleNode, null] => [item, null]),
-        ...node.entries.map(([key, value]): [PickleNode, string | null] => [
-          value,
-          keyed ? keyLabel(key) : null,
-        ]),
+        ...node.entries.map(([key, value]): [PickleNode, string | null] => {
+          collectKey(key);
+          return [value, keyed ? keyLabel(key) : null];
+        }),
         ...node.states.map((state): [PickleNode, null] => [state, null]),
       ];
     }
@@ -493,61 +494,88 @@ const children = (node: PickleNode): [PickleNode, string | null][] => {
 
 export interface PlacedTensor {
   readonly tensor: TensorCall;
-  /** Exact container keys from the root, or undefined when not unambiguous. */
   readonly path: string[] | undefined;
 }
 
 interface PathState {
   readonly named: boolean;
-  /** Characters of the dotted name, -1 for the root's empty path. */
   readonly length: number;
 }
 
-/**
- * Find tensors reachable from the root and name those with one unshared key
- * path. Every node is expanded and resolved once, and names are charged to
- * the report budget before they are built, so work stays linear in the stream.
- */
 export const placeTensors = (
   root: PickleNode,
   budget: ModelReportBudget,
 ): {
   tensors: PlacedTensor[];
   uninterpretable: number;
-  /** Calls to each PyTorch rebuild function whose tensors are not read. */
   unread: ReadonlyMap<string, number>;
 } => {
   const indegree = new Map<PickleNode, number>();
   const parents = new Map<PickleNode, Edge>();
-  const readings = new Map<PickleNode, TensorReading>();
+  const readings = new Map<PickleNode, TensorReading | undefined>();
   const found: TensorCall[] = [];
   let uninterpretable = 0;
   const unread = new Map<string, number>();
-  const expanded = new Set<PickleNode>([root]);
-  const pending: PickleNode[] = [root];
-  while (pending.length > 0) {
-    const node = pending.pop()!;
-    const reading = readTensor(node, readings);
-    if (reading === "uninterpretable") {
-      uninterpretable++;
-      continue;
-    }
-    if (reading !== undefined) {
-      found.push(reading);
-      continue;
-    }
-    const callee = node.kind === "call" ? calleeName(node.callable) : null;
-    if (callee !== null && UNREAD_REBUILDERS.has(callee))
-      unread.set(callee, (unread.get(callee) ?? 0) + 1);
-    for (const [child, label] of children(node)) {
+  const expanded = new Set<PickleNode>();
+  const quantizerOwners = new Set<PickleCall>();
+  const pending: PickleNode[] = [];
+  const keyRoots = new Set<PickleNode>();
+  const enqueue = (node: PickleNode): void => {
+    if (expanded.has(node)) return;
+    expanded.add(node);
+    pending.push(node);
+  };
+  const collectKey = (key: PickleNode): void => {
+    if (expanded.has(key)) return;
+    if (
+      key.kind === "call" ||
+      key.kind === "dict" ||
+      key.kind === "list" ||
+      key.kind === "set" ||
+      key.kind === "tuple"
+    )
+      keyRoots.add(key);
+  };
+  const visitChild = (
+    parent: PickleNode,
+    child: PickleNode,
+    label: string | null,
+    recordPlacement: boolean,
+  ): void => {
+    if (recordPlacement) {
       indegree.set(child, (indegree.get(child) ?? 0) + 1);
-      if (!parents.has(child)) parents.set(child, { parent: node, label });
-      if (!expanded.has(child)) {
-        expanded.add(child);
-        pending.push(child);
-      }
+      if (!parents.has(child)) parents.set(child, { parent, label });
     }
+    enqueue(child);
+  };
+  const walk = (recordPlacement: boolean): void => {
+    while (pending.length > 0) {
+      const node = pending.pop()!;
+      const reading = readTensor(node, readings);
+      if (reading !== undefined) {
+        const { tensor, quantizer } = reading;
+        if (quantizer !== undefined && !quantizerOwners.has(quantizer.owner)) {
+          quantizerOwners.add(quantizer.owner);
+          visitChild(quantizer.owner, quantizer.child, null, recordPlacement);
+        }
+        if (tensor === null) uninterpretable++;
+        else found.push(tensor);
+        continue;
+      }
+      const callee = node.kind === "call" ? calleeName(node.callable) : null;
+      if (callee !== null && UNREAD_REBUILDERS.has(callee))
+        unread.set(callee, (unread.get(callee) ?? 0) + 1);
+      for (const [child, label] of valueChildren(node, collectKey))
+        visitChild(node, child, label, recordPlacement);
+    }
+  };
+  enqueue(root);
+  walk(true);
+  for (const key of keyRoots) {
+    enqueue(key);
+    walk(false);
   }
+  keyRoots.clear();
   const states = new Map<PickleNode, PathState>([
     [root, { named: (indegree.get(root) ?? 0) === 0, length: -1 }],
   ]);
@@ -586,7 +614,6 @@ export const placeTensors = (
     if (tensor.call === root) return { tensor, path: undefined };
     const state = resolve(tensor.call);
     if (!state.named) return { tensor, path: undefined };
-    // The name and its JSON pointer are retained; charge both before building them.
     budget.charge(4 * state.length);
     const path: string[] = [];
     for (let current: PickleNode = tensor.call; current !== root;) {
@@ -600,12 +627,10 @@ export const placeTensors = (
   return { tensors, uninterpretable, unread };
 };
 
-/** Storage facts that a container layout supplies for one key. */
 export interface StorageRecord {
   readonly record: string | null;
   readonly recordBytes: number | null;
   readonly fileOffset: number | null;
-  /** Element count the storage bytes declare, when the layout states one. */
   readonly declaredElements: bigint | null;
 }
 
@@ -618,7 +643,6 @@ const safe = (value: bigint, what: string): number => {
   return Number(value);
 };
 
-/** Storage rows for every storage persistent ID, in first-reference order. */
 export const storageRows = (
   references: readonly StorageReference[],
   record: (key: string) => StorageRecord | undefined,
@@ -658,11 +682,6 @@ export const storageRows = (
   return rows;
 };
 
-/** Tensor rows with derived extents; extents past their declared storage are malformed. */
-/**
- * Product of shape dimensions, stopping as soon as it exceeds `cap` so an
- * adversarial shape cannot force an unbounded BigInt. Returns null on excess.
- */
 const boundedProduct = (
   values: readonly bigint[],
   cap: bigint,
@@ -689,8 +708,6 @@ export const tensorRows = (
     const known = tensor.dtype === null ? stored : dtypeType(tensor.dtype);
     const elements =
       storage.element_count === null ? null : BigInt(storage.element_count);
-    // Storage capacity in the tensor's own elements. A _rebuild_tensor_v3
-    // tensor views its storage's bytes as elements of the dtype it states.
     let capacity: bigint | null = null;
     let extent = "";
     if (elements !== null && tensor.dtype === null) {
@@ -705,9 +722,6 @@ export const tensorRows = (
       capacity = bytes / BigInt(known.itemsize);
       extent = `${String(bytes)}-byte storage`;
     }
-    // The logical element count is bounded on its own: a view may address
-    // fewer elements than it declares (stride 0, or a zero dimension), so
-    // only the addressed span is compared with the storage below.
     const numel = boundedProduct(tensor.shape, BigInt(Number.MAX_SAFE_INTEGER));
     if (numel === null)
       throw modelCapacityFailure(
@@ -716,7 +730,6 @@ export const tensorRows = (
       );
     let span = 0n;
     if (numel !== 0n) {
-      // span = 1 + sum((size - 1) * stride); accumulate with the same cap.
       span = 1n;
       const spanCap = capacity ?? BigInt(Number.MAX_SAFE_INTEGER);
       for (let axis = 0; axis < tensor.shape.length; axis++) {
@@ -783,8 +796,6 @@ export const tensorRows = (
         itemsize === null ? null : safe(span * itemsize, "tensor length"),
       parameter_count: numel.toString(),
       byte_length_state: itemsize === null ? "unknown" : "derived",
-      // A consistent storage checks a tensor's extent only when its element
-      // size is known; a _rebuild_tensor_v3 dtype REA does not know leaves it unchecked.
       storage_validation:
         known !== undefined && storage.validation === "consistent"
           ? "consistent"
@@ -797,7 +808,6 @@ export const tensorRows = (
           : `/${path.map(escapeJsonPointerToken).join("/")}`,
     };
   });
-  // Keep names used once; colliding paths take a free #index fallback.
   const used = new Set<string>();
   for (const [name, count] of countsByName) if (count === 1) used.add(name);
   for (const row of rows) {

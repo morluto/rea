@@ -8,12 +8,28 @@ The package owns the artifact path. The loader checks the package version,
 ABI, Node-API compatibility, PE architecture, and SHA-256 before loading it.
 There is no environment override for loading an arbitrary native module.
 
+The loader keeps a verified copy of the addon at
+`~/.rea/cache/native/windows/<digest>/rea-windows-x64.node`. Before loading
+it, REA checks that your account owns the Windows cache folder, the digest
+folder and the copy, and that only your account and SYSTEM have access. REA
+refuses to repair permissions if it cannot confirm ownership or if the repair
+could affect unrelated files. Packaged helper processes use the same copy. Native
+`loaded_image_verify` ties the loaded module to that copy by file identity
+before authority is granted. `rea uninstall --purge-data` removes the folder with
+the rest of `~/.rea/cache` once no REA process is running; deleting it by hand
+is safe.
+
 ## Build
 
 The artifact lane requires Linux, MinGW-w64 `x86_64-w64-mingw32-g++`,
 `x86_64-w64-mingw32-dlltool`, and `tar`. It never installs these commands.
 Node-API headers are reused from the build cache or downloaded from the
 pinned official Node release with its published SHA-256 checked.
+
+Run the build with the same toolchain when comparing two checkouts. The linker
+uses a repository-relative output name when choosing the preferred image base,
+so the checkout path does not change the addon digest. To compare both builds,
+check `artifactSha256` in each `build/manifest.json`.
 
 ```sh
 npm run build:windows-native
@@ -35,6 +51,59 @@ unload table RVAs and the bound timestamp must be zero, matching GNU dlltool
 output. A refusal means the linker output must be rebuilt with the required
 MinGW toolchain before publication.
 
+## Compare a rebuild with a release
+
+Every published Windows package includes the expected SHA-256 in
+`package/native/windows/build/manifest.json` under `artifactSha256`.
+Use the matching version of the package and verify the archive against
+the registry integrity value as described below. Extract the manifest to
+a separate directory. Keep your local build and its manifest in place.
+
+Run this from the checkout root after building the addon. Replace the
+last argument with the path to the extracted manifest.
+
+```sh
+npm run verify:windows-native:artifact -- --reference-manifest release/package/native/windows/build/manifest.json
+```
+
+The verifier works offline. It checks the local addon against its own
+manifest and validates the reference for the same version, architecture
+and ABI. A match adds `referenceManifestMatches: true` to the JSON result.
+A digest mismatch exits with an error and prints both digests. Use a
+manifest from an independently verified archive. A comparison alone
+cannot establish who published that archive.
+
+### Published Windows x64 addon digests
+
+Compare `artifactSha256` from `npm run verify:windows-native:artifact` with the
+row for your exact `rea-agents` version. These SHA-256 values cover the bytes of
+`package/native/windows/build/rea-windows-x64.node` in the npm archive.
+The registry's `dist.integrity` covers the entire archive.
+
+| npm version | Addon SHA-256                                                      |
+| ----------- | ------------------------------------------------------------------ |
+| `7.2.0`     | `d6a066407b06139f3a70f33d36f8800c65dc8b5de3004775abd035d7e038b043` |
+| `7.1.0`     | `d1c385aa100e18d7154fb408a59b8ed3fad12b66a365ed4c0e01948f11421506` |
+| `7.0.0`     | `a07cefc9e818b7fa356c1b0634d0c7ffdf24e3292e99e0131378f1bf03c49007` |
+| `6.10.1`    | `801a9994a5edaef8479d63a8ffed08c52013f5c044a6a04b0a3164cd60bee9a5` |
+| `6.9.0`     | `c69d65ea75e401add3bde7929730064227367070a8e235499a22cfd70d92b33e` |
+| `6.8.0`     | `6a015bfefee7fafb6cbafab659f040170848a45425bbcef6caf962fd39b6ff7b` |
+| `6.7.0`     | `28e0a01f74b30232db559bf98f574be82e5c71ad36a86e4c38fe7fb448029856` |
+| `6.5.0`     | `665c57ab90aef0712a6aafc423c7992a88bf608bea63b370cb30c695900f9aed` |
+| `6.4.0`     | `c4fd9f377e567bcf15ba3fec3e0b0ed965d82b765a2adcdac49e46f14524b6d5` |
+| `6.3.0`     | `fedfd4ce8b3e15784d1a6ef7e9ba7eb9052e8335a1c75b6d69cd7e94f29ab1f8` |
+| `6.2.0`     | `fedfd4ce8b3e15784d1a6ef7e9ba7eb9052e8335a1c75b6d69cd7e94f29ab1f8` |
+| `6.1.0`     | `9914815706dcd4ef94d01543e31cb0b20035e98d5011d4b4e7f8e509823c8b1d` |
+| `6.0.0`     | `9914815706dcd4ef94d01543e31cb0b20035e98d5011d4b4e7f8e509823c8b1d` |
+| `5.0.0`     | `f9ae5fa99de3207da630f59be2450febd60c79ed1862abfcf90e9cf080c2c977` |
+| `4.1.0`     | `47a8d4d03d1cd764c68e8881aecb9cda63c8bdbc00f770e5b428f31debc83b90` |
+
+The table covers the versions available on npm from 4.1.0 through 7.2.0
+that include the addon. Two versions can contain the same addon. Releases
+through [7.2.0](https://github.com/morluto/rea/releases/tag/rea-agents-7.2.0)
+predate the relative linker output path. Rebuilding one of those tags in a
+different checkout can change the digest even with the same compiler.
+
 ## Restore the artifact in a source checkout
 
 The source tree omits `native/windows/build/` from Git. To run Windows
@@ -53,15 +122,70 @@ refusing the new control. For example, JavaScript source staging requires
 `runtimeWriteTransient: true`. Do not replace it with immutable staging or
 path-based writes to suppress an incompatibility.
 
-From the checkout root, replace `<matching-version>` with the `version` in
-`package.json`:
+Run the example for your shell from the checkout root. It reads the version
+from `package.json`, checks the downloaded archive against the npm registry,
+and restores the manifest and addon. The example uses a new temporary directory
+and removes it when the commands finish.
+
+In PowerShell (Windows 10+):
+
+```powershell
+$version = node -p "require('./package.json').version"
+if ($LASTEXITCODE -ne 0) { throw 'Could not read the checkout version.' }
+$package = "rea-agents@$version"
+$manifest = 'package/native/windows/build/manifest.json'
+$addon = 'package/native/windows/build/rea-windows-x64.node'
+$stage = (New-Item -ItemType Directory -ErrorAction Stop -Path (
+  Join-Path ([IO.Path]::GetTempPath()) "rea-windows-$([guid]::NewGuid())"
+)).FullName
+try {
+  $expected = npm view $package dist.integrity
+  if ($LASTEXITCODE -ne 0) { throw 'Could not read the npm registry digest.' }
+  npm pack $package --ignore-scripts --pack-destination $stage
+  if ($LASTEXITCODE -ne 0) { throw 'Could not download the matching archive.' }
+  $archive = Join-Path $stage "rea-agents-$version.tgz"
+  $actual = node -e "const { createHash } = require('node:crypto'); const bytes = require('node:fs').readFileSync(process.argv[1]); console.log('sha512-' + createHash('sha512').update(bytes).digest('base64'))" $archive
+  if ($LASTEXITCODE -ne 0 -or $actual -cne $expected) {
+    throw 'The archive digest does not match the npm registry.'
+  }
+  tar -xzf $archive -C $stage $manifest $addon
+  if ($LASTEXITCODE -ne 0) { throw 'Could not extract the two artifact files.' }
+  $destination = 'native/windows/build'
+  New-Item -ItemType Directory -Force -Path $destination -ErrorAction Stop | Out-Null
+  $files = (Join-Path $stage $manifest), (Join-Path $stage $addon)
+  Copy-Item -LiteralPath $files -Destination $destination -Force -ErrorAction Stop
+  npm run verify:windows-native:artifact
+  if ($LASTEXITCODE -ne 0) { throw 'The restored Windows artifact did not pass verification.' }
+} finally {
+  Remove-Item -LiteralPath $stage -Recurse -Force
+}
+```
+
+In POSIX shell (Git Bash or WSL):
 
 ```sh
-npm pack rea-agents@<matching-version>
-tar -xzf rea-agents-<matching-version>.tgz
-mkdir -p native/windows/build
-cp package/native/windows/build/manifest.json native/windows/build/
-cp package/native/windows/build/rea-windows-x64.node native/windows/build/
+(
+  set -eu
+  version=$(node -p "require('./package.json').version")
+  package="rea-agents@$version"
+  manifest=package/native/windows/build/manifest.json
+  addon=package/native/windows/build/rea-windows-x64.node
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/rea-windows.XXXXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  expected=$(npm view "$package" dist.integrity)
+  npm pack "$package" --ignore-scripts --pack-destination "$stage"
+  archive="$stage/rea-agents-$version.tgz"
+  actual=$(node -e "const { createHash } = require('node:crypto'); const bytes = require('node:fs').readFileSync(process.argv[1]); console.log('sha512-' + createHash('sha512').update(bytes).digest('base64'))" "$archive")
+  if [ "$actual" != "$expected" ]; then
+    printf '%s\n' 'The archive digest does not match the npm registry.' >&2
+    exit 1
+  fi
+  tar -xzf "$archive" -C "$stage" "$manifest" "$addon"
+  destination=native/windows/build
+  mkdir -p "$destination"
+  cp "$stage/$manifest" "$stage/$addon" "$destination/"
+  npm run verify:windows-native:artifact
+)
 ```
 
 This is a manual recovery step. REA does not fetch or install the artifact
@@ -88,8 +212,12 @@ The private-directory check must succeed in the environment that will run REA.
   requested path, size, and digest observations are preserved separately.
 - New runtime roots and private child objects are created relative to admitted
   parent handles with `NtCreateFile`. A protected DACL and current-user owner
-  are installed at creation. Readback permits exactly the current user and SYSTEM. Child
-  files inherit this boundary; private files are also checked by handle.
+  are installed at creation. A creation that succeeds while Windows drops the
+  protection flag is repaired: the same two-trustee DACL is re-applied with
+  `PROTECTED_DACL_SECURITY_INFORMATION` and read back before the object is
+  used, and a readback that still allows inheritance is refused. Readback
+  permits exactly the current user and SYSTEM. Child files inherit this
+  boundary; private files are also checked by handle.
 - Snapshots stream through a 64 KiB buffer on a Node async worker. Cancellation
   is checked between reads, cleanup waits for settlement, and the digest
   commits to the bytes written. Descriptor and snapshot handles remain held

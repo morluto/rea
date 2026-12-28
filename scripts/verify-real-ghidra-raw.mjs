@@ -34,6 +34,7 @@ import {
   closeVerifierResources,
 } from "./lib/verifier-cleanup.mjs";
 import {
+  closeInterruptibleVerifierCommands,
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
@@ -96,7 +97,6 @@ const env = {
           process.env.REA_GHIDRA_DISABLED_ANALYZERS,
       }),
 };
-// The public CLI launch uses this command owner. A timeout stops its process group.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
@@ -158,7 +158,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     const profiles = [];
     const sessions = [];
     for (const entryPoint of ["0x08000000", "0x8000000", "0x09000000"]) {
-      // Omit provider_id to exercise reuse of the current provider route.
       const opened = await call("open_binary", {
         path,
         format: "raw-binary",
@@ -249,8 +248,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       { signal: commandInterruption.signal },
     );
     const rejection = requireMcpToolError(rejected);
-    // admitRawBinary refuses an arm64 entry that is not a multiple of 4.
-    // The completion facts are the session that the failed open must leave in place.
     assert.partialDeepStrictEqual(rejection, {
       code: "invalid_request",
       category: "invalid_input",
@@ -308,7 +305,7 @@ await withVerifierFixture(workspaceFixture, async () => {
     assert.deepEqual(await readFile(path), bytes);
     const x86Targets = [];
     for (const architecture of ["x86", "x86_64"]) {
-      const x86Bytes = Buffer.from("b82a000000c3", "hex"); // mov eax, 42; ret.
+      const x86Bytes = Buffer.from("b82a000000c3", "hex");
       const x86Sha256 = createHash("sha256").update(x86Bytes).digest("hex");
       const x86Path = join(workspace, `${architecture}.bin`);
       await writeFile(x86Path, x86Bytes);
@@ -370,7 +367,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       architecture: "x86_64",
       entry_point: "0x1000",
     });
-    // Import/analysis is complete before timing the first uncached search.
     await call("read_bytes", { address: "0x1000", length: 6 }, repeatedSha256);
     const started = performance.now();
     const page = await call(
@@ -438,8 +434,6 @@ await withVerifierFixture(workspaceFixture, async () => {
     await call("close_binary");
     assert.deepEqual(await readFile(repeatedPath), repeatedBytes);
 
-    // Two adjacent virtual regions backed by disjoint file ranges. The same
-    // signature crosses their boundary and overlaps at every possible start.
     const splitPath = join(workspace, "split.elf");
     const splitBytes = splitSearchElf(0);
     const splitSha256 = createHash("sha256").update(splitBytes).digest("hex");
@@ -618,7 +612,6 @@ await withVerifierFixture(workspaceFixture, async () => {
       zeroFillSha256,
       "elf",
     );
-    // This Ghidra loader initializes the ELF zero-fill byte in this fixture.
     assert.deepEqual(
       zeroFill.normalized_result.matches.map((match) => match.address),
       ["0x401000"],
@@ -664,34 +657,14 @@ await withVerifierFixture(workspaceFixture, async () => {
     if (stderr.trim()) process.stderr.write(stderr);
     primaryFailure = error;
   }
-  // Close the command owner before release observes the parent tree.
-  let cleanupFailure;
-  try {
-    await workspaceFixture.closeEarly([() => commands.close()]);
-  } catch (cause) {
-    cleanupFailure = cause;
-  }
-  if (cleanupFailure !== undefined || primaryFailure !== undefined)
-    throw workspaceFixture.retainedError(
-      `Raw-binary verification failed; retained workspace: ${workspace}`,
-      {
-        cause:
-          cleanupFailure === undefined
-            ? primaryFailure
-            : primaryFailure === undefined
-              ? cleanupFailure
-              : new AggregateError(
-                  [primaryFailure, cleanupFailure],
-                  "Raw-binary verification and command cleanup both failed",
-                ),
-      },
-    );
-  const interrupted = commandInterruption.reason();
-  if (interrupted !== undefined)
-    throw workspaceFixture.retainedError(
-      `Raw-binary verification interrupted; retained diagnostic workspace: ${workspace}`,
-      { cause: interrupted },
-    );
+  await closeInterruptibleVerifierCommands({
+    fixture: workspaceFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure,
+    interruptionReason: () => commandInterruption.reason(),
+    label: "Raw-binary",
+    failureWorkspace: "workspace",
+  });
 });
 const releaseInterrupted = finishCommandInterruption();
 if (releaseInterrupted !== undefined) throw releaseInterrupted;
@@ -727,8 +700,6 @@ async function call(
   return evidence;
 }
 
-// Minimal static ELF64 with adjacent (or one-byte-separated) virtual segments
-// and noncontiguous file backing. The target is never executed.
 function splitSearchElf(gap, zeroFill = false) {
   const result = Buffer.alloc(0x3004);
   result.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]);
@@ -756,7 +727,6 @@ function splitSearchElf(gap, zeroFill = false) {
   return result;
 }
 
-// Add test-only memory to an owned project, then let REA inspect its private copy.
 async function verifyCrossBlockProject(target, targetSha256) {
   const projectDirectory = join(workspace, "boundary-project");
   await mkdir(projectDirectory);

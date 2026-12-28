@@ -25,130 +25,81 @@ const serve = async (cli: CliInstance, argv: readonly string[]) => {
 const absoluteMapping =
   process.platform === "win32" ? "C:\\mapping.txt" : "/tmp/mapping.txt";
 
-it("advertises the domain constraints for android, adb settings, and browser selectors", async () => {
-  const cli = createCli({});
-  const ajv = new Ajv2020({ strict: false, validateFormats: false });
-  const validate = async (
-    command: string,
-    group: "args" | "options",
-    value: Record<string, unknown>,
-  ) => {
-    const advertised = await serve(cli, [command, "--schema", "--json"]);
-    const schema = advertised[group];
-    expect(schema, command).toBeDefined();
-    return ajv.compile(schema as AnySchema)(value);
-  };
+const androidClass = { path: "app.apk", className: "com.example.Main" };
+const adbSetting = {
+  serial: "emulator-5554",
+  namespace: "system",
+  key: "airplane_mode_on",
+};
+const page = { endpoint: "http://127.0.0.1:9222", targetId: "page" };
+const listener = { ...page, selector: "button" };
 
-  expect(
-    await validate("inspect-android-class", "args", {
-      path: "",
-      className: "com.example.Main",
-    }),
-  ).toBe(false);
-  expect(
-    await validate("inspect-android-class", "args", {
-      path: "app.apk",
-      className: "",
-    }),
-  ).toBe(false);
-  expect(
-    await validate("inspect-android-class", "args", {
-      path: "app.apk",
-      className: "com.example.Main",
-    }),
-  ).toBe(true);
-  expect(
-    await validate("inspect-android-class", "options", {
-      mappingPath: "mapping.txt",
-    }),
-  ).toBe(false);
-  expect(
-    await validate("inspect-android-class", "options", {
-      mappingPath: absoluteMapping,
-    }),
-  ).toBe(true);
-  expect(
-    await validate("inspect-android-method", "args", {
-      path: "app.apk",
-      className: "com.example.Main",
-      methodName: "",
-    }),
-  ).toBe(false);
+it.each([
+  {
+    command: "inspect-android-class",
+    group: "args",
+    valid: androidClass,
+    invalid: [{ path: "" }, { className: "" }],
+  },
+  {
+    command: "inspect-android-class",
+    group: "options",
+    valid: { mappingPath: absoluteMapping },
+    invalid: [{ mappingPath: "mapping.txt" }],
+  },
+  {
+    command: "inspect-android-method",
+    group: "args",
+    valid: { ...androidClass, methodName: "run" },
+    invalid: [{ methodName: "" }],
+  },
+  {
+    command: "read-adb-setting",
+    group: "args",
+    valid: adbSetting,
+    invalid: [{ key: "key with space" }, { key: "k".repeat(257) }],
+  },
+  {
+    command: "inspect-web-event-listeners",
+    group: "args",
+    valid: listener,
+    invalid: [{ endpoint: "" }, { targetId: "" }, { selector: "" }],
+  },
+  {
+    command: "capture-web-screenshot",
+    group: "args",
+    valid: page,
+    invalid: [{ endpoint: "" }],
+  },
+] as const)(
+  "advertises the domain constraints of $command $group",
+  async ({ command, group, valid, invalid }) => {
+    const advertised = await serve(createCli({}), [
+      command,
+      "--schema",
+      "--json",
+    ]);
+    expect(advertised[group]).toBeDefined();
+    const accepts = new Ajv2020({
+      strict: false,
+      validateFormats: false,
+    }).compile(advertised[group] as AnySchema);
+    expect(accepts(valid)).toBe(true);
+    for (const change of invalid)
+      expect(accepts({ ...valid, ...change }), JSON.stringify(change)).toBe(
+        false,
+      );
+  },
+);
 
-  const setting = {
-    serial: "emulator-5554",
-    namespace: "system",
-  };
+it("parses arguments with the advertised domain constraints", () => {
+  const parser = cliCommand(createCli({}), "inspect-android-class")?.definition;
+  if (!parser || !("args" in parser) || !(parser.args instanceof z.ZodObject))
+    throw new Error("Expected an argument schema");
+  expect(parser.args.safeParse(androidClass).success).toBe(true);
   expect(
-    await validate("read-adb-setting", "args", {
-      ...setting,
-      key: "key with space",
-    }),
+    parser.args.safeParse({ ...androidClass, className: "" }).success,
   ).toBe(false);
-  expect(
-    await validate("read-adb-setting", "args", {
-      ...setting,
-      key: "k".repeat(257),
-    }),
-  ).toBe(false);
-  expect(
-    await validate("read-adb-setting", "args", {
-      ...setting,
-      key: "airplane_mode_on",
-    }),
-  ).toBe(true);
-
-  const listener = {
-    targetId: "page",
-    selector: "button",
-  };
-  expect(
-    await validate("inspect-web-event-listeners", "args", {
-      ...listener,
-      endpoint: "",
-    }),
-  ).toBe(false);
-  expect(
-    await validate("inspect-web-event-listeners", "args", {
-      endpoint: "http://127.0.0.1:9222",
-      targetId: "",
-      selector: "button",
-    }),
-  ).toBe(false);
-  expect(
-    await validate("inspect-web-event-listeners", "args", {
-      endpoint: "http://127.0.0.1:9222",
-      ...listener,
-      selector: "",
-    }),
-  ).toBe(false);
-  expect(
-    await validate("inspect-web-event-listeners", "args", {
-      endpoint: "http://127.0.0.1:9222",
-      ...listener,
-    }),
-  ).toBe(true);
-  expect(
-    await validate("capture-web-screenshot", "args", {
-      endpoint: "",
-      targetId: "page",
-    }),
-  ).toBe(false);
-  expect(
-    await validate("capture-web-screenshot", "args", {
-      endpoint: "http://127.0.0.1:9222",
-      targetId: "page",
-    }),
-  ).toBe(true);
-
-  const parser = cliCommand(cli, "inspect-android-class")?.definition;
-  expect(parser && "args" in parser && parser.args instanceof z.ZodObject).toBe(
-    true,
-  );
-  if (parser && "args" in parser && parser.args instanceof z.ZodObject)
-    expect(
-      parser.args.safeParse({ path: "app.apk", className: "" }).success,
-    ).toBe(false);
 });
 
 it("advertises selection dependencies after omittable-default projection", async () => {
@@ -212,6 +163,43 @@ it("advertises selection dependencies after omittable-default projection", async
       true,
     );
   }
+});
+
+it("publishes the decoded JAR selector and its required fields in --schema", async () => {
+  const { options } = await serve(createCli({}), [
+    "extract-artifact",
+    "--schema",
+    "--json",
+  ]);
+  const selector = options?.properties.jarClass;
+  expect(selector).toBeDefined();
+  const validate = new Ajv2020({ strict: false }).compile(
+    selector as AnySchema,
+  );
+  expect(validate({ internal_name: "app/Main", java_release: 8 })).toBe(true);
+  expect(
+    validate({
+      internal_name: ["app/Main", "app/Main$Options"],
+      java_release: 17,
+    }),
+  ).toBe(true);
+  for (const internal_name of [
+    [],
+    ["app/Main", "app/Main"],
+    ["app/Main", ""],
+    [null],
+  ])
+    expect(validate({ internal_name, java_release: 17 })).toBe(false);
+  expect(validate({ internal_name: "app/Main" })).toBe(false);
+  expect(validate({ java_release: 21 })).toBe(false);
+  expect(validate({ internal_name: "", java_release: 21 })).toBe(false);
+  expect(validate({ internal_name: "app/Main", java_release: 7 })).toBe(false);
+  expect(validate({ internal_name: "app/Main", java_release: 8.5 })).toBe(
+    false,
+  );
+  expect(
+    validate({ internal_name: "app/Main", java_release: 2_147_483_648 }),
+  ).toBe(false);
 });
 
 it("rejects invalid selected paths before inspecting a target", async () => {

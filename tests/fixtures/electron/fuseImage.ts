@@ -5,7 +5,6 @@ export const FUSE_SENTINEL = Buffer.from(
   "ascii",
 );
 
-/** Obsidian's observed version-1 states: disabled, enabled, then six more with the last enabled. */
 export const OBSIDIAN_FUSE_BYTES = [
   0x30, 0x31, 0x30, 0x30, 0x30, 0x30, 0x30, 0x31,
 ] as const;
@@ -139,7 +138,6 @@ export const twoSentinelElf = (): {
 export const sentinelFreeMacho = (): Buffer =>
   thinMacho(0x0100000c, Buffer.from("no fuse wire in this image"));
 
-/** Fixed ELF header declaring `machine`, followed by one fuse wire. */
 export const elfHeaderFuseImage = (
   machine: number,
   fuses: readonly number[],
@@ -168,7 +166,6 @@ export const elfHeaderFuseImage = (
   return imageWithFuseWire(header, fuses);
 };
 
-/** PE32/PE32+ application header declaring `machine`, followed by one fuse wire. */
 export const peHeaderFuseImage = (
   machine: number,
   fuses: readonly number[],

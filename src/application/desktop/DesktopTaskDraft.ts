@@ -2,6 +2,7 @@ import { unknownTarget } from "../../domain/targetIdentity.js";
 import type { DesktopViewPolicyInput } from "../../domain/desktop/desktopViewPolicy.js";
 import { AnalysisError } from "../../domain/analysisErrorBase.js";
 import { exportedStateFiles } from "../../domain/desktop/appExport.js";
+import { withinRoots } from "../../domain/desktop/appExportUnowned.js";
 import { DRAFT_PROMPT } from "../../domain/desktop/appTask.js";
 import {
   withheldFiles,
@@ -41,7 +42,6 @@ const DRAFT_LIMITATIONS = [
   "Views longer than 200 items or strings longer than 2,000 characters are cut here (view_cut); inspect-desktop-application-state shows every view whole.",
 ];
 
-/** Checks with ids `PREFIX-1`, `PREFIX-2` and on, in order. */
 const numbered = <Check extends object>(
   prefix: string,
   checks: readonly Check[],
@@ -51,7 +51,6 @@ const numbered = <Check extends object>(
     ...check,
   }));
 
-/** Which checkpoints a draft reads, and which files it leaves out as withheld sign-in state. */
 export type DraftSelection = CheckpointSelection & {
   readonly withhold?: WithholdSelection | undefined;
 };
@@ -94,7 +93,8 @@ const draft = async (
         "Take the step the refusal names: mark the missing or misordered sign-in checkpoint, capture again when a walk may have missed a file, or name only captured paths under the app's home directory. Then draft the task again.",
       conformsToInputContract: true,
     });
-  const held = (home: string) => isWithinAny(home, withheld.value);
+  const held =
+    withheld.value.length === 0 ? () => false : withinRoots(withheld.value);
   const drafted = draftTaskFiles(
     files,
     (home) => isWithinAny(home, paths) && !held(home),
@@ -182,10 +182,6 @@ const draft = async (
   });
 };
 
-/**
- * Describe how a capture's files changed between the seed and end
- * checkpoints, with a task draft an agent completes and passes to the export.
- */
 export const draftDesktopApplicationTask = async (
   folder: string,
   readers: DesktopStateReaders,

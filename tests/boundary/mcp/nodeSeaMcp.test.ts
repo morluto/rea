@@ -13,10 +13,8 @@ import { evidenceResult } from "../../support/mcp/toolResult.js";
 import { artifactExtractionResultSchema } from "../../../src/domain/artifactGraph.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import {
-  analysisViewResultSchema,
-  artifactInventorySummaryViewResultSchema,
-} from "../../../src/domain/analysisView/analysisViewResult.js";
+import { analysisViewResultSchema } from "../../../src/domain/analysisView/analysisViewResult.js";
+import { artifactInventorySummaryViewResultSchema } from "../../../src/domain/analysisView/summarySchemas/artifactInventorySummarySchema.js";
 
 const expectOuterPeWithSeaLimitation = (
   reply: Parameters<typeof parseMcpToolError>[0],
@@ -34,8 +32,6 @@ const expectOuterPeWithSeaLimitation = (
   expect(evidence.limitations).toContainEqual(expect.stringMatching(pattern));
 };
 
-// The compiled stdio fixture checks advertised schemas against their dialect and
-// validates actual tool responses, avoiding a second source server module graph.
 it.each(["compact"] as const)(
   "exposes SEA facts and extraction through MCP (%s)",
   async (profile) => {
@@ -174,7 +170,6 @@ it.each(["compact"] as const)(
 it("reports the PE parser budget when Node SEA inventory exhausts it", async () => {
   const root = await createTestTempDirectory("rea-sea-pe-budget-");
   const path = join(root, "application.exe");
-  // Long sibling resource names expand into both source text and hex metadata.
   const longName = "a".repeat(16 * 1024);
   const { bytes } = peResourceFixture(
     true,

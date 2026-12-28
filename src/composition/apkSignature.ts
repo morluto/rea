@@ -2,11 +2,9 @@ import { ApkSignatureService } from "../application/apkSignature/ApkSignatureSer
 import { ApkSignatureProvider } from "../apkSignature/ApkSignatureProvider.js";
 import { INSPECT_APK_SIGNATURE_CONTRACT } from "../contracts/apkSignature/apkSignatureToolContracts.js";
 
-/** Compose the in-process APK signature reader without acquisition or import-time I/O. */
 export const createApkSignatureService = (): ApkSignatureService =>
   new ApkSignatureService(new ApkSignatureProvider());
 
-/** Static descriptor binding the one APK-signature operation for CLI/MCP. */
 export const apkSignatureModule = {
   contract: INSPECT_APK_SIGNATURE_CONTRACT,
   create(

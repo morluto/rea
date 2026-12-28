@@ -48,7 +48,6 @@ cliTest(
       cwd: root,
       environment: {
         ...environment,
-        // This single CLI invocation cannot reuse a newly written cache.
         NODE_DISABLE_COMPILE_CACHE: "1",
       },
     });
@@ -94,8 +93,6 @@ cliTest(
     expect(response.isError).not.toBe(true);
     const expected = cliResponse.json;
     expect(response.structuredContent).toEqual(expected);
-    // The CLI renders native separators; MCP keeps the caller's spelling and
-    // still selects the same manifest root from a forward-slash Windows path.
     const forwardSlash = manifestPath.replaceAll("\\", "/");
     if (forwardSlash === manifestPath) return;
     const forward = await client.callTool({

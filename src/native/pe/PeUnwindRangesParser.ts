@@ -1,7 +1,8 @@
-import { setImmediate } from "node:timers/promises";
+import { hexLiteral as hex } from "../../domain/hexLiteral.js";
 
 import {
   assertArtifactReadActive,
+  readAdmittedRange,
   type StableArtifactHandle,
 } from "../../resources/index.js";
 import {
@@ -9,7 +10,6 @@ import {
   BinaryReader,
   BinaryResourceFailure,
   createFileMappingIndex,
-  type FileMappingIndex,
 } from "../../domain/binaryContainer.js";
 import {
   peDeclaredFileMappings,
@@ -19,70 +19,39 @@ import {
 import { peSectionVirtualExtent } from "../../domain/peSectionHeader.js";
 import {
   MAX_PE_UNWIND_CHAIN_DEPTH,
+  PE_ARM64_RUNTIME_FUNCTION_BYTES,
   PE_UNWIND_LIMITATIONS,
   PE_X64_RUNTIME_FUNCTION_BYTES as ENTRY_BYTES,
   type InspectPeUnwindRangesInput,
   type PeUnwindEntry,
   type PeUnwindRanges,
 } from "../../domain/native/peUnwindRanges.js";
+import { partitionPoint } from "../../kernel/partitionPoint.js";
+import { decodeArm64UnwindEntries } from "./PeArm64UnwindEntries.js";
+import {
+  countAndPage,
+  entriesByUnwindTarget,
+  entryState,
+  issueBit,
+  KIND_CHAINED,
+  KIND_PRIMARY,
+  KIND_UNKNOWN,
+  rangeIssues,
+  windowedReader,
+  yieldBetweenEntries,
+  type UnwindEntries,
+  type UnwindSource,
+} from "./PeUnwindTable.js";
 
-/** IMAGE_DIRECTORY_ENTRY_EXCEPTION. */
 const EXCEPTION_DIRECTORY = 3;
 const IMAGE_FILE_MACHINE_AMD64 = 0x8664;
-/** UNW_FLAG_EHANDLER, UNW_FLAG_UHANDLER and UNW_FLAG_CHAININFO (x64 UNWIND_INFO). */
+const IMAGE_FILE_MACHINE_ARM64 = 0xaa64;
 const UNW_FLAG_EHANDLER = 0x1;
 const UNW_FLAG_UHANDLER = 0x2;
 const UNW_FLAG_CHAININFO = 0x4;
-/** winnt.h RUNTIME_FUNCTION_INDIRECT: the unwind RVA names another RUNTIME_FUNCTION. */
 const RUNTIME_FUNCTION_INDIRECT = 0x1;
-/** UNWIND_INFO header: version/flags, prolog size, code count, frame register. */
 const UNWIND_HEADER_BYTES = 4;
-/** Limit name of the exception-directory entry budget (`max_entries`). */
 export const PE_UNWIND_ENTRY_LIMIT = "entries";
-const READ_WINDOW_BYTES = 65536;
-const YIELD_EVERY = 4096;
-
-const KIND_PRIMARY = 0;
-const KIND_CHAINED = 1;
-const KIND_UNKNOWN = 2;
-const KINDS = ["primary", "chained", "unknown"] as const;
-
-const ISSUES = [
-  "empty_range",
-  "unsorted",
-  "overlaps_previous",
-  "unwind_unmapped",
-  "unwind_version_unknown",
-  "unwind_codes_unmapped",
-  "chain_parent_missing",
-  "chain_parent_mismatch",
-  "chain_cycle",
-] as const satisfies readonly PeUnwindEntry["issues"][number][];
-const issueBit = (issue: (typeof ISSUES)[number]): number =>
-  1 << ISSUES.indexOf(issue);
-
-const hex = (value: number | bigint): string => `0x${value.toString(16)}`;
-
-/** Bounded windowed reads, so per-entry unwind headers do not issue one read each. */
-const windowedReader = (handle: StableArtifactHandle) => {
-  let windowStart = -1;
-  let window: Buffer = Buffer.alloc(0);
-  return async (offset: number, length: number): Promise<Buffer | null> => {
-    if (offset < 0 || offset + length > handle.size) return null;
-    if (
-      windowStart < 0 ||
-      offset < windowStart ||
-      offset + length > windowStart + window.length
-    ) {
-      windowStart = offset;
-      window = await handle.readRange(
-        offset,
-        Math.min(Math.max(READ_WINDOW_BYTES, length), handle.size - offset),
-      );
-    }
-    return window.subarray(offset - windowStart, offset - windowStart + length);
-  };
-};
 
 const sectionNameAt = (image: PeImage, rva: number): string | null => {
   for (const section of image.sections) {
@@ -93,7 +62,6 @@ const sectionNameAt = (image: PeImage, rva: number): string | null => {
   return null;
 };
 
-/** Decoded table state, kept in typed arrays sized by the declared entry count. */
 interface Table {
   readonly count: number;
   readonly begin: Uint32Array;
@@ -130,12 +98,8 @@ const allocateTable = (count: number): Table => ({
   issues: new Uint16Array(count),
 });
 
-/** Read one entry's UNWIND_INFO, or the RUNTIME_FUNCTION an indirect RVA names. */
-interface UnwindContext {
+interface UnwindContext extends UnwindSource {
   readonly table: Table;
-  readonly base: bigint;
-  readonly lookup: FileMappingIndex;
-  readonly read: ReturnType<typeof windowedReader>;
 }
 
 const decodeUnwind = async (
@@ -157,7 +121,6 @@ const decodeUnwind = async (
     table.issues[index]! |= issueBit("unwind_unmapped");
   };
   if ((rva & RUNTIME_FUNCTION_INDIRECT) !== 0) {
-    // `>>> 0` keeps RVAs at or above 0x80000000 unsigned.
     const target = (rva & ~RUNTIME_FUNCTION_INDIRECT) >>> 0;
     const offset = fileOffset(target, ENTRY_BYTES);
     const bytes = offset === undefined ? null : await read(offset, ENTRY_BYTES);
@@ -182,7 +145,6 @@ const decodeUnwind = async (
     table.issues[index]! |= issueBit("unwind_version_unknown");
     return;
   }
-  // The declared code array must be file-backed too, though it is not evaluated.
   const chained = UNWIND_HEADER_BYTES + 2 * ((codes + 1) & ~1);
   if (fileOffset(rva, chained) === undefined) {
     table.kind[index] = KIND_UNKNOWN;
@@ -193,7 +155,6 @@ const decodeUnwind = async (
     table.kind[index] = KIND_PRIMARY;
     return;
   }
-  // The chained RUNTIME_FUNCTION follows the code array, padded to an even count.
   const parentOffset = fileOffset(rva + chained, ENTRY_BYTES);
   const parent =
     parentOffset === undefined ? null : await read(parentOffset, ENTRY_BYTES);
@@ -202,11 +163,6 @@ const decodeUnwind = async (
   setParent(parent);
 };
 
-/**
- * Entry indices ordered by the whole record (begin, end, unwind RVA), then
- * index. Sorted once, so every parent lookup is a search, even when many
- * entries share a begin RVA.
- */
 const recordOrder = (table: Table): Uint32Array => {
   const order = new Uint32Array(table.count);
   for (let index = 0; index < table.count; index++) order[index] = index;
@@ -220,33 +176,22 @@ const recordOrder = (table: Table): Uint32Array => {
   return order;
 };
 
-/** First position whose record is not below (begin, end, unwind). */
 const lowerBound = (
   table: Table,
   order: Uint32Array,
   { begin, end, unwind }: { begin: number; end: number; unwind: number },
 ): number => {
-  let low = 0;
-  let high = table.count;
-  while (low < high) {
-    const middle = (low + high) >>> 1;
+  return partitionPoint(table.count, (middle) => {
     const at = order[middle]!;
-    const below =
+    return (
       table.begin[at]! < begin ||
       (table.begin[at] === begin &&
         (table.end[at]! < end ||
-          (table.end[at] === end && table.unwind[at]! < unwind)));
-    if (below) low = middle + 1;
-    else high = middle;
-  }
-  return low;
+          (table.end[at] === end && table.unwind[at]! < unwind)))
+    );
+  });
 };
 
-/**
- * Lowest index of the entry that is exactly the named RUNTIME_FUNCTION
- * (begin, end and unwind RVAs). -2 when entries share its begin RVA but none
- * matches the whole record; -1 when no entry begins there.
- */
 const indexOfRecord = (
   table: Table,
   order: Uint32Array,
@@ -268,14 +213,12 @@ const indexOfRecord = (
   return first !== undefined && table.begin[first] === begin ? -2 : -1;
 };
 
-/** Follow one chain to the primary entry it extends, within the depth bound. */
 const resolveChain = (table: Table, index: number): void => {
   let current = index;
   let depth = 0;
   while (table.kind[current] === KIND_CHAINED) {
     const next = table.parentIndex[current]!;
     if (next < 0) {
-      // A mismatched parent is already named; any other unresolved link is missing.
       if (
         current !== index ||
         (table.issues[index]! & issueBit("chain_parent_mismatch")) === 0
@@ -292,17 +235,13 @@ const resolveChain = (table: Table, index: number): void => {
   if (table.kind[current] === KIND_PRIMARY) table.primary[index] = current;
 };
 
-/** Link every chained entry to its parent and primary entry; yields to cancellation. */
 const resolveChains = async (
   table: Table,
   signal: AbortSignal | undefined,
 ): Promise<void> => {
   const order = recordOrder(table);
   for (let index = 0; index < table.count; index++) {
-    if (index % YIELD_EVERY === 0 && index > 0) {
-      await setImmediate();
-      assertArtifactReadActive(signal);
-    }
+    await yieldBetweenEntries(index, signal);
     if (table.hasParent[index] !== 1) continue;
     const parent = indexOfRecord(table, order, index);
     if (parent === -2)
@@ -310,10 +249,7 @@ const resolveChains = async (
     table.parentIndex[index] = Math.max(parent, -1);
   }
   for (let index = 0; index < table.count; index++) {
-    if (index % YIELD_EVERY === 0 && index > 0) {
-      await setImmediate();
-      assertArtifactReadActive(signal);
-    }
+    await yieldBetweenEntries(index, signal);
     const kind = table.kind[index]!;
     if (kind === KIND_PRIMARY) table.primary[index] = index;
     else if (kind === KIND_CHAINED) resolveChain(table, index);
@@ -339,7 +275,7 @@ const entryAt = (table: Table, index: number): PeUnwindEntry => {
     begin_rva: hex(table.begin[index]!),
     end_rva: hex(table.end[index]!),
     unwind_rva: hex(table.unwind[index]!),
-    kind: KINDS[table.kind[index]!]!,
+    ...entryState(table, index),
     unwind_version: version < 0 ? null : version,
     unwind_flags: flagNames(table.flags[index]!),
     unwind_code_count: codes < 0 ? null : codes,
@@ -353,21 +289,8 @@ const entryAt = (table: Table, index: number): PeUnwindEntry => {
           }
         : null,
     primary_index: primary < 0 ? null : primary,
-    issues: ISSUES.filter(
-      (issue) => (table.issues[index]! & issueBit(issue)) !== 0,
-    ),
   };
 };
-
-const selected = (
-  table: Table,
-  index: number,
-  kind: InspectPeUnwindRangesInput["kind"],
-): boolean =>
-  kind === "all" ||
-  (kind === "issues"
-    ? table.issues[index] !== 0
-    : table.kind[index] === (kind === "primary" ? KIND_PRIMARY : KIND_CHAINED));
 
 const emptyReport = (
   image: PeImage,
@@ -412,75 +335,70 @@ const emptyReport = (
   ],
 });
 
-/** Read every entry's bounds and unwind data. */
-const decodeEntries = async (
-  context: UnwindContext,
+const decodeX64UnwindEntries = async (
+  source: UnwindSource,
   bytes: Buffer,
   signal: AbortSignal | undefined,
-): Promise<void> => {
-  const { table } = context;
+): Promise<UnwindEntries> => {
+  const table = allocateTable(Math.floor(bytes.length / ENTRY_BYTES));
+  const context: UnwindContext = { ...source, table };
   const reader = new BinaryReader(bytes, true, "pe");
   for (let index = 0; index < table.count; index++) {
-    if (index % YIELD_EVERY === 0 && index > 0) {
-      await setImmediate();
-      assertArtifactReadActive(signal);
-    }
+    await yieldBetweenEntries(index, signal);
     const at = index * ENTRY_BYTES;
     const begin = reader.u32(at);
     const end = reader.u32(at + 4);
     table.begin[index] = begin;
     table.end[index] = end;
     table.unwind[index] = reader.u32(at + 8);
-    if (end <= begin) table.issues[index]! |= issueBit("empty_range");
-    if (index > 0) {
-      const previousBegin = table.begin[index - 1]!;
-      if (begin < previousBegin) {
-        table.issues[index]! |= issueBit("unsorted");
-      }
-      // Order and intersection are separate facts: an unsorted entry can overlap too.
-      if (begin < table.end[index - 1]! && end > previousBegin)
-        table.issues[index]! |= issueBit("overlaps_previous");
-    }
+    table.issues[index] = rangeIssues(
+      { begin, end },
+      index === 0
+        ? undefined
+        : { begin: table.begin[index - 1]!, end: table.end[index - 1]! },
+    );
   }
-  // Visit unwind data in ascending RVA order, so the windowed reader moves
-  // forward and reads each file region about once, whatever the table order.
-  const order = new Uint32Array(table.count);
-  for (let index = 0; index < table.count; index++) order[index] = index;
-  const target = (index: number): number =>
-    (table.unwind[index]! & ~RUNTIME_FUNCTION_INDIRECT) >>> 0;
-  order.sort((left, right) => target(left) - target(right) || left - right);
+  const order = entriesByUnwindTarget(table.unwind, ~RUNTIME_FUNCTION_INDIRECT);
   for (let position = 0; position < table.count; position++) {
-    if (position % YIELD_EVERY === 0 && position > 0) {
-      await setImmediate();
-      assertArtifactReadActive(signal);
-    }
+    await yieldBetweenEntries(position, signal);
     await decodeUnwind(context, order[position]!);
   }
+  assertArtifactReadActive(signal);
+  await resolveChains(table, signal);
+  return { ...table, entryAt: (index) => entryAt(table, index) };
 };
 
-/** Counts over every entry, and the selected page. */
-const countAndPage = (table: Table, input: InspectPeUnwindRangesInput) => {
-  let primary = 0;
-  let chained = 0;
-  let unknown = 0;
-  let withIssues = 0;
-  let total = 0;
-  const entries: PeUnwindEntry[] = [];
-  for (let index = 0; index < table.count; index++) {
-    const kind = table.kind[index]!;
-    if (kind === KIND_PRIMARY) primary++;
-    else if (kind === KIND_CHAINED) chained++;
-    else unknown++;
-    if (table.issues[index] !== 0) withIssues++;
-    if (!selected(table, index, input.kind)) continue;
-    if (total >= input.offset && entries.length < input.limit)
-      entries.push(entryAt(table, index));
-    total++;
-  }
-  return { primary, chained, unknown, withIssues, total, entries };
-};
+interface UnwindLayout {
+  readonly entryBytes: number;
+  readonly decode: typeof decodeX64UnwindEntries;
+  readonly limitations: readonly string[];
+  readonly trailing: string;
+}
 
-/** Decode the x64 exception directory of one identity-checked PE image. */
+const LAYOUTS: ReadonlyMap<number, UnwindLayout> = new Map([
+  [
+    IMAGE_FILE_MACHINE_AMD64,
+    {
+      entryBytes: ENTRY_BYTES,
+      decode: decodeX64UnwindEntries,
+      limitations: [PE_UNWIND_LIMITATIONS.codes, PE_UNWIND_LIMITATIONS.leaf],
+      trailing: PE_UNWIND_LIMITATIONS.trailing,
+    },
+  ],
+  [
+    IMAGE_FILE_MACHINE_ARM64,
+    {
+      entryBytes: PE_ARM64_RUNTIME_FUNCTION_BYTES,
+      decode: decodeArm64UnwindEntries,
+      limitations: [
+        PE_UNWIND_LIMITATIONS.arm64Codes,
+        PE_UNWIND_LIMITATIONS.leaf,
+      ],
+      trailing: PE_UNWIND_LIMITATIONS.arm64Trailing,
+    },
+  ],
+]);
+
 export const parsePeUnwindRangesFromHandle = async (
   handle: StableArtifactHandle,
   artifact: PeUnwindRanges["artifact"],
@@ -495,7 +413,8 @@ export const parsePeUnwindRangesFromHandle = async (
     (directory.address === 0 && directory.size === 0)
   )
     return emptyReport(image, artifact, input, "absent");
-  if (image.pe_machine !== IMAGE_FILE_MACHINE_AMD64)
+  const layout = LAYOUTS.get(image.pe_machine);
+  if (layout === undefined)
     return emptyReport(image, artifact, input, "unsupported_machine");
   if (directory.address === 0 || directory.size === 0)
     throw new BinaryFormatFailure(
@@ -508,7 +427,6 @@ export const parsePeUnwindRangesFromHandle = async (
     peDeclaredFileMappings(image),
     image.zero_fills,
   );
-  // The whole declared directory, trailing bytes included, must be file-backed.
   const directoryOffset = lookup.tryOffset(
     base + BigInt(directory.address),
     directory.size,
@@ -519,10 +437,7 @@ export const parsePeUnwindRangesFromHandle = async (
       `PE exception directory at RVA ${hex(directory.address)} (${String(directory.size)} bytes) is not backed by file bytes`,
       { format: "pe" },
     );
-  // Only a file-backed directory reaches the decoding allowance, so a
-  // directory that leaves the file stays a malformed target.
-  const count = Math.floor(directory.size / ENTRY_BYTES);
-  // The declared entry count is the complete need.
+  const count = Math.floor(directory.size / layout.entryBytes);
   if (count > input.max_entries)
     throw new BinaryResourceFailure(
       "structure",
@@ -532,24 +447,25 @@ export const parsePeUnwindRangesFromHandle = async (
       "entries",
       count,
     );
-  const tableBytes = count * ENTRY_BYTES;
+  const tableBytes = count * layout.entryBytes;
   const bytes =
     tableBytes === 0
       ? Buffer.alloc(0)
-      : await handle.readRange(directoryOffset, tableBytes);
-  const table = allocateTable(count);
-  const context: UnwindContext = {
-    table,
-    base,
-    lookup,
-    read: windowedReader(handle),
-  };
-  await decodeEntries(context, bytes, signal);
+      : await readAdmittedRange(
+          "PE unwind",
+          handle,
+          directoryOffset,
+          tableBytes,
+        );
+  const table = await layout.decode(
+    { base, lookup, read: windowedReader(handle) },
+    bytes,
+    signal,
+  );
   assertArtifactReadActive(signal);
-  await resolveChains(table, signal);
   const { primary, chained, unknown, withIssues, total, entries } =
     countAndPage(table, input);
-  const trailingBytes = directory.size % ENTRY_BYTES;
+  const trailingBytes = directory.size % layout.entryBytes;
   const end = input.offset + entries.length;
   return {
     artifact,
@@ -583,9 +499,8 @@ export const parsePeUnwindRangesFromHandle = async (
     },
     entries,
     limitations: [
-      PE_UNWIND_LIMITATIONS.codes,
-      PE_UNWIND_LIMITATIONS.leaf,
-      ...(trailingBytes === 0 ? [] : [PE_UNWIND_LIMITATIONS.trailing]),
+      ...layout.limitations,
+      ...(trailingBytes === 0 ? [] : [layout.trailing]),
     ],
   };
 };

@@ -15,11 +15,13 @@ import {
   type DesktopApplication,
 } from "../desktopApplication.js";
 import {
-  invalidAnalysisViewSubject,
   invalidAnalysisView,
+  invalidAnalysisViewSubject,
 } from "./analysisViewErrors.js";
-import { createAnalysisViewResultReader } from "./analysisViewParent.js";
-import type { AnalysisViewParent } from "./analysisViewParent.js";
+import {
+  createReportArrayReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
 import {
   ownedView,
   type AdmittedView,
@@ -29,10 +31,9 @@ import { createSummaryTextBound } from "./analysisViewText.js";
 import { matchingViewFields, pickFields } from "./selectViewRows.js";
 import { selectViewPageWithSingleRowFallback } from "./byteBoundedViewRows.js";
 
-// Bound diagnostic context independently of the retained report size. Previews
-// are display values; stable file IDs select the original paths and all issues.
 const DIAGNOSTIC_PREVIEW_FILES = 2;
 const DIAGNOSTIC_PREVIEW_UNITS = 256;
+const DESKTOP_FILES_PER_CHECKPOINT = 128;
 
 const page = {
   kind: z.literal("desktop-application"),
@@ -131,7 +132,6 @@ export const desktopSummarySchema = z.strictObject({
       example: desktopProbeSchema,
     }),
   ),
-  /** Probes counted rather than listed: one bounded group per operation and reason. */
   deferred_probes: z.array(desktopDeferredProbeSchema),
 });
 
@@ -139,14 +139,20 @@ type DesktopSummary = z.output<typeof desktopSummarySchema>;
 type DesktopCollection = z.infer<typeof desktopViewRequestSchema>["collection"];
 type DesktopViewRow = DesktopApplication[DesktopCollection][number];
 
-// Only immutable authenticated parent objects are reused. They are not live filesystem caches.
-const readDesktopApplication = createAnalysisViewResultReader(
-  desktopApplicationSchema,
-);
-export const projectDesktopApplicationView = (
+const readDesktopApplication = createReportArrayReader<
+  "files",
+  DesktopApplication
+>({
+  schema: desktopApplicationSchema,
+  header: desktopApplicationSchema.extend({ files: z.unknown() }),
+  field: "files",
+  row: desktopFileSchema,
+});
+
+export function* projectDesktopApplicationViewSteps(
   parent: AnalysisViewParent,
   admitted: AdmittedView,
-) => {
+) {
   const view = ownedView<
     SummaryAnalysisView | z.output<typeof desktopViewRequestSchema>
   >(admitted, "summary", "desktop-application");
@@ -154,7 +160,7 @@ export const projectDesktopApplicationView = (
     return invalidAnalysisView(
       "Desktop directory Evidence supports summary and desktop-application views.",
     );
-  const parsed = readDesktopApplication(parent);
+  const parsed = yield* readDesktopApplication(parent);
   if (!parsed.ok) return parsed;
   const report = parsed.value;
   const target = parent.subject?.identity;
@@ -189,9 +195,8 @@ export const projectDesktopApplicationView = (
       preview: [],
       preview_truncated: false,
     };
-    // Reuse the path-index pass; do not allocate another full file selection or
-    // traverse every issue string just to form this bounded diagnostic summary.
-    for (const file of report.files) {
+    for (const [index, file] of report.files.entries()) {
+      if (index > 0 && index % DESKTOP_FILES_PER_CHECKPOINT === 0) yield;
       byId.set(file.file_id, file.path);
       const firstIssue = file.issues[0];
       if (firstIssue === undefined) continue;
@@ -306,4 +311,14 @@ export const projectDesktopApplicationView = (
     items: desktopViewItemsSchema.parse(page.items),
     coverage: page.coverage,
   });
+}
+
+export const projectDesktopApplicationView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const steps = projectDesktopApplicationViewSteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
 };

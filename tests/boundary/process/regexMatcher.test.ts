@@ -363,54 +363,36 @@ it("does not report the 128 MiB request after a preload clears process.execArgv"
   });
 });
 
-it("leaves the heap unknown when a preload title overwrites the command line", async () => {
-  if (assertUnrecoverableOffLinux()) return;
-  const directory = await createTestTempDirectory("rea-regex-title-");
-  const reported = spawnCommandLineReport(
-    directory,
-    ["--max-old-space-size=64"],
-    'process.title = "rea";\n',
-  );
-  const pinned = probeWorkerHeap(["--max-old-space-size=64"], undefined);
-  expect(reported.resourceOld).toBe(128);
-  expect(relativeHeapGap(reported.heap, pinned.heap)).toBeLessThan(0.05);
-  const recovered = execArgvFromCommandLine(
-    Buffer.from(reported.cmdline, "base64"),
-  );
-  expect(recovered).toEqual({ kind: "unrecoverable" });
-  expect(
-    resolveLaunchRegexWorkerHeap(recovered, {
-      kind: "recovered",
-      value: undefined,
-    }),
-  ).toEqual({ kind: "unknown" });
-});
-
-it("leaves the heap unknown when --title overwrites the command line", async () => {
-  if (assertUnrecoverableOffLinux()) return;
-  const directory = await createTestTempDirectory("rea-regex-title-flag-");
-  const reported = spawnCommandLineReport(
-    directory,
-    ["--title=rea", "--max-old-space-size=64"],
-    undefined,
-  );
-  const pinned = probeWorkerHeap(["--max-old-space-size=64"], undefined);
-  expect(reported.resourceOld).toBe(128);
-  expect(relativeHeapGap(reported.heap, pinned.heap)).toBeLessThan(0.05);
-  const recovered = execArgvFromCommandLine(
-    Buffer.from(reported.cmdline, "base64"),
-  );
-  expect(recovered).toEqual({ kind: "unrecoverable" });
-  expect(
-    resolveLaunchRegexWorkerHeap(recovered, {
-      kind: "recovered",
-      value: undefined,
-    }),
-  ).toEqual({ kind: "unknown" });
-});
+it.each([
+  { source: "a preload title", flags: [], preload: 'process.title = "rea";\n' },
+  { source: "--title", flags: ["--title=rea"], preload: undefined },
+])(
+  "leaves the heap unknown when $source overwrites the command line",
+  async ({ flags, preload }) => {
+    if (assertUnrecoverableOffLinux()) return;
+    const directory = await createTestTempDirectory("rea-regex-title-");
+    const reported = spawnCommandLineReport(
+      directory,
+      [...flags, "--max-old-space-size=64"],
+      preload,
+    );
+    const pinned = probeWorkerHeap(["--max-old-space-size=64"], undefined);
+    expect(reported.resourceOld).toBe(128);
+    expect(relativeHeapGap(reported.heap, pinned.heap)).toBeLessThan(0.05);
+    const recovered = execArgvFromCommandLine(
+      Buffer.from(reported.cmdline, "base64"),
+    );
+    expect(recovered).toEqual({ kind: "unrecoverable" });
+    expect(
+      resolveLaunchRegexWorkerHeap(recovered, {
+        kind: "recovered",
+        value: undefined,
+      }),
+    ).toEqual({ kind: "unknown" });
+  },
+);
 
 it("stops a slow match at the configured deadline and names the setting", async () => {
-  // A fallback cancellation makes using the longer default deadline observable.
   const matched = await matchRegexValues({
     operation: "search_procedures",
     pattern: "^(a+)+$",
@@ -475,8 +457,6 @@ const runIsolatedRegexProbe = async (
   const matcher = pathToFileURL(
     join(repository, "src/process/RegexMatcher.ts"),
   ).href;
-  // Plain Node, with NODE_OPTIONS removed. Do not put `--import tsx` on this
-  // process: workers inherit execArgv, and that flag exhausts a floor-sized heap.
   writeFileSync(
     probe,
     `import { tsImport } from ${JSON.stringify(tsxApi)};

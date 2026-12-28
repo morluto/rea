@@ -2,7 +2,7 @@ import { chmod, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
-import { withArtifactResourceScope } from "../../fixtures/artifactInventory.js";
+import { withArtifactResourceScope } from "../../fixtures/artifactResourceScope.js";
 import { createReferenceSourceGitFixture } from "../../support/referenceSourceGitFixture.js";
 import { readReferenceSourceVcs } from "../../../src/application/ReferenceSourceVcsAdapter.js";
 
@@ -56,8 +56,6 @@ it("reads a linked worktree's own branch and detached HEAD through shared Git re
     "gitdir: ../repository/.git\r\n",
   );
   expect(await readVcs(relativePointer)).toEqual(expectedGitHead(mainHead));
-  // A non-regular loose ref must remain unknown even when packed-refs has
-  // a readable value. The library's promise-API probe is not a source failure.
   await mkdir(join(repository, ".git", "refs", "heads", "main"));
   expect(await readVcs(repository)).toEqual(expectedUnknownVcs());
   const controller = new AbortController();

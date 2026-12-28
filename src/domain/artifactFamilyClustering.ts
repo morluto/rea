@@ -12,11 +12,11 @@ import type {
 import { isImmutableEvidence, type Evidence } from "./evidence.js";
 import {
   declaresCompleteInventory,
-  parseArtifactInventoryEvidence,
+  parseArtifactInventoryEvidenceSteps,
   type InventorySet,
 } from "./artifactInventoryEvidence.js";
 import {
-  buildMemberIndex,
+  buildMemberIndexSteps,
   memberIndexRowSchema,
 } from "./artifactFamilyClusteringIndex.js";
 
@@ -27,12 +27,6 @@ import {
   type ArtifactFamilyBudgets,
 } from "./artifactFamilyClusteringLimits.js";
 
-/**
- * The only family tier that can exist: the inventory graph digest commits to
- * the root node's own content digest, so an identical graph implies identical
- * root bytes. A re-packed container with identical members therefore has no
- * family; its relationship is reported through the shared member index.
- */
 const familyTierSchema = z.literal("root-sha256");
 const clusterStatusSchema = z.enum(["partitioned", "partial", "unknown"]);
 const unknownReasonSchema = z.enum([
@@ -61,7 +55,6 @@ const familySchema = z.strictObject({
   members: z.array(memberRowSchema),
 });
 
-/** Deterministic Evidence-backed partition of two or more artifact inventories. */
 export const artifactFamilyClusteringResultSchema = z.strictObject({
   status: clusterStatusSchema,
   summary: z.strictObject({
@@ -88,26 +81,12 @@ export const artifactFamilyClusteringResultSchema = z.strictObject({
     members_examined: z.number().int().positive(),
     members_with_complete_inventory: z.number().int().nonnegative(),
     members_with_unknown_inventory: z.number().int().nonnegative(),
-    /**
-     * Members with complete inventories whose declared coverage scope is not the
-     * clustered scope; with no strict majority no scope is settled, so every
-     * complete member counts. Incomplete members are counted by
-     * `members_with_unknown_inventory` and keep their own scope in their row.
-     */
     members_outside_member_scope: z.number().int().nonnegative(),
-    /**
-     * Complete members whose root digest is derived from their graph, not root
-     * bytes. Counted over every complete inventory the call read, whether or
-     * not a scope settled, so an unmeasured count never publishes as zero.
-     */
     members_without_byte_root_digest: z.number().int().nonnegative(),
-    /** Graph nodes in every parsed inventory, including incomplete or out-of-scope members. */
     nodes_examined: z.number().int().nonnegative(),
-    /** Directory nodes, whose identity is graph-derived, left out of the index. */
     nodes_without_byte_identity: z.number().int().nonnegative(),
     shared_member_minimum: z.number().int().positive(),
     member_scope: z.string().nullable(),
-    /** First family row of the returned page; the member index is never paged. */
     families_offset: z.number().int().nonnegative(),
     families_limit: z.number().int().positive(),
   }),
@@ -121,17 +100,14 @@ export type ArtifactFamilyClusteringResult = z.infer<
 type UnknownReason = z.infer<typeof unknownReasonSchema>;
 type MemberRow = z.infer<typeof memberRowSchema>;
 interface MemberInventory {
-  /** Position in the caller's array: repeated labels still count as members. */
-  readonly index: number;
   readonly label: string;
   readonly evidenceId: string;
   readonly inventory: InventorySet;
+  readonly reason: UnknownReason | null;
 }
 
 interface ComparableScope {
-  readonly clustered: readonly (MemberInventory & {
-    readonly reason: UnknownReason | null;
-  })[];
+  readonly clustered: readonly MemberInventory[];
   readonly scopes: readonly ArtifactInventoryCoverage["scope"][];
   readonly majorityScope: ArtifactInventoryCoverage["scope"] | null;
 }
@@ -145,12 +121,6 @@ const fixedLimitations = [
   "A member whose root digest no other member shares has no family; it is counted in members_without_family and is not evidence of difference from any other member.",
 ] as const;
 
-/**
- * The first declaration that prevents a comparable placement, if any. Both a
- * missing graph member and a producer that declares incomplete child coverage
- * leave the inventory incomparable, so both are reported the same way rather
- * than leaving the member out of every row.
- */
 const placementBlocker = (input: {
   readonly inventory: InventorySet;
 }): UnknownReason | null => {
@@ -161,9 +131,7 @@ const placementBlocker = (input: {
   return null;
 };
 
-const memberRow = (
-  member: MemberInventory & { readonly reason?: UnknownReason },
-): MemberRow => ({
+const memberRow = (member: MemberInventory): MemberRow => ({
   label: member.label,
   evidence_id: member.evidenceId,
   root_sha256: member.inventory.manifest.root_sha256,
@@ -177,15 +145,6 @@ const rootNodeOf = (inventory: InventorySet): ArtifactNode | undefined =>
     (node) => node.artifact_id === inventory.manifest.root_artifact_id,
   );
 
-/**
- * Whether the producer digest commits to the root's own bytes. A directory root
- * has no content of its own, so its digest is derived from member names and
- * child identities instead; entries whose content was not read, such as symlink
- * targets, are not committed, so such a digest cannot support a byte-identity
- * claim even between identically named trees. Both producer facts are checked:
- * the manifest's declared root format and the root node's own format, so a
- * disagreement between them stays unresolved rather than aligned.
- */
 const hasByteRootDigest = (member: MemberInventory): boolean => {
   const root = rootNodeOf(member.inventory);
   return (
@@ -195,39 +154,47 @@ const hasByteRootDigest = (member: MemberInventory): boolean => {
   );
 };
 
-/** Reuse authenticated records within one call; the format owner admits every new graph first. */
-const parseMembers = (
+function* parseMemberSteps(
   members: readonly { readonly label: string; readonly evidence: Evidence }[],
   budgets: ArtifactFamilyBudgets,
-) => {
+): Generator<
+  void,
+  {
+    parsed: MemberInventory[];
+    assemblyBytes: bigint;
+  }
+> {
   const admission = createArtifactFamilyGraphAdmission(members.length, budgets);
   const inventories = new WeakMap<
     Evidence,
     { readonly inventory: InventorySet; readonly evidenceId: string }
   >();
-  const parsed = members.map((member, index) => {
+  const parsed: MemberInventory[] = [];
+  for (const [index, member] of members.entries()) {
     try {
       let resolved = isImmutableEvidence(member.evidence)
         ? inventories.get(member.evidence)
         : undefined;
       if (resolved === undefined) {
-        const parsed = parseArtifactInventoryEvidence(member.evidence, {
-          admitPhysicalInventory: (allocation) => admission.admit(allocation),
-        });
+        const source = yield* parseArtifactInventoryEvidenceSteps(
+          member.evidence,
+          {
+            admitPhysicalInventory: (allocation) => admission.admit(allocation),
+          },
+        );
         resolved = {
-          inventory: parsed.inventory,
-          evidenceId: parsed.evidence[0]!.evidence_id,
+          inventory: source.inventory,
+          evidenceId: source.evidence[0]!.evidence_id,
         };
         if (isImmutableEvidence(member.evidence))
           inventories.set(member.evidence, resolved);
       }
-      return {
-        index,
+      parsed.push({
         label: member.label,
         evidenceId: resolved.evidenceId,
         inventory: resolved.inventory,
         reason: placementBlocker({ inventory: resolved.inventory }),
-      };
+      });
     } catch (cause) {
       if (cause instanceof AnalysisError)
         throw cause.retainDiagnostics({
@@ -235,19 +202,12 @@ const parseMembers = (
         });
       throw cause;
     }
-  });
+  }
   return { parsed, assemblyBytes: admission.bytes };
-};
+}
 
-/**
- * Settle the one inventory scope a call may cluster over. Only a strict
- * majority defines it: a tie would otherwise let code-point order decide which
- * member is the outlier.
- */
 const comparableScope = (
-  parsed: readonly (MemberInventory & {
-    readonly reason: UnknownReason | null;
-  })[],
+  parsed: readonly MemberInventory[],
 ): ComparableScope => {
   const counts = countValues(
     parsed.map((entry) => entry.inventory.coverage.scope),
@@ -274,7 +234,6 @@ const compareMemberRows = (left: MemberRow, right: MemberRow): number =>
   compareUnicodeCodePoints(left.label, right.label) ||
   compareUnicodeCodePoints(left.evidence_id, right.evidence_id);
 
-/** Build only byte-identity families; unplaced observations are not families. */
 const buildFamilies = (
   complete: readonly MemberInventory[],
 ): ArtifactFamilyClusteringResult["families"] => {
@@ -305,11 +264,8 @@ const statusFor = (input: {
       ? "partitioned"
       : "partial";
 
-/** Every limitation this result must state: fixed rules plus this call's facts. */
 const clusteringLimitations = (input: {
-  readonly parsed: readonly (MemberInventory & {
-    readonly reason: UnknownReason | null;
-  })[];
+  readonly parsed: readonly MemberInventory[];
   readonly scopes: readonly ArtifactInventoryCoverage["scope"][];
   readonly majorityScope: ArtifactInventoryCoverage["scope"] | null;
   readonly memberCount: number;
@@ -353,8 +309,7 @@ const clusteringLimitations = (input: {
     "Exhausting the returned page is not complete capture; every family remains addressable by paging.",
   ]);
 
-/** Partition authenticated inventories into families and a shared/unique member index. */
-export const clusterArtifactFamilies = (
+export function* clusterArtifactFamilySteps(
   members: readonly { readonly label: string; readonly evidence: Evidence }[],
   options: {
     readonly sharedMemberMinimum?: number;
@@ -362,17 +317,13 @@ export const clusterArtifactFamilies = (
     readonly offset: number;
     readonly limit: number;
   },
-): ArtifactFamilyClusteringResult => {
+): Generator<void, ArtifactFamilyClusteringResult> {
   const minimum = options.sharedMemberMinimum ?? members.length;
   const budgets = selectedArtifactFamilyBudgets(options.budgets);
   admitArtifactFamilyMembers(members.length, budgets);
-  const { parsed, assemblyBytes } = parseMembers(members, budgets);
+  const { parsed, assemblyBytes } = yield* parseMemberSteps(members, budgets);
   const { clustered, scopes, majorityScope } = comparableScope(parsed);
-  // Only complete comparable inventories can establish family placement.
   const complete = clustered.filter((entry) => entry.reason === null);
-  // Node visits and byte-identity facts describe observations, including partial
-  // inventories; completeness instead controls whether absence can be established.
-  const counted = parsed;
   const unplaced = clustered
     .filter(
       (entry): entry is MemberInventory & { readonly reason: UnknownReason } =>
@@ -380,8 +331,6 @@ export const clusterArtifactFamilies = (
     )
     .map((entry) => ({ ...memberRow(entry), reason: entry.reason }))
     .sort(compareMemberRows);
-  // Only a producer digest of the root's own bytes can support a byte-identity
-  // claim; the rest stay indexed and counted instead of being called identical.
   const familyEligible = complete.filter(hasByteRootDigest);
   let completeInventories = 0;
   let outsideMemberScope = 0;
@@ -389,19 +338,18 @@ export const clusterArtifactFamilies = (
   for (const entry of parsed) {
     if (!declaresCompleteInventory(entry.inventory)) continue;
     completeInventories++;
-    // Without a strict majority, every complete inventory falls outside the scope.
     if (entry.inventory.coverage.scope !== majorityScope) outsideMemberScope++;
     if (!hasByteRootDigest(entry)) withoutByteRootDigest++;
   }
 
-  const index = buildMemberIndex({
+  const index = yield* buildMemberIndexSteps({
     observed: clustered.filter(
       (entry) =>
         entry.inventory.coverage.scope === majorityScope &&
         entry.reason !== "contradictory-integrity",
     ),
     uniquenessComplete: complete.length === members.length,
-    counted,
+    counted: parsed,
     minimum,
     scope: majorityScope,
     budgets,
@@ -461,4 +409,4 @@ export const clusterArtifactFamilies = (
     },
     limitations,
   };
-};
+}

@@ -1,6 +1,6 @@
 import { crc32 } from "node:zlib";
 import { expect, it } from "vitest";
-import { readPngHeaderDimensions } from "./pngHeader.js";
+import { pngSignatureOffset, readPngHeaderDimensions } from "./pngHeader.js";
 
 const png = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jv4sAAAAASUVORK5CYII=",
@@ -72,4 +72,12 @@ it("accepts the largest dimension representable by the PNG specification", () =>
     width: 0x7fff_ffff,
     height: 1,
   });
+});
+
+it("locates the PNG signature after leading bytes", () => {
+  const prefix = Buffer.from("notice\n");
+  expect(pngSignatureOffset(Buffer.concat([prefix, png]))).toBe(
+    prefix.byteLength,
+  );
+  expect(pngSignatureOffset(prefix)).toBe(-1);
 });

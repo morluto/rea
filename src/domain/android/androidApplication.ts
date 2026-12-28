@@ -1,3 +1,4 @@
+import { isJavaScriptApplicationFormat } from "../javascript/javascriptApplicationFormats.js";
 import { bridgeCandidateCoverageSchema } from "../bridgeCandidateProjection.js";
 import { z } from "zod";
 import type { AnalysisInputError } from "../analysisErrorCore.js";
@@ -24,7 +25,18 @@ import { compareUnicodeCodePoints } from "../unicodeCodePointOrder.js";
 import { ok, type Result } from "../result.js";
 import { isV1SignatureMetadataName } from "../apkSignature/apkV1MetadataName.js";
 
-/** Deterministic, execution-free Android application inventory projection. */
+import { apkNativeLibraryAbiDirectory } from "./apkNativeLibraryPath.js";
+
+const nativeLibraryComponentSchema = projectedComponentSchema.extend({
+  abi_directory: z
+    .string()
+    .min(1)
+    .nullable()
+    .describe(
+      "ABI directory from the root lib/<abi>/<name>.so path, when present",
+    ),
+});
+
 export const androidApplicationProjectionResultSchema = z.strictObject({
   projection_id: prefixedDigestSchema("adp"),
   root_sha256: digestSchema,
@@ -35,7 +47,7 @@ export const androidApplicationProjectionResultSchema = z.strictObject({
     resources: z.array(projectedComponentSchema),
     dex: z.array(projectedComponentSchema),
     jvm_classes: z.array(projectedComponentSchema),
-    native_libraries: z.array(projectedComponentSchema),
+    native_libraries: z.array(nativeLibraryComponentSchema),
     javascript: z.array(projectedComponentSchema),
     signing: z.array(projectedComponentSchema),
   }),
@@ -70,7 +82,6 @@ export type AndroidApplicationProjectionResult = z.infer<
 >;
 type Component = z.infer<typeof projectedComponentSchema>;
 
-/** Project exact APK paths and hashes without decoding or executing target code. */
 export const projectAndroidInventory = (
   source: ParsedInventorySet,
 ): Result<AndroidApplicationProjectionResult, AnalysisInputError> => {
@@ -85,7 +96,18 @@ export const projectAndroidInventory = (
   const unavailable = entries.flatMap(({ unavailable }) =>
     unavailable === undefined ? [] : [unavailable],
   );
-  const { components, runtimeFamilies } = classify(fileComponents);
+  const abiDirectories = new Map<Component, string>();
+  for (const entry of entries) {
+    if (entry.component === undefined) continue;
+    const directory = apkNativeLibraryAbiDirectory(
+      entry.sourcePath ?? entry.path,
+    );
+    if (directory !== null) abiDirectories.set(entry.component, directory);
+  }
+  const { components, runtimeFamilies } = classify(
+    fileComponents,
+    abiDirectories,
+  );
   const bridgeProjection = projectManagedNativeCandidates(
     [...components.dex, ...components.jvm_classes],
     components.native_libraries,
@@ -148,12 +170,15 @@ const ANDROID_DEX_RE = /(?:^|\/)[^/]+\.dex$/iu;
 const ANDROID_JVM_CLASS_RE = /(?:^|\/)[^/]+\.class$/iu;
 const ANDROID_NATIVE_LIB_RE = /(?:^|\/)lib\/[^/]+\/[^/]+\.so$/iu;
 
-const classify = (all: readonly Component[]) => {
+const classify = (
+  all: readonly Component[],
+  abiDirectories: ReadonlyMap<Component, string>,
+) => {
   const manifests: Component[] = [];
   const resources: Component[] = [];
   const dex: Component[] = [];
   const jvm_classes: Component[] = [];
-  const native_libraries: Component[] = [];
+  const native_libraries: z.infer<typeof nativeLibraryComponentSchema>[] = [];
   const javascript: Component[] = [];
   const signing: Component[] = [];
   const families = new Set<
@@ -163,15 +188,19 @@ const classify = (all: readonly Component[]) => {
     const { path, format } = component;
     if (ANDROID_MANIFEST_RE.test(path)) manifests.push(component);
     if (ANDROID_RESOURCES_RE.test(path)) resources.push(component);
-    if (ANDROID_DEX_RE.test(path)) dex.push(component);
-    if (ANDROID_JVM_CLASS_RE.test(path)) jvm_classes.push(component);
+    if (format === "jvm-class" || ANDROID_JVM_CLASS_RE.test(path))
+      jvm_classes.push(component);
+    else if (ANDROID_DEX_RE.test(path)) dex.push(component);
     if (format === "elf" || ANDROID_NATIVE_LIB_RE.test(path)) {
-      native_libraries.push(component);
+      native_libraries.push({
+        ...component,
+        abi_directory: abiDirectories.get(component) ?? null,
+      });
       if (format === "elf") families.add("native");
       const convention = nativeRuntimeConvention(path);
       if (convention !== null) families.add(convention);
     }
-    if (format === "javascript-bundle") javascript.push(component);
+    if (isJavaScriptApplicationFormat(format)) javascript.push(component);
     if (isV1SignatureMetadataName(path)) signing.push(component);
   }
   if (dex.length > 0) families.add("dalvik-art");

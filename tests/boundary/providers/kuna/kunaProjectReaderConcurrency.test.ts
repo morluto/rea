@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { afterEach, expect, it as test, vi } from "vitest";
 
-import { createDeferred } from "../../../fixtures/binarySession.js";
+import { createDeferred } from "../../../fixtures/deferred.js";
 import { spawnOwnedProviderProcess } from "../../../../src/process/ProviderProcess.js";
 import { run, session } from "./kunaSessionFixture.js";
 
@@ -92,8 +92,6 @@ test.skipIf(process.platform === "win32")(
       });
       await expect.poll(() => exports).toBe(2);
       assembly.resolve();
-      // Release the rebuild after the evicted span relinquishes its descriptor.
-      // Detection may happen through descriptor state or the missing path.
       await Promise.race([dossier, closed.promise]);
       rebuild.resolve();
       const result = await dossier;

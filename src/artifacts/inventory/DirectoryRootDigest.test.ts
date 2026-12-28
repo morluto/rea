@@ -4,6 +4,8 @@ import { chmod, mkdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirectory.js";
 import { directoryTreeDigest } from "../../domain/directoryTreeDigest.js";
 import { ArtifactResourceScope } from "../../resources/ArtifactResourceScope.js";
@@ -13,19 +15,14 @@ const inventory = async (
   path: string,
   acquisitionLimits?: { maximumEntries: number; maximumBytes: number },
 ) => {
-  const resourceScope = new ArtifactResourceScope();
-  try {
-    return await inventoryArtifact(path, {
-      environment: {},
-      resourceScope,
-      ...(acquisitionLimits === undefined ? {} : { acquisitionLimits }),
-    });
-  } finally {
-    await resourceScope.close();
-  }
+  const resourceScope = closedAfterTest(new ArtifactResourceScope());
+  return await inventoryArtifact(path, {
+    environment: {},
+    resourceScope,
+    ...(acquisitionLimits === undefined ? {} : { acquisitionLimits }),
+  });
 };
 
-/** A small build output: one executable and a shader folder. */
 const writeBuild = async (
   root: string,
   shader: Buffer,
@@ -163,7 +160,6 @@ describe("directory root digest", () => {
 });
 
 describe("directory root digest names and limits", () => {
-  // Linux file systems store both spellings; APFS, HFS+ and NTFS fold them.
   it.runIf(process.platform === "linux")(
     "keeps two names that differ only in Unicode normalization as two members",
     async () => {

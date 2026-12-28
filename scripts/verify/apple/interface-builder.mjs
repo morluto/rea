@@ -33,7 +33,6 @@ const sourceRoot = fileURLToPath(
   new URL("../../../tests/conformance/interface-builder/", import.meta.url),
 );
 const mainSource = join(sourceRoot, "Main.xib");
-// ibtool property names mapped to the keys AppKit archives for NSControl.
 const buttonBooleanKeys = {
   continuous: "NSControlContinuous",
   refusesFirstResponder: "NSControlRefusesFirstResponder",
@@ -51,7 +50,6 @@ const compileNib = (source) =>
     nibPath,
     source,
   ]);
-/** Apple's source-level property values: the oracle for compiled booleans. */
 const exportedButtonBooleans = async (source) => {
   const exported = join(fixtureRoot, "export.plist");
   const { stdout } = await exec("xcrun", [
@@ -158,7 +156,6 @@ await withVerifierFixture(fixture, async () => {
   );
   assert.equal(decoded.graph.truncated, false);
 
-  // Compiled booleans must keep their source polarity in both directions.
   const properties = Object.keys(buttonBooleanKeys);
   await writeFile(
     join(fixtureRoot, "export-request.plist"),

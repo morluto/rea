@@ -16,15 +16,11 @@ const safeCount = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const hexVa = z.string().regex(/^0x[0-9a-f]+$/u);
 const range = z.strictObject({ offset: uint, bytes: uint });
 
-/** Hard ceiling on the caller-selected input read budget. */
 export const MAX_INSPECT_PE_LOAD_CONFIG_FILE_BYTES = 536870912;
-/** Hard ceiling on non-null TLS callbacks examined in one image. */
 export const MAX_INSPECT_PE_LOAD_CONFIG_CALLBACKS = 4096;
 
-/** IMAGE_TLS_DIRECTORY byte width for each optional-header magic. */
 export const TLS_STRUCT_BYTES = { 32: 24, 64: 40 } as const;
 
-/** `max_callbacks` of `inspect_pe_load_config`. */
 export const PE_LOAD_CONFIG_CALLBACKS = {
   minimum: 1,
   maximum: MAX_INSPECT_PE_LOAD_CONFIG_CALLBACKS,
@@ -32,7 +28,6 @@ export const PE_LOAD_CONFIG_CALLBACKS = {
   unit: "count",
 } as const satisfies ParameterBudget;
 
-/** The `max_callbacks` control that stopped a TLS callback walk. */
 export const peLoadConfigCallbackLimit = (
   effectiveValue: number,
 ): AnalysisParameterLimit =>
@@ -42,7 +37,6 @@ export const peLoadConfigCallbackLimit = (
     effectiveValue,
   );
 
-/** Complete bounded inspection of one PE TLS directory and load configuration. */
 export const inspectPeLoadConfigInputSchema = z.strictObject({
   path: absoluteLocalPathStringSchema.describe(
     "Absolute filesystem path to a PE image",
@@ -64,7 +58,6 @@ export type InspectPeLoadConfigInput = z.infer<
   typeof inspectPeLoadConfigInputSchema
 >;
 
-/** Virtual address plus the file location this inspection could establish. */
 const locatedSchema = z.strictObject({
   va: hexVa,
   rva: uint.nullable(),
@@ -79,10 +72,6 @@ const directorySchema = z.strictObject({
   file_offset: uint,
 });
 
-/**
- * Guard flag names are observations of set IMAGE_GUARD_* bits.
- * The high nibble is the CFG function-table stride, not one of these names.
- */
 export const PE_GUARD_FLAG_NAMES = [
   "IMAGE_GUARD_CF_INSTRUMENTED",
   "IMAGE_GUARD_CFW_INSTRUMENTED",
@@ -130,7 +119,6 @@ const PE_GUARD_FLAG_KNOWN_MASK = PE_GUARD_FLAG_NAMES.reduce(
 );
 const GUARD_STRIDE_MASK = 0xf0000000;
 
-/** Linker claims derived from GuardFlags. They are not observations of code. */
 export const PE_LOAD_CONFIG_INFERENCE_IDS = [
   "cfg_instrumented",
   "cf_write_instrumented",
@@ -159,7 +147,6 @@ const inferenceSchema = z.strictObject({
 });
 export type PeLoadConfigInference = z.infer<typeof inferenceSchema>;
 
-/** Decode one GuardFlags DWORD into observed bits and labeled inferences. */
 export const guardFlagRecord = (
   raw: number,
 ): {
@@ -190,7 +177,6 @@ const guardFlagsSchema = z.strictObject({
   cf_function_table_stride: z.number().int().min(4).max(19),
 });
 
-/** Located load-config slots. SafeSEH slots are reported for PE32 only. */
 export const PE_LOAD_CONFIG_LOCATED_FIELDS = [
   "security_cookie",
   "se_handler_table",
@@ -205,7 +191,6 @@ export const PE_LOAD_CONFIG_LOCATED_FIELDS = [
 export type PeLoadConfigLocatedField =
   (typeof PE_LOAD_CONFIG_LOCATED_FIELDS)[number];
 
-/** Counts stored beside those tables. Presence follows Size, not the count. */
 export const PE_LOAD_CONFIG_COUNT_FIELDS = [
   "se_handler_count",
   "guard_cf_function_count",
@@ -216,14 +201,12 @@ export const PE_LOAD_CONFIG_COUNT_FIELDS = [
 export type PeLoadConfigCountField =
   (typeof PE_LOAD_CONFIG_COUNT_FIELDS)[number];
 
-/** Pointers reported as raw virtual addresses. Their targets stay undecoded. */
 export const PE_LOAD_CONFIG_RAW_FIELDS = [
   "dynamic_value_reloc_table",
   "chpe_metadata_pointer",
 ] as const;
 export type PeLoadConfigRawField = (typeof PE_LOAD_CONFIG_RAW_FIELDS)[number];
 
-/** Source values of the dynamic relocation table offset and section slots. */
 export const PE_LOAD_CONFIG_NUMBER_FIELDS = [
   "dynamic_value_reloc_table_offset",
   "dynamic_value_reloc_table_section",
@@ -240,11 +223,6 @@ export type PeLoadConfigField =
 
 type FieldLayout = { readonly offset: number; readonly width: 2 | 4 | 8 };
 
-/**
- * Offsets of IMAGE_LOAD_CONFIG_DIRECTORY32. A field is present when Size
- * reaches offset + width. Code integrity occupies 12 bytes at offset 92 and
- * is not itself a reported field; it shifts every later slot.
- */
 const PE32_LOAD_CONFIG_FIELDS: Record<PeLoadConfigField, FieldLayout> = {
   security_cookie: { offset: 60, width: 4 },
   se_handler_table: { offset: 64, width: 4 },
@@ -267,11 +245,6 @@ const PE32_LOAD_CONFIG_FIELDS: Record<PeLoadConfigField, FieldLayout> = {
   guard_xfg_check_function_pointer: { offset: 172, width: 4 },
 };
 
-/**
- * Offsets of IMAGE_LOAD_CONFIG_DIRECTORY64. ProcessAffinityMask precedes
- * ProcessHeapFlags, unlike PE32. SafeSEH names exist as slots but are not a
- * SafeSEH table on PE32+.
- */
 const PE64_LOAD_CONFIG_FIELDS: Record<PeLoadConfigField, FieldLayout> = {
   security_cookie: { offset: 88, width: 8 },
   se_handler_table: { offset: 96, width: 8 },
@@ -294,17 +267,12 @@ const PE64_LOAD_CONFIG_FIELDS: Record<PeLoadConfigField, FieldLayout> = {
   guard_xfg_check_function_pointer: { offset: 280, width: 8 },
 };
 
-/** Byte offset and width of one load-config field for this image width. */
 export const loadConfigFieldLayout = (
   bits: 32 | 64,
   name: PeLoadConfigField,
 ): FieldLayout =>
   (bits === 32 ? PE32_LOAD_CONFIG_FIELDS : PE64_LOAD_CONFIG_FIELDS)[name];
 
-/**
- * Whether `Size` covers the field. PE32+ never covers SafeSEH slots: those
- * names in the 64-bit struct are not a handler table.
- */
 export const loadConfigFieldCovered = (
   bits: 32 | 64,
   size: number,
@@ -319,10 +287,6 @@ export const loadConfigFieldCovered = (
   return size >= field.offset + field.width;
 };
 
-/**
- * IMAGE_SCN_ALIGN nibble in TLS Characteristics bits 20–23.
- * Index 0 and 15 mean the alignment was not specified.
- */
 const TLS_ALIGNMENT_BYTES = [
   null,
   1,
@@ -342,18 +306,12 @@ const TLS_ALIGNMENT_BYTES = [
   null,
 ] as const;
 
-/** Decode the TLS characteristics alignment nibble. Null means unspecified. */
 export const tlsAlignment = (characteristics: number): number | null =>
   TLS_ALIGNMENT_BYTES[(characteristics >>> 20) & 0xf] ?? null;
 
 const tlsSchema = z
   .strictObject({
     directory: directorySchema,
-    /**
-     * File span of the IMAGE_TLS_DIRECTORY read at the RVA; it exceeds
-     * `directory` when the declared Size is short. Evidence saved before this
-     * field existed omits it.
-     */
     structure_location: range.optional(),
     start_address_of_raw_data: hexVa,
     end_address_of_raw_data: hexVa,
@@ -374,7 +332,6 @@ const loadConfigSchema = z
   .strictObject({
     directory: directorySchema,
     size: uint,
-    /** File span of the `Size` bytes checked as file-backed; may exceed `directory`. */
     structure_location: range,
     security_cookie: locatedSchema.nullable(),
     se_handler_table: locatedSchema.nullable(),
@@ -404,7 +361,6 @@ const loadConfigSchema = z
   })
   .nullable();
 
-/** Limits that apply to every successful TLS and load-config report. */
 export const PE_LOAD_CONFIG_LIMITATIONS = [
   "TLS callbacks and load-config fields reproduce IMAGE_DIRECTORY_ENTRY_TLS and IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG. They do not establish that a callback runs or that a mitigation is enforced at load.",
   "Claims such as CFG instrumentation are inferred from GuardFlags bits and are not observations of instrumented instructions.",
@@ -414,7 +370,6 @@ export const PE_LOAD_CONFIG_LIMITATIONS = [
   "Load-config fields newer than GuardXFGCheckFunctionPointer stay unread. A Size larger than the fields this version knows does not fail the read.",
 ] as const;
 
-/** Static TLS and load-config inventory of one PE32/PE32+ image. */
 export const peLoadConfigSchema = z.strictObject({
   artifact: artifactReportSourceSchema(uint),
   format: z.enum(["pe32", "pe32-plus"]),
@@ -425,7 +380,6 @@ export const peLoadConfigSchema = z.strictObject({
   tls: tlsSchema,
   load_config: loadConfigSchema,
   examined_callbacks: uint,
-  /** Evidence saved before this field existed omits it. */
   header_anomalies: peHeaderAnomaliesSchema.optional(),
   limitations: z.array(z.string().min(1)),
 });

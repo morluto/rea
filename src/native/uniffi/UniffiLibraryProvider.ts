@@ -1,15 +1,14 @@
-import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
+import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import {
-  artifactFilePrimaryFacts,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  closeArtifactScope,
+  assertArtifactReadActive,
+  yieldArtifactRead,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { UniffiLibraryPort } from "../../ports/binaryDiagnostics/UniffiLibraryPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import { UNIFFI_LIBRARY_PROVIDER } from "../../domain/investigationProviders.js";
-import { isNativeStructureFailure } from "../../domain/binaryContainer.js";
 import { nativeStructureConstraint } from "../../domain/native/nativeStructureBudget.js";
 import {
   UNIFFI_LIBRARY_FORMAT,
@@ -17,18 +16,14 @@ import {
   type InspectUniffiLibraryInput,
   type UniffiLibraryBudget,
 } from "../../domain/native/uniffiLibrary.js";
-import { readUniffiLibrary } from "../../domain/native/uniffiLibraryDecoder.js";
+import { readUniffiLibrarySteps } from "../../domain/native/uniffiLibraryDecoder.js";
 import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import { ParseFailureError } from "../../domain/parseFailure.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import {
-  artifactFileSizeConstraintFor,
-  offlineArtifactFailureDialect,
-} from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 
 const OPERATION = "inspect_uniffi_library";
 
-/** The export reader's and decoder's limit names, by the budget that sets each. */
 const BUDGET_OF_LIMIT: Readonly<Record<string, UniffiLibraryBudget>> = {
   rows: "max_entries",
   retained_text: "max_text_bytes",
@@ -52,70 +47,76 @@ const failureFor = (
   input: InspectUniffiLibraryInput,
   snapshot?: StableArtifactSnapshot,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  return projectStableArtifactFailure(
+  return projectOfflineArtifactFailure(
     cause,
-    classifyProviderFailure(
-      facts.cause,
-      offlineArtifactFailureDialect(facts, {
-        operation: OPERATION,
-        providerId: UNIFFI_LIBRARY_PROVIDER.id,
-        path: input.path,
-        description: "UniFFI library",
-        recognise: (failure) => {
-          if (isNativeStructureFailure(failure))
-            return nativeStructureConstraint(OPERATION, failure, input.path);
-          // The export reader and the decoder both name limits this call sets.
-          if (
-            !(failure instanceof ParseFailureError) ||
-            failure.failure.kind !== "limit"
-          )
-            return undefined;
-          const { name, required } = failure.failure.limit;
-          const parameter = BUDGET_OF_LIMIT[name];
-          if (parameter === undefined) return undefined;
-          return parseLimitConstraint(
-            OPERATION,
-            "capacity",
-            failure as ParseFailureError<"limit">,
-            recovery(input, parameter, required),
-          );
-        },
-        fileSize: artifactFileSizeConstraintFor(
+    {
+      operation: OPERATION,
+      providerId: UNIFFI_LIBRARY_PROVIDER.id,
+      path: input.path,
+      description: "UniFFI library",
+      recognise: (failure) => {
+        const structure = nativeStructureConstraint(
           OPERATION,
-          UNIFFI_LIBRARY_FORMAT,
-          () =>
-            uniffiLibraryBudgetLimit("max_file_bytes", input.max_file_bytes),
-        ),
-      }),
-    ),
-    input.path,
-    UNIFFI_LIBRARY_PROVIDER.id,
-    OPERATION,
+          failure,
+          input.path,
+        );
+        if (structure !== undefined) return structure;
+        if (
+          !(failure instanceof ParseFailureError) ||
+          failure.failure.kind !== "limit"
+        )
+          return undefined;
+        const { name, required } = failure.failure.limit;
+        const parameter = BUDGET_OF_LIMIT[name];
+        if (parameter === undefined) return undefined;
+        return parseLimitConstraint(
+          OPERATION,
+          "capacity",
+          failure as ParseFailureError<"limit">,
+          recovery(input, parameter, required),
+        );
+      },
+      fileSize: artifactFileSizeConstraintFor(
+        OPERATION,
+        UNIFFI_LIBRARY_FORMAT,
+        () => uniffiLibraryBudgetLimit("max_file_bytes", input.max_file_bytes),
+      ),
+    },
     snapshot,
   );
 };
 
-/** Portable UniFFI reader over one bounded, identity-checked regular file. */
 export class UniffiLibraryProvider implements UniffiLibraryPort {
   readonly identity = UNIFFI_LIBRARY_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       UNIFFI_LIBRARY_PROVIDER,
       OPERATION,
     );
   }
 
   inspect(input: InspectUniffiLibraryInput, options?: ExecutionOptions) {
-    return inspectBufferedArtifact(
+    const signal = options?.signal;
+    return inspectScopedBufferedArtifact(
       this.#resources,
       input,
       options,
-      (selected) => selected.max_file_bytes,
-      readUniffiLibrary,
+      async (bytes, identity, selected) => {
+        assertArtifactReadActive(signal);
+        const steps = readUniffiLibrarySteps(bytes, identity, selected);
+        try {
+          for (;;) {
+            const next = steps.next();
+            if (signal !== undefined) await yieldArtifactRead(signal);
+            if (next.done) return next.value;
+          }
+        } finally {
+          steps.return(undefined as never);
+        }
+      },
       failureFor,
     );
   }

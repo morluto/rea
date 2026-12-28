@@ -51,8 +51,6 @@ it("reads the retained parent of a supplied managed-members summary", () => {
     right.evidence_id,
   ]);
 
-  // Without the parent in the ledger, the summary names a missing parent.
-  // left/right must stay distinct for the comparison schema.
   const orphanId = `ev_${"a".repeat(64)}`;
   const orphanSummary = createEvidence(
     unknownTarget("derived-from-linked-evidence"),

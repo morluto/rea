@@ -10,13 +10,15 @@ import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { holdFirstFileRead } from "../support/holdFirstFileRead.js";
 
 it.each([
-  { signal: "SIGINT", exitCode: 130, phase: "read" },
-  { signal: "SIGTERM", exitCode: 143, phase: "read" },
-  { signal: "SIGINT", exitCode: 130, phase: "final-close" },
-  { signal: "SIGTERM", exitCode: 143, phase: "final-close" },
+  { signal: "SIGINT", exitCode: 130, phase: "read", format: "json" },
+  { signal: "SIGTERM", exitCode: 143, phase: "read", format: "json" },
+  { signal: "SIGINT", exitCode: 130, phase: "final-close", format: "json" },
+  { signal: "SIGTERM", exitCode: 143, phase: "final-close", format: "json" },
+  { signal: "SIGINT", exitCode: 130, phase: "read", format: "csv" },
+  { signal: "SIGTERM", exitCode: 143, phase: "final-close", format: "tsv" },
 ] as const)(
-  "awaits cleanup and reports $signal during reference-source $phase",
-  async ({ signal, exitCode, phase }) => {
+  "awaits cleanup and reports $signal during reference-source $phase in $format",
+  async ({ signal, exitCode, phase, format }) => {
     const root = await createTestTempDirectory("rea-reference-cli-cancel-");
     const file = join(root, "source.txt");
     const contents = "inert reference text\n".repeat(8192);
@@ -54,12 +56,31 @@ it.each([
     let stdout = "";
     let completed = false;
     const running = createCli({})
-      .serve(["import-reference-source", root, "--json"], {
-        stdout: (part) => {
-          stdout += part;
+      .serve(
+        [
+          "import-reference-source",
+          root,
+          ...(format === "json"
+            ? ["--json"]
+            : [
+                "--format",
+                format,
+                "--full-output",
+                "--filter-output",
+                "entries",
+                "--columns",
+                "path",
+              ]),
+        ],
+        {
+          stdout: (part) => {
+            stdout += part;
+          },
+          exit: (code) => {
+            process.exitCode = code;
+          },
         },
-        exit: () => {},
-      })
+      )
       .finally(() => {
         completed = true;
       });
@@ -77,9 +98,10 @@ it.each([
       expect([...owners].every((owner) => owner.handle.fd < 0)).toBe(true);
       releaseClose?.();
       await running;
-      const result = JSON.parse(stdout);
+      const document = JSON.parse(stdout);
+      if (format === "json") expect(document.error).toBe("Import failed");
+      const result = document.ok === false ? document.error : document;
       expect(result).toMatchObject({
-        error: "Import failed",
         code: "cancelled",
         category: "cancelled",
         retryable: true,

@@ -39,13 +39,8 @@ import { createTestTempDirectory } from "../../../fixtures/temporaryDirectory.js
 
 const CONTENT = "registered executable bytes";
 const runFile = promisify(execFile);
-// Respect the caller's selected developer tools without passing the ambient environment.
 const realXcrunRunner = () =>
-  new XcrunCommandRunner(
-    process.env.DEVELOPER_DIR === undefined
-      ? {}
-      : { DEVELOPER_DIR: process.env.DEVELOPER_DIR },
-  );
+  new XcrunCommandRunner({ ...process.env, xcrun_nocache: "1" });
 const fixture = async () => {
   const directory = await createTestTempDirectory("rea-signature-binding-");
   const path = join(directory, "program");
@@ -181,8 +176,6 @@ const registerSignatureIdentityGuardCases = () => {
         else if (change === "rewrite") {
           const before = await lstat(path);
           await writeFile(path, CONTENT);
-          // Identical writes may share a filesystem clock tick. Make the
-          // metadata change observed by the target guard explicit.
           await utimes(path, before.atimeMs / 1000, before.mtimeMs / 1000 + 1);
         } else {
           const replacement = `${path}.replacement`;

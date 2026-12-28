@@ -35,7 +35,6 @@ interface ChildUnknownInput {
   readonly candidateNodeIds: readonly string[];
 }
 
-/** Project child creation, argv/env/stdio, listeners, and signals. */
 export const projectSemanticChildProcesses = (
   context: SemanticFlowProjectionContext,
 ): void => {

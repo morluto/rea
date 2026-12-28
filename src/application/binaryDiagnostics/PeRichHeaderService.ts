@@ -1,3 +1,4 @@
+import { BinaryDiagnosticService } from "./BinaryDiagnosticService.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { PeRichHeaderPort } from "../../ports/binaryDiagnostics/PeRichHeaderPort.js";
 import type { AnalysisError } from "../../domain/analysisErrorBase.js";
@@ -10,27 +11,20 @@ import {
   peRichHeaderSchema,
   type PeRichHeader,
 } from "../../domain/native/peRichHeader.js";
+import { artifactRangeLocation } from "./artifactRange.js";
 import { observedPeEvidence } from "./observedPeEvidence.js";
 import type { Result } from "../../domain/result.js";
-import { callerAnalysisParameters } from "../AnalysisInput.js";
-import { executeArtifactInspection } from "../ArtifactInspectionExecution.js";
+import * as inspection from "../ArtifactInspectionExecution.js";
 
 const OPERATION = "inspect_pe_rich_header";
 const DOS_HEADER_BYTES = 64;
 
-/** Shared caller validation, output parsing and Evidence provenance for CLI/MCP. */
-export class PeRichHeaderService {
-  constructor(readonly provider: PeRichHeaderPort) {}
-
-  close(): Promise<void> {
-    return this.provider.close?.() ?? Promise.resolve();
-  }
-
+export class PeRichHeaderService extends BinaryDiagnosticService<PeRichHeaderPort> {
   inspect(
     rawInput: unknown,
     options?: ExecutionOptions,
   ): Promise<Result<Evidence, AnalysisError>> {
-    return executeArtifactInspection(
+    return inspection.executeArtifactInspection(
       {
         operation: OPERATION,
         inputSchema: inspectPeRichHeaderInputSchema,
@@ -39,24 +33,15 @@ export class PeRichHeaderService {
         retainCompletedReport: true,
         invalidOutputMessage:
           "PE Rich header provider returned malformed output or changed artifact identity.",
-        validateReport: (report, input) =>
-          report.artifact.path === input.path && validReport(report, input),
+        validateReport: inspection.reportAtPath(validReport),
         buildEvidence: (value, identity, parameters) => {
           const record = recordRange(value);
           return observedPeEvidence(
             value,
             identity,
             OPERATION,
-            callerAnalysisParameters(rawInput)(parameters),
-            record === null
-              ? []
-              : [
-                  {
-                    kind: "file-offset-range",
-                    start: record.offset,
-                    end: record.offset + record.bytes,
-                  },
-                ],
+            parameters,
+            record === null ? [] : [artifactRangeLocation(record)],
           );
         },
       },
@@ -66,7 +51,6 @@ export class PeRichHeaderService {
   }
 }
 
-/** The span the record occupies: the whole block, or only its footer when malformed. */
 const recordRange = (
   report: PeRichHeader,
 ): { offset: number; bytes: number } | null => {

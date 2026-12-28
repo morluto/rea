@@ -151,8 +151,6 @@ it.each(["zlib", "zstd"] as const)(
       true,
     );
     expect(inventory.discovery).toBe("complete");
-    // Includes prefix/alignment reads. Re-reading every suffix grows with the
-    // square of the sibling count and exceeds this physical-input allowance.
     expect(observedReadBytes).toBeLessThan(2 * bytes.length);
   },
 );
@@ -193,8 +191,6 @@ it.each(["standalone", "embedded"] as const)(
 
 it("names an unreadable shared section name instead of returning a bare null count", async () => {
   const bytes = cubinFixture({ shared: 64 });
-  // The shared section is the last one this fixture writes; point its sh_name past the
-  // string table so the name cannot be read and a shared section cannot be ruled out.
   const table = Number(bytes.readBigUInt64LE(40));
   const sections = bytes.readUInt16LE(60);
   bytes.writeUInt32LE(0xffff, table + (sections - 1) * 64);
@@ -256,7 +252,6 @@ it.each([
 );
 
 it("keeps non-conflicting CUDA register fallbacks, agreeing declarations, and aliased .nv.shared headers complete", async () => {
-  // 1. No .nv.info register records: fall back to .text header sh_info >>> 24.
   const textOnly = cubinFixture({
     shared: 64,
     globalRegisterValues: [],
@@ -271,7 +266,6 @@ it("keeps non-conflicting CUDA register fallbacks, agreeing declarations, and al
     sources: { registers: { section_name: ".text.add_one" } },
   });
 
-  // 2. Agreeing .nv.info and .text register declarations remain complete with .nv.info provenance.
   const agreeing = cubinFixture({
     globalRegisters: 16,
     textRegisters: 16,
@@ -286,7 +280,6 @@ it("keeps non-conflicting CUDA register fallbacks, agreeing declarations, and al
     sources: { registers: { section_name: ".nv.info" } },
   });
 
-  // 3. Identical aliased .nv.shared.* section headers deduplicate via seenMetadata.
   const aliasedShared = cubinFixture({
     shared: 64,
     extraSharedSections: [{ suffix: "", size: 64 }],

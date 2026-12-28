@@ -6,7 +6,7 @@ import { artifactOccurrenceSchema } from "../domain/artifactGraph.js";
 import type { ToolContract } from "./toolContractTypes.js";
 import { artifactOutputSchemas } from "./toolOutputSchemaGroups.js";
 import { artifactIntegrityPolicySchema } from "../domain/artifactIntegrityPolicy.js";
-import { jsonValueSchema } from "../domain/jsonValue.js";
+import { requestExamples } from "./deferredToolExample.js";
 import { distinctItems } from "../domain/schemaConstraints.js";
 import type { EffectAudit } from "./toolEffects.js";
 import {
@@ -18,11 +18,12 @@ import {
 } from "./toolEffects.js";
 import { appleAssetCatalogInputSchema } from "../domain/apple/appleAssetCatalog.js";
 import { dylibResolutionInputSchema } from "../domain/apple/dylibResolution.js";
+import { jvmMemberInputSchema } from "../domain/java/jvmMembers.js";
 import { keyedArchiveInputSchema } from "../domain/apple/keyedArchive.js";
 import { absoluteLocalPathStringSchema } from "../domain/localPath.js";
 import { analysisDetailSchema } from "./analysisDetail.js";
+import { jarClassSelectionSchema } from "../domain/java/jarClassSelection.js";
 import { artifactReaderLimitsInputSchema } from "../domain/artifactReaderLimits.js";
-/** Exact caller boundary for deterministic artifact inventory. */
 export const artifactInventoryInputSchema = z.strictObject({
   integrity_policy: artifactIntegrityPolicySchema,
   artifact_limits: artifactReaderLimitsInputSchema
@@ -32,7 +33,6 @@ export const artifactInventoryInputSchema = z.strictObject({
     ),
 });
 
-/** Delivery selection belongs to the adapter, not the inventory producer. */
 export const artifactInspectionInputSchema =
   artifactInventoryInputSchema.extend({
     path: absoluteLocalPathStringSchema
@@ -44,11 +44,10 @@ export const artifactInspectionInputSchema =
       .unwrap()
       .optional()
       .describe(
-        "Omitted or complete returns the complete inspection Evidence. summary retains that complete Evidence in this session and returns its inspect_analysis_view summary; use normalized_result.parent_evidence_id for inventory views.",
+        "Omitted returns complete inspection Evidence inline within the agent result budget. Over-budget MCP results become a summary when the session retains Evidence and offers inspect_analysis_view. complete requests inline Evidence. summary requests retained Evidence and its summary; use normalized_result.parent_evidence_id for inventory views.",
       ),
   });
 
-/** Omitted selection preserves complete extraction of the active reader. */
 export const artifactExtractionInputSchema = z.strictObject({
   artifact_limits: artifactInventoryInputSchema.shape.artifact_limits,
   integrity_policy: artifactIntegrityPolicySchema,
@@ -65,24 +64,23 @@ export const artifactExtractionInputSchema = z.strictObject({
     .describe(
       "Exact regular-file or slice occurrence IDs from the current inventory. Omit to extract all regular entries exposed by the active reader. Directories, links, the root and members inside nested archives cannot be selected.",
     ),
+  jar_class: jarClassSelectionSchema
+    .exactOptional()
+    .describe(
+      "Select effective JAR classes by internal_name and java_release. Use one name or an array of distinct names. Provide jar_class or occurrence_ids.",
+    ),
   detail: analysisDetailSchema,
 });
 
-/**
- * Provider input after the adapter has supplied the optional destination;
- * delivery detail never reaches the provider.
- */
 export const artifactExtractionExecutionSchema = artifactExtractionInputSchema
   .omit({ detail: true })
   .extend({
     output_root: artifactExtractionInputSchema.shape.output_root.unwrap(),
   });
 
-const exampleInputSchema = z.record(z.string(), jsonValueSchema);
 const examples: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   inspect_artifact: { detail: "summary" },
-  extract_artifact: {},
-  decode_interface_builder: {},
+  inspect_jvm_members: { table: "methods", limit: 8 },
   inspect_asset_catalog: { offset: 0, limit: 1000 },
   inspect_keyed_archive: { path: "Contents/Resources/Model.plist" },
   trace_dylib_resolution: {
@@ -100,8 +98,6 @@ const artifact = <
   description: string,
   inputSchema: Schema,
   retainedSummary?: ToolContract["retainedSummary"],
-  // `inspect_artifact` reads its `path`, else the open target: whether it
-  // needs a target depends on the request, so it declares none.
   prerequisite: "active-target" | "request-dependent" = "active-target",
 ) => {
   const outputSchema = requireOutputSchema(artifactOutputSchemas, name);
@@ -117,21 +113,15 @@ const artifact = <
     ...(retainedSummary === undefined ? {} : { retainedSummary }),
     inputSchema,
     outputSchema,
-    examples: [
-      {
-        title: `Example ${name.replaceAll("_", " ")} request`,
-        input: exampleInputSchema.parse(examples[name] ?? {}),
-      },
-    ],
+    examples: requestExamples(name, () => examples[name] ?? {}),
   } satisfies ToolContract<Name, Schema, typeof outputSchema>;
 };
 
-/** Artifact-graph inventory and safe extraction contracts. */
 export const ARTIFACT_TOOL_CONTRACTS = [
   artifact(
     "inspect_artifact",
     artifactInspectionEffects,
-    "Inventory an archive, app package, directory, firmware container or supported packaged executable without running it: the path given, else the open target. A directory's subject is its content-addressed root digest; a walk a limit stops is partial and has none. Returns nested content-addressed inventory Evidence with integrity observations, unexplored branches and next probes. Default complete returns the full graph; detail summary retains it for inspect_analysis_view kind inventory using parent_evidence_id, exact paths/IDs, path globs, size order, fields and paging. Summary changes delivery, not inventory coverage. Bun/Node SEA/Deno carriers expose stored modules/assets and recorded metadata; opaque bytecode and npm snapshots are not decoded. Local Evidence can include environment-file values and certificate bytes. iNES and NES 2.0 add file-region/reconstruction facts, not mapper execution. Integrity mismatches fail unless record-and-continue explicitly retains untrusted contradictions. Supported macOS DMGs are mounted read-only. Use extract_artifact to materialize regular contents; DMGs instead need a caller-managed read-only mount.",
+    "Inventory an archive, app package, directory, firmware container or supported packaged executable without running it: the path given, else the open target. A directory's subject is its content-addressed root digest; a walk a limit stops is partial and has none. Returns nested content-addressed inventory Evidence with integrity observations, unexplored branches and next probes. Omitted detail follows the agent result budget. Use detail complete to request the full graph inline. Use detail summary to retain it for inspect_analysis_view kind inventory using parent_evidence_id, exact paths/IDs, path globs, size order, fields and paging. Summary changes delivery, not inventory coverage. Bun/Node SEA/Deno carriers expose stored modules/assets and recorded metadata; opaque bytecode and npm snapshots are not decoded. Local Evidence can include environment-file values and certificate bytes. iNES and NES 2.0 add file-region/reconstruction facts, not mapper execution. Integrity mismatches fail unless record-and-continue explicitly retains untrusted contradictions. Supported macOS DMGs are mounted read-only. Use extract_artifact to materialize regular contents; DMGs instead need a caller-managed read-only mount.",
     artifactInspectionInputSchema,
     { evidenceParameters: "preserve-detail" },
     "request-dependent",
@@ -144,9 +134,15 @@ export const ARTIFACT_TOOL_CONTRACTS = [
       launchesProcess: true,
       idempotent: false,
     }),
-    "Write all or selected regular files from the active supported archive to an absent absolute output_root, or a fresh temporary directory if omitted. Use exact inventory occurrence_ids to select files. Returns IDs and actual output paths; successful files persist. A large extraction's written-file list is retained behind its summary, which inspect_analysis_view kind artifact-extraction pages by exact path, glob or artifact ID. Nested archives are copied, not recursively unpacked. Never overwrites; rejects traversal/symlink escapes and verifies cleanup. Full-input integrity checks still apply: mismatches fail unless record-and-continue retains explicitly untrusted contradictions. DMG extraction is unavailable; use a caller-managed read-only mount on macOS.",
+    "Write all or selected regular files from the active supported archive to an absent absolute output_root, or a fresh temporary directory if omitted. Use exact inventory occurrence_ids to select files, or jar_class to select one or more classes for an explicit Java release from a complete JAR inventory. Supply one selector. Returns IDs and actual output paths; successful files persist. A large extraction's written-file list is retained behind its summary, which inspect_analysis_view kind artifact-extraction pages by exact path, glob or artifact ID. Nested archives are copied, not recursively unpacked. Never overwrites; rejects traversal/symlink escapes and verifies cleanup. Full-input integrity checks still apply: mismatches fail unless record-and-continue retains explicitly untrusted contradictions. DMG extraction is unavailable; use a caller-managed read-only mount on macOS.",
     artifactExtractionInputSchema,
     { evidenceParameters: "omit-detail" },
+  ),
+  artifact(
+    "inspect_jvm_members",
+    evidenceEffects,
+    "Read fields, methods, direct interfaces, class constants or member references from the active JVM class without loading it. Keep original indexes and byte ranges. Filter by exact name. Use internal names for interfaces and class constants, or array descriptors for array constants. Class constants may repeat or be unused. Fields, methods and references accept descriptor. References accept owner and do not prove calls. Set include_bytecode for original method bytes and SHA-256. Follow coverage.next_offset within matches. Check filter_coverage.unresolved for undecodable candidates. Extract a selected JAR class first. Use Android tools for DEX.",
+    jvmMemberInputSchema,
   ),
   artifact(
     "decode_interface_builder",
@@ -160,7 +156,7 @@ export const ARTIFACT_TOOL_CONTRACTS = [
         .unwrap()
         .optional()
         .describe(
-          "Omitted or complete returns the complete decoded graph Evidence. summary retains that complete Evidence in this session and returns its inspect_analysis_view summary; use normalized_result.parent_evidence_id for interface-builder pages.",
+          "Omitted returns complete decoded graph Evidence inline within the agent result budget. Over-budget MCP results become a summary when the session retains Evidence and offers inspect_analysis_view. complete requests inline Evidence. summary requests retained Evidence and its summary; use normalized_result.parent_evidence_id for interface-builder pages.",
         ),
     }),
     { evidenceParameters: "omit-detail" },
@@ -185,12 +181,10 @@ export const ARTIFACT_TOOL_CONTRACTS = [
   ),
 ] as const satisfies readonly ToolContract[];
 
-/** Provider operations; inventory remains an internal primitive of inspection. */
 export const ARTIFACT_ANALYSIS_OPERATIONS = [
   "inventory_artifact",
   ...ARTIFACT_TOOL_CONTRACTS.map(({ name }) => name),
 ] as const;
 
-/** Provider-level operations including the inventory primitive used internally. */
 export type ArtifactAnalysisOperation =
   (typeof ARTIFACT_ANALYSIS_OPERATIONS)[number];

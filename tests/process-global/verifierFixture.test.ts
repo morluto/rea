@@ -54,7 +54,6 @@ it("retains the root when a cleanup fails and retries only that cleanup", async 
     const failure: unknown = await fixture
       .release()
       .catch((cause: unknown) => cause);
-    // The later cleanup is still attempted; the root is not removed.
     expect(order).toEqual(["client", "transport"]);
     expect(failure).toBeInstanceOf(AggregateError);
     const errors = (failure as AggregateError).errors as Error[];
@@ -140,7 +139,6 @@ it("keeps the verification failure and the cleanup failure", async () => {
   expect(first).toBe(primary);
   expect(retained.errors[0]).toBe(cleanup);
   expect(fixture.released).toBe(false);
-  // The failure the caller catches carries the retained fixture itself.
   expect((failure as { cleanupLeases?: unknown[] }).cleanupLeases?.[0]).toBe(
     fixture,
   );
@@ -242,7 +240,6 @@ it("runs a cleanup shared by two fixtures once it has confirmed", async () => {
   await expect(fixtures[0]!.release()).rejects.toBeInstanceOf(AggregateError);
   await fixtures[1]!.release();
   await fixtures[0]!.release();
-  // The first failure is retried once; the confirmed close is not repeated.
   expect(attempts).toBe(2);
   expect(fixtures.every((fixture) => fixture.released)).toBe(true);
 });
@@ -337,7 +334,6 @@ it("keeps a root on request after its cleanups confirm, and names it", async () 
     return true;
   }) as typeof process.stderr.write;
   try {
-    // An unconfirmed cleanup retains the root as release would.
     await expect(fixture.keep("kept for review")).rejects.toMatchObject({
       cleanupLeases: [fixture],
     });
@@ -379,7 +375,6 @@ it("closes early resources now and keeps a failed one for release to retry", asy
       },
     ])
     .catch((cause: unknown) => cause);
-  // Both ran now, in order, and the client's failure is reported.
   expect(calls).toEqual(["client", "transport"]);
   expect(failure).toBeInstanceOf(AggregateError);
   expect(
@@ -387,7 +382,6 @@ it("closes early resources now and keeps a failed one for release to retry", asy
       ({ message }) => message,
     ),
   ).toEqual(["client did not close"]);
-  // Release retries only the client and removes the root once it confirms.
   await expect(fixture.release()).rejects.toMatchObject({
     cleanupLeases: [fixture],
   });

@@ -8,7 +8,7 @@ import { parse as parseYaml } from "yaml";
 import { expect, it } from "vitest";
 
 import { parseCliJsonInput } from "../../../src/cli/cliJsonInput.js";
-import { logCliCommand } from "../../../src/cliLogging.js";
+import { CliOutcome, logCliResult } from "../../../src/cliLogging.js";
 import { silentLogger } from "../../../src/logger.js";
 
 const runCli = async (arguments_: readonly string[]) => {
@@ -18,13 +18,9 @@ const runCli = async (arguments_: readonly string[]) => {
   registerCliCommand(cli, "trace-application-feature", {
     args: z.object({ path: z.string() }),
     run: ({ args }) =>
-      logCliCommand(silentLogger, "trace-application-feature", async () => {
-        const input = await parseCliJsonInput(
-          args.path,
-          "trace-application-feature",
-        );
-        return input.ok ? input.value : input.error;
-      }),
+      logCliResult(silentLogger, "trace-application-feature", undefined, () =>
+        parseCliJsonInput(args.path, "trace-application-feature"),
+      ),
   });
   let fallback = "";
   await cli.serve([...arguments_], {
@@ -39,19 +35,23 @@ const runCli = async (arguments_: readonly string[]) => {
   };
 };
 
+const missingFileAction =
+  "Check the input path and retry with a regular JSON file.";
+
 const expectMissingInputFailureText = (text: string, path: string): void => {
   const normalizedText = text.replace(/\s+/g, " ");
   for (const value of [
     "invalid_request",
     "invalid_input",
     "trace-application-feature",
-    "tools/list",
-    "inspect_input_contract",
+    missingFileAction,
     path,
     "read-failed",
     "ENOENT",
   ])
     expect(normalizedText).toContain(value);
+  expect(normalizedText).not.toContain("tools/list");
+  expect(normalizedText).not.toContain("inspect_input_contract");
 };
 
 it.each(["json", "toon", "yaml", "md"] as const)(
@@ -59,6 +59,22 @@ it.each(["json", "toon", "yaml", "md"] as const)(
   async (format) => {
     const formatArgs = format === "json" ? ["--json"] : ["--format", format];
     const missingPath = `./missing-evidence-${randomUUID()}.json`;
+    const expectedFailure = {
+      code: "invalid_request",
+      category: "invalid_input",
+      retryable: false,
+      remediation: { action: missingFileAction },
+      details: {
+        operation: "trace-application-feature",
+        input_path: missingPath,
+        input_reason: "read-failed",
+        issues: [
+          expect.objectContaining({
+            message: expect.stringContaining("ENOENT"),
+          }),
+        ],
+      },
+    };
     for (const filter of ["missing", "code", "message"]) {
       const previousExitCode = process.exitCode;
       process.exitCode = 0;
@@ -80,27 +96,8 @@ it.each(["json", "toon", "yaml", "md"] as const)(
             format === "json"
               ? JSON.parse(result.text)
               : parseYaml(result.text);
-          expect(document).toMatchObject({
-            code: "invalid_request",
-            category: "invalid_input",
-            retryable: false,
-            remediation: {
-              action: expect.stringContaining("tools/list"),
-            },
-            recovery: {
-              kind: "inspect_input_contract",
-              operation: "trace-application-feature",
-            },
-            details: {
-              input_path: missingPath,
-              input_reason: "read-failed",
-              issues: [
-                expect.objectContaining({
-                  message: expect.stringContaining("ENOENT"),
-                }),
-              ],
-            },
-          });
+          expect(document).toMatchObject(expectedFailure);
+          expect(document).not.toHaveProperty("recovery");
         }
       } finally {
         process.exitCode = previousExitCode;
@@ -120,35 +117,21 @@ it.each(["json", "toon", "yaml", "md"] as const)(
       ]);
       expect(process.exitCode).toBe(1);
       expect(result.fallback).toBe("");
+      expectMissingInputFailureText(result.text, missingPath);
       if (format === "json" || format === "yaml") {
         const document =
           format === "json" ? JSON.parse(result.text) : parseYaml(result.text);
         expect(document).toMatchObject({
           ok: false,
-          error: {
-            code: "invalid_request",
-            category: "invalid_input",
-            retryable: false,
-            remediation: {
-              action: expect.stringContaining("tools/list"),
-            },
-            recovery: {
-              kind: "inspect_input_contract",
-              operation: "trace-application-feature",
-            },
-            details: {
-              input_path: missingPath,
-              input_reason: "read-failed",
-            },
-          },
+          error: expectedFailure,
           meta: { command: "trace-application-feature" },
         });
+        expect(document).not.toHaveProperty("error.recovery");
       } else {
         if (format === "md") {
           expect(result.text).toContain("## ok\n\nfalse");
           expect(result.text).toContain("## error.code");
         } else expect(result.text).toContain("ok: false");
-        expectMissingInputFailureText(result.text, missingPath);
       }
     } finally {
       process.exitCode = previousExitCode;
@@ -161,7 +144,9 @@ it("keeps successful scalar filtering available", async () => {
   const { output, text: readText } = captureResultOutput(argv);
   if (output === undefined) throw new Error("Missing CLI result output owner");
   const cli = createCommandCli(output);
-  registerCliCommand(cli, "open-control", { run: () => ({ open: false }) });
+  registerCliCommand(cli, "open-control", {
+    run: () => new CliOutcome({ open: false }),
+  });
   const previousExitCode = process.exitCode;
   process.exitCode = 0;
   try {

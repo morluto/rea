@@ -35,7 +35,6 @@ import {
 
 type CaptureRequest = z.input<typeof inspectWebNetworkCaptureInputSchema>;
 
-// Acceptance files have isolated workers; the file owns one server and each case owns its inputs.
 const captureTest = cliTest.extend<{
   $worker: { mcp: Awaited<ReturnType<typeof connectLocalToolsMcp>> };
 }>({
@@ -368,7 +367,6 @@ captureTest(
       [directory, "invalid_format"],
       [oversized, "out_of_range"],
     ];
-    // A single component exceeds POSIX NAME_MAX. Windows path limits vary by host.
     if (process.platform !== "win32") {
       failures.push([join(root, "x".repeat(300)), "invalid_value"]);
       await symlink("loop", join(root, "loop"));

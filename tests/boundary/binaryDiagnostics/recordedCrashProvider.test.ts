@@ -310,8 +310,6 @@ it
     );
     onTestFinished(async () => {
       cleanupAllowed = true;
-      // The test retains its creation handle even when the provider must refuse
-      // an exec'd worker with a foreign token, or a regression leaves it live.
       if (debuggerProcess !== undefined)
         await stopProviderProcessFixture(debuggerProcess);
       await provider.close();

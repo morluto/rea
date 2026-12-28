@@ -50,7 +50,6 @@ for (const sample of oracle.samples) {
     async ({ cli }) => {
       const directory = await createTestTempDirectory("rea-fit-producer-");
       const path = join(directory, sample.mode + ".itb");
-      // These are complete mkimage outputs, not a carrier rebuilt by a REA fixture.
       const bytes = inflateSync(Buffer.from(sample.deflate_base64, "base64"), {
         maxOutputLength: 128 * 1024,
       });

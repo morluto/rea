@@ -23,8 +23,6 @@ vi.mock("../../filesystem/ChangeTimeBaseline.js", async (importOriginal) => {
     ) =>
       actual.settleChangeTimeBaseline(read, {
         ...seams,
-        // A frozen Windows clock keeps a fresh ChangeTime inside the drift
-        // window, so a real settle records one sleep per poll.
         platform: "win32",
         now: () => 0,
         sleep: async (delayMs: number) => {

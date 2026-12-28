@@ -23,12 +23,26 @@ jobs:
     env:
       BRANCH: chore/refresh-website-contributors
     steps:
-      # Pull requests pushed with GITHUB_TOKEN do not start CI, so prefer a
-      # token that can. Without it, close and reopen the pull request.
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           token: ${{ secrets.WEBSITE_CONTRIBUTORS_TOKEN || secrets.GITHUB_TOKEN }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/*/
+            /.agents/skills/reverse-engineer-anything/
+            /.github/workflows/
+            /docs/
+            !/docs/releases/*.contributions.json
+            /scripts/*website*.py
+            /scripts/read-authored-skill-manifest.mjs
+            /scripts/lib/verifier-source-loader.mjs
+            /src/domain/result.ts
+            /src/domain/safeNonNegativeInteger.ts
+            /src/domain/skillManifest.ts
+            /src/domain/strictUtf8.ts
+            /website/
       - name: Set up Python for website assets
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -36,7 +50,7 @@ jobs:
           cache: pip
           cache-dependency-path: website/requirements.txt
       - name: Set up Node.js for skill discovery and Worker checks
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
           node-version-file: .nvmrc
@@ -45,7 +59,7 @@ jobs:
           npm ci --omit=dev --ignore-scripts
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libcairo2 fonts-dejavu-core
-          python3 -m pip install -r website/requirements.txt
+          python3 -m pip install --require-hashes --only-binary=:all: -r website/requirements.txt
       - name: Refresh the contributor list
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,8 +67,6 @@ jobs:
           python3 scripts/website.py contributors
           python3 scripts/website.py sync
           python3 scripts/website.py translations extract
-      # The snapshot date and revision change on every run; only people and
-      # commit counts justify a pull request.
       - name: Compare with the published list
         id: changes
         run: |

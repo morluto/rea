@@ -7,21 +7,18 @@ import { arm64FunctionStartsImage } from "../../src/native/apple/MachoFunctionSt
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { cliTest } from "../support/cli/cliFixture.js";
 
-/** The first bytes of an ELF64 little-endian header; no other ELF structure. */
 const elfBytes = (): Buffer => {
   const bytes = Buffer.alloc(64);
   Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]).copy(bytes);
   return bytes;
 };
 
-/** An `MZ` DOS header with no PE image behind it. */
 const peBytes = (): Buffer => {
   const bytes = Buffer.alloc(64);
   bytes.write("MZ", 0, "latin1");
   return bytes;
 };
 
-/** Bytes with no ELF, PE or Mach-O magic. */
 const randomBytes = (): Buffer =>
   Buffer.from(
     Array.from({ length: 64 }, (_, index) => (index * 37 + 11) & 0xff),
@@ -105,7 +102,6 @@ for (const [command, operation, image] of [
   cliTest(
     `keeps a cut-off Mach-O header a format failure for ${command}`,
     async ({ cli }) => {
-      // A 64-bit Mach-O magic with the header cut off after 12 bytes.
       const cut = Buffer.from(image().subarray(0, 12));
       const { path, json } = await run(cli, command, "program", cut);
       expect(json).toMatchObject({

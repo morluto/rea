@@ -32,7 +32,6 @@ import { processInspectionCancellationError } from "../../providers/OwnedCommand
 
 export const DESKTOP_OPERATION = "capture_desktop_application";
 
-/** Provider identity for desktop application capture Evidence. */
 export const DESKTOP_PROVIDER = {
   id: "rea-desktop",
   name: "REA desktop application capture",
@@ -49,7 +48,6 @@ const inputError = (
     conformsToInputContract: true,
   });
 
-/** The host cannot run or observe a desktop capture. */
 export const unavailable = (
   reason: string,
   userMessage: string,
@@ -62,7 +60,6 @@ export const unavailable = (
     { userMessage, remediationAction },
   );
 
-/** Explain why the named application cannot be launched. */
 export const applicationRefusal = (
   refusal: LinuxApplicationRefusal,
 ): AnalysisInputError => {
@@ -100,7 +97,6 @@ export const applicationRefusal = (
   }
 };
 
-/** Refuse to start beside windows the application already has open. */
 export const alreadyOpen = (
   launchedBy: "desktop_entry" | "executable",
   running: readonly ObservedWindow[],
@@ -116,7 +112,6 @@ export const alreadyOpen = (
   );
 };
 
-/** The window list could not be read, so an open instance cannot be ruled out. */
 export const windowsUnreadable = () =>
   unavailable(
     "display_unreadable",
@@ -124,7 +119,6 @@ export const windowsUnreadable = () =>
     "Check that DISPLAY names the running X11 session and that this user may connect to it (XAUTHORITY), then retry.",
   );
 
-/** The window manager does not list client windows, so none can be observed. */
 export const clientListMissing = () =>
   unavailable(
     "window_manager_unsupported",
@@ -132,7 +126,6 @@ export const clientListMissing = () =>
     "Run the capture in a desktop session whose window manager supports EWMH, such as xfwm4, Mutter, KWin or Openbox.",
   );
 
-/** Explain why the output folder cannot hold a private capture. */
 export const outputRefusal = (
   output: string,
   refusal: OutputRefusal,
@@ -149,7 +142,6 @@ export const outputRefusal = (
   );
 };
 
-/** Refuse hosts and requests the capture cannot serve, before any side effect. */
 export const checkDesktopCaptureHost = async (
   request: {
     readonly desktopEntry: string | undefined;
@@ -214,7 +206,6 @@ export const checkDesktopCaptureHost = async (
   return { display, xprop, home };
 };
 
-/** Keep typed failures, report cancellation, and wrap anything else for one desktop operation. */
 export const desktopOperationFailure = (
   cause: unknown,
   signal: AbortSignal | undefined,
@@ -249,9 +240,7 @@ export const desktopOperationFailure = (
     });
     bindRegularFileCleanup(cause, error);
     failure = error;
-  }
-  // A resource that could not be released stays reported, with its owner.
-  else if (
+  } else if (
     cause instanceof ArtifactReaderFailure &&
     cause.cleanup !== undefined
   ) {

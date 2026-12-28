@@ -81,8 +81,6 @@ for (const sample of oracle.samples) {
     async ({ cli }) => {
       const root = await createTestTempDirectory("rea-pe-icon-producer-");
       const path = join(root, sample.name);
-      // Complete resource-only PE files emitted by GNU windres/ld, not rebuilt
-      // with REA's authored PE fixture. Bound decoding of the recorded transport.
       const bytes = inflateSync(Buffer.from(sample.deflate_base64, "base64"), {
         maxOutputLength: 1024 * 1024,
       });
@@ -120,8 +118,6 @@ for (const sample of oracle.samples) {
           sha256: payload.sha256,
         })),
       ).toEqual(sample.resources);
-      // Original encoded dimensions (0 denotes 256) are intentional. The DWORD
-      // byte length must remain exact and bind the correct same-language RT_ICON.
       expect(report.icon_groups).toEqual(sample.groups);
       expect((await readFile(path)).equals(bytes)).toBe(true);
     },

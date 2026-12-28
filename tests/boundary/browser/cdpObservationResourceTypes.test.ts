@@ -25,9 +25,7 @@ it("ignores Fetch and Script redirects when observing page navigation", async ()
   onTestFinished(() => browser.close());
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 1,
     }),
   );
@@ -69,9 +67,7 @@ it("keeps final URL unknown when a redirect races the final frame-tree read", as
   });
   const result = await new CdpBrowserProvider().observeSession(
     observeWebSessionInputSchema.parse({
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 1,
     }),
   );

@@ -145,13 +145,9 @@ if (args.includes("--version")) {
       );
     }
     if (mode === "nested-unknown-oversized") {
-      // The child exceeds the firmware input limit, so a fresh run cannot
-      // accept it even though the unknown chunk's range is small.
       const oversized = 128 * 1024 * 1024 + 1;
       await truncate(child, oversized);
       const oversizedDigest = createHash("sha256");
-      // Reuse one buffer under the real engine's address-space ceiling instead
-      // of depending on when Node collects the stream's retired chunk buffers.
       const source = await open(child, "r");
       try {
         const buffer = Buffer.alloc(64 * 1024);
@@ -175,8 +171,6 @@ if (args.includes("--version")) {
       );
     }
     if (mode === "depth-orphan") {
-      // A depth-limited directory with nothing published under it cannot
-      // re-root a fresh run.
       const mid = join(output, "rootfs", "config");
       await mkdir(mid, { recursive: true });
       const midTask = task(mid, depth, "gzip-id");
@@ -191,8 +185,6 @@ if (args.includes("--version")) {
       await writeFile(reportPath, JSON.stringify(orphanRecords));
     }
     if (mode === "depth-reentry") {
-      // A depth-limited directory with two published children that can each
-      // re-root a fresh run, proving neither target is lost during indexing.
       const mid = join(output, "rootfs", "config");
       const innerPath = join(mid, "inner.gz");
       const secondPath = join(mid, "second.gz");

@@ -97,12 +97,19 @@ describe("HopperClient cleanup", () => {
       },
     );
     await launcher.waitForRequest("echo", "cancel-and-close");
+    const directory = launcher.directories[0];
+    if (directory === undefined)
+      throw new Error("Hopper fixture did not create a runtime directory");
+    await expect(access(directory)).resolves.toBeUndefined();
+
     controller.abort();
     await expect(pending).resolves.toMatchObject({
       ok: false,
       error: { _tag: "HopperCancelledError" },
     });
-    await client.close();
+    await expect(client.close()).resolves.toEqual(ok(null));
+    await expect(access(directory)).rejects.toMatchObject({ code: "ENOENT" });
+
     const child = launcher.processes.at(-1);
     expect({
       exitCode: child?.exitCode,
@@ -129,7 +136,6 @@ describe("HopperClient cleanup", () => {
     const client = new HopperClient({
       launcher,
       runId,
-      // Cold Darwin ownership-reader compilation runs inside launcher startup.
       startupTimeoutMs: 10_000,
       onDiagnostic: (event) => diagnostics.push(event),
     });

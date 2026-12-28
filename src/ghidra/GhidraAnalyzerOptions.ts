@@ -9,10 +9,8 @@ import {
 } from "../config/ghidraAnalyzerOptions.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 
-/** Format of the options file REA writes and of the script's report. */
 const GHIDRA_ANALYZER_OPTIONS_FORMAT = "rea-ghidra-analyzer-options-v1";
 
-/** Ghidra option types the pre-analysis script can set. */
 const GHIDRA_SETTABLE_OPTION_TYPES = [
   "BOOLEAN_TYPE",
   "INT_TYPE",
@@ -34,12 +32,6 @@ const committedOptionSchema = z.strictObject({
   value: ghidraAnalyzerOptionValueSchema,
 });
 
-/**
- * What the pre-analysis script did with each committed option, in committed
- * order. `applied` carries Ghidra's option type and the value it read back;
- * `not_applicable` names an installed analyzer Ghidra did not register for
- * this program, so its options could not be set.
- */
 export const ghidraAnalyzerOptionReportSchema = z.strictObject({
   format: z.literal(GHIDRA_ANALYZER_OPTIONS_FORMAT),
   options: z
@@ -60,13 +52,11 @@ export type GhidraAnalyzerOptionReport = z.infer<
   typeof ghidraAnalyzerOptionReportSchema
 >;
 
-/** The canonical file the pre-analysis script reads; values keep their JSON types. */
 export const ghidraAnalyzerOptionsFile = (
   options: readonly GhidraAnalyzerOption[],
 ): string =>
   `${JSON.stringify({ format: GHIDRA_ANALYZER_OPTIONS_FORMAT, options })}\n`;
 
-/** Read the analyzer-option commitment back from a resolved profile. */
 export const ghidraProfileAnalyzerOptions = (
   parameters: Readonly<Record<string, unknown>>,
 ): readonly GhidraAnalyzerOption[] | undefined => {
@@ -86,7 +76,6 @@ const sameOption = (
   left.option === right.option &&
   left.value === right.value;
 
-/** Whether two canonical option lists select the same overrides. */
 export const sameGhidraAnalyzerOptions = (
   left: readonly GhidraAnalyzerOption[] | undefined,
   right: readonly GhidraAnalyzerOption[] | undefined,
@@ -99,7 +88,6 @@ export const sameGhidraAnalyzerOptions = (
         return other !== undefined && sameOption(option, other);
       });
 
-/** Fail closed when the session did not account for exactly the committed options. */
 export const ghidraAnalyzerOptionFailure = (
   committed: readonly GhidraAnalyzerOption[] | undefined,
   report: GhidraAnalyzerOptionReport | undefined,
@@ -121,7 +109,6 @@ export const ghidraAnalyzerOptionFailure = (
       });
 };
 
-/** Name committed options whose analyzer Ghidra did not register for this program. */
 export const ghidraAnalyzerOptionLimitations = (
   report: GhidraAnalyzerOptionReport | undefined,
 ): readonly string[] => {

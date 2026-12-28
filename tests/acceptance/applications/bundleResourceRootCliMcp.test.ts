@@ -3,14 +3,22 @@ import { evidenceBundleSchema } from "../../../src/domain/evidenceBundle.js";
 import { build } from "plist";
 import { lstat, mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 
 import { sqliteDatabaseCapability } from "../../../src/application/sqlite/SqliteDatabaseCapability.js";
 import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { AnalysisCancelledError } from "../../../src/domain/analysisErrorCore.js";
 import { parseEvidence } from "../../../src/domain/evidence.js";
+import { DirectoryArtifactReader } from "../../../src/resources/index.js";
+import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
+import { parseMcpEvidenceBundle } from "../../fixtures/mcpEvidenceBundle.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
+import { openBundleResourcesTarget } from "../../support/mcp/artifactSession.js";
+import { mcpTest } from "../../support/mcp/mcpFixture.js";
+import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 
 const resourceOperations = [
   "inspect_plist",
@@ -44,8 +52,6 @@ const expectIndependentResourceWorkflows = async (
     const parsed = toolContract("binary_session").outputSchema.parse(
       status.structuredContent,
     );
-    // inspect_artifact inventories a caller-selected path without the open
-    // target, so a resource-only session still admits it.
     for (const name of ["inspect_desktop_application", "inspect_artifact"])
       expect(
         parsed.result.tool_availability.groups.find((group) =>
@@ -282,6 +288,114 @@ cliTest.skipIf(process.platform !== "darwin")(
     ).toMatchObject({ result: { open: false, cleanup_pending: false } });
   },
 );
+
+for (const closeFails of [false, true]) {
+  mcpTest(
+    `preserves keyed-archive cancellation during reader close (close fails: ${closeFails})`,
+    async ({ mcp, onTestFinished }) => {
+      const root = await createTestTempDirectory("rea-keyed-close-");
+      const bundle = await createKeylessBundle(root, "Fixture");
+      const client = await openBundleResourcesTarget(
+        mcp,
+        onTestFinished,
+        bundle,
+      );
+      const request = {
+        name: "inspect_keyed_archive",
+        arguments: { path: "Resources/Archive.plist" },
+      } as const;
+      const retainedArchives = async () =>
+        parseMcpEvidenceBundle(
+          await client.callTool({ name: "get_evidence_bundle", arguments: {} }),
+        ).records.filter((record) => record.operation === request.name);
+      expect(await retainedArchives()).toEqual([]);
+
+      const controller = new AbortController();
+      const reason = new Error("stop during keyed-archive reader close");
+      const closeGate = phaseGate();
+      const serverSide = new Promise<never>(() => undefined);
+      const { open, close } = DirectoryArtifactReader.prototype;
+      const archiveReaders = new WeakSet<DirectoryArtifactReader>();
+      let closeAttempts = 0;
+      const opening = vi
+        .spyOn(DirectoryArtifactReader.prototype, "open")
+        .mockImplementation(function (
+          this: DirectoryArtifactReader,
+          entry,
+          signal,
+        ) {
+          if (entry.path === request.arguments.path && closeAttempts === 0)
+            archiveReaders.add(this);
+          return open.call(this, entry, signal);
+        });
+      const closing = vi
+        .spyOn(DirectoryArtifactReader.prototype, "close")
+        .mockImplementation(async function (this: DirectoryArtifactReader) {
+          if (archiveReaders.has(this) && ++closeAttempts === 1) {
+            await closeGate.hold();
+            if (closeFails)
+              throw new Error("keyed-archive reader close failed");
+          }
+          await close.call(this);
+        });
+      const delivery = vi.spyOn(
+        ToolResultDelivery.prototype,
+        "toCallToolResult",
+      );
+      const observed = observeToolCall(request.name, { kind: "none" });
+      try {
+        const cancelled = settledCause(
+          client.callTool(request, { signal: controller.signal }),
+        );
+        await closeGate.reached(cancelled, "keyed-archive reader close");
+        controller.abort(reason);
+        await observed.cancelled(serverSide, request.name);
+        expect(await cancelled).toMatchObject({
+          code: "REQUEST_TIMEOUT",
+          message: expect.stringContaining(reason.message),
+        });
+        closeGate.release();
+        await observed.settled(serverSide, request.name);
+        expect(observed.replies).toEqual([]);
+        expect.soft(await retainedArchives()).toEqual([]);
+
+        const result = delivery.mock.calls.find(
+          ([, contract]) => contract.name === request.name,
+        )?.[0];
+        if (result === undefined || result.ok)
+          throw new Error("Expected keyed-archive cancellation at delivery");
+        const { error } = result;
+        expect(error.cleanupPrimary ?? error).toBeInstanceOf(
+          AnalysisCancelledError,
+        );
+        expect(error.partialObservation).toMatchObject({
+          archive_path: request.arguments.path,
+          archive_sha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
+          objects: expect.arrayContaining([
+            expect.objectContaining({ value: "resource-only-value" }),
+          ]),
+        });
+        expect(error.cleanupIncomplete).toBe(closeFails);
+        if (closeFails) expect(error.cleanupResources).toContain(bundle);
+        expect(closeAttempts).toBe(1);
+
+        const retried = await client.callTool(request);
+        expect(retried.isError, JSON.stringify(retried.content)).not.toBe(true);
+        expectResourceEvidence(retried.structuredContent, request.name, bundle);
+        expect(await retainedArchives()).toHaveLength(1);
+        expect(closeAttempts).toBe(closeFails ? 2 : 1);
+        expect(error.cleanupIncomplete).toBe(false);
+      } finally {
+        controller.abort();
+        closeGate.release();
+        observed.restore();
+        delivery.mockRestore();
+        closing.mockRestore();
+        opening.mockRestore();
+      }
+    },
+  );
+}
 
 const errorBody = (response: {
   content: ReadonlyArray<{ readonly type: string; readonly text?: string }>;

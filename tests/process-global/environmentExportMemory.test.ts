@@ -41,10 +41,18 @@ it.each(["serialize", "parse"] as const)(
               operation: "environment-build",
             });
       if (result.ok) throw new Error("Expected a memory refusal");
-      expect(projectAnalysisError(result.error)).toMatchObject({
+      expect(result.error).toMatchObject({
+        _tag: "AnalysisResourceConstraintError",
+        resource: "memory",
+        recovery: expect.objectContaining({ measuredExhaustion: true }),
+      });
+      const projected = projectAnalysisError(result.error);
+      expect(projected).toMatchObject({
         code: "resource_constraint",
         details: { operation: "environment-build", resource: "memory" },
       });
+      expect(projected.details).not.toHaveProperty("limit");
+      expect(projected.details).not.toHaveProperty("refusal");
       expect(allocate).not.toHaveBeenCalled();
     } finally {
       vi.mocked(getHeapStatistics).mockReset();

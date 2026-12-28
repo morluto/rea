@@ -4,13 +4,15 @@ import { promisify } from "node:util";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { phaseGate } from "../../tests/support/lifecycleHarness.js";
+import {
+  phaseArrival,
+  phaseGate,
+} from "../../tests/support/lifecycleHarness.js";
 
 import { sha256Hex } from "../kernel/sha256Hex.js";
 import { AnalysisCleanupLease } from "../resources/AnalysisCleanupLease.js";
 import { ArtifactResourceScope } from "../resources/ArtifactResourceScope.js";
 import { HopperStartError } from "../hopper/HopperErrors.js";
-// Unix socket paths have a short platform limit; the canonical system temp path can exceed it.
 const createTestTempDirectory = async (prefix: string): Promise<string> => {
   const directory = await mkdtemp(join("/tmp", prefix));
   onTestFinished(() => rm(directory, { recursive: true, force: true }));
@@ -77,11 +79,11 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 
 const { acquireLinuxHopperApplicationLease } =
   await import("../hopper/HopperLease.js");
-const { acquireOwnedLease } = await import("./OwnedLease.js");
+const { acquireOwnedLease, LEASE_OWNER_RESPONSE_TIMEOUT_MS } =
+  await import("./OwnedLease.js");
 const { HopperApplicationLauncher } =
   await import("../hopper/BridgeLauncher.js");
 
-/** Leave the production lease's real socket path bound by an exited process. */
 const leaveStaleHopperSocket = async (directory: string): Promise<string> => {
   const reservation = await acquireLinuxHopperApplicationLease({
     directory,
@@ -569,7 +571,7 @@ describe.skipIf(process.platform === "win32")(
 describe.skipIf(process.platform === "win32")(
   "an owner that accepts and does not answer",
   () => {
-    const silentOwner = async () => {
+    const silentOwner = async (connected: () => void) => {
       const directory = await createTestTempDirectory("rea-silent-owner-");
       const identity = { test: "silent-owner" };
       const socketPath = join(
@@ -578,6 +580,7 @@ describe.skipIf(process.platform === "win32")(
       );
       const server = createServer((socket) => {
         socket.resume();
+        connected();
       });
       await new Promise<void>((resolve, reject) => {
         server.once("error", reject);
@@ -592,40 +595,63 @@ describe.skipIf(process.platform === "win32")(
       return { directory, identity };
     };
 
-    it("stops when the caller budget is shorter than the owner-response timeout", async () => {
-      const { directory, identity } = await silentOwner();
-      const started = performance.now();
-      const reasons: string[] = [];
+    it.each([
+      { timeoutMs: 40, deadline: 40 },
+      { timeoutMs: 500, deadline: LEASE_OWNER_RESPONSE_TIMEOUT_MS },
+    ])(
+      "stops at $deadline ms for a caller budget of $timeoutMs ms",
+      async ({ timeoutMs, deadline }) => {
+        const connected = phaseArrival();
+        const { directory, identity } = await silentOwner(() =>
+          connected.arrive(),
+        );
+        const controller = new AbortController();
+        const reasons: string[] = [];
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const pending = acquireOwnedLease({
+          identity,
+          directory,
+          runId: "contender",
+          probe: { timeoutMs, signal: controller.signal },
+          failure: (reason) => {
+            if (reason.kind === "owner_unverified") reasons.push(reason.reason);
+            return new Error(reason.kind);
+          },
+        });
+        try {
+          await connected.reached(pending, "lease owner connection");
+          vi.advanceTimersByTime(deadline - 1);
+          expect(reasons).toEqual([]);
+          vi.advanceTimersByTime(1);
+          expect(reasons).toEqual(["owner response timed out"]);
+          await expect(pending).rejects.toThrow("owner_unverified");
+        } finally {
+          controller.abort();
+          vi.useRealTimers();
+          const acquisition = await pending.catch(() => undefined);
+          if (acquisition?.acquired) await acquisition.lease.release();
+        }
+      },
+    );
+
+    it("keeps the caller reason when another listener stops abort", async () => {
+      const controller = new AbortController();
+      const reason = new Error("probe stopped");
+      controller.signal.addEventListener("abort", (event) =>
+        event.stopImmediatePropagation(),
+      );
+      const { directory, identity } = await silentOwner(() =>
+        controller.abort(reason),
+      );
       await expect(
         acquireOwnedLease({
           identity,
           directory,
           runId: "contender",
-          probe: { timeoutMs: 40 },
-          failure: (reason) => {
-            if (reason.kind === "owner_unverified") reasons.push(reason.reason);
-            return new Error(reason.kind);
-          },
+          probe: { signal: controller.signal },
+          failure: (failure, cause) => new Error(failure.kind, { cause }),
         }),
-      ).rejects.toThrow("owner_unverified");
-      expect(performance.now() - started).toBeLessThan(220);
-      expect(reasons).toEqual(["owner response timed out"]);
-    });
-
-    it("stops when the caller aborts the probe", async () => {
-      const { directory, identity } = await silentOwner();
-      const controller = new AbortController();
-      const started = performance.now();
-      const pending = acquireOwnedLease({
-        identity,
-        directory,
-        runId: "contender",
-        probe: { signal: controller.signal },
-        failure: (reason) => new Error(reason.kind),
-      });
-      setTimeout(() => controller.abort(), 30);
-      await expect(pending).rejects.toThrow("owner_unverified");
-      expect(performance.now() - started).toBeLessThan(220);
+      ).rejects.toMatchObject({ message: "owner_unverified", cause: reason });
     });
   },
 );

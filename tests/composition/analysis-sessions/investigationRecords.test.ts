@@ -210,7 +210,6 @@ it("detaches exported snapshot payloads after sealed bundle or snapshot import w
     edited: true,
   });
 
-  // Internal reads still share the sealed immutable snapshot untouched.
   const borrowedRecord = session.evidenceForAnalysis(evidence.evidence_id);
   const borrowedBundle = session.immutableEvidenceBundle();
   expect(borrowedRecord).toBe(sealedBundle.records[0]);
@@ -220,7 +219,6 @@ it("detaches exported snapshot payloads after sealed bundle or snapshot import w
   expect(Object.isFrozen(borrowedRecord?.raw_result)).toBe(true);
   expect(borrowedRecord).toEqual(evidence);
 
-  // Imported sealed AnalysisSnapshot entries are also detached on export.
   const baseProvider = createCacheProvider([]);
   const source = ownSession(
     createTestBinarySession({

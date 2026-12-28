@@ -16,7 +16,6 @@ export interface ResponseBodyCandidate {
   readonly occurrence: number;
 }
 
-/** Event accumulator that validates and normalizes payloads at ingestion. */
 export class CdpCaptureEvents implements CdpCaptureEventsState {
   readonly #coverageStarts = new Map<"Network" | "Runtime", string>();
   #scriptMetadataBudgetExclusionsRecorded = false;
@@ -64,10 +63,6 @@ export class CdpCaptureEvents implements CdpCaptureEventsState {
     this.allowedOrigins = allowedOrigins;
   }
 
-  /**
-   * Start capture for the authorized document. Root navigations reach the
-   * capture through the target session's document owner, not as raw events.
-   */
   beginAuthorizedFrame(document: CdpTargetDocument): void {
     this.document?.close();
     this.document = document;
@@ -98,6 +93,10 @@ export class CdpCaptureEvents implements CdpCaptureEventsState {
     this.responseMetadata.length = 0;
     this.agentHints.length = 0;
     this.completeness.reset();
+    this.recordSelectionExclusions();
+  }
+
+  recordSelectionExclusions(): void {
     if (!this.input.include_console_text)
       this.completeness.exclude("console_text", "not_approved", null);
     if (!this.input.include_json_body_shapes)
@@ -106,7 +105,6 @@ export class CdpCaptureEvents implements CdpCaptureEventsState {
       this.completeness.exclude("websocket_shapes", "not_approved", null);
   }
 
-  /** The first observed domain event or successful enable reply proves activity. */
   markDomainEnabled(domain: "Network" | "Runtime"): void {
     if (!this.#coverageStarts.has(domain))
       this.#coverageStarts.set(domain, new Date().toISOString());
@@ -119,7 +117,6 @@ export class CdpCaptureEvents implements CdpCaptureEventsState {
     return started;
   }
 
-  /** Record final script metadata omissions after all scriptParsed replacements. */
   recordScriptMetadataBudgetExclusions(): void {
     if (this.#scriptMetadataBudgetExclusionsRecorded) return;
     this.#scriptMetadataBudgetExclusionsRecorded = true;
@@ -196,7 +193,6 @@ export class CdpCaptureEvents implements CdpCaptureEventsState {
     }
   }
 
-  /** Resolve a transient execution context to one already authorized frame. */
   frameForScript(
     script: CapturedScript,
     allowedFrameIds: ReadonlySet<string>,
@@ -245,10 +241,6 @@ export class CdpCaptureEvents implements CdpCaptureEventsState {
     this.completeness.unavailable("json_body_shapes");
   }
 
-  /**
-   * Mark eligible response bodies that arrived after the fetch pass was
-   * enumerated.
-   */
   settleUnexaminedResponseBodies(): void {
     for (const candidate of this.responseBodyRequests()) {
       const request = this.currentResponseBodyRequest(candidate);
@@ -261,7 +253,6 @@ export class CdpCaptureEvents implements CdpCaptureEventsState {
     }
   }
 
-  /** `"malformed"` records the body shape as an invalid protocol value. */
   ingestResponseBody(
     candidate: ResponseBodyCandidate,
     reply: CdpCommandResult<"Network.getResponseBody"> | "malformed",

@@ -18,11 +18,11 @@ import {
   AnalysisProtocolError,
 } from "../domain/analysisErrorCore.js";
 import { sameRegularFileState } from "../filesystem/RegularFile.js";
+import { writeFileHandleChunk } from "../filesystem/writeFileHandleChunk.js";
 import { PrivateRuntimeRoot } from "../process/PrivateRuntimeRoot.js";
 import type { ApktoolCommandCleanup } from "./ApktoolCommandCleanup.js";
 import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 
-/** One decode's descriptors and root; removal follows confirmed child cleanup. */
 export class ApktoolWorkspace {
   readonly #files = new ArtifactResourceScope();
   #snapshot:
@@ -54,7 +54,6 @@ export class ApktoolWorkspace {
     await this.root.close();
   }
 
-  /** Stream one admitted input into a separately owned immutable snapshot. */
   async snapshotInput(path: string, operation: string, signal?: AbortSignal) {
     let admitted = false;
     try {
@@ -92,20 +91,15 @@ export class ApktoolWorkspace {
                     "APK size exceeded the observed size during snapshot copying",
                   );
                 hash.update(value);
-                let offset = 0;
-                while (offset < value.length) {
-                  assertArtifactReadActive(signal);
-                  const written = await destination.write(
-                    value,
-                    offset,
-                    value.length - offset,
-                  );
-                  if (written.bytesWritten === 0)
-                    throw new AnalysisProtocolError(
+                await writeFileHandleChunk(
+                  destination,
+                  value,
+                  () =>
+                    new AnalysisProtocolError(
                       "APK snapshot write made no progress",
-                    );
-                  offset += written.bytesWritten;
-                }
+                    ),
+                  () => assertArtifactReadActive(signal),
+                );
               }
               const final = await source.stat();
               if (
@@ -132,8 +126,6 @@ export class ApktoolWorkspace {
     } catch (cause) {
       throw mapArtifactFileFailure(cause, (physical) => {
         if (admitted) return physical;
-        // Access refusals and a missing or non-regular selected APK are the
-        // shared selected-file refusal, as for every other reader.
         const selected = projectSelectedArtifactFileFailure(
           physical,
           operation,
@@ -146,7 +138,6 @@ export class ApktoolWorkspace {
     }
   }
 
-  /** Reject non-regular output before reading; every failed close retains its owner. */
   async readText(
     path: string,
     budget: number,
@@ -154,7 +145,6 @@ export class ApktoolWorkspace {
   ): Promise<{
     text: string | null;
     truncated: boolean;
-    /** Raw bytes represented by the retained prefix, before UTF-8 decoding. */
     sourceBytes: number;
   }> {
     let admitted = false;

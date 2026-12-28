@@ -3,7 +3,7 @@ import {
   type AndroidDtboReaderLimits,
   type ArtifactReaderLimitParameter,
 } from "../artifactReaderLimits.js";
-import { BinaryReader } from "../binaryContainer.js";
+import { BinaryReader, matchesMagic } from "../binaryContainer.js";
 import type { AndroidDtboCompressionMode } from "../formatMetadata/androidAndSystemMetadata.js";
 import {
   decodeLimit,
@@ -16,15 +16,10 @@ import { err, ok, type Result } from "../result.js";
 
 export const ANDROID_DTBO_FORMAT = "android-dtbo" as const;
 
-/**
- * Field layout of AOSP `system/libufdt` `utils/src/dt_table.h`. Every field is
- * a big-endian `uint32_t` (mkdtimg writes them with `cpu_to_fdt32`).
- */
 export const ANDROID_DTBO_MAGIC = 0xd7b7ab1e; // DT_TABLE_MAGIC
-export const ANDROID_DTBO_HEADER_MIN_SIZE = 32; // sizeof(struct dt_table_header)
-export const ANDROID_DTBO_ENTRY_MIN_SIZE = 32; // sizeof(struct dt_table_entry)
+export const ANDROID_DTBO_HEADER_MIN_SIZE = 32;
+export const ANDROID_DTBO_ENTRY_MIN_SIZE = 32;
 
-/** `struct dt_table_header` field offsets. */
 const HEADER = {
   magic: 0,
   totalSize: 4,
@@ -36,19 +31,24 @@ const HEADER = {
   version: 28,
 } as const;
 
-/**
- * `struct dt_table_entry` (version 0) and `struct dt_table_entry_v1` field
- * offsets. Version 1 replaces `custom[0]` with `flags`, whose four least
- * significant bits hold `enum dt_compression_info`.
- */
 const ENTRY = {
   dtSize: 0,
   dtOffset: 4,
   id: 8,
   rev: 12,
-  customV0: [16, 20, 24, 28],
-  flagsV1: 16,
-  customV1: [20, 24, 28],
+} as const;
+const ENTRY_LAYOUTS = {
+  0: {
+    size: ANDROID_DTBO_ENTRY_MIN_SIZE,
+    flags: null,
+    custom: [16, 20, 24, 28],
+  },
+  1: { size: ANDROID_DTBO_ENTRY_MIN_SIZE, flags: 16, custom: [20, 24, 28] },
+  2: {
+    size: 64,
+    flags: 16,
+    custom: [20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60],
+  },
 } as const;
 const DT_COMPRESSION_INFO_MASK = 0x0f;
 
@@ -82,8 +82,9 @@ export interface AndroidDtboHeader {
   readonly dtEntryCount: number;
   readonly dtEntriesOffset: number;
   readonly pageSize: number;
-  readonly version: 0 | 1;
+  readonly version: keyof typeof ENTRY_LAYOUTS;
   readonly tableSize: number;
+  readonly hasUndecodedBytes: boolean;
   readonly limitations: readonly string[];
 }
 
@@ -102,19 +103,25 @@ export interface AndroidDtboTableEntry {
 export interface AndroidDtboParsedTable {
   readonly entries: readonly AndroidDtboTableEntry[];
   readonly limitations: readonly string[];
-  /** Ranges inside `total_size` that no header, table row or payload claims. */
   readonly unaccountedRanges: readonly (readonly [number, number])[];
 }
 
-export function hasAndroidDtboMagic(prefix: Uint8Array): boolean {
-  if (prefix.byteLength < 4) return false;
-  return (
-    prefix[0] === 0xd7 &&
-    prefix[1] === 0xb7 &&
-    prefix[2] === 0xab &&
-    prefix[3] === 0x1e
-  );
-}
+const ANDROID_DTBO_SIGNATURE = Buffer.from(
+  ANDROID_DTBO_MAGIC.toString(16),
+  "hex",
+);
+const CUT_ANDROID_DTBO_SIGNATURE = ANDROID_DTBO_SIGNATURE.subarray(0, -1);
+
+export const hasAndroidDtboMagic = (prefix: Uint8Array): boolean =>
+  matchesMagic(prefix, ANDROID_DTBO_SIGNATURE);
+
+export const hasTruncatedAndroidDtboMagic = (
+  prefix: Uint8Array,
+  fileSize: number,
+): boolean =>
+  fileSize === CUT_ANDROID_DTBO_SIGNATURE.length &&
+  prefix.byteLength === fileSize &&
+  matchesMagic(prefix, CUT_ANDROID_DTBO_SIGNATURE);
 
 export function decodeDtboCompression(
   flags: number,
@@ -160,7 +167,10 @@ export function parseAndroidDtboHeader(
   fileSize: number,
   limits: AndroidDtboReaderLimits = DEFAULT_ANDROID_DTBO_READER_LIMITS,
 ): Result<AndroidDtboHeader, AndroidDtboParseError> {
-  if (prefix.byteLength < 4 || fileSize < 4) {
+  if (
+    prefix.byteLength < ANDROID_DTBO_SIGNATURE.length ||
+    fileSize < ANDROID_DTBO_SIGNATURE.length
+  ) {
     return truncatedField(
       "Android DTBO image is smaller than the 4-byte magic.",
       { offset: 0, field: "magic" },
@@ -198,15 +208,17 @@ export function parseAndroidDtboHeader(
   const pageSize = reader.u32(HEADER.pageSize);
   const rawVersion = reader.u32(HEADER.version);
 
-  if (rawVersion !== 0 && rawVersion !== 1) {
+  if (rawVersion !== 0 && rawVersion !== 1 && rawVersion !== 2) {
     return err(
       unsupportedInput(
         ANDROID_DTBO_FORMAT,
-        `Android DTBO header version ${rawVersion} is unsupported (expected 0 or 1).`,
+        `Android DTBO header version ${rawVersion} is unsupported (expected 0, 1, or 2).`,
         { offset: 28, field: "version", undecodedContent: true },
       ),
     );
   }
+
+  const entrySize = ENTRY_LAYOUTS[rawVersion].size;
 
   if (headerSize < ANDROID_DTBO_HEADER_MIN_SIZE) {
     return malformedField(
@@ -249,12 +261,9 @@ export function parseAndroidDtboHeader(
     );
   }
 
-  if (
-    dtEntrySize < ANDROID_DTBO_ENTRY_MIN_SIZE &&
-    (dtEntryCount > 0 || dtEntrySize !== 0)
-  ) {
+  if (dtEntrySize < entrySize && (dtEntryCount > 0 || dtEntrySize !== 0)) {
     return malformedField(
-      `Android DTBO dt_entry_size ${dtEntrySize} is smaller than ${ANDROID_DTBO_ENTRY_MIN_SIZE} bytes.`,
+      `Android DTBO dt_entry_size ${dtEntrySize} is smaller than ${entrySize} bytes.`,
       { offset: 12, field: "dt_entry_size" },
     );
   }
@@ -303,17 +312,20 @@ export function parseAndroidDtboHeader(
   }
 
   const limitations: string[] = [];
-  if (headerSize > ANDROID_DTBO_HEADER_MIN_SIZE) {
+  const hasExtraHeaderBytes = headerSize > ANDROID_DTBO_HEADER_MIN_SIZE;
+  const hasExtraEntryBytes = dtEntryCount > 0 && dtEntrySize > entrySize;
+  const hasTrailingBytes = fileSize > totalSize;
+  if (hasExtraHeaderBytes) {
     limitations.push(
       `${headerSize - ANDROID_DTBO_HEADER_MIN_SIZE} extra header bytes beyond the 32-byte dt_table_header were not decoded.`,
     );
   }
-  if (dtEntryCount > 0 && dtEntrySize > ANDROID_DTBO_ENTRY_MIN_SIZE) {
+  if (hasExtraEntryBytes) {
     limitations.push(
-      `Each dt_table_entry reserves ${dtEntrySize} bytes; ${dtEntrySize - ANDROID_DTBO_ENTRY_MIN_SIZE} trailing bytes per entry beyond 32 bytes were not decoded.`,
+      `Each dt_table_entry reserves ${dtEntrySize} bytes; ${dtEntrySize - entrySize} trailing bytes per entry beyond ${entrySize} bytes were not decoded.`,
     );
   }
-  if (fileSize > totalSize) {
+  if (hasTrailingBytes) {
     limitations.push(
       `${fileSize - totalSize} trailing bytes follow declared total_size (${totalSize}) and were not decoded.`,
     );
@@ -329,6 +341,8 @@ export function parseAndroidDtboHeader(
     pageSize,
     version: rawVersion,
     tableSize,
+    hasUndecodedBytes:
+      hasExtraHeaderBytes || hasExtraEntryBytes || hasTrailingBytes,
     limitations,
   });
 }
@@ -360,6 +374,7 @@ export function parseAndroidDtboEntries(
   }
 
   const reader = new BinaryReader(tableBuffer, false, ANDROID_DTBO_FORMAT);
+  const layout = ENTRY_LAYOUTS[header.version];
   const tableStart = header.dtEntriesOffset;
   const tableEnd = tableStart + header.tableSize;
   const parsed: AndroidDtboTableEntry[] = [];
@@ -373,17 +388,10 @@ export function parseAndroidDtboEntries(
     const id = reader.u32(rowOffset + ENTRY.id);
     const rev = reader.u32(rowOffset + ENTRY.rev);
 
-    let flags: number | null = null;
-    let compression: AndroidDtboCompressionMode | null = null;
-    let custom: readonly number[];
-
-    if (header.version === 0) {
-      custom = ENTRY.customV0.map((at) => reader.u32(rowOffset + at));
-    } else {
-      flags = reader.u32(rowOffset + ENTRY.flagsV1);
-      compression = decodeDtboCompression(flags);
-      custom = ENTRY.customV1.map((at) => reader.u32(rowOffset + at));
-    }
+    const flags =
+      layout.flags === null ? null : reader.u32(rowOffset + layout.flags);
+    const compression = flags === null ? null : decodeDtboCompression(flags);
+    const custom = layout.custom.map((at) => reader.u32(rowOffset + at));
 
     const entryEnd = dtOffset + dtSize;
     if (!Number.isSafeInteger(entryEnd)) {
@@ -448,9 +456,6 @@ export function parseAndroidDtboEntries(
     const curr = orderedByOffset[i];
     if (!prev || !curr) continue;
     const prevEnd = prev.dtOffset + prev.dtSize;
-    // mkdtimg writes a repeated input file once and points every entry for
-    // it at the same payload (mkdtimg_core.c search_fdt_info), so an exactly
-    // shared range is valid. Any other intersection is malformed.
     if (prev.dtOffset === curr.dtOffset && prev.dtSize === curr.dtSize) {
       limitations.push(
         `DTBO entries ${prev.index} and ${curr.index} share the stored payload [${curr.dtOffset}, ${prevEnd}).`,
@@ -472,11 +477,6 @@ export function parseAndroidDtboEntries(
   });
 }
 
-/**
- * Byte ranges inside `total_size` that neither the header, the entry table
- * nor any entry payload claims. mkdtimg writes them contiguously, so a gap
- * may hold bytes no entry lists.
- */
 const unaccountedRanges = (
   header: AndroidDtboHeader,
   ordered: readonly AndroidDtboTableEntry[],

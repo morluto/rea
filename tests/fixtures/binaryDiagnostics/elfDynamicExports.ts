@@ -1,6 +1,5 @@
 import { integerWriter } from "../../../src/native/BinaryInteger.fixture.js";
 
-/** Authored ELF load image whose export tables are declared only by PT_DYNAMIC. */
 export const elfDynamicExportsImage = (
   options: {
     readonly bits?: 32 | 64;
@@ -69,8 +68,6 @@ export const elfDynamicExportsImage = (
     bytes.write(`${name}\0`, strings + nameOffset, "utf8");
     nameOffset += Buffer.byteLength(name) + 1;
   }
-  // One SysV bucket and three chains, including STN_UNDEF at index zero.
-  // 64-bit s390x and Alpha store each entry in eight bytes.
   const sysvBytes =
     wide && (options.machine === 22 || options.machine === 0x9026) ? 8 : 4;
   const sysvEntry = sysvBytes === 8 ? word : u32;
@@ -78,7 +75,6 @@ export const elfDynamicExportsImage = (
   sysvEntry(sysv + sysvBytes, 3);
   sysvEntry(sysv + 2 * sysvBytes, 1);
   sysvEntry(sysv + 4 * sysvBytes, 2);
-  // One GNU bucket with the two exported symbols in its contiguous chain.
   u32(gnu, 1);
   u32(gnu + 4, 1);
   u32(gnu + 8, 1);

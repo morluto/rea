@@ -1,4 +1,4 @@
-import { decodeUtf8PreservingBomOrNull } from "../domain/strictUtf8.js";
+import { strictUtf8Decoder } from "../domain/strictUtf8.js";
 import { IL2CPP_METADATA_SECTION_NAMES } from "../domain/il2cpp/il2cppMetadata.js";
 import {
   IL2CPP_METADATA_PREFIX_BYTES,
@@ -31,7 +31,13 @@ const HEADER_BYTES = IL2CPP_METADATA_PREFIX_BYTES + SECTION_NAMES.length * 12;
 const SAMPLE_STRINGS = 16;
 const SAMPLE_BYTES = 128;
 const SCAN_BATCH_BYTES = 64 * 1024;
-/** A bounded, header-only observation; never a decoded metadata report. */
+const decodeSample = (raw: Buffer, cut: boolean): string | null => {
+  try {
+    return strictUtf8Decoder("preserve").decode(raw, { stream: cut });
+  } catch {
+    return null;
+  }
+};
 export const inspectIl2cppMetadataV108 = async (
   bytes: Buffer,
   afterBatch?: () => Promise<void>,
@@ -40,8 +46,8 @@ export const inspectIl2cppMetadataV108 = async (
   if (prefix.kind !== "il2cpp" || prefix.version !== 108) return null;
   if (bytes.length < HEADER_BYTES)
     throw new Il2cppMetadataFormatFailure(
-      "unsupported-version",
-      `version 108 layout is unverified; the file has ${bytes.length} bytes, fewer than the assumed ${HEADER_BYTES}-byte header`,
+      "truncated-header",
+      `the file has ${bytes.length} bytes, fewer than the ${HEADER_BYTES}-byte header expected for version 108`,
     );
   const sections = readIl2cppSectionTable(bytes, SECTION_NAMES, 12);
   const issue = firstIl2cppSectionIssue(sections, HEADER_BYTES, bytes.length);
@@ -72,11 +78,9 @@ export const inspectIl2cppMetadataV108 = async (
       terminatedCount++;
       if (sample.length < SAMPLE_STRINGS) {
         const length = at - start;
-        const raw = bytes.subarray(
-          start,
-          start + Math.min(length, SAMPLE_BYTES),
-        );
-        const value = decodeUtf8PreservingBomOrNull(raw);
+        const sampleEnd = start + Math.min(length, SAMPLE_BYTES);
+        const raw = bytes.subarray(start, sampleEnd);
+        const value = decodeSample(raw, length > SAMPLE_BYTES);
         sample.push({
           offset: start - strings.offset,
           value,

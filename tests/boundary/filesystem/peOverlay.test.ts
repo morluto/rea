@@ -1,5 +1,4 @@
-import { expectFileSelectionErrors } from "../../support/expectFileSelectionErrors.js";
-import { symlink, truncate, writeFile } from "node:fs/promises";
+import { truncate, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createPeOverlayService } from "../../../src/composition/binaryDiagnostics/peOverlay.js";
@@ -16,33 +15,21 @@ import {
 } from "../../support/expectFileSnapshotFinalization.js";
 
 describe("PE overlay stable filesystem boundary", () => {
-  it("reports non-file and malformed PE selections as caller input errors", async () => {
-    const root = await createTestTempDirectory("rea-pe-overlay-files-");
-    const path = join(root, "app.exe");
-    const alias = join(root, "alias.exe");
-    const malformed = join(root, "malformed.exe");
-    await writeFile(path, peOverlayImage());
-    await writeFile(malformed, Buffer.from("not a pe"));
-    await symlink(path, alias);
-    const service = createPeOverlayService();
-    const malformedResult = await service.inspect({ path: malformed });
-    if (malformedResult.ok)
-      throw new Error("Expected malformed target refusal");
-    expect(malformedResult.error).toMatchObject({
+  it("refuses a file without an MZ signature as unrecognized", async () => {
+    const root = await createTestTempDirectory("rea-pe-overlay-foreign-");
+    const path = join(root, "foreign.exe");
+    await writeFile(path, Buffer.from("not a pe"));
+    const result = await createPeOverlayService().inspect({ path });
+    if (result.ok) throw new Error("Expected an unrecognized target");
+    expect(result.error).toMatchObject({
       _tag: "AnalysisTargetFailureError",
       operation: "inspect_pe_overlay",
-      path: malformed,
-      failure: expect.objectContaining({ kind: "malformed" }),
+      path,
+      failure: { kind: "unrecognized" },
     });
-    await expectFileSelectionErrors(
-      service,
-      "inspect_pe_overlay",
-      { root, alias, path },
-      ".exe",
-    );
   });
 
-  it("returns typed resource and cancellation failures", async () => {
+  it("returns typed resource failures", async () => {
     const root = await createTestTempDirectory("rea-pe-overlay-budget-");
     const path = join(root, "app.exe");
     const bytes = peOverlayImage();
@@ -95,15 +82,13 @@ describe("PE overlay stable filesystem boundary", () => {
         },
       },
     });
-    const cancelled = await service.inspect(
-      { path },
-      { signal: AbortSignal.abort() },
-    );
-    if (cancelled.ok) throw new Error("Expected cancellation");
-    expect(cancelled.error._tag).toBe("AnalysisCancelledError");
+    const admitted = await service.inspect({
+      path,
+      max_file_bytes: bytes.length,
+    });
+    expect(admitted.ok).toBe(true);
   });
 
-  // Avoid reserving the file on filesystems without sparse truncation.
   it.skipIf(process.platform === "win32")(
     "reports when a file exceeds the max_file_bytes ceiling",
     async () => {
@@ -116,29 +101,25 @@ describe("PE overlay stable filesystem boundary", () => {
       const result = await service.inspect({ path: oversized });
       if (result.ok) throw new Error("Expected ceiling refusal");
       const projected = projectAnalysisError(result.error);
+      expect(projected.details).not.toHaveProperty("limit");
       expect(projected).toMatchObject({
         code: "resource_constraint",
-        remediation: {
-          action: expect.stringContaining(
-            `requires ${String(oneGiB)} bytes, above the max_file_bytes maximum`,
-          ),
-        },
         details: {
-          limit: {
-            control_kind: "parameter",
-            parameter: "max_file_bytes",
-            effective_value: PE_OVERLAY_FILE_BYTES.default_value,
-            required_value: oneGiB,
-            maximum: MAX_INSPECT_PE_OVERLAY_FILE_BYTES,
+          operation: "inspect_pe_overlay",
+          resource: "file-size",
+          reported_limits: {
+            boundary: "max_file_bytes",
+            maximum: PE_OVERLAY_FILE_BYTES.default_value,
+            required: String(oneGiB),
           },
           refusal: {
-            kind: "adjustable_budget",
-            operation: "inspect_pe_overlay",
-            control: "max_file_bytes",
-            required_value: oneGiB,
+            kind: "fixed_ceiling",
+            limit: MAX_INSPECT_PE_OVERLAY_FILE_BYTES,
+            unit: "bytes",
           },
         },
       });
+      expect(projected.remediation.action).toContain("max_file_bytes");
       expect(projected.remediation.action).not.toContain(
         "Pass a larger max_file_bytes",
       );

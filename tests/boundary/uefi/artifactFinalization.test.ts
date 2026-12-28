@@ -2,10 +2,13 @@ import { createHash } from "node:crypto";
 import type { FileHandle } from "node:fs/promises";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { afterEach, expect, it, vi } from "vitest";
 import { createUefiAnalysisService } from "../../../src/application/ProviderOperationServices.js";
 import { createUefiAnalysisProvider } from "../../../src/composition/uefi.js";
 import { projectAnalysisError } from "../../../src/domain/analysisErrorProjection.js";
+import { uefiRequestSchema } from "../../../src/domain/uefi/uefiFirmwareAnalysis.js";
+import { phaseGate } from "../../support/lifecycleHarness.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { buildFv } from "../../fixtures/uefiImage.js";
 
@@ -141,3 +144,72 @@ it.each([
     }
   },
 );
+
+it("cancels queued UEFI work while an active request finishes source cleanup", async () => {
+  const root = await createTestTempDirectory("rea-uefi-abort-delivery-");
+  const path = join(root, "selected.fd");
+  const bytes = buildFv({ files: [] }).buffer;
+  await writeFile(path, bytes);
+  const request = uefiRequestSchema.parse({
+    operation: "inspect_uefi_firmware",
+    input: { path },
+  });
+  const provider = createUefiAnalysisProvider();
+  const active = new AbortController();
+  const queued = new AbortController();
+  for (const controller of [active, queued]) {
+    controller.signal.addEventListener(
+      "abort",
+      (event) => event.stopImmediatePropagation(),
+      { once: true },
+    );
+  }
+  const closingSource = phaseGate();
+  let opened = 0;
+  selected.opened = (openedPath, file) => {
+    if (String(openedPath) !== path) return;
+    opened += 1;
+    const close = file.close.bind(file);
+    vi.spyOn(file, "close").mockImplementationOnce(async () => {
+      await closingSource.hold();
+      await close();
+    });
+  };
+  const activeReason = { stage: "active cleanup" };
+  const queuedReason = { stage: "queued cancellation" };
+  const running = provider.execute(request, { signal: active.signal });
+  try {
+    await closingSource.reached(running, "selected firmware close");
+    const waiting = provider.execute(request, { signal: queued.signal });
+    queued.abort(queuedReason);
+    expect(await Promise.race([waiting, setImmediate("queued")])).toMatchObject(
+      {
+        ok: false,
+        error: { _tag: "AnalysisCancelledError", cause: queuedReason },
+      },
+    );
+    active.abort(activeReason);
+    expect(await Promise.race([running, setImmediate("closing")])).toBe(
+      "closing",
+    );
+    closingSource.release();
+    expect(await running).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisCancelledError",
+        cause: activeReason,
+        cleanupIncomplete: false,
+        partialObservation: {
+          kind: "file-snapshot-hash",
+          path,
+          bytes: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        },
+      },
+    });
+    expect(opened).toBe(1);
+  } finally {
+    closingSource.release();
+    await provider.close();
+  }
+});

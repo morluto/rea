@@ -1,9 +1,9 @@
-import { inspectBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
+import { inspectScopedBufferedArtifact } from "../../providers/inspectBufferedArtifact.js";
 import { MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY } from "./ManagedFeatureInventoryProviderIdentity.js";
 import {
-  artifactFilePrimaryFacts,
-  closeArtifactResources,
-  projectStableArtifactFailure,
+  assertArtifactReadActive,
+  closeArtifactScope,
+  yieldArtifactRead,
   type StableArtifactSnapshot,
   ArtifactResourceScope,
 } from "../../resources/index.js";
@@ -24,12 +24,9 @@ import {
   isParseLimit,
   parseLimitConstraint,
 } from "../../domain/parseFailureAnalysisError.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import {
-  artifactFileSizeConstraintFor,
-  offlineArtifactFailureDialect,
-} from "../../providers/offlineArtifactFailure.js";
-import { inventoryManagedFeatures } from "./ManagedFeatureInventory.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
+import { inventoryManagedFeaturesSteps } from "./ManagedFeatureInventory.js";
 
 const OPERATION = "inventory_managed_features";
 
@@ -38,72 +35,79 @@ const failureFor = (
   input: InventoryManagedFeaturesInput,
   snapshot?: StableArtifactSnapshot,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
   const snapshotBytes =
     input.max_snapshot_bytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES;
-  return projectStableArtifactFailure(
+  return projectOfflineArtifactFailure(
     cause,
-    classifyProviderFailure(
-      facts.cause,
-      offlineArtifactFailureDialect(facts, {
-        operation: OPERATION,
-        providerId: MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY.id,
-        path: input.path,
-        description: "managed assembly",
-        recognise: (failure) => {
-          if (!isParseLimit(failure, MANAGED_FEATURE_INVENTORY_FORMAT))
-            return undefined;
-          const { name } = failure.failure.limit;
-          const limit =
-            name === "max_entries" || name === "max_text_bytes"
-              ? managedFeatureInventoryBudgetLimit(name, input[name])
-              : name === "max_metadata_representation_bytes"
-                ? managedRepresentationLimit(
-                    input.max_metadata_representation_bytes ??
-                      DEFAULT_MANAGED_REPRESENTATION_BYTES,
-                  )
-                : undefined;
-          if (limit === undefined) return undefined;
-          return parseLimitConstraint(OPERATION, "memory", failure, {
-            retryable: false,
-            limit,
-          });
-        },
-        fileSize: artifactFileSizeConstraintFor(
-          OPERATION,
-          MANAGED_FEATURE_INVENTORY_FORMAT,
-          () => managedSnapshotLimit(snapshotBytes),
-        ),
-      }),
-    ),
-    input.path,
-    MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY.id,
-    OPERATION,
+    {
+      operation: OPERATION,
+      providerId: MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY.id,
+      path: input.path,
+      description: "managed assembly",
+      recognise: (failure) => {
+        if (!isParseLimit(failure, MANAGED_FEATURE_INVENTORY_FORMAT))
+          return undefined;
+        const { name } = failure.failure.limit;
+        const limit =
+          name === "max_entries" || name === "max_text_bytes"
+            ? managedFeatureInventoryBudgetLimit(name, input[name])
+            : name === "max_metadata_representation_bytes"
+              ? managedRepresentationLimit(
+                  input.max_metadata_representation_bytes ??
+                    DEFAULT_MANAGED_REPRESENTATION_BYTES,
+                )
+              : undefined;
+        if (limit === undefined) return undefined;
+        return parseLimitConstraint(OPERATION, "memory", failure, {
+          retryable: false,
+          limit,
+        });
+      },
+      fileSize: artifactFileSizeConstraintFor(
+        OPERATION,
+        MANAGED_FEATURE_INVENTORY_FORMAT,
+        () => managedSnapshotLimit(snapshotBytes),
+      ),
+    },
     snapshot,
   );
 };
 
-/** Feature inventory over one bounded, identity-checked managed assembly. */
 export class ManagedFeatureInventoryProvider implements ManagedFeatureInventoryPort {
   readonly identity = MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
+    return closeArtifactScope(
+      this.#resources,
       MANAGED_FEATURE_INVENTORY_PROVIDER_IDENTITY,
       OPERATION,
     );
   }
 
   inspect(input: InventoryManagedFeaturesInput, options?: ExecutionOptions) {
-    return inspectBufferedArtifact(
+    const signal = options?.signal;
+    return inspectScopedBufferedArtifact(
       this.#resources,
-      input,
+      {
+        ...input,
+        max_file_bytes:
+          input.max_snapshot_bytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES,
+      },
       options,
-      (selected) =>
-        selected.max_snapshot_bytes ?? DEFAULT_MANAGED_SNAPSHOT_BYTES,
-      inventoryManagedFeatures,
+      async (bytes, artifact) => {
+        assertArtifactReadActive(signal);
+        const steps = inventoryManagedFeaturesSteps(bytes, artifact, input);
+        try {
+          while (true) {
+            const step = steps.next();
+            if (signal !== undefined) await yieldArtifactRead(signal);
+            if (step.done) return step.value;
+          }
+        } finally {
+          steps.return(undefined as never);
+        }
+      },
       failureFor,
     );
   }

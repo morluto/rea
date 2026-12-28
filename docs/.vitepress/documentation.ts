@@ -1,4 +1,3 @@
-// Authored guide ownership: physical sources and stable public routes.
 const markdownPathForRoute = (route: string) => `${route.slice(1)}.md`;
 const guideAtRoute = (text: string, route: string, sourcePrefix = "") => ({
   text,
@@ -34,6 +33,11 @@ export const documentationSections = [
       guideAtRoute(
         "Guided MCP prompts and completion",
         "/mcp-prompts",
+        "getting-started/",
+      ),
+      guideAtRoute(
+        "A temporary MCP session",
+        "/temporary-mcp-session",
         "getting-started/",
       ),
     ],
@@ -85,6 +89,11 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute("DWARF compile units", "/dwarf-units", "guides/native/"),
+      guideAtRoute(
+        "Delphi MAP symbols and source lines",
+        "/delphi-map",
+        "guides/native/",
+      ),
       guideAtRoute(
         "Native toolchain identification",
         "/native-toolchain",
@@ -138,6 +147,11 @@ export const documentationSections = [
         "/ntfs-metadata",
         "guides/native/",
       ),
+      guideAtRoute(
+        "Windows Prefetch files",
+        "/windows-prefetch",
+        "guides/native/",
+      ),
       guideAtRoute("Binary hardening", "/binary-hardening"),
       guideAtRoute("ELF note tables", "/elf-notes"),
       guideAtRoute("ELF dependency tables", "/elf-dependencies"),
@@ -149,11 +163,18 @@ export const documentationSections = [
         "/pe-load-config",
       ),
       guideAtRoute(
-        "PE x64 exception-directory function ranges",
+        "PE exception-directory function ranges",
         "/pe-unwind-ranges",
         "guides/native/",
       ),
+      guideAtRoute("C++ and MFC classes", "/cpp-classes", "guides/native/"),
       guideAtRoute("PE overlay", "/pe-overlay", "guides/native/"),
+      guideAtRoute("Qt resources", "/qt-resources", "guides/native/"),
+      guideAtRoute(
+        "Amiga Hunk executables",
+        "/amiga-hunk-executables",
+        "guides/native/",
+      ),
       guideAtRoute(
         "Match native functions across builds",
         "/native-function-matching",
@@ -302,6 +323,21 @@ export const documentationSections = [
         "guides/apple/",
       ),
       guideAtRoute("Apple IPS crash reports", "/apple-ips"),
+      guideAtRoute(
+        "Apple privacy manifests",
+        "/privacy-manifests",
+        "guides/apple/",
+      ),
+      guideAtRoute(
+        "Apple provisioning profiles",
+        "/provisioning-profiles",
+        "guides/apple/",
+      ),
+      guideAtRoute(
+        "Classic Mac OS PEF containers",
+        "/pef-containers",
+        "guides/apple/",
+      ),
     ],
   },
   {
@@ -382,6 +418,9 @@ export const documentationSections = [
         "guides/firmware/",
       ),
       guideAtRoute("UBI images", "/ubi-images", "guides/firmware/"),
+      guideAtRoute("Linux romfs images", "/romfs-images", "guides/firmware/"),
+      guideAtRoute("ext4 images", "/ext4-images", "guides/firmware/"),
+      guideAtRoute("EROFS images", "/erofs-images", "guides/firmware/"),
       guideAtRoute("Flattened devicetree inspection", "/devicetree"),
       guideAtRoute("ESP flash images", "/esp-flash-image"),
       guideAtRoute("ESP-IDF NVS partitions", "/esp-nvs", "guides/firmware/"),
@@ -418,6 +457,11 @@ export const documentationSections = [
         "/kubernetes-audit-logs",
         "guides/artifacts/",
       ),
+      guideAtRoute(
+        "Linux auditd logs",
+        "/linux-auditd-logs",
+        "guides/artifacts/",
+      ),
     ],
   },
   {
@@ -440,6 +484,11 @@ export const documentationSections = [
         "guides/native/",
       ),
       guideAtRoute(
+        "Export Java source with Vineflower",
+        "/jvm-analysis",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Maven POM and Gradle module metadata",
         "/maven-gradle-metadata",
       ),
@@ -452,12 +501,33 @@ export const documentationSections = [
       guideAtRoute("Debian package inspection", "/deb-package"),
       guideAtRoute("CPython pyc inspection", "/python-pyc"),
       guideAtRoute(
+        "Python wheel inspection",
+        "/python-wheel",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
+        "Reconstruct source for one JVM class",
+        "/jvm-selected-class",
+        "guides/artifacts/",
+      ),
+      guideAtRoute(
         "Lua precompiled chunks",
         "/lua-bytecode",
         "guides/artifacts/",
       ),
       guideAtRoute("Erlang BEAM files", "/erlang-beam"),
+      guideAtRoute(
+        "Minecraft region files",
+        "/anvil-regions",
+        "guides/artifacts/",
+      ),
       guideAtRoute("Godot PCK archives", "/godot-pck"),
+      guideAtRoute(
+        "Java Card CAP files",
+        "/java-card-cap",
+        "guides/artifacts/",
+      ),
+      guideAtRoute("Ren'Py archives", "/renpy-archives", "guides/artifacts/"),
       guideAtRoute("UnityFS AssetBundle archives", "/unityfs"),
       guideAtRoute("iNES containers", "/ines-containers"),
       guideAtRoute("Game Boy ROMs", "/game-boy-roms", "guides/firmware/"),
@@ -472,6 +542,11 @@ export const documentationSections = [
       guideAtRoute("PlayStation executables", "/psx-exe", "guides/firmware/"),
       guideAtRoute("Flash SWF files", "/swf-artifacts", "guides/artifacts/"),
       guideAtRoute("Unix ar archives", "/ar-archives", "guides/artifacts/"),
+      guideAtRoute(
+        "Java runtime images (jimage)",
+        "/jimage-runtime-images",
+        "guides/artifacts/",
+      ),
       guideAtRoute(
         "MetaTrader compiled programs (EX4 and EX5)",
         "/mql-programs",
@@ -514,6 +589,16 @@ export const documentationSections = [
     text: "EVM contracts",
     items: [
       guideAtRoute("Offline EVM bytecode", "/evm-bytecode", "guides/evm/"),
+      guideAtRoute(
+        "Solidity metadata verification",
+        "/solidity-metadata",
+        "guides/evm/",
+      ),
+      guideAtRoute(
+        "Solidity ABI payload decoding",
+        "/solidity-abi-payloads",
+        "guides/evm/",
+      ),
     ],
   },
   {
@@ -535,10 +620,16 @@ export const documentationSections = [
         "guides/data/",
       ),
       guideAtRoute(
+        "Offline Cargo manifests",
+        "/cargo-manifests",
+        "guides/data/",
+      ),
+      guideAtRoute(
         "Offline Windows event logs",
         "/evtx-archives",
         "guides/data/",
       ),
+      guideAtRoute("Saved .NET traces", "/dotnet-traces", "guides/data/"),
     ],
   },
   {
@@ -560,6 +651,7 @@ export const documentationSections = [
         "/ghidra-provider",
         "providers/",
       ),
+      guideAtRoute("Caller-selected dSYM companions", "/dsym", "providers/"),
       guideAtRoute(
         "DOS MZ and COM analysis with Ghidra",
         "/ghidra-dos",
@@ -597,6 +689,7 @@ export const documentationSections = [
         "providers/",
       ),
       guideAtRoute("IDA provider", "/ida-provider", "providers/"),
+      guideAtRoute("Binary Ninja provider", "/binary-ninja", "providers/"),
       guideAtRoute(
         "JEB instrumentation and analysis",
         "/jeb-analysis",
@@ -623,6 +716,7 @@ export const documentationSections = [
         "reference/",
       ),
       guideAtRoute("Reconstruction coverage", "/reconstruction-coverage"),
+      guideAtRoute("How REA records evidence", "/rea-guide"),
     ],
   },
   {

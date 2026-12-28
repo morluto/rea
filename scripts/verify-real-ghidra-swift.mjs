@@ -22,6 +22,7 @@ import {
   completeVerifierRun,
 } from "./lib/verifier-run.mjs";
 import {
+  closeInterruptibleVerifierCommands,
   VerifierFixture,
   withVerifierFixture,
 } from "./lib/verifier-fixture.mjs";
@@ -37,7 +38,6 @@ if (process.platform !== "darwin" || installation.status !== "available")
   throw new Error(
     "verify:ghidra:swift requires macOS, Ghidra 12.2 with its native decompiler, and JDK 25; set GHIDRA_INSTALL_DIR and JAVA_HOME.",
   );
-// swiftc and clang share one command owner, including the pre-workspace probe.
 const commands = await createVerifierCommands();
 const commandInterruption = bindVerifierCommandInterruption(commands);
 const execOwned = commandInterruption.exec;
@@ -60,7 +60,6 @@ try {
     { cause },
   );
 }
-// Ghidra children use the workspace as TMPDIR; a plain root admits them on every host.
 const rootFixture = await VerifierFixture.open({
   prefix: "rea-ghidra-swift-",
   private: false,
@@ -85,7 +84,6 @@ const literalSource = fileURLToPath(
 );
 const binary = join(root, "swift-inventory");
 const literalBinary = join(root, "swift-literals");
-// swiftc rejects assembly inputs, so each source is assembled to an object first.
 const literalObjects = ["decoder-safeguards.S", "unresolved-string-jump.s"].map(
   (name) => ({
     source: fileURLToPath(
@@ -99,7 +97,6 @@ let connected = false;
 let verifierRun;
 let literalReport;
 let decoderCleaned = true;
-// The root is removed only after the session, client and decoder confirm.
 rootFixture.releaseAfter(async () => {
   if (connected) await call("close_binary", {});
 });
@@ -120,7 +117,6 @@ await withVerifierFixture(rootFixture, async () => {
     await mkdir(join(root, "copied"));
     const copied = join(root, "copied", "swift-inventory");
     await copyFile(binary, copied);
-    // Decoding covers AArch64 register pairs, so build that slice on any Mac host.
     for (const { source: assembly, object } of literalObjects)
       await execOwned(
         "xcrun",
@@ -234,34 +230,13 @@ await withVerifierFixture(rootFixture, async () => {
   } catch (cause) {
     primaryFailure = cause;
   }
-  // Close the command owner before release observes the parent tree.
-  let cleanupFailure;
-  try {
-    await rootFixture.closeEarly([() => commands.close()]);
-  } catch (cause) {
-    cleanupFailure = cause;
-  }
-  if (cleanupFailure !== undefined || primaryFailure !== undefined)
-    throw rootFixture.retainedError(
-      `Swift verification failed; retained diagnostic workspace: ${root}`,
-      {
-        cause:
-          cleanupFailure === undefined
-            ? primaryFailure
-            : primaryFailure === undefined
-              ? cleanupFailure
-              : new AggregateError(
-                  [primaryFailure, cleanupFailure],
-                  "Swift verification and command cleanup both failed",
-                ),
-      },
-    );
-  const interrupted = commandInterruption.reason();
-  if (interrupted !== undefined)
-    throw rootFixture.retainedError(
-      `Swift verification interrupted; retained diagnostic workspace: ${root}`,
-      { cause: interrupted },
-    );
+  await closeInterruptibleVerifierCommands({
+    fixture: rootFixture,
+    closeCommands: () => commands.close(),
+    primaryFailure,
+    interruptionReason: () => commandInterruption.reason(),
+    label: "Swift",
+  });
 });
 const releaseInterrupted = finishCommandInterruption();
 if (releaseInterrupted !== undefined) throw releaseInterrupted;
@@ -290,7 +265,6 @@ async function call(name, arguments_) {
   return requireMcpOperationResult(response, name);
 }
 
-// Literal text lives only in register constants, so it must come from the decoded pairs.
 async function verifyStringLiterals() {
   await call("open_binary", { path: literalBinary, provider_id: "ghidra" });
   return withVerifierCleanup(async () => {
@@ -357,8 +331,6 @@ async function verifyStringLiterals() {
   }, [() => call("close_binary", {})]);
 }
 
-// Exercise the Java producer inside an ephemeral Ghidra database. The explicit
-// budget seam makes exhaustion deterministic without exposing a runtime option.
 async function verifyDecoderSafeguards() {
   const scripts = join(root, "decoder-scripts");
   await mkdir(scripts);

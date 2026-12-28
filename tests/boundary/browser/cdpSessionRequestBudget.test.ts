@@ -4,8 +4,6 @@ import { CdpBrowserProvider } from "../../../src/browser/CdpBrowserProvider.js";
 import { observeWebSessionInputSchema } from "../../../src/domain/browserSession.js";
 import { startFakeCdpBrowser } from "../../fixtures/fakeCdpBrowser.js";
 
-// Scale only the existing retained-event allowance to exercise refusal without
-// allocating megabytes. The real HTTP/WebSocket owner and producer parser run.
 vi.mock("../../../src/domain/webRuntime.js", async (importOriginal) => {
   const domain =
     await importOriginal<typeof import("../../../src/domain/webRuntime.js")>();
@@ -69,7 +67,6 @@ it.each([1, 2])(
                   },
                 },
               });
-              // Observe actual parser/listener delivery before final progress resolves.
               await delivered;
             }
           },

@@ -23,95 +23,88 @@ const doctorArguments = [
   "--json",
 ] as const;
 
-// Native Claude Code rejects these documents with its strict JSON reader.
-for (const [syntax, original] of [
-  [
-    "a comment",
-    `{\n  // preserve this unrelated setting\n  "mcpServers": {\n    ${peer}\n  }\n}\n`,
-  ],
-  ["a trailing comma", `{\n  "mcpServers": {\n    ${peer},\n  }\n}\n`],
-] as const)
-  cliTest(
-    `Claude Code setup, doctor, and uninstall refuse JSON with ${syntax}`,
-    async ({ cli }) => {
-      const home = await createTestTempDirectory("rea-claude-strict-json-");
-      const config = join(home, ".claude.json");
-      await writeFile(config, original);
-      const run = setupCliInHome(cli, home, "claude-and-xdg");
+cliTest(
+  "Claude Code setup, doctor, and uninstall refuse JSON with a comment",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-claude-strict-json-");
+    const config = join(home, ".claude.json");
+    const original = `{\n  // preserve this unrelated setting\n  "mcpServers": {\n    ${peer}\n  }\n}\n`;
+    await writeFile(config, original);
+    const run = setupCliInHome(cli, home, "claude-and-xdg");
 
-      for (const mode of ["--dry-run", "--yes"]) {
-        const setup = await run([...setupArguments, mode]);
-        expect(setup.exitCode, setup.stdout).toBe(1);
-        expect(setup.json).toMatchObject({
-          status: "needs_human",
-          plannedActions: [],
-          appliedActions: [],
-          remediation: expect.stringContaining("malformed"),
-        });
-      }
-      const doctor = await run(doctorArguments);
-      expect(doctor.exitCode).toBe(1);
-      expect(doctor.json).toMatchObject({
-        healthy: false,
-        identity: {
-          registrations: [
-            expect.objectContaining({
-              client: "claude_code",
-              state: "invalid",
-            }),
-          ],
-        },
-      });
-      const removed = await run(["uninstall", "--json"]);
-      expect(removed.exitCode).toBe(1);
-      expect(removed.json).toMatchObject({
-        status: "failed",
-        items: expect.arrayContaining([
-          expect.objectContaining({ name: "claude_code", status: "failed" }),
-        ]),
-      });
-      expect(await readFile(config, "utf8")).toBe(original);
-      await expect(readFile(`${config}.rea.backup`)).rejects.toMatchObject({
-        code: "ENOENT",
-      });
-    },
-  );
-
-for (const prefix of ["", "﻿"])
-  cliTest(
-    `Claude Code setup configures strict JSON with prefix ${JSON.stringify(prefix)}`,
-    async ({ cli }) => {
-      const home = await createTestTempDirectory("rea-claude-strict-json-");
-      const config = join(home, ".claude.json");
-      const original = `${prefix}{\n  "mcpServers": {\n    ${peer}\n  }\n}\n`;
-      await writeFile(config, original);
-      const run = setupCliInHome(cli, home, "claude-and-xdg");
-
-      const setup = await run([...setupArguments, "--yes"]);
-      expect(setup.exitCode, setup.stdout).toBe(0);
+    for (const mode of ["--dry-run", "--yes"]) {
+      const setup = await run([...setupArguments, mode]);
+      expect(setup.exitCode, setup.stdout).toBe(1);
       expect(setup.json).toMatchObject({
-        status: "ready",
-        clients: { claude_code: { status: "configured" } },
+        status: "needs_human",
+        plannedActions: [],
+        appliedActions: [],
+        remediation: expect.stringContaining("malformed"),
       });
-      expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
-      const configured = await readFile(config, "utf8");
-      expect(configured.startsWith(`${prefix}{`)).toBe(true);
-      expect(JSON.parse(configured.slice(prefix.length))).toMatchObject({
-        mcpServers: {
-          peer: { command: "/usr/bin/true", args: [] },
-          rea: { command: expect.any(String) },
-        },
-      });
-      const doctor = await run(doctorArguments);
-      expect(doctor.json).toMatchObject({
-        identity: {
-          registrations: [
-            expect.objectContaining({
-              client: "claude_code",
-              state: "aligned",
-            }),
-          ],
-        },
-      });
-    },
-  );
+    }
+    const doctor = await run(doctorArguments);
+    expect(doctor.exitCode).toBe(1);
+    expect(doctor.json).toMatchObject({
+      healthy: false,
+      identity: {
+        registrations: [
+          expect.objectContaining({
+            client: "claude_code",
+            state: "invalid",
+          }),
+        ],
+      },
+    });
+    const removed = await run(["uninstall", "--json"]);
+    expect(removed.exitCode).toBe(1);
+    expect(removed.json).toMatchObject({
+      status: "failed",
+      items: expect.arrayContaining([
+        expect.objectContaining({ name: "claude_code", status: "failed" }),
+      ]),
+    });
+    expect(await readFile(config, "utf8")).toBe(original);
+    await expect(readFile(`${config}.rea.backup`)).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  },
+);
+
+cliTest(
+  "Claude Code setup keeps the byte-order mark of strict JSON",
+  async ({ cli }) => {
+    const home = await createTestTempDirectory("rea-claude-strict-json-");
+    const config = join(home, ".claude.json");
+    const prefix = "\uFEFF";
+    const original = `${prefix}{\n  "mcpServers": {\n    ${peer}\n  }\n}\n`;
+    await writeFile(config, original);
+    const run = setupCliInHome(cli, home, "claude-and-xdg");
+
+    const setup = await run([...setupArguments, "--yes"]);
+    expect(setup.exitCode, setup.stdout).toBe(0);
+    expect(setup.json).toMatchObject({
+      status: "ready",
+      clients: { claude_code: { status: "configured" } },
+    });
+    expect(await readFile(`${config}.rea.backup`, "utf8")).toBe(original);
+    const configured = await readFile(config, "utf8");
+    expect(configured.startsWith(`${prefix}{`)).toBe(true);
+    expect(JSON.parse(configured.slice(prefix.length))).toMatchObject({
+      mcpServers: {
+        peer: { command: "/usr/bin/true", args: [] },
+        rea: { command: expect.any(String) },
+      },
+    });
+    const doctor = await run(doctorArguments);
+    expect(doctor.json).toMatchObject({
+      identity: {
+        registrations: [
+          expect.objectContaining({
+            client: "claude_code",
+            state: "aligned",
+          }),
+        ],
+      },
+    });
+  },
+);

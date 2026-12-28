@@ -48,7 +48,6 @@ const idlePoll = {
   activeProcesses: 1,
 };
 
-/** Native authority double that records calls and replays exact poll observations. */
 const authority = (
   options: {
     readonly jobMemoryLimit?: true;
@@ -60,6 +59,11 @@ const authority = (
   const calls: { operation: string; arguments_: readonly unknown[] }[] = [];
   const polls = [...(options.polls ?? [])];
   const native: WindowsNativeAuthority = {
+    imagePath: "C:\\Temp\\rea-native-fixture\\rea-windows-x64.node",
+    imageIdentity: {
+      volumeSerial: "0000000000000001",
+      fileId: "00000000000000000000000000000001",
+    },
     inspection: {
       abiVersion: 1,
       nodeApiVersion: 8,
@@ -296,92 +300,68 @@ describe("Windows Job Object memory limits", () => {
 });
 
 describe("Windows process_spawn control vs executable classification", () => {
-  it("wraps process_spawn host-control rejections as RuntimeControlUnavailableError while preserving executable launch failures", () => {
-    const { native } = authority();
-    const affinityFailure = Object.assign(
+  const spawnFailure = (
+    code: string,
+    constraint: string,
+    win32Code: number,
+  ) => {
+    const failure = Object.assign(
       new Error(
-        "Caller CPU affinity cannot bound an owned process in another processor group [C:\\runtime\\bun.exe] (Win32 87): The parameter is incorrect.",
+        `${constraint} [C:\\runtime\\bun.exe] (Win32 ${String(win32Code)})`,
       ),
       {
-        code: "ERR_REA_WINDOWS_NATIVE",
-        constraint:
-          "Caller CPU affinity cannot bound an owned process in another processor group",
+        code,
+        constraint,
         requestedPath: "C:\\runtime\\bun.exe",
-        win32Code: 87,
+        win32Code,
       },
     );
-    const affinityAuthority: WindowsNativeAuthority = {
-      ...native,
+    const native: WindowsNativeAuthority = {
+      ...authority().native,
       call: (operation) => {
-        if (operation === "process_spawn") throw affinityFailure;
+        if (operation === "process_spawn") throw failure;
         throw new Error(`Unmodeled native operation ${operation}`);
       },
     };
-    expect(() => launch(affinityAuthority)).toThrow(
-      expect.objectContaining({
-        constructor: WindowsNativeSpawnControlError,
+    try {
+      launch(native);
+    } catch (thrown) {
+      return { failure, thrown };
+    }
+    throw new Error("Expected the launch to fail");
+  };
+
+  it.each([
+    [
+      "ERR_REA_WINDOWS_NATIVE",
+      "Caller CPU affinity cannot bound an owned process in another processor group",
+      87,
+    ],
+    ["EACCES", "Suspended process has no owned Job Object membership", 5],
+  ])(
+    "reports a %s host control rejection as unavailable control",
+    (code, constraint, win32Code) => {
+      const { failure, thrown } = spawnFailure(code, constraint, win32Code);
+      if (!(thrown instanceof WindowsNativeSpawnControlError))
+        throw new Error("Expected a spawn control error");
+      expect(thrown).toBeInstanceOf(RuntimeControlUnavailableError);
+      expect(thrown).toMatchObject({
         code: "windows-native-spawn-control-unavailable",
-        constraint:
-          "Caller CPU affinity cannot bound an owned process in another processor group",
-        win32Code: 87,
+        constraint,
+        win32Code,
         retryable: true,
-        cause: affinityFailure,
-      }),
-    );
+      });
+      expect(thrown.cause).toBe(failure);
+    },
+  );
 
-    const jobMembershipFailure = Object.assign(
-      new Error(
-        "Suspended process has no owned Job Object membership [C:\\runtime\\bun.exe] (Win32 5): Access is denied.",
-      ),
-      {
-        code: "EACCES",
-        constraint: "Suspended process has no owned Job Object membership",
-        requestedPath: "C:\\runtime\\bun.exe",
-        win32Code: 5,
-      },
+  it("keeps an executable launch failure unchanged", () => {
+    const { failure, thrown } = spawnFailure(
+      "ENOENT",
+      "Create process atomically inside owned Job Object failed",
+      2,
     );
-    const jobMembershipAuthority: WindowsNativeAuthority = {
-      ...native,
-      call: (operation) => {
-        if (operation === "process_spawn") throw jobMembershipFailure;
-        throw new Error(`Unmodeled native operation ${operation}`);
-      },
-    };
-    let caughtMembership: unknown;
-    try {
-      launch(jobMembershipAuthority);
-    } catch (cause) {
-      caughtMembership = cause;
-    }
-    expect(caughtMembership).toBeInstanceOf(RuntimeControlUnavailableError);
-    expect(caughtMembership).toBeInstanceOf(WindowsNativeSpawnControlError);
-
-    const executableFailure = Object.assign(
-      new Error(
-        "Create process atomically inside owned Job Object failed [C:\\runtime\\bun.exe] (Win32 2): The system cannot find the file specified.",
-      ),
-      {
-        code: "ENOENT",
-        constraint: "Create process atomically inside owned Job Object failed",
-        requestedPath: "C:\\runtime\\bun.exe",
-        win32Code: 2,
-      },
-    );
-    const executableAuthority: WindowsNativeAuthority = {
-      ...native,
-      call: (operation) => {
-        if (operation === "process_spawn") throw executableFailure;
-        throw new Error(`Unmodeled native operation ${operation}`);
-      },
-    };
-    let caughtExecutable: unknown;
-    try {
-      launch(executableAuthority);
-    } catch (cause) {
-      caughtExecutable = cause;
-    }
-    expect(caughtExecutable).toBe(executableFailure);
-    expect(caughtExecutable).not.toBeInstanceOf(RuntimeControlUnavailableError);
+    expect(thrown).toBe(failure);
   });
 
   it("fails closed to host-control when structured constraint is absent or unrecognized", () => {
@@ -448,7 +428,6 @@ it("backs off when idle and drains sustained stdout and stderr without the idle 
     expect(polls()).toBe(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(polls()).toBe(2);
-    // Each active poll needs the next tick, including stderr-only polls.
     await vi.advanceTimersByTimeAsync(10);
     expect(polls()).toBe(12);
     expect(closed).toHaveBeenCalledExactlyOnceWith(3, null);
@@ -600,7 +579,6 @@ describe("Windows output poll failure", () => {
       child.once("close", () => (closed = true));
       const polls = () =>
         calls.filter((call) => call.operation === "process_poll").length;
-      // Failed polls back off 250 ms instead of retrying at the idle cadence.
       await vi.advanceTimersByTimeAsync(25);
       expect(polls()).toBe(1);
       await vi.advanceTimersByTimeAsync(249);
@@ -611,7 +589,6 @@ describe("Windows output poll failure", () => {
       expect(polls()).toBe(2);
       await vi.advanceTimersByTimeAsync(1);
       expect(polls()).toBe(3);
-      // Output resumes the immediate cadence (Node clamps a 0 ms timer to 1 ms).
       await vi.advanceTimersByTimeAsync(1);
       expect(polls()).toBe(4);
       expect(errors).toHaveLength(1);

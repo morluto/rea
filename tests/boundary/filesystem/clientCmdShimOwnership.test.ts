@@ -11,6 +11,21 @@ import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { npmCmdShim } from "../../fixtures/npmCmdShim.js";
 
+const writePackageDispatcher = async (
+  directory: string,
+  contents = "// owned dispatcher\n",
+) => {
+  const packageRoot = join(
+    directory,
+    "node_modules",
+    PRODUCT_IDENTITY.packageName,
+  );
+  const script = join(packageRoot, "scripts", "rea.mjs");
+  await mkdir(dirname(script), { recursive: true });
+  await writeFile(script, contents);
+  return { packageRoot, script };
+};
+
 describe("npm CMD registration ownership", () => {
   it("unwraps a path-qualified cmd.exe before recognizing the package runner", () => {
     expect(
@@ -39,15 +54,7 @@ describe("npm CMD registration ownership", () => {
     "reads the script an npm rea.cmd shim launches (%s)",
     async (template) => {
       const root = await createTestTempDirectory("rea-cmd-shim-");
-      const script = join(
-        root,
-        "node_modules",
-        PRODUCT_IDENTITY.packageName,
-        "scripts",
-        "rea.mjs",
-      );
-      await mkdir(dirname(script), { recursive: true });
-      await writeFile(script, "// owned dispatcher\n");
+      const { script } = await writePackageDispatcher(root);
       const cmd = join(root, "rea.cmd");
       await writeFile(
         cmd,
@@ -84,14 +91,10 @@ describe("npm CMD registration ownership", () => {
     "retains npm shim package evidence: $manifest ($template)",
     async ({ manifest, identity, installation, template }) => {
       const root = await createTestTempDirectory("rea-cmd-package-");
-      const packageRoot = join(
+      const { packageRoot, script } = await writePackageDispatcher(
         root,
-        "node_modules",
-        PRODUCT_IDENTITY.packageName,
+        "// installed dispatcher\n",
       );
-      const script = join(packageRoot, "scripts", "rea.mjs");
-      await mkdir(dirname(script), { recursive: true });
-      await writeFile(script, "// installed dispatcher\n");
       if (manifest !== "missing")
         await writeFile(
           join(packageRoot, "package.json"),
@@ -143,15 +146,10 @@ describe("npm CMD registration ownership", () => {
     async ({ character, template }) => {
       const root = await createTestTempDirectory("rea-cmd-expansion-");
       const directory = join(root, `part${character}name`);
-      const script = join(
+      const { script } = await writePackageDispatcher(
         directory,
-        "node_modules",
-        PRODUCT_IDENTITY.packageName,
-        "scripts",
-        "rea.mjs",
+        "// selected dispatcher\n",
       );
-      await mkdir(dirname(script), { recursive: true });
-      await writeFile(script, "// selected dispatcher\n");
       const cmd = join(directory, "rea.cmd");
       await writeFile(
         cmd,
@@ -166,175 +164,75 @@ describe("npm CMD registration ownership", () => {
     },
   );
 
-  it.each(["rem", "@rem"] as const)(
-    "ignores %s comments when reading an npm rea.cmd shim",
-    async (comment) => {
-      const root = await createTestTempDirectory("rea-cmd-rem-");
-      const script = join(
-        root,
-        "node_modules",
-        PRODUCT_IDENTITY.packageName,
-        "scripts",
-        "rea.mjs",
+  const target = `node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`;
+  const launch = `"%_prog%"  "%dp0%\\${target}" %*`;
+  const beforeLaunch = (line: string) => (shim: string) =>
+    shim.replace(/^endLocal/imu, `${line}\r\nendLocal`);
+
+  it.each<[string, (shim: string) => string]>([
+    ["comments out a launch", beforeLaunch(`rem ${launch}`)],
+    ["quietly comments out a launch", beforeLaunch(`@rem ${launch}`)],
+    ["echoes a launch", beforeLaunch(`echo ${launch}`)],
+    [
+      "echoes a launch conditionally",
+      beforeLaunch(`if errorlevel 1 echo ${launch}`),
+    ],
+    [
+      "runs commands inside its last block",
+      (shim) =>
+        shim.replace(
+          "\r\n)\r\nendLocal",
+          "\r\ncall other.cmd\r\ncall other.cmd\r\n)\r\nendLocal",
+        ),
+    ],
+    [
+      "replaces a preamble line",
+      (shim) => shim.replace('SET "_prog=node"', "node other.mjs"),
+    ],
+    [
+      "chains a second launch",
+      (shim) =>
+        shim.replace(/%\*(?=\s*$)/u, '%* & "%_prog%"  "%dp0%\\other.mjs" %*'),
+    ],
+    ["runs another command afterwards", (shim) => `${shim}node other.mjs\r\n`],
+    [
+      "changes the directory it launches from",
+      (shim) => shim.replace("%~dp0", "C:\\other"),
+    ],
+    [
+      "launches through another variable",
+      (shim) => shim.replace(`"%dp0%\\${target}"`, `"%TARGET%\\${target}"`),
+    ],
+  ])("keeps an npm shim unknown when it %s", async (_name, change) => {
+    const root = await createTestTempDirectory("rea-cmd-changed-");
+    const { script } = await writePackageDispatcher(root);
+    const cmd = join(root, "rea.cmd");
+    for (const template of ["legacy", "v9"] as const) {
+      const shim = npmCmdShim(target, template);
+      await writeFile(cmd, shim);
+      expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
+        "owned",
       );
-      await mkdir(dirname(script), { recursive: true });
-      await writeFile(script, "// owned dispatcher\n");
-      const foreign = join(root, "other.mjs");
-      await writeFile(foreign, "// foreign\n");
-      const cmd = join(root, "rea.cmd");
-      await writeFile(
-        cmd,
-        [
-          "@ECHO off",
-          `${comment} "%dp0%\\node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs"`,
-          `endLocal & "%_prog%"  "%dp0%\\other.mjs" %*`,
-          "",
-        ].join("\r\n"),
-      );
-      // Comment names this package, but the launch statement does not.
+      const changed = change(shim);
+      expect(changed).not.toBe(shim);
+      await writeFile(cmd, changed);
       expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
         "unknown",
       );
-    },
-  );
-
-  it("ignores echoed npm launch text when a later launch is foreign", async () => {
-    const root = await createTestTempDirectory("rea-cmd-echo-");
-    const script = join(
-      root,
-      "node_modules",
-      PRODUCT_IDENTITY.packageName,
-      "scripts",
-      "rea.mjs",
-    );
-    await mkdir(dirname(script), { recursive: true });
-    await writeFile(script, "// owned dispatcher\n");
-    const cmd = join(root, "rea.cmd");
-    await writeFile(
-      cmd,
-      [
-        "@ECHO off",
-        `echo "%_prog%" "%dp0%\\node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs" %*`,
-        `endLocal & "%_prog%"  "%dp0%\\other.mjs" %*`,
-        "",
-      ].join("\r\n"),
-    );
-    expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
-      "unknown",
-    );
+    }
   });
 
-  it("ignores conditional echo of npm launch text before a foreign launch", async () => {
-    const root = await createTestTempDirectory("rea-cmd-if-echo-");
-    const script = join(
-      root,
-      "node_modules",
-      PRODUCT_IDENTITY.packageName,
-      "scripts",
-      "rea.mjs",
-    );
-    await mkdir(dirname(script), { recursive: true });
-    await writeFile(script, "// owned dispatcher\n");
-    const cmd = join(root, "rea.cmd");
+  it("owns the rea.cmd wrapper npm writes for a local install", async () => {
+    const root = await createTestTempDirectory("rea-cmd-local-");
+    const { script } = await writePackageDispatcher(root);
+    const bin = join(root, "node_modules", ".bin");
+    await mkdir(bin, { recursive: true });
+    const cmd = join(bin, "rea.cmd");
     await writeFile(
       cmd,
-      [
-        "@ECHO off",
-        `if errorlevel 1 echo "%_prog%" "%dp0%\\node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs" %*`,
-        `endLocal & "%_prog%"  "%dp0%\\other.mjs" %*`,
-        "",
-      ].join("\r\n"),
-    );
-    expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
-      "unknown",
-    );
-  });
-
-  it("keeps rea.cmd wrappers unknown when launches are chained or followed by other commands", async () => {
-    const root = await createTestTempDirectory("rea-cmd-chained-");
-    const script = join(
-      root,
-      "node_modules",
-      PRODUCT_IDENTITY.packageName,
-      "scripts",
-      "rea.mjs",
-    );
-    await mkdir(dirname(script), { recursive: true });
-    await writeFile(script, "// owned dispatcher\n");
-    const cmd = join(root, "rea.cmd");
-
-    await writeFile(
-      cmd,
-      [
-        "@ECHO off",
-        "SETLOCAL",
-        'SET "_prog=node"',
-        `endLocal & "%_prog%"  "%dp0%\\node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs" %* & "%_prog%"  "%dp0%\\other.mjs" %*`,
-        "",
-      ].join("\r\n"),
-    );
-    expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
-      "unknown",
-    );
-
-    await writeFile(
-      cmd,
-      [
-        "@ECHO off",
-        "SETLOCAL",
-        'SET "_prog=node"',
-        `endLocal & "%_prog%"  "%dp0%\\node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs" %*`,
-        "node other.mjs",
-        "",
-      ].join("\r\n"),
-    );
-    expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
-      "unknown",
-    );
-
-    await writeFile(
-      cmd,
-      [
-        "@ECHO off",
-        "GOTO start",
-        ":find_dp0",
-        'SET "dp0=C:\\other"',
-        "EXIT /b",
-        ":start",
-        "SETLOCAL",
-        "CALL :find_dp0",
-        'IF EXIST "%dp0%\\node.exe" (',
-        '  SET "_prog=%dp0%\\node.exe"',
-        ") ELSE (",
-        '  SET "_prog=node"',
-        "  SET PATHEXT=%PATHEXT:;.JS;=;%",
-        ")",
-        `endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs" %*`,
-        "",
-      ].join("\r\n"),
-    );
-    expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
-      "unknown",
-    );
-
-    await writeFile(
-      cmd,
-      npmCmdShim(
-        `%TARGET%\\node_modules\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`,
-      ),
-    );
-    expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
-      "unknown",
-    );
-
-    const localBin = join(root, "node_modules", ".bin");
-    await mkdir(localBin, { recursive: true });
-    const localCmd = join(localBin, "rea.cmd");
-    await writeFile(
-      localCmd,
       npmCmdShim(`..\\${PRODUCT_IDENTITY.packageName}\\scripts\\rea.mjs`),
     );
-    expect(classifyClientRegistrationCommand([localCmd, "mcp"], script)).toBe(
+    expect(classifyClientRegistrationCommand([cmd, "mcp"], script)).toBe(
       "owned",
     );
   });

@@ -3,7 +3,6 @@ import { nativeMetadataRecoverySummarySchema } from "./nativeMetadataRecovery.js
 
 const bytes = z.number().int().nonnegative().safe();
 
-/** Captured source coverage and any completed derivation, without retaining raw bytes. */
 export const nativeAotSnapshotObservationSchema = z.strictObject({
   kind: z.literal("native-aot-snapshot"),
   analysis_artifact_sha256: z.string().regex(/^[a-f0-9]{64}$/u),

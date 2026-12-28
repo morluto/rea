@@ -3,13 +3,22 @@ import type { JsonValue } from "../jsonValue.js";
 import { isXmlElement } from "./viewPointer.js";
 import { isRecord } from "../../kernel/isRecord.js";
 
-/** An element's attributes; none for a value that holds none. */
 export const attributesOf = (element: Record<string, JsonValue>) => {
   const { attributes } = element;
   return isRecord(attributes) ? attributes : {};
 };
 
-/** Keep one character past the limit to distinguish an exact fit from a cut. */
+const xmlCharacter = (char: string, attribute: boolean): string => {
+  if (char === "&") return "&amp;";
+  if (char === "<") return "&lt;";
+  if (char === "\r") return "&#13;";
+  if (!attribute) return char === ">" ? "&gt;" : char;
+  if (char === '"') return "&quot;";
+  if (char === "\n") return "&#10;";
+  if (char === "\t") return "&#9;";
+  return char;
+};
+
 export const previewWriter = (max: number) => {
   const parts: string[] = [];
   let length = 0;
@@ -20,21 +29,8 @@ export const previewWriter = (max: number) => {
     return length <= max;
   };
   const escaped = (text: string, attribute = false): boolean => {
-    for (let index = 0; index < text.length; index += 1) {
-      const char = text[index] ?? "";
-      if (
-        !push(
-          char === "&"
-            ? "&amp;"
-            : char === "<"
-              ? "&lt;"
-              : attribute && char === '"'
-                ? "&quot;"
-                : char,
-        )
-      )
-        return false;
-    }
+    for (const char of text)
+      if (!push(xmlCharacter(char, attribute))) return false;
     return true;
   };
   const jsonString = (text: string): boolean => {
@@ -70,18 +66,9 @@ export const previewWriter = (max: number) => {
   };
 };
 
-/** An archive entry's own fields, without its view. */
 const isArchiveEntry = (value: JsonValue): value is Record<string, JsonValue> =>
   isRecord(value) && "sha256" in value && "view" in value && "name" in value;
 
-/**
- * A value as an author reads it: a scalar as it is, cut past `max`
- * characters; an element as compact XML, with every text node the XML reader
- * kept, which already leaves out the whitespace an app lays out between
- * elements; an archive entry as its name, format and size; anything else as
- * JSON. Writing stops once past `max`, so a large subtree costs no more than
- * the cut.
- */
 export const compactValue = (
   value: JsonValue | undefined,
   max: number,

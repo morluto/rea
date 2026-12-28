@@ -31,12 +31,14 @@ const MIGRATED_PROVIDER_ROOTS = new Set([
   "captures",
   "signals",
   "android",
+  "binaryNinja",
   "firmware",
   "ghidra",
   "hopper",
   "ida",
   "inspector",
   "javascript",
+  "jvm",
 ]);
 const CENTRALIZED_CONSTRUCTOR_OWNER =
   /^src\/(?:frida\/FridaInstrumentationManager|cutter\/CutterBridge(?:Client|Service)|gdb\/GdbSessionManager|rizin\/RizinDebugSessionManager)\.(?:js|ts)$/u;
@@ -45,7 +47,6 @@ const repositoryPath = (root, path) =>
 
 const packageImports = new Map();
 
-/** Read the package map once per repository root. */
 const readPackageImports = (root) => {
   if (!packageImports.has(root)) {
     try {
@@ -63,29 +64,25 @@ const readPackageImports = (root) => {
   return packageImports.get(root);
 };
 
-/**
- * The file an exact-string package-map specifier names, as Node loads it.
- * Conditional, array, pattern, undeclared and non-relative mappings are refused.
- */
 export const packageImportTarget = (root, specifier) => {
-  const target = readPackageImports(root)[specifier];
+  const imports = readPackageImports(root);
+  let target = imports[specifier];
+  if (
+    !Object.hasOwn(imports, specifier) &&
+    imports["#dist/*"] === "./dist/*" &&
+    /^#dist\/(?:[\w-]+\/)*[\w-]+\.js$/u.test(specifier) &&
+    Object.keys(imports).every((key) => !key.includes("*") || key === "#dist/*")
+  )
+    target = "./" + specifier.slice(1);
   if (typeof target !== "string" || !target.startsWith("./"))
     throw new Error(
-      `Cannot resolve package import ${JSON.stringify(specifier)}: only exact "./" string mappings are supported; use a relative source import for conditional, array, pattern, or undeclared mappings.`,
+      `Cannot resolve package import ${JSON.stringify(specifier)}: use an exact "./" string mapping, the repository's "#dist/*" mapping, or a relative source import.`,
     );
   return fileURLToPath(
     new URL(target, pathToFileURL(resolve(root, "package.json"))),
   );
 };
 
-/**
- * The own source file a package-map specifier names.
- *
- * The map points at built output under `dist/`, so the same ownership rule is
- * applied to the source file that produces it. Without this the gate silently
- * accepts every `#`-prefixed import, which is the spelling the package map exists
- * to encourage.
- */
 const packageMapTarget = (root, specifier) => {
   const target = packageImportTarget(root, specifier);
   const source = repositoryPath(root, target)
@@ -153,7 +150,6 @@ const failedBoundary = (file, target, typeOnly) => {
   return undefined;
 };
 
-/** Each own-source import of a file, resolved to its repository path. */
 export const resolveModuleImports = (file, source, root) => {
   const absoluteFile = resolve(root, file);
   const importer = repositoryPath(root, absoluteFile);
@@ -172,11 +168,9 @@ export const resolveModuleImports = (file, source, root) => {
   return imports;
 };
 
-/** Check resolved source ownership, including type imports and reexports. */
 export const inspectModuleBoundaries = (file, source, root) =>
   inspectResolvedModuleBoundaries(resolveModuleImports(file, source, root));
 
-/** Check already resolved imports, as returned by resolveModuleImports. */
 export const inspectResolvedModuleBoundaries = (imports) => {
   const violations = [];
   for (const { file, line, specifier, typeOnly, target } of imports) {

@@ -9,7 +9,6 @@ import {
 } from "../domain/binaryTargetTypes.js";
 import type { GhidraExecutableHeaderProbe } from "./GhidraExecutableHeader.js";
 
-/** Ghidra native tool directory for each supported host platform and architecture. */
 export const NATIVE_PLATFORMS: Readonly<
   Partial<
     Record<
@@ -23,7 +22,6 @@ export const NATIVE_PLATFORMS: Readonly<
   win32: { x64: "win_x86_64" },
 };
 
-/** Executable format each supported host runs its own Ghidra native tools as. */
 const NATIVE_TOOL_FORMATS: Readonly<
   Partial<Record<NodeJS.Platform, ExecutableMetadata["format"]>>
 > = {
@@ -32,7 +30,6 @@ const NATIVE_TOOL_FORMATS: Readonly<
   win32: "pe",
 };
 
-/** Node architecture identifiers as the executable-header parser reports them. */
 const NATIVE_ARCHITECTURES: readonly {
   readonly node: NodeJS.Architecture;
   readonly binary: BinaryArchitecture;
@@ -43,7 +40,6 @@ const NATIVE_ARCHITECTURES: readonly {
   { node: "arm64", binary: "arm64" },
 ];
 
-/** Compatibility of one present native decompiler with the inspected host. */
 export type NativeDecompilerCompatibility =
   | {
       readonly status: "incompatible";
@@ -53,14 +49,6 @@ export type NativeDecompilerCompatibility =
   | { readonly status: "compatible"; readonly detail: string }
   | { readonly status: "unknown"; readonly detail: string };
 
-/**
- * Judge a native decompiler by its own executable header instead of the
- * directory name that admits it.
- *
- * Only a header that positively contradicts the host is `incompatible`. An
- * absent, unreadable, truncated, or unrecognized header stays `unknown`, so a
- * file the other checks already accept is never refused on missing evidence.
- */
 export const assessNativeDecompiler = (
   path: string,
   platform: NodeJS.Platform,
@@ -80,9 +68,6 @@ export const assessNativeDecompiler = (
     probe === undefined
       ? undefined
       : parseExecutableHeader(probe.bytes, architecture, probe.size);
-  // Slice selection can refuse a FAT table that still proves this host is
-  // excluded, such as one declaring only arm64 and arm64e; its validated
-  // families decide. A malformed host slice remains an unknown outcome.
   const families =
     probe !== undefined && parsed !== undefined && !parsed.ok
       ? readFatArchitectureFamilies(probe.bytes, probe.size)
@@ -120,15 +105,9 @@ export const assessNativeDecompiler = (
   };
 };
 
-/** The published installation guide; the npm package does not ship `docs/`. */
 const INSTALLATION_GUIDE =
   "https://github.com/morluto/rea/blob/main/docs/getting-started/installation.md";
 
-/**
- * Where to get a decompiler that official release archives omit. Ghidra's
- * official archives ship native binaries only for Windows and Linux x64; the
- * archive's decompiler source builds the others.
- */
 export const nativeDecompilerBuildHint = (
   platform: NodeJS.Platform,
   architecture: NodeJS.Architecture,

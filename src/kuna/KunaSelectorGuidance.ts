@@ -1,4 +1,3 @@
-/** Recovery for an xref name absent from Kuna's own inventory. */
 export const KUNA_XREF_MISSING_NAME_REMEDIATION =
   "Inspect target symbols or exports where available, verify address coordinates, and call xrefs with an address. Absence from Kuna's inventory does not establish absence from the target.";
 

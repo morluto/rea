@@ -6,11 +6,6 @@ import {
 } from "../formatMetadata/androidAndSystemMetadata.js";
 import { uint32 } from "../formatMetadata/primitives.js";
 
-/**
- * A vbmeta image's root facts in the summary view, under their own kind:
- * header scalars with counts in place of the descriptor array. The complete
- * Evidence keeps every descriptor.
- */
 export const androidVbmetaSummaryMetadataSchema = androidVbmetaMetadataSchema
   .omit({ descriptors: true })
   .extend({
@@ -24,7 +19,6 @@ export const androidVbmetaSummaryMetadataSchema = androidVbmetaMetadataSchema
     unknown_count: uint32,
   });
 
-/** Compact root facts for a vbmeta image's summary view. */
 export const summarizeAndroidVbmeta = (
   metadata: AndroidVbmetaMetadata,
 ): z.infer<typeof androidVbmetaSummaryMetadataSchema> => {

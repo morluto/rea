@@ -45,7 +45,6 @@ import {
 
 const reportSchema = androidResultSchemas.inspect_android_jni_bindings;
 const readReport = createAnalysisViewResultReader(reportSchema);
-/** A bounded relation closure; preview coverage counts selected binding rows only. */
 export const androidJniSummarySchema = reportSchema
   .pick({
     engine: true,
@@ -70,20 +69,12 @@ export const androidJniSummarySchema = reportSchema
     declarations: z.array(androidJniDeclarationSchema),
     candidates: z.array(androidJniCandidateSchema),
     libraries: z.array(androidJniLibrarySchema),
-    /** Libraries the summary lists; page collection libraries for the rest. */
     library_coverage: analysisViewCoverageSchema,
     selected_declaration_ids: z.array(z.string()),
     declaration_coverage: analysisViewCoverageSchema,
   });
 
-/** Rows of each collection the summary previews at most. */
 const SUMMARY_PREVIEW = 16;
-/**
- * Serialized bytes the previews may use, so a summary stays within the
- * default agent result budget. A binding counts with the candidates and
- * declarations it brings in: one registration candidate can name hundreds
- * of same-signature declarations. Collection pages read the rest.
- */
 const PREVIEW_BYTES = { relations: 16 * 1024, libraries: 8 * 1024 } as const;
 
 type JniReport = z.output<typeof reportSchema>;
@@ -91,7 +82,6 @@ type JniReport = z.output<typeof reportSchema>;
 const rowBytes = (row: object): number =>
   jsonValueByteLength(row as unknown as JsonValue);
 
-/** Keep the leading rows admitted within the summary preview limit. */
 const previewRows = <Row>(
   rows: readonly Row[],
   admit: (row: Row) => boolean,
@@ -104,10 +94,6 @@ const previewRows = <Row>(
   return preview;
 };
 
-/**
- * The selected declaration IDs and leading bindings the relation allowance
- * admits, each with the declarations and candidates it adds to the closure.
- */
 const previewRelations = (report: JniReport) => {
   const declarations = new Map(
     report.declarations.map((row) => [row.declaration_id, row]),
@@ -118,7 +104,6 @@ const previewRelations = (report: JniReport) => {
   const declarationIds = new Set<string>();
   const candidateIds = new Set<string>();
   let used = 0;
-  /** Admit one row and its new relations, or report that it does not fit. */
   const admit = (
     row: object,
     newCandidates: readonly string[],
@@ -166,7 +151,6 @@ const previewRelations = (report: JniReport) => {
   };
 };
 
-/** Source facts are already parsed; views never reopen the APK or rerun either reader. */
 export const projectAndroidJniView = (
   parent: AnalysisViewParent,
   view: AdmittedView,

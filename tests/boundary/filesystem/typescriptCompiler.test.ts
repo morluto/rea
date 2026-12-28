@@ -1,5 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,11 +37,15 @@ const officialPackage = z
       await readFile(require.resolve("typescript/package.json"), "utf8"),
     ),
   );
-const execute = (script: string, args: string[]) =>
+const execute = (
+  script: string,
+  args: string[],
+  environment: NodeJS.ProcessEnv = {},
+) =>
   spawnSync(process.execPath, [script, ...args], {
     encoding: "utf8",
     timeout: 15_000,
-    env: { ...process.env, TURBO_HASH: undefined },
+    env: { ...process.env, ...environment, TURBO_HASH: undefined },
   });
 
 it.each([
@@ -59,6 +69,110 @@ it.each([
         rustPackage.optionalDependencies,
       ),
     ).toBe(compiler);
+  },
+);
+
+it("keeps Windows compiler state and CPU limits separate by project", async () => {
+  const root = await createTestTempDirectory("rea-typescript-resource-limit-");
+  const script = join(root, "run-typescript.mjs");
+  await copyFile(launcher, script);
+  const rust = join(root, "node_modules", "tsrs");
+  const official = join(root, "node_modules", "typescript");
+  await mkdir(rust, { recursive: true });
+  await mkdir(official, { recursive: true });
+  await writeFile(join(rust, "package.json"), '{"optionalDependencies":{}}');
+  await writeFile(
+    join(official, "package.json"),
+    '{"version":"fixture","bin":{"tsc":"cli.mjs"}}',
+  );
+  await writeFile(
+    join(official, "cli.mjs"),
+    "console.log(JSON.stringify({ limit: process.env.GOMAXPROCS, args: process.argv.slice(4) }));\n",
+  );
+  const cache = join(root, "windows-typecheck");
+  for (const [project, directory] of [
+    ["application", cache],
+    ["scripts", cache],
+    ["application", undefined],
+    ["scripts", undefined],
+    [undefined, cache],
+  ] as const) {
+    const args =
+      project === "scripts"
+        ? ["--noEmit", "-p", "tsconfig.scripts.json"]
+        : ["--noEmit"];
+    const result = execute(
+      script,
+      [...(project ? [`--${project}-typecheck`] : []), ...args],
+      {
+        GOMAXPROCS: "2",
+        REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS: "4",
+        REA_WINDOWS_TYPECHECK_CACHE: directory,
+      },
+    );
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({
+      limit:
+        project === "application" && process.platform === "win32" ? "4" : "2",
+      args:
+        process.platform === "win32" && project && directory
+          ? [
+              ...args,
+              "--incremental",
+              "--tsBuildInfoFile",
+              join(directory, `${project}.tsbuildinfo`),
+            ]
+          : args,
+    });
+  }
+});
+
+it.runIf(process.platform === "win32")(
+  "rechecks changed inputs with separate Windows compiler state",
+  async () => {
+    const root = await createTestTempDirectory("rea-typescript-incremental-");
+    const cache = join(root, "state");
+    const check = (project: string) =>
+      execute(
+        launcher,
+        [
+          `--${project}-typecheck`,
+          "--noEmit",
+          "-p",
+          join(root, `${project}.json`),
+        ],
+        { REA_WINDOWS_TYPECHECK_CACHE: cache },
+      );
+    const valid = "export const value: number = 1;\n";
+    for (const project of ["application", "scripts"]) {
+      await writeFile(join(root, `${project}.ts`), valid);
+      await writeFile(
+        join(root, `${project}.json`),
+        JSON.stringify({
+          compilerOptions: { types: [], lib: ["ES2023"], skipLibCheck: true },
+          files: [`${project}.ts`],
+        }),
+      );
+      const result = check(project);
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+    }
+    const state = (project: string) =>
+      readFile(join(cache, `${project}.tsbuildinfo`));
+    const application = await state("application");
+    const scripts = await state("scripts");
+    expect(application.length).toBeGreaterThan(0);
+    expect(scripts.length).toBeGreaterThan(0);
+    expect(scripts).not.toEqual(application);
+    const input = join(root, "scripts.ts");
+    await writeFile(input, 'export const value: number = "invalid";\n');
+    const invalid = check("scripts");
+    expect(invalid.status).toBeGreaterThan(0);
+    expect(invalid.stdout + invalid.stderr).toContain("TS2322");
+    await writeFile(input, valid);
+    const repaired = check("scripts");
+    expect(repaired.status, repaired.stdout + repaired.stderr).toBe(0);
+    expect(await state("application")).toEqual(application);
   },
 );
 
@@ -139,6 +253,64 @@ it("forwards build arguments and preserves real type errors and exit status", as
   );
 });
 
+it.each(["--build", "-B"])(
+  "emits with the launcher in %s mode",
+  async (flag) => {
+    const root = await createTestTempDirectory("rea-typescript-build-mode-");
+    await writeFile(
+      join(root, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { outDir: "output", types: [] },
+        files: ["input.ts"],
+      }),
+    );
+    await writeFile(
+      join(root, "input.ts"),
+      "export const value: number = 1;\n",
+    );
+
+    const result = execute(launcher, [flag, root, "--pretty", "false"]);
+
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(await readFile(join(root, "output/input.js"), "utf8")).toContain(
+      "value = 1",
+    );
+  },
+);
+
+it("preserves type errors when the launcher is invoked through a linked checkout", async () => {
+  const root = await createTestTempDirectory("rea-typescript-link-");
+  const linked = join(root, "linked checkout");
+  await symlink(
+    repository,
+    linked,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  await writeFile(
+    join(root, "tsconfig.json"),
+    JSON.stringify({
+      compilerOptions: { types: [] },
+      files: ["input.ts"],
+    }),
+  );
+  await writeFile(
+    join(root, "input.ts"),
+    'export const value: number = "invalid";\n',
+  );
+
+  const result = execute(join(linked, "scripts/run-typescript.mjs"), [
+    "-p",
+    root,
+    "--noEmit",
+    "--pretty",
+    "false",
+  ]);
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
+  expect(result.stdout + result.stderr).toContain("TS2322");
+});
+
 it.skipIf(process.platform === "win32")(
   "does not retry failed supported compilers with the official compiler",
   async () => {
@@ -171,7 +343,6 @@ it.skipIf(process.platform === "win32")(
     expect(result.status, result.stdout + result.stderr).toBe(42);
     expect(result.stderr).toContain("supported compiler failed");
     expect(result.stdout).not.toContain("unexpected fallback");
-    // The same selection must expose a missing installed launcher as a failure.
     await writeFile(
       join(root, "node_modules/tsrs/package.json"),
       JSON.stringify({

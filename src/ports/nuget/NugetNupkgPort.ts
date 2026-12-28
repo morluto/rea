@@ -9,7 +9,6 @@ import type {
 } from "../../domain/nuget/nupkg.js";
 import type { Result } from "../../domain/result.js";
 
-/** Stable read and .nupkg ZIP/.nuspec decoding, independent of restore or a feed. */
 export interface NugetNupkgPort {
   readonly identity: ProviderIdentity;
   close(): Promise<void>;

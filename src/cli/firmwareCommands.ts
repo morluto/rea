@@ -15,7 +15,6 @@ import type { CliInstance } from "./types.js";
 
 const FIRMWARE_PATH_HELP = "Local firmware path; never executed";
 
-/** One-shot firmware CLI commands backed by the same workflows as MCP. */
 export const registerFirmwareCommands = (
   cli: CliInstance,
   logger: Logger,

@@ -1,12 +1,12 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { createVerifierCommands } from "../../../scripts/lib/verify-commands.mjs";
-import { withVerifierCleanup } from "../../../scripts/lib/verifier-cleanup.mjs";
-import type { VerifierCommandExitError } from "../../../scripts/lib/verify-commands.mjs";
-import { xcodeIbtoolAvailable } from "../../fixtures/ibtool.js";
+import {
+  compileIbtoolFixture,
+  xcodeIbtoolAvailable,
+} from "../../fixtures/ibtool.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { decodeNibArchive } from "../../../src/artifacts/apple/NibArchive.js";
 import { analyzeInterfaceBuilderBundle } from "../../../src/artifacts/apple/InterfaceBuilderAnalysis.js";
@@ -19,33 +19,6 @@ import {
   interfaceBuilderUidCases,
 } from "../../fixtures/interfaceBuilderMalformedUid.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
-
-const compileNib = async (xib: string, nib: string): Promise<void> => {
-  const commands = await createVerifierCommands();
-  onTestFinished(() => commands.close());
-  await withVerifierCleanup(async () => {
-    try {
-      await commands.exec(
-        "/usr/bin/xcrun",
-        ["ibtool", "--errors", "--warnings", "--compile", nib, xib],
-        { timeout: 90_000 },
-      );
-    } catch (cause: unknown) {
-      // ibtool writes its structured diagnostic plist to stdout.
-      if (cause instanceof Error && cause.name === "VerifierCommandExitError") {
-        const { stdout } = (cause as VerifierCommandExitError).snapshot;
-        if (stdout.text.length > 0)
-          throw new Error(
-            `${cause.message.trimEnd()}\n${stdout.text.trimEnd()}`,
-            {
-              cause,
-            },
-          );
-      }
-      throw cause;
-    }
-  }, [() => commands.close()]);
-};
 
 const compileNestedViews = async (
   depth: number,
@@ -82,25 +55,47 @@ const compileNestedViews = async (
       .replace("</view>\n  </objects>", "</view></window>\n  </objects>");
   await writeFile(xib, xibSource);
   const nib = join(resources, "Main.nib");
-  await compileNib(xib, nib);
+  await compileIbtoolFixture(xib, nib);
   return { bundle, archive: decodeNibArchive(await readFile(nib)) };
+};
+
+const expectPartialHierarchyAtObjectBudget = async (bundle: string) => {
+  const result = await analyzeInterfaceBuilderBundle({
+    bundlePath: bundle,
+    targetSha256: "b".repeat(64),
+    limits: { max_objects: 2 },
+  });
+  expect(result.documents[0]?.hierarchy_complete).toBe(false);
+  expect(result.graph.truncated).toBe(true);
+  expect(result.graph.coverage).toContainEqual(
+    expect.objectContaining({
+      facet: "hierarchy:Contents/Resources/Main.nib",
+      status: "partial",
+    }),
+  );
 };
 
 describe.skipIf(!xcodeIbtoolAvailable)(
   "native compiled NIB view hierarchy",
+  { concurrent: false },
   () => {
-    it("includes ibtool stdout when compilation fails", async () => {
+    it("includes the ibtool exit code and diagnostic plist when compilation fails", async () => {
       const root = await createTestTempDirectory("rea-nib-invalid-source-");
       const xib = join(root, "Broken.xib");
       await writeFile(xib, "<document><objects><invalid");
-      await expect(compileNib(xib, join(root, "Broken.nib"))).rejects.toThrow(
-        "com.apple.ibtool.errors",
+      await expect(
+        compileIbtoolFixture(xib, join(root, "Broken.nib")),
+      ).rejects.toThrow(
+        /ibtool exited with code [1-9]\d* compiling [\s\S]*stdout:[\s\S]*com\.apple\.ibtool\.errors/u,
       );
     });
 
-    it.each([4, 40])(
-      "recovers every serialized superview link for %i nested views",
-      async (depth) => {
+    it.each([
+      { depth: 4, checkObjectBudget: true },
+      { depth: 40, checkObjectBudget: false },
+    ])(
+      "recovers every serialized superview link for $depth nested views",
+      async ({ depth, checkObjectBudget }) => {
         const { bundle, archive } = await compileNestedViews(depth);
         const result = await analyzeInterfaceBuilderBundle({
           bundlePath: bundle,
@@ -138,6 +133,8 @@ describe.skipIf(!xcodeIbtoolAvailable)(
         }
         expect(result.documents[0]?.hierarchy_complete).toBe(true);
         expect(result.graph.truncated).toBe(false);
+        if (checkObjectBudget)
+          await expectPartialHierarchyAtObjectBudget(bundle);
       },
     );
 
@@ -179,6 +176,7 @@ describe.skipIf(!xcodeIbtoolAvailable)(
       ).toBe(true);
       expect(result.documents[0]?.hierarchy_complete).toBe(true);
       expect(result.graph.truncated).toBe(false);
+      await expectPartialHierarchyAtObjectBudget(bundle);
     });
 
     it("does not treat a compiled text field cell as an unplaced view", async () => {
@@ -229,52 +227,99 @@ describe.skipIf(!xcodeIbtoolAvailable)(
       ).toBeGreaterThan(0);
     });
 
-    it.each([false, true])(
-      "reports partial hierarchy at the object budget (window=%s)",
-      async (withWindow) => {
-        const { bundle } = await compileNestedViews(4, withWindow);
-        const result = await analyzeInterfaceBuilderBundle({
-          bundlePath: bundle,
-          targetSha256: "b".repeat(64),
-          limits: { max_objects: 2 },
-        });
-        expect(result.documents[0]?.hierarchy_complete).toBe(false);
-        expect(result.graph.truncated).toBe(true);
-        expect(result.graph.coverage).toContainEqual(
-          expect.objectContaining({
-            facet: "hierarchy:Contents/Resources/Main.nib",
-            status: "partial",
-          }),
-        );
-      },
-    );
+    it("decodes an Xcode-compiled storyboard NIB and recovers its UI routes", async () => {
+      const root = await createTestTempDirectory("rea-ib-compiled-test-");
+      const bundle = join(root, "Example.app");
+      const resources = join(bundle, "Contents", "Resources");
+      const source = join(
+        process.cwd(),
+        "tests",
+        "fixtures",
+        "interface-builder",
+        "MacFixture.storyboard",
+      );
+      await mkdir(resources, { recursive: true });
+      await compileIbtoolFixture(
+        source,
+        join(resources, "MacFixture.storyboardc"),
+      );
+
+      const analysis = await analyzeInterfaceBuilderBundle({
+        bundlePath: bundle,
+        targetSha256: "d".repeat(64),
+      });
+      const names = analysis.graph.nodes.map(({ name }) => name);
+      expect(names).toContain("BuildViewController");
+      expect(names).toContain("Button");
+      expect(names).toContain("buildTapped:");
+      expect(
+        analysis.graph.edges.some(
+          ({ relation }) => relation === "target_action",
+        ),
+      ).toBe(true);
+      const action = analysis.graph.nodes.find(
+        ({ kind, name }) => kind === "action" && name === "buildTapped:",
+      );
+      expect(action).toBeDefined();
+      const actionSource = analysis.graph.edges.find(
+        ({ from, relation, to }) =>
+          relation === "target_action" &&
+          to === action?.id &&
+          analysis.graph.nodes.find(({ id }) => id === from)?.kind ===
+            "control",
+      );
+      const describeNode = (id: string | null) => {
+        const node = analysis.graph.nodes.find((item) => item.id === id);
+        return node === undefined ? String(id) : `${node.kind}:${node.name}`;
+      };
+      const actionRoutes = analysis.graph.edges
+        .filter(
+          ({ relation, from, to }) =>
+            relation === "target_action" &&
+            (from === action?.id || to === action?.id),
+        )
+        .map(({ from, to }) => `${describeNode(from)} -> ${describeNode(to)}`);
+      expect(actionSource, actionRoutes.join("; ")).toBeDefined();
+      expect(
+        analysis.graph.edges.some(
+          ({ from, relation, to }) =>
+            from === action?.id &&
+            relation === "target_action" &&
+            to !== null &&
+            analysis.graph.nodes.find(({ id }) => id === to)?.kind ===
+              "placeholder",
+        ),
+      ).toBe(true);
+      expect(
+        analysis.graph.edges.some(({ relation }) => relation === "contains"),
+      ).toBe(true);
+      expect(analysis.graph.coverage).toContainEqual(
+        expect.objectContaining({
+          facet: "archive_decode",
+          status: "complete",
+        }),
+      );
+    });
   },
 );
 
-// Selected by the existing native Apple CI job; no workflow change is needed.
 describe.skipIf(process.platform !== "darwin")(
   "Foundation malformed hierarchy references",
   () => {
-    it.each(interfaceBuilderUidCases)(
-      "filesystem reports %s hierarchy coverage and original bytes",
-      async (selectedCase) => {
+    cliTest.for(interfaceBuilderUidCases)(
+      "filesystem and built CLI report $0 hierarchy coverage and original bytes",
+      async (selectedCase, { cli }) => {
         const fixture = await createInterfaceBuilderUidFixture(selectedCase);
-        const result = await analyzeInterfaceBuilderBundle({
+        const filesystem = await analyzeInterfaceBuilderBundle({
           bundlePath: fixture.app,
           targetSha256: "f".repeat(64),
         });
         expectInterfaceBuilderUidCase(
-          result,
+          filesystem,
           selectedCase,
           fixture.bytes,
           fixture.oracle,
         );
-      },
-    );
-    cliTest.for(interfaceBuilderUidCases)(
-      "built CLI reports $0 hierarchy coverage and original bytes",
-      async (selectedCase, { cli }) => {
-        const fixture = await createInterfaceBuilderUidFixture(selectedCase);
         const output = await cli.run({
           arguments: ["decode-interface-builder", fixture.app, "--json"],
           environment: {

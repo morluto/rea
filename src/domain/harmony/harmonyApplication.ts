@@ -1,3 +1,4 @@
+import { isJavaScriptApplicationFormat } from "../javascript/javascriptApplicationFormats.js";
 import { bridgeCandidateCoverageSchema } from "../bridgeCandidateProjection.js";
 import { z } from "zod";
 import type { AnalysisInputError } from "../analysisErrorCore.js";
@@ -23,7 +24,6 @@ import { ok, type Result } from "../result.js";
 
 const HARMONY_ROOT_FORMATS = ["hap", "hsp", "app-pack"] as const;
 
-/** Deterministic, execution-free HarmonyOS application inventory projection. */
 export const harmonyApplicationProjectionResultSchema = z.strictObject({
   projection_id: prefixedDigestSchema("hmp"),
   root_sha256: digestSchema,
@@ -65,7 +65,6 @@ type Component = z.infer<typeof projectedComponentSchema>;
 const PKG_CONTEXT_NOT_READ =
   "pkgContextInfo.json is inventoried but not read, so bridge_candidates are not narrowed by its isSO declarations; narrowing requires parsed file content that this projection does not receive.";
 
-/** Project exact HarmonyOS package paths and hashes without decoding or executing target code. */
 export const projectHarmonyInventory = (
   source: ParsedInventorySet,
 ): Result<HarmonyApplicationProjectionResult, AnalysisInputError> => {
@@ -152,10 +151,6 @@ export const projectHarmonyInventory = (
   );
 };
 
-/**
- * Recognize exact ZIP root manifest names. The path hint survives an
- * unavailable content identity.
- */
 const classifyMetadata = (
   entries: readonly ProjectedInventoryEntry[],
   appPack: boolean,
@@ -219,7 +214,7 @@ const classify = (all: readonly Component[], manifests: Component[]) => {
     if (isResourcePath(path)) resources.push(component);
     if (format === "elf" || HARMONY_NATIVE_LIB_RE.test(path))
       native_libraries.push(component);
-    if (format === "javascript-bundle" || HARMONY_JS_RE.test(path))
+    if (isJavaScriptApplicationFormat(format) || HARMONY_JS_RE.test(path))
       javascript.push(component);
     if (HARMONY_SIGNING_RE.test(path)) signing.push(component);
     if (format === "elf") families.add("native");

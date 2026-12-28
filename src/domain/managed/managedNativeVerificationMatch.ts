@@ -1,11 +1,13 @@
 import { managedModuleRow } from "./managedModuleIdentity.js";
+import { appendToMapList } from "../appendToMapList.js";
 import { digestCanonicalValue } from "../canonicalDigest.js";
 import { joinCoverageStatus } from "../coverage.js";
 import type { Evidence } from "../evidence.js";
 import { machoRuntimeSymbolName } from "../native/machoSymbolName.js";
-import type {
-  ManagedNativeObservationFacts,
-  ManagedNativePlatform,
+import {
+  MANAGED_NATIVE_PLATFORMS,
+  type ManagedNativeObservationFacts,
+  type ManagedNativePlatform,
 } from "./managedNativeVerificationSource.js";
 import {
   managedInspectionCoverage,
@@ -23,6 +25,8 @@ export const collectNativeSymbols = (
   observations: readonly ManagedNativeObservationFacts[],
 ): {
   readonly symbols: readonly NativeSymbol[];
+  readonly symbolIndicesByName: ReadonlyMap<string, readonly number[]>;
+  readonly stdcallIndicesByEntryPoint: ReadonlyMap<string, readonly number[]>;
   readonly accepted: number;
   readonly unsupported: number;
   readonly partialExports: boolean;
@@ -33,6 +37,8 @@ export const collectNativeSymbols = (
   >;
 } => {
   const symbols: NativeSymbol[] = [];
+  const symbolIndicesByName = new Map<string, number[]>();
+  const stdcallIndicesByEntryPoint = new Map<string, number[]>();
   const modulePlatformsByEvidenceId = new Map<string, ManagedNativePlatform>();
   let accepted = 0;
   let unsupported = 0;
@@ -47,7 +53,18 @@ export const collectNativeSymbols = (
       unsupported += 1;
     } else {
       accepted += 1;
-      for (const symbol of observation.symbols) symbols.push(symbol);
+      const isX86Pe =
+        observation.platform === "pe" && observation.architecture === "x86";
+      for (const symbol of observation.symbols) {
+        const index = symbols.length;
+        symbols.push(symbol);
+        const name = lookupSymbolName(symbol);
+        if (name === null) continue;
+        appendToMapList(symbolIndicesByName, name, index);
+        const entryPoint = isX86Pe ? stdcallEntryPoint(name) : undefined;
+        if (entryPoint !== undefined)
+          appendToMapList(stdcallIndicesByEntryPoint, entryPoint, index);
+      }
       if (observation.exportCoverage !== undefined) {
         if (!observation.exportCoverage.exhaustive) partialExports = true;
         for (const limitation of observation.exportCoverage.limitations)
@@ -59,6 +76,8 @@ export const collectNativeSymbols = (
   }
   return {
     symbols,
+    symbolIndicesByName,
+    stdcallIndicesByEntryPoint,
     accepted,
     unsupported,
     partialExports,
@@ -67,14 +86,16 @@ export const collectNativeSymbols = (
   };
 };
 
-/** P/Invoke resolves a Mach-O export through dlsym, which names it without the symbol-table prefix. */
 const lookupSymbolName = (native: NativeSymbol): string | null =>
   native.source === "macho-export"
     ? machoRuntimeSymbolName(native.name)
     : native.name;
 
-const sameSymbolName = (expected: string, native: NativeSymbol): boolean =>
-  expected === lookupSymbolName(native);
+const stdcallEntryPoint = (name: string): string | undefined =>
+  /^_(.+)@\d+$/su.exec(name)?.[1];
+
+const isExportInventory = (native: NativeSymbol): boolean =>
+  native.source === "macho-export" || native.source === "native-export";
 
 type ModuleCompatibility = "match" | "mismatch" | "unknown";
 
@@ -132,7 +153,6 @@ const unixModuleCandidates = (
   ];
 };
 
-/** Candidate module names documented for each native loader platform. */
 const moduleCandidates = (
   value: string,
   platform: ManagedNativePlatform,
@@ -239,13 +259,16 @@ const moduleCompatibility = (
     moduleFilename(scope, false, platform).length === 0
   )
     return "unknown";
-  const observedValues = isAbsoluteModulePath(scope, platform)
-    ? [symbol.module_path]
-    : [symbol.module_name, symbol.module_path];
-  const values = observedValues.filter(
-    (value): value is string =>
-      value !== null && moduleFilename(value, false, platform).length > 0,
-  );
+  const { module_path: path, module_name: name } = symbol;
+  if (path !== null && moduleFilename(path, false, platform).length === 0)
+    return "unknown";
+  const observedName =
+    name !== null &&
+    !isAbsoluteModulePath(scope, platform) &&
+    moduleFilename(name, false, platform).length > 0
+      ? name
+      : null;
+  const values = [observedName, path].filter((value) => value !== null);
   if (values.length === 0) return "unknown";
   const results = values.map((value) =>
     moduleValueCompatibility(scope, value, platform),
@@ -255,18 +278,12 @@ const moduleCompatibility = (
   return "mismatch";
 };
 
-const candidateNames = (
-  managed: Pick<
-    PinvokeImport,
-    "import_name" | "char_set" | "call_convention" | "no_mangle"
-  >,
+const entryPointNames = (
+  managed: Pick<PinvokeImport, "import_name" | "char_set" | "no_mangle">,
   platform: ManagedNativePlatform,
 ): readonly string[] => {
   if (managed.import_name.length === 0) return [];
   const names = new Set<string>([managed.import_name]);
-  // Unix P/Invoke lookup uses the declared entry point directly, regardless of
-  // marshalling charset or calling convention. Keep Windows decorations local
-  // to PE or an unresolved native platform; metadata flags remain unchanged.
   if (!managed.no_mangle && (platform === "pe" || platform === null)) {
     if (
       managed.char_set === "unicode" ||
@@ -278,13 +295,38 @@ const candidateNames = (
       (platform === "pe" && managed.char_set === "not-specified")
     )
       names.add(`${managed.import_name}A`);
-    if (managed.call_convention === "stdcall") {
-      names.add(`_${managed.import_name}`);
-      names.add(`_${managed.import_name}@0`);
-    }
   }
   return [...names];
 };
+
+const candidateNames = (
+  managed: PinvokeImport,
+  platform: ManagedNativePlatform,
+): readonly string[] => {
+  const names = entryPointNames(managed, platform);
+  return names.length > 0 &&
+    !managed.no_mangle &&
+    (platform === "pe" || platform === null) &&
+    managed.call_convention === "stdcall"
+    ? [...names, `_${managed.import_name}`, `_${managed.import_name}@0`]
+    : names;
+};
+
+const stdcallEntryPointNames = (managed: PinvokeImport): readonly string[] =>
+  !managed.no_mangle &&
+  (managed.call_convention === "stdcall" ||
+    managed.call_convention === "winapi")
+    ? entryPointNames(managed, "pe")
+    : [];
+
+type PinvokeNativeSymbols = Pick<
+  ReturnType<typeof collectNativeSymbols>,
+  | "symbols"
+  | "symbolIndicesByName"
+  | "stdcallIndicesByEntryPoint"
+  | "accepted"
+  | "modulePlatformsByEvidenceId"
+>;
 
 type PinvokeMatchField =
   | "status"
@@ -300,39 +342,42 @@ type PinvokeMatch<
 
 const pinvokeCandidates = (
   managed: PinvokeImport,
-  symbols: readonly NativeSymbol[],
-  modulePlatformsByEvidenceId: ReadonlyMap<string, ManagedNativePlatform>,
+  {
+    symbols,
+    symbolIndicesByName,
+    stdcallIndicesByEntryPoint,
+    modulePlatformsByEvidenceId,
+  }: PinvokeNativeSymbols,
 ): readonly NativeSymbol[] => {
-  const namesByPlatform = new Map<ManagedNativePlatform, readonly string[]>();
-  return symbols.filter((symbol) => {
-    const platform =
-      modulePlatformsByEvidenceId.get(symbol.evidence_id) ?? null;
-    let names = namesByPlatform.get(platform);
-    if (names === undefined) {
-      names = candidateNames(managed, platform);
-      namesByPlatform.set(platform, names);
-    }
-    return names.some((name) => sameSymbolName(name, symbol));
-  });
+  const selected = new Set<number>();
+  for (const platform of MANAGED_NATIVE_PLATFORMS)
+    for (const name of candidateNames(managed, platform))
+      for (const index of symbolIndicesByName.get(name) ?? [])
+        if (
+          (modulePlatformsByEvidenceId.get(symbols[index]!.evidence_id) ??
+            null) === platform
+        )
+          selected.add(index);
+  for (const name of stdcallEntryPointNames(managed))
+    for (const index of stdcallIndicesByEntryPoint.get(name) ?? [])
+      selected.add(index);
+  // Keep repeated observations distinct and retain their original order.
+  return [...selected]
+    .sort((left, right) => left - right)
+    .map((index) => symbols[index]!);
 };
 
 const matchPinvoke = (
   managed: PinvokeImport,
-  symbols: readonly NativeSymbol[],
-  supportedNativeEvidence: number,
-  modulePlatformsByEvidenceId: ReadonlyMap<string, ManagedNativePlatform>,
+  native: PinvokeNativeSymbols,
 ): PinvokeMatch => {
-  const allCandidates = pinvokeCandidates(
-    managed,
-    symbols,
-    modulePlatformsByEvidenceId,
-  );
+  const allCandidates = pinvokeCandidates(managed, native);
   const [first, ...remaining] = allCandidates;
   if (first === undefined)
     return {
       status: "unresolved",
       basis:
-        supportedNativeEvidence > 0
+        native.accepted > 0
           ? "no-native-candidate"
           : "unsupported-native-evidence",
       confidence: "unknown",
@@ -349,7 +394,7 @@ const matchPinvoke = (
     const relation = moduleCompatibility(
       managed.import_scope_name,
       symbol,
-      modulePlatformsByEvidenceId.get(symbol.evidence_id) ?? null,
+      native.modulePlatformsByEvidenceId.get(symbol.evidence_id) ?? null,
     );
     const isExactName = managed.import_name === lookupSymbolName(symbol);
     if (relation === "match") {
@@ -366,10 +411,9 @@ const matchPinvoke = (
   if (exact !== undefined)
     return {
       status: "verified",
-      basis:
-        selected.source === "macho-export"
-          ? "exact-export-name"
-          : "exact-function-name",
+      basis: isExportInventory(selected)
+        ? "exact-export-name"
+        : "exact-function-name",
       confidence: "observed",
       matched_native: selected,
       candidates,
@@ -404,9 +448,28 @@ const matchPinvoke = (
   };
 };
 
+const hasSeveralDecoratedNames = (
+  { candidates }: PinvokeMatch,
+  managed: PinvokeImport,
+  platforms: PinvokeNativeSymbols["modulePlatformsByEvidenceId"],
+): boolean =>
+  new Set(
+    candidates
+      .filter(
+        (symbol) =>
+          moduleCompatibility(
+            managed.import_scope_name,
+            symbol,
+            platforms.get(symbol.evidence_id) ?? null,
+          ) === "match",
+      )
+      .map(({ name }) => name),
+  ).size > 1;
+
 const pinvokeLimitations = (
   match: PinvokeMatch,
   managed: PinvokeImport,
+  platforms: PinvokeNativeSymbols["modulePlatformsByEvidenceId"],
 ): string[] => [
   ...(managed.import_scope_name === null ||
   managed.import_scope_name.trim().length === 0
@@ -415,6 +478,11 @@ const pinvokeLimitations = (
   ...(match.status === "inferred"
     ? [
         "Native symbol matched a decorated candidate rather than the exact declared import name.",
+        ...(hasSeveralDecoratedNames(match, managed, platforms)
+          ? [
+              "Several decorated names match this import; matched_native is the first one observed, not a choice based on the declared signature.",
+            ]
+          : []),
       ]
     : []),
   ...(match.status === "contradicted"
@@ -436,14 +504,7 @@ const pinvokeLimitations = (
 interface VerifyPinvokeContext {
   readonly item: PinvokeImport;
   readonly managedEvidenceId: string;
-  readonly native: {
-    readonly symbols: readonly NativeSymbol[];
-    readonly accepted: number;
-    readonly modulePlatformsByEvidenceId: ReadonlyMap<
-      string,
-      ManagedNativePlatform
-    >;
-  };
+  readonly native: PinvokeNativeSymbols;
 }
 
 type PinvokeVerificationContext = Pick<
@@ -467,13 +528,12 @@ export const verifyPinvoke = ({
     call_convention: item.call_convention,
     declaration_verification: item.verification,
   };
-  const selection = matchPinvoke(
+  const selection = matchPinvoke(item, native);
+  const limitations = pinvokeLimitations(
+    selection,
     item,
-    native.symbols,
-    native.accepted,
     native.modulePlatformsByEvidenceId,
   );
-  const limitations = pinvokeLimitations(selection, item);
   const context: PinvokeVerificationContext = {
     item_id: `mnv_pinvoke_${digestCanonicalValue(
       {
@@ -530,9 +590,6 @@ export const buildVerificationResult = ({
     ({ boundary_kind: kind }) =>
       kind !== "pinvoke" && kind !== "runtime-provided",
   ).length;
-  // An unavailable boundary inspection read no P/Invoke declarations, so the
-  // verification cannot tell what it would cover: unknown wins beside the
-  // known gaps of skipped native Evidence or non-exhaustive exports.
   const status = joinCoverageStatus([
     managedInspectionCoverage(managed.coverage.state),
     ...(native.unsupported !== 0 ? ["partial" as const] : []),

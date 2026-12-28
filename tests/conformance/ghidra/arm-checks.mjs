@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 
-/** Parse only the documented GNU readelf fields needed by the armhf fixture. */
 export function parseArmReadelf(text) {
   const field = (expression, label) => {
     const matches = [...text.matchAll(expression)];
@@ -41,7 +40,6 @@ export function parseArmReadelf(text) {
       ),
       `symbol ${name}`,
     );
-    // Thumb function symbols carry the low state bit; Ghidra's loader masks it.
     const masked =
       name === "rea_arm_probe_thumb"
         ? (BigInt(`0x${value}`) & ~1n).toString(16)
@@ -51,7 +49,6 @@ export function parseArmReadelf(text) {
   return { flags: Number(flags), symbols };
 }
 
-/** Independent reader is a bounded test prerequisite, never an REA provider. */
 export async function inspectArmReadelf(commands, path) {
   const command = process.env.REA_ARM_READELF ?? "readelf";
   const options = {
@@ -83,7 +80,6 @@ export async function inspectArmReadelf(commands, path) {
   };
 }
 
-/** Check effective Ghidra observations, not the requested analysis profile. */
 export function assertArmLoadedImage(observations, sha256) {
   assert.equal(observations.language_id, "ARM:LE:32:v7");
   assert.equal(observations.compiler_spec_id, "default");
@@ -96,12 +92,6 @@ export function assertArmLoadedImage(observations, sha256) {
   );
 }
 
-/**
- * Verify the fixed probe encodings (raw LE bytes): the ARM probe's immediate
- * move, and the Thumb probe's two genuine 32-bit Thumb-2 encodings. The ARM
- * probe also branches into the Thumb probe (see arm-probe.S), so decoding both
- * states here proves the interworked image is analyzed per instruction state.
- */
 export function assertArmProbe(armProbe, thumbMovw, thumbMovt) {
   assert.equal(armProbe.status, "decoded");
   assert.equal(armProbe.length, 4);

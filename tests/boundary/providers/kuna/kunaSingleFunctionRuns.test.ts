@@ -33,21 +33,17 @@ it("shares one single-function run among concurrent requests for one entry", asy
     decompileDelayMs: 300,
   });
   const client = open();
-  try {
-    const answers = await Promise.all(
-      ["main", "main", "0x1000"].map((procedure) =>
-        run(client, "procedure_pseudo_code", { procedure }),
-      ),
-    );
-    for (const answer of answers)
-      expect(answer).toMatchObject({
-        result: "int main(void) // single-function\n{\n  return 0;\n}",
-        rawResult: { source: { kind: "single-function" } },
-      });
-    expect(await decompilesOf(kuna)).toHaveLength(1);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  const answers = await Promise.all(
+    ["main", "main", "0x1000"].map((procedure) =>
+      run(client, "procedure_pseudo_code", { procedure }),
+    ),
+  );
+  for (const answer of answers)
+    expect(answer).toMatchObject({
+      result: "int main(void) // single-function\n{\n  return 0;\n}",
+      rawResult: { source: { kind: "single-function" } },
+    });
+  expect(await decompilesOf(kuna)).toHaveLength(1);
 });
 
 it("keeps a shared run for the callers still waiting when one cancels", async () => {
@@ -99,26 +95,21 @@ it("admits no more concurrent single-function runs than its slots", async () => 
     1,
   );
   const client = open();
-  try {
-    await Promise.all(
-      ["main", "parse"].map((procedure) =>
-        run(client, "procedure_pseudo_code", { procedure }),
-      ),
-    );
-    const [first, second] = [...(await decompilesOf(kuna))].sort(
-      (left, right) => left.at - right.at,
-    );
-    const exits = await fakeKunaExits(kuna);
-    if (first === undefined || second === undefined)
-      throw new Error("Expected both single-function runs");
-    const firstExit = exits.get(first.pid);
-    expect(firstExit).toBeDefined();
-    if (firstExit === undefined) throw new Error("Missing first process exit");
-    // The second run starts only after the first one's process finished.
-    expect(second.at).toBeGreaterThanOrEqual(firstExit);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  await Promise.all(
+    ["main", "parse"].map((procedure) =>
+      run(client, "procedure_pseudo_code", { procedure }),
+    ),
+  );
+  const [first, second] = [...(await decompilesOf(kuna))].sort(
+    (left, right) => left.at - right.at,
+  );
+  const exits = await fakeKunaExits(kuna);
+  if (first === undefined || second === undefined)
+    throw new Error("Expected both single-function runs");
+  const firstExit = exits.get(first.pid);
+  expect(firstExit).toBeDefined();
+  if (firstExit === undefined) throw new Error("Missing first process exit");
+  expect(second.at).toBeGreaterThanOrEqual(firstExit);
 });
 
 it("answers a queued request from the export once it finishes first", async () => {
@@ -142,7 +133,6 @@ it("answers a queued request from the export once it finishes first", async () =
       return pending;
     });
   let queued: ReturnType<typeof client.execute> | undefined;
-  // This run holds the only slot until its caller leaves.
   const holding = client.execute(
     "procedure_pseudo_code",
     { procedure: "main" },
@@ -196,7 +186,6 @@ it("keeps the slot of a run whose stop is unproven until close proves it", async
         () => client.execute("procedure_pseudo_code", { procedure: "main" }),
       ),
     ).toMatchObject({ ok: false, error: { cleanupIncomplete: true } });
-    // The timed-out tree may still run, so the next run must not start.
     const admission = phaseArrival();
     const acquire = KunaRunSlots.prototype.acquire;
     let granted = false;
@@ -231,7 +220,6 @@ it("keeps the slot of a run whose stop is unproven until close proves it", async
     unproven.release();
     expect(await client.close()).toEqual({ ok: true, value: null });
 
-    // The proven stop returns the slot to the provider.
     await setFakeKunaBehavior(kuna, { functions: FUNCTIONS, project: "hang" });
     const next = open();
     try {
@@ -256,22 +244,17 @@ it("answers a repeated request from the completed run while the export builds", 
     project: "hang",
   });
   const client = open();
-  try {
-    const first = await run(client, "procedure_pseudo_code", {
-      procedure: "main",
+  const first = await run(client, "procedure_pseudo_code", {
+    procedure: "main",
+  });
+  for (const procedure of ["main", "0x1000"])
+    expect(
+      await run(client, "procedure_pseudo_code", { procedure }),
+    ).toMatchObject({
+      result: first.result,
+      rawResult: { source: { kind: "single-function" } },
     });
-    // A repeat by name or by address reuses the text; no run re-analyzes.
-    for (const procedure of ["main", "0x1000"])
-      expect(
-        await run(client, "procedure_pseudo_code", { procedure }),
-      ).toMatchObject({
-        result: first.result,
-        rawResult: { source: { kind: "single-function" } },
-      });
-    expect(await decompilesOf(kuna)).toHaveLength(1);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  expect(await decompilesOf(kuna)).toHaveLength(1);
 });
 
 it("keeps answering repeats from the completed run after the export fails", async () => {
@@ -279,33 +262,28 @@ it("keeps answering repeats from the completed run after the export fails", asyn
     project: "exit-failure",
   });
   const client = open();
-  try {
-    expect(
-      await client.execute("procedure_assembly", { procedure: "main" }),
-    ).toMatchObject({ ok: false, error: { retryable: false } });
-    for (let repeat = 0; repeat < 2; repeat += 1) {
-      const answer = await run(client, "procedure_pseudo_code", {
-        procedure: "main",
-      });
-      expect(answer.rawResult).toMatchObject({
-        source: { kind: "single-function" },
-      });
-      expect(answer.limitations).toContainEqual(
-        expect.stringContaining("The project export failed"),
-      );
-      expect(answer.siblingUnavailability?.siblingOperations).toEqual([
-        "procedure_assembly",
-        "analyze_function",
-      ]);
-    }
-    expect(await decompilesOf(kuna)).toHaveLength(1);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
+  expect(
+    await client.execute("procedure_assembly", { procedure: "main" }),
+  ).toMatchObject({ ok: false, error: { retryable: false } });
+  for (let repeat = 0; repeat < 2; repeat += 1) {
+    const answer = await run(client, "procedure_pseudo_code", {
+      procedure: "main",
+    });
+    expect(answer.rawResult).toMatchObject({
+      source: { kind: "single-function" },
+    });
+    expect(answer.limitations).toContainEqual(
+      expect.stringContaining("The project export failed"),
+    );
+    expect(answer.siblingUnavailability?.siblingOperations).toEqual([
+      "procedure_assembly",
+      "analyze_function",
+    ]);
   }
+  expect(await decompilesOf(kuna)).toHaveLength(1);
 });
 
 it("reports sibling unavailability when fallback observes settled export failure without prior assembly call", async () => {
-  // Held decompile launches continue once the export build settles.
   const exportSettled = phaseGate();
   const originalBuild = KunaProjectCache.prototype.build;
   const exportBuild = vi
@@ -357,48 +335,31 @@ it("does not keep a failed run, so a repeat runs again", async () => {
     { REA_KUNA_TIMEOUT_MS: "10000" },
   );
   const client = open();
-  try {
-    expect((await client.execute("list_procedures", {})).ok).toBe(true);
-    for (let repeat = 0; repeat < 2; repeat += 1)
-      expect(
-        await runWithAnalysisOperationSnapshot(
-          { revision: 1, overrides: { "kuna.function_timeout_ms": 200 } },
-          () => client.execute("procedure_pseudo_code", { procedure: "main" }),
-        ),
-      ).toMatchObject({ ok: false });
-    expect(await decompilesOf(kuna)).toHaveLength(2);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  expect((await client.execute("list_procedures", {})).ok).toBe(true);
+  for (let repeat = 0; repeat < 2; repeat += 1)
+    expect(
+      await runWithAnalysisOperationSnapshot(
+        { revision: 1, overrides: { "kuna.function_timeout_ms": 200 } },
+        () => client.execute("procedure_pseudo_code", { procedure: "main" }),
+      ),
+    ).toMatchObject({ ok: false });
+  expect(await decompilesOf(kuna)).toHaveLength(2);
 });
 
 it("drops the least recently used text beyond the session's 16 MiB budget", async () => {
-  // Two 6 MiB texts fit the budget and a third does not. Reading main again
-  // makes parse the least recently used, so keeping broken drops parse.
   const { kuna, open } = await session("rea-kuna-single-kept-budget-", {
     project: "hang",
     decompilePadding: 6 * 1024 * 1024,
   });
   const client = open();
-  try {
-    for (const procedure of [
-      "main",
-      "parse",
-      "main",
-      "broken",
-      "main",
-      "parse",
-    ])
-      await run(client, "procedure_pseudo_code", { procedure });
-    expect((await decompilesOf(kuna)).map(({ argv }) => argv[2])).toEqual([
-      "0x1000",
-      "0x1040",
-      "0x1080",
-      "0x1040",
-    ]);
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+  for (const procedure of ["main", "parse", "main", "broken", "main", "parse"])
+    await run(client, "procedure_pseudo_code", { procedure });
+  expect((await decompilesOf(kuna)).map(({ argv }) => argv[2])).toEqual([
+    "0x1000",
+    "0x1040",
+    "0x1080",
+    "0x1040",
+  ]);
 });
 
 it("names the setting that owns a single-function deadline", async () => {
@@ -408,26 +369,22 @@ it("names the setting that owns a single-function deadline", async () => {
     { REA_KUNA_TIMEOUT_MS: "10000" },
   );
   const client = open();
-  try {
-    expect((await client.execute("list_procedures", {})).ok).toBe(true);
-    const result = await runWithAnalysisOperationSnapshot(
-      { revision: 1, overrides: { "kuna.function_timeout_ms": 300 } },
-      () => client.execute("procedure_pseudo_code", { procedure: "main" }),
-    );
-    if (result.ok) throw new Error("the hanging run answered");
-    expect(projectAnalysisError(result.error)).toMatchObject({
-      code: "provider_timeout",
-      details: {
-        timeout_ms: 300,
-        limit: {
-          setting: "kuna.function_timeout_ms",
-          effective_value: 300,
-          update_mode: "runtime",
-          pending_restart: false,
-        },
+  expect((await client.execute("list_procedures", {})).ok).toBe(true);
+  const result = await runWithAnalysisOperationSnapshot(
+    { revision: 1, overrides: { "kuna.function_timeout_ms": 300 } },
+    () => client.execute("procedure_pseudo_code", { procedure: "main" }),
+  );
+  if (result.ok) throw new Error("the hanging run answered");
+  expect(projectAnalysisError(result.error)).toMatchObject({
+    code: "provider_timeout",
+    details: {
+      timeout_ms: 300,
+      limit: {
+        setting: "kuna.function_timeout_ms",
+        effective_value: 300,
+        update_mode: "runtime",
+        pending_restart: false,
       },
-    });
-  } finally {
-    expect(await client.close()).toEqual({ ok: true, value: null });
-  }
+    },
+  });
 });

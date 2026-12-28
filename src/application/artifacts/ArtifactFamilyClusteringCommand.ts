@@ -15,7 +15,6 @@ import {
   resolveArtifactFamilyClusteringSources,
 } from "./ArtifactFamilyClusteringEvidence.js";
 
-/** Read caller-selected Evidence files and use the same clustering workflow as MCP. */
 export const clusterArtifactEvidenceCommand = async (input: {
   readonly memberPaths: readonly string[];
   readonly sharedMemberMinimum?: number;
@@ -64,7 +63,7 @@ export const clusterArtifactEvidenceCommand = async (input: {
       input.signal,
     );
     return sources.ok
-      ? artifactFamilyClusteringExecution(sources.value)
+      ? await artifactFamilyClusteringExecution(sources.value, input.signal)
       : sources;
   } catch (cause) {
     if (cause instanceof AnalysisError) return err(cause);

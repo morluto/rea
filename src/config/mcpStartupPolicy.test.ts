@@ -66,7 +66,6 @@ describe("MCP tool deadline allowance for a Ghidra decompile limit", () => {
       analysisProvider: "ghidra",
       ghidraDecompileTimeoutMs: 600_000,
     });
-    // 330 s default startup + 600 s limit + 120 s operation headroom.
     const timeoutInputs = details.value.timeoutInputs;
     if (timeoutInputs === undefined)
       throw new Error("Expected resolved decompile timeout inputs");

@@ -1,3 +1,4 @@
+import { UF2_MEMBERSHIP_WARNING } from "../domain/firmware/uf2.js";
 import { expect, it } from "vitest";
 
 import {
@@ -11,6 +12,7 @@ import {
 } from "../domain/firmware/uf2.fixture.js";
 import { createTestTempFile } from "../../tests/fixtures/temporaryDirectory.js";
 import { scanCanonicalArtifactInventory } from "../../tests/fixtures/artifactInventory.js";
+import { parseBinaryTarget } from "../application/BinaryTargetResolver.js";
 
 const INVENTORY_LIMITATION =
   "UF2 inventory decodes main-flash block payloads into address-contiguous regions per familyID. It does not establish CPU, byte order, memory map, or an entry point; a familyID names a target family, and gaps are unwritten, not zero.";
@@ -123,6 +125,7 @@ it.each([
     label: "one flash address and repeated comments",
     input: [first, comment(1, 0), comment(1, 0xffff_ffff)],
     regions: 1,
+    membershipWarning: false,
     ambiguous: 0,
     repeats: 1,
   },
@@ -130,6 +133,7 @@ it.each([
     label: "two flash addresses and one comment",
     input: [first, twice, comment(1, 0)],
     regions: 2,
+    membershipWarning: true,
     ambiguous: 0,
     repeats: 1,
   },
@@ -137,6 +141,7 @@ it.each([
     label: "leading shared-number comment and two copies",
     input: [firstComment, first, twice, ...secondCopies],
     regions: 4,
+    membershipWarning: true,
     ambiguous: 0,
     repeats: 3,
   },
@@ -144,6 +149,7 @@ it.each([
     label: "trailing shared-number comment and two copies",
     input: [first, firstComment, twice, ...secondCopies],
     regions: 4,
+    membershipWarning: true,
     ambiguous: 0,
     repeats: 3,
   },
@@ -151,6 +157,7 @@ it.each([
     label: "leading shared-number comment and missing copy",
     input: [firstComment, first, first, ...secondCopies],
     regions: 3,
+    membershipWarning: true,
     ambiguous: 1,
     repeats: 3,
   },
@@ -158,12 +165,13 @@ it.each([
     label: "trailing shared-number comment and missing copy",
     input: [first, firstComment, first, ...secondCopies],
     regions: 3,
+    membershipWarning: true,
     ambiguous: 1,
     repeats: 3,
   },
 ])(
   "reports exact physical coverage with $label",
-  async ({ input, regions, ambiguous, repeats }) => {
+  async ({ input, regions, ambiguous, repeats, membershipWarning }) => {
     const blocks = input.map(([blockNo, address, kind]) =>
       uf2Block({
         address,
@@ -180,6 +188,9 @@ it.each([
       scope: "container-entries",
       status: ambiguous === 0 ? "complete" : "unknown",
     });
+    expect(snapshot.limitations.includes(UF2_MEMBERSHIP_WARNING)).toBe(
+      membershipWarning,
+    );
     const comments = input.filter(([, , kind]) => kind === "comment").length;
     expect(
       snapshot.occurrences.find((row) => row.logical_path === ".")
@@ -197,9 +208,47 @@ it.each([
   },
 );
 
-it("leaves short files unrecognized", async () => {
-  const truncated = await scanCanonicalArtifactInventory(
-    await writeImage("short.uf2", ABSOLUTE.subarray(0, 511)),
-  );
-  expect(truncated.manifest.root_format).toBe("file");
+it("reports a file cut inside the first UF2 block as truncated", async () => {
+  for (const [bytes, offset] of [
+    [ABSOLUTE.subarray(0, 511), 511],
+    [ABSOLUTE.subarray(0, 8), 8],
+  ] as const) {
+    expect(
+      await parseBinaryTarget(
+        await writeImage(`short-${String(offset)}.uf2`, bytes),
+      ),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        constraint: "file_format_rejected",
+        reason: `UF2 block requires 512 bytes; the file ends at offset ${String(offset)}`,
+      },
+    });
+  }
+});
+
+it("leaves files without the start magic or a complete invalid block unrecognized", async () => {
+  const wrongStart = uf2Block({
+    address: 0x1000_0000,
+    payload: [1],
+    blockNo: 0,
+    numBlocks: 1,
+    magics: [0x0a32_4656, 0x9e5d_5157, 0x0ab1_6f30],
+  });
+  const wrongEnd = uf2Block({
+    address: 0x1000_0000,
+    payload: [1],
+    blockNo: 0,
+    numBlocks: 1,
+    magics: [0x0a32_4655, 0x9e5d_5157, 0x0ab1_6f31],
+  });
+  for (const [name, bytes] of [
+    ["short-wrong-start.uf2", wrongStart.subarray(0, 511)],
+    ["complete-wrong-end.uf2", wrongEnd],
+  ] as const) {
+    const snapshot = await scanCanonicalArtifactInventory(
+      await writeImage(name, bytes),
+    );
+    expect(snapshot.manifest.root_format).toBe("file");
+  }
 });

@@ -610,8 +610,6 @@ it.each([
         sha256: createHash("sha256").update(bytes).digest("hex"),
         bytes: bytes.byteLength,
       });
-      // `PublishWebScripts` falls back to an isolated path on this class, so the
-      // type is part of the contract and not only the message.
       if (
         kind === "reserved name character" ||
         kind === "trailing dot or space" ||
@@ -638,10 +636,8 @@ it.each([
   "a.b.c",
   "naïve.txt",
   "CONIN$notes.txt",
-  // Device names stay accepted: Node creates them as ordinary files.
   "drivers/aux.c",
   "docs/CON",
-  // Only a bare NUL segment is refused; these names stay ordinary files.
   "NUL.txt",
   "nul_data",
   ".hidden",

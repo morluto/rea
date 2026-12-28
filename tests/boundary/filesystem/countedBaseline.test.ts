@@ -122,7 +122,6 @@ it("rejects an unsorted baseline file unless shrinking, which rewrites it", () =
   expect(reconcileBaselineFile(unsorted, counts, false)).toEqual({
     action: "reject",
   });
-  // No count was lowered; shrinking still writes the sorted form.
   expect(reconcileBaselineFile(unsorted, counts, true)).toEqual({
     action: "write",
     text: written,
@@ -138,7 +137,6 @@ it("deletes a guard's file only when shrinking leaves it no counts", () => {
     expect(reconcileBaselineFile(text, counts, false)).toEqual({
       action: "reject",
     });
-    // A guard with no copies left needs no file.
     for (const shrink of [false, true])
       expect(reconcileBaselineFile(undefined, counts, shrink)).toEqual({
         action: "none",

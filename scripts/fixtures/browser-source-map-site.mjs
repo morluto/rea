@@ -4,7 +4,6 @@ import { pathToFileURL } from "node:url";
 import { access } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 
-/** Generate a real compiler map and serve only source-owned fixture code. */
 export async function startBrowserSourceMapSite(options = {}) {
   const command = process.env.REA_WEB_SOURCE_MAP_COMPILER;
   if (!command || !isAbsolute(command))

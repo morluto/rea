@@ -1,7 +1,3 @@
-// Compile advertised regular expressions with Go's RE2 engine, as Go MCP
-// clients and gateways do. Reads {"patterns": [...]} as JSON from the file
-// named by the first argument and writes one engine result as JSON on stdout.
-// Standard library only.
 package main
 
 import (

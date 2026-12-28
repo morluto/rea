@@ -3,7 +3,10 @@ import {
   type ProviderFailureDialect,
 } from "../providers/classifyProviderFailure.js";
 import { CDP_BROWSER_PROVIDER_IDENTITY } from "../domain/comparisonEvidenceIdentity.js";
-import { comparePngScreenshots } from "../domain/pngVisualDiff.js";
+import {
+  comparePngScreenshots,
+  InvalidPngError,
+} from "../domain/pngVisualDiff.js";
 import { ProviderAdapterError } from "../domain/providerAdapterError.js";
 import { BrowserObservationError } from "../domain/browserObservationError.js";
 import type { Evidence } from "../domain/evidence.js";
@@ -38,13 +41,13 @@ import {
 import {
   AnalysisCapabilityUnavailableError,
   AnalysisInputError,
-  AnalysisOutputError,
   cancelledBy,
 } from "../domain/analysisErrorCore.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
 import { err, ok, type Result } from "../domain/result.js";
 import type { ExecutionOptions } from "../ports/AnalysisProvider.js";
 import type { BrowserObservationPort } from "../ports/BrowserObservationPort.js";
+import { dispatchQueuedInterrupts } from "../process/queuedInterrupts.js";
 import { createBrowserEvidence } from "./BrowserEvidence.js";
 import {
   admitBrowserCaptureComparison,
@@ -56,13 +59,13 @@ import { jsonValueSchema } from "../domain/jsonValue.js";
 import {
   completeProviderEvidence,
   keepIncompleteObservation,
+  parseProviderJsonReport,
 } from "./ProviderOperationExecution.js";
 import {
   browserTargetListSchema,
   webPageInspectionSchema,
 } from "../domain/browserObservationSchemas.js";
 
-/** Each completed provider response is admitted by its own operation contract. */
 const browserResultSchemas = {
   list_browser_targets: browserTargetListSchema,
   inspect_web_page: webPageInspectionSchema,
@@ -74,14 +77,12 @@ const browserResultSchemas = {
   compare_web_screenshots: webScreenshotDiffSchema,
 };
 
-/** List browser targets within the endpoint and origin scope in the request. */
 export const listBrowserTargets =
   completedBrowserObservation<ListBrowserTargetsInput>(
     "list_browser_targets",
     (provider, input, options) => provider.listTargets(input, options),
   );
 
-/** Inspect one page within the endpoint and origin scope in the request. */
 export const inspectWebPage = async (
   browser: BrowserObservationPort | undefined,
   input: InspectWebPageInput,
@@ -108,7 +109,6 @@ export const inspectWebPage = async (
     : result;
 };
 
-/** Capture requested sources and derive static web-bundle evidence. */
 export const analyzeWebBundle = async (
   browser: BrowserObservationPort | undefined,
   input: AnalyzeWebBundleInput,
@@ -133,34 +133,28 @@ export const analyzeWebBundle = async (
   );
 };
 
-/** Observe navigation caused by external user actions during one armed window. */
 export const observeWebSession =
   completedBrowserObservation<ObserveWebSessionInput>(
     "observe_web_session",
     (provider, input, options) => provider.observeSession(input, options),
   );
 
-/** Discover WebMCP declarations without exposing an invocation surface. */
 export const discoverWebMcpTools =
   completedBrowserObservation<DiscoverWebMcpToolsInput>(
     "discover_webmcp_tools",
     (provider, input, options) => provider.discoverWebMcpTools(input, options),
   );
 
-/**
- * Compare two already-normalized web captures without external access. Each
- * capture is inline or a retained Evidence reference from `lookup`; the
- * comparison links the retained records it read.
- */
 export const compareWebCaptureEvidence = (
   request: unknown,
   lookup?: EvidenceLookup,
+  options?: ExecutionOptions,
 ): Promise<Result<Evidence, AnalysisError>> =>
-  compareResolvedWebCaptures(() =>
-    admitBrowserCaptureComparison(request, lookup),
+  compareResolvedWebCaptures(
+    () => admitBrowserCaptureComparison(request, lookup),
+    options,
   );
 
-/** Compare a request its adapter already parsed, reusing its inline captures. */
 export const compareParsedWebCaptureEvidence = (
   request: BrowserCaptureComparisonRequest,
   lookup?: EvidenceLookup,
@@ -171,37 +165,40 @@ export const compareParsedWebCaptureEvidence = (
 
 const compareResolvedWebCaptures = async (
   resolve: () => Result<ResolvedBrowserCaptureComparison, AnalysisError>,
+  options: ExecutionOptions = {},
 ): Promise<Result<Evidence, AnalysisError>> => {
+  const operation = "compare_web_captures";
+  const { signal } = options;
+  if (signal?.aborted) return err(cancelledBy(operation, signal));
   const resolved = resolve();
   if (!resolved.ok) return resolved;
+  if (signal !== undefined) {
+    await dispatchQueuedInterrupts();
+    if (signal.aborted) return err(cancelledBy(operation, signal));
+  }
   const { input, sources } = resolved.value;
   try {
     return browserEvidence(
-      "compare_web_captures",
+      operation,
       input,
       compareBrowserCaptures(input),
       CDP_BROWSER_PROVIDER_IDENTITY,
-      {},
+      options,
       sources,
     );
   } catch (cause) {
     return err(
-      classifyProviderFailure(
-        cause,
-        comparisonFailureDialect("compare_web_captures"),
-      ),
+      classifyProviderFailure(cause, comparisonFailureDialect(operation)),
     );
   }
 };
 
-/** Capture one visible-viewport screenshot for the requested target. */
 export const captureWebScreenshot =
   completedBrowserObservation<CaptureWebScreenshotInput>(
     "capture_web_screenshot",
     (provider, input, options) => provider.captureScreenshot(input, options),
   );
 
-/** Compare two self-verifying PNG artifacts without external access. */
 export const compareWebScreenshotEvidence = async (
   input: CompareWebScreenshotsInput,
 ): Promise<Result<Evidence, AnalysisError>> => {
@@ -214,10 +211,14 @@ export const compareWebScreenshotEvidence = async (
       {},
     );
   } catch (cause) {
-    if (cause instanceof TypeError)
+    if (cause instanceof InvalidPngError)
       return err(
         new AnalysisInputError("compare_web_screenshots", { cause }, [
-          { path: [], reason: "invalid_format", message: cause.message },
+          {
+            path: [cause.field, "data_base64"],
+            reason: "invalid_format",
+            message: cause.message,
+          },
         ]),
       );
     return err(
@@ -304,34 +305,20 @@ const browserEvidence = (
   options: ExecutionOptions,
   evidenceLinks?: readonly string[],
 ): Result<Evidence, AnalysisError> => {
-  const json = jsonValueSchema.safeParse(result);
-  if (!json.success)
-    return err(
-      new AnalysisOutputError(
-        operation,
-        "Browser provider returned non-JSON observation data.",
-        {
-          cause: json.error,
-        },
-      ),
-    );
-  // The JSON owner projects only source fields before named schemas inspect them.
-  const report = browserResultSchemas[operation].safeParse(json.data);
-  if (!report.success)
-    return err(
-      new AnalysisOutputError(
-        operation,
-        "Browser provider returned a malformed completed observation.",
-        { cause: report.error },
-      ),
-    );
+  const report = parseProviderJsonReport(
+    operation,
+    result,
+    browserResultSchemas[operation],
+    "Browser provider returned non-JSON observation data.",
+    "Browser provider returned a malformed completed observation.",
+  );
+  if (!report.ok) return report;
   return completeProviderEvidence(
     createBrowserEvidence(
       operation,
       input,
       {
-        source: json.data,
-        facts: report.data,
+        ...report.value,
         ...(evidenceLinks === undefined ? {} : { evidenceLinks }),
       },
       provider,
@@ -343,14 +330,12 @@ const browserEvidence = (
 const NON_JSON_BROWSER_OBSERVATION =
   "Browser provider retained a non-JSON incomplete observation.";
 
-/** Promote completed page or bundle facts; keep only a JSON-safe incomplete observation. */
 const retainBrowserObservation = (
   error: AnalysisError,
   input: InspectWebPageInput | AnalyzeWebBundleInput,
   provider: BrowserObservationPort,
   errorOperation: "inspect_web_page" | "analyze_web_bundle",
 ): Result<Evidence, AnalysisError> => {
-  // Project source JSON before interpreting any provider-owned discriminants.
   keepIncompleteObservation(
     error,
     errorOperation,
@@ -376,7 +361,6 @@ const retainBrowserObservation = (
   return err(error);
 };
 
-/** Each cleanup owner can become the selected error after cleanup succeeds. */
 const promoteBrowserObservation = (
   partial: NonNullable<AnalysisError["partialObservation"]>,
   input: InspectWebPageInput | AnalyzeWebBundleInput,

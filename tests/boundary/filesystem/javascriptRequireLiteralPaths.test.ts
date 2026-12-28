@@ -30,7 +30,6 @@ const analyze = async (root: string) => {
 const analyzeLoaderSuffixCase = async () => {
   const root = await createTestTempDirectory("rea-require-suffix-case-");
   const javascript = 'module.exports = { loadedBy: "javascript" };';
-  // Case-insensitive hosts cannot hold both spellings in one directory.
   await mkdir(join(root, "lower"));
   await Promise.all([
     writeFile(
@@ -44,7 +43,6 @@ const analyzeLoaderSuffixCase = async () => {
     writeFile(join(root, "lower", "data.json"), '{"loadedBy":"json"}'),
     writeFile(join(root, "lower", "addon.node"), Buffer.from([0, 1, 2, 3])),
   ]);
-  // Node matches registered loader extensions case-sensitively.
   const nodeRequire = createRequire(join(root, "main.cjs"));
   expect(nodeRequire("./data.JSON")).toEqual({ loadedBy: "javascript" });
   expect(nodeRequire("./addon.NODE")).toEqual({ loadedBy: "javascript" });
@@ -210,7 +208,6 @@ describe("literal CommonJS percent bytes in application graphs", () => {
       "./pkg",
       "dep/lit%2eb",
     ];
-    // CommonJS reads %2e%2e as a directory name, never as a parent segment.
     const literalSegment = "./%2e%2e/escape";
     for (const [path, text] of Object.entries(files)) {
       await mkdir(dirname(join(root, path)), { recursive: true });

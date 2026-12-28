@@ -18,8 +18,6 @@ const { browserStepArtifactsSchema } = await load(
 const { sanitizeBrowserUrl } = await load("domain/browserObservation.js");
 const { AnalysisCancelledError } = await load("domain/analysisErrorCore.js");
 
-// No Chromium process or profile is created. The real provider and cleanup
-// owner manage a controlled session; only the public CLI receives OS signals.
 class ControlledSession {
   mode = "launch";
   processOwnership = "provider-owned";

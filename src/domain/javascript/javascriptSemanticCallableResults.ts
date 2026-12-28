@@ -2,7 +2,6 @@ import * as t from "@babel/types";
 
 import { childNodes } from "./javascriptSemanticTraversal.js";
 
-/** One direct return or yield, excluding every nested callable. */
 export interface SemanticCallableResultExpression {
   readonly node: t.Node | null;
   readonly site: t.Node;
@@ -10,15 +9,11 @@ export interface SemanticCallableResultExpression {
   readonly delegated: boolean;
 }
 
-// Syntax is immutable across the static and semantic passes. These are source
-// expressions, independent of changing binding, mutation or invocation facts.
-// Weak keys keep retained results within the lifetime of their parsed AST.
 const resultExpressions = new WeakMap<
   t.Node,
   readonly SemanticCallableResultExpression[]
 >();
 
-/** Collect direct result syntax without executing or evaluating a callable. */
 export const semanticCallableResultExpressions = (
   callable: t.Node,
 ): readonly SemanticCallableResultExpression[] => {
@@ -66,7 +61,6 @@ export const semanticCallableResultExpressions = (
   return output;
 };
 
-/** A callable's direct invocation result differs from its body result syntax. */
 export const semanticCallableResultKind = (
   callable: t.Node,
 ): "value" | "promise" | "iterator" | "async-iterator" => {

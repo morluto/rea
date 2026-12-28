@@ -15,7 +15,6 @@ cliTest(
     const root = await createTestTempDirectory("rea-zip-case-extraction-");
     const archivePath = join(root, "case.zip");
     const writer = new ZipWriter(new Uint8ArrayWriter());
-    // 50 pairs that collide under case folding, as R8-shrunk resources do.
     for (let index = 0; index < 50; index += 1)
       for (const name of [
         `res/-A${String(index)}.xml`,
@@ -47,7 +46,6 @@ cliTest(
         "Logical path res/-A0.xml collides under English (en-US) Unicode case folding with res/-a0.xml",
       ),
     ]);
-    // The extraction's own list counts them instead of repeating each one.
     expect(extraction.limitations).toContain(
       "100 extracted file(s) carry their inventory occurrence's limitations in artifacts[].limitations.",
     );

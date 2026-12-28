@@ -23,7 +23,6 @@ it("uses the layout's existing representation capacity instead of an independent
     value: 1,
   });
 
-  // Earlier facets of the same inspection leave under 576 bytes available.
   managedDecodeBudget(alreadyUsed).reserve(3520, null);
   const read = createManagedFieldConstantReader(bytes, alreadyUsed, []);
   expect(() => read(1, 0x8056)).toThrow(

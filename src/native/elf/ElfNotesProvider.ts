@@ -1,17 +1,13 @@
 import { inspectElfArtifact } from "./elfArtifactInspection.js";
-import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
 import {
-  projectStableArtifactFailure,
-  closeArtifactResources,
+  closeArtifactScope,
   yieldArtifactRead,
-  artifactFilePrimaryFacts,
   ArtifactResourceScope,
 } from "../../resources/index.js";
 import type { ElfNotesPort } from "../../ports/binaryDiagnostics/ElfNotesPort.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
-import { classifyProviderFailure } from "../../providers/classifyProviderFailure.js";
-import { offlineArtifactFailureDialect } from "../../providers/offlineArtifactFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
+import { projectOfflineArtifactFailure } from "../../providers/classifyProviderFailure.js";
 import {
   projectZstandardFrameAllowance,
   ZstandardFrameAllowanceError,
@@ -28,17 +24,12 @@ import { parseElfNotesFromHandle } from "./ElfNoteParser.js";
 
 const OPERATION = "inspect_elf_notes";
 
-/** Portable parser over one bounded, identity-checked regular file. */
 export class ElfNotesProvider implements ElfNotesPort {
   readonly identity = ELF_NOTES_PROVIDER;
   readonly #resources = new ArtifactResourceScope();
 
   close(): Promise<void> {
-    return closeArtifactResources(
-      () => this.#resources.close(),
-      ELF_NOTES_PROVIDER,
-      OPERATION,
-    );
+    return closeArtifactScope(this.#resources, ELF_NOTES_PROVIDER, OPERATION);
   }
 
   async inspect(input: InspectElfNotesInput, options?: ExecutionOptions) {
@@ -62,10 +53,9 @@ const elfNotesFailure = (
   observed?: { readonly sha256: string; readonly bytes: number },
   completed?: ElfNotes,
 ) => {
-  const facts = artifactFilePrimaryFacts(cause);
-  const primary = classifyProviderFailure(
-    facts.cause,
-    offlineArtifactFailureDialect(facts, {
+  return projectOfflineArtifactFailure(
+    cause,
+    {
       providerId: ELF_NOTES_PROVIDER.id,
       operation: OPERATION,
       path: input.path,
@@ -80,34 +70,15 @@ const elfNotesFailure = (
               input,
               ELF_NOTES_READ_BUDGETS,
             ),
-      fileSize: (failure) =>
-        parseLimitConstraint(
-          OPERATION,
-          "file-size",
-          decodeLimit(
-            "elf-notes",
-            failure.message,
-            { name: "max_file_bytes", maximum: input.max_file_bytes },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: elfReadBudgetLimit(
-              ELF_NOTES_READ_BUDGETS,
-              "max_file_bytes",
-              input.max_file_bytes,
-            ),
-          },
+      fileSize: artifactFileSizeConstraintFor(OPERATION, "elf-notes", () =>
+        elfReadBudgetLimit(
+          ELF_NOTES_READ_BUDGETS,
+          "max_file_bytes",
+          input.max_file_bytes,
         ),
-    }),
-  );
-  if (completed !== undefined) primary.retainPartialObservation(completed);
-  return projectStableArtifactFailure(
-    cause,
-    primary,
-    input.path,
-    ELF_NOTES_PROVIDER.id,
-    OPERATION,
+      ),
+    },
     observed,
+    completed,
   );
 };

@@ -19,38 +19,6 @@ const { parseSkillManifestMetadata } = await importVerifierSource(
   import.meta.url,
 );
 
-const { evaluateCodexEvents } = await tsImport(
-  new URL("../tests/evaluation/model-evals/CodexAgentEval.ts", import.meta.url)
-    .href,
-  import.meta.url,
-);
-const { MISSING_TARGET_SCENARIO, nativeProviderScenario } = await tsImport(
-  new URL(
-    "../tests/evaluation/model-evals/AgentEvaluationScenarios.ts",
-    import.meta.url,
-  ).href,
-  import.meta.url,
-);
-const {
-  createAgentEvaluationFixtures,
-  agentFixtureClaims,
-  agentFixtureAnswerInstructions,
-} = await tsImport(
-  new URL(
-    "../tests/evaluation/model-evals/AgentEvaluationFixtures.ts",
-    import.meta.url,
-  ).href,
-  import.meta.url,
-);
-const { assertAgentEvaluationReportPassed, summarizeAgentEvaluation } =
-  await tsImport(
-    new URL(
-      "../tests/evaluation/model-evals/AgentEvaluationReport.ts",
-      import.meta.url,
-    ).href,
-    import.meta.url,
-  );
-
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const verifierRun = createVerifierRun();
 const timeoutMs = Number(process.env.REA_AGENT_EVAL_TIMEOUT_MS ?? 480_000);
@@ -59,14 +27,11 @@ const optionalModel = process.env.REA_AGENT_EVAL_MODEL;
 
 if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 10_000)
   throw new Error("REA_AGENT_EVAL_TIMEOUT_MS must be an integer >= 10000");
-// Codex refuses helper aliases when CODEX_HOME is under the OS temp directory.
-// Keep the disposable account in a private cache, then release the owned run.
 const evaluationParent = resolve(
   process.env.REA_AGENT_EVAL_ROOT ??
     join(homedir(), ".cache", "rea-agent-evaluations"),
 );
 await mkdir(evaluationParent, { recursive: true, mode: 0o700 });
-// Codex and its tools create files beneath the run, so it is a plain directory.
 const evaluation = await VerifierFixture.open({
   prefix: "run-",
   parent: evaluationParent,
@@ -110,6 +75,40 @@ const { runCodex, runProcess, readCommandVersion } = commands;
 await withVerifierCleanup(
   async () => {
     const codexVersion = await readCommandVersion(codex);
+    const { evaluateCodexEvents } = await tsImport(
+      new URL(
+        "../tests/evaluation/model-evals/CodexAgentEval.ts",
+        import.meta.url,
+      ).href,
+      import.meta.url,
+    );
+    const { MISSING_TARGET_SCENARIO, nativeProviderScenario } = await tsImport(
+      new URL(
+        "../tests/evaluation/model-evals/AgentEvaluationScenarios.ts",
+        import.meta.url,
+      ).href,
+      import.meta.url,
+    );
+    const {
+      createAgentEvaluationFixtures,
+      agentFixtureClaims,
+      agentFixtureAnswerInstructions,
+    } = await tsImport(
+      new URL(
+        "../tests/evaluation/model-evals/AgentEvaluationFixtures.ts",
+        import.meta.url,
+      ).href,
+      import.meta.url,
+    );
+    const { assertAgentEvaluationReportPassed, summarizeAgentEvaluation } =
+      await tsImport(
+        new URL(
+          "../tests/evaluation/model-evals/AgentEvaluationReport.ts",
+          import.meta.url,
+        ).href,
+        import.meta.url,
+      );
+
     await Promise.all([
       mkdir(fixtureRoot, { recursive: true }),
       mkdir(account),
@@ -125,7 +124,6 @@ await withVerifierCleanup(
       await chmod(authPath, 0o600);
     } catch (cause) {
       if (cause?.code !== "ENOENT") throw cause;
-      // Environment/API-key authentication can work without a local auth file.
     }
     await writeFile(
       join(codexHome, "config.toml"),
@@ -165,6 +163,7 @@ await withVerifierCleanup(
         .filter((value) => value.length > 0),
     );
     const targets = await createTargets(
+      createAgentEvaluationFixtures,
       fixtureRoot,
       requestedScenarioIds.size === 0 || requestedScenarioIds.has("managed"),
     );
@@ -325,8 +324,6 @@ await withVerifierCleanup(
           ...(fixtureClaims === undefined ? {} : { fixtureClaims }),
         },
       );
-      // Fixtures are deliberately visible beside prior investigation artifacts.
-      // Their existence does not identify the unnamed app in this request.
       const targetClarificationPassed =
         scenario.expectedFirstTool === null
           ? scenario.validTargetClarification(metrics.finalMessage)
@@ -399,7 +396,11 @@ await withVerifierCleanup(
   ],
 );
 
-async function createTargets(root, includeManaged) {
+async function createTargets(
+  createAgentEvaluationFixtures,
+  root,
+  includeManaged,
+) {
   const fixtures = await createAgentEvaluationFixtures(root, repositoryRoot);
   const largeJavascript = join(root, "large-app");
   await mkdir(join(largeJavascript, "lib"), { recursive: true });

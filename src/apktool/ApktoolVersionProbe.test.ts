@@ -151,7 +151,6 @@ it("keeps unresolved probe cleanup typed when the launcher overflows its output"
     "process-group:7",
   ]);
 
-  // Both provider entry points report the unresolved processes as cleanup.
   const command =
     process.platform === "win32"
       ? "C:\\opt\\apktool\\apktool"

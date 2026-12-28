@@ -251,6 +251,57 @@ it.each(["UTF-8", "UTF-16le", "UTF-16be"])(
   },
 );
 
+it.each(["UTF-16le", "UTF-16be"])(
+  "keeps %s names apart when their characters share a low byte with ASCII letters",
+  async (encoding) => {
+    const path = await createDatabase(`
+      PRAGMA encoding = '${encoding}';
+      CREATE TABLE "\u0141_table"(id INTEGER);
+      CREATE TABLE "\u0161_table"(id INTEGER);
+      CREATE TRIGGER first_trigger AFTER INSERT ON "\u0141_TABLE" BEGIN SELECT 1; END;
+      CREATE TRIGGER second_trigger AFTER INSERT ON "\u0161_TABLE" BEGIN SELECT 1; END;
+    `);
+    expect(inspectFixture(path).schema.triggers).toEqual([
+      { name: "first_trigger", table: "\u0141_table" },
+      { name: "second_trigger", table: "\u0161_table" },
+    ]);
+  },
+);
+
+it("reads a table whose U+FFFD name matches the replacement text of malformed bytes", async () => {
+  const path = await createDatabase(`
+    CREATE TABLE "col"(id INTEGER PRIMARY KEY, value TEXT) WITHOUT ROWID, STRICT;
+    INSERT INTO "col" VALUES(1, 'unrelated');
+    CREATE TABLE "\ufffdol"(value TEXT);
+    INSERT INTO "\ufffdol" VALUES('selected');
+  `);
+  const bytes = await readFile(path);
+  let changed = 0;
+  for (
+    let at = bytes.indexOf("col");
+    at !== -1;
+    at = bytes.indexOf("col", at + 1)
+  ) {
+    bytes[at] = 0xff;
+    changed += 1;
+  }
+  expect(changed).toBeGreaterThanOrEqual(2);
+  await writeFile(path, bytes);
+  const result = inspectFixture(path, { table: "\ufffdol", row_limit: 1 });
+  expect(result.schema.tables).toMatchObject([
+    {
+      name: "\ufffdol",
+      without_rowid: false,
+      strict: false,
+      column_count: 1,
+      columns_completeness: "complete",
+    },
+  ]);
+  expect(result.rows?.values).toMatchObject([
+    [{ type: "text", value: "selected" }],
+  ]);
+});
+
 it("counts schema names once when enforcing the complete reply budget", async () => {
   const names = Array.from(
     { length: 48 },
@@ -351,54 +402,28 @@ it("keeps unrelated catalog names outside the selected-table reply budget", asyn
     );
 });
 
-it.each(["inventory", "selected_table", "database"] as const)(
-  "reads sqlite_schema rows using PRAGMA row-source facts in %s scope",
-  async (schema_scope) => {
+it.each(
+  (["inventory", "selected_table", "database"] as const).flatMap(
+    (schema_scope) =>
+      ["sqlite_schema", "sqlite_master"].map((table) => ({
+        schema_scope,
+        table,
+      })),
+  ),
+)(
+  "reads $table rows in $schema_scope scope",
+  async ({ schema_scope, table }) => {
     const path = await createDatabase(
       "CREATE TABLE records(id INTEGER); INSERT INTO records VALUES (1);",
     );
     const result = inspectFixture(path, {
-      table: "sqlite_schema",
+      table,
       columns: ["name", "type"],
       schema_scope,
     });
 
     expect(result.rows).toMatchObject({
-      table: "sqlite_schema",
-      columns: ["name", "type"],
-      values: [
-        [
-          { type: "text", value: "records" },
-          { type: "text", value: "table" },
-        ],
-      ],
-    });
-    expect(result.schema.tables).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "sqlite_schema" }),
-      ]),
-    );
-  },
-);
-
-it.each(["inventory", "selected_table", "database"] as const)(
-  "reads the documented sqlite_master spelling in %s scope",
-  async (schema_scope) => {
-    // "Alternative Names" in the schema-table documentation: `sqlite_master` works anywhere,
-    // while the two `sqlite_temp_*` spellings only resolve for the TEMP database. PRAGMA
-    // inventory lists the catalog under its canonical spelling only, so the row source has to
-    // resolve the alias before its exact-name lookup.
-    const path = await createDatabase(
-      "CREATE TABLE records(id INTEGER); INSERT INTO records VALUES (1);",
-    );
-    const result = inspectFixture(path, {
-      table: "sqlite_master",
-      columns: ["name", "type"],
-      schema_scope,
-    });
-
-    expect(result.rows).toMatchObject({
-      table: "sqlite_master",
+      table,
       columns: ["name", "type"],
       order: "rowid",
       values: [
@@ -408,11 +433,8 @@ it.each(["inventory", "selected_table", "database"] as const)(
         ],
       ],
     });
-    // The catalog still has no self-row: the alias does not invent a declaration.
     expect(result.schema.tables).not.toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ name: "sqlite_master" }),
-      ]),
+      expect.arrayContaining([expect.objectContaining({ name: table })]),
     );
   },
 );
@@ -420,7 +442,6 @@ it.each(["inventory", "selected_table", "database"] as const)(
 it.each(["sqlite_temp_schema", "sqlite_temp_master", "SQLITE_MASTER"] as const)(
   "still refuses the spelling %s that does not resolve in this schema",
   async (table) => {
-    // The TEMP-only spellings and a case variant are not the documented anywhere-alias.
     const path = await createDatabase("CREATE TABLE records(id INTEGER);");
     expect(() => inspectFixture(path, { table })).toThrowError(
       expect.objectContaining({
@@ -525,6 +546,64 @@ it("reports additional rows without expanding an unselected generated cell", asy
   });
 });
 
+it.each(["UTF-16le", "UTF-16be"])(
+  "returns large %s blob and text cells when each page fits the reply budget",
+  async (encoding) => {
+    const count = 5 * 1024 * 1024;
+    const path = await createDatabase(`
+      PRAGMA encoding='${encoding}';
+      CREATE TABLE records(payload);
+      INSERT INTO records VALUES (zeroblob(${String(count)})),
+        (replace(hex(zeroblob(${String(count / 2)})), '00', 'a'));
+    `);
+    const read = (row_offset: number) =>
+      inspectFixture(path, { table: "records", row_limit: 1, row_offset }).rows
+        ?.values[0]?.[0];
+    const blob = read(0);
+    if (blob?.type !== "blob") throw new Error("Expected a BLOB cell");
+    expect(blob.hex.length).toBe(count * 2);
+    expect(/^0+$/u.test(blob.hex)).toBe(true);
+    const text = read(1);
+    if (text?.type !== "text") throw new Error("Expected a TEXT cell");
+    expect(text.value === "a".repeat(count / 2)).toBe(true);
+    expect(
+      text.bytes_hex ===
+        (encoding === "UTF-16le" ? "6100" : "0061").repeat(count / 2),
+    ).toBe(true);
+  },
+);
+
+it.each([
+  { sampleBytes: 1024, count: 2048 },
+  { sampleBytes: 1024 * 1024, count: 2 },
+])(
+  "counts JSON escapes across $count selected rows with $sampleBytes text bytes each",
+  async ({ sampleBytes, count }) => {
+    const path = await createDatabase(`
+      CREATE TABLE records(payload TEXT);
+      WITH RECURSIVE
+        entries(id) AS (
+          VALUES(1) UNION ALL SELECT id + 1 FROM entries WHERE id < ${String(count)}
+        ),
+        sample(value) AS (
+          SELECT replace(hex(zeroblob(${String(sampleBytes)})), '00', char(1))
+        )
+      INSERT INTO records SELECT value FROM entries CROSS JOIN sample;
+    `);
+    const selected = { table: "records" };
+    const single = inspectFixture(path, { ...selected, row_limit: 1 }).rows;
+    expect(single).toMatchObject({ returned_rows: 1, truncated: true });
+    const cell = single?.values[0]?.[0];
+    if (cell?.type !== "text")
+      throw new Error("Expected the escaped text cell");
+    expect(cell.value.length).toBe(sampleBytes);
+    expect(cell.value.charCodeAt(0)).toBe(1);
+    expect(() =>
+      inspectFixture(path, { ...selected, row_limit: count }),
+    ).toThrowError(expect.objectContaining({ reason: "output-limit" }));
+  },
+);
+
 it("rejects the combined representation of individually small generated cells", async () => {
   const columns = Array.from(
     { length: 6 },
@@ -550,8 +629,6 @@ it("attributes compile and row evaluation errors to each failing generated colum
   const workspace = await createTestWorkspace("rea-sqlite-evaluation-");
   onTestFinished(() => removeTestWorkspace(workspace.root));
   const path = workspace.path("private.db");
-  // Writable schema plants an expression that fails only for the second
-  // stored row; virtual cells are not stored, so record layout is unchanged.
   const producer = new DatabaseSync(path, { defensive: false });
   try {
     producer.function("application_digest", { deterministic: true }, (value) =>
@@ -594,12 +671,10 @@ it("attributes compile and row evaluation errors to each failing generated colum
     message: `${prefix}"field": malformed JSON`,
     readableColumns: ["id"],
   });
-  // With no readable selection left, stored columns remain available without evaluation.
   expect(failure({ columns: ["digest"] })).toMatchObject({
     message: `${prefix}"digest": unknown function: application_digest()`,
     readableColumns: ["id", "payload", "stored_digest"],
   });
-  // Only sampled rows are evaluated, and stored or built-in generated cells are read.
   expect(
     inspectFixture(path, {
       table: "t",
@@ -627,7 +702,6 @@ const createApplicationDatabase = async (
   const path = workspace.path("private.db");
   const producer = new DatabaseSync(path);
   try {
-    // The producing application supplies a function REA's connection lacks.
     producer.function("application_digest", { deterministic: true }, (value) =>
       String(value),
     );
@@ -695,7 +769,6 @@ it("recommends stored columns outside an inventory-scope selection without decod
       readableColumns: ["id", "payload"],
     }),
   );
-  // The recommended stored columns are themselves selectable in the same scope.
   expect(
     inspectFixture(path, {
       table: "t",
@@ -760,8 +833,6 @@ it("pages a rowid table in rowid order without repeating or dropping rows", asyn
     truncated: false,
     next_row_offset: null,
   });
-  // Reading every page once must reproduce the table exactly: asserting only
-  // counts and offsets would pass even if a page repeated the first rows.
   expect(
     [first, second, last].flatMap((page) =>
       (page.rows?.values ?? []).map(rowValues),
@@ -793,15 +864,11 @@ it("orders by a free rowid spelling when a virtual generated column shadows one"
     columns: ["name"],
     row_limit: 20,
   });
-  // Rowid order is insertion order, which the generated expression reverses.
   expect(result.rows).toMatchObject({ order: "rowid" });
   expect(result.rows?.values.map(rowValues)).toEqual([["b"], ["a"]]);
 });
 
 it("does not decode an unselected malformed primary-key name on a rowid table", async () => {
-  // `key` is the declared primary key, but a rowid table orders by an alias, so
-  // its name never reaches ORDER BY. A selection that omits it must stay
-  // readable even when the stored name is not valid UTF-8.
   const path = await createApplicationDatabase(
     `CREATE TABLE wide("key" INTEGER PRIMARY KEY, label TEXT);
      INSERT INTO wide("key", label) VALUES (1, 'a'), (2, 'b');`,
@@ -830,7 +897,6 @@ it("orders a WITHOUT ROWID table by its primary key, including DESC direction an
     INSERT INTO ordered VALUES (1, 'b'), (3, 'a'), (2, 'c'), (3, 'd');`);
   const result = inspectFixture(path, { table: "ordered", row_limit: 20 });
   expect(result.rows).toMatchObject({ order: "primary_key", truncated: false });
-  // k DESC, then label in its declared NOCASE order for equal keys.
   expect(result.rows?.values.map(rowValues)).toEqual([
     ["3", "a"],
     ["3", "d"],
@@ -840,22 +906,15 @@ it("orders a WITHOUT ROWID table by its primary key, including DESC direction an
 });
 
 it("keeps repeated primary-key terms in the order the index states them", async () => {
-  // PRIMARY KEY(a COLLATE BINARY, a COLLATE NOCASE DESC) is a valid composite
-  // key; collapsing the two terms to one column would advertise a unique order
-  // the key does not establish and read the offset window out of order.
   const path = await createDatabase(`
     CREATE TABLE repeated(a TEXT, PRIMARY KEY(a COLLATE BINARY, a COLLATE NOCASE DESC)) WITHOUT ROWID;
     INSERT INTO repeated VALUES ('A'), ('a'), ('B');`);
   const result = inspectFixture(path, { table: "repeated", row_limit: 20 });
   expect(result.rows).toMatchObject({ order: "primary_key" });
-  // BINARY order over the whole key: A (65), B (66), then a (97). Dropping the
-  // first term would sort by NOCASE DESC instead and put B first.
   expect(result.rows?.values.map(rowValues)).toEqual([["A"], ["B"], ["a"]]);
 });
 
 it("orders by the first rowid spelling the table leaves unshadowed", async () => {
-  // Declaring `rowid` makes that spelling resolve to the stored column, so
-  // ORDER BY rowid would sort by a non-unique value instead of the row id.
   const path =
     await createDatabase(`CREATE TABLE shadowed(rowid TEXT, value TEXT);
     INSERT INTO shadowed(rowid, value) VALUES ('z', 'first'), ('a', 'second'), ('z', 'third');`);
@@ -875,8 +934,6 @@ it("orders by the first rowid spelling the table leaves unshadowed", async () =>
     row_limit: 2,
     row_offset: first.rows?.next_row_offset ?? 0,
   });
-  // The page continues in insertion order rather than re-sorting by the text
-  // column that shadows `rowid`.
   expect(second.rows?.values.map(rowValues)).toEqual([["z", "third"]]);
 });
 
@@ -1012,6 +1069,27 @@ it("classifies SQLite's result-column capacity refusal without blaming the datab
       selectedColumns: engineColumnLimit + 1,
       engineColumnLimit,
       message: expect.stringContaining("too many columns in result set"),
+    }),
+  );
+});
+
+it("reports more inventory columns than bind parameters as the same capacity refusal", async () => {
+  const path = await createDatabase("CREATE TABLE records(value TEXT);");
+  const reader = new DatabaseSync(path, { readOnly: true });
+  onTestFinished(() => reader.close());
+  const { column: engineColumnLimit, variableNumber } = reader.limits;
+  const selectedColumns = Math.max(variableNumber, engineColumnLimit) + 1;
+  expect(() =>
+    inspectFixture(path, {
+      table: "records",
+      schema_scope: "inventory",
+      columns: Array.from({ length: selectedColumns }, () => "value"),
+    }),
+  ).toThrow(
+    expect.objectContaining({
+      reason: "column-limit",
+      selectedColumns,
+      engineColumnLimit,
     }),
   );
 });
@@ -1265,8 +1343,6 @@ describe("SQLite lenient text decoder isolation across cells", () => {
         const index = raw.indexOf(needle);
         expect(index).toBeGreaterThanOrEqual(0);
         expect(raw.indexOf(needle, index + 1)).toBe(-1);
-        // Shrink `first` from 4 bytes ('AB') to 3 odd bytes while expanding
-        // `pad` from a 2-byte to a 3-byte integer so the record size holds.
         raw[index + 2] = 0x13;
         raw[index + 3] = 0x03;
         await writeFile(path, raw);
@@ -1309,4 +1385,106 @@ describe("SQLite lenient text decoder isolation across cells", () => {
       ]);
     },
   );
+});
+
+it("omits index terms by default and returns ordered pragma_index_xinfo terms when opted in", async () => {
+  const path = await createDatabase(`
+    CREATE TABLE items(team TEXT, key TEXT, note TEXT, UNIQUE(team, key));
+    CREATE INDEX items_expr ON items(lower(note) COLLATE NOCASE DESC, team);
+    CREATE TABLE other(code TEXT UNIQUE);
+  `);
+
+  const defaultResult = inspectFixture(path, { schema_scope: "database" });
+  expect(defaultResult.schema.indexes.length).toBeGreaterThanOrEqual(3);
+  for (const index of defaultResult.schema.indexes) {
+    expect(index.terms).toBeUndefined();
+    expect("terms" in index).toBe(false);
+  }
+
+  const expanded = inspectFixture(path, {
+    schema_scope: "database",
+    include_index_terms: true,
+  });
+  const autoUnique = expanded.schema.indexes.find(
+    (index) => index.table === "items" && index.sql === null,
+  );
+  expect(autoUnique).toBeDefined();
+  expect(autoUnique?.terms).toEqual([
+    {
+      seqno: 0,
+      cid: 0,
+      name: "team",
+      desc: false,
+      collation: "BINARY",
+      key: true,
+    },
+    {
+      seqno: 1,
+      cid: 1,
+      name: "key",
+      desc: false,
+      collation: "BINARY",
+      key: true,
+    },
+    {
+      seqno: 2,
+      cid: -1,
+      name: null,
+      desc: false,
+      collation: "BINARY",
+      key: false,
+    },
+  ]);
+
+  const exprIndex = expanded.schema.indexes.find(
+    (index) => index.name === "items_expr",
+  );
+  expect(exprIndex?.terms).toEqual([
+    {
+      seqno: 0,
+      cid: -2,
+      name: null,
+      desc: true,
+      collation: "NOCASE",
+      key: true,
+    },
+    {
+      seqno: 1,
+      cid: 0,
+      name: "team",
+      desc: false,
+      collation: "BINARY",
+      key: true,
+    },
+    {
+      seqno: 2,
+      cid: -1,
+      name: null,
+      desc: false,
+      collation: "BINARY",
+      key: false,
+    },
+  ]);
+
+  const selected = inspectFixture(path, {
+    table: "items",
+    schema_scope: "selected_table",
+    include_index_terms: true,
+  });
+  expect(
+    selected.schema.indexes.every((index) => index.table === "items"),
+  ).toBe(true);
+  expect(
+    selected.schema.indexes.every((index) => Array.isArray(index.terms)),
+  ).toBe(true);
+
+  const inventory = inspectFixture(path, {
+    schema_scope: "inventory",
+    include_index_terms: true,
+  });
+  expect(inventory.schema.indexes).toHaveLength(expanded.schema.indexes.length);
+  for (const index of inventory.schema.indexes) {
+    expect(index.sql).toBeUndefined();
+    expect(Array.isArray(index.terms)).toBe(true);
+  }
 });

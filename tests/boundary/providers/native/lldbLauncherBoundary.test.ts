@@ -43,13 +43,6 @@ const xcrunSelection = async (
 
 const commandLineToolsDirectory = "/Library/Developer/CommandLineTools";
 
-/**
- * Command Line Tools ignore TOOLCHAINS, so xcrun would select the installed
- * tool and these cases would run the host's real nm or LLDB instead. The skip
- * depends on that host fact rather than on the probe's outcome, so a broken
- * fixture or an Xcode that stops honoring external toolchains fails before
- * any case launches the installed tool.
- */
 const requireExternalToolchainSelection = async (
   context: Pick<TestContext, "skip">,
   bin: string,
@@ -81,8 +74,6 @@ const externalToolchain = async (
   const invocationPath = join(toolchain, "usr/bin", tool);
   const resolvedPath = join(root, "tool-implementation");
   await mkdir(dirname(invocationPath), { recursive: true });
-  // LLVM documents this external toolchain layout and selection mechanism:
-  // llvm/tools/xcode-toolchain/CMakeLists.txt. No installed toolchain is changed.
   await writeFile(
     join(toolchain, "Info.plist"),
     `<?xml version="1.0"?>
@@ -146,8 +137,6 @@ it.skipIf(process.platform !== "darwin")(
     const tool = await externalToolchain(context, root, "lldb");
     const child = join(dirname(tool.invocationPath), "safe-child.mjs");
     const readyPath = join(root, "ready.json");
-    // This producer launches no debugger or target. Its delayed self-exit also
-    // bounds the baseline regression's deliberately refused cleanup.
     await writeFile(
       child,
       `import { readFileSync, writeFileSync } from 'node:fs';
@@ -177,8 +166,6 @@ setTimeout(() => process.exit(0), 10000);
       resolvedPath: await realpath(tool.invocationPath),
       sha256: createHash("sha256").update(launcherText).digest("hex"),
     });
-    // Production discovery, acquisition and native process ownership terminate
-    // the real child reached through this caller-selected external toolchain.
     const tracer = new LldbCallTracer(environment);
     const controller = new AbortController();
     const reason = new Error("caller cancels the acquired wrapper fixture");
@@ -228,8 +215,6 @@ setTimeout(() => process.exit(0), 10000);
       controller.abort(reason);
       const closed = await tracer.close();
       if (!closed.ok && started !== undefined) {
-        // The unpatched implementation retains its exact owner until the safe
-        // fixture self-exits. Do not bypass ownership with an unverified PID kill.
         const pid = started.pid;
         await expect
           .poll(async () => await observeProcessStartIdentity(pid))
@@ -246,8 +231,6 @@ it.skipIf(process.platform !== "darwin")(
     const root = await createTestTempDirectory("rea-lldb-identity-");
     const tool = await externalToolchain(context, root, "lldb");
     const child = join(dirname(tool.invocationPath), "identity-child.mjs");
-    // The fixture publishes the PID of a process that has already exited, as
-    // a bridge would if its target vanished before the host read its identity.
     await writeFile(
       child,
       `import { spawnSync } from 'node:child_process';

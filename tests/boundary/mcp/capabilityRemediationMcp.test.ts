@@ -1,6 +1,5 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { afterAll, expect, it, onTestFinished } from "vitest";
 import { phaseGate } from "../../support/lifecycleHarness.js";
@@ -22,11 +21,11 @@ import { startJebMcpFixture } from "../../fixtures/jebMcp.js";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { linkFixtureClient } from "../../support/mcp/mcpFixture.js";
 
 const schemaValidation = createMcpSchemaValidation();
 afterAll(() => schemaValidation.clear());
 
-/** Read final capability discovery through the production MCP composition. */
 const discoverTools = async (environment: NodeJS.ProcessEnv) => {
   const { client, close } = await createApplicationMcpHarness({
     serverOptions: { environment },
@@ -126,8 +125,6 @@ it.skipIf(process.platform === "win32").each([
           available: false,
           remediation: expect.stringMatching(repair),
         });
-        // Independent of wording: the repair names the setting and matches
-        // the observed failure, not the other outcome's repair.
         expect(entry?.remediation).toContain(setting);
         expect(/execute permission/u.test(entry?.remediation ?? "")).toBe(
           selection === "non-executable",
@@ -147,7 +144,6 @@ it("returns an unready IDA registration's repair from an explicit open_binary se
   const ida = new IdaProvider(config.value, {}, () => {
     throw new Error("Selection must not connect to IDA");
   });
-  // The readiness owner is the oracle for the repair the caller receives.
   const owner = await ida.inspectAvailability();
   if (owner.status !== "unavailable")
     throw new Error("A missing registration must be unavailable");
@@ -156,12 +152,10 @@ it("returns an unready IDA registration's repair from an explicit open_binary se
     { kind: "session", session },
     { logger: silentLogger },
   );
-  const client = new Client(
-    { name: "selection-remediation", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
-  const [clientTransport, serverTransport] =
-    InMemoryTransport.createLinkedPair();
+  const client = await linkFixtureClient(server, {
+    name: "selection-remediation",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
@@ -170,8 +164,6 @@ it("returns an unready IDA registration's repair from an explicit open_binary se
     const released = await ida.closeOwnedResources();
     if (!released.ok) throw released.error;
   });
-  await server.connect(serverTransport);
-  await client.connect(clientTransport);
 
   const { error } = parseMcpToolError(
     (await client.callTool({
@@ -195,202 +187,73 @@ it("returns an unready IDA registration's repair from an explicit open_binary se
   });
 });
 
-it.skipIf(process.platform === "win32")(
-  "marks inspect_with_objdump unavailable in binary_session after launch failure and restores it after repair",
-  async () => {
-    const root = await createTestTempDirectory("rea-objdump-remediation-");
-    const missingCommand = join(root, "missing-objdump");
-    const { client, close } = await createApplicationMcpHarness({
-      serverOptions: {
-        environment: {
-          REA_OBJDUMP_COMMAND: missingCommand,
-        },
-      },
-      clientIdentity: { name: "objdump-remediation", version: "1" },
-      schemaValidator: schemaValidation,
-    });
-    try {
-      const initialSession = await client.callTool({
-        name: "binary_session",
-        arguments: { detail: "complete" },
-      });
-      expect(initialSession.isError).not.toBe(true);
-      const initialStatus = toolContract("binary_session").outputSchema.parse(
-        initialSession.structuredContent,
-      ).result;
-      const initialTools = new Map(
-        expandToolAvailability(
-          toolAvailabilityInventory.parse(initialStatus.tool_availability),
-        ).map((tool) => [tool.name, tool]),
-      );
-      expect(initialTools.get("inspect_with_objdump")).toMatchObject({
-        available: true,
-        reason: "available",
-        remediation: null,
-      });
-
-      const failed = (await client.callTool({
-        name: "inspect_with_objdump",
-        arguments: { operation: "architectures" },
-      })) as CallToolResult;
-      expect(failed.isError).toBe(true);
-      const parsedFailure = parseMcpToolError(failed);
-      expect(parsedFailure.error.code).toBe("capability_unavailable");
-      expect(parsedFailure.error.details).toMatchObject({
-        diagnostics: {
-          boundary: "provider-launch",
-          command: missingCommand,
-        },
-      });
-
-      const afterFailedSession = await client.callTool({
-        name: "binary_session",
-        arguments: { detail: "complete" },
-      });
-      expect(afterFailedSession.isError).not.toBe(true);
-      const afterFailedStatus = toolContract(
-        "binary_session",
-      ).outputSchema.parse(afterFailedSession.structuredContent).result;
-      const afterFailedTools = new Map(
-        expandToolAvailability(
-          toolAvailabilityInventory.parse(afterFailedStatus.tool_availability),
-        ).map((tool) => [tool.name, tool]),
-      );
-      expect(afterFailedTools.get("inspect_with_objdump")).toMatchObject({
-        available: false,
-        reason: "provider_unavailable",
-        remediation: expect.stringContaining("REA_OBJDUMP_COMMAND"),
-      });
-
-      await writeFile(missingCommand, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-
-      const retried = await client.callTool({
-        name: "inspect_with_objdump",
-        arguments: { operation: "architectures" },
-      });
-      expect(retried.isError).not.toBe(true);
-
-      const recoveredSession = await client.callTool({
-        name: "binary_session",
-        arguments: { detail: "complete" },
-      });
-      expect(recoveredSession.isError).not.toBe(true);
-      const recoveredStatus = toolContract("binary_session").outputSchema.parse(
-        recoveredSession.structuredContent,
-      ).result;
-      const recoveredTools = new Map(
-        expandToolAvailability(
-          toolAvailabilityInventory.parse(recoveredStatus.tool_availability),
-        ).map((tool) => [tool.name, tool]),
-      );
-      expect(recoveredTools.get("inspect_with_objdump")).toMatchObject({
-        available: true,
-        reason: "available",
-        remediation: null,
-      });
-    } finally {
-      await close();
-    }
+it.skipIf(process.platform === "win32").each([
+  {
+    tool: "inspect_with_objdump",
+    setting: "REA_OBJDUMP_COMMAND",
+    selection: () => ({ operation: "architectures" }),
+    details: {},
   },
-);
-
-it.skipIf(process.platform === "win32")(
-  "marks execute_rizin_command unavailable in binary_session after real target launch failure and restores it after repair",
-  async () => {
-    const root = await createTestTempDirectory("rea-rizin-remediation-");
+  {
+    tool: "execute_rizin_command",
+    setting: "REA_RIZIN_COMMAND",
+    selection: (path: string) => ({ path, command: "iI" }),
+    details: {
+      provider_id: "rizin",
+      diagnostics: { system_code: "ENOENT" },
+    },
+  },
+])(
+  "marks $tool unavailable in binary_session after a launch failure and restores it after repair",
+  async ({ tool, setting, selection, details }) => {
+    const root = await createTestTempDirectory("rea-launch-remediation-");
     const target = join(root, "sample.bin");
-    const missingRizin = join(root, "missing-rizin");
+    const missing = join(root, "missing-tool");
     await writeFile(target, new Uint8Array([0x7f, 0x45, 0x4c, 0x46]));
     const { client, close } = await createApplicationMcpHarness({
-      serverOptions: {
-        environment: {
-          REA_RIZIN_COMMAND: missingRizin,
-        },
-      },
-      clientIdentity: { name: "rizin-remediation", version: "1" },
+      serverOptions: { environment: { [setting]: missing } },
+      clientIdentity: { name: "launch-remediation", version: "1" },
       schemaValidator: schemaValidation,
     });
-    try {
-      const initialSession = await client.callTool({
+    const availability = async () => {
+      const session = await client.callTool({
         name: "binary_session",
         arguments: { detail: "complete" },
       });
-      expect(initialSession.isError).not.toBe(true);
-      const initialStatus = toolContract("binary_session").outputSchema.parse(
-        initialSession.structuredContent,
+      expect(session.isError).not.toBe(true);
+      const status = toolContract("binary_session").outputSchema.parse(
+        session.structuredContent,
       ).result;
-      const initialTools = new Map(
-        expandToolAvailability(
-          toolAvailabilityInventory.parse(initialStatus.tool_availability),
-        ).map((tool) => [tool.name, tool]),
-      );
-      expect(initialTools.get("execute_rizin_command")).toMatchObject({
-        available: true,
-        reason: "available",
-        remediation: null,
-      });
+      return expandToolAvailability(
+        toolAvailabilityInventory.parse(status.tool_availability),
+      ).find(({ name }) => name === tool);
+    };
+    const available = {
+      available: true,
+      reason: "available",
+      remediation: null,
+    };
+    const request = { name: tool, arguments: selection(target) };
+    try {
+      expect(await availability()).toMatchObject(available);
 
-      const failed = (await client.callTool({
-        name: "execute_rizin_command",
-        arguments: { path: target, command: "iI" },
-      })) as CallToolResult;
+      const failed = (await client.callTool(request)) as CallToolResult;
       expect(failed.isError).toBe(true);
-      const parsedFailure = parseMcpToolError(failed);
-      expect(parsedFailure.error.code).toBe("capability_unavailable");
-      expect(parsedFailure.error.details).toMatchObject({
-        provider_id: "rizin",
-        diagnostics: {
-          boundary: "provider-launch",
-          command: missingRizin,
-          system_code: "ENOENT",
-        },
+      const { error } = parseMcpToolError(failed);
+      expect(error.code).toBe("capability_unavailable");
+      expect(error.details).toMatchObject(details);
+      expect(error.details).toMatchObject({
+        diagnostics: { boundary: "provider-launch", command: missing },
       });
-
-      const afterFailedSession = await client.callTool({
-        name: "binary_session",
-        arguments: { detail: "complete" },
-      });
-      expect(afterFailedSession.isError).not.toBe(true);
-      const afterFailedStatus = toolContract(
-        "binary_session",
-      ).outputSchema.parse(afterFailedSession.structuredContent).result;
-      const afterFailedTools = new Map(
-        expandToolAvailability(
-          toolAvailabilityInventory.parse(afterFailedStatus.tool_availability),
-        ).map((tool) => [tool.name, tool]),
-      );
-      expect(afterFailedTools.get("execute_rizin_command")).toMatchObject({
+      expect(await availability()).toMatchObject({
         available: false,
         reason: "provider_unavailable",
-        remediation: expect.stringContaining("REA_RIZIN_COMMAND"),
+        remediation: expect.stringContaining(setting),
       });
 
-      await writeFile(missingRizin, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-
-      const retried = await client.callTool({
-        name: "execute_rizin_command",
-        arguments: { path: target, command: "iI" },
-      });
-      expect(retried.isError).not.toBe(true);
-
-      const recoveredSession = await client.callTool({
-        name: "binary_session",
-        arguments: { detail: "complete" },
-      });
-      expect(recoveredSession.isError).not.toBe(true);
-      const recoveredStatus = toolContract("binary_session").outputSchema.parse(
-        recoveredSession.structuredContent,
-      ).result;
-      const recoveredTools = new Map(
-        expandToolAvailability(
-          toolAvailabilityInventory.parse(recoveredStatus.tool_availability),
-        ).map((tool) => [tool.name, tool]),
-      );
-      expect(recoveredTools.get("execute_rizin_command")).toMatchObject({
-        available: true,
-        reason: "available",
-        remediation: null,
-      });
+      await writeFile(missing, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      expect((await client.callTool(request)).isError).not.toBe(true);
+      expect(await availability()).toMatchObject(available);
     } finally {
       await close();
     }

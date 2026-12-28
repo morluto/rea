@@ -2,11 +2,6 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-/**
- * Read contracts from the REA runtime a verifier launches, so catalog and
- * Evidence expectations describe that runtime rather than this checkout. Each
- * verifier keeps its own admission and compatibility checks.
- */
 export async function importSelectedRuntime(
   runtimeRoot,
   distModule,

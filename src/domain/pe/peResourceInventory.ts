@@ -1,10 +1,10 @@
-import { appendToMapList } from "../appendToMapList.js";
 import {
   PE_RESOURCE_DATA_ENTRY_BYTES,
   PE_RESOURCE_DIRECTORY_BYTES,
   PE_RESOURCE_ENTRY_BYTES,
   PE_RESOURCE_ENTRY_LIMIT,
   PE_RESOURCE_NAME_PREFIX_BYTES,
+  peResourceEntryFailure,
   peResourceRangeFits,
   readPeResourceDataEntryFacts,
   readPeResourceDirectoryFacts,
@@ -37,13 +37,11 @@ type Range = { offset: number; bytes: number };
 type OccupiedRange = Range & {
   kind: "directory" | "name" | "data-entry" | "payload";
 };
-/** Limit name of the retained resource metadata budget (`max_metadata_bytes`). */
 const METADATA_LIMIT = "pe_resource_metadata_bytes";
 const limit = (message: string, name: string, maximum: number): never => {
   throw decodeLimit("pe", message, { name, maximum });
 };
 
-/** The bound a PE resource decode limit constrains: retained metadata or directory entries. */
 export const peResourceLimitBoundary = (
   limit: LimitRef,
 ): ArtifactLimitBoundary | undefined =>
@@ -55,10 +53,6 @@ export const peResourceLimitBoundary = (
 const identityKey = (id: PeResourceIdentity): string =>
   id.kind === "id" ? `id:${String(id.id)}` : `name:${id.utf16le_hex}`;
 
-/**
- * Decode PE resources from a verified random-access source without buffering
- * the full PE image in memory.
- */
 export const parsePeResourcesFromSource = async (
   source: PrefixedByteSource,
   artifact: PeResources["artifact"],
@@ -87,7 +81,6 @@ export const parsePeResourcesFromSource = async (
   );
 };
 
-/** Decode entries from an admitted layout without requiring a carrier identity. */
 export const readPeResourceEntries = async (
   bytes: Buffer,
   layout: PeResourceLayout,
@@ -143,18 +136,13 @@ const parsePeResourceInventory = async (
     metadataBytes += projectedBytes;
   };
   const account = (value: unknown): void => {
-    // Rows are retained in arrays; reserve a separator along with each row.
     accountBytes(jsonByteLength(value, metadataBudget - metadataBytes - 1) + 1);
   };
   const reserveDecodedName = (utf16Units: number): void => {
-    // A JSON string can need six ASCII bytes per UTF-16 code unit (for example,
-    // a control character encoded as `\\u0000`). The original spelling and
-    // its hex form are both retained in the result.
     const projectedBytes = 10 * utf16Units + 256;
     ensureCapacity(projectedBytes);
   };
   const root = layout.size === 0 ? 0 : layout.map(layout.rva, layout.size);
-  // Farthest tree byte read, relative to the root, to compare with Size.
   let walked = 0;
   const relative = (at: number, length: number): number => {
     if (!peResourceRangeFits(at, length, layout.size))
@@ -207,6 +195,7 @@ const parsePeResourceInventory = async (
     path: PeResourceIdentity[],
     entryLocations: Range[],
     ancestors: ReadonlySet<number>,
+    lastBranch: boolean,
   ): Promise<void> => {
     if (ancestors.has(at)) peFailure("Cyclic PE resource directory.");
     const header = relative(at, PE_RESOURCE_DIRECTORY_BYTES);
@@ -216,13 +205,14 @@ const parsePeResourceInventory = async (
     const { namedEntries: named, idEntries: ids, entryCount: count } = facts;
     const entriesBytes = PE_RESOURCE_ENTRY_BYTES * count;
     relative(at, PE_RESOURCE_DIRECTORY_BYTES + entriesBytes);
-    if (count > maxEntries - examined)
-      limit(
-        "PE resource directory entry budget exceeded; no partial inventory was returned.",
-        PE_RESOURCE_ENTRY_LIMIT,
+    const required = examined + count;
+    if (required > maxEntries)
+      throw peResourceEntryFailure(
+        required,
         maxEntries,
+        lastBranch && path.length === 2 ? "exact" : "minimum",
       );
-    examined += count;
+    examined = required;
     const directory = {
       path,
       entry_locations: entryLocations,
@@ -263,7 +253,7 @@ const parsePeResourceInventory = async (
         );
       const identity = await readIdentity(record.identity);
       const key = identityKey(identity);
-      if (keys.has(key))
+      if (keys.has(key) && path.length < 2)
         peFailure("Duplicate identity within a resource directory.");
       keys.add(key);
       if (identity.kind === "id") {
@@ -282,7 +272,13 @@ const parsePeResourceInventory = async (
           peFailure(
             "Unsupported resource tree deeper than type/name/language.",
           );
-        await visit(offset, next, locations, nested);
+        await visit(
+          offset,
+          next,
+          locations,
+          nested,
+          lastBranch && index === count - 1,
+        );
       } else {
         if (next.length !== 3)
           peFailure(
@@ -320,7 +316,7 @@ const parsePeResourceInventory = async (
       }
     }
   };
-  if (layout.size > 0) await visit(0, [], [], new Set());
+  if (layout.size > 0) await visit(0, [], [], new Set(), true);
   rejectOverlappingRanges(occupied);
   const hashes = new Map<string, string>();
   for (const resource of resources) {
@@ -424,13 +420,17 @@ const rejectOverlappingRanges = (ranges: OccupiedRange[]): void => {
   }
 };
 
-const readIconGroups = async (
-  readBytes: (offset: number, length: number) => Promise<Buffer>,
-  resources: PeResources["resources"],
-  account: (value: unknown) => void,
-  ensureCapacity: (projectedBytes: number) => void,
-): Promise<PeResources["icon_groups"]> => {
-  const imagesById = new Map<number, PeResources["resources"]>();
+const indexIconImages = (resources: PeResources["resources"]) => {
+  const imagesById = new Map<
+    number,
+    {
+      readonly indices: number[];
+      readonly byLanguage: Map<
+        string,
+        PeResources["resources"][number] | "ambiguous"
+      >;
+    }
+  >();
   for (const resource of resources) {
     if (
       resource.type.kind !== "id" ||
@@ -438,9 +438,29 @@ const readIconGroups = async (
       resource.name.kind !== "id"
     )
       continue;
-    appendToMapList(imagesById, resource.name.id, resource);
+    let candidates = imagesById.get(resource.name.id);
+    if (candidates === undefined) {
+      candidates = { indices: [], byLanguage: new Map() };
+      imagesById.set(resource.name.id, candidates);
+    }
+    candidates.indices.push(resource.index);
+    const language = identityKey(resource.language);
+    candidates.byLanguage.set(
+      language,
+      candidates.byLanguage.has(language) ? "ambiguous" : resource,
+    );
   }
+  return imagesById;
+};
+
+const readIconGroups = async (
+  readBytes: (offset: number, length: number) => Promise<Buffer>,
+  resources: PeResources["resources"],
+  account: (value: unknown) => void,
+  ensureCapacity: (projectedBytes: number) => void,
+): Promise<PeResources["icon_groups"]> => {
   const groups: PeResources["icon_groups"] = [];
+  let imagesById: ReturnType<typeof indexIconImages> | undefined;
   for (const group of resources) {
     if (group.type.kind !== "id" || group.type.id !== 14) continue;
     const { offset, bytes: size } = group.payload.location;
@@ -464,18 +484,16 @@ const readIconGroups = async (
       true,
       "pe",
     );
+    const imagesByName = (imagesById ??= indexIconImages(resources));
+    const language = identityKey(group.language);
     const images: PeResources["icon_groups"][number]["images"] = [];
     for (let index = 0; index < count; index++) {
       const at = index * entryBytes;
       const id = reader.u16(at + 12);
-      const candidates = imagesById.get(id) ?? [];
-      const exact = candidates.find(
-        (resource) =>
-          identityKey(resource.language) === identityKey(group.language),
-      );
-      // Indices are uint32 values and each needs at most ten decimal digits
-      // plus a comma. Check the expanded candidate list before allocating it.
-      ensureCapacity(302 + candidates.length * 11);
+      const candidates = imagesByName.get(id);
+      const match = candidates?.byLanguage.get(language);
+      const exact = match === "ambiguous" ? undefined : match;
+      ensureCapacity(302 + (candidates?.indices.length ?? 0) * 11);
       const declaredBytes = reader.u32(at + 8);
       const image = {
         location: { offset: entriesOffset + at, bytes: entryBytes },
@@ -487,7 +505,7 @@ const readIconGroups = async (
         bit_count: reader.u16(at + 6),
         declared_bytes: declaredBytes,
         resource_id: id,
-        candidate_resource_indices: candidates.map(({ index }) => index),
+        candidate_resource_indices: candidates?.indices.slice() ?? [],
         same_language_resource_index: exact?.index ?? null,
         size_matches:
           exact === undefined

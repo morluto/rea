@@ -1,7 +1,6 @@
 import type { RawBinaryLoad } from "./binaryTargetTypes.js";
 import { admitRawBinary, parseRawBinaryEntryPoint } from "./rawBinary.js";
 
-/** The load raw-binary admission yields for a caller entry: file offset 0 maps at the entry. */
 export const rawLoadAtEntry = (entryPoint: string): RawBinaryLoad => {
   const parsed = parseRawBinaryEntryPoint(entryPoint);
   if (!parsed.ok) throw new Error(parsed.error);
@@ -12,7 +11,6 @@ export const rawLoadAtEntry = (entryPoint: string): RawBinaryLoad => {
   };
 };
 
-/** The first two M-profile vector-table words, little-endian. */
 export const vectorTableWords = (
   initialStackPointer: number,
   reset: number,
@@ -24,7 +22,6 @@ export const vectorTableWords = (
   return words;
 };
 
-/** The load admission yields for a selection, reading `words` when Reset comes from the vector table. */
 export const admittedRawLoad = (
   selection: Parameters<typeof admitRawBinary>[0],
   words?: Uint8Array,

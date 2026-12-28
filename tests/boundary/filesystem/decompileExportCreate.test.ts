@@ -4,8 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
-// Host filesystems cannot fail chmod on one new directory on demand; every
-// other creation step runs on the real filesystem.
 const failChmodFor = vi.hoisted(() => ({
   path: undefined as string | undefined,
   journalClose: undefined as string | undefined,
@@ -13,15 +11,9 @@ const failChmodFor = vi.hoisted(() => ({
   cleanupPath: undefined as string | undefined,
   beforeLeasePath: undefined as string | undefined,
   beforeLease: undefined as (() => Promise<void>) | undefined,
-  // Models a macOS virtiofs share: lstat reports a new inode for a directory
-  // after chmod changes its mode.
   renumberDirectories: false,
   renumbered: new Set<string>(),
-  // mkdir(0o700) cannot gain bits from umask, and the export root's chmod
-  // clears an inherited setgid bit before the functions directory is created.
-  // Set this to the mode left on that directory so the repair chmod runs.
   functionsCreateMode: undefined as number | undefined,
-  // After the functions directory is chmod'd, lstat reports a different device.
   swapFunctionsDevice: false,
 }));
 
@@ -89,7 +81,6 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     ) => {
       const created = await actual.mkdir(path, options);
       const mode = failChmodFor.functionsCreateMode;
-      // Bypass the chmod mock: this is the mode mkdir left, not a later repair.
       if (mode !== undefined && basename(String(path)) === "functions")
         await actual.chmod(path, mode);
       return created;
@@ -161,7 +152,6 @@ describe("decompile export creation", () => {
     expect(opened.ok).toBe(false);
     if (opened.ok) return;
     expect(opened.error.userMessage).toContain("could not be secured");
-    // A fresh export can be retried at the same path.
     await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
     failChmodFor.path = undefined;
     const retried = await DecompileExport.open({
@@ -179,7 +169,6 @@ describe("decompile export creation", () => {
     failChmodFor.cleanupPath = journal;
     let resumedTag: string | undefined;
     failChmodFor.beforeCleanup = async () => {
-      // The original header is valid when the competing run tries to resume.
       expect(
         JSON.parse((await readFile(journal, "utf8")).trim()),
       ).toMatchObject({ kind: "header" });
@@ -258,7 +247,6 @@ describe("decompile export creation", () => {
       const root = join(parent, "out");
       const functions = join(root, "functions");
       failChmodFor.renumberDirectories = true;
-      // setgid plus group read and execute: not the owner-only mode mkdir requested.
       failChmodFor.functionsCreateMode = 0o2750;
       failChmodFor.path = join(root, "decompile-journal.jsonl");
       const opened = await DecompileExport.open({
@@ -320,7 +308,6 @@ describe("decompile export creation", () => {
         expect((await lstat(functions)).isDirectory()).toBe(true);
         expect((await lstat(root)).isDirectory()).toBe(true);
       } finally {
-        // Restore the owned functions directory's identity before retrying cleanup.
         failChmodFor.renumbered.delete(functions);
         if (opened.ok) await opened.value.close();
         expect((await resources.closeFileResources()).ok).toBe(true);

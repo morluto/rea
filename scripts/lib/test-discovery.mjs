@@ -1,7 +1,6 @@
 import { relative, resolve } from "node:path";
 import { projectForTest } from "./test-projects.mjs";
 
-/** Compare actual Vitest discovery with repository-owned test paths. */
 export const compareTestDiscovery = (expectedPaths, discovery, root) => {
   if (!Array.isArray(discovery))
     throw new TypeError("Vitest file discovery must be an array");

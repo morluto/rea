@@ -1,3 +1,4 @@
+import { clientSystemEnvironment } from "./verify/clients/system-environment.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -39,6 +40,7 @@ await withVerifierFixture(
       HOME: home,
       USERPROFILE: home,
       CODEX_HOME: config,
+      ...clientSystemEnvironment,
       PATH: process.env.PATH,
       LANG: "en_US.UTF-8",
     };
@@ -111,7 +113,6 @@ await withVerifierFixture(
       );
       supervisor.dispose();
     });
-    // Codex app-server uses its own newline-framed protocol on this pipe.
     const lines = createInterface({
       input: owned.process.stdout,
       signal: AbortSignal.timeout(60_000),
@@ -168,7 +169,6 @@ await withVerifierFixture(
         }) + "\n",
       );
     } catch (cause) {
-      // Run after the supervisor drains stderr and before the fixture is removed.
       lab.releaseAfter(async () => {
         const path =
           process.env.REA_VERIFY_CODEX_FAILURE_PATH ??

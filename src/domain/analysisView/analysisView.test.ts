@@ -1,4 +1,9 @@
 import {
+  PAGED_TEXTS,
+  readProjectedPages,
+} from "../../../tests/support/viewPages.js";
+import {
+  boundedViewLimitationsSteps,
   boundedViewMessages,
   completeWithinViewCoverage,
   pageViewCoverage,
@@ -14,7 +19,7 @@ import { byteEntropySchema } from "../native/byteEntropy.js";
 import * as jsApplicationAnalysis from "../javascript/javascriptApplicationAnalysis.js";
 import {
   javascriptFactsViewRequestSchema,
-  projectJavaScriptFacts,
+  projectJavaScriptFactSteps,
 } from "./javascriptFactsView.js";
 import { functionDossierSchema } from "../native/functionDossier.js";
 import { ghidraFunctionDossier } from "../ghidraValues.fixture.js";
@@ -28,6 +33,7 @@ import {
   analysisViewLayoutFixture,
 } from "../../../tests/fixtures/analysisView.js";
 import {
+  createJavaScriptApplicationEdge,
   createJavaScriptApplicationGraph,
   createJavaScriptApplicationNode,
   createImmutableJavaScriptApplicationGraphSteps,
@@ -42,8 +48,13 @@ import {
   inspectAnalysisViewInputSchema,
   type AnalysisViewRequest,
 } from "./analysisViewRequest.js";
-import { ANALYSIS_VIEW_PAGE_BYTES } from "./analysisViewErrors.js";
 import { projectAnalysisView } from "./analysisView.js";
+import { AnalysisInputError } from "../analysisErrorCore.js";
+import { RETAINED_VIEW_OPERATIONS } from "./retainedViewOperations.js";
+import {
+  NATIVE_INVENTORY_OPERATIONS,
+  NATIVE_OBSERVATION_OPERATIONS,
+} from "../native/nativeOperations.js";
 import type { AnalysisViewParent } from "./analysisViewParent.js";
 import { analysisViewResultSchema } from "./analysisViewResult.js";
 
@@ -161,8 +172,6 @@ it("projects a compact analyze_function summary that validates and retains the d
 
 it("keeps omitted optional dossier records unknown in the analyze_function summary", () => {
   const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
-  // The fixture omits unresolved_calls and Swift literals, as IDA and Kuna
-  // dossiers and non-Swift targets do: their counts are unknown, not zero.
   const omitted = projectAnalysisView(nativeParent(dossier), {
     kind: "summary",
   });
@@ -217,7 +226,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
     value_flow_parameters: null,
     value_flow_parameter_uses: null,
   };
-  // IDA and Kuna dossiers record no value flow at all.
   const unrecorded = projectAnalysisView(
     nativeParent({ ...dossier, native_value_flow: null }),
     { kind: "summary" },
@@ -230,7 +238,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
     },
     unknowns: expect.arrayContaining(["native_value_flow was not recorded"]),
   });
-  // A Ghidra dossier can declare value flow unavailable with a reason.
   const unavailable = projectAnalysisView(
     nativeParent({
       ...dossier,
@@ -249,7 +256,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
       "native_value_flow unavailable: High p-code was not produced.",
     ]),
   });
-  // Available value flow keeps its observed counts, including empty ones.
   const available = projectAnalysisView(nativeParent(dossier), {
     kind: "summary",
   });
@@ -275,7 +281,6 @@ it("keeps value-flow counts unknown when value flow is unrecorded or unavailable
 });
 
 it("keeps provider-unavailable facets unknown in the analyze_function summary", () => {
-  // A Kuna-style dossier: empty rows with explicit unavailability for several facets.
   const dossier = functionDossierSchema.parse(ghidraFunctionDossier());
   const unsupported = {
     ...dossier,
@@ -310,7 +315,6 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
         incoming_references: null,
         outgoing_references: null,
         basic_blocks: null,
-        // Declared-available facets keep their observed counts.
         assembly: 2,
         callers: 0,
         referenced_strings: dossier.referenced_strings.length,
@@ -322,7 +326,6 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
       "cfg unavailable: Kuna exports no basic blocks.",
     ]),
   });
-  // A dossier that declares nothing reports null availability and plain counts.
   const { facet_availability: _declared, ...undeclared } = dossier;
   const silent = projectAnalysisView(nativeParent(undeclared), {
     kind: "summary",
@@ -331,6 +334,44 @@ it("keeps provider-unavailable facets unknown in the analyze_function summary", 
   expect(silent.value).toMatchObject({
     summary: { facet_availability: null, counts: { comments: 0 } },
   });
+});
+
+it("requires each retained view operation's declared parent Evidence predicate", () => {
+  const analysisParents = new Set<string>([
+    ...NATIVE_OBSERVATION_OPERATIONS,
+    ...NATIVE_INVENTORY_OPERATIONS,
+    "analyze_function",
+    "procedure_references",
+    "procedure_pseudo_code",
+    "inspect_native_instruction",
+    "trace_feature",
+    "batch_decompile",
+    "capture_native_ui_scenario",
+    "read_bytes",
+  ]);
+  const requiredPredicate = (operation: string) => {
+    const result = projectAnalysisView(
+      { ...nativeParent(), operation, predicateType: "rea.unrelated" },
+      { kind: "summary" },
+    );
+    if (result.ok || !(result.error instanceof AnalysisInputError))
+      return undefined;
+    const [issue] = result.error.issues;
+    return issue?.path.join(".") === "source.predicate_type"
+      ? issue.expected
+      : undefined;
+  };
+  for (const operation of Object.keys(RETAINED_VIEW_OPERATIONS))
+    expect({ operation, predicate: requiredPredicate(operation) }).toEqual({
+      operation,
+      predicate:
+        operation === "match_native_functions"
+          ? "rea.native-function-matching"
+          : analysisParents.has(operation)
+            ? "rea.analysis"
+            : undefined,
+    });
+  expect(requiredPredicate("unregistered_operation")).toBeUndefined();
 });
 
 it("rejects invalid native parents, unsupported source operations and singleton offsets", () => {
@@ -523,9 +564,20 @@ it.each(["inspect_binary_layout", "inspect_byte_entropy"] as const)(
 it("native pseudocode pages do not split surrogate pairs", () => {
   const original = functionDossierSchema.parse(ghidraFunctionDossier());
   const parent = nativeParent({ ...original, pseudocode: "ab😀cd" });
-  expect(
-    projectAnalysisView(parent, nativePage("pseudocode", 3, 2)),
-  ).toMatchObject({ ok: false, error: { _tag: "AnalysisInputError" } });
+  for (const [offset, limit, field] of [
+    [3, 2, "offset"],
+    [2, 1, "limit"],
+  ] as const) {
+    expect(
+      projectAnalysisView(parent, nativePage("pseudocode", offset, limit)),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        _tag: "AnalysisInputError",
+        issues: [{ path: ["view", field], reason: "invalid_value" }],
+      },
+    });
+  }
   const safe = projectAnalysisView(parent, nativePage("pseudocode", 2, 3));
   if (!safe.ok) throw safe.error;
   expect(safe.value).toMatchObject({
@@ -597,6 +649,21 @@ it("projects layout summary, facet, item, and stable pages", () => {
   if (!indexed.ok) throw indexed.error;
   expect(indexed.value.view_digest).not.toBe(data.value.view_digest);
   expect(indexed.value.view_digest).not.toBe(parent.evidenceId.slice(3));
+  expect(
+    projectAnalysisView(parent, layoutItem("sections", { index: 3 })),
+  ).toMatchObject({
+    ok: false,
+    error: {
+      issues: [
+        {
+          path: ["view", "selector", "index"],
+          reason: "out_of_range",
+          minimum: 0,
+          maximum: 2,
+        },
+      ],
+    },
+  });
   const page = projectAnalysisView(parent, {
     kind: "page",
     collection: "sections",
@@ -1678,6 +1745,45 @@ it("bounds repeated view messages even when fewer than 64 source strings are hug
   expect(Buffer.byteLength(JSON.stringify(projected))).toBeLessThan(256 * 1024);
 });
 
+it("prioritizes required messages before sorting the retained view", () => {
+  const required = "z".repeat(3_000);
+  const oversized = "x".repeat(5_000);
+  const projected = boundedViewMessages(
+    ["a".repeat(2_000), "b", required, oversized, "b"],
+    `ev_${"a".repeat(64)}`,
+    "unknowns",
+    [oversized, required, required],
+  );
+  expect(projected.slice(0, -1)).toEqual(["b", required]);
+  expect(projected.at(-1)).toContain("2 additional unknowns omitted");
+});
+
+it("keeps bounded limitation order and priorities across checkpoints", () => {
+  const evidenceId = `ev_${"a".repeat(64)}`;
+  const required = ["Inspect the original record."];
+  const messages = Array.from(
+    { length: 900 },
+    (_, index) => `${index % 2 === 0 ? "🦊" : "Ｚ"} ${index} ${"a".repeat(20)}`,
+  ).reverse();
+  const steps = boundedViewLimitationsSteps(
+    { evidenceId, limitations: messages.slice(0, 300) },
+    messages.slice(250),
+    required,
+  );
+  let checkpoints = 0;
+  let step = steps.next();
+  while (!step.done) {
+    checkpoints++;
+    step = steps.next();
+  }
+  expect(checkpoints).toBeGreaterThan(1);
+  expect(step.value).toEqual(
+    boundedViewMessages(messages, evidenceId, "limitations", required),
+  );
+  expect(step.value).toContain(required[0]);
+  expect(step.value.at(-1)).toContain("additional limitations omitted");
+});
+
 it("preserves selected native facet unavailability instead of an exhausted empty page", () => {
   const parent = nativeParent({
     ...functionDossierSchema.parse(ghidraFunctionDossier()),
@@ -1962,6 +2068,10 @@ const multiModuleJavaScriptAnalysis = () => {
   };
 };
 
+const projectJavaScriptFacts = (
+  ...args: Parameters<typeof projectJavaScriptFactSteps>
+) => completeSteps(projectJavaScriptFactSteps(...args));
+
 it("preserves exact parity and WeakMap reuse for indexed JavaScript module and fact views", () => {
   const { analysis, ids } = multiModuleJavaScriptAnalysis();
   const unsealed = javascriptParent(analysis);
@@ -2202,7 +2312,6 @@ const interleavedFactsJavaScriptAnalysis = () => {
       { kind: "source-range", source: "d.js", tag: "mod-d-1" },
       { kind: "artifact-path", path: "b.js", tag: "mod-b-2" },
     ]),
-    // Skewed large bucket in (javascript-asset, a.js) plus small interleaved entries
     makeNode(
       "javascript-asset",
       Array.from({ length: 14 }, (_, idx) => ({
@@ -2244,6 +2353,113 @@ const factViewParents = (analysis = interleavedFactsJavaScriptAnalysis()) => {
   const sealedNodes = (sealedResult as typeof analysis).graph.nodes;
   return { analysis, unsealed, sealedResult, sealed, sealedNodes };
 };
+
+it("pages retained direct importers in module order for mutable and sealed Evidence", () => {
+  const base = interleavedFactsJavaScriptAnalysis();
+  const nodeForTag = (tag: string) =>
+    base.graph.nodes.find((node) =>
+      node.observations.some(({ properties }) => properties.tag === tag),
+    );
+  const asset = nodeForTag("asset-a-1");
+  const firstModule = nodeForTag("mod-b-1");
+  const secondModule = nodeForTag("mod-d-1");
+  const nonImporter = nodeForTag("asset-b-2");
+  if (!asset || !firstModule || !secondModule || !nonImporter)
+    throw new Error("missing expected module fixtures");
+  const importEdge = (
+    source: typeof firstModule,
+    target: typeof firstModule,
+    label: string,
+    relation: "imports" | "calls" = "imports",
+  ) =>
+    createJavaScriptApplicationEdge({
+      relation,
+      source_node_id: source.node_id,
+      target_node_id: target.node_id,
+      properties: { label },
+      evidence: source.observations[0]!.evidence,
+    });
+  const { graph_id: _id, ...graphFields } = base.graph;
+  const analysis = analysisViewBindJavaScriptGraphs(
+    base,
+    createJavaScriptApplicationGraph({
+      ...graphFields,
+      edges: [
+        importEdge(secondModule, asset, "first edge"),
+        importEdge(firstModule, asset, "one binding"),
+        importEdge(firstModule, asset, "another binding"),
+        importEdge(asset, firstModule, "other target"),
+        importEdge(nonImporter, asset, "another relation", "calls"),
+      ],
+    }),
+  );
+  const { sealed, unsealed } = factViewParents(analysis);
+  const matching = { imports_node_id: asset.node_id };
+  const orderedImporters = [firstModule.node_id, secondModule.node_id].sort();
+  const cases = [
+    {
+      where: matching,
+      offset: 0,
+      total: 2,
+      next: 1,
+      nodeIds: orderedImporters.slice(0, 1),
+    },
+    {
+      where: matching,
+      offset: 1,
+      total: 2,
+      next: null,
+      nodeIds: orderedImporters.slice(1),
+    },
+    {
+      where: { ...matching, path: "a.js" },
+      offset: 0,
+      total: 1,
+      next: null,
+      nodeIds: [firstModule.node_id],
+    },
+    {
+      where: { ...matching, kind: "javascript-asset" as const },
+      offset: 0,
+      total: 0,
+      next: null,
+      nodeIds: [],
+    },
+    {
+      where: { imports_node_id: firstModule.node_id },
+      offset: 0,
+      total: 1,
+      next: null,
+      nodeIds: [asset.node_id],
+    },
+    {
+      where: { imports_node_id: "jag_node_" + "f".repeat(64) },
+      offset: 0,
+      total: 0,
+      next: null,
+      nodeIds: [],
+    },
+  ];
+  for (const { where, offset, total, next, nodeIds } of cases) {
+    const view = moduleReferencesPage(where, offset, 1);
+    const cold = projectAnalysisView(unsealed, view);
+    const cached = projectAnalysisView(sealed, view);
+    expect(cached).toEqual(cold);
+    if (!cached.ok) throw cached.error;
+    if (cached.value.kind !== "javascript")
+      throw new Error("expected a JavaScript module reference page");
+    expect(cached.value.rows.map((row) => row.node_id)).toEqual(nodeIds);
+    if ("path" in where)
+      expect(cached.value.rows.map((row) => row.path)).toEqual([where.path]);
+    expect(cached.value.coverage).toMatchObject({ total, next_offset: next });
+  }
+  expect(
+    inspectAnalysisViewInputSchema.safeParse({
+      source: { kind: "retained-evidence", evidence_id: sealed.evidenceId },
+      view: moduleReferencesPage({ imports_node_id: "filename.js" }, 0, 1),
+    }).success,
+  ).toBe(false);
+});
 
 it("paginates multi-bucket JavaScript facts with exact parity across kinds, paths, and combined filters", () => {
   const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
@@ -2405,7 +2621,7 @@ it("matches unindexed output across large-offset multi-bucket seek thresholds", 
   });
   const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
     factViewParents(analysisViewBindJavaScriptGraphs(base, graph));
-  const total = 640; // 160 * 4 across 9 (kind, path) buckets; seekThreshold = max(64, 9 * 8) = 72
+  const total = 640;
 
   for (const [offset, limit] of [
     [0, 5],
@@ -2439,7 +2655,6 @@ it("handles missing buckets, deduplicated filters, and single-bucket fallback", 
     factViewParents();
 
   const edgeViews: readonly AnalysisViewRequest[] = [
-    // Missing filter values mixed with populated multi-bucket filters
     tagFactsPage(
       {
         kinds: ["javascript-asset", "unknown", "javascript-module"],
@@ -2449,9 +2664,7 @@ it("handles missing buckets, deduplicated filters, and single-bucket fallback", 
       6,
     ),
     tagFactsPage({ paths: ["missing.js", "a.js", "b.js"] }, 2, 5),
-    // All-missing buckets (buckets.length === 0)
     tagFactsPage({ kinds: ["unknown"], paths: ["missing.js"] }, 0, 5),
-    // Single matching bucket alongside missing entries (buckets.length === 1)
     tagFactsPage(
       {
         kinds: ["javascript-asset", "unknown"],
@@ -2468,7 +2681,6 @@ it("handles missing buckets, deduplicated filters, and single-bucket fallback", 
       999,
       4,
     ),
-    // Duplicate entries collapsing to single bucket vs multi-bucket
     tagFactsPage(
       {
         kinds: ["javascript-asset", "javascript-asset"],
@@ -2501,7 +2713,6 @@ it("enforces limit boundaries and filter-order determinism across cold and warm 
   const { analysis, unsealed, sealedResult, sealed, sealedNodes } =
     factViewParents();
 
-  // Schema rejects limit: 0
   expect(
     javascriptFactsViewRequestSchema.safeParse({
       kind: "javascript-facts",
@@ -2516,7 +2727,6 @@ it("enforces limit boundaries and filter-order determinism across cold and warm 
     }).success,
   ).toBe(false);
 
-  // Direct call parity for limit: 0 across unfiltered, single-bucket, and multi-bucket
   for (const where of [
     {},
     { kinds: ["javascript-asset" as const], paths: ["a.js"] },
@@ -2540,7 +2750,6 @@ it("enforces limit boundaries and filter-order determinism across cold and warm 
     expect(indexedZero.total).toBeGreaterThan(0);
   }
 
-  // Determinism across reversed filter order and cold vs warm WeakMap cache
   const freshColdResult = freezeJsonSnapshot(structuredClone(analysis));
   const freshColdParent: AnalysisViewParent = {
     ...unsealed,
@@ -2634,44 +2843,22 @@ it("caches sealed inspect_byte_entropy and analyze_function parents across repea
   }
 });
 
-it("continues byte-bounded binary layout pages without losing symbol names", () => {
+it("keeps every binary layout symbol across byte-bounded pages", () => {
   const layout = analysisViewLayoutFixture();
   const template = layout.symbols[0]!;
-  const symbols = Array.from({ length: 16 }, (_, index) => {
-    const name = String(index) + ":" + "x".repeat(45_000);
-    return {
-      ...template,
-      name: {
-        ...template.name,
-        display: name,
-        bytes_base64: Buffer.from(name).toString("base64"),
-      },
-    };
-  });
-  const parent = {
-    ...layoutParent(),
-    normalizedResult: { ...layout, symbols },
-  };
-  const read = (offset: number) => {
-    const result = projectAnalysisView(parent, {
-      kind: "page",
-      collection: "symbols",
-      offset,
-      limit: symbols.length,
-    });
-    if (!result.ok) throw result.error;
-    if (result.value.kind !== "page") throw new Error("Expected a layout page");
-    expect(Buffer.byteLength(JSON.stringify(result.value))).toBeLessThanOrEqual(
-      ANALYSIS_VIEW_PAGE_BYTES,
-    );
-    expect(result.value.coverage.total).toBe(symbols.length);
-    return result.value;
-  };
-  const first = read(0);
-  const next = first.coverage.next_offset;
-  if (next === null) throw new Error("Expected a second layout page");
-  expect(next).toBe(first.items.length);
-  const second = read(next);
-  expect(second.coverage.next_offset).toBeNull();
-  expect([...first.items, ...second.items]).toEqual(symbols);
+  const symbols = PAGED_TEXTS.map((display) => ({
+    ...template,
+    name: {
+      ...template.name,
+      display,
+      bytes_base64: Buffer.from(display).toString("base64"),
+    },
+  }));
+  expect(
+    readProjectedPages(
+      { ...layoutParent(), normalizedResult: { ...layout, symbols } },
+      { kind: "page", collection: "symbols" },
+      "items",
+    ),
+  ).toEqual(symbols);
 });

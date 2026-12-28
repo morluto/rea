@@ -23,19 +23,14 @@ import {
   type EvidenceFileReadOptions,
 } from "./analysisView/evidenceFileSource.js";
 
-/** Read-only lookup supplied by the current investigation's Evidence ledger. */
 export type EvidenceLookup = (evidenceId: string) => Evidence | undefined;
 
 export interface EvidenceRequestResolutionOptions {
   readonly signal?: AbortSignal;
   readonly referenceScope?: "retained-closure";
-  /**
-   * Producers whose complete records this consumer reads. A selected
-   * inspect_analysis_view summary of one of them stands for its retained
-   * parent, which replaces it before admission.
-   */
-  readonly completeProducers?: readonly string[];
-  /** Optional format-owner admission, after lookup and before source use. */
+  readonly completeProducers?:
+    | readonly string[]
+    | ((path: EvidenceInputPath) => readonly string[] | undefined);
   readonly readEvidence?: (
     input: unknown,
     path: EvidenceInputPath,
@@ -47,7 +42,6 @@ interface EvidenceRequestResolution<Input> {
   readonly sources: readonly unknown[];
 }
 
-/** An admitting owner may rely on complete Evidence at each declared source. */
 export function resolveEvidenceRequest<Schema extends z.ZodType>(
   operation: string,
   rawInput: unknown,
@@ -62,7 +56,6 @@ export function resolveEvidenceRequest<Schema extends z.ZodType>(
   EvidenceRequestResolution<ResolvedEvidenceRequestInput<z.output<Schema>>>,
   AnalysisError
 >;
-/** Source carriers remain unknown until their format owner admits them. */
 export function resolveEvidenceRequest<Schema extends z.ZodType>(
   operation: string,
   rawInput: unknown,
@@ -73,7 +66,6 @@ export function resolveEvidenceRequest<Schema extends z.ZodType>(
   EvidenceRequestResolution<EvidenceRequestFrameInput<z.output<Schema>>>,
   AnalysisError
 >;
-/** Resolve only schema-declared Evidence fields, sharing one lookup per exact ID. */
 export function resolveEvidenceRequest(
   operation: string,
   rawInput: unknown,
@@ -136,10 +128,14 @@ export function resolveEvidenceRequest(
           );
         selected = found.value;
       }
-      if (options.completeProducers !== undefined) {
-        const parent = summaryParent(
+      const completeProducers =
+        typeof options.completeProducers === "function"
+          ? options.completeProducers(path)
+          : options.completeProducers;
+      if (completeProducers !== undefined) {
+        const parent = resolveSummaryParent(
           selected,
-          options.completeProducers,
+          (operation) => completeProducers.includes(operation),
           read,
           options.referenceScope,
         );
@@ -158,7 +154,6 @@ export function resolveEvidenceRequest(
         }
         selected = admitted.value;
       }
-      // A synchronous lookup or format admission can initiate cancellation.
       if (options.signal?.aborted)
         return err(cancelledBy(operation, options.signal));
       sources.add(selected);
@@ -173,51 +168,54 @@ export function resolveEvidenceRequest(
     : result;
 }
 
-/**
- * The retained parent a summary of one of `producers` names, or `selected`
- * itself. Only the parent's identity is read from the summary; the parent
- * comes from the ledger and is admitted by its format owner like any record.
- */
-const summaryParent = (
-  selected: unknown,
-  producers: readonly string[],
-  lookup: EvidenceLookup,
-  referenceScope: EvidenceReferenceError["referenceScope"],
-): Result<unknown, EvidenceReferenceError> => {
+export const summaryParentReference = (selected: unknown) => {
   if (!isRecord(selected) || selected.operation !== "inspect_analysis_view")
-    return ok(selected);
+    return undefined;
   const summary = selected.normalized_result;
   if (
     !isRecord(summary) ||
     summary.kind !== "summary" ||
     typeof summary.parent_operation !== "string" ||
-    !producers.includes(summary.parent_operation) ||
     typeof summary.parent_evidence_id !== "string"
   )
+    return undefined;
+  return {
+    operation: summary.parent_operation,
+    source: {
+      kind: "retained-evidence",
+      evidence_id: summary.parent_evidence_id,
+    },
+  } as const;
+};
+
+export const resolveSummaryParent = <Selected>(
+  selected: Selected,
+  acceptsProducer: (operation: string) => boolean,
+  lookup: EvidenceLookup | undefined,
+  referenceScope?: EvidenceReferenceError["referenceScope"],
+): Result<Selected | Evidence, EvidenceReferenceError> => {
+  const reference = summaryParentReference(selected);
+  if (reference === undefined || !acceptsProducer(reference.operation))
     return ok(selected);
-  const parent = resolveEvidenceInput(
-    { kind: "retained-evidence", evidence_id: summary.parent_evidence_id },
-    lookup,
-    referenceScope,
-  );
+  const parent = resolveEvidenceInput(reference.source, lookup, referenceScope);
   if (!parent.ok) return parent;
-  return parent.value.operation === summary.parent_operation
+  return parent.value.operation === reference.operation
     ? parent
     : err(
         new EvidenceReferenceError(
-          summary.parent_evidence_id,
+          reference.source.evidence_id,
           "wrong_operation",
           {
-            expected: summary.parent_operation,
+            expected: reference.operation,
             actual: parent.value.operation,
           },
         ),
       );
 };
 
-/** Normalize each selected record using its file context and the current ledger. */
 export interface EvidenceSourceResolutionOptions extends EvidenceFileReadOptions {
   readonly operation: string;
+  readonly readFileSource?: typeof readEvidenceFileSource;
   readonly resolveEvidence?: (
     evidence: Evidence,
     lookup: EvidenceLookup | undefined,
@@ -227,7 +225,6 @@ export interface EvidenceSourceResolutionOptions extends EvidenceFileReadOptions
     | Promise<Result<Evidence, AnalysisError>>;
 }
 
-/** Resolve an exact reference; callers declare when recovery requires retained closure. */
 export const resolveEvidenceInput = (
   input: EvidenceInput,
   lookup: EvidenceLookup | undefined,
@@ -253,7 +250,6 @@ export const resolveEvidenceInput = (
   return ok(record);
 };
 
-/** Resolve one side of a paired source with the same file and ledger owners. */
 export const resolveEvidenceSource = async (
   input: EvidenceSourceInput,
   side: "left" | "right",
@@ -261,18 +257,30 @@ export const resolveEvidenceSource = async (
   options: EvidenceSourceResolutionOptions,
 ): Promise<Result<Evidence, AnalysisError>> => {
   if ("kind" in input && input.kind === "evidence-file")
-    return readEvidenceFileSource(input.path, options, input.evidence_id, {
-      operation: options.operation,
-      path: [side],
-      resolveSelected: (selected, fileLookup) =>
-        options.resolveEvidence?.(
-          selected,
-          (id) => fileLookup(id) ?? lookup?.(id),
-          side,
-        ) ?? ok(selected),
-    });
+    return (options.readFileSource ?? readEvidenceFileSource)(
+      input.path,
+      options,
+      input.evidence_id,
+      {
+        operation: options.operation,
+        path: [side],
+        resolveSelected: (selected, fileLookup) =>
+          options.resolveEvidence?.(
+            selected,
+            (id) => fileLookup(id) ?? lookup?.(id),
+            side,
+          ) ?? ok(selected),
+      },
+    );
   const selected = resolveEvidenceInput(input, lookup);
-  return selected.ok
-    ? (options.resolveEvidence?.(selected.value, lookup, side) ?? selected)
-    : selected;
+  if (!selected.ok) return selected;
+  const resolved = await (options.resolveEvidence?.(
+    selected.value,
+    lookup,
+    side,
+  ) ?? selected);
+  if (!resolved.ok) return resolved;
+  if (options.signal?.aborted)
+    return err(cancelledBy(options.operation, options.signal));
+  return resolved;
 };

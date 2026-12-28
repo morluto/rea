@@ -44,7 +44,6 @@ describe("apt-config shell assignments", () => {
   });
 });
 
-/** `/etc/apt/sources.list.d/ubuntu.sources` from Ubuntu 24.04 arm64, its comment block shortened. */
 const UBUNTU_SOURCES = [
   "# See http://help.ubuntu.com/community/UpgradeNotes for how to upgrade to",
   "## See the sources.list(5) manual page for further settings.",
@@ -66,7 +65,6 @@ const UBUNTU_SOURCES = [
 const TYPORA_LIST = "/etc/apt/sources.list.d/typora.list";
 const K8S_LIST = "/etc/apt/sources.list.d/kubernetes.list";
 
-/** `apt-get indextargets "Created-By: Packages"` on Ubuntu 24.04 with Typora's flat `./` repository and pkgs.k8s.io's flat `/` one. */
 const INDEX_TARGETS = [
   "MetaKey: Packages",
   "ShortDesc: Packages",
@@ -591,8 +589,6 @@ describe("single-stanza APT source identity", () => {
         deb822LookupFile,
       );
       const description = `${observedUri} unstable/binary-amd64/ Packages`;
-      // Offline APT emits the expanded Release and no per-target Architecture
-      // on this flat index. The source file and index still retain different facts.
       const transcript = [
         `Description: ${description}`,
         "Filename: /var/lib/apt/lists/apt-owned-Packages",
@@ -622,7 +618,6 @@ describe("single-stanza APT source identity", () => {
         if (architecture === "amd64")
           expect(entry).toMatchObject({ uri, suite, components: [] });
         else expect(entry).toBeUndefined();
-        // Recorded replay facts need no second expansion against host settings.
         expect(files).toEqual(new Set([description]));
       }
     },
@@ -776,7 +771,6 @@ describe("APT source URI lookup", () => {
       deb822LookupFile,
     );
 
-    // Repo-URI values from apt-get indextargets --no-release-info (APT 3.2.0).
     const spellings = [
       ["file:/srv/a%20b/", "file:///srv/a%20b"],
       ["copy:/srv/repo/", "copy:/srv/repo"],
@@ -904,7 +898,6 @@ it("matches APT's deb822 URI and suite without splitting non-ASCII whitespace", 
     `Types: deb\nURIs: ${uri}\t ${mirror}\nSuites: ${suite} fallback/\n`,
     file,
   );
-  // Offline indextargets preserves the NBSP bytes, but splits the ASCII tab.
   for (const [repoUri, release] of [
     [uri, suite],
     [mirror, "fallback/"],

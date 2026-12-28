@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { platform } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -14,7 +15,11 @@ import {
   executePortableBatchHelp,
   executePortableCommand as execute,
 } from "./lib/portable-command.mjs";
-import { VerifierFixture } from "./lib/verifier-fixture.mjs";
+import { runSettledConcurrent } from "./lib/verify-package-core.mjs";
+import {
+  VerifierFixture,
+  withVerifierFixture,
+} from "./lib/verifier-fixture.mjs";
 import { createVerifierCommands } from "./lib/verify-commands.mjs";
 
 const { values } = parseArgs({
@@ -24,13 +29,9 @@ const { values } = parseArgs({
     "localhost-directory": { type: "string" },
   },
 });
-if (process.platform !== "win32" || !values.directory)
+if (platform() !== "win32" || !values.directory)
   throw new Error("Use --directory <extracted portable directory> on Windows.");
 const directory = resolve(values.directory);
-// The delivery budget both adapters are pinned to: the sample's retained
-// summary envelope is about 12 KB and its complete analysis Evidence about
-// 40 KB, so this pin exercises the summary path on either adapter without
-// depending on the default budget.
 const pinnedDeliveryBudgetBytes = 20_480;
 const reportStage = (stage) =>
   console.error(`[portable verification] ${stage}`);
@@ -48,24 +49,36 @@ for (const [packaged, template] of [
   );
 }
 
-// This root is the child's TEMP/TMP, not a private runtime. A private root
-// keeps a DELETE handle open and would block the analysis worker from creating
-// its own PrivateRuntimeRoot beneath it on Windows.
 const fixture = await VerifierFixture.open({
   prefix: "rea-portable-verification-",
   private: false,
 });
-const workspace = fixture.path;
-const node = join(directory, "runtime/node.exe");
-// Every verification command runs under this owner, so cleanup and deadlines
-// share one lifetime instead of a second runner.
-const commands = await createVerifierCommands();
-const entry = join(directory, "app/scripts/rea.mjs");
-// Node derives the imported entrypoint from a file URL, which canonicalizes UNC hosts.
-const registeredEntry = fileURLToPath(pathToFileURL(entry));
-let complete = false;
-let nodeSocketConnectionsDenied = false;
-try {
+await withVerifierFixture(fixture, verifyPortablePackage, {
+  retainOnFailure: "portable verification did not complete",
+});
+console.log(
+  JSON.stringify({
+    ok: true,
+    directory,
+    files: manifest.files.length,
+    cli: true,
+    mcp: true,
+    offlineDoctor: true,
+    directNodeSocketConnections: "denied",
+    workerRuntime: "process.execPath (source-derived)",
+    externalProviders: "not exercised",
+  }),
+);
+
+async function verifyPortablePackage() {
+  const workspace = fixture.path;
+  const node = join(directory, "runtime/node.exe");
+  const commands = await createVerifierCommands({
+    windowsNativeExecutable: node,
+  });
+  fixture.releaseAfter(() => commands.close());
+  const entry = join(directory, "app/scripts/rea.mjs");
+  const registeredEntry = fileURLToPath(pathToFileURL(entry));
   const sample = join(workspace, "sample %REA_PORTABLE_PROBE% & !NAME! 中文");
   await mkdir(sample);
   const source = 'export function greet(name) { return "Hello " + name; }\n';
@@ -76,8 +89,6 @@ try {
     'require("node:net").Socket.prototype.connect = function () { throw new Error("Portable verification forbids Node network connections"); };\n',
     "utf8",
   );
-  // Remove package managers and host Node from PATH. This guard covers direct
-  // Node children only; production analysis workers strip NODE_OPTIONS.
   const environment = {
     SystemRoot: process.env.SystemRoot,
     WINDIR: process.env.WINDIR,
@@ -92,15 +103,9 @@ try {
     NODE_OPTIONS: `--require "${guard.replaceAll("\\", "/")}"`,
     npm_command: "exec",
     REA_PORTABLE_PROBE: "expanded-probe",
-    // Pin the delivery budget so both adapters deterministically deliver the
-    // retained-summary view this verification reads. The pin must sit above
-    // the summary view and below the complete analysis Evidence; at the
-    // documented minimum the summary is withheld too, and the default leaves
-    // little margin on the complete side.
     REA_AGENT_RESULT_BUDGET_BYTES: String(pinnedDeliveryBudgetBytes),
     NO_COLOR: "1",
   };
-  // Prove the preload actually reaches a child before reporting its protection.
   reportStage("Node network guard negative control");
   await assert.rejects(
     execute(
@@ -114,17 +119,12 @@ try {
         maxBuffer: 64 * 1024,
       },
     ),
-    (cause) => {
-      assert.match(
-        cause.stderr,
-        /Portable verification forbids Node network connections/u,
-      );
-      return true;
-    },
+    (cause) =>
+      typeof cause?.stderr === "string" &&
+      cause.stderr.includes(
+        "Portable verification forbids Node network connections",
+      ),
   );
-  nodeSocketConnectionsDenied = true;
-  // Invoke the full script path through inbox Windows PowerShell (including 5.1).
-  // The artifact is local test output; bypass policy only in this child process.
   const powershellExecutable =
     values.powershell ??
     join(
@@ -168,7 +168,6 @@ try {
       assert.match(cause.stderr, /actual hostname or a local drive path/u);
       return true;
     };
-    // Keep the launcher restriction tied to the bundled runtime's behavior.
     await assert.rejects(
       execute(
         commands,
@@ -205,7 +204,7 @@ try {
     }
   }
 
-  const runMcpProbe = async (invocation, mode) =>
+  const runMcpProbe = async (invocation, mode, extraEnv = {}) =>
     JSON.parse(
       (
         await execute(
@@ -223,15 +222,13 @@ try {
           ],
           {
             cwd: process.cwd(),
-            env: environment,
+            env: { ...environment, ...extraEnv },
             timeout: 120_000,
             maxBuffer: 8 * 1024 * 1024,
           },
         )
       ).stdout,
     );
-  // Use the shipped launcher unchanged with a controlled child to prove argv,
-  // cleared npm context and exit-code forwarding independently of REA.
   const createLauncherProbe = async (name, source) => {
     const probe = join(workspace, name);
     await mkdir(join(probe, "runtime"), { recursive: true });
@@ -304,6 +301,7 @@ try {
       ],
     },
     "pipe",
+    { REA_PORTABLE_LAUNCHER_TRACE: "1" },
   );
   assert.deepEqual(pipeFacts, {
     argv: ["mcp"],
@@ -342,11 +340,18 @@ try {
     "stdin %REA_PORTABLE_PROBE% & !NAME! 中文",
     "import { readFileSync } from 'node:fs';const args=process.argv.slice(2);const stdin=readFileSync(0,'utf8').trim();process.stdout.write(JSON.stringify({args,npm:process.env.npm_command??null,stdin}));process.exitCode=17;\n",
   );
-  const pipelineScript = join(workspace, "portable-pipeline.ps1");
-  const runPipelineProbe = async (source) => {
+  const windowsPowerShellImports = (...modules) => {
+    const imports = modules.map((name) => {
+      const moduleName = `Microsoft.PowerShell.${name}`;
+      return `  Import-Module "$PSHOME\\Modules\\${moduleName}\\${moduleName}.psd1" -ErrorAction Stop`;
+    });
+    return `if ($PSVersionTable.PSVersion.Major -eq 5) {\n${imports.join("\n")}\n}`;
+  };
+  const runPipelineProbe = async (name, source) => {
+    const pipelineScript = join(workspace, `portable-pipeline-${name}.ps1`);
     await writeFile(
       pipelineScript,
-      `\uFEFF${source}\nexit $LASTEXITCODE\n`,
+      `\uFEFF${windowsPowerShellImports("Utility")}\n${source}\nexit $LASTEXITCODE\n`,
       "utf8",
     );
     let observed = null;
@@ -379,32 +384,58 @@ try {
     return observed;
   };
   const quotedProbe = pipelineCapture.replaceAll("'", "''");
-  for (const input of [
-    { expression: "'from-pipeline'", expected: "from-pipeline" },
-    { expression: "@()", expected: "" },
+  const pipelineInputs = [
     {
+      name: "single",
+      expression: "'from-pipeline'",
+      expected: "from-pipeline",
+    },
+    { name: "empty", expression: "@()", expected: "" },
+    {
+      name: "unicode",
       expression: "@('first-中文', 'second-é')",
       expected: "first-中文\r\nsecond-é",
     },
-    { expression: "@(0, $false)", expected: "0\r\nFalse" },
-  ]) {
-    const observed = await runPipelineProbe(
-      `${input.expression} | & '${quotedProbe}\\rea.ps1' inspect -`,
-    );
-    assert.deepEqual(observed, {
-      args: ["inspect", "-"],
-      npm: null,
-      stdin: input.expected,
-    });
-  }
+    { name: "falsy", expression: "@(0, $false)", expected: "0\r\nFalse" },
+  ];
+  await runSettledConcurrent(
+    pipelineInputs,
+    2,
+    async ({ name, expression, expected }) => {
+      const observed = await runPipelineProbe(
+        name,
+        `${expression} | & '${quotedProbe}\\rea.ps1' inspect -`,
+      );
+      assert.deepEqual(observed, {
+        args: ["inspect", "-"],
+        npm: null,
+        stdin: expected,
+      });
+    },
+  );
   const atomicInput = "Write-Output -NoEnumerate @('first-中文', 'second-é')";
-  const direct = await runPipelineProbe(
-    `$OutputEncoding = [Text.UTF8Encoding]::new($false)\n${atomicInput} | & '${quotedProbe}\\runtime\\node.exe' '${quotedProbe}\\runtime\\launch.mjs' inspect -`,
+  const atomicResults = new Map();
+  await runSettledConcurrent(
+    [
+      [
+        "atomic-direct",
+        `$OutputEncoding = [Text.UTF8Encoding]::new($false)\n${atomicInput} | & '${quotedProbe}\\runtime\\node.exe' '${quotedProbe}\\runtime\\launch.mjs' inspect -`,
+      ],
+      [
+        "atomic-wrapper",
+        `${atomicInput} | & '${quotedProbe}\\rea.ps1' inspect -`,
+      ],
+    ],
+    2,
+    async ([name, script]) => {
+      atomicResults.set(name, await runPipelineProbe(name, script));
+    },
   );
-  const wrapped = await runPipelineProbe(
-    `${atomicInput} | & '${quotedProbe}\\rea.ps1' inspect -`,
+  assert.equal(atomicResults.size, 2);
+  assert.deepEqual(
+    atomicResults.get("atomic-wrapper"),
+    atomicResults.get("atomic-direct"),
   );
-  assert.deepEqual(wrapped, direct);
   reportStage("CLI help and offline setup/doctor");
   assert.match(
     (
@@ -452,8 +483,6 @@ try {
       ?.state,
     "aligned",
   );
-  // A registration that still names a previous bundle is the moved-directory
-  // failure: setup must repair it or refuse, never report ready against it.
   reportStage("moved registration detection");
   const configPath = join(workspace, ".codex/config.toml");
   const registeredConfig = await readFile(configPath, "utf8");
@@ -468,7 +497,6 @@ try {
   try {
     afterMove = JSON.parse((await launcher(setupArgs)).stdout);
   } catch (cause) {
-    // A refused setup reports its plan; keep the captured JSON, if any.
     const captured =
       typeof cause === "object" && cause !== null && "stdout" in cause
         ? String(cause.stdout)
@@ -499,18 +527,12 @@ try {
     (await launcher(["analyze-javascript-application", sample, "--json"]))
       .stdout,
   );
-  // The pinned budget makes the CLI deliver the analysis as a retained
-  // Evidence view; the view's own operation and the parent it names prove
-  // which analysis produced it, and the statistics prove it examined the
-  // sample rather than merely projecting an empty view.
   assert.ok(
     cli.summary,
     "The pinned delivery budget must yield the retained-summary envelope {summary, delivery}",
   );
   assert.equal(cli.summary.operation, "inspect_analysis_view");
   assert.equal(cli.delivery?.kind, "agent-budget-summary");
-  // Proves the pinned seed reached the child; without it the shape above is
-  // incidental to the default budget.
   assert.equal(cli.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
   assert.equal(
     cli.summary.normalized_result.parent_operation,
@@ -525,6 +547,7 @@ try {
     sessionHarness,
     `param([string]$Launcher, [string]$Sample, [string]$Mode, [string]$Passing)
 $ErrorActionPreference = 'Stop'
+${windowsPowerShellImports("Management", "Utility")}
 if ($Passing) { $PSNativeCommandArgumentPassing = $Passing }
 if ($Mode -eq 'argv') {
   $golden = Get-Content -LiteralPath $Sample -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -585,28 +608,28 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
     );
   const goldenPath = join(workspace, "argv.json");
   await writeFile(goldenPath, JSON.stringify(capturedArgs), "utf8");
-  for (const passing of ["", "Legacy"]) {
+  await runSettledConcurrent(["", "Legacy"], 2, async (passing) => {
     assert.deepEqual(
       JSON.parse(
         (await sessionPowerShell("argv", capture, goldenPath, passing)).stdout,
       ),
       { args: capturedArgs, npm: null },
     );
-  }
-  reportStage("PowerShell session working directory and output capture");
-  const relative = JSON.parse((await sessionPowerShell("relative")).stdout);
-  // Both invocations deliver the analysis as an Evidence view; compare the
-  // view itself, not the envelope, so a missing field cannot pass vacuously.
-  assert.ok(relative.summary?.normalized_result);
-  assert.deepEqual(
-    relative.summary.normalized_result,
-    cli.summary.normalized_result,
-  );
-  assert.deepEqual(JSON.parse((await sessionPowerShell("capture")).stdout), {
-    captured: true,
-    piped: true,
   });
-  for (const invocation of [
+  reportStage("PowerShell session working directory and output capture");
+  await runSettledConcurrent(["relative", "capture"], 2, async (mode) => {
+    const result = JSON.parse((await sessionPowerShell(mode)).stdout);
+    if (mode === "relative") {
+      assert.ok(result.summary?.normalized_result);
+      assert.deepEqual(
+        result.summary.normalized_result,
+        cli.summary.normalized_result,
+      );
+    } else {
+      assert.deepEqual(result, { captured: true, piped: true });
+    }
+  });
+  const mcpInvocations = [
     { command: node, args: [entry, "mcp"] },
     ...["mcp", "--mcp"].map((mode) => ({
       command: powershellExecutable,
@@ -620,25 +643,29 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
         mode,
       ],
     })),
-  ]) {
-    reportStage(`MCP ${invocation.command} ${invocation.args.at(-1)}`);
-    const payload = await runMcpProbe(invocation, "analysis");
-    assert.ok(payload.summary);
-    assert.equal(payload.summary.operation, "inspect_analysis_view");
-    assert.equal(payload.delivery?.kind, "agent-budget-summary");
-    // The MCP child is spawned by a different path, so prove the seed
-    // reached it too; without this the summary shape would still pass on
-    // the default budget and hide a regression.
-    assert.equal(payload.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
-    assert.equal(
-      payload.summary.normalized_result.parent_operation,
-      "analyze_javascript_application",
-    );
-    assert.deepEqual(
-      payload.summary.normalized_result,
-      cli.summary.normalized_result,
-    );
-  }
+  ];
+  await runSettledConcurrent(mcpInvocations, 2, async (invocation) => {
+    const stage = `MCP ${invocation.command} ${invocation.args.at(-1)}`;
+    reportStage(stage);
+    try {
+      const payload = await runMcpProbe(invocation, "analysis");
+      assert.ok(payload.summary);
+      assert.equal(payload.summary.operation, "inspect_analysis_view");
+      assert.equal(payload.delivery?.kind, "agent-budget-summary");
+      assert.equal(payload.delivery?.budget_bytes, pinnedDeliveryBudgetBytes);
+      assert.equal(
+        payload.summary.normalized_result.parent_operation,
+        "analyze_javascript_application",
+      );
+      assert.deepEqual(
+        payload.summary.normalized_result,
+        cli.summary.normalized_result,
+      );
+    } catch (cause) {
+      reportStage(`Failed ${stage}`);
+      throw cause;
+    }
+  });
   assert.equal(await readFile(join(sample, "app.js"), "utf8"), source);
   reportStage("offline uninstall and cleanup");
   const uninstalled = JSON.parse(
@@ -662,27 +689,4 @@ if ($LASTEXITCODE -ne 0 -or -not $piped.healthy) { throw 'Piped doctor failed' }
     { code: "ENOENT" },
     "Portable uninstall must remove the installed skill manifest",
   );
-  complete = true;
-} finally {
-  try {
-    await commands.close();
-  } finally {
-    if (complete) await fixture.release();
-    else await fixture.keep("portable verification did not complete");
-  }
 }
-console.log(
-  JSON.stringify({
-    ok: true,
-    directory,
-    files: manifest.files.length,
-    cli: true,
-    mcp: true,
-    offlineDoctor: true,
-    directNodeSocketConnections: nodeSocketConnectionsDenied
-      ? "denied"
-      : "unverified",
-    workerRuntime: "process.execPath (source-derived)",
-    externalProviders: "not exercised",
-  }),
-);

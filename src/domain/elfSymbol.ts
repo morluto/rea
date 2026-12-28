@@ -1,7 +1,7 @@
 import { readUint16At, readUint32At, readUint64At } from "./binaryContainer.js";
-import { err, ok, type Result } from "./result.js";
+import { truncatedElfRecord } from "./elfRecord.js";
+import { ok } from "./result.js";
 
-/** Wire widths of the fixed Elf32_Sym and Elf64_Sym prefixes. */
 export const elfSymbolSize = (bits: 32 | 64): 16 | 24 =>
   bits === 64 ? 24 : 16;
 
@@ -32,24 +32,14 @@ const EXPORT_VISIBILITIES: Readonly<
   3: "protected",
 };
 
-/** Lookup eligibility of a dynamic symbol binding, independent of definition ownership. */
 export const elfSymbolExportBinding = (binding: number) =>
   EXPORT_BINDINGS[binding];
 
-/** The low two bits of st_other encode visibility independently of processor flags. */
 export const elfSymbolExportVisibility = (other: number) =>
   EXPORT_VISIBILITIES[other & 3];
 
 export const ELF_SYMBOL_TRUNCATED_MESSAGE = "ELF symbol record is truncated";
 
-const TRUNCATED_SYMBOL = Object.freeze(
-  err({
-    kind: "malformed" as const,
-    message: ELF_SYMBOL_TRUNCATED_MESSAGE,
-  }),
-);
-
-/** Decode the fixed symbol fields without materializing its address and size. */
 export const readElfSymbolFieldsAt = (
   bytes: Uint8Array,
   offset: number,
@@ -73,7 +63,6 @@ export const readElfSymbolFieldsAt = (
   };
 };
 
-/** Decode only the `st_value` word of a symbol already bounds-checked by `readElfSymbolFieldsAt`. */
 export const readElfSymbolValueAt = (
   bytes: Uint8Array,
   offset: number,
@@ -84,7 +73,6 @@ export const readElfSymbolValueAt = (
     ? readUint64At(bytes, offset + 8, littleEndian)
     : BigInt(readUint32At(bytes, offset + 4, littleEndian));
 
-/** Decode one fixed ELF32/ELF64 symbol record without slicing its bytes. */
 export const readElfSymbolAt = (
   bytes: Uint8Array,
   offset: number,
@@ -103,18 +91,16 @@ export const readElfSymbolAt = (
   };
 };
 
-/** Fixed ELF32/ELF64 symbol facts; consumers own definition, visibility and processor-flag policies.
- * section_index is the raw st_shndx field. Use readElfSymbolSectionReference
- * before treating it as a directory index: SHN_XINDEX requires a companion.
- */
 export const readElfSymbol = (
   bytes: Uint8Array,
   bits: 32 | 64,
   littleEndian: boolean,
-): Result<
-  ElfSymbol,
-  { readonly kind: "malformed"; readonly message: string }
-> => {
+) => {
   const symbol = readElfSymbolAt(bytes, 0, bits, littleEndian);
-  return symbol === null ? TRUNCATED_SYMBOL : ok(symbol);
+  return symbol === null
+    ? truncatedElfRecord(ELF_SYMBOL_TRUNCATED_MESSAGE, {
+        availableBytes: bytes.byteLength,
+        requiredBytes: elfSymbolSize(bits),
+      })
+    : ok(symbol);
 };

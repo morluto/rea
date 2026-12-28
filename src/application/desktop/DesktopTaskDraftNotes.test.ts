@@ -36,7 +36,6 @@ const draftSchema = z.looseObject({
   ),
 });
 
-/** The draft's notes for a capture, between seed and end. */
 const notesOf = async (
   recorded: DesktopApplicationCapture,
   extraContent: readonly (string | Buffer)[] = [],
@@ -55,7 +54,6 @@ const notesOf = async (
   return draftSchema.parse(result.normalized_result);
 };
 
-/** The seed-and-end capture with the `end` checkpoint replaced. */
 const withEnd = (
   base: DesktopApplicationCapture,
   end: {
@@ -75,7 +73,6 @@ const withEnd = (
 });
 
 const database = `${HOME}/.config/dconf/user`;
-// dconf databases by the keys they hold; the reader dumps each as dconf does.
 const dumps: Readonly<Record<string, string>> = {
   "GVariant wrap=false": "[org/example/notes]\nwrap=false\n",
   "GVariant wrap=true": "[org/example/notes]\nwrap=true\n",
@@ -200,7 +197,6 @@ describe("draftDesktopApplicationTask notes", () => {
     );
 
     expect(draft.files).toEqual([]);
-    // The window title named the note, so the capture recognized a document.
     expect(draft.notes.map(({ code }) => code)).toEqual(["no_change"]);
   });
 
@@ -238,20 +234,27 @@ describe("draftDesktopApplicationTask notes", () => {
     );
   });
 
-  it("does not call an empty change list unchanged when a checkpoint was cut short", async () => {
+  it.each([
+    { truncated: true },
+    { unreadable_directories: 1 },
+    { unchecked_paths: 1 },
+    "missing unchecked_paths",
+  ])("reports an incomplete capture for %j", async (gap) => {
     const base = withEnd(seedEndCapture(), { changes: [], kept: [] });
-    const cut: DesktopApplicationCapture = {
+    const checkpoints = base.state.checkpoints.map((point) => {
+      if (typeof gap === "string") {
+        const { unchecked_paths: _dropped, ...legacy } = point;
+        return legacy;
+      }
+      return point.name === "end" ? { ...point, ...gap } : point;
+    });
+    const draft = await notesOf({
       ...base,
-      state: {
-        ...base.state,
-        checkpoints: base.state.checkpoints.map((point) =>
-          point.name === "end" ? { ...point, truncated: true } : point,
-        ),
-      },
-    };
-    const draft = await notesOf(cut);
-    expect(draft.notes.map(({ code }) => code)).toContain("incomplete_capture");
-    expect(draft.notes.map(({ code }) => code)).not.toContain("no_change");
+      state: { ...base.state, checkpoints },
+    });
+    const codes = draft.notes.map(({ code }) => code);
+    expect(codes).toContain("incomplete_capture");
+    expect(codes).not.toContain("no_change");
   });
 
   it("does not call the ends unchanged when a checkpoint between them left a deletion unconfirmed", async () => {
@@ -330,14 +333,12 @@ describe("draftDesktopApplicationTask notes for unowned files", () => {
         role: "unrelated",
       })),
     ]);
-    // Music/e.txt and the shared font cache are counted, not listed.
     expect(unowned?.more).toBe(2);
   });
 });
 
 describe("draftDesktopApplicationTask notes for retained dconf state", () => {
   it("says a change the app saved only in dconf is one no check reads, rather than that nothing changed", async () => {
-    /** The seed-and-end capture whose only change from seed to end is the dconf database's, to `after`. */
     const savedInDconf = (after: string): DesktopApplicationCapture => {
       const ended = withEnd(seedEndCapture(), {
         changes: [change(database, { before: "GVariant wrap=false", after })],
@@ -373,7 +374,6 @@ describe("draftDesktopApplicationTask notes for retained dconf state", () => {
       Object.keys(dumps),
       dconfReaders,
     );
-    // The reader fails on this database, as it does when dconf-cli is missing.
     const unread = await notesOf(
       savedInDconf("GVariant unknown"),
       [...Object.keys(dumps), "GVariant unknown"],
@@ -387,11 +387,9 @@ describe("draftDesktopApplicationTask notes for retained dconf state", () => {
     expect(saved.notes[0]?.files).toEqual([
       { file: ".config/dconf/user", role: "application_state" },
     ]);
-    // Desktop-only changes do not establish that no file changed.
     expect(desktop.notes.map(({ code }) => code)).toEqual([
       "uncheckable_changes",
     ]);
-    // A database REA could not read changed: whose keys is unknown, and the read error is kept.
     expect(unread.notes).toMatchObject([
       {
         code: "unreadable_changes",
@@ -404,7 +402,6 @@ describe("draftDesktopApplicationTask notes for retained dconf state", () => {
 
 describe("draftDesktopApplicationTask notes on a dconf database the capture kept no copy of", () => {
   it("keeps a dconf database unknown when the capture kept no copy of its starting bytes", async () => {
-    /** As the recorder writes it: the first walk keeps no copy of the database, so its change has no starting digest. */
     const unkept = (after: string): DesktopApplicationCapture => {
       const written = change(database, {
         before: "GVariant wrap=false",
@@ -443,24 +440,5 @@ describe("draftDesktopApplicationTask notes on a dconf database the capture kept
     expect(desktop.notes.map(({ code }) => code)).toEqual([
       "unreadable_changes",
     ]);
-  });
-});
-
-describe("draftDesktopApplicationTask notes for an incomplete checkpoint", () => {
-  it("does not call an empty change list unchanged when a checkpoint omits how many paths it left unchecked", async () => {
-    const base = withEnd(seedEndCapture(), { changes: [], kept: [] });
-    const omitted: DesktopApplicationCapture = {
-      ...base,
-      state: {
-        ...base.state,
-        checkpoints: base.state.checkpoints.map((point) => {
-          const { unchecked_paths: _dropped, ...rest } = point;
-          return rest;
-        }),
-      },
-    };
-    const draft = await notesOf(omitted);
-    expect(draft.notes.map(({ code }) => code)).toContain("incomplete_capture");
-    expect(draft.notes.map(({ code }) => code)).not.toContain("no_change");
   });
 });

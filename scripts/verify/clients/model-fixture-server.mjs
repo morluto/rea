@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
-/** Read one UTF-8 JSON body, counting bytes before retaining each chunk. */
 export async function readModelFixtureBody(
   request,
   budgetMessage = "Model fixture request exceeds 10 MiB budget",
@@ -18,7 +17,6 @@ export async function readModelFixtureBody(
     : JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"));
 }
 
-/** Own the HTTP transport and every admitted protocol handler through finalization. */
 export async function createModelFixtureServer(handleRequest) {
   const active = new Set();
   let firstFailure;
@@ -40,8 +38,6 @@ export async function createModelFixtureServer(handleRequest) {
     const work = Promise.resolve()
       .then(() => handleRequest(request, response, recordFailure))
       .catch((cause) => {
-        // Protocol handlers render their own errors. An escaping failure still
-        // belongs to this request, including failure while rendering that error.
         recordFailure(cause);
         response.destroy();
       });
@@ -85,8 +81,6 @@ export async function createModelFixtureServer(handleRequest) {
         const result = await transport;
         await handlers;
         if (!result.ok) {
-          // Keep this exact server available for retry after a real transport
-          // close error; completed transport closure is never requested again.
           closeAttempt = undefined;
           if (firstLateFailure !== undefined)
             throw new AggregateError(

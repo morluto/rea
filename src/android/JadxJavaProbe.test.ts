@@ -179,7 +179,6 @@ it.each([
 
 it.each([
   ["EAGAIN", true, {}],
-  // The probe's arguments are fixed, so only the environment can shrink.
   ["E2BIG", false, { oversized_launch_input: "environment" }],
 ] as const)(
   "reports a host launch constraint %s as a resource constraint, not a Java refusal",

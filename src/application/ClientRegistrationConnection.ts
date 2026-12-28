@@ -17,7 +17,6 @@ export interface NativeStdioAdmissionIssue {
   readonly cause: ConfigurationError;
 }
 
-/** Evaluate only the native conditions recorded by the selected client owner. */
 const incompatible = (
   condition: NativeStdioIncompatibility,
   source: Record<string, unknown>,
@@ -54,7 +53,6 @@ const incompatible = (
   }
 };
 
-/** Admit selected stdio separately from ownership of a retained launcher field. */
 export const admitClientStdioConnection = (
   value: unknown,
   target: ClientRegistrationTarget,
@@ -75,7 +73,6 @@ export const admitClientStdioConnection = (
       cause: new ConfigurationError(connection.reason),
     });
   if (connection.kind === "commandcode") {
-    // Published file-loader semantics; its add-json management parser differs.
     const selector = source.transport ?? source.type ?? "";
     if (typeof selector !== "string")
       return err({

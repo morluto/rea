@@ -1,10 +1,9 @@
-import { contractFactAllowance } from "./contractFactAllowance.js";
+import { contractFactLimitFailure } from "./contractFactAllowance.js";
+import { Budget } from "../budget.js";
 import type { ASTNode } from "graphql";
 import { prefixedCanonicalId } from "../canonicalDigest.js";
-import { AnalysisResourceConstraintError } from "../analysisErrorCore.js";
 import {
   API_CONTRACT_FACT_BYTES,
-  API_CONTRACT_OPERATION,
   type ApiContractArtifact,
 } from "./apiContract.js";
 import {
@@ -13,7 +12,6 @@ import {
   type GraphqlSource,
 } from "./graphqlContract.js";
 
-/** Positions come from the parser's tokens; do not rescan the source per fact. */
 export const graphqlSource = (
   artifact: ApiContractArtifact,
   role: GraphqlSource["role"],
@@ -32,7 +30,6 @@ export const graphqlSource = (
   };
 };
 
-/** One read owns compact declarations, bindings, indices and their resource charge. */
 export class GraphqlInventory {
   readonly types: GraphqlContract["types"] = [];
   readonly fields: GraphqlContract["fields"] = [];
@@ -51,25 +48,25 @@ export class GraphqlInventory {
     mutation: null,
     subscription: null,
   };
-  #bytes = 0;
+  readonly #retainedBytes: Budget;
   constructor(
     readonly artifact: ApiContractArtifact,
     readonly operationArtifact: ApiContractArtifact | null,
     readonly interpreterVersion: string,
+    maxFactBytes = API_CONTRACT_FACT_BYTES,
     requestedOperations = operationArtifact !== null,
   ) {
+    this.#retainedBytes = new Budget(maxFactBytes);
     this.operations = requestedOperations ? "unavailable" : "not-supplied";
   }
 
   retain<T>(rows: T[], value: T): void {
-    this.#bytes += 512 + Buffer.byteLength(JSON.stringify(value)) * 4;
-    if (this.#bytes > API_CONTRACT_FACT_BYTES)
-      throw new AnalysisResourceConstraintError(
-        API_CONTRACT_OPERATION,
-        "memory",
-        "GraphQL facts exceed the 32 MiB retained representation allowance.",
-        { retained_fact_allowance: API_CONTRACT_FACT_BYTES },
-        contractFactAllowance,
+    const bytes = 512 + Buffer.byteLength(JSON.stringify(value)) * 4;
+    if (!this.#retainedBytes.tryCharge(bytes))
+      throw contractFactLimitFailure(
+        this.#retainedBytes.maximum,
+        "GraphQL facts exceed the retained-facts representation allowance.",
+        "retained_fact_allowance",
       );
     rows.push(value);
   }

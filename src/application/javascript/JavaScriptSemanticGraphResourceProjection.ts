@@ -13,7 +13,6 @@ import {
 } from "./JavaScriptSemanticGraphEvidence.js";
 import type { SemanticFlowProjectionContext } from "./JavaScriptSemanticGraphFlowProjection.js";
 
-/** Project built-in resource acquisition and exact local release handles. */
 export const projectSemanticResources = (
   context: SemanticFlowProjectionContext,
 ): void => {

@@ -16,7 +16,6 @@ type TrailerFailure = TrailerFacts & {
   readonly reason: string;
 };
 
-/** Parse the gRPC-Web HTTP/1 field block without discarding its valid prefix. */
 export const parseGrpcWebTrailers = (
   bytes: Uint8Array,
   budget: ProtobufBudget,
@@ -59,7 +58,6 @@ export const parseGrpcWebTrailers = (
     while (colon < lineEnd && bytes[colon] !== 58) colon += 1;
     if (colon === start || colon === lineEnd)
       return invalidName(lineExaminedBytes);
-    // Unlike ordinary HTTP/1 headers, in-body gRPC-Web names must be lower-case.
     for (let index = start; index < colon; index += 1) {
       if (!isTrailerNameByte(bytes[index]!))
         return invalidName(lineExaminedBytes);

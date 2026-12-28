@@ -41,6 +41,7 @@ import {
   jsonInputArgument,
   jsonInputContentSchema,
 } from "../../../src/cli/jsonInputArgument.js";
+import { appleApplicationProjectionInputSchema } from "../../../src/domain/apple/appleApplication.js";
 import { cliJsonCallerPathSchema } from "../../../src/cli/cliJsonInput.js";
 import { cliCommands } from "../../../src/cli/commandRegistry.js";
 import type { CliInstance } from "../../../src/cli/types.js";
@@ -56,11 +57,9 @@ const inventoryDocumentSchema = frame(
   applicationInventoryProjectionInputSchema,
 );
 
-/** Every positional JSON document and the schema its handler parses. */
 const documents: readonly {
   readonly command: string;
   readonly schema: z.ZodType;
-  /** Fields the CLI resolves against the working directory before parsing. */
   readonly callerPaths?: readonly (readonly string[])[];
 }[] = [
   {
@@ -102,7 +101,8 @@ const documents: readonly {
   },
   {
     command: cliCommandFor("project_apple_application_graph"),
-    schema: inventoryDocumentSchema,
+    schema: frame(appleApplicationProjectionInputSchema),
+    callerPaths: [["artifact_path"]],
   },
   {
     command: cliCommandFor("project_harmony_application_graph"),
@@ -151,7 +151,7 @@ const documents: readonly {
   },
   {
     command: cliCommandFor("compare_artifacts"),
-    schema: artifactComparisonInputSchema,
+    schema: artifactComparisonInputSchema.omit({ detail: true }),
     callerPaths: [
       ["left", "path"],
       ["right", "path"],
@@ -228,7 +228,6 @@ const cliCallerPath = jsonInputContentSchema(
   cliJsonCallerPathSchema,
 ) as JsonSchemaNode;
 
-/** Expect a caller path as the CLI admits it: any nonempty local spelling. */
 const admitRelativePath = (
   schema: JsonSchemaNode,
   path: readonly string[],

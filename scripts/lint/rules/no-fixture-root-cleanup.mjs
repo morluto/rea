@@ -81,8 +81,6 @@ export default {
       if (!binding || seen.has(binding)) return false;
       seen.add(binding);
       const definition = binding.defs[0];
-      // Mutable ownership and mixed root registries require flow analysis, not
-      // a guess based on the variable name or one assignment.
       return (
         definition?.type === "Variable" &&
         definition.parent.kind === "const" &&

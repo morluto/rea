@@ -50,9 +50,6 @@ const entry = JSON.stringify({
 const capture = (count: number) =>
   `{"log":{"version":"1.2","creator":{"name":"synthetic","version":"1"},"entries":[${Array<string>(count).fill(entry).join(",")}]}}`;
 
-// Node.js enforces the decoder's V8 heap flags. Bun ignores them; on Windows
-// the decoder's Job Object commit limit is the enforced bound instead, and
-// Bun elsewhere has no bound this capture can reach.
 const testHeap = { oldGenerationMiB: 64, source: "setting" } as const;
 const jobLimit = javaScriptWorkerMemoryLimitBytes(testHeap.oldGenerationMiB);
 it.skipIf(
@@ -158,7 +155,9 @@ it.skipIf(
         },
       },
       remediation: {
-        action: expect.stringContaining(captureDecoderHeapRecovery(testHeap)),
+        action: expect.stringContaining(
+          "Set REA_CAPTURE_DECODER_OLD_GENERATION_MIB",
+        ),
       },
     });
     const small = join(root, "small.har");

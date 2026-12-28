@@ -7,12 +7,14 @@ import { describe, expect, it } from "vitest";
 import { createEvidence, type Evidence } from "./evidence.js";
 import { createEvidenceBundle } from "./evidenceBundle.js";
 import {
+  compareWebScreenshotsInputSchema,
   createWebScreenshotArtifact,
   webScreenshotSchema,
   type WebScreenshotDiff,
 } from "./webScreenshot.js";
 import { unknownTarget } from "./targetIdentity.js";
-import { verifyReconstruction } from "./reconstructionVerification.js";
+import { verifyReconstruction } from "../../tests/support/verifyReconstruction.js";
+import { comparePngScreenshots } from "./pngVisualDiff.js";
 import { reconstructionVerificationResultSchema } from "./reconstructionVerificationSchemas.js";
 
 const browserProvider = {
@@ -21,7 +23,6 @@ const browserProvider = {
   version: "2",
 } as const;
 
-// The first two 1x1 images encode the same RGBA pixel with different compression.
 const beforePng =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AAAAAP4BAwD/dUi/yAAAAABJRU5ErkJggg==";
 const samePng =
@@ -31,7 +32,6 @@ const differentPng =
 const widerPng =
   "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR42mNgYGD4B8IABf0B/aLhVnkAAAAASUVORK5CYII=";
 
-// This PNG's IDAT zlib stream requests a preset dictionary.
 const dictionaryPng =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEUlEQVR4uwwXAwhjYGBg+AcAAQMA/7BXXg0AAAAASUVORK5CYII=";
 const unverifiedDocument = "The captured document could not be verified.";
@@ -39,7 +39,7 @@ const unverifiedDocument = "The captured document could not be verified.";
 const screenshot = (
   bytes: string,
   capturedAt: string,
-  { limited = false, width = 1 } = {},
+  { limited = false, width = 1, height = 1 } = {},
 ): Evidence =>
   createEvidence(unknownTarget("not-observed"), browserProvider, {
     predicateType: "rea.web-screenshot",
@@ -59,7 +59,7 @@ const screenshot = (
         origin: "https://example.test",
       },
       captured_at: capturedAt,
-      viewport: { width, height: 1 },
+      viewport: { width, height },
       artifact: createWebScreenshotArtifact(Buffer.from(bytes, "base64")),
       completeness: {
         ...completeCapture(),
@@ -81,6 +81,7 @@ const comparison = (
   spatial?: {
     readonly regions?: readonly WebScreenshotRegion[];
     readonly max_region_pixel_visits?: number;
+    readonly max_working_memory_bytes?: number;
     readonly result?: Partial<WebScreenshotDiff>;
   },
 ): Evidence =>
@@ -100,6 +101,9 @@ const comparison = (
         : {
             max_region_pixel_visits: spatial.max_region_pixel_visits,
           }),
+      ...(spatial?.max_working_memory_bytes === undefined
+        ? {}
+        : { max_working_memory_bytes: spatial.max_working_memory_bytes }),
     },
     result: {
       before: { width: 1, height: 1 },
@@ -263,6 +267,42 @@ describe("spatial reconstruction evidence", () => {
         },
       ]);
     }
+  });
+
+  it("enforces the working-memory budget recorded with the comparison", () => {
+    const side = 384;
+    const viewport = { width: side, height: side };
+    const pixels = Buffer.alloc(side * (1 + 4 * side));
+    const image = (level: number) =>
+      pngFromIdat(side, side, 6, deflateSync(pixels, { level })).toString(
+        "base64",
+      );
+    const before = screenshot(image(1), "2026-01-01T00:00:00.000Z", viewport);
+    const after = screenshot(image(9), "2026-01-01T00:00:01.000Z", viewport);
+    const verifyWithBudget = (budget: number) =>
+      verify(
+        comparison(before, after, "identical", 0, {
+          max_working_memory_bytes: budget,
+          result: {
+            before: viewport,
+            after: viewport,
+            compared_pixels: side ** 2,
+          },
+        }),
+        [before, after],
+      ).claims.items;
+
+    expect(verifyWithBudget(1024 * 1024)).toMatchObject([
+      {
+        status: "unknown",
+        limitations: expect.arrayContaining([
+          expect.stringContaining("1048576-byte budget"),
+        ]),
+      },
+    ]);
+    expect(verifyWithBudget(8 * 1024 * 1024)).toMatchObject([
+      { status: "pass" },
+    ]);
   });
 
   it("rejects internally consistent bounds contradicted by retained pixels", () => {
@@ -497,6 +537,93 @@ describe("visual reconstruction coverage and corroboration", () => {
       verify(comparison(before, after, "identical", 1), [before, after]).status,
     ).toBe("pass");
   });
+  it("replays recorded changed regions and diff pixels across PNG encodings", () => {
+    const before = screenshot(beforePng, "2026-01-01T00:00:00.000Z");
+    const after = screenshot(differentPng, "2026-01-01T00:00:01.000Z");
+    const recorded = comparePngScreenshots(
+      compareWebScreenshotsInputSchema.parse({
+        before: webScreenshotSchema.parse(before.normalized_result).artifact,
+        after: webScreenshotSchema.parse(after.normalized_result).artifact,
+        include_diff_image: true,
+      }),
+    );
+    if (recorded.status !== "different") throw new Error("Expected a change");
+    const withRegions = (result: object, includeDiffImage = true) => {
+      const base = comparison(before, after, "different");
+      return createEvidence(unknownTarget("not-observed"), browserProvider, {
+        predicateType: "rea.web-screenshot-diff",
+        operation: "compare_web_screenshots",
+        parameters: {
+          ...(base.parameters as object),
+          region_cell_pixels: 16,
+          max_regions: 32,
+          include_diff_image: includeDiffImage,
+        },
+        result,
+        confidence: "derived",
+        authority: "analyst-inference",
+      });
+    };
+    expect(verify(withRegions(recorded), [before, after]).status).toBe("fail");
+    const reencoded = createWebScreenshotArtifact(
+      pngFromIdat(1, 1, 6, deflateSync(Buffer.from([0, 255, 0, 0, 255]))),
+    );
+    expect(
+      verify(withRegions({ ...recorded, diff_image: reencoded }), [
+        before,
+        after,
+      ]).status,
+    ).toBe("fail");
+    const wrongImage = webScreenshotSchema.parse(
+      before.normalized_result,
+    ).artifact;
+    expect(
+      verify(withRegions({ ...recorded, diff_image: wrongImage }), [
+        before,
+        after,
+      ]).claims.items[0]?.status,
+    ).toBe("unknown");
+    expect(
+      verify(withRegions(recorded, false), [before, after]).claims.items[0]
+        ?.status,
+    ).toBe("unknown");
+    const { diff_image: _image, ...missingImage } = recorded;
+    expect(
+      verify(withRegions(missingImage), [before, after]).claims.items[0]
+        ?.status,
+    ).toBe("unknown");
+    const moved = {
+      ...recorded,
+      changed_regions: {
+        ...recorded.changed_regions!,
+        items: [{ ...recorded.changed_regions!.items[0]!, width: 2 }],
+      },
+    };
+    const [claim] = verify(withRegions(moved), [before, after]).claims.items;
+    expect(claim?.status).toBe("unknown");
+    expect(claim?.limitations).toContain(
+      "Retained screenshot pixels do not corroborate the recorded comparison.",
+    );
+    const base = comparison(before, after, "different");
+    const unsettled = createEvidence(
+      unknownTarget("not-observed"),
+      browserProvider,
+      {
+        predicateType: "rea.web-screenshot-diff",
+        operation: "compare_web_screenshots",
+        parameters: base.parameters as object,
+        result: moved,
+        confidence: "derived",
+        authority: "analyst-inference",
+      },
+    );
+    const [unsettledClaim] = verify(unsettled, [before, after]).claims.items;
+    expect(unsettledClaim?.status).toBe("unknown");
+    expect(unsettledClaim?.limitations).toContain(
+      "Recorded changed regions cannot be replayed: the comparison does not record region_cell_pixels.",
+    );
+  });
+
   it.each([
     ["invalid signature", "bm90LWEtcG5n", "Invalid PNG signature"],
     ["preset dictionary", dictionaryPng, "Invalid PNG image data"],
@@ -538,4 +665,45 @@ describe("visual reconstruction coverage and corroboration", () => {
       ]);
     },
   );
+});
+
+it("replays automatic and selected regions together with nondefault controls", () => {
+  const before = screenshot(beforePng, "2026-01-01T00:00:00.000Z");
+  const after = screenshot(differentPng, "2026-01-01T00:00:01.000Z");
+  const regions = [{ x: 0, y: 0, width: 1, height: 1 }];
+  const result = comparePngScreenshots(
+    compareWebScreenshotsInputSchema.parse({
+      before: webScreenshotSchema.parse(before.normalized_result).artifact,
+      after: webScreenshotSchema.parse(after.normalized_result).artifact,
+      regions,
+      region_cell_pixels: 4,
+      max_regions: 1,
+      include_diff_image: true,
+    }),
+  );
+  const base = comparison(before, after, "different");
+  const evidence = createEvidence(
+    unknownTarget("not-observed"),
+    browserProvider,
+    {
+      predicateType: "rea.web-screenshot-diff",
+      operation: "compare_web_screenshots",
+      parameters: {
+        ...(base.parameters as object),
+        regions,
+        region_cell_pixels: 4,
+        max_regions: 1,
+        include_diff_image: true,
+      },
+      result,
+      confidence: "derived",
+      authority: "analyst-inference",
+    },
+  );
+  const replayed = verify(evidence, [before, after]);
+  expect(replayed.status).toBe("fail");
+  expect(replayed.claims.items[0]).toMatchObject({
+    status: "fail",
+    observed_status: "changed",
+  });
 });
