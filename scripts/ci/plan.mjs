@@ -107,8 +107,6 @@ async function testCheckouts(plan, repository, windowsCandidates) {
     test_x64_checkout: "",
     test_windows_checkout: "",
   };
-  // The build confirms a subset of the candidates. A full plan needs
-  // discovery across the entire Windows test inventory.
   if (windowsCandidates.mode === "selected") {
     const { files } = windowsCandidates;
     if (
