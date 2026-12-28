@@ -2,7 +2,7 @@ import {
   AnalysisCancelledError,
   CallerAbort,
 } from "../domain/analysisErrorCore.js";
-import { HOST_PLATFORM } from "../platform/HostPlatform.js";
+import { HOST_PLATFORM, type HostPlatform } from "../platform/HostPlatform.js";
 
 type CommandCancellationExitStatus = 130 | 143 | 149;
 type CommandCancellationSignal = "SIGINT" | "SIGTERM" | "SIGBREAK";
@@ -19,10 +19,13 @@ export class CommandCancellationScope {
   #finished = false;
   #closed = false;
 
-  constructor(private readonly host: CommandCancellationHost = process) {
+  constructor(
+    private readonly host: CommandCancellationHost = process,
+    private readonly platform: HostPlatform = HOST_PLATFORM,
+  ) {
     host.on("SIGINT", this.#interrupt);
     host.on("SIGTERM", this.#terminate);
-    if (HOST_PLATFORM.platform === "win32") host.on("SIGBREAK", this.#break);
+    if (this.platform.platform === "win32") host.on("SIGBREAK", this.#break);
   }
 
   get signal(): AbortSignal {
@@ -58,7 +61,7 @@ export class CommandCancellationScope {
     this.#closed = true;
     this.host.off("SIGINT", this.#interrupt);
     this.host.off("SIGTERM", this.#terminate);
-    if (HOST_PLATFORM.platform === "win32")
+    if (this.platform.platform === "win32")
       this.host.off("SIGBREAK", this.#break);
     this.finish();
   }
@@ -79,8 +82,9 @@ export const commandCancellationStatus = (
 export const withCommandCancellation = async <Value>(
   operation: (signal: AbortSignal) => Promise<Value>,
   host: CommandCancellationHost = process,
+  platform: HostPlatform = HOST_PLATFORM,
 ): Promise<Value> => {
-  const scope = new CommandCancellationScope(host);
+  const scope = new CommandCancellationScope(host, platform);
   try {
     const value = await operation(scope.signal);
     if (

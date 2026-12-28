@@ -99,9 +99,24 @@ it.each(
   },
 );
 
-it.each(["SIGINT", "SIGTERM", "SIGBREAK"] as const)(
-  "unregisters the %s listener and sets the cancel status once",
-  async (signal) => {
+it.each(
+  (
+    [
+      ["win32", "SIGINT", 130],
+      ["win32", "SIGTERM", 143],
+      ["win32", "SIGBREAK", 149],
+      ["linux", "SIGINT", 130],
+      ["linux", "SIGTERM", 143],
+      ["linux", "SIGBREAK", undefined],
+    ] as const
+  ).map(([platform, signal, exitCode]) => ({
+    platform,
+    signal,
+    exitCode,
+  })),
+)(
+  "registers and removes the $signal listener on $platform with status $exitCode",
+  async ({ platform, signal, exitCode }) => {
     const listeners = new Map<string, Set<() => void>>();
     const host: CommandCancellationHost = {
       on: vi.fn((event, listener) => {
@@ -114,19 +129,25 @@ it.each(["SIGINT", "SIGTERM", "SIGBREAK"] as const)(
       }),
     };
 
-    const run = withCommandCancellation(async (abort) => {
-      expect(listeners.get(signal)?.size).toBe(1);
-      listeners.get(signal)?.values().next().value?.();
-      listeners.get(signal)?.values().next().value?.();
-      expect(abort.aborted).toBe(true);
-      return { value: "cancelled" };
-    }, host);
+    const run = withCommandCancellation(
+      async (abort) => {
+        expect(listeners.get(signal)?.size ?? 0).toBe(
+          signal === "SIGBREAK" && platform !== "win32" ? 0 : 1,
+        );
+        listeners.get(signal)?.values().next().value?.();
+        listeners.get(signal)?.values().next().value?.();
+        expect(abort.aborted).toBe(
+          signal !== "SIGBREAK" || platform === "win32",
+        );
+        return { value: "cancelled" };
+      },
+      host,
+      { platform, architecture: "x64" },
+    );
 
     const outcome = await run;
-    expect(host.exitCode).toBe(
-      signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : 149,
-    );
-    expect(listeners.get(signal)?.size).toBe(0);
+    expect(host.exitCode).toBe(exitCode);
+    expect(listeners.get(signal)?.size ?? 0).toBe(0);
     expect(outcome).toEqual({ value: "cancelled" });
   },
 );
