@@ -3541,6 +3541,7 @@
 * **ci:** reuse the macOS tar listing during plugin extraction ([#23533](https://github.com/morluto/rea/issues/23533)) ([99ca33c](https://github.com/morluto/rea/commit/99ca33c26f8d7b0d730021001318584009563613))
 * **ci:** reuse the package build for Inspector verification ([#19351](https://github.com/morluto/rea/issues/19351)) ([22f3292](https://github.com/morluto/rea/commit/22f3292724fdc3f0011ceadfdda230f961cbdb59))
 * **ci:** reuse the packaged process helper in Apple tests ([#21164](https://github.com/morluto/rea/issues/21164)) ([74db565](https://github.com/morluto/rea/commit/74db56554562794ed3051e3333a653d249f22989))
+* **ci:** reuse the portable checkout for builds and deep static checks ([#26123](https://github.com/morluto/rea/issues/26123)) ([ace5929](https://github.com/morluto/rea/commit/ace5929f4b0a59d13081c02beeaa67e6fb7719d5))
 * **ci:** reuse timing history from verified portable jobs ([#20656](https://github.com/morluto/rea/issues/20656)) ([dbe769f](https://github.com/morluto/rea/commit/dbe769f04511248dca3c95008c2d237d1354e0ad))
 * **ci:** reuse validated coverage locations across matching shards ([#23519](https://github.com/morluto/rea/issues/23519)) ([86ba099](https://github.com/morluto/rea/commit/86ba099080ce5b5b65dd69541c2724ffbe5526ec))
 * **ci:** reuse Vitest discovery for exact test runs ([#23988](https://github.com/morluto/rea/issues/23988)) ([5f3db08](https://github.com/morluto/rea/commit/5f3db084f30d2fa1c54700dcfe1e85937e99ca90))
