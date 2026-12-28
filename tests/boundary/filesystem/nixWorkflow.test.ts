@@ -1,10 +1,9 @@
-import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
 import { expect, it } from "vitest";
-import { parse } from "yaml";
 import { z } from "zod";
 
 import { planTestSelection } from "../../../scripts/ci/test-selection.mjs";
+import { readWorkflow, stepsSchema } from "../../support/workflowSteps.js";
 
 const checks = [
   "nix/check-addon.nix",
@@ -48,17 +47,13 @@ it.each([
 ])(
   "runs the Nix installed check for changes to $input",
   async ({ selected, unrelated }) => {
-    const source = await readFile(
-      new URL("../../../.github/workflows/nix.yml", import.meta.url),
-      "utf8",
-    );
     const workflow = z
       .object({
         on: z.object({
           pull_request: z.object({ paths: z.array(z.string()) }),
         }),
       })
-      .parse(parse(source));
+      .parse(await readWorkflow("nix.yml"));
     const paths = workflow.on.pull_request.paths;
     expect(
       [...selected, ...unrelated].filter((path) =>
@@ -67,6 +62,24 @@ it.each([
     ).toEqual(selected);
   },
 );
+
+it("requests both VM outputs in one build, even when the derivations already exist", async () => {
+  const { jobs } = z
+    .object({ jobs: z.object({ check: z.object({ steps: stepsSchema }) }) })
+    .parse(await readWorkflow("nix.yml"));
+  const command = jobs.check.steps.find((step) =>
+    step.run?.includes("docker run"),
+  )?.run;
+  expect(command).toContain(
+    "home_vm=$(nix path-info --derivation --file nix/test-home-manager.nix vm)",
+  );
+  expect(command).toContain(
+    "system_vm=$(nix path-info --derivation --no-write-lock-file .#nixos-test)",
+  );
+  expect(command).toContain(
+    'nix build --no-link -L "$home_vm^*" "$system_vm^*"',
+  );
+});
 
 it("focuses portable tests only for known Nix checks with all owners present", () => {
   const owners = [
