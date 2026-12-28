@@ -196,8 +196,9 @@ the optional manual path below. It retains explicit prepare and publish phases.
 
 Automatic main proposals and manual checkpoint preparation use
 `scripts/release-proposal.mjs` with the pinned release-please dependency.
-The controller applies `patches/release-please+17.11.2.patch` only when invoked;
-normal dependency installation and published-package installation do not apply it.
+Source checkout preparation applies `patches/release-please+17.11.2.patch`.
+The controller also checks and applies it when invoked. After the patch changes,
+run `npm ci` to replace an older patched dependency in a source checkout.
 The patch avoids commit-file backfills, associated PR file lists and path splitting
 for a single root Node package with the default changelog, default or
 always-bump-minor versioning, no path exclusions and no explicit plugins. Other
@@ -207,6 +208,13 @@ and `BEGIN_COMMIT_OVERRIDE` needs the merged PR body. Skipped file lists remain
 unknown rather than being reported as empty. The controller sizes commit search
 from the complete selected Git history, and a missing known release boundary
 fails before proposal creation.
+
+When files are omitted, each history page requests one associated PR per commit
+and checks whether more exist. If any commit has more associations or lacks a
+definitive pagination result, the controller discards that page and reads the
+same cursor with the original limit of ten PRs per commit. This preserves
+page-wide merge attribution and the remaining retry budget. File attribution
+always uses the original limit.
 
 On pushes to main, the proposal job fetches every commit and only the current
 tree. Keep the local commit count independent of paths. Reading older trees
