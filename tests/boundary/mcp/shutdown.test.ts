@@ -20,9 +20,9 @@ import { observed } from "../../fixtures/analysisExecution.js";
 import { phaseGate, settledCause } from "../../support/lifecycleHarness.js";
 import {
   createBinarySessionTargets,
-  createDeferred,
   createTestBinarySession,
 } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 
 it("reports ordinary and retained debugger shutdown failures at their owning boundary", async () => {
   const retained = new OwnedDebuggerCleanupError(

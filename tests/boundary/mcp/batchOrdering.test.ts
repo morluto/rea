@@ -5,7 +5,7 @@ import { createToolResultDelivery } from "../../../src/server/toolResult.js";
 import { expect, it } from "vitest";
 import { RequestTrackingMcpServer } from "../../../src/server/RequestTrackingMcpServer.js";
 import { runOrderedBatchCalls } from "../../../src/cli/batchSession.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { OwnerCancellation } from "../../../src/domain/analysisErrorCore.js";
 import {
   McpToolRequest,

@@ -20,10 +20,8 @@ import { keyedArchiveResultSchema } from "../../../src/domain/apple/keyedArchive
 
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import * as evidenceInputResolver from "../../../src/application/EvidenceInputResolver.js";
 import * as byteBoundedViewRows from "../../../src/domain/analysisView/byteBoundedViewRows.js";

@@ -2,10 +2,8 @@ import { err, ok } from "../domain/result.js";
 import type { GhidraJavaObservation } from "./GhidraJavaProbe.js";
 import { describe, expect, it } from "vitest";
 
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../tests/fixtures/binarySession.js";
+import { createTestBinarySession } from "../../tests/fixtures/binarySession.js";
+import { createDeferred } from "../../tests/fixtures/deferred.js";
 import { awaitAcknowledgement } from "../../tests/fixtures/lifecycleAcknowledgement.js";
 import { parseConfig } from "../config/parseConfig.js";
 import type { AnalysisOperation } from "../ports/AnalysisProvider.js";
