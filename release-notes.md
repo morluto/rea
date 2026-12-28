@@ -3354,6 +3354,7 @@
 * **ci:** carry method ownership through mutation target selection ([#23933](https://github.com/morluto/rea/issues/23933)) ([7c25754](https://github.com/morluto/rea/commit/7c257546fcd84f5957da96094c636c787d49852a))
 * **ci:** check already published portable reports on ubuntu-slim ([#26268](https://github.com/morluto/rea/issues/26268)) ([ef51e21](https://github.com/morluto/rea/commit/ef51e211c699fc9fe8fb49cbb2301dab4d0bcbe3))
 * **ci:** check changed paths before reading blobs for comment detection ([#26016](https://github.com/morluto/rea/issues/26016)) ([5f86630](https://github.com/morluto/rea/commit/5f86630b21114eb0c6dd965e8f19d17bcb61a296))
+* **ci:** check coverage range ownership after counting fields ([#26347](https://github.com/morluto/rea/issues/26347)) ([8ca92ea](https://github.com/morluto/rea/commit/8ca92eae372cb2b9e29521f230a77ec902aa754f))
 * **ci:** check each owner glob once per test selection ([#20682](https://github.com/morluto/rea/issues/20682)) ([f02dd24](https://github.com/morluto/rea/commit/f02dd242b30001d09dda5313781d3b3f83776ccc))
 * **ci:** check out only reporting scripts after passing suites ([#26087](https://github.com/morluto/rea/issues/26087)) ([ff9b544](https://github.com/morluto/rea/commit/ff9b5440a3e9951b92011aad352eb704cf298393))
 * **ci:** check out only the requested tests on the fast x64 shard ([#26093](https://github.com/morluto/rea/issues/26093)) ([27f8f54](https://github.com/morluto/rea/commit/27f8f54bdf385b4f4321870218658b64905a6c71))
