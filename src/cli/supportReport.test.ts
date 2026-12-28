@@ -9,6 +9,7 @@ import {
   type TestWorkspace,
 } from "../../tests/support/workspace/workspaceFixture.js";
 import { supportReportSchema } from "../domain/supportReport.js";
+import * as configurationFiles from "../application/ClientConfigurationFiles.js";
 import { CLI_COMMAND_REGISTRATIONS } from "./cliCommandRegistrations.js";
 import { parseCliOutputArguments } from "./cliOutput.js";
 import { createCliResultOutput } from "./cliResultOutput.js";
@@ -38,7 +39,6 @@ const run = async (
   const chunks: string[] = [];
   const destination = new Writable({
     write(chunk: Buffer, _encoding, done) {
-      if (chunk.length > 0) onPreview?.();
       chunks.push(chunk.toString("utf8"));
       done();
     },
@@ -59,10 +59,14 @@ const run = async (
     resultOutput: output,
   });
   const errors: string[] = [];
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
-    errors.push(String(chunk));
-    return true;
-  });
+  vi.spyOn(process.stderr, "write").mockImplementation(
+    (chunk, callback?: BufferEncoding | ((error?: Error | null) => void)) => {
+      errors.push(String(chunk));
+      onPreview?.();
+      if (typeof callback === "function") callback();
+      return true;
+    },
+  );
   await cli.serve(argv, {
     stdout: (chunk) => chunks.push(chunk),
     exit: (code) => {
@@ -73,19 +77,18 @@ const run = async (
   const json = chunks.join("");
   expect(json).not.toContain("private-configuration");
   expect(json).not.toContain("rea-cli-support-report-");
-  return {
-    report: supportReportSchema.parse(JSON.parse(json)),
-    errors: errors.join(""),
-  };
+  const result: unknown = JSON.parse(json);
+  return { result, errors: errors.join("") };
 };
 
 it("registers support-report and previews only explicitly selected checks", async () => {
-  const { report } = await run([
+  const { result } = await run([
     "--provider",
     "ida",
     "--provider",
     "binary-ninja",
   ]);
+  const report = supportReportSchema.parse(result);
   expect(report.requested_checks).toEqual({
     clients: [],
     providers: ["ida", "binary-ninja"],
@@ -99,28 +102,61 @@ it("registers support-report and previews only explicitly selected checks", asyn
   expect(report.checks.skill).toBeUndefined();
 });
 
+it.each([{ options: [] }, { options: ["--provider", "ida"] }])(
+  "limits registration reads to Codex with options $options",
+  async ({ options }) => {
+    await workspace.write("home/.codex/config.toml", "");
+    await workspace.write("home/.cursor/mcp.json", "{}");
+    const projects = vi.spyOn(
+      configurationFiles,
+      "resolveClientProjectConfiguration",
+    );
+    const registrations = vi.spyOn(
+      configurationFiles,
+      "readEffectiveClientRegistrationConfiguration",
+    );
+    const layers = vi.spyOn(configurationFiles, "readConfigurationFile");
+    const { result } = await run(["--client", "codex", ...options]);
+    expect(supportReportSchema.parse(result).checks.clients).toEqual([
+      { client: "codex", state: "missing" },
+    ]);
+    expect(
+      new Set(registrations.mock.calls.map(([client]) => client.name)),
+    ).toEqual(new Set(["codex"]));
+    expect(
+      new Set(projects.mock.calls.map(([client]) => client.format)),
+    ).toEqual(new Set(["toml"]));
+    expect(layers.mock.calls.map(([, format]) => format)).not.toContain(
+      "opencode",
+    );
+  },
+);
+
 it.each(["--yes", "-y"])(
   "previews the exact document before saving with %s",
   async (flag) => {
     const path = workspace.path("support report.json");
     const observed: boolean[] = [];
-    const { report } = await run(["--out", path, flag], () =>
+    const { result, errors } = await run(["--out", path, flag], () =>
       observed.push(existsSync(path)),
     );
+    const report = supportReportSchema.parse(result);
     expect(observed).toContain(false);
     expect(observed).not.toContain(true);
     expect(report.checks).toEqual({});
-    expect(await readFile(path, "utf8")).toBe(
-      JSON.stringify(report, null, 2) + "\n",
-    );
+    expect(errors).toBe(JSON.stringify(report, null, 2) + "\n");
+    expect(await readFile(path, "utf8")).toBe(errors);
   },
 );
 
 it("refuses a non-interactive write without --yes after preview", async () => {
   const path = workspace.path("report.json");
-  const { report, errors } = await run(["--out", path]);
-  expect(report.checks).toEqual({});
-  expect(errors).toContain("--yes");
+  const { result, errors } = await run(["--out", path, "--full-output"]);
+  expect(supportReportSchema.parse(JSON.parse(errors)).checks).toEqual({});
+  expect(result).toMatchObject({
+    ok: false,
+    error: { message: expect.stringContaining("--yes") },
+  });
   expect(process.exitCode).toBe(1);
   expect(existsSync(path)).toBe(false);
 });
@@ -145,7 +181,12 @@ it.each([true, false])(
         expect(existsSync(path)).toBe(false);
         return approved;
       });
-      await run(["--out", path], () => events.push("preview"), true);
+      const { result } = await run(
+        ["--out", path, "--full-output"],
+        () => events.push("preview"),
+        true,
+      );
+      expect(result).toMatchObject({ ok: approved });
       expect(events[0]).toBe("preview");
       expect(events.at(-1)).toBe("prompt");
       expect(existsSync(path)).toBe(approved);
@@ -158,10 +199,21 @@ it.each([true, false])(
   },
 );
 
-it("leaves an existing file untouched even with approval", async () => {
-  const path = await workspace.write("report.json", "original");
-  const { errors } = await run(["--out", path, "--yes"]);
-  expect(errors).toContain("new filename");
-  expect(process.exitCode).toBe(1);
-  expect(await readFile(path, "utf8")).toBe("original");
-});
+it.each([true, false])(
+  "reports a failed save without overwriting an existing file (full output %s)",
+  async (full) => {
+    const path = await workspace.write("report.json", "original");
+    const { result } = await run([
+      "--out",
+      path,
+      "--yes",
+      ...(full ? ["--full-output"] : []),
+    ]);
+    const failure = { message: expect.stringContaining("new filename") };
+    expect(result).toMatchObject(
+      full ? { ok: false, error: failure } : failure,
+    );
+    expect(process.exitCode).toBe(1);
+    expect(await readFile(path, "utf8")).toBe("original");
+  },
+);

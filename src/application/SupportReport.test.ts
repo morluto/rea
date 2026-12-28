@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { releaseOwnedCleanup } from "../../tests/support/cleanupRelease.js";
 import { createDoctorHostFixture } from "./Doctor.fixture.js";
 import {
   collectSupportReport,
@@ -6,6 +7,7 @@ import {
 } from "./SupportReport.js";
 import { projectAnalysisError } from "../domain/analysisErrorProjection.js";
 import { AnalysisError } from "../domain/analysisErrorBase.js";
+import { CallerAbort } from "../domain/analysisErrorCore.js";
 import { ProviderCleanupError } from "../domain/providerCleanupError.js";
 
 const empty = { clients: [], providers: [], skill: false } as const;
@@ -114,6 +116,43 @@ describe("support report collection", () => {
     );
   });
 
+  it("retains the redacted cleanup owner when a caller interrupts collection", async () => {
+    const controller = new AbortController();
+    const interrupt = CallerAbort.forProcessSignal("SIGINT");
+    const cleanup = new ProviderCleanupError("rea", [secret], {
+      reason: secret,
+    });
+    const host = createDoctorHostFixture({
+      signal: controller.signal,
+      clientRegistrations: async () => {
+        controller.abort(interrupt);
+        return [];
+      },
+      close: async () => {
+        throw cleanup;
+      },
+    });
+    const failure: unknown = await collectSupportReportOwned(
+      host,
+      { ...empty, clients: ["codex"] },
+      {},
+    ).catch((cause: unknown) => cause);
+    if (!(failure instanceof AnalysisError))
+      throw new Error("Expected a diagnostic failure");
+    expect(failure.cause).toBeInstanceOf(AggregateError);
+    expect(failure.cause).toHaveProperty("errors", [interrupt, cleanup]);
+    expect(failure.cleanupIncomplete).toBe(true);
+    expect(failure.cleanupResources).toEqual(["support-report"]);
+    const projection = projectAnalysisError(failure);
+    expect(projection.details?.cleanup).toBe("incomplete");
+    expect(JSON.stringify(projection)).not.toMatch(
+      /alice|secret-project|supersecret/u,
+    );
+    releaseOwnedCleanup(cleanup);
+    expect(failure.cleanupIncomplete).toBe(false);
+    expect(failure.cleanupResources).toEqual([]);
+  });
+
   it("does not publish after cancellation during host cleanup", async () => {
     const controller = new AbortController();
     const host = createDoctorHostFixture({
@@ -160,7 +199,8 @@ describe("support report collection", () => {
     expect(installedSkillIdentity).toHaveBeenCalledTimes(skill);
     for (const probe of unrelated) expect(probe).not.toHaveBeenCalled();
     const selected = clients ? ["codex"] : [];
-    if (clients) expect(clientRegistrations).toHaveBeenCalledWith(selected);
+    if (clients)
+      expect(clientRegistrations).toHaveBeenCalledWith({ only: selected });
     if (providers) {
       expect(forProviderDiagnostics).toHaveBeenCalledWith(selected);
       expect(providerInspections).toHaveBeenCalledWith(selected, ["ghidra"]);
@@ -195,6 +235,47 @@ describe("support report collection", () => {
       /alice|secret-project|supersecret|Bearer|ARBITRARY_VALUE|some-private-value|OTHER/u,
     );
   });
+
+  it.each([
+    ["runtime_failure", false],
+    ["unknown", null],
+  ] as const)(
+    "accounts for a Kuna cache check classified as %s",
+    async (classification, available) => {
+      const host = createDoctorHostFixture({
+        providerInspections: async () => [
+          {
+            id: "kuna",
+            configured: true,
+            available: true,
+            providerVersion: null,
+            registrationEnvironment: {},
+            checks: [
+              {
+                name: "cache",
+                ok: false,
+                classification,
+                code: null,
+                detail: secret,
+                remediation: null,
+              },
+            ],
+          },
+        ],
+      });
+      const report = await collectSupportReport(host, {
+        ...empty,
+        providers: ["kuna"],
+      });
+      expect(report.checks.providers).toEqual([
+        {
+          id: "kuna",
+          available,
+          checks: [{ name: "cache", ok: false, classification }],
+        },
+      ]);
+    },
+  );
 
   it("supports a direct inspection host and preserves unknown availability", async () => {
     const providerInspections = vi.fn(async () => []);

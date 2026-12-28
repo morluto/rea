@@ -101,9 +101,14 @@ const selectedRegistrationEnvironment = async (
   if (selected === undefined || clients.length !== 1) return undefined;
   signal.throwIfAborted();
   const home = homeDirectoryFromEnvironment(processEnvironment, platform);
-  const client = (
-    await resolveSupportedClients(home, platform, processEnvironment)
-  ).find(({ name }) => name === selected);
+  const [client] = await resolveSupportedClients(
+    home,
+    platform,
+    processEnvironment,
+    undefined,
+    undefined,
+    clients,
+  );
   if (client === undefined)
     return {
       environment: {},

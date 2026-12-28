@@ -69,6 +69,7 @@ import { loadDefaultCatalogIdentity } from "../contracts/catalog/defaultCatalogI
 import { PRODUCT_IDENTITY, SDK_IDENTITY } from "../identity.js";
 import {
   readClientRegistrationStatuses,
+  type ClientRegistrationSelection,
   type ClientRegistrationStatus,
 } from "./ClientRegistrationStatus.js";
 import type { ProviderRequestBudgetResolver } from "./ClientRegistrationEnvironment.js";
@@ -163,7 +164,7 @@ export interface DoctorHost {
   ): Promise<InstalledSkillIdentity | undefined>;
   close?(): Promise<string | undefined>;
   clientRegistrations?(
-    selectedClientIds?: readonly string[],
+    selectedClientIds?: ClientRegistrationSelection,
     providerSettings?: Readonly<Record<string, string>>,
     ownedProviderSetting?: OwnedProviderSetting,
     observeProbeSetting?: (client: string, name: string, value: string) => void,
@@ -279,6 +280,18 @@ export const runDoctorOwned = async (
     : doctorReportWithCleanup(report, cleanup);
 };
 
+export const doctorCleanupError = (
+  cleanup: string | AnalysisError,
+): AnalysisError =>
+  typeof cleanup === "string"
+    ? new ProviderCleanupError(
+        "rea",
+        [],
+        { reason: cleanup },
+        { operation: "doctor" },
+      )
+    : cleanup;
+
 export const withOwnedDoctorHost = async <T>(
   host: DoctorHost,
   collect: () => Promise<T>,
@@ -288,25 +301,15 @@ export const withOwnedDoctorHost = async <T>(
     report = await collect();
   } catch (cause: unknown) {
     const cleanup = await closeDoctorHost(host);
-    if (cleanup !== undefined && cause instanceof AnalysisError) {
-      const cleanupError =
-        typeof cleanup === "string"
-          ? new ProviderCleanupError(
-              "rea",
-              [],
-              { reason: cleanup },
-              { operation: "doctor" },
-            )
-          : cleanup;
+    if (cleanup === undefined) throw cause;
+    const cleanupError = doctorCleanupError(cleanup);
+    if (cause instanceof AnalysisError)
       throw analysisErrorWithCleanupDependencies(cause, cleanupError, "doctor");
-    }
-    if (cleanup !== undefined)
-      throw new AggregateError(
-        [cause, typeof cleanup === "string" ? new Error(cleanup) : cleanup],
-        "Doctor failed and its resource cleanup remains incomplete.",
-        { cause },
-      );
-    throw cause;
+    throw new AggregateError(
+      [cause, cleanupError],
+      "Doctor failed and its resource cleanup remains incomplete.",
+      { cause },
+    );
   }
   return { report, cleanup: await closeDoctorHost(host) };
 };
@@ -1391,9 +1394,13 @@ export const systemDoctorHost = (
               run: hostExecFileOutput,
               clientIds: clientIds ?? [],
               registrations:
-                clientIds?.length === 0
-                  ? async () => []
-                  : host.clientRegistrations!,
+                clientIds === undefined
+                  ? host.clientRegistrations!
+                  : (_, ...settings) =>
+                      host.clientRegistrations!(
+                        { only: clientIds },
+                        ...settings,
+                      ),
             }),
           ),
       };

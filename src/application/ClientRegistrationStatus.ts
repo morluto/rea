@@ -131,13 +131,17 @@ export type ClientRegistrationStatus = ClientRegistrationStatusBase &
       }
   );
 
+export type ClientRegistrationSelection =
+  | readonly string[]
+  | { readonly only: readonly string[] };
+
 interface ClientRegistrationReadOptions {
   readonly platform: NodeJS.Platform;
   readonly environment?: NodeJS.ProcessEnv;
   readonly signal?: AbortSignal;
   readonly systemPaths?: ClientSystemPaths;
   readonly resources?: ArtifactResourceScope;
-  readonly selectedClientIds?: readonly string[];
+  readonly selectedClientIds?: ClientRegistrationSelection;
   readonly evidence?: "readiness" | "ownership";
   readonly scope?: "user" | "all";
   readonly resolveProviderRequestBudget?: ProviderRequestBudgetResolver;
@@ -207,12 +211,16 @@ export const readClientRegistrationInspections = async (
     nixProfile !== undefined ||
     managedClientLauncher(currentCommandPath, environment, options.platform) !==
       undefined;
+  const selection = options.selectedClientIds ?? [];
+  const restricted = "only" in selection;
+  const selectedClientIds = restricted ? selection.only : selection;
   for (const client of await resolveSupportedClients(
     home,
     options.platform,
     options.environment,
     options.systemPaths,
     options.resources,
+    restricted ? selectedClientIds : undefined,
   )) {
     if (
       options.evidence === "ownership" &&
@@ -282,7 +290,7 @@ export const readClientRegistrationInspections = async (
         state,
         remediation: message,
       });
-    const selected = options.selectedClientIds?.includes(client.name) === true;
+    const selected = selectedClientIds.includes(client.name);
     if (client.configPathError !== undefined) {
       recordUnavailable("unknown", {
         message: client.configPathError,

@@ -1539,7 +1539,7 @@ export const supportedClients = (
   platform: NodeJS.Platform,
   env: ClientPathContext["env"] = process.env,
   systemPaths: ClientSystemPaths = {},
-  only?: SupportedClientName,
+  only?: SupportedClientName | readonly string[],
 ): readonly SetupClient[] => {
   const context = { home, platform, env, systemPaths };
   const describe = (definition: ClientDefinition): SetupClient => {
@@ -1654,8 +1654,11 @@ export const supportedClients = (
     }
   };
   if (only === undefined) return definitions.map(describe);
-  const definition = definitionsByName.get(only);
-  return definition === undefined ? [] : [describe(definition)];
+  const names = typeof only === "string" ? [only] : only;
+  return names.flatMap((name) => {
+    const definition = definitionsByName.get(name);
+    return definition === undefined ? [] : [describe(definition)];
+  });
 };
 
 export const resolveSupportedClients = async (
@@ -1664,6 +1667,7 @@ export const resolveSupportedClients = async (
   env: ClientPathContext["env"] = process.env,
   systemPaths: ClientSystemPaths = {},
   resources?: ArtifactResourceScope,
+  only?: readonly string[],
 ): Promise<readonly SetupClient[]> => {
   const context = {
     home,
@@ -1672,7 +1676,7 @@ export const resolveSupportedClients = async (
     systemPaths,
     ...(resources === undefined ? {} : { resources }),
   };
-  const rows = supportedClients(home, platform, env, systemPaths);
+  const rows = supportedClients(home, platform, env, systemPaths, only);
   return Promise.all(
     rows.map(async (row) => {
       const resolve = definitionsByName.get(row.name)?.layeredLocation;

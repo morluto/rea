@@ -77,6 +77,21 @@ test("starts only selected provider probes through both doctor host paths", asyn
   }
 });
 
+test("doctor still audits discovered registrations alongside an explicit client", async () => {
+  const home = await createTestTempDirectory("rea-doctor-discovery-");
+  await mkdir(join(home, ".cursor"));
+  await writeFile(join(home, ".cursor", "mcp.json"), "{}");
+  const host = createSystemDoctorHost({ HOME: home, USERPROFILE: home });
+  try {
+    const statuses = await host.clientRegistrations!(["codex"]);
+    expect(statuses.map(({ client }) => client)).toEqual(
+      expect.arrayContaining(["codex", "cursor"]),
+    );
+  } finally {
+    await host.close?.();
+  }
+});
+
 const readyDisplay = {
   ok: true,
   strategy: "direct",

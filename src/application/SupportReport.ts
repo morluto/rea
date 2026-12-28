@@ -11,6 +11,7 @@ import {
 } from "../domain/supportReport.js";
 import { PRODUCT_IDENTITY, SDK_IDENTITY } from "../identity.js";
 import {
+  doctorCleanupError,
   skillIdentityState,
   withOwnedDoctorHost,
   type DoctorHost,
@@ -33,8 +34,7 @@ export const collectSupportReportOwned = async (
     const { report, cleanup } = await withOwnedDoctorHost(host, () =>
       collectSupportReport(host, scope, { environment }),
     );
-    if (cleanup !== undefined)
-      throw typeof cleanup === "string" ? new Error(cleanup) : cleanup;
+    if (cleanup !== undefined) throw doctorCleanupError(cleanup);
     host.signal?.throwIfAborted();
     return report;
   } catch (cause: unknown) {
@@ -44,8 +44,14 @@ export const collectSupportReportOwned = async (
       userMessage: message,
       cause,
     });
-    if (cause instanceof AnalysisError && cause.cleanupIncomplete)
-      throw withProjectedCleanupResources(failure, cause, {
+    const owner = (
+      cause instanceof AggregateError ? cause.errors : [cause]
+    ).find(
+      (error: unknown): error is AnalysisError =>
+        error instanceof AnalysisError && error.cleanupIncomplete,
+    );
+    if (owner !== undefined)
+      throw withProjectedCleanupResources(failure, owner, {
         cleanupResources: ["support-report"],
       });
     host.signal?.throwIfAborted();
@@ -67,7 +73,13 @@ const collectProviders = async (
       scope.clients,
       providers,
     );
-    results.push(...inspections);
+    for (const inspection of inspections)
+      results.push({
+        id: inspection.id,
+        available: checkedAvailability(inspection.available, inspection.checks),
+        providerVersion: inspection.providerVersion,
+        checks: inspection.checks,
+      });
     if (hopper !== undefined) {
       results.push({
         id: "hopper",
@@ -108,7 +120,9 @@ export const collectSupportReport = async (
   const clients =
     requestedChecks.clients.length === 0
       ? []
-      : ((await host.clientRegistrations?.(requestedChecks.clients)) ?? []);
+      : ((await host.clientRegistrations?.({
+          only: requestedChecks.clients,
+        })) ?? []);
   const providers = await collectProviders(host, requestedChecks);
   const skillState =
     scope.skill && host.installedSkillIdentity !== undefined

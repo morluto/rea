@@ -40,7 +40,8 @@ import {
   renderSetupProgress,
 } from "./interactiveSetup.js";
 import { PRODUCT_IDENTITY } from "../identity.js";
-import { CliOutcome, logCliCommand, logCliOutcome } from "../cliLogging.js";
+import { logCliCommand } from "../cliLogging.js";
+import { writeOutputText } from "./jsonOutput.js";
 import { CLI_COMMANDS } from "../contracts/cliCommandNames.js";
 import type { Logger } from "pino";
 import {
@@ -275,9 +276,9 @@ const registerSupportReportCommand = (
     }),
     alias: { yes: "y" },
     reportFormats: CLI_SINGLE_REPORT_FORMATS,
-    run: ({ options, stdoutIsTerminal, preview }) =>
+    run: ({ options, stdoutIsTerminal, unfilteredOutput }) =>
       withCommandCancellation((signal) =>
-        logCliOutcome(logger, CLI_COMMANDS.supportReport, async () => {
+        logCliCommand(logger, CLI_COMMANDS.supportReport, async () => {
           const [{ collectSupportReportOwned }, { createSystemDoctorHost }] =
             await Promise.all([
               import("../application/SupportReport.js"),
@@ -299,15 +300,16 @@ const registerSupportReportCommand = (
             environment,
           );
           const { out, yes } = options;
-          if (out === undefined) return new CliOutcome(report);
-          const refuse = (message: string) => {
-            process.stderr.write(message + "\n");
-            return new CliOutcome(report, { kind: "command" });
+          if (out === undefined) return report;
+          const refuse = (message: string): never => {
+            throw new ConfigurationError(message, { userMessage: message });
           };
-          if (!(await preview?.(report)))
+          if (!unfilteredOutput)
             return refuse(
               "Report not saved. Show the full preview without filters or token controls to save it.",
             );
+          const document = JSON.stringify(report, null, 2) + "\n";
+          await writeOutputText(process.stderr, document, signal);
           if (!yes) {
             if (!hasInteractiveTerminal(stdoutIsTerminal))
               return refuse(
@@ -320,11 +322,12 @@ const registerSupportReportCommand = (
               initialValue: false,
               signal,
             });
-            if (approved !== true) return new CliOutcome(report);
+            if (approved !== true)
+              return refuse("Report not saved. You declined the write.");
           }
           signal.throwIfAborted();
           try {
-            await writeFile(out, JSON.stringify(report, null, 2) + "\n", {
+            await writeFile(out, document, {
               flag: "wx",
               mode: 0o600,
             });
@@ -333,7 +336,7 @@ const registerSupportReportCommand = (
               "Could not save the report. Choose a new filename in a folder you can write to.",
             );
           }
-          return new CliOutcome(report);
+          return report;
         }),
       ),
   });
