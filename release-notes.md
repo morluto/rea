@@ -3736,6 +3736,7 @@
 * **ci:** streamline source reads in architecture checks ([#24171](https://github.com/morluto/rea/issues/24171)) ([e28ca0b](https://github.com/morluto/rea/commit/e28ca0b3fdc73f43113728094b2adc9278e27cd9))
 * **ci:** streamline subsecond JUnit durations during report merges ([#24166](https://github.com/morluto/rea/issues/24166)) ([0e451e1](https://github.com/morluto/rea/commit/0e451e1f169266021dc992381634d896dc53daba))
 * **ci:** switch stalled MinGW downloads to the Ubuntu archive sooner ([#26027](https://github.com/morluto/rea/issues/26027)) ([c913d93](https://github.com/morluto/rea/commit/c913d93eeb01d7965c48a25ecbf98f88001570b9))
+* **ci:** trim client and Termux source archives ([#26237](https://github.com/morluto/rea/issues/26237)) ([c4875d4](https://github.com/morluto/rea/commit/c4875d4014a16a5829e98e5fd4d36bf39bc1f811))
 * **ci:** trim installs for successful selected test reports ([#26126](https://github.com/morluto/rea/issues/26126)) ([25faa83](https://github.com/morluto/rea/commit/25faa8360a8ab72f664ce9ffe7b7814b8b55f8da))
 * **ci:** trim publication checkouts to required inputs ([#26183](https://github.com/morluto/rea/issues/26183)) ([d894bf8](https://github.com/morluto/rea/commit/d894bf81d5771fe16346e1bcdca22d46e0847986))
 * **ci:** trim Python producer and readiness checkouts ([#26049](https://github.com/morluto/rea/issues/26049)) ([952c777](https://github.com/morluto/rea/commit/952c77797b2c7691e9a6584078cb6b8f301bc6e4))
