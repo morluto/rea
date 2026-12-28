@@ -32,17 +32,12 @@ export async function verifyPackagePlatform({
     );
     if (!hasPositiveProcedureCount(inspected))
       throw new Error("packaged inspect CLI failed");
+    const commandTarget =
+      platform === "darwin" ? "/usr/bin/true" : process.execPath;
     const functionResult = JSON.parse(
       await commands.run(
         cli,
-        [
-          "function",
-          process.execPath,
-          "0x1000",
-          "--provider",
-          "hopper",
-          "--json",
-        ],
+        ["function", commandTarget, "0x1000", "--provider", "hopper", "--json"],
         environment,
       ),
     );
@@ -57,7 +52,7 @@ export async function verifyPackagePlatform({
     const xrefs = JSON.parse(
       await commands.run(
         cli,
-        ["xrefs", process.execPath, "0x1000", "--provider", "hopper", "--json"],
+        ["xrefs", commandTarget, "0x1000", "--provider", "hopper", "--json"],
         environment,
       ),
     );
@@ -67,7 +62,7 @@ export async function verifyPackagePlatform({
     )
       throw new Error(`packaged xrefs CLI failed: ${JSON.stringify(xrefs)}`);
     const fixtureArgs = [
-      process.execPath,
+      commandTarget,
       "fixture",
       "--provider",
       "hopper",

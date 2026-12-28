@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Add `inspect_kernel_symbols` (CLI `inspect-kernel-symbols`) to locate the kallsyms token table, markers and names in an uncompressed Linux kernel image and list symbol types and names. Addresses and compressed images are not read yet. [#25006](https://github.com/morluto/rea/issues/25006).
+- Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
+
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Honor cancellation while `inspect_keyed_archive` closes its bundle reader. Keep the decoded archive in the cancellation details and preserve pending cleanup if the close fails. [#1065](https://github.com/morluto/rea/issues/1065).
