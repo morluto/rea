@@ -1124,6 +1124,9 @@ it.for([
 
 async function confirmWindowsCandidates(directory: string) {
   const outputs = await readFile(join(directory, "scope-output"), "utf8");
+  const checkout = z
+    .string()
+    .parse(/^test_windows_checkout=(.*)$/mu.exec(outputs)?.[1]);
   const candidates =
     /^windows_test_candidates=(.+)$/mu.exec(outputs)?.[1] ?? "";
   const confirmed = await execFileAsync(
@@ -1144,6 +1147,7 @@ async function confirmWindowsCandidates(directory: string) {
   );
   return {
     candidates: parseTestSelection(candidates),
+    checkout: checkout && z.string().parse(JSON.parse(checkout)),
     confirmed: parseTestSelection(
       confirmed.stdout.trim().slice("selection=".length),
     ),
@@ -1201,6 +1205,7 @@ it("selects only affected Windows candidates from a mixed test plan", async () =
   });
   expect(await confirmWindowsCandidates(directory)).toMatchObject({
     candidates: { mode: "selected", files: [portable, windows], shards: 1 },
+    checkout: ["!/**/*.test.ts", "/" + portable, "/" + windows].join("\n"),
     confirmed: { mode: "selected", files: [windows], shards: 1 },
   });
 });
@@ -1258,6 +1263,8 @@ const windowsOnlyTest =
 it("retains affected Windows tests alongside package verification", async () => {
   const { directory } = await fixture();
   const windows = "tests/boundary/filesystem/windowsProbe.test.ts";
+  const curated = "src/process/WindowsBatchCommand.test.ts";
+  await change(directory, [curated], portableTest);
   const base = await change(directory, [".nvmrc"], "24.22.0\n");
   await change(directory, [".nvmrc"], "24.22.1\n");
   const head = await change(
@@ -1272,9 +1279,15 @@ it("retains affected Windows tests alongside package verification", async () => 
     testSelection: { mode: "full" },
     windowsTestFiles: [windows],
   });
-  expect(await confirmWindowsCandidates(directory)).toMatchObject({
-    confirmed: { mode: "selected", files: [windows], shards: 1 },
+  const { checkout, confirmed } = await confirmWindowsCandidates(directory);
+  expect(confirmed).toMatchObject({
+    mode: "selected",
+    files: [windows],
+    shards: 1,
   });
+  expect(checkout.split("\n")).toEqual(
+    expect.arrayContaining(["/" + curated, "/" + windows]),
+  );
 });
 
 it("keeps installed packages, the Windows compiler and affected tests on selected test-only PRs", async () => {
@@ -1457,6 +1470,7 @@ it.for([
     });
     expect(await confirmWindowsCandidates(directory)).toMatchObject({
       candidates: { mode: "full" },
+      checkout: "",
       confirmed:
         expected === "full"
           ? {

@@ -55,7 +55,7 @@ async function sourceTestCheckout() {
   );
 }
 
-function workflowCheckoutTests(files, repository) {
+function workflowCheckoutTests(files, listTests) {
   const testsIn = ({ paths }) =>
     paths.filter(
       (pattern) => pattern.startsWith("tests/") || pattern.endsWith(".test.ts"),
@@ -78,37 +78,51 @@ function workflowCheckoutTests(files, repository) {
     pattern,
     prefix: pattern.split(/[*?[{(!]/u, 1)[0],
   }));
-  return repository
-    .listFiles("HEAD", ["src", "tests"])
-    .filter(
-      (path) =>
-        path.endsWith(".test.ts") &&
-        rules.some(
-          ({ pattern, prefix }) =>
-            path.startsWith(prefix) && matchesGlob(path, pattern),
-        ),
-    );
+  return listTests().filter((path) =>
+    rules.some(
+      ({ pattern, prefix }) =>
+        path.startsWith(prefix) && matchesGlob(path, pattern),
+    ),
+  );
 }
 
-async function selectedShardCheckout(files, repository) {
+async function selectedTestCheckout(files, listTests) {
   const inputs = new Set(files);
   for (const path of await providerCoverageTests(files)) inputs.add(path);
-  for (const path of workflowCheckoutTests(files, repository)) inputs.add(path);
+  for (const path of workflowCheckoutTests(files, listTests)) inputs.add(path);
   return testCheckout(["!/**/*.test.ts"], [...inputs]);
 }
 
-async function testCheckouts({ tier, code, testSelection }, repository) {
+async function testCheckouts(plan, repository, windowsCandidates) {
+  const { tier, code, testSelection } = plan;
+  let tests;
+  const listTests = () =>
+    (tests ??= repository
+      .listFiles("HEAD", ["src", "tests"])
+      .filter((path) => path.endsWith(".test.ts")));
   const checkouts = {
     test_shard_checkout: "",
     test_source_checkout: "",
     test_report_checkout: "",
     test_x64_checkout: "",
+    test_windows_checkout: "",
   };
+  if (windowsCandidates.mode === "selected") {
+    const { files } = windowsCandidates;
+    if (
+      (plan.package || files.length > 0) &&
+      (files.length === 0 || repository.regularFilesAtHead(files))
+    )
+      checkouts.test_windows_checkout = await selectedTestCheckout(
+        plan.package ? [CURATED_WINDOWS_TEST, ...files] : files,
+        listTests,
+      );
+  }
   if (tier !== "fast" || !code) return checkouts;
   if (testSelection.mode === "full") {
     const checked = workflowCheckoutTests(
       [CI_CHANGE_SCOPE_TEST, CURATED_WINDOWS_TEST],
-      repository,
+      listTests,
     );
     checkouts.test_shard_checkout = testCheckout(
       ["!/**/*.test.ts", ...builtTestPatterns.map((pattern) => "/" + pattern)],
@@ -125,10 +139,7 @@ async function testCheckouts({ tier, code, testSelection }, repository) {
   const report = testCheckout(["!/src/*/", "!/tests/*/"], files);
   if (!report || !repository.regularFilesAtHead(files)) return checkouts;
   checkouts.test_report_checkout = report;
-  checkouts.test_shard_checkout = await selectedShardCheckout(
-    files,
-    repository,
-  );
+  checkouts.test_shard_checkout = await selectedTestCheckout(files, listTests);
   return checkouts;
 }
 
@@ -224,7 +235,7 @@ if (process.env.GITHUB_OUTPUT)
       test_shadow: recordedShadow,
       test_mode: testSelection.mode,
       test_shards: JSON.stringify(testShards),
-      ...(await testCheckouts(plan, repository)),
+      ...(await testCheckouts(plan, repository, windowsCandidates)),
       test_x64_shards: JSON.stringify(linuxX64TestShards(tier, testSelection)),
       test_shard_job: testShardJob(
         process.env.GITHUB_EVENT_NAME,

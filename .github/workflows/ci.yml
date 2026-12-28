@@ -132,6 +132,7 @@ jobs:
       test_source_checkout: ${{ steps.plan.outputs.test_source_checkout }}
       test_x64_shards: ${{ steps.plan.outputs.test_x64_shards }}
       test_x64_checkout: ${{ steps.plan.outputs.test_x64_checkout }}
+      test_windows_checkout: ${{ steps.plan.outputs.test_windows_checkout }}
       test_report_checkout: ${{ steps.plan.outputs.test_report_checkout }}
       test_shard_job: ${{ steps.plan.outputs.test_shard_job }}
       typed_lint_files: ${{ steps.plan.outputs.typed_lint_files }}
@@ -298,9 +299,8 @@ jobs:
             ${{ github.job == 'test-source' && needs.changes.outputs.test_source_checkout && fromJSON(needs.changes.outputs.test_source_checkout) || '' }}
             ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
             ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'formats' && '!/**/*.test.ts' || '' }}
-            ${{ github.job == 'windows-curated' && (env.NATIVE_SUITE == 'portable' || env.NATIVE_SUITE == 'package') && '!/**/*.test.ts' || '' }}
-            ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'package' && '/tests/boundary/filesystem/*.test.ts' || '' }}
-            ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'package' && '/tests/boundary/process/*.test.ts' || '' }}
+            ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'portable' && '!/**/*.test.ts' || '' }}
+            ${{ github.job == 'windows-curated' && (env.NATIVE_SUITE == 'capabilities' || env.NATIVE_SUITE == 'package') && needs.changes.outputs.test_windows_checkout && fromJSON(needs.changes.outputs.test_windows_checkout) || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false

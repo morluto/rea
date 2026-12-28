@@ -944,10 +944,15 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     .string()
     .min(1)
     .parse(plan.match(/^test_source_checkout=(.+)$/mu)?.[1]);
+  const windowsRules = z
+    .string()
+    .min(1)
+    .parse(plan.match(/^test_windows_checkout=(.+)$/mu)?.[1]);
   expect(jobs.changes?.outputs).toMatchObject({
     test_shard_checkout: "${{ steps.plan.outputs.test_shard_checkout }}",
     test_source_checkout: "${{ steps.plan.outputs.test_source_checkout }}",
     test_x64_checkout: "${{ steps.plan.outputs.test_x64_checkout }}",
+    test_windows_checkout: "${{ steps.plan.outputs.test_windows_checkout }}",
   });
   const selection = (
     job: string,
@@ -956,6 +961,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       arch = "ARM64",
       patterns = "",
       sources = sourceRules,
+      windows = windowsRules,
       suite = "",
     } = {},
   ) => {
@@ -970,6 +976,7 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
             test_shard_checkout: shards,
             test_source_checkout: sources,
             test_x64_checkout: patterns,
+            test_windows_checkout: windows,
             test_shard_job: job === "test-shard-broad" ? job : "test-shard",
           },
         },
@@ -1030,19 +1037,15 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   expect(selection("apple-artifacts", { suite: "selected", shards: "" })).toBe(
     all,
   );
-  for (const suite of ["capabilities", "typecheck"])
-    expect(selection("windows-curated", { suite })).toBe(all);
-  const packageTests = workflowTestPaths(
-    stepsSchema
-      .parse(jobs["windows-curated"]?.steps)
-      .filter(
-        (step) =>
-          step.run?.includes(".test.ts") &&
-          (!step.if ||
-            stepConditionValue(step.if, { matrix: { suite: "package" } })),
-      ),
+  expect(selection("windows-curated", { suite: "typecheck" })).toBe(all);
+  const windows = selection("windows-curated", { suite: "capabilities" });
+  expect(selection("windows-curated", { suite: "package" })).toBe(windows);
+  for (const suite of ["capabilities", "package"])
+    expect(selection("windows-curated", { suite, windows: "" })).toBe(all);
+  const windowsTests = workflowTestPaths(
+    stepsSchema.parse(jobs["windows-curated"]?.steps),
   );
-  expect(packageTests.length).toBeGreaterThan(0);
+  expect(windowsTests.length).toBeGreaterThan(0);
   const fixtures = [
     "tests/conformance/native/keyed-archive.swift",
     "tests/fixtures/golden/keyed-archive/graph.json",
@@ -1054,13 +1057,14 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   ];
   for (const [paths, tests] of [
     [artifacts, []],
-    [selection("windows-curated", { suite: "package" }), packageTests],
+    [windows, windowsTests],
   ] as const) {
     const root = await createTestTempDirectory("rea-native-checkout-");
     const selected = await sparseCheckoutFiles(root, paths, [
       ...fixtures,
-      ...packageTests,
-      "src/windows/WindowsNativeLoader.test.ts",
+      ...windowsTests,
+      "tests/boundary/filesystem/unrelated.test.ts",
+      "tests/boundary/process/unrelated.test.ts",
       "tests/boundary/mcp/unrelated.test.ts",
     ]);
     expect(selected).toEqual([...fixtures, ...tests].toSorted());
