@@ -38,6 +38,7 @@ const workflowSchema = z.object({
             env: z
               .object({
                 REA_CI_WINDOWS_CURATED: z.string().optional(),
+                REA_WINDOWS_TYPECHECK_CACHE: z.string().optional(),
                 CI_CURATED_WINDOWS_SELECTION: z.string().optional(),
                 NODE_COMPILE_CACHE: z.string().optional(),
               })
@@ -233,8 +234,11 @@ it("checks Windows source independently of the built runtime and native fixtures
       (step) =>
         step.run ===
         "node scripts/run-turbo.mjs run typecheck --cache-dir=.turbo/windows-typecheck",
-    )?.if,
-  ).toBe(compilerRow);
+    ),
+  ).toMatchObject({
+    if: compilerRow,
+    env: { REA_WINDOWS_TYPECHECK_CACHE: ".turbo/windows-typecheck" },
+  });
   expect(
     steps.find((step) => step.name === "Save Windows typecheck cache")?.if,
   ).toContain(

@@ -37,11 +37,15 @@ const officialPackage = z
       await readFile(require.resolve("typescript/package.json"), "utf8"),
     ),
   );
-const execute = (script: string, args: string[]) =>
+const execute = (
+  script: string,
+  args: string[],
+  environment: NodeJS.ProcessEnv = {},
+) =>
   spawnSync(process.execPath, [script, ...args], {
     encoding: "utf8",
     timeout: 15_000,
-    env: { ...process.env, TURBO_HASH: undefined },
+    env: { ...process.env, ...environment, TURBO_HASH: undefined },
   });
 
 it.each([
@@ -68,7 +72,7 @@ it.each([
   },
 );
 
-it("applies the Windows application CPU limit only to the application check", async () => {
+it("keeps Windows compiler state and CPU limits separate by project", async () => {
   const root = await createTestTempDirectory("rea-typescript-resource-limit-");
   const script = join(root, "run-typescript.mjs");
   await copyFile(launcher, script);
@@ -85,27 +89,41 @@ it("applies the Windows application CPU limit only to the application check", as
     join(official, "cli.mjs"),
     "console.log(JSON.stringify({ limit: process.env.GOMAXPROCS, args: process.argv.slice(4) }));\n",
   );
-  const environment = {
-    ...process.env,
-    TURBO_HASH: undefined,
-    GOMAXPROCS: "2",
-    REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS: "4",
-  };
-  for (const args of [
-    ["--noEmit"],
-    ["--noEmit", "-p", "tsconfig.scripts.json"],
-  ]) {
-    const application = args.length === 1;
-    const result = spawnSync(
-      process.execPath,
-      [script, ...(application ? ["--application-typecheck"] : []), ...args],
-      { encoding: "utf8", timeout: 15_000, env: environment },
+  const cache = join(root, "windows-typecheck");
+  for (const [project, directory] of [
+    ["application", cache],
+    ["scripts", cache],
+    ["application", undefined],
+    ["scripts", undefined],
+    [undefined, cache],
+  ] as const) {
+    const args =
+      project === "scripts"
+        ? ["--noEmit", "-p", "tsconfig.scripts.json"]
+        : ["--noEmit"];
+    const result = execute(
+      script,
+      [...(project ? [`--${project}-typecheck`] : []), ...args],
+      {
+        GOMAXPROCS: "2",
+        REA_WINDOWS_APPLICATION_TYPECHECK_GOMAXPROCS: "4",
+        REA_WINDOWS_TYPECHECK_CACHE: directory,
+      },
     );
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({
-      limit: application && process.platform === "win32" ? "4" : "2",
-      args,
+      limit:
+        project === "application" && process.platform === "win32" ? "4" : "2",
+      args:
+        process.platform === "win32" && project && directory
+          ? [
+              ...args,
+              "--incremental",
+              "--tsBuildInfoFile",
+              join(directory, `${project}.tsbuildinfo`),
+            ]
+          : args,
     });
   }
 });
