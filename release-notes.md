@@ -3727,6 +3727,7 @@
 * **ci:** trim Python producer and readiness checkouts ([#26049](https://github.com/morluto/rea/issues/26049)) ([952c777](https://github.com/morluto/rea/commit/952c77797b2c7691e9a6584078cb6b8f301bc6e4))
 * **ci:** trim source copied into mutation test sandboxes ([#26079](https://github.com/morluto/rea/issues/26079)) ([9d922ee](https://github.com/morluto/rea/commit/9d922eeb0247316cd6ef26172103e4223cef9825))
 * **ci:** trim the read-only release verification checkouts ([#26179](https://github.com/morluto/rea/issues/26179)) ([392926c](https://github.com/morluto/rea/commit/392926c7c22c1f9925a83584ef8d002e011f3f0c))
+* **ci:** trim unrelated fixtures from focused verification jobs ([#26209](https://github.com/morluto/rea/issues/26209)) ([87bd3f8](https://github.com/morluto/rea/commit/87bd3f8f529977cbdb52d9dd6faf04de966ed38b))
 * **ci:** use a smaller Mach-O fixture for macOS package CLI checks ([#26011](https://github.com/morluto/rea/issues/26011)) ([89ef48e](https://github.com/morluto/rea/commit/89ef48e9102b2e3735758523565970b9d86fa6d0))
 * **ci:** use fewer portable shards alongside package checks ([#26089](https://github.com/morluto/rea/issues/26089)) ([2f3fa2b](https://github.com/morluto/rea/commit/2f3fa2b5dd4d925ca7ab4763674832d7f887adf6))
 * **ci:** use four filesystem workers for macOS package installs ([#23691](https://github.com/morluto/rea/issues/23691)) ([cbcacd9](https://github.com/morluto/rea/commit/cbcacd92b705d8ea757357f07b53397411b4dc0c))
