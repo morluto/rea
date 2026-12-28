@@ -2,16 +2,21 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { scriptImportClosure } from "../../support/scriptImportClosure.js";
 import {
   executeWorkflowFixture,
+  sparseCheckoutFiles,
   workflowFixtureEnvironment,
   workflowGit,
 } from "../../support/workflowGit.js";
+import {
+  conditionValue,
+  stepConditionValue,
+} from "../../support/workflowSteps.js";
 
 async function workflow(name: string) {
   return z
@@ -221,9 +226,7 @@ it("checks new comments against the tested merge parent before restoring the sta
       github: { event_name: event },
       inputs: { source_sha: source },
     };
-    expect(
-      runInNewContext(depth.slice(3, -2), context, { timeout: 1_000 }),
-    ).toBe(expected);
+    expect(conditionValue(depth, context)).toBe(expected);
   }
   const lintIndex = steps.findIndex((step) =>
     step.run?.includes("lint:comments"),
@@ -316,7 +319,10 @@ it("checks out test sources only for fast PRs and history only for revision comp
   )?.with;
   const sparse = z.string().parse(checkout?.["sparse-checkout"]);
   const depth = z.string().parse(checkout?.["fetch-depth"]);
+  const ref = z.string().parse(checkout?.ref);
   const fastSweep = "23 1,5,7,11,13,17,19,23 * * *";
+  expect(checkout?.["sparse-checkout-cone-mode"]).toBe(false);
+  const profiles = new Map<boolean, string>();
   for (const [event, full, fullOnPush, schedule, expectedDepth, traceTests] of [
     ["pull_request", false, false, "", 0, true],
     ["pull_request", true, false, "", 1, false],
@@ -328,21 +334,114 @@ it("checks out test sources only for fast PRs and history only for revision comp
   ] as const) {
     const context = {
       env: { ...changes.env, CI_FULL: String(full) },
-      github: { event_name: event, event: { schedule } },
+      github: { event_name: event, event: { schedule }, sha: "event-sha" },
       vars: { REA_CI_FULL_ON_PUSH: String(fullOnPush) },
     };
-    const expand = (value: string) =>
-      value.replace(/\$\{\{([^}]+)\}\}/gu, (_match, expression: string) =>
-        String(runInNewContext(expression, context, { timeout: 1_000 })),
+    const expand = (value: string, source = "") =>
+      value.replace(/\$\{\{[^}]+\}\}/gu, (expression) =>
+        String(
+          conditionValue(expression, {
+            ...context,
+            inputs: { source_sha: source },
+          }),
+        ),
       );
     expect(Number(expand(depth))).toBe(expectedDepth);
-    const patterns = expand(sparse).trim().split("\n");
-    expect(patterns).toContain("/.nvmrc");
-    expect(patterns).toContain("/scripts/ci/");
-    expect(patterns).toContain("/scripts/lib/");
-    expect(patterns.includes("/scripts/")).toBe(traceTests);
-    expect(patterns.includes("/tests/")).toBe(traceTests);
+    expect(expand(ref)).toBe(event === "pull_request" ? "" : "event-sha");
+    expect(expand(ref, "caller-sha")).toBe("caller-sha");
+    const rules = expand(sparse).trim();
+    if (profiles.has(traceTests)) expect(rules).toBe(profiles.get(traceTests));
+    profiles.set(traceTests, rules);
   }
+  const common = [
+    ".nvmrc",
+    ...(await scriptImportClosure([
+      "scripts/ci/qualification.mjs",
+      "scripts/ci/baseline.mjs",
+      "scripts/ci/plan.mjs",
+    ])),
+  ];
+  const inputs = [
+    ".gitattributes",
+    ".npmrc",
+    "package.json",
+    "package-lock.json",
+    "vitest.config.ts",
+    "stryker.config.mjs",
+    ".github/workflows/ci.yml",
+    ".husky/pre-commit",
+    "scripts/prepare.mjs",
+    "scripts/lib/helper.ts",
+    "scripts/fixtures/verify.mts",
+    "scripts/verify/example.mjs",
+    "src/domain/example.test.ts",
+    "src/domain/example.fixture.ts",
+    "tests/ciTestSequencer.ts",
+    "tests/boundary/example.test.ts",
+    "tests/fixtures/consumer.cjs",
+    "tests/support/runner.cts",
+    "tests/support/runner.js",
+  ];
+  for (const [traceTests, rules] of profiles) {
+    const root = await createTestTempDirectory("rea-classifier-inputs-");
+    const selected = await sparseCheckoutFiles(root, rules, [
+      ...common,
+      ...inputs,
+      "CHANGELOG.md",
+      "scripts/test-website.py",
+      "scripts/lib/module-layers.baseline.json",
+      "src/main.ts",
+      "tests/fixtures/nativeaot/Program.cs",
+      "tests/fixtures/data.json",
+    ]);
+    expect(selected).toEqual(
+      (traceTests ? [...common, ...inputs] : common).toSorted(),
+    );
+  }
+});
+
+it("rejects a stale PR checkout or mismatched qualification revision before classification", async () => {
+  const steps = (await workflow("ci.yml")).jobs.changes!.steps!;
+  const index = steps.findIndex((step) => step.env?.SOURCE_SHA);
+  expect(index).toBeGreaterThan(
+    steps.findIndex((step) => step.uses?.startsWith("actions/checkout@")),
+  );
+  expect(index).toBeLessThan(steps.findIndex((step) => step.id === "plan"));
+  const check = steps[index];
+  const checkout = await createTestTempDirectory("rea-classifier-revision-");
+  await workflowGit(checkout, ["init", "-q", "--template="]);
+  await workflowGit(checkout, ["commit", "--allow-empty", "-qm", "revision"]);
+  const head = await workflowGit(checkout, ["rev-parse", "HEAD"]);
+  const other = "0".repeat(40);
+  const verify = async (event: string, sha: string, source = "") => {
+    const context = {
+      github: { event_name: event, sha },
+      inputs: { source_sha: source },
+    };
+    if (!stepConditionValue(check?.if, context)) return "skipped";
+    await executeWorkflowFixture(
+      "bash",
+      ["-eo", "pipefail", "-c", z.string().parse(check?.run)],
+      {
+        cwd: checkout,
+        env: workflowFixtureEnvironment({
+          GITHUB_SHA: sha,
+          SOURCE_SHA: z
+            .string()
+            .parse(conditionValue(check?.env?.SOURCE_SHA, context)),
+        }),
+      },
+    );
+    return "passed";
+  };
+  expect(await verify("pull_request", head)).toBe("passed");
+  expect(await verify("push", head)).toBe("skipped");
+  expect(await verify("push", head, head)).toBe("passed");
+  await expect(verify("pull_request", other)).rejects.toMatchObject({
+    code: 1,
+  });
+  await expect(verify("push", other, head)).rejects.toMatchObject({ code: 1 });
+  await expect(verify("push", head, other)).rejects.toMatchObject({ code: 1 });
 });
 
 it("includes release PR qualification in the ordinary required CI gate", async () => {

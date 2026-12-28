@@ -25,7 +25,7 @@ until adb shell test -x "$prefix/bin/bash"; do
   sleep 2
 done
 
-git archive --format=tar HEAD > "$staging/source.tar"
+bash scripts/ci/archive-build-sources.sh termux > "$staging/source.tar"
 app_script=scripts/verify/termux/in-app.sh
 if [[ "${VERIFY_JVM:-false}" == true ]]; then
   app_script=scripts/verify/termux/jvm-in-app.sh

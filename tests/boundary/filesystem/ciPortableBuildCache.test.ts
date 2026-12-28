@@ -15,6 +15,7 @@ import { expect, it } from "vitest";
 import { parse } from "yaml";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
+import { copyScriptsWithImports } from "../../support/scriptImportClosure.js";
 
 const script = fileURLToPath(
   new URL("../../../scripts/ci/portable-build-cache.mjs", import.meta.url),
@@ -28,7 +29,7 @@ const manifestName = "portable-build-cache.json";
 
 function run(
   root: string,
-  mode: "key" | "snapshot",
+  mode: "key" | "snapshot" | "static",
   input: unknown = plan,
   environment: NodeJS.ProcessEnv = {},
 ) {
@@ -107,6 +108,41 @@ it("publishes only current task companions without changing the source cache or 
     before.filter(([name]) => name?.startsWith(second.hash)),
   );
   expect(await inventory(root, ".turbo/cache")).toEqual(before);
+});
+
+it("stages the recorded static graph and drops a restored snapshot on invalid context", async () => {
+  const root = await fixture();
+  await entry(root, first.hash);
+  await entry(root, second.hash);
+  const context = {
+    version: 1,
+    sourceSha: "a".repeat(40),
+    sourceClean: true,
+    nodeVersion: process.version,
+    npmVersion: "test",
+    turboVersion: "test",
+    platform: process.platform,
+    architecture: process.arch,
+    taskHashes: { compile: first.hash },
+  };
+  expect(run(root, "snapshot").status).toBe(0);
+  const result = run(root, "static", context);
+  expect(result.status, result.stderr).toBe(0);
+  expect(await payload(root)).toEqual(
+    (await inventory(root, ".turbo/cache")).filter(([name]) =>
+      name?.startsWith(first.hash),
+    ),
+  );
+  expect(await coverage(root)).toEqual({
+    version: 1,
+    tasks: [{ ...first, available: true }],
+  });
+  expect(run(root, "static", { ...context, sourceSha: "invalid" }).status).toBe(
+    1,
+  );
+  await expect(readdir(join(root, output))).rejects.toMatchObject({
+    code: "ENOENT",
+  });
 });
 
 it("retains existing cross-run keys independent of plan order and invalidates changed task hashes", async () => {
@@ -371,11 +407,7 @@ async function workflowFixture(historyKiB: number) {
     join(root, "node_modules"),
     "junction",
   );
-  await mkdir(join(root, "scripts/ci"), { recursive: true });
-  await writeFile(
-    join(root, "scripts/ci/portable-build-cache.mjs"),
-    await readFile(script),
-  );
+  await copyScriptsWithImports(["scripts/ci/portable-build-cache.mjs"], root);
   await writeFile(join(root, "input.bin"), randomBytes(192 * 1024));
   await writeFile(
     join(root, "package.json"),

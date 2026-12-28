@@ -858,6 +858,12 @@ and the reasons for any fallback.
   provider or platform lanes. Unknown or shared runtime paths select the fast
   portable and Linux x64 installed-package baseline. Add `ci:full` when effects
   may reach a native host or provider outside the selected scope.
+- **Test-only PRs** that select the package lane keep the installed package
+  and Inspector checks on Linux x64 and Windows, the Windows compiler, and
+  the curated and affected tests. Fast CI skips the two ARM64 package jobs
+  and the portable Windows bundle only when every changed file is a selected
+  `.test.ts` file and the selection excludes the NativeAOT diagnostics run
+  on each package host. Use `ci:full` to run every package check.
 - **Main pushes** warm build and schema caches by default. Set
   `REA_CI_FULL_ON_PUSH=true` to enable fast verification against a verified
   scheduled ancestor. Full qualification runs the native-host matrix and every portable provider
@@ -937,8 +943,9 @@ emulator setup is being validated. After the workflow reaches the default
 branch, select a revision under **Actions → Real Termux browser verification →
 Run workflow**. It boots an Android 11 (API 30) x86_64 emulator, installs the
 checksum-verified Termux 0.118.3 APK, and lets the app initialize its bootstrap.
-The host stages the selected revision using `git archive HEAD`; no workstation
-build outputs or dependencies are copied into Android.
+The host uses `git archive` to stage the build inputs from the selected commit.
+The browser check builds inside Termux. The JVM check adds the runner-built
+JavaScript and compiled fixtures to the same source archive.
 
 `scripts/verify/termux/emulator.sh` sends a `RUN_COMMAND` intent to Termux's app
 service. Root access is limited to staging files, sending the intent, and reading

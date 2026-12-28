@@ -36,7 +36,10 @@ import type {
   AnalysisProviderCandidate,
 } from "../../../src/ports/AnalysisProvider.js";
 import { ArtifactResourceScope } from "../../../src/resources/index.js";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import {
+  createApplicationMcpHarness,
+  type ApplicationMcpHarness,
+} from "../../fixtures/applicationMcpHarness.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { minimalElfImage } from "../../fixtures/nativeHeaders.js";
 import { stopProviderProcessFixture } from "../../fixtures/providerProcess.js";
@@ -235,6 +238,82 @@ const createHopperSessionHarness = async (client: HopperClient) => {
   return { session, mcp: harness.client };
 };
 
+const project = (error: Parameters<typeof projectAnalysisError>[0]) =>
+  (["invocation", "continuing"] as const).map((lifetime) =>
+    analysisErrorProjectionSchema.parse(projectAnalysisError(error, lifetime)),
+  );
+
+const failure = <Failed>(
+  result:
+    | { readonly ok: true }
+    | { readonly ok: false; readonly error: Failed },
+): Failed => {
+  if (result.ok) throw new Error("Expected the bridge operation to fail");
+  return result.error;
+};
+
+const cliFailure = async (
+  session: Parameters<typeof executeForCli>[0],
+  provider: "ghidra" | "hopper",
+  signal = new AbortController().signal,
+) =>
+  analysisErrorProjectionSchema.parse(
+    failure(
+      await finishAnalysisCommand(
+        () => executeForCli(session, signal),
+        { close: async () => undefined },
+        provider,
+        "list_strings",
+        signal,
+      ),
+    ),
+  );
+
+const mcpFailure = async (
+  mcp: ApplicationMcpHarness["client"],
+  name: "list_strings" | "close_binary",
+) => {
+  const reply = await mcp.callTool({ name, arguments: {} });
+  expect(reply.isError).toBe(true);
+  return parseMcpToolError(reply).error;
+};
+
+const expectMcpSuccess = async (
+  mcp: ApplicationMcpHarness["client"],
+  name: "list_strings" | "close_binary",
+) =>
+  expect((await mcp.callTool({ name, arguments: {} })).isError).not.toBe(true);
+
+const executionFailure = {
+  code: "execution_failure",
+  category: "execution_failure",
+  retryable: false,
+  retry_class: "never",
+};
+const incompleteCleanup = (
+  provider_id: "ghidra" | "hopper",
+  operation = "close_binary",
+) => ({
+  ...executionFailure,
+  code: "cleanup_incomplete",
+  details: {
+    provider_id,
+    operation,
+    cleanup: "incomplete",
+    execution_failure: "execution_failure",
+  },
+});
+const retryCleanup = {
+  recovery: { kind: "retry_cleanup", operation: "close_binary" },
+};
+const cancelledStartup = (operation: string) => ({
+  code: "cancelled",
+  category: "cancelled",
+  retryable: true,
+  retry_class: "same_call",
+  details: { operation, cleanup: "complete" },
+});
+
 describe("CLI and MCP structured failure projections for bridge startup/close", () => {
   it("projects Ghidra failed close and start-waiting-on-failed-close distinctly through CLI and MCP", async () => {
     const fixture = new GhidraFixtureLauncher();
@@ -279,95 +358,45 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
       await rawClient?.close();
     });
 
-    const warm = await mcp.callTool({ name: "list_strings", arguments: {} });
-    expect(warm.isError).not.toBe(true);
+    await expectMcpSuccess(mcp, "list_strings");
     if (rawClient === undefined) throw new Error("Expected GhidraClient");
 
     const closing = rawClient.close();
     await closeGate.reached(closing, "Ghidra failing close");
     const waitingStart = rawClient.start();
     closeGate.release();
-    const [closedRaw, waitedRaw] = await Promise.all([closing, waitingStart]);
-    expect(closedRaw.ok).toBe(false);
-    expect(waitedRaw.ok).toBe(false);
-    if (closedRaw.ok || waitedRaw.ok)
-      throw new Error("Expected failed close and blocked start");
+    const closeError = failure(await closing);
+    const startError = failure(await waitingStart);
 
-    expect(waitedRaw.error).toMatchObject({
+    expect(startError).toMatchObject({
       kind: "process",
       message: "Ghidra cleanup remains incomplete",
       cleanupFailure: { cleanupIncomplete: true },
     });
-    const projectedWaited = projectSessionError(
-      "list_strings",
-      waitedRaw.error,
-      projection,
-    );
-    for (const lifetime of ["invocation", "continuing"] as const) {
-      expect(
-        analysisErrorProjectionSchema.parse(
-          projectAnalysisError(projectedWaited, lifetime),
-        ),
-      ).toMatchObject({
-        code: "cleanup_incomplete",
-        category: "execution_failure",
-        retryable: false,
-        retry_class: "never",
-        details: {
-          provider_id: "ghidra",
-          operation: "list_strings",
-          cleanup: "incomplete",
-          execution_failure: "execution_failure",
-          diagnostics: {
-            primary_error: {
-              code: "execution_failure",
-              category: "execution_failure",
-            },
-            cleanup_error: {
-              code: "cleanup_incomplete",
-              category: "execution_failure",
-            },
-          },
+    for (const projected of project(
+      projectSessionError("list_strings", startError, projection),
+    )) {
+      expect(projected).toMatchObject(
+        incompleteCleanup("ghidra", "list_strings"),
+      );
+      expect(projected.details?.diagnostics).toMatchObject({
+        primary_error: {
+          code: "execution_failure",
+          category: "execution_failure",
+        },
+        cleanup_error: {
+          code: "cleanup_incomplete",
+          category: "execution_failure",
         },
       });
     }
 
-    const mcpAfterFailedClose = await mcp.callTool({
-      name: "list_strings",
-      arguments: {},
-    });
-    expect(mcpAfterFailedClose.isError).toBe(true);
-    expect(parseMcpToolError(mcpAfterFailedClose).error).toMatchObject({
-      code: "execution_failure",
-      category: "execution_failure",
-      retryable: false,
-      retry_class: "never",
-      details: {
-        provider_id: "ghidra",
-        operation: "list_strings",
-        diagnostics: {
-          failure_kind: "protocol",
-          failure_message: "Ghidra client is already started",
-        },
-      },
-    });
-
-    const cliStartResult = await finishAnalysisCommand(
-      () => executeForCli(session),
-      { close: async () => undefined },
-      "ghidra",
-      "list_strings",
-      new AbortController().signal,
-    );
-    expect(cliStartResult.ok).toBe(false);
-    if (!cliStartResult.ok) {
-      expect(
-        analysisErrorProjectionSchema.parse(cliStartResult.error),
-      ).toMatchObject({
-        code: "execution_failure",
-        category: "execution_failure",
-        retryable: false,
-        retry_class: "never",
+    for (const projected of [
+      await mcpFailure(mcp, "list_strings"),
+      await cliFailure(session, "ghidra"),
+    ])
+      expect(projected).toMatchObject({
+        ...executionFailure,
         details: {
           provider_id: "ghidra",
           operation: "list_strings",
@@ -377,51 +406,15 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
           },
         },
       });
-    }
 
-    const mcpClose = await mcp.callTool({
-      name: "close_binary",
-      arguments: {},
+    expect(await mcpFailure(mcp, "close_binary")).toMatchObject({
+      ...incompleteCleanup("ghidra"),
+      ...retryCleanup,
     });
-    expect(mcpClose.isError).toBe(true);
-    expect(parseMcpToolError(mcpClose).error).toMatchObject({
-      code: "cleanup_incomplete",
-      category: "execution_failure",
-      retryable: false,
-      retry_class: "never",
-      recovery: {
-        kind: "retry_cleanup",
-        operation: "close_binary",
-      },
-      details: {
-        provider_id: "ghidra",
-        cleanup: "incomplete",
-        execution_failure: "execution_failure",
-      },
-    });
-    expect(
-      analysisErrorProjectionSchema.parse(
-        projectAnalysisError(closedRaw.error, "invocation"),
-      ),
-    ).toMatchObject({
-      code: "cleanup_incomplete",
-      category: "execution_failure",
-      retryable: false,
-      retry_class: "never",
-      details: {
-        provider_id: "ghidra",
-        operation: "close_binary",
-        cleanup: "incomplete",
-        execution_failure: "execution_failure",
-      },
-    });
+    expect(project(closeError)[0]).toMatchObject(incompleteCleanup("ghidra"));
 
     allowCleanup = true;
-    const retriedClose = await mcp.callTool({
-      name: "close_binary",
-      arguments: {},
-    });
-    expect(retriedClose.isError).not.toBe(true);
+    await expectMcpSuccess(mcp, "close_binary");
   });
 
   it("projects Ghidra startup timeout (and memoized repeat) and cancelled startup cleanly through CLI and MCP", async () => {
@@ -434,127 +427,54 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
         rawClient = created;
       },
     });
-
-    const mcpFirst = await mcp.callTool({
-      name: "list_strings",
-      arguments: {},
-    });
-    expect(mcpFirst.isError).toBe(true);
-    const firstProjection = parseMcpToolError(mcpFirst).error;
-    expect(firstProjection).toMatchObject({
+    const timeout = (limit: Readonly<Record<string, string>>) => ({
       code: "provider_timeout",
       category: "timeout",
       retryable: true,
       retry_class: "same_call",
-      recovery: {
-        kind: "inspect_timeout_state",
-        operation: "list_strings",
-      },
+      recovery: { kind: "inspect_timeout_state", operation: "list_strings" },
       details: {
         operation: "list_strings",
-        limit: {
-          setting: "ghidra.startup_timeout_ms",
-          applies_at: "next_startup",
-        },
+        limit: { setting: "ghidra.startup_timeout_ms", ...limit },
         diagnostics: {
           failure_kind: "timeout",
           failure_message: "Ghidra startup deadline elapsed",
         },
       },
     });
+
+    const first = await mcpFailure(mcp, "list_strings");
+    expect(first).toMatchObject(timeout({ applies_at: "next_startup" }));
+    expect(await mcpFailure(mcp, "list_strings")).toEqual(first);
+    expect(await cliFailure(session, "ghidra")).toMatchObject(
+      timeout({
+        applies_at: "next_invocation",
+        environment: "REA_GHIDRA_STARTUP_TIMEOUT_MS",
+      }),
+    );
     expect(fixture.processes).toHaveLength(1);
 
-    const mcpSecond = await mcp.callTool({
-      name: "list_strings",
-      arguments: {},
-    });
-    expect(mcpSecond.isError).toBe(true);
-    expect(parseMcpToolError(mcpSecond).error).toEqual(firstProjection);
-    expect(fixture.processes).toHaveLength(1);
-
-    const cliRepeat = await finishAnalysisCommand(
-      () => executeForCli(session),
-      { close: async () => undefined },
-      "ghidra",
-      "list_strings",
-      new AbortController().signal,
-    );
-    expect(cliRepeat.ok).toBe(false);
-    if (!cliRepeat.ok) {
-      expect(
-        analysisErrorProjectionSchema.parse(cliRepeat.error),
-      ).toMatchObject({
-        code: "provider_timeout",
-        category: "timeout",
-        retryable: true,
-        retry_class: "same_call",
-        recovery: {
-          kind: "inspect_timeout_state",
-          operation: "list_strings",
-        },
-        details: {
-          operation: "list_strings",
-          limit: {
-            setting: "ghidra.startup_timeout_ms",
-            applies_at: "next_invocation",
-            environment: "REA_GHIDRA_STARTUP_TIMEOUT_MS",
-          },
-          diagnostics: {
-            failure_kind: "timeout",
-            failure_message: "Ghidra startup deadline elapsed",
-          },
-        },
-      });
-    }
-
-    const abortController = new AbortController();
-    abortController.abort("caller cancelled ghidra startup");
-    const cliCancelled = await finishAnalysisCommand(
-      () => executeForCli(session, abortController.signal),
-      { close: async () => undefined },
-      "ghidra",
-      "list_strings",
-      abortController.signal,
-    );
-    expect(cliCancelled.ok).toBe(false);
-    if (!cliCancelled.ok) {
-      expect(
-        analysisErrorProjectionSchema.parse(cliCancelled.error),
-      ).toMatchObject({
-        code: "cancelled",
-        category: "cancelled",
-        retryable: true,
-        retry_class: "same_call",
-        details: {
-          operation: "list_strings",
-          cleanup: "complete",
-        },
-      });
-    }
+    expect(
+      await cliFailure(
+        session,
+        "ghidra",
+        AbortSignal.abort("caller cancelled ghidra startup"),
+      ),
+    ).toMatchObject(cancelledStartup("list_strings"));
     await rawClient?.close();
   });
 
-  it("projects Hopper failed close, start-waiting-on-failed-close, timeout cleanup, cancel, and owner close through CLI and MCP", async () => {
+  it("projects a Hopper startup timeout, failed close and cancelled start through CLI and MCP", async () => {
     const closeGate = phaseGate();
     const launcher = new ProjectionHopperLauncher();
-    const client = new HopperClient({
-      launcher,
-      startupTimeoutMs: 100,
-    });
+    const client = new HopperClient({ launcher, startupTimeoutMs: 100 });
     onTestFinished(async () => {
       launcher.allowCleanup = true;
       closeGate.release();
       await client.close();
     });
     const { session, mcp } = await createHopperSessionHarness(client);
-
-    const mcpTimeout = await mcp.callTool({
-      name: "list_strings",
-      arguments: {},
-    });
-    expect(mcpTimeout.isError).toBe(true);
-    const mcpTimeoutProjection = parseMcpToolError(mcpTimeout).error;
-    expect(mcpTimeoutProjection).toMatchObject({
+    const timeout = (limit: Readonly<Record<string, string>>) => ({
       code: "cleanup_incomplete",
       category: "timeout",
       retryable: false,
@@ -563,62 +483,29 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
         stage: "startup",
         cleanup: "incomplete",
         execution_failure: "provider_timeout",
-        limit: {
-          setting: "hopper.startup_timeout_ms",
-          applies_at: "next_startup",
-        },
+        limit: { setting: "hopper.startup_timeout_ms", ...limit },
         diagnostics: {
-          primary_error: {
-            code: "provider_timeout",
-            category: "timeout",
-          },
+          primary_error: { code: "provider_timeout", category: "timeout" },
           cleanup_error: {
             code: "cleanup_incomplete",
             category: "execution_failure",
-            details: {
-              provider_id: "hopper",
-              operation: "close_binary",
-            },
+            details: { provider_id: "hopper", operation: "close_binary" },
           },
         },
       },
     });
-    expect(mcpTimeoutProjection.remediation.action).toContain(
-      "retry close_binary",
-    );
 
-    const cliTimeout = await finishAnalysisCommand(
-      () => executeForCli(session),
-      { close: async () => undefined },
-      "hopper",
-      "list_strings",
-      new AbortController().signal,
+    const mcpTimeout = await mcpFailure(mcp, "list_strings");
+    expect(mcpTimeout).toMatchObject(timeout({ applies_at: "next_startup" }));
+    expect(mcpTimeout.remediation.action).toContain("retry close_binary");
+    const cliTimeout = await cliFailure(session, "hopper");
+    expect(cliTimeout).toMatchObject(
+      timeout({
+        applies_at: "next_invocation",
+        environment: "REA_HOPPER_STARTUP_TIMEOUT_MS",
+      }),
     );
-    expect(cliTimeout.ok).toBe(false);
-    if (!cliTimeout.ok) {
-      const cliTimeoutProjection = analysisErrorProjectionSchema.parse(
-        cliTimeout.error,
-      );
-      expect(cliTimeoutProjection).toMatchObject({
-        code: "cleanup_incomplete",
-        category: "timeout",
-        retryable: false,
-        retry_class: "change_first",
-        details: {
-          stage: "startup",
-          cleanup: "incomplete",
-          execution_failure: "provider_timeout",
-          limit: {
-            setting: "hopper.startup_timeout_ms",
-            applies_at: "next_invocation",
-            environment: "REA_HOPPER_STARTUP_TIMEOUT_MS",
-          },
-        },
-      });
-      expect(cliTimeoutProjection.remediation.action).toContain(
-        "This command has ended",
-      );
-    }
+    expect(cliTimeout.remediation.action).toContain("This command has ended");
 
     let gateOnce = true;
     launcher.beforeCleanup = async () => {
@@ -630,133 +517,48 @@ describe("CLI and MCP structured failure projections for bridge startup/close", 
     await closeGate.reached(closing, "Hopper failing close");
     const waitingStart = client.start();
     closeGate.release();
-    const [closedRaw, waitedRaw] = await Promise.all([closing, waitingStart]);
-    expect(closedRaw.ok).toBe(false);
-    expect(waitedRaw.ok).toBe(false);
-    if (closedRaw.ok || waitedRaw.ok)
-      throw new Error("Expected failed Hopper close");
-    expect(waitedRaw).toBe(closedRaw);
+    const [closed, waited] = await Promise.all([closing, waitingStart]);
+    expect(waited).toBe(closed);
+    const projections = project(failure(closed));
+    for (const projected of projections)
+      expect(projected).toMatchObject(incompleteCleanup("hopper"));
+    expect(projections[1]?.remediation.action).toContain("retry close_binary");
 
-    const cliFailedClose = analysisErrorProjectionSchema.parse(
-      projectAnalysisError(closedRaw.error, "invocation"),
-    );
-    const cliStartOnFailedClose = analysisErrorProjectionSchema.parse(
-      projectAnalysisError(waitedRaw.error, "invocation"),
-    );
-    const mcpStartOnFailedClose = analysisErrorProjectionSchema.parse(
-      projectAnalysisError(waitedRaw.error, "continuing"),
-    );
-    expect(cliStartOnFailedClose).toEqual(cliFailedClose);
-    expect(cliFailedClose).toMatchObject({
-      code: "cleanup_incomplete",
-      category: "execution_failure",
-      retryable: false,
-      retry_class: "never",
-      details: {
-        provider_id: "hopper",
-        operation: "close_binary",
-        cleanup: "incomplete",
-        execution_failure: "execution_failure",
-      },
-    });
-    expect(mcpStartOnFailedClose).toMatchObject({
-      code: "cleanup_incomplete",
-      category: "execution_failure",
-      retryable: false,
-      retry_class: "never",
-      details: {
-        provider_id: "hopper",
-        operation: "close_binary",
-        cleanup: "incomplete",
-        execution_failure: "execution_failure",
-      },
-    });
-    expect(mcpStartOnFailedClose.remediation.action).toContain(
-      "retry close_binary",
-    );
-
-    const mcpClose = await mcp.callTool({
-      name: "close_binary",
-      arguments: {},
-    });
-    expect(mcpClose.isError).toBe(true);
-    const mcpCloseProjection = parseMcpToolError(mcpClose).error;
-    expect(mcpCloseProjection).toMatchObject({
-      code: "cleanup_incomplete",
-      category: "execution_failure",
-      retryable: false,
-      retry_class: "never",
-      recovery: {
-        kind: "retry_cleanup",
-        operation: "close_binary",
-      },
-      details: {
-        provider_id: "hopper",
-        operation: "close_binary",
-        cleanup: "incomplete",
-        execution_failure: "execution_failure",
-      },
+    expect(await mcpFailure(mcp, "close_binary")).toMatchObject({
+      ...incompleteCleanup("hopper"),
+      ...retryCleanup,
     });
 
-    const abortController = new AbortController();
-    abortController.abort("caller cancelled hopper startup");
-    const abortedStart = await client.start(abortController.signal);
-    expect(abortedStart.ok).toBe(false);
-    if (!abortedStart.ok) {
-      const cliCancelled = analysisErrorProjectionSchema.parse(
-        projectAnalysisError(abortedStart.error, "invocation"),
-      );
-      const mcpCancelled = analysisErrorProjectionSchema.parse(
-        projectAnalysisError(abortedStart.error, "continuing"),
-      );
-      for (const projection of [cliCancelled, mcpCancelled]) {
-        expect(projection).toMatchObject({
-          code: "cancelled",
-          category: "cancelled",
-          retryable: true,
-          retry_class: "same_call",
-          details: {
-            operation: "hopper",
-            cleanup: "complete",
-          },
-        });
-      }
-    }
+    const cancelled = await client.start(
+      AbortSignal.abort("caller cancelled hopper startup"),
+    );
+    for (const projected of project(failure(cancelled)))
+      expect(projected).toMatchObject(cancelledStartup("hopper"));
 
     launcher.allowCleanup = true;
-    const mcpRetriedClose = await mcp.callTool({
-      name: "close_binary",
-      arguments: {},
-    });
-    expect(mcpRetriedClose.isError).not.toBe(true);
+    await expectMcpSuccess(mcp, "close_binary");
+  });
 
+  it("closes a Hopper bridge that is still starting", async () => {
+    const launcher = new ProjectionHopperLauncher();
+    launcher.allowCleanup = true;
     const launchGate = phaseGate();
-    launcher.beforeLaunch = async () => {
-      await launchGate.hold();
-    };
+    launcher.beforeLaunch = () => launchGate.hold();
+    const client = new HopperClient({ launcher });
+    onTestFinished(async () => {
+      launchGate.release();
+      await client.close();
+    });
     const starting = client.start();
     await launchGate.reached(starting, "Hopper owner close during startup");
-    const closingDuringStartup = client.close();
+    const closing = client.close();
     launchGate.release();
-    const [closedStart, closeResult] = await Promise.all([
-      starting,
-      closingDuringStartup,
-    ]);
-    expect(closeResult).toEqual(ok(null));
-    expect(closedStart.ok).toBe(false);
-    if (!closedStart.ok) {
-      for (const lifetime of ["invocation", "continuing"] as const) {
-        expect(
-          analysisErrorProjectionSchema.parse(
-            projectAnalysisError(closedStart.error, lifetime),
-          ),
-        ).toMatchObject({
-          code: "unreadable_output",
-          category: "execution_failure",
-          retryable: false,
-          retry_class: "never",
-        });
-      }
-    }
+    const [started, closed] = await Promise.all([starting, closing]);
+    expect(closed).toEqual(ok(null));
+    for (const projected of project(failure(started)))
+      expect(projected).toMatchObject({
+        ...executionFailure,
+        code: "unreadable_output",
+      });
   });
 });

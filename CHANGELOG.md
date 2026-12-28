@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Add `pdb_path` (CLI `--pdb-path`) to open a PE executable with a caller-selected PDB in Ghidra. REA admits the PDB only when its GUID and age equal the PE CodeView record, copies it beside the private import, and reports admission separately from whether Ghidra applied symbols. [#6197](https://github.com/morluto/rea/issues/6197).
+- Accept literal filenames and other positional arguments after `--` in registered CLI commands. [#25985](https://github.com/morluto/rea/issues/25985).
+
 - Preserve cancellation and completed systemd journal header pages when the reader fails to close. Keep cleanup available for retry. [#1065](https://github.com/morluto/rea/issues/1065).
 
 - Honor cancellation while `inspect_keyed_archive` closes its bundle reader. Keep the decoded archive in the cancellation details and preserve pending cleanup if the close fails. [#1065](https://github.com/morluto/rea/issues/1065).
