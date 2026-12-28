@@ -34,7 +34,7 @@ import { LldbReadbackFiles } from "../../../../src/native/LldbReadbackFiles.js";
 import { err, ok, type Result } from "../../../../src/domain/result.js";
 import { NativeCommandFailure } from "../../../../src/providers/NativeCommandRunner.js";
 import { NativeMacOSProvider } from "../../../../src/native/NativeMacOSProvider.js";
-import { createDeferred } from "../../../fixtures/binarySession.js";
+import { createDeferred } from "../../../fixtures/deferred.js";
 import { PrivateRuntimeRoot } from "../../../../src/process/PrivateRuntimeRoot.js";
 import {
   ProviderProcessSupervisor,

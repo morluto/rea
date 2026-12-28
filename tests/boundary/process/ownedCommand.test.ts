@@ -34,7 +34,7 @@ import {
 } from "../../../src/process/ProcessOwnershipObservation.js";
 import { liveProcesses } from "../../../src/process/ProcessOwnershipProcessTree.js";
 import { waitForProviderProcessReady } from "../../fixtures/providerProcess.js";
-import { createDeferred } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { phaseArrival, phaseGate } from "../../support/lifecycleHarness.js";
 
 const command = (script: string) => ({

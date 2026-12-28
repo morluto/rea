@@ -71,10 +71,8 @@ import {
   timedCaptureEvidence,
 } from "../../fixtures/analysisView.js";
 import { BOOK_ROWS } from "../../fixtures/environmentStateWrites.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import { ToolResultDelivery } from "../../../src/server/ToolResultDelivery.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";

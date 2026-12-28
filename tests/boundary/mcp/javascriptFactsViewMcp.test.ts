@@ -19,10 +19,8 @@ import * as evidenceInputResolver from "../../../src/application/EvidenceInputRe
 import * as mapLists from "../../../src/domain/appendToMapList.js";
 import { observeToolCall } from "../../support/mcpToolCallObserver.js";
 import { createServer } from "../../../src/server/createServer.js";
-import {
-  createDeferred,
-  createTestBinarySession,
-} from "../../fixtures/binarySession.js";
+import { createTestBinarySession } from "../../fixtures/binarySession.js";
+import { createDeferred } from "../../fixtures/deferred.js";
 import {
   connectRetainedView,
   readViewPages,

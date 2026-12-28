@@ -14,7 +14,7 @@ import { sha256Hex } from "../../src/kernel/sha256Hex.js";
 import { ZipArtifactReader } from "../../src/resources/index.js";
 import * as stableRoot from "../../src/resources/StableRootArtifact.js";
 import { jvmDebugClass } from "../fixtures/jvmDebugClass.js";
-import { createDeferred } from "../fixtures/binarySession.js";
+import { createDeferred } from "../fixtures/deferred.js";
 import { createTestTempFile } from "../fixtures/temporaryDirectory.js";
 import { awaitAcknowledgement } from "../fixtures/lifecycleAcknowledgement.js";
 import { phaseGate } from "../support/lifecycleHarness.js";
