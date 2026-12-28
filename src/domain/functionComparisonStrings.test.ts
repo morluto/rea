@@ -1,15 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { FUNCTION_COMPARISON_EXAMPLE } from "../../../src/contracts/functionComparisonExample.js";
-import { createEvidence, parseEvidence } from "../../../src/domain/evidence.js";
-import { functionDossierSchema } from "../../../src/domain/native/functionDossier.js";
-import {
-  functionComparisonResultSchema,
-  type FunctionComparisonResult as Comparison,
-} from "../../../src/domain/functionComparisonSchemas.js";
-
-import { createTestBinarySession } from "../../fixtures/binarySession.js";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import { FUNCTION_COMPARISON_EXAMPLE } from "../contracts/functionComparisonExample.js";
+import { createEvidence } from "./evidence.js";
+import { compareFunctions } from "./functionComparison.js";
+import type { FunctionComparisonResult as Comparison } from "./functionComparisonSchemas.js";
+import { functionSnapshotFixture } from "./functionDossierEvidence.fixture.js";
+import { functionDossierSchema } from "./native/functionDossier.js";
 
 const template = FUNCTION_COMPARISON_EXAMPLE.left;
 const base = functionDossierSchema.parse(template.normalized_result);
@@ -82,46 +78,19 @@ const reference = (
       }),
 });
 
-type Compare = (
+const compare = (
   left: ReturnType<typeof evidence>,
   right: ReturnType<typeof evidence>,
-) => Promise<Comparison>;
-
-let compare: Compare;
-
-beforeEach(async () => {
-  const session = createTestBinarySession(() => {
-    throw new Error("Function comparison must not launch a provider");
-  });
-  const { client } = await createApplicationMcpHarness({
-    session,
-    clientIdentity: { name: "function-string-decoding-test", version: "1" },
-    serverOptions: {
-      environment: {
-        ...process.env,
-        REA_MCP_MAX_INPUT_ELEMENTS: process.env.REA_MCP_MAX_INPUT_ELEMENTS,
-      },
-    },
-  });
-  compare = async (left, right) => {
-    const response = await client.callTool({
-      name: "compare_functions",
-      arguments: { left, right },
-    });
-    expect(
-      response.isError,
-      JSON.stringify(response.structuredContent),
-    ).not.toBe(true);
-    return functionComparisonResultSchema.parse(
-      parseEvidence(response.structuredContent).normalized_result,
-    );
-  };
-});
+): Comparison =>
+  compareFunctions(
+    functionSnapshotFixture(left),
+    functionSnapshotFixture(right),
+  );
 
 const stringsNames = (result: Comparison) =>
   result.dimensions.find(({ dimension }) => dimension === "strings_names");
 
-it("keeps located membership changes when only that side has an unlocated reference", async () => {
+it("keeps located membership changes when only that side has an unlocated reference", () => {
   const located = reference("known", { sourceAddress: "0x1004" });
   const unlocated = reference("unplaced", { sourceAddress: "0x0fff" });
   const mixed = evidence("mixed", [located, unlocated]);
@@ -132,7 +101,7 @@ it("keeps located membership changes when only that side has an unlocated refere
     [mixed, empty, 2, 0],
     [empty, mixed, 0, 2],
   ] as const) {
-    expect(stringsNames(await compare(left, right))).toMatchObject({
+    expect(stringsNames(compare(left, right))).toMatchObject({
       status: "changed",
       left_count: leftCount,
       right_count: rightCount,
@@ -147,7 +116,7 @@ it("keeps located membership changes when only that side has an unlocated refere
     [mixed, unknown],
     [unknown, mixed],
   ] as const)
-    expect(stringsNames(await compare(left, right))).toMatchObject({
+    expect(stringsNames(compare(left, right))).toMatchObject({
       status: "unknown",
       left_digest: null,
       right_digest: null,
@@ -157,15 +126,15 @@ it("keeps located membership changes when only that side has an unlocated refere
     });
 });
 
-describe("compare_functions referenced string decoding", () => {
+describe("function comparison referenced string decoding", () => {
   const reason = "The native string bytes are unavailable";
   const undecodable = (id: string, display: string) =>
     evidence(id, [
       reference(display, { decoding: { available: false, reason } }),
     ]);
 
-  it("keeps unavailable previews unknown even when their display differs", async () => {
-    const samePreview = await compare(
+  it("keeps unavailable previews unknown even when their display differs", () => {
+    const samePreview = compare(
       undecodable("1", "display preview"),
       undecodable("2", "display preview"),
     );
@@ -175,15 +144,15 @@ describe("compare_functions referenced string decoding", () => {
       limitations: [`Referenced string decoding unavailable: ${reason}`],
     });
 
-    const differentPreview = await compare(
+    const differentPreview = compare(
       undecodable("3", "first display preview"),
       undecodable("4", "second display preview"),
     );
     expect(differentPreview.status).toBe("unknown");
   });
 
-  it("compares known typed string facts alongside unavailable content", async () => {
-    const metadataChange = await compare(
+  it("compares known typed string facts alongside unavailable content", () => {
+    const metadataChange = compare(
       evidence("9", [
         reference("display preview", {
           decoding: { available: false, reason },
@@ -199,7 +168,7 @@ describe("compare_functions referenced string decoding", () => {
     );
     expect(metadataChange.status).toBe("changed");
 
-    const mixedKnownChange = await compare(
+    const mixedKnownChange = compare(
       evidence("b", [
         reference("uncertain display", {
           decoding: { available: false, reason },
@@ -218,7 +187,7 @@ describe("compare_functions referenced string decoding", () => {
     expect(mixedKnownChange.status).toBe("changed");
   });
 
-  it("retains decoder reasons when strings share a source site", async () => {
+  it("retains decoder reasons when strings share a source site", () => {
     const reason = "Typed string bytes could not be read";
     const rows = [
       reference("display preview", {
@@ -226,7 +195,7 @@ describe("compare_functions referenced string decoding", () => {
       }),
       reference("known content"),
     ];
-    const result = await compare(
+    const result = compare(
       evidence("repeated-left", rows),
       evidence("repeated-right", rows),
     );
@@ -238,14 +207,14 @@ describe("compare_functions referenced string decoding", () => {
     });
   });
 
-  it("compares decoded content and termination facts", async () => {
+  it("compares decoded content and termination facts", () => {
     const decoded = (
       id: string,
       termination:
         | "missing"
         | "present_or_not_required" = "present_or_not_required",
     ) => evidence(id, [reference("hello", { termination })]);
-    const equal = await compare(decoded("5"), decoded("6"));
+    const equal = compare(decoded("5"), decoded("6"));
     expect(equal.status).toBe("unchanged");
     expect(stringsNames(equal)).toMatchObject({
       status: "unchanged",
@@ -257,33 +226,33 @@ describe("compare_functions referenced string decoding", () => {
       stringsNames(equal)?.left_digest,
     );
 
-    const different = await compare(decoded("7"), decoded("8", "missing"));
+    const different = compare(decoded("7"), decoded("8", "missing"));
     expect(different.status).toBe("changed");
     expect(stringsNames(different)).toMatchObject({ status: "changed" });
   });
 
-  it("preserves paired metadata absence and ignores encoding provenance", async () => {
-    const missingMetadata = await compare(
+  it("preserves paired metadata absence and ignores encoding provenance", () => {
+    const missingMetadata = compare(
       evidence("d", [reference("same", { metadata: false })]),
       evidence("e", [reference("same")]),
     );
     expect(missingMetadata.status).toBe("unknown");
 
-    const absentMetadata = await compare(
+    const absentMetadata = compare(
       evidence("g", [reference("same", { metadata: false })]),
       evidence("h", [reference("same", { metadata: false })]),
     );
     expect(absentMetadata.status).toBe("unchanged");
 
-    const provenanceOnly = await compare(
+    const provenanceOnly = compare(
       evidence("f", [reference("same", { encodingStatus: "observed" })]),
       evidence("0", [reference("same", { encodingStatus: "inferred" })]),
     );
     expect(provenanceOnly.status).toBe("unchanged");
   });
 
-  it("keeps literal changes in the combined string dimension", async () => {
-    const changed = await compare(
+  it("keeps literal changes in the combined string dimension", () => {
+    const changed = compare(
       evidence("literal-before", [reference("hello")], "literal one"),
       evidence("literal-after", [reference("hello")], "literal two"),
     );
