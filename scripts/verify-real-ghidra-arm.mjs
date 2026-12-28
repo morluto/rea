@@ -661,13 +661,14 @@ try {
       rea_arm_base_scale: [softfp, "r1:4,r0:4", ["r1:4,r0:4"]],
       rea_arm_base_load: [softfp, "r1:4,r0:4", ["r0:4"]],
     });
-    for (const [procedure, parameter] of [
+    for (const [procedure, ...parameters] of [
       ["rea_arm_vfp_scale", "d0:8"],
       ["rea_arm_vfp_load", "r0:4"],
+      ["rea_arm_vfp_unchanged", "d0:8", "r0:4", "r1:4"],
     ]) {
       const [convention, ...storage] = optimized.assigned[procedure];
       assert.notEqual(convention, softfp, procedure);
-      assert.deepEqual(storage, ["d0:8", [parameter]], procedure);
+      assert.deepEqual(storage, ["d0:8", parameters], procedure);
     }
     const untyped = await importStates("armv7-base-float-stripped-object");
     assert.equal(untyped.imported.rea_arm_vfp_scale[0], "unknown");

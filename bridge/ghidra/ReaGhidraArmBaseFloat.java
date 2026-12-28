@@ -131,7 +131,11 @@ public final class ReaGhidraArmBaseFloat extends GhidraScript {
       if (flow.isCall()) after = new Registers();
       else {
         targets.addAll(Arrays.asList(instruction.getFlows()));
-        if (flow.isTerminal()) observed.result().add(after.result());
+        if (flow.isTerminal())
+          observed.result().add(
+              after.arguments().intersects(vfp.result())
+                  ? after.result().subtract(core.result())
+                  : after.result());
       }
       if (instruction.getFallThrough() != null) targets.add(instruction.getFallThrough());
       for (Address target : targets) {

@@ -86,10 +86,15 @@ recorded:
 
 - A function that uses VFP registers.
 - A function whose code does not decide, for example because it ignores its
-  `double` parameter or only passes it on. Its storage can be wrong.
+  `double` parameter, returns it unchanged or only passes it on. Its storage can
+  be wrong.
 - A C++ method. Ghidra's `__thiscall` places `float` and `double` values in VFP
   registers.
 - A function without a signature. The decompiler finds its registers in the code.
+
+One pattern still misleads this check. A VFP function that returns a callee's
+result unchanged and leaves a loop counter in `r0` or `r1` gets the base
+prototype.
 
 Imported functions with a known signature and function types have no code to
 read. They get `__stdcall_softfp`, the file's default, unless a type is named
