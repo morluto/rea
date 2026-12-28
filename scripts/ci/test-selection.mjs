@@ -15,6 +15,12 @@ import {
   SHARED_BOUNDARY,
   TIMING_BATCH_REPORT_INPUTS,
 } from "./lanes.mjs";
+import {
+  CACHE_RETENTION_SCRIPT,
+  CACHE_RETENTION_WORKFLOW,
+  LANE_PATHS,
+  PLATFORM_GATE_INPUTS,
+} from "./scopes.mjs";
 
 export const SELECTION_CAP = 400;
 const SHADOW_CAP = 600;
@@ -196,7 +202,6 @@ const PR_CI_HEALTH_TESTS = [
   "tests/boundary/filesystem/ciPrHealth.test.ts",
   "tests/boundary/filesystem/ciPrHealthHeadLookup.test.ts",
 ];
-const LANE_PATHS = "scripts/ci/scopes.mjs";
 const NIX_CHECK_INPUTS = new Set([
   "nix/check-addon.nix",
   "nix/check-development.nix",
@@ -238,10 +243,7 @@ const CI_TEST_GROUPS = [
   },
   {
     kind: "cache retention",
-    inputs: [
-      ".github/workflows/cache-retention.yml",
-      "scripts/ci/cache-retention.mjs",
-    ],
+    inputs: [CACHE_RETENTION_WORKFLOW, CACHE_RETENTION_SCRIPT],
     tests: [
       ...SHARED_WORKFLOW_TESTS,
       "tests/boundary/filesystem/ciCacheRetention.test.ts",
@@ -249,10 +251,7 @@ const CI_TEST_GROUPS = [
   },
   {
     kind: "platform gate",
-    inputs: [
-      "scripts/ci/darwin-gate-candidates.mjs",
-      "scripts/ci/darwin-gated-tests.mjs",
-    ],
+    inputs: PLATFORM_GATE_INPUTS,
     tests: [
       ...SHARED_WORKFLOW_TESTS,
       "tests/boundary/cli/developmentTests.test.ts",

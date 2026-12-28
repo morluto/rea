@@ -789,6 +789,61 @@ it("selects PR CI health tests while preserving the full suite for shared CI inp
   });
 });
 
+it("keeps platform checks without packaging for fast CI routing edits", async () => {
+  const { directory, base } = await fixture();
+  const scripts = [
+    "scripts/ci/scopes.mjs",
+    "scripts/ci/test-selection.mjs",
+    "scripts/ci/darwin-gate-candidates.mjs",
+    "scripts/ci/darwin-gated-tests.mjs",
+    "scripts/ci/cache-retention.mjs",
+  ];
+  const head = await change(directory, [
+    ...scripts,
+    ".github/workflows/cache-retention.yml",
+    "CHANGELOG.md",
+    "docs/development/testing.md",
+    "tests/evaluation/ciTestSelection.test.ts",
+  ]);
+  expect(await classify(directory, base, head)).toMatchObject({
+    code: true,
+    runtime: false,
+    package: false,
+    workflows: true,
+    docs: true,
+    apple: true,
+    appleSuites: ["tests", "formats"],
+    testSelection: { mode: "full" },
+  });
+  expect(await classify(directory, base, head, "push")).toMatchObject({
+    runtime: true,
+  });
+  expect(
+    await classify(directory, base, head, "pull_request", true),
+  ).toMatchObject({ runtime: true });
+  const mixed = await change(directory, ["README.md"]);
+  expect(await classify(directory, base, mixed)).toMatchObject({
+    runtime: true,
+  });
+  const packaged = await change(
+    directory,
+    [
+      "scripts/ci/test-selection.mjs",
+      "tests/boundary/mcp/packageCatalogVerification.test.ts",
+    ],
+    "Package check update\n",
+  );
+  expect(await classify(directory, mixed, packaged)).toMatchObject({
+    runtime: true,
+    package: true,
+  });
+  await git(directory, ["rm", "--", "scripts/ci/cache-retention.mjs"]);
+  const removed = await commitIndex(directory);
+  expect(await classify(directory, packaged, removed)).toMatchObject({
+    runtime: true,
+  });
+});
+
 it("keeps unknown CI scripts on the fast Linux baseline", async () => {
   const plan = await classifyPaths(["scripts/ci/new-qualification.mjs"]);
   const { CI_FLAGS } = await loadScopes();
