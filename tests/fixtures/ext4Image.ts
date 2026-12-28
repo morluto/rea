@@ -118,9 +118,15 @@ export const buildExt4Image = (
   bytes.writeUInt16LE(descriptorBytes, SUPERBLOCK + 0xfe);
   bytes.writeUInt32LE(inodeTable, descriptor + 8);
 
-  const extentHeader = (at: number, count: number, depth: number) => {
+  const extentHeader = (
+    at: number,
+    count: number,
+    depth: number,
+    maximum: number,
+  ) => {
     bytes.writeUInt16LE(0xf30a, at);
     bytes.writeUInt16LE(count, at + 2);
+    bytes.writeUInt16LE(maximum, at + 4);
     bytes.writeUInt16LE(depth, at + 6);
   };
   const mapRuns = (map: number, runs: readonly Ext4Run[]) => {
@@ -152,11 +158,16 @@ export const buildExt4Image = (
     let leaf = map;
     if (mapping === "nested-extents") {
       const block = allocate();
-      extentHeader(map, 1, 1);
+      extentHeader(map, 1, 1, 4);
       bytes.writeUInt32LE(block, map + 16);
       leaf = block * blockSize;
     }
-    extentHeader(leaf, placed.length, 0);
+    extentHeader(
+      leaf,
+      placed.length,
+      0,
+      leaf === map ? 4 : (blockSize - 12) / 12,
+    );
     for (const [index, run] of placed.entries()) {
       const at = leaf + (index + 1) * 12;
       bytes.writeUInt32LE(run.start, at);

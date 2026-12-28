@@ -212,12 +212,14 @@ export class Ext4Volume {
   ): AsyncGenerator<readonly BlockRun[]> {
     const node = ext4Fields(bytes);
     const count = node.u16(2);
+    const maximum = node.u16(4);
     const depth = node.u16(6);
     if (
       node.u16(0) !== EXTENT_MAGIC ||
       depth > MAXIMUM_EXTENT_DEPTH ||
       (expectedDepth !== undefined && depth !== expectedDepth) ||
-      (count + 1) * EXTENT_RECORD_BYTES > bytes.length
+      count > maximum ||
+      maximum > Math.floor(bytes.length / EXTENT_RECORD_BYTES) - 1
     )
       throw ext4Malformed(
         `inode ${String(inode.number)} has an invalid extent header at byte ${String(offset)}`,
