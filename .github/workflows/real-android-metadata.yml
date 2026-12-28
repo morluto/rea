@@ -18,13 +18,21 @@ on:
   workflow_call:
     inputs:
       verify_x64: *verify-x64
+      build_cache_artifact:
+        description: Portable build outputs from this workflow run
+        type: string
+        default: ""
+      windows_native_artifact:
+        description: Verified Windows x64 controls from this workflow run
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 jobs:
   windows-native:
-    if: inputs.verify_x64 || inputs.verify_additional_x64
+    if: (inputs.verify_x64 || inputs.verify_additional_x64) && !inputs.windows_native_artifact
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 15
     steps:
@@ -168,11 +176,15 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: env.VERIFY_REA == 'true' && runner.os == 'Windows' && matrix.architecture == 'x64'
         with:
-          name: android-windows-native
+          name: ${{ inputs.windows_native_artifact || 'android-windows-native' }}
           path: native/windows/build/
       - name: Verify the matching Windows x64 controls
         if: env.VERIFY_REA == 'true' && runner.os == 'Windows' && matrix.architecture == 'x64'
         run: npm run verify:windows-native:artifact
+      - uses: ./.github/actions/portable-build-cache
+        if: env.VERIFY_REA == 'true' && inputs.build_cache_artifact != ''
+        with:
+          build_cache_artifact: ${{ inputs.build_cache_artifact }}
       - name: Verify real JADX CLI and MCP
         if: env.VERIFY_REA == 'true' && (runner.os != 'Windows' || matrix.architecture == 'x64')
         run: npm run verify:android
