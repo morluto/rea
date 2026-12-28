@@ -292,6 +292,48 @@ it("keeps main pushes proposal-only and gates merged-release automation", async 
   );
 });
 
+it("keeps verifier sources in both read-only package checkouts", async () => {
+  const { jobs } = await readReleaseWorkflow();
+  const checkouts = [jobs.rehearsal, jobs["verify-npm"]].map(
+    (job) =>
+      job.steps.find((step) => step.uses?.startsWith("actions/checkout@"))
+        ?.with,
+  );
+  const [checkout, verification] = checkouts;
+  expect(verification).toEqual(checkout);
+  expect(checkout).toMatchObject({
+    ref: "${{ github.sha }}",
+    "persist-credentials": false,
+    "sparse-checkout-cone-mode": false,
+  });
+  const rules = z.string().parse(checkout?.["sparse-checkout"]);
+  const inputs = [
+    ".nvmrc",
+    ".npmrc",
+    "package.json",
+    "package-lock.json",
+    ".github/actions/prepare-release-package/action.yml",
+    "patches/release-please+17.11.2.patch",
+    "src/main.ts",
+    ...(await scriptImportClosure([
+      "scripts/prepare.mjs",
+      "scripts/ci/verified-package.mjs",
+      "scripts/verify-release-artifact.mjs",
+      "scripts/ci/npm-release.mjs",
+      "scripts/verify-published-package.mjs",
+    ])),
+  ];
+  const root = await createTestTempDirectory("rea-verify-checkout-");
+  const selected = await sparseCheckoutFiles(root, rules, [
+    ...inputs,
+    "docs/releases/notes.json",
+    "website/worker.mjs",
+    "src/domain/skillManifest.test.ts",
+    "tests/example.test.ts",
+  ]);
+  expect(selected).toEqual(inputs.toSorted());
+});
+
 it("sizes proposals offline without fetching historical trees", async () => {
   const { steps } = (await readReleaseWorkflow()).jobs["release-proposal"];
   const checkout = steps.find((step) =>
