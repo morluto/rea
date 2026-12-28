@@ -1680,12 +1680,13 @@ bridge files, optionally alongside tests, the changelog, the installation
 guide or Ghidra provider guides. A direct Apple input, a deletion, any other
 edit or a full portable run keeps both Apple jobs when macOS is required.
 
-For the verifier workflows listed in `VERIFIER_WORKFLOW_OWNERS`, fast PRs
-that run portable tests select the shared workflow checks and the tests for
-each changed verifier. The same PR may change test files and the
-`workflowGit.ts` and `workflowSteps.ts` test helpers. A missing input or any
-other kind of edit keeps the full suite. The verifier jobs still use their
-own path and platform rules.
+For the verifier and website workflows listed in `VERIFIER_WORKFLOW_OWNERS`,
+fast PRs that run portable tests select the shared workflow checks and the
+tests for each changed workflow. The same PR may change test files,
+`CHANGELOG.md` and the `workflowGit.ts` and `workflowSteps.ts` test helpers.
+Tests that name the changelog still run when it changes. A missing input or
+any other kind of edit keeps the full suite. Website and verifier jobs still
+use their own path and platform rules.
 
 For edits to the Nix checks and VM fixtures listed in `NIX_CHECK_INPUTS`,
 fast PRs run the archive, registration, toolchain and Nix workflow tests

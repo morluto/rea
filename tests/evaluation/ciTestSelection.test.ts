@@ -233,6 +233,7 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
   const helper = "tests/support/workflowGit.ts";
   const consumer = "tests/boundary/filesystem/checkouts.test.ts";
   const changed = "tests/evaluation/extra.test.ts";
+  const notes = "tests/boundary/filesystem/releaseNotes.test.ts";
   const common = [
     "tests/boundary/filesystem/ciCachePolicy.test.ts",
     "tests/boundary/filesystem/ciChangeScope.test.ts",
@@ -266,6 +267,11 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
     "tests/boundary/filesystem/realJvmArchivesWorkflow.test.ts": [
       "real-jvm-archives",
     ],
+    "tests/boundary/filesystem/releaseWorkflow.test.ts": [
+      "website-check",
+      "website-contributors",
+      "website-pages",
+    ],
     "tests/evaluation/providerRequiredCases.test.ts": [
       "real-packet-capture",
       "real-signal-recording",
@@ -290,6 +296,8 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
     [helper]: "",
     [consumer]: 'import "../../support/workflowGit.js";',
     [changed]: "",
+    "CHANGELOG.md": "",
+    [notes]: 'readFile("CHANGELOG.md");',
     "tests/evaluation/unrelated.test.ts": "",
   };
   for (const name of workflows) {
@@ -312,13 +320,18 @@ it("selects shared and dedicated verifier workflow tests with their changed cons
   expect(selectedFiles(plan(paths, sources))).toEqual(
     [...common, checkout, download, consumer, changed].toSorted(),
   );
-  for (const path of paths) {
+  const withNotes = [...paths, "CHANGELOG.md"];
+  expect(selectedFiles(plan(withNotes, sources))).toEqual(
+    [...common, checkout, download, consumer, changed, notes].toSorted(),
+  );
+  for (const path of withNotes) {
     const { [path]: _removed, ...rest } = sources;
-    expect(plan(paths, rest)).toMatchObject({ mode: "full" });
+    expect(plan(withNotes, rest)).toMatchObject({ mode: "full" });
   }
   for (const other of [
     ".github/workflows/ci.yml",
     ".github/workflows/real-new.yml",
+    "README.md",
     "src/domain/Value.ts",
     "tests/support/other.ts",
   ])
