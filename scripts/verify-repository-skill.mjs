@@ -7,7 +7,7 @@ import {
   readdir,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 
 import {
   pathExists,
@@ -48,7 +48,15 @@ async function cloneSnapshotFiles(commands, root, snapshot, paths) {
     root,
     snapshot,
   ]);
-  await runSettledConcurrent(paths, 32, async (path) => {
+  const missing = [];
+  const groups = Map.groupBy(paths, dirname);
+  await runSettledConcurrent([...groups], 32, async ([directory, files]) => {
+    const copied = new Set(await readdir(join(snapshot, directory)));
+    for (const path of files) {
+      if (!copied.has(basename(path))) missing.push(path);
+    }
+  });
+  await runSettledConcurrent(missing, 32, async (path) => {
     const destination = join(snapshot, path);
     if (!(await pathExists(destination)))
       await copyFile(join(root, path), destination);
