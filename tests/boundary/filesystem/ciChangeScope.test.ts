@@ -1098,7 +1098,7 @@ it("uses the same checked-out test for selection and platform gates", async () =
   );
   expect(plan.testSelection).toMatchObject({ mode: "selected", files: [test] });
   expect(plan.appleTestFiles).toEqual([test]);
-  expect(revisions).toEqual([head, "HEAD"]);
+  expect(revisions).toEqual(["HEAD", head]);
 });
 
 it("selects only affected Windows candidates from a mixed test plan", async () => {

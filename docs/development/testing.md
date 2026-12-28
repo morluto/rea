@@ -1648,6 +1648,14 @@ base and that neither side reaches a history boundary outside its ancestry.
 If either check fails, the job fetches the full history before comparing paths.
 The fallback keeps the same revision and sparse checkout.
 
+The classifier checks out its scripts and, on fast PRs, the package files
+for the comment parser. When selection needs test sources, the hosted job
+uses Git 2.55 or newer to fetch each batch directly into the object store.
+It reads the merge first so an unchanged test is available when the planner
+also checks the PR head for platform gates. On older Git, fast PRs check out
+the whole working tree up front and use normal reads. Local planning still
+works with a regular checkout.
+
 Fast sweeps and pushes that compare against a successful scheduled run need
 the entire commit history to find a verified ancestor. The classifier fetches
 the current tree during checkout and the selected ancestor's tree when it

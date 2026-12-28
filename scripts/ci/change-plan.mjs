@@ -468,7 +468,7 @@ export function planChanges(request, repository) {
     }
   };
   let files = [];
-  let changedTests = new Map();
+  let commentsOnly = false;
   if (tier === "reused") {
     reasons.push(
       "Recent exact-SHA qualification reused; no fresh provider observation",
@@ -503,7 +503,7 @@ export function planChanges(request, repository) {
     }
     if (base) {
       files = repository.changedFiles(base, head);
-      const commentsOnly =
+      commentsOnly =
         event === "pull_request" &&
         request.commentMerge &&
         verifiedCommentRemovals(
@@ -528,7 +528,6 @@ export function planChanges(request, repository) {
                 isTestFileExcludedFromBuild(path)),
           );
         for (const file of files) classifyFile(file, base, head, routingOnly);
-        changedTests = readChangedTests(repository, head, files);
       }
     }
     if (event === "schedule") selected.code = true;
@@ -542,6 +541,9 @@ export function planChanges(request, repository) {
     packageChecks: selected.package,
     snapshot,
   });
+  const changedTests = commentsOnly
+    ? new Map()
+    : readChangedTests(repository, request.head, files);
   const selectedTestsOnly =
     fastPullRequest &&
     testSelection.mode === "selected" &&

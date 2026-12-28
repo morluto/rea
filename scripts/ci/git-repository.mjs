@@ -18,7 +18,28 @@ const sourcePathsByDestination = (diff) => {
   return changes;
 };
 
-export const gitRepository = (cwd = process.cwd()) => {
+const prefetchBlobs = (cwd, revision, paths) => {
+  const lines = paths.filter((path) => !/[\r\n]/u.test(path));
+  if (lines.length < 2) return;
+  execFileSync(
+    "git",
+    [
+      "--literal-pathspecs",
+      "backfill",
+      "--no-sparse",
+      "--no-walk",
+      "--children",
+      revision,
+      "--stdin",
+    ],
+    { cwd, input: "--\n" + lines.join("\n") + "\n" },
+  );
+};
+
+export const gitRepository = (
+  cwd = process.cwd(),
+  { prefetch = false } = {},
+) => {
   const maxBuffer = 512 * 1024 * 1024;
   const git = (...args) =>
     execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer }).trimEnd();
@@ -94,6 +115,7 @@ export const gitRepository = (cwd = process.cwd()) => {
       readBlobs("diff", ids, ids, staged ? maxBuffer * 2 : maxBuffer),
     readFiles: (revision, paths) => {
       if (!paths.length) return new Map();
+      if (prefetch) prefetchBlobs(cwd, revision, paths);
       const objects = new Map();
       const smallSnapshot =
         paths.length <= 32 && /^[0-9a-f]{40}$/iu.test(revision);
