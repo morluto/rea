@@ -1032,7 +1032,7 @@ jobs:
             echo "path=dist/" >> "$GITHUB_OUTPUT"
           else
             if command -v zstd >/dev/null; then
-              tar --use-compress-program='zstd -6 -T4 --long=26' -cf rea-test-dist.tar dist
+              tar --use-compress-program='zstd -3 -T4 --long=26 --zstd=ldmHashLog=22,ldmMinMatch=24' -cf rea-test-dist.tar dist
               echo "zip_level=1" >> "$GITHUB_OUTPUT"
             else
               tar -cf rea-test-dist.tar dist

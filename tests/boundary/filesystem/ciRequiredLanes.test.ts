@@ -802,7 +802,7 @@ it("delivers the built distribution to both shard jobs and SQLite while keeping 
   const isolated = `
     PATH=/dev/null
     tar() {
-      if [[ $1 == '--use-compress-program=zstd -6 -T4 --long=26' ]]; then zstd
+      if [[ $1 == '--use-compress-program=zstd -3 -T4 --long=26 --zstd=ldmHashLog=22,ldmMinMatch=24' ]]; then zstd
       else [[ $1 == -cf ]]; fi
     }
   `;
