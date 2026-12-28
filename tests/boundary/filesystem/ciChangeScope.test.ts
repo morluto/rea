@@ -1138,6 +1138,7 @@ it("keeps native tests without format verifiers for an isolated Ghidra test gate
     apple: true,
     appleTestFiles: [test],
     appleSuites: ["tests"],
+    selectApplePackagedTests: false,
     testSelection: { mode: "selected", files: [test] },
     typedLintFiles: [source],
   });
@@ -1516,6 +1517,7 @@ it("keeps native test phases and installed packages when selected tests change w
     testSelection: { mode: "selected", files: [test] },
     appleTestFiles: [test],
     appleSuites: ["tests"],
+    selectApplePackagedTests: true,
     windowsTestFiles: [test],
     windowsSuites: ["capabilities", "package", "typecheck"],
     advertisedSchemaChecks: false,
@@ -1524,6 +1526,7 @@ it("keeps native test phases and installed packages when selected tests change w
   expect(await classify(directory, base, mixed)).toMatchObject({
     testSelection: { mode: "selected", files: [test] },
     appleSuites: ["tests", "formats"],
+    selectApplePackagedTests: false,
     windowsSuites: ["capabilities", "package", "portable", "typecheck"],
     advertisedSchemaChecks: true,
   });
@@ -1712,29 +1715,45 @@ it("focuses Nix checks while keeping direct Apple and package coverage", async (
 });
 
 it("keeps test-only Apple selection off runtime changes and full PRs", async () => {
-  const { directory, base } = await fixture();
+  const { directory } = await fixture();
   const test = "tests/boundary/filesystem/inesArtifact.test.ts";
   const source = "src/domain/inesContainer.ts";
+  const helper = "tests/support/inesProbe.ts";
+  const base = await change(directory, [helper], "export const value = 1;");
   const head = await change(
     directory,
     [test],
-    'import "../../../src/domain/inesContainer.js";\nit.skipIf(process.platform === "linux")("runs", () => {});\n',
+    'import "../../../src/domain/inesContainer.js";\nimport "../../support/inesProbe.js";\nit.skipIf(process.platform === "linux")("runs", () => {});\n',
   );
   expect(await classify(directory, base, head)).toMatchObject({
     apple: true,
     appleTestFiles: [],
     appleSuites: ["selected"],
+    selectApplePackagedTests: false,
   });
+  const helpers = await change(directory, [helper], "export const value = 2;");
   const runtimeHead = await change(directory, [source]);
+  expect(await runPlanScript(directory, base, helpers)).toMatchObject({
+    apple: true,
+    appleTestFiles: [],
+    appleSuites: ["tests"],
+    selectApplePackagedTests: true,
+    testSelection: { mode: "selected", files: [test] },
+  });
+  expect(await readFile(join(directory, "scope-output"), "utf8")).toContain(
+    "select_apple_packaged_tests=true\n",
+  );
   expect(await classify(directory, base, runtimeHead)).toMatchObject({
     apple: true,
     appleSuites: ["tests", "formats"],
+    selectApplePackagedTests: false,
     testSelection: { mode: "selected", files: [test] },
   });
   expect(
-    await runPlanScript(directory, base, head, { full: true }),
+    await runPlanScript(directory, base, helpers, { full: true }),
   ).toMatchObject({
     appleSuites: ["tests", "formats"],
+    selectApplePackagedTests: false,
   });
 });
 
