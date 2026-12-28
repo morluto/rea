@@ -59,6 +59,16 @@ const FINITE = "finite";
 const DENSE = "dense data properties";
 const INVALID = "Invalid JSON value";
 
+const expectRefused = (value: unknown, reason: string): void => {
+  for (const schema of [jsonValueSchema, serializedJsonValueSchema])
+    expect(schema.safeParse(value).error?.issues).toEqual([
+      expect.objectContaining({
+        path: [],
+        message: expect.stringContaining(reason),
+      }),
+    ]);
+};
+
 it.each<[string, unknown, string]>([
   ["not-a-number", Number.NaN, FINITE],
   ["infinity", Number.POSITIVE_INFINITY, FINITE],
@@ -73,19 +83,9 @@ it.each<[string, unknown, string]>([
   ["10,000 objects", nested("object", 10_000), DEPTH],
   ["10,000 arrays", nested("array", 10_000), DEPTH],
 ])("refuses %s wherever it appears", (_name, value, reason) => {
-  const serialized = [
-    value,
-    { ["__proto__"]: value },
-    { nested: [{ ["__proto__"]: value }] },
-  ];
-  for (const schema of [jsonValueSchema, serializedJsonValueSchema])
-    for (const input of serialized)
-      expect(schema.safeParse(input).error?.issues).toEqual([
-        expect.objectContaining({
-          path: [],
-          message: expect.stringContaining(reason),
-        }),
-      ]);
+  expectRefused(value, reason);
+  expectRefused({ ["__proto__"]: value }, reason);
+  expectRefused({ nested: [{ ["__proto__"]: value }] }, reason);
 });
 
 it("refuses undefined members except while serializing", () => {
@@ -274,7 +274,7 @@ describe("inert JSON data boundaries", () => {
           throw new Error("caller accessor must remain inert");
         },
       });
-      expect(jsonValueValidationIssue(value)).toContain("accessors");
+      expectRefused(value, "accessors");
       expect(accessed).toBe(false);
     },
   );
@@ -290,11 +290,11 @@ describe("inert JSON data boundaries", () => {
         },
       },
     );
-    expect(jsonValueValidationIssue(value)).toContain("proxies");
+    expectRefused(value, "proxies");
     expect(observed).toBe(false);
     const revoked = Proxy.revocable([], {});
     revoked.revoke();
-    expect(jsonValueValidationIssue(revoked.proxy)).toContain("proxies");
+    expectRefused(revoked.proxy, "proxies");
   });
 
   it("projects array data without invoking caller iteration or map methods", () => {
