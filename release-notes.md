@@ -3373,6 +3373,7 @@
 * **ci:** defer tool contracts until package canary verification ([#25959](https://github.com/morluto/rea/issues/25959)) ([7fafe2c](https://github.com/morluto/rea/commit/7fafe2c3892a6c74ec6e561aafcb07e1f2187d5a))
 * **ci:** derive matching binary coverage spans from their operands ([#23877](https://github.com/morluto/rea/issues/23877)) ([13992ed](https://github.com/morluto/rea/commit/13992ed38c96a584ae1a21a14b946708f52cf46d))
 * **ci:** discover Apple test phases in one pass ([#24002](https://github.com/morluto/rea/issues/24002)) ([7d21227](https://github.com/morluto/rea/commit/7d21227d3b323126757d1382f703d2a0d2ac24a1))
+* **ci:** discover Apple tests before the macOS checkout ([#26169](https://github.com/morluto/rea/issues/26169)) ([d5b81b8](https://github.com/morluto/rea/commit/d5b81b8f218865874ac032a964cb8c50d5b2dd70))
 * **ci:** encode coverage lines as per-file deltas ([#23407](https://github.com/morluto/rea/issues/23407)) ([7003cff](https://github.com/morluto/rea/commit/7003cff8708c8932cfe202ebe5724e895dba2506))
 * **ci:** fetch main comparison trees on demand ([#26120](https://github.com/morluto/rea/issues/26120)) ([074a1ab](https://github.com/morluto/rea/commit/074a1ab1e28c6a34d7080d435c17bd19e111399e))
 * **ci:** fetch PR mergeability details concurrently ([#20151](https://github.com/morluto/rea/issues/20151)) ([e476126](https://github.com/morluto/rea/commit/e4761263a76fd4462b0131526dfe99d638373265))
