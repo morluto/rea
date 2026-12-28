@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../support/closedAfterTest.js";
+
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
 import { ReverseEngineeringService } from "../../src/application/reverse/ReverseEngineeringService.js";
 import { findsNoExecutable } from "../support/reverseEngineeringService.js";
@@ -364,34 +366,32 @@ it("reports a launch refusal with the repair the command port names", async () =
     repair: fixtureCommandRepair,
     identity: { id: "test.fixture", name: "Fixture", version: null },
   };
-  const service = new ReverseEngineeringService({
-    commands: { objdump: () => ok(profile), rizin: () => ok(profile) },
-    processes: {
-      lookup: findsNoExecutable,
-      runOwned: async (spawn) => {
-        throw spawnFailure("ENOENT", spawn.command);
+  const service = closedAfterTest(
+    new ReverseEngineeringService({
+      commands: { objdump: () => ok(profile), rizin: () => ok(profile) },
+      processes: {
+        lookup: findsNoExecutable,
+        runOwned: async (spawn) => {
+          throw spawnFailure("ENOENT", spawn.command);
+        },
       },
+    }),
+  );
+  const result = await service.inspectWithObjdump({
+    operation: "architectures",
+  });
+  if (result.ok) throw new Error("Expected a launch refusal");
+  const projection = projectAnalysisError(result.error);
+  expect(projection.message).toContain(
+    'selected fixture executable "fixture-command"',
+  );
+  expect(projection.remediation.action).toBe(
+    fixtureCommandRepair.remediationAction,
+  );
+  expect(service.observedLaunchFailures()).toEqual({
+    inspect_with_objdump: {
+      reason: projection.message,
+      remediation: fixtureCommandRepair.remediationAction,
     },
   });
-  try {
-    const result = await service.inspectWithObjdump({
-      operation: "architectures",
-    });
-    if (result.ok) throw new Error("Expected a launch refusal");
-    const projection = projectAnalysisError(result.error);
-    expect(projection.message).toContain(
-      'selected fixture executable "fixture-command"',
-    );
-    expect(projection.remediation.action).toBe(
-      fixtureCommandRepair.remediationAction,
-    );
-    expect(service.observedLaunchFailures()).toEqual({
-      inspect_with_objdump: {
-        reason: projection.message,
-        remediation: fixtureCommandRepair.remediationAction,
-      },
-    });
-  } finally {
-    await service.close();
-  }
 });

@@ -11,6 +11,7 @@ import {
   linuxSharedLibrariesAvailable,
   parseLinuxDistribution,
   supportsReaHost,
+  termuxDistribution,
   unsupportedLinuxHopperSetupRemediation,
   LinuxHopperTemporaryCleanupOwner,
   systemLinuxHopperInstallHost,
@@ -293,10 +294,35 @@ describe("Linux Hopper host classification", () => {
     expect(unreadableRemediation).toMatch(/existing supported provider/i);
   });
 
-  it("withholds host support from a distribution with no package family", () => {
-    expect(supportsReaHost(parseLinuxDistribution("ID=nixos\n", "x64"))).toBe(
-      false,
-    );
+  it.each(["x64", "arm64"] as const)(
+    "recognizes NixOS on %s without offering a Hopper package",
+    async (architecture) => {
+      const host = new RecordingLinuxHost();
+      const distribution = parseLinuxDistribution(
+        'ID="nixos"\nVERSION_ID="26.05"\n',
+        architecture,
+      );
+      host.distributionValue = distribution;
+      const release = vi.spyOn(host, "release");
+      expect(supportsReaHost(distribution)).toBe(true);
+      expect(distribution.packageFamily).toBeUndefined();
+      expect(await installFixture(host)).toMatchObject({
+        status: "failed",
+        reason: "unsupported_host",
+        distribution,
+      });
+      expect(release).not.toHaveBeenCalled();
+      expect(host.downloads).toEqual([]);
+      expect(host.installed).toEqual([]);
+    },
+  );
+
+  it("withholds host support from unknown distributions", () => {
+    expect(
+      supportsReaHost(
+        parseLinuxDistribution("ID=unknown\nID_LIKE=nixos\n", "x64"),
+      ),
+    ).toBe(false);
     expect(supportsReaHost(undefined)).toBe(false);
   });
 });
@@ -761,4 +787,45 @@ it("preserves the package producer's cancellation when a later caller reason dif
   if (result.status !== "failed") throw new Error("Expected cancellation");
   expect(result.cancellationReason).toBe(producerReason);
   expect(host.cleaned).toEqual(["/tmp/rea test"]);
+});
+
+describe("Termux host identity", () => {
+  it("identifies Termux from the Android platform and its prefix", () => {
+    expect(
+      termuxDistribution("android", {
+        TERMUX_VERSION: "0.118.3",
+        PREFIX: "/data/data/com.termux/files/usr",
+      }),
+    ).toEqual({
+      id: "termux",
+      versionId: "0.118.3",
+      packageFamily: "deb",
+      hopperSetupSupported: false,
+    });
+    expect(
+      termuxDistribution("android", {
+        PREFIX: "/data/data/com.termux/files/usr",
+      }),
+    ).toEqual({
+      id: "termux",
+      packageFamily: "deb",
+      hopperSetupSupported: false,
+    });
+  });
+
+  it("admits Termux to REA without admitting automated Hopper setup", () => {
+    const distribution = termuxDistribution("android", {
+      TERMUX_VERSION: "0.118.3",
+    });
+    expect(supportsReaHost(distribution)).toBe(true);
+    expect(distribution?.hopperSetupSupported).toBe(false);
+  });
+
+  it("does not identify other Android or non-Android hosts as Termux", () => {
+    expect(termuxDistribution("android", {})).toBeUndefined();
+    expect(termuxDistribution("android", { PREFIX: "/usr" })).toBeUndefined();
+    expect(
+      termuxDistribution("linux", { TERMUX_VERSION: "0.118.3" }),
+    ).toBeUndefined();
+  });
 });

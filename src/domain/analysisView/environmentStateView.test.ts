@@ -1603,7 +1603,15 @@ it("does not let an empty ?page=2 page prove membership all", () => {
   });
 });
 
-it.each(["maxSize", "maxResults", "max_results", "limit"])(
+const pageSizes = [
+  "maxSize",
+  "maxResults",
+  "max_results",
+  "limit",
+  "count",
+  "itemsPerPage",
+];
+it.each(pageSizes)(
   "keeps a second page with optional fields when %s sets its size",
   (name) => {
     const state = stateOf(

@@ -1,10 +1,15 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
+import { open, readFile, writeFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { packageVerifierHomeEnvironment } from "./verify-package-home.mjs";
+import {
+  packageInstallEnvironment,
+  runInstalledProbes,
+  tarballEnvironment,
+} from "./verify-package-install.mjs";
 import { withVerifierCleanup } from "./lib/verifier-cleanup.mjs";
 
 const transientRegistryReply = (error) => {
@@ -22,6 +27,56 @@ const transientRegistryReply = (error) => {
   }
 };
 
+async function serveDependency(requested, response) {
+  const upstreamUrl = new URL("https://registry.npmjs.org");
+  upstreamUrl.pathname = requested.pathname;
+  upstreamUrl.search = requested.search;
+  const upstream = await fetch(upstreamUrl);
+  const body = Buffer.from(await upstream.arrayBuffer());
+  if (upstream.status === 200) {
+    for (const name of ["cache-control", "date", "age", "expires", "vary"]) {
+      const value = upstream.headers.get(name);
+      if (value !== null) response.setHeader(name, value);
+    }
+  }
+  response.writeHead(upstream.status, {
+    "Content-Type":
+      upstream.headers.get("content-type") ?? "application/octet-stream",
+  });
+  response.end(body);
+}
+
+async function archiveIntegrity(tarball) {
+  const file = await open(tarball, "r");
+  return withVerifierCleanup(async () => {
+    const hash = createHash("sha512");
+    const chunk = Buffer.alloc(1024 * 1024);
+    for (;;) {
+      const { bytesRead } = await file.read(chunk);
+      if (!bytesRead) break;
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+    return `sha512-${hash.digest("base64")}`;
+  }, [() => file.close()]);
+}
+
+function verifyUpdatedCli(runInstalledCli, version) {
+  return runInstalledProbes(
+    async () => {
+      const current = (await runInstalledCli("--version")).trim();
+      if (current !== version)
+        throw new Error(`Updated executable reported ${current}`);
+    },
+    async () => {
+      const help = await runInstalledCli("--help");
+      if (!/^\s{2}update\s/mu.test(help) || /^\s{2}upgrade\s/mu.test(help))
+        throw new Error(
+          "Updated CLI did not expose update as its sole maintenance command",
+        );
+    },
+  );
+}
+
 export async function verifyPackageUpdate({
   prefix,
   packageRoot,
@@ -32,8 +87,8 @@ export async function verifyPackageUpdate({
 }) {
   const metadataPath = join(packageRoot, "package.json");
   const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
-  const archive = await readFile(tarball);
-  const integrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
+  const integrity = await archiveIntegrity(tarball);
+  let archive;
   const entry = join(packageRoot, "scripts", "rea.mjs");
   const home = join(workspace, "update-home");
   const homeEnvironment = packageVerifierHomeEnvironment(home, environment);
@@ -86,21 +141,20 @@ export async function verifyPackageUpdate({
         }),
       );
     } else if (pathname === "/release.tgz") {
-      response.end(archive);
+      archive ??= readFile(tarball).then((bytes) => {
+        if (
+          `sha512-${createHash("sha512").update(bytes).digest("base64")}` !==
+          integrity
+        )
+          throw new Error("Package archive changed during update verification");
+        return bytes;
+      });
+      response.end(await archive);
     } else if (request.method === "POST") {
       response.setHeader("Content-Type", "application/json");
       response.end("{}");
     } else {
-      const upstreamUrl = new URL("https://registry.npmjs.org");
-      upstreamUrl.pathname = pathname;
-      upstreamUrl.search = requested.search;
-      const upstream = await fetch(upstreamUrl);
-      const body = Buffer.from(await upstream.arrayBuffer());
-      response.writeHead(upstream.status, {
-        "Content-Type":
-          upstream.headers.get("content-type") ?? "application/octet-stream",
-      });
-      response.end(body);
+      await serveDependency(requested, response);
     }
   }
   await new Promise((resolveListen, reject) => {
@@ -161,7 +215,12 @@ if (result.status === "failed") process.exitCode = 1;
       const result = JSON.parse(
         (
           await commands.exec(process.execPath, [harness], {
-            env: runtimeEnvironment,
+            env: {
+              ...packageInstallEnvironment(
+                tarballEnvironment(runtimeEnvironment),
+              ),
+              npm_config_update_notifier: "false",
+            },
             cwd: workspace,
             signal: fixture.signal,
             diagnosticBytes: 16 * 1024 * 1024,
@@ -183,14 +242,7 @@ if (result.status === "failed") process.exitCode = 1;
         throw new Error(
           "Update applied integration maintenance without approval",
         );
-      const current = (await runInstalledCli("--version")).trim();
-      if (current !== metadata.version)
-        throw new Error(`Updated executable reported ${current}`);
-      const help = await runInstalledCli("--help");
-      if (!/^\s{2}update\s/mu.test(help) || /^\s{2}upgrade\s/mu.test(help))
-        throw new Error(
-          "Updated CLI did not expose update as its sole maintenance command",
-        );
+      await verifyUpdatedCli(runInstalledCli, metadata.version);
       if (fixtureFailure !== undefined) throw fixtureFailure.cause;
       return {
         installed_version: result.installedVersion,

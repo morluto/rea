@@ -22,9 +22,7 @@ cliTest(
       schemaValidator: createMcpSchemaValidation(),
     });
     const parameters = {
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     };
     const low = await client.callTool({

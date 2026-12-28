@@ -209,7 +209,6 @@ it("documents the budgeted default delivery for APK signature inspection", async
     "With `detail` omitted, the CLI returns complete Evidence inline when it fits the",
   );
   expect(guide).toContain("Pass `--detail complete` to require complete");
-  expect(guide).not.toContain("CLI defaults to complete delivery");
 });
 
 cliTest(

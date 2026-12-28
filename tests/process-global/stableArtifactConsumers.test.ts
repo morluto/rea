@@ -13,7 +13,7 @@ import { BinaryHardeningProvider } from "../../src/native/hardening/BinaryHarden
 import { inspectPeLoadConfigInputSchema } from "../../src/domain/native/peLoadConfig.js";
 import { inspectPeOverlayInputSchema } from "../../src/domain/native/peOverlay.js";
 import { inspectBinaryHardeningInputSchema } from "../../src/domain/native/binaryHardening.js";
-import { open, writeFile, type FileHandle } from "node:fs/promises";
+import { open, utimes, writeFile, type FileHandle } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -110,7 +110,6 @@ import {
 import { RegularFileOperationCancelled } from "../../src/filesystem/RegularFile.js";
 import { ArtifactResourceScope } from "../../src/resources/ArtifactResourceScope.js";
 import { readStableArtifact } from "../../src/resources/readStableArtifact.js";
-import { ArtifactAnalysisResources } from "../../src/process/ArtifactAnalysisResources.js";
 import { readLinuxResourceLimits } from "../../src/process/LinuxResourceLimits.js";
 import { LocalWebSourceLocationArtifacts } from "../../src/browser/assets/WebSourceLocationArtifacts.js";
 import { ok } from "../../src/domain/result.js";
@@ -154,6 +153,8 @@ import { inspectDwarfUnitsInputSchema } from "../../src/domain/native/dwarfUnits
 import { identifyNativeToolchainInputSchema } from "../../src/domain/native/nativeToolchain.js";
 import { inspectNativeInitializersInputSchema } from "../../src/domain/native/nativeInitializers.js";
 import { inspectElfUnwindRangesInputSchema } from "../../src/domain/native/elfUnwindRanges.js";
+import { inspectProvisioningProfileInputSchema } from "../../src/domain/apple/provisioningProfile.js";
+import { ProvisioningProfileProvider } from "../../src/native/apple/ProvisioningProfileProvider.js";
 import { inspectAppleIpsInputSchema } from "../../src/domain/native/appleIps.js";
 import { inspectKernelModuleInputSchema } from "../../src/domain/native/kernelModule.js";
 import { inspectElfDebugLinkInputSchema } from "../../src/domain/native/elfDebugLink.js";
@@ -247,78 +248,70 @@ const staticProviders = [
   ["IL2CPP metadata", () => new Il2cppMetadataProvider()],
 ] as const;
 
-it("preserves opaque VS Code vsix decoder failures and the completed file identity", async () => {
-  const path = await selectedImage();
-  const bytes = await vsixPackageFixture();
-  await writeFile(path, bytes);
-  fault.blockNew = false;
-  const cause = new Error("controlled decoder runtime failure");
-  const enumeration = vi
-    .spyOn(ZipReader.prototype, "getEntriesGenerator")
-    .mockImplementation(async function* () {
-      throw cause;
-    });
-  const provider = new VsixPackageProvider();
-  try {
-    const result = await provider.inspect(
-      inspectVsixPackageInputSchema.parse({ path }),
-    );
-    if (result.ok) throw new Error("Expected opaque decoder failure");
-    expect(result.error._tag).toBe("ArtifactOperationError");
-    expect(result.error.cause).toBe(cause);
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.partialObservation).toEqual({
-      kind: "file-snapshot-hash",
-      path,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    });
-    expect(fault.handles).toHaveLength(1);
-    expect(fault.handles[0]?.fd).toBe(-1);
-  } finally {
-    enumeration.mockRestore();
-    await provider.close();
-  }
-});
-
-it("preserves opaque NuGet decoder failures and the completed file identity", async () => {
-  const path = await selectedImage();
-  const bytes = await nugetNupkgFixture();
-  await writeFile(path, bytes);
-  fault.blockNew = false;
-  const cause = new Error("controlled decoder runtime failure");
-  const enumeration = vi
-    .spyOn(ZipReader.prototype, "getEntriesGenerator")
-    .mockImplementation(async function* () {
-      throw cause;
-    });
-  const provider = new NugetNupkgProvider();
-  try {
-    const result = await provider.inspect(
-      inspectNugetNupkgInputSchema.parse({ path }),
-    );
-    if (result.ok) throw new Error("Expected opaque decoder failure");
-    expect(result.error._tag).toBe("ArtifactOperationError");
-    expect(result.error.cause).toBe(cause);
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(result.error.partialObservation).toEqual({
-      kind: "file-snapshot-hash",
-      path,
-      sha256: createHash("sha256").update(bytes).digest("hex"),
-      bytes: bytes.length,
-    });
-    expect(fault.handles).toHaveLength(1);
-    expect(fault.handles[0]?.fd).toBe(-1);
-  } finally {
-    enumeration.mockRestore();
-    await provider.close();
-  }
-});
+it.each([
+  {
+    format: "VS Code vsix",
+    fixture: vsixPackageFixture,
+    inspect: (path: string) => {
+      const provider = new VsixPackageProvider();
+      return {
+        provider,
+        result: provider.inspect(inspectVsixPackageInputSchema.parse({ path })),
+      };
+    },
+  },
+  {
+    format: "NuGet",
+    fixture: nugetNupkgFixture,
+    inspect: (path: string) => {
+      const provider = new NugetNupkgProvider();
+      return {
+        provider,
+        result: provider.inspect(inspectNugetNupkgInputSchema.parse({ path })),
+      };
+    },
+  },
+])(
+  "preserves opaque $format decoder failures and the completed file identity",
+  async ({ fixture, inspect }) => {
+    const path = await selectedImage();
+    const bytes = await fixture();
+    await writeFile(path, bytes);
+    fault.blockNew = false;
+    const cause = new Error("controlled decoder runtime failure");
+    const enumeration = vi
+      .spyOn(ZipReader.prototype, "getEntriesGenerator")
+      .mockImplementation(async function* () {
+        throw cause;
+      });
+    const { provider, result: inspected } = inspect(path);
+    try {
+      const result = await inspected;
+      if (result.ok) throw new Error("Expected opaque decoder failure");
+      expect(result.error._tag).toBe("ArtifactOperationError");
+      expect(result.error.cause).toBe(cause);
+      expect(result.error.cleanupIncomplete).toBe(false);
+      expect(result.error.partialObservation).toEqual({
+        kind: "file-snapshot-hash",
+        path,
+        sha256: createHash("sha256").update(bytes).digest("hex"),
+        bytes: bytes.length,
+      });
+      expect(fault.handles).toHaveLength(1);
+      expect(fault.handles[0]?.fd).toBe(-1);
+    } finally {
+      enumeration.mockRestore();
+      await provider.close();
+    }
+  },
+);
 
 it("reports a NuGet package changed after hashing when its ZIP decode fails", async () => {
   const path = await selectedImage();
   const bytes = await nugetNupkgFixture();
   await writeFile(path, bytes);
+  const beforeRewrite = new Date("2000-01-01T00:00:00Z");
+  await utimes(path, beforeRewrite, beforeRewrite);
   fault.blockNew = false;
   const enumerate = ZipReader.prototype.getEntriesGenerator;
   const enumeration = vi
@@ -1431,6 +1424,7 @@ const stableArtifactProviders = [
   ["native initializers", () => new NativeInitializersProvider()],
   ["ELF unwind ranges", () => new ElfUnwindRangesProvider()],
   ["Apple IPS", () => new AppleIpsProvider()],
+  ["provisioning profile", () => new ProvisioningProfileProvider()],
   ["kernel module", () => new KernelModuleProvider()],
   ["ELF debug link", () => new ElfDebugLinkProvider()],
   ["ELF dependencies", () => new ElfDependenciesProvider()],
@@ -1508,6 +1502,12 @@ const inspectFileFailure = (
   if (provider instanceof AppleIpsProvider)
     return provider.inspect(
       inspectAppleIpsInputSchema.parse({ path }),
+      options,
+    );
+  if (provider instanceof ProvisioningProfileProvider)
+    return provider.inspect(
+      inspectProvisioningProfileInputSchema.parse({ path }),
+      undefined,
       options,
     );
   if (provider instanceof KernelModuleProvider)

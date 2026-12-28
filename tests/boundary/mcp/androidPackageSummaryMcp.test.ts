@@ -10,10 +10,9 @@ import {
 } from "../../fixtures/canonicalOutputSchema.js";
 import { unlink } from "node:fs/promises";
 import { join } from "node:path";
-import {
+import type {
   Client,
-  InMemoryTransport,
-  type CallToolRequestOptions,
+  CallToolRequestOptions,
 } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -46,14 +45,22 @@ import {
 import { ok } from "../../../src/domain/result.js";
 import type { JsonValue } from "../../../src/domain/jsonValue.js";
 import { createServer } from "../../../src/server/createServer.js";
-import { createApplicationMcpHarness } from "../../fixtures/applicationMcpHarness.js";
+import {
+  connectRetainedFacts,
+  createApplicationMcpHarness,
+} from "../../fixtures/applicationMcpHarness.js";
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { writeOrderedZip } from "../../fixtures/artifactEntryOrder.js";
 import { expectProviderLaunchCleanup } from "../../support/process/expectProviderLaunchCleanup.js";
 import { createJadxProtocolFixture } from "../../fixtures/android/jadx.js";
-import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
+import {
+  callStructured,
+  linkFixtureClient,
+} from "../../support/mcp/mcpFixture.js";
+import { phaseArrival, settledCause } from "../../support/lifecycleHarness.js";
+import { observeTrackedToolCall } from "../../support/mcpToolCallObserver.js";
 
 async function assertAndroidPackageSelectedFacetContract(options: {
   client: Pick<Client, "callTool">;
@@ -589,18 +596,15 @@ it("rejects unavailable retention, invalid selectors and cancellation before pro
     { kind: "fixed", analysis: session },
     { androidAnalysis: provider },
   );
-  const client = new Client(
-    { name: "android-fixed-summary", version: "1" },
-    { jsonSchemaValidator: createMcpSchemaValidation() },
-  );
+  const client = await linkFixtureClient(server, {
+    name: "android-fixed-summary",
+    version: "1",
+  });
   onTestFinished(async () => {
     await client.close();
     await server.close();
     await session.close();
   });
-  const [a, b] = InMemoryTransport.createLinkedPair();
-  await server.connect(b);
-  await client.connect(a);
   const reply = await client.callTool({
     name: "inspect_android_package",
     arguments: { path: "/missing.apk", detail: "summary" },
@@ -684,6 +688,170 @@ it("delivers the selected retained page in one analysis and reads it later witho
   expect(later.value.normalized_result).toEqual(first);
   expect(execute).toHaveBeenCalledTimes(1);
   expect(provider.execute).not.toHaveBeenCalled();
+});
+
+it.each(["components", "intent filters"] as const)(
+  "stops validating retained Android %s when MCP cancels a summary",
+  async (phase) => {
+    const count = 768;
+    const marker = "example.SummaryAction.";
+    const actions = (index: number) => [marker + index];
+    const items =
+      phase === "components"
+        ? Array.from({ length: count }, (_, index) =>
+            androidPackageComponent(`example.Component${index}`, {
+              declaration_index: index,
+              actions: actions(index),
+            }),
+          )
+        : [
+            androidPackageComponent("example.Main", {
+              intent_filter_count: count,
+              intent_filters: Array.from({ length: count }, (_, index) => ({
+                source_index: index,
+                location: null,
+                priority: null,
+                actions: actions(index),
+                categories: [],
+                data: [],
+                coverage: "complete",
+              })),
+            }),
+          ];
+    const report = androidPackageReport(items, { complete: true });
+    const path = "/retained-summary.apk";
+    const parent = createEvidence(
+      { path, sha256: "a".repeat(64), format: "apk" },
+      { id: "jadx", name: "JADX", version: JADX_RELEASE.version },
+      {
+        operation: "inspect_android_package",
+        parameters: { path },
+        result: report,
+      },
+      { immutable: true },
+    );
+    const { client, server, session } = await connectRetainedFacts();
+    expect(session.recordEvidence(parent).ok).toBe(true);
+    const request = {
+      name: "inspect_analysis_view",
+      arguments: {
+        source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
+        view: { kind: "summary" },
+      },
+    };
+    const controller = new AbortController();
+    const reason = new Error(`cancel Android summary ${phase}`);
+    const queued = phaseArrival();
+    const observed = observeTrackedToolCall(server, request.name);
+    const visited = new Set<number>();
+    const isArray = Array.isArray;
+    const scan = vi
+      .spyOn(Array, "isArray")
+      .mockImplementation((value: unknown): value is unknown[] => {
+        const array = isArray(value);
+        if (
+          array &&
+          typeof value[0] === "string" &&
+          value[0].startsWith(marker)
+        ) {
+          const index = Number(value[0].slice(marker.length));
+          if (visited.size === 0) {
+            setImmediate(() => controller.abort(reason));
+            queued.arrive();
+          }
+          visited.add(index);
+        }
+        return array;
+      });
+    const restore = async () => {
+      scan.mockRestore();
+      await observed.restore();
+    };
+    onTestFinished(async () => {
+      controller.abort();
+      await restore();
+    });
+    const pending = settledCause(
+      client.callTool(request, { signal: controller.signal }),
+    );
+    await queued.reached(pending, reason.message);
+    expect.soft(await pending).toMatchObject({
+      code: "REQUEST_TIMEOUT",
+      message: expect.stringContaining(reason.message),
+    });
+    await observed.settled(reason.message);
+    await restore();
+    expect.soft(visited.size).toBeGreaterThan(0);
+    expect.soft(visited.size).toBeLessThan(count);
+    expect.soft(observed.replies).toEqual([]);
+    expect(
+      session
+        .immutableEvidenceBundle()
+        .records.map(({ evidence_id }) => evidence_id),
+    ).toEqual([parent.evidence_id]);
+    await expect(client.ping()).resolves.toEqual({});
+
+    const retry = parseEvidence(
+      await callStructured(client, request.name, request.arguments),
+    );
+    expect(retry.normalized_result).toMatchObject({
+      kind: "summary",
+      parent_evidence_id: parent.evidence_id,
+      summary: {
+        components: {
+          status: "complete",
+          matching_components: items.length,
+          by_kind: { activity: items.length },
+        },
+        manifest: {
+          text_code_units: report.manifest.text.length,
+          text_included: false,
+        },
+      },
+    });
+  },
+);
+
+it("preserves the completed APK Evidence when cancellation is queued before summary projection", async () => {
+  const path = join(
+    await createTestTempDirectory("rea-summary-cancel-"),
+    "selected.apk",
+  );
+  const parent = createEvidence(
+    { path, sha256: "a".repeat(64), format: "apk" },
+    { id: "jadx", name: "JADX", version: JADX_RELEASE.version },
+    {
+      operation: "inspect_android_package",
+      parameters: { path },
+      result: androidPackageReport(),
+    },
+  );
+  const controller = new AbortController();
+  const reason = { request: "stop before building the retained APK summary" };
+  const execute = vi.fn(async () => {
+    const scheduled = setImmediate(() => controller.abort(reason));
+    onTestFinished(() => clearImmediate(scheduled));
+    return ok(parent);
+  });
+  const recordEvidence = vi.fn(() => ok("added" as const));
+  const evidenceById = vi.fn(() => parent);
+  const result = await executeRetainedSummaryOperation(
+    { execute },
+    "inspect_android_package",
+    androidPackageInspectionInputSchema,
+    { path, detail: "summary" },
+    { recordEvidence, evidenceById },
+    { signal: controller.signal },
+  );
+
+  expect(execute).toHaveBeenCalledOnce();
+  if (result.ok)
+    throw new Error("Expected cancellation before summary projection");
+  expect(result.error._tag).toBe("AnalysisCancelledError");
+  expect(result.error.cause).toBe(reason);
+  expect(result.error.partialObservation).toBe(parent);
+  expect(recordEvidence).not.toHaveBeenCalled();
+  expect(evidenceById).not.toHaveBeenCalled();
 });
 
 it("continues retained JNI declarations when a page exceeds its byte allowance", async () => {

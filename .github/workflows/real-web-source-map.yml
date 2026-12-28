@@ -35,7 +35,11 @@ jobs:
           build_cache_artifact: ${{ inputs.build_cache_artifact }}
       - uses: ./.github/actions/prepare-google-chrome
       - name: Install the pinned compiler into an isolated fixture directory
-        run: npm install --prefix "$RUNNER_TEMP/rea-web-source-map-compiler" --no-audit --no-fund --package-lock=false esbuild@0.25.10
+        run: |
+          prefix="$RUNNER_TEMP/rea-web-source-map-compiler"
+          mkdir -p "$prefix"
+          cp scripts/fixtures/web-source-map-toolchain/package{,-lock}.json "$prefix/"
+          npm ci --prefix "$prefix" --ignore-scripts --no-audit --no-fund
       - run: dbus-run-session -- npm run verify:browser:source-maps
         env:
           DEBUG: pw:browser

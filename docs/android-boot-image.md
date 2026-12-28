@@ -79,6 +79,10 @@ children. Every other declared range of the image layout must be a child for
 coverage to be `complete`. A vendor ramdisk section that the version 4 table
 entries do not cover, or bytes between the sequential layout and a version 1
 or 2 `recovery_dtbo`, leave coverage `unknown` with a limitation naming them.
+Zero page padding and zero layout gaps add no limitation of their own;
+nonzero bytes in header slack, component page padding, or gaps around the
+AVB vbmeta blob and footer leave coverage `unknown` with a limitation naming
+their count and first offset.
 
 A child whose first bytes match gzip (`1f 8b`), an lz4 frame (`04 22 4d 18`),
 legacy lz4 (`02 21 4c 18`), or zstd (`28 b5 2f fd`) records that compression.

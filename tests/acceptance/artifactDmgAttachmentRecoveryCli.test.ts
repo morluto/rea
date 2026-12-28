@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { expect } from "vitest";
 
 import {
@@ -37,16 +38,6 @@ cliTest.skipIf(process.platform !== "darwin")(
       .update(await readFile(image))
       .digest("hex");
     const resolvedImage = await realpath(image);
-    const systemHost = createNativeDmgSystemHost(process.env);
-    const owner = new NativeDmgArtifactReader(image, process.env, {
-      ...systemHost,
-      run: (arguments_, signal, options) =>
-        arguments_.length === 2 &&
-        arguments_[0] === "verify" &&
-        arguments_[1] === image
-          ? Promise.resolve({ exitCode: 0, stdout: "" })
-          : systemHost.run(arguments_, signal, options),
-    });
     let mountRoot: string | undefined;
     const attachedImages = async () => {
       const info = await processes.run("/usr/bin/hdiutil", ["info", "-plist"]);
@@ -72,9 +63,8 @@ cliTest.skipIf(process.platform !== "darwin")(
         )
         .map((entry) => entry["dev-entry"])
         .sort();
+    const { owner, entries } = await attachFixture(image);
     try {
-      const entries: string[] = [];
-      for await (const entry of owner.entries()) entries.push(entry.path);
       expect(entries.some((path) => path.endsWith("/fixture.txt"))).toBe(true);
       const attach = owner
         .provenance()
@@ -160,3 +150,38 @@ cliTest.skipIf(process.platform !== "darwin")(
     );
   },
 );
+
+async function attachFixture(image: string) {
+  for (let attempt = 0; ; attempt += 1) {
+    const systemHost = createNativeDmgSystemHost(process.env);
+    let transientAttach = false;
+    const owner = new NativeDmgArtifactReader(image, process.env, {
+      ...systemHost,
+      async run(arguments_, signal, options) {
+        if (
+          arguments_.length === 2 &&
+          arguments_[0] === "verify" &&
+          arguments_[1] === image
+        )
+          return { exitCode: 0, stdout: "" };
+        const result = await systemHost.run(arguments_, signal, options);
+        if (arguments_[0] === "attach")
+          transientAttach =
+            result.exitCode === 1 &&
+            result.stdout === "" &&
+            result.stderr?.trim() ===
+              "hdiutil: attach failed - Resource temporarily unavailable";
+        return result;
+      },
+    });
+    try {
+      const entries: string[] = [];
+      for await (const entry of owner.entries()) entries.push(entry.path);
+      return { owner, entries };
+    } catch (cause) {
+      await owner.close();
+      if (attempt !== 0 || !transientAttach) throw cause;
+      await delay(500);
+    }
+  }
+}

@@ -1,9 +1,12 @@
 import { resolveEvidenceInput } from "../EvidenceInputResolver.js";
 import type { EvidenceReader } from "./InvestigationRecordPort.js";
+import type { AnalysisError } from "../../domain/analysisErrorBase.js";
+import { cancelledBy } from "../../domain/analysisErrorCore.js";
 import { uniqueSorted } from "../../domain/canonicalOrdering.js";
 import type { EvidenceIntegrityError } from "../../domain/evidenceErrors.js";
 import { indexEvidenceById, type Evidence } from "../../domain/evidence.js";
 import { err, ok, type Result } from "../../domain/result.js";
+import { dispatchQueuedInterrupts } from "../../process/queuedInterrupts.js";
 
 type Lookup = (id: string) => Evidence | undefined;
 
@@ -13,6 +16,14 @@ interface ClosureFrame {
 }
 
 type ClosureCache = Map<string, true | EvidenceIntegrityError>;
+
+interface ClosureOptions {
+  readonly cache?: ClosureCache;
+  readonly collect?: (record: Evidence) => void;
+  readonly cooperative?: boolean;
+}
+
+const CLOSURE_BATCH_SIZE = 256;
 
 const rememberBrokenPath = (
   cache: ClosureCache,
@@ -25,16 +36,17 @@ const rememberBrokenPath = (
   }
 };
 
-const visitClosure = (
+function* visitClosureSteps(
   lookup: Lookup,
   seedIds: readonly string[],
-  cache?: ClosureCache,
-  collect?: (record: Evidence) => void,
-): Result<Set<string>, EvidenceIntegrityError> => {
+  { cache, collect, cooperative = false }: ClosureOptions = {},
+): Generator<void, Result<Set<string>, EvidenceIntegrityError>> {
   const visited = new Set<string>();
   let failure: EvidenceIntegrityError | undefined;
   const pending: ClosureFrame[] = [{ ids: seedIds, next: seedIds.length }];
+  let steps = 0;
   while (pending.length > 0) {
+    if (cooperative && ++steps % CLOSURE_BATCH_SIZE === 0) yield;
     const frame = pending[pending.length - 1]!;
     if (frame.next === 0) {
       pending.pop();
@@ -66,6 +78,53 @@ const visitClosure = (
     if (ids.length > 0) pending.push({ ids, next: ids.length });
   }
   return failure === undefined ? ok(visited) : err(failure);
+}
+
+const visitClosure = (...args: Parameters<typeof visitClosureSteps>) => {
+  const steps = visitClosureSteps(...args);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};
+
+const lookupClosureSource = (
+  reader: Pick<EvidenceReader, "evidenceForAnalysis">,
+  sources: readonly Evidence[],
+): Lookup => {
+  const supplied = indexEvidenceById(sources);
+  return (id) => supplied.get(id) ?? reader.evidenceForAnalysis(id);
+};
+
+const orderedClosure = (
+  visited: Result<Set<string>, EvidenceIntegrityError>,
+): Result<string[], EvidenceIntegrityError> =>
+  visited.ok ? ok(uniqueSorted([...visited.value])) : visited;
+
+export const resolveInvestigationEvidenceClosureForRequest = async (
+  reader: Pick<EvidenceReader, "evidenceForAnalysis">,
+  seedIds: readonly string[],
+  sources: readonly Evidence[],
+  {
+    operation,
+    signal,
+  }: { readonly operation: string; readonly signal: AbortSignal },
+): Promise<Result<string[], AnalysisError>> => {
+  const cancelled = () => err(cancelledBy(operation, signal));
+  if (signal.aborted) return cancelled();
+  const steps = visitClosureSteps(
+    lookupClosureSource(reader, sources),
+    seedIds,
+    {
+      cooperative: true,
+    },
+  );
+  let step = steps.next();
+  while (!step.done) {
+    await dispatchQueuedInterrupts();
+    if (signal.aborted) return cancelled();
+    step = steps.next();
+  }
+  return orderedClosure(step.value);
 };
 
 export const collectInvestigationEvidenceClosure = (
@@ -79,8 +138,9 @@ export const collectInvestigationEvidenceClosure = (
   const visited = visitClosure(
     (id) => reader.evidenceForAnalysis(id),
     seedIds,
-    undefined,
-    (record) => records.push(record),
+    {
+      collect: (record) => records.push(record),
+    },
   );
   return { records, result: visited.ok ? ok(null) : visited };
 };
@@ -89,14 +149,8 @@ export const resolveInvestigationEvidenceClosure = (
   reader: Pick<EvidenceReader, "evidenceForAnalysis">,
   seedIds: readonly string[],
   sources: readonly Evidence[] = [],
-): Result<string[], EvidenceIntegrityError> => {
-  const supplied = indexEvidenceById(sources);
-  const visited = visitClosure(
-    (id) => supplied.get(id) ?? reader.evidenceForAnalysis(id),
-    seedIds,
-  );
-  return visited.ok ? ok(uniqueSorted([...visited.value])) : visited;
-};
+): Result<string[], EvidenceIntegrityError> =>
+  orderedClosure(visitClosure(lookupClosureSource(reader, sources), seedIds));
 
 export const createInvestigationEvidenceClosureChecker = (
   reader: Pick<EvidenceReader, "evidenceForAnalysis">,
@@ -106,7 +160,9 @@ export const createInvestigationEvidenceClosureChecker = (
     const visited = visitClosure(
       (id) => reader.evidenceForAnalysis(id),
       seedIds,
-      cache,
+      {
+        cache,
+      },
     );
     if (!visited.ok) return false;
     for (const id of visited.value) cache.set(id, true);

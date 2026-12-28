@@ -12,26 +12,13 @@ For MCP, open the file with `open_binary`, then call `inspect_artifact`.
 
 ## Delivery budget
 
-`inspect_artifact` is an agent-budget operation. With `detail` omitted, the
-CLI returns complete Evidence inline when it fits the
-[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget).
-Larger results include `delivery` information and a summary when the summary
-fits. The summary keeps the Prefetch header fields in `root_format_metadata`;
-check `delivery.retained` to see whether the complete Evidence was saved. When
-`delivery.next` is present, follow it to page the saved result with
-`rea inspect-analysis-view`. To save the complete result in a bundle, pass
-`--detail summary --evidence_output PATH`. `--detail complete` returns every
-recorded field inline.
-
-On MCP, a session that retains Evidence and offers `inspect_analysis_view`
-returns the summary above the budget; other sessions receive complete Evidence
-within the transport limit. If the summary is withheld, the
-`resource_constraint` error carries the paging call at
-`details.reported_limits.agent_budget.next`. `detail: "summary"` retains the
-complete Evidence and returns its summary; `detail: "complete"` requests
-inline Evidence. Use `parent_evidence_id` with `inspect_analysis_view` kind
-`inventory` for occurrences and artifacts, or kind `evidence-json` for the
-complete record.
+`inspect_artifact` follows the
+[agent result budget](../../reference/limits-and-recovery.md#agent-result-budget)
+for automatic delivery and recovery. Its summary keeps the Prefetch header
+fields in `root_format_metadata`. With `--detail summary`, the CLI requires
+`--evidence_output PATH` to save the complete result in a bundle. Use
+`parent_evidence_id` with `inspect_analysis_view` kind `inventory` for
+occurrences and artifacts, or kind `evidence-json` for the complete record.
 
 ## Recognition
 

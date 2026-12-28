@@ -1,19 +1,37 @@
 import { createHash } from "node:crypto";
+
+import * as t from "@babel/types";
 import { expect, it } from "vitest";
 import { javascriptAsyncChunkCapacity } from "../../fixtures/javascriptAsyncChunkCapacity.js";
-import { analyzeJavaScriptStaticSource } from "../../fixtures/javascriptStaticAnalysis.js";
+import { indexJavaScriptBindingsWithReceiversSteps } from "../../../src/domain/javascript/javascriptSemanticAnalysis.js";
+import { completeSemanticSteps } from "../../../src/domain/javascript/javascriptSemanticTraversal.js";
+import { parseJavaScriptSource } from "../../../src/domain/javascript/javascriptSourceParser.js";
+import { inspectBundlerRegistration } from "../../../src/domain/javascript/javascriptStaticAnalysisBundler.js";
+import { createJavaScriptAnalysisAccumulator } from "../../../src/domain/javascript/javascriptStaticAnalysisState.js";
 
 it("retains a wide factory's async keys before normalizing the registration", () => {
   const count = 130_000;
   const { source, factory } = javascriptAsyncChunkCapacity(count);
-  const result = analyzeJavaScriptStaticSource(source);
-  expect(result.parse_status).toBe("partial");
-  expect(result.analysis_coverage.syntax).toEqual({
-    status: "complete",
-    error_count: 0,
-  });
-  expect(result.bundler_registrations).toHaveLength(1);
-  const registration = result.bundler_registrations[0];
+  const file = parseJavaScriptSource(source);
+  const statement = file?.program.body[0];
+  if (
+    file === null ||
+    !t.isExpressionStatement(statement) ||
+    !t.isCallExpression(statement.expression)
+  )
+    throw new Error("The chunk fixture did not parse as one registration");
+  const { bindings } = completeSemanticSteps(
+    indexJavaScriptBindingsWithReceiversSteps(file.program),
+  );
+  const accumulator = createJavaScriptAnalysisAccumulator(source.length);
+  inspectBundlerRegistration(
+    source,
+    statement.expression,
+    accumulator,
+    bindings,
+  );
+  expect(accumulator.registrations).toHaveLength(1);
+  const registration = accumulator.registrations[0];
   if (registration === undefined) throw new Error("Missing registration");
   const keys = new Set(registration.async_chunk_keys);
   expect(registration.async_chunk_keys).toHaveLength(count + 1);

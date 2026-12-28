@@ -2,8 +2,7 @@ import {
   readElfArtifact,
   type ElfArtifactObservation,
 } from "./elfArtifactInspection.js";
-import { parseLimitConstraint } from "../../domain/parseFailureAnalysisError.js";
-import { decodeLimit } from "../../domain/parseFailure.js";
+import { artifactFileSizeConstraintFor } from "../../providers/offlineArtifactFailure.js";
 import {
   closeArtifactScope,
   ArtifactReaderFailure,
@@ -12,7 +11,6 @@ import {
   type StableArtifactStream,
   artifactFileCompletion,
   ArtifactResourceScope,
-  selectedFileRequirement,
 } from "../../resources/index.js";
 import type { ExecutionOptions } from "../../ports/AnalysisProvider.js";
 import type { ElfDebugLinkPort } from "../../ports/binaryDiagnostics/ElfDebugLinkPort.js";
@@ -281,40 +279,17 @@ const elfDebugLinkFailure = (
           input,
           ELF_DEBUG_LINK_READ_BUDGETS,
         ),
-      fileSize: (failure) => {
-        const candidate = field === "candidate_path";
-        const maxCandidateBytes =
-          input.max_candidate_bytes ?? DEFAULT_ELF_DEBUG_CANDIDATE_BYTES;
-        return parseLimitConstraint(
-          OPERATION,
-          "file-size",
-          decodeLimit(
-            "elf-debug-link",
-            failure.message,
-            {
-              name: candidate ? "max_candidate_bytes" : "max_file_bytes",
-              maximum: candidate ? maxCandidateBytes : input.max_file_bytes,
-              ...(failure.observedBytes === undefined
-                ? {}
-                : { required: failure.observedBytes }),
-            },
-            { cause: failure },
-          ),
-          {
-            retryable: false,
-            limit: candidate
-              ? elfDebugCandidateBudgetLimit(
-                  maxCandidateBytes,
-                  selectedFileRequirement(failure).required_value,
-                )
-              : elfReadBudgetLimit(
-                  ELF_DEBUG_LINK_READ_BUDGETS,
-                  "max_file_bytes",
-                  input.max_file_bytes,
-                ),
-          },
-        );
-      },
+      fileSize: artifactFileSizeConstraintFor(OPERATION, "elf-debug-link", () =>
+        field === "candidate_path"
+          ? elfDebugCandidateBudgetLimit(
+              input.max_candidate_bytes ?? DEFAULT_ELF_DEBUG_CANDIDATE_BYTES,
+            )
+          : elfReadBudgetLimit(
+              ELF_DEBUG_LINK_READ_BUDGETS,
+              "max_file_bytes",
+              input.max_file_bytes,
+            ),
+      ),
     },
     imageSnapshot,
     retained,

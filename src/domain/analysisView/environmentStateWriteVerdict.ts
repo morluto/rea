@@ -7,6 +7,7 @@ import {
 import { laterItemFields } from "./environmentStateWriteApply.js";
 import type { WriteDraft, WriteIo } from "./environmentStateWriteEffects.js";
 import type { StateWritePlan } from "./environmentStateWriteRules.js";
+import { requireStampMembers } from "./environmentStateWriteStamps.js";
 
 const renders = (
   plan: StateWritePlan,
@@ -124,6 +125,8 @@ export const writeVerdict = (
     else if (!renders(plan, input)) plan.reason = "incomplete-entities";
   }
   plan.served = plan.reason === null;
+  if (plan.served && plan.effect === "update" && plan.body !== null)
+    requireStampMembers(plan.body, plan.rules);
   plan.checked_record_ordinals = [...new Set(draft.confirmed)];
   return { ...plan };
 };

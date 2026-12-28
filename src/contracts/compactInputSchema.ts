@@ -16,6 +16,7 @@ import {
   schemaDepth,
   serializedBytes,
 } from "./compactJsonSchema.js";
+import { rootUnionSchemaForReduction } from "./inputSchemaPresentation.js";
 import { JsonSchemaReferences } from "./jsonSchemaReferences.js";
 import { fallbackPropertyDescription } from "./propertyFallbackDescriptions.js";
 
@@ -34,7 +35,7 @@ export interface CompactedInputSchema {
 const INPUT_EXPANSION_MAX_BYTES = 13 * 1024;
 
 const INPUT_REDUCED_ANNOTATION =
-  "Advertised in reduced form by the compact input schema profile; the server still validates complete canonical inputs.";
+  "The compact input schema profile shows a reduced form. The server validates canonical input.";
 
 const retainRootPropertyGuidance = (
   schema: Record<string, unknown>,
@@ -61,7 +62,7 @@ const retainRootPropertyGuidance = (
 };
 
 const INPUT_PRUNED_GUIDANCE =
-  "Nested fields past the advertised schema depth are omitted; the server validates the complete input.";
+  "Deeply nested fields omitted. The server validates full input.";
 
 const EXAMPLE_GUIDANCE_MAX_BYTES = 1024;
 
@@ -69,14 +70,17 @@ const exampleGuidance = (
   schema: Record<string, unknown>,
 ): readonly string[] => {
   if (!Array.isArray(schema.examples)) return [];
-  const [smallest] = schema.examples
-    .map((example) => JSON.stringify(example))
-    .filter((text): text is string => typeof text === "string")
-    .map((text) => ({ text, bytes: Buffer.byteLength(text, "utf8") }))
-    .sort((left, right) => left.bytes - right.bytes);
-  return smallest !== undefined && smallest.bytes <= EXAMPLE_GUIDANCE_MAX_BYTES
-    ? [`Example arguments: ${smallest.text}`]
-    : [];
+  let smallest: string | undefined;
+  let smallestBytes = Infinity;
+  for (const example of schema.examples) {
+    const text = JSON.stringify(example);
+    if (text === undefined) continue;
+    const bytes = Buffer.byteLength(text, "utf8");
+    if (bytes > EXAMPLE_GUIDANCE_MAX_BYTES || bytes >= smallestBytes) continue;
+    smallest = text;
+    smallestBytes = bytes;
+  }
+  return smallest === undefined ? [] : [`Example arguments: ${smallest}`];
 };
 
 const isAuthoredDescription = (name: string, property: unknown): boolean =>
@@ -137,6 +141,10 @@ export const compactAdvertisedInputSchema = (
         presentation: "inline",
       };
   }
+  const reductionSource =
+    expanded === undefined
+      ? schema
+      : rootUnionSchemaForReduction(schema, references, budgetBytes);
   for (const [keepScalarRules, keepDescription] of [
     [true, () => true],
     [true, isAuthoredDescription],
@@ -144,7 +152,7 @@ export const compactAdvertisedInputSchema = (
   ] as const) {
     const reduced = projectToAdvertisedDialect(
       reduceToShallowProperties(
-        schema,
+        reductionSource,
         INPUT_REDUCED_ANNOTATION,
         references,
         keepScalarRules,

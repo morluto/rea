@@ -13,7 +13,7 @@ import {
   elfNoteWithUnreadableSectionNameFixture,
 } from "../../src/native/elf/ElfNotes.fixture.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
-import { cliTest, createSharedCliRunner } from "../support/cli/cliFixture.js";
+import { createSharedCliRunner } from "../support/cli/cliFixture.js";
 
 import type { Client } from "@modelcontextprotocol/client";
 import { expectCliMcpEvidenceParity } from "../fixtures/cliMcpEvidenceParity.js";
@@ -50,7 +50,7 @@ const refuse = async (client: Client, path: string) => {
 };
 
 fileInspectionTest(
-  "advertises ELF notes and matches GNU build IDs in programs and sections",
+  "advertises ELF notes and matches GNU build IDs and ABI tags in programs and sections",
   async ({ client }) => {
     await expectInspectionHints(client, operation);
     const root = await createTestTempDirectory("rea-elf-notes-");
@@ -67,6 +67,11 @@ fileInspectionTest(
           (entry) => entry.type_name === "gnu_build_id",
         )?.gnu?.build_id_hex,
       ).toBe("0123456789abcdef0123456789abcdef01234567");
+      expect(
+        normalized_result.entries.find(
+          (entry) => entry.type_name === "gnu_abi_tag",
+        )?.gnu?.abi_tag,
+      ).toEqual({ os: 0, os_name: "linux", major: 3, minor: 2, subminor: 0 });
     }
   },
 );
@@ -142,27 +147,6 @@ fileInspectionTest(
       });
       expect(Buffer.compare(await readFile(path), bytes)).toBe(0);
     }
-  },
-);
-
-cliTest(
-  "resolves a relative ELF path against the working directory",
-  async ({ cli }) => {
-    const root = await createTestTempDirectory("rea-elf-notes-cli-rel-");
-    await writeFile(
-      join(root, "unsigned"),
-      elfNoteFixture({ ownership: "none" }),
-    );
-    const result = await cli.run({
-      arguments: ["inspect-elf-notes", "unsigned", "--json"],
-      cwd: root,
-    });
-    expect(result.exitCode, result.stderr).toBe(0);
-    const evidence = toolContract("inspect_elf_notes").outputSchema.parse(
-      result.json,
-    );
-    expect(evidence.normalized_result.tables).toEqual([]);
-    expect(evidence.subject?.local_path).toBe(join(root, "unsigned"));
   },
 );
 

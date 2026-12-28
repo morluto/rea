@@ -111,6 +111,8 @@ console.log(JSON.stringify({mode,firstFailed:true,retainedOwner:true,name,rename
   ]) {
     const temp = join(workspace, mode);
     await mkdir(temp);
+    const home = join(workspace, `${mode}-home`);
+    await mkdir(home);
     const child = spawnSync(process.execPath, [fixture, mode], {
       encoding: "utf8",
       timeout: 20_000,
@@ -119,6 +121,8 @@ console.log(JSON.stringify({mode,firstFailed:true,retainedOwner:true,name,rename
         ...process.env,
         TEMP: temp,
         TMP: temp,
+        HOME: home,
+        USERPROFILE: home,
         ...(mode.startsWith("create-")
           ? { REA_NATIVE_CREATION_FAILURE: "1" }
           : {}),

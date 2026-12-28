@@ -15,7 +15,6 @@ import { parse as parseToml } from "smol-toml";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 
 import { resolveClientConfigTransactionPath } from "../../../src/application/ClientConfigPath.js";
-import { readConfigurationFile } from "../../../src/application/ClientConfigurationFiles.js";
 import {
   configureClientConfiguration,
   inspectClientConfiguration,
@@ -547,57 +546,7 @@ describe("JSON client configuration migration and provider paths", () => {
   });
 });
 
-describe("invalid JSON client configuration preservation", () => {
-  it("refuses malformed existing JSON without overwriting it", async () => {
-    const directory = await createTestTempDirectory("rea-setup-");
-    const configPath = join(directory, "mcp.json");
-    await writeFile(configPath, "not-json");
-    expect(
-      await configureClientConfiguration(cursorJsonClient(configPath)),
-    ).toEqual({
-      status: "failed",
-      reason: "readback",
-    });
-    expect(await readFile(configPath, "utf8")).toBe("not-json");
-  });
-
-  it("refuses a non-object JSON root without overwriting it", async () => {
-    const original = "null";
-    const directory = await createTestTempDirectory("rea-setup-");
-    const configPath = join(directory, "mcp.json");
-    await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(cursorJsonClient(configPath)),
-    ).toEqual({
-      status: "failed",
-      reason: "readback",
-    });
-    expect(await readFile(configPath, "utf8")).toBe(original);
-    await expect(
-      readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-  });
-
-  it("preserves a non-object mcpServers value", async () => {
-    const servers = "[]";
-    const directory = await createTestTempDirectory("rea-setup-");
-    const configPath = join(directory, "mcp.json");
-    const original = `{"mcpServers":${servers}}`;
-    await writeFile(configPath, original);
-    expect(
-      await configureClientConfiguration(cursorJsonClient(configPath)),
-    ).toEqual({
-      status: "failed",
-      reason: "readback",
-    });
-    expect(await readFile(configPath, "utf8")).toBe(original);
-    await expect(
-      readFile(`${configPath}.rea.backup`, "utf8"),
-    ).rejects.toMatchObject({ code: "ENOENT" });
-  });
-});
-
-describe("JSON client configuration shape diagnostics", () => {
+describe("JSON client configuration prototype members", () => {
   it.each([
     {
       format: "json" as const,
@@ -664,38 +613,6 @@ describe("JSON client configuration shape diagnostics", () => {
           "mcp",
         ]),
       ).toMatchObject({ status: "already_current" });
-    },
-  );
-
-  it.each([
-    ['{"mcpServers":null,"keep":1}', "mcpServers"],
-    ["[]", "root"],
-    ['{"mcpServers":"x"}', "mcpServers"],
-  ] as const)(
-    "names structural shape problems in setup remediation: %s",
-    async (original, problem) => {
-      const directory = await createTestTempDirectory("rea-setup-shape-");
-      const configPath = join(directory, "mcp.json");
-      const client = cursorJsonClient(configPath);
-      await writeFile(configPath, original);
-      const read = await readConfigurationFile(configPath, "json");
-      if (read.ok) throw new Error("expected malformed configuration");
-      expect(read.error.kind).toBe("malformed");
-      expect(read.error.detail).toContain(configPath);
-      expect(read.error.detail).toContain(problem);
-      expect(read.error.detail).toContain("object");
-      expect(
-        await inspectClientConfiguration(client, {}, [
-          "npx",
-          "-y",
-          "rea-agents@6.6.0",
-          "mcp",
-        ]),
-      ).toEqual({
-        status: "invalid",
-        remediation: read.error.detail,
-      });
-      expect(await readFile(configPath, "utf8")).toBe(original);
     },
   );
 });

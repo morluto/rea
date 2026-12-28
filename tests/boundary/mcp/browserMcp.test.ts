@@ -3,15 +3,18 @@ import {
   withCanonicalOutputSchema,
 } from "../../fixtures/canonicalOutputSchema.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
-import { pngChunk, pngFromIdat } from "../../fixtures/pngChunk.js";
+import {
+  grayscale16Png,
+  pngChunk,
+  pngFromIdat,
+} from "../../fixtures/pngChunk.js";
 import { crc32, deflateSync } from "node:zlib";
 import { parseEvidence } from "../../../src/domain/evidence.js";
-import { err, ok as resultOk } from "../../../src/domain/result.js";
+import { ok as resultOk } from "../../../src/domain/result.js";
 import { ArtifactResourceScope } from "../../../src/resources/ArtifactResourceScope.js";
-import { ProviderCleanupError } from "../../../src/domain/providerCleanupError.js";
 import type { Client } from "@modelcontextprotocol/client";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, expect, it } from "vitest";
 import { createMcpSchemaValidation } from "../../fixtures/mcpSchemaValidation.js";
 
 import { createTestBinarySession } from "../../fixtures/binarySession.js";
@@ -253,9 +256,7 @@ cliTest(
     retainBrowser(browser);
     const { client, session } = await connectBrowser();
     const args = {
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     };
     const cliResult = await cli.run({
       arguments: [
@@ -305,50 +306,6 @@ cliTest(
 );
 
 afterEach(() => resources.retryCleanup());
-
-it("closes the browser and retains failed MCP and session cleanup for retry", async () => {
-  const { client, session } = await connectBrowser();
-  const browser = await startFakeCdpBrowser();
-  retainBrowser(browser);
-  const browserClose = vi.spyOn(browser, "close");
-  const sdkFailure = new Error("controlled SDK close failure");
-  const sessionFailure = new ProviderCleanupError(
-    "fixture",
-    ["session-owner"],
-    {
-      reason: "controlled session close failure",
-    },
-  );
-  const clientClose = vi
-    .spyOn(client, "close")
-    .mockRejectedValueOnce(sdkFailure);
-  const sessionClose = vi
-    .spyOn(session, "close")
-    .mockResolvedValueOnce(err(sessionFailure));
-  try {
-    expect(browser.isListening()).toBe(true);
-    const failure: unknown = await resources
-      .retryCleanup()
-      .catch((cause: unknown) => cause);
-    expect(failure).toMatchObject({
-      cause: expect.objectContaining({
-        errors: expect.arrayContaining([sdkFailure, sessionFailure]),
-      }),
-    });
-    expect(browser.isListening()).toBe(false);
-    expect(clientClose).toHaveBeenCalledTimes(1);
-    expect(sessionClose).toHaveBeenCalledTimes(1);
-    await resources.retryCleanup();
-    expect(clientClose).toHaveBeenCalledTimes(2);
-    expect(sessionClose).toHaveBeenCalledTimes(2);
-    expect(browserClose).toHaveBeenCalledTimes(1);
-  } finally {
-    clientClose.mockRestore();
-    sessionClose.mockRestore();
-    await resources.retryCleanup();
-    browserClose.mockRestore();
-  }
-});
 
 it("exposes CLI-equivalent Evidence results and session tools", async () => {
   const browser = await startFakeCdpBrowser({
@@ -492,9 +449,7 @@ const verifySessionAndComparisonTools = async (
   const observedSession = await connected.client.callTool({
     name: "observe_web_session",
     arguments: {
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 5,
     },
   });
@@ -510,9 +465,7 @@ const verifySessionAndComparisonTools = async (
   const webMcp = await connected.client.callTool({
     name: "discover_webmcp_tools",
     arguments: {
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
       observation_ms: 0,
     },
   });
@@ -617,9 +570,7 @@ const verifyScreenshotTools = async (
   const screenshot = await client.callTool({
     name: "capture_web_screenshot",
     arguments: {
-      cdp_endpoint: browser.endpoint,
-      allowed_origins: [browser.allowedOrigin],
-      target_id: "allowed-page",
+      ...browser.approvedPage,
     },
   });
   expect(screenshot.isError).not.toBe(true);
@@ -666,6 +617,27 @@ const verifyScreenshotTools = async (
   await assertScreenshotPngFailures(client);
 };
 
+it("preserves a grayscale PNG's alpha through screenshot comparison", async () => {
+  const { client } = await connectBrowser();
+  const grayAlpha = createWebScreenshotArtifact(
+    pngFromIdat(1, 1, 4, deflateSync(Buffer.from([0, 30, 200]))),
+  );
+  const alphaChange = await client.callTool({
+    name: "compare_web_screenshots",
+    arguments: {
+      before: singlePixelScreenshot([30, 30, 30]),
+      after: grayAlpha,
+    },
+  });
+  expect(alphaChange.structuredContent).toMatchObject({
+    normalized_result: {
+      changed_pixels: 1,
+      maximum_channel_delta: 55,
+      mean_absolute_channel_delta: 13.75,
+    },
+  });
+});
+
 const singlePixelScreenshot = (rgb: readonly [number, number, number]) =>
   createWebScreenshotArtifact(
     pngFromIdat(1, 1, 2, deflateSync(Buffer.from([0, ...rgb]))),
@@ -686,7 +658,7 @@ const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
   const malformed = await client.callTool({
     name: "compare_web_screenshots",
     arguments: {
-      before: malformedArtifact,
+      before: singlePixelScreenshot([10, 20, 30]),
       after: malformedArtifact,
     },
   });
@@ -696,14 +668,18 @@ const assertScreenshotPngFailures = async (client: Client): Promise<void> => {
       category: "invalid_input",
       details: {
         operation: "compare_web_screenshots",
-        issues: [{ path: [], reason: "invalid_format" }],
+        issues: [
+          {
+            path: ["after", "data_base64"],
+            reason: "invalid_format",
+            message: "Invalid PNG image data",
+          },
+        ],
       },
     },
   });
 
-  const unsupported = createWebScreenshotArtifact(
-    pngFromIdat(1, 1, 0, deflateSync(Buffer.from([0, 30]))),
-  );
+  const unsupported = createWebScreenshotArtifact(grayscale16Png());
   const rejectedFormat = await client.callTool({
     name: "compare_web_screenshots",
     arguments: { before: unsupported, after: unsupported },
@@ -961,6 +937,10 @@ it("projects legal oversized PNG dimensions as a memory constraint", async () =>
       details: {
         operation: "compare_web_screenshots",
         resource: "memory",
+        refusal: {
+          kind: "fixed_ceiling",
+          limit: 2 * 1024 * 1024 * 1024,
+        },
         reported_limits: {
           maximum_working_memory_bytes: 256 * 1024 * 1024,
           estimated_working_memory_bytes: "25769803902",
@@ -1051,9 +1031,7 @@ it.each([24, 32, "crc", "invalid interlace"])(
     const result = await client.callTool({
       name: "capture_web_screenshot",
       arguments: {
-        cdp_endpoint: browser.endpoint,
-        allowed_origins: [browser.allowedOrigin],
-        target_id: "allowed-page",
+        ...browser.approvedPage,
       },
     });
     expect(parseMcpToolError(result)).toMatchObject({

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
+import { closePagesAfter, launchBrowser } from "./page-fixture.mjs";
+
+const browser = await launchBrowser();
 
 const origin = "https://rea.tools";
 const body =
@@ -13,10 +15,7 @@ const body =
   "<p data-contributors-empty hidden>No matching contributors.</p></body></html>";
 
 async function contributorsPage(t, translations, locale) {
-  const browser = await chromium.launch({
-    executablePath: process.env.REA_BROWSER_EXECUTABLE,
-  });
-  t.after(() => browser.close());
+  closePagesAfter(t, browser);
   const page = await browser.newPage({ locale });
   await page.route("**/*", (route) => {
     const url = new URL(route.request().url());
@@ -194,3 +193,97 @@ await test("typed GitHub handles keep their leading at sign in RTL editions", as
   await input.fill("");
   assert.equal(await direction(), "rtl");
 });
+
+await test("a contributor link starts filtered without making the query sticky", async (t) => {
+  const page = await contributorsPage(t, (route) => route.abort());
+  await page.goto(origin + "/?contributor=%40ALICE&ref=guide");
+  const input = page.locator("#contributor-search");
+  await input.waitFor({ state: "visible" });
+  assert.equal(await input.inputValue(), "@ALICE");
+  assert.deepEqual(
+    await page.locator("[data-contributor]:visible").allTextContents(),
+    ["alice"],
+  );
+  assert.equal(await page.getByRole("status").textContent(), "Contributors: 1");
+
+  await input.fill("");
+  assert.deepEqual(
+    await page.locator("[data-contributor]:visible").allTextContents(),
+    ["alice", "bob"],
+  );
+  assert.equal(new URL(page.url()).search, "?contributor=%40ALICE&ref=guide");
+});
+
+await test("changing contributor editions preserves a shared filter", async (t) => {
+  closePagesAfter(t, browser);
+  const source = "/rea/contributors/";
+  const destination = "/rea/es/contributors/";
+  const sourceBody = body
+    .replace(
+      "</head>",
+      '<link rel="alternate" hreflang="es" href="' + destination + '"></head>',
+    )
+    .replace(
+      "<body>",
+      `<body><details class="language-picker" open>
+      <summary>Language</summary>
+      <a href="${source}" data-language="en" aria-current="true">English</a>
+      <a href="${destination}?edition=es" data-language="es">Español</a>
+      </details>`,
+    );
+  for (const method of ["picker", "suggestion"]) {
+    await t.test(method, async () => {
+      const page = await browser.newPage({ locale: "es-ES" });
+      try {
+        await page.route("**/*", (route) => {
+          const url = new URL(route.request().url());
+          if (url.origin !== origin) return route.abort();
+          if (url.pathname === source || url.pathname === destination)
+            return route.fulfill({
+              contentType: "text/html",
+              body:
+                url.pathname === source
+                  ? sourceBody
+                  : body.replace('lang="en"', 'lang="es"'),
+            });
+          if (
+            ["/assets/contributors.js", "/assets/i18n.js"].includes(
+              url.pathname,
+            )
+          )
+            return route.fulfill({
+              contentType: "text/javascript",
+              path: fileURLToPath(
+                new URL("public" + url.pathname, import.meta.url),
+              ),
+            });
+          return route.abort();
+        });
+        await page.goto(
+          origin + source + "?contributor=%40ALICE&ref=guide#people",
+        );
+        const link = page.locator(
+          method === "picker"
+            ? '.language-picker a[data-language="es"]'
+            : ".language-suggestion a",
+        );
+        await link.click();
+        await page.waitForURL(
+          origin + destination + "?edition=es&contributor=%40ALICE#people",
+          { timeout: 3000 },
+        );
+        const input = page.getByRole("searchbox");
+        await input.waitFor();
+        assert.equal(await input.inputValue(), "@ALICE");
+        assert.deepEqual(
+          await page.locator("[data-contributor]:visible").allTextContents(),
+          ["alice"],
+        );
+      } finally {
+        await page.close();
+      }
+    });
+  }
+});
+
+await browser.close();

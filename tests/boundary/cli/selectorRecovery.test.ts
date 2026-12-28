@@ -17,11 +17,12 @@ import { rm } from "node:fs/promises";
 import { createIdaTarget, RecordingIdaMcp } from "../../fixtures/idaMcp.js";
 import { IdaSessionClient } from "../../../src/ida/IdaSessionClient.js";
 
+const commandLine = createCli();
+
 const commandProjectionContext = () => {
-  const cli = createCli();
-  const entry = cliCommand(cli, "decompile");
+  const entry = cliCommand(commandLine, "decompile");
   if (entry === undefined) throw new Error("Expected decompile");
-  return { operations: entry.operations, commands: cliCommands(cli) };
+  return { operations: entry.operations, commands: cliCommands(commandLine) };
 };
 
 it.each(["unresolved", "symbol"] as const)(
@@ -47,7 +48,6 @@ it.each(["unresolved", "symbol"] as const)(
       );
       expect(cli.remediation.action).toContain("rea xrefs");
       expect(cli.remediation.action).not.toContain("procedure_callers");
-      expect(cli.remediation.action).not.toContain(" and incoming ");
       expect(cli.remediation.action).toContain("Use incoming rea ");
     } else {
       expect(cli.remediation.action).toContain("rea search --kind procedures");

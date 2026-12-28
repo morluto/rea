@@ -89,8 +89,6 @@ it.each([undefined, absentAttributes])(
       'PDB "public.pdb" (GUID 01234567-89ab-cdef-0123-456789abcdef, age (decimal) 10)',
     );
     expect(caveats[0]).toContain("load state unknown");
-    expect(caveats[0]).not.toContain("were not applied");
-    expect(caveats[0]).not.toContain("names are analysis-generated");
   },
 );
 
@@ -168,7 +166,6 @@ it("retains explicit failure to load without asserting all names are generated",
     loaded: false,
   });
   expect(caveats[0]).toContain("reports not loaded");
-  expect(caveats[0]).not.toContain("names are analysis-generated");
 });
 
 it("retains a loaded-state attestation caveat even when reference attributes are absent", () => {

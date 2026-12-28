@@ -1,8 +1,7 @@
 import { createHash, type Hash } from "node:crypto";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
-import { createDeferred } from "../../../tests/fixtures/binarySession.js";
-import { awaitAcknowledgement } from "../../../tests/fixtures/lifecycleAcknowledgement.js";
+import { phaseGate } from "../../../tests/support/lifecycleHarness.js";
 import { ArtifactReaderFailure } from "../../resources/ArtifactReader.js";
 import { yieldArtifactRead } from "../../resources/index.js";
 import {
@@ -783,163 +782,150 @@ it.each([
   },
 );
 
-it("handles missing pairs, count mismatches, truncation, empty/oversized names, and budgets for CONFIG_EXTENDED_MODVERSIONS", async () => {
-  const missingCrcs = await parse(
-    kernelModuleFixture({
-      versions: null,
-      versionExtNames: Buffer.from("printk\0", "latin1"),
-    }),
-  );
-  expect(missingCrcs.coverage.status).toBe("partial");
-  expect(missingCrcs.extended_versions).toMatchObject({
-    status: "malformed",
-    reason: "version_ext_crcs_missing",
-    entries: [],
-    names_section: { status: "present" },
-    crcs_section: { status: "absent" },
-  });
+const versionNames = (names: string) => Buffer.from(names, "latin1");
 
-  const missingNames = await parse(
-    kernelModuleFixture({
-      versions: null,
-      versionExtCrcs: crc32Array([0x11111111], true),
-    }),
-  );
-  expect(missingNames.extended_versions).toMatchObject({
-    status: "malformed",
-    reason: "version_ext_names_missing",
-    entries: [],
-    names_section: { status: "absent" },
-    crcs_section: { status: "present", count: 1 },
-  });
-
-  const unknownNames = kernelModuleFixture({
-    versions: null,
-    versionExtCrcs: crc32Array([0x11111111], true),
-  });
-  unknownNames.writeUInt16LE(0, 62);
-  const unknownExt = await parse(unknownNames);
-  expect(unknownExt.extended_versions?.status).toBe("unknown");
-  expect(unknownExt.extended_versions?.names_section.status).toBe("unknown");
-
-  const oddCrcs = await parse(
-    kernelModuleFixture({
-      versions: null,
-      versionExtNames: Buffer.from("printk\0", "latin1"),
+it.each([
+  {
+    name: "missing CRCs",
+    sections: { versionExtNames: versionNames("printk\0") },
+    expected: {
+      reason: "version_ext_crcs_missing",
+      names_section: { status: "present" },
+      crcs_section: { status: "absent" },
+    },
+  },
+  {
+    name: "missing names",
+    sections: { versionExtCrcs: crc32Array([1], true) },
+    expected: {
+      reason: "version_ext_names_missing",
+      names_section: { status: "absent" },
+      crcs_section: { status: "present", count: 1 },
+    },
+  },
+  {
+    name: "a partial CRC",
+    sections: {
+      versionExtNames: versionNames("printk\0"),
       versionExtCrcs: Buffer.from([1, 2, 3]),
-    }),
-  );
-  expect(oddCrcs.extended_versions).toMatchObject({
-    status: "malformed",
-    reason: "version_ext_crcs_size_not_multiple",
-    entries: [],
-  });
-
-  const fewerNames = await parse(
-    kernelModuleFixture({
-      versions: null,
-      versionExtNames: Buffer.from("printk\0", "latin1"),
+    },
+    expected: { reason: "version_ext_crcs_size_not_multiple" },
+  },
+  {
+    name: "fewer names than CRCs",
+    sections: {
+      versionExtNames: versionNames("printk\0"),
       versionExtCrcs: crc32Array([1, 2], true),
-    }),
-  );
-  expect(fewerNames.extended_versions).toMatchObject({
-    status: "malformed",
-    reason: "version_ext_count_mismatch",
-    entries: [],
-    names_section: { status: "present", count: 1 },
-    crcs_section: { status: "present", count: 2 },
-  });
-
-  const moreNames = await parse(
-    kernelModuleFixture({
-      versions: null,
-      versionExtNames: Buffer.from("printk\0extra_sym\0", "latin1"),
+    },
+    expected: {
+      reason: "version_ext_count_mismatch",
+      names_section: { status: "present", count: 1 },
+      crcs_section: { status: "present", count: 2 },
+    },
+  },
+  {
+    name: "more names than CRCs",
+    sections: {
+      versionExtNames: versionNames("printk\0extra_sym\0"),
       versionExtCrcs: crc32Array([1], true),
-    }),
-  );
-  expect(moreNames.extended_versions).toMatchObject({
-    status: "malformed",
-    reason: "version_ext_count_mismatch",
-    entries: [],
-    names_section: { status: "present", count: 2 },
-    crcs_section: { status: "present", count: 1 },
+    },
+    expected: {
+      reason: "version_ext_count_mismatch",
+      names_section: { status: "present", count: 2 },
+      crcs_section: { status: "present", count: 1 },
+    },
+  },
+])(
+  "reports extended versions with $name as malformed",
+  async ({ sections, expected }) => {
+    const report = await parse(
+      kernelModuleFixture({ versions: null, ...sections }),
+    );
+    expect(report.coverage.status).toBe("partial");
+    expect(report.extended_versions).toMatchObject({
+      status: "malformed",
+      entries: [],
+      ...expected,
+    });
+  },
+);
+
+it("keeps extended versions unknown when section names are unavailable", async () => {
+  const bytes = kernelModuleFixture({
+    versions: null,
+    versionExtCrcs: crc32Array([1], true),
   });
-
-  const unterminated = await parse(
-    kernelModuleFixture({
-      versions: null,
-      versionExtNames: Buffer.from("printk\0module_layout", "latin1"),
-      versionExtCrcs: crc32Array([1, 2], true),
-    }),
-  );
-  expect(unterminated.coverage.status).toBe("partial");
-  expect(unterminated.extended_versions?.entries).toMatchObject([
-    { index: 0, name: "printk", status: "observed", reason: null },
-    {
-      index: 1,
-      name: null,
-      status: "malformed",
-      reason: "version_ext_name_unterminated",
-      omitted: false,
-    },
-  ]);
-
-  const longSym = "r".repeat(4097);
-  const emptyAndLong = await parse(
-    kernelModuleFixture({
-      versions: null,
-      versionExtNames: Buffer.from(`\0${longSym}\0`, "latin1"),
-      versionExtCrcs: crc32Array([1, 2], true),
-    }),
-  );
-  expect(emptyAndLong.extended_versions?.entries).toMatchObject([
-    {
-      index: 0,
-      name: null,
-      status: "malformed",
-      reason: "version_ext_empty_name",
-      omitted: false,
-    },
-    {
-      index: 1,
-      name: null,
-      name_raw_hex: null,
-      status: "observed",
-      reason: null,
-      omitted: true,
-    },
-  ]);
-
-  const extBudget = extendedVersionSections(
-    [
-      { crc: 1, name: "a" },
-      { crc: 2, name: "b" },
-      { crc: 3, name: "c" },
-    ],
-    true,
-  );
-  await expect(
-    parse(
-      kernelModuleFixture({
-        versions: null,
-        versionExtNames: extBudget.names,
-        versionExtCrcs: extBudget.crcs,
-      }),
-      { max_entries: 9 },
-    ),
-  ).rejects.toMatchObject({ reason: "limit", boundary: "capacity" });
-
-  await expect(
-    parse(
-      kernelModuleFixture({
-        versions: null,
-        versionExtNames: Buffer.from("a\0b\0c\0d\0", "latin1"),
-        versionExtCrcs: crc32Array([1], true),
-      }),
-      { max_entries: 9 },
-    ),
-  ).rejects.toMatchObject({ reason: "limit", boundary: "capacity" });
+  bytes.writeUInt16LE(0, 62);
+  const { extended_versions } = await parse(bytes);
+  expect(extended_versions).toMatchObject({
+    status: "unknown",
+    names_section: { status: "unknown" },
+  });
 });
+
+const malformedName = (reason: string) => ({
+  name: null,
+  status: "malformed",
+  reason,
+  omitted: false,
+});
+
+it.each([
+  {
+    names: "printk\0module_layout",
+    entries: [
+      { name: "printk", status: "observed", reason: null },
+      malformedName("version_ext_name_unterminated"),
+    ],
+  },
+  {
+    names: `\0${"r".repeat(4097)}\0`,
+    entries: [
+      malformedName("version_ext_empty_name"),
+      {
+        name: null,
+        name_raw_hex: null,
+        status: "observed",
+        reason: null,
+        omitted: true,
+      },
+    ],
+  },
+])(
+  "keeps each unusable extended version name on its own entry %#",
+  async ({ names, entries }) => {
+    const report = await parse(
+      kernelModuleFixture({
+        versions: null,
+        versionExtNames: versionNames(names),
+        versionExtCrcs: crc32Array([1, 2], true),
+      }),
+    );
+    expect(report.coverage.status).toBe("partial");
+    expect(report.extended_versions?.entries).toMatchObject(
+      entries.map((entry, index) => ({ index, ...entry })),
+    );
+  },
+);
+
+it.each([
+  ["a\0b\0c\0", [1, 2, 3]],
+  ["a\0b\0c\0d\0", [1]],
+])(
+  "counts extended versions %j against the entry budget",
+  async (names, crcs) => {
+    await expect(
+      parse(
+        kernelModuleFixture({
+          versions: null,
+          versionExtNames: versionNames(names),
+          versionExtCrcs: crc32Array(crcs, true),
+        }),
+        { max_entries: 9 },
+      ),
+    ).rejects.toMatchObject({ reason: "limit", boundary: "capacity" });
+  },
+);
 
 it("charges mismatched CONFIG_EXTENDED_MODVERSIONS work against max_entries before later sections", async () => {
   const moreNamesBytes = kernelModuleFixture({
@@ -1033,12 +1019,13 @@ it.each(
       kcrctab: crc32Array([0x12345678], true),
     };
     const bytes = kernelModuleFixture(fixtureInput);
-    const scanBytes = kernelModuleFixture({
-      ...fixtureInput,
-      ...(sectionName === "__version_ext_names"
-        ? { versionExtCrcs: Buffer.alloc(0) }
-        : {}),
-    });
+    const scanBytes =
+      sectionName === "__version_ext_names"
+        ? kernelModuleFixture({
+            ...fixtureInput,
+            versionExtCrcs: Buffer.alloc(0),
+          })
+        : bytes;
     const expectedDigest = createHash("sha256")
       .update(
         "ksymtabStrings" in fixtureInput
@@ -1050,8 +1037,7 @@ it.each(
     const runWithPause = async (abortAtCheckpoint: boolean) => {
       const controller = new AbortController();
       const abortReason = new Error(`cancelled in ${sectionName} padding`);
-      const checkpoint = createDeferred<void>();
-      const release = createDeferred<void>();
+      const gate = phaseGate();
       let reads = 0;
       let checkpoints = 0;
       let sectionHashed = false;
@@ -1090,20 +1076,15 @@ it.each(
         inspectKernelModuleInputSchema.parse({ path: artifactPath }),
         controller.signal,
         async () => {
-          if (sectionHashed && hashing.size === 0) checkpoints += 1;
-          if (sectionHashed && hashing.size === 0 && checkpoints === 1) {
-            checkpoint.resolve();
-            await release.promise;
+          if (sectionHashed && hashing.size === 0) {
+            checkpoints += 1;
+            if (checkpoints === 1) await gate.hold();
           }
           await yieldArtifactRead(controller.signal);
         },
       );
       try {
-        await awaitAcknowledgement(
-          checkpoint.promise,
-          pending,
-          `${sectionName} scan checkpoint`,
-        );
+        await gate.reached(pending, `${sectionName} scan checkpoint`);
         const pausedReads = reads;
         await expect(
           Promise.race([pending, setImmediate("waiting")]),
@@ -1112,7 +1093,7 @@ it.each(
         expect(checkpoints).toBe(1);
         if (abortAtCheckpoint) {
           controller.abort(abortReason);
-          release.resolve();
+          gate.release();
           await expect(pending).rejects.toMatchObject({
             reason: "cancelled",
             cancellation: { reason: abortReason },
@@ -1120,12 +1101,12 @@ it.each(
           expect(reads).toBe(pausedReads);
           return null;
         }
-        release.resolve();
+        gate.release();
         const report = kernelModuleSchema.parse(await pending);
         expect(checkpoints).toBe(kind === "unterminated" ? 1 : 2);
         return report;
       } finally {
-        release.resolve();
+        gate.release();
         await pending.catch(() => undefined);
         digestSpy.mockRestore();
         updateSpy.mockRestore();
@@ -1133,8 +1114,9 @@ it.each(
     };
 
     await runWithPause(true);
-    await runWithPause(false);
-    const completed = await parse(bytes);
+    const scanned = await runWithPause(false);
+    const completed =
+      sectionName === "__version_ext_names" ? await parse(bytes) : scanned;
     expect(completed?.ksymtab?.kcrctab).toMatchObject({
       status: "unsupported",
       entry_bytes: null,

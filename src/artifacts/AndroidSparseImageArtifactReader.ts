@@ -7,6 +7,7 @@ import { setImmediate } from "node:timers/promises";
 
 import { readArtifactFileBytes } from "./ArtifactFileRange.js";
 import {
+  admitArtifactExpansion,
   ArtifactReaderFailure,
   ArtifactResourceScope,
   ArtifactFileSource,
@@ -28,7 +29,6 @@ import {
 import { cancellableArtifactChunks } from "./OwnedAsyncArtifactStreams.js";
 import type { StableRegularFileDescriptor } from "../filesystem/RegularFile.js";
 import type { AndroidSparseImageMetadata } from "../domain/formatMetadata/androidAndSystemMetadata.js";
-import { artifactExpansionBudgetBytes } from "../domain/artifactExpansionBudget.js";
 import {
   DEFAULT_ANDROID_SPARSE_IMAGE_READER_LIMITS,
   type AndroidSparseImageReaderLimits,
@@ -229,16 +229,7 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
       );
     const declared = androidSparseDeclaredExpandedBytes(header);
     if (!declared.ok) throw parseFailure(declared.error);
-    const budget =
-      this.#expandedBytes ?? artifactExpansionBudgetBytes(fileSize);
-    if (declared.value > budget)
-      throw artifactReaderLimitFailure(
-        "artifact_limits.expanded_bytes",
-        budget,
-        "bytes",
-        declared.value,
-        "capacity",
-      );
+    admitArtifactExpansion(declared.value, fileSize, this.#expandedBytes);
     const window = new FileWindow(
       handle,
       fileSize,
@@ -269,7 +260,7 @@ export class AndroidSparseImageArtifactReader implements ArtifactReader {
       image: image.value,
       entry: entryFor(image.value),
       coverage: {
-        status: image.value.trailingBytes === 0 ? "complete" : "unknown",
+        status: image.value.complete ? "complete" : "unknown",
         limitations: image.value.limitations,
       },
     };

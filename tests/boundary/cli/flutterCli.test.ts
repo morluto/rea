@@ -5,7 +5,7 @@ import type { AnySchema } from "ajv";
 import { aotFixtureImage } from "../../../src/flutter/FlutterBuild.fixture.js";
 import { flutterInputSchemas } from "../../../src/domain/flutter/flutterBuildAnalysis.js";
 import { createFlutterApk } from "../../fixtures/flutterApk.js";
-import { serveCli } from "./cliServeHarness.js";
+import { createCaseCli, serveCli } from "./cliServeHarness.js";
 // distinct-adapter: CLI checks in-process CLI schema advertisement, canonical local-path validation and apk_limits.abi_count refusal/recovery. MCP checks exact reported archive ABI selection, full Unicode selector grammar and inline evidence records.
 
 it.each(["identify-flutter-build", "inspect-dart-aot"])(
@@ -43,7 +43,12 @@ it.each(["identify-flutter-build", "inspect-dart-aot"])(
 );
 
 it("advertises and validates one ABI selector grammar with field correction guidance", async () => {
-  const advertised = await serveCli(["inspect-dart-aot", "--schema", "--json"]);
+  const serveCase = createCaseCli();
+  const advertised = await serveCase([
+    "inspect-dart-aot",
+    "--schema",
+    "--json",
+  ]);
   expect(advertised.exitCode).toBe(0);
   const schema = JSON.parse(advertised.stdout) as { options: AnySchema };
   const ajv = new Ajv({ strict: false });
@@ -73,7 +78,7 @@ it("advertises and validates one ABI selector grammar with field correction guid
   ]) {
     expect(accepts({ abi })).toBe(false);
     expect(abiSchema.safeParse(abi).success).toBe(false);
-    const rejected = await serveCli([
+    const rejected = await serveCase([
       "inspect-dart-aot",
       "/nonexistent/app.apk",
       "--abi",

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { type FileHandle, readFile, stat } from "node:fs/promises";
 import { sep } from "node:path";
 
-import { expect, test, vi } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 
 import { captureJadxFailure } from "../../../src/android/JadxFailure.js";
 import type { AndroidRequest } from "../../../src/domain/android/androidAnalysis.js";
@@ -112,44 +112,62 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
+const snapshotFaults = async (
+  faults: Partial<
+    Pick<typeof state, "change" | "fail" | "failSource" | "failAdmission">
+  >,
+) => {
+  const fixture = await createJadxProtocolFixture();
+  Object.assign(state, {
+    change: false,
+    fail: false,
+    failSource: false,
+    failAdmission: false,
+    closeCalls: 0,
+    sourceCloseCalls: 0,
+    opens: 0,
+    sourceOpens: 0,
+    handles: [],
+    sourceHandles: [],
+    latestSource: undefined,
+    ...faults,
+    source: fixture.apk,
+    enabled: true,
+  });
+  onTestFinished(async () => {
+    state.enabled = false;
+    state.fail = false;
+    state.failSource = false;
+    state.failAdmission = false;
+    await fixture.provider.close().catch(() => undefined);
+    for (const owned of [...state.handles, ...state.sourceHandles])
+      if (owned.handle.fd >= 0) await owned.close().catch(() => undefined);
+    await expectProviderLaunchCleanup(fixture.launches);
+  });
+  return {
+    fixture,
+    inspect: () =>
+      fixture.service.execute("inspect_android_package", { path: fixture.apk }),
+  };
+};
+
 const snapshotResource = (resources: readonly string[]): string | undefined =>
   resources.find((resource) => resource.endsWith(`${sep}target.apk`));
 
 test("keeps the stable-file diagnosis when snapshot close succeeds", async () => {
-  const fixture = await createJadxProtocolFixture();
-  state.source = fixture.apk;
-  state.change = true;
-  state.fail = false;
-  state.failSource = false;
-  state.enabled = true;
-  state.closeCalls = 0;
-  state.sourceCloseCalls = 0;
-  state.opens = 0;
-  state.sourceOpens = 0;
-  state.handles = [];
-  state.sourceHandles = [];
-  state.latestSource = undefined;
-  try {
-    const result = await fixture.service.execute("inspect_android_package", {
-      path: fixture.apk,
-    });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(projectAnalysisError(result.error).code).toBe("invalid_request");
-    expect(result.error).toBeInstanceOf(AnalysisInputError);
-    expect(result.error.cause?.constructor.name).toBe(
-      "AndroidSnapshotChangedError",
-    );
-    expect(result.error.cleanupIncomplete).toBe(false);
-    expect(state.handles[0]?.handle.fd).toBe(-1);
-    expect(fixture.launches).toHaveLength(0);
-    await fixture.provider.close();
-  } finally {
-    state.enabled = false;
-    state.fail = false;
-    await fixture.provider.close().catch(() => undefined);
-    await expectProviderLaunchCleanup(fixture.launches);
-  }
+  const { fixture, inspect } = await snapshotFaults({ change: true });
+  const result = await inspect();
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(projectAnalysisError(result.error).code).toBe("invalid_request");
+  expect(result.error).toBeInstanceOf(AnalysisInputError);
+  expect(result.error.cause?.constructor.name).toBe(
+    "AndroidSnapshotChangedError",
+  );
+  expect(result.error.cleanupIncomplete).toBe(false);
+  expect(state.handles[0]?.handle.fd).toBe(-1);
+  expect(fixture.launches).toHaveLength(0);
+  await fixture.provider.close();
 });
 
 for (const mode of [
@@ -157,348 +175,246 @@ for (const mode of [
   "completed-close-failure",
 ] as const)
   test(`retains the destination descriptor when snapshot close fails (${mode})`, async () => {
-    const fixture = await createJadxProtocolFixture();
+    const { fixture, inspect } = await snapshotFaults({
+      change: mode === "changed-close-failure",
+      fail: true,
+    });
     const sourceBytes = await readFile(fixture.apk);
     const sha256 = createHash("sha256").update(sourceBytes).digest("hex");
-    state.source = fixture.apk;
-    state.change = mode === "changed-close-failure";
-    state.fail = true;
-    state.failSource = false;
-    state.enabled = true;
-    state.closeCalls = 0;
-    state.sourceCloseCalls = 0;
-    state.opens = 0;
-    state.sourceOpens = 0;
-    state.handles = [];
-    state.sourceHandles = [];
-    state.latestSource = undefined;
-    try {
-      const result = await fixture.service.execute("inspect_android_package", {
-        path: fixture.apk,
-      });
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(projectAnalysisError(result.error).code).toBe(
-        "cleanup_incomplete",
+    const result = await inspect();
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(projectAnalysisError(result.error).code).toBe("cleanup_incomplete");
+    expect(result.error.cleanupIncomplete).toBe(true);
+    expect(JSON.stringify(projectAnalysisError(result.error))).toContain(
+      "controlled snapshot close EIO",
+    );
+    const owned = state.handles[0];
+    if (owned === undefined) throw new Error("missing destination descriptor");
+    expect(owned.handle.fd).toBeGreaterThanOrEqual(0);
+    expect(state.opens).toBe(1);
+    expect(fixture.launches).toHaveLength(0);
+    const snapshot = snapshotResource(result.error.cleanupResources);
+    expect(snapshot).toBeDefined();
+    const workspace = snapshot?.slice(0, -`${sep}target.apk`.length);
+    if (workspace === undefined) throw new Error("missing snapshot workspace");
+    await expect(stat(workspace)).resolves.toMatchObject({
+      isDirectory: expect.any(Function),
+    });
+    if (mode === "changed-close-failure") {
+      expect(result.error.cleanupPrimary?.cleanupPrimary).toBeInstanceOf(
+        AnalysisInputError,
       );
-      expect(result.error.cleanupIncomplete).toBe(true);
-      expect(JSON.stringify(projectAnalysisError(result.error))).toContain(
-        "controlled snapshot close EIO",
-      );
-      const owned = state.handles[0];
-      if (owned === undefined)
-        throw new Error("missing destination descriptor");
-      expect(owned.handle.fd).toBeGreaterThanOrEqual(0);
-      expect(state.opens).toBe(1);
-      expect(fixture.launches).toHaveLength(0);
-      const snapshot = snapshotResource(result.error.cleanupResources);
-      expect(snapshot).toBeDefined();
-      const workspace = snapshot?.slice(0, -`${sep}target.apk`.length);
-      if (workspace === undefined)
-        throw new Error("missing snapshot workspace");
-      await expect(stat(workspace)).resolves.toMatchObject({
-        isDirectory: expect.any(Function),
-      });
-      if (mode === "changed-close-failure") {
-        expect(result.error.cleanupPrimary?.cleanupPrimary).toBeInstanceOf(
-          AnalysisInputError,
-        );
-        expect(
-          result.error.cleanupPrimary?.cleanupPrimary?.cause?.constructor.name,
-        ).toBe("AndroidSnapshotChangedError");
-        expect(
-          projectAnalysisError(
-            result.error.cleanupPrimary?.cleanupPrimary ?? result.error,
-          ).code,
-        ).toBe("invalid_request");
-      } else {
-        expect(result.error.cleanupPrimary).toBeInstanceOf(
-          ProviderCleanupError,
-        );
-        expect(result.error.cleanupPrimary?.diagnostics).toMatchObject({
-          snapshot_copy: "completed",
-          snapshot_sha256: sha256,
-          snapshot_bytes: sourceBytes.length,
-          reason: "controlled snapshot close EIO",
-        });
-        expect(result.error.partialObservation).toMatchObject({
-          kind: "file-snapshot-hash",
-          sha256,
-          bytes: sourceBytes.length,
-        });
-      }
-
-      const opens = state.opens;
-      const closeCalls = state.closeCalls;
-      const blocked = await fixture.service.execute("inspect_android_package", {
-        path: fixture.apk,
-      });
-      expect(blocked.ok).toBe(false);
-      if (blocked.ok) return;
-      expect(blocked.error.cleanupIncomplete).toBe(true);
-      expect(state.opens).toBe(opens);
-      expect(state.closeCalls).toBeGreaterThan(closeCalls);
-      expect(owned.handle.fd).toBeGreaterThanOrEqual(0);
-      await expect(stat(workspace)).resolves.toBeTruthy();
-
-      const closeCallsBeforeShutdown = state.closeCalls;
-      await expect(fixture.provider.close()).rejects.toMatchObject({
-        cleanupIncomplete: true,
-      });
-      expect(state.closeCalls).toBeGreaterThan(closeCallsBeforeShutdown);
-      expect(owned.handle.fd).toBeGreaterThanOrEqual(0);
-      expect(result.error.cleanupIncomplete).toBe(true);
-      await expect(stat(workspace)).resolves.toBeTruthy();
-
-      state.fail = false;
-      await fixture.provider.close();
-      expect(owned.handle.fd).toBe(-1);
-      expect(result.error.cleanupIncomplete).toBe(false);
-      expect(blocked.error.cleanupIncomplete).toBe(false);
-      await expect(stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      state.enabled = false;
-      state.fail = false;
-      await fixture.provider.close().catch(() => undefined);
-      for (const owned of [...state.handles, ...state.sourceHandles])
-        if (owned.handle.fd >= 0) await owned.close().catch(() => undefined);
-      await expectProviderLaunchCleanup(fixture.launches);
-    }
-  });
-
-for (const mode of ["source-close-failure", "both-close-failure"] as const)
-  test(`attributes a finished copy to the descriptor that rejected close (${mode})`, async () => {
-    const fixture = await createJadxProtocolFixture();
-    const sourceBytes = await readFile(fixture.apk);
-    const sha256 = createHash("sha256").update(sourceBytes).digest("hex");
-    state.source = fixture.apk;
-    state.change = false;
-    state.fail = mode === "both-close-failure";
-    state.failSource = true;
-    state.enabled = true;
-    state.closeCalls = 0;
-    state.sourceCloseCalls = 0;
-    state.opens = 0;
-    state.sourceOpens = 0;
-    state.handles = [];
-    state.sourceHandles = [];
-    state.latestSource = undefined;
-    try {
-      const result = await fixture.service.execute("inspect_android_package", {
-        path: fixture.apk,
-      });
-      expect(result.ok).toBe(false);
-      if (result.ok) return;
-      expect(projectAnalysisError(result.error).code).toBe(
-        "cleanup_incomplete",
-      );
-      expect(result.error.cleanupIncomplete).toBe(true);
+      expect(
+        result.error.cleanupPrimary?.cleanupPrimary?.cause?.constructor.name,
+      ).toBe("AndroidSnapshotChangedError");
+      expect(
+        projectAnalysisError(
+          result.error.cleanupPrimary?.cleanupPrimary ?? result.error,
+        ).code,
+      ).toBe("invalid_request");
+    } else {
       expect(result.error.cleanupPrimary).toBeInstanceOf(ProviderCleanupError);
       expect(result.error.cleanupPrimary?.diagnostics).toMatchObject({
         snapshot_copy: "completed",
-        source_path: fixture.apk,
         snapshot_sha256: sha256,
         snapshot_bytes: sourceBytes.length,
+        reason: "controlled snapshot close EIO",
       });
       expect(result.error.partialObservation).toMatchObject({
         kind: "file-snapshot-hash",
         sha256,
         bytes: sourceBytes.length,
       });
-      const observation = result.error.partialObservation;
-      if (
-        observation === undefined ||
-        !("path" in observation) ||
-        typeof observation.path !== "string"
-      )
-        throw new Error("missing snapshot observation");
-      const snapshotPath = observation.path;
-      expect(snapshotPath).toContain(`${sep}target.apk`);
-      const ownedPaths = [fixture.apk];
-      if (mode === "both-close-failure" && snapshotPath !== undefined)
-        ownedPaths.push(snapshotPath);
-      expect(result.error.cleanupPrimary?.cleanupResources).toEqual(ownedPaths);
-      expect(result.error.diagnostics).toMatchObject({
-        primary_error: {
-          details: {
-            resources: ownedPaths,
-            diagnostics: {
-              snapshot_copy: "completed",
-              snapshot_sha256: sha256,
-              snapshot_bytes: sourceBytes.length,
-            },
-          },
-        },
-      });
-      const source = state.sourceHandles.find(
-        (candidate) => candidate.handle.fd >= 0,
-      );
-      if (source === undefined) throw new Error("missing source descriptor");
-      expect(source.handle.fd).toBeGreaterThanOrEqual(0);
-      expect(state.opens).toBe(1);
-      const destination = state.handles[0];
-      if (destination === undefined)
-        throw new Error("missing destination descriptor");
-      if (mode === "both-close-failure")
-        expect(destination.handle.fd).toBeGreaterThanOrEqual(0);
-      else expect(destination.handle.fd).toBe(-1);
-      const workspace = snapshotPath?.slice(0, -`${sep}target.apk`.length);
-      if (workspace === undefined)
-        throw new Error("missing snapshot workspace");
-      await expect(stat(workspace)).resolves.toBeTruthy();
-
-      const opens = state.opens;
-      const blocked = await fixture.service.execute("inspect_android_package", {
-        path: fixture.apk,
-      });
-      expect(blocked.ok).toBe(false);
-      if (blocked.ok) return;
-      expect(blocked.error.cleanupIncomplete).toBe(true);
-      expect(state.opens).toBe(opens);
-      expect(source.handle.fd).toBeGreaterThanOrEqual(0);
-
-      await expect(fixture.provider.close()).rejects.toMatchObject({
-        cleanupIncomplete: true,
-      });
-      expect(source.handle.fd).toBeGreaterThanOrEqual(0);
-      expect(result.error.cleanupIncomplete).toBe(true);
-
-      state.fail = false;
-      state.failSource = false;
-      await fixture.provider.close();
-      expect(source.handle.fd).toBe(-1);
-      if (mode === "both-close-failure") expect(destination.handle.fd).toBe(-1);
-      expect(result.error.cleanupIncomplete).toBe(false);
-      expect(blocked.error.cleanupIncomplete).toBe(false);
-      await expect(stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
-    } finally {
-      state.enabled = false;
-      state.fail = false;
-      state.failSource = false;
-      await fixture.provider.close().catch(() => undefined);
-      for (const owned of [...state.handles, ...state.sourceHandles])
-        if (owned.handle.fd >= 0) await owned.close().catch(() => undefined);
-      await expectProviderLaunchCleanup(fixture.launches);
     }
+
+    const opens = state.opens;
+    const closeCalls = state.closeCalls;
+    const blocked = await inspect();
+    expect(blocked.ok).toBe(false);
+    if (blocked.ok) return;
+    expect(blocked.error.cleanupIncomplete).toBe(true);
+    expect(state.opens).toBe(opens);
+    expect(state.closeCalls).toBeGreaterThan(closeCalls);
+    expect(owned.handle.fd).toBeGreaterThanOrEqual(0);
+    await expect(stat(workspace)).resolves.toBeTruthy();
+
+    const closeCallsBeforeShutdown = state.closeCalls;
+    await expect(fixture.provider.close()).rejects.toMatchObject({
+      cleanupIncomplete: true,
+    });
+    expect(state.closeCalls).toBeGreaterThan(closeCallsBeforeShutdown);
+    expect(owned.handle.fd).toBeGreaterThanOrEqual(0);
+    expect(result.error.cleanupIncomplete).toBe(true);
+    await expect(stat(workspace)).resolves.toBeTruthy();
+
+    state.fail = false;
+    await fixture.provider.close();
+    expect(owned.handle.fd).toBe(-1);
+    expect(result.error.cleanupIncomplete).toBe(false);
+    expect(blocked.error.cleanupIncomplete).toBe(false);
+    await expect(stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-test("keeps the changed-file diagnosis when both snapshot closes fail", async () => {
-  const fixture = await createJadxProtocolFixture();
-  state.source = fixture.apk;
-  state.change = true;
-  state.fail = true;
-  state.failSource = true;
-  state.enabled = true;
-  state.closeCalls = 0;
-  state.sourceCloseCalls = 0;
-  state.opens = 0;
-  state.sourceOpens = 0;
-  state.handles = [];
-  state.sourceHandles = [];
-  state.latestSource = undefined;
-  try {
-    const result = await fixture.service.execute("inspect_android_package", {
-      path: fixture.apk,
+for (const mode of ["source-close-failure", "both-close-failure"] as const)
+  test(`attributes a finished copy to the descriptor that rejected close (${mode})`, async () => {
+    const { fixture, inspect } = await snapshotFaults({
+      fail: mode === "both-close-failure",
+      failSource: true,
     });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(projectAnalysisError(result.error).code).toBe("cleanup_incomplete");
-    expect(result.error.cleanupPrimary?.cleanupPrimary).toBeInstanceOf(
-      AnalysisInputError,
-    );
-    expect(
-      result.error.cleanupPrimary?.cleanupPrimary?.cause?.constructor.name,
-    ).toBe("AndroidSnapshotChangedError");
-    const source = state.sourceHandles.find(
-      (candidate) => candidate.handle.fd >= 0,
-    );
-    const destination = state.handles[0];
-    if (source === undefined || destination === undefined)
-      throw new Error("missing snapshot descriptors");
-    expect(source.handle.fd).toBeGreaterThanOrEqual(0);
-    expect(destination.handle.fd).toBeGreaterThanOrEqual(0);
-    const resources = result.error.cleanupPrimary?.cleanupResources ?? [];
-    expect(resources).toContain(fixture.apk);
-    expect(snapshotResource(resources)).toBeDefined();
-  } finally {
-    state.enabled = false;
-    state.fail = false;
-    state.failSource = false;
-    await fixture.provider.close().catch(() => undefined);
-    for (const owned of [...state.handles, ...state.sourceHandles])
-      if (owned.handle.fd >= 0) await owned.close().catch(() => undefined);
-    await expectProviderLaunchCleanup(fixture.launches);
-  }
-});
-
-test("retains the source descriptor when snapshot admission cleanup fails", async () => {
-  const fixture = await createJadxProtocolFixture();
-  state.source = fixture.apk;
-  state.change = false;
-  state.fail = false;
-  state.failSource = false;
-  state.failAdmission = true;
-  state.enabled = true;
-  state.closeCalls = 0;
-  state.sourceCloseCalls = 0;
-  state.opens = 0;
-  state.sourceOpens = 0;
-  state.handles = [];
-  state.sourceHandles = [];
-  state.latestSource = undefined;
-  try {
-    const result = await fixture.service.execute("inspect_android_package", {
-      path: fixture.apk,
-    });
+    const sourceBytes = await readFile(fixture.apk);
+    const sha256 = createHash("sha256").update(sourceBytes).digest("hex");
+    const result = await inspect();
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(projectAnalysisError(result.error).code).toBe("cleanup_incomplete");
     expect(result.error.cleanupIncomplete).toBe(true);
-    expect(result.error.cleanupResources).toContain(fixture.apk);
-    expect(state.opens).toBe(0);
+    expect(result.error.cleanupPrimary).toBeInstanceOf(ProviderCleanupError);
+    expect(result.error.cleanupPrimary?.diagnostics).toMatchObject({
+      snapshot_copy: "completed",
+      source_path: fixture.apk,
+      snapshot_sha256: sha256,
+      snapshot_bytes: sourceBytes.length,
+    });
+    expect(result.error.partialObservation).toMatchObject({
+      kind: "file-snapshot-hash",
+      sha256,
+      bytes: sourceBytes.length,
+    });
+    const observation = result.error.partialObservation;
+    if (
+      observation === undefined ||
+      !("path" in observation) ||
+      typeof observation.path !== "string"
+    )
+      throw new Error("missing snapshot observation");
+    const snapshotPath = observation.path;
+    expect(snapshotPath).toContain(`${sep}target.apk`);
+    const ownedPaths = [fixture.apk];
+    if (mode === "both-close-failure" && snapshotPath !== undefined)
+      ownedPaths.push(snapshotPath);
+    expect(result.error.cleanupPrimary?.cleanupResources).toEqual(ownedPaths);
+    expect(result.error.diagnostics).toMatchObject({
+      primary_error: {
+        details: {
+          resources: ownedPaths,
+          diagnostics: {
+            snapshot_copy: "completed",
+            snapshot_sha256: sha256,
+            snapshot_bytes: sourceBytes.length,
+          },
+        },
+      },
+    });
     const source = state.sourceHandles.find(
       (candidate) => candidate.handle.fd >= 0,
     );
     if (source === undefined) throw new Error("missing source descriptor");
     expect(source.handle.fd).toBeGreaterThanOrEqual(0);
+    expect(state.opens).toBe(1);
+    const destination = state.handles[0];
+    if (destination === undefined)
+      throw new Error("missing destination descriptor");
+    if (mode === "both-close-failure")
+      expect(destination.handle.fd).toBeGreaterThanOrEqual(0);
+    else expect(destination.handle.fd).toBe(-1);
+    const workspace = snapshotPath?.slice(0, -`${sep}target.apk`.length);
+    if (workspace === undefined) throw new Error("missing snapshot workspace");
+    await expect(stat(workspace)).resolves.toBeTruthy();
+
+    const opens = state.opens;
+    const blocked = await inspect();
+    expect(blocked.ok).toBe(false);
+    if (blocked.ok) return;
+    expect(blocked.error.cleanupIncomplete).toBe(true);
+    expect(state.opens).toBe(opens);
+    expect(source.handle.fd).toBeGreaterThanOrEqual(0);
+
     await expect(fixture.provider.close()).rejects.toMatchObject({
       cleanupIncomplete: true,
     });
     expect(source.handle.fd).toBeGreaterThanOrEqual(0);
+    expect(result.error.cleanupIncomplete).toBe(true);
 
-    state.failAdmission = false;
+    state.fail = false;
+    state.failSource = false;
     await fixture.provider.close();
     expect(source.handle.fd).toBe(-1);
+    if (mode === "both-close-failure") expect(destination.handle.fd).toBe(-1);
     expect(result.error.cleanupIncomplete).toBe(false);
-  } finally {
-    state.enabled = false;
-    state.failAdmission = false;
-    await fixture.provider.close().catch(() => undefined);
-    for (const owned of [...state.handles, ...state.sourceHandles])
-      if (owned.handle.fd >= 0) await owned.close().catch(() => undefined);
-    await expectProviderLaunchCleanup(fixture.launches);
-  }
+    expect(blocked.error.cleanupIncomplete).toBe(false);
+    await expect(stat(workspace)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+test("keeps the changed-file diagnosis when both snapshot closes fail", async () => {
+  const { fixture, inspect } = await snapshotFaults({
+    change: true,
+    fail: true,
+    failSource: true,
+  });
+  const result = await inspect();
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(projectAnalysisError(result.error).code).toBe("cleanup_incomplete");
+  expect(result.error.cleanupPrimary?.cleanupPrimary).toBeInstanceOf(
+    AnalysisInputError,
+  );
+  expect(
+    result.error.cleanupPrimary?.cleanupPrimary?.cause?.constructor.name,
+  ).toBe("AndroidSnapshotChangedError");
+  const source = state.sourceHandles.find(
+    (candidate) => candidate.handle.fd >= 0,
+  );
+  const destination = state.handles[0];
+  if (source === undefined || destination === undefined)
+    throw new Error("missing snapshot descriptors");
+  expect(source.handle.fd).toBeGreaterThanOrEqual(0);
+  expect(destination.handle.fd).toBeGreaterThanOrEqual(0);
+  const resources = result.error.cleanupPrimary?.cleanupResources ?? [];
+  expect(resources).toContain(fixture.apk);
+  expect(snapshotResource(resources)).toBeDefined();
 });
 
-test("keeps the snapshot hash when a successful close is cancelled", () => {
-  const reason = { requested: "snapshot-close" };
-  const copy = {
-    kind: "android-snapshot-copy" as const,
-    sha256: "c".repeat(64),
-    sourcePath: "/workspace/sample.apk",
-    snapshotPath: "/workspace/snap/target.apk",
-    bytes: 36,
-  };
-  const cancelled = new RegularFileCancelled(
-    copy.snapshotPath,
-    new OwnedFileHandle({
-      fd: 7,
-      close: async () => undefined,
-    } as FileHandle),
-    { outcome: { kind: "completed", value: copy }, reason },
+test("retains the source descriptor when snapshot admission cleanup fails", async () => {
+  const { fixture, inspect } = await snapshotFaults({ failAdmission: true });
+  const result = await inspect();
+  expect(result.ok).toBe(false);
+  if (result.ok) return;
+  expect(projectAnalysisError(result.error).code).toBe("cleanup_incomplete");
+  expect(result.error.cleanupIncomplete).toBe(true);
+  expect(result.error.cleanupResources).toContain(fixture.apk);
+  expect(state.opens).toBe(0);
+  const source = state.sourceHandles.find(
+    (candidate) => candidate.handle.fd >= 0,
   );
-  const error = captureJadxFailure({
-    cause: cancelled,
+  if (source === undefined) throw new Error("missing source descriptor");
+  expect(source.handle.fd).toBeGreaterThanOrEqual(0);
+  await expect(fixture.provider.close()).rejects.toMatchObject({
+    cleanupIncomplete: true,
+  });
+  expect(source.handle.fd).toBeGreaterThanOrEqual(0);
+
+  state.failAdmission = false;
+  await fixture.provider.close();
+  expect(source.handle.fd).toBe(-1);
+  expect(result.error.cleanupIncomplete).toBe(false);
+});
+
+const reason = { requested: "snapshot-close" };
+const copy = {
+  kind: "android-snapshot-copy" as const,
+  sha256: "c".repeat(64),
+  sourcePath: "/workspace/sample.apk",
+  snapshotPath: "/workspace/snap/target.apk",
+  bytes: 36,
+};
+
+const closedHandle = (fd: number) =>
+  new OwnedFileHandle({ fd, close: async () => undefined } as FileHandle);
+
+const closeFailure = (cause: unknown) =>
+  captureJadxFailure({
+    cause,
     request: {
       operation: "inspect_android_package",
       input: { path: copy.sourcePath },
@@ -508,6 +424,14 @@ test("keeps the snapshot hash when a successful close is cancelled", () => {
     signal: AbortSignal.abort(reason),
     session: undefined,
   })();
+
+test("keeps the snapshot hash when a successful close is cancelled", () => {
+  const cancelled = new RegularFileCancelled(
+    copy.snapshotPath,
+    closedHandle(7),
+    { outcome: { kind: "completed", value: copy }, reason },
+  );
+  const error = closeFailure(cancelled);
   expect(error).toBeInstanceOf(AnalysisCancelledError);
   expect(error.cause).toBe(reason);
   expect(error.cleanupIncomplete).toBe(false);
@@ -526,42 +450,18 @@ test("keeps the snapshot hash when a successful close is cancelled", () => {
 });
 
 test("keeps the snapshot hash when cancellation wraps the finished copy", () => {
-  const reason = { requested: "snapshot-close" };
-  const copy = {
-    kind: "android-snapshot-copy" as const,
-    sha256: "b".repeat(64),
-    sourcePath: "/workspace/sample.apk",
-    snapshotPath: "/workspace/snap/target.apk",
-    bytes: 24,
-  };
   const destination = new RegularFileCancelled(
     copy.snapshotPath,
-    new OwnedFileHandle({
-      fd: 7,
-      close: async () => undefined,
-    } as FileHandle),
+    closedHandle(7),
     { outcome: { kind: "completed", value: copy }, reason },
   );
   const source = new RegularFileCleanupFailure({
     path: copy.sourcePath,
-    owner: new OwnedFileHandle({
-      fd: 8,
-      close: async () => undefined,
-    } as FileHandle),
+    owner: closedHandle(8),
     outcome: { kind: "failed", cause: destination },
     cleanupCause: new Error("source EIO"),
   });
-  const error = captureJadxFailure({
-    cause: source,
-    request: {
-      operation: "inspect_android_package",
-      input: { path: copy.sourcePath },
-    } as AndroidRequest,
-    timeout: new AbortController().signal,
-    timeoutMs: 1000,
-    signal: AbortSignal.abort(reason),
-    session: undefined,
-  })();
+  const error = closeFailure(source);
   expect(error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
   expect(error.cleanupPrimary?.cause).toBe(reason);
   expect(error.cleanupIncomplete).toBe(true);
@@ -575,20 +475,9 @@ test("keeps the snapshot hash when cancellation wraps the finished copy", () => 
 });
 
 test("classifies a nested snapshot close as cancellation", () => {
-  const reason = { requested: "snapshot-close" };
-  const copy = {
-    kind: "android-snapshot-copy" as const,
-    sha256: "a".repeat(64),
-    sourcePath: "/workspace/sample.apk",
-    snapshotPath: "/workspace/snap/target.apk",
-    bytes: 12,
-  };
   const destination = new RegularFileCleanupFailure({
     path: copy.snapshotPath,
-    owner: new OwnedFileHandle({
-      fd: 7,
-      close: async () => undefined,
-    } as FileHandle),
+    owner: closedHandle(7),
     outcome: { kind: "completed", value: copy },
     cleanupCause: new Error("dest EIO"),
     retention: { kind: "not_requested" },
@@ -596,24 +485,11 @@ test("classifies a nested snapshot close as cancellation", () => {
   });
   const source = new RegularFileCleanupFailure({
     path: copy.sourcePath,
-    owner: new OwnedFileHandle({
-      fd: 8,
-      close: async () => undefined,
-    } as FileHandle),
+    owner: closedHandle(8),
     outcome: { kind: "failed", cause: destination },
     cleanupCause: new Error("source EIO"),
   });
-  const error = captureJadxFailure({
-    cause: source,
-    request: {
-      operation: "inspect_android_package",
-      input: { path: copy.sourcePath },
-    } as AndroidRequest,
-    timeout: new AbortController().signal,
-    timeoutMs: 1000,
-    signal: AbortSignal.abort(reason),
-    session: undefined,
-  })();
+  const error = closeFailure(source);
   expect(error.cleanupPrimary).toBeInstanceOf(AnalysisCancelledError);
   expect(error.cleanupIncomplete).toBe(true);
   expect(error.cleanupResources).toEqual([copy.sourcePath, copy.snapshotPath]);

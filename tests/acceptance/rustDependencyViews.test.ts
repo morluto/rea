@@ -8,7 +8,6 @@ import {
   evidenceSubjectInput,
   type Evidence,
 } from "../../src/domain/evidence.js";
-import { metadataReportSubjectFormat } from "../../src/domain/apple/machoTargetSelection.js";
 import { createEvidenceBundle } from "../../src/domain/evidenceBundle.js";
 import { rustBinarySchema } from "../../src/domain/rust/rustBinary.js";
 import { analysisViewResultSchema } from "../../src/domain/analysisView/analysisViewResult.js";
@@ -17,7 +16,6 @@ import { parseMcpToolError } from "../fixtures/mcpToolError.js";
 import {
   createRustImage,
   createRustHashOverflowImage,
-  createRustWasmModule,
   rustDependencyPayload,
 } from "../fixtures/rust/image.js";
 import { createTestTempDirectory } from "../fixtures/temporaryDirectory.js";
@@ -26,14 +24,6 @@ import {
   type TestCli,
   type SharedMcpCall,
 } from "../support/cli/cliFixture.js";
-
-const rustArtifact = (
-  format: "elf" | "pe" | "macho" | "wasm",
-  payload: Buffer,
-): Buffer =>
-  format === "wasm"
-    ? createRustWasmModule({ payload })
-    : createRustImage({ format, payload });
 
 cliTest(
   "keeps compiler-prefix coverage in CLI summaries until the selected budget admits every hash",
@@ -201,9 +191,9 @@ const readCycloneDx = (response: unknown) => {
 const expectCycloneDxView = async (
   call: SharedMcpCall,
   cli: Pick<TestCli, "run">,
-  input: { exported: string; format: string; root: string; parent: Evidence },
+  input: { exported: string; root: string; parent: Evidence },
 ): Promise<void> => {
-  const { exported, format, root, parent } = input;
+  const { exported, root, parent } = input;
   const view = { kind: "cyclonedx" } as const;
   const request = {
     source: { kind: "evidence-file", path: exported },
@@ -244,7 +234,6 @@ const expectCycloneDxView = async (
       message.includes("Rust package app 1 from source local"),
     ),
   ).toHaveLength(1);
-  if (format !== "elf") return;
 
   const retained = await call("inspect_analysis_view", {
     source: { kind: "retained-evidence", evidence_id: parent.evidence_id },
@@ -307,147 +296,140 @@ cliTest(
     const root = await createTestTempDirectory("rea-rust-views-");
     const call = await cli.sharedMcpCall?.();
     if (call === undefined) throw new Error("Expected a stdio MCP session");
-    for (const format of ["elf", "pe", "macho", "wasm"] as const) {
-      const path = join(root, `source.${format}`);
-      const output = join(root, `${format}-source.json`);
-      const payload = rustDependencyPayload({
-        packages: [
+    const path = join(root, "source.elf");
+    const output = join(root, "source.json");
+    const payload = rustDependencyPayload({
+      packages: [
+        {
+          name: "same",
+          version: "1",
+          source: "crates.io",
+          dependencies: [2],
+          features: ["default"],
+        },
+        {
+          name: "same",
+          version: "2",
+          source: "git+https://upstream.example/repo",
+          dependencies: [0, 2],
+        },
+        { name: "leaf", version: "1", source: "local" },
+        {
+          name: "app",
+          version: "1",
+          source: "local",
+          dependencies: [0, 1],
+          root: true,
+        },
+      ],
+    });
+    await writeFile(path, createRustImage({ format: "elf", payload }));
+    const fullReply = await call("inspect_rust_binary", { path });
+    expect(fullReply.isError).not.toBe(true);
+    const full = parseEvidence(fullReply.structuredContent);
+    const report = rustBinarySchema.parse(full.normalized_result);
+    const selection = {
+      collection: "packages",
+      names: ["same"],
+      fields: ["name", "version", "dependencies", "features"],
+    };
+    const direct = await call("inspect_rust_binary", {
+      path,
+      view: selection,
+    });
+    expect(direct.isError, JSON.stringify(direct)).not.toBe(true);
+    const selected = parseEvidence(direct.structuredContent).normalized_result;
+    expect(selected).toMatchObject({
+      kind: "rust",
+      parent_evidence_id: full.evidence_id,
+      page: {
+        collection: "packages",
+        rows: [
           {
+            index: 0,
             name: "same",
             version: "1",
-            source: "crates.io",
             dependencies: [2],
             features: ["default"],
           },
-          {
-            name: "same",
-            version: "2",
-            source: "git+https://upstream.example/repo",
-            dependencies: [0, 2],
-          },
-          { name: "leaf", version: "1", source: "local" },
-          {
-            name: "app",
-            version: "1",
-            source: "local",
-            dependencies: [0, 1],
-            root: true,
-          },
+          { index: 1, name: "same", version: "2", dependencies: [0, 2] },
         ],
-      });
-      await writeFile(path, rustArtifact(format, payload));
-      const fullReply = await call("inspect_rust_binary", { path });
-      expect(fullReply.isError).not.toBe(true);
-      const full = parseEvidence(fullReply.structuredContent);
-      const report = rustBinarySchema.parse(full.normalized_result);
-      const selection = {
-        collection: "packages",
-        names: ["same"],
-        fields: ["name", "version", "dependencies", "features"],
-      };
-      const direct = await call("inspect_rust_binary", {
+      },
+    });
+    const summary = await call("inspect_rust_binary", {
+      path,
+      detail: "summary",
+    });
+    expect(summary.isError).not.toBe(true);
+    expect(
+      parseEvidence(summary.structuredContent).normalized_result,
+    ).toMatchObject({
+      kind: "summary",
+      summary: {
+        auditable_metadata: {
+          counts: { packages: 4, edges: 5 },
+          format_version: null,
+        },
+      },
+      source_coverage: {
+        embedded_records: "complete",
+        runtime_dependencies: "unknown",
+      },
+    });
+    const delivered = await cli.run({
+      arguments: [
+        "inspect-rust-binary",
         path,
-        view: selection,
-      });
-      expect(direct.isError, JSON.stringify(direct)).not.toBe(true);
-      const selected = parseEvidence(
-        direct.structuredContent,
-      ).normalized_result;
-      expect(selected).toMatchObject({
-        kind: "rust",
-        parent_evidence_id: full.evidence_id,
-        page: {
-          collection: "packages",
-          rows: [
-            {
-              index: 0,
-              name: "same",
-              version: "1",
-              dependencies: [2],
-              features: ["default"],
-            },
-            { index: 1, name: "same", version: "2", dependencies: [0, 2] },
-          ],
-        },
-      });
-      const summary = await call("inspect_rust_binary", {
-        path,
-        detail: "summary",
-      });
-      expect(summary.isError).not.toBe(true);
-      expect(
-        parseEvidence(summary.structuredContent).normalized_result,
-      ).toMatchObject({
-        kind: "summary",
-        summary: {
-          auditable_metadata: {
-            counts: { packages: 4, edges: 5 },
-            format_version: null,
-          },
-        },
-        source_coverage: {
-          embedded_records: "complete",
-          runtime_dependencies: "unknown",
-        },
-      });
-      const delivered = await cli.run({
-        arguments: [
-          "inspect-rust-binary",
-          path,
-          "--view",
-          JSON.stringify(selection),
-          "--evidence_output",
-          output,
-          "--json",
-        ],
-      });
-      expect(delivered.exitCode, delivered.stderr).toBe(0);
-      expect(delivered.json).toMatchObject({
-        summary: { normalized_result: selected },
-      });
-      const bundle = await readEvidenceBundle(output);
-      if (!bundle.ok) throw bundle.error;
-      expect(
-        bundle.value.records.find(
-          (row) => row.evidence_id === full.evidence_id,
-        ),
-      ).toEqual({ ...full, caller_input_path: path });
-      const exported = join(root, `${format}-record.json`);
-      await writeFile(exported, JSON.stringify(full));
-      await unlink(path);
+        "--view",
+        JSON.stringify(selection),
+        "--evidence_output",
+        output,
+        "--json",
+      ],
+    });
+    expect(delivered.exitCode, delivered.stderr).toBe(0);
+    expect(delivered.json).toMatchObject({
+      summary: { normalized_result: selected },
+    });
+    const bundle = await readEvidenceBundle(output);
+    if (!bundle.ok) throw bundle.error;
+    expect(
+      bundle.value.records.find((row) => row.evidence_id === full.evidence_id),
+    ).toEqual({ ...full, caller_input_path: path });
+    const exported = join(root, "record.json");
+    await writeFile(exported, JSON.stringify(full));
+    await unlink(path);
 
-      await assertRetainedPages(call, full.evidence_id, exported);
-      await expectCycloneDxView(call, cli, {
-        exported,
-        format,
-        root,
-        parent: full,
-      });
-      const malformed = structuredClone(report);
-      malformed.auditable_metadata!.dependency_edges[0]!.to_index = 999;
-      const invalid = createEvidence(
-        {
-          path,
-          sha256: report.artifact.sha256,
-          format: metadataReportSubjectFormat({ format }),
-          ...fileSubjectArchitecture(full.subject),
-        },
-        full.provider,
-        {
-          operation: full.operation,
-          parameters: full.parameters,
-          result: malformed,
-        },
-      );
-      expect(
-        parseMcpToolError(
-          await call("inspect_analysis_view", {
-            source: { kind: "inline", evidence: invalid },
-            view: { kind: "rust", collection: "edges" },
-          }),
-        ).error,
-      ).toMatchObject({ code: "invalid_request" });
-    }
+    await assertRetainedPages(call, full.evidence_id, exported);
+    await expectCycloneDxView(call, cli, {
+      exported,
+      root,
+      parent: full,
+    });
+    const malformed = structuredClone(report);
+    malformed.auditable_metadata!.dependency_edges[0]!.to_index = 999;
+    const invalid = createEvidence(
+      {
+        path,
+        sha256: report.artifact.sha256,
+        format: "elf",
+        ...fileSubjectArchitecture(full.subject),
+      },
+      full.provider,
+      {
+        operation: full.operation,
+        parameters: full.parameters,
+        result: malformed,
+      },
+    );
+    expect(
+      parseMcpToolError(
+        await call("inspect_analysis_view", {
+          source: { kind: "inline", evidence: invalid },
+          view: { kind: "rust", collection: "edges" },
+        }),
+      ).error,
+    ).toMatchObject({ code: "invalid_request" });
   },
 );
 

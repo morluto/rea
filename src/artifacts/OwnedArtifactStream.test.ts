@@ -4,6 +4,8 @@ import { finished } from "node:stream/promises";
 import { setImmediate } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 
+import { closedAfterTest } from "../../tests/support/closedAfterTest.js";
+
 import { buildGodotPck } from "../../tests/fixtures/godotPck.js";
 import { renameOpenParent } from "../../tests/fixtures/renameOpenParent.js";
 import { createTestTempDirectory } from "../../tests/fixtures/temporaryDirectory.js";
@@ -211,19 +213,15 @@ it("retires an empty member that the consumer destroys immediately", async () =>
   const root = await createTestTempDirectory("rea-empty-member-close-");
   const path = join(root, "carrier.pck");
   await writeFile(path, emptyGodot.fixture());
-  const reader = new GodotPckArtifactReader(path);
-  try {
-    for await (const entry of reader.entries()) {
-      const output = await reader.open(entry);
-      output.destroy();
-      await reader.close();
-      expect(output.closed).toBe(true);
-      return;
-    }
-    throw new Error("Expected one empty carrier member");
-  } finally {
+  const reader = closedAfterTest(new GodotPckArtifactReader(path));
+  for await (const entry of reader.entries()) {
+    const output = await reader.open(entry);
+    output.destroy();
     await reader.close();
+    expect(output.closed).toBe(true);
+    return;
   }
+  throw new Error("Expected one empty carrier member");
 });
 
 it.for(standaloneReaders)(

@@ -1,9 +1,11 @@
-import { shortReadAfterStreamFileSystem } from "../../../tests/fixtures/firmwareShortReadFileSystem.js";
+import { artifactRangeReads } from "../../../tests/fixtures/artifactRangeReads.js";
 import { expectXmlElementDepthRefusal } from "../../../tests/support/expectXmlElementDepthRefusal.js";
 import { createHash } from "node:crypto";
-import { lstat, open, realpath, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+
+import { closedAfterTest } from "../../../tests/support/closedAfterTest.js";
 import {
   AnalysisArtifactChangedError,
   AnalysisCancelledError,
@@ -18,6 +20,31 @@ import { createTestTempDirectory } from "../../../tests/fixtures/temporaryDirect
 import { FirmwareVectorTableProvider } from "./FirmwareVectorTableProvider.js";
 import { expectAdjustableBudgetRefusal } from "../../../tests/support/expectAdjustableBudgetRefusal.js";
 
+const vectorImage = () => {
+  const image = Buffer.alloc(128);
+  image.writeUInt32LE(0x20010000, 0);
+  image.writeUInt32LE(0x08000081, 4);
+  return image;
+};
+
+const request = async (
+  image: Buffer,
+  options: Readonly<Record<string, unknown>> = {},
+) => {
+  const dir = await createTestTempDirectory("rea-fw-vt-");
+  const path = join(dir, "fw.bin");
+  await writeFile(path, image);
+  return inspectFirmwareVectorTableInputSchema.parse({
+    path,
+    architecture: "armv7-m",
+    base_address: "0x08000000",
+    ...options,
+  });
+};
+
+const interruptSvd = (interruptName: string, peripheral: string) =>
+  `<device><peripherals><peripheral><name>${peripheral}</name><interrupt>${interruptName}<value>0</value></interrupt></peripheral></peripherals></device>`;
+
 describe("FirmwareVectorTableProvider", () => {
   it("streams whole-file SHA-256 and reads only the bounded vector-table slice at non-zero offsets", async () => {
     const dir = await createTestTempDirectory("rea-fw-vt-slice-");
@@ -29,36 +56,8 @@ describe("FirmwareVectorTableProvider", () => {
     await writeFile(fwPath, image);
     const expectedSha256 = createHash("sha256").update(image).digest("hex");
 
-    const positionalLengths: number[] = [];
-    let maxBufferBytes = 0;
-    const provider = new FirmwareVectorTableProvider({
-      fileSystem: {
-        lstat: (path) => lstat(path, { bigint: true }),
-        realpath,
-        open: async (path, flags, mode) => {
-          const handle = await open(path, flags, mode);
-          const originalRead = handle.read.bind(handle);
-          handle.read = (async (
-            buffer: Buffer,
-            bufOffset?: number | null,
-            length?: number | null,
-            position?: number | bigint | null,
-          ) => {
-            if (buffer.length > maxBufferBytes) maxBufferBytes = buffer.length;
-            if (typeof position === "number" && position === offset) {
-              positionalLengths.push(length ?? 0);
-            }
-            return originalRead(
-              buffer,
-              bufOffset ?? 0,
-              length ?? buffer.length,
-              position ?? null,
-            );
-          }) as typeof handle.read;
-          return handle;
-        },
-      },
-    });
+    const probe = artifactRangeReads();
+    const provider = new FirmwareVectorTableProvider(probe);
 
     const input = inspectFirmwareVectorTableInputSchema.parse({
       path: fwPath,
@@ -79,314 +78,190 @@ describe("FirmwareVectorTableProvider", () => {
     });
     expect(res.value.vector_table_address).toBe("0x8020080");
     expect(res.value.reset_code_address).toBe("0x8020100");
-    expect(maxBufferBytes).toBeLessThanOrEqual(65536);
-    expect(positionalLengths).toEqual([68]);
+    expect(probe.maxBufferBytes).toBeLessThanOrEqual(65536);
+    expect(probe.reads).toEqual([{ offset, length: 68 }]);
+    expect(probe.handles.map((file) => file.fd)).toEqual([-1]);
   });
 
-  it("returns typed resource, integrity, and cancellation failures", async () => {
-    const dir = await createTestTempDirectory("rea-fw-vt-failures-");
-    const fwPath = join(dir, "fw.bin");
-    const image = Buffer.alloc(128, 0);
-    image.writeUInt32LE(0x20010000, 0);
-    image.writeUInt32LE(0x08000081, 4);
-    await writeFile(fwPath, image);
-
-    const provider = new FirmwareVectorTableProvider();
-
-    const tooSmall = await provider.inspect(
-      inspectFirmwareVectorTableInputSchema.parse({
-        path: fwPath,
-        architecture: "armv7-m",
-        base_address: "0x08000000",
-        max_file_bytes: 32,
-      }),
-    );
-    const { error: sizeError, projected: projectedTooSmall } =
-      expectAdjustableBudgetRefusal(
-        tooSmall,
-        "inspect_firmware_vector_table",
-        "file-size",
-      );
-    expect(sizeError.remediationAction).toBeUndefined();
-    expect(projectedTooSmall.details).toMatchObject({
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_file_bytes",
-        effective_value: 32,
-        required_value: 128,
-        unit: "bytes",
-        applies_at: "next_call",
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        operation: "inspect_firmware_vector_table",
-        control: "max_file_bytes",
-        effective_value: 32,
-        required_value: 128,
-      },
-    });
-
-    const tooManyNodes = await provider.inspect(
-      inspectFirmwareVectorTableInputSchema.parse({
-        path: fwPath,
-        architecture: "armv7-m",
-        base_address: "0x08000000",
-        svd_xml:
-          "<device><peripherals><peripheral><name>TIM2</name><interrupt><name>TIM2</name><value>0</value></interrupt></peripheral></peripherals></device>",
+  it.each([
+    {
+      control: "max_file_bytes",
+      options: { max_file_bytes: 32 },
+      limit: { effective_value: 32, required_value: 128 },
+      unit: "bytes",
+    },
+    {
+      control: "max_svd_xml_nodes",
+      options: {
         max_svd_xml_nodes: 3,
-      }),
-    );
-    const { error: nodeError, projected: projectedNodes } =
-      expectAdjustableBudgetRefusal(
-        tooManyNodes,
+        svd_xml: interruptSvd("<name>TIM2</name>", "TIM2"),
+      },
+      limit: { effective_value: 3 },
+      unit: "count",
+    },
+    ...["<name>IRQ0</name>", ""].map((interruptName) => ({
+      control: "max_svd_expanded_chars",
+      options: {
+        max_svd_expanded_chars: 64,
+        svd_xml: interruptSvd(interruptName, "U".repeat(128)),
+      },
+      limit: { effective_value: 64 },
+      unit: "count",
+    })),
+  ])(
+    "refuses $control as an adjustable budget %#",
+    async ({ control, options, limit, unit }) => {
+      const provider = closedAfterTest(new FirmwareVectorTableProvider());
+      const { error, projected } = expectAdjustableBudgetRefusal(
+        await provider.inspect(await request(vectorImage(), options)),
         "inspect_firmware_vector_table",
-        "max_svd_xml_nodes",
+        control,
       );
-    expect(nodeError.remediationAction).toBeUndefined();
-    expect(projectedNodes.details).toMatchObject({
-      limit: {
-        control_kind: "parameter",
-        parameter: "max_svd_xml_nodes",
-        effective_value: 3,
-        unit: "count",
-        applies_at: "next_call",
-      },
-      refusal: {
-        kind: "adjustable_budget",
-        operation: "inspect_firmware_vector_table",
-        control: "max_svd_xml_nodes",
-        effective_value: 3,
-      },
-    });
-
-    const longName = "U".repeat(128);
-    for (const svdXml of [
-      `<device><peripherals><peripheral><name>${longName}</name><interrupt><name>IRQ0</name><value>0</value></interrupt></peripheral></peripherals></device>`,
-      `<device><peripherals><peripheral><name>${longName}</name><interrupt><value>0</value></interrupt></peripheral></peripherals></device>`,
-    ]) {
-      const expandedRefusal = await provider.inspect(
-        inspectFirmwareVectorTableInputSchema.parse({
-          path: fwPath,
-          architecture: "armv7-m",
-          base_address: "0x08000000",
-          svd_xml: svdXml,
-          max_svd_expanded_chars: 64,
-        }),
-      );
-      const { error: expansionError, projected: projectedExpanded } =
-        expectAdjustableBudgetRefusal(
-          expandedRefusal,
-          "inspect_firmware_vector_table",
-          "max_svd_expanded_chars",
-        );
-      expect(expansionError.remediationAction).toBeUndefined();
-      expect(projectedExpanded.details).toMatchObject({
+      expect(error.remediationAction).toBeUndefined();
+      expect(projected.details).toMatchObject({
         limit: {
           control_kind: "parameter",
-          parameter: "max_svd_expanded_chars",
-          effective_value: 64,
-          unit: "count",
+          parameter: control,
+          unit,
           applies_at: "next_call",
+          ...limit,
         },
         refusal: {
           kind: "adjustable_budget",
           operation: "inspect_firmware_vector_table",
-          control: "max_svd_expanded_chars",
-          effective_value: 64,
+          control,
+          ...limit,
         },
       });
-    }
+    },
+  );
 
-    const abortReason = { reason: "caller-aborted-vector-read" };
-    const cancelled = await provider.inspect(
-      inspectFirmwareVectorTableInputSchema.parse({
-        path: fwPath,
-        architecture: "armv7-m",
-        base_address: "0x08000000",
-      }),
-      { signal: AbortSignal.abort(abortReason) },
-    );
-    if (cancelled.ok) throw new Error("Expected cancellation");
-    expect(cancelled.error).toBeInstanceOf(AnalysisCancelledError);
-    expect(cancelled.error.cause).toBe(abortReason);
-
-    const shortReadProvider = new FirmwareVectorTableProvider({
-      fileSystem: shortReadAfterStreamFileSystem(),
+  it("returns the caller's reason when a read is cancelled", async () => {
+    const provider = closedAfterTest(new FirmwareVectorTableProvider());
+    const reason = { reason: "caller-aborted-vector-read" };
+    const result = await provider.inspect(await request(vectorImage()), {
+      signal: AbortSignal.abort(reason),
     });
-    const integrityRes = await shortReadProvider.inspect(
-      inspectFirmwareVectorTableInputSchema.parse({
-        path: fwPath,
-        architecture: "armv7-m",
-        base_address: "0x08000000",
-        vector_table_offset: 64,
-        max_entries: 8,
-      }),
+    if (result.ok) throw new Error("Expected cancellation");
+    expect(result.error).toBeInstanceOf(AnalysisCancelledError);
+    expect(result.error.cause).toBe(reason);
+  });
+
+  it("reports a short read as a changed artifact and closes the file", async () => {
+    const fault = artifactRangeReads(0);
+    const provider = closedAfterTest(new FirmwareVectorTableProvider(fault));
+    const result = await provider.inspect(
+      await request(vectorImage(), { vector_table_offset: 64, max_entries: 8 }),
     );
-    await shortReadProvider.close();
-    await provider.close();
-    if (integrityRes.ok) throw new Error("Expected read-coverage failure");
-    expect(integrityRes.error).toBeInstanceOf(AnalysisArtifactChangedError);
+    expect(fault.reads).toMatchObject([{ offset: 64 }]);
+    expect(fault.handles.map((file) => file.fd)).toEqual([-1]);
+    if (result.ok) throw new Error("Expected read-coverage failure");
+    expect(result.error).toBeInstanceOf(AnalysisArtifactChangedError);
   });
 
   it("reports a deep well-formed svd_xml as the XML element-depth ceiling", async () => {
-    const dir = await createTestTempDirectory("rea-fw-vt-xml-depth-");
-    const fwPath = join(dir, "fw.bin");
-    const image = Buffer.alloc(128, 0);
-    image.writeUInt32LE(0x20010000, 0);
-    image.writeUInt32LE(0x08000081, 4);
-    await writeFile(fwPath, image);
-    const provider = new FirmwareVectorTableProvider();
-    try {
-      const result = await provider.inspect(
-        inspectFirmwareVectorTableInputSchema.parse({
-          path: fwPath,
-          architecture: "armv7-m",
-          base_address: "0x08000000",
-          svd_xml: `<device>${"<a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}x${"</a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}</device>`,
-        }),
-      );
-      if (
-        result.ok ||
-        !(result.error instanceof AnalysisResourceConstraintError)
-      )
-        throw new Error("expected the XML depth ceiling");
-      expectXmlElementDepthRefusal(
-        result.error,
-        `XML element depth exceeds ${String(XML_ELEMENT_DEPTH_LIMIT)}. This release has no runtime override for this ceiling.`,
-      );
-    } finally {
-      await provider.close();
-    }
-  });
-
-  it("attributes rejected svd_xml, out-of-file vector_table_offset, and address overflow to caller inputs while keeping short images at offset 0 as target failures", async () => {
-    const dir = await createTestTempDirectory("rea-fw-vt-inputs-");
-    const fwPath = join(dir, "fw.bin");
-    const shortPath = join(dir, "short.bin");
-    const image = Buffer.alloc(128, 0);
-    image.writeUInt32LE(0x20010000, 0);
-    image.writeUInt32LE(0x08000081, 4);
-    await writeFile(fwPath, image);
-    await writeFile(shortPath, Buffer.alloc(4, 0));
-
-    const provider = new FirmwareVectorTableProvider();
-
-    for (const badSvd of [
-      "<wrong/>",
-      '<!DOCTYPE device SYSTEM "x.dtd"><device/>',
-    ]) {
-      const svdRes = await provider.inspect(
-        inspectFirmwareVectorTableInputSchema.parse({
-          path: fwPath,
-          architecture: "armv7-m",
-          base_address: "0x08000000",
-          svd_xml: badSvd,
-        }),
-      );
-      if (svdRes.ok || !(svdRes.error instanceof AnalysisInputError))
-        throw new Error("Expected svd_xml AnalysisInputError");
-      const projected = projectAnalysisError(svdRes.error);
-      expect(projected.code).toBe("invalid_request");
-      expect(projected.category).toBe("invalid_input");
-      expect(projected.remediation.action).toContain("svd_xml");
-      expect(projected.details).toMatchObject({
-        operation: "inspect_firmware_vector_table",
-        issues: [{ path: ["svd_xml"], reason: "invalid_format" }],
-        related_parameters: ["svd_xml"],
-      });
-    }
-
-    const offsetRes = await provider.inspect(
-      inspectFirmwareVectorTableInputSchema.parse({
-        path: fwPath,
-        architecture: "armv7-m",
-        base_address: "0x08000000",
-        vector_table_offset: 124,
+    const provider = closedAfterTest(new FirmwareVectorTableProvider());
+    const result = await provider.inspect(
+      await request(vectorImage(), {
+        svd_xml: `<device>${"<a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}x${"</a>".repeat(XML_ELEMENT_DEPTH_LIMIT)}</device>`,
       }),
     );
-    if (offsetRes.ok || !(offsetRes.error instanceof AnalysisInputError))
-      throw new Error("Expected vector_table_offset AnalysisInputError");
-    const projectedOffset = projectAnalysisError(offsetRes.error);
-    expect(projectedOffset.code).toBe("invalid_request");
-    expect(projectedOffset.remediation.action).toContain(
-      "Pass a 4-byte aligned vector_table_offset between 0 and 120",
+    if (result.ok || !(result.error instanceof AnalysisResourceConstraintError))
+      throw new Error("expected the XML depth ceiling");
+    expectXmlElementDepthRefusal(
+      result.error,
+      `XML element depth exceeds ${String(XML_ELEMENT_DEPTH_LIMIT)}. This release has no runtime override for this ceiling.`,
     );
-    expect(projectedOffset.details).toMatchObject({
-      issues: [
-        {
-          path: ["vector_table_offset"],
-          reason: "out_of_range",
-          maximum: 120,
-        },
-      ],
-      related_parameters: ["vector_table_offset"],
-    });
+  });
 
-    const overflowRes = await provider.inspect(
-      inspectFirmwareVectorTableInputSchema.parse({
-        path: fwPath,
+  it.each([
+    {
+      name: "an SVD with another root",
+      options: { svd_xml: "<wrong/>" },
+      issue: { path: ["svd_xml"], reason: "invalid_format" },
+      action: "svd_xml",
+    },
+    {
+      name: "an SVD with a DOCTYPE",
+      options: { svd_xml: '<!DOCTYPE device SYSTEM "x.dtd"><device/>' },
+      issue: { path: ["svd_xml"], reason: "invalid_format" },
+      action: "svd_xml",
+    },
+    {
+      name: "a table offset past the image",
+      options: { vector_table_offset: 124 },
+      issue: {
+        path: ["vector_table_offset"],
+        reason: "out_of_range",
+        maximum: 120,
+      },
+      action: "Pass a 4-byte aligned vector_table_offset between 0 and 120",
+    },
+    {
+      name: "a table address past 32 bits",
+      options: {
         architecture: "riscv",
         base_address: "0xfffffff8",
         vector_table_offset: 16,
-      }),
-    );
-    if (overflowRes.ok || !(overflowRes.error instanceof AnalysisInputError))
-      throw new Error("Expected overflow AnalysisInputError");
-    expect(projectAnalysisError(overflowRes.error).details).toMatchObject({
-      issues: [{ path: ["vector_table_offset"], reason: "out_of_range" }],
-      related_parameters: ["base_address", "vector_table_offset"],
-    });
-
-    const shortRes = await provider.inspect(
-      inspectFirmwareVectorTableInputSchema.parse({
-        path: shortPath,
-        architecture: "armv7-m",
-        base_address: "0x08000000",
-      }),
-    );
-    if (shortRes.ok) throw new Error("Expected short target failure");
-    expect(shortRes.error).toBeInstanceOf(AnalysisTargetFailureError);
-
-    const avr8Path = join(dir, "avr8.bin");
-    await writeFile(avr8Path, Buffer.alloc(8, 0));
-    const avrOffRes = await provider.inspect(
-      inspectFirmwareVectorTableInputSchema.parse({
-        path: avr8Path,
+      },
+      issue: { path: ["vector_table_offset"], reason: "out_of_range" },
+      related: ["base_address", "vector_table_offset"],
+      action: "vector_table_offset",
+    },
+    {
+      name: "an AVR table offset past the image",
+      image: Buffer.alloc(8),
+      options: {
         architecture: "avr",
         base_address: "0x00000000",
         vector_table_offset: 8,
-      }),
-    );
-    if (avrOffRes.ok || !(avrOffRes.error instanceof AnalysisInputError))
-      throw new Error("Expected AVR offset AnalysisInputError");
-    const projectedAvrOff = projectAnalysisError(avrOffRes.error);
-    expect(projectedAvrOff.remediation.action).toContain(
-      "Pass a 2-byte aligned vector_table_offset between 0 and 6",
-    );
-    expect(projectedAvrOff.details).toMatchObject({
-      issues: [{ path: ["vector_table_offset"], maximum: 6 }],
-    });
+      },
+      issue: { path: ["vector_table_offset"], maximum: 6 },
+      action: "Pass a 2-byte aligned vector_table_offset between 0 and 6",
+    },
+  ])(
+    "attributes $name to the caller's input",
+    async ({ image = vectorImage(), options, issue, related, action }) => {
+      const provider = closedAfterTest(new FirmwareVectorTableProvider());
+      const result = await provider.inspect(await request(image, options));
+      if (result.ok || !(result.error instanceof AnalysisInputError))
+        throw new Error("Expected an input error");
+      expect(projectAnalysisError(result.error)).toMatchObject({
+        code: "invalid_request",
+        category: "invalid_input",
+        remediation: { action: expect.stringContaining(action) },
+        details: {
+          operation: "inspect_firmware_vector_table",
+          issues: [issue],
+          related_parameters: related ?? issue.path,
+        },
+      });
+    },
+  );
 
-    const armFarPath = join(dir, "arm_far.bin");
-    const armFar = Buffer.alloc(0x1024, 0xff);
-    armFar.writeUInt32LE(0xe59f_fffc, 0x1c);
-    armFar.writeUInt32LE(0x0000_8000, 0x1020);
-    await writeFile(armFarPath, armFar);
-    const armFarRes = await provider.inspect(
-      inspectFirmwareVectorTableInputSchema.parse({
-        path: armFarPath,
+  it("reports an image too short for a table at offset 0 as a target failure", async () => {
+    const provider = closedAfterTest(new FirmwareVectorTableProvider());
+    const result = await provider.inspect(await request(Buffer.alloc(4)));
+    if (result.ok) throw new Error("Expected short target failure");
+    expect(result.error).toBeInstanceOf(AnalysisTargetFailureError);
+  });
+
+  it("reads an ARM literal target far past the vector table", async () => {
+    const provider = closedAfterTest(new FirmwareVectorTableProvider());
+    const image = Buffer.alloc(0x1024, 0xff);
+    image.writeUInt32LE(0xe59f_fffc, 0x1c);
+    image.writeUInt32LE(0x0000_8000, 0x1020);
+    const result = await provider.inspect(
+      await request(image, {
         architecture: "arm-a-r",
         base_address: "0x00000000",
       }),
     );
-    await provider.close();
-    expect(armFarRes.ok).toBe(true);
-    if (armFarRes.ok) {
-      expect(armFarRes.value.arm_ar_slots[7]).toMatchObject({
-        name: "FIQ",
-        literal_pool_address: "0x1020",
-        target_code_address: "0x8000",
-      });
-    }
+    if (!result.ok) throw result.error;
+    expect(result.value.arm_ar_slots[7]).toMatchObject({
+      name: "FIQ",
+      literal_pool_address: "0x1020",
+      target_code_address: "0x8000",
+    });
   });
 });

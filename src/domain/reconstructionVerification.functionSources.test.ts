@@ -25,7 +25,7 @@ import {
   functionDossierFixture,
   functionSnapshotFixture,
 } from "./functionDossierEvidence.fixture.js";
-import { verifyReconstruction } from "./reconstructionVerification.js";
+import { verifyReconstruction } from "../../tests/support/verifyReconstruction.js";
 const dossier = jsonValueSchema.parse(
   functionDossierFixture("return 0;", "0x1000", []),
 );

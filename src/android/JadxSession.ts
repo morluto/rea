@@ -1,3 +1,4 @@
+import { androidJnaSymbols } from "../domain/android/androidJnaBindings.js";
 import { addAbortListener } from "node:events";
 import { throwIfJadxInterrupted } from "./JadxInterruption.js";
 import { OwnedMcpClient } from "../process/OwnedMcpClient.js";
@@ -36,7 +37,10 @@ import {
   type AndroidJniLibraries,
 } from "./AndroidJniLibraries.js";
 import type { ArtifactResourceScope } from "../resources/index.js";
-import { jadxOperationTimeoutGuidance } from "./JadxOperationTimeout.js";
+import {
+  JADX_STARTUP_HANDSHAKE_MS,
+  jadxOperationTimeoutGuidance,
+} from "./JadxOperationTimeout.js";
 import { JadxMcpTransport, type JadxLauncher } from "./JadxMcpTransport.js";
 import {
   parseJadxClassPage,
@@ -170,7 +174,9 @@ export class JadxSession {
       throwIfJadxInterrupted(signal);
       this.transport.beginOperation();
       if (!this.#connected) {
-        await this.#client.connect(this.transport, { timeout: 30_000 });
+        await this.#client.connect(this.transport, {
+          timeout: JADX_STARTUP_HANDSHAKE_MS,
+        });
         this.#connected = true;
       }
       const server = this.#client.getServerVersion();
@@ -250,10 +256,12 @@ export class JadxSession {
                     this.#nativeInventory = inventory;
                   return inventory;
                 },
-                libraries: async () => {
+                libraries: async (inventory) => {
+                  const jnaSymbols = androidJnaSymbols(inventory);
                   const key = JSON.stringify({
                     abis: request.input.abis,
                     library_paths: request.input.library_paths,
+                    jna_symbols: [...jnaSymbols],
                   });
                   if (this.#nativeLibraries?.key === key) {
                     if (this.#jniObservation !== undefined)
@@ -268,6 +276,7 @@ export class JadxSession {
                     snapshot,
                     apkSha256: target.sha256,
                     selection: request.input,
+                    jnaSymbols,
                     resources: context.resources,
                     signal,
                     environment: this.zipEnvironment,

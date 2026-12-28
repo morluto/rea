@@ -335,15 +335,20 @@ with the original directory range and each path's own entry locations. These
 rows are included in the metadata budget. A present empty root remains distinct
 from an absent resource data directory (`directory: null`, `directories: []`).
 
+Some files hold two leaves with the same type, name and language, such as the
+two version resources in Microsoft's `System.ValueTuple.dll`. REA lists each leaf
+in stored order with its own `index` and does not choose the one Windows would
+load.
+
 RT_GROUP_ICON records expose original image descriptors and RT_ICON candidates.
-A reference resolves only when an icon with the same numeric ID and language
-exists. Missing references, other-language candidates and declared-size mismatch
-remain explicit. Encoded dimensions are preserved (zero denotes 256 pixels).
+A reference resolves only when exactly one icon with the same numeric ID and
+language exists. Missing references, repeated or other-language candidates and
+declared-size mismatch remain explicit. Encoded dimensions are preserved (zero denotes 256 pixels).
 This is static reference inspection; no image decoding, language fallback,
 resource loading or selected-file execution occurs.
 
 An absent resource data directory is a complete empty inventory. Headers follow
-[PE header admission](#pe-header-admission). Truncated tables, cycles, duplicate sibling identities, unbacked or
+[PE header admission](#pe-header-admission). Truncated tables, cycles, duplicate sibling types or names, unbacked or
 ambiguous RVA mappings, nonidentical overlapping ranges and unsupported tree
 shapes fail explicitly, rather than returning partial inventories. Exact shared
 payload ranges are supported. The supported tree has three levels: type, name,
@@ -357,7 +362,11 @@ to 8 MiB (maximum 256 MiB). CLI options are `--max-file-bytes`,
 `--max-entries` and `--max-metadata-bytes`. Exceeding any budget fails without
 truncation.
 Parser refusals report the exhausted limit and enforced maximum in
-`details.reported_limits`.
+`details.reported_limits`. For `max_entries`, `lower_bound` counts entries
+already examined plus the current directory when later directories may add
+more. At the final language directory, the complete count is known and
+`details.limit.required_value` gives the retry value if it fits. A count
+above 65,536 reports `fixed_ceiling` and omits `details.limit`.
 Large Evidence envelopes may require a caller-configured MCP transport receive
 buffer because envelope copies add overhead. Requests honor cancellation during
 snapshot reading, directory traversal and payload hashing. The operation reads
@@ -534,10 +543,14 @@ reads as UTF-16BE one byte later.
 past EOF fail. A string that touches a window edge which is not a file edge
 carries `window_edge` (`start`, `end` or `both`) because it may continue
 outside the window. This includes a window edge that splits a UTF-8 character
-or a UTF-16 code unit next to the string. A `value` keeps at most 256 characters and then carries
-`value_truncated: true`; its `offset`, `byte_length` and `length` still cover
-the whole string. SHA-256 always covers the whole file. File identity, size and
-timestamps are checked across the read.
+or a UTF-16 code unit next to the string. A split UTF-16 unit counts only
+when the visible byte permits a printable Latin-1 character. A visible high
+byte must be zero. A visible low byte must be printable.
+
+A `value` keeps at most 256 characters and then carries `value_truncated: true`.
+Its `offset`, `byte_length` and `length` still cover the whole string. SHA-256
+always covers the whole file. File identity, size and timestamps are checked
+across the read.
 
 A window may retain at most 32,768 strings. A larger one fails with a capacity
 error whose `details.limit` names `length` and gives a known fitting window
@@ -694,7 +707,9 @@ A PE export directory `Size` below its 40-byte table is read at its RVA and
 reported in `header_anomalies`; `Size` still bounds forwarder strings. See
 [PE header admission](#pe-header-admission).
 PE export tables and strings use file-backed headers and declared section
-content. A name's terminating NUL must also fit within those mapped bytes.
+content. A nonempty address, name pointer or name ordinal table with a zero
+RVA makes the directory malformed. Empty tables can have zero RVAs.
+A name's terminating NUL must also fit within those mapped bytes.
 PE export names are bounded null-terminated byte strings and may continue
 across adjacent file-backed section mappings when the virtual bytes are
 unambiguous. Gaps, zero-fill and conflicting mappings remain unreadable names.

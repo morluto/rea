@@ -1,9 +1,27 @@
-const evidenceInputs = new WeakSet<object>();
+import { z } from "zod";
 
-export const markEvidenceInput = <T extends object>(schema: T): T => {
-  evidenceInputs.add(schema);
-  return schema;
+import { getEvidenceInputContract } from "../domain/evidenceInputContract.js";
+
+const registrations = new WeakMap<object, z.ZodType>();
+
+export const registerToolInput = <T extends object>(
+  input: T,
+  schema: z.ZodType,
+): T => {
+  registrations.set(input, schema);
+  return input;
 };
 
-export const canReferenceInlineEvidence = (schema: unknown): boolean =>
-  typeof schema === "object" && schema !== null && evidenceInputs.has(schema);
+export const toolInputRegistration = (input: unknown) => {
+  if (input instanceof z.ZodType)
+    return { schema: input, canReferenceEvidence: false };
+  if (typeof input !== "object" || input === null) return undefined;
+  const schema = registrations.get(input);
+  return schema === undefined
+    ? undefined
+    : {
+        schema,
+        canReferenceEvidence:
+          getEvidenceInputContract(schema).hasEvidenceReferenceAlternative,
+      };
+};

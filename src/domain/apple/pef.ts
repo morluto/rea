@@ -1,6 +1,7 @@
 import { BinaryReader } from "../binaryContainer.js";
 import { decodeLimit, truncatedInput } from "../parseFailure.js";
 import { decodeUtf8PreservingBomOrNull } from "../strictUtf8.js";
+import { unaccountedBytes } from "../unaccountedBytes.js";
 import { byteToHex } from "../../kernel/byteToHex.js";
 
 const FORMAT = "apple-pef";
@@ -447,10 +448,11 @@ const parseLoaderSection = (
   containerSectionCount: number,
   loaderBytes: Buffer,
   notes: Notes,
+  loaderFileOffset: number,
 ): PefLoaderFacts | null => {
   if (loaderBytes.length < PEF_LOADER_HEADER_BYTES) {
     notes.add(
-      "PEF loader section is truncated before the 56-byte loader header.",
+      `PEF loader section ${sectionIndex} at file offset ${loaderFileOffset} is truncated before the 56-byte loader header: ${loaderBytes.length} byte(s) are available and ${PEF_LOADER_HEADER_BYTES} byte(s) are required.`,
     );
     return null;
   }
@@ -546,7 +548,9 @@ const parseLoaderSection = (
     ),
   );
   if (availableRelocationHeaders < relocSectionCount)
-    notes.add("PEF relocation header table is truncated.");
+    notes.add(
+      `PEF relocation header table at file offset ${loaderFileOffset + relocationHeadersOffset} is truncated: ${Math.max(0, loaderBytes.length - relocationHeadersOffset)} byte(s) are available and ${relocSectionCount * PEF_RELOC_HEADER_BYTES} byte(s) are required.`,
+    );
   for (let index = 0; index < availableRelocationHeaders; index++) {
     const header = relocationHeadersOffset + index * PEF_RELOC_HEADER_BYTES;
     const blocks = loaderReader.u32(header + 4);
@@ -587,7 +591,9 @@ const parseLoaderSection = (
     ),
   );
   if (availableLibraries < importedLibraryCount)
-    notes.add("PEF loader imported library table is truncated.");
+    notes.add(
+      `PEF loader imported library table at file offset ${loaderFileOffset + PEF_LOADER_HEADER_BYTES} is truncated: ${Math.max(0, loaderBytes.length - PEF_LOADER_HEADER_BYTES)} byte(s) are available and ${importedLibraryCount * PEF_IMPORTED_LIBRARY_BYTES} byte(s) are required.`,
+    );
 
   const librariesToRead = Math.min(
     availableLibraries,
@@ -654,7 +660,9 @@ const parseLoaderSection = (
         )
       : 0;
   if (availableImportedSymbols < totalImportedSymbolCount)
-    notes.add("PEF loader imported symbol table is truncated.");
+    notes.add(
+      `PEF loader imported symbol table at file offset ${loaderFileOffset + importedSymbolsOffset} is truncated: ${Math.max(0, loaderBytes.length - importedSymbolsOffset)} byte(s) are available and ${totalImportedSymbolCount * PEF_IMPORTED_SYMBOL_BYTES} byte(s) are required.`,
+    );
 
   const importedSymbolsToRead = Math.min(
     availableImportedSymbols,
@@ -713,7 +721,13 @@ const parseLoaderSection = (
     exportKeyOffset > loaderBytes.length ||
     exportSymbolOffset > loaderBytes.length
   ) {
-    notes.add("PEF loader export table is truncated.");
+    const exportTableEnd =
+      exportSymbolOffset + exportedSymbolCount * PEF_EXPORTED_SYMBOL_BYTES;
+    notes.add(
+      exportHashOffset < PEF_LOADER_HEADER_BYTES
+        ? `PEF loader export table at loader offset ${exportHashOffset} overlaps the ${PEF_LOADER_HEADER_BYTES}-byte loader header (${loaderBytes.length} byte(s) available in loader section at file offset ${loaderFileOffset}).`
+        : `PEF loader export table at file offset ${loaderFileOffset + exportHashOffset} is truncated: ${Math.max(0, loaderBytes.length - exportHashOffset)} byte(s) are available and ${exportTableEnd - exportHashOffset} byte(s) are required.`,
+    );
   } else if (exportedSymbolCount > 0) {
     const availableExportedSymbols = Math.min(
       exportedSymbolCount,
@@ -722,7 +736,9 @@ const parseLoaderSection = (
       ),
     );
     if (availableExportedSymbols < exportedSymbolCount)
-      notes.add("PEF loader export table is truncated.");
+      notes.add(
+        `PEF loader export symbol table at file offset ${loaderFileOffset + exportSymbolOffset} is truncated: ${Math.max(0, loaderBytes.length - exportSymbolOffset)} byte(s) are available and ${exportedSymbolCount * PEF_EXPORTED_SYMBOL_BYTES} byte(s) are required.`,
+      );
 
     const exportedSymbolsToRead = Math.min(
       availableExportedSymbols,
@@ -1129,17 +1145,19 @@ export const inspectApplePef = async (
         sectionCount,
         loaderBytes,
         notes,
+        firstLoader.container_offset,
       );
     }
   }
 
-  const headerEnd = hasNamedSection
-    ? minSectionDataOffset !== undefined &&
-      minSectionDataOffset <= source.length &&
-      minSectionDataOffset - sectionTableEnd <= PEF_MAX_LOADER_BYTES
+  const headerEnd =
+    minSectionDataOffset !== undefined &&
+    minSectionDataOffset <= source.length &&
+    minSectionDataOffset - sectionTableEnd <= PEF_MAX_LOADER_BYTES
       ? minSectionDataOffset
-      : sectionTableEnd + maxResolvedNameEnd
-    : sectionTableEnd;
+      : hasNamedSection
+        ? sectionTableEnd + maxResolvedNameEnd
+        : sectionTableEnd;
 
   const entries: PefEntryFact[] = [
     {
@@ -1186,13 +1204,19 @@ export const inspectApplePef = async (
     });
   }
 
-  const describedEnd = entries.reduce(
-    (end, entry) => Math.max(end, entry.offset + entry.length),
+  const unaccounted = unaccountedBytes(
     0,
+    source.length,
+    entries
+      .filter((entry) => entry.offset < source.length)
+      .map((entry) => ({
+        offset: entry.offset,
+        size: Math.min(entry.length, source.length - entry.offset),
+      })),
   );
-  if (describedEnd < source.length)
+  if (unaccounted.bytes > 0)
     notes.add(
-      `${String(source.length - describedEnd)} byte(s) after the PEF header and section data, starting at offset ${String(describedEnd)}, were not exposed as entries.`,
+      `${String(unaccounted.bytes)} byte(s) outside the PEF header and section data, starting at offset ${String(unaccounted.firstOffset)}, were not exposed as entries.`,
     );
 
   return {

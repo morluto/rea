@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { artifactComparisonResultSchema } from "../artifactComparison.js";
+import {
+  artifactComparisonReportHeaderSchema,
+  artifactComparisonResultSchema,
+  type ArtifactComparisonResult,
+} from "../artifactComparison.js";
 import { ok } from "../result.js";
 import {
   completeSummaryView,
@@ -9,8 +13,16 @@ import {
   boundedViewLimitations,
   byteBoundedItemsPage,
 } from "./analysisViewCoverage.js";
-import { createReportProjector } from "./analysisViewParent.js";
-import type { SummaryAnalysisView } from "./analysisViewShape.js";
+import { invalidAnalysisView } from "./analysisViewErrors.js";
+import {
+  createReportArrayReader,
+  type AnalysisViewParent,
+} from "./analysisViewParent.js";
+import {
+  ownedView,
+  type AdmittedView,
+  type SummaryAnalysisView,
+} from "./analysisViewShape.js";
 import {
   byteBoundedItemsPageOwner,
   selectByteBoundedViewRows,
@@ -34,48 +46,86 @@ export const artifactComparisonPageViewResultSchema = z.strictObject({
   byte_limited: z.boolean(),
 });
 
-export const projectArtifactComparisonView = createReportProjector(
-  artifactComparisonResultSchema,
-  ["summary", "artifact-comparison"],
-  "Use summary for counts, artifact-comparison for change rows, or evidence-json for the complete comparison.",
-  (
-    parent,
-    view:
-      | SummaryAnalysisView
-      | z.output<typeof artifactComparisonViewRequestSchema>,
-    report,
-  ) => {
-    const context = {
-      ...viewParentIdentity(parent, "compare_artifacts"),
-      artifact: null,
-      limitations: boundedViewLimitations(parent, report.limitations),
-      unknowns: [],
-    };
-    if (view.kind === "summary")
-      return completeSummaryView(context, view, {
-        status: report.status,
-        counts: report.summary,
-        left_manifest_id: report.left_manifest_id,
-        right_manifest_id: report.right_manifest_id,
-        retained_changes: report.changes.length,
-      });
-    const envelope = {
-      ...context,
-      kind: view.kind,
-      view,
-      status: report.status,
-    };
-    const page = selectByteBoundedViewRows(
-      report.changes,
-      view,
-      { matches: undefined, project: (row) => row },
-      byteBoundedItemsPageOwner(
-        parent.evidenceId,
-        "artifact comparison",
-        envelope,
-      ),
+type ArtifactComparisonView =
+  | SummaryAnalysisView
+  | z.output<typeof artifactComparisonViewRequestSchema>;
+
+const readArtifactComparison = createReportArrayReader<
+  "changes",
+  ArtifactComparisonResult
+>({
+  schema: artifactComparisonResultSchema,
+  header: artifactComparisonReportHeaderSchema,
+  field: "changes",
+  row: artifactComparisonResultSchema.shape.changes.element,
+});
+
+function* projectArtifactComparisonViewSteps(
+  parent: AnalysisViewParent,
+  admitted: AdmittedView,
+) {
+  const view = ownedView<ArtifactComparisonView>(
+    admitted,
+    "summary",
+    "artifact-comparison",
+  );
+  if (view === undefined)
+    return invalidAnalysisView(
+      "Use summary for counts, artifact-comparison for change rows, or evidence-json for the complete comparison.",
     );
-    if (!page.ok) return page;
-    return ok(byteBoundedItemsPage(envelope, page.value));
-  },
-);
+  const result = yield* readArtifactComparison(parent);
+  if (!result.ok) return result;
+  const report = result.value;
+  const context = {
+    ...viewParentIdentity(parent, "compare_artifacts"),
+    artifact: null,
+    limitations: boundedViewLimitations(parent, report.limitations),
+    unknowns: [],
+  };
+  if (view.kind === "summary")
+    return completeSummaryView(context, view, {
+      status: report.status,
+      counts: report.summary,
+      left_manifest_id: report.left_manifest_id,
+      right_manifest_id: report.right_manifest_id,
+      retained_changes: report.changes.length,
+    });
+  const envelope = {
+    ...context,
+    kind: view.kind,
+    view,
+    status: report.status,
+  };
+  const page = selectByteBoundedViewRows(
+    report.changes,
+    view,
+    { matches: undefined, project: (row) => row },
+    byteBoundedItemsPageOwner(
+      parent.evidenceId,
+      "artifact comparison",
+      envelope,
+    ),
+  );
+  if (!page.ok) return page;
+  return ok(byteBoundedItemsPage(envelope, page.value));
+}
+
+export function* prepareArtifactComparisonProjector(
+  parent: AnalysisViewParent,
+  view: ArtifactComparisonView,
+) {
+  if (parent.operation !== "compare_artifacts") return undefined;
+  const result = yield* projectArtifactComparisonViewSteps(parent, view);
+  yield;
+  return () => result;
+}
+
+export const projectArtifactComparisonView = (
+  parent: AnalysisViewParent,
+  view: AdmittedView,
+) => {
+  const steps = projectArtifactComparisonViewSteps(parent, view);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+};

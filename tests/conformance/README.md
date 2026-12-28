@@ -1,12 +1,20 @@
 # Source-built conformance fixtures
 
-These sources are deliberately small semantic oracles for REA providers. On a
-fresh checkout, run `npm ci` to install the verifier dependencies. Run
-`npm run verify:fixtures` on macOS or Linux to compile them into the ignored
-`build/conformance/` directory, emit a hash-and-toolchain manifest, and verify
-their platform-native symbols and strings with local command-line tools. The
-portable C, version, and large-inventory fixtures build as Mach-O on macOS and
-ELF on Linux; Objective-C, Swift, and N-API-like fixtures remain macOS-only.
+These sources provide known symbols, strings, and other facts for provider
+tests. Run `npm ci` from the repository root. Install the platform tools
+before running `npm run verify:fixtures`:
+
+- macOS: Clang and the macOS SDK, found through `xcrun`. Swift fixtures
+  also require `swiftc`.
+- Linux: a C compiler. Use `cc` on `PATH` or select a compiler with `CC`.
+  The builder uses `which` to find compiler names. An explicit compiler path
+  in `CC` skips that lookup.
+- Both platforms: `file`, `nm`, and `strings` on `PATH`.
+
+The verifier builds the fixtures in ignored `build/conformance/`, records
+hashes and toolchain versions in a manifest, and checks symbols and strings.
+C fixtures produce Mach-O on macOS and ELF on Linux. Objective-C, Swift,
+and N-API-like fixtures are macOS-only.
 
 For a custom output directory, set `REA_CONFORMANCE_BUILD` to a new or empty
 directory under `build/`, or one from a previous fixture build. Run
@@ -24,11 +32,12 @@ stripped variants by `npm run verify:ghidra`. It fixes local functions, external
 `puts` linkage, defined strings, and writable/executable memory needed to prove
 the read-only Ghidra inventory contracts without committing a binary.
 
-`scripts/create-ghidra-windows-fixture.mjs` separately emits a deterministic,
-ignored native x86-64 PE application for the controlled Windows Ghidra P0 lane.
-The generator and fixed SHA-256 are versioned; the `.exe` is never committed or
-executed. `npm run verify:ghidra:windows` uses it to verify the admitted read-only operation inventory,
-digest linkage, transport, and cleanup on the self-hosted real-Ghidra runner.
+`scripts/create-ghidra-windows-fixture.mjs` generates PE applications and DLLs
+for x86-64, x86, ARM, and ARM64. The x86-64 application is the default for
+`npm run verify:ghidra:windows`. The verifier reads the generated file without
+executing it and checks its SHA-256 against the Ghidra session and runtime
+records. It also checks the read-only operation inventory, transport, and
+cleanup on the self-hosted Windows runner.
 
 The C fixture fixes a known call chain and strings. The version pair fixes an
 added symbol, changed string, and changed call relationship. The generated

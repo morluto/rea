@@ -17,11 +17,11 @@ export interface TextAddressLocation {
   readonly instructionAddressOccurrences: number;
 }
 
-export const transformProviderText = (
+export function* transformProviderTextSteps(
   text: string,
   assembly: boolean,
-  transform: (code: string, offset: number) => string,
-): string | null => {
+  transform: (code: string, offset: number) => Generator<void, string>,
+): Generator<void, string | null> {
   let output = "";
   let codeStart = 0;
   let index = 0;
@@ -30,7 +30,7 @@ export const transformProviderText = (
     const next = text[index + 1];
     if (current === '"' || current === "'") {
       if (current === '"' && isRawStringStart(text, index)) return null;
-      output += transform(text.slice(codeStart, index), codeStart);
+      output += yield* transform(text.slice(codeStart, index), codeStart);
       const quote = current;
       const literalStart = index++;
       let closed = false;
@@ -53,7 +53,7 @@ export const transformProviderText = (
       continue;
     }
     if (current === "/" && (next === "/" || next === "*")) {
-      output += transform(text.slice(codeStart, index), codeStart);
+      output += yield* transform(text.slice(codeStart, index), codeStart);
       const commentStart = index;
       if (next === "/") {
         index += 2;
@@ -69,7 +69,7 @@ export const transformProviderText = (
       continue;
     }
     if (assembly && current === ";") {
-      output += transform(text.slice(codeStart, index), codeStart);
+      output += yield* transform(text.slice(codeStart, index), codeStart);
       const commentStart = index;
       while (index < text.length && text[index] !== "\n") index += 1;
       output += text.slice(commentStart, index);
@@ -79,9 +79,9 @@ export const transformProviderText = (
     if (current === "`") return null;
     index += 1;
   }
-  output += transform(text.slice(codeStart), codeStart);
+  output += yield* transform(text.slice(codeStart), codeStart);
   return output;
-};
+}
 
 const isRawStringStart = (text: string, quoteIndex: number): boolean => {
   let markerIndex = quoteIndex - 1;
@@ -130,9 +130,11 @@ const isWhitespace = (character: string | undefined): boolean =>
 export const createTextAddressLocator = (
   text: string,
   assembly: boolean,
+  architecture: string | null,
 ): ((tokenOffset: number) => TextAddressLocation) => {
   const empty = emptyAddressLocation();
   if (!assembly) return () => empty;
+  const qualified = { ...empty, isAddressSpaceQualified: true };
   let lineStart = -1;
   let lineEnd = -1;
   let locations = new Map<number, TextAddressLocation>();
@@ -141,15 +143,25 @@ export const createTextAddressLocator = (
       lineStart = text.lastIndexOf("\n", tokenOffset - 1) + 1;
       const newline = text.indexOf("\n", tokenOffset);
       lineEnd = newline < 0 ? text.length : newline;
-      locations = parseAssemblyLine(text.slice(lineStart, lineEnd), lineStart);
+      locations = parseAssemblyLine(
+        text.slice(lineStart, lineEnd),
+        lineStart,
+        architecture,
+      );
     }
-    return locations.get(tokenOffset) ?? empty;
+    return (
+      locations.get(tokenOffset) ??
+      (hasAddressSpaceQualifier(text, lineStart, tokenOffset)
+        ? qualified
+        : empty)
+    );
   };
 };
 
 const parseAssemblyLine = (
   line: string,
   lineStart: number,
+  architecture: string | null,
 ): Map<number, TextAddressLocation> => {
   const locations = new Map<number, TextAddressLocation>();
   const prefix = /^(\s*)(0x[0-9a-f]+):\s*/iu.exec(line);
@@ -158,7 +170,11 @@ const parseAssemblyLine = (
   const instructionAddress = parseAddress((prefix[2] ?? "").toLowerCase());
   const instructionStart = prefix[0].length;
   const instruction = line.slice(instructionStart);
-  const mnemonic = /^([a-z][a-z0-9_.]*)\b/iu.exec(instruction)?.[1];
+  const mnemonicPattern =
+    architecture === "mips"
+      ? /^(_?[a-z][a-z0-9_.]*)\b/iu
+      : /^([a-z][a-z0-9_.]*)\b/iu;
+  const mnemonic = mnemonicPattern.exec(instruction)?.[1];
   const lowerMnemonic = mnemonic?.toLowerCase() ?? "";
   const operandsStart =
     instructionStart + (mnemonic?.length ?? instruction.length);
