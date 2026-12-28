@@ -59,6 +59,7 @@ it("delivers tracked package files and Nix checks through sparse container build
     "-z",
     "--",
     ...files,
+    "patches",
   ]);
   for (const [file, job, target] of [
     ["real-client-registration.yml", "scoped-catalog", "clients"],
@@ -101,10 +102,11 @@ it("delivers tracked package files and Nix checks through sparse container build
       "package.json",
       "package-lock.json",
       "native/windows/src/addon.cc",
-      "patches/release-please.patch",
       archive,
       "src/main.ts",
-      ...(target === "nix" ? ["flake.nix", "nix/package.nix"] : []),
+      ...(target === "nix"
+        ? ["flake.nix", "nix/package.nix"]
+        : ["website/README.md"]),
     ];
     const root = await filteredCheckout(rules, [
       ...inputs,

@@ -71,6 +71,7 @@ jobs:
             /*
             !/docs/
             !/website/
+            /website/README.md
             /website/public/assets/licenses/
             !/src/**/*.test.ts
             !/tests/
