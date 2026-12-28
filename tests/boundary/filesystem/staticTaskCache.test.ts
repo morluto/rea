@@ -123,16 +123,15 @@ const runtimeEmit = async () => {
 
 const runTurbo = (
   root: string,
-  task: string,
+  tasks: string | readonly string[],
   cacheDirectory: string,
-  dryRun = false,
-  env = process.env,
+  { dryRun, env }: { dryRun?: boolean; env?: NodeJS.ProcessEnv } = {},
 ) =>
   execute(
     turbo,
     [
       "run",
-      task,
+      ...(typeof tasks === "string" ? [tasks] : tasks),
       ...(dryRun ? ["--dry=json"] : ["--output-logs=errors-only"]),
       "--cache=local:rw,remote:r",
       "--cache-dir",
@@ -142,14 +141,17 @@ const runTurbo = (
     env,
   );
 
-const taskHash = (root: string, task: string, cacheDirectory: string) => {
-  const result = runTurbo(root, task, cacheDirectory, true);
+const taskHashes = (
+  root: string,
+  names: readonly string[],
+  cacheDirectory: string,
+) => {
+  const result = runTurbo(root, names, cacheDirectory, { dryRun: true });
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
   const { tasks } = dryRunSchema.parse(JSON.parse(result.stdout));
-  const entry = tasks.find(({ taskId }) => taskId === task);
-  if (entry === undefined) throw new Error(`Turbo omitted task ${task}`);
-  return entry.hash;
+  expect(tasks.map(({ taskId }) => taskId).sort()).toEqual([...names].sort());
+  return new Map(tasks.map(({ taskId, hash }) => [taskId, hash]));
 };
 
 it.skipIf(process.platform === "win32")(
@@ -182,11 +184,11 @@ it.skipIf(process.platform === "win32")(
       'sample = "TODO: example text"\n',
     );
     await writeFile(python, "#!/bin/sh\nprintf '[]\\n'\n", { mode: 0o755 });
-    const warm = runTurbo(root, "scan:todos", cache, false, env);
+    const warm = runTurbo(root, "scan:todos", cache, { env });
     expect(warm.status, warm.stdout + warm.stderr).toBe(0);
 
     await writeFile(python, "#!/bin/sh\nexit 1\n");
-    const degraded = runTurbo(root, "scan:todos", cache, false, env);
+    const degraded = runTurbo(root, "scan:todos", cache, { env });
     const output = degraded.stdout + degraded.stderr;
     expect(degraded.status, output).toBe(1);
     expect(output).toContain("bridge/sample.py:1");
@@ -573,14 +575,13 @@ const compilerTest = it.extend(
     await workflowGit(root, ["init", "--initial-branch=main"]);
     await workflowGit(root, ["add", "."]);
     await workflowGit(root, ["commit", "-m", "test: seed compiler cache"]);
-    const hashes = new Map<string, string>();
     for (const task of compilerTasks) {
       const cold = runTurbo(root, task, cache);
       expect(cold.error).toBeUndefined();
       expect(cold.status, cold.stdout + cold.stderr).toBe(0);
       expect(cold.stdout).toMatch(/Cached:\s+0 cached/u);
-      hashes.set(task, taskHash(root, task, cache));
     }
+    const hashes = taskHashes(root, compilerTasks, cache);
     await writeFile(
       join(root, "docs/guide.md"),
       "# Documentation-only change\n",
@@ -612,28 +613,29 @@ compilerTest.for(compilerCases)(
     });
     await linkCompilerDependencies(root);
     await cp(compilerBaseline.cache, cache, { recursive: true });
+    expect(taskHashes(root, compilerTasks, cache)).toEqual(hashes);
     for (const task of compilerTasks) {
-      expect(taskHash(root, task, cache)).toBe(hashes.get(task));
       const warm = runTurbo(root, task, cache);
       expect(warm.status, warm.stdout + warm.stderr).toBe(0);
       expect(warm.stdout).toMatch(/Cached:\s+1 cached/u);
     }
     await writeFile(join(root, path), content);
+    const changed = taskHashes(root, compilerTasks, cache);
     for (const task of compilerTasks) {
       const result = runTurbo(root, task, cache);
       expect(result.error).toBeUndefined();
       if (task === "typecheck") {
         expect(result.status, result.stdout + result.stderr).toBeGreaterThan(0);
         expect(result.stdout + result.stderr).toContain(diagnostic);
-        expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
+        expect(changed.get(task)).not.toBe(hashes.get(task));
       } else if (invalidatesCompile) {
         expect(result.status, result.stdout + result.stderr).toBe(0);
         expect(result.stdout).toMatch(/Cached:\s+0 cached/u);
-        expect(taskHash(root, task, cache)).not.toBe(hashes.get(task));
+        expect(changed.get(task)).not.toBe(hashes.get(task));
       } else {
         expect(result.status, result.stdout + result.stderr).toBe(0);
         expect(result.stdout).toMatch(/Cached:\s+1 cached/u);
-        expect(taskHash(root, task, cache)).toBe(hashes.get(task));
+        expect(changed.get(task)).toBe(hashes.get(task));
       }
     }
   },
@@ -645,15 +647,14 @@ it("invalidates checker task hashes for Node, ignore, and VitePress config chang
   await mkdir(join(root, "docs/.vitepress"), { recursive: true });
   await mkdir(join(root, "src"), { recursive: true });
   await mkdir(join(root, "tests"), { recursive: true });
+  const otherTasks = ["jscpd", "metadata:check", "scan:todos"];
+  const tasks = [...otherTasks, "knip"];
   await writeTaskFixture(
     root,
-    ["jscpd", "knip", "metadata:check", "scan:todos"],
-    {
-      jscpd: 'node -e "process.exit(0)"',
-      knip: 'node -e "process.exit(0)"',
-      "metadata:check": 'node -e "process.exit(0)"',
-      "scan:todos": 'node -e "process.exit(0)"',
-    },
+    tasks,
+    Object.fromEntries(
+      tasks.map((name) => [name, 'node -e "process.exit(0)"']),
+    ),
   );
   await writeFile(join(root, ".nvmrc"), "24.18.0\n");
   await writeFile(join(root, ".npmrc"), "engine-strict=true\n");
@@ -675,55 +676,48 @@ it("invalidates checker task hashes for Node, ignore, and VitePress config chang
     'export { value } from "./helper.mjs";\n',
   );
 
-  const initial = new Map<string, string>();
-  for (const task of ["jscpd", "knip", "metadata:check", "scan:todos"])
-    initial.set(task, taskHash(root, task, cache));
+  const hashes = () => taskHashes(root, tasks, cache);
+  const initial = hashes();
 
   await writeFile(join(root, ".nvmrc"), "24.19.0\n");
-  for (const task of ["jscpd", "metadata:check", "scan:todos"])
-    expect(
-      taskHash(root, task, cache),
-      `${task} must hash the Node pin`,
-    ).not.toBe(initial.get(task));
+  const nodePin = hashes();
+  for (const task of otherTasks)
+    expect(nodePin.get(task), `${task} must hash the Node pin`).not.toBe(
+      initial.get(task),
+    );
   await writeFile(join(root, ".nvmrc"), "24.18.0\n");
 
   await writeFile(join(root, ".npmrc"), "engine-strict=false\n");
-  for (const task of ["jscpd", "knip", "metadata:check", "scan:todos"])
-    expect(
-      taskHash(root, task, cache),
-      `${task} must hash npm settings`,
-    ).not.toBe(initial.get(task));
-  await writeFile(join(root, ".npmrc"), "engine-strict=true\n");
-  for (const task of ["jscpd", "metadata:check", "scan:todos"])
-    expect(taskHash(root, task, cache), `${task} restores after Node pin`).toBe(
+  const npmSettings = hashes();
+  for (const task of tasks)
+    expect(npmSettings.get(task), `${task} must hash npm settings`).not.toBe(
       initial.get(task),
     );
+  await writeFile(join(root, ".npmrc"), "engine-strict=true\n");
+  expect(hashes()).toEqual(initial);
 
   await writeFile(join(root, ".gitignore"), ".cache/\ncoverage/\n");
+  const ignore = hashes();
   for (const task of ["jscpd", "knip"])
-    expect(taskHash(root, task, cache), `${task} must hash gitignore`).not.toBe(
+    expect(ignore.get(task), `${task} must hash gitignore`).not.toBe(
       initial.get(task),
     );
   await writeFile(join(root, ".gitignore"), ".cache/\n");
-  for (const task of ["jscpd", "knip"])
-    expect(
-      taskHash(root, task, cache),
-      `${task} restores after gitignore`,
-    ).toBe(initial.get(task));
+  expect(hashes()).toEqual(initial);
 
   await writeFile(
     join(root, "docs/.vitepress/config.ts"),
     "export const configRevision = 2;\n",
   );
   expect(
-    taskHash(root, "knip", cache),
+    hashes().get("knip"),
     "knip must hash its configured VitePress entry",
   ).not.toBe(initial.get("knip"));
   await writeFile(join(root, "docs/.vitepress/config.ts"), vitePressEntry);
 
   for (const helper of ownedHelpers) {
     await writeFile(join(root, helper), "export const value = 2;\n");
-    expect(taskHash(root, "knip", cache), helper).not.toBe(initial.get("knip"));
+    expect(hashes().get("knip"), helper).not.toBe(initial.get("knip"));
     await writeFile(join(root, helper), initialHelper);
   }
   await mkdir(join(root, "docs/.vitepress/dist"), { recursive: true });
@@ -731,18 +725,18 @@ it("invalidates checker task hashes for Node, ignore, and VitePress config chang
     join(root, "docs/.vitepress/dist/bundle.js"),
     "export const value = 1;\n",
   );
-  expect(taskHash(root, "knip", cache)).toBe(initial.get("knip"));
+  expect(hashes().get("knip")).toBe(initial.get("knip"));
 
   await writeFile(join(root, "vitest.config.ts"), "export {};\n");
+  const vitestConfig = hashes();
   expect(
-    taskHash(root, "knip", cache),
+    vitestConfig.get("knip"),
     "knip must hash vitest.config.ts so unused sequencer imports invalidate the cache",
   ).not.toBe(initial.get("knip"));
-  for (const task of ["jscpd", "metadata:check", "scan:todos"])
-    expect(
-      taskHash(root, task, cache),
-      `${task} must ignore vitest.config.ts`,
-    ).toBe(initial.get(task));
+  for (const task of otherTasks)
+    expect(vitestConfig.get(task), `${task} must ignore vitest.config.ts`).toBe(
+      initial.get(task),
+    );
 });
 
 it.skipIf(resolveTypeScriptCompiler().name !== "tsrs")(
