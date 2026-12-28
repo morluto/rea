@@ -288,6 +288,7 @@ export const PATH_SCOPES = {
     "src/server/debuggerToolBindings.ts",
     "tests/boundary/mcp/rizin*.test.ts",
     "tests/boundary/mcp/debuggerExternalMutationLifecycleMcp.test.ts",
+    "tests/fixtures/canonicalOutputSchema.ts",
     "tests/fixtures/debuggerMcp.ts",
     "tests/boundary/providers/CutterBridge*.test.ts",
     "tests/boundary/providers/cutterBridgeProducer.test.ts",
