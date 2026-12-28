@@ -759,6 +759,7 @@
 * **ci:** keep a restorable cache generation across duplicate saves ([#21751](https://github.com/morluto/rea/issues/21751)) ([df1c3b0](https://github.com/morluto/rea/commit/df1c3b00eed147c7c27875920287341f786e2412))
 * **ci:** keep affected Windows tests with package verification ([#24460](https://github.com/morluto/rea/issues/24460)) ([ec0e50d](https://github.com/morluto/rea/commit/ec0e50dba0771a17ad85ed856b87117192c296bb))
 * **ci:** keep bare lifecycle hooks with their target scripts ([#21796](https://github.com/morluto/rea/issues/21796)) ([53c51dd](https://github.com/morluto/rea/commit/53c51dd21e60f23f0176e2877c70a6c767aa565e))
+* **ci:** keep canonical schema types available to mutation checks ([#26370](https://github.com/morluto/rea/issues/26370)) ([7ca2bcd](https://github.com/morluto/rea/commit/7ca2bcd80d5f5c3fe39087cf7101a4aba5347049))
 * **ci:** keep carriage returns in job names from splitting timing rows ([#21661](https://github.com/morluto/rea/issues/21661)) ([d257365](https://github.com/morluto/rea/commit/d257365702a65d722d63ccbd589fa2eab663fe32))
 * **ci:** keep detailed duplication checks on the code lane ([#21913](https://github.com/morluto/rea/issues/21913)) ([71e3b22](https://github.com/morluto/rea/commit/71e3b224893193f008ed65b6971a8804715ee4ea))
 * **ci:** keep division after a function expression out of regex scanning ([#21464](https://github.com/morluto/rea/issues/21464)) ([80bd608](https://github.com/morluto/rea/commit/80bd6083b8a88674ff3c0805440c6bcd1f7d783f))
