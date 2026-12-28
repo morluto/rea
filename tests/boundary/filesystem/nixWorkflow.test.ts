@@ -3,6 +3,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 
 import { planTestSelection } from "../../../scripts/ci/test-selection.mjs";
+import { executeWorkflowFixture } from "../../support/workflowGit.js";
 import { readWorkflow, stepsSchema } from "../../support/workflowSteps.js";
 
 const checks = [
@@ -63,22 +64,60 @@ it.each([
   },
 );
 
-it("requests both VM outputs in one build, even when the derivations already exist", async () => {
+it("builds both VM outputs together and propagates lookup and build failures", async () => {
   const { jobs } = z
     .object({ jobs: z.object({ check: z.object({ steps: stepsSchema }) }) })
     .parse(await readWorkflow("nix.yml"));
   const command = jobs.check.steps.find((step) =>
     step.run?.includes("docker run"),
   )?.run;
-  expect(command).toContain(
-    "home_vm=$(nix path-info --derivation --file nix/test-home-manager.nix vm)",
+  const shell = command?.match(
+    / bash (-[a-z]+) '[^']*?\n\s*(\w+=\$\(nix path-info[^']*)'/u,
   );
-  expect(command).toContain(
-    "system_vm=$(nix path-info --derivation --no-write-lock-file .#nixos-test)",
-  );
-  expect(command).toContain(
-    'nix build --no-link -L "$home_vm^*" "$system_vm^*"',
-  );
+  const flags = z.string().parse(shell?.[1]);
+  const guests = z.string().parse(shell?.[2]);
+  const run = (fault = "") =>
+    executeWorkflowFixture("bash", [
+      flags,
+      `
+        PATH=
+        nix() {
+          case "$*" in
+            "path-info "*"--derivation "*"nix/test-home-manager.nix vm")
+              if [[ $fault == home ]]; then return 13; fi
+              echo /nix/store/home.drv ;;
+            "path-info "*"--derivation "*".#nixos-test")
+              if [[ $fault == system ]]; then return 17; fi
+              if [[ $fault == duplicate ]]; then echo /nix/store/home.drv
+              else echo /nix/store/system.drv; fi ;;
+            "build "*)
+              echo "$*"
+              if [[ $fault == build ]]; then return 19; fi ;;
+            *) return 23 ;;
+          esac
+        }
+        fault=$1
+        ${guests}
+      `,
+      "guest-check",
+      fault,
+    ]);
+  const { stdout } = await run();
+  const builds = stdout.split("\n").filter((line) => line.startsWith("build "));
+  expect(builds).toHaveLength(1);
+  expect(
+    builds[0]!
+      .split(" ")
+      .filter((arg) => arg.startsWith("/"))
+      .sort(),
+  ).toEqual(["/nix/store/home.drv^*", "/nix/store/system.drv^*"]);
+  for (const [fault, code] of [
+    ["home", 13],
+    ["system", 17],
+    ["duplicate", 1],
+    ["build", 19],
+  ] as const)
+    await expect(run(fault)).rejects.toMatchObject({ code });
 });
 
 it("focuses portable tests only for known Nix checks with all owners present", () => {

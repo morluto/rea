@@ -91,7 +91,12 @@ jobs:
             system_vm=$(nix path-info --derivation --no-write-lock-file .#nixos-test)
             test "$home_vm" != "$system_vm"
             time nix build --no-link -L "$home_vm^*" "$system_vm^*"
-            if [[ -r /sys/fs/cgroup/memory.peak ]]; then
+            if [[ -r /sys/fs/cgroup/memory.peak && -r /sys/fs/cgroup/memory.stat ]]; then
               printf "Peak container memory %s bytes\n" "$(</sys/fs/cgroup/memory.peak)"
+              while read -r kind bytes; do
+                case "$kind" in
+                  anon|file) printf "Post-build %s memory %s bytes\n" "$kind" "$bytes" ;;
+                esac
+              done < /sys/fs/cgroup/memory.stat
             fi
           '
