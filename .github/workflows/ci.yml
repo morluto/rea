@@ -295,40 +295,25 @@ jobs:
         with:
           fetch-depth: ${{ (github.event_name == 'pull_request' || (github.event_name == 'push' && inputs.source_sha == '')) && 2 || 1 }}
           sparse-checkout-cone-mode: false
-          sparse-checkout: &portable-paths |
+          sparse-checkout: &static-paths |
             /*
-            ${{ github.job != 'static' && github.job != 'static-deep' && '!/docs/*.md' || '' }}
-            /docs/apk-signature.md
-            /docs/ci-analysis.md
-            ${{ github.job != 'static' && github.job != 'static-deep' && '!/scripts/verify/advertised-schemas/tools/' || '' }}
-            ${{ github.job != 'static' && github.job != 'static-deep' && '!/docs/guides/' || '' }}
-            /docs/guides/runtime/process-capture.md
-            /docs/guides/web/browser-scenario-contract.md
-            ${{ github.job != 'static' && github.job != 'static-deep' && '!/scripts/*website*.py' || '' }}
-            ${{ github.job != 'static' && github.job != 'static-deep' && '!/website/public/' || '' }}
-            /website/public/assets/*.js
-            /website/public/assets/licenses/
-            /website/public/examples/
             !/docs/assets/**/*.jpg
             !/docs/assets/*.png
-            ${{ github.job != 'static' && '!/docs/releases/*.contributions.json' || '' }}
             !/website/artwork/*.png
             !/website/locales/*/messages.po
             !/website/locales/messages.pot
             !/website/public/assets/**/*.jpg
             !/website/public/assets/**/*.mp4
             !/website/public/contributors/avatars.png
-            ${{ (github.job == needs.changes.outputs.test_shard_job || (github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'selected')) && needs.changes.outputs.test_shard_checkout && fromJSON(needs.changes.outputs.test_shard_checkout) || '' }}
-            ${{ github.job == 'test-source' && needs.changes.outputs.test_source_checkout && fromJSON(needs.changes.outputs.test_source_checkout) || '' }}
-            ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
-            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS && '!/**/*.test.ts' || '' }}
-            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS || '' }}
-            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS && env.SHARD_INPUTS || '' }}
-            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE != 'selected' && env.APPLE_COMPILER_CHECKOUT && env.APPLE_PACKAGED_CHECKOUT && '!/**/*.test.ts' || '' }}
-            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == env.APPLE_COMPILER_SUITE && env.APPLE_COMPILER_CHECKOUT && fromJSON(env.APPLE_COMPILER_CHECKOUT) || '' }}
-            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'tests' && env.APPLE_PACKAGED_CHECKOUT && fromJSON(env.APPLE_PACKAGED_CHECKOUT) || '' }}
-            ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'portable' && '!/**/*.test.ts' || '' }}
-            ${{ github.job == 'windows-curated' && (env.NATIVE_SUITE == 'capabilities' || env.NATIVE_SUITE == 'package') && needs.changes.outputs.test_windows_checkout && fromJSON(needs.changes.outputs.test_windows_checkout) || '' }}
+            ${{ github.job != 'static' && '!/CHANGELOG.md' || '' }}
+            ${{ github.job != 'static' && '!/.cursor-plugin/' || '' }}
+            ${{ github.job != 'static' && '!/assets/' || '' }}
+            ${{ github.job != 'static' && '!/licenses/' || '' }}
+            ${{ github.job != 'static' && '!/docs/**/*.md' || '' }}
+            ${{ github.job != 'static' && '!/docs/releases/*.contributions.json' || '' }}
+            ${{ github.job != 'static' && '!/scripts/verify/advertised-schemas/tools/' || '' }}
+            ${{ github.job != 'static' && '!/scripts/*website*.py' || '' }}
+            ${{ github.job != 'static' && '!/website/public/**/*.html' || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -467,9 +452,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: &portable-checkout
+        with: &static-checkout
           sparse-checkout-cone-mode: false
-          sparse-checkout: *portable-paths
+          sparse-checkout: *static-paths
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -559,7 +544,39 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: *portable-checkout
+        with: &portable-checkout
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+            !/docs/*.md
+            /docs/apk-signature.md
+            /docs/ci-analysis.md
+            !/scripts/verify/advertised-schemas/tools/
+            !/docs/guides/
+            /docs/guides/runtime/process-capture.md
+            /docs/guides/web/browser-scenario-contract.md
+            !/scripts/*website*.py
+            !/website/public/
+            /website/public/assets/*.js
+            /website/public/assets/licenses/
+            /website/public/examples/
+            !/docs/assets/**/*.jpg
+            !/docs/assets/*.png
+            !/docs/releases/*.contributions.json
+            !/website/artwork/*.png
+            !/website/locales/*/messages.po
+            !/website/locales/messages.pot
+            ${{ (github.job == needs.changes.outputs.test_shard_job || (github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'selected')) && needs.changes.outputs.test_shard_checkout && fromJSON(needs.changes.outputs.test_shard_checkout) || '' }}
+            ${{ github.job == 'test-source' && needs.changes.outputs.test_source_checkout && fromJSON(needs.changes.outputs.test_source_checkout) || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS && '!/**/*.test.ts' || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS || '' }}
+            ${{ github.job == needs.changes.outputs.test_shard_job && env.SHARD_TESTS && env.SHARD_INPUTS || '' }}
+            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE != 'selected' && env.APPLE_COMPILER_CHECKOUT && env.APPLE_PACKAGED_CHECKOUT && '!/**/*.test.ts' || '' }}
+            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == env.APPLE_COMPILER_SUITE && env.APPLE_COMPILER_CHECKOUT && fromJSON(env.APPLE_COMPILER_CHECKOUT) || '' }}
+            ${{ github.job == 'apple-artifacts' && env.NATIVE_SUITE == 'tests' && env.APPLE_PACKAGED_CHECKOUT && fromJSON(env.APPLE_PACKAGED_CHECKOUT) || '' }}
+            ${{ github.job == 'windows-curated' && env.NATIVE_SUITE == 'portable' && '!/**/*.test.ts' || '' }}
+            ${{ github.job == 'windows-curated' && (env.NATIVE_SUITE == 'capabilities' || env.NATIVE_SUITE == 'package') && needs.changes.outputs.test_windows_checkout && fromJSON(needs.changes.outputs.test_windows_checkout) || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -1599,6 +1616,10 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.suite == 'typecheck'
+        with: *static-checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.suite != 'typecheck'
         with: *portable-checkout
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

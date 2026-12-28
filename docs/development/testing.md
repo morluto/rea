@@ -1419,16 +1419,18 @@ Git summarizes the staged changes against each baseline. This fetches missing
 versions together, including changed media, so the checker can read the old
 source without a separate request per file.
 
-The build and deep static jobs skip release contribution records and keep
-every test for platform detection, Knip and test discovery. The build job
-keeps the VitePress configuration for Knip and skips the other documentation,
-website, changelog, plugin and license files. Package verification keeps every
-tracked file for the repository skill snapshot.
+Deep static checks and Windows typechecking share a checkout. They keep all
+tests, website JavaScript and VitePress source. They skip published pages,
+website Python scripts, release contributions, schema summaries, changelog,
+plugin and license files. The build also keeps every test and the VitePress
+configuration for Knip. It checks the schema summaries and skips the rest of
+the documentation and website. Package verification keeps every tracked file
+for the repository skill snapshot.
 
-Portable tests and native platform jobs keep the APK signature,
+Portable tests and native test jobs keep the APK signature,
 CI analysis, process capture and browser scenario guides. They also keep
-website JavaScript, examples and packaged license notices. Static checks
-keep the other top-level Markdown pages, guides, site files and website
+website JavaScript, examples and packaged license notices. The formatter
+keeps the other top-level Markdown pages, guides, site files and website
 Python scripts. When a test reads another page, add it to the shared
 checkout and the Git fixture in `ciRequiredLanes.test.ts`.
 
@@ -1506,7 +1508,6 @@ modules. The capability and installed-package jobs check out all candidate
 tests. The build confirms which of them need Windows. Package verification
 also keeps the curated suite and its Node 22 checks. When candidates exceed
 the selection cap or cannot be represented safely, both jobs keep all tests.
-Windows typechecking always uses the full test inventory.
 
 When the Windows capability job runs the curated suite, it adds any affected
 files from a single selected shard to that same run. The separate affected

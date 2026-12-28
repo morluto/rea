@@ -1048,15 +1048,19 @@ const appleTests = [
   "tests/acceptance/inesContainer.test.ts",
   "src/application/Doctor.test.ts",
 ] as const;
+const siteRuntimeInputs = [
+  "website/worker.mjs",
+  "website/public/assets/main.js",
+  "website/public/assets/theme.js",
+  "website/public/assets/licenses/dinosaur.txt",
+  "website/public/examples/notes-electron/renderer.js",
+];
 const portableInputs = [
   "docs/apk-signature.md",
   "docs/ci-analysis.md",
   "docs/guides/runtime/process-capture.md",
   "docs/guides/web/browser-scenario-contract.md",
-  "website/public/assets/main.js",
-  "website/public/assets/theme.js",
-  "website/public/assets/licenses/dinosaur.txt",
-  "website/public/examples/notes-electron/renderer.js",
+  ...siteRuntimeInputs,
 ];
 const siteInputs = [
   "docs/agent-environments.md",
@@ -1153,30 +1157,32 @@ it("checks out the Apple test files assigned to each macOS job", async () => {
 
 it("keeps formatter, build and provider inputs for each test group", async () => {
   const { jobs } = await workflow();
-  const nativeJobs = ["apple-artifacts", "windows-curated"];
-  const [staticChecks, source, build, ...consumers] = [
-    "static",
-    "static-deep",
-    "build",
-    ...nativeJobs,
-    "test-source",
-    "test-shard",
-    "test-shard-broad",
-  ].map(
-    (name) =>
-      stepsSchema
-        .parse(jobs[name]?.steps)
-        .find((step) => step.uses?.startsWith("actions/checkout@"))?.with,
-  );
-  for (const checkout of consumers) expect(checkout).toEqual(source);
-  expect(build?.["sparse-checkout-cone-mode"]).toBe(false);
-  const buildRules = z.string().parse(build?.["sparse-checkout"]);
-  expect(staticChecks).toEqual({
-    ...source,
+  const checkout = (job: string, suite = "") => {
+    const active = stepsSchema
+      .parse(jobs[job]?.steps)
+      .filter(
+        (step) =>
+          step.uses?.startsWith("actions/checkout@") &&
+          (!step.if || stepConditionValue(step.if, { matrix: { suite } })),
+      );
+    expect(active).toHaveLength(1);
+    return active[0]?.with;
+  };
+  const source = checkout("test-source");
+  for (const job of ["test-shard", "test-shard-broad", "apple-artifacts"])
+    expect(checkout(job)).toEqual(source);
+  for (const suite of ["capabilities", "portable", "package"])
+    expect(checkout("windows-curated", suite)).toEqual(source);
+  const deep = checkout("static-deep");
+  expect(checkout("windows-curated", "typecheck")).toEqual(deep);
+  expect(checkout("static")).toEqual({
+    ...deep,
     "fetch-depth": expect.any(String),
   });
-  expect(source?.["sparse-checkout-cone-mode"]).toBe(false);
-  const rules = z.string().parse(source?.["sparse-checkout"]);
+  const build = checkout("build");
+  for (const profile of [source, build, deep])
+    expect(profile?.["sparse-checkout-cone-mode"]).toBe(false);
+  const buildRules = z.string().parse(build?.["sparse-checkout"]);
   const output = join(await createTestTempDirectory("rea-shard-plan-"), "plan");
   await executeWorkflowFixture(process.execPath, ["scripts/ci/plan.mjs"], {
     env: workflowFixtureEnvironment({
@@ -1237,13 +1243,16 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
         },
       },
     };
-    return workflowCheckoutRules(rules, context);
+    return workflowCheckoutRules(
+      z.string().parse(checkout(job, suite)?.["sparse-checkout"]),
+      context,
+    );
   };
   const all = selection("test-shard", { shards: "" });
   const built = selection("test-shard");
   const x64Inputs = { arch: "X64", patterns: x64Rules };
   const x64 = selection("test-shard", x64Inputs);
-  for (const job of nativeJobs) expect(selection(job, x64Inputs)).toBe(all);
+  expect(selection("apple-artifacts", x64Inputs)).toBe(all);
   expect(selection("test-shard", { shards: "", arch: "X64" })).toBe(all);
   expect(selection("test-shard", { arch: "X64" })).toBe(built);
   expect(selection("test-shard-broad", { patterns: x64Rules })).toBe(built);
@@ -1284,7 +1293,8 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
       NATIVE_SUITE: "${{ matrix.suite }}",
     });
   const portable = selection("windows-curated", { suite: "portable" });
-  expect(selection("windows-curated", { suite: "typecheck" })).toBe(all);
+  const typecheck = selection("windows-curated", { suite: "typecheck" });
+  expect(typecheck).toBe(selection("static-deep", x64Inputs));
   const windows = selection("windows-curated", { suite: "capabilities" });
   expect(selection("windows-curated", { suite: "package" })).toBe(windows);
   for (const suite of ["capabilities", "package"])
@@ -1337,16 +1347,19 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
     "docs/.vitepress/documentation.ts",
     "README.md",
   ];
+  const sharedSiteInputs = [
+    "docs/assets/rea-showcases.svg",
+    "website/README.md",
+    "website/locales/languages.json",
+  ];
   const publicationInputs = [
     ...portableInputs,
     ".cursor-plugin/plugin.json",
     "licenses/npm-dependencies.txt",
-    "docs/assets/rea-showcases.svg",
     "docs/releases/notes.md",
     "docs/getting-started/installation.md",
     "docs/getting-started/portable-windows.md",
-    "website/README.md",
-    "website/locales/languages.json",
+    ...sharedSiteInputs,
   ];
   const otherTests = [
     "src/application/Update.test.ts",
@@ -1379,7 +1392,15 @@ it("keeps formatter, build and provider inputs for each test group", async () =>
   const staticInputs = [...siteInputs, toolSummary, ...complete];
   for (const [paths, suites] of [
     [selection("static", x64Inputs), [contributions, ...staticInputs]],
-    [selection("static-deep", x64Inputs), staticInputs],
+    [
+      typecheck,
+      [
+        ...siteRuntimeInputs,
+        ...sharedSiteInputs,
+        ...sourceTests,
+        ...otherTests,
+      ],
+    ],
     [buildRules, [toolSummary, ...sourceTests, ...otherTests]],
     [all, complete],
     [built, [...publicationInputs, ...otherTests]],
