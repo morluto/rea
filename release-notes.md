@@ -3659,6 +3659,7 @@
 * **ci:** share empty diagnostic lists in fast Vitest reports ([#23762](https://github.com/morluto/rea/issues/23762)) ([5e78429](https://github.com/morluto/rea/commit/5e78429a0343e5e65c976b29b710d1bf32065756))
 * **ci:** share empty diagnostic lists in full Vitest reports ([#23777](https://github.com/morluto/rea/issues/23777)) ([d497a2b](https://github.com/morluto/rea/commit/d497a2bbf4614c8db67a562298230e7a03cdf984))
 * **ci:** share file data in macOS repository skill snapshots ([#26225](https://github.com/morluto/rea/issues/26225)) ([b53739b](https://github.com/morluto/rea/commit/b53739b2b7e7a66a0862926db99c1d7838aa9b96))
+* **ci:** share MCP startup across small completion probes ([#26254](https://github.com/morluto/rea/issues/26254)) ([a1ee6fc](https://github.com/morluto/rea/commit/a1ee6fc70f4afb2b89c6671196de7f5f96400142))
 * **ci:** share Node bytecode across Apple test phases ([#25998](https://github.com/morluto/rea/issues/25998)) ([571d632](https://github.com/morluto/rea/commit/571d63236ca7d749ef81af3d646d95137601a375))
 * **ci:** share Node bytecode across curated Windows tests ([#26030](https://github.com/morluto/rea/issues/26030)) ([6f3d0e3](https://github.com/morluto/rea/commit/6f3d0e308e7c390f13b5db605719b65cf48c5cae))
 * **ci:** share warm npm heap settings across Linux ARM64 jobs ([#23963](https://github.com/morluto/rea/issues/23963)) ([1841832](https://github.com/morluto/rea/commit/18418321390f26b96ee8368052ada24d96fcfea1))
