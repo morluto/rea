@@ -1388,7 +1388,10 @@ or qualify the release revision for mutation coverage.
 
 When fast CI runs the complete portable suite, the source-only projects start
 after classification, independently of build and static checks. Ten shards run
-the built-dependent tests after the build. Full qualification keeps twelve
+the built-dependent tests after the build. The Linux x64 shard checks out and
+runs the tests listed in `LINUX_X64_BUILT_TEST_FILES`. The ARM64 shards split
+the remaining built tests. Selected runs keep all test files so a single
+shard can run source and built tests together. Full qualification keeps twelve
 complete Vitest shards with coverage. Neither tier retries tests. Canonical
 project ownership lives in `scripts/lib/test-projects.mjs`, shared by Vitest,
 CI group execution, and development-test preparation. A test importing compiled

@@ -133,6 +133,7 @@ jobs:
       test_mode: ${{ steps.plan.outputs.test_mode }}
       test_shards: ${{ steps.plan.outputs.test_shards }}
       test_x64_shards: ${{ steps.plan.outputs.test_x64_shards }}
+      test_x64_checkout: ${{ steps.plan.outputs.test_x64_checkout }}
       test_shard_job: ${{ steps.plan.outputs.test_shard_job }}
       typed_lint_files: ${{ steps.plan.outputs.typed_lint_files }}
     steps:
@@ -487,6 +488,7 @@ jobs:
             /src/ghidra/**/*.test.ts
             /src/process/**/*.test.ts
             /src/windows/**/*.test.ts
+            ${{ github.job == needs.changes.outputs.test_shard_job && runner.arch == 'X64' && needs.changes.outputs.test_x64_checkout && fromJSON(needs.changes.outputs.test_x64_checkout) || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false

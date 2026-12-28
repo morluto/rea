@@ -13,6 +13,7 @@ import {
   testShards,
   type TestSelectionPlan,
 } from "../../../scripts/ci/test-selection.mjs";
+import { LINUX_X64_BUILT_TEST_FILES } from "../../../scripts/lib/test-projects.mjs";
 import {
   NUMERIC_LIMIT_REGISTRY,
   type NumericLimitRegistryEntry,
@@ -911,14 +912,38 @@ it("keeps the requested portable suites and cross-platform inputs in each checko
   for (const checkout of consumers) expect(checkout).toEqual(source);
   expect(source?.["sparse-checkout-cone-mode"]).toBe(false);
   const rules = z.string().parse(source?.["sparse-checkout"]);
-  const selection = (job: string, tier: string, mode: string) => {
+  const output = join(await createTestTempDirectory("rea-shard-plan-"), "plan");
+  await executeWorkflowFixture(process.execPath, ["scripts/ci/plan.mjs"], {
+    env: workflowFixtureEnvironment({
+      GITHUB_EVENT_NAME: "schedule",
+      CI_SCHEDULE_FAST: "true",
+      BASE_SHA: "",
+      GITHUB_OUTPUT: output,
+    }),
+  });
+  const checkout = (await readFile(output, "utf8")).match(
+    /^test_x64_checkout=(.+)$/mu,
+  )?.[1];
+  expect(jobs.changes?.outputs).toMatchObject({
+    test_x64_checkout: "${{ steps.plan.outputs.test_x64_checkout }}",
+  });
+  const selection = (
+    job: string,
+    tier: string,
+    mode: string,
+    arch = "ARM64",
+    patterns = "",
+  ) => {
     const context = {
       github: { job },
+      runner: { arch },
+      fromJSON: JSON.parse,
       needs: {
         changes: {
           outputs: {
             tier,
             test_mode: mode,
+            test_x64_checkout: patterns,
             test_shard_job: job === "test-source" ? "test-shard" : job,
           },
         },
@@ -935,9 +960,16 @@ it("keeps the requested portable suites and cross-platform inputs in each checko
   };
   const all = selection("test-shard", "full", "full");
   const built = selection("test-shard", "fast", "full");
-  expect(selection("test-source", "fast", "full")).toBe(all);
-  expect(selection("test-shard", "fast", "selected")).toBe(all);
-  expect(selection("test-shard-broad", "fast", "full")).toBe(built);
+  const x64 = selection("test-shard", "fast", "full", "X64", checkout);
+  expect(selection("test-source", "fast", "full", "X64", checkout)).toBe(all);
+  expect(selection("test-shard", "fast", "selected", "X64")).toBe(all);
+  expect(selection("test-shard", "fast", "full", "X64")).toBe(built);
+  expect(selection("test-shard-broad", "fast", "full", "ARM64", checkout)).toBe(
+    built,
+  );
+  expect(selection("test-shard-broad", "fast", "full", "X64", checkout)).toBe(
+    x64,
+  );
   const sourceTests = [
     "src/domain/example.test.ts",
     "src/application/other.test.ts",
@@ -947,17 +979,7 @@ it("keeps the requested portable suites and cross-platform inputs in each checko
     "package-lock.json",
     ...(await trackedWorkflowFiles("patches")),
     "scripts/ci/test-group.mjs",
-    "src/application/Update.test.ts",
-    "src/contracts/sessionPathInputs.test.ts",
-    "src/ghidra/GhidraInstallation.test.ts",
-    "src/process/ExecFileOutput.test.ts",
-    "src/process/capture/FilesystemSnapshot.test.ts",
-    "src/windows/WindowsNativeLoader.test.ts",
-    "tests/acceptance/example.test.ts",
-    "tests/boundary/example.test.ts",
-    "tests/process-global/example.test.ts",
-    "tests/conformance/providers/hopper/realHopperSearch.test.ts",
-    "tests/evaluation/ciTestSelection.test.ts",
+    ...LINUX_X64_BUILT_TEST_FILES,
     "tests/boundary/support.ts",
     "src/domain/support.ts",
     "tests/fixtures/images/example.jpg",
@@ -972,6 +994,19 @@ it("keeps the requested portable suites and cross-platform inputs in each checko
     "website/public/assets/theme.js",
     "website/public/examples/notes-electron/renderer.js",
   ];
+  const otherTests = [
+    "src/application/Update.test.ts",
+    "src/contracts/sessionPathInputs.test.ts",
+    "src/ghidra/GhidraInstallation.test.ts",
+    "src/process/ExecFileOutput.test.ts",
+    "src/process/capture/FilesystemSnapshot.test.ts",
+    "src/windows/WindowsNativeLoader.test.ts",
+    "tests/acceptance/example.test.ts",
+    "tests/boundary/example.test.ts",
+    "tests/process-global/example.test.ts",
+    "tests/conformance/providers/hopper/realHopperSearch.test.ts",
+    "tests/evaluation/ciTestSelection.test.ts",
+  ];
   const published = [
     "docs/assets/readme/hero.jpg",
     "docs/assets/rea-hopper-analysis.png",
@@ -984,13 +1019,15 @@ it("keeps the requested portable suites and cross-platform inputs in each checko
     "website/public/contributors/avatars.png",
   ];
   for (const [paths, suites] of [
-    [all, sourceTests],
-    [built, []],
+    [all, [...sourceTests, ...otherTests]],
+    [built, otherTests],
+    [x64, []],
   ] as const) {
     const root = await createTestTempDirectory("rea-portable-checkout-");
     const selected = await sparseCheckoutFiles(root, paths, [
       ...inputs,
       ...sourceTests,
+      ...otherTests,
       ...published,
     ]);
     expect(selected).toEqual([...inputs, ...suites].toSorted());
