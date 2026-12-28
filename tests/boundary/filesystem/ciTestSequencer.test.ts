@@ -184,12 +184,20 @@ it("includes nested test inputs only on the coverage shard that reads them", asy
   const fixtures = Object.values(SELECTION_TEST_FIXTURES);
   const release = "tests/conformance/releaseConfiguration.test.ts";
   const plugin = "tests/conformance/cursorPlugin.test.ts";
+  const readmes = "tests/conformance/readmeConsistency.test.ts";
+  const catalog = "tests/boundary/filesystem/productCatalog.test.ts";
+  const variants = "tests/conformance/architectureVariantDocs.test.ts";
+  const comparison = "tests/conformance/artifactComparisonDocs.test.ts";
   const { plan, shards } = await timedCheckout(
     "full",
-    ["evaluation", "conformance"],
+    ["evaluation", "conformance", "boundary"],
     [
       release,
       plugin,
+      readmes,
+      catalog,
+      variants,
+      comparison,
       CI_TEST_SELECTION_TEST,
       ...fixtures,
       ...Array.from({ length: 164 }, (_, i) => `tests/evaluation/${i}.test.ts`),
@@ -206,6 +214,20 @@ it("includes nested test inputs only on the coverage shard that reads them", asy
       : [];
     if (!assigned.includes(release)) expected.push("!/CHANGELOG.md");
     if (!assigned.includes(plugin)) expected.push("!/assets/rea-plugin.png");
+    if (!assigned.includes(release) && !assigned.includes(plugin))
+      expected.push("!/.cursor-plugin/");
+    if (!assigned.includes(readmes))
+      expected.push("!/docs/verification/analysis-efficiency/");
+    if (!assigned.includes(readmes) && !assigned.includes(catalog))
+      expected.push("!/docs/readme/");
+    if (!assigned.includes(catalog)) {
+      expected.push("!/docs/development/");
+      if (!assigned.includes(variants)) expected.push("!/docs/providers/");
+      if (!assigned.includes(comparison)) expected.push("!/docs/reference/");
+      if (![release, plugin, readmes].some((test) => assigned.includes(test)))
+        expected.push("!/docs/getting-started/");
+    }
+    expected.push("!/licenses/");
     expect(inputs.split("\n").filter(Boolean).toSorted()).toEqual(
       expected.toSorted(),
     );
@@ -232,8 +254,18 @@ it("checks timed assignments against Git and only runs the assigned tests", asyn
   expect(Object.keys(plan)).toEqual(
     Array.from({ length: 9 }, (_, i) => `${i + 1}/10`),
   );
-  for (const { files, inputs } of shards)
-    expect(inputs).toBe(files.split("\n").includes(scope) ? input : "");
+  for (const { files, inputs } of shards) {
+    const expected = [
+      "!/licenses/",
+      "!/docs/readme/",
+      "!/docs/development/",
+      "!/docs/getting-started/",
+      "!/docs/providers/",
+      "!/docs/reference/",
+    ];
+    if (files.split("\n").includes(scope)) expected.unshift(input);
+    expect(inputs.split("\n")).toEqual(expected);
+  }
   const specs = await vitest.globTestSpecifications();
   const sequencer = new CiTestSequencer(vitest);
   const paths = (files: typeof specs) =>

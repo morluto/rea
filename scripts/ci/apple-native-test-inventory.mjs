@@ -3,7 +3,11 @@ import { fileURLToPath } from "node:url";
 
 import { darwinGatedTests } from "./darwin-gated-tests.mjs";
 import { gitRepository } from "./git-repository.mjs";
-import { testCheckout } from "./test-selection.mjs";
+import {
+  isCheckoutTest,
+  publicationCheckoutRules,
+  testCheckout,
+} from "./test-selection.mjs";
 
 export const requiredAppleTests = [
   "tests/acceptance/inesContainer.test.ts",
@@ -65,9 +69,11 @@ if (
   });
   if (both) {
     const files = [...inventory.compiler, ...inventory.packaged];
-    const regular = gitRepository().regularFilesAtHead(files);
+    const regular =
+      files.every(isCheckoutTest) && gitRepository().regularFilesAtHead(files);
+    const rules = publicationCheckoutRules((test) => files.includes(test));
     for (const [name, tests] of Object.entries(inventory)) {
-      const checkout = regular ? testCheckout([], tests) : "";
+      const checkout = regular ? testCheckout(rules, tests) : "";
       lines.push(`${name}_checkout=${checkout}`);
     }
   }

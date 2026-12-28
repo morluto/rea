@@ -100,14 +100,44 @@ export function workflowCheckoutTests(files, listTests) {
 export const isCheckoutTest = (path) =>
   /^(src|tests)\/[\w./-]+\.test\.ts$/u.test(path);
 
-export function publicationCheckoutRules(includesTest) {
-  const rules = [];
-  if (!includesTest("tests/conformance/releaseConfiguration.test.ts"))
-    rules.push("!/CHANGELOG.md");
-  if (!includesTest("tests/conformance/cursorPlugin.test.ts"))
-    rules.push("!/assets/rea-plugin.png");
-  return rules;
+const releaseConfiguration = "tests/conformance/releaseConfiguration.test.ts";
+const cursorPlugin = "tests/conformance/cursorPlugin.test.ts";
+const readmeConsistency = "tests/conformance/readmeConsistency.test.ts";
+const productCatalog = "tests/boundary/filesystem/productCatalog.test.ts";
+const publicationInputs = {
+  "CHANGELOG.md": [releaseConfiguration],
+  "assets/rea-plugin.png": [cursorPlugin],
+  ".cursor-plugin/": [releaseConfiguration, cursorPlugin],
+  "licenses/": ["tests/boundary/process/packageNoticeLinks.test.ts"],
+  "docs/readme/": [readmeConsistency, productCatalog],
+  "docs/verification/analysis-efficiency/": [readmeConsistency],
+  "docs/development/": [productCatalog],
+  "docs/getting-started/": [
+    productCatalog,
+    readmeConsistency,
+    releaseConfiguration,
+    cursorPlugin,
+  ],
+  "docs/providers/": [
+    productCatalog,
+    "tests/conformance/architectureVariantDocs.test.ts",
+  ],
+  "docs/reference/": [
+    productCatalog,
+    "src/domain/numericLimitRegistry.test.ts",
+    "tests/conformance/artifactComparisonDocs.test.ts",
+  ],
+};
+
+export function publicationCheckoutRules(includesTest, inherited = []) {
+  return Object.entries(publicationInputs)
+    .filter(([, readers]) => !readers.some(includesTest))
+    .map(([path]) => "!/" + path)
+    .filter((rule) => !inherited.includes(rule));
 }
+
+export const builtPublicationCheckoutRules = () =>
+  publicationCheckoutRules((test) => projectForTest(test).group === "built");
 
 export function testCheckout(rules, files = []) {
   if (!files.every(isCheckoutTest)) return "";
