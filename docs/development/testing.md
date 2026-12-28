@@ -1846,6 +1846,13 @@ test helpers, `CHANGELOG.md`, this guide and [Testing lanes](../testing-lanes.md
 Tests that name a changed document still run. A missing input or any other
 kind of edit keeps the full suite.
 
+Fast PRs that edit `scripts/ci/archive-build-sources.sh` run the shared
+workflow checks and the tests for all three archive consumers. The Nix,
+native client registration and Termux workflows and the files listed above
+can accompany the script. A missing workflow or test owner, an edit to the
+Termux emulator script or any other input keeps the full portable suite.
+Each workflow retains its existing triggers.
+
 For `.github/workflows/ci.yml`, fast PRs can focus portable tests when only
 steps in the static, deep static, docs, Python, reconstruction, reverse tools,
 Apple artifact or native package jobs change. Edits to the Windows native build
