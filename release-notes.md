@@ -3434,6 +3434,7 @@
 * **ci:** keep only referenced suites in selected test checkouts ([#26158](https://github.com/morluto/rea/issues/26158)) ([0bfce6d](https://github.com/morluto/rea/commit/0bfce6d19711e42be7edaf9e7d5125fee394dfab))
 * **ci:** keep only SQLite runtime scripts and helpers in Node matrix checkouts ([#26329](https://github.com/morluto/rea/issues/26329)) ([8bf944b](https://github.com/morluto/rea/commit/8bf944b89c68d1b5f2ae2f15701af03974fdc8a1))
 * **ci:** keep only the published pages portable tests read ([#26184](https://github.com/morluto/rea/issues/26184)) ([84ca4a8](https://github.com/morluto/rea/commit/84ca4a8d0b09b9a9c79599b1f8d0168c9c7f1ca4))
+* **ci:** keep only the website inputs used by portable and native tests ([#26341](https://github.com/morluto/rea/issues/26341)) ([4cae0bb](https://github.com/morluto/rea/commit/4cae0bbf1475fd8149d263b3616fe08174282204))
 * **ci:** keep publication files with their test readers ([#26301](https://github.com/morluto/rea/issues/26301)) ([4ad3607](https://github.com/morluto/rea/commit/4ad36073765ae31e52c79168b41f8bdba91ca400))
 * **ci:** keep runtime verifier checkouts focused on build and fixture inputs ([#26051](https://github.com/morluto/rea/issues/26051)) ([2d87ea9](https://github.com/morluto/rea/commit/2d87ea9a053a66947d9e7a4049d486cbba3b739d))
 * **ci:** keep standalone verifier scripts with their JVM jobs ([#26343](https://github.com/morluto/rea/issues/26343)) ([87d970f](https://github.com/morluto/rea/commit/87d970ff47a6ccdbd4b8e2406171379bf7accff3))
