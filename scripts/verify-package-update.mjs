@@ -27,6 +27,25 @@ const transientRegistryReply = (error) => {
   }
 };
 
+async function serveDependency(requested, response) {
+  const upstreamUrl = new URL("https://registry.npmjs.org");
+  upstreamUrl.pathname = requested.pathname;
+  upstreamUrl.search = requested.search;
+  const upstream = await fetch(upstreamUrl);
+  const body = Buffer.from(await upstream.arrayBuffer());
+  if (upstream.status === 200) {
+    for (const name of ["cache-control", "date", "age", "expires", "vary"]) {
+      const value = upstream.headers.get(name);
+      if (value !== null) response.setHeader(name, value);
+    }
+  }
+  response.writeHead(upstream.status, {
+    "Content-Type":
+      upstream.headers.get("content-type") ?? "application/octet-stream",
+  });
+  response.end(body);
+}
+
 async function archiveIntegrity(tarball) {
   const file = await open(tarball, "r");
   return withVerifierCleanup(async () => {
@@ -135,16 +154,7 @@ export async function verifyPackageUpdate({
       response.setHeader("Content-Type", "application/json");
       response.end("{}");
     } else {
-      const upstreamUrl = new URL("https://registry.npmjs.org");
-      upstreamUrl.pathname = pathname;
-      upstreamUrl.search = requested.search;
-      const upstream = await fetch(upstreamUrl);
-      const body = Buffer.from(await upstream.arrayBuffer());
-      response.writeHead(upstream.status, {
-        "Content-Type":
-          upstream.headers.get("content-type") ?? "application/octet-stream",
-      });
-      response.end(body);
+      await serveDependency(requested, response);
     }
   }
   await new Promise((resolveListen, reject) => {
