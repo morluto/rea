@@ -287,10 +287,14 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: &portable-paths |
             /*
-            ${{ (github.job == 'test-source' || github.job == needs.changes.outputs.test_shard_job) && '!/docs/guides/' || '' }}
+            ${{ github.job != 'static' && github.job != 'static-deep' && '!/docs/*.md' || '' }}
+            /docs/apk-signature.md
+            /docs/ci-analysis.md
+            ${{ github.job != 'static' && github.job != 'static-deep' && '!/docs/guides/' || '' }}
             /docs/guides/runtime/process-capture.md
             /docs/guides/web/browser-scenario-contract.md
-            ${{ (github.job == 'test-source' || github.job == needs.changes.outputs.test_shard_job) && '!/website/public/' || '' }}
+            ${{ github.job != 'static' && github.job != 'static-deep' && '!/scripts/*website*.py' || '' }}
+            ${{ github.job != 'static' && github.job != 'static-deep' && '!/website/public/' || '' }}
             /website/public/assets/*.js
             /website/public/assets/licenses/
             /website/public/examples/
