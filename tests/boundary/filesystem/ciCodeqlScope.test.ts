@@ -5,7 +5,10 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { sparseCheckoutFiles } from "../../support/workflowGit.js";
-import { conditionValue } from "../../support/workflowSteps.js";
+import {
+  conditionValue,
+  stepConditionValue,
+} from "../../support/workflowSteps.js";
 import {
   CODEQL_LANGUAGES,
   planCodeqlLanguages,
@@ -49,6 +52,8 @@ const workflowDocument = z
         steps: z.array(
           z.object({
             id: z.string().optional(),
+            if: z.string().optional(),
+            env: z.record(z.string(), z.string()).optional(),
             uses: z.string().optional(),
             run: z.string().optional(),
             with: z.record(z.string(), z.unknown()).optional(),
@@ -205,10 +210,30 @@ it("uses the scope in a bounded workflow gated on administrator activation", () 
     "${{ github.event_name == 'pull_request' }}",
   );
   expect(workflowDocument.on.pull_request).toEqual({ branches: ["main"] });
-  const scopeCheckout = workflowDocument.jobs.scope.steps.find((step) =>
+  const { steps } = workflowDocument.jobs.scope;
+  const [initial, fallback] = steps.filter((step) =>
     step.uses?.startsWith("actions/checkout@"),
   );
-  expect(scopeCheckout?.with?.["fetch-depth"]).toBe(0);
+  const history = steps.find((step) => step.id === "history");
+  expect(initial?.with).toMatchObject({
+    "fetch-depth": 32,
+    "persist-credentials": false,
+    filter: "blob:none",
+  });
+  expect(initial?.with?.["sparse-checkout"]).toContain(
+    "/scripts/ci/check-pr-history.sh",
+  );
+  expect(history?.run).toBe(
+    'bash scripts/ci/check-pr-history.sh >> "$GITHUB_OUTPUT"',
+  );
+  expect(history?.env).toEqual(steps.find((step) => step.id === "scope")?.env);
+  expect(fallback?.with).toEqual({ ...initial?.with, "fetch-depth": 0 });
+  for (const complete of ["true", "false", ""])
+    expect(
+      stepConditionValue(fallback?.if, {
+        steps: { history: { outputs: { complete } } },
+      }),
+    ).toBe(complete !== "true");
   const job = workflowDocument.jobs.analyze;
   const init = job.steps.find((step) =>
     step.uses.startsWith("github/codeql-action/init@"),
