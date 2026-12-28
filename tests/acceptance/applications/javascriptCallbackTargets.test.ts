@@ -5,12 +5,19 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { JAVASCRIPT_APPLICATION_CONTRACT } from "../../../src/contracts/javascript/javascriptApplicationContract.js";
+import { APPLICATION_TOOL_CONTRACTS } from "../../../src/contracts/applicationToolContracts.js";
 import { javascriptApplicationAnalysisResultSchema } from "../../../src/domain/javascript/javascriptApplicationAnalysis.js";
 import { javaScriptSemanticTraceResultSchema } from "../../../src/domain/javascript/javascriptSemanticTraceSchemas.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
 import { cliTest } from "../../support/cli/cliFixture.js";
+
+const traceOutput = contractNamed(
+  APPLICATION_TOOL_CONTRACTS,
+  "trace_javascript_semantics",
+).outputSchema;
 
 const createCallbackFixture = async () => {
   const root = await createTestTempDirectory("rea-callback-targets-");
@@ -166,8 +173,9 @@ cliTest(
       arguments: javascriptDirectoryCliArguments(root),
     });
     expect(analyzed.exitCode, analyzed.stderr).toBe(0);
-    const contract = toolContract("analyze_javascript_application");
-    const evidence = contract.outputSchema.parse(analyzed.json);
+    const evidence = JAVASCRIPT_APPLICATION_CONTRACT.outputSchema.parse(
+      analyzed.json,
+    );
     const graph = javascriptApplicationAnalysisResultSchema.parse(
       evidence.normalized_result,
     ).semantic_graph;
@@ -195,9 +203,7 @@ cliTest(
       query,
     });
     expect(traced.isError).not.toBe(true);
-    const traceEvidence = toolContract(
-      "trace_javascript_semantics",
-    ).outputSchema.parse(traced.structuredContent);
+    const traceEvidence = traceOutput.parse(traced.structuredContent);
     const trace = javaScriptSemanticTraceResultSchema.parse(
       traceEvidence.normalized_result,
     );
@@ -213,20 +219,16 @@ cliTest(
       arguments: ["trace-javascript-semantics", request, "--json"],
     });
     expect(cliTrace.exitCode, cliTrace.stderr).toBe(0);
-    expect(
-      toolContract("trace_javascript_semantics").outputSchema.parse(
-        cliTrace.json,
-      ).evidence_id,
-    ).toBe(traceEvidence.evidence_id);
+    expect(traceOutput.parse(cliTrace.json).evidence_id).toBe(
+      traceEvidence.evidence_id,
+    );
     const candidates = await call("trace_javascript_semantics", {
       application: { kind: "retained-evidence", evidence_id: retainedId },
       query: { ...query, include_ambiguous_dynamic_edges: true },
     });
     expect(candidates.isError).not.toBe(true);
     const candidateTrace = javaScriptSemanticTraceResultSchema.parse(
-      toolContract("trace_javascript_semantics").outputSchema.parse(
-        candidates.structuredContent,
-      ).normalized_result,
+      traceOutput.parse(candidates.structuredContent).normalized_result,
     );
     expect(candidateTrace.status).toBe("ambiguous");
     expect(candidateTrace.relations).toEqual(

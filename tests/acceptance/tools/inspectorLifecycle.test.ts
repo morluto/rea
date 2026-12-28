@@ -4,7 +4,8 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, it, onTestFinished } from "vitest";
 
-import { toolContract } from "../../../src/contracts/toolContracts.js";
+import { contractNamed } from "../../../src/cli/contractCliDescription.js";
+import { JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS } from "../../../src/contracts/javascript/javascriptRuntimeObservationToolContracts.js";
 import { connectLocalToolsMcp } from "../../fixtures/localToolsMcp.js";
 import { parseMcpToolError } from "../../fixtures/mcpToolError.js";
 import { createTestTempDirectory } from "../../fixtures/temporaryDirectory.js";
@@ -37,7 +38,8 @@ it("observes a real Node Inspector and releases attachments after cancellation a
   const discovery = await call("list_javascript_runtime_targets", {
     inspector_endpoint: endpoint,
   });
-  const targets = toolContract(
+  const targets = contractNamed(
+    JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS,
     "list_javascript_runtime_targets",
   ).outputSchema.parse(discovery.structuredContent);
   const id = targets.normalized_result.targets[0]?.target_id;
@@ -48,7 +50,8 @@ it("observes a real Node Inspector and releases attachments after cancellation a
     observation_ms: 100,
   };
   const observed = await call("observe_javascript_runtime", request);
-  const observation = toolContract(
+  const observation = contractNamed(
+    JAVASCRIPT_RUNTIME_OBSERVATION_TOOL_CONTRACTS,
     "observe_javascript_runtime",
   ).outputSchema.parse(observed.structuredContent);
   expect(observation.normalized_result.scripts.items).toEqual(
