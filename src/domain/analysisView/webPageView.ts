@@ -109,6 +109,7 @@ export const webPageViewRequestSchema = z.discriminatedUnion("collection", [
 type WebPageView = z.output<typeof webPageViewRequestSchema>;
 
 export const webPageSummarySchema = z.strictObject({
+  design_tokens: page.design_tokens,
   browser: page.browser,
   target: page.target,
   capture_window: page.capture_window,
@@ -165,6 +166,9 @@ const summarize = (report: WebPageInspection): WebPageSummary => {
   const { requests, websocket_connections, ...network } = report.network;
   const { events, ...consoleContext } = report.console;
   return {
+    ...(report.design_tokens === undefined
+      ? {}
+      : { design_tokens: report.design_tokens }),
     browser: report.browser,
     target: report.target,
     capture_window: report.capture_window,
